@@ -25,7 +25,7 @@ TEST(VulkanLayerIdentityTest, RecognisesEveryManifestThisProductRegistered) {
 
     // A registration value is the manifest's full path, which is how the loader stores it.
     EXPECT_TRUE(IsOwnedManifestPath(
-        LR"(C:\Users\someone\AppData\Local\CaptureEngine\vulkan_layers\b7546\VK_LAYER_CE_overlay.json)"));
+        LR"(C:\Users\TestUser\AppData\Local\CaptureEngine\vulkan_layers\b7546\VK_LAYER_CE_overlay.json)"));
     EXPECT_TRUE(IsOwnedManifestPath(
         LR"(C:\ProgramData\CaptureEngine\vulkan_layers\b7162\VK_LAYER_CE_overlay_x86.json)"));
 
