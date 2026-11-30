@@ -12,6 +12,24 @@ inline bool ReflexLimiter::Init() {
         return false;
     }
 
+    // No device has said whose it is yet, so resolving nvapi64.dll here would install the
+    // filtered nvapi_QueryInterface hook - and IAT patches cannot be taken back - for a
+    // process that may still turn out to present through a replacement D3D11
+    // implementation. Defer instead: the next device hand-over resolves (NoteNative), and
+    // the FPS limiter's own re-check retries at the latest.
+    if (!IsImplementationKnown()) {
+        reflexResolutionDeferred_.store(true, std::memory_order_release);
+        static std::atomic<bool> s_deferralLogged{false};
+        if (!s_deferralLogged.exchange(true, std::memory_order_acq_rel)) {
+            HookLogImportant(
+                "ReflexLimiter: Deferring NvAPI resolution until a device reports its implementation");
+        }
+        return false;
+    }
+
+    nvapiResolutionAttempts_.fetch_add(1, std::memory_order_acq_rel);
+    reflexResolutionDeferred_.store(false, std::memory_order_release);
+
     // If already successfully initialized, return cached result
     if (available_.load(std::memory_order_acquire))
         return true;
@@ -104,9 +122,9 @@ inline void ReflexLimiter::EnsureNvAPIHooksInstalled() {
     (void)realSleepForHook_;
     return;
 #else
-    // Patching NvAPI prologues is exactly the work a replaced implementation must
-    // never see; the gate keeps it out before the first target is set.
-    if (IsTranslationWrapperSuppressed()) {
+    // Patching NvAPI prologues is exactly the work a replaced implementation must never
+    // see, and not a step to take before the implementation is known at all.
+    if (GetImplementation() != Implementation::kNative) {
         return;
     }
     // This method is intentionally not called by the default CE-owned Reflex

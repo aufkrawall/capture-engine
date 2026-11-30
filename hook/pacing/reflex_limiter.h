@@ -252,13 +252,28 @@ public:
         return pushSucceeded_.load(std::memory_order_acquire);
     }
 
-    // Returns true if NvAPI functions are resolved (nvapi64.dll present).
-    // Does NOT guarantee PushFpsLimit will succeed (need device too).
-    // A gated limiter is never available: the gate must survive a detour that
-    // resolves the driver pointers again for a game's own QueryInterface call.
+    // Whose device this limiter may pace. Unknown until a device has been handed over:
+    // Init() then defers instead of resolving NvAPI blind, because a hook installed for a
+    // process whose device later turns out to be a replacement's cannot be taken back.
+    enum class Implementation : uint8_t {
+        kUnknown = 0,
+        kNative = 1,
+        kTranslationWrapper = 2,
+    };
+
+    Implementation GetImplementation() const {
+        return static_cast<Implementation>(implementationFact_.load(std::memory_order_acquire));
+    }
+
+    bool IsImplementationKnown() const {
+        return GetImplementation() != Implementation::kUnknown;
+    }
+
+    // Returns true if NvAPI functions are resolved for a device this limiter may pace.
+    // Does NOT guarantee PushFpsLimit will succeed (need device too). While the
+    // implementation is unknown this is false: nothing has been resolved yet.
     bool IsAvailable() const {
-        return available_.load(std::memory_order_acquire) &&
-               !translationWrapperSuppressed_.load(std::memory_order_acquire);
+        return available_.load(std::memory_order_acquire) && GetImplementation() == Implementation::kNative;
     }
 
     bool AreInlineHooksInstalled() const {
@@ -280,10 +295,16 @@ public:
     // pacing. Setting it makes every Reflex entry point inert in this DLL for the
     // rest of the process: no NvAPI resolve, no nvapi_QueryInterface hook, no
     // Init(), no PushFpsLimit(), no Sleep(). Sticky, also across Shutdown().
+    // Consequence of the latch being per DLL rather than per path: once any device
+    // proved to be a replacement's, the other API's native path in this process is
+    // inert too - one limiter paces one present path, and installed hook work cannot be
+    // taken back. A game that presents natively never hands over a device from a
+    // replacement d3d11.dll, so this is the direction that cannot pace a device it must
+    // not.
     void SuppressForTranslationWrapper(const char* wrapperName);
 
     bool IsTranslationWrapperSuppressed() const {
-        return translationWrapperSuppressed_.load(std::memory_order_acquire);
+        return GetImplementation() == Implementation::kTranslationWrapper;
     }
 
     void SetManualLimiterConfiguredOrActive(bool configured);
@@ -305,12 +326,43 @@ public:
         lastDevice_ = device;
         available_.store(setSleepMode != nullptr, std::memory_order_release);
         inited_.store(setSleepMode != nullptr, std::memory_order_release);
+        // The stub stands in for a resolved driver behind a device that said "native". A
+        // replacement implementation already forbade pacing, so it never becomes native.
+        if (GetImplementation() != Implementation::kTranslationWrapper) {
+            implementationFact_.store(static_cast<uint8_t>(Implementation::kNative), std::memory_order_release);
+        }
     }
 
-    // The gate is process-lifetime by design, so a suite that proves both sides
-    // needs one seam that reopens it. Never reachable in a product build.
-    void TestClearTranslationWrapperSuppressionForUnitTest() {
-        translationWrapperSuppressed_.store(false, std::memory_order_release);
+    // The fact is process-lifetime by design, so a suite that proves both sides needs one
+    // seam that reopens it. Never reachable in a product build.
+    void TestClearImplementationFactForUnitTest() {
+        implementationFact_.store(static_cast<uint8_t>(Implementation::kUnknown), std::memory_order_release);
+        reflexResolutionDeferred_.store(false, std::memory_order_release);
+    }
+
+    // The state of a process that has met no device yet: no fact, no driver pointers.
+    void TestResetImplementationForUnitTest() {
+        Shutdown();
+        available_.store(false, std::memory_order_release);
+        inited_.store(false, std::memory_order_release);
+        origSetSleepMode_ = nullptr;
+        realSetSleepModeForHook_ = nullptr;
+        origSleep_ = nullptr;
+        realSleepForHook_ = nullptr;
+        origQueryInterface_ = nullptr;
+        nvapiResolutionAttempts_.store(0, std::memory_order_release);
+        TestClearImplementationFactForUnitTest();
+    }
+
+    // Init() reaches the nvapi64 lookup only once the fact is known, so this counts the
+    // resolutions a test can observe; a deferred Init adds nothing.
+    uint32_t TestGetNvapiResolutionAttemptsForUnitTest() const {
+        return nvapiResolutionAttempts_.load(std::memory_order_acquire);
+    }
+
+    // A request the gate could not serve yet: pending means "wanted, not installed".
+    bool TestIsQueryInterfaceInterceptionPendingForUnitTest() const {
+        return queryInterfaceInterceptionRequested_.load(std::memory_order_acquire);
     }
 
     // The device route needs a device implemented by a replacement d3d11.dll, which
@@ -392,11 +444,17 @@ private:
     static bool IsSystemModulePath(const char* path);
     static bool IsCaptureHookModulePath(const char* path);
 
-    // Answers "who implements this device" and records a replacement D3D11
-    // implementation as the suppression fact. A device this cannot resolve (an
-    // opaque handle, a module no longer loaded) says nothing and changes nothing.
+    // Answers "who implements this device" and records the answer. A device the probe
+    // cannot resolve (an opaque handle, a module gone, a truncated path) leaves the fact
+    // unknown so the next hand-over asks again: a failed probe is not an answer.
     void NoteDeviceImplementation(IUnknown* device);
     void NoteD3D11ImplementationPath(const char* implementationPath);
+
+    // The one place a non-wrapper answer is published, with the deferred work that answer
+    // unblocks (the NvAPI resolution and a QueryInterface interception that was requested
+    // before the fact was known).
+    void NoteNativeImplementation(const char* evidence);
+    void InstallQueryInterfaceInterceptionIfWanted();
 
 #if REFLEX_IAT_HOOK_AVAILABLE
     void RegisterQueryInterfaceHook();
@@ -427,7 +485,14 @@ private:
     PFN_NvAPI_D3D_Sleep origSleep_ = nullptr;
     std::atomic<bool> manualLimiterConfiguredOrActive_{false};
     std::atomic<bool> manualRearmBeforeNextPush_{false};
-    std::atomic<bool> translationWrapperSuppressed_{false};
+    // Tri-state: 0 unknown, 1 native, 2 translation wrapper (see Implementation).
+    std::atomic<uint8_t> implementationFact_{0};
+    // Set when Init() had to defer because no device had reported its implementation yet.
+    std::atomic<bool> reflexResolutionDeferred_{false};
+    std::atomic<uint32_t> nvapiResolutionAttempts_{0};
+    // A filtered QueryInterface hook was wanted before the fact was known, so it is
+    // installed the moment a native device names itself.
+    std::atomic<bool> queryInterfaceInterceptionRequested_{false};
     std::atomic<uint32_t> targetIntervalUs_{0};
     std::atomic<ULONGLONG> lastNativePacingSignalTick_{0};
     std::atomic<ULONGLONG> lastGameSleepTick_{0};
@@ -513,17 +578,20 @@ inline bool ReflexLimiter::IsManualLimiterConfiguredOrActive() const {
 }
 
 inline void ReflexLimiter::EnsureNvApiQueryInterfaceInterception() {
-#if REFLEX_IAT_HOOK_AVAILABLE
+    // Wanted in this process; served the moment a device names a native implementation.
+    // A wrapper forbids it outright (SuppressForTranslationWrapper drops the request).
     if (IsTranslationWrapperSuppressed()) {
         return;
     }
-    RegisterQueryInterfaceHook();
-#endif
+    queryInterfaceInterceptionRequested_.store(true, std::memory_order_release);
+    InstallQueryInterfaceInterceptionIfWanted();
 }
 
 inline void ReflexLimiter::EnsureGameOwnedReflexHooks() {
 #if REFLEX_IAT_HOOK_AVAILABLE
-    if (IsTranslationWrapperSuppressed()) {
+    // Only a known native implementation may be wrapped; its per-frame callers retry, so an
+    // unknown fact needs no pending state here.
+    if (GetImplementation() != Implementation::kNative) {
         return;
     }
     if (IsManualLimiterConfiguredOrActive()) {

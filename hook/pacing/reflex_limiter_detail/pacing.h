@@ -11,26 +11,73 @@ inline void ReflexLimiter::NoteDeviceImplementation(IUnknown* device) {
     char implementationPath[MAX_PATH] = {};
     if (!ce::reflex_translation_wrapper::TryGetImplementationModulePath(device, implementationPath,
                                                                         sizeof(implementationPath))) {
+        // No answer: leave the fact as it is and let the next hand-over ask again.
         return;
     }
     NoteD3D11ImplementationPath(implementationPath);
 }
 
 inline void ReflexLimiter::NoteD3D11ImplementationPath(const char* implementationPath) {
-    // Only a D3D11 implementation can be replaced this way. A native D3D12 device is
-    // implemented by the system's d3d12.dll or D3D12Core.dll, and a ReShade-style proxy
-    // keeps its vtable entries in its own module, so neither can ever match here - no
-    // matter which wrapper DLLs the same process has mapped.
-    if (!ce::reflex_translation_wrapper::IsReplacementD3D11ImplementationPath(implementationPath)) {
+    switch (ce::reflex_translation_wrapper::DecideDeviceImplementation(implementationPath)) {
+        case ce::reflex_translation_wrapper::ImplementationDecision::kReplacementD3D11:
+            // Only a d3d11.dll from outside the system directory lands here. A native D3D12
+            // device is implemented by the system's d3d12.dll or D3D12Core.dll, and a
+            // ReShade-style proxy keeps its vtable entries in its own module, so neither can
+            // suppress this limiter - whatever wrapper DLLs the process maps.
+            SuppressForTranslationWrapper(implementationPath);
+            return;
+        case ce::reflex_translation_wrapper::ImplementationDecision::kNative:
+            NoteNativeImplementation(implementationPath);
+            return;
+        case ce::reflex_translation_wrapper::ImplementationDecision::kUnresolved:
+            return;
+    }
+}
+
+inline void ReflexLimiter::NoteNativeImplementation(const char* evidence) {
+    const auto previous = static_cast<Implementation>(implementationFact_.exchange(
+        static_cast<uint8_t>(Implementation::kNative), std::memory_order_acq_rel));
+    if (previous == Implementation::kTranslationWrapper) {
+        // Sticky: a replacement device in this process already forbade pacing, and the work
+        // it forbade cannot be taken back. See SuppressForTranslationWrapper.
         return;
     }
-    SuppressForTranslationWrapper(implementationPath);
+    if (previous == Implementation::kUnknown) {
+        HookLogImportant("ReflexLimiter: Implementation is native, native pacing available (%s)",
+                         evidence && evidence[0] ? evidence : "unknown module");
+    }
+
+    // Serve the work a deferred Init() and a pre-fact request left waiting, in the order the
+    // driver pointers have to exist: resolve, then the interception, then the game-owned arms.
+    if (reflexResolutionDeferred_.exchange(false, std::memory_order_acq_rel)) {
+        Init();
+    }
+    InstallQueryInterfaceInterceptionIfWanted();
+    EnsureGameOwnedReflexHooks();
+}
+
+inline void ReflexLimiter::InstallQueryInterfaceInterceptionIfWanted() {
+    if (GetImplementation() != Implementation::kNative) {
+        return;
+    }
+    if (!queryInterfaceInterceptionRequested_.exchange(false, std::memory_order_acq_rel)) {
+        return;
+    }
+#if REFLEX_IAT_HOOK_AVAILABLE
+    RegisterQueryInterfaceHook();
+#endif
 }
 
 inline void ReflexLimiter::SuppressForTranslationWrapper(const char* wrapperName) {
-    if (translationWrapperSuppressed_.exchange(true, std::memory_order_acq_rel)) {
+    const auto previous = static_cast<Implementation>(implementationFact_.exchange(
+        static_cast<uint8_t>(Implementation::kTranslationWrapper), std::memory_order_acq_rel));
+    if (previous == Implementation::kTranslationWrapper) {
         return;
     }
+    // A wrapper forbids everything that could still be installed: a request made before the
+    // fact was known dies here instead of being served later.
+    queryInterfaceInterceptionRequested_.store(false, std::memory_order_release);
+    reflexResolutionDeferred_.store(false, std::memory_order_release);
 
     // Nothing this limiter armed may outlive the gate: no target, no device, no
     // pushed interval, no pending rearm, no hybrid spin. Whatever the game itself

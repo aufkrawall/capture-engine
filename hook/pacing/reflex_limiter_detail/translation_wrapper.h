@@ -1,6 +1,6 @@
 #pragma once
 
-// Which fact may suppress native low-latency pacing.
+// Which fact may suppress native low-latency pacing, and when it is known.
 //
 // NvAPI's D3D entry points pace the device they are handed and NvAPI's Vulkan entry points
 // pace the VkDevice they are handed, so the question is never "does this process map a
@@ -14,9 +14,10 @@
 //     presents another API's frames, which the Vulkan layer reads at vkCreateInstance
 //     (the vkd3d precedent sits next to it in vulkan_flip_metering_bridge_policy.h).
 //
-// Each binary answers for itself - the hook DLL from the device it is handed, the Vulkan
-// layer from the instance engine name - and neither ever remembers a negative answer, so a
-// replacement that appears after the first device is still caught.
+// The probe is tri-state on purpose: "native" and "replacement" are answers, anything else
+// (an opaque pointer, a module already unloaded, a truncated path, a failing
+// GetSystemDirectoryA) is not, and callers must keep the fact unknown and ask again rather
+// than conclude from a failed probe.
 
 // clang-format off
 #include <windows.h>
@@ -26,6 +27,26 @@
 #include <cstring>
 
 namespace ce::reflex_translation_wrapper {
+
+// What the module implementing a device says about this present path.
+enum class ImplementationDecision {
+    // The probe could not answer. Never cached: the next device or the next hand-over of
+    // the same device asks again.
+    kUnresolved,
+    // Microsoft's own implementation: a native D3D11 device (the system's d3d11.dll), a
+    // D3D12 device (d3d12.dll/D3D12Core.dll), or a device whose vtable an overlay proxy
+    // owns. Native low-latency pacing stays available.
+    kNative,
+    // A d3d11.dll from outside the system directory, i.e. a D3D11 implementation that is
+    // not Microsoft's. Nothing may pace a device behind it.
+    kReplacementD3D11,
+};
+
+enum class SystemDirectoryKind {
+    kUnknown,  // the system directory could not be read, so the answer is not known
+    kInside,
+    kOutside,
+};
 
 inline char LowerAscii(char value) {
     return value >= 'A' && value <= 'Z' ? static_cast<char>(value - 'A' + 'a') : value;
@@ -56,7 +77,22 @@ inline bool EqualsIgnoreCasePrefix(const char* text, const char* prefix, size_t 
     return true;
 }
 
-// `modulePath` ends at the file name; everything after the last separator is the file.
+// A module path may reach us in NT/verbatim form ("\\?\C:\Windows\System32\d3d11.dll",
+// "\??\C:\..."); the comparison below is against the plain system directory.
+inline const char* NormalizedModulePath(const char* modulePath) {
+    if (!modulePath) {
+        return nullptr;
+    }
+    if (std::strlen(modulePath) < 4) {
+        return modulePath;
+    }
+    const bool verbatim = modulePath[0] == '\\' && modulePath[1] == '\\' && modulePath[2] == '?' && modulePath[3] == '\\';
+    const bool ntNamespace =
+        modulePath[0] == '\\' && modulePath[1] == '?' && modulePath[2] == '?' && modulePath[3] == '\\';
+    return verbatim || ntNamespace ? modulePath + 4 : modulePath;
+}
+
+// Everything after the last separator is the file name.
 inline const char* FileNameOfPath(const char* path) {
     if (!path) {
         return nullptr;
@@ -71,7 +107,8 @@ inline const char* FileNameOfPath(const char* path) {
 }
 
 // The system directory this process runs against: System32 for the hook DLL and the layer,
-// SysWOW64 for a 32-bit build. Every comparison below uses what this process would load.
+// SysWOW64 for a 32-bit build. Empty when it cannot be read, which the caller must treat as
+// "no answer" rather than "outside".
 inline const char* SystemDirectoryPath() {
     static const char* cached = [] {
         static char directory[MAX_PATH + 1] = {};
@@ -89,38 +126,60 @@ inline const char* SystemDirectoryPath() {
     return cached;
 }
 
-// Microsoft's own system DLLs live under the system directory; every replacement ships its
-// own copy next to the executable, so the path - not the version resource - decides.
-inline bool IsSystemDirectoryPath(const char* modulePath) {
+inline SystemDirectoryKind ClassifySystemDirectory(const char* modulePath) {
+    const char* normalized = NormalizedModulePath(modulePath);
     const char* systemDirectory = SystemDirectoryPath();
-    if (!modulePath || !modulePath[0] || !systemDirectory || !systemDirectory[0]) {
-        return false;
+    if (!normalized || !normalized[0] || !systemDirectory || !systemDirectory[0]) {
+        // A directory that cannot be read is not evidence of anything.
+        return SystemDirectoryKind::kUnknown;
     }
     const size_t length = std::strlen(systemDirectory);
-    if (std::strlen(modulePath) <= length || !EqualsIgnoreCasePrefix(modulePath, systemDirectory, length)) {
-        return false;
+    if (std::strlen(normalized) <= length) {
+        return SystemDirectoryKind::kOutside;
     }
-    return modulePath[length] == '\\' || modulePath[length] == '/';
+    if (!EqualsIgnoreCasePrefix(normalized, systemDirectory, length)) {
+        return SystemDirectoryKind::kOutside;
+    }
+    return normalized[length] == '\\' || normalized[length] == '/' ? SystemDirectoryKind::kInside
+                                                                  : SystemDirectoryKind::kOutside;
 }
 
-// True when the module that implements the device is a d3d11.dll from outside the system
-// directory, i.e. a D3D11 implementation that is not Microsoft's. System32's own d3d11.dll
-// (native Direct3D 11), a d3d12.dll or D3D12Core.dll (the D3D12 device path) and a
-// ReShade-style DXGI proxy (whose vtable entries live in its own dxgi.dll) never match.
-inline bool IsReplacementD3D11ImplementationPath(const char* modulePath) {
-    const char* fileName = FileNameOfPath(modulePath);
-    if (!fileName || !EqualsIgnoreCase(fileName, "d3d11.dll")) {
-        return false;
+// The decision for one implementation path. A path that cannot be read, a file that is not
+// a d3d11.dll and a d3d11.dll under the system directory are three different answers: the
+// first leaves the fact unknown, the other two are conclusive.
+inline ImplementationDecision DecideDeviceImplementation(const char* modulePath) {
+    const char* normalized = NormalizedModulePath(modulePath);
+    const char* fileName = FileNameOfPath(normalized);
+    if (!fileName || !fileName[0]) {
+        return ImplementationDecision::kUnresolved;
     }
-    return !IsSystemDirectoryPath(modulePath);
+    if (!EqualsIgnoreCase(fileName, "d3d11.dll")) {
+        // d3d12.dll, D3D12Core.dll and an overlay's own dxgi.dll all land here: the device
+        // is not implemented by a replacement D3D11 runtime.
+        return ImplementationDecision::kNative;
+    }
+    switch (ClassifySystemDirectory(normalized)) {
+        case SystemDirectoryKind::kInside:
+            return ImplementationDecision::kNative;
+        case SystemDirectoryKind::kOutside:
+            return ImplementationDecision::kReplacementD3D11;
+        case SystemDirectoryKind::kUnknown:
+            break;
+    }
+    return ImplementationDecision::kUnresolved;
 }
 
-// VkApplicationInfo::pEngineName of a runtime that presents a D3D11 application's frames on
-// Vulkan. DXVK names itself "DXVK"; there is no Vulkan-native low-latency consumer in such a
-// process (dxvk-nvapi drives the D3D contract instead), so nothing here may pace it. A
-// native Vulkan game names its own engine and keeps every native path.
-inline bool IsD3D11TranslationEngine(const char* engineName) {
-    return engineName && EqualsIgnoreCase(engineName, "dxvk");
+// The engine names D3D->Vulkan translation layers put into VkApplicationInfo::pEngineName:
+// DXVK names itself "DXVK", vkd3d and vkd3d-proton name themselves "vkd3d" (see
+// vulkan_flip_metering_bridge_policy.h). A D3D11 application presented through one of them
+// has no Vulkan-native low-latency consumer - dxvk-nvapi drives the D3D contract instead -
+// so nothing here may pace it. A native Vulkan game names its own engine and keeps every
+// native path.
+inline bool IsD3DToVulkanTranslationEngine(const char* engineName) {
+    if (!engineName) {
+        return false;
+    }
+    return EqualsIgnoreCase(engineName, "dxvk") || EqualsIgnoreCase(engineName, "vkd3d");
 }
 
 inline bool IsReadableRange(const void* address, size_t size) {
@@ -131,6 +190,13 @@ inline bool IsReadableRange(const void* address, size_t size) {
     MEMORY_BASIC_INFORMATION memory = {};
     if (VirtualQuery(address, &memory, sizeof(memory)) != sizeof(memory) || memory.State != MEM_COMMIT ||
         (memory.Protect & (PAGE_GUARD | PAGE_NOACCESS)) != 0) {
+        return false;
+    }
+
+    constexpr DWORD kReadable = PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READ |
+                                PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
+    if ((memory.Protect & kReadable) == 0) {
+        // PAGE_EXECUTE alone is not readable; reading it would fault.
         return false;
     }
 
@@ -167,6 +233,8 @@ inline bool TryReadComVtableEntry(IUnknown* device, void** firstEntry) {
 }
 
 // The module that implements this device, i.e. the D3D runtime or the replacement behind it.
+// False means the probe could not answer (unreadable object, module gone, truncated path),
+// which callers must not cache.
 inline bool TryGetImplementationModulePath(IUnknown* device, char* path, size_t pathLen) {
     if (!path || pathLen == 0) {
         return false;
@@ -186,7 +254,9 @@ inline bool TryGetImplementationModulePath(IUnknown* device, char* path, size_t 
     }
 
     char loaded[MAX_PATH + 1] = {};
-    if (GetModuleFileNameA(module, loaded, MAX_PATH) == 0) {
+    const DWORD length = GetModuleFileNameA(module, loaded, MAX_PATH);
+    if (length == 0 || length >= MAX_PATH) {
+        // A path that fills the buffer may be cut short, so its directory is not known.
         return false;
     }
     std::snprintf(path, pathLen, "%s", loaded);

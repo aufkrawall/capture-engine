@@ -17,12 +17,13 @@
 // The layer's own evidence for the fact ReflexLimiter gates on: the engine name an
 // application put into VkApplicationInfo, which the layer already reads at vkCreateInstance
 // (vulkan_layer_hooks.cpp, for the D3D12 flip-metering bridge as well). A D3D->Vulkan
-// translation layer presents another API's frames there and has no Vulkan-native
-// low-latency consumer, so nothing in this instance may be paced; a native Vulkan game
-// names its own engine and keeps every native path. The D3D path derives the same kind of
-// fact from the device it is handed (hook DLL), never from a module the process maps.
+// translation layer presents another API's frames there - DXVK for D3D11, vkd3d for D3D12 -
+// and has no Vulkan-native low-latency consumer, so nothing in this instance may be paced;
+// a native Vulkan game names its own engine and keeps every native path. The D3D path
+// derives the same kind of fact from the device it is handed (hook DLL), never from a
+// module the process maps.
 inline void NoteApplicationEngineNameForNativeLowLatency(const char* engineName) {
-    if (ce::reflex_translation_wrapper::IsD3D11TranslationEngine(engineName)) {
+    if (ce::reflex_translation_wrapper::IsD3DToVulkanTranslationEngine(engineName)) {
         g_ReflexLimiter.SuppressForTranslationWrapper(engineName);
     }
 }
