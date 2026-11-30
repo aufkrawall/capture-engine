@@ -4,6 +4,7 @@
 // after the class body; kept inline so the hot path is unchanged.
 
 #include "hook/pacing/reflex_limiter.h"
+#include "hook/pacing/reflex_limiter_detail/vulkan_layer_engine_name.h"
 
 inline bool ReflexLimiter::Init() {
     // Once the implementation in front of us is known to be a replaced one, there
@@ -11,6 +12,28 @@ inline bool ReflexLimiter::Init() {
     if (IsTranslationWrapperSuppressed()) {
         return false;
     }
+
+#if !defined(VK_LAYER_CE_OVERLAY)
+    // A process that presents on Vulkan never hands a Direct3D device to this DLL, so the resident
+    // layer's instance engine name is the only evidence the fact ever gets here - and this Init() is
+    // the first place it can arrive, since it runs from the nvapi64.dll load notification. Ask for it
+    // before deferring: the answer serves the nvapi_QueryInterface interception the DLSS overrides
+    // requested instead of leaving it pending until the deferral budget runs out. The resolver is two
+    // module lookups under the loader lock, nothing heavier.
+    // (The layer is the provider of that export and never resolves it itself, hence the guard.)
+    if (!IsImplementationKnown()) {
+        char engineName[ce::vulkan_layer_engine_name::kMaxApplicationEngineNameBytes] = {};
+        if (ce::vulkan_layer_engine_name::QueryApplicationEngineName(
+                engineName, static_cast<uint32_t>(sizeof(engineName)))) {
+            NoteVulkanInstanceEngineName(engineName);
+            // A translation layer's name forbids the resolve below exactly as a device from a
+            // replacement implementation does at the top of this function.
+            if (IsTranslationWrapperSuppressed()) {
+                return false;
+            }
+        }
+    }
+#endif
 
     // No device has said whose it is yet, so resolving nvapi64.dll here would install the
     // filtered nvapi_QueryInterface hook - and IAT patches cannot be taken back - for a

@@ -130,3 +130,19 @@ CE_WaitForInheritedRendererBootstrap(DWORD timeoutMs) {
   return g_RendererBootstrapResult.load(std::memory_order_acquire) > 0 ? TRUE
                                                                       : FALSE;
 }
+
+// The Vulkan layer's engine-name hand-over, and the only export here that answers a present path
+// this DLL has no device for: the layer reads the application's VkApplicationInfo::pEngineName at
+// vkCreateInstance and calls this once an instance has named its engine
+// (hook/vulkan_layer/vulkan_reflex_limiter.h). ReflexLimiter answers its implementation fact from
+// the name, which is what serves the nvapi_QueryInterface interception the DLSS driver-settings and
+// flip-metering overrides request - in a process that presents on Vulkan, Init() otherwise defers
+// until its budget runs out, because no Direct3D device is ever handed over here.
+//
+// Exported because the layer resolves it by name, and reached only when this module is already
+// resident there (GetModuleHandle, never a load). A hook that arrives after the instance was created
+// pulls the name through the layer's own export instead
+// (hook/pacing/reflex_limiter_detail/vulkan_layer_engine_name.h).
+extern "C" __declspec(dllexport) void CEHookNoteVulkanApplicationEngineName(const char* engineName) {
+  g_ReflexLimiter.NoteVulkanInstanceEngineName(engineName);
+}

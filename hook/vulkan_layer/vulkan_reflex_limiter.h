@@ -8,11 +8,115 @@
 #include "hook/metrics/system_latency_metrics.h"
 #include "layer_main.h"
 
+#include <atomic>
 #include <cstdint>
 #include <cstring>
 #include <mutex>
 
 #include "hook/pacing/reflex_limiter_detail/translation_wrapper.h"
+#include "hook/pacing/reflex_limiter_detail/vulkan_layer_engine_name.h"
+
+// Where the fact crosses the DLL boundary. ReflexLimiter is one inline object per module
+// (reflex_limiter.h), and the engine name is read here, in the layer, while the consumers the fact
+// serves - the nvapi_QueryInterface interception ArmNgxDrsOverridesIfConfigured requests - run in
+// the hook DLL. A process that presents on Vulkan hands that DLL no Direct3D device, so without this
+// hand-over its ReflexLimiter::Init() defers until its budget runs out. Two one-way edges, no
+// polling:
+//
+//   * the name is stored here and exported as CEVulkanLayerApplicationEngineName (declared in
+//     layer_wsi_surface_bridge.h and defined with the other bridge exports); the hook DLL pulls it
+//     through reflex_limiter_detail/vulkan_layer_engine_name.h when it arrives after the instance;
+//   * it is pushed into a resident hook DLL's CEHookNoteVulkanApplicationEngineName right after
+//     storing, which is the usual order - the hook is in the process before the game creates its
+//     instance.
+//
+// Written under a mutex because two instances can be created concurrently, and read from another
+// module through the export, so the stored name has to be complete whenever it is visible.
+namespace ce::vulkan_layer_engine_name {
+
+inline std::mutex g_applicationEngineNameMutex;
+inline char g_applicationEngineName[kMaxApplicationEngineNameBytes] = {};
+inline bool g_applicationEngineNameKnown = false;
+
+using HookNoteApplicationEngineNameFn = void (*)(const char*);
+
+// The name this instance was created with. Not latched to the first instance: two instances cannot
+// be ordered, and the consumer of this fact keeps the direction that forbids work
+// (ReflexLimiter::SuppressForTranslationWrapper), so a later native name cannot undo a translation
+// layer's by arriving here.
+inline bool StoreApplicationEngineName(const char* engineName) {
+    if (!engineName || !engineName[0]) {
+        return false;
+    }
+    // Vulkan requires pEngineName to be NUL-terminated; a name of this length or longer is not one
+    // this can answer with, and a cut-off "vkd3d" would be the wrong answer rather than none.
+    const size_t length = strnlen(engineName, kMaxApplicationEngineNameBytes);
+    if (length == 0 || length >= kMaxApplicationEngineNameBytes) {
+        return false;
+    }
+    std::lock_guard<std::mutex> lock(g_applicationEngineNameMutex);
+    memcpy(g_applicationEngineName, engineName, length);
+    g_applicationEngineName[length] = '\0';
+    g_applicationEngineNameKnown = true;
+    return true;
+}
+
+// TRUE and the complete NUL-terminated name, FALSE while no instance has named an engine and when
+// `buffer` cannot hold the whole name: the getter never truncates, so a caller that offers less than
+// the layer stored gets no answer instead of a name that reads as a different engine.
+inline BOOL ReadApplicationEngineName(char* buffer, uint32_t capacity) {
+    if (!buffer || capacity == 0) {
+        return FALSE;
+    }
+    buffer[0] = '\0';
+    std::lock_guard<std::mutex> lock(g_applicationEngineNameMutex);
+    if (!g_applicationEngineNameKnown) {
+        return FALSE;
+    }
+    const size_t length = strnlen(g_applicationEngineName, kMaxApplicationEngineNameBytes);
+    if (length + 1 > capacity) {
+        return FALSE;
+    }
+    memcpy(buffer, g_applicationEngineName, length + 1);
+    return TRUE;
+}
+
+// The push edge, for the hook DLL that is already resident. Resolved per instance and never cached:
+// the hook is injected at the process's own time, and a cached miss would silence the hand-over for
+// the rest of the process. Module handle only, never a load - the hook DLL is either in this process
+// or the name waits for its pull.
+inline void PushApplicationEngineNameToHookDll(const char* engineName) {
+    HMODULE hook = GetModuleHandleW(L"capture_hook_x64.dll");
+    if (!hook) {
+        hook = GetModuleHandleW(L"capture_hook_x86.dll");
+    }
+    if (!hook) {
+        static std::atomic<bool> s_loggedAbsent{false};
+        if (!s_loggedAbsent.exchange(true, std::memory_order_acq_rel)) {
+            LayerLog("Vulkan engine name bridge: no capture hook DLL resident yet; a hook that arrives later "
+                     "pulls the name through CEVulkanLayerApplicationEngineName");
+        }
+        return;
+    }
+    const auto note = reinterpret_cast<HookNoteApplicationEngineNameFn>(
+        GetProcAddress(hook, "CEHookNoteVulkanApplicationEngineName"));
+    if (!note) {
+        static std::atomic<bool> s_loggedMissingExport{false};
+        if (!s_loggedMissingExport.exchange(true, std::memory_order_acq_rel)) {
+            LayerLog("Vulkan engine name bridge: resident hook DLL exports no "
+                     "CEHookNoteVulkanApplicationEngineName");
+        }
+        return;
+    }
+    note(engineName);
+    static std::atomic<bool> s_loggedPushed{false};
+    if (!s_loggedPushed.exchange(true, std::memory_order_acq_rel)) {
+        LayerLog("Vulkan engine name bridge: pushed the instance engine name to the hook DLL (%.64s)",
+                 engineName);
+    }
+}
+
+}  // namespace ce::vulkan_layer_engine_name
 
 // The layer's own evidence for the fact ReflexLimiter gates on: the engine name an
 // application put into VkApplicationInfo, which the layer already reads at vkCreateInstance
@@ -27,8 +131,15 @@
 // that presents on Vulkan has no such path, so this name is the only hand-over it ever makes,
 // and it is what serves the deferred resolution for the nvapi_QueryInterface interception the
 // DLSS driver-settings and flip-metering overrides need. An absent or empty name is no answer.
+//
+// This module's own ReflexLimiter is the copy nothing above reads, so the name is handed over as
+// well (ce::vulkan_layer_engine_name above): stored for the hook DLL's pull, and pushed into that
+// module when it is already resident.
 inline void NoteApplicationEngineNameForNativeLowLatency(const char* engineName) {
     g_ReflexLimiter.NoteVulkanInstanceEngineName(engineName);
+    if (ce::vulkan_layer_engine_name::StoreApplicationEngineName(engineName)) {
+        ce::vulkan_layer_engine_name::PushApplicationEngineNameToHookDll(engineName);
+    }
 }
 
 // Vulkan-native Reflex pacing through NVIDIA's public Vulkan low-latency

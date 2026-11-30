@@ -8,6 +8,7 @@
 #include "hook/present/vulkan_wsi_surface_table.h"
 #include "layer_main.h"
 #include "vulkan_flip_metering_bridge.h"
+#include "vulkan_reflex_limiter.h"
 
 namespace {
 
@@ -78,4 +79,13 @@ extern "C" __declspec(dllexport) BOOL CEVulkanLayerDeviceEnabledPresentMetering(
             ce::vulkan_flip_metering_bridge::IsMeteringEngaged())
                ? TRUE
                : FALSE;
+}
+
+// The engine name an instance was created with, which vkCreateInstance already hands to
+// NoteApplicationEngineNameForNativeLowLatency (vulkan_reflex_limiter.h keeps it there, together with
+// the push into a resident hook DLL). The hook DLL's ReflexLimiter has no Vulkan instance of its own
+// and, in a process that presents on Vulkan, never sees a Direct3D device either, so this getter is
+// the whole hand-over for a hook that arrives after the instance was created.
+extern "C" __declspec(dllexport) BOOL CEVulkanLayerApplicationEngineName(char* buffer, uint32_t capacity) {
+    return ce::vulkan_layer_engine_name::ReadApplicationEngineName(buffer, capacity);
 }
