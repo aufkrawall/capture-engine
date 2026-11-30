@@ -490,7 +490,10 @@ void NotifyHookModuleLoaded(HMODULE module, const char *moduleNameOrPath) {
       DX8Hook_OnModuleLoaded();
     }
     if (_stricmp(baseName, "nvapi64.dll") == 0 || _stricmp(baseName, "nvapi.dll") == 0) {
-      HookLog("NotifyHookModuleLoaded: %s detected — initializing Reflex limiter", baseName);
+      // Init() defers while no device has named its implementation yet (reflex_limiter.h):
+      // resolving here would install the filtered nvapi_QueryInterface hook for a process
+      // that may still turn out to present through a replacement D3D11 implementation.
+      HookLog("NotifyHookModuleLoaded: %s detected — offering it to the Reflex limiter", baseName);
       g_ReflexLimiter.Init();
       ArmNgxDrsOverridesIfConfigured(baseName, false);
     }

@@ -12,9 +12,30 @@
 #include <cstring>
 #include <mutex>
 
+#include "hook/pacing/reflex_limiter_detail/translation_wrapper.h"
+
+// The layer's own evidence for the fact ReflexLimiter gates on: the engine name an
+// application put into VkApplicationInfo, which the layer already reads at vkCreateInstance
+// (vulkan_layer_hooks.cpp, for the D3D12 flip-metering bridge as well). A D3D->Vulkan
+// translation layer presents another API's frames there - DXVK for D3D11, vkd3d for D3D12 -
+// and has no Vulkan-native low-latency consumer, so nothing in this instance may be paced;
+// a native Vulkan game names its own engine and keeps every native path. The D3D path
+// derives the same kind of fact from the device it is handed (hook DLL), never from a
+// module the process maps.
+inline void NoteApplicationEngineNameForNativeLowLatency(const char* engineName) {
+    if (ce::reflex_translation_wrapper::IsD3DToVulkanTranslationEngine(engineName)) {
+        g_ReflexLimiter.SuppressForTranslationWrapper(engineName);
+    }
+}
+
 // Vulkan-native Reflex pacing through NVIDIA's public Vulkan low-latency
 // NvAPI contract. This path works with a VkDevice created by the game and does
 // not reinterpret it as the IUnknown required by NvAPI_D3D_SetSleepMode.
+//
+// The fact it honours stays with ReflexLimiter (see SuppressForTranslationWrapper),
+// which the layer establishes from the instance engine name above: pacing a D3D11 game
+// that DXVK presents on Vulkan initialises NvAPI Vulkan state nothing in that process can
+// consume. A native Vulkan game never sets it, which keeps this limiter fully available.
 class VulkanReflexLimiter {
 public:
     void SetDevice(VkDevice device, DeviceDispatch* dispatch) {
@@ -32,6 +53,9 @@ public:
 
     bool IsAvailable() {
         std::lock_guard<std::mutex> lock(mutex_);
+        if (NativeLowLatencyBlocked()) {
+            return false;
+        }
         if (IsModernGameSleepRecentLocked()) {
             return true;
         }
@@ -42,6 +66,9 @@ public:
 
     bool IsGameActive() {
         std::lock_guard<std::mutex> lock(mutex_);
+        if (NativeLowLatencyBlocked()) {
+            return false;
+        }
         if (IsModernGameSleepRecentLocked() || legacyGameOwned_) {
             return true;
         }
@@ -62,6 +89,9 @@ public:
 
     bool SetTargetFps(int fps) {
         std::lock_guard<std::mutex> lock(mutex_);
+        if (NativeLowLatencyBlocked()) {
+            return false;
+        }
         if (IsModernGameSleepRecentLocked() && modernSwapchain_ != VK_NULL_HANDLE && dispatch_ &&
             dispatch_->fp_vkSetLatencySleepModeNV && fps > 0) {
             const uint32_t intervalUs = TargetIntervalUs(fps);
@@ -112,6 +142,9 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);
         if (waitUs) {
             *waitUs = 0;
+        }
+        if (NativeLowLatencyBlocked()) {
+            return false;
         }
         // The application has already called vkLatencySleepNV at the optimal
         // pre-input point and waited on its semaphore. Do not issue a second
@@ -165,6 +198,9 @@ public:
 
     void Clear() {
         std::lock_guard<std::mutex> lock(mutex_);
+        if (NativeLowLatencyBlocked()) {
+            return;
+        }
         ClearLocked();
     }
 
@@ -185,6 +221,9 @@ public:
         }
         std::lock_guard<std::mutex> lock(mutex_);
         if (device != device_) {
+            return original(device, swapchain, params);
+        }
+        if (NativeLowLatencyBlocked()) {
             return original(device, swapchain, params);
         }
         modernSwapchain_ = swapchain;
@@ -275,6 +314,12 @@ private:
                                      static_cast<uint32_t>(fps));
     }
 
+    // ReflexLimiter holds the translation-wrapper fact this DLL established for itself;
+    // this limiter only reads it, so one observation covers both native paths here.
+    static bool NativeLowLatencyBlocked() {
+        return g_ReflexLimiter.IsTranslationWrapperSuppressed();
+    }
+
     bool IsModernGameSleepRecentLocked() const {
         if (!modernSleepObserved_ || modernLastGameSleepTick_ == 0 || modernSwapchain_ == VK_NULL_HANDLE ||
             !dispatch_ || !dispatch_->fp_vkSetLatencySleepModeNV) {
@@ -318,6 +363,11 @@ private:
 
     void PrepareLocked() {
         if (initialized_ || legacyGameOwned_ || device_ == VK_NULL_HANDLE || !dispatch_) {
+            return;
+        }
+        // The single NvAPI init point for Vulkan: never reached in a translation
+        // wrapper process, whatever asked for availability.
+        if (NativeLowLatencyBlocked()) {
             return;
         }
         ResolveFunctionsLocked();

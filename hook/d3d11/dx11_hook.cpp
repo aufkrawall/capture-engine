@@ -91,6 +91,10 @@ void DX10Hook_RegisterSwapChainIdentity(IDXGISwapChain* swapChain, bool is10_1, 
 void DX11Hook_RegisterDeviceIdentity(ID3D11Device* device, const char* evidence, bool newDevice) {
     if (!device)
         return;
+    // Publish the device here, the way the D3D12 path does at creation: ReflexLimiter answers
+    // "whose device is this" from it and defers NvAPI resolution until an answer exists, so a
+    // native D3D11 game must not wait for the first framed Apply() to say so.
+    g_ReflexLimiter.SetDevice(device);
     bool changed = false;
     {
         std::lock_guard<std::mutex> lock(dx11_hook_g_GraphicsApiIdentityMutex);
