@@ -11,6 +11,13 @@ namespace DXGIShared {
 // D3D10/11 frame the game recorded is already queued on the GPU (FpsLimiter::PreWaitSubmission):
 // the swapchain device's immediate context is flushed once, right before the wait, as Present would
 // flush it after the wait. D3D12 swapchains have nothing to submit.
+//
+// This is also the only place that hands ReflexLimiter the device it paces: the swapchain's own
+// ID3D11Device, resolved on every present that reaches the limiter, because NvAPI paces the device
+// it is given and the limiter holds no reference to it. A creation-time hand-over would pace
+// whichever device the game created last. A Direct3D 12 swapchain fails that query - its device is
+// a command queue - and keeps the publication it makes where its device is created; a Direct3D 10
+// device must never be handed over at all.
 void ApplyFpsLimiterStage(IDXGISwapChain* pSwapChain, bool allowPostPresentReflexCadence = false,
                           ce::fps_limiter_policy::PresentSite site =
                               ce::fps_limiter_policy::PresentSite::kDuplicateProne);
