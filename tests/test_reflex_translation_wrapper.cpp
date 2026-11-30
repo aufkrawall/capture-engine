@@ -214,4 +214,20 @@ TEST(ReflexTranslationWrapperSourceTest, InitGatesBeforeItLooksAtNvApi) {
     EXPECT_LT(gate, resolve) << "the gate must settle before nvapi64.dll is resolved";
 }
 
+// The layer answers the question with its own probe, which a test process cannot run
+// for the layer build, so pin where the fact enters the process-wide gate.
+TEST(ReflexTranslationWrapperSourceTest, LayerFeedsTheGateFromItsOwnProbe) {
+    const std::string reflex =
+        ce::test_source::ReadFile(ce::test_source::FindSource("hook", "vulkan_reflex_limiter.h"));
+    ASSERT_FALSE(reflex.empty());
+
+    const size_t setDevice = reflex.find("void SetDevice(VkDevice device, DeviceDispatch* dispatch) {");
+    ASSERT_NE(setDevice, std::string::npos);
+    const size_t probe = reflex.find("IsDXVKD3D11WrapperLoaded()", setDevice);
+    ASSERT_NE(probe, std::string::npos) << "the layer's own wrapper probe installs the gate";
+    const size_t lock = reflex.find("std::lock_guard<std::mutex> lock(mutex_);", setDevice);
+    ASSERT_NE(lock, std::string::npos);
+    EXPECT_LT(probe, lock) << "probe before taking the limiter lock";
+}
+
 }  // namespace

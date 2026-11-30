@@ -12,6 +12,18 @@
 #include <cstring>
 #include <mutex>
 
+// The layer answers the translation-wrapper question with the cached inline probe in
+// vulkan_layer_internal.h, which every layer source includes before this header. Only
+// the declaration belongs here: including that header would drag the whole layer state
+// into the unit tests, which compile this one and drive the gate explicitly. The hook
+// DLL's twin declaration sits in reflex_limiter.h for the same reason.
+#if defined(VK_LAYER_CE_OVERLAY) && !defined(CE_UNIT_TESTS)
+bool IsDXVKD3D11WrapperLoaded();
+#define VULKAN_REFLEX_WRAPPER_PROBE_AVAILABLE 1
+#else
+#define VULKAN_REFLEX_WRAPPER_PROBE_AVAILABLE 0
+#endif
+
 // Vulkan-native Reflex pacing through NVIDIA's public Vulkan low-latency
 // NvAPI contract. This path works with a VkDevice created by the game and does
 // not reinterpret it as the IUnknown required by NvAPI_D3D_SetSleepMode.
@@ -24,6 +36,15 @@
 class VulkanReflexLimiter {
 public:
     void SetDevice(VkDevice device, DeviceDispatch* dispatch) {
+#if VULKAN_REFLEX_WRAPPER_PROBE_AVAILABLE
+        // Every paced present hands the layer its device here, so this is where the
+        // layer's own wrapper observation feeds the process-wide gate both native
+        // paths read. The probe is cached per module, and the gate is one atomic
+        // load once it is set.
+        if (!g_ReflexLimiter.IsTranslationWrapperSuppressed() && IsDXVKD3D11WrapperLoaded()) {
+            g_ReflexLimiter.SuppressForTranslationWrapper("DXVK d3d11.dll");
+        }
+#endif
         std::lock_guard<std::mutex> lock(mutex_);
         if (device != device_) {
             DestroyLocked();
