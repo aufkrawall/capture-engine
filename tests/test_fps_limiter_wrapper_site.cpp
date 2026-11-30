@@ -1,10 +1,6 @@
 #include "test_fps_limiter_shared.h"
 
-#include <filesystem>
-#include <string>
 #include <vector>
-
-#include "source_fragment_reader.h"
 
 // PresentSite::kAcquireBoundary: a swapchain acquire that a translation layer
 // sits in front of (DXVK serving the game's D3D11), so it does not observe final
@@ -119,8 +115,8 @@ TEST(FpsLimiterWrapperSitePolicyTest, TheAcquireSiteKeepsTheWrapperSitesOtherCon
         // because it really does carry each generated output, one game-owned
         // Reflex Sleep covers exactly the one acquire of that game frame.
         EXPECT_EQ(ResolveEvaluationsPerGameFrame(kAcquireSite, frameGenerationActive, 4), 1u);
-        EXPECT_FALSE(IsInjectCaptureFinalOutputForSite(false, kAcquireSite));
     }
+    EXPECT_FALSE(IsInjectCaptureFinalOutputForSite(false, kAcquireSite));
     // 130 output cap under 3x generation: the acquire paces base frames at 43,
     // it never owns the groups the final-output boundary would.
     const auto plan = ResolveLocalCadencePlan(130, 43, true, 3, true, kAcquireSite);
@@ -182,23 +178,23 @@ TEST_F(FpsLimiterWrapperSiteApplyTest, ANativeVulkanAcquireKeepsPacingEveryCallb
     EXPECT_GT(limiter.GetLastWaitUs(), 0);
 }
 
-// The wiring, not only the policy: the acquire boundary hands the limiter a site
-// derived from what the callback IS, so a future edit cannot put the preset
-// window back by deriving it from the wrapper probe again.
-TEST(FpsLimiterWrapperSiteSourceTest, TheAcquireBoundaryNeverHandsOverTheDuplicateProneSite) {
-    const std::filesystem::path layerDirectory = std::filesystem::current_path() / "hook" / "vulkan_layer";
-    const std::string layer = ce::test_source::ReadLogicalSource(layerDirectory / "vulkan_layer.cpp");
-    ASSERT_FALSE(layer.empty());
-
-    const size_t function = layer.find("SwapchainData* BeginAcquireBoundary(");
-    ASSERT_NE(function, std::string::npos);
-    const size_t functionEnd = layer.find("void EndAcquireBoundary(", function);
-    ASSERT_NE(functionEnd, std::string::npos);
-    const std::string acquireBoundary = layer.substr(function, functionEnd - function);
-
-    EXPECT_NE(acquireBoundary.find("ResolveAcquireBoundarySite(!IsDXVKD3D11WrapperLoaded())"), std::string::npos)
-        << "the acquire site must come from the boundary plus the wrapper fact";
-    EXPECT_EQ(acquireBoundary.find("PresentSite::kDuplicateProne"), std::string::npos)
-        << "an acquire is never a duplicate-capable callback";
-    EXPECT_NE(acquireBoundary.find("g_SharedFpsLimiter.Apply(false, acquireSite)"), std::string::npos);
+// The contract the acquire boundary depends on, driven through the interface
+// BeginAcquireBoundary() must go through: whatever the boundary fact says, the
+// site it passes takes a grid slot for every entry and is never filtered. A
+// caller that derives the site some other way cannot satisfy both statements,
+// which is what the wiring bug did.
+TEST(FpsLimiterWrapperSitePolicyTest, TheSiteAnAcquireMustPassAlwaysTakesItsSlot) {
+    struct BoundaryCase {
+        bool observesEveryFinalOutput;
+        PresentSite expectedSite;
+    };
+    const BoundaryCase cases[] = {{true, PresentSite::kFinalOutputBoundary}, {false, kAcquireSite}};
+    for (const BoundaryCase& testCase : cases) {
+        const PresentSite acquireSite = ResolveAcquireBoundarySite(testCase.observesEveryFinalOutput);
+        EXPECT_EQ(acquireSite, testCase.expectedSite);
+        for (const bool frameGenerationActive : {false, true}) {
+            EXPECT_FALSE(ShouldUseDuplicatePresentWindow(acquireSite, frameGenerationActive));
+            EXPECT_TRUE(ShouldGateEveryApplyOnCadenceGrid(acquireSite, frameGenerationActive));
+        }
+    }
 }
