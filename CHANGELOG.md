@@ -10,6 +10,8 @@ Changes since [v0.1.7162](https://github.com/aufkrawall/capture-engine/releases/
 
 - **Frame limiter reported a rate it never produced:** the per-120-frame cadence line computed its `avgFps`/`instFps` from paced waits only, so a window that let callbacks escape still read `instFps=140.0` while the display showed 142.8 fps. The line now names paced versus escaped callbacks over the same window and states the rate those escapes imply, so a limiter that cannot hold its cap is visible in the log instead of only on screen.
 
+- **NVIDIA low-latency initialisation inside a Direct3D to Vulkan translation layer:** Capture Engine could adopt and initialise the NVIDIA low-latency API in a process whose Direct3D 11 device is a translation layer (DXVK, or another replacement `d3d11.dll`), reporting it as ready although no NVIDIA Direct3D device exists there to pace, and replacing configured frame limiting with a handoff that cannot run. The decision is now made per handed-over device, from the module that actually implements it: only a replacement `d3d11.dll` outside the system directory counts, and a native Vulkan instance is judged by its own engine name. Native Direct3D 11 and 12, native Vulkan and every non-translation wrapper keep their previous low-latency, profile-override and flip-metering behaviour, and a translation layer seen only after a native device still suppresses it.
+
 ## v0.1.7162
 
 Changes since [v0.1.7161](https://github.com/aufkrawall/capture-engine/releases/tag/v0.1.7161).
