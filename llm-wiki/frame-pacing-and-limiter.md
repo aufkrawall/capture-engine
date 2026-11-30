@@ -626,15 +626,48 @@ rules and diagnostics: `present-interposers.md`, section FPS limiter. Sources: `
   device it is handed, so `ReflexLimiter::NoteDeviceImplementation` reads the module behind that device and gates when
   it is a `d3d11.dll` outside the system directory (DXVK, DXUP, any future D3D11 shim - the module's identity, not a
   version string); the Vulkan layer gates on its own instance engine name (`IsD3DToVulkanTranslationEngine`: "dxvk" and
-  "vkd3d", the sibling of the flip-metering bridge's predicate) because a D3D game presented on Vulkan has no
-  Vulkan-native low-latency consumer. A native D3D11/D3D12 title that also maps DXVK's `d3d11.dll` therefore keeps
-  Reflex, DRS overrides and flip metering. The fact is tri-state (unknown / native / wrapper): `Init()` **defers** while
+  "vkd3d", the sibling of the flip-metering bridge's predicate) to decide what a translated process may pace - see the
+  two gate bullets below, because a translated application does own a Vulkan low-latency consumer. A native D3D11/D3D12
+  title that also maps DXVK's `d3d11.dll` therefore keeps Reflex, DRS overrides and flip metering. The fact is
+  tri-state (unknown / native / wrapper): `Init()` **defers** while
   it is unknown - resolving there would install the filtered `nvapi_QueryInterface` hook, and IAT patches cannot be
-  taken back - and runs as soon as a device names a native implementation (the DX11 hook publishes its device at
-  creation, the Vulkan layer reads the engine name at `vkCreateInstance`). A conclusive answer is kept for the process,
+  taken back - and runs as soon as a device names a native implementation (the limiter stage supplies the presenting
+  Direct3D 11 device on every present, the Vulkan layer reads the engine name at `vkCreateInstance`, and the hook DLL
+  pulls that name across the module boundary). A conclusive answer is kept for the process,
   a probe that could not answer is retried; once a replacement device has been seen the latch is sticky
   (`hook/pacing/reflex_limiter_detail/translation_wrapper.h`; session 20261026, Heroes of the Storm on DXVK, where
   `nvapi64.dll` resolved late).
+- **The device the limiter may pace is the presenting one, handed over on every present.** Every Direct3D 11 creation
+  reports its device only so the implementation question can be answered (`ProbeDeviceImplementation`); taking it over
+  there made the last created device the paced one, and the limiter holds no reference to what it is given, so a
+  feature probe, a decoder or an already-released device could reach `NvAPI_D3D_SetSleepMode`.
+  `DXGIShared::ApplyFpsLimiterStage` (`hook/present/dxgi_limiter_stage.cpp`) resolves the swapchain's own
+  `ID3D11Device` immediately before `Apply()` and supplies that - the only place that both knows and holds the device
+  being paced, and reachable on a present where the overlay is hidden. The `ID3D11Device` query is also the exclusion:
+  a Direct3D 12 swapchain's device is a command queue and keeps its creation-time publication, and a Direct3D 10
+  device is never handed over (`NvAPI_D3D_SetSleepMode` on one is invalid). On the detach path
+  `FpsLimiter::Shutdown()` drops the device before it clears the interval, so a teardown cannot issue a driver call on
+  a pointer nothing owns.
+- **A process that presents on Vulkan answers the fact without a Direct3D device.** `inline ReflexLimiter
+  g_ReflexLimiter` is one object per module, and the filtered `nvapi_QueryInterface` interception the DLSS
+  driver-settings, render-preset and flip-metering consumers need is installed by the hook DLL, which never sees a
+  device in such a process. The layer publishes the application's `VkApplicationInfo` engine name (export
+  `CEVulkanLayerApplicationEngineName`, pushed at `vkCreateInstance` into the hook's
+  `CEHookNoteVulkanApplicationEngineName`) and `ReflexLimiter::Init()` pulls it before it defers
+  (`hook/pacing/reflex_limiter_detail/vulkan_layer_engine_name.h`; both names are in
+  `tools/verify_vulkan_layer_exports.py`'s required list). An absent or empty name answers nothing, and a stored
+  translation name is kept once it is known: it is the direction that forbids work, and a native answer there would
+  install an IAT patch that no later "DXVK" can take back.
+- **The translation fact gates the state CE would create, not the state the application already drives.** A title that
+  asks for Reflex under DXVK or vkd3d-proton reaches the driver through `dxvk-nvapi`, which turns its own
+  `NvAPI_D3D_SetSleepMode`/`NvAPI_D3D_Sleep` into `vkSetLatencySleepModeNV`/`vkLatencySleepNV` on its own `VkDevice`,
+  and CE's layer sees those calls. `VulkanReflexLimiter` therefore keeps pacing the game-owned
+  `VK_NV_low_latency2` path under a translation name and shuts only its own NvAPI Vulkan state (`PrepareLocked`,
+  `setSleepMode_`, `getSleepStatus_`, the legacy-context detection). Its recorded swapchain is retired with the
+  swapchain in `Capture_vkDestroySwapchainKHR` and again before the device teardown in `ShutdownDevice`, because the
+  restore in `Clear`/`ClearLocked` must never address a `VkSwapchainKHR` the application already destroyed - a title
+  destroys its swapchain before its device, which is exactly the order that used to reach the driver with a dead
+  handle.
 - **HotS's repeated `0xC0000420` is not a Reflex/NVAPI initialisation symptom, and no cause is known.** The earlier
   reading of session 20261026 - a late `nvapi64.dll` resolve sitting next to the repeated `STATUS_ASSERTION_FAILURE`,
   so the limiter's Reflex setup looked implicated - does not survive 2026-11-30: build 0.1.7550 suppressed Reflex for
