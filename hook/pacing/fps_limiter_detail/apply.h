@@ -3,6 +3,7 @@
 // Out-of-line FpsLimiter member definitions. Included by fps_limiter.h
 // after the class body; kept inline so the hot path is unchanged.
 
+#include "common/logging/log_meter.h"
 #include "hook/pacing/fps_limiter.h"
 
 inline void FpsLimiter::Apply(bool allowPostPresentReflexCadence, ce::fps_limiter_policy::PresentSite site) {
@@ -266,7 +267,8 @@ inline void FpsLimiter::Apply(bool allowPostPresentReflexCadence, ce::fps_limite
     // interval), instead of letting the later present skip the wait and reach
     // the swapchain unpaced. The legacy try-lock path keeps its non-blocking
     // behavior for call sites whose second call is a duplicate of the same
-    // frame (DXVK Present+PresentEx).
+    // frame (DXVK Present+PresentEx). A swapchain acquire is never such a
+    // call site - one acquire is one frame - so it takes the strict path.
     const bool strictGrid = ce::fps_limiter_policy::ShouldGateEveryApplyOnCadenceGrid(site, fgActive);
     const bool useDuplicateWindow = ce::fps_limiter_policy::ShouldUseDuplicatePresentWindow(site, fgActive);
     std::unique_lock<std::mutex> cadenceLock(cadenceMutex_, std::defer_lock);
@@ -298,7 +300,8 @@ inline void FpsLimiter::Apply(bool allowPostPresentReflexCadence, ce::fps_limite
     // arrives within ~1ms. Skip if called within 2ms of the previous return.
     // BUT: when the FPS limiter is active and ALLOW_TEARING disables vsync,
     // frames arrive very fast (1-2ms) and dedup would skip legitimate frames.
-    // Only apply dedup when the limiter is NOT active.
+    // Only apply dedup when the limiter is NOT active. Neither dedup path is
+    // reachable from a swapchain acquire: see ShouldUseDuplicatePresentWindow.
     if (!isActivelyLimiting_.load(std::memory_order_relaxed) && useDuplicateWindow) {
         const int64_t kDedupTicks = qpcFrequency / 500;  // 2ms
         if (lastApplyReturnQpc != 0 && (nowQpc.QuadPart - lastApplyReturnQpc) < kDedupTicks) {
@@ -707,6 +710,14 @@ inline void FpsLimiter::Apply(bool allowPostPresentReflexCadence, ce::fps_limite
         presentTargetFps = effectiveTargetFps;
 
     const bool localCadenceFirstFrame = localTargetTime_ == 0;
+    // The one remaining skip: a callback the call site can prove is a second
+    // entry for the frame the previous one already paced. It spends no cadence
+    // slot and never advances the cadence stats, so a site that cannot prove
+    // that lets the frame it carried through unpaced while its own instFps still
+    // reads the target - HotS + DXVK presented 142.84 fps against a 140 cap with
+    // instFps=140.0, one skipped slot per 35 paced frames. Only a
+    // duplicate-capable site may reach this block at all (see
+    // ShouldUseDuplicatePresentWindow).
     if (!usingCaptureSync && !localCadenceFirstFrame && lastApplyReturnQpc != 0 && useDuplicateWindow) {
         LARGE_INTEGER activeDedupQpc;
         activeDedupQpc.QuadPart = ReadClock();
@@ -730,13 +741,22 @@ inline void FpsLimiter::Apply(bool allowPostPresentReflexCadence, ce::fps_limite
             lastActualWaitUs_ = 0;
             const int64_t sinceReturnUs = (sinceReturnTicks * 1000000) / qpcFrequency;
             const int64_t activeDedupUs = (activeDedupTicks * 1000000) / qpcFrequency;
-            if (applyActiveDedupCount_ <= 12 || (applyActiveDedupCount_ % 600) == 0) {
+            // Rate-limited to the first few and then a heartbeat: a line per skip
+            // would cost more than the 2ms window it reports. The site is the
+            // signal - a skip at a site whose callbacks are unique per frame is
+            // an unpaced frame, an invariant violation and never a duplicate.
+            if (ce::log_meter::ShouldLogCadence(applyActiveDedupCount_, 8, 1024)) {
                 TraceLog(
                     "Apply: ACTIVE dedup sync=%s mode=%u configured=%u target=%d effective=%d "
                     "sinceReturnUs=%lld thresholdUs=%lld activeDedup=%u inactiveDedup=%u site=%u",
                     usingCaptureSync ? "capture" : "general", effectiveMode, configuredMode, targetFps,
                     effectiveTargetFps, sinceReturnUs, activeDedupUs, applyActiveDedupCount_, applyDedupCount_,
                     static_cast<unsigned>(site));
+                HookLog(
+                    "FPS Limiter: duplicate window passed a callback unpaced (site=%u, sync=%s, target=%d, "
+                    "effective=%d, sinceReturnUs=%lld, windowUs=%lld, activeDedup=%u, inactiveDedup=%u)",
+                    static_cast<unsigned>(site), usingCaptureSync ? "capture" : "general", targetFps,
+                    effectiveTargetFps, sinceReturnUs, activeDedupUs, applyActiveDedupCount_, applyDedupCount_);
             }
             return;
         }
