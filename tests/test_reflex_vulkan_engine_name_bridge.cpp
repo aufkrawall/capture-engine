@@ -102,9 +102,11 @@ TEST(ReflexVulkanEngineNameBridge, TheHookExportsTheSinkAndPullsTheNameBeforeItD
     const std::string init = ReadProjectSource("hook/pacing/reflex_limiter_detail/nvapi_hooks.h");
     const std::string pull =
         ReadProjectSource("hook/pacing/reflex_limiter_detail/vulkan_layer_engine_name.h");
+    const std::string limiterHeader = ReadProjectSource("hook/pacing/reflex_limiter.h");
     ASSERT_FALSE(bootstrap.empty());
     ASSERT_FALSE(init.empty());
     ASSERT_FALSE(pull.empty());
+    ASSERT_FALSE(limiterHeader.empty());
 
     EXPECT_NE(bootstrap.find("extern \"C\" __declspec(dllexport) void "
                              "CEHookNoteVulkanApplicationEngineName(const char* engineName)"),
@@ -120,6 +122,20 @@ TEST(ReflexVulkanEngineNameBridge, TheHookExportsTheSinkAndPullsTheNameBeforeItD
     EXPECT_LT(query, defer) << "asked before the deferral, or a Vulkan-native process never answers";
     EXPECT_NE(init.find("NoteVulkanInstanceEngineName(engineName)"), std::string::npos)
         << "an answered name goes through the same sink the layer's push uses";
+
+    // The second moment that can ask. Init() runs once in a process that presents on Vulkan - when
+    // nvapi64.dll loads - so an instance created after that leaves it unanswered; the request that
+    // arrives later has to consult the name again before it gives up for the session.
+    const size_t request =
+        limiterHeader.find("inline void ReflexLimiter::EnsureNvApiQueryInterfaceInterception()");
+    ASSERT_NE(request, std::string::npos);
+    const std::string requestBody = limiterHeader.substr(request);
+    const size_t askedAgain = requestBody.find("TryResolveImplementationFromVulkanLayer();");
+    const size_t installed = requestBody.find("InstallQueryInterfaceInterceptionIfWanted();");
+    ASSERT_NE(askedAgain, std::string::npos)
+        << "the interception request has to ask the layer too, or a name that arrived after Init() never serves it";
+    ASSERT_NE(installed, std::string::npos);
+    EXPECT_LT(askedAgain, installed) << "the answer has to exist before the install is attempted";
 
     // The layer is the provider of that export: resolving it there would be asking itself.
     EXPECT_NE(pull.find("#if !defined(VK_LAYER_CE_OVERLAY)"), std::string::npos)
