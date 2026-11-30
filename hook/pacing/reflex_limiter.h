@@ -20,6 +20,11 @@
 //   streamline_hook.cpp. Direct NvAPI SetSleepMode/Sleep detours remain
 //   available but are not installed by default, because returning wrapper
 //   pointers or patching NvAPI prologues can trip integrity checks.
+//
+// Translation Wrapper Gate:
+//   A process whose d3d11.dll is DXVK's wrapper has no NVIDIA D3D11 device
+//   behind our Present hooks, so no NvAPI D3D entry point can pace it. Once
+//   SuppressForTranslationWrapper runs, every path below stays inert there.
 
 // clang-format off
 #include <windows.h>
@@ -50,6 +55,20 @@
 #define REFLEX_IAT_HOOK_AVAILABLE 0
 #endif
 
+// Per-DLL probe for a D3D->Vulkan translation wrapper (see
+// TranslationWrapperBlocksNativePacing). The hook DLL already answers it in
+// hook/runtime/main.cpp, so only that function is declared here: including
+// hook/runtime/main_internal.h would pull the whole hook DLL runtime into the
+// Vulkan layer and the tests, which compile this header too. The layer answers
+// the same question in vulkan_layer_internal.h at its own present boundary, and
+// unit tests drive the gate explicitly.
+#if defined(BUILDING_CAPTURE_HOOK) && !defined(VK_LAYER_CE_OVERLAY) && !defined(CE_UNIT_TESTS)
+bool IsDXVKD3D11WrapperLoaded();
+#define REFLEX_WRAPPER_PROBE_AVAILABLE 1
+#else
+#define REFLEX_WRAPPER_PROBE_AVAILABLE 0
+#endif
+
 class ReflexLimiter {
 public:
     // Resolve NvAPI function pointers from nvapi64.dll.
@@ -60,6 +79,12 @@ public:
     // Provide the D3D device from our Present hooks. Must be called before
     // PushFpsLimit() can work. Safe to call repeatedly (stores latest).
     void SetDevice(IUnknown* device) {
+        if (TranslationWrapperBlocksNativePacing()) {
+            // Never keep a device a translation wrapper handed us: HasDevice()
+            // gates the native push/pull paths, and none of them may run here.
+            lastDevice_ = nullptr;
+            return;
+        }
         if (device && lastDevice_ != device) {
             lastPushedIntervalUs_.store(UINT32_MAX, std::memory_order_release);
             manualRearmBeforeNextPush_.store(true, std::memory_order_release);
@@ -242,6 +267,25 @@ public:
         return directSetSleepModeHooked_ || directSleepHooked_ || directQueryInterfaceHooked_;
     }
 
+    // A D3D->Vulkan translation wrapper (DXVK's d3d11.dll) is the process's D3D
+    // implementation, so the devices our Present hooks see are not NVIDIA D3D11
+    // devices: NvAPI_D3D_SetSleepMode/Sleep and the nvapi_QueryInterface wrappers
+    // can pace nothing there, and resolving nvapi64.dll after startup in such a
+    // process is what ran next to the game's repeating 0xC0000420 assertion storm
+    // (session 20261026, Heroes of the Storm on DXVK d3d11/dxgi). Setting the gate
+    // makes every Reflex entry point inert for the rest of the process: no NvAPI
+    // resolve, no nvapi_QueryInterface hook, no Init(), no PushFpsLimit(), no
+    // Sleep(). Sticky, also across Shutdown(): a wrapper does not stop being one.
+    void SuppressForTranslationWrapper(const char* wrapperName);
+
+    bool IsTranslationWrapperSuppressed() const {
+        return translationWrapperSuppressed_.load(std::memory_order_acquire);
+    }
+
+    // The single gate check every Reflex entry point runs. Cheap (one atomic load)
+    // unless the wrapper question is still open, which it asks once per process.
+    bool TranslationWrapperBlocksNativePacing();
+
     void SetManualLimiterConfiguredOrActive(bool configured);
     bool IsManualLimiterConfiguredOrActive() const;
     void EnsureGameOwnedReflexHooks();
@@ -261,6 +305,13 @@ public:
         lastDevice_ = device;
         available_.store(setSleepMode != nullptr, std::memory_order_release);
         inited_.store(setSleepMode != nullptr, std::memory_order_release);
+    }
+
+    // The gate is process-lifetime by design, so a suite that proves both sides
+    // needs one seam that reopens it. Never reachable in a product build.
+    void TestClearTranslationWrapperSuppressionForUnitTest() {
+        translationWrapperSuppressed_.store(false, std::memory_order_release);
+        translationWrapperProbeEvaluated_.store(false, std::memory_order_release);
     }
 #endif
 
@@ -365,6 +416,9 @@ private:
     PFN_NvAPI_D3D_Sleep origSleep_ = nullptr;
     std::atomic<bool> manualLimiterConfiguredOrActive_{false};
     std::atomic<bool> manualRearmBeforeNextPush_{false};
+    std::atomic<bool> translationWrapperSuppressed_{false};
+    // Only the hook DLL asks its runtime; the layer and the tests hand the fact in.
+    [[maybe_unused]] std::atomic<bool> translationWrapperProbeEvaluated_{false};
     std::atomic<uint32_t> targetIntervalUs_{0};
     std::atomic<ULONGLONG> lastNativePacingSignalTick_{0};
     std::atomic<ULONGLONG> lastGameSleepTick_{0};
@@ -451,12 +505,18 @@ inline bool ReflexLimiter::IsManualLimiterConfiguredOrActive() const {
 
 inline void ReflexLimiter::EnsureNvApiQueryInterfaceInterception() {
 #if REFLEX_IAT_HOOK_AVAILABLE
+    if (TranslationWrapperBlocksNativePacing()) {
+        return;
+    }
     RegisterQueryInterfaceHook();
 #endif
 }
 
 inline void ReflexLimiter::EnsureGameOwnedReflexHooks() {
 #if REFLEX_IAT_HOOK_AVAILABLE
+    if (TranslationWrapperBlocksNativePacing()) {
+        return;
+    }
     if (IsManualLimiterConfiguredOrActive()) {
         RegisterQueryInterfaceHook();
         if (origQueryInterface_ && !directQueryInterfaceHooked_) {

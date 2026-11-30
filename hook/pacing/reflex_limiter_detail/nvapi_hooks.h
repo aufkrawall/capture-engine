@@ -6,6 +6,12 @@
 #include "hook/pacing/reflex_limiter.h"
 
 inline bool ReflexLimiter::Init() {
+    // A translation wrapper process has no NVIDIA D3D11 device to resolve or
+    // wrap for: the gate settles that before nvapi64.dll is even looked at.
+    if (TranslationWrapperBlocksNativePacing()) {
+        return false;
+    }
+
     // If already successfully initialized, return cached result
     if (available_.load(std::memory_order_acquire))
         return true;
@@ -98,6 +104,11 @@ inline void ReflexLimiter::EnsureNvAPIHooksInstalled() {
     (void)realSleepForHook_;
     return;
 #else
+    // Patching NvAPI prologues is exactly the work a translation wrapper process
+    // must never see; the gate keeps it out before the first target is set.
+    if (TranslationWrapperBlocksNativePacing()) {
+        return;
+    }
     // This method is intentionally not called by the default CE-owned Reflex
     // limiter path. It remains available for direct NvAPI native-call
     // diagnostics, but installing it patches nvapi64.dll code bytes and can
@@ -170,6 +181,11 @@ inline NvAPI_Status ReflexLimiter::InterceptSetSleepMode(IUnknown* pDev, NV_SET_
     auto forwardSetSleepMode = GetForwardSetSleepMode();
     if (!forwardSetSleepMode || !pParams)
         return NVAPI_ERROR;
+
+    // Gated: hand the game's own call through untouched instead of overriding its
+    // interval from a device that cannot be paced.
+    if (TranslationWrapperBlocksNativePacing())
+        return forwardSetSleepMode(pDev, pParams);
 
     // Diagnostic: detect struct version mismatches early
     if (pParams->version != NV_SET_SLEEP_MODE_PARAMS_VER) {

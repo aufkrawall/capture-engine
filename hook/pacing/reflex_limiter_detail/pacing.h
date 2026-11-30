@@ -6,7 +6,53 @@
 #include "hook/pacing/reflex_limiter.h"
 #include "hook/runtime/hook_clock.h"
 
+inline bool ReflexLimiter::TranslationWrapperBlocksNativePacing() {
+    if (translationWrapperSuppressed_.load(std::memory_order_acquire)) {
+        return true;
+    }
+#if REFLEX_WRAPPER_PROBE_AVAILABLE
+    // The question is asked once per process and by the first entry point that
+    // reaches Reflex, which is the FPS limiter's Init() with the application's
+    // D3D implementation already mapped. Every later call is one atomic load.
+    if (!translationWrapperProbeEvaluated_.exchange(true, std::memory_order_acq_rel) &&
+        IsDXVKD3D11WrapperLoaded()) {
+        SuppressForTranslationWrapper("DXVK d3d11.dll");
+        return true;
+    }
+#endif
+    return false;
+}
+
+inline void ReflexLimiter::SuppressForTranslationWrapper(const char* wrapperName) {
+    if (translationWrapperSuppressed_.exchange(true, std::memory_order_acq_rel)) {
+        return;
+    }
+
+    // Nothing this limiter armed may outlive the gate: no target, no device, no
+    // pushed interval, no pending rearm, no hybrid spin. Whatever the game itself
+    // configured stays with the game. Availability drops too, so the FPS limiter
+    // stops selecting native pacing and falls back to its own timer.
+    available_.store(false, std::memory_order_release);
+    targetIntervalUs_.store(0, std::memory_order_release);
+    pushSucceeded_.store(false, std::memory_order_release);
+    sleepSucceeded_.store(false, std::memory_order_release);
+    manualLimiterConfiguredOrActive_.store(false, std::memory_order_release);
+    manualRearmBeforeNextPush_.store(false, std::memory_order_release);
+    lastPushedIntervalUs_.store(UINT32_MAX, std::memory_order_release);
+    hasLastSleepModeParams_.store(false, std::memory_order_release);
+    lastDevice_ = nullptr;
+    DisableHybridPacing();
+
+    HookLogImportant(
+        "ReflexLimiter: Suppressed for %s: a translation wrapper has no NVIDIA D3D11 device, so no nvapi64 "
+        "resolve, no nvapi_QueryInterface hook, no FPS-limit push and no NvAPI sleep in this process",
+        wrapperName && wrapperName[0] ? wrapperName : "a D3D->Vulkan wrapper");
+}
+
 inline void ReflexLimiter::SetTargetFps(int fps) {
+    if (TranslationWrapperBlocksNativePacing()) {
+        return;
+    }
     const uint32_t oldInterval = targetIntervalUs_.load(std::memory_order_acquire);
     uint32_t newInterval = 0;
     if (fps <= 0) {
@@ -89,6 +135,9 @@ inline void ReflexLimiter::ApplyHybridPacingBeforeNativeSleep() {
 }
 
 inline bool ReflexLimiter::ClearFpsLimit() {
+    if (TranslationWrapperBlocksNativePacing()) {
+        return false;
+    }
     auto forwardSetSleepMode = GetForwardSetSleepMode();
     if (!forwardSetSleepMode || !lastDevice_) {
         if (pushSucceeded_.exchange(false, std::memory_order_acq_rel)) {
@@ -118,6 +167,10 @@ inline bool ReflexLimiter::ClearFpsLimit() {
 }
 
 inline bool ReflexLimiter::PushFpsLimit() {
+    if (TranslationWrapperBlocksNativePacing()) {
+        pushSucceeded_.store(false, std::memory_order_release);
+        return false;
+    }
     auto forwardSetSleepMode = GetForwardSetSleepMode();
     if (!forwardSetSleepMode || !lastDevice_) {
         if (!loggedMissingDevice_) {
@@ -181,6 +234,10 @@ inline bool ReflexLimiter::PushFpsLimit() {
 }
 
 inline bool ReflexLimiter::Sleep() {
+    if (TranslationWrapperBlocksNativePacing()) {
+        sleepSucceeded_.store(false, std::memory_order_release);
+        return false;
+    }
     auto forwardSleep = GetForwardSleep();
     if (!forwardSleep || !lastDevice_) {
         if (!loggedMissingSleepDevice_) {
