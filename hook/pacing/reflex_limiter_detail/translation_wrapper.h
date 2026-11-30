@@ -238,30 +238,56 @@ inline bool IsReadableRange(const void* address, size_t size) {
     return end >= start && end <= regionEnd;
 }
 
-// A COM object's first word is its vtable. Read defensively: callers hand over whatever the
+// A COM object's first word is its function table. Read defensively: callers hand over whatever the
 // graphics hook has, and tests hand over opaque values.
-inline bool TryReadComVtableEntry(IUnknown* device, void** firstEntry) {
-    if (!firstEntry) {
+inline bool TryReadComVtable(IUnknown* device, void* const** vtable) {
+    if (!vtable) {
         return false;
     }
-    *firstEntry = nullptr;
+    *vtable = nullptr;
     if (!IsReadableRange(device, sizeof(void*))) {
         return false;
     }
 
-    void* const* vtable = nullptr;
-    std::memcpy(&vtable, device, sizeof(vtable));
-    if (!vtable || !IsReadableRange(vtable, sizeof(void*))) {
+    void* const* table = nullptr;
+    std::memcpy(&table, device, sizeof(table));
+    if (!table || !IsReadableRange(table, sizeof(void*))) {
         return false;
     }
+    *vtable = table;
+    return true;
+}
 
+// The first entry of a readable table, null when it cannot be read or is empty.
+inline const void* FirstTableEntry(void* const* vtable) {
+    if (!vtable || !IsReadableRange(vtable, sizeof(void*))) {
+        return nullptr;
+    }
     void* entry = nullptr;
     std::memcpy(&entry, vtable, sizeof(entry));
-    if (!entry) {
-        return false;
+    return entry;
+}
+
+// A code address in this module. CE's own vtable hooks resolve here - InstallD3D11IdentityQueryHook
+// replaces slot 0 in place on every device and context it hooks - so a table entry that points here
+// describes CE's detour, never the object's implementation.
+inline void OwnModuleCodeMarker() {}
+
+inline HMODULE ModuleOfAddress(const void* address) {
+    HMODULE module = nullptr;
+    if (!address) {
+        return nullptr;
     }
-    *firstEntry = entry;
-    return true;
+    if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                            reinterpret_cast<LPCSTR>(address), &module)) {
+        return nullptr;
+    }
+    return module;
+}
+
+inline HMODULE OwnModule() {
+    static HMODULE cached = ModuleOfAddress(reinterpret_cast<const void*>(&OwnModuleCodeMarker));
+    return cached;
 }
 
 // The module that implements this device, i.e. the D3D runtime or the replacement behind it.
@@ -273,15 +299,29 @@ inline bool TryGetImplementationModulePath(IUnknown* device, char* path, size_t 
     }
     path[0] = '\0';
 
-    void* entry = nullptr;
-    if (!TryReadComVtableEntry(device, &entry)) {
+    void* const* vtable = nullptr;
+    if (!TryReadComVtable(device, &vtable)) {
         return false;
     }
 
-    HMODULE module = nullptr;
-    if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                            reinterpret_cast<LPCSTR>(entry), &module) ||
-        !module) {
+    // The table's own address names the module that implements the object, and it keeps naming it
+    // after a slot hook: a vtable hook overwrites an entry in place and leaves the array where the
+    // implementation put it. Resolving the first entry instead reads whatever a hook installed -
+    // CE's own detour, since InstallD3D11IdentityQueryHook runs on every device this process hooks -
+    // and CE's DLL is not a d3d11.dll, so every implementation behind it would answer "native",
+    // which is the one answer that must never be reached by accident.
+    HMODULE module = ModuleOfAddress(vtable);
+    if (!module) {
+        // A table that is not image memory - another tool copied it into its own heap - has no image
+        // to be named by, so its first entry is the only evidence left. An entry in this module is
+        // CE's own detour, or CE's dispatch table behind an adopted context: it says what CE
+        // installed, never what implements the object, so it is no answer at all.
+        const HMODULE entryModule = ModuleOfAddress(FirstTableEntry(vtable));
+        if (entryModule && entryModule != OwnModule()) {
+            module = entryModule;
+        }
+    }
+    if (!module) {
         return false;
     }
 
