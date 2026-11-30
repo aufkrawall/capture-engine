@@ -484,10 +484,10 @@ Measured volume and the families fixed on 2026-10-02 are in `refactor-roadmap.md
     (`ce::crash_dump_policy::ClassifyFirstChanceException`). A first-chance exception is not a crash: Mono
     (Unity) and the JVM turn access violations into null checks and safepoints, emulators map memory through
     them, .NET and LuaJIT raise error-severity codes for every managed/script exception. Inherently fatal
-    codes (stack overflow, fail-fast/GS, heap corruption, fatal user callback, assertion failure) and
-    undebugged hardware faults inside the module hosting CE's handler dump immediately. The latter covers
-    access violations, in-page errors, illegal/privileged instructions and integer divide-by-zero; the
-    immutable module range is cached before VEH registration, with no loader walk on the exception path. CE
+    codes (`IsInherentlyFatalExceptionCode`: stack overflow, fail-fast/GS, heap corruption, fatal user
+    callback) and undebugged hardware faults inside the module hosting CE's handler dump immediately. The
+    latter covers access violations, in-page errors, illegal/privileged instructions and integer divide-by-zero;
+    the immutable module range is cached before VEH registration, with no loader walk on the exception path. CE
     does not use those faults as control flow. A game can consume a CE fault in its own SEH handler and then
     hang or exit cleanly, so waiting for an unhandled filter, crash exit or foreground freeze loses the dump
     (Witcher 3/ReShade startup, 20261009_093652). Foreign hardware faults retain record-only handling, UE5
@@ -505,6 +505,20 @@ Measured volume and the families fixed on 2026-10-02 are in `refactor-roadmap.md
     record alone cannot prove an ordinary non-zero exit is crash-associated after handled SEH unwind. Wukong `20260817_052857` is the older regression (RPC_S_CALL_CANCELLED
     dumped twice); the 2026-09-23 audit is the newer one (each handled AV cost a dump stall, the dump budget
     and three crash.log writes). The duplicate last-position registration is gone.
+  - **`STATUS_ASSERTION_FAILURE` (`0xC0000420`) is recorded, not dumped: an assertion is control flow for its
+    raiser.** It left `IsInherentlyFatalExceptionCode` for the reason the `STATUS_BREAKPOINT` case above already
+    carries - a title that handles its own assertion keeps running past it, so an immediate dump buys a
+    process-wide stall and latches `g_DumpSuccessfullyWritten`, and the real crash gets no dump at all.
+    `ClassifyFirstChanceException` now answers `kRecordFault` (error severity, customer bit clear). Reference
+    case: HotS under DXVK, session `logs/20261130_140011` (`C:\Program Files\Capture Engine\logs\20261130_140011`),
+    build 0.1.7550 - 339 records of the same `0xC0000420` at `HeroesOfTheStorm_x64.exe+0x137A983` on
+    `Play Main Thread` between 14:00:41.933 and 14:01:56.052. Under the old policy the first one dumped
+    (`MiniDumpWriteDump` 14:00:41.937 to 14:00:42.126, ~190 ms of in-process stall, then `EXCEPTION_CONTINUE_SEARCH`
+    and that thread ran on) and the other 338 logged only
+    `Dump already successfully written by previous handler, skipping`. `tests/test_crash_dump_policy.cpp` owns the
+    expectation. An escaped assertion still dumps: the unhandled filter re-enters with `forceDump`, the termination
+    hooks dump a termination inside its dispatch, and WER LocalDumps adoption covers a route that bypasses every
+    in-process hook.
   - External-helper dumps carry the exception stream: `ExternalDumpException` passes the EXCEPTION_POINTERS address and thread id, and the x64 helper writes them with `ClientPointers=TRUE` (same-bitness targets only; `WriteSupplementalCrashDump` retries without the stream if dbghelp cannot read it). Freeze dumps prefer the helper whenever it is registered (`ShouldPreferExternalFreezeDumpHelper`).
   - `RegisterWithWER` ORs its bits into the host's existing error mode and WER flags instead of replacing them.
   - With a foreign overlay loaded the worker captures through the external helper first and refuses the in-process fallback entirely (`ShouldPreferExternalCrashDumpHelper` + the existing `ShouldUseInProcessMiniDumpFallbackAfterExternalHelperFailure`). dbghelp reads every module's version resource through the overlay's loader/version hooks while all other threads stay suspended; the same session measured 61.6 s per `MiniDumpNormal`. The hook publishes the helper and the overlay predicate through `RegisterCrashDumpEnvironmentHooks` before `InstallCrashHandler`; nothing registered keeps the plain in-process path (captureengine's own processes).

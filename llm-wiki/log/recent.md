@@ -1,5 +1,28 @@
 # llm-wiki Log
 
+### 2026-11-30 - `0xC0000420` is recorded, not dumped
+
+- Recorded the dump-policy invariant in `regression-testing-and-logging.md`: `0xC0000420` left
+  `IsInherentlyFatalExceptionCode`, so `ClassifyFirstChanceException` records it (`kRecordFault`) instead of dumping
+  it - an assertion is control flow for its raiser, the same reasoning as the `STATUS_BREAKPOINT` precedent, and
+  dumping one latched `g_DumpSuccessfullyWritten`. Reference case HotS under DXVK, session `logs/20261130_140011`
+  (build 0.1.7550): 339 records of the same assertion at one address in the game's own image, and under the old
+  policy the first cost ~190 ms of `MiniDumpWriteDump` (14:00:41.937 - 14:00:42.126) and spent the process's single
+  dump budget, while the other 338 logged only `Dump already successfully written by previous handler, skipping`.
+- Not verified here: the source edit that removes the code from `IsInherentlyFatalExceptionCode` and its
+  `tests/test_crash_dump_policy.cpp` case belong to another unit, and this documentation unit read neither.
+
+### 2026-11-30 - HotS's repeated assertion is not a Reflex/NVAPI symptom
+
+- Corrected a wrong causal claim in `frame-pacing-and-limiter.md`: session 20261026's late `nvapi64.dll` resolve next
+  to repeated `0xC0000420` had read as NVIDIA Reflex/NVAPI initialisation causing HotS's assertion. Session
+  `20261130_140011` (build 0.1.7550) refutes it - Reflex was already suppressed for that present path before the game
+  raised anything (`ReflexLimiter: Suppressed for DXVK`, `vulkan_layer.log` line 27, 14:00:20.463), its D3D-side
+  limiter only deferred resolution when `nvapi64.dll` loaded (`hook_debug.log` 14:00:37.560), and all 339 assertions
+  were recorded anyway, all at one address inside the game's own image (`+0x137A983`, `int 2Ch`), with no CE, DXVK or
+  D3D frame on the faulting stack. The page now states what is known and that it is unknown whether HotS raises the
+  same assertion without DXVK, or without CE injected at all.
+
 ### 2026-11-30 - Limiter diagnostics: paced vs skipped cadence slots (HotS/DXVK 140 configured, 142.84 presented)
 
 - Root cause, confirmed and recorded as an invariant in `frame-pacing-and-limiter.md` ("Queue-depth and limiter
