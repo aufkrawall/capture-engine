@@ -7,16 +7,25 @@
   7001 us) because the duplicate-present window skipped 17 of every 600 cadence slots (`applyActiveDedupCount_`,
   `apply.h:729`). A skipped callback runs no wait, so the grid advances only on paced callbacks while the skipped
   callback still forwards its Present. The limiter's own numbers could not show it: `instFps` divides by
-  `now - lastApplyEntryQpc_` and `avgFps` by `now - localStatsIntervalStart_`, both written only on the paced path
-  (`frame_pacing.h:126,130,161,174`). 17/600 = 2.83%; zero-cost bound 140 x 600/583 = 144.1 fps, measured 99.1% of
-  it (~12 of the 17 skipped callbacks reached the screen, ~5 were coalesced). The presented rate is the presentation
-  meter's: `[Overlay] Pacing health: source=presentation` (`overlay_adapter_render_frame.cpp:124`).
-- The 120-frame line in `fps_limiter_trace.log` and its short `hook_debug.log` form now end
-  `pacing=skipped:17/600 impliedMaxFps=144 [UNPACED]` - `pacing=skipped:<skipped>/<slots>`, then
-  `impliedMaxFps=<target * slots / paced>` when anything was skipped, and `pacing=skipped:0/<paced>` with no tag
-  when nothing was (`cadence_diagnostics.h:43-54`, emitted at `:63` and `:76`). Integer formatting, once per 120
-  frames, no per-frame work; `applyActiveDedupCount_` accumulates over the process while `cadence.frameCount`
-  restarts with the cadence, so the share can only be biased high.
+  `now - lastApplyEntryQpc_` and `avgFps` by `now - localStatsIntervalStart_`, both of which advance only on the paced
+  path (`frame_pacing.h:126,130,161,174`) and are zeroed by Apply's transition resets (`apply.h:152-165,387-399`).
+  17/600 = 2.83%; zero-cost bound 140 x 600/583 = 144.1 fps, measured 99.1% of it (~12 of the 17 skipped callbacks
+  reached the screen, ~5 were coalesced). The presented rate is the presentation meter's:
+  `[Overlay] Pacing health: source=presentation` (`overlay_adapter_render_frame.cpp:124`).
+- The 120-frame line in `fps_limiter_trace.log` and its short `hook_debug.log` form now report it per window, ahead
+  of the wake/stamp blobs (TraceLog formats into `sizeof(buf) - 32` and drops the tail silently), e.g.
+  `pacing=paced:120 dedupSkipped:3 impliedMaxFps=144 [DEDUP ESCAPE]`, or `pacing=paced:120 dedupSkipped:0` when
+  nothing escaped (`cadence_diagnostics.h`). Integer formatting, once per 120 frames, no per-frame work. Base
+  cadence only: at a scaled FG grid one paced callback covers `scale` outputs, so the line prints `scale=<n>`
+  instead of a rate, `epoch=first` in a cadence's first window (a restart zeroes the paced count but not the escape
+  counter), and a lock-contention escape is reported by the boundary-admission line instead.
+- The escape count must be a delta: `applyActiveDedupCount_` is process-cumulative and survives the cap/mode reloads
+  that zero `localFrameCount_` (`apply.h:152-165,387-399`, `lifecycle.h:130`), so the first shape of this line -
+  cumulative escapes against the cumulative paced count - reported a session's ~2400 escapes against 120 paced frames
+  after a cap change and never healed. It now diffs against `statsSnapshotActiveDedup_`, latched per emission like the
+  `statsSnapshot*` fields, while the paced side is the emit gate's fixed 120. A window a restart splits would compare
+  the new cadence's 120 paced frames against a delta that still holds the previous one's tail, so a cadence's first
+  window reports its counts as `epoch=first` and no rate.
 - An intended-vs-effective divergence line is not possible in `ce::pacing_health`: the module is a sample ring plus
   a pure classifier with no emitter and no timer (`pacing_health_telemetry.{h,cpp}`), so that line needs a home
   beside the `Pacing health` emitter instead.
