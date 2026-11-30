@@ -54,6 +54,15 @@ inline void ReflexLimiter::NoteVulkanInstanceEngineName(const char* engineName) 
         SuppressForTranslationWrapper(engineName);
         return;
     }
+    // A name nothing recognises is not proof that this process's Direct3D implementation is
+    // Microsoft's: a Direct3D game on DXVK can create a Vulkan instance of its own before DXVK
+    // creates the one that names itself. The permitting answer is the expensive direction - it
+    // installs the nvapi_QueryInterface patch, and an IAT patch cannot be taken back - so a
+    // replacement d3d11.dll that is already resident withholds it. The pull that runs later, when
+    // such a DLL has loaded, is where the answer is meant to come from.
+    if (ce::reflex_translation_wrapper::MapsReplacementD3D11Implementation()) {
+        return;
+    }
     // Any other name is a Vulkan-native application: nothing replaced this process's D3D11
     // implementation, so the fact can be answered without a device. This is the only hand-over a
     // process without a Direct3D present path ever makes, and serving it is what keeps the

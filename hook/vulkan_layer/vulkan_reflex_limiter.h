@@ -166,7 +166,13 @@ inline void PushApplicationEngineNameToHookDll(const char* engineName) {
 inline void NoteApplicationEngineNameForNativeLowLatency(const char* engineName) {
     g_ReflexLimiter.NoteVulkanInstanceEngineName(engineName);
     if (ce::vulkan_layer_engine_name::StoreApplicationEngineName(engineName)) {
-        ce::vulkan_layer_engine_name::PushApplicationEngineNameToHookDll(engineName);
+        // Only the forbidding direction is pushed. A native name must be *pulled*, because at
+        // vkCreateInstance this process may still load a replacement d3d11.dll - a Direct3D game on
+        // DXVK can create an instance of its own before DXVK creates the one that names itself - and
+        // the permitting answer is the one that installs an IAT patch nobody can take back.
+        if (ce::reflex_translation_wrapper::IsD3DToVulkanTranslationEngine(engineName)) {
+            ce::vulkan_layer_engine_name::PushApplicationEngineNameToHookDll(engineName);
+        }
     }
 }
 

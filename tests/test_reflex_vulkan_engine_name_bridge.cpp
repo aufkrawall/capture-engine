@@ -75,8 +75,23 @@ TEST(ReflexVulkanEngineNameBridge, TheLayerStoresAndPushesTheNameItReads) {
     EXPECT_NE(layer.find("GetProcAddress(hook, \"CEHookNoteVulkanApplicationEngineName\")"), std::string::npos)
         << "the push resolves the hook DLL's sink by name; the bare token also appears in a comment and in "
            "two log lines, so only the resolution itself proves the wiring";
+    // Only the forbidding direction may be pushed: at vkCreateInstance a replacement d3d11.dll may
+    // still be missing, so a native name has to be pulled later, when the hook DLL can tell.
+    EXPECT_NE(layer.find("if (ce::reflex_translation_wrapper::IsD3DToVulkanTranslationEngine(engineName)) {\n"
+                         "            ce::vulkan_layer_engine_name::PushApplicationEngineNameToHookDll(engineName)"),
+              std::string::npos)
+        << "the push sits inside the translation-name guard, or a native name escapes early";
     EXPECT_EQ(layer.find("LoadLibrary"), std::string::npos)
         << "the hook DLL is either resident or the name waits for its pull; nothing loads it";
+}
+
+// The guard the permitting answer now depends on. In this process d3d11.dll is the system's, so it
+// must answer "no replacement" - a guard that refused here would take native pacing away from every
+// native title - while a path it cannot read counts as a replacement, because that answer only ever
+// withholds a permission.
+TEST(ReflexVulkanEngineNameBridge, TheReplacementD3d11GuardOnlyRefusesWhatItCanSee) {
+    EXPECT_FALSE(ce::reflex_translation_wrapper::MapsReplacementD3D11Implementation())
+        << "the unit-test process loads the system's d3d11.dll, so no answer may be withheld";
 }
 
 // The other order: the instance already existed when the hook arrived. Init() runs from the

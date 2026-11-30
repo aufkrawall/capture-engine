@@ -152,6 +152,24 @@ inline bool ProcessPresentsThroughVulkan() {
     return GetModuleHandleW(L"vulkan-1.dll") != nullptr;
 }
 
+// Whether the d3d11.dll this process has loaded is someone else's. A Vulkan instance's engine name
+// is read before such a DLL may be resident - DXVK creates its instance when the game creates its
+// device - so a name nothing recognises cannot rule one out on its own; this is what a caller asks
+// before it turns that name into the permitting answer an installed IAT patch hangs on. A path that
+// cannot be read counts as a replacement: this answer only ever withholds a permission.
+inline bool MapsReplacementD3D11Implementation() {
+    HMODULE module = GetModuleHandleA("d3d11.dll");
+    if (!module) {
+        return false;
+    }
+    char loaded[MAX_PATH + 1] = {};
+    const DWORD length = GetModuleFileNameA(module, loaded, MAX_PATH);
+    if (length == 0 || length >= MAX_PATH) {
+        return true;
+    }
+    return ClassifySystemDirectory(loaded) == SystemDirectoryKind::kOutside;
+}
+
 // The decision for one implementation path. A path that cannot be read, a file that is not
 // a d3d11.dll and a d3d11.dll under the system directory are three different answers: the
 // first leaves the fact unknown, the other two are conclusive.
