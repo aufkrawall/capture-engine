@@ -362,14 +362,18 @@ inline PresentSite ResolveBypassedFinalOutputSite(bool callbackProvenRuntimeOutp
 
 // How many Apply() evaluations one game frame can produce at this site, i.e. what one game-owned Reflex
 // Sleep paces (IsEvaluationCoveredByGameSleep). A final-output boundary admits one output per
-// multiplier-sized group and a runtime-input site sees each rendered frame once. Every other site evaluates
-// each frame-generation output it carries: a runtime-output site paces every output, and the DXGI
-// application-present stream also carries the runtime's own Presents (see ShouldGateEveryApplyOnCadenceGrid);
-// on Talos's pre-FSR DLSS-G route every output is a standalone Streamline Present there.
+// multiplier-sized group, a runtime-input site sees each rendered frame once, and an acquire boundary
+// sees each game frame once too: a frame's generated outputs are presented on the present boundary, the
+// acquire that opened that frame is its only one, so crediting the multiplier there would let a single
+// game Sleep stand for evaluations that never happen. Every other site evaluates each frame-generation
+// output it carries: a runtime-output site paces every output, and the DXGI application-present stream
+// also carries the runtime's own Presents (see ShouldGateEveryApplyOnCadenceGrid); on Talos's pre-FSR
+// DLSS-G route every output is a standalone Streamline Present there.
 inline uint32_t ResolveEvaluationsPerGameFrame(PresentSite site, bool frameGenerationActive,
                                                int frameGenerationMultiplier) {
     if (!frameGenerationActive || site == PresentSite::kFinalOutputBoundary ||
-        site == PresentSite::kRuntimeInputPresent || site == PresentSite::kInterposerOutputPresent) {
+        site == PresentSite::kRuntimeInputPresent || site == PresentSite::kInterposerOutputPresent ||
+        site == PresentSite::kAcquireBoundary) {
         return 1;
     }
     return static_cast<uint32_t>(std::max(frameGenerationMultiplier, 1));

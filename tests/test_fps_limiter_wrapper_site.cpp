@@ -107,17 +107,19 @@ TEST(FpsLimiterWrapperSitePolicyTest, TheAcquireSiteFollowsTheBoundaryNotTheWrap
 
 // Every other contract the wrapper acquire had stays as it was: base-frame
 // cadence, no multiplier-sized output groups, no claim to be inject capture's
-// final output.
+// final output - and one evaluation per game frame, because an acquire sees a
+// frame exactly once however many outputs its generation presents.
 TEST(FpsLimiterWrapperSitePolicyTest, TheAcquireSiteKeepsTheWrapperSitesOtherContracts) {
     using ce::fps_limiter_policy::IsInjectCaptureFinalOutputForSite;
     using ce::fps_limiter_policy::ResolveEvaluationsPerGameFrame;
     using ce::fps_limiter_policy::ResolveLocalCadencePlan;
 
     for (const bool frameGenerationActive : {false, true}) {
-        EXPECT_EQ(ResolveEvaluationsPerGameFrame(kAcquireSite, frameGenerationActive, 4),
-                  ResolveEvaluationsPerGameFrame(PresentSite::kDuplicateProne, frameGenerationActive, 4));
-        EXPECT_EQ(IsInjectCaptureFinalOutputForSite(false, kAcquireSite),
-                  IsInjectCaptureFinalOutputForSite(false, PresentSite::kDuplicateProne));
+        // Unlike an output-group site, which is credited the whole multiplier
+        // because it really does carry each generated output, one game-owned
+        // Reflex Sleep covers exactly the one acquire of that game frame.
+        EXPECT_EQ(ResolveEvaluationsPerGameFrame(kAcquireSite, frameGenerationActive, 4), 1u);
+        EXPECT_FALSE(IsInjectCaptureFinalOutputForSite(false, kAcquireSite));
     }
     // 130 output cap under 3x generation: the acquire paces base frames at 43,
     // it never owns the groups the final-output boundary would.
