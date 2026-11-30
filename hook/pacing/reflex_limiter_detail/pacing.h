@@ -35,11 +35,19 @@ inline void ReflexLimiter::NoteD3D11ImplementationPath(const char* implementatio
 }
 
 inline void ReflexLimiter::NoteNativeImplementation(const char* evidence) {
+    const uint8_t wrapperFact = static_cast<uint8_t>(Implementation::kTranslationWrapper);
+    if (implementationFact_.load(std::memory_order_acquire) == wrapperFact) {
+        // Sticky: a replacement device in this process already forbade pacing, and the work it
+        // forbade cannot be taken back (see SuppressForTranslationWrapper). A later native
+        // device must not relax the fact, so it is never written here.
+        return;
+    }
     const auto previous = static_cast<Implementation>(implementationFact_.exchange(
         static_cast<uint8_t>(Implementation::kNative), std::memory_order_acq_rel));
     if (previous == Implementation::kTranslationWrapper) {
-        // Sticky: a replacement device in this process already forbade pacing, and the work
-        // it forbade cannot be taken back. See SuppressForTranslationWrapper.
+        // Lost the race to a replacement fact between the load above and the exchange: put the
+        // latch back so a concurrent suppression still wins.
+        implementationFact_.store(wrapperFact, std::memory_order_release);
         return;
     }
     if (previous == Implementation::kUnknown) {
