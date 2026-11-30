@@ -66,6 +66,30 @@ void ApplyFpsLimiterStage(IDXGISwapChain* pSwapChain, bool allowPostPresentRefle
     }
     const FpsLimiter::ScopedPreWaitSubmission submission({pSwapChain, &SubmitD3D1xRecordedWork});
     g_SharedFpsLimiter.SetIPCClient(g_IPC);
+    // The limiter holds no reference to the device it is given, and NvAPI_D3D_SetSleepMode/NvAPI_D3D_Sleep
+    // pace the device they are handed: it has to be the one that presents, not whichever device the game
+    // created last. The supply belongs here, on the stage every present that reaches the limiter runs,
+    // because the overlay draw that carried it before is reached only while CE's overlay is drawn - with
+    // the overlay hidden, or another overlay owning the Present, a Direct3D 11 game that never calls
+    // NvAPI_D3D_SetSleepMode itself got no CE-owned pacing at all.
+    //
+    // Asking the swapchain for an ID3D11Device is also what limits this to Direct3D 11. A Direct3D 12
+    // swapchain's device is its command queue and fails the query, so Direct3D 12 keeps the publication it
+    // makes where its device is created (hook/d3d12/dx12_hook_helpers.cpp), and a Direct3D 10 device
+    // cannot be handed over here at all - which it must not be, because NvAPI_D3D_SetSleepMode on one is
+    // not a valid call.
+    //
+    // One GetDevice per presented frame is a stored-pointer return inside the swapchain, not a driver
+    // round trip, and it is what keeps the device fresh rather than cached: a cached device still names
+    // the one of a swapchain the game has since recreated, and the limiter cannot tell.
+    if (pSwapChain) {
+        ID3D11Device* presentingDevice = nullptr;
+        if (SUCCEEDED(pSwapChain->GetDevice(IID_PPV_ARGS(&presentingDevice))) && presentingDevice) {
+            g_ReflexLimiter.SetDevice(presentingDevice);
+            // The limiter stores the pointer; the reference is ours only for the call that supplies it.
+            presentingDevice->Release();
+        }
+    }
     g_SharedFpsLimiter.Apply(allowPostPresentReflexCadence, site);
     ApplyPresentFrameLatencyOverrides(pSwapChain);
 }
