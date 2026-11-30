@@ -23,7 +23,11 @@
 // patch it installs cannot be taken back if the device later turns out to be a wrapper's.
 namespace {
 
-using ce::reflex_translation_wrapper::DecideDeviceImplementation;
+// The policy table below describes a process that presents through Vulkan, which is the case
+// the discriminator has to catch; DecideProxy below pins the other side of it.
+ce::reflex_translation_wrapper::ImplementationDecision Decide(const char* path) {
+    return ce::reflex_translation_wrapper::DecideDeviceImplementation(path, true);
+}
 using ce::reflex_translation_wrapper::ImplementationDecision;
 using ce::reflex_translation_wrapper::IsD3DToVulkanTranslationEngine;
 
@@ -133,33 +137,38 @@ protected:
 // name check, Microsoft's own d3d11.dll is never mistaken for one, and a probe that could
 // not answer stays "unresolved" instead of becoming an answer.
 TEST(ReflexTranslationWrapperPolicyTest, DeviceImplementationIsDecidedByModuleIdentity) {
-    EXPECT_EQ(DecideDeviceImplementation(SystemDllPath("d3d11.dll").c_str()), ImplementationDecision::kNative)
+    EXPECT_EQ(Decide(SystemDllPath("d3d11.dll").c_str()), ImplementationDecision::kNative)
         << "native Direct3D 11 runs on the system's own d3d11.dll";
-    EXPECT_EQ(DecideDeviceImplementation(SystemDllPath("D3D11.DLL").c_str()), ImplementationDecision::kNative)
+    EXPECT_EQ(Decide(SystemDllPath("D3D11.DLL").c_str()), ImplementationDecision::kNative)
         << "the file name is compared without case";
-    EXPECT_EQ(DecideDeviceImplementation(("\\\\?\\" + SystemDllPath("d3d11.dll")).c_str()),
+    EXPECT_EQ(Decide(("\\\\?\\" + SystemDllPath("d3d11.dll")).c_str()),
               ImplementationDecision::kNative)
         << "a verbatim path prefix must not turn the system directory into a replacement";
 
-    EXPECT_EQ(DecideDeviceImplementation(kReplacementD3D11Path), ImplementationDecision::kReplacementD3D11);
-    EXPECT_EQ(DecideDeviceImplementation("C:\\Games\\Title\\bin\\D3D11.DLL"),
+    EXPECT_EQ(Decide(kReplacementD3D11Path), ImplementationDecision::kReplacementD3D11);
+    EXPECT_EQ(Decide("C:\\Games\\Title\\bin\\D3D11.DLL"),
               ImplementationDecision::kReplacementD3D11);
-    EXPECT_EQ(DecideDeviceImplementation("C:/Games/Title/bin/d3d11.dll"), ImplementationDecision::kReplacementD3D11)
-        << "DXUP and DXVK ship their own d3d11.dll, wherever it sits";
-    EXPECT_EQ(DecideDeviceImplementation("C:\\Games\\system32\\d3d11.dll"), ImplementationDecision::kReplacementD3D11)
+    EXPECT_EQ(Decide("C:/Games/Title/bin/d3d11.dll"), ImplementationDecision::kReplacementD3D11)
+        << "a replacement d3d11.dll that presents through Vulkan is the fact we need";
+    EXPECT_EQ(Decide("C:\\Games\\system32\\d3d11.dll"), ImplementationDecision::kReplacementD3D11)
         << "a folder that merely shares the name is not the system directory";
 
-    EXPECT_EQ(DecideDeviceImplementation(SystemDllPath("dxgi.dll").c_str()), ImplementationDecision::kNative)
+    EXPECT_EQ(Decide(SystemDllPath("dxgi.dll").c_str()), ImplementationDecision::kNative)
         << "a ReShade-style DXGI proxy keeps its vtable entries in its own dxgi.dll";
-    EXPECT_EQ(DecideDeviceImplementation("C:\\Games\\Title\\bin\\dxgi.dll"), ImplementationDecision::kNative);
-    EXPECT_EQ(DecideDeviceImplementation(SystemDllPath("d3d12.dll").c_str()), ImplementationDecision::kNative)
+    EXPECT_EQ(Decide("C:\\Games\\Title\\bin\\dxgi.dll"), ImplementationDecision::kNative);
+    EXPECT_EQ(Decide(SystemDllPath("d3d12.dll").c_str()), ImplementationDecision::kNative)
         << "the D3D12 device path is not a D3D11 implementation";
-    EXPECT_EQ(DecideDeviceImplementation("C:\\Games\\Title\\D3D12Core.dll"), ImplementationDecision::kNative);
+    EXPECT_EQ(Decide("C:\\Games\\Title\\D3D12Core.dll"), ImplementationDecision::kNative);
 
-    EXPECT_EQ(DecideDeviceImplementation("C:\\Games\\Title\\bin\\d3d11.dll.bak"), ImplementationDecision::kNative)
+    EXPECT_EQ(Decide("C:\\Games\\Title\\bin\\d3d11.dll.bak"), ImplementationDecision::kNative)
         << "only a d3d11.dll can be a replacement D3D11 implementation";
-    EXPECT_EQ(DecideDeviceImplementation(nullptr), ImplementationDecision::kUnresolved);
-    EXPECT_EQ(DecideDeviceImplementation(""), ImplementationDecision::kUnresolved);
+    EXPECT_EQ(Decide(nullptr), ImplementationDecision::kUnresolved);
+    EXPECT_EQ(Decide(""), ImplementationDecision::kUnresolved);
+    // The discriminator: a d3d11.dll outside System32 that does NOT present through Vulkan is a
+    // proxy over the real driver (ReShade's d3d11 proxy mode), so it keeps native pacing.
+    EXPECT_EQ(ce::reflex_translation_wrapper::DecideDeviceImplementation(kReplacementD3D11Path, false),
+              ImplementationDecision::kNative)
+        << "a proxy over a real Direct3D 11 device must not suppress native low-latency";
 }
 
 // The Vulkan layer answers the same question from the engine name it reads at

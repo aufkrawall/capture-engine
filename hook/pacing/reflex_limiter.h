@@ -70,7 +70,11 @@ public:
     // all: what it needs to know is whose device this is, not what the process
     // happens to have mapped. See NoteDeviceImplementation.
     void SetDevice(IUnknown* device) {
-        if (device && device != lastDevice_) {
+        if (device && device != lastProbedDevice_) {
+            // Probe once per device, not once per suppressed present: the probe costs module and
+            // path syscalls, and a suppressed limiter holds no device, so keying the guard on
+            // lastDevice_ would re-probe every frame on exactly the wrapper path it protects.
+            lastProbedDevice_ = device;
             NoteDeviceImplementation(device);
         }
         if (IsTranslationWrapperSuppressed()) {
@@ -367,8 +371,10 @@ public:
 
     // The device route needs a device implemented by a replacement d3d11.dll, which
     // a test cannot load; this feeds the same sink with the path it would resolve.
+    // The policy cases describe a wrapper that translates to Vulkan; the proxy side of the
+    // discriminator is pinned in the policy test, which drives it directly.
     void TestNoteD3D11ImplementationPathForUnitTest(const char* implementationPath) {
-        NoteD3D11ImplementationPath(implementationPath);
+        NoteD3D11ImplementationPath(implementationPath, true);
     }
 #endif
 
@@ -448,7 +454,7 @@ private:
     // cannot resolve (an opaque handle, a module gone, a truncated path) leaves the fact
     // unknown so the next hand-over asks again: a failed probe is not an answer.
     void NoteDeviceImplementation(IUnknown* device);
-    void NoteD3D11ImplementationPath(const char* implementationPath);
+    void NoteD3D11ImplementationPath(const char* implementationPath, bool presentsThroughVulkan);
 
     // The one place a non-wrapper answer is published, with the deferred work that answer
     // unblocks (the NvAPI resolution and a QueryInterface interception that was requested
@@ -480,6 +486,16 @@ private:
     std::atomic<bool> sleepSucceeded_{false};
     std::atomic<bool> gameActivated_{false};  // True when game calls SetSleepMode with bLowLatencyMode=true
     IUnknown* lastDevice_ = nullptr;
+    // Init() retries before an unknown implementation is treated as native; every Direct3D path
+    // publishes its device at creation, so this only ever expires where no such device exists.
+    static constexpr uint32_t kDeferredResolutionBudget = 8;
+    // The device whose implementation was last probed. Separate from lastDevice_, which stays null
+    // for a replacement implementation: probing is once per device, pacing availability is not.
+    IUnknown* lastProbedDevice_ = nullptr;
+    // Init() calls that deferred because no device had reported its implementation yet. Bounded so
+    // a process that never hands one over (native Vulkan, Direct3D 9, OpenGL) still gets its
+    // interception served instead of deferring forever.
+    uint32_t deferredResolutionAttempts_ = 0;
     PFN_NvAPI_QueryInterface origQueryInterface_ = nullptr;
     PFN_NvAPI_D3D_SetSleepMode origSetSleepMode_ = nullptr;
     PFN_NvAPI_D3D_Sleep origSleep_ = nullptr;

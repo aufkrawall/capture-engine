@@ -14,11 +14,14 @@ inline void ReflexLimiter::NoteDeviceImplementation(IUnknown* device) {
         // No answer: leave the fact as it is and let the next hand-over ask again.
         return;
     }
-    NoteD3D11ImplementationPath(implementationPath);
+    NoteD3D11ImplementationPath(implementationPath,
+                                ce::reflex_translation_wrapper::ProcessPresentsThroughVulkan());
 }
 
-inline void ReflexLimiter::NoteD3D11ImplementationPath(const char* implementationPath) {
-    switch (ce::reflex_translation_wrapper::DecideDeviceImplementation(implementationPath)) {
+inline void ReflexLimiter::NoteD3D11ImplementationPath(const char* implementationPath,
+                                                      bool presentsThroughVulkan) {
+    switch (ce::reflex_translation_wrapper::DecideDeviceImplementation(implementationPath,
+                                                                      presentsThroughVulkan)) {
         case ce::reflex_translation_wrapper::ImplementationDecision::kReplacementD3D11:
             // Only a d3d11.dll from outside the system directory lands here. A native D3D12
             // device is implemented by the system's d3d12.dll or D3D12Core.dll, and a

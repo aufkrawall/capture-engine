@@ -144,10 +144,18 @@ inline SystemDirectoryKind ClassifySystemDirectory(const char* modulePath) {
                                                                   : SystemDirectoryKind::kOutside;
 }
 
+// Whether this process presents through Vulkan at all. The discriminator that makes a replacement
+// d3d11.dll the fact we need: a wrapper that translates to Vulkan cannot host a native NVIDIA
+// device, while a proxy that keeps Direct3D real (a d3d11.dll-shaped shim over the genuine driver)
+// has one and must keep its native low-latency pacing.
+inline bool ProcessPresentsThroughVulkan() {
+    return GetModuleHandleW(L"vulkan-1.dll") != nullptr;
+}
+
 // The decision for one implementation path. A path that cannot be read, a file that is not
 // a d3d11.dll and a d3d11.dll under the system directory are three different answers: the
 // first leaves the fact unknown, the other two are conclusive.
-inline ImplementationDecision DecideDeviceImplementation(const char* modulePath) {
+inline ImplementationDecision DecideDeviceImplementation(const char* modulePath, bool presentsThroughVulkan) {
     const char* normalized = NormalizedModulePath(modulePath);
     const char* fileName = FileNameOfPath(normalized);
     if (!fileName || !fileName[0]) {
@@ -162,7 +170,10 @@ inline ImplementationDecision DecideDeviceImplementation(const char* modulePath)
         case SystemDirectoryKind::kInside:
             return ImplementationDecision::kNative;
         case SystemDirectoryKind::kOutside:
-            return ImplementationDecision::kReplacementD3D11;
+            // Outside System32 is not enough on its own: only a d3d11.dll that itself presents
+            // through Vulkan has no NVIDIA Direct3D device underneath it.
+            return presentsThroughVulkan ? ImplementationDecision::kReplacementD3D11
+                                         : ImplementationDecision::kNative;
         case SystemDirectoryKind::kUnknown:
             break;
     }

@@ -17,14 +17,28 @@ inline bool ReflexLimiter::Init() {
     // process that may still turn out to present through a replacement D3D11
     // implementation. Defer instead: the next device hand-over resolves (NoteNative), and
     // the FPS limiter's own re-check retries at the latest.
+    //
+    // The deferral is bounded. Every Direct3D path publishes its device at creation, before
+    // the first frame, so a process that still has no fact after several retries does not
+    // present through a replacement D3D11 implementation at all - native Vulkan, Direct3D 9
+    // or OpenGL. Deferring forever would leave the DRS-override and flip-metering
+    // interception unserved and a consumer that resolved NvAPI during DLL load unfiltered.
     if (!IsImplementationKnown()) {
-        reflexResolutionDeferred_.store(true, std::memory_order_release);
-        static std::atomic<bool> s_deferralLogged{false};
-        if (!s_deferralLogged.exchange(true, std::memory_order_acq_rel)) {
-            HookLogImportant(
-                "ReflexLimiter: Deferring NvAPI resolution until a device reports its implementation");
+        if (deferredResolutionAttempts_ < kDeferredResolutionBudget) {
+            ++deferredResolutionAttempts_;
+            reflexResolutionDeferred_.store(true, std::memory_order_release);
+            static std::atomic<bool> s_deferralLogged{false};
+            if (!s_deferralLogged.exchange(true, std::memory_order_acq_rel)) {
+                HookLogImportant(
+                    "ReflexLimiter: Deferring NvAPI resolution until a device reports its implementation");
+            }
+            return false;
         }
-        return false;
+        HookLogImportant("ReflexLimiter: No device reported a replacement implementation after %u attempts; "
+                         "serving native low-latency",
+                         deferredResolutionAttempts_);
+        NoteNativeImplementation("no device hand-over");
+        return IsAvailable();
     }
 
     nvapiResolutionAttempts_.fetch_add(1, std::memory_order_acq_rel);
