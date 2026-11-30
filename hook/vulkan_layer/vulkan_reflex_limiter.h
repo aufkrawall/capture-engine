@@ -461,7 +461,9 @@ public:
     // driver, so the entry points are recorded instead. All four go in together because
     // ResolveFunctionsLocked treats a complete set as resolved, which is what keeps the system's real
     // nvapi64.dll out of a test; getSleepStatus_ is left null so legacy-context detection - another
-    // NvAPI Vulkan call - stays out of it as well.
+    // NvAPI Vulkan call - stays out of it as well. Compiled only into the test build, as every other
+    // install seam in the pacing code is.
+#ifdef CE_UNIT_TESTS
     void TestInstallNvApiVulkanEntryPointsForUnitTest(NvApiVulkanInit init, NvApiVulkanDestroy destroy,
                                                       NvApiVulkanSetSleepMode setSleepMode,
                                                       NvApiVulkanSleep sleep) {
@@ -473,6 +475,7 @@ public:
         getSleepStatus_ = nullptr;
         loggedIncomplete_ = false;
     }
+#endif
 
 private:
     static constexpr int kNvApiOk = 0;
