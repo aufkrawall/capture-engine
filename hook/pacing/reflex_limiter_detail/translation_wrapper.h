@@ -182,10 +182,13 @@ inline ImplementationDecision DecideDeviceImplementation(const char* modulePath,
 
 // The engine names D3D->Vulkan translation layers put into VkApplicationInfo::pEngineName:
 // DXVK names itself "DXVK", vkd3d and vkd3d-proton name themselves "vkd3d" (see
-// vulkan_flip_metering_bridge_policy.h). A D3D11 application presented through one of them
-// has no Vulkan-native low-latency consumer - dxvk-nvapi drives the D3D contract instead -
-// so nothing here may pace it. A native Vulkan game names its own engine and keeps every
-// native path.
+// vulkan_flip_metering_bridge_policy.h). A D3D11 application presented through one of them has
+// no NVIDIA D3D11 device, so no NvAPI D3D entry point can pace it. It does have a Vulkan
+// low-latency consumer: dxvk-nvapi translates the application's own NvAPI_D3D_SetSleepMode and
+// NvAPI_D3D_Sleep into vkSetLatencySleepModeNV/vkLatencySleepNV on its VkDevice, and CE's layer
+// sees those calls. So this name gates the state CE would create itself, never the state the
+// application already drives. A native Vulkan game names its own engine and keeps every native
+// path.
 inline bool IsD3DToVulkanTranslationEngine(const char* engineName) {
     if (!engineName) {
         return false;
