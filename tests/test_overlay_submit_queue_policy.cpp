@@ -591,20 +591,22 @@ TEST(OverlaySubmitQueuePolicySourceTest, VulkanReflexUsesDriverSignaledPostPrese
     EXPECT_NE(reflex.find("kSetSleepModeId = 0x2acfd162"), std::string::npos);
     EXPECT_NE(reflex.find("kSleepId = 0x36732b1e"), std::string::npos);
     EXPECT_NE(reflex.find("fp_vkWaitSemaphores"), std::string::npos);
-    // The native-Vulkan present is a real final-output boundary: every present,
-    // generated frames included, reaches this hook, so it must hand the limiter
-    // that contract instead of the legacy duplicate-present window. A DXVK
-    // D3D11 wrapper present is not that boundary and keeps the legacy site.
-    // ResolveVulkanFinalOutputSite answers kFinalOutputBoundary for everything
-    // but Smooth Motion (test_fps_limiter_interposer_output.cpp).
+    // One vkQueuePresentKHR call is one presented frame at this boundary, native Vulkan or
+    // translation wrapper: the DXGI Present+PresentEx pair a wrapper fires happens ABOVE the
+    // layer, so this callback can never be the second half of one. Handing it the legacy
+    // duplicate-present window let whole frames through unpaced (HotS + DXVK, configured 140,
+    // presented 142.84 fps), so the site must resolve through ResolveVulkanFinalOutputSite and
+    // must never be the duplicate-prone one. ResolveVulkanFinalOutputSite answers
+    // kFinalOutputBoundary for everything but Smooth Motion
+    // (test_fps_limiter_interposer_output.cpp).
     const size_t vulkanApply = present.find("g_SharedFpsLimiter.Apply(true,");
     ASSERT_NE(vulkanApply, std::string::npos);
     const size_t vulkanApplyEnd = present.find(");", vulkanApply);
     ASSERT_NE(vulkanApplyEnd, std::string::npos);
     const std::string vulkanApplyCall = present.substr(vulkanApply, vulkanApplyEnd - vulkanApply);
-    EXPECT_NE(vulkanApplyCall.find("nativeVulkanPresent"), std::string::npos);
     EXPECT_NE(vulkanApplyCall.find("ResolveVulkanFinalOutputSite("), std::string::npos);
-    EXPECT_NE(vulkanApplyCall.find("PresentSite::kDuplicateProne"), std::string::npos);
+    EXPECT_EQ(vulkanApplyCall.find("PresentSite::kDuplicateProne"), std::string::npos)
+        << "an unpaced frame here is a cap escape, not a deduplicated duplicate";
     EXPECT_NE(present.find("g_SharedFpsLimiter.ApplyPostPresent()"), std::string::npos);
     EXPECT_NE(entry.find("Capture_vkSetLatencySleepModeNV"), std::string::npos);
     EXPECT_NE(entry.find("Capture_vkLatencySleepNV"), std::string::npos);
