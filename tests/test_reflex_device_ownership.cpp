@@ -109,8 +109,17 @@ size_t CountOccurrences(const std::string& source, const std::string& needle) {
 
 // What a creation hook may do, and all it may do: the fact is settled, no device is paced.
 TEST_F(ReflexDeviceOwnershipTest, ProbingADeviceSettlesTheImplementationWithoutPacingIt) {
+    // The same driver stub the other cases install, minus its "native" verdict: this case is about what
+    // a probe leaves behind, so the fact has to start unknown. Without the stub, origSetSleepMode_ is
+    // null, PushFpsLimit answers false at its missing-pointer guard whatever lastDevice_ holds and the
+    // recorder is unreachable - the assertions below would then hold for the wrong reason.
+    InstallStubWithoutDevice();
+    g_ReflexLimiter.TestClearImplementationFactForUnitTest();
     ASSERT_EQ(g_ReflexLimiter.GetImplementation(), Implementation::kUnknown);
     ASSERT_FALSE(g_ReflexLimiter.HasDevice());
+    // An interval there is something to push, so a probe that took the device over would be caught.
+    g_ReflexLimiter.SetTargetFps(60);
+    ASSERT_EQ(g_ReflexLimiter.GetTargetIntervalUs(), 16666u);
 
     g_ReflexLimiter.ProbeDeviceImplementation(NativeDevice());
 

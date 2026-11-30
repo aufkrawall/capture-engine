@@ -481,14 +481,18 @@ inline void FpsLimiter::Apply(bool allowPostPresentReflexCadence, ce::fps_limite
     }
 
     if (effectiveMode == LimiterModeValues::kNative && g_ReflexLimiter.IsAvailable()) {
-        // Lazy init: provide device from HookContext if not yet set
+        // Lazy init: provide device from HookContext if not yet set.
+        // Direct3D 12 only. Its device is published where the device is created
+        // (hook/d3d12/dx12_hook_helpers.cpp). The Direct3D 11 half that stood here could never run -
+        // ctx->graphicsData.dx11.device is written nowhere in this tree (GraphicsContextData is a
+        // union; only dx12.device is written) and ActiveGraphicsAPI::DX11 is assigned nowhere - and it
+        // ran after the DXGI limiter stage's supply, so the day that field is filled it would silently
+        // replace the presenting device with an unprobed, non-presenting one. Removed, not disarmed.
         if (!reflexDeviceProvided_) {
             auto* ctx = ce::GetHookContext();
             if (ctx) {
                 IUnknown* dev = nullptr;
-                if (ctx->activeAPI == ce::ActiveGraphicsAPI::DX11) {
-                    dev = static_cast<IUnknown*>(ctx->graphicsData.dx11.device);
-                } else if (ctx->activeAPI == ce::ActiveGraphicsAPI::DX12) {
+                if (ctx->activeAPI == ce::ActiveGraphicsAPI::DX12) {
                     dev = static_cast<IUnknown*>(ctx->graphicsData.dx12.device);
                 }
                 if (dev) {

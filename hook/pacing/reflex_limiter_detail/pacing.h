@@ -14,10 +14,31 @@ inline void ReflexLimiter::ProbeDeviceImplementation(IUnknown* device) {
     // Probe once per device, not once per hand-over: the probe costs module and path syscalls, and
     // a suppressed limiter holds no device, so keying the guard on lastDevice_ would re-probe every
     // frame on exactly the wrapper path it protects.
-    if (lastProbedDevice_.exchange(device, std::memory_order_acq_rel) == device) {
+    if (IsRecentlyProbedDevice(device)) {
         return;
     }
-    NoteDeviceImplementation(device);
+    // Only an answer is remembered. A probe that decided nothing - an unreadable object, a module
+    // already unloaded, a GetModuleFileNameA path at or over MAX_PATH - is not evidence, so it is
+    // asked again on the next hand-over instead of being cached as a verdict: cached, it would never
+    // be asked again, and Init()'s deferred-resolution budget would conclude "native" on no evidence.
+    if (!NoteDeviceImplementation(device)) {
+        return;
+    }
+    RememberProbedDevice(device);
+}
+
+inline bool ReflexLimiter::IsRecentlyProbedDevice(IUnknown* device) const {
+    for (size_t slot = 0; slot < kProbedDeviceCapacity; ++slot) {
+        if (probedDevices_[slot].load(std::memory_order_acquire) == device) {
+            return true;
+        }
+    }
+    return false;
+}
+
+inline void ReflexLimiter::RememberProbedDevice(IUnknown* device) {
+    const size_t slot = probedDeviceCursor_.fetch_add(1, std::memory_order_relaxed) % kProbedDeviceCapacity;
+    probedDevices_[slot].store(device, std::memory_order_release);
 }
 
 // The layer reads the engine name once per instance, so a repeated name costs nothing: a latched
@@ -41,19 +62,19 @@ inline void ReflexLimiter::NoteVulkanInstanceEngineName(const char* engineName) 
     NoteNativeImplementation(engineName);
 }
 
-inline void ReflexLimiter::NoteDeviceImplementation(IUnknown* device) {
+inline bool ReflexLimiter::NoteDeviceImplementation(IUnknown* device) {
     char implementationPath[MAX_PATH] = {};
     if (!ce::reflex_translation_wrapper::TryGetImplementationModulePath(device, implementationPath,
                                                                         sizeof(implementationPath))) {
         // No answer: leave the fact as it is and let the next hand-over ask again.
-        return;
+        return false;
     }
-    NoteD3D11ImplementationPath(implementationPath,
-                                ce::reflex_translation_wrapper::ProcessPresentsThroughVulkan());
+    return NoteD3D11ImplementationPath(implementationPath,
+                                       ce::reflex_translation_wrapper::ProcessPresentsThroughVulkan());
 }
 
-inline void ReflexLimiter::NoteD3D11ImplementationPath(const char* implementationPath,
-                                                      bool presentsThroughVulkan) {
+inline bool ReflexLimiter::NoteD3D11ImplementationPath(const char* implementationPath,
+                                                       bool presentsThroughVulkan) {
     switch (ce::reflex_translation_wrapper::DecideDeviceImplementation(implementationPath,
                                                                       presentsThroughVulkan)) {
         case ce::reflex_translation_wrapper::ImplementationDecision::kReplacementD3D11:
@@ -62,13 +83,14 @@ inline void ReflexLimiter::NoteD3D11ImplementationPath(const char* implementatio
             // ReShade-style proxy keeps its vtable entries in its own module, so neither can
             // suppress this limiter - whatever wrapper DLLs the process maps.
             SuppressForTranslationWrapper(implementationPath);
-            return;
+            return true;
         case ce::reflex_translation_wrapper::ImplementationDecision::kNative:
             NoteNativeImplementation(implementationPath);
-            return;
+            return true;
         case ce::reflex_translation_wrapper::ImplementationDecision::kUnresolved:
-            return;
+            break;
     }
+    return false;
 }
 
 inline void ReflexLimiter::NoteNativeImplementation(const char* evidence) {

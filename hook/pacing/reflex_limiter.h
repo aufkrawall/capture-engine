@@ -96,6 +96,14 @@ public:
         return lastDevice_ != nullptr;
     }
 
+    // Give the paced device back without claiming anything else: the implementation fact stays what
+    // it was and no interval is touched. The detach path calls this before it clears the interval,
+    // so that clear degrades to bookkeeping instead of reaching NvAPI_D3D_SetSleepMode with a
+    // pointer nothing owns any more.
+    void DetachDevice() {
+        lastDevice_ = nullptr;
+    }
+
     // Answer "whose device is this" from a device another path created, without taking it over.
     // Every Direct3D creation hook publishes each device it sees here so the fact is known before
     // the first frame, and that is all a creation-time hand-over may do: a side device - a feature
@@ -359,9 +367,9 @@ public:
     }
 
     // The state of a process that has met no device yet: no fact, no driver pointers, and none of
-    // the process-wide answers an earlier hand-over left behind. lastProbedDevice_ answers once per
-    // device pointer and the deferral budget is spent once per process, so a suite that reused one
-    // fake device would otherwise decide its own order: the second test to hand that device over
+    // the process-wide answers an earlier hand-over left behind. The probed-device set answers once
+    // per device pointer and the deferral budget is spent once per process, so a suite that reused
+    // one fake device would otherwise decide its own order: the second test to hand that device over
     // probes nothing. A request made before the fact was known has no place in a fresh process either.
     void TestResetImplementationForUnitTest() {
         Shutdown();
@@ -374,7 +382,9 @@ public:
         origQueryInterface_ = nullptr;
         nvapiResolutionAttempts_.store(0, std::memory_order_release);
         deferredResolutionAttempts_.store(0, std::memory_order_release);
-        lastProbedDevice_.store(nullptr, std::memory_order_release);
+        for (auto& probedDevice : probedDevices_) {
+            probedDevice.store(nullptr, std::memory_order_release);
+        }
         queryInterfaceInterceptionRequested_.store(false, std::memory_order_release);
         TestClearImplementationFactForUnitTest();
     }
@@ -471,11 +481,17 @@ private:
     static bool IsSystemModulePath(const char* path);
     static bool IsCaptureHookModulePath(const char* path);
 
-    // Answers "who implements this device" and records the answer. A device the probe
-    // cannot resolve (an opaque handle, a module gone, a truncated path) leaves the fact
-    // unknown so the next hand-over asks again: a failed probe is not an answer.
-    void NoteDeviceImplementation(IUnknown* device);
-    void NoteD3D11ImplementationPath(const char* implementationPath, bool presentsThroughVulkan);
+    // Answers "who implements this device" and records the answer, reporting whether it is one: true
+    // for a native or a replacement decision, false when the probe decided nothing. A device the probe
+    // cannot resolve (an opaque handle, a module gone, a truncated path) leaves the fact unknown so
+    // the next hand-over asks again: a failed probe is not an answer, and caching it would be.
+    bool NoteDeviceImplementation(IUnknown* device);
+    bool NoteD3D11ImplementationPath(const char* implementationPath, bool presentsThroughVulkan);
+
+    // The probed-device set. A device in it has already produced an answer, so a repeated hand-over
+    // costs one comparison instead of the whole probe.
+    bool IsRecentlyProbedDevice(IUnknown* device) const;
+    void RememberProbedDevice(IUnknown* device);
 
     // The one place a non-wrapper answer is published, with the deferred work that answer
     // unblocks (the NvAPI resolution and a QueryInterface interception that was requested
@@ -510,10 +526,19 @@ private:
     // Init() retries before an unknown implementation is treated as native; every Direct3D path
     // publishes its device at creation, so this only ever expires where no such device exists.
     static constexpr uint32_t kDeferredResolutionBudget = 8;
-    // The device whose implementation was last probed. Separate from lastDevice_, which stays null
-    // for a replacement implementation: probing is once per device, pacing availability is not.
-    // Atomic because a device-creation thread probes while the presenting thread does.
-    std::atomic<IUnknown*> lastProbedDevice_{nullptr};
+    // How many devices keep their answer. A set rather than one slot: two Direct3D 11 devices
+    // presenting at once (two windows, two swapchains, two devices) would otherwise evict each other
+    // every frame and re-run the probe - two VirtualQuery calls plus module and path syscalls - on
+    // every present the limiter stage hands a device over. Two entries already cover that
+    // alternation; four also holds the side devices a game creates, and a lookup is four relaxed
+    // loads, so the bound stays this small on purpose.
+    static constexpr size_t kProbedDeviceCapacity = 4;
+    // Atomic, not mutex-protected: a device-creation thread probes while the presenting thread does,
+    // and the presenting path may not take a lock per frame. A lost slot costs one repeated probe.
+    std::atomic<IUnknown*> probedDevices_[kProbedDeviceCapacity] = {};
+    // Where the next answer goes: the entry a slot gives up is one no hand-over has repeated for a
+    // whole cycle of the set.
+    std::atomic<size_t> probedDeviceCursor_{0};
     // Init() calls that deferred because no device had reported its implementation yet. Bounded so
     // a process that never hands one over (native Vulkan, Direct3D 9, OpenGL) still gets its
     // interception served instead of deferring forever. Atomic: Init() runs from the presenting
