@@ -220,6 +220,44 @@ TEST_F(ReflexTranslationWrapperTest, InitDefersUntilTheImplementationIsKnown) {
     EXPECT_FALSE(g_ReflexLimiter.IsAvailable());
 }
 
+// A process that presents on Vulkan has no Direct3D device to hand over, so the instance's engine
+// name is the only evidence the fact ever gets there. It has to answer the fact - that is what
+// serves the deferred Init() and the nvapi_QueryInterface interception the DLSS overrides need -
+// and an absent or empty name has to answer nothing at all.
+TEST_F(ReflexTranslationWrapperTest, VulkanEngineNameServesTheDeferredResolution) {
+    g_ReflexLimiter.TestResetImplementationForUnitTest();
+    ASSERT_FALSE(g_ReflexLimiter.IsImplementationKnown());
+
+    const uint32_t attemptsBefore = g_ReflexLimiter.TestGetNvapiResolutionAttemptsForUnitTest();
+    EXPECT_FALSE(g_ReflexLimiter.Init()) << "no device has said whose it is yet";
+    g_ReflexLimiter.EnsureNvApiQueryInterfaceInterception();
+    ASSERT_TRUE(g_ReflexLimiter.TestIsQueryInterfaceInterceptionPendingForUnitTest());
+
+    // Not a name, no answer: no fact to record, nothing resolved, and no native path suppressed
+    // on no evidence either.
+    g_ReflexLimiter.NoteVulkanInstanceEngineName(nullptr);
+    g_ReflexLimiter.NoteVulkanInstanceEngineName("");
+    EXPECT_FALSE(g_ReflexLimiter.IsImplementationKnown());
+    EXPECT_FALSE(g_ReflexLimiter.IsTranslationWrapperSuppressed());
+    EXPECT_EQ(g_ReflexLimiter.TestGetNvapiResolutionAttemptsForUnitTest(), attemptsBefore)
+        << "an unnamed instance must not resolve NvAPI";
+    EXPECT_TRUE(g_ReflexLimiter.TestIsQueryInterfaceInterceptionPendingForUnitTest());
+
+    // A Vulkan-native game names its own engine, and the deferred work runs when the layer reads
+    // it instead of waiting for a Direct3D present path that never comes.
+    NoteApplicationEngineNameForNativeLowLatency("MyNativeVulkanGame");
+    EXPECT_EQ(g_ReflexLimiter.GetImplementation(), Implementation::kNative);
+    EXPECT_GT(g_ReflexLimiter.TestGetNvapiResolutionAttemptsForUnitTest(), attemptsBefore)
+        << "the deferred Init() is served by the engine name alone";
+    EXPECT_FALSE(g_ReflexLimiter.TestIsQueryInterfaceInterceptionPendingForUnitTest())
+        << "the requested interception is installed, not left pending forever";
+
+    // And a translation layer's name answers the other way, latched.
+    NoteApplicationEngineNameForNativeLowLatency("dxvk");
+    EXPECT_TRUE(g_ReflexLimiter.IsTranslationWrapperSuppressed());
+    g_ReflexLimiter.TestResetImplementationForUnitTest();
+}
+
 // A device the probe cannot judge leaves the fact unknown and is asked again: a failed
 // resolution must never be cached as "native".
 TEST_F(ReflexTranslationWrapperTest, AnUnjudgeableDeviceLeavesTheFactUnknown) {
@@ -321,13 +359,80 @@ TEST(ReflexTranslationWrapperVulkanTest, EngineNameDecidesTheVulkanNativePath) {
 
     NoteApplicationEngineNameForNativeLowLatency("vkd3d");
     EXPECT_TRUE(g_ReflexLimiter.IsTranslationWrapperSuppressed());
-    EXPECT_FALSE(limiter.IsAvailable());
-    EXPECT_FALSE(limiter.IsGameActive());
-    EXPECT_FALSE(limiter.SetTargetFps(30));
-    EXPECT_FALSE(limiter.Sleep(&waitUs));
+    // A second instance without game-owned evidence: the one above saw the application's own
+    // vkLatencySleepNV, and that path must keep pacing under a translation engine name (see
+    // TranslationEngineNameKeepsTheGameOwnedLowLatencyPath). What stays shut here is CE's own
+    // NvAPI Vulkan state.
+    VulkanReflexLimiter translatedLimiter;
+    translatedLimiter.SetDevice(FakeVkDevice(), &dispatch);
+    EXPECT_FALSE(translatedLimiter.IsAvailable());
+    EXPECT_FALSE(translatedLimiter.IsGameActive());
+    EXPECT_FALSE(translatedLimiter.SetTargetFps(30));
+    EXPECT_FALSE(translatedLimiter.Sleep(&waitUs));
     EXPECT_EQ(waitUs, 0);
-    limiter.Clear();
+    translatedLimiter.Clear();
     EXPECT_EQ(g_setLatencySleepModeCalls, 1) << "no NvAPI Vulkan state for a D3D game on Vulkan";
+
+    g_ReflexLimiter.TestResetImplementationForUnitTest();
+}
+
+// dxvk-nvapi translates the game's own NvAPI_D3D_SetSleepMode/NvAPI_D3D_Sleep into
+// vkSetLatencySleepModeNV/vkLatencySleepNV on the application's VkDevice, and those calls pass
+// through this layer: the Vulkan consumer of that low-latency state exists even when the engine
+// name is vkd3d. Only CE's own NvAPI Vulkan state may be gated, so the frame limiter has to pace
+// through the game-owned path instead of falling back to its timer.
+TEST(ReflexTranslationWrapperVulkanTest, TranslationEngineNameKeepsTheGameOwnedLowLatencyPath) {
+    g_ReflexLimiter.TestResetImplementationForUnitTest();
+    ResetSetSleepModeRecorder();
+    NoteApplicationEngineNameForNativeLowLatency("vkd3d");
+    ASSERT_TRUE(g_ReflexLimiter.IsTranslationWrapperSuppressed());
+
+    DeviceDispatch dispatch{};
+    dispatch.fp_vkSetLatencySleepModeNV = &RecordingSetLatencySleepMode;
+    dispatch.fp_vkLatencySleepNV = &RecordingLatencySleep;
+    dispatch.fp_vkWaitSemaphores = &RecordingWaitSemaphores;
+    g_setLatencySleepModeCalls = 0;
+    g_latencySleepModeInfo = {};
+
+    VulkanReflexLimiter limiter;
+    limiter.SetDevice(FakeVkDevice(), &dispatch);
+
+    // The application's own calls, as dxvk-nvapi makes them.
+    VkLatencySleepModeInfoNV gameMode{VK_STRUCTURE_TYPE_LATENCY_SLEEP_MODE_INFO_NV};
+    gameMode.lowLatencyMode = VK_TRUE;
+    gameMode.minimumIntervalUs = 0;
+    ASSERT_EQ(limiter.InterceptSetSleepMode(FakeVkDevice(), FakeSwapchain(), &gameMode, &RecordingSetLatencySleepMode),
+              VK_SUCCESS);
+    ASSERT_EQ(g_setLatencySleepModeCalls, 1) << "the game's own mode reaches the driver";
+    VkLatencySleepInfoNV sleepInfo{VK_STRUCTURE_TYPE_LATENCY_SLEEP_INFO_NV};
+    ASSERT_EQ(limiter.InterceptSleep(FakeVkDevice(), FakeSwapchain(), &sleepInfo, &RecordingLatencySleep), VK_SUCCESS);
+
+    EXPECT_TRUE(limiter.IsAvailable()) << "the game-owned VK_NV_low_latency2 consumer is real";
+    EXPECT_TRUE(limiter.IsGameActive()) << "CE has a game-owned low-latency path to pace through";
+    ASSERT_TRUE(limiter.SetTargetFps(60));
+    ASSERT_EQ(g_setLatencySleepModeCalls, 2);
+    EXPECT_EQ(g_latencySleepModeInfo.lowLatencyMode, VK_TRUE);
+    EXPECT_EQ(g_latencySleepModeInfo.minimumIntervalUs, 16667u) << "the interval goes to the game's own call";
+
+    int64_t waitUs = 1;
+    EXPECT_TRUE(limiter.Sleep(&waitUs)) << "the game owns the sleep; CE only keeps its interval";
+    EXPECT_EQ(waitUs, 0);
+
+    // Nothing CE-owned ran. A limiter without game-owned evidence cannot answer any of these in
+    // the same process: the only other way to true/success here is PrepareLocked's own NvAPI
+    // Vulkan state, and the driver pointers of that state are not injectable from a test.
+    EXPECT_EQ(g_setSleepModeCalls, 0) << "no NvAPI_D3D_SetSleepMode in a translated process";
+    VulkanReflexLimiter withoutGameOwnedEvidence;
+    withoutGameOwnedEvidence.SetDevice(reinterpret_cast<VkDevice>(0x4321), &dispatch);
+    EXPECT_FALSE(withoutGameOwnedEvidence.IsAvailable());
+    EXPECT_FALSE(withoutGameOwnedEvidence.IsGameActive());
+    EXPECT_FALSE(withoutGameOwnedEvidence.SetTargetFps(60));
+    EXPECT_FALSE(withoutGameOwnedEvidence.Sleep(&waitUs));
+
+    // Clearing restores the game's own mode instead of destroying what it never created.
+    limiter.Clear();
+    ASSERT_EQ(g_setLatencySleepModeCalls, 3);
+    EXPECT_EQ(g_latencySleepModeInfo.minimumIntervalUs, 0u) << "the game's own interval is back";
 
     g_ReflexLimiter.TestResetImplementationForUnitTest();
 }

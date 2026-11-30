@@ -18,24 +18,35 @@
 // application put into VkApplicationInfo, which the layer already reads at vkCreateInstance
 // (vulkan_layer_hooks.cpp, for the D3D12 flip-metering bridge as well). A D3D->Vulkan
 // translation layer presents another API's frames there - DXVK for D3D11, vkd3d for D3D12 -
-// and has no Vulkan-native low-latency consumer, so nothing in this instance may be paced;
-// a native Vulkan game names its own engine and keeps every native path. The D3D path
-// derives the same kind of fact from the device it is handed (hook DLL), never from a
-// module the process maps.
+// and has no Vulkan-native low-latency consumer, so it suppresses; a native Vulkan game names
+// its own engine and keeps every native path. The D3D path derives the same kind of fact from
+// the device it is handed (hook DLL), never from a module the process maps.
+//
+// It has to answer the fact, not only suppress: ReflexLimiter::Init() defers while the fact is
+// unknown, and its budget is only consumed by callers on a Direct3D present path. A process
+// that presents on Vulkan has no such path, so this name is the only hand-over it ever makes,
+// and it is what serves the deferred resolution for the nvapi_QueryInterface interception the
+// DLSS driver-settings and flip-metering overrides need. An absent or empty name is no answer.
 inline void NoteApplicationEngineNameForNativeLowLatency(const char* engineName) {
-    if (ce::reflex_translation_wrapper::IsD3DToVulkanTranslationEngine(engineName)) {
-        g_ReflexLimiter.SuppressForTranslationWrapper(engineName);
-    }
+    g_ReflexLimiter.NoteVulkanInstanceEngineName(engineName);
 }
 
 // Vulkan-native Reflex pacing through NVIDIA's public Vulkan low-latency
 // NvAPI contract. This path works with a VkDevice created by the game and does
 // not reinterpret it as the IUnknown required by NvAPI_D3D_SetSleepMode.
 //
-// The fact it honours stays with ReflexLimiter (see SuppressForTranslationWrapper),
-// which the layer establishes from the instance engine name above: pacing a D3D11 game
-// that DXVK presents on Vulkan initialises NvAPI Vulkan state nothing in that process can
-// consume. A native Vulkan game never sets it, which keeps this limiter fully available.
+// The fact it honours stays with ReflexLimiter (see SuppressForTranslationWrapper), which the
+// layer establishes from the instance engine name above. It covers one of the two states here:
+//
+//   * CE's own NvAPI Vulkan state - PrepareLocked, setSleepMode_, getSleepStatus_, sleep_, the
+//     kInitId/kSetSleepModeId path. Initialising it in a D3D11 game that DXVK presents on Vulkan
+//     creates a context nothing in that process consumes, so it stays shut under the fact.
+//   * the game's own VK_NV_low_latency2 state, which this layer only observes and retargets
+//     (IsModernGameSleepRecentLocked). dxvk-nvapi translates the game's own
+//     NvAPI_D3D_SetSleepMode/NvAPI_D3D_Sleep into vkSetLatencySleepModeNV/vkLatencySleepNV on
+//     the application's VkDevice, and those calls pass through this layer, so that consumer is
+//     real under a dxvk or vkd3d engine name too and CE's frame limiter paces through it instead
+//     of falling back to its timer. A native Vulkan game reaches both states.
 class VulkanReflexLimiter {
 public:
     void SetDevice(VkDevice device, DeviceDispatch* dispatch) {
@@ -53,11 +64,13 @@ public:
 
     bool IsAvailable() {
         std::lock_guard<std::mutex> lock(mutex_);
-        if (NativeLowLatencyBlocked()) {
-            return false;
-        }
+        // The application's own low-latency consumer outranks the fact: dxvk-nvapi drives
+        // VK_NV_low_latency2 on this device whatever the engine name says.
         if (IsModernGameSleepRecentLocked()) {
             return true;
+        }
+        if (OwnNvApiVulkanStateBlocked()) {
+            return false;
         }
         PrepareLocked();
         return legacyGameOwned_ ||
@@ -66,10 +79,15 @@ public:
 
     bool IsGameActive() {
         std::lock_guard<std::mutex> lock(mutex_);
-        if (NativeLowLatencyBlocked()) {
+        if (IsModernGameSleepRecentLocked()) {
+            return true;
+        }
+        // The legacy context below is detected through NvAPI's Vulkan GetSleepStatus, i.e. it is
+        // CE's own state and therefore gated.
+        if (OwnNvApiVulkanStateBlocked()) {
             return false;
         }
-        if (IsModernGameSleepRecentLocked() || legacyGameOwned_) {
+        if (legacyGameOwned_) {
             return true;
         }
         if (initialized_ || device_ == VK_NULL_HANDLE || !dispatch_) {
@@ -89,9 +107,6 @@ public:
 
     bool SetTargetFps(int fps) {
         std::lock_guard<std::mutex> lock(mutex_);
-        if (NativeLowLatencyBlocked()) {
-            return false;
-        }
         if (IsModernGameSleepRecentLocked() && modernSwapchain_ != VK_NULL_HANDLE && dispatch_ &&
             dispatch_->fp_vkSetLatencySleepModeNV && fps > 0) {
             const uint32_t intervalUs = TargetIntervalUs(fps);
@@ -112,6 +127,11 @@ public:
                          intervalUs);
             }
             return true;
+        }
+        // Everything below paces through NvAPI's Vulkan entry points on state CE creates, so a
+        // translated process stops at the game-owned branch above.
+        if (OwnNvApiVulkanStateBlocked()) {
+            return false;
         }
         PrepareLocked();
         if ((!initialized_ && !legacyGameOwned_) || !setSleepMode_ || fps <= 0) {
@@ -143,14 +163,15 @@ public:
         if (waitUs) {
             *waitUs = 0;
         }
-        if (NativeLowLatencyBlocked()) {
-            return false;
-        }
         // The application has already called vkLatencySleepNV at the optimal
         // pre-input point and waited on its semaphore. Do not issue a second
         // sleep; our job is only to keep its persistent interval overridden.
         if (IsModernGameSleepRecentLocked() && modernConfiguredIntervalUs_ != 0) {
             return true;
+        }
+        // The sleeps below wait on a semaphore only CE's own NvAPI Vulkan state owns.
+        if (OwnNvApiVulkanStateBlocked()) {
+            return false;
         }
         // Another component already initialized the legacy Vulkan Reflex
         // device. Its own per-frame Sleep remains the owner; SetSleepMode still
@@ -198,9 +219,8 @@ public:
 
     void Clear() {
         std::lock_guard<std::mutex> lock(mutex_);
-        if (NativeLowLatencyBlocked()) {
-            return;
-        }
+        // Both halves belong here: the game's own interval is restored, and the own state is only
+        // cleared where CE may have created it (see ClearLocked).
         ClearLocked();
     }
 
@@ -223,9 +243,8 @@ public:
         if (device != device_) {
             return original(device, swapchain, params);
         }
-        if (NativeLowLatencyBlocked()) {
-            return original(device, swapchain, params);
-        }
+        // Deliberately not gated: this is the application's own VK_NV_low_latency2 mode, which
+        // CE only records and retargets, and it is the path a translated process paces through.
         modernSwapchain_ = swapchain;
         if (params) {
             modernGameSleepMode_ = *params;
@@ -314,9 +333,11 @@ private:
                                      static_cast<uint32_t>(fps));
     }
 
-    // ReflexLimiter holds the translation-wrapper fact this DLL established for itself;
-    // this limiter only reads it, so one observation covers both native paths here.
-    static bool NativeLowLatencyBlocked() {
+    // ReflexLimiter holds the translation-wrapper fact this DLL established for itself; this
+    // limiter only reads it. It settles one question, never "may this device be paced": CE's own
+    // NvAPI Vulkan state has no consumer in a translated process, while the application's own
+    // VK_NV_low_latency2 consumer does exist and keeps pacing (see the class comment).
+    static bool OwnNvApiVulkanStateBlocked() {
         return g_ReflexLimiter.IsTranslationWrapperSuppressed();
     }
 
@@ -367,7 +388,7 @@ private:
         }
         // The single NvAPI init point for Vulkan: never reached in a translation
         // wrapper process, whatever asked for availability.
-        if (NativeLowLatencyBlocked()) {
+        if (OwnNvApiVulkanStateBlocked()) {
             return;
         }
         ResolveFunctionsLocked();
@@ -436,7 +457,10 @@ private:
             }
         }
         modernConfiguredIntervalUs_ = 0;
-        if ((!initialized_ && !legacyGameOwned_) || configuredIntervalUs_ == 0 || !setSleepMode_) {
+        // Restoring the game's mode above is the whole job in a translated process: no own state
+        // was ever created there, so no NvAPI Vulkan entry point may be reached.
+        if (OwnNvApiVulkanStateBlocked() || (!initialized_ && !legacyGameOwned_) || configuredIntervalUs_ == 0 ||
+            !setSleepMode_) {
             configuredIntervalUs_ = 0;
             return;
         }
@@ -452,6 +476,9 @@ private:
 
     void DestroyLocked() {
         ClearLocked();
+        // Deliberately not gated: initialized_ can only be set where CE was allowed to create its
+        // own state, and that state has to be destroyed there - a leaked NvAPI Vulkan context is
+        // worse than the call, whatever the fact says by now.
         if (initialized_ && destroy_ && device_ != VK_NULL_HANDLE) {
             const int status = destroy_(AsHandle(device_));
             if (status != kNvApiOk) {
