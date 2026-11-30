@@ -488,6 +488,12 @@ private:
     bool NoteDeviceImplementation(IUnknown* device);
     bool NoteD3D11ImplementationPath(const char* implementationPath, bool presentsThroughVulkan);
 
+    // Asks the resident Vulkan layer for the application's engine name while the fact is still
+    // unknown, and reports whether it answered. A process that presents on Vulkan hands over no
+    // Direct3D device, so this name is the only evidence it ever gives - and it has to be asked for
+    // at more than one moment: the instance can be created after nvapi64.dll has loaded.
+    bool TryResolveImplementationFromVulkanLayer();
+
     // The probed-device set. A device in it has already produced an answer, so a repeated hand-over
     // costs one comparison instead of the whole probe.
     bool IsRecentlyProbedDevice(IUnknown* device) const;
@@ -648,6 +654,13 @@ inline void ReflexLimiter::EnsureNvApiQueryInterfaceInterception() {
         return;
     }
     queryInterfaceInterceptionRequested_.store(true, std::memory_order_release);
+    // The consumer that wants this is often the first thing to run after the window in which the
+    // layer had nothing to answer with: nvapi64.dll can load before the application creates its
+    // Vulkan instance, and Init() is the only other place that asks. Asking here too means a name
+    // that arrived since serves the request, instead of leaving it pending for the session. A
+    // translation name answers this call by suppressing, and the install below then finds a fact
+    // that is no longer native and leaves it alone.
+    TryResolveImplementationFromVulkanLayer();
     InstallQueryInterfaceInterceptionIfWanted();
 }
 

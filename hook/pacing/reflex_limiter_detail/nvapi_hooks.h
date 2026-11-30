@@ -6,6 +6,24 @@
 #include "hook/pacing/reflex_limiter.h"
 #include "hook/pacing/reflex_limiter_detail/vulkan_layer_engine_name.h"
 
+inline bool ReflexLimiter::TryResolveImplementationFromVulkanLayer() {
+#if defined(VK_LAYER_CE_OVERLAY)
+    // This DLL is the provider of that export; resolving it here would be asking itself.
+    return false;
+#else
+    if (IsImplementationKnown()) {
+        return false;
+    }
+    char engineName[ce::vulkan_layer_engine_name::kMaxApplicationEngineNameBytes] = {};
+    if (!ce::vulkan_layer_engine_name::QueryApplicationEngineName(
+            engineName, static_cast<uint32_t>(sizeof(engineName)))) {
+        return false;
+    }
+    NoteVulkanInstanceEngineName(engineName);
+    return true;
+#endif
+}
+
 inline bool ReflexLimiter::Init() {
     // Once the implementation in front of us is known to be a replaced one, there
     // is no NVIDIA device to resolve or wrap for and nvapi64.dll is not even looked at.
@@ -15,22 +33,15 @@ inline bool ReflexLimiter::Init() {
 
 #if !defined(VK_LAYER_CE_OVERLAY)
     // A process that presents on Vulkan never hands a Direct3D device to this DLL, so the resident
-    // layer's instance engine name is the only evidence the fact ever gets here - and this Init() is
-    // the first place it can arrive, since it runs from the nvapi64.dll load notification. Ask for it
-    // before deferring: the answer serves the nvapi_QueryInterface interception the DLSS overrides
-    // requested instead of leaving it pending until the deferral budget runs out. The resolver is two
-    // module lookups under the loader lock, nothing heavier.
-    // (The layer is the provider of that export and never resolves it itself, hence the guard.)
+    // layer's instance engine name is the only evidence the fact ever gets here - and Init() is one
+    // of the two places that can ask for it. Ask before deferring: the answer serves the
+    // nvapi_QueryInterface interception the DLSS overrides requested instead of leaving it pending.
     if (!IsImplementationKnown()) {
-        char engineName[ce::vulkan_layer_engine_name::kMaxApplicationEngineNameBytes] = {};
-        if (ce::vulkan_layer_engine_name::QueryApplicationEngineName(
-                engineName, static_cast<uint32_t>(sizeof(engineName)))) {
-            NoteVulkanInstanceEngineName(engineName);
-            // A translation layer's name forbids the resolve below exactly as a device from a
-            // replacement implementation does at the top of this function.
-            if (IsTranslationWrapperSuppressed()) {
-                return false;
-            }
+        TryResolveImplementationFromVulkanLayer();
+        // A translation layer's name forbids the resolve below exactly as a device from a
+        // replacement implementation does at the top of this function.
+        if (IsTranslationWrapperSuppressed()) {
+            return false;
         }
     }
 #endif
