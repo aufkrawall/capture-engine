@@ -417,15 +417,18 @@ public:
     // cap).
     //
     // Every site that cannot deliver a second entry for one logical frame
-    // (kFinalOutputBoundary, and kUniqueApplicationPresent with FG off) is
-    // gated on the grid: the duplicate-present window is skipped entirely and
-    // blocking cadence-lock serialization preserves the Strange Brigade
-    // multi-present grid: exactly one present per target interval, evenly
-    // spaced. kDuplicateProne sites (DXVK Present+PresentEx and the
-    // D3D/OpenGL wrappers) and unclassified FG application-present sites keep
-    // the dedup fast paths. A callback-proven runtime output also skips
+    // (kFinalOutputBoundary, kAcquireBoundary, and kUniqueApplicationPresent
+    // with FG off) is gated on the grid: the duplicate-present window is
+    // skipped entirely and blocking cadence-lock serialization preserves the
+    // Strange Brigade multi-present grid: exactly one present per target
+    // interval, evenly spaced. kDuplicateProne sites (DXVK Present+PresentEx and
+    // the D3D/OpenGL wrappers) and unclassified FG application-present sites
+    // keep the dedup fast paths. A callback-proven runtime output also skips
     // duplicate filtering, but uses a non-blocking cadence
     // lock so CE cannot stall the FG runtime's presenter on another owner.
+    // A swapchain acquire (kAcquireBoundary on vkAcquireNextImageKHR /
+    // vkAcquireNextImage2KHR) can never repeat a frame, so it takes a slot for
+    // every entry and no duplicate window.
     void Apply(bool allowPostPresentReflexCadence = false,
                ce::fps_limiter_policy::PresentSite site =
                    ce::fps_limiter_policy::PresentSite::kDuplicateProne);

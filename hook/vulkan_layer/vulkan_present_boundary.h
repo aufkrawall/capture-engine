@@ -108,12 +108,22 @@ inline void ReportPresentTimeLimiterBoundary(const SwapchainData* sd, bool group
     }
 }
 
-inline void ReportAcquireTimeLimiterBoundary(const SwapchainData* sd, bool groupedAdmission) {
+// The site carries both facts the acquire boundary used to derive from the
+// wrapper probe: whether it observes every final output (grouped admission) and
+// whether a second callback of the same frame is possible (the site says no).
+// Logging the site, not just `grouped`, is what makes a limiter given the
+// duplicate window at an acquire visible in the session log.
+inline void ReportAcquireTimeLimiterBoundary(const SwapchainData* sd, ce::fps_limiter_policy::PresentSite site) {
     static std::atomic<uint32_t> s_lastLoggedBoundary{0};
     const int fgMultiplier = ResolveBoundaryFGMultiplier();
-    if (ShouldLogBoundaryChange(s_lastLoggedBoundary, EncodeLimiterBoundary(2, fgMultiplier, groupedAdmission))) {
-        LayerLog("Vulkan Layer: FPS limiter boundary = vkAcquireNextImageKHR swapchain=%p fg=%dx grouped=%d",
-                 sd ? reinterpret_cast<void*>(sd->swapchain) : nullptr, fgMultiplier, groupedAdmission ? 1 : 0);
+    const bool groupedAdmission = site == ce::fps_limiter_policy::PresentSite::kFinalOutputBoundary;
+    const uint32_t encoded = EncodeLimiterBoundary(2, fgMultiplier, groupedAdmission) |
+                             ((static_cast<uint32_t>(site) & 0x7u) << 17);
+    if (ShouldLogBoundaryChange(s_lastLoggedBoundary, encoded)) {
+        LayerLog(
+            "Vulkan Layer: FPS limiter boundary = vkAcquireNextImageKHR swapchain=%p fg=%dx grouped=%d site=%u",
+            sd ? reinterpret_cast<void*>(sd->swapchain) : nullptr, fgMultiplier, groupedAdmission ? 1 : 0,
+            static_cast<unsigned>(site));
     }
 }
 

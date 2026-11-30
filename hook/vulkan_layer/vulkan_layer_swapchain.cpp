@@ -526,10 +526,18 @@ SwapchainData* BeginAcquireBoundary(VkSwapchainKHR swapchain) {
         // Async-present games acquire from a different thread than they
         // present on, so the present-time wait cannot throttle production;
         // gate every acquire on the cadence grid instead.
-        const bool groupedAdmission = !IsDXVKD3D11WrapperLoaded();
-        ce::vulkan_present_boundary::ReportAcquireTimeLimiterBoundary(sd, groupedAdmission);
-        g_SharedFpsLimiter.Apply(false, groupedAdmission ? ce::fps_limiter_policy::PresentSite::kFinalOutputBoundary
-                                                        : ce::fps_limiter_policy::PresentSite::kDuplicateProne);
+        //
+        // The site comes from what this callback structurally IS, not from the
+        // wrapper probe: a DXVK D3D11 wrapper acquire does not observe the final
+        // presentation (so it owns no output groups), but it is still one
+        // acquire per frame and never a repeated callback, so it must never take
+        // the duplicate window. Deriving the site from the probe gave it exactly
+        // that window, and every skipped callback let a frame through unpaced
+        // (HotS + DXVK: 142.84 fps against a 140 cap).
+        const ce::fps_limiter_policy::PresentSite acquireSite =
+            ce::fps_limiter_policy::ResolveAcquireBoundarySite(!IsDXVKD3D11WrapperLoaded());
+        ce::vulkan_present_boundary::ReportAcquireTimeLimiterBoundary(sd, acquireSite);
+        g_SharedFpsLimiter.Apply(false, acquireSite);
     }
     return sd;
 }
