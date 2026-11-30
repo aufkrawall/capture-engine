@@ -301,6 +301,18 @@ inline int ResolveNativeDriverPacingTargetFps(int configuredTargetFps, int baseT
 // chain (NVIDIA Smooth Motion). It sees every output and owns whole groups like a
 // final-output boundary, and it also spaces the group's later outputs, because
 // here nothing else will (interposer_output_pacing.h).
+//
+// kAcquireBoundary is a swapchain acquire (vkAcquireNextImageKHR /
+// vkAcquireNextImage2KHR) that does not observe presentation itself, because a
+// translation layer sits in front of Vulkan (DXVK serving the game's D3D11). It
+// owns no output groups for that reason - but it is still an ACQUIRE, and the
+// swapchain's image rotation guarantees one callback per acquired image and
+// never a second one for a frame this site already paced. It was handed
+// kDuplicateProne's duplicate window instead: HotS + DXVK under a 140 cap
+// presented 142.84 fps against a 7143 us target (median interval 7001 us, 5425
+// presents) because 17 of every 600 paced callbacks were skipped as duplicates
+// and each skip let one frame through unpaced. There is no duplicate to filter
+// at an acquire, so every callback here takes a grid slot.
 enum class PresentSite : uint8_t {
     kDuplicateProne = 0,
     kUniqueApplicationPresent = 1,
@@ -308,7 +320,19 @@ enum class PresentSite : uint8_t {
     kRuntimeOutputPresent = 3,
     kRuntimeInputPresent = 4,
     kInterposerOutputPresent = 5,
+    kAcquireBoundary = 6,
 };
+
+// The site of a swapchain acquire-boundary callback. `observesEveryFinalOutput`
+// is whether that acquire observes final presentation (native Vulkan), the same
+// fact the present side folds into its own site
+// (ce::interposer_output_pacing::ResolveVulkanFinalOutputSite); a translation
+// layer in front of Vulkan does not, and the acquire still paces there, it just
+// owns no output groups. Acquiring is never a duplicate-capable event at either
+// site.
+inline PresentSite ResolveAcquireBoundarySite(bool observesEveryFinalOutput) {
+    return observesEveryFinalOutput ? PresentSite::kFinalOutputBoundary : PresentSite::kAcquireBoundary;
+}
 
 // The DXGI Present detours' site: a Present the runtime's callback proved to be
 // one of its outputs, a present on an interposer's private chain, one of
@@ -423,11 +447,16 @@ inline LocalCadencePlan ResolveLocalCadencePlan(int outputTargetFps, int baseTar
 // A kRuntimeOutputPresent site classifies structurally, but its caller is the
 // FG runtime's presenter thread: it keeps the non-blocking cadence lock while
 // every admitted output takes a cadence slot, even when outputs arrive in a burst.
+//
+// A kAcquireBoundary site is gated as well: an acquire IS the frame, so a
+// callback that may not be filtered (see ShouldUseDuplicatePresentWindow) has to
+// take its slot. Both acquire sites therefore serialize concurrently.
 inline bool ShouldGateEveryApplyOnCadenceGrid(PresentSite site, bool frameGenerationActive) {
     switch (site) {
         case PresentSite::kFinalOutputBoundary:
         case PresentSite::kRuntimeInputPresent:
         case PresentSite::kInterposerOutputPresent:
+        case PresentSite::kAcquireBoundary:
             return true;
         case PresentSite::kUniqueApplicationPresent:
             return !frameGenerationActive;
@@ -442,7 +471,17 @@ inline bool ShouldGateEveryApplyOnCadenceGrid(PresentSite site, bool frameGenera
 // filter. Runtime outputs are proven distinct by their callbacks, independently
 // of the non-blocking lock their presenter thread requires. Keeping these
 // decisions separate prevents closely spaced FSR outputs from escaping a cap.
+//
+// An acquire boundary can never repeat a frame, at any multiplier: one acquire
+// hands out one image, and a second callback is the next frame. Handing it this
+// window is what let DXVK workloads run above their cap - the skipped callback
+// spends no cadence slot, so the frame it carried reaches the swapchain unpaced
+// (HotS + DXVK, 142.84 fps against 140). A site that cannot prove a repeat is
+// therefore excluded by name, not by omission.
 inline bool ShouldUseDuplicatePresentWindow(PresentSite site, bool frameGenerationActive) {
+    if (site == PresentSite::kAcquireBoundary) {
+        return false;
+    }
     return site == PresentSite::kDuplicateProne ||
            (site == PresentSite::kUniqueApplicationPresent && frameGenerationActive);
 }
