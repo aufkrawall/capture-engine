@@ -358,7 +358,11 @@ public:
         reflexResolutionDeferred_.store(false, std::memory_order_release);
     }
 
-    // The state of a process that has met no device yet: no fact, no driver pointers.
+    // The state of a process that has met no device yet: no fact, no driver pointers, and none of
+    // the process-wide answers an earlier hand-over left behind. lastProbedDevice_ answers once per
+    // device pointer and the deferral budget is spent once per process, so a suite that reused one
+    // fake device would otherwise decide its own order: the second test to hand that device over
+    // probes nothing. A request made before the fact was known has no place in a fresh process either.
     void TestResetImplementationForUnitTest() {
         Shutdown();
         available_.store(false, std::memory_order_release);
@@ -369,6 +373,9 @@ public:
         realSleepForHook_ = nullptr;
         origQueryInterface_ = nullptr;
         nvapiResolutionAttempts_.store(0, std::memory_order_release);
+        deferredResolutionAttempts_.store(0, std::memory_order_release);
+        lastProbedDevice_.store(nullptr, std::memory_order_release);
+        queryInterfaceInterceptionRequested_.store(false, std::memory_order_release);
         TestClearImplementationFactForUnitTest();
     }
 

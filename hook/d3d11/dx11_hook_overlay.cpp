@@ -342,6 +342,13 @@ void DrawDX11Overlay(IDXGISwapChain* pSwapChain) {
     }
     ID3D11Device* activeIdentityDevice =
         (dx11_hook_g_D3D11IdentitySwapChain == pSwapChain && dx11_hook_g_D3D11IdentityDevice) ? dx11_hook_g_D3D11IdentityDevice : device;
+    // The pacing device belongs to the presenting path, and only to it: this is the device the active
+    // swapchain presents on, resolved from that swapchain and not from whatever the game created
+    // last. What it hands over is a reference the hook holds - the identity device, otherwise the
+    // cached device above - so a device the game has released cannot be paced through a stale
+    // pointer, and a frame on the same swapchain leaves SetDevice a same-device store that re-probes
+    // nothing.
+    g_ReflexLimiter.SetDevice(activeIdentityDevice);
     DX11Hook_RegisterDeviceIdentity(activeIdentityDevice, "active D3D11 swapchain device");
     const unsigned d3d11Minor = ResolveD3D11MinorUse(activeIdentityDevice);
     const std::string& apiLabel = ResolveDX11OverlayApiLabel(d3d11Minor);
