@@ -1,6 +1,6 @@
 # Frame Pacing And The FPS Limiter
 
-Last cross-checked: 2026-11-30 (native pacing suppressed per implementation, not per mapped wrapper DLL); 2026-11-06 (NVIDIA Smooth Motion's outputs each on their own slot, hardware pending); 2026-10-19 (Reflex warmup judged per game frame; DLSS-G enabled-but-idle pacing; pre-limiter capture present-release stamps; 2026-10-18: limiter modes: auto default, fg_fallback retired; FSR FG game-thread proxy site; earlier: D3D10 prerender routing, D3D10/11 pre-wait submission, SmartWait wake stats)
+Last cross-checked: 2026-11-06 (NVIDIA Smooth Motion's outputs each on their own slot, hardware pending); 2026-10-19 (Reflex warmup judged per game frame; DLSS-G enabled-but-idle pacing; pre-limiter capture present-release stamps; 2026-10-18: limiter modes: auto default, fg_fallback retired; FSR FG game-thread proxy site; earlier: D3D10 prerender routing, D3D10/11 pre-wait submission, SmartWait wake stats)
 
 Producer-queue depth enforcement (`cpu_prerender_limit`, `backbuffer_count` present depth) and everything the FPS
 limiter owns: the rational cadence grid, where in a period the wait is spent, how call sites declare what their
@@ -600,10 +600,14 @@ rules and diagnostics: `present-interposers.md`, section FPS limiter. Sources: `
 - **Native pacing is suppressed per implementation, never because a process maps a wrapper DLL.** NvAPI paces the
   device it is handed, so `ReflexLimiter::NoteDeviceImplementation` reads the module behind that device and gates when
   it is a `d3d11.dll` outside the system directory (DXVK, DXUP, any future D3D11 shim - the module's identity, not a
-  version string); the Vulkan layer gates on its own instance engine name (`IsD3D11TranslationEngine`, the sibling of
-  the flip-metering bridge's `vkd3d` predicate) because a D3D game presented on Vulkan has no Vulkan-native low-latency
-  consumer. A native D3D11/D3D12 title that also maps DXVK's `d3d11.dll` therefore keeps Reflex, DRS overrides and flip
-  metering, and the fact is never cached negatively, so a replacement first seen after a native device still gates
+  version string); the Vulkan layer gates on its own instance engine name (`IsD3DToVulkanTranslationEngine`: "dxvk" and
+  "vkd3d", the sibling of the flip-metering bridge's predicate) because a D3D game presented on Vulkan has no
+  Vulkan-native low-latency consumer. A native D3D11/D3D12 title that also maps DXVK's `d3d11.dll` therefore keeps
+  Reflex, DRS overrides and flip metering. The fact is tri-state (unknown / native / wrapper): `Init()` **defers** while
+  it is unknown - resolving there would install the filtered `nvapi_QueryInterface` hook, and IAT patches cannot be
+  taken back - and runs as soon as a device names a native implementation (the DX11 hook publishes its device at
+  creation, the Vulkan layer reads the engine name at `vkCreateInstance`). A conclusive answer is kept for the process,
+  a probe that could not answer is retried; once a replacement device has been seen the latch is sticky
   (`hook/pacing/reflex_limiter_detail/translation_wrapper.h`; session 20261026, Heroes of the Storm on DXVK, repeated
   `0xC0000420` alongside a late-resolved `nvapi64.dll`).
 - Native Vulkan never passes a `VkDevice` to that D3D `IUnknown` contract. The layer first cooperates with a game's
