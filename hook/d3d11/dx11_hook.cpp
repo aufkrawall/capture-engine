@@ -91,10 +91,17 @@ void DX10Hook_RegisterSwapChainIdentity(IDXGISwapChain* swapChain, bool is10_1, 
 void DX11Hook_RegisterDeviceIdentity(ID3D11Device* device, const char* evidence, bool newDevice) {
     if (!device)
         return;
-    // Publish the device here, the way the D3D12 path does at creation: ReflexLimiter answers
-    // "whose device is this" from it and defers NvAPI resolution until an answer exists, so a
-    // native D3D11 game must not wait for the first framed Apply() to say so.
-    g_ReflexLimiter.SetDevice(device);
+    // Report the device so the implementation fact is known before the first frame: the limiter
+    // defers NvAPI resolution until a device names itself, and a native D3D11 game must not wait
+    // for the first framed Apply() to be recognised.
+    //
+    // Reporting is all this path may do. Every device the process creates passes here, a game
+    // routinely creates short-lived side devices next to the one it presents on - a feature probe,
+    // a decoder, a second adapter - and the limiter holds no reference to what it is given, so
+    // taking the device over here would make the last one created the device NvAPI paces and hand
+    // a device the game already released to NvAPI_D3D_SetSleepMode/NvAPI_D3D_Sleep. The pacing
+    // device stays the one the presenting path supplies through SetDevice().
+    g_ReflexLimiter.ProbeDeviceImplementation(device);
     bool changed = false;
     {
         std::lock_guard<std::mutex> lock(dx11_hook_g_GraphicsApiIdentityMutex);
