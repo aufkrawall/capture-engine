@@ -312,7 +312,11 @@ inline int ResolveNativeDriverPacingTargetFps(int configuredTargetFps, int baseT
 // presented 142.84 fps against a 7143 us target (median interval 7001 us, 5425
 // presents) because 17 of every 600 paced callbacks were skipped as duplicates
 // and each skip let one frame through unpaced. There is no duplicate to filter
-// at an acquire, so every callback here takes a grid slot.
+// at an acquire, so every callback here takes a grid slot. Both acquire sites
+// serialize on the process-global cadence lock, so a second acquiring swapchain
+// waits behind the first one's full-interval sleep: the cap is process-global at
+// the acquire boundary, exactly as it already was at a native final-output
+// acquire.
 enum class PresentSite : uint8_t {
     kDuplicateProne = 0,
     kUniqueApplicationPresent = 1,
