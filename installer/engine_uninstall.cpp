@@ -147,7 +147,32 @@ unsigned RemoveOwnedImplicitLayerValues(HKEY root, REGSAM view, const char* scop
     return removed;
 }
 
-unsigned RemoveStagedLayerDirectories(const wchar_t* environmentName, const char* scope, bool* incomplete) {
+// Schedules a directory tree for deletion at the next start, files before the directory that holds
+// them, which is the order the pending-rename list is applied in. Used for a staged layer that a
+// running image keeps locked.
+void ScheduleTreeForDeletionAtReboot(const std::wstring& directory) {
+    WIN32_FIND_DATAW data{};
+    HANDLE search = FindFirstFileW(JoinPath(directory, L"*").c_str(), &data);
+    if (search != INVALID_HANDLE_VALUE) {
+        do {
+            const std::wstring name = data.cFileName;
+            if (name == L"." || name == L"..")
+                continue;
+            const std::wstring path = JoinPath(directory, name);
+            if (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+                ScheduleTreeForDeletionAtReboot(path);
+            } else if (!MoveFileExW(path.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT)) {
+                Log("uninstall: could not schedule %s for deletion (error %lu)", Narrow(path).c_str(), GetLastError());
+            }
+        } while (FindNextFileW(search, &data));
+        FindClose(search);
+    }
+    if (!MoveFileExW(directory.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT))
+        Log("uninstall: could not schedule %s for deletion (error %lu)", Narrow(directory).c_str(), GetLastError());
+}
+
+unsigned RemoveStagedLayerDirectories(const wchar_t* environmentName, const char* scope, bool* deferred,
+                                      bool* incomplete) {
     std::vector<wchar_t> buffer(MAX_PATH, L'\0');
     DWORD written = GetEnvironmentVariableW(environmentName, buffer.data(), static_cast<DWORD>(buffer.size()));
     if (written == 0 || written >= buffer.size()) {
@@ -173,10 +198,30 @@ unsigned RemoveStagedLayerDirectories(const wchar_t* environmentName, const char
             RemoveTreeNoFollow(child);
             if (!PathExists(child)) {
                 ++removed;
-            } else {
-                Log("uninstall: staged Vulkan layer directory is still in use: %s", Narrow(child).c_str());
-                *incomplete = true;
+                continue;
             }
+            // The gate library is mapped into every Vulkan-capable process that starts while the
+            // layer is registered, so an unrelated application can hold it for as long as it runs
+            // (measured: a cloud-sync client holding the gate). A mapped image cannot be deleted,
+            // but its directory can be moved aside - which frees the only name the Vulkan loader
+            // would resolve - and Windows can delete it at the next start.
+            std::wstring aside = child + L".deleted";
+            for (int attempt = 0; PathExists(aside) && attempt < 100; ++attempt) {
+                aside = child + L"." + std::to_wstring(GetTickCount64() + static_cast<ULONGLONG>(attempt)) +
+                        L".deleted";
+            }
+            if (!MoveFileExW(child.c_str(), aside.c_str(), 0)) {
+                Log("uninstall: staged Vulkan layer directory cannot be removed or moved aside: %s (error %lu)",
+                    Narrow(child).c_str(), GetLastError());
+                *incomplete = true;
+                continue;
+            }
+            ScheduleTreeForDeletionAtReboot(aside);
+            Log("uninstall: staged Vulkan layer directory was in use; moved aside and scheduled for deletion at "
+                "restart: %s",
+                Narrow(aside).c_str());
+            *deferred = true;
+            ++removed;
         } while (FindNextFileW(search, &data));
         FindClose(search);
     }
@@ -278,16 +323,24 @@ UninstallResult RunUninstall(const UninstallRequest& request, const ProgressFn& 
     report(45, L"Removing the Vulkan layer registration...");
     {
         bool incomplete = false;
+        bool deferred = false;
         unsigned entries = 0;
         unsigned directories = 0;
-        // HKCU\Software is shared between the 32- and 64-bit views; HKLM\Software is redirected.
+        // HKCU\\Software is shared between the 32- and 64-bit views; HKLM\\Software is redirected.
         entries += RemoveOwnedImplicitLayerValues(HKEY_CURRENT_USER, 0, "HKCU", &incomplete);
         entries += RemoveOwnedImplicitLayerValues(HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY, "HKLM 64-bit", &incomplete);
         entries += RemoveOwnedImplicitLayerValues(HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY, "HKLM 32-bit", &incomplete);
-        directories += RemoveStagedLayerDirectories(L"LOCALAPPDATA", "LOCALAPPDATA", &incomplete);
-        directories += RemoveStagedLayerDirectories(L"ProgramData", "ProgramData", &incomplete);
+        directories += RemoveStagedLayerDirectories(L"LOCALAPPDATA", "LOCALAPPDATA", &deferred, &incomplete);
+        directories += RemoveStagedLayerDirectories(L"ProgramData", "ProgramData", &deferred, &incomplete);
         Log("uninstall: Vulkan layer cleanup removed %u registry entr(ies) and %u staged director(ies)", entries,
             directories);
+        // A staged gate held by another process is moved out of the loader's reach now and deleted at
+        // the next start: the same deferral the program files use, not a failure.
+        if (deferred && !result.rebootRecommended) {
+            result.rebootRecommended = true;
+            Log("uninstall: part of the staged Vulkan layer is in use by another process and will be removed at "
+                "restart");
+        }
         if (incomplete)
             warn(L"Part of the Vulkan layer registration could not be removed. Vulkan titles may keep loading the "
                  L"layer until the remaining entries under HKCU/HKLM SOFTWARE\\Khronos\\Vulkan\\ImplicitLayers and "
