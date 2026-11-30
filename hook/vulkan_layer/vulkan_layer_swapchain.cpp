@@ -2,6 +2,7 @@
 #include "vulkan_flip_metering_bridge.h"
 #include "vulkan_queue_depth_pacing.h"
 #include "vulkan_present_boundary.h"
+#include "vulkan_reflex_limiter.h"
 #include "hook/present/presentation_path_policy.h"
 #include "vulkan_swapchain_result_policy.h"
 
@@ -480,6 +481,10 @@ VKAPI_ATTR void VKAPI_CALL Capture_vkDestroySwapchainKHR(VkDevice device, VkSwap
     ReleaseSharpenForSwapchain(device, swapchain);
     ReleaseOverlayForSwapchain(device, swapchain);
     RetireCaptureSwapchain(device, swapchain);
+    // Same rule for the limiter's record of the application's own VK_NV_low_latency2 mode: Clear()
+    // restores that mode through this VkSwapchainKHR, and the limiter may not address a handle the
+    // driver is about to free. Retired before the down-call, like everything else here.
+    g_VulkanReflexLimiter.ForgetSwapchain(device, swapchain);
     if (disp && disp->fp_vkDestroySwapchainKHR)
         disp->fp_vkDestroySwapchainKHR(device, swapchain, pAllocator);
     // The other half of the ordering: the semaphores composited presents waited

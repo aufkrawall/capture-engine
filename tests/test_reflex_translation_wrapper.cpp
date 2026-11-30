@@ -112,6 +112,51 @@ VKAPI_ATTR VkResult VKAPI_CALL RecordingWaitSemaphores(VkDevice, const VkSemapho
     return VK_SUCCESS;
 }
 
+// The NvAPI Vulkan entry points VulkanReflexLimiter would otherwise resolve from nvapi64.dll. A test
+// process has no device to hand that driver, so they are recorded instead: what the own-state gate
+// holds back is then a call that did or did not happen, never a real driver call with a fake handle.
+constexpr uintptr_t kFakeNvApiVulkanSemaphore = 0x9001;
+int g_nvApiVulkanInitCalls = 0;
+int g_nvApiVulkanDestroyCalls = 0;
+int g_nvApiVulkanSetSleepModeCalls = 0;
+int g_nvApiVulkanSleepCalls = 0;
+
+int __cdecl RecordingNvApiVulkanInit(HANDLE, HANDLE* semaphore) {
+    ++g_nvApiVulkanInitCalls;
+    if (semaphore) {
+        *semaphore = reinterpret_cast<HANDLE>(kFakeNvApiVulkanSemaphore);
+    }
+    return 0;
+}
+
+int __cdecl RecordingNvApiVulkanDestroy(HANDLE) {
+    ++g_nvApiVulkanDestroyCalls;
+    return 0;
+}
+
+int __cdecl RecordingNvApiVulkanSetSleepMode(HANDLE, VulkanReflexLimiter::NvVulkanSetSleepModeParams*) {
+    ++g_nvApiVulkanSetSleepModeCalls;
+    return 0;
+}
+
+int __cdecl RecordingNvApiVulkanSleep(HANDLE, uint64_t) {
+    ++g_nvApiVulkanSleepCalls;
+    return 0;
+}
+
+void ResetNvApiVulkanRecorder() {
+    g_nvApiVulkanInitCalls = 0;
+    g_nvApiVulkanDestroyCalls = 0;
+    g_nvApiVulkanSetSleepModeCalls = 0;
+    g_nvApiVulkanSleepCalls = 0;
+}
+
+void InstallNvApiVulkanRecorder(VulkanReflexLimiter& limiter) {
+    limiter.TestInstallNvApiVulkanEntryPointsForUnitTest(&RecordingNvApiVulkanInit, &RecordingNvApiVulkanDestroy,
+                                                         &RecordingNvApiVulkanSetSleepMode,
+                                                         &RecordingNvApiVulkanSleep);
+}
+
 class ReflexTranslationWrapperTest : public ::testing::Test {
 protected:
     void SetUp() override {
@@ -330,7 +375,8 @@ TEST_F(ReflexTranslationWrapperTest, ReplacementKnownOnlyAfterANativeDeviceStill
 }
 
 // A genuine native Vulkan game with a real Reflex interposer keeps its pacing; a game a
-// D3D->Vulkan translation layer presents does not, and the engine name is the only fact.
+// D3D->Vulkan translation layer presents keeps only the low-latency consumer it owns itself, and the
+// engine name is the fact the layer answers with.
 TEST(ReflexTranslationWrapperVulkanTest, EngineNameDecidesTheVulkanNativePath) {
     g_ReflexLimiter.TestResetImplementationForUnitTest();
     NoteApplicationEngineNameForNativeLowLatency("MyNativeVulkanGame");
@@ -340,16 +386,26 @@ TEST(ReflexTranslationWrapperVulkanTest, EngineNameDecidesTheVulkanNativePath) {
     dispatch.fp_vkSetLatencySleepModeNV = &RecordingSetLatencySleepMode;
     dispatch.fp_vkWaitSemaphores = &RecordingWaitSemaphores;
     g_setLatencySleepModeCalls = 0;
+    g_latencySleepModeInfo = {};
+    ResetNvApiVulkanRecorder();
+
+    // The application's own calls, as dxvk-nvapi makes them.
+    VkLatencySleepModeInfoNV gameMode{VK_STRUCTURE_TYPE_LATENCY_SLEEP_MODE_INFO_NV};
+    gameMode.lowLatencyMode = VK_TRUE;
+    VkLatencySleepInfoNV sleepInfo{};
+    sleepInfo.sType = VK_STRUCTURE_TYPE_LATENCY_SLEEP_INFO_NV;
 
     VulkanReflexLimiter limiter;
     limiter.SetDevice(FakeVkDevice(), &dispatch);
-    VkLatencySleepInfoNV sleepInfo{};
-    sleepInfo.sType = VK_STRUCTURE_TYPE_LATENCY_SLEEP_INFO_NV;
+    ASSERT_EQ(limiter.InterceptSetSleepMode(FakeVkDevice(), FakeSwapchain(), &gameMode,
+                                            &RecordingSetLatencySleepMode),
+              VK_SUCCESS);
+    ASSERT_EQ(g_setLatencySleepModeCalls, 1) << "the game's own mode reaches the driver";
     ASSERT_EQ(limiter.InterceptSleep(FakeVkDevice(), FakeSwapchain(), &sleepInfo, &RecordingLatencySleep),
               VK_SUCCESS);
 
     EXPECT_TRUE(limiter.SetTargetFps(60)) << "a native Vulkan game keeps driver pacing";
-    ASSERT_EQ(g_setLatencySleepModeCalls, 1);
+    ASSERT_EQ(g_setLatencySleepModeCalls, 2);
     // VK_NV_low_latency2 wants the nearest whole microsecond; the D3D push floors.
     EXPECT_EQ(g_latencySleepModeInfo.minimumIntervalUs, 16667u);
 
@@ -357,21 +413,48 @@ TEST(ReflexTranslationWrapperVulkanTest, EngineNameDecidesTheVulkanNativePath) {
     EXPECT_TRUE(limiter.Sleep(&waitUs)) << "the game owns the sleep; CE only keeps its interval";
     EXPECT_EQ(waitUs, 0);
 
+    // The state the fact has to shut afterwards: a limiter with no game-owned evidence paces through
+    // CE's own NvAPI Vulkan context while the name is native, and it still holds that context when
+    // the fact flips.
+    VulkanReflexLimiter ownStateLimiter;
+    ownStateLimiter.SetDevice(FakeVkDevice(), &dispatch);
+    InstallNvApiVulkanRecorder(ownStateLimiter);
+    ASSERT_TRUE(ownStateLimiter.IsAvailable()) << "a native Vulkan game may use CE's own context";
+    ASSERT_TRUE(ownStateLimiter.SetTargetFps(60));
+    ASSERT_EQ(g_nvApiVulkanInitCalls, 1);
+    ASSERT_EQ(g_nvApiVulkanSetSleepModeCalls, 1);
+
     NoteApplicationEngineNameForNativeLowLatency("vkd3d");
-    EXPECT_TRUE(g_ReflexLimiter.IsTranslationWrapperSuppressed());
-    // A second instance without game-owned evidence: the one above saw the application's own
-    // vkLatencySleepNV, and that path must keep pacing under a translation engine name (see
-    // TranslationEngineNameKeepsTheGameOwnedLowLatencyPath). What stays shut here is CE's own
-    // NvAPI Vulkan state.
-    VulkanReflexLimiter translatedLimiter;
-    translatedLimiter.SetDevice(FakeVkDevice(), &dispatch);
-    EXPECT_FALSE(translatedLimiter.IsAvailable());
-    EXPECT_FALSE(translatedLimiter.IsGameActive());
-    EXPECT_FALSE(translatedLimiter.SetTargetFps(30));
-    EXPECT_FALSE(translatedLimiter.Sleep(&waitUs));
+    ASSERT_TRUE(g_ReflexLimiter.IsTranslationWrapperSuppressed());
+
+    // The limiter that already pushed an interval keeps pacing under the fact: its interval and its
+    // restore both address the application's own VkSwapchainKHR, so no NvAPI Vulkan state is
+    // involved in either direction.
+    EXPECT_TRUE(limiter.IsAvailable()) << "the game-owned VK_NV_low_latency2 consumer is real";
+    EXPECT_TRUE(limiter.IsGameActive());
+    ASSERT_TRUE(limiter.SetTargetFps(30)) << "pacing continues through the game's own swapchain";
+    ASSERT_EQ(g_setLatencySleepModeCalls, 3);
+    EXPECT_EQ(g_latencySleepModeInfo.minimumIntervalUs, 33333u);
+    EXPECT_TRUE(limiter.Sleep(&waitUs)) << "still the game's own sleep";
     EXPECT_EQ(waitUs, 0);
-    translatedLimiter.Clear();
-    EXPECT_EQ(g_setLatencySleepModeCalls, 1) << "no NvAPI Vulkan state for a D3D game on Vulkan";
+    limiter.Clear();
+    ASSERT_EQ(g_setLatencySleepModeCalls, 4) << "the clear restores the application's own mode";
+    EXPECT_EQ(g_latencySleepModeInfo.lowLatencyMode, VK_TRUE);
+    EXPECT_EQ(g_latencySleepModeInfo.minimumIntervalUs, 0u) << "the game's own interval is back";
+
+    // The own context this process was allowed to create is what the fact shuts, and this limiter
+    // still holds it: with the gate dropped, IsAvailable reports it as usable and SetTargetFps,
+    // Sleep and Clear reach NvAPI's Vulkan entry points.
+    EXPECT_FALSE(ownStateLimiter.IsAvailable());
+    EXPECT_FALSE(ownStateLimiter.IsGameActive());
+    EXPECT_FALSE(ownStateLimiter.SetTargetFps(30));
+    EXPECT_FALSE(ownStateLimiter.Sleep(&waitUs));
+    EXPECT_EQ(waitUs, 0);
+    EXPECT_EQ(g_nvApiVulkanSleepCalls, 0) << "and neither is NvAPI's Vulkan Sleep";
+    ownStateLimiter.Clear();
+    EXPECT_EQ(g_nvApiVulkanSetSleepModeCalls, 1) << "the clear never reaches NvAPI's Vulkan SetSleepMode";
+    ownStateLimiter.ShutdownDevice(FakeVkDevice());
+    EXPECT_EQ(g_nvApiVulkanDestroyCalls, 1) << "the context it created is still destroyed";
 
     g_ReflexLimiter.TestResetImplementationForUnitTest();
 }
@@ -418,16 +501,22 @@ TEST(ReflexTranslationWrapperVulkanTest, TranslationEngineNameKeepsTheGameOwnedL
     EXPECT_TRUE(limiter.Sleep(&waitUs)) << "the game owns the sleep; CE only keeps its interval";
     EXPECT_EQ(waitUs, 0);
 
-    // Nothing CE-owned ran. A limiter without game-owned evidence cannot answer any of these in
-    // the same process: the only other way to true/success here is PrepareLocked's own NvAPI
-    // Vulkan state, and the driver pointers of that state are not injectable from a test.
-    EXPECT_EQ(g_setSleepModeCalls, 0) << "no NvAPI_D3D_SetSleepMode in a translated process";
+    // Nothing CE-owned ran. A limiter without game-owned evidence is the only other way to
+    // true/success here, and with the NvAPI Vulkan entry points recorded a gate that let it through
+    // shows up as a call instead of a quiet false. The Direct3D recorder cannot see this path at all
+    // - only ReflexLimiter's own forwards increment it - so nothing here asserts on it.
     VulkanReflexLimiter withoutGameOwnedEvidence;
     withoutGameOwnedEvidence.SetDevice(reinterpret_cast<VkDevice>(0x4321), &dispatch);
+    InstallNvApiVulkanRecorder(withoutGameOwnedEvidence);
+    ResetNvApiVulkanRecorder();
     EXPECT_FALSE(withoutGameOwnedEvidence.IsAvailable());
     EXPECT_FALSE(withoutGameOwnedEvidence.IsGameActive());
     EXPECT_FALSE(withoutGameOwnedEvidence.SetTargetFps(60));
     EXPECT_FALSE(withoutGameOwnedEvidence.Sleep(&waitUs));
+    withoutGameOwnedEvidence.Clear();
+    EXPECT_EQ(g_nvApiVulkanInitCalls, 0)
+        << "CE's own NvAPI Vulkan context is never created in a translated process";
+    EXPECT_EQ(g_nvApiVulkanSetSleepModeCalls, 0) << "and NvAPI's Vulkan SetSleepMode is never called";
 
     // Clearing restores the game's own mode instead of destroying what it never created.
     limiter.Clear();
@@ -435,6 +524,69 @@ TEST(ReflexTranslationWrapperVulkanTest, TranslationEngineNameKeepsTheGameOwnedL
     EXPECT_EQ(g_latencySleepModeInfo.minimumIntervalUs, 0u) << "the game's own interval is back";
 
     g_ReflexLimiter.TestResetImplementationForUnitTest();
+}
+
+// The application destroys a swapchain whenever it wants, and the layer retires its own
+// per-swapchain state at that moment (Capture_vkDestroySwapchainKHR). The limiter's record of the
+// game-owned VK_NV_low_latency2 mode belongs to that handle - Clear() restores the mode through it -
+// so it has to go with the swapchain instead of outliving it. A device destroy is the other teardown
+// order, and there the application need not have destroyed its swapchain at all.
+TEST(ReflexTranslationWrapperVulkanTest, ADestroyedSwapchainIsNeverRestoredThrough) {
+    g_ReflexLimiter.TestResetImplementationForUnitTest();
+
+    DeviceDispatch dispatch{};
+    dispatch.fp_vkSetLatencySleepModeNV = &RecordingSetLatencySleepMode;
+    dispatch.fp_vkWaitSemaphores = &RecordingWaitSemaphores;
+    g_setLatencySleepModeCalls = 0;
+    g_latencySleepModeInfo = {};
+
+    VkLatencySleepModeInfoNV gameMode{VK_STRUCTURE_TYPE_LATENCY_SLEEP_MODE_INFO_NV};
+    gameMode.lowLatencyMode = VK_TRUE;
+    VkLatencySleepInfoNV sleepInfo{VK_STRUCTURE_TYPE_LATENCY_SLEEP_INFO_NV};
+    const VkSwapchainKHR otherSwapchain = reinterpret_cast<VkSwapchainKHR>(0x9abc);
+
+    VulkanReflexLimiter limiter;
+    limiter.SetDevice(FakeVkDevice(), &dispatch);
+
+    ASSERT_EQ(limiter.InterceptSetSleepMode(FakeVkDevice(), FakeSwapchain(), &gameMode,
+                                            &RecordingSetLatencySleepMode),
+              VK_SUCCESS);
+    ASSERT_EQ(limiter.InterceptSleep(FakeVkDevice(), FakeSwapchain(), &sleepInfo, &RecordingLatencySleep),
+              VK_SUCCESS);
+    ASSERT_TRUE(limiter.SetTargetFps(60));
+    ASSERT_EQ(g_setLatencySleepModeCalls, 2);
+    ASSERT_EQ(g_latencySleepModeInfo.minimumIntervalUs, 16667u);
+
+    // Another device, or another swapchain: none of this record may be forgotten.
+    limiter.ForgetSwapchain(reinterpret_cast<VkDevice>(0x4321), FakeSwapchain());
+    limiter.ForgetSwapchain(FakeVkDevice(), otherSwapchain);
+    limiter.Clear();
+    ASSERT_EQ(g_setLatencySleepModeCalls, 3) << "a live swapchain is still restored";
+    EXPECT_EQ(g_latencySleepModeInfo.minimumIntervalUs, 0u);
+
+    // The swapchain the record belongs to is destroyed: the layer forwarded that destroy, so the
+    // restore may not address the handle any more.
+    ASSERT_EQ(limiter.InterceptSetSleepMode(FakeVkDevice(), FakeSwapchain(), &gameMode,
+                                            &RecordingSetLatencySleepMode),
+              VK_SUCCESS);
+    ASSERT_EQ(limiter.InterceptSleep(FakeVkDevice(), FakeSwapchain(), &sleepInfo, &RecordingLatencySleep),
+              VK_SUCCESS);
+    ASSERT_TRUE(limiter.SetTargetFps(60));
+    ASSERT_EQ(g_setLatencySleepModeCalls, 5);
+    limiter.ForgetSwapchain(FakeVkDevice(), FakeSwapchain());
+    limiter.Clear();
+    EXPECT_EQ(g_setLatencySleepModeCalls, 5) << "the destroy went through the layer; nothing may address it";
+
+    // The other teardown order: the device goes and this swapchain was never destroyed explicitly.
+    ASSERT_EQ(limiter.InterceptSetSleepMode(FakeVkDevice(), FakeSwapchain(), &gameMode,
+                                            &RecordingSetLatencySleepMode),
+              VK_SUCCESS);
+    ASSERT_EQ(limiter.InterceptSleep(FakeVkDevice(), FakeSwapchain(), &sleepInfo, &RecordingLatencySleep),
+              VK_SUCCESS);
+    ASSERT_TRUE(limiter.SetTargetFps(60));
+    ASSERT_EQ(g_setLatencySleepModeCalls, 7);
+    limiter.ShutdownDevice(FakeVkDevice());
+    EXPECT_EQ(g_setLatencySleepModeCalls, 7) << "device teardown drops the record before it restores";
 }
 
 // The fact follows the implementation alone: which frame-generation runtime is active must

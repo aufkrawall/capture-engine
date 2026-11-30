@@ -122,15 +122,25 @@ inline void PushApplicationEngineNameToHookDll(const char* engineName) {
 // application put into VkApplicationInfo, which the layer already reads at vkCreateInstance
 // (vulkan_layer_hooks.cpp, for the D3D12 flip-metering bridge as well). A D3D->Vulkan
 // translation layer presents another API's frames there - DXVK for D3D11, vkd3d for D3D12 -
-// and has no Vulkan-native low-latency consumer, so it suppresses; a native Vulkan game names
-// its own engine and keeps every native path. The D3D path derives the same kind of fact from
-// the device it is handed (hook DLL), never from a module the process maps.
+// so the process owns no Direct3D low-latency path of its own and CE's Direct3D pacing is
+// suppressed; a native Vulkan game names its own engine and keeps every native path. The D3D
+// path derives the same kind of fact from the device it is handed (hook DLL), never from a
+// module the process maps. What the fact means to this layer's own limiter is narrower and is
+// stated with that class below: the application's VK_NV_low_latency2 path is real under a
+// translation name and keeps pacing, only CE's own NvAPI Vulkan state is shut.
 //
-// It has to answer the fact, not only suppress: ReflexLimiter::Init() defers while the fact is
-// unknown, and its budget is only consumed by callers on a Direct3D present path. A process
-// that presents on Vulkan has no such path, so this name is the only hand-over it ever makes,
-// and it is what serves the deferred resolution for the nvapi_QueryInterface interception the
-// DLSS driver-settings and flip-metering overrides need. An absent or empty name is no answer.
+// It has to answer the fact, not only suppress. ReflexLimiter::Init() defers while the fact is
+// unknown, and in this DLL the deferral is not reserved to Direct3D callers: the layer compiles
+// FpsLimiter and its own present path calls g_ReflexLimiter.Init()
+// (hook/pacing/fps_limiter_detail/apply.h), so this module spends the same budget a Direct3D
+// process does, and the name is what it answers with - ahead of the budget, which after
+// kDeferredResolutionBudget rounds resolves the other way as native
+// (reflex_limiter_detail/nvapi_hooks.h, NoteNativeImplementation "no device hand-over"). The name
+// is read at vkCreateInstance, i.e. before this layer's first present, so it always answers first.
+// The nvapi_QueryInterface interception this fact serves is not installed here: under
+// VK_LAYER_CE_OVERLAY, REFLEX_IAT_HOOK_AVAILABLE is 0 and this DLL has no interception to serve.
+// It is the hook DLL's, and that DLL receives this same name through
+// reflex_limiter_detail/vulkan_layer_engine_name.h. An absent or empty name is no answer.
 //
 // This module's own ReflexLimiter is the copy nothing above reads, so the name is handed over as
 // well (ce::vulkan_layer_engine_name above): stored for the hook DLL's pull, and pushed into that
@@ -338,10 +348,26 @@ public:
     void ShutdownDevice(VkDevice device) {
         std::lock_guard<std::mutex> lock(mutex_);
         if (device == device_) {
+            // This runs from Capture_vkDestroyDevice, and destroying a device frees its children
+            // whether or not the application destroyed its swapchain first. The record goes before
+            // DestroyLocked, so the restore inside it never addresses a handle that belongs to the
+            // device being destroyed.
+            ForgetModernSwapchainLocked(device, modernSwapchain_);
             DestroyLocked();
             device_ = VK_NULL_HANDLE;
             dispatch_ = nullptr;
         }
+    }
+
+    // The other half of the swapchain teardown: Capture_vkDestroySwapchainKHR retires the layer's
+    // own per-swapchain state around its down-call, and the game-owned low-latency record this
+    // limiter keeps belongs to that same handle. It is dropped here, before the driver frees the
+    // swapchain, because Clear()/DestroyLocked() restore the application's mode *through* that
+    // VkSwapchainKHR - passing a destroyed one is invalid usage, and after a destroy this limiter
+    // has no live handle to restore.
+    void ForgetSwapchain(VkDevice device, VkSwapchainKHR swapchain) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        ForgetModernSwapchainLocked(device, swapchain);
     }
 
     VkResult InterceptSetSleepMode(VkDevice device, VkSwapchainKHR swapchain,
@@ -404,7 +430,10 @@ public:
         return result;
     }
 
-private:
+public:
+    // The Vulkan NvAPI ABI this state owns, and the entry points it resolves from nvapi64.dll. The
+    // shapes and the install seam below are public so a unit test can record calls into them; no
+    // code outside this header resolves or calls them any other way.
     struct NvVulkanSetSleepModeParams {
         uint32_t version;
         uint8_t lowLatencyMode;
@@ -428,6 +457,24 @@ private:
     using NvApiVulkanSetSleepMode = int(__cdecl*)(HANDLE device, NvVulkanSetSleepModeParams* params);
     using NvApiVulkanSleep = int(__cdecl*)(HANDLE device, uint64_t signalValue);
 
+    // The seam the own-state gate can be observed through: a test process has no device to hand the
+    // driver, so the entry points are recorded instead. All four go in together because
+    // ResolveFunctionsLocked treats a complete set as resolved, which is what keeps the system's real
+    // nvapi64.dll out of a test; getSleepStatus_ is left null so legacy-context detection - another
+    // NvAPI Vulkan call - stays out of it as well.
+    void TestInstallNvApiVulkanEntryPointsForUnitTest(NvApiVulkanInit init, NvApiVulkanDestroy destroy,
+                                                      NvApiVulkanSetSleepMode setSleepMode,
+                                                      NvApiVulkanSleep sleep) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        init_ = init;
+        destroy_ = destroy;
+        setSleepMode_ = setSleepMode;
+        sleep_ = sleep;
+        getSleepStatus_ = nullptr;
+        loggedIncomplete_ = false;
+    }
+
+private:
     static constexpr int kNvApiOk = 0;
     static constexpr uint32_t kInitId = 0x5c1696b6;
     static constexpr uint32_t kDestroyId = 0x11a5932b;
@@ -556,7 +603,23 @@ private:
         return true;
     }
 
+    // Drops every field that belongs to one game-owned swapchain, and only those: the own-NvAPI
+    // state (initialized_, semaphore_, configuredIntervalUs_, legacy*) is not this swapchain's and
+    // keeps its own teardown in DestroyLocked.
+    void ForgetModernSwapchainLocked(VkDevice device, VkSwapchainKHR swapchain) {
+        if (device != device_ || swapchain == VK_NULL_HANDLE || swapchain != modernSwapchain_) {
+            return;
+        }
+        modernSwapchain_ = VK_NULL_HANDLE;
+        modernConfiguredIntervalUs_ = 0;
+        modernSleepObserved_ = false;
+        modernLastGameSleepTick_ = 0;
+    }
+
     void ClearLocked() {
+        // modernSwapchain_ only ever holds a handle the layer has not seen destroyed: both destroy
+        // paths drop the record first (ForgetSwapchain from Capture_vkDestroySwapchainKHR, and the
+        // device path in ShutdownDevice), so the restore below cannot name a freed swapchain.
         if (modernConfiguredIntervalUs_ != 0 && modernSwapchain_ != VK_NULL_HANDLE && dispatch_ &&
             dispatch_->fp_vkSetLatencySleepModeNV) {
             VkLatencySleepModeInfoNV params = modernGameSleepMode_;
