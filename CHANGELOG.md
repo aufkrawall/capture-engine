@@ -4,6 +4,12 @@
 
 Changes since [v0.1.7162](https://github.com/aufkrawall/capture-engine/releases/tag/v0.1.7162).
 
+### Fixed
+
+- **Frame limiter ignored its cap under a Direct3D 11 to Vulkan translation layer:** a game that presents through a translation layer (DXVK serving the game's `d3d11.dll`/`dxgi.dll`) ran above its configured limit, e.g. Heroes of the Storm at `FpsLimiter.general_fps=140` presented 142.8 fps on average. The Vulkan layer paced at the swapchain acquire, but classified that boundary as duplicate-prone because a translation layer was loaded, so the 2 ms duplicate-present window skipped roughly 3% of the acquire callbacks and each skipped callback let a frame reach the swapchain unpaced. An acquire hands out exactly one image and never repeats a frame, so it now owns a dedicated limiter site that always takes a cadence slot; the duplicate window stays where such a pair is real, at the present boundary a translation layer fires twice per frame. Native Vulkan, native Direct3D 11/12 and existing wrapper present paths keep their previous pacing boundaries and sites.
+
+- **Frame limiter reported a rate it never produced:** the per-120-frame cadence line computed its `avgFps`/`instFps` from paced waits only, so a window that let callbacks escape still read `instFps=140.0` while the display showed 142.8 fps. The line now names paced versus escaped callbacks over the same window and states the rate those escapes imply, so a limiter that cannot hold its cap is visible in the log instead of only on screen.
+
 ## v0.1.7162
 
 Changes since [v0.1.7161](https://github.com/aufkrawall/capture-engine/releases/tag/v0.1.7161).
