@@ -13,21 +13,25 @@
 #include "common/platform/build_identity.h"
 #include "common/logging/logging.h"
 #include "vulkan_layer_host_directory.h"
+#include "vulkan_layer_identity.h"
 #include "vulkan_layer_registration_registry.h"
 
 namespace ce::vulkan_layer {
 namespace {
 
-constexpr wchar_t kManifest64Name[] = L"VK_LAYER_CE_overlay.json";
+// Names and ownership are shared with the uninstaller, which prunes the same entries from a
+// standalone image (common/graphics/vulkan_layer_identity.h), so the rule an
+// uninstall must never get wrong is defined once for both sides.
+constexpr const wchar_t* kManifest64Name = ce::vulkan_layer_identity::kManifest64FileName;
 constexpr wchar_t kLibrary64Name[] = L"VK_LAYER_CE_overlay.dll";
 constexpr wchar_t kLayer64Name[] = L"VK_LAYER_CE_overlay";
-constexpr wchar_t kManifest32Name[] = L"VK_LAYER_CE_overlay_x86.json";
+constexpr const wchar_t* kManifest32Name = ce::vulkan_layer_identity::kManifest32FileName;
 constexpr wchar_t kLibrary32Name[] = L"VK_LAYER_CE_overlay_x86.dll";
 constexpr wchar_t kLayer32Name[] = L"VK_LAYER_CE_overlay_x86";
 constexpr wchar_t kGate64Name[] = L"VK_LAYER_CE_gate.dll";
 constexpr wchar_t kGate32Name[] = L"VK_LAYER_CE_gate_x86.dll";
-constexpr wchar_t kLegacyManifestName[] = L"VK_LAYER_CAPTURE_overlay.json";
-constexpr wchar_t kStagingSubdirectory[] = L"CaptureEngine\\vulkan_layers";
+constexpr const wchar_t* kLegacyManifestName = ce::vulkan_layer_identity::kLegacyManifestFileName;
+constexpr const wchar_t* kStagingSubdirectory = ce::vulkan_layer_identity::kStagingSubdirectory;
 
 std::wstring ToLower(std::wstring value) {
     std::transform(value.begin(), value.end(), value.begin(),
@@ -35,10 +39,10 @@ std::wstring ToLower(std::wstring value) {
     return value;
 }
 
+// The rule lives in the shared identity header so the uninstaller prunes exactly the same
+// entries; this adapter keeps the path-typed call sites of the plan semantics unchanged.
 bool IsOwnedManifestPath(const std::filesystem::path& path) {
-    const std::wstring fileName = ToLower(path.filename().wstring());
-    return fileName == ToLower(kManifest64Name) || fileName == ToLower(kManifest32Name) ||
-           fileName == ToLower(kLegacyManifestName);
+    return ce::vulkan_layer_identity::IsOwnedManifestPath(path.native());
 }
 
 std::wstring BuildVersionedLayerName(const wchar_t* baseName) {

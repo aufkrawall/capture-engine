@@ -12,6 +12,8 @@ Changes since [v0.1.7162](https://github.com/aufkrawall/capture-engine/releases/
 
 - **NVIDIA low-latency initialisation inside a Direct3D to Vulkan translation layer:** Capture Engine could adopt and initialise the NVIDIA low-latency API in a process whose Direct3D 11 device is a translation layer (DXVK, or another replacement `d3d11.dll`), reporting it as ready although no NVIDIA Direct3D device exists there to pace, and replacing configured frame limiting with a handoff that cannot run. The decision is now made per handed-over device, from the module that actually implements it: only a replacement `d3d11.dll` outside the system directory counts, and a native Vulkan instance is judged by its own engine name. Native Direct3D 11 and 12, native Vulkan and every non-translation wrapper keep their previous low-latency, profile-override and flip-metering behaviour, and a translation layer seen only after a native device still suppresses it.
 
+- **Uninstalling left the Vulkan layer installed and loading:** uninstalling Capture Engine removed the program directory but left its implicit Vulkan layer registered in the loader's list and its gate/overlay DLLs staged in the user profile, so every Vulkan title kept mapping a Capture Engine layer after the uninstall — and a manifest whose DLLs were gone is a broken layer rather than no layer. An upgrade also left one staging directory per build behind. The uninstaller now retires every Capture Engine manifest from the implicit-layer list in both registry scopes and both views, and deletes the staged layer directory of every build, while leaving another overlay's layer untouched.
+
 ## v0.1.7162
 
 Changes since [v0.1.7161](https://github.com/aufkrawall/capture-engine/releases/tag/v0.1.7161).

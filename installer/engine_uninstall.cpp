@@ -7,7 +7,11 @@
 
 #include "setup.h"
 
+#include "common/graphics/vulkan_layer_identity.h"
+
+#include <filesystem>
 #include <set>
+#include <vector>
 
 namespace ce::setup {
 namespace {
@@ -82,6 +86,104 @@ void DeleteRunValue(const std::wstring& sid) {
         RegDeleteValueW(handle, L"CaptureEngine");
         RegCloseKey(handle);
     }
+}
+
+
+// ---------------------------------------------------------------------------
+// Vulkan implicit-layer registration.
+//
+// The layer stays registered machine-wide for as long as the program is
+// installed, so an uninstall is the only place that can retire it. Two
+// properties matter here:
+//   * The installed files may already be gone, and every upgrade leaves its own
+//     staged "b<build>" directory behind, so nothing may depend on the current
+//     build number or on a manifest still being present.
+//   * Foreign implicit layers (Steam, OBS, RTSS, a driver's own layer) share the
+//     same registry key. Ownership is decided by the shared identity header and
+//     by nothing else, so another overlay's registration is never disturbed.
+// ---------------------------------------------------------------------------
+unsigned RemoveOwnedImplicitLayerValues(HKEY root, REGSAM view, const char* scope, bool* incomplete) {
+    HKEY key = nullptr;
+    const LONG openResult = RegOpenKeyExW(root, ce::vulkan_layer_identity::kImplicitLayersKey, 0,
+                                          KEY_READ | KEY_SET_VALUE | view, &key);
+    if (openResult == ERROR_FILE_NOT_FOUND || openResult == ERROR_PATH_NOT_FOUND)
+        return 0;
+    if (openResult != ERROR_SUCCESS) {
+        Log("uninstall: could not open the Vulkan implicit-layer key (%s, error %ld)", scope, openResult);
+        *incomplete = true;
+        return 0;
+    }
+
+    std::vector<std::wstring> owned;
+    for (DWORD index = 0;; ++index) {
+        std::vector<wchar_t> name(1024, L'\0');
+        DWORD length = static_cast<DWORD>(name.size());
+        LONG result = RegEnumValueW(key, index, name.data(), &length, nullptr, nullptr, nullptr, nullptr);
+        if (result == ERROR_MORE_DATA) {
+            name.assign(length + 1, L'\0');
+            length = static_cast<DWORD>(name.size());
+            result = RegEnumValueW(key, index, name.data(), &length, nullptr, nullptr, nullptr, nullptr);
+        }
+        if (result == ERROR_NO_MORE_ITEMS)
+            break;
+        if (result != ERROR_SUCCESS)
+            break;
+        const std::wstring value(name.data(), length);
+        // Deleting during enumeration would skip the following value, so collect first.
+        if (ce::vulkan_layer_identity::IsOwnedManifestPath(value))
+            owned.push_back(value);
+    }
+
+    unsigned removed = 0;
+    for (const std::wstring& value : owned) {
+        if (RegDeleteValueW(key, value.c_str()) == ERROR_SUCCESS) {
+            ++removed;
+        } else {
+            Log("uninstall: could not remove the Vulkan layer entry %s", Narrow(value).c_str());
+            *incomplete = true;
+        }
+    }
+    RegCloseKey(key);
+    return removed;
+}
+
+unsigned RemoveStagedLayerDirectories(const wchar_t* environmentName, const char* scope, bool* incomplete) {
+    std::vector<wchar_t> buffer(MAX_PATH, L'\0');
+    DWORD written = GetEnvironmentVariableW(environmentName, buffer.data(), static_cast<DWORD>(buffer.size()));
+    if (written == 0 || written >= buffer.size()) {
+        Log("uninstall: could not resolve %s for the staged Vulkan layer", scope);
+        return 0;
+    }
+    const std::wstring root = JoinPath(std::wstring(buffer.data(), written),
+                                       ce::vulkan_layer_identity::kStagingSubdirectory);
+
+    unsigned removed = 0;
+    WIN32_FIND_DATAW data{};
+    HANDLE search = FindFirstFileW(JoinPath(root, L"*").c_str(), &data);
+    if (search != INVALID_HANDLE_VALUE) {
+        do {
+            const std::wstring name = data.cFileName;
+            if (name == L"." || name == L"..")
+                continue;
+            if (!(data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+                continue;
+            if (!ce::vulkan_layer_identity::IsStagingDirectoryName(name))
+                continue;
+            const std::wstring child = JoinPath(root, name);
+            RemoveTreeNoFollow(child);
+            if (!PathExists(child)) {
+                ++removed;
+            } else {
+                Log("uninstall: staged Vulkan layer directory is still in use: %s", Narrow(child).c_str());
+                *incomplete = true;
+            }
+        } while (FindNextFileW(search, &data));
+        FindClose(search);
+    }
+    // Only when empty: the staging root is ours, the directory above it is not.
+    RemoveDirectoryW(root.c_str());
+    RemoveDirectoryW(std::filesystem::path(root).parent_path().c_str());
+    return removed;
 }
 
 }  // namespace
@@ -167,6 +269,29 @@ UninstallResult RunUninstall(const UninstallRequest& request, const ProgressFn& 
             warn(L"The Start menu shortcut could not be removed.");
         if (!RemoveOwnedShortcut(DesktopShortcutPath(), directory))
             warn(L"The desktop shortcut could not be removed.");
+    }
+
+    // Retire the Vulkan layer before the files it points at disappear. The layer is
+    // registered machine-wide and stays resident while installed, so leaving it behind
+    // after an uninstall would keep every Vulkan title loading it - and a stale entry
+    // pointing at deleted DLLs also breaks the loader.
+    report(45, L"Removing the Vulkan layer registration...");
+    {
+        bool incomplete = false;
+        unsigned entries = 0;
+        unsigned directories = 0;
+        // HKCU\Software is shared between the 32- and 64-bit views; HKLM\Software is redirected.
+        entries += RemoveOwnedImplicitLayerValues(HKEY_CURRENT_USER, 0, "HKCU", &incomplete);
+        entries += RemoveOwnedImplicitLayerValues(HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY, "HKLM 64-bit", &incomplete);
+        entries += RemoveOwnedImplicitLayerValues(HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY, "HKLM 32-bit", &incomplete);
+        directories += RemoveStagedLayerDirectories(L"LOCALAPPDATA", "LOCALAPPDATA", &incomplete);
+        directories += RemoveStagedLayerDirectories(L"ProgramData", "ProgramData", &incomplete);
+        Log("uninstall: Vulkan layer cleanup removed %u registry entr(ies) and %u staged director(ies)", entries,
+            directories);
+        if (incomplete)
+            warn(L"Part of the Vulkan layer registration could not be removed. Vulkan titles may keep loading the "
+                 L"layer until the remaining entries under HKCU/HKLM SOFTWARE\\Khronos\\Vulkan\\ImplicitLayers and "
+                 L"the staged directories under CaptureEngine\\vulkan_layers are removed.");
     }
 
     report(50, L"Removing program files...");
