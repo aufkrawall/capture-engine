@@ -61,6 +61,11 @@ Export {
   Name: CEVulkanLayerFlipMeteringFeedback
   RVA: 0x1070
 }
+Export {
+  Ordinal: 9
+  Name: CEVulkanLayerApplicationEngineName
+  RVA: 0x1080
+}
 """
 
 # The regression this file exists for: the shipped layer exported only the three
@@ -116,6 +121,7 @@ class MissingExportsTest(unittest.TestCase):
                 "CEVulkanLayerFlipMeteringBridgeAvailable",
                 "CEVulkanLayerPublishFlipMeteringBatch",
                 "CEVulkanLayerFlipMeteringFeedback",
+                "CEVulkanLayerApplicationEngineName",
             ],
         )
 
