@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "source_fragment_reader.h"
+#include "test_environment_prerequisite.h"
 
 #include "common/graphics/vulkan_layer_host_directory.h"
 #include "common/graphics/vulkan_layer_registration.h"
@@ -159,6 +160,7 @@ TEST(VulkanLayerHostDirectoryTest, CandidatesDropDuplicatesUnusableDirectoriesAn
 // Staging must record where the installed hook lives, or a split renderer's
 // layer has nowhere to load it from (Portal RTX 20260929_033904).
 TEST(VulkanLayerHostDirectoryTest, StagingRecordsTheInstallDirectoryBesideTheStagedLayer) {
+    CE_SKIP_IF_USER_HIVE_IS_NOT_WRITABLE();
     const std::filesystem::path testRoot = std::filesystem::current_path() / "vk_host_dir_staging_test";
     std::filesystem::remove_all(testRoot);
     const std::filesystem::path baseDir = testRoot / "installed";
@@ -192,6 +194,7 @@ TEST(VulkanLayerHostDirectoryTest, StagingRecordsTheInstallDirectoryBesideTheSta
 // install of the same build number; the pointer must follow the host that staged
 // last, not keep naming a directory that may no longer exist.
 TEST(VulkanLayerHostDirectoryTest, RestagingFromAnotherInstallDirectoryUpdatesThePointer) {
+    CE_SKIP_IF_USER_HIVE_IS_NOT_WRITABLE();
     const std::filesystem::path testRoot = std::filesystem::current_path() / "vk_host_dir_restage_test";
     std::filesystem::remove_all(testRoot);
     const std::filesystem::path installA = testRoot / "installA";
@@ -219,6 +222,7 @@ TEST(VulkanLayerHostDirectoryTest, RestagingFromAnotherInstallDirectoryUpdatesTh
 // sits beside the hook; a pointer file there would only be clutter in the
 // install directory.
 TEST(VulkanLayerHostDirectoryTest, NoPointerIsWrittenWhenTheLayerIsNotStaged) {
+    CE_SKIP_IF_USER_HIVE_IS_NOT_WRITABLE();
     const std::filesystem::path testRoot = std::filesystem::current_path() / "vk_host_dir_unstaged_test";
     std::filesystem::remove_all(testRoot);
     const std::filesystem::path baseDir = testRoot / "installed";

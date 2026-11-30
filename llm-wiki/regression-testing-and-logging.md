@@ -91,6 +91,17 @@ directory owner is destroyed; use RAII so assertion failures follow that same or
 Repeating these suites also exposed `PerfLogger` retaining frame counters after `Shutdown`; all successful CSV
 opens now reset the per-file sequence, QPC anchor, and summary, not only a force-rebind of an open file.
 
+Suites whose assertions need a machine prerequisite use `tests/test_environment_prerequisite.h`:
+`UserHiveIsWritable()` (a throwaway volatile key under `HKCU\Software` can be created and deleted) and
+`VideosKnownFolderIsAvailable()` (`FOLDERID_Videos` resolves and accepts a new directory), with `CE_SKIP_IF_*`
+guards that record a `GTEST_SKIP()` naming the missing environment. A restricted account - the process runs as a
+sandbox user whose SID is not the profile owner's - reports ERROR_ACCESS_DENIED for both, and the guards keep such
+a run honest (skipped, never a failure the code under test cannot cause). The body-facing guard is a macro
+because `GTEST_SKIP()` inside a function only returns from that function; in a fixture `SetUp` the void `SkipIf*`
+form is enough, since gtest does not run the body once a skip is recorded. Never derive such a skip from an
+assertion result, and check the prerequisite itself (registry write, known-folder creation), not a proxy such as
+`whoami`.
+
 - `python tools/analysis/run_av_sync_matrix.py --contention-gate` is the long HAGS-on capture-contention profile. It requires `hagsEnabled=1` log evidence; runs DXGI duplication, WGC, and DX12 inject at 4K120 true 10-bit/high-entropy p1/p5/p6/p7 pressure; repeats every combination three times; and starts deterministic CPU contention workers only during each scenario. Dry-run/self-test validates construction but is not hardware acceptance evidence.
 - Contention triage uses backend-prefixed upstream names (`wgc_upstream_producer_starvation` or `dxgi_dup_upstream_producer_starvation`) plus `duplication_consumer_starvation`, `capture_gpu_queue_starvation`, `hardware_encoder_starvation`, and `media_cpu_starvation`. A DXGI `DupMissed` count alone is `dxgi_dup_delivery_gap` context; `duplication_consumer_starvation` additionally requires overload or hard pool/ingress exhaustion. Soft retained-cap trims/decimation alone do not prove pool pressure. Recording-level encoder/mux cause plus material CFR debt remains authoritative after terminal overload clears, with downstream source/pool symptoms retained as context. Interpret HAGS and video-memory budgets as context rather than causal proof.
 - The repo is regression-paranoid. Fixes for one overlay or FG case are expected not to regress another one.

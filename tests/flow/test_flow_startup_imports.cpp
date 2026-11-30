@@ -7,6 +7,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <string>
 #include <atomic>
 #include <thread>
 
@@ -150,6 +151,19 @@ struct LauncherBroker {
 enum class Mode { Baseline, Manual, Creator, Suspended, Dormant, Upgrade, Ota, Unlisted, Profile, File, Rollback,
                   FatalRollback, Launcher, LauncherTimeout };
 
+// A missing executable on a drive that does exist: CreateProcessW reports ERROR_FILE_NOT_FOUND only when the drive
+// and its directory resolve, so the probe is derived from the Windows directory instead of a fixed drive letter (a
+// machine without Z: reported ERROR_PATH_NOT_FOUND for the old hard-coded path).
+std::wstring NonexistentStartupProbe() {
+    wchar_t windowsDirectory[MAX_PATH]{};
+    const UINT length = GetWindowsDirectoryW(windowsDirectory, MAX_PATH);
+    const std::filesystem::path directory = length > 0 && length < MAX_PATH
+        ? std::filesystem::path(std::wstring(windowsDirectory, length))
+        : std::filesystem::path(ce::ansi_path::ModulePathW(nullptr)).parent_path();
+    const std::wstring name = L"CE_nonexistent_startup_probe_" + std::to_wstring(GetCurrentProcessId()) + L".exe";
+    return (directory / name).wstring();
+}
+
 void RunProbe(Mode mode) {
     const bool manual = mode == Mode::Manual || mode == Mode::Rollback || mode == Mode::FatalRollback;
     const bool redirect = mode == Mode::Manual || mode == Mode::Creator || mode == Mode::Suspended ||
@@ -200,7 +214,8 @@ void RunProbe(Mode mode) {
         PROCESS_INFORMATION invalid{};
         STARTUPINFOW invalidStartup{};
         invalidStartup.cb = sizeof(invalidStartup);
-        EXPECT_FALSE(CreateProcessW(L"Z:\\CE_nonexistent_startup_probe.exe", nullptr, nullptr, nullptr, FALSE,
+        const std::wstring nonexistent = NonexistentStartupProbe();
+        EXPECT_FALSE(CreateProcessW(nonexistent.c_str(), nullptr, nullptr, nullptr, FALSE,
                                     0, nullptr, nullptr, &invalidStartup, &invalid));
         EXPECT_EQ(GetLastError(), ERROR_FILE_NOT_FOUND);
         if (mode == Mode::Launcher || mode == Mode::LauncherTimeout)

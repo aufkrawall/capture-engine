@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 #include "captureengine/elevation/startup_control.h"
 #include "common/ipc/elevation_windows.h"
+#include "test_environment_prerequisite.h"
 
 using namespace ce::startup;
 
@@ -101,6 +102,7 @@ TEST(SetupRequestTest, TheRunKeyIsTheLogonListOnlyInProductBuilds) {
 }
 
 TEST(SetupRequestTest, PlainClientAutostartRegistersAndRemovesAPerUserRunEntry) {
+    CE_SKIP_IF_USER_HIVE_IS_NOT_WRITABLE();
     const AutostartTarget target = UnitTestTarget(L"CeUnitTestAutostart");
     ScopedRunEntry cleanup{target};
     ASSERT_EQ(ConfigureClientAutostart(target, Registration::None), ERROR_SUCCESS);  // a leftover of an aborted run
