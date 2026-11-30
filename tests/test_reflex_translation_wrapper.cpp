@@ -1,12 +1,13 @@
 #include <gtest/gtest.h>
+#include <windows.h>
 
 #include <cstdint>
 #include <string>
 #include <utility>
 
 #include "hook/pacing/reflex_limiter.h"
+#include "hook/pacing/reflex_limiter_detail/translation_wrapper.h"
 #include "hook/vulkan_layer/vulkan_reflex_limiter.h"
-#include "source_fragment_reader.h"
 
 // Heroes of the Storm on DXVK (20261026): vulkan_layer.log shows
 // "ReflexLimiter: Ready (SetSleepMode=..., Sleep=..., inlineHooks=0)" and then
@@ -16,14 +17,22 @@
 // nvapi_QueryInterface wrappers can pace nothing there - and the same second the
 // game's play thread entered a repeating 0xC0000420 (STATUS_ASSERTION_FAILURE) storm.
 //
-// The translation-wrapper gate must therefore keep every NvAPI path out of such a
-// process, while a native D3D11 device and a native Vulkan game keep exactly what they
-// had, whatever frame-generation runtime is active.
+// The fact that may suppress native low-latency pacing is therefore the implementation
+// in front of this limiter, never "a wrapper DLL is mapped in this process": a native
+// D3D12 title can map DXVK's d3d11.dll for a D3D11 UI path and still present on a real
+// NVIDIA device, and it must keep Reflex, DRS overrides and flip metering.
 namespace {
+
+using ce::reflex_translation_wrapper::IsD3D11TranslationEngine;
+using ce::reflex_translation_wrapper::IsReplacementD3D11ImplementationPath;
 
 constexpr uintptr_t kFakeD3DDevice = 0x6789;
 constexpr uintptr_t kFakeVkDevice = 0x1234;
 constexpr uintptr_t kFakeSwapchain = 0x5678;
+
+// A replacement D3D11 implementation next to the executable: DXVK, DXUP and any future
+// D3D11 shim ship their own d3d11.dll there.
+constexpr char kReplacementD3D11Path[] = "C:\\Games\\Title\\bin\\d3d11.dll";
 
 NV_SET_SLEEP_MODE_PARAMS g_setSleepModeParams[4]{};
 int g_setSleepModeCalls = 0;
@@ -40,6 +49,27 @@ VkDevice FakeVkDevice() {
 
 VkSwapchainKHR FakeSwapchain() {
     return reinterpret_cast<VkSwapchainKHR>(kFakeSwapchain);
+}
+
+std::string SystemDllPath(const char* fileName) {
+    char directory[MAX_PATH] = {};
+    const UINT length = GetSystemDirectoryA(directory, MAX_PATH);
+    return std::string(directory, length) + "\\" + fileName;
+}
+
+// Every native device this limiter can meet - D3D11 from the system's own d3d11.dll, D3D12,
+// and a native D3D11 device whose vtable an overlay rewrote - is implemented by a module
+// that is not a replacement d3d11.dll. A COM object whose QueryInterface lives in this test
+// binary is exactly that shape, and it drives the real vtable resolution.
+void ForeignImplementationQueryInterface() {}
+
+IUnknown* ForeignImplementationDevice() {
+    struct DeviceObject {
+        void** vtable;
+    };
+    static void* vtableEntry = reinterpret_cast<void*>(&ForeignImplementationQueryInterface);
+    static DeviceObject object{&vtableEntry};
+    return reinterpret_cast<IUnknown*>(&object);
 }
 
 NvAPI_Status __cdecl RecordingSetSleepMode(IUnknown*, NV_SET_SLEEP_MODE_PARAMS* params) {
@@ -78,19 +108,19 @@ VKAPI_ATTR VkResult VKAPI_CALL RecordingWaitSemaphores(VkDevice, const VkSemapho
 class ReflexTranslationWrapperTest : public ::testing::Test {
 protected:
     void SetUp() override {
-        ClearGate();
+        ClearFact();
         InstallRecordingSetSleepMode();
     }
 
     void TearDown() override {
         g_ReflexLimiter.Shutdown();
-        ClearGate();
+        ClearFact();
         g_FGCompat.SetDLSSFGActive(false);
         g_FGCompat.SetFSRFGActive(false);
         g_FGCompat.SetHeuristicFSRFGActive(false);
     }
 
-    static void ClearGate() {
+    static void ClearFact() {
         g_ReflexLimiter.TestClearTranslationWrapperSuppressionForUnitTest();
     }
 
@@ -100,26 +130,51 @@ protected:
     }
 };
 
-// The gate above all: a wrapper process never resolves, pushes or sleeps.
-TEST_F(ReflexTranslationWrapperTest, WrapperProcessNeverReachesNativeLowLatency) {
-    g_ReflexLimiter.SuppressForTranslationWrapper("DXVK d3d11.dll");
-    ASSERT_TRUE(g_ReflexLimiter.IsTranslationWrapperSuppressed());
-    EXPECT_FALSE(g_ReflexLimiter.IsAvailable()) << "the FPS limiter has to fall back to its own timer";
-    EXPECT_FALSE(g_ReflexLimiter.Init()) << "no nvapi64.dll resolution and no nvapi_QueryInterface hook";
+// Which module implements the device decides, so every replacement is covered without a
+// name check, and Microsoft's own d3d11.dll is never mistaken for one.
+TEST(ReflexTranslationWrapperPolicyTest, ReplacementD3D11ImplementationIsDecidedByModuleIdentity) {
+    EXPECT_FALSE(IsReplacementD3D11ImplementationPath(SystemDllPath("d3d11.dll").c_str()))
+        << "native Direct3D 11 runs on the system's own d3d11.dll";
+    EXPECT_FALSE(IsReplacementD3D11ImplementationPath(SystemDllPath("D3D11.DLL").c_str()))
+        << "the file name is compared without case";
 
-    g_ReflexLimiter.SetDevice(FakeD3DDevice());
-    EXPECT_FALSE(g_ReflexLimiter.HasDevice()) << "a translation wrapper's device cannot be paced";
-    g_ReflexLimiter.SetTargetFps(60);
-    EXPECT_EQ(g_ReflexLimiter.GetTargetIntervalUs(), 0u);
-    EXPECT_FALSE(g_ReflexLimiter.PushFpsLimit());
-    EXPECT_FALSE(g_ReflexLimiter.Sleep());
-    EXPECT_FALSE(g_ReflexLimiter.IsActive());
-    EXPECT_EQ(g_setSleepModeCalls, 0) << "NvAPI_D3D_SetSleepMode must not be called at all";
+    EXPECT_TRUE(IsReplacementD3D11ImplementationPath(kReplacementD3D11Path));
+    EXPECT_TRUE(IsReplacementD3D11ImplementationPath("C:\\Games\\Title\\bin\\d3d11.dll"));
+    EXPECT_TRUE(IsReplacementD3D11ImplementationPath("C:\\Games\\Title\\bin\\D3D11.DLL"));
+    EXPECT_TRUE(IsReplacementD3D11ImplementationPath("C:/Games/Title/bin/d3d11.dll"));
+    EXPECT_TRUE(IsReplacementD3D11ImplementationPath("C:\\Games\\system32\\d3d11.dll"))
+        << "a folder that merely shares the name is not the system directory";
+
+    EXPECT_FALSE(IsReplacementD3D11ImplementationPath(SystemDllPath("dxgi.dll").c_str()))
+        << "a ReShade-style DXGI proxy keeps its vtable entries in its own dxgi.dll";
+    EXPECT_FALSE(IsReplacementD3D11ImplementationPath("C:\\Games\\Title\\bin\\dxgi.dll"));
+    EXPECT_FALSE(IsReplacementD3D11ImplementationPath(SystemDllPath("d3d12.dll").c_str()))
+        << "the D3D12 device path is not a D3D11 implementation";
+    EXPECT_FALSE(IsReplacementD3D11ImplementationPath("C:\\Games\\Title\\D3D12Core.dll"));
+    EXPECT_FALSE(IsReplacementD3D11ImplementationPath("C:\\Games\\Title\\bin\\d3d11.dll.bak"));
+    EXPECT_FALSE(IsReplacementD3D11ImplementationPath(nullptr));
+    EXPECT_FALSE(IsReplacementD3D11ImplementationPath(""));
 }
 
-// The regression guard for the gate: the same limiter state pushes while the device
-// is a real D3D11 one, so the test above fails for the gate and not for a stub.
-TEST_F(ReflexTranslationWrapperTest, NativeD3DDeviceKeepsItsDriverPush) {
+// The Vulkan layer answers the same question from the engine name it reads at
+// vkCreateInstance; "vkd3d" belongs to the D3D12 flip-metering bridge's own predicate.
+TEST(ReflexTranslationWrapperPolicyTest, TranslationEngineNameDecidesTheVulkanPath) {
+    EXPECT_TRUE(IsD3D11TranslationEngine("DXVK"));
+    EXPECT_TRUE(IsD3D11TranslationEngine("dxvk"));
+    EXPECT_TRUE(IsD3D11TranslationEngine("Dxvk"));
+
+    EXPECT_FALSE(IsD3D11TranslationEngine("MyEngine"));
+    EXPECT_FALSE(IsD3D11TranslationEngine("vkd3d"));
+    EXPECT_FALSE(IsD3D11TranslationEngine(""));
+    EXPECT_FALSE(IsD3D11TranslationEngine(nullptr));
+}
+
+// The regression this fact exists for: a device implemented by something other than a
+// replacement d3d11.dll keeps native low-latency pacing, whatever the process maps.
+TEST_F(ReflexTranslationWrapperTest, NativeDeviceKeepsNativeLowLatency) {
+    g_ReflexLimiter.SetDevice(ForeignImplementationDevice());
+    ASSERT_FALSE(g_ReflexLimiter.IsTranslationWrapperSuppressed());
+
     g_ReflexLimiter.SetTargetFps(60);
     ASSERT_TRUE(g_ReflexLimiter.PushFpsLimit());
     ASSERT_EQ(g_setSleepModeCalls, 1);
@@ -127,10 +182,50 @@ TEST_F(ReflexTranslationWrapperTest, NativeD3DDeviceKeepsItsDriverPush) {
     EXPECT_TRUE(g_ReflexLimiter.IsActive());
 }
 
-// A genuine native Vulkan game with a real Reflex interposer keeps its pacing: the
-// gate is the wrapper fact only, never "the Vulkan layer is active".
-TEST(ReflexTranslationWrapperVulkanTest, NativeVulkanKeepsDriverSignaledPacing) {
+// The gate itself, with the state re-armed after the fact: it would pass by accident if it
+// only observed what SuppressForTranslationWrapper had cleared.
+TEST_F(ReflexTranslationWrapperTest, ReplacedD3D11DeviceSuppressesEveryEntryPoint) {
+    g_ReflexLimiter.TestNoteD3D11ImplementationPathForUnitTest(kReplacementD3D11Path);
+    ASSERT_TRUE(g_ReflexLimiter.IsTranslationWrapperSuppressed());
+
+    InstallRecordingSetSleepMode();
+    g_ReflexLimiter.SetDevice(FakeD3DDevice());
+    g_ReflexLimiter.SetTargetFps(60);
+
+    EXPECT_FALSE(g_ReflexLimiter.IsAvailable()) << "the FPS limiter has to fall back to its own timer";
+    EXPECT_FALSE(g_ReflexLimiter.Init()) << "no nvapi64.dll resolution and no nvapi_QueryInterface hook";
+    EXPECT_FALSE(g_ReflexLimiter.HasDevice()) << "a replaced implementation's device cannot be paced";
+    EXPECT_EQ(g_ReflexLimiter.GetTargetIntervalUs(), 0u);
+    EXPECT_FALSE(g_ReflexLimiter.PushFpsLimit());
+    EXPECT_FALSE(g_ReflexLimiter.Sleep());
+    EXPECT_FALSE(g_ReflexLimiter.IsActive());
+    EXPECT_EQ(g_setSleepModeCalls, 0) << "NvAPI_D3D_SetSleepMode must not be called at all";
+}
+
+// A renderer that starts on a device it cannot judge and only later hands over one from a
+// replacement implementation must still be gated: nothing here remembers a negative answer.
+TEST_F(ReflexTranslationWrapperTest, ReplacementKnownOnlyAfterANativeDeviceStillSuppresses) {
+    g_ReflexLimiter.SetDevice(ForeignImplementationDevice());
+    g_ReflexLimiter.SetTargetFps(60);
+    ASSERT_TRUE(g_ReflexLimiter.PushFpsLimit());
+    ASSERT_EQ(g_setSleepModeCalls, 1);
+
+    g_ReflexLimiter.TestNoteD3D11ImplementationPathForUnitTest(kReplacementD3D11Path);
+
+    EXPECT_TRUE(g_ReflexLimiter.IsTranslationWrapperSuppressed());
+    EXPECT_FALSE(g_ReflexLimiter.IsAvailable());
+    EXPECT_FALSE(g_ReflexLimiter.PushFpsLimit());
+    EXPECT_FALSE(g_ReflexLimiter.Sleep());
+    EXPECT_EQ(g_setSleepModeCalls, 1) << "the replacement must never reach the driver";
+}
+
+// A genuine native Vulkan game with a real Reflex interposer keeps its pacing; a D3D11 game
+// DXVK presents on Vulkan does not, and the engine name is the only fact that decides.
+TEST(ReflexTranslationWrapperVulkanTest, EngineNameDecidesTheVulkanNativePath) {
     g_ReflexLimiter.TestClearTranslationWrapperSuppressionForUnitTest();
+    NoteApplicationEngineNameForNativeLowLatency("MyNativeVulkanGame");
+    ASSERT_FALSE(g_ReflexLimiter.IsTranslationWrapperSuppressed());
+
     DeviceDispatch dispatch{};
     dispatch.fp_vkSetLatencySleepModeNV = &RecordingSetLatencySleepMode;
     dispatch.fp_vkWaitSemaphores = &RecordingWaitSemaphores;
@@ -152,82 +247,54 @@ TEST(ReflexTranslationWrapperVulkanTest, NativeVulkanKeepsDriverSignaledPacing) 
     EXPECT_TRUE(limiter.Sleep(&waitUs)) << "the game owns the sleep; CE only keeps its interval";
     EXPECT_EQ(waitUs, 0);
 
-    g_ReflexLimiter.SuppressForTranslationWrapper("DXVK d3d11.dll");
+    NoteApplicationEngineNameForNativeLowLatency("DXVK");
+    EXPECT_TRUE(g_ReflexLimiter.IsTranslationWrapperSuppressed());
     EXPECT_FALSE(limiter.IsAvailable());
     EXPECT_FALSE(limiter.IsGameActive());
     EXPECT_FALSE(limiter.SetTargetFps(30));
     EXPECT_FALSE(limiter.Sleep(&waitUs));
     EXPECT_EQ(waitUs, 0);
     limiter.Clear();
-    EXPECT_EQ(g_setLatencySleepModeCalls, 1) << "no NvAPI Vulkan state in a translation wrapper process";
+    EXPECT_EQ(g_setLatencySleepModeCalls, 1) << "no NvAPI Vulkan state for a D3D11 game on Vulkan";
 
     g_ReflexLimiter.TestClearTranslationWrapperSuppressionForUnitTest();
     g_ReflexLimiter.Shutdown();
 }
 
-// The gate follows the wrapper fact alone: which frame-generation runtime is active
-// must not change it in either direction.
+// The fact follows the implementation alone: which frame-generation runtime is active must
+// not change it in either direction.
 TEST_F(ReflexTranslationWrapperTest, GateIgnoresTheActiveFrameGenerationRuntime) {
-    auto outcome = [](bool translationWrapper) {
+    auto outcome = [](bool replacedImplementation) {
         g_ReflexLimiter.TestClearTranslationWrapperSuppressionForUnitTest();
         InstallRecordingSetSleepMode();
-        if (translationWrapper) {
-            g_ReflexLimiter.SuppressForTranslationWrapper("DXVK d3d11.dll");
+        if (replacedImplementation) {
+            g_ReflexLimiter.TestNoteD3D11ImplementationPathForUnitTest(kReplacementD3D11Path);
         }
         g_ReflexLimiter.SetTargetFps(60);
         const bool pushed = g_ReflexLimiter.PushFpsLimit();
         return std::pair<bool, int>{pushed, g_setSleepModeCalls};
     };
 
-    const std::pair<bool, int> wrapperWithoutFG = outcome(true);
-    const std::pair<bool, int> nativeWithoutFG = outcome(false);
-    EXPECT_FALSE(wrapperWithoutFG.first);
-    EXPECT_EQ(wrapperWithoutFG.second, 0);
-    EXPECT_TRUE(nativeWithoutFG.first);
-    EXPECT_EQ(nativeWithoutFG.second, 1);
+    const std::pair<bool, int> replaced = outcome(true);
+    const std::pair<bool, int> native = outcome(false);
+    EXPECT_FALSE(replaced.first);
+    EXPECT_EQ(replaced.second, 0);
+    EXPECT_TRUE(native.first);
+    EXPECT_EQ(native.second, 1);
 
     g_FGCompat.SetHeuristicFSRFGActive(false);
     g_FGCompat.SetFSRFGActive(false);
     g_FGCompat.SetXeFGState(false, false, 0);
     g_FGCompat.SetDLSSFGActive(true, 4);
     ASSERT_EQ(g_FGCompat.GetRuntimeMode(), ce::fg_runtime::RuntimeMode::kDLSSFG);
-    EXPECT_EQ(outcome(true), wrapperWithoutFG) << "DLSS FG 4x";
-    EXPECT_EQ(outcome(false), nativeWithoutFG) << "DLSS FG 4x";
+    EXPECT_EQ(outcome(true), replaced) << "DLSS FG 4x";
+    EXPECT_EQ(outcome(false), native) << "DLSS FG 4x";
 
     g_FGCompat.SetDLSSFGActive(false);
     g_FGCompat.SetFSRFGActive(true);
     ASSERT_EQ(g_FGCompat.GetRuntimeMode(), ce::fg_runtime::RuntimeMode::kFSRFG);
-    EXPECT_EQ(outcome(true), wrapperWithoutFG) << "FSR FG";
-    EXPECT_EQ(outcome(false), nativeWithoutFG) << "FSR FG";
-}
-
-// The runtime case above cannot observe nvapi64.dll in a test process, so pin the
-// order that makes it impossible instead: no resolution before the gate.
-TEST(ReflexTranslationWrapperSourceTest, InitGatesBeforeItLooksAtNvApi) {
-    const std::string init = ce::test_source::ReadFile(ce::test_source::FindSource("hook", "nvapi_hooks.h"));
-    ASSERT_FALSE(init.empty());
-
-    const size_t gate = init.find("if (TranslationWrapperBlocksNativePacing())");
-    const size_t resolve = init.find("GetModuleHandleW(L\"nvapi64.dll\")");
-    ASSERT_NE(gate, std::string::npos) << "ReflexLimiter::Init must run the gate";
-    ASSERT_NE(resolve, std::string::npos);
-    EXPECT_LT(gate, resolve) << "the gate must settle before nvapi64.dll is resolved";
-}
-
-// The layer answers the question with its own probe, which a test process cannot run
-// for the layer build, so pin where the fact enters the process-wide gate.
-TEST(ReflexTranslationWrapperSourceTest, LayerFeedsTheGateFromItsOwnProbe) {
-    const std::string reflex =
-        ce::test_source::ReadFile(ce::test_source::FindSource("hook", "vulkan_reflex_limiter.h"));
-    ASSERT_FALSE(reflex.empty());
-
-    const size_t setDevice = reflex.find("void SetDevice(VkDevice device, DeviceDispatch* dispatch) {");
-    ASSERT_NE(setDevice, std::string::npos);
-    const size_t probe = reflex.find("IsDXVKD3D11WrapperLoaded()", setDevice);
-    ASSERT_NE(probe, std::string::npos) << "the layer's own wrapper probe installs the gate";
-    const size_t lock = reflex.find("std::lock_guard<std::mutex> lock(mutex_);", setDevice);
-    ASSERT_NE(lock, std::string::npos);
-    EXPECT_LT(probe, lock) << "probe before taking the limiter lock";
+    EXPECT_EQ(outcome(true), replaced) << "FSR FG";
+    EXPECT_EQ(outcome(false), native) << "FSR FG";
 }
 
 }  // namespace

@@ -313,6 +313,9 @@ VKAPI_ATTR VkResult VKAPI_CALL Capture_vkCreateInstance(const VkInstanceCreateIn
     auto* dispatch = new InstanceDispatch();
     PopulateInstanceDispatch(dispatch, *pInstance, gipa);
     dispatch->d3d12TranslationEngine = ce::vulkan_flip_metering_bridge::IsD3D12TranslationEngine(engineName);
+    // A D3D game presented on Vulkan has no Vulkan-native low-latency consumer; see
+    // NoteApplicationEngineNameForNativeLowLatency. Asked here, where the name is read.
+    NoteApplicationEngineNameForNativeLowLatency(engineName);
     VulkanLayerState::Get().RegisterInstance(*pInstance, dispatch);
 
     LayerLog("Vulkan Layer: Capture_vkCreateInstance END - success, instance=%p", (void*)*pInstance);

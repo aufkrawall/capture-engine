@@ -4,23 +4,27 @@
 // after the class body; kept inline so the hot path is unchanged.
 
 #include "hook/pacing/reflex_limiter.h"
+#include "hook/pacing/reflex_limiter_detail/translation_wrapper.h"
 #include "hook/runtime/hook_clock.h"
 
-inline bool ReflexLimiter::TranslationWrapperBlocksNativePacing() {
-    if (translationWrapperSuppressed_.load(std::memory_order_acquire)) {
-        return true;
+inline void ReflexLimiter::NoteDeviceImplementation(IUnknown* device) {
+    char implementationPath[MAX_PATH] = {};
+    if (!ce::reflex_translation_wrapper::TryGetImplementationModulePath(device, implementationPath,
+                                                                        sizeof(implementationPath))) {
+        return;
     }
-#if REFLEX_WRAPPER_PROBE_AVAILABLE
-    // The question is asked once per process and by the first entry point that
-    // reaches Reflex, which is the FPS limiter's Init() with the application's
-    // D3D implementation already mapped. Every later call is one atomic load.
-    if (!translationWrapperProbeEvaluated_.exchange(true, std::memory_order_acq_rel) &&
-        IsDXVKD3D11WrapperLoaded()) {
-        SuppressForTranslationWrapper("DXVK d3d11.dll");
-        return true;
+    NoteD3D11ImplementationPath(implementationPath);
+}
+
+inline void ReflexLimiter::NoteD3D11ImplementationPath(const char* implementationPath) {
+    // Only a D3D11 implementation can be replaced this way. A native D3D12 device is
+    // implemented by the system's d3d12.dll or D3D12Core.dll, and a ReShade-style proxy
+    // keeps its vtable entries in its own module, so neither can ever match here - no
+    // matter which wrapper DLLs the same process has mapped.
+    if (!ce::reflex_translation_wrapper::IsReplacementD3D11ImplementationPath(implementationPath)) {
+        return;
     }
-#endif
-    return false;
+    SuppressForTranslationWrapper(implementationPath);
 }
 
 inline void ReflexLimiter::SuppressForTranslationWrapper(const char* wrapperName) {
@@ -44,13 +48,13 @@ inline void ReflexLimiter::SuppressForTranslationWrapper(const char* wrapperName
     DisableHybridPacing();
 
     HookLogImportant(
-        "ReflexLimiter: Suppressed for %s: a translation wrapper has no NVIDIA D3D11 device, so no nvapi64 "
-        "resolve, no nvapi_QueryInterface hook, no FPS-limit push and no NvAPI sleep in this process",
-        wrapperName && wrapperName[0] ? wrapperName : "a D3D->Vulkan wrapper");
+        "ReflexLimiter: Suppressed for %s: this present path's implementation is not NVIDIA's, so no nvapi64 "
+        "resolve, no nvapi_QueryInterface hook, no FPS-limit push and no NvAPI sleep in this DLL",
+        wrapperName && wrapperName[0] ? wrapperName : "an unknown implementation");
 }
 
 inline void ReflexLimiter::SetTargetFps(int fps) {
-    if (TranslationWrapperBlocksNativePacing()) {
+    if (IsTranslationWrapperSuppressed()) {
         return;
     }
     const uint32_t oldInterval = targetIntervalUs_.load(std::memory_order_acquire);
@@ -135,7 +139,7 @@ inline void ReflexLimiter::ApplyHybridPacingBeforeNativeSleep() {
 }
 
 inline bool ReflexLimiter::ClearFpsLimit() {
-    if (TranslationWrapperBlocksNativePacing()) {
+    if (IsTranslationWrapperSuppressed()) {
         return false;
     }
     auto forwardSetSleepMode = GetForwardSetSleepMode();
@@ -167,7 +171,7 @@ inline bool ReflexLimiter::ClearFpsLimit() {
 }
 
 inline bool ReflexLimiter::PushFpsLimit() {
-    if (TranslationWrapperBlocksNativePacing()) {
+    if (IsTranslationWrapperSuppressed()) {
         pushSucceeded_.store(false, std::memory_order_release);
         return false;
     }
@@ -234,7 +238,7 @@ inline bool ReflexLimiter::PushFpsLimit() {
 }
 
 inline bool ReflexLimiter::Sleep() {
-    if (TranslationWrapperBlocksNativePacing()) {
+    if (IsTranslationWrapperSuppressed()) {
         sleepSucceeded_.store(false, std::memory_order_release);
         return false;
     }

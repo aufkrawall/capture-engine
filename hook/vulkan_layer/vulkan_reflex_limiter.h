@@ -12,39 +12,32 @@
 #include <cstring>
 #include <mutex>
 
-// The layer answers the translation-wrapper question with the cached inline probe in
-// vulkan_layer_internal.h, which every layer source includes before this header. Only
-// the declaration belongs here: including that header would drag the whole layer state
-// into the unit tests, which compile this one and drive the gate explicitly. The hook
-// DLL's twin declaration sits in reflex_limiter.h for the same reason.
-#if defined(VK_LAYER_CE_OVERLAY) && !defined(CE_UNIT_TESTS)
-bool IsDXVKD3D11WrapperLoaded();
-#define VULKAN_REFLEX_WRAPPER_PROBE_AVAILABLE 1
-#else
-#define VULKAN_REFLEX_WRAPPER_PROBE_AVAILABLE 0
-#endif
+#include "hook/pacing/reflex_limiter_detail/translation_wrapper.h"
+
+// The layer's own evidence for the fact ReflexLimiter gates on: the engine name an
+// application put into VkApplicationInfo, which the layer already reads at vkCreateInstance
+// (vulkan_layer_hooks.cpp, for the D3D12 flip-metering bridge as well). A D3D->Vulkan
+// translation layer presents another API's frames there and has no Vulkan-native
+// low-latency consumer, so nothing in this instance may be paced; a native Vulkan game
+// names its own engine and keeps every native path. The D3D path derives the same kind of
+// fact from the device it is handed (hook DLL), never from a module the process maps.
+inline void NoteApplicationEngineNameForNativeLowLatency(const char* engineName) {
+    if (ce::reflex_translation_wrapper::IsD3D11TranslationEngine(engineName)) {
+        g_ReflexLimiter.SuppressForTranslationWrapper(engineName);
+    }
+}
 
 // Vulkan-native Reflex pacing through NVIDIA's public Vulkan low-latency
 // NvAPI contract. This path works with a VkDevice created by the game and does
 // not reinterpret it as the IUnknown required by NvAPI_D3D_SetSleepMode.
 //
-// The process-wide translation-wrapper fact stays with ReflexLimiter (see
-// SuppressForTranslationWrapper): a D3D11 game running on DXVK has no native
-// low-latency device for either path, and NvAPI_Vulkan_* state there is NVAPI
-// that cannot pace. A native Vulkan game never sets that fact, which is what
-// keeps this limiter fully available for it.
+// The fact it honours stays with ReflexLimiter (see SuppressForTranslationWrapper),
+// which the layer establishes from the instance engine name above: pacing a D3D11 game
+// that DXVK presents on Vulkan initialises NvAPI Vulkan state nothing in that process can
+// consume. A native Vulkan game never sets it, which keeps this limiter fully available.
 class VulkanReflexLimiter {
 public:
     void SetDevice(VkDevice device, DeviceDispatch* dispatch) {
-#if VULKAN_REFLEX_WRAPPER_PROBE_AVAILABLE
-        // Every paced present hands the layer its device here, so this is where the
-        // layer's own wrapper observation feeds the process-wide gate both native
-        // paths read. The probe is cached per module, and the gate is one atomic
-        // load once it is set.
-        if (!g_ReflexLimiter.IsTranslationWrapperSuppressed() && IsDXVKD3D11WrapperLoaded()) {
-            g_ReflexLimiter.SuppressForTranslationWrapper("DXVK d3d11.dll");
-        }
-#endif
         std::lock_guard<std::mutex> lock(mutex_);
         if (device != device_) {
             DestroyLocked();
@@ -320,8 +313,8 @@ private:
                                      static_cast<uint32_t>(fps));
     }
 
-    // ReflexLimiter owns the process-wide translation-wrapper fact; this limiter
-    // only reads it, so one observation covers both native paths in the DLL.
+    // ReflexLimiter holds the translation-wrapper fact this DLL established for itself;
+    // this limiter only reads it, so one observation covers both native paths here.
     static bool NativeLowLatencyBlocked() {
         return g_ReflexLimiter.IsTranslationWrapperSuppressed();
     }
