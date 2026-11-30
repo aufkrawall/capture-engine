@@ -625,7 +625,13 @@ rules and diagnostics: `present-interposers.md`, section FPS limiter. Sources: `
 - **Native pacing is suppressed per implementation, never because a process maps a wrapper DLL.** NvAPI paces the
   device it is handed, so `ReflexLimiter::NoteDeviceImplementation` reads the module behind that device and gates when
   it is a `d3d11.dll` outside the system directory (DXVK, DXUP, any future D3D11 shim - the module's identity, not a
-  version string); the Vulkan layer gates on its own instance engine name (`IsD3DToVulkanTranslationEngine`: "dxvk" and
+  version string). That module is resolved from the address of the device's own function table, never from an entry
+  inside it: `InstallD3D11IdentityQueryHook` replaces slot 0 in place on every device and context the process hooks, so
+  an entry read after that hook resolves Capture Engine's own DLL - a module whose file name is not `d3d11.dll`, which
+  would answer "native" for whatever implementation is really behind the device. A table that is not image memory
+  (another tool copied it into its own heap) has no image to name it; its first entry is the fallback, and an entry in
+  Capture Engine's own module is a detour rather than an implementation, so it is no answer at all. The Vulkan layer
+  gates on its own instance engine name (`IsD3DToVulkanTranslationEngine`: "dxvk" and
   "vkd3d", the sibling of the flip-metering bridge's predicate) to decide what a translated process may pace - see the
   two gate bullets below, because a translated application does own a Vulkan low-latency consumer. A native D3D11/D3D12
   title that also maps DXVK's `d3d11.dll` therefore keeps Reflex, DRS overrides and flip metering. The fact is
@@ -668,20 +674,25 @@ rules and diagnostics: `present-interposers.md`, section FPS limiter. Sources: `
   restore in `Clear`/`ClearLocked` must never address a `VkSwapchainKHR` the application already destroyed - a title
   destroys its swapchain before its device, which is exactly the order that used to reach the driver with a dead
   handle.
-- **The ReShade-proxy discriminator is still open, and two obvious tests are dead ends.** A non-system `d3d11.dll`
+- **The ReShade-proxy discriminator has no code-only answer left, and the safe error stays.** A non-system `d3d11.dll`
   plus a mapped `vulkan-1.dll` decides `kReplacementD3D11`, so a proxy that keeps Direct3D real (ReShade's `d3d11.dll`
-  proxy mode) costs that game its native low-latency path for the session. Two candidates were tried and rejected on
-  evidence, not taste: **(a) the adapter's vendor id** (`IDXGIAdapter::GetDesc`) fails because DXVK with dxvk-nvapi
-  reports the real NVIDIA vendor (`hideNvidiaGpu=False` / `DXVK_ENABLE_NVAPI=1`, the configuration DLSS under DXVK is
-  validated in), so the test would call a DXVK device a real one and re-allow NvAPI D3D calls on it - the HotS crash
-  class; **(b) "System32's `d3d11.dll` is not mapped"** fails because Capture Engine maps it by full path itself
+  proxy mode) costs that game its native low-latency path for the session and leaves it on the timer. That error is the
+  safe direction - more latency, no crash, and never a driver call on a device that has no NVIDIA D3D implementation
+  behind it. Three candidates were tried and rejected on evidence, not taste: **(a) the adapter's vendor id**
+  (`IDXGIAdapter::GetDesc`) fails because DXVK with dxvk-nvapi reports the real NVIDIA vendor
+  (`hideNvidiaGpu=False` / `DXVK_ENABLE_NVAPI=1`, the configuration DLSS under DXVK is validated in), so the test would
+  call a DXVK device a real one and re-allow NvAPI D3D calls on it - the HotS crash class; **(b) "System32's
+  `d3d11.dll` is not mapped"** fails because Capture Engine maps it by full path itself
   (`hook/d3d11/dx11_hook_capture_init.cpp`, `hook/vulkan_layer/layer_capture_d3d11_interop.cpp`), inside exactly the
-  processes being classified. The surviving candidate is **which module implements the device's adapter**: query the
-  device for `IDXGIDevice`, take its adapter, and resolve the adapter object's `vtable[0]` to a module, then classify
-  that module against the system directory - DXVK's `d3d11` needs DXVK's own `dxgi.dll`, so its adapter lives outside
-  System32, while a proxy over the real driver should hand back the system one. Untested: it needs one DXVK +
-  dxvk-nvapi session and one ReShade proxy session before it ships, and a device whose adapter cannot be resolved must
-  keep the current answer (suppress), because that direction is the one that cannot pace a device it must not.
+  processes being classified; **(c) which module implements the device's adapter** - query the device for
+  `IDXGIDevice`, resolve the adapter object's vtable to a module, classify that module against the system directory -
+  fails because DXVK's `D3D11InternalCreateDevice` does not reject an adapter that is not its own: it logs a warning and
+  falls back to a matching one, so a DXVK setup that ships only its own `d3d11.dll` and keeps the system `dxgi.dll` can
+  resolve a System32 adapter and read as native, which is the crash class of (a) again. (The adapter a DXVK device hands
+  back is reported to be the one it was constructed with; that reading came from a summary of a truncated source file,
+  not from a verbatim check, which is a second reason not to hang a shipping decision on it.) Nothing readable from code
+  separates a proxy from a translation layer, so the cautious classification stays and the cost is documented here
+  rather than paid in the driver.
 - **A failed restart-deletion of a moved-aside layer directory is not a defect worth code.** The uninstaller renames a
   staged directory that another process holds to `<dir>.deleted` (`installer/engine_uninstall.cpp`) and calls
   `ScheduleTreeForDeletionAtReboot`, raising `rebootRecommended`; the operating system deletes it at restart. Only a

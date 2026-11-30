@@ -79,6 +79,19 @@ IUnknown* ForeignImplementationDevice() {
     return reinterpret_cast<IUnknown*>(&object);
 }
 
+// An address in another module, the shape a vtable hook leaves behind: CE's identity hook replaces
+// slot 0 of every device it hooks with its own detour, so a slot read after that hook names CE and
+// not the implementation behind the device.
+void* ForeignCodeAddress() {
+    HMODULE kernel = GetModuleHandleA("kernel32.dll");
+    return kernel ? reinterpret_cast<void*>(GetProcAddress(kernel, "GetSystemDirectoryA")) : nullptr;
+}
+
+// A COM object whose first word is a function table, as every COM object's is.
+struct FakeComDevice {
+    void* const* table;
+};
+
 NvAPI_Status __cdecl RecordingSetSleepMode(IUnknown*, NV_SET_SLEEP_MODE_PARAMS* params) {
     if (params && g_setSleepModeCalls < 4) {
         g_setSleepModeParams[g_setSleepModeCalls] = *params;
@@ -214,6 +227,56 @@ TEST(ReflexTranslationWrapperPolicyTest, DeviceImplementationIsDecidedByModuleId
     EXPECT_EQ(ce::reflex_translation_wrapper::DecideDeviceImplementation(kReplacementD3D11Path, false),
               ImplementationDecision::kNative)
         << "a proxy over a real Direct3D 11 device must not suppress native low-latency";
+}
+
+// Who implements the device, and nothing about who hooked it. CE's identity hook replaces slot 0 in
+// place on every device the process hooks, so a probe that ran after it would resolve CE's detour -
+// a module whose file name is not "d3d11.dll" - and call a suppressed device native, which is the
+// crash class this fact exists to prevent. The table's own address is where the implementation put
+// it and survives the hook.
+TEST(ReflexTranslationWrapperPolicyTest, TheTableAddressNamesTheImplementationNotItsFirstEntry) {
+    static void* const hookedTable[] = {ForeignCodeAddress(), ForeignCodeAddress()};
+    FakeComDevice device{hookedTable};
+    ASSERT_NE(hookedTable[0], nullptr) << "the harness needs a second, real module to point at";
+
+    char path[MAX_PATH] = {};
+    ASSERT_TRUE(ce::reflex_translation_wrapper::TryGetImplementationModulePath(
+        reinterpret_cast<IUnknown*>(&device), path, sizeof(path)));
+
+    char ownModule[MAX_PATH] = {};
+    ASSERT_NE(GetModuleFileNameA(nullptr, ownModule, MAX_PATH), 0u);
+    EXPECT_STRCASEEQ(path, ownModule) << "the table lives in this module; slot 0 is a hook's address";
+}
+
+// A table another module copied out of its image has no image to be named by, so its first entry is
+// the only evidence left - and an entry in this module is a hook CE installed, which names nothing.
+TEST(ReflexTranslationWrapperPolicyTest, ATableCopiedOutOfImageMemoryFallsBackToItsFirstEntry) {
+    auto* table = static_cast<void**>(
+        VirtualAlloc(nullptr, 2 * sizeof(void*), MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
+    ASSERT_NE(table, nullptr);
+    FakeComDevice device{table};
+
+    table[0] = ForeignCodeAddress();
+    char path[MAX_PATH] = {};
+    ASSERT_TRUE(ce::reflex_translation_wrapper::TryGetImplementationModulePath(
+        reinterpret_cast<IUnknown*>(&device), path, sizeof(path)));
+
+    HMODULE entryModule = nullptr;
+    ASSERT_TRUE(GetModuleHandleExA(
+        GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+        reinterpret_cast<LPCSTR>(table[0]), &entryModule));
+    char entryPath[MAX_PATH] = {};
+    ASSERT_NE(GetModuleFileNameA(entryModule, entryPath, MAX_PATH), 0u);
+    EXPECT_STRCASEEQ(path, entryPath) << "the first entry is the only evidence a copied table has";
+
+    table[0] = reinterpret_cast<void*>(&ForeignImplementationQueryInterface);
+    char hooked[MAX_PATH] = {};
+    EXPECT_FALSE(ce::reflex_translation_wrapper::TryGetImplementationModulePath(
+        reinterpret_cast<IUnknown*>(&device), hooked, sizeof(hooked)))
+        << "an entry in this module is a hook CE installed, so the probe must stay unanswered";
+    EXPECT_STREQ(hooked, "") << "an unanswered probe has to leave the path empty";
+
+    VirtualFree(table, 0, MEM_RELEASE);
 }
 
 // The Vulkan layer answers the same question from the engine name it reads at
