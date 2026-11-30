@@ -668,6 +668,27 @@ rules and diagnostics: `present-interposers.md`, section FPS limiter. Sources: `
   restore in `Clear`/`ClearLocked` must never address a `VkSwapchainKHR` the application already destroyed - a title
   destroys its swapchain before its device, which is exactly the order that used to reach the driver with a dead
   handle.
+- **The ReShade-proxy discriminator is still open, and two obvious tests are dead ends.** A non-system `d3d11.dll`
+  plus a mapped `vulkan-1.dll` decides `kReplacementD3D11`, so a proxy that keeps Direct3D real (ReShade's `d3d11.dll`
+  proxy mode) costs that game its native low-latency path for the session. Two candidates were tried and rejected on
+  evidence, not taste: **(a) the adapter's vendor id** (`IDXGIAdapter::GetDesc`) fails because DXVK with dxvk-nvapi
+  reports the real NVIDIA vendor (`hideNvidiaGpu=False` / `DXVK_ENABLE_NVAPI=1`, the configuration DLSS under DXVK is
+  validated in), so the test would call a DXVK device a real one and re-allow NvAPI D3D calls on it - the HotS crash
+  class; **(b) "System32's `d3d11.dll` is not mapped"** fails because Capture Engine maps it by full path itself
+  (`hook/d3d11/dx11_hook_capture_init.cpp`, `hook/vulkan_layer/layer_capture_d3d11_interop.cpp`), inside exactly the
+  processes being classified. The surviving candidate is **which module implements the device's adapter**: query the
+  device for `IDXGIDevice`, take its adapter, and resolve the adapter object's `vtable[0]` to a module, then classify
+  that module against the system directory - DXVK's `d3d11` needs DXVK's own `dxgi.dll`, so its adapter lives outside
+  System32, while a proxy over the real driver should hand back the system one. Untested: it needs one DXVK +
+  dxvk-nvapi session and one ReShade proxy session before it ships, and a device whose adapter cannot be resolved must
+  keep the current answer (suppress), because that direction is the one that cannot pace a device it must not.
+- **A failed restart-deletion of a moved-aside layer directory is not a defect worth code.** The uninstaller renames a
+  staged directory that another process holds to `<dir>.deleted` (`installer/engine_uninstall.cpp`) and calls
+  `ScheduleTreeForDeletionAtReboot`, raising `rebootRecommended`; the operating system deletes it at restart. Only a
+  restart that itself fails leaves the directory, and nothing in the uninstaller can act after the program is gone.
+  Cleanup deliberately covers the current account's `HKCU` and `%LOCALAPPDATA%` plus the machine-wide `HKLM` in both
+  views and `ProgramData`; loading another user's hive to edit their per-user layer list buys nothing once `HKLM` is
+  clean.
 - **HotS's repeated `0xC0000420` is not a Reflex/NVAPI initialisation symptom, and no cause is known.** The earlier
   reading of session 20261026 - a late `nvapi64.dll` resolve sitting next to the repeated `STATUS_ASSERTION_FAILURE`,
   so the limiter's Reflex setup looked implicated - does not survive 2026-11-30: build 0.1.7550 suppressed Reflex for
