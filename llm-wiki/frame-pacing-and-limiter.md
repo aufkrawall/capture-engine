@@ -1,6 +1,6 @@
 # Frame Pacing And The FPS Limiter
 
-Last cross-checked: 2026-11-06 (NVIDIA Smooth Motion's outputs each on their own slot, hardware pending); 2026-10-19 (Reflex warmup judged per game frame; DLSS-G enabled-but-idle pacing; pre-limiter capture present-release stamps; 2026-10-18: limiter modes: auto default, fg_fallback retired; FSR FG game-thread proxy site; earlier: D3D10 prerender routing, D3D10/11 pre-wait submission, SmartWait wake stats)
+Last cross-checked: 2026-11-30 (a cadence slot is consumed only by a callback that reaches the grid, so the limiter's own instFps/avgFps cannot prove the output rate, and the 120-frame line reports paced-vs-skipped); 2026-11-06 (NVIDIA Smooth Motion's outputs each on their own slot, hardware pending); 2026-10-19 (Reflex warmup judged per game frame; DLSS-G enabled-but-idle pacing; pre-limiter capture present-release stamps; 2026-10-18: limiter modes: auto default, fg_fallback retired; FSR FG game-thread proxy site; earlier: D3D10 prerender routing, D3D10/11 pre-wait submission, SmartWait wake stats)
 
 Producer-queue depth enforcement (`cpu_prerender_limit`, `backbuffer_count` present depth) and everything the FPS
 limiter owns: the rational cadence grid, where in a period the wait is spent, how call sites declare what their
@@ -500,6 +500,31 @@ rules and diagnostics: `present-interposers.md`, section FPS limiter. Sources: `
   on a generated present and block the runtime's presenter thread inside CE's cadence lock (the FFX freeze class).
   That qualification is NOT the rejected `strictGrid = boundary && !FGActive` escape: a real final-output boundary
   stays unconditionally strict and is owned by `OutputGroupAdmission`.
+  **Same invariant, stated generally (2026-11-30): a slot is consumed only by a callback that reaches
+  `RunLocalCadence`, so the limiter's own fps cannot prove the presented rate.** The paced side advances there (and is
+  reset by Apply's transition paths, `apply.h:152-165,387-399`, and `Shutdown`), while an escape - the window above, a
+  lock-contention pass, a generated-slot pass - leaves the grid where it was. `avgFps = localStatsFrameCount_ * 1e6 /
+  (now - localStatsIntervalStart_)` and `instFps = 1e6 / interFrameUs` with
+  `interFrameUs = (now - lastApplyEntryQpc_) * 1e6 / qpcFrequency` (`frame_pacing.h:126,130`) therefore divide by a span
+  only paced applies wrote: a window with escapes reads "on target" while the swapchain sees more frames. **The
+  presented rate is the presentation meter's** - `[Overlay] Pacing health: source=presentation` every 10 s
+  (`overlay_adapter_render_frame.cpp:124`) or the perf CSV's presentation series, fed by
+  `pacing_health::Observe(Channel::kPresentation, ...)` (`performance_metrics.cpp:234`), read back over 120 intervals
+  (`performance_metrics.cpp:617`). Cross-check every cap claim against it. The window itself stays a present-boundary
+  classifier, never a cadence mechanism. HotS under DXVK 2026-11-30 (`general_fps=140`) is the same shape at a smaller
+  share - `instFps=140.0`/`avgFps~139` against a measured 142.84 fps (median present interval 7001 us), 17 of 600 slots
+  escaped = 2.83%, zero-cost bound 140 x 600/583 = 144.1 fps and the measurement 99.1% of it, so ~12 of the 17 escapes
+  reached the screen and ~5 were coalesced; an unpaced callback still costs the game its own frame time, which is why
+  the bound over-states. The 120-frame line reports it per window as
+  `pacing=paced:<n> dedupSkipped:<n> impliedMaxFps=<rate> [DEDUP ESCAPE]` (`cadence_diagnostics.h`), base cadence only
+  - at a scaled FG grid one paced callback covers `scale` outputs and which output an escape carried is not
+  observable, so it prints `scale=<n>` instead of a rate, and a cadence's first window prints `epoch=first` because
+  a restart zeroes the paced count but not the escape counter. Both sides of that comparison must cover one window: the
+  escape count is a delta between emissions and the paced side is the emit gate's fixed 120, because
+  `applyActiveDedupCount_` is process-cumulative and survives the cap/mode reloads that zero `localFrameCount_` (a
+  cumulative comparison reported a whole session against 120 paced frames). An intended-vs-effective rate line has no
+  home in `ce::pacing_health` - a sample ring plus a pure classifier with no emitter
+  (`pacing_health_telemetry.h`) - so that verdict belongs beside the `Pacing health` emitter.
 - **A callback-proven FG runtime output is its own site (`PresentSite::kRuntimeOutputPresent`, 2026-09-30).**
   Callback-owned native FSR FG presents EVERY output (generated and application) from AMD's presenter thread through
   CE's DXGI detour, and the game's own Present never reaches it (it goes into AMD's proxy). As
