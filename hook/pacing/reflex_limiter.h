@@ -22,9 +22,10 @@
 //   pointers or patching NvAPI prologues can trip integrity checks.
 //
 // Translation Wrapper Gate:
-//   A process whose d3d11.dll is DXVK's wrapper has no NVIDIA D3D11 device
-//   behind our Present hooks, so no NvAPI D3D entry point can pace it. Once
-//   SuppressForTranslationWrapper runs, every path below stays inert there.
+//   A device implemented by a d3d11.dll that is not Microsoft's has no NVIDIA
+//   D3D11 device behind it, so no NvAPI D3D entry point can pace it. Once
+//   SuppressForTranslationWrapper runs for such an implementation, every path
+//   below stays inert in this DLL. See reflex_limiter_detail/translation_wrapper.h.
 
 // clang-format off
 #include <windows.h>
