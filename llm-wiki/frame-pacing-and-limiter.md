@@ -633,8 +633,21 @@ rules and diagnostics: `present-interposers.md`, section FPS limiter. Sources: `
   taken back - and runs as soon as a device names a native implementation (the DX11 hook publishes its device at
   creation, the Vulkan layer reads the engine name at `vkCreateInstance`). A conclusive answer is kept for the process,
   a probe that could not answer is retried; once a replacement device has been seen the latch is sticky
-  (`hook/pacing/reflex_limiter_detail/translation_wrapper.h`; session 20261026, Heroes of the Storm on DXVK, repeated
-  `0xC0000420` alongside a late-resolved `nvapi64.dll`).
+  (`hook/pacing/reflex_limiter_detail/translation_wrapper.h`; session 20261026, Heroes of the Storm on DXVK, where
+  `nvapi64.dll` resolved late).
+- **HotS's repeated `0xC0000420` is not a Reflex/NVAPI initialisation symptom, and no cause is known.** The earlier
+  reading of session 20261026 - a late `nvapi64.dll` resolve sitting next to the repeated `STATUS_ASSERTION_FAILURE`,
+  so the limiter's Reflex setup looked implicated - does not survive 2026-11-30: build 0.1.7550 suppressed Reflex for
+  that present path *before* the game raised the assertion (`ReflexLimiter: Suppressed for DXVK: this present path's
+  implementation is not NVIDIA's, so no nvapi64 resolve, no nvapi_QueryInterface hook, no FPS-limit push and no
+  NvAPI sleep in this DLL`, `vulkan_layer.log` line 27 of `logs/20261130_140011`, 14:00:20.463), and the game raised
+  `0xC0000420` 339 times anyway, between 14:00:41.933 and 14:01:56.052, every one at
+  `HeroesOfTheStorm_x64.exe+0x137A983` on `Play Main Thread` over `int 2Ch` (the game's own
+  `DbgRaiseAssertionFailure`); the faulting stack holds no CE, DXVK or D3D frame. With no `nvapi64` resolve, no
+  `nvapi_QueryInterface` hook and no pushed sleep interval in the process, there is nothing of CE's Reflex path left
+  to blame. **Not** known, and not to be asserted: whether HotS raises the same assertion without DXVK, or without
+  Capture Engine injected at all - no run answers that yet. What the assertion does mean for CE is a dump-policy
+  question rather than a pacing one: `regression-testing-and-logging.md` records it instead of dumping it.
 - Native Vulkan never passes a `VkDevice` to that D3D `IUnknown` contract. The layer first cooperates with a game's
   `VK_NV_low_latency2` path by forwarding `vkSetLatencySleepModeNV`/`vkLatencySleepNV`, retaining the game's original
   mode, and overriding only the persistent interval plus explicit low-latency enable while CE's Reflex limiter is
