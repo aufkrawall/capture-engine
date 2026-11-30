@@ -91,6 +91,17 @@ directory owner is destroyed; use RAII so assertion failures follow that same or
 Repeating these suites also exposed `PerfLogger` retaining frame counters after `Shutdown`; all successful CSV
 opens now reset the per-file sequence, QPC anchor, and summary, not only a force-rebind of an open file.
 
+Suites whose assertions need a machine prerequisite use `tests/test_environment_prerequisite.h`:
+`UserHiveIsWritable()` (a throwaway volatile key under `HKCU\Software` can be created and deleted) and
+`VideosKnownFolderIsAvailable()` (`FOLDERID_Videos` resolves and accepts a new directory), with `CE_SKIP_IF_*`
+guards that record a `GTEST_SKIP()` naming the missing environment. A restricted account - the process runs as a
+sandbox user whose SID is not the profile owner's - reports ERROR_ACCESS_DENIED for both, and the guards keep such
+a run honest (skipped, never a failure the code under test cannot cause). The body-facing guard is a macro
+because `GTEST_SKIP()` inside a function only returns from that function; in a fixture `SetUp` the void `SkipIf*`
+form is enough, since gtest does not run the body once a skip is recorded. Never derive such a skip from an
+assertion result, and check the prerequisite itself (registry write, known-folder creation), not a proxy such as
+`whoami`.
+
 - `python tools/analysis/run_av_sync_matrix.py --contention-gate` is the long HAGS-on capture-contention profile. It requires `hagsEnabled=1` log evidence; runs DXGI duplication, WGC, and DX12 inject at 4K120 true 10-bit/high-entropy p1/p5/p6/p7 pressure; repeats every combination three times; and starts deterministic CPU contention workers only during each scenario. Dry-run/self-test validates construction but is not hardware acceptance evidence.
 - Contention triage uses backend-prefixed upstream names (`wgc_upstream_producer_starvation` or `dxgi_dup_upstream_producer_starvation`) plus `duplication_consumer_starvation`, `capture_gpu_queue_starvation`, `hardware_encoder_starvation`, and `media_cpu_starvation`. A DXGI `DupMissed` count alone is `dxgi_dup_delivery_gap` context; `duplication_consumer_starvation` additionally requires overload or hard pool/ingress exhaustion. Soft retained-cap trims/decimation alone do not prove pool pressure. Recording-level encoder/mux cause plus material CFR debt remains authoritative after terminal overload clears, with downstream source/pool symptoms retained as context. Interpret HAGS and video-memory budgets as context rather than causal proof.
 - The repo is regression-paranoid. Fixes for one overlay or FG case are expected not to regress another one.
@@ -473,10 +484,10 @@ Measured volume and the families fixed on 2026-10-02 are in `refactor-roadmap.md
     (`ce::crash_dump_policy::ClassifyFirstChanceException`). A first-chance exception is not a crash: Mono
     (Unity) and the JVM turn access violations into null checks and safepoints, emulators map memory through
     them, .NET and LuaJIT raise error-severity codes for every managed/script exception. Inherently fatal
-    codes (stack overflow, fail-fast/GS, heap corruption, fatal user callback, assertion failure) and
-    undebugged hardware faults inside the module hosting CE's handler dump immediately. The latter covers
-    access violations, in-page errors, illegal/privileged instructions and integer divide-by-zero; the
-    immutable module range is cached before VEH registration, with no loader walk on the exception path. CE
+    codes (`IsInherentlyFatalExceptionCode`: stack overflow, fail-fast/GS, heap corruption, fatal user
+    callback) and undebugged hardware faults inside the module hosting CE's handler dump immediately. The
+    latter covers access violations, in-page errors, illegal/privileged instructions and integer divide-by-zero;
+    the immutable module range is cached before VEH registration, with no loader walk on the exception path. CE
     does not use those faults as control flow. A game can consume a CE fault in its own SEH handler and then
     hang or exit cleanly, so waiting for an unhandled filter, crash exit or foreground freeze loses the dump
     (Witcher 3/ReShade startup, 20261009_093652). Foreign hardware faults retain record-only handling, UE5
@@ -494,6 +505,20 @@ Measured volume and the families fixed on 2026-10-02 are in `refactor-roadmap.md
     record alone cannot prove an ordinary non-zero exit is crash-associated after handled SEH unwind. Wukong `20260817_052857` is the older regression (RPC_S_CALL_CANCELLED
     dumped twice); the 2026-09-23 audit is the newer one (each handled AV cost a dump stall, the dump budget
     and three crash.log writes). The duplicate last-position registration is gone.
+  - **`STATUS_ASSERTION_FAILURE` (`0xC0000420`) is recorded, not dumped: an assertion is control flow for its
+    raiser.** It left `IsInherentlyFatalExceptionCode` for the reason the `STATUS_BREAKPOINT` case above already
+    carries - a title that handles its own assertion keeps running past it, so an immediate dump buys a
+    process-wide stall and latches `g_DumpSuccessfullyWritten`, and the real crash gets no dump at all.
+    `ClassifyFirstChanceException` now answers `kRecordFault` (error severity, customer bit clear). Reference
+    case: HotS under DXVK, session `logs/20261130_140011` (`C:\Program Files\Capture Engine\logs\20261130_140011`),
+    build 0.1.7550 - 339 records of the same `0xC0000420` at `HeroesOfTheStorm_x64.exe+0x137A983` on
+    `Play Main Thread` between 14:00:41.933 and 14:01:56.052. Under the old policy the first one dumped
+    (`MiniDumpWriteDump` 14:00:41.937 to 14:00:42.126, ~190 ms of in-process stall, then `EXCEPTION_CONTINUE_SEARCH`
+    and that thread ran on) and the other 338 logged only
+    `Dump already successfully written by previous handler, skipping`. `tests/test_crash_dump_policy.cpp` owns the
+    expectation. An escaped assertion still dumps: the unhandled filter re-enters with `forceDump`, the termination
+    hooks dump a termination inside its dispatch, and WER LocalDumps adoption covers a route that bypasses every
+    in-process hook.
   - External-helper dumps carry the exception stream: `ExternalDumpException` passes the EXCEPTION_POINTERS address and thread id, and the x64 helper writes them with `ClientPointers=TRUE` (same-bitness targets only; `WriteSupplementalCrashDump` retries without the stream if dbghelp cannot read it). Freeze dumps prefer the helper whenever it is registered (`ShouldPreferExternalFreezeDumpHelper`).
   - `RegisterWithWER` ORs its bits into the host's existing error mode and WER flags instead of replacing them.
   - With a foreign overlay loaded the worker captures through the external helper first and refuses the in-process fallback entirely (`ShouldPreferExternalCrashDumpHelper` + the existing `ShouldUseInProcessMiniDumpFallbackAfterExternalHelperFailure`). dbghelp reads every module's version resource through the overlay's loader/version hooks while all other threads stay suspended; the same session measured 61.6 s per `MiniDumpNormal`. The hook publishes the helper and the overlay predicate through `RegisterCrashDumpEnvironmentHooks` before `InstallCrashHandler`; nothing registered keeps the plain in-process path (captureengine's own processes).

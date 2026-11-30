@@ -618,6 +618,13 @@ inline constexpr bool IsApplicationDefinedExceptionCode(DWORD code) {
 
 // Codes that end the thread whatever handlers exist - dumping them first is the
 // only chance, and no runtime raises them to steer its own control flow.
+// STATUS_ASSERTION_FAILURE (0xC0000420, int 2Ch) is deliberately absent: an
+// assertion is control flow for its raiser, so it takes the recorded-fault path
+// of the severity rule below; dumping it at first chance cost a full stall and
+// latched the single dump budget (session 20261130_140011, 339 handled raises,
+// 189 ms). An assertion raised inside CE's own code is recorded like any other
+// fault - it is not one of the hardware faults that gain immediate capture -
+// and still dumps if it escapes to the unhandled filter or ends the process.
 inline constexpr bool IsInherentlyFatalExceptionCode(DWORD code) {
     switch (code) {
         case static_cast<DWORD>(EXCEPTION_STACK_OVERFLOW):
@@ -625,7 +632,6 @@ inline constexpr bool IsInherentlyFatalExceptionCode(DWORD code) {
         case 0xC0000374UL:                // STATUS_HEAP_CORRUPTION
         case 0xC000041DUL:                // STATUS_FATAL_USER_CALLBACK_EXCEPTION
         case 0xC0000602UL:                // STATUS_FAIL_FAST_EXCEPTION
-        case 0xC0000420UL:                // STATUS_ASSERTION_FAILURE
             return true;
         default:
             return false;

@@ -313,6 +313,10 @@ VKAPI_ATTR VkResult VKAPI_CALL Capture_vkCreateInstance(const VkInstanceCreateIn
     auto* dispatch = new InstanceDispatch();
     PopulateInstanceDispatch(dispatch, *pInstance, gipa);
     dispatch->d3d12TranslationEngine = ce::vulkan_flip_metering_bridge::IsD3D12TranslationEngine(engineName);
+    // The layer's evidence for the fact ReflexLimiter gates on; see
+    // NoteApplicationEngineNameForNativeLowLatency. Asked here, where the name is read, and before
+    // this layer's first present, so the fact is never left to a deferral budget expiring.
+    NoteApplicationEngineNameForNativeLowLatency(engineName);
     VulkanLayerState::Get().RegisterInstance(*pInstance, dispatch);
 
     LayerLog("Vulkan Layer: Capture_vkCreateInstance END - success, instance=%p", (void*)*pInstance);

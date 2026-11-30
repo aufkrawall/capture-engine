@@ -24,6 +24,7 @@
 #include "common/logging/logging.h"
 #include "common/overlay/inject_overlay_policy.h"
 #include "common/platform/runtime_process_identity.h"
+#include "test_environment_prerequisite.h"
 
 namespace fs = std::filesystem;
 namespace targets = ce::vulkan_layer_targets;
@@ -267,6 +268,7 @@ protected:
 
 // The Vulkan target list is written under the test key and never the product key: the claim this file rests on.
 TEST_F(InjectRoleThreadTest, PingIsAnsweredWithPongAndReloadConfigWithAck) {
+    CE_SKIP_IF_USER_HIVE_IS_NOT_WRITABLE();
     ASSERT_TRUE(StartRole());
     ProcessResponse response = ProcessResponse::None;
     ASSERT_TRUE(host().SendCommand(ProcessCommand::Ping, nullptr, &response, kReplyBoundMs));

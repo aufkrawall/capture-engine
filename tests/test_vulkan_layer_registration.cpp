@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "source_fragment_reader.h"
+#include "test_environment_prerequisite.h"
 
 #include "common/platform/build_identity.h"
 #include "common/graphics/vulkan_layer_registration.h"
@@ -205,6 +206,7 @@ TEST(VulkanLayerRegistrationTest, StagingCopiesArtifactsAndCleanupRemovesOldBuil
 }
 
 TEST(VulkanLayerRegistrationTest, ApplyRegistrationPlanNeutralizesLegacyManifestsInBaseDir) {
+    CE_SKIP_IF_USER_HIVE_IS_NOT_WRITABLE();
     const std::filesystem::path testRoot = std::filesystem::current_path() / "vk_reg_neutralize_test";
     const std::filesystem::path baseDir = testRoot / "installed";
     const std::filesystem::path stagingDir = testRoot / "staging";
@@ -298,8 +300,14 @@ TEST(VulkanLayerRegistrationSourceTest, RepairTargetsOwnedManifestNamesInWritabl
     const std::string text((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
 
     EXPECT_NE(text.find("RegEnumValueW"), std::string::npos);
-    EXPECT_NE(text.find("VK_LAYER_CAPTURE_overlay.json"), std::string::npos);
     EXPECT_NE(text.find("IsOwnedManifestPath"), std::string::npos);
+
+    // Ownership - the legacy pre-rename manifest name included - is defined once in the shared
+    // identity header, which the uninstaller prunes by as well, so this unit must delegate to it
+    // instead of restating the names. That header's predicate is covered behaviourally by
+    // test_vulkan_layer_identity.cpp.
+    EXPECT_NE(text.find("#include \"vulkan_layer_identity.h\""), std::string::npos);
+    EXPECT_NE(text.find("ce::vulkan_layer_identity::IsOwnedManifestPath"), std::string::npos);
 
     // Which keys are pruned, and what each retains, is covered behaviorally by
     // the RepairScopes tests below; the repair must go through that policy.
@@ -504,6 +512,7 @@ TEST(VulkanLayerRegistrationTest, RepairScopesSkipHKLMWithoutElevation) {
 // 32-bit view. If Windows ever redirected HKCU\Software, this fails and the
 // shared-view assumption in BuildRepairScopes must be revisited.
 TEST(VulkanLayerRegistrationTest, HKCUSoftwareIsSharedBetweenRegistryViews) {
+    CE_SKIP_IF_USER_HIVE_IS_NOT_WRITABLE();
     constexpr wchar_t kProbeKey[] = L"SOFTWARE\\CaptureEngineTests\\VulkanRegViewShare";
     constexpr wchar_t kProbeValue[] = L"probe";
     RegDeleteTreeW(HKEY_CURRENT_USER, kProbeKey);

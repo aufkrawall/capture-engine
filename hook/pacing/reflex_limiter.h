@@ -20,6 +20,16 @@
 //   streamline_hook.cpp. Direct NvAPI SetSleepMode/Sleep detours remain
 //   available but are not installed by default, because returning wrapper
 //   pointers or patching NvAPI prologues can trip integrity checks.
+//
+// Translation Wrapper Gate:
+//   A device implemented by a d3d11.dll that is not Microsoft's has no NVIDIA
+//   D3D11 device behind it, so no NvAPI D3D entry point can pace it. Once
+//   SuppressForTranslationWrapper runs for such an implementation, every Direct3D
+//   path below stays inert in this DLL, and the Vulkan layer may not create NvAPI
+//   Vulkan state of its own. The Vulkan path the application itself opens is not
+//   covered by that: a title that asks for Reflex through dxvk-nvapi drives
+//   VK_NV_low_latency2, that consumer exists, and it keeps pacing.
+//   See reflex_limiter_detail/translation_wrapper.h.
 
 // clang-format off
 #include <windows.h>
@@ -59,7 +69,19 @@ public:
 
     // Provide the D3D device from our Present hooks. Must be called before
     // PushFpsLimit() can work. Safe to call repeatedly (stores latest).
+    //
+    // A device is also the only place this limiter learns whether it may pace at
+    // all: what it needs to know is whose device this is, not what the process
+    // happens to have mapped. See NoteDeviceImplementation.
     void SetDevice(IUnknown* device) {
+        ProbeDeviceImplementation(device);
+        if (IsTranslationWrapperSuppressed()) {
+            // Never keep a device a replaced D3D implementation handed us:
+            // HasDevice() gates the native push/pull paths, and none of them may
+            // run for it.
+            lastDevice_ = nullptr;
+            return;
+        }
         if (device && lastDevice_ != device) {
             lastPushedIntervalUs_.store(UINT32_MAX, std::memory_order_release);
             manualRearmBeforeNextPush_.store(true, std::memory_order_release);
@@ -73,6 +95,22 @@ public:
     bool HasDevice() const {
         return lastDevice_ != nullptr;
     }
+
+    // Give the paced device back without claiming anything else: the implementation fact stays what
+    // it was and no interval is touched. The detach path calls this before it clears the interval,
+    // so that clear degrades to bookkeeping instead of reaching NvAPI_D3D_SetSleepMode with a
+    // pointer nothing owns any more.
+    void DetachDevice() {
+        lastDevice_ = nullptr;
+    }
+
+    // Answer "whose device is this" from a device another path created, without taking it over.
+    // Every Direct3D creation hook publishes each device it sees here so the fact is known before
+    // the first frame, and that is all a creation-time hand-over may do: a side device - a feature
+    // probe, a decoder, a second adapter - must never become the device NvAPI paces, and because
+    // no reference is held, a device the game already released would be paced through a stale
+    // pointer. The pacing device stays the one the presenting path hands to SetDevice().
+    void ProbeDeviceImplementation(IUnknown* device);
 
     // Set the target FPS for Reflex-based limiting. 0 = disable override and
     // actively clear the previously pushed driver interval when possible.
@@ -232,15 +270,68 @@ public:
         return pushSucceeded_.load(std::memory_order_acquire);
     }
 
-    // Returns true if NvAPI functions are resolved (nvapi64.dll present).
-    // Does NOT guarantee PushFpsLimit will succeed (need device too).
+    // Whose device this limiter may pace. Unknown until a device has been handed over:
+    // Init() then defers instead of resolving NvAPI blind, because a hook installed for a
+    // process whose device later turns out to be a replacement's cannot be taken back.
+    enum class Implementation : uint8_t {
+        kUnknown = 0,
+        kNative = 1,
+        kTranslationWrapper = 2,
+    };
+
+    Implementation GetImplementation() const {
+        return static_cast<Implementation>(implementationFact_.load(std::memory_order_acquire));
+    }
+
+    bool IsImplementationKnown() const {
+        return GetImplementation() != Implementation::kUnknown;
+    }
+
+    // Returns true if NvAPI functions are resolved for a device this limiter may pace.
+    // Does NOT guarantee PushFpsLimit will succeed (need device too). While the
+    // implementation is unknown this is false: nothing has been resolved yet.
     bool IsAvailable() const {
-        return available_.load(std::memory_order_acquire);
+        return available_.load(std::memory_order_acquire) && GetImplementation() == Implementation::kNative;
     }
 
     bool AreInlineHooksInstalled() const {
         return directSetSleepModeHooked_ || directSleepHooked_ || directQueryInterfaceHooked_;
     }
+
+    // Native low-latency pacing is impossible for a present path whose D3D
+    // implementation is not Microsoft's: NvAPI_D3D_SetSleepMode/Sleep and the
+    // nvapi_QueryInterface wrappers pace the device they are handed, and a
+    // replacement d3d11.dll (DXVK, DXUP, any future D3D11 shim) has no NVIDIA
+    // D3D11 device behind it. Driving NvAPI there anyway is what ran next to the
+    // game's repeating 0xC0000420 assertion storm (session 20261026, Heroes of
+    // the Storm on DXVK d3d11/dxgi).
+    //
+    // The fact is established per implementation, never from "a wrapper is mapped
+    // in this process": NoteDeviceImplementation answers it from the device this
+    // limiter is handed, the Vulkan layer from its instance engine name, and a
+    // native D3D12 title that also maps a wrapper's d3d11.dll keeps its own native
+    // pacing. Setting it makes every Reflex entry point inert in this DLL for the
+    // rest of the process: no NvAPI resolve, no nvapi_QueryInterface hook, no
+    // Init(), no PushFpsLimit(), no Sleep(). Sticky, also across Shutdown().
+    // Consequence of the latch being per DLL rather than per path: once any device
+    // proved to be a replacement's, the other API's native path in this process is
+    // inert too - one limiter paces one present path, and installed hook work cannot be
+    // taken back. A game that presents natively never hands over a device from a
+    // replacement d3d11.dll, so this is the direction that cannot pace a device it must
+    // not.
+    void SuppressForTranslationWrapper(const char* wrapperName);
+
+    bool IsTranslationWrapperSuppressed() const {
+        return GetImplementation() == Implementation::kTranslationWrapper;
+    }
+
+    // The Vulkan layer's own evidence for the same fact: the engine name the application put into
+    // VkApplicationInfo, which the layer already reads at vkCreateInstance. A D3D->Vulkan
+    // translation layer's name describes a present path no NVIDIA D3D device is behind; any other
+    // name describes a Vulkan-native application whose D3D11 implementation nothing replaced, and
+    // answering the fact from it is what serves a process that has no Direct3D device to hand
+    // over. An absent or empty name is not an answer and leaves the fact unknown.
+    void NoteVulkanInstanceEngineName(const char* engineName);
 
     void SetManualLimiterConfiguredOrActive(bool configured);
     bool IsManualLimiterConfiguredOrActive() const;
@@ -261,6 +352,60 @@ public:
         lastDevice_ = device;
         available_.store(setSleepMode != nullptr, std::memory_order_release);
         inited_.store(setSleepMode != nullptr, std::memory_order_release);
+        // The stub stands in for a resolved driver behind a device that said "native". A
+        // replacement implementation already forbade pacing, so it never becomes native.
+        if (GetImplementation() != Implementation::kTranslationWrapper) {
+            implementationFact_.store(static_cast<uint8_t>(Implementation::kNative), std::memory_order_release);
+        }
+    }
+
+    // The fact is process-lifetime by design, so a suite that proves both sides needs one
+    // seam that reopens it. Never reachable in a product build.
+    void TestClearImplementationFactForUnitTest() {
+        implementationFact_.store(static_cast<uint8_t>(Implementation::kUnknown), std::memory_order_release);
+        reflexResolutionDeferred_.store(false, std::memory_order_release);
+    }
+
+    // The state of a process that has met no device yet: no fact, no driver pointers, and none of
+    // the process-wide answers an earlier hand-over left behind. The probed-device set answers once
+    // per device pointer and the deferral budget is spent once per process, so a suite that reused
+    // one fake device would otherwise decide its own order: the second test to hand that device over
+    // probes nothing. A request made before the fact was known has no place in a fresh process either.
+    void TestResetImplementationForUnitTest() {
+        Shutdown();
+        available_.store(false, std::memory_order_release);
+        inited_.store(false, std::memory_order_release);
+        origSetSleepMode_ = nullptr;
+        realSetSleepModeForHook_ = nullptr;
+        origSleep_ = nullptr;
+        realSleepForHook_ = nullptr;
+        origQueryInterface_ = nullptr;
+        nvapiResolutionAttempts_.store(0, std::memory_order_release);
+        deferredResolutionAttempts_.store(0, std::memory_order_release);
+        for (auto& probedDevice : probedDevices_) {
+            probedDevice.store(nullptr, std::memory_order_release);
+        }
+        queryInterfaceInterceptionRequested_.store(false, std::memory_order_release);
+        TestClearImplementationFactForUnitTest();
+    }
+
+    // Init() reaches the nvapi64 lookup only once the fact is known, so this counts the
+    // resolutions a test can observe; a deferred Init adds nothing.
+    uint32_t TestGetNvapiResolutionAttemptsForUnitTest() const {
+        return nvapiResolutionAttempts_.load(std::memory_order_acquire);
+    }
+
+    // A request the gate could not serve yet: pending means "wanted, not installed".
+    bool TestIsQueryInterfaceInterceptionPendingForUnitTest() const {
+        return queryInterfaceInterceptionRequested_.load(std::memory_order_acquire);
+    }
+
+    // The device route needs a device implemented by a replacement d3d11.dll, which
+    // a test cannot load; this feeds the same sink with the path it would resolve.
+    // The policy cases describe a wrapper that translates to Vulkan; the proxy side of the
+    // discriminator is pinned in the policy test, which drives it directly.
+    void TestNoteD3D11ImplementationPathForUnitTest(const char* implementationPath) {
+        NoteD3D11ImplementationPath(implementationPath, true);
     }
 #endif
 
@@ -336,6 +481,24 @@ private:
     static bool IsSystemModulePath(const char* path);
     static bool IsCaptureHookModulePath(const char* path);
 
+    // Answers "who implements this device" and records the answer, reporting whether it is one: true
+    // for a native or a replacement decision, false when the probe decided nothing. A device the probe
+    // cannot resolve (an opaque handle, a module gone, a truncated path) leaves the fact unknown so
+    // the next hand-over asks again: a failed probe is not an answer, and caching it would be.
+    bool NoteDeviceImplementation(IUnknown* device);
+    bool NoteD3D11ImplementationPath(const char* implementationPath, bool presentsThroughVulkan);
+
+    // The probed-device set. A device in it has already produced an answer, so a repeated hand-over
+    // costs one comparison instead of the whole probe.
+    bool IsRecentlyProbedDevice(IUnknown* device) const;
+    void RememberProbedDevice(IUnknown* device);
+
+    // The one place a non-wrapper answer is published, with the deferred work that answer
+    // unblocks (the NvAPI resolution and a QueryInterface interception that was requested
+    // before the fact was known).
+    void NoteNativeImplementation(const char* evidence);
+    void InstallQueryInterfaceInterceptionIfWanted();
+
 #if REFLEX_IAT_HOOK_AVAILABLE
     void RegisterQueryInterfaceHook();
     bool ShouldReturnWrapperToCaller(const void* callerAddress, char* callerPath, size_t callerPathLen,
@@ -360,11 +523,40 @@ private:
     std::atomic<bool> sleepSucceeded_{false};
     std::atomic<bool> gameActivated_{false};  // True when game calls SetSleepMode with bLowLatencyMode=true
     IUnknown* lastDevice_ = nullptr;
+    // Init() retries before an unknown implementation is treated as native; every Direct3D path
+    // publishes its device at creation, so this only ever expires where no such device exists.
+    static constexpr uint32_t kDeferredResolutionBudget = 8;
+    // How many devices keep their answer. A set rather than one slot: two Direct3D 11 devices
+    // presenting at once (two windows, two swapchains, two devices) would otherwise evict each other
+    // every frame and re-run the probe - two VirtualQuery calls plus module and path syscalls - on
+    // every present the limiter stage hands a device over. Two entries already cover that
+    // alternation; four also holds the side devices a game creates, and a lookup is four relaxed
+    // loads, so the bound stays this small on purpose.
+    static constexpr size_t kProbedDeviceCapacity = 4;
+    // Atomic, not mutex-protected: a device-creation thread probes while the presenting thread does,
+    // and the presenting path may not take a lock per frame. A lost slot costs one repeated probe.
+    std::atomic<IUnknown*> probedDevices_[kProbedDeviceCapacity] = {};
+    // Where the next answer goes: the entry a slot gives up is one no hand-over has repeated for a
+    // whole cycle of the set.
+    std::atomic<size_t> probedDeviceCursor_{0};
+    // Init() calls that deferred because no device had reported its implementation yet. Bounded so
+    // a process that never hands one over (native Vulkan, Direct3D 9, OpenGL) still gets its
+    // interception served instead of deferring forever. Atomic: Init() runs from the presenting
+    // path and from the overlay-detection sweep.
+    std::atomic<uint32_t> deferredResolutionAttempts_{0};
     PFN_NvAPI_QueryInterface origQueryInterface_ = nullptr;
     PFN_NvAPI_D3D_SetSleepMode origSetSleepMode_ = nullptr;
     PFN_NvAPI_D3D_Sleep origSleep_ = nullptr;
     std::atomic<bool> manualLimiterConfiguredOrActive_{false};
     std::atomic<bool> manualRearmBeforeNextPush_{false};
+    // Tri-state: 0 unknown, 1 native, 2 translation wrapper (see Implementation).
+    std::atomic<uint8_t> implementationFact_{0};
+    // Set when Init() had to defer because no device had reported its implementation yet.
+    std::atomic<bool> reflexResolutionDeferred_{false};
+    std::atomic<uint32_t> nvapiResolutionAttempts_{0};
+    // A filtered QueryInterface hook was wanted before the fact was known, so it is
+    // installed the moment a native device names itself.
+    std::atomic<bool> queryInterfaceInterceptionRequested_{false};
     std::atomic<uint32_t> targetIntervalUs_{0};
     std::atomic<ULONGLONG> lastNativePacingSignalTick_{0};
     std::atomic<ULONGLONG> lastGameSleepTick_{0};
@@ -450,13 +642,22 @@ inline bool ReflexLimiter::IsManualLimiterConfiguredOrActive() const {
 }
 
 inline void ReflexLimiter::EnsureNvApiQueryInterfaceInterception() {
-#if REFLEX_IAT_HOOK_AVAILABLE
-    RegisterQueryInterfaceHook();
-#endif
+    // Wanted in this process; served the moment a device names a native implementation.
+    // A wrapper forbids it outright (SuppressForTranslationWrapper drops the request).
+    if (IsTranslationWrapperSuppressed()) {
+        return;
+    }
+    queryInterfaceInterceptionRequested_.store(true, std::memory_order_release);
+    InstallQueryInterfaceInterceptionIfWanted();
 }
 
 inline void ReflexLimiter::EnsureGameOwnedReflexHooks() {
 #if REFLEX_IAT_HOOK_AVAILABLE
+    // Only a known native implementation may be wrapped; its per-frame callers retry, so an
+    // unknown fact needs no pending state here.
+    if (GetImplementation() != Implementation::kNative) {
+        return;
+    }
     if (IsManualLimiterConfiguredOrActive()) {
         RegisterQueryInterfaceHook();
         if (origQueryInterface_ && !directQueryInterfaceHooked_) {

@@ -1,6 +1,6 @@
 # Frame Pacing And The FPS Limiter
 
-Last cross-checked: 2026-11-06 (NVIDIA Smooth Motion's outputs each on their own slot, hardware pending); 2026-10-19 (Reflex warmup judged per game frame; DLSS-G enabled-but-idle pacing; pre-limiter capture present-release stamps; 2026-10-18: limiter modes: auto default, fg_fallback retired; FSR FG game-thread proxy site; earlier: D3D10 prerender routing, D3D10/11 pre-wait submission, SmartWait wake stats)
+Last cross-checked: 2026-11-30 (a cadence slot is consumed only by a callback that reaches the grid, so the limiter's own instFps/avgFps cannot prove the output rate, and the 120-frame line reports paced-vs-skipped); 2026-11-06 (NVIDIA Smooth Motion's outputs each on their own slot, hardware pending); 2026-10-19 (Reflex warmup judged per game frame; DLSS-G enabled-but-idle pacing; pre-limiter capture present-release stamps; 2026-10-18: limiter modes: auto default, fg_fallback retired; FSR FG game-thread proxy site; earlier: D3D10 prerender routing, D3D10/11 pre-wait submission, SmartWait wake stats)
 
 Producer-queue depth enforcement (`cpu_prerender_limit`, `backbuffer_count` present depth) and everything the FPS
 limiter owns: the rational cadence grid, where in a period the wait is spent, how call sites declare what their
@@ -500,6 +500,31 @@ rules and diagnostics: `present-interposers.md`, section FPS limiter. Sources: `
   on a generated present and block the runtime's presenter thread inside CE's cadence lock (the FFX freeze class).
   That qualification is NOT the rejected `strictGrid = boundary && !FGActive` escape: a real final-output boundary
   stays unconditionally strict and is owned by `OutputGroupAdmission`.
+  **Same invariant, stated generally (2026-11-30): a slot is consumed only by a callback that reaches
+  `RunLocalCadence`, so the limiter's own fps cannot prove the presented rate.** The paced side advances there (and is
+  reset by Apply's transition paths, `apply.h:152-165,387-399`, and `Shutdown`), while an escape - the window above, a
+  lock-contention pass, a generated-slot pass - leaves the grid where it was. `avgFps = localStatsFrameCount_ * 1e6 /
+  (now - localStatsIntervalStart_)` and `instFps = 1e6 / interFrameUs` with
+  `interFrameUs = (now - lastApplyEntryQpc_) * 1e6 / qpcFrequency` (`frame_pacing.h:126,130`) therefore divide by a span
+  only paced applies wrote: a window with escapes reads "on target" while the swapchain sees more frames. **The
+  presented rate is the presentation meter's** - `[Overlay] Pacing health: source=presentation` every 10 s
+  (`overlay_adapter_render_frame.cpp:124`) or the perf CSV's presentation series, fed by
+  `pacing_health::Observe(Channel::kPresentation, ...)` (`performance_metrics.cpp:234`), read back over 120 intervals
+  (`performance_metrics.cpp:617`). Cross-check every cap claim against it. The window itself stays a present-boundary
+  classifier, never a cadence mechanism. HotS under DXVK 2026-11-30 (`general_fps=140`) is the same shape at a smaller
+  share - `instFps=140.0`/`avgFps~139` against a measured 142.84 fps (median present interval 7001 us), 17 of 600 slots
+  escaped = 2.83%, zero-cost bound 140 x 600/583 = 144.1 fps and the measurement 99.1% of it, so ~12 of the 17 escapes
+  reached the screen and ~5 were coalesced; an unpaced callback still costs the game its own frame time, which is why
+  the bound over-states. The 120-frame line reports it per window as
+  `pacing=paced:<n> dedupSkipped:<n> impliedMaxFps=<rate> [DEDUP ESCAPE]` (`cadence_diagnostics.h`), base cadence only
+  - at a scaled FG grid one paced callback covers `scale` outputs and which output an escape carried is not
+  observable, so it prints `scale=<n>` instead of a rate, and a cadence's first window prints `epoch=first` because
+  a restart zeroes the paced count but not the escape counter. Both sides of that comparison must cover one window: the
+  escape count is a delta between emissions and the paced side is the emit gate's fixed 120, because
+  `applyActiveDedupCount_` is process-cumulative and survives the cap/mode reloads that zero `localFrameCount_` (a
+  cumulative comparison reported a whole session against 120 paced frames). An intended-vs-effective rate line has no
+  home in `ce::pacing_health` - a sample ring plus a pure classifier with no emitter
+  (`pacing_health_telemetry.h`) - so that verdict belongs beside the `Pacing health` emitter.
 - **A callback-proven FG runtime output is its own site (`PresentSite::kRuntimeOutputPresent`, 2026-09-30).**
   Callback-owned native FSR FG presents EVERY output (generated and application) from AMD's presenter thread through
   CE's DXGI detour, and the game's own Present never reaches it (it goes into AMD's proxy). As
@@ -597,6 +622,68 @@ rules and diagnostics: `present-interposers.md`, section FPS limiter. Sources: `
   entry points directly. NvAPI code bytes/prologues are deliberately not patched because some DLSS FG integrations
   validate them during Reflex setup; `minimumIntervalUs` is pushed proactively, and pacing hands to the game-owned
   Reflex sleep path once stable.
+- **Native pacing is suppressed per implementation, never because a process maps a wrapper DLL.** NvAPI paces the
+  device it is handed, so `ReflexLimiter::NoteDeviceImplementation` reads the module behind that device and gates when
+  it is a `d3d11.dll` outside the system directory (DXVK, DXUP, any future D3D11 shim - the module's identity, not a
+  version string); the Vulkan layer gates on its own instance engine name (`IsD3DToVulkanTranslationEngine`: "dxvk" and
+  "vkd3d", the sibling of the flip-metering bridge's predicate) to decide what a translated process may pace - see the
+  two gate bullets below, because a translated application does own a Vulkan low-latency consumer. A native D3D11/D3D12
+  title that also maps DXVK's `d3d11.dll` therefore keeps Reflex, DRS overrides and flip metering. The fact is
+  tri-state (unknown / native / wrapper): `Init()` **defers** while
+  it is unknown - resolving there would install the filtered `nvapi_QueryInterface` hook, and IAT patches cannot be
+  taken back - and runs as soon as a device names a native implementation (the limiter stage supplies the presenting
+  Direct3D 11 device on every present, the Vulkan layer reads the engine name at `vkCreateInstance`, and the hook DLL
+  pulls that name across the module boundary). A conclusive answer is kept for the process,
+  a probe that could not answer is retried; once a replacement device has been seen the latch is sticky
+  (`hook/pacing/reflex_limiter_detail/translation_wrapper.h`; session 20261026, Heroes of the Storm on DXVK, where
+  `nvapi64.dll` resolved late).
+- **The device the limiter may pace is the presenting one, handed over on every present.** Every Direct3D 11 creation
+  reports its device only so the implementation question can be answered (`ProbeDeviceImplementation`); taking it over
+  there made the last created device the paced one, and the limiter holds no reference to what it is given, so a
+  feature probe, a decoder or an already-released device could reach `NvAPI_D3D_SetSleepMode`.
+  `DXGIShared::ApplyFpsLimiterStage` (`hook/present/dxgi_limiter_stage.cpp`) resolves the swapchain's own
+  `ID3D11Device` immediately before `Apply()` and supplies that - the only place that both knows and holds the device
+  being paced, and reachable on a present where the overlay is hidden. The `ID3D11Device` query is also the exclusion:
+  a Direct3D 12 swapchain's device is a command queue and keeps its creation-time publication, and a Direct3D 10
+  device is never handed over (`NvAPI_D3D_SetSleepMode` on one is invalid). On the detach path
+  `FpsLimiter::Shutdown()` drops the device before it clears the interval, so a teardown cannot issue a driver call on
+  a pointer nothing owns.
+- **A process that presents on Vulkan answers the fact without a Direct3D device.** `inline ReflexLimiter
+  g_ReflexLimiter` is one object per module, and the filtered `nvapi_QueryInterface` interception the DLSS
+  driver-settings, render-preset and flip-metering consumers need is installed by the hook DLL, which never sees a
+  device in such a process. The layer publishes the application's `VkApplicationInfo` engine name (export
+  `CEVulkanLayerApplicationEngineName`, pushed at `vkCreateInstance` into the hook's
+  `CEHookNoteVulkanApplicationEngineName`) and `ReflexLimiter::Init()` pulls it before it defers
+  (`hook/pacing/reflex_limiter_detail/vulkan_layer_engine_name.h`; both names are in
+  `tools/verify_vulkan_layer_exports.py`'s required list). An absent or empty name answers nothing, and a stored
+  translation name is kept once it is known: it is the direction that forbids work, and a native answer there would
+  install an IAT patch that no later "DXVK" can take back.
+- **The translation fact gates the state CE would create, not the state the application already drives.** A title that
+  asks for Reflex under DXVK or vkd3d-proton reaches the driver through `dxvk-nvapi`, which turns its own
+  `NvAPI_D3D_SetSleepMode`/`NvAPI_D3D_Sleep` into `vkSetLatencySleepModeNV`/`vkLatencySleepNV` on its own `VkDevice`,
+  and CE's layer sees those calls. `VulkanReflexLimiter` therefore keeps pacing the game-owned
+  `VK_NV_low_latency2` path under a translation name and shuts only its own NvAPI Vulkan state (`PrepareLocked`,
+  `setSleepMode_`, `getSleepStatus_`, the legacy-context detection). Its recorded swapchain is retired with the
+  swapchain in `Capture_vkDestroySwapchainKHR` and again before the device teardown in `ShutdownDevice`, because the
+  restore in `Clear`/`ClearLocked` must never address a `VkSwapchainKHR` the application already destroyed - a title
+  destroys its swapchain before its device, which is exactly the order that used to reach the driver with a dead
+  handle.
+- **HotS's repeated `0xC0000420` is not a Reflex/NVAPI initialisation symptom, and no cause is known.** The earlier
+  reading of session 20261026 - a late `nvapi64.dll` resolve sitting next to the repeated `STATUS_ASSERTION_FAILURE`,
+  so the limiter's Reflex setup looked implicated - does not survive 2026-11-30: build 0.1.7550 suppressed Reflex for
+  that present path *before* the game raised the assertion (`ReflexLimiter: Suppressed for DXVK: this present path's
+  implementation is not NVIDIA's, so no nvapi64 resolve, no nvapi_QueryInterface hook, no FPS-limit push and no
+  NvAPI sleep in this DLL`, `vulkan_layer.log` line 27 of `logs/20261130_140011`, 14:00:20.463), its D3D-side
+  limiter only deferred resolution when `nvapi64.dll` loaded and never resolved it (`ReflexLimiter: Deferring NvAPI
+  resolution until a device reports its implementation`, `hook_debug.log` 14:00:37.560), and the game raised
+  `0xC0000420` 339 times anyway, between 14:00:41.933 and 14:01:56.052, every one at
+  `HeroesOfTheStorm_x64.exe+0x137A983` on `Play Main Thread` over `int 2Ch` (the game's own
+  `DbgRaiseAssertionFailure`); the faulting stack holds no CE, DXVK or D3D frame. CE's Reflex path therefore never
+  installed its `nvapi_QueryInterface` hook, pushed an interval or issued a sleep in that process, and none of that
+  can explain the assertion. **Not** known, and not to be asserted: whether HotS raises the same assertion without
+  DXVK, or without Capture Engine injected at all - no run answers that yet. What the assertion does mean for CE is
+  a dump-policy question rather than a pacing one: `regression-testing-and-logging.md` records it instead of
+  dumping it.
 - Native Vulkan never passes a `VkDevice` to that D3D `IUnknown` contract. The layer first cooperates with a game's
   `VK_NV_low_latency2` path by forwarding `vkSetLatencySleepModeNV`/`vkLatencySleepNV`, retaining the game's original
   mode, and overriding only the persistent interval plus explicit low-latency enable while CE's Reflex limiter is

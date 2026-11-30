@@ -8,13 +8,190 @@
 #include "hook/metrics/system_latency_metrics.h"
 #include "layer_main.h"
 
+#include <atomic>
 #include <cstdint>
 #include <cstring>
 #include <mutex>
 
+#include "hook/pacing/reflex_limiter_detail/translation_wrapper.h"
+#include "hook/pacing/reflex_limiter_detail/vulkan_layer_engine_name.h"
+
+// Where the fact crosses the DLL boundary. ReflexLimiter is one inline object per module
+// (reflex_limiter.h), and the engine name is read here, in the layer, while the consumers the fact
+// serves - the nvapi_QueryInterface interception ArmNgxDrsOverridesIfConfigured requests - run in
+// the hook DLL. A process that presents on Vulkan hands that DLL no Direct3D device, so without this
+// hand-over its ReflexLimiter::Init() defers until its budget runs out. Two one-way edges, no
+// polling:
+//
+//   * the name is stored here and exported as CEVulkanLayerApplicationEngineName (declared in
+//     layer_wsi_surface_bridge.h and defined with the other bridge exports); the hook DLL pulls it
+//     through reflex_limiter_detail/vulkan_layer_engine_name.h when it arrives after the instance;
+//   * it is pushed into a resident hook DLL's CEHookNoteVulkanApplicationEngineName right after
+//     storing, which is the usual order - the hook is in the process before the game creates its
+//     instance.
+//
+// Written under a mutex because two instances can be created concurrently, and read from another
+// module through the export, so the stored name has to be complete whenever it is visible.
+namespace ce::vulkan_layer_engine_name {
+
+inline std::mutex g_applicationEngineNameMutex;
+inline char g_applicationEngineName[kMaxApplicationEngineNameBytes] = {};
+inline bool g_applicationEngineNameKnown = false;
+
+using HookNoteApplicationEngineNameFn = void (*)(const char*);
+
+// The name this instance was created with. Not latched to the first instance as such: two instances
+// cannot be ordered, so the latest name answers. One direction is latched, though - a translation
+// layer's name is kept once it has been stored. It is the direction that forbids work, and the hook
+// DLL that pulls this name has not necessarily latched it yet: a process that created DXVK's
+// instance first and let a later, differently named instance overwrite the answer would hand the
+// pull a native name and let it install the nvapi_QueryInterface patch this gate exists to prevent,
+// which no later "DXVK" can take back.
+inline bool StoreApplicationEngineName(const char* engineName) {
+    if (!engineName || !engineName[0]) {
+        return false;
+    }
+    // Vulkan requires pEngineName to be NUL-terminated; a name of this length or longer is not one
+    // this can answer with, and a cut-off "vkd3d" would be the wrong answer rather than none.
+    const size_t length = strnlen(engineName, kMaxApplicationEngineNameBytes);
+    if (length == 0 || length >= kMaxApplicationEngineNameBytes) {
+        return false;
+    }
+    std::lock_guard<std::mutex> lock(g_applicationEngineNameMutex);
+    if (g_applicationEngineNameKnown &&
+        ce::reflex_translation_wrapper::IsD3DToVulkanTranslationEngine(g_applicationEngineName)) {
+        // Keep the answer that forbids work; see this function's comment.
+        return false;
+    }
+    memcpy(g_applicationEngineName, engineName, length);
+    g_applicationEngineName[length] = '\0';
+    g_applicationEngineNameKnown = true;
+    return true;
+}
+
+// TRUE and the complete NUL-terminated name, FALSE while no instance has named an engine and when
+// `buffer` cannot hold the whole name: the getter never truncates, so a caller that offers less than
+// the layer stored gets no answer instead of a name that reads as a different engine.
+inline BOOL ReadApplicationEngineName(char* buffer, uint32_t capacity) {
+    if (!buffer || capacity == 0) {
+        return FALSE;
+    }
+    buffer[0] = '\0';
+    std::lock_guard<std::mutex> lock(g_applicationEngineNameMutex);
+    if (!g_applicationEngineNameKnown) {
+        return FALSE;
+    }
+    const size_t length = strnlen(g_applicationEngineName, kMaxApplicationEngineNameBytes);
+    if (length + 1 > capacity) {
+        return FALSE;
+    }
+    memcpy(buffer, g_applicationEngineName, length + 1);
+    return TRUE;
+}
+
+#ifdef CE_UNIT_TESTS
+// The store is process-lifetime by design, so a suite that proves one direction after the other
+// needs one seam that reopens it. Never reachable in a product build.
+inline void TestResetApplicationEngineNameForUnitTest() {
+    std::lock_guard<std::mutex> lock(g_applicationEngineNameMutex);
+    g_applicationEngineName[0] = '\0';
+    g_applicationEngineNameKnown = false;
+}
+#endif
+
+// The push edge, for the hook DLL that is already resident. Resolved per instance and never cached:
+// the hook is injected at the process's own time, and a cached miss would silence the hand-over for
+// the rest of the process. Module handle only, never a load - the hook DLL is either in this process
+// or the name waits for its pull.
+inline void PushApplicationEngineNameToHookDll(const char* engineName) {
+    HMODULE hook = GetModuleHandleW(L"capture_hook_x64.dll");
+    if (!hook) {
+        hook = GetModuleHandleW(L"capture_hook_x86.dll");
+    }
+    if (!hook) {
+        static std::atomic<bool> s_loggedAbsent{false};
+        if (!s_loggedAbsent.exchange(true, std::memory_order_acq_rel)) {
+            LayerLog("Vulkan engine name bridge: no capture hook DLL resident yet; a hook that arrives later "
+                     "pulls the name through CEVulkanLayerApplicationEngineName");
+        }
+        return;
+    }
+    const auto note = reinterpret_cast<HookNoteApplicationEngineNameFn>(
+        GetProcAddress(hook, "CEHookNoteVulkanApplicationEngineName"));
+    if (!note) {
+        static std::atomic<bool> s_loggedMissingExport{false};
+        if (!s_loggedMissingExport.exchange(true, std::memory_order_acq_rel)) {
+            LayerLog("Vulkan engine name bridge: resident hook DLL exports no "
+                     "CEHookNoteVulkanApplicationEngineName");
+        }
+        return;
+    }
+    note(engineName);
+    static std::atomic<bool> s_loggedPushed{false};
+    if (!s_loggedPushed.exchange(true, std::memory_order_acq_rel)) {
+        LayerLog("Vulkan engine name bridge: pushed the instance engine name to the hook DLL (%.64s)",
+                 engineName);
+    }
+}
+
+}  // namespace ce::vulkan_layer_engine_name
+
+// The layer's own evidence for the fact ReflexLimiter gates on: the engine name an
+// application put into VkApplicationInfo, which the layer already reads at vkCreateInstance
+// (vulkan_layer_hooks.cpp, for the D3D12 flip-metering bridge as well). A D3D->Vulkan
+// translation layer presents another API's frames there - DXVK for D3D11, vkd3d for D3D12 -
+// so the process owns no Direct3D low-latency path of its own and CE's Direct3D pacing is
+// suppressed; a native Vulkan game names its own engine and keeps every native path. The D3D
+// path derives the same kind of fact from the device it is handed (hook DLL), never from a
+// module the process maps. What the fact means to this layer's own limiter is narrower and is
+// stated with that class below: the application's VK_NV_low_latency2 path is real under a
+// translation name and keeps pacing, only CE's own NvAPI Vulkan state is shut.
+//
+// It has to answer the fact, not only suppress. ReflexLimiter::Init() defers while the fact is
+// unknown, and in this DLL the deferral is not reserved to Direct3D callers: the layer compiles
+// FpsLimiter and its own present path calls g_ReflexLimiter.Init()
+// (hook/pacing/fps_limiter_detail/apply.h), so this module spends the same budget a Direct3D
+// process does, and the name is what it answers with - ahead of the budget, which after
+// kDeferredResolutionBudget rounds resolves the other way as native
+// (reflex_limiter_detail/nvapi_hooks.h, NoteNativeImplementation "no device hand-over"). The name
+// is read at vkCreateInstance, i.e. before this layer's first present, so it always answers first.
+// The nvapi_QueryInterface interception this fact serves is not installed here: under
+// VK_LAYER_CE_OVERLAY, REFLEX_IAT_HOOK_AVAILABLE is 0 and this DLL has no interception to serve.
+// It is the hook DLL's, and that DLL receives this same name through
+// reflex_limiter_detail/vulkan_layer_engine_name.h. An absent or empty name is no answer.
+//
+// This module's own ReflexLimiter is the copy nothing above reads, so the name is handed over as
+// well (ce::vulkan_layer_engine_name above): stored for the hook DLL's pull, and pushed into that
+// module when it is already resident.
+inline void NoteApplicationEngineNameForNativeLowLatency(const char* engineName) {
+    g_ReflexLimiter.NoteVulkanInstanceEngineName(engineName);
+    if (ce::vulkan_layer_engine_name::StoreApplicationEngineName(engineName)) {
+        // Only the forbidding direction is pushed. A native name must be *pulled*, because at
+        // vkCreateInstance this process may still load a replacement d3d11.dll - a Direct3D game on
+        // DXVK can create an instance of its own before DXVK creates the one that names itself - and
+        // the permitting answer is the one that installs an IAT patch nobody can take back.
+        if (ce::reflex_translation_wrapper::IsD3DToVulkanTranslationEngine(engineName)) {
+            ce::vulkan_layer_engine_name::PushApplicationEngineNameToHookDll(engineName);
+        }
+    }
+}
+
 // Vulkan-native Reflex pacing through NVIDIA's public Vulkan low-latency
 // NvAPI contract. This path works with a VkDevice created by the game and does
 // not reinterpret it as the IUnknown required by NvAPI_D3D_SetSleepMode.
+//
+// The fact it honours stays with ReflexLimiter (see SuppressForTranslationWrapper), which the
+// layer establishes from the instance engine name above. It covers one of the two states here:
+//
+//   * CE's own NvAPI Vulkan state - PrepareLocked, setSleepMode_, getSleepStatus_, sleep_, the
+//     kInitId/kSetSleepModeId path. Initialising it in a D3D11 game that DXVK presents on Vulkan
+//     creates a context nothing in that process consumes, so it stays shut under the fact.
+//   * the game's own VK_NV_low_latency2 state, which this layer only observes and retargets
+//     (IsModernGameSleepRecentLocked). dxvk-nvapi translates the game's own
+//     NvAPI_D3D_SetSleepMode/NvAPI_D3D_Sleep into vkSetLatencySleepModeNV/vkLatencySleepNV on
+//     the application's VkDevice, and those calls pass through this layer, so that consumer is
+//     real under a dxvk or vkd3d engine name too and CE's frame limiter paces through it instead
+//     of falling back to its timer. A native Vulkan game reaches both states.
 class VulkanReflexLimiter {
 public:
     void SetDevice(VkDevice device, DeviceDispatch* dispatch) {
@@ -32,8 +209,13 @@ public:
 
     bool IsAvailable() {
         std::lock_guard<std::mutex> lock(mutex_);
+        // The application's own low-latency consumer outranks the fact: dxvk-nvapi drives
+        // VK_NV_low_latency2 on this device whatever the engine name says.
         if (IsModernGameSleepRecentLocked()) {
             return true;
+        }
+        if (OwnNvApiVulkanStateBlocked()) {
+            return false;
         }
         PrepareLocked();
         return legacyGameOwned_ ||
@@ -42,7 +224,15 @@ public:
 
     bool IsGameActive() {
         std::lock_guard<std::mutex> lock(mutex_);
-        if (IsModernGameSleepRecentLocked() || legacyGameOwned_) {
+        if (IsModernGameSleepRecentLocked()) {
+            return true;
+        }
+        // The legacy context below is detected through NvAPI's Vulkan GetSleepStatus, i.e. it is
+        // CE's own state and therefore gated.
+        if (OwnNvApiVulkanStateBlocked()) {
+            return false;
+        }
+        if (legacyGameOwned_) {
             return true;
         }
         if (initialized_ || device_ == VK_NULL_HANDLE || !dispatch_) {
@@ -83,6 +273,11 @@ public:
             }
             return true;
         }
+        // Everything below paces through NvAPI's Vulkan entry points on state CE creates, so a
+        // translated process stops at the game-owned branch above.
+        if (OwnNvApiVulkanStateBlocked()) {
+            return false;
+        }
         PrepareLocked();
         if ((!initialized_ && !legacyGameOwned_) || !setSleepMode_ || fps <= 0) {
             return false;
@@ -118,6 +313,10 @@ public:
         // sleep; our job is only to keep its persistent interval overridden.
         if (IsModernGameSleepRecentLocked() && modernConfiguredIntervalUs_ != 0) {
             return true;
+        }
+        // The sleeps below wait on a semaphore only CE's own NvAPI Vulkan state owns.
+        if (OwnNvApiVulkanStateBlocked()) {
+            return false;
         }
         // Another component already initialized the legacy Vulkan Reflex
         // device. Its own per-frame Sleep remains the owner; SetSleepMode still
@@ -165,16 +364,34 @@ public:
 
     void Clear() {
         std::lock_guard<std::mutex> lock(mutex_);
+        // Both halves belong here: the game's own interval is restored, and the own state is only
+        // cleared where CE may have created it (see ClearLocked).
         ClearLocked();
     }
 
     void ShutdownDevice(VkDevice device) {
         std::lock_guard<std::mutex> lock(mutex_);
         if (device == device_) {
+            // This runs from Capture_vkDestroyDevice, and destroying a device frees its children
+            // whether or not the application destroyed its swapchain first. The record goes before
+            // DestroyLocked, so the restore inside it never addresses a handle that belongs to the
+            // device being destroyed.
+            ForgetModernSwapchainLocked(device, modernSwapchain_);
             DestroyLocked();
             device_ = VK_NULL_HANDLE;
             dispatch_ = nullptr;
         }
+    }
+
+    // The other half of the swapchain teardown: Capture_vkDestroySwapchainKHR retires the layer's
+    // own per-swapchain state around its down-call, and the game-owned low-latency record this
+    // limiter keeps belongs to that same handle. It is dropped here, before the driver frees the
+    // swapchain, because Clear()/DestroyLocked() restore the application's mode *through* that
+    // VkSwapchainKHR - passing a destroyed one is invalid usage, and after a destroy this limiter
+    // has no live handle to restore.
+    void ForgetSwapchain(VkDevice device, VkSwapchainKHR swapchain) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        ForgetModernSwapchainLocked(device, swapchain);
     }
 
     VkResult InterceptSetSleepMode(VkDevice device, VkSwapchainKHR swapchain,
@@ -187,6 +404,8 @@ public:
         if (device != device_) {
             return original(device, swapchain, params);
         }
+        // Deliberately not gated: this is the application's own VK_NV_low_latency2 mode, which
+        // CE only records and retargets, and it is the path a translated process paces through.
         modernSwapchain_ = swapchain;
         if (params) {
             modernGameSleepMode_ = *params;
@@ -235,7 +454,10 @@ public:
         return result;
     }
 
-private:
+public:
+    // The Vulkan NvAPI ABI this state owns, and the entry points it resolves from nvapi64.dll. The
+    // shapes and the install seam below are public so a unit test can record calls into them; no
+    // code outside this header resolves or calls them any other way.
     struct NvVulkanSetSleepModeParams {
         uint32_t version;
         uint8_t lowLatencyMode;
@@ -259,6 +481,27 @@ private:
     using NvApiVulkanSetSleepMode = int(__cdecl*)(HANDLE device, NvVulkanSetSleepModeParams* params);
     using NvApiVulkanSleep = int(__cdecl*)(HANDLE device, uint64_t signalValue);
 
+    // The seam the own-state gate can be observed through: a test process has no device to hand the
+    // driver, so the entry points are recorded instead. All four go in together because
+    // ResolveFunctionsLocked treats a complete set as resolved, which is what keeps the system's real
+    // nvapi64.dll out of a test; getSleepStatus_ is left null so legacy-context detection - another
+    // NvAPI Vulkan call - stays out of it as well. Compiled only into the test build, as every other
+    // install seam in the pacing code is.
+#ifdef CE_UNIT_TESTS
+    void TestInstallNvApiVulkanEntryPointsForUnitTest(NvApiVulkanInit init, NvApiVulkanDestroy destroy,
+                                                      NvApiVulkanSetSleepMode setSleepMode,
+                                                      NvApiVulkanSleep sleep) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        init_ = init;
+        destroy_ = destroy;
+        setSleepMode_ = setSleepMode;
+        sleep_ = sleep;
+        getSleepStatus_ = nullptr;
+        loggedIncomplete_ = false;
+    }
+#endif
+
+private:
     static constexpr int kNvApiOk = 0;
     static constexpr uint32_t kInitId = 0x5c1696b6;
     static constexpr uint32_t kDestroyId = 0x11a5932b;
@@ -273,6 +516,14 @@ private:
     static uint32_t TargetIntervalUs(int fps) {
         return static_cast<uint32_t>((1000000ULL + static_cast<uint32_t>(fps) / 2) /
                                      static_cast<uint32_t>(fps));
+    }
+
+    // ReflexLimiter holds the translation-wrapper fact this DLL established for itself; this
+    // limiter only reads it. It settles one question, never "may this device be paced": CE's own
+    // NvAPI Vulkan state has no consumer in a translated process, while the application's own
+    // VK_NV_low_latency2 consumer does exist and keeps pacing (see the class comment).
+    static bool OwnNvApiVulkanStateBlocked() {
+        return g_ReflexLimiter.IsTranslationWrapperSuppressed();
     }
 
     bool IsModernGameSleepRecentLocked() const {
@@ -318,6 +569,11 @@ private:
 
     void PrepareLocked() {
         if (initialized_ || legacyGameOwned_ || device_ == VK_NULL_HANDLE || !dispatch_) {
+            return;
+        }
+        // The single NvAPI init point for Vulkan: never reached in a translation
+        // wrapper process, whatever asked for availability.
+        if (OwnNvApiVulkanStateBlocked()) {
             return;
         }
         ResolveFunctionsLocked();
@@ -374,7 +630,23 @@ private:
         return true;
     }
 
+    // Drops every field that belongs to one game-owned swapchain, and only those: the own-NvAPI
+    // state (initialized_, semaphore_, configuredIntervalUs_, legacy*) is not this swapchain's and
+    // keeps its own teardown in DestroyLocked.
+    void ForgetModernSwapchainLocked(VkDevice device, VkSwapchainKHR swapchain) {
+        if (device != device_ || swapchain == VK_NULL_HANDLE || swapchain != modernSwapchain_) {
+            return;
+        }
+        modernSwapchain_ = VK_NULL_HANDLE;
+        modernConfiguredIntervalUs_ = 0;
+        modernSleepObserved_ = false;
+        modernLastGameSleepTick_ = 0;
+    }
+
     void ClearLocked() {
+        // modernSwapchain_ only ever holds a handle the layer has not seen destroyed: both destroy
+        // paths drop the record first (ForgetSwapchain from Capture_vkDestroySwapchainKHR, and the
+        // device path in ShutdownDevice), so the restore below cannot name a freed swapchain.
         if (modernConfiguredIntervalUs_ != 0 && modernSwapchain_ != VK_NULL_HANDLE && dispatch_ &&
             dispatch_->fp_vkSetLatencySleepModeNV) {
             VkLatencySleepModeInfoNV params = modernGameSleepMode_;
@@ -386,7 +658,10 @@ private:
             }
         }
         modernConfiguredIntervalUs_ = 0;
-        if ((!initialized_ && !legacyGameOwned_) || configuredIntervalUs_ == 0 || !setSleepMode_) {
+        // Restoring the game's mode above is the whole job in a translated process: no own state
+        // was ever created there, so no NvAPI Vulkan entry point may be reached.
+        if (OwnNvApiVulkanStateBlocked() || (!initialized_ && !legacyGameOwned_) || configuredIntervalUs_ == 0 ||
+            !setSleepMode_) {
             configuredIntervalUs_ = 0;
             return;
         }
@@ -402,6 +677,9 @@ private:
 
     void DestroyLocked() {
         ClearLocked();
+        // Deliberately not gated: initialized_ can only be set where CE was allowed to create its
+        // own state, and that state has to be destroyed there - a leaked NvAPI Vulkan context is
+        // worse than the call, whatever the fact says by now.
         if (initialized_ && destroy_ && device_ != VK_NULL_HANDLE) {
             const int status = destroy_(AsHandle(device_));
             if (status != kNvApiOk) {

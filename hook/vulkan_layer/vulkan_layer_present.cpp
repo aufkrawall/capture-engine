@@ -192,17 +192,17 @@ VKAPI_ATTR VkResult VKAPI_CALL Capture_vkQueuePresentKHR(VkQueue queue, const Vk
     const bool paceAtPresent = !ce::interposer_output_pacing::PaceVulkanAtAcquire(asyncPresentDetected, pacingRuntime);
     if (paceAtPresent) {
         CostScope limiterStage(CostStage::kLimiter);
-        const bool nativeVulkanPresent = !IsDXVKD3D11WrapperLoaded();
         const int64_t fpsLimitStartUs = PerfLogger::GetQpcUs();
         g_VulkanReflexLimiter.SetDevice(queueDevice, disp);
         g_SharedFpsLimiter.SetIPCClient(&g_IPCClient);
         g_SharedFpsLimiter.SetNativePacingBackend(GetVulkanNativeFpsPacingBackend());
-        ce::vulkan_present_boundary::ReportPresentTimeLimiterBoundary(sd, nativeVulkanPresent);
-        g_SharedFpsLimiter.Apply(true,
-                                 nativeVulkanPresent
-                                     ? ce::interposer_output_pacing::ResolveVulkanFinalOutputSite(
-                                            pacingRuntime)
-                                     : ce::fps_limiter_policy::PresentSite::kDuplicateProne);
+        // One vkQueuePresentKHR call is one presented frame at every site this layer serves. The
+        // DXGI Present+PresentEx pair a translation layer fires happens ABOVE the layer, so this
+        // callback can never be the second half of one: giving it the duplicate window let whole
+        // frames through unpaced below their cap (the acquire site's bug, same class). The
+        // final-output site owns the cadence for a wrapper exactly as it does for native Vulkan.
+        ce::vulkan_present_boundary::ReportPresentTimeLimiterBoundary(sd, true);
+        g_SharedFpsLimiter.Apply(true, ce::interposer_output_pacing::ResolveVulkanFinalOutputSite(pacingRuntime));
         perfMetrics.fpsLimitWaitUs = static_cast<int32_t>(PerfLogger::GetQpcUs() - fpsLimitStartUs);
     }
 

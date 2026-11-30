@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include "common/capture/reserved_capture_output.h"
+#include "test_environment_prerequisite.h"
 
 #include <windows.h>
 #include <knownfolders.h>
@@ -48,6 +49,7 @@ TEST_F(ReservedCaptureOutputTest, ConfiguredDirectoryExpandsEnvironmentReference
 }
 
 TEST_F(ReservedCaptureOutputTest, VideosTokenResolvesToTheVideosKnownFolder) {
+    CE_SKIP_IF_VIDEOS_KNOWN_FOLDER_IS_UNAVAILABLE();
     PWSTR videos = nullptr;
     ASSERT_EQ(S_OK, SHGetKnownFolderPath(FOLDERID_Videos, KF_FLAG_DEFAULT, nullptr, &videos));
     const std::filesystem::path videosFolder(videos);

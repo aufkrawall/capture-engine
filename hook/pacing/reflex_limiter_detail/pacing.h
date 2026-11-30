@@ -4,9 +4,182 @@
 // after the class body; kept inline so the hot path is unchanged.
 
 #include "hook/pacing/reflex_limiter.h"
+#include "hook/pacing/reflex_limiter_detail/translation_wrapper.h"
 #include "hook/runtime/hook_clock.h"
 
+inline void ReflexLimiter::ProbeDeviceImplementation(IUnknown* device) {
+    if (!device) {
+        return;
+    }
+    // Probe once per device, not once per hand-over: the probe costs module and path syscalls, and
+    // a suppressed limiter holds no device, so keying the guard on lastDevice_ would re-probe every
+    // frame on exactly the wrapper path it protects.
+    if (IsRecentlyProbedDevice(device)) {
+        return;
+    }
+    // Only an answer is remembered. A probe that decided nothing - an unreadable object, a module
+    // already unloaded, a GetModuleFileNameA path at or over MAX_PATH - is not evidence, so it is
+    // asked again on the next hand-over instead of being cached as a verdict: cached, it would never
+    // be asked again, and Init()'s deferred-resolution budget would conclude "native" on no evidence.
+    if (!NoteDeviceImplementation(device)) {
+        return;
+    }
+    RememberProbedDevice(device);
+}
+
+inline bool ReflexLimiter::IsRecentlyProbedDevice(IUnknown* device) const {
+    for (size_t slot = 0; slot < kProbedDeviceCapacity; ++slot) {
+        if (probedDevices_[slot].load(std::memory_order_acquire) == device) {
+            return true;
+        }
+    }
+    return false;
+}
+
+inline void ReflexLimiter::RememberProbedDevice(IUnknown* device) {
+    const size_t slot = probedDeviceCursor_.fetch_add(1, std::memory_order_relaxed) % kProbedDeviceCapacity;
+    probedDevices_[slot].store(device, std::memory_order_release);
+}
+
+// The layer reads the engine name once per instance, so a repeated name costs nothing: a latched
+// fact answers every later call and neither direction can undo the other.
+inline void ReflexLimiter::NoteVulkanInstanceEngineName(const char* engineName) {
+    if (!engineName || !engineName[0]) {
+        // An instance that names no engine is not an answer. A translation layer that names nothing
+        // must not be mistaken for a native application, and guessing the other way would suppress
+        // a native path on no evidence, so the fact stays unknown.
+        return;
+    }
+    if (ce::reflex_translation_wrapper::IsD3DToVulkanTranslationEngine(engineName)) {
+        SuppressForTranslationWrapper(engineName);
+        return;
+    }
+    // A name nothing recognises is not proof that this process's Direct3D implementation is
+    // Microsoft's: a Direct3D game on DXVK can create a Vulkan instance of its own before DXVK
+    // creates the one that names itself. The permitting answer is the expensive direction - it
+    // installs the nvapi_QueryInterface patch, and an IAT patch cannot be taken back - so a
+    // replacement d3d11.dll that is already resident withholds it. The pull that runs later, when
+    // such a DLL has loaded, is where the answer is meant to come from.
+    if (ce::reflex_translation_wrapper::MapsReplacementD3D11Implementation()) {
+        return;
+    }
+    // Any other name is a Vulkan-native application: nothing replaced this process's D3D11
+    // implementation, so the fact can be answered without a device. This is the only hand-over a
+    // process without a Direct3D present path ever makes, and serving it is what keeps the
+    // deferral from holding back the nvapi_QueryInterface interception a DLSS override consumer
+    // asked for.
+    NoteNativeImplementation(engineName);
+}
+
+inline bool ReflexLimiter::NoteDeviceImplementation(IUnknown* device) {
+    char implementationPath[MAX_PATH] = {};
+    if (!ce::reflex_translation_wrapper::TryGetImplementationModulePath(device, implementationPath,
+                                                                        sizeof(implementationPath))) {
+        // No answer: leave the fact as it is and let the next hand-over ask again.
+        return false;
+    }
+    return NoteD3D11ImplementationPath(implementationPath,
+                                       ce::reflex_translation_wrapper::ProcessPresentsThroughVulkan());
+}
+
+inline bool ReflexLimiter::NoteD3D11ImplementationPath(const char* implementationPath,
+                                                       bool presentsThroughVulkan) {
+    switch (ce::reflex_translation_wrapper::DecideDeviceImplementation(implementationPath,
+                                                                      presentsThroughVulkan)) {
+        case ce::reflex_translation_wrapper::ImplementationDecision::kReplacementD3D11:
+            // Only a d3d11.dll from outside the system directory lands here. A native D3D12
+            // device is implemented by the system's d3d12.dll or D3D12Core.dll, and a
+            // ReShade-style proxy keeps its vtable entries in its own module, so neither can
+            // suppress this limiter - whatever wrapper DLLs the process maps.
+            SuppressForTranslationWrapper(implementationPath);
+            return true;
+        case ce::reflex_translation_wrapper::ImplementationDecision::kNative:
+            NoteNativeImplementation(implementationPath);
+            return true;
+        case ce::reflex_translation_wrapper::ImplementationDecision::kUnresolved:
+            break;
+    }
+    return false;
+}
+
+inline void ReflexLimiter::NoteNativeImplementation(const char* evidence) {
+    const uint8_t wrapperFact = static_cast<uint8_t>(Implementation::kTranslationWrapper);
+    if (implementationFact_.load(std::memory_order_acquire) == wrapperFact) {
+        // Sticky: a replacement device in this process already forbade pacing, and the work it
+        // forbade cannot be taken back (see SuppressForTranslationWrapper). A later native
+        // device must not relax the fact, so it is never written here.
+        return;
+    }
+    const auto previous = static_cast<Implementation>(implementationFact_.exchange(
+        static_cast<uint8_t>(Implementation::kNative), std::memory_order_acq_rel));
+    if (previous == Implementation::kTranslationWrapper) {
+        // Lost the race to a replacement fact between the load above and the exchange: put the
+        // latch back so a concurrent suppression still wins.
+        implementationFact_.store(wrapperFact, std::memory_order_release);
+        return;
+    }
+    if (previous == Implementation::kUnknown) {
+        HookLogImportant("ReflexLimiter: Implementation is native, native pacing available (%s)",
+                         evidence && evidence[0] ? evidence : "unknown module");
+    }
+
+    // Serve the work a deferred Init() and a pre-fact request left waiting, in the order the
+    // driver pointers have to exist: resolve, then the interception, then the game-owned arms.
+    if (reflexResolutionDeferred_.exchange(false, std::memory_order_acq_rel)) {
+        Init();
+    }
+    InstallQueryInterfaceInterceptionIfWanted();
+    EnsureGameOwnedReflexHooks();
+}
+
+inline void ReflexLimiter::InstallQueryInterfaceInterceptionIfWanted() {
+    if (GetImplementation() != Implementation::kNative) {
+        return;
+    }
+    if (!queryInterfaceInterceptionRequested_.exchange(false, std::memory_order_acq_rel)) {
+        return;
+    }
+#if REFLEX_IAT_HOOK_AVAILABLE
+    RegisterQueryInterfaceHook();
+#endif
+}
+
+inline void ReflexLimiter::SuppressForTranslationWrapper(const char* wrapperName) {
+    const auto previous = static_cast<Implementation>(implementationFact_.exchange(
+        static_cast<uint8_t>(Implementation::kTranslationWrapper), std::memory_order_acq_rel));
+    if (previous == Implementation::kTranslationWrapper) {
+        return;
+    }
+    // A wrapper forbids everything that could still be installed: a request made before the
+    // fact was known dies here instead of being served later.
+    queryInterfaceInterceptionRequested_.store(false, std::memory_order_release);
+    reflexResolutionDeferred_.store(false, std::memory_order_release);
+
+    // Nothing this limiter armed may outlive the gate: no target, no device, no
+    // pushed interval, no pending rearm, no hybrid spin. Whatever the game itself
+    // configured stays with the game. Availability drops too, so the FPS limiter
+    // stops selecting native pacing and falls back to its own timer.
+    available_.store(false, std::memory_order_release);
+    targetIntervalUs_.store(0, std::memory_order_release);
+    pushSucceeded_.store(false, std::memory_order_release);
+    sleepSucceeded_.store(false, std::memory_order_release);
+    manualLimiterConfiguredOrActive_.store(false, std::memory_order_release);
+    manualRearmBeforeNextPush_.store(false, std::memory_order_release);
+    lastPushedIntervalUs_.store(UINT32_MAX, std::memory_order_release);
+    hasLastSleepModeParams_.store(false, std::memory_order_release);
+    lastDevice_ = nullptr;
+    DisableHybridPacing();
+
+    HookLogImportant(
+        "ReflexLimiter: Suppressed for %s: this present path's implementation is not NVIDIA's, so no nvapi64 "
+        "resolve, no nvapi_QueryInterface hook, no FPS-limit push and no NvAPI sleep in this DLL",
+        wrapperName && wrapperName[0] ? wrapperName : "an unknown implementation");
+}
+
 inline void ReflexLimiter::SetTargetFps(int fps) {
+    if (IsTranslationWrapperSuppressed()) {
+        return;
+    }
     const uint32_t oldInterval = targetIntervalUs_.load(std::memory_order_acquire);
     uint32_t newInterval = 0;
     if (fps <= 0) {
@@ -89,6 +262,9 @@ inline void ReflexLimiter::ApplyHybridPacingBeforeNativeSleep() {
 }
 
 inline bool ReflexLimiter::ClearFpsLimit() {
+    if (IsTranslationWrapperSuppressed()) {
+        return false;
+    }
     auto forwardSetSleepMode = GetForwardSetSleepMode();
     if (!forwardSetSleepMode || !lastDevice_) {
         if (pushSucceeded_.exchange(false, std::memory_order_acq_rel)) {
@@ -118,6 +294,10 @@ inline bool ReflexLimiter::ClearFpsLimit() {
 }
 
 inline bool ReflexLimiter::PushFpsLimit() {
+    if (IsTranslationWrapperSuppressed()) {
+        pushSucceeded_.store(false, std::memory_order_release);
+        return false;
+    }
     auto forwardSetSleepMode = GetForwardSetSleepMode();
     if (!forwardSetSleepMode || !lastDevice_) {
         if (!loggedMissingDevice_) {
@@ -181,6 +361,10 @@ inline bool ReflexLimiter::PushFpsLimit() {
 }
 
 inline bool ReflexLimiter::Sleep() {
+    if (IsTranslationWrapperSuppressed()) {
+        sleepSucceeded_.store(false, std::memory_order_release);
+        return false;
+    }
     auto forwardSleep = GetForwardSleep();
     if (!forwardSleep || !lastDevice_) {
         if (!loggedMissingSleepDevice_) {

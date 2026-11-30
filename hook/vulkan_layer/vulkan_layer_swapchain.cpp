@@ -2,6 +2,7 @@
 #include "vulkan_flip_metering_bridge.h"
 #include "vulkan_queue_depth_pacing.h"
 #include "vulkan_present_boundary.h"
+#include "vulkan_reflex_limiter.h"
 #include "hook/present/presentation_path_policy.h"
 #include "vulkan_swapchain_result_policy.h"
 
@@ -480,6 +481,10 @@ VKAPI_ATTR void VKAPI_CALL Capture_vkDestroySwapchainKHR(VkDevice device, VkSwap
     ReleaseSharpenForSwapchain(device, swapchain);
     ReleaseOverlayForSwapchain(device, swapchain);
     RetireCaptureSwapchain(device, swapchain);
+    // Same rule for the limiter's record of the application's own VK_NV_low_latency2 mode: Clear()
+    // restores that mode through this VkSwapchainKHR, and the limiter may not address a handle the
+    // driver is about to free. Retired before the down-call, like everything else here.
+    g_VulkanReflexLimiter.ForgetSwapchain(device, swapchain);
     if (disp && disp->fp_vkDestroySwapchainKHR)
         disp->fp_vkDestroySwapchainKHR(device, swapchain, pAllocator);
     // The other half of the ordering: the semaphores composited presents waited
@@ -526,10 +531,18 @@ SwapchainData* BeginAcquireBoundary(VkSwapchainKHR swapchain) {
         // Async-present games acquire from a different thread than they
         // present on, so the present-time wait cannot throttle production;
         // gate every acquire on the cadence grid instead.
-        const bool groupedAdmission = !IsDXVKD3D11WrapperLoaded();
-        ce::vulkan_present_boundary::ReportAcquireTimeLimiterBoundary(sd, groupedAdmission);
-        g_SharedFpsLimiter.Apply(false, groupedAdmission ? ce::fps_limiter_policy::PresentSite::kFinalOutputBoundary
-                                                        : ce::fps_limiter_policy::PresentSite::kDuplicateProne);
+        //
+        // The site comes from what this callback structurally IS, not from the
+        // wrapper probe: a DXVK D3D11 wrapper acquire does not observe the final
+        // presentation (so it owns no output groups), but it is still one
+        // acquire per frame and never a repeated callback, so it must never take
+        // the duplicate window. Deriving the site from the probe gave it exactly
+        // that window, and every skipped callback let a frame through unpaced
+        // (HotS + DXVK: 142.84 fps against a 140 cap).
+        const ce::fps_limiter_policy::PresentSite acquireSite =
+            ce::fps_limiter_policy::ResolveAcquireBoundarySite(!IsDXVKD3D11WrapperLoaded());
+        ce::vulkan_present_boundary::ReportAcquireTimeLimiterBoundary(sd, acquireSite);
+        g_SharedFpsLimiter.Apply(false, acquireSite);
     }
     return sd;
 }

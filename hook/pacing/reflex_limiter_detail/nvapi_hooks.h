@@ -4,8 +4,69 @@
 // after the class body; kept inline so the hot path is unchanged.
 
 #include "hook/pacing/reflex_limiter.h"
+#include "hook/pacing/reflex_limiter_detail/vulkan_layer_engine_name.h"
 
 inline bool ReflexLimiter::Init() {
+    // Once the implementation in front of us is known to be a replaced one, there
+    // is no NVIDIA device to resolve or wrap for and nvapi64.dll is not even looked at.
+    if (IsTranslationWrapperSuppressed()) {
+        return false;
+    }
+
+#if !defined(VK_LAYER_CE_OVERLAY)
+    // A process that presents on Vulkan never hands a Direct3D device to this DLL, so the resident
+    // layer's instance engine name is the only evidence the fact ever gets here - and this Init() is
+    // the first place it can arrive, since it runs from the nvapi64.dll load notification. Ask for it
+    // before deferring: the answer serves the nvapi_QueryInterface interception the DLSS overrides
+    // requested instead of leaving it pending until the deferral budget runs out. The resolver is two
+    // module lookups under the loader lock, nothing heavier.
+    // (The layer is the provider of that export and never resolves it itself, hence the guard.)
+    if (!IsImplementationKnown()) {
+        char engineName[ce::vulkan_layer_engine_name::kMaxApplicationEngineNameBytes] = {};
+        if (ce::vulkan_layer_engine_name::QueryApplicationEngineName(
+                engineName, static_cast<uint32_t>(sizeof(engineName)))) {
+            NoteVulkanInstanceEngineName(engineName);
+            // A translation layer's name forbids the resolve below exactly as a device from a
+            // replacement implementation does at the top of this function.
+            if (IsTranslationWrapperSuppressed()) {
+                return false;
+            }
+        }
+    }
+#endif
+
+    // No device has said whose it is yet, so resolving nvapi64.dll here would install the
+    // filtered nvapi_QueryInterface hook - and IAT patches cannot be taken back - for a
+    // process that may still turn out to present through a replacement D3D11
+    // implementation. Defer instead: the next device hand-over resolves (NoteNative), and
+    // the FPS limiter's own re-check retries at the latest.
+    //
+    // The deferral is bounded. Every Direct3D path publishes its device at creation, before
+    // the first frame, so a process that still has no fact after several retries does not
+    // present through a replacement D3D11 implementation at all - native Vulkan, Direct3D 9
+    // or OpenGL. Deferring forever would leave the DRS-override and flip-metering
+    // interception unserved and a consumer that resolved NvAPI during DLL load unfiltered.
+    if (!IsImplementationKnown()) {
+        if (deferredResolutionAttempts_.load(std::memory_order_acquire) < kDeferredResolutionBudget) {
+            deferredResolutionAttempts_.fetch_add(1, std::memory_order_acq_rel);
+            reflexResolutionDeferred_.store(true, std::memory_order_release);
+            static std::atomic<bool> s_deferralLogged{false};
+            if (!s_deferralLogged.exchange(true, std::memory_order_acq_rel)) {
+                HookLogImportant(
+                    "ReflexLimiter: Deferring NvAPI resolution until a device reports its implementation");
+            }
+            return false;
+        }
+        HookLogImportant("ReflexLimiter: No device reported a replacement implementation after %u attempts; "
+                         "serving native low-latency",
+                         deferredResolutionAttempts_.load(std::memory_order_acquire));
+        NoteNativeImplementation("no device hand-over");
+        return IsAvailable();
+    }
+
+    nvapiResolutionAttempts_.fetch_add(1, std::memory_order_acq_rel);
+    reflexResolutionDeferred_.store(false, std::memory_order_release);
+
     // If already successfully initialized, return cached result
     if (available_.load(std::memory_order_acquire))
         return true;
@@ -98,6 +159,11 @@ inline void ReflexLimiter::EnsureNvAPIHooksInstalled() {
     (void)realSleepForHook_;
     return;
 #else
+    // Patching NvAPI prologues is exactly the work a replaced implementation must never
+    // see, and not a step to take before the implementation is known at all.
+    if (GetImplementation() != Implementation::kNative) {
+        return;
+    }
     // This method is intentionally not called by the default CE-owned Reflex
     // limiter path. It remains available for direct NvAPI native-call
     // diagnostics, but installing it patches nvapi64.dll code bytes and can
@@ -170,6 +236,11 @@ inline NvAPI_Status ReflexLimiter::InterceptSetSleepMode(IUnknown* pDev, NV_SET_
     auto forwardSetSleepMode = GetForwardSetSleepMode();
     if (!forwardSetSleepMode || !pParams)
         return NVAPI_ERROR;
+
+    // Gated: hand the game's own call through untouched instead of overriding its
+    // interval from a device that cannot be paced.
+    if (IsTranslationWrapperSuppressed())
+        return forwardSetSleepMode(pDev, pParams);
 
     // Diagnostic: detect struct version mismatches early
     if (pParams->version != NV_SET_SLEEP_MODE_PARAMS_VER) {

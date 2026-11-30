@@ -35,6 +35,11 @@ REQUIRED_EXPORTS: List[str] = [
     "CEVulkanLayerFlipMeteringBridgeAvailable",
     "CEVulkanLayerPublishFlipMeteringBatch",
     "CEVulkanLayerFlipMeteringFeedback",
+    # The application's VkApplicationInfo engine name, which the hook DLL asks for to answer
+    # ReflexLimiter's implementation fact in a process that never hands over a Direct3D device
+    # (hook/pacing/reflex_limiter_detail/vulkan_layer_engine_name.h). Absent, the pull fails closed
+    # and silently - exactly the regression this list exists for.
+    "CEVulkanLayerApplicationEngineName",
 ]
 
 LAYER_DLLS: List[str] = ["VK_LAYER_CE_overlay.dll", "VK_LAYER_CE_overlay_x86.dll"]

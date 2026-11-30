@@ -13,6 +13,7 @@
 #include "hook/present/vulkan_renderer_policy.h"
 #include "hook/vulkan_layer/vulkan_present_thread_policy.h"
 #include "source_fragment_reader.h"
+#include "test_environment_prerequisite.h"
 
 namespace targets = ce::vulkan_layer_targets;
 namespace registration = ce::vulkan_layer;
@@ -127,6 +128,7 @@ TEST(VulkanLayerGateRegression, ThePersistedListIsNeverMaskedByAPublishedHost) {
 // into every Vulkan process on the machine again. The fallback must generate
 // the same gate manifest the staging path does.
 TEST(VulkanLayerGateRegression, EnvRootFallbackRegistersAGateManifestNotTheFullLayer) {
+    CE_SKIP_IF_USER_HIVE_IS_NOT_WRITABLE();
     const std::filesystem::path testRoot = std::filesystem::current_path() / "vk_gate_manifest_fallback_test";
     const std::filesystem::path baseDir = testRoot / "installed";
     std::filesystem::create_directories(baseDir);

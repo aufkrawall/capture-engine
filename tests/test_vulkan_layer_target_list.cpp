@@ -13,6 +13,7 @@
 #include "common/ipc/selector_policy_mapping.h"
 #include "common/platform/utf8.h"
 #include "source_fragment_reader.h"
+#include "test_environment_prerequisite.h"
 
 namespace targets = ce::vulkan_layer_targets;
 
@@ -161,6 +162,7 @@ private:
 }  // namespace
 
 TEST(VulkanLayerTargetListTest, PublishedProfileDecisionsFollowProfileOrder) {
+    CE_SKIP_IF_USER_HIVE_IS_NOT_WRITABLE();
     std::wstring original;
     const bool hadOriginal = targets::ReadPersistedTargetList(&original);
     struct RestoreList {
@@ -213,6 +215,7 @@ TEST(VulkanLayerTargetListTest, PublishedProfileDecisionsFollowProfileOrder) {
 // ever admitted. Both sides now go through the same registry value; this
 // round-trips it under a scratch value name in the test key, so the real list is untouched.
 TEST(VulkanLayerTargetListTest, RegistryRoundTripKeepsEveryName) {
+    CE_SKIP_IF_USER_HIVE_IS_NOT_WRITABLE();
     ASSERT_STRNE(targets::kRegistryKey, targets::kProductRegistryKey) << "a test must never write the live list";
     const wchar_t* scratchValue = L"VulkanLayerTargets_UnitTest";
     ScratchListCleanup cleanup(scratchValue);
