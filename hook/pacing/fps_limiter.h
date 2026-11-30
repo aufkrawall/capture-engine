@@ -711,11 +711,10 @@ private:
     uint32_t statsSnapshotGeneratedPasses_ = 0;
     uint32_t statsSnapshotGroupResets_ = 0;
     uint32_t statsSnapshotConcurrentSkips_ = 0;
-    // Dedup escapes at the previous cadence-stats emission. A delta against this is the only correct
-    // numerator: applyActiveDedupCount_ is process-cumulative and survives the cadence restarts that zero
-    // localFrameCount_, so a cumulative comparison would report a whole session against 120 paced frames.
-    // Deliberately not zeroed in Shutdown() with the snapshots above - their totals are reset there, this
-    // one's is not (fps_limiter_detail/cadence_diagnostics.h).
+    // Dedup escapes at the previous cadence-stats emission. Only a delta is correct: applyActiveDedupCount_
+    // is process-cumulative and survives the restarts that zero localFrameCount_. Not zeroed in Shutdown()
+    // like the snapshots above, because the total it is paired with is never reset either
+    // (fps_limiter_detail/cadence_diagnostics.h).
     uint32_t statsSnapshotActiveDedup_ = 0;
     int lastCadenceTargetFps_ = 0;                       // Transition key: configured output cadence target
     int lastCadenceScale_ = 1;                           // Transition key: cadence scale (FG multiplier)

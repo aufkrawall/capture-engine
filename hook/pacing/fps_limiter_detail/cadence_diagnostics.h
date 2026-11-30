@@ -35,9 +35,10 @@ inline void FpsLimiter::EmitLocalCadenceStats(const LocalCadenceResult& cadence,
     // process-cumulative and survives every cadence restart that zeroes cadence.frameCount, so ten minutes
     // at 140 fps would report ~2400 escapes against 120 paced frames after a cap change, and never heal.
     // The paced side is exact by construction - the emit gate in frame_pacing.h fires on every 120th paced
-    // apply - so one emission is one window of kPacedPerWindow paced callbacks and the delta since the
-    // previous emission spans the same window. A restart inside a window folds that window's tail escapes
-    // into the next emission, which is why a cadence's first window prints its counts without a rate.
+    // apply - but this emission is not the only consumer of that gate: the two Reflex cadence emitters take
+    // an emitStats window without latching here, so one delta can cover more than one timer window. That
+    // makes the implied rate an upper bound, never a way to hide an escape. A restart inside a window folds
+    // that window's tail escapes forward, which is why a cadence's first window prints counts and no rate.
     //
     // The key names the mechanism, not a verdict on the output: a lock-contention pass
     // (concurrentApplySkips_) also presents unpaced without advancing the grid and is reported by the
