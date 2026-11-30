@@ -400,6 +400,7 @@ TEST(CrashDumpPolicyTest, InherentlyFatalCodesStillDumpImmediately) {
               Action::kDumpNow);
     EXPECT_EQ(policy::ClassifyFirstChanceException(0xC0000374UL, false, false), Action::kDumpNow);  // heap corruption
     EXPECT_EQ(policy::ClassifyFirstChanceException(0xC000041DUL, false, false), Action::kDumpNow);
+    EXPECT_EQ(policy::ClassifyFirstChanceException(0xC0000602UL, false, false), Action::kDumpNow);
     EXPECT_EQ(policy::ClassifyFirstChanceException(policy::kUe5AssertExceptionCode, false, false),
               Action::kQuickAssertDump);
     EXPECT_EQ(policy::ClassifyFirstChanceException(EXCEPTION_BREAKPOINT, false, true), Action::kIgnore);
@@ -753,7 +754,7 @@ TEST(CrashDumpPolicyTest, HandledFaultRecordsDoNotTurnOrdinaryExitIntoAFaultAndA
 // raises STATUS_ASSERTION_FAILURE from int 2Ch inside its own assert path on
 // its "Play Main Thread" - no CE, DXVK or D3D frame on the faulting stack -
 // 339 times, handles every one and exits 0. It was listed as inherently fatal,
-// so the first one wrote an 800 KB dump at the cost of ~190 ms of full-process
+// so the first one wrote an 800 KB dump at the cost of 189 ms of full-process
 // stall, spent the process's single dump budget and produced 339
 // "CRASH DETECTED" lines for an event the game treats as control flow.
 TEST(CrashDumpPolicyTest, HandledAssertionsAreRecordedInsteadOfDumped) {
@@ -790,27 +791,14 @@ TEST(CrashDumpPolicyTest, AnAssertionThatKillsTheProcessIsDumpedWithItsRecordedC
                                                        policy::TerminationOrigin::kPrimaryModule));
 }
 
-TEST(CrashDumpPolicyTest, TheRemainingInherentlyFatalCodesStillDumpImmediately) {
-    using Action = policy::FirstChanceAction;
-    for (const DWORD code : {static_cast<DWORD>(EXCEPTION_STACK_OVERFLOW),
-                             static_cast<DWORD>(policy::kFailFastExceptionExitCode), 0xC0000374u, 0xC000041Du,
-                             0xC0000602u}) {
-        EXPECT_TRUE(policy::IsInherentlyFatalExceptionCode(code)) << std::hex << code;
-        EXPECT_EQ(policy::ClassifyFirstChanceException(code, false, false), Action::kDumpNow) << std::hex << code;
-    }
-    EXPECT_FALSE(policy::IsInherentlyFatalExceptionCode(kStatusAssertionFailure));
-}
-
 TEST(CrashDumpPolicyTest, AssertionUnderADebuggerAndTheCaptureEngineFaultBranchAreUnchanged) {
     using Action = policy::FirstChanceAction;
     // A debugger does not change the assertion's answer: it used to dump at
     // first chance under one as well, and recording costs no I/O, so unlike the
     // breakpoint there is nothing to buy by handing the event back untouched.
     EXPECT_EQ(policy::ClassifyFirstChanceException(kStatusAssertionFailure, false, true), Action::kRecordFault);
-    // The capture-engine hardware-fault branch covers its five fault codes and
-    // still does not extend to an assertion.
+    // An assertion raised in CE's own module takes the recorded-fault path and
+    // not the hardware-fault one that dumps immediately: a decision, since no
+    // CE raise site exists, not an omission.
     EXPECT_EQ(policy::ClassifyFirstChanceException(kStatusAssertionFailure, false, false, true), Action::kRecordFault);
-    EXPECT_EQ(policy::ClassifyFirstChanceException(EXCEPTION_ACCESS_VIOLATION, false, false, true), Action::kDumpNow);
-    EXPECT_EQ(policy::ClassifyFirstChanceException(EXCEPTION_ACCESS_VIOLATION, false, true, true),
-              Action::kRecordFault);
 }

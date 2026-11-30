@@ -618,6 +618,13 @@ inline constexpr bool IsApplicationDefinedExceptionCode(DWORD code) {
 
 // Codes that end the thread whatever handlers exist - dumping them first is the
 // only chance, and no runtime raises them to steer its own control flow.
+// STATUS_ASSERTION_FAILURE (0xC0000420, int 2Ch) is deliberately absent: an
+// assertion is control flow for its raiser, so it takes the recorded-fault path
+// of the severity rule below; dumping it at first chance cost a full stall and
+// latched the single dump budget (session 20261130_140011, 339 handled raises,
+// 189 ms). An assertion raised inside CE's own code is recorded like any other
+// fault - it is not one of the hardware faults that gain immediate capture -
+// and still dumps if it escapes to the unhandled filter or ends the process.
 inline constexpr bool IsInherentlyFatalExceptionCode(DWORD code) {
     switch (code) {
         case static_cast<DWORD>(EXCEPTION_STACK_OVERFLOW):
@@ -686,25 +693,6 @@ inline FirstChanceAction ClassifyFirstChanceException(DWORD code, bool forceDump
             return FirstChanceAction::kIgnore;
         case kUe5AssertExceptionCode:
             return FirstChanceAction::kQuickAssertDump;
-        case 0xC0000420UL:  // STATUS_ASSERTION_FAILURE, raised by int 2Ch
-            // A raised assertion is recorded first, exactly like a hardware
-            // fault. Heroes of the Storm + DXVK (0.1.7550) raised it from its
-            // own assert path on "Play Main Thread" - no CE, DXVK or D3D frame
-            // on the stack - 339 times in session 20261130_140011, handled
-            // every one and exited 0. The one 800 KB dump it got at first
-            // chance was ~190 ms of full-process stall AND latched
-            // g_DumpSuccessfullyWritten, so the process's single dump budget
-            // went to an event the game treats as control flow and the real
-            // crash that could follow it would have got no dump at all. An
-            // assertion that does escape still produces its dump: the unhandled
-            // filter re-enters with forceDump, a termination inside that
-            // dispatch dumps with the recorded context
-            // (IsTerminationFollowingUnresolvedFault; 0xC0000420 is crash-like),
-            // and one that unwinds to the top-level handler and exits with its
-            // own code dumps through ShouldDumpWithRecordedFault. A debugger
-            // changes nothing here: recording does no I/O, so unlike the
-            // breakpoint below there is nothing to buy by returning kIgnore.
-            return FirstChanceAction::kRecordFault;
         case static_cast<DWORD>(EXCEPTION_BREAKPOINT):
             // A first-chance STATUS_BREAKPOINT is recorded first, exactly like a
             // hardware fault. Most are NOT escaped asserts: anti-cheat integrity
