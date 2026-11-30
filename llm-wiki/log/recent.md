@@ -1,5 +1,26 @@
 # llm-wiki Log
 
+### 2026-11-30 - Limiter diagnostics: paced vs skipped cadence slots (HotS/DXVK 140 configured, 142.84 presented)
+
+- Root cause, confirmed and recorded as an invariant in `frame-pacing-and-limiter.md` ("Queue-depth and limiter
+  invariants"): HotS under DXVK held `FpsLimiter.general_fps=140` and presented 142.84 fps (median present interval
+  7001 us) because the duplicate-present window skipped 17 of every 600 cadence slots (`applyActiveDedupCount_`,
+  `apply.h:729`). A skipped callback runs no wait, so the grid advances only on paced callbacks while the skipped
+  callback still forwards its Present. The limiter's own numbers could not show it: `instFps` divides by
+  `now - lastApplyEntryQpc_` and `avgFps` by `now - localStatsIntervalStart_`, both written only on the paced path
+  (`frame_pacing.h:126,130,161,174`). 17/600 = 2.83%; zero-cost bound 140 x 600/583 = 144.1 fps, measured 99.1% of
+  it (~12 of the 17 skipped callbacks reached the screen, ~5 were coalesced). The presented rate is the presentation
+  meter's: `[Overlay] Pacing health: source=presentation` (`overlay_adapter_render_frame.cpp:124`).
+- The 120-frame line in `fps_limiter_trace.log` and its short `hook_debug.log` form now end
+  `pacing=skipped:17/600 impliedMaxFps=144 [UNPACED]` - `pacing=skipped:<skipped>/<slots>`, then
+  `impliedMaxFps=<target * slots / paced>` when anything was skipped, and `pacing=skipped:0/<paced>` with no tag
+  when nothing was (`cadence_diagnostics.h:43-54`, emitted at `:63` and `:76`). Integer formatting, once per 120
+  frames, no per-frame work; `applyActiveDedupCount_` accumulates over the process while `cadence.frameCount`
+  restarts with the cadence, so the share can only be biased high.
+- An intended-vs-effective divergence line is not possible in `ce::pacing_health`: the module is a sample ring plus
+  a pure classifier with no emitter and no timer (`pacing_health_telemetry.{h,cpp}`), so that line needs a home
+  beside the `Pacing health` emitter instead.
+
 ### 2026-11-24 - FFmpeg 9.1 stable pin and release-gate robustness
 
 - Upstream released FFmpeg 9.1 as annotated tag `n9.1` (`9d106a4c...`), peeling to commit
