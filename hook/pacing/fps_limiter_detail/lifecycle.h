@@ -164,6 +164,16 @@ inline void FpsLimiter::Shutdown() {
     statsSnapshotConcurrentSkips_ = 0;
     lastCadenceTargetFps_ = 0;
     lastCadenceScale_ = 1;
+    // The device goes first, the interval after. ResetReflexNativePacingState() clears the interval
+    // through SetTargetFps(0), which hands lastDevice_ to NvAPI_D3D_SetSleepMode, and every other
+    // reader of that pointer runs on a present thread right after the limiter stage supplied the
+    // live device of a swapchain in front of it. This one does not: detach follows a device-removed
+    // recovery, a mode change, or a game that has already torn its device down, and nothing here
+    // holds a reference to it. Detached first, the clear degrades to bookkeeping instead of a driver
+    // call on a pointer nothing owns, and that is the right trade: an interval left on a dead device
+    // costs a stale cap the game's own recovery replaces, while SetSleepMode on a freed device is
+    // invalid usage.
+    g_ReflexLimiter.DetachDevice();
     ResetReflexNativePacingState();
     nativePacingBackend_ = {};
     g_ReflexLimiter.Shutdown();
