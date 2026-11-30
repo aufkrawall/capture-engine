@@ -18,8 +18,9 @@
 // NvAPI paces, and because the limiter holds no reference, a device the game had already released
 // could be handed to NvAPI_D3D_SetSleepMode/NvAPI_D3D_Sleep. Reporting the implementation
 // (ProbeDeviceImplementation) and supplying the pacing device (SetDevice) are two different
-// hand-overs: the creation hook makes the first one for every device, and the present path makes the
-// second for the device the active swapchain presents on.
+// hand-overs: the creation hook makes the first one for every device, and the DXGI limiter stage makes
+// the second, on every present that reaches the limiter, for the device the active swapchain presents
+// on.
 namespace {
 
 using Implementation = ReflexLimiter::Implementation;
@@ -91,6 +92,12 @@ std::string FunctionBody(const std::string& source, const std::string& signature
 
 std::string ReadD3D11HookUnit() {
     return ce::test_source::ReadLogicalSource(ce::test_source::FindSource("hook", "dx11_hook.cpp"));
+}
+
+// The stage every present that reaches the limiter passes through, whichever route it took to get
+// there and whether or not anything is drawn on the frame.
+std::string ReadLimiterStageUnit() {
+    return ce::test_source::ReadLogicalSource(ce::test_source::FindSource("hook", "dxgi_limiter_stage.cpp"));
 }
 
 size_t CountOccurrences(const std::string& source, const std::string& needle) {
@@ -181,32 +188,61 @@ TEST_F(ReflexDeviceOwnershipTest, ResettingTheSeamForgetsWhichDeviceWasProbed) {
 
 }  // namespace
 
-// The supply half of the hand-over: the pacing device is the one the active swapchain reports, taken
-// from the reference the hook holds, and there is exactly one site in the whole Direct3D 11 hook
-// family that supplies it.
-TEST(ReflexDeviceOwnershipSourceTest, ThePresentingPathSuppliesTheActiveSwapchainDevice) {
+// The supply half of the hand-over, and where it has to live: the stage every present that reaches the
+// limiter runs, immediately before it paces the frame, resolving the device from the swapchain in front
+// of that present. Asking for an ID3D11Device is the whole of the Direct3D 11 scoping - a Direct3D 12
+// swapchain's device is a command queue and a Direct3D 10 device does not answer the query at all.
+TEST(ReflexDeviceOwnershipSourceTest, TheLimiterStageSuppliesThePresentingDeviceBeforeItPaces) {
+    const std::string source = ReadLimiterStageUnit();
+    ASSERT_FALSE(source.empty()) << "the DXGI limiter stage is where every present that reaches the limiter is paced";
+    const std::string stage =
+        FunctionBody(source, "void ApplyFpsLimiterStage(", "void ApplyFpsLimiterAtPresentInterposerInput");
+    ASSERT_FALSE(stage.empty());
+
+    const size_t resolved = stage.find("ID3D11Device* presentingDevice = nullptr;");
+    const size_t fromSwapChain = stage.find("pSwapChain->GetDevice(IID_PPV_ARGS(&presentingDevice))");
+    const size_t supplied = stage.find("g_ReflexLimiter.SetDevice(presentingDevice)");
+    const size_t released = stage.find("presentingDevice->Release();");
+    const size_t applied = stage.find("g_SharedFpsLimiter.Apply(");
+    ASSERT_NE(resolved, std::string::npos)
+        << "the device has to be resolved as a Direct3D 11 device: that query is what keeps a Direct3D 12 "
+           "command queue and a Direct3D 10 device out of NvAPI_D3D_SetSleepMode";
+    ASSERT_NE(fromSwapChain, std::string::npos) << "the device is the one the presenting swapchain reports";
+    ASSERT_NE(supplied, std::string::npos)
+        << "nothing else on the presenting path supplies the pacing device; without this a game that never "
+           "calls NvAPI_D3D_SetSleepMode itself gets no native pacing at all";
+    ASSERT_NE(released, std::string::npos) << "GetDevice added a reference the stage does not keep";
+    ASSERT_NE(applied, std::string::npos);
+    EXPECT_LT(fromSwapChain, supplied) << "the supplied device is the one the swapchain has just reported";
+    EXPECT_LT(resolved, supplied);
+    EXPECT_LT(supplied, released) << "the limiter stores a pointer, so the reference is released after the call";
+    EXPECT_LT(supplied, applied) << "the device is supplied before the frame is paced, not after the wait";
+    EXPECT_EQ(stage.find("ID3D10Device"), std::string::npos)
+        << "a Direct3D 10 device must never be handed over: NvAPI_D3D_SetSleepMode on one is not a valid call";
+    EXPECT_EQ(stage.find("ID3D12"), std::string::npos)
+        << "Direct3D 12 publishes its device where the device is created; its swapchain's device is a queue";
+    EXPECT_EQ(CountOccurrences(source, "g_ReflexLimiter.SetDevice("), 1u)
+        << "one supply site in this stage; a second one is a device taken over somewhere else in it";
+}
+
+// The supply cannot drift back behind a visibility gate. The D3D11 overlay draw hands over graphics-API
+// identity, not pacing: it is reached only under `if (shouldDrawOverlay)`, so with CE's overlay hidden -
+// the common configuration - or when another overlay owns the Present, a device supplied there is a
+// device supplied only sometimes.
+TEST(ReflexDeviceOwnershipSourceTest, TheDirect3D11OverlayPathDoesNotSupplyThePacingDevice) {
     const std::string source = ReadD3D11HookUnit();
     ASSERT_FALSE(source.empty());
     const std::string present =
         FunctionBody(source, "void DrawDX11Overlay(IDXGISwapChain* pSwapChain) {", "CEFlow_DX11OverlayApiLabel");
-    ASSERT_FALSE(present.empty()) << "the D3D11 present path is where the pacing device has to be supplied";
+    ASSERT_FALSE(present.empty()) << "the D3D11 present path is where the pacing device used to be supplied";
 
-    const size_t resolved = present.find("pSwapChain->GetDevice(IID_PPV_ARGS(&identityDevice))");
-    const size_t keptReference = present.find("dx11_hook_g_D3D11IdentityDevice = identityDevice;");
-    const size_t supplied = present.find("g_ReflexLimiter.SetDevice(activeIdentityDevice)");
-    EXPECT_NE(resolved, std::string::npos) << "the presenting path has to resolve the swapchain's own device";
-    EXPECT_NE(keptReference, std::string::npos)
-        << "the hook has to hold its own reference to the device it hands over, so a device the game "
-           "released cannot be paced through a stale pointer";
-    ASSERT_NE(supplied, std::string::npos)
-        << "nothing else on Direct3D 11 supplies the pacing device; without this site a game that never "
-           "calls NvAPI_D3D_SetSleepMode itself gets no native pacing at all";
-    EXPECT_LT(resolved, supplied) << "the supplied device is the one the swapchain has just reported";
-    EXPECT_LT(keptReference, supplied) << "the supplied device is the one whose reference we keep";
-    EXPECT_EQ(present.find("g_ReflexLimiter.SetDevice(device)"), std::string::npos)
-        << "the cached device is a fallback inside activeIdentityDevice, not an address to pace unchecked";
-    EXPECT_EQ(CountOccurrences(source, "g_ReflexLimiter.SetDevice("), 1u)
-        << "the presenting path is the one supply site; a second one is a device taken over elsewhere";
+    EXPECT_EQ(present.find("g_ReflexLimiter.SetDevice("), std::string::npos)
+        << "pacing that depends on the overlay being drawn is pacing a hidden overlay silently removes";
+    EXPECT_EQ(CountOccurrences(source, "g_ReflexLimiter.SetDevice("), 0u)
+        << "no file of the D3D11 hook unit supplies the pacing device any more; the DXGI limiter stage does";
+    EXPECT_NE(present.find("DX11Hook_RegisterDeviceIdentity(activeIdentityDevice"), std::string::npos)
+        << "the identity device cache stays: it names the graphics API the overlay reports, which is not the "
+           "device NvAPI paces";
 }
 
 // The report half, which stays where it is: every device the process creates is probed, and the

@@ -100,8 +100,9 @@ void DX11Hook_RegisterDeviceIdentity(ID3D11Device* device, const char* evidence,
     // a decoder, a second adapter - and the limiter holds no reference to what it is given, so
     // taking the device over here would make the last one created the device NvAPI paces and hand
     // a device the game already released to NvAPI_D3D_SetSleepMode/NvAPI_D3D_Sleep. The pacing
-    // device is the one the presenting path supplies through SetDevice(), from the swapchain it
-    // presents on.
+    // device is the one the limiter stage supplies on every present that reaches it -
+    // DXGIShared::ApplyFpsLimiterStage (hook/present/dxgi_limiter_stage.cpp), which resolves it from
+    // the swapchain that is presenting - and never from this creation path.
     g_ReflexLimiter.ProbeDeviceImplementation(device);
     bool changed = false;
     {
