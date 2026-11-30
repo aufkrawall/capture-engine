@@ -24,8 +24,8 @@ inline bool ReflexLimiter::Init() {
     // or OpenGL. Deferring forever would leave the DRS-override and flip-metering
     // interception unserved and a consumer that resolved NvAPI during DLL load unfiltered.
     if (!IsImplementationKnown()) {
-        if (deferredResolutionAttempts_ < kDeferredResolutionBudget) {
-            ++deferredResolutionAttempts_;
+        if (deferredResolutionAttempts_.load(std::memory_order_acquire) < kDeferredResolutionBudget) {
+            deferredResolutionAttempts_.fetch_add(1, std::memory_order_acq_rel);
             reflexResolutionDeferred_.store(true, std::memory_order_release);
             static std::atomic<bool> s_deferralLogged{false};
             if (!s_deferralLogged.exchange(true, std::memory_order_acq_rel)) {
@@ -36,7 +36,7 @@ inline bool ReflexLimiter::Init() {
         }
         HookLogImportant("ReflexLimiter: No device reported a replacement implementation after %u attempts; "
                          "serving native low-latency",
-                         deferredResolutionAttempts_);
+                         deferredResolutionAttempts_.load(std::memory_order_acquire));
         NoteNativeImplementation("no device hand-over");
         return IsAvailable();
     }

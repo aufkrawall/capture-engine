@@ -7,6 +7,40 @@
 #include "hook/pacing/reflex_limiter_detail/translation_wrapper.h"
 #include "hook/runtime/hook_clock.h"
 
+inline void ReflexLimiter::ProbeDeviceImplementation(IUnknown* device) {
+    if (!device) {
+        return;
+    }
+    // Probe once per device, not once per hand-over: the probe costs module and path syscalls, and
+    // a suppressed limiter holds no device, so keying the guard on lastDevice_ would re-probe every
+    // frame on exactly the wrapper path it protects.
+    if (lastProbedDevice_.exchange(device, std::memory_order_acq_rel) == device) {
+        return;
+    }
+    NoteDeviceImplementation(device);
+}
+
+// The layer reads the engine name once per instance, so a repeated name costs nothing: a latched
+// fact answers every later call and neither direction can undo the other.
+inline void ReflexLimiter::NoteVulkanInstanceEngineName(const char* engineName) {
+    if (!engineName || !engineName[0]) {
+        // An instance that names no engine is not an answer. A translation layer that names nothing
+        // must not be mistaken for a native application, and guessing the other way would suppress
+        // a native path on no evidence, so the fact stays unknown.
+        return;
+    }
+    if (ce::reflex_translation_wrapper::IsD3DToVulkanTranslationEngine(engineName)) {
+        SuppressForTranslationWrapper(engineName);
+        return;
+    }
+    // Any other name is a Vulkan-native application: nothing replaced this process's D3D11
+    // implementation, so the fact can be answered without a device. This is the only hand-over a
+    // process without a Direct3D present path ever makes, and serving it is what keeps the
+    // deferral from holding back the nvapi_QueryInterface interception a DLSS override consumer
+    // asked for.
+    NoteNativeImplementation(engineName);
+}
+
 inline void ReflexLimiter::NoteDeviceImplementation(IUnknown* device) {
     char implementationPath[MAX_PATH] = {};
     if (!ce::reflex_translation_wrapper::TryGetImplementationModulePath(device, implementationPath,

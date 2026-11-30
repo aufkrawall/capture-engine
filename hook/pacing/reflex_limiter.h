@@ -24,8 +24,12 @@
 // Translation Wrapper Gate:
 //   A device implemented by a d3d11.dll that is not Microsoft's has no NVIDIA
 //   D3D11 device behind it, so no NvAPI D3D entry point can pace it. Once
-//   SuppressForTranslationWrapper runs for such an implementation, every path
-//   below stays inert in this DLL. See reflex_limiter_detail/translation_wrapper.h.
+//   SuppressForTranslationWrapper runs for such an implementation, every Direct3D
+//   path below stays inert in this DLL, and the Vulkan layer may not create NvAPI
+//   Vulkan state of its own. The Vulkan path the application itself opens is not
+//   covered by that: a title that asks for Reflex through dxvk-nvapi drives
+//   VK_NV_low_latency2, that consumer exists, and it keeps pacing.
+//   See reflex_limiter_detail/translation_wrapper.h.
 
 // clang-format off
 #include <windows.h>
@@ -70,13 +74,7 @@ public:
     // all: what it needs to know is whose device this is, not what the process
     // happens to have mapped. See NoteDeviceImplementation.
     void SetDevice(IUnknown* device) {
-        if (device && device != lastProbedDevice_) {
-            // Probe once per device, not once per suppressed present: the probe costs module and
-            // path syscalls, and a suppressed limiter holds no device, so keying the guard on
-            // lastDevice_ would re-probe every frame on exactly the wrapper path it protects.
-            lastProbedDevice_ = device;
-            NoteDeviceImplementation(device);
-        }
+        ProbeDeviceImplementation(device);
         if (IsTranslationWrapperSuppressed()) {
             // Never keep a device a replaced D3D implementation handed us:
             // HasDevice() gates the native push/pull paths, and none of them may
@@ -97,6 +95,14 @@ public:
     bool HasDevice() const {
         return lastDevice_ != nullptr;
     }
+
+    // Answer "whose device is this" from a device another path created, without taking it over.
+    // Every Direct3D creation hook publishes each device it sees here so the fact is known before
+    // the first frame, and that is all a creation-time hand-over may do: a side device - a feature
+    // probe, a decoder, a second adapter - must never become the device NvAPI paces, and because
+    // no reference is held, a device the game already released would be paced through a stale
+    // pointer. The pacing device stays the one the presenting path hands to SetDevice().
+    void ProbeDeviceImplementation(IUnknown* device);
 
     // Set the target FPS for Reflex-based limiting. 0 = disable override and
     // actively clear the previously pushed driver interval when possible.
@@ -311,6 +317,14 @@ public:
         return GetImplementation() == Implementation::kTranslationWrapper;
     }
 
+    // The Vulkan layer's own evidence for the same fact: the engine name the application put into
+    // VkApplicationInfo, which the layer already reads at vkCreateInstance. A D3D->Vulkan
+    // translation layer's name describes a present path no NVIDIA D3D device is behind; any other
+    // name describes a Vulkan-native application whose D3D11 implementation nothing replaced, and
+    // answering the fact from it is what serves a process that has no Direct3D device to hand
+    // over. An absent or empty name is not an answer and leaves the fact unknown.
+    void NoteVulkanInstanceEngineName(const char* engineName);
+
     void SetManualLimiterConfiguredOrActive(bool configured);
     bool IsManualLimiterConfiguredOrActive() const;
     void EnsureGameOwnedReflexHooks();
@@ -491,11 +505,13 @@ private:
     static constexpr uint32_t kDeferredResolutionBudget = 8;
     // The device whose implementation was last probed. Separate from lastDevice_, which stays null
     // for a replacement implementation: probing is once per device, pacing availability is not.
-    IUnknown* lastProbedDevice_ = nullptr;
+    // Atomic because a device-creation thread probes while the presenting thread does.
+    std::atomic<IUnknown*> lastProbedDevice_{nullptr};
     // Init() calls that deferred because no device had reported its implementation yet. Bounded so
     // a process that never hands one over (native Vulkan, Direct3D 9, OpenGL) still gets its
-    // interception served instead of deferring forever.
-    uint32_t deferredResolutionAttempts_ = 0;
+    // interception served instead of deferring forever. Atomic: Init() runs from the presenting
+    // path and from the overlay-detection sweep.
+    std::atomic<uint32_t> deferredResolutionAttempts_{0};
     PFN_NvAPI_QueryInterface origQueryInterface_ = nullptr;
     PFN_NvAPI_D3D_SetSleepMode origSetSleepMode_ = nullptr;
     PFN_NvAPI_D3D_Sleep origSleep_ = nullptr;
