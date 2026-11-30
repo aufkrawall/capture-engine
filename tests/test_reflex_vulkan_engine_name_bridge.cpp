@@ -72,8 +72,9 @@ TEST(ReflexVulkanEngineNameBridge, TheLayerStoresAndPushesTheNameItReads) {
 
     EXPECT_NE(layer.find("GetModuleHandleW(L\"capture_hook_x64.dll\")"), std::string::npos);
     EXPECT_NE(layer.find("GetModuleHandleW(L\"capture_hook_x86.dll\")"), std::string::npos);
-    EXPECT_NE(layer.find("CEHookNoteVulkanApplicationEngineName"), std::string::npos)
-        << "the push names the hook DLL's sink";
+    EXPECT_NE(layer.find("GetProcAddress(hook, \"CEHookNoteVulkanApplicationEngineName\")"), std::string::npos)
+        << "the push resolves the hook DLL's sink by name; the bare token also appears in a comment and in "
+           "two log lines, so only the resolution itself proves the wiring";
     EXPECT_EQ(layer.find("LoadLibrary"), std::string::npos)
         << "the hook DLL is either resident or the name waits for its pull; nothing loads it";
 }
@@ -122,6 +123,7 @@ TEST(ReflexVulkanEngineNameBridge, TheHookExportsTheSinkAndPullsTheNameBeforeItD
 TEST(ReflexVulkanEngineNameBridge, TheStoredNameIsAnsweredWholeOrNotAtAll) {
     using ce::vulkan_layer_engine_name::kMaxApplicationEngineNameBytes;
 
+    ce::vulkan_layer_engine_name::TestResetApplicationEngineNameForUnitTest();
     EXPECT_FALSE(ce::vulkan_layer_engine_name::StoreApplicationEngineName(nullptr));
     EXPECT_FALSE(ce::vulkan_layer_engine_name::StoreApplicationEngineName(""));
 
@@ -139,4 +141,24 @@ TEST(ReflexVulkanEngineNameBridge, TheStoredNameIsAnsweredWholeOrNotAtAll) {
     constexpr uint32_t kBufferBytes = static_cast<uint32_t>(sizeof(buffer));
     EXPECT_EQ(ce::vulkan_layer_engine_name::ReadApplicationEngineName(nullptr, kBufferBytes), FALSE);
     EXPECT_EQ(ce::vulkan_layer_engine_name::ReadApplicationEngineName(buffer, 0), FALSE);
+}
+
+// Two instances cannot be ordered, so the latest name answers - except in the direction that forbids
+// work. A process that created DXVK's instance first must not let a later, differently named instance
+// hand the hook DLL a native name: the pull would latch it, install the nvapi_QueryInterface patch and
+// no later "DXVK" could take that back.
+TEST(ReflexVulkanEngineNameBridge, ATranslationNameSurvivesALaterInstanceOfAnotherName) {
+    using ce::vulkan_layer_engine_name::kMaxApplicationEngineNameBytes;
+
+    ce::vulkan_layer_engine_name::TestResetApplicationEngineNameForUnitTest();
+    ASSERT_TRUE(ce::vulkan_layer_engine_name::StoreApplicationEngineName("DXVK"));
+    char buffer[kMaxApplicationEngineNameBytes] = {};
+    constexpr uint32_t kBufferBytes = static_cast<uint32_t>(sizeof(buffer));
+    ASSERT_EQ(ce::vulkan_layer_engine_name::ReadApplicationEngineName(buffer, kBufferBytes), TRUE);
+    ASSERT_STREQ(buffer, "DXVK");
+
+    EXPECT_FALSE(ce::vulkan_layer_engine_name::StoreApplicationEngineName("MyNativeVulkanGame"))
+        << "the forbidding answer is kept once it is known";
+    ASSERT_EQ(ce::vulkan_layer_engine_name::ReadApplicationEngineName(buffer, kBufferBytes), TRUE);
+    EXPECT_STREQ(buffer, "DXVK");
 }

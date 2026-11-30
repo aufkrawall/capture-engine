@@ -40,10 +40,13 @@ inline bool g_applicationEngineNameKnown = false;
 
 using HookNoteApplicationEngineNameFn = void (*)(const char*);
 
-// The name this instance was created with. Not latched to the first instance: two instances cannot
-// be ordered, and the consumer of this fact keeps the direction that forbids work
-// (ReflexLimiter::SuppressForTranslationWrapper), so a later native name cannot undo a translation
-// layer's by arriving here.
+// The name this instance was created with. Not latched to the first instance as such: two instances
+// cannot be ordered, so the latest name answers. One direction is latched, though - a translation
+// layer's name is kept once it has been stored. It is the direction that forbids work, and the hook
+// DLL that pulls this name has not necessarily latched it yet: a process that created DXVK's
+// instance first and let a later, differently named instance overwrite the answer would hand the
+// pull a native name and let it install the nvapi_QueryInterface patch this gate exists to prevent,
+// which no later "DXVK" can take back.
 inline bool StoreApplicationEngineName(const char* engineName) {
     if (!engineName || !engineName[0]) {
         return false;
@@ -55,6 +58,11 @@ inline bool StoreApplicationEngineName(const char* engineName) {
         return false;
     }
     std::lock_guard<std::mutex> lock(g_applicationEngineNameMutex);
+    if (g_applicationEngineNameKnown &&
+        ce::reflex_translation_wrapper::IsD3DToVulkanTranslationEngine(g_applicationEngineName)) {
+        // Keep the answer that forbids work; see this function's comment.
+        return false;
+    }
     memcpy(g_applicationEngineName, engineName, length);
     g_applicationEngineName[length] = '\0';
     g_applicationEngineNameKnown = true;
@@ -80,6 +88,16 @@ inline BOOL ReadApplicationEngineName(char* buffer, uint32_t capacity) {
     memcpy(buffer, g_applicationEngineName, length + 1);
     return TRUE;
 }
+
+#ifdef CE_UNIT_TESTS
+// The store is process-lifetime by design, so a suite that proves one direction after the other
+// needs one seam that reopens it. Never reachable in a product build.
+inline void TestResetApplicationEngineNameForUnitTest() {
+    std::lock_guard<std::mutex> lock(g_applicationEngineNameMutex);
+    g_applicationEngineName[0] = '\0';
+    g_applicationEngineNameKnown = false;
+}
+#endif
 
 // The push edge, for the hook DLL that is already resident. Resolved per instance and never cached:
 // the hook is injected at the process's own time, and a cached miss would silence the hand-over for
