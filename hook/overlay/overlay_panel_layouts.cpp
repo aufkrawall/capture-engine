@@ -123,12 +123,14 @@ float HeaderWidth(const Composer& c, Size size) {
 
 // Replay Buffer feedback: the timer line in its own teal tone instead of the red recording
 // chip. A buffered session is not a recording the user started, and the color is what makes
-// the two readable apart without reading the word.
+// the two readable apart without reading the word. An encoder warning rides along in the same
+// tone, because the warning is about the session, not about which label it carries.
 float DrawReplayRow(Composer& c, float y, float width) {
     const float pitch = c.Pitch(Size::Small);
     if (!c.in.recording.visible)
         return y + pitch;
-    return c.WrappedText(c.left, y, width, c.in.recording.text, Size::Small, Tone::Replay);
+    const Short text = RecordingChipText(c);
+    return c.WrappedText(c.left, y, width, text.c(), Size::Small, Tone::Replay);
 }
 
 float DrawHeader(Composer& c, float y, float width, Size size) {
@@ -161,7 +163,10 @@ float DrawHeader(Composer& c, float y, float width, Size size) {
 }
 
 float DrawWarningRow(Composer& c, float y, float width) {
-    return HasRecordingWarning(c) ? DrawRecordingFullRow(c, y, width) : y;
+    if (!HasRecordingWarning(c))
+        return y;
+    return c.in.recording.kind == RecordingKind::Replay ? DrawReplayRow(c, y, width)
+                                                       : DrawRecordingFullRow(c, y, width);
 }
 
 // ---- Hero ---------------------------------------------------------------------------------------------------------

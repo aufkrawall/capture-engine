@@ -219,6 +219,14 @@ void OverlayAdapter::FillPanelInputs(const OverlayConfig& cfg, const FrameLayout
     char recordingText[32] = "";
     std::string recordingWarning;
     if ((frameLayout.rowMask & kRowRecording) != 0) {
+        // Encoder trouble is reported over the live timer and over a buffered replay session
+        // alike: both states drive the same encoder, so both overload the same way.
+        if (frameLayout.showOverloadWarning && frameLayout.recordingActive) {
+            recordingWarning =
+                FormatRecordingHealthLabel(frameLayout.recordingWarningKind, frameLayout.recordingSustainFpsX100,
+                                           frameLayout.recordingTargetFps);
+            in.recording.warning = recordingWarning.c_str();
+        }
         if (ce::recording_indicator::IsStarting(frameLayout.recordingState)) {
             in.recording.kind = panel::RecordingKind::Starting;
             in.recording.text = ce::recording_indicator::GetStartingText(frameLayout.recordingState);
@@ -243,12 +251,6 @@ void OverlayAdapter::FillPanelInputs(const OverlayConfig& cfg, const FrameLayout
             std::snprintf(recordingText, sizeof(recordingText), "%s %02d:%02d:%02d",
                           frameLayout.recordingAudioOnly ? "AUDIO" : "REC", hours, minutes, seconds);
             in.recording.text = recordingText;
-            if (frameLayout.showOverloadWarning) {
-                recordingWarning =
-                    FormatRecordingHealthLabel(frameLayout.recordingWarningKind, frameLayout.recordingSustainFpsX100,
-                                               frameLayout.recordingTargetFps);
-                in.recording.warning = recordingWarning.c_str();
-            }
         } else if (frameLayout.warnNotRecording) {
             in.recording.kind = panel::RecordingKind::NotRecording;
             in.recording.text = "NOT RECORDING";

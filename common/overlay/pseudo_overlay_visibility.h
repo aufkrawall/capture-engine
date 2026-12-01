@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include "common/capture/output_completion_notification.h"
 #include "recording_indicator_policy.h"
 
 namespace ce::pseudo_overlay {
@@ -106,6 +107,44 @@ inline bool IsReplayNotificationKind(RecordingNotificationKind kind) {
     }
 }
 
+// A replay clip notification belongs to the buffered session that produced it: it is shown
+// while that session starts and while it keeps buffering. A session that has moved on to a
+// plain recording, or that is starting one, has nothing to do with the clip any more.
+inline bool AllowsReplayNotification(ce::recording_indicator::State state) {
+    return state == ce::recording_indicator::State::Idle || state == ce::recording_indicator::State::StartingReplay ||
+           state == ce::recording_indicator::State::ReplayBuffering;
+}
+
+// The single rule every overlay applies to a shared-memory notification. The in-game overlay
+// and the controller pseudo overlay both call this, so a notification can never be shown by
+// one surface and dropped by the other.
+//
+// - Replay feedback follows AllowsReplayNotification.
+// - Screenshots and anything that is not a recording/stream completion are never held back.
+// - Finalization feedback (in progress or finished) is idle-only: it must not cover a newer
+//   recording, which is why it cannot appear during a buffering or recording state.
+inline bool AllowsOverlayNotification(ce::recording_indicator::State state, OverlayNotificationType type) {
+    if (ce::output_completion::IsReplayNotification(static_cast<uint32_t>(type))) {
+        return AllowsReplayNotification(state);
+    }
+    if (!ce::output_completion::IsRecordingFinalizationNotification(static_cast<uint32_t>(type))) {
+        return true;
+    }
+    return state == ce::recording_indicator::State::Idle;
+}
+
+// The same rule for the pseudo overlay's own vocabulary, which has no separate "other" kind:
+// every non-replay kind it carries is a recording or stream completion.
+inline bool AllowsOverlayNotification(ce::recording_indicator::State state, RecordingNotificationKind kind) {
+    if (IsReplayNotificationKind(kind)) {
+        return AllowsReplayNotification(state);
+    }
+    if (kind == RecordingNotificationKind::None) {
+        return false;
+    }
+    return state == ce::recording_indicator::State::Idle;
+}
+
 inline OverlayTextKind SelectPseudoOverlayText(const OverlayVisibilityInputs& in) {
     if (ce::recording_indicator::IsStarting(in.recordingState)) {
         if (in.statusDarkForCapture) {
@@ -116,10 +155,7 @@ inline OverlayTextKind SelectPseudoOverlayText(const OverlayVisibilityInputs& in
     if (in.screenshotNotifyUntilMs != 0 && in.nowMs < in.screenshotNotifyUntilMs) {
         return OverlayTextKind::Screenshot;
     }
-    const bool allowNotification =
-        in.recordingState == ce::recording_indicator::State::Idle ||
-        (ce::recording_indicator::IsReplayBuffering(in.recordingState) &&
-         IsReplayNotificationKind(in.recordingNotification));
+    const bool allowNotification = AllowsOverlayNotification(in.recordingState, in.recordingNotification);
     if (allowNotification && in.recordingNotifyUntilMs != 0 && in.nowMs < in.recordingNotifyUntilMs) {
         switch (in.recordingNotification) {
             case RecordingNotificationKind::Finalizing:

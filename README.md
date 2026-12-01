@@ -320,9 +320,10 @@ continuous writes and the saved clip's write do not compete for the same device.
 
 Saved clips start with `capture_replay_`, or with `<ProfileName>_replay_` inside an
 [application profile](#application-profiles), followed by the local timestamp. The name is collision-safe and a clip
-appears under its final name only once its remux has finished. The in-game overlay and the desktop indicator label a
-buffered session `REPLAY 00:24` in teal instead of the red `REC` timer, and report the save as `Saving replay...`,
-`Replay saved`, `Replay saved - audio degraded`, or `Replay save failed`.
+appears under its final name only once its remux has finished. While buffering, the in-game overlay replaces its red
+`REC` timer with a teal `REPLAY MM:SS` badge, and the desktop recording indicator shows a teal dot instead of its
+recording red; both report the save as `Saving replay...`, `Replay saved`, `Replay saved - audio degraded`, or
+`Replay save failed`.
 
 ### Screenshots
 

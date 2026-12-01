@@ -326,7 +326,10 @@ float RecordingWarningWidth(const Composer& c) {
 }
 
 bool HasRecordingWarning(const Composer& c) {
-    return c.Has(kRowRecording) && c.in.recording.kind == RecordingKind::Live && c.in.recording.warning[0] != '\0';
+    if (!c.Has(kRowRecording) || c.in.recording.warning[0] == '\0')
+        return false;
+    // A buffered replay session drives the same encoder, so its overload warning counts too.
+    return c.in.recording.kind == RecordingKind::Live || c.in.recording.kind == RecordingKind::Replay;
 }
 
 Short RecordingChipText(const Composer& c) {

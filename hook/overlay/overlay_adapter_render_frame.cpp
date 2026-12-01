@@ -1,4 +1,5 @@
 #include "overlay_adapter_internal.h"
+#include "common/overlay/pseudo_overlay_visibility.h"
 #include "hook/runtime/hook_clock.h"
 #include "hook/metrics/benchmark_manager.h"
 
@@ -391,18 +392,11 @@ void OverlayAdapter::RenderOverlay(int viewportWidth, int viewportHeight, GraphO
 
     const uint64_t notificationExpiry = sharedMem->runtimeState.notificationExpiry.load(std::memory_order_acquire);
     frameLayout.notificationType = sharedMem->runtimeState.notificationType.load(std::memory_order_relaxed);
-    const bool recordingFinalizationNotification =
-        ce::output_completion::IsRecordingFinalizationNotification(frameLayout.notificationType);
-    // Replay clip feedback belongs to the buffered session that produced it, so it stays on
-    // screen while that session keeps buffering. Recording finalization feedback stays
-    // idle-only: it must never cover a newer recording.
-    const auto notificationRecordingState = frameLayout.recordingState;
-    const bool notificationAllowed =
-        ce::output_completion::IsReplayNotification(frameLayout.notificationType)
-            ? (notificationRecordingState == ce::recording_indicator::State::Idle ||
-               ce::recording_indicator::IsReplayBuffering(notificationRecordingState))
-            : (!recordingFinalizationNotification ||
-               notificationRecordingState == ce::recording_indicator::State::Idle);
+    // One shared rule with the desktop overlay (common/overlay/pseudo_overlay_visibility.h):
+    // replay clip feedback stays up while its buffered session runs, finalization feedback is
+    // idle-only so it never covers a newer recording.
+    const bool notificationAllowed = ce::pseudo_overlay::AllowsOverlayNotification(
+        frameLayout.recordingState, static_cast<OverlayNotificationType>(frameLayout.notificationType));
     frameLayout.notificationVisible =
         notificationExpiry > nowTick64 && frameLayout.notificationType != 0 && notificationAllowed;
 

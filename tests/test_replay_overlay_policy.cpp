@@ -1,17 +1,23 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <iterator>
+#include <string>
 
 #include "common/capture/output_completion_notification.h"
 #include "common/overlay/pseudo_overlay_completion.h"
 #include "common/overlay/pseudo_overlay_visibility.h"
 #include "common/overlay/recording_indicator_policy.h"
+#include "hook/overlay/overlay_layout_policy.h"
+#include "hook/overlay/overlay_panel.h"
 
 namespace ri = ce::recording_indicator;
 namespace oc = ce::output_completion;
 namespace pov = ce::pseudo_overlay;
+namespace panel = ce::overlay_panel;
+namespace layout = ce::overlay_layout;
 
 namespace {
 
@@ -31,14 +37,11 @@ constexpr OverlayNotificationType kReplayNotificationTypes[] = {
     OverlayNotificationType::ReplayBufferInactive,
 };
 
-// Mirrors the in-game overlay's notification gate (hook/overlay/overlay_adapter_render_frame.cpp):
-// replay clip feedback is shown while the buffered session that produced it keeps buffering,
-// and recording finalization feedback stays idle-only so it cannot cover a newer recording.
-bool HookNotificationVisible(uint32_t type, State state) {
-    if (oc::IsReplayNotification(type)) {
-        return state == State::Idle || ri::IsReplayBuffering(state);
-    }
-    return !oc::IsRecordingFinalizationNotification(type) || state == State::Idle;
+// The production predicate both overlays call (common/overlay/pseudo_overlay_visibility.h):
+// replay clip feedback belongs to the buffered session that produced it, and recording
+// finalization feedback stays idle-only so it cannot cover a newer recording.
+bool Allows(uint32_t type, State state) {
+    return pov::AllowsOverlayNotification(state, static_cast<OverlayNotificationType>(type));
 }
 
 // A pseudo-overlay update with nothing pending: mode 2 (text only) and a fixed clock.
@@ -210,13 +213,20 @@ TEST(ReplayOverlayPolicyTest, WidthListCoversEveryDescribedReplayCompletion) {
     EXPECT_EQ(listedReplay, std::size(kReplayNotificationTypes));
 }
 
-// ---- In-game overlay notification gate ----
+// ---- Shared notification gate (both overlays call this) ----
 
-TEST(ReplayOverlayPolicyTest, ReplayNotificationsSurviveAnActiveBufferAndAnIdleOverlay) {
+TEST(ReplayOverlayPolicyTest, ReplayNotificationsSurviveAnIdleBufferAndAPendingStart) {
     for (const OverlayNotificationType type : kReplayNotificationTypes) {
         const auto value = static_cast<uint32_t>(type);
-        EXPECT_TRUE(HookNotificationVisible(value, State::ReplayBuffering)) << value;
-        EXPECT_TRUE(HookNotificationVisible(value, State::Idle)) << value;
+        EXPECT_TRUE(Allows(value, State::Idle)) << value;
+        EXPECT_TRUE(Allows(value, State::ReplayBuffering)) << value;
+        // A clip that finishes while media is still arming the next buffer must not be lost:
+        // the desktop overlay keeps it stored until the buffering state publishes.
+        EXPECT_TRUE(Allows(value, State::StartingReplay)) << value;
+        EXPECT_FALSE(Allows(value, State::RecordingVideo)) << value;
+        EXPECT_FALSE(Allows(value, State::RecordingAudio)) << value;
+        EXPECT_FALSE(Allows(value, State::StartingVideo)) << value;
+        EXPECT_FALSE(Allows(value, State::StartingAudio)) << value;
     }
 }
 
@@ -225,9 +235,9 @@ TEST(ReplayOverlayPolicyTest, ReplayNotificationsSurviveAnActiveBufferAndAnIdleO
 TEST(ReplayOverlayPolicyTest, ReplayNotificationsStayOffAPlainRecording) {
     for (const OverlayNotificationType type : kReplayNotificationTypes) {
         const auto value = static_cast<uint32_t>(type);
-        EXPECT_FALSE(HookNotificationVisible(value, State::RecordingVideo)) << value;
-        EXPECT_FALSE(HookNotificationVisible(value, State::RecordingAudio)) << value;
-        EXPECT_FALSE(HookNotificationVisible(value, State::StartingVideo)) << value;
+        EXPECT_FALSE(Allows(value, State::RecordingVideo)) << value;
+        EXPECT_FALSE(Allows(value, State::RecordingAudio)) << value;
+        EXPECT_FALSE(Allows(value, State::StartingVideo)) << value;
     }
 }
 
@@ -237,9 +247,42 @@ TEST(ReplayOverlayPolicyTest, RecordingFinalizationStaysIdleOnly) {
                                                OverlayNotificationType::RecordingSavedAudioVideoDegraded,
                                                OverlayNotificationType::StreamingFailed}) {
         const auto value = static_cast<uint32_t>(type);
-        EXPECT_TRUE(HookNotificationVisible(value, State::Idle)) << value;
-        EXPECT_FALSE(HookNotificationVisible(value, State::RecordingVideo)) << value;
-        EXPECT_FALSE(HookNotificationVisible(value, State::ReplayBuffering)) << value;
+        EXPECT_TRUE(Allows(value, State::Idle)) << value;
+        EXPECT_FALSE(Allows(value, State::ReplayBuffering)) << value;
+        EXPECT_FALSE(Allows(value, State::StartingReplay)) << value;
+        EXPECT_FALSE(Allows(value, State::RecordingVideo)) << value;
+        EXPECT_FALSE(Allows(value, State::StartingAudio)) << value;
+    }
+}
+
+// Screenshots are neither a completion nor replay feedback, so a recording never hides them.
+TEST(ReplayOverlayPolicyTest, ScreenshotFeedbackIsNeverHeldBack) {
+    for (const OverlayNotificationType type :
+         {OverlayNotificationType::ScreenshotSaved, OverlayNotificationType::ScreenshotFailed}) {
+        const auto value = static_cast<uint32_t>(type);
+        for (const State state : {State::Idle, State::StartingVideo, State::RecordingVideo, State::RecordingAudio,
+                                  State::StartingReplay, State::ReplayBuffering}) {
+            EXPECT_TRUE(Allows(value, state)) << value << " state " << static_cast<int>(state);
+        }
+    }
+}
+
+// The pseudo overlay's own vocabulary has to reach the same verdict as the shared enum, or
+// the desktop overlay would store a notification the in-game one drops (and vice versa).
+TEST(ReplayOverlayPolicyTest, PseudoKindGateMatchesTheSharedEnumGate) {
+    using Kind = pov::RecordingNotificationKind;
+    for (const OverlayNotificationType type : oc::kOutputCompletionNotificationTypes) {
+        const auto value = static_cast<uint32_t>(type);
+        const Kind kind = ToPseudoRecordingNotification(value);
+        ASSERT_NE(kind, Kind::None) << value;
+        for (const State state : {State::Idle, State::StartingVideo, State::StartingReplay, State::RecordingVideo,
+                                  State::ReplayBuffering}) {
+            EXPECT_EQ(pov::AllowsOverlayNotification(state, kind), Allows(value, state))
+                << value << " state " << static_cast<int>(state);
+        }
+    }
+    for (const State state : {State::Idle, State::StartingReplay, State::RecordingVideo}) {
+        EXPECT_FALSE(pov::AllowsOverlayNotification(state, Kind::None)) << static_cast<int>(state);
     }
 }
 
@@ -400,5 +443,151 @@ TEST(ReplayOverlayPolicyTest, ReplayAndRecordingWordingStayComparable) {
         }
         const bool replayText = std::strncmp(text, "Replay", 6) == 0;
         EXPECT_EQ(replayText, oc::IsReplayNotification(value)) << value << " '" << text << "'";
+    }
+}
+
+// ---- In-game overlay panel: what the recording slot actually draws ----
+
+namespace {
+
+// A font whose metrics are known, so a layout's output can be inspected without a renderer.
+class FakeMeasure final : public panel::TextMeasure {
+public:
+    float Width(const char* text, panel::Size size) const override {
+        return static_cast<float>(std::strlen(text)) * CharWidth(size);
+    }
+    panel::FontMetrics Font(panel::Size size) const override {
+        switch (size) {
+            case panel::Size::Small:
+                return {12.0f, 11.0f, 8.0f};
+            case panel::Size::Hero:
+                return {32.0f, 28.0f, 23.0f};
+            case panel::Size::Base:
+                break;
+        }
+        return {14.0f, 13.0f, 10.0f};
+    }
+
+private:
+    static float CharWidth(panel::Size size) {
+        return size == panel::Size::Small ? 6.0f : (size == panel::Size::Hero ? 18.0f : 7.0f);
+    }
+};
+
+constexpr panel::Layout kLayouts[] = {panel::Layout::Hero, panel::Layout::List, panel::Layout::Meters,
+                                      panel::Layout::Strip};
+
+const char* LayoutName(panel::Layout layout) {
+    switch (layout) {
+        case panel::Layout::Hero:
+            return "hero";
+        case panel::Layout::List:
+            return "list";
+        case panel::Layout::Meters:
+            return "meters";
+        case panel::Layout::Strip:
+            return "strip";
+    }
+    return "?";
+}
+
+// Only the recording slot: what it draws is the whole subject here.
+panel::Inputs RecordingInputs(panel::RecordingKind kind, const char* text, const char* warning = "") {
+    panel::Inputs in;
+    in.rowMask = layout::kRowRecording;
+    in.recording.kind = kind;
+    in.recording.text = text;
+    in.recording.warning = warning;
+    return in;
+}
+
+panel::Scene BuildScene(panel::Layout layout, const panel::Inputs& in) {
+    panel::Scene scene;
+    const FakeMeasure measure;
+    panel::Build(layout, in, measure, scene);
+    return scene;
+}
+
+const panel::TextOp* FindExact(const panel::Scene& scene, const char* text) {
+    for (const panel::TextOp& op : scene.texts) {
+        if (std::strcmp(op.text, text) == 0)
+            return &op;
+    }
+    return nullptr;
+}
+
+bool Shows(const panel::Scene& scene, const char* fragment) {
+    return std::any_of(scene.texts.begin(), scene.texts.end(),
+                       [fragment](const panel::TextOp& op) { return std::strstr(op.text, fragment) != nullptr; });
+}
+
+// The recording-red chip is the one thing a buffered session must never be drawn as.
+bool HasChip(const panel::Scene& scene) {
+    return std::any_of(scene.rects.begin(), scene.rects.end(),
+                       [](const panel::RectOp& rect) { return rect.fill == panel::Fill::Chip; });
+}
+
+}  // namespace
+
+TEST(ReplayOverlayPolicyTest, ReplayBadgeReplacesTheRecordingChipInEveryLayout) {
+    for (const panel::Layout layout : kLayouts) {
+        SCOPED_TRACE(LayoutName(layout));
+        const panel::Scene scene = BuildScene(layout, RecordingInputs(panel::RecordingKind::Replay, "REPLAY 00:24"));
+        const panel::TextOp* text = FindExact(scene, "REPLAY 00:24");
+        ASSERT_NE(text, nullptr);
+        EXPECT_EQ(text->tone, panel::Tone::Replay);
+        EXPECT_FALSE(HasChip(scene));
+    }
+}
+
+// The contrast is the point: a live recording keeps its chip and its white-on-red text.
+TEST(ReplayOverlayPolicyTest, LiveRecordingKeepsItsChipSoTheTwoStayDistinguishable) {
+    for (const panel::Layout layout : kLayouts) {
+        SCOPED_TRACE(LayoutName(layout));
+        const panel::Scene scene = BuildScene(layout, RecordingInputs(panel::RecordingKind::Live, "REC 00:00:01"));
+        const panel::TextOp* text = FindExact(scene, "REC 00:00:01");
+        ASSERT_NE(text, nullptr);
+        EXPECT_EQ(text->tone, panel::Tone::OnChip);
+        EXPECT_TRUE(HasChip(scene));
+        EXPECT_FALSE(Shows(scene, "REPLAY"));
+    }
+}
+
+// Encoder overload during replay buffering rides along with the teal label instead of forcing
+// the session back into the red recording chip.
+TEST(ReplayOverlayPolicyTest, EncoderOverloadDuringReplayStaysOnTheReplayLabel) {
+    for (const panel::Layout layout : kLayouts) {
+        SCOPED_TRACE(LayoutName(layout));
+        const panel::Scene scene =
+            BuildScene(layout, RecordingInputs(panel::RecordingKind::Replay, "REPLAY 00:24", "!ENCODER OVERLOAD!"));
+        const panel::TextOp* text = FindExact(scene, "REPLAY 00:24 !ENCODER OVERLOAD!");
+        ASSERT_NE(text, nullptr);
+        EXPECT_EQ(text->tone, panel::Tone::Replay);
+        EXPECT_FALSE(HasChip(scene));
+    }
+}
+
+// A live recording keeps its own overload path, so the panel change above did not swallow it.
+TEST(ReplayOverlayPolicyTest, EncoderOverloadDuringLiveRecordingStillUsesTheRecordingChip) {
+    for (const panel::Layout layout : kLayouts) {
+        SCOPED_TRACE(LayoutName(layout));
+        const panel::Scene scene =
+            BuildScene(layout, RecordingInputs(panel::RecordingKind::Live, "REC 00:00:01", "!ENCODER OVERLOAD!"));
+        const panel::TextOp* text = FindExact(scene, "REC 00:00:01 !ENCODER OVERLOAD!");
+        ASSERT_NE(text, nullptr);
+        EXPECT_EQ(text->tone, panel::Tone::OnChip);
+        EXPECT_TRUE(HasChip(scene));
+    }
+}
+
+// The buffer has not filled yet, so the label says REPLAY rather than a timer counting from 0.
+TEST(ReplayOverlayPolicyTest, EmptyReplayBufferSaysReplayWithoutATimer) {
+    for (const panel::Layout layout : kLayouts) {
+        SCOPED_TRACE(LayoutName(layout));
+        const panel::Scene scene = BuildScene(layout, RecordingInputs(panel::RecordingKind::Replay, "REPLAY"));
+        const panel::TextOp* text = FindExact(scene, "REPLAY");
+        ASSERT_NE(text, nullptr);
+        EXPECT_EQ(text->tone, panel::Tone::Replay);
+        EXPECT_FALSE(Shows(scene, "00:00"));
     }
 }

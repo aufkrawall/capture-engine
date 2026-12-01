@@ -117,12 +117,11 @@ void PseudoOverlay::OnTimerTick() {
         const uint32_t sharedNotificationType =
             pSharedMem_->runtimeState.notificationType.load(std::memory_order_relaxed);
         const auto sharedRecordingNotification = ToPseudoRecordingNotification(sharedNotificationType);
-        // Replay clip feedback stays valid while the buffer that produced it keeps running;
-        // every other completion is idle-only so it can never cover a newer recording.
-        const bool sharedNotificationAllowed =
-            recordingIndicatorState_ == ce::recording_indicator::State::Idle ||
-            (ce::recording_indicator::IsReplayBuffering(recordingIndicatorState_) &&
-             ce::pseudo_overlay::IsReplayNotificationKind(sharedRecordingNotification));
+        // The same shared rule the in-game overlay applies: replay clip feedback stays valid
+        // while the session that produced it starts or keeps buffering, and every other
+        // completion is idle-only so it can never cover a newer recording.
+        const bool sharedNotificationAllowed = ce::pseudo_overlay::AllowsOverlayNotification(
+            recordingIndicatorState_, static_cast<OverlayNotificationType>(sharedNotificationType));
         if (sharedNotificationAllowed &&
             sharedRecordingNotification != ce::pseudo_overlay::RecordingNotificationKind::None &&
             sharedNotificationExpiry > GetTickCount64() &&
