@@ -703,12 +703,15 @@ TEST(VulkanRendererPolicySourceTest, LayerClaimsVulkanAndReadsProcessOwnedDlssSt
         ce::test_source::ReadFile(root / "hook" / "vulkan_layer" / "layer_ipc.cpp");
     const std::string layerPresent =
         ce::test_source::ReadFile(root / "hook" / "vulkan_layer" / "vulkan_layer_present.cpp");
+    const std::string finalOutputCapture =
+        ce::test_source::ReadFile(root / "hook" / "vulkan_layer" / "vulkan_final_output_capture.cpp");
     const std::string fgDetection =
         ce::test_source::ReadFile(root / "hook" / "fg" / "fg_detection.cpp");
 
     EXPECT_NE(layerIpc.find("PublishVulkanLayerClaim(rendererPid, g_presentationClientPid)"), std::string::npos);
     EXPECT_NE(layerIpc.find("ReleaseVulkanLayerClaim(GetCurrentProcessId())"), std::string::npos);
-    EXPECT_NE(layerPresent.find("ReadFGStateForProcess(GetCurrentProcessId(), vulkanClaim)"),
+    EXPECT_NE(layerPresent.find("ReadSharedFinalOutputPublication(shm)"), std::string::npos);
+    EXPECT_NE(finalOutputCapture.find("ReadFGStateForProcess(GetCurrentProcessId(), claim)"),
               std::string::npos);
     EXPECT_NE(layerPresent.find("DLSS FG publication ignored"), std::string::npos);
     const size_t publication = fgDetection.find("void FGCompatibility::PublishDLSSFGSharedState()");

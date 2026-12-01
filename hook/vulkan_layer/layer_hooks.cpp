@@ -11,6 +11,16 @@
 #include "layer_main.h"
 #include "vulkan_layer_internal.h"
 
+#if !defined(CE_VK_RETURN_ADDRESS)
+#if defined(__clang__) || defined(__GNUC__)
+#define CE_VK_RETURN_ADDRESS() __builtin_extract_return_addr(__builtin_return_address(0))
+#elif defined(_MSC_VER)
+#define CE_VK_RETURN_ADDRESS() _ReturnAddress()
+#else
+#define CE_VK_RETURN_ADDRESS() nullptr
+#endif
+#endif
+
 // Swapchain tracking
 struct SwapchainState {
     VkSwapchainKHR swapchain = VK_NULL_HANDLE;
@@ -69,7 +79,7 @@ VkResult VKAPI_CALL Capture_vkQueueSubmit(VkQueue queue, uint32_t submitCount, c
     // has to be planned before that submit is forwarded; while no exclusion is
     // configured this is one relaxed load.
     ce::vulkan_pre_third_party::SubmitRewrite preOverlay;
-    ce::vulkan_pre_third_party::PrepareSubmit(queue, submitCount, pSubmits, _ReturnAddress(), &preOverlay);
+    ce::vulkan_pre_third_party::PrepareSubmit(queue, submitCount, pSubmits, CE_VK_RETURN_ADDRESS(), &preOverlay);
     const VkSubmitInfo* forwardedSubmits = preOverlay.pSubmits ? preOverlay.pSubmits : pSubmits;
 
     // Use TLS caching for performance
@@ -123,7 +133,7 @@ VkResult VKAPI_CALL Capture_vkQueueSubmit(VkQueue queue, uint32_t submitCount, c
 VkResult VKAPI_CALL Capture_vkQueueSubmit2(VkQueue queue, uint32_t submitCount, const VkSubmitInfo2* pSubmits,
                                            VkFence fence) {
     ce::vulkan_pre_third_party::SubmitRewrite preOverlay;
-    ce::vulkan_pre_third_party::PrepareSubmit2(queue, submitCount, pSubmits, _ReturnAddress(), &preOverlay);
+    ce::vulkan_pre_third_party::PrepareSubmit2(queue, submitCount, pSubmits, CE_VK_RETURN_ADDRESS(), &preOverlay);
     const VkSubmitInfo2* forwardedSubmits = preOverlay.pSubmits2 ? preOverlay.pSubmits2 : pSubmits;
 
     // Use TLS caching for performance
@@ -177,7 +187,7 @@ VkResult VKAPI_CALL Capture_vkQueueSubmit2(VkQueue queue, uint32_t submitCount, 
 VkResult VKAPI_CALL Capture_vkQueueSubmit2KHR(VkQueue queue, uint32_t submitCount, const VkSubmitInfo2* pSubmits,
                                               VkFence fence) {
     ce::vulkan_pre_third_party::SubmitRewrite preOverlay;
-    ce::vulkan_pre_third_party::PrepareSubmit2(queue, submitCount, pSubmits, _ReturnAddress(), &preOverlay);
+    ce::vulkan_pre_third_party::PrepareSubmit2(queue, submitCount, pSubmits, CE_VK_RETURN_ADDRESS(), &preOverlay);
     const VkSubmitInfo2* forwardedSubmits = preOverlay.pSubmits2 ? preOverlay.pSubmits2 : pSubmits;
 
     if (queue == tls_LastQueue && tls_LastDispatch) {

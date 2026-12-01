@@ -1,5 +1,6 @@
 #include "ddraw_hook_internal.h"
 
+#include "ddraw_hook_blit_classification.h"
 #include "ddraw_pre_third_party_capture.h"
 
 // Legacy Direct3D (DX6/DX7) device interception: immediate-mode device
