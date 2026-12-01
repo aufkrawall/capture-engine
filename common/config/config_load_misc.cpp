@@ -1,5 +1,73 @@
 #include "config_load_internal.h"
 
+namespace {
+
+// [ReplayBuffer] says what a replay session keeps and where it lives. The model in
+// replay_buffer_config.h owns every policy (bounds, automatic caps, storage modes); this parse only maps
+// the documented spellings onto it.
+void LoadReplayBufferSettings(ConfigReader& reader, AppConfig& config) {
+    ce::replay::Config replay;
+    replay.autoStart = reader.GetBool("ReplayBuffer", "auto_start", false);
+    replay.durationSeconds = static_cast<uint32_t>(
+        reader.GetBoundedInt("ReplayBuffer", "duration_seconds", static_cast<int>(ce::replay::kDefaultDurationSeconds),
+                             static_cast<int>(ce::replay::kMinDurationSeconds),
+                             static_cast<int>(ce::replay::kMaxDurationSeconds)));
+
+    const std::string storageMode = reader.GetStr("ReplayBuffer", "storage", "ram");
+    // An empty value keeps the model default. A mistyped one warns rather than silently buffering
+    // somewhere else: "ram" and "disk" differ in where the footage lives and whether it touches the SSD.
+    if (!storageMode.empty() && !ce::replay::TryParseStorageMode(storageMode, replay.storage)) {
+        LogInvalidConfigBoundary("ReplayBuffer", "storage", storageMode, "ram");
+        replay.storage = ce::replay::StorageMode::kRam;
+    }
+
+    replay.bufferDir = reader.GetStr("ReplayBuffer", "buffer_dir", "");
+    replay.outputDir = reader.GetStr("ReplayBuffer", "output_dir", "");
+
+    // The caps are read as text, not as integers: "auto" is the documented default and must not turn into
+    // an invalid-integer warning on every load.
+    const std::string maxMemoryMb = Lowercase(reader.GetStr("ReplayBuffer", "max_memory_mb", "auto"));
+    int parsedMb = 0;
+    if (maxMemoryMb.empty() || maxMemoryMb == "auto") {
+        replay.maxMemoryAuto = true;
+        replay.maxMemoryMb = 0;
+    } else if (TryParseInt(maxMemoryMb, parsedMb) && parsedMb >= static_cast<int>(ce::replay::kMinMemoryMb) &&
+               parsedMb <= static_cast<int>(ce::replay::kMaxMemoryMb)) {
+        replay.maxMemoryAuto = false;
+        replay.maxMemoryMb = static_cast<uint32_t>(parsedMb);
+    } else {
+        LogInvalidConfigBoundary("ReplayBuffer", "max_memory_mb", maxMemoryMb, "auto");
+        replay.maxMemoryAuto = true;
+        replay.maxMemoryMb = 0;
+    }
+
+    const std::string maxDiskMb = Lowercase(reader.GetStr("ReplayBuffer", "max_disk_mb", "auto"));
+    // 0 is the documented spelling of "no explicit cap" for the disk budget. The RAM budget has no such
+    // value: a 0 MB buffer could not hold a single frame, so it is rejected as below the floor.
+    if (maxDiskMb.empty() || maxDiskMb == "auto" || maxDiskMb == "0") {
+        replay.maxDiskAuto = true;
+        replay.maxDiskMb = 0;
+    } else if (TryParseInt(maxDiskMb, parsedMb) && parsedMb >= static_cast<int>(ce::replay::kMinDiskMb) &&
+               parsedMb <= static_cast<int>(ce::replay::kMaxDiskMb)) {
+        replay.maxDiskAuto = false;
+        replay.maxDiskMb = static_cast<uint32_t>(parsedMb);
+    } else {
+        LogInvalidConfigBoundary("ReplayBuffer", "max_disk_mb", maxDiskMb, "auto");
+        replay.maxDiskAuto = true;
+        replay.maxDiskMb = 0;
+    }
+
+    replay.clearAfterSave = reader.GetBool("ReplayBuffer", "clear_after_save", false);
+    replay.resumeAfterRecording = reader.GetBool("ReplayBuffer", "resume_after_recording", true);
+
+    config.replayBuffer = replay;
+    // The media role receives these settings as [Video].replayBuffer, the encoder's own view of one
+    // session. Both have to describe the same buffering.
+    config.video.replayBuffer = replay;
+}
+
+}  // namespace
+
 void LoadDesktopOverlayAndHotkeys(ConfigReader& reader, AppConfig& config, bool pseudoProcessListSet) {
     // Desktop overlay (for WGC capture, no injection)
     config.pseudoOverlay.enabled = reader.GetBoolCompat("DesktopOverlay", "enabled", "pseudo-overlay", "enabled", false);
@@ -62,6 +130,14 @@ void LoadDesktopOverlayAndHotkeys(ConfigReader& reader, AppConfig& config, bool 
     std::string benchmarkKey = reader.GetStr("Hotkeys", "benchmark", "CTRL+7");
     config.hotkeyBenchmark = ParseHotkey(benchmarkKey, "benchmark", "none");
 
+    // The replay hotkeys default to a combination, like benchmark: a replay buffer whose footage cannot
+    // be saved without editing the config would be a feature nobody finds. Empty still disables them.
+    std::string saveReplayKey = reader.GetStr("Hotkeys", "save_replay", "CTRL+5");
+    config.hotkeySaveReplay = ParseHotkey(saveReplayKey, "save_replay", "none");
+
+    std::string toggleReplayKey = reader.GetStr("Hotkeys", "toggle_replay", "CTRL+6");
+    config.hotkeyToggleReplay = ParseHotkey(toggleReplayKey, "toggle_replay", "none");
+
     // Benchmark configuration
     config.benchmark.startDelaySeconds =
         static_cast<uint32_t>(reader.GetBoundedInt("Benchmark", "start_delay_seconds", 0, 0, 3600));
@@ -76,4 +152,7 @@ void LoadDesktopOverlayAndHotkeys(ConfigReader& reader, AppConfig& config, bool 
         LogInvalidConfigBoundary("Screenshot", "color_space", config.screenshotColorSpace, "both");
         config.screenshotColorSpace = "both";
     }
+
+    // [ReplayBuffer] has no loader unit of its own, like [Benchmark] and [Screenshot] above.
+    LoadReplayBufferSettings(reader, config);
 }

@@ -56,6 +56,10 @@ size_t BuildHotkeyBindings(const AppConfig& config, const HotkeyOwnership& owner
                   ownership.toggleOverlay);
     AppendBinding(bindings, count, capacity, HOTKEY_ID_BENCHMARK, config.hotkeyBenchmark,
                   ownership.benchmark);
+    AppendBinding(bindings, count, capacity, HOTKEY_ID_SAVE_REPLAY, config.hotkeySaveReplay,
+                  ownership.saveReplay);
+    AppendBinding(bindings, count, capacity, HOTKEY_ID_TOGGLE_REPLAY, config.hotkeyToggleReplay,
+                  ownership.toggleReplay);
     return count;
 }
 

@@ -225,6 +225,9 @@ HotkeyOwnership OwnsEverything() {
     ownership.screenshot = true;
     ownership.audioOnly = true;
     ownership.toggleOverlay = true;
+    ownership.benchmark = true;
+    ownership.saveReplay = true;
+    ownership.toggleReplay = true;
     return ownership;
 }
 

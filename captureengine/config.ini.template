@@ -93,6 +93,40 @@ container=mkv
 ; false (default): exact track lengths; an interrupted mp4/mov cannot be repaired.
 fragmented_mp4=false
 
+[ReplayBuffer]
+; Keeps the last seconds encoded in the background, so a hotkey can save footage
+; you did not record. Nothing reaches the selected output folder until you save.
+; Start buffering as soon as a capture starts.
+auto_start=false
+; Seconds to keep buffered, and the length of a saved clip (5-3600). A longer
+; duration costs RAM or disk space in proportion to the bitrate.
+duration_seconds=30
+; ram keeps the whole buffer in memory and never writes the rolling footage to
+; disk, so it causes no SSD wear; the oldest footage is dropped when the RAM cap
+; is reached.
+; disk writes rolling chunks to buffer_dir instead and needs almost no RAM.
+storage=ram
+; Only for storage=disk. Use another drive or folder if you prefer, for example
+; a secondary HDD or SSD, or a RAM disk. %TEMP%, %LOCALAPPDATA% and other
+; environment variables are expanded, as in output_dir.
+; Empty uses a subfolder of %TEMP%.
+buffer_dir=
+; Where saved replay clips go. Empty uses [Output] output_dir.
+output_dir=
+; RAM safety cap in RAM mode, in MB (64-65536), or auto. At a high bitrate a
+; long duration needs a lot of RAM, and auto stays within a safe share of it.
+; RAM mode trims the oldest footage at the cap instead of spilling to disk.
+max_memory_mb=auto
+; Optional disk cap in disk mode, in MB (256-1048576), or auto, or 0 for none.
+; auto sizes the buffer from duration_seconds and the bitrate, and always keeps
+; 1 GiB of the target drive free.
+max_disk_mb=auto
+; true clears the buffered footage after a clip was saved, so two saves in a row
+; do not contain the same seconds twice.
+clear_after_save=false
+; true resumes buffering after a normal recording ends if it buffered before.
+resume_after_recording=true
+
 [Streaming]
 ; Stream-only mode for YouTube, Twitch, or a custom RTMP service. It is disabled
 ; by default. When enabled, the normal recording hotkey starts/stops the stream;
@@ -429,6 +463,11 @@ screenshot=CTRL+0
 audio_only=CTRL+Minus
 ; Starts a benchmark run, stops an active run, or clears results from overlay.
 benchmark=CTRL+7
+; Saves the last duration_seconds of buffered footage as a clip. It only has
+; something to save while the replay buffer runs: see auto_start and toggle_replay.
+save_replay=CTRL+5
+; Starts or stops replay buffering.
+toggle_replay=CTRL+6
 
 [Benchmark]
 ; Optional start delay in seconds after pressing the benchmark hotkey before recording begins.

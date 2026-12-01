@@ -172,8 +172,12 @@ std::wstring RecordingOutputPrefix(const std::string& profileName, const std::ws
     }
 
     constexpr size_t kMaxPrefixLength = 64;
+    // A suffix this function appends is part of the final name, so it is reserved out of the same budget:
+    // an audio-only or replay prefix must not outgrow the one a recording uses.
     const bool isAudioOnly = (defaultPrefix == L"capture_audio");
-    const size_t allowedLen = isAudioOnly ? (kMaxPrefixLength - 6) : kMaxPrefixLength;
+    const bool isReplay = (defaultPrefix == L"capture_replay");
+    const size_t reservedSuffix = isAudioOnly ? 6 : (isReplay ? 7 : 0);
+    const size_t allowedLen = kMaxPrefixLength - reservedSuffix;
     if (sanitized.size() > allowedLen) {
         const bool splitsSurrogatePair = IS_HIGH_SURROGATE(sanitized[allowedLen - 1]);
         sanitized.resize(allowedLen - static_cast<size_t>(splitsSurrogatePair));
@@ -186,6 +190,8 @@ std::wstring RecordingOutputPrefix(const std::string& profileName, const std::ws
 
     if (isAudioOnly)
         return sanitized + L"_audio";
+    if (isReplay)
+        return sanitized + L"_replay";
 
     return sanitized;
 }
