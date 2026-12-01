@@ -145,32 +145,82 @@ struct CaptureExclusionCallerVerdict {
     bool isThirdPartyOverlay = false;
 };
 
-// Hot-path caller classification: per-thread cached when unload notifications
-// are enabled (`module_address_cache::IsEnabled()`), loader-backed otherwise.
-// Kept intentionally tiny (bool only, no MAX_PATH per slot) so the DLL TLS
-// template stays well below the 16 KiB per-thread ceiling.
-inline const CaptureExclusionCallerVerdict& ClassifyCallerForCaptureExclusion(const void* codeAddress) {
-    thread_local CallerVerdictCache<CaptureExclusionCallerVerdict, 16> s_cache;
-    return GetCallerVerdict(s_cache, codeAddress, [&](CaptureExclusionCallerVerdict& out) {
-        out = {};
-        if (!codeAddress) {
-            return false;
+namespace detail {
+
+struct SharedCaptureExclusionCache {
+    struct Entry {
+        const void* address = nullptr;
+        std::uint64_t unloadGeneration = 0;
+        std::uint64_t overlayListGeneration = 0;
+        CaptureExclusionCallerVerdict verdict{};
+    };
+
+    static constexpr std::size_t kCapacity = 32;
+    SRWLOCK lock = SRWLOCK_INIT;
+    Entry entries[kCapacity] = {};
+    std::size_t next = 0;
+};
+
+inline SharedCaptureExclusionCache& GetCaptureExclusionCache() {
+    static SharedCaptureExclusionCache s_cache;
+    return s_cache;
+}
+
+}  // namespace detail
+
+// Hot-path caller classification: process-wide SRWLOCK-cached when unload
+// notifications are enabled (`module_address_cache::IsEnabled()`), loader-backed
+// otherwise. Uses zero per-thread TLS so capture_hook DLLs stay under the 16 KiB
+// TLS template ceiling.
+inline CaptureExclusionCallerVerdict ClassifyCallerForCaptureExclusion(const void* codeAddress) {
+    CaptureExclusionCallerVerdict resolved{};
+    if (!codeAddress) {
+        return resolved;
+    }
+
+    const bool cacheable = module_address_cache::IsEnabled();
+    const std::uint64_t unloadGen = cacheable ? module_address_cache::UnloadGeneration() : 0;
+    const std::uint64_t listGen = IdentifiedOverlayPathRefreshSequence().load(std::memory_order_acquire);
+
+    auto& cache = detail::GetCaptureExclusionCache();
+    if (cacheable) {
+        AcquireSRWLockShared(&cache.lock);
+        for (const auto& entry : cache.entries) {
+            if (entry.address == codeAddress && entry.unloadGeneration == unloadGen &&
+                entry.overlayListGeneration == listGen) {
+                resolved = entry.verdict;
+                ReleaseSRWLockShared(&cache.lock);
+                return resolved;
+            }
         }
-        char modulePath[MAX_PATH] = {};
-        bool hasPath = false;
-        if (!module_address_cache::Lookup(codeAddress, nullptr, modulePath, sizeof(modulePath), &hasPath)) {
-            return false;
-        }
-        if (hasPath) {
-            out.isThirdPartyOverlay = IsThirdPartyOverlayModuleForCaptureExclusion(modulePath);
-        }
-        return true;
-    });
+        ReleaseSRWLockShared(&cache.lock);
+    }
+
+    char modulePath[MAX_PATH] = {};
+    bool hasPath = false;
+    if (!module_address_cache::Lookup(codeAddress, nullptr, modulePath, sizeof(modulePath), &hasPath)) {
+        return resolved;
+    }
+    if (hasPath) {
+        resolved.isThirdPartyOverlay = IsThirdPartyOverlayModuleForCaptureExclusion(modulePath);
+    }
+
+    if (cacheable) {
+        AcquireSRWLockExclusive(&cache.lock);
+        auto& slot = cache.entries[cache.next];
+        cache.next = (cache.next + 1) % detail::SharedCaptureExclusionCache::kCapacity;
+        slot.address = codeAddress;
+        slot.unloadGeneration = unloadGen;
+        slot.overlayListGeneration = listGen;
+        slot.verdict = resolved;
+        ReleaseSRWLockExclusive(&cache.lock);
+    }
+    return resolved;
 }
 
 inline bool IsThirdPartyOverlayCallerForCaptureExclusion(const void* codeAddress, char* pathOut = nullptr,
                                                          size_t pathOutSize = 0) {
-    const CaptureExclusionCallerVerdict& verdict = ClassifyCallerForCaptureExclusion(codeAddress);
+    const CaptureExclusionCallerVerdict verdict = ClassifyCallerForCaptureExclusion(codeAddress);
     if (pathOut && pathOutSize > 0) {
         pathOut[0] = '\0';
         if (verdict.isThirdPartyOverlay && codeAddress) {
