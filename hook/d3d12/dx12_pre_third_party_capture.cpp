@@ -1,0 +1,557 @@
+#include "dx12_hook_internal.h"
+#include "dx12_hook_ecl_shared.h"
+#include "dx12_pre_third_party_capture.h"
+
+#include <atomic>
+
+#include "common/logging/log_meter.h"
+#include "dx12_overlay_policy/ecl_caller_gate.h"
+#include "execute_dispatch_registry.h"
+#include "hook/pacing/present_release_forecast.h"
+// IsInWrapperPresent(): CE's own swapchain wrapper owns that Present, where the overlay's submission
+// is not the frame's present-time draw (see MaybeCaptureBeforeThirdPartyOverlayECL).
+#include "hook/wrappers/dxgi_swapchain_wrap_internal.h"
+
+// Third-party injected overlay capture exclusion for D3D12 (see
+// dx12_pre_third_party_capture.h for the contract).
+//
+// The interception point is the existing ExecuteCommandLists detour: an overlay
+// submits its own command list inside the Present call, after the application's
+// frame is complete (back buffer in its presented state) and before the overlay's
+// own barriers run. Copying there captures the frame without overlay pixels, and
+// the same submission is the only place a pending screenshot can be serviced
+// before those pixels exist.
+//
+// One injection order qualifies. With CE's Present view above the foreign chain its
+// ProcessFrame already ran before the overlay drew, so a copy here would duplicate
+// the Present site's overlay-free one; the trigger refuses that order (and CE's own
+// swapchain wrapper's Present with it). Below the chain every foreign overlay draws
+// before CE's DetourPresent for the frame, so ProcessFrame's exit is after all of
+// them and before the next frame's overlays - which is what makes the per-frame
+// marks and their reset correct.
+//
+// Under frame generation the overlay's submission and its own present callback can
+// interleave CE's work; every such route keeps its proven capture ordering and is
+// refused here (a refused trigger costs the exclusion, never a frame: the Present
+// site falls back to its normal capture).
+namespace ce::dx12_pre_third_party_capture {
+namespace {
+
+// Process-lifetime state: the present thread updates the active output and the
+// overlay submits read it.
+TrackingState g_tracking;
+// A capture or screenshot this module started can reach the queue's virtual
+// ExecuteCommandLists again through a helper. The thread-local depth keeps that
+// re-entrant submission out of the trigger (ScopedCEOverlayECLSubmission covers
+// the same case for CE's other routes).
+thread_local int g_insidePreThirdPartyCaptureDepth = 0;
+
+// Whether the published configuration asks for overlay exclusion at all. Written
+// once per ProcessFrame from the code that reads OverlayConfig, read first by the
+// ExecuteCommandLists detour: with the default (both flags `true`) the detour stops
+// on this single relaxed load and never touches shared memory, a screenshot request
+// or the configuration.
+std::atomic<bool> g_ExclusionConfigured{false};
+// Published by the Present site's focus-loss hold decision (NoteFocusLossBackbufferWorkHeld):
+// sharpen, the capture copy and the screenshot stay off the back buffer while CE holds its
+// backbuffer work, and they stay off it for an overlay's own submission too.
+std::atomic<bool> g_FocusLossBackbufferWorkHeld{false};
+
+// Destroyed swapchains, by address. The active output is tracked by identity only, so
+// nothing keeps a chain alive; without this callback a chain the application released
+// without a ResizeBuffers would leave an address that AcquireActiveSwapChain could
+// AddRef after DXGI freed it. The callback only clears the record, never a pointer.
+//
+// IID_ID3DDestructionNotifier as d3dcommon.h declares it ({A06EB39A-50DA-425B-8C31-4EECD6C270F3},
+// `MIDL_INTERFACE("a06eb39a-50da-425b-8c31-4eecd6c270f3")`): any other value silently fails the QI.
+// The interface is re-declared here instead of using `__uuidof(ID3DDestructionNotifier)` because the
+// 10.0.19041 SDK's d3dcommon.h does not declare it at all, and the ABI below is the whole contract.
+constexpr GUID kDestructionNotifierGuid = {
+    0xa06eb39a, 0x50da, 0x425b, {0x8c, 0x31, 0x4e, 0xec, 0xd6, 0xc2, 0x70, 0xf3}};
+
+struct ID3DDestructionNotifierLocal : public IUnknown {
+    virtual HRESULT STDMETHODCALLTYPE RegisterDestructionCallback(void* callback, void* context,
+                                                                 UINT* cookie) = 0;
+    virtual HRESULT STDMETHODCALLTYPE UnregisterDestructionCallback(UINT cookie) = 0;
+};
+
+void WINAPI OnActiveSwapChainDestroyed(void* context) {
+    if (!context)
+        return;
+    // The identity form: DXGI has already dropped the registration, and this chain is on its way out,
+    // so the record goes without a QueryInterface against it.
+    ClearActiveSwapChain(static_cast<IDXGISwapChain*>(context));
+}
+
+// Removes the active chain's destruction callback before its record is dropped. Only called where the
+// caller guarantees the chain is still alive - the resize clear and the hook's own shutdown - never
+// from the destruction callback itself (DXGI has already dropped that registration and the address is
+// on its way out) and never on a replaced chain's address, whose liveness this module cannot prove.
+//
+// The cookie is taken from the tracking state under its lock and everything that can re-enter DXGI
+// (the QueryInterface, the unregister and the Release) runs after it is released: DXGI may dispatch
+// into this module or drop a reference, and doing that while holding the state's mutex would deadlock.
+void UnregisterActiveSwapChainWitness() {
+    const void* chain = g_tracking.ActiveSwapChain();
+    uint32_t cookie = 0;
+    if (!chain || !g_tracking.TakeDestructionCookie(chain, &cookie))
+        return;
+    auto* const swapChain = static_cast<IDXGISwapChain*>(const_cast<void*>(chain));
+    ID3DDestructionNotifierLocal* notifier = nullptr;
+    if (FAILED(swapChain->QueryInterface(kDestructionNotifierGuid, reinterpret_cast<void**>(&notifier))) || !notifier)
+        return;
+    notifier->UnregisterDestructionCallback(cookie);
+    notifier->Release();
+}
+
+// Registers the destruction witness on a chain recorded for the first time. A chain
+// whose witness cannot be registered is never AddRef'd: the exclusion is given up for
+// it, and the Present site's normal capture keeps working.
+void WatchActiveSwapChainDestruction(IDXGISwapChain* swapChain) {
+    ID3DDestructionNotifierLocal* notifier = nullptr;
+    if (FAILED(swapChain->QueryInterface(kDestructionNotifierGuid, reinterpret_cast<void**>(&notifier))) || !notifier) {
+        static ce::log_meter::ChangeGate unwitnessed;
+        if (unwitnessed.Observe(ce::log_meter::FieldKey(swapChain))) {
+            HookLog("DX12: Third-party capture exclusion cannot watch swapchain %p destruction - exclusion withheld "
+                    "for it, the Present site keeps capturing",
+                    swapChain);
+        }
+        return;
+    }
+    UINT cookie = 0;
+    const HRESULT hr = notifier->RegisterDestructionCallback(reinterpret_cast<void*>(&OnActiveSwapChainDestroyed),
+                                                            swapChain, &cookie);
+    notifier->Release();
+    // DXGI hands out a non-zero handle; a zero one could never be told apart from "no registration"
+    // and must never be unregistered, so the chain is left unwatched (and never AddRef'd).
+    if (FAILED(hr) || cookie == 0)
+        return;
+    // The handle is kept with the record: without it the registration could never be removed, and a
+    // hook DLL unloaded while this chain is still alive would leave DXGI calling freed code.
+    g_tracking.MarkActiveSwapChainWatched(swapChain, static_cast<uint32_t>(cookie));
+}
+
+using CreateCommandListFn = HRESULT(STDMETHODCALLTYPE*)(ID3D12Device*, UINT, D3D12_COMMAND_LIST_TYPE,
+                                                        ID3D12CommandAllocator*, ID3D12PipelineState*, REFIID, void**);
+
+// ID3D12Device: IUnknown[0..2], ID3D12Object[3..6], then GetNodeCount=7,
+// CreateCommandQueue=8, CreateCommandAllocator=9, CreateGraphicsPipelineState=10,
+// CreateComputePipelineState=11, CreateCommandList=12.
+constexpr size_t kCreateCommandListSlot = 12;
+
+HRESULT STDMETHODCALLTYPE DetourCreateCommandList(ID3D12Device* device, UINT nodeMask, D3D12_COMMAND_LIST_TYPE type,
+                                                  ID3D12CommandAllocator* allocator, ID3D12PipelineState* initialState,
+                                                  REFIID riid, void** commandList);
+
+ce::dx12::ExecuteDispatchRegistry<CreateCommandListFn>& CommandListHookRegistry() {
+    // NOLINTNEXTLINE(bugprone-throwing-static-initialization) - process-lifetime synchronization before any hook call.
+    static ce::dx12::ExecuteDispatchRegistry<CreateCommandListFn> registry;
+    return registry;
+}
+
+ce::log_meter::ChangeGate& CommandListInstallGate() {
+    static ce::log_meter::ChangeGate gate;
+    return gate;
+}
+
+// Whether CE holds this queue's live entry, so an overlay immediate caller is that
+// overlay's own submission rather than the application's forwarded call.
+bool QueueEntryIsOwnDetour(ID3D12CommandQueue* queue) {
+    void** const queueVtable = queue ? *reinterpret_cast<void***>(queue) : nullptr;
+    if (!queueVtable)
+        return false;
+    const void* const entry = std::atomic_ref<void*>(queueVtable[10]).load(std::memory_order_acquire);
+    return ce::dx12_overlay_policy::IsOverlayOwnedEclSubmission(true, entry,
+                                                                reinterpret_cast<const void*>(&DetourExecuteCommandLists));
+}
+
+// Takes a reference on the swapchain the present frames go through, or nothing. The
+// reference is only ever taken on the exact recorded connection, and only while its
+// destruction is watched (see WatchActiveSwapChainDestruction).
+IDXGISwapChain* AcquireActiveSwapChain(ID3D12CommandQueue* queue) {
+    return g_tracking.AcquireActiveSwapChainForQueue<IDXGISwapChain>(queue);
+}
+
+// `capture_include_overlay` / `screenshot_include_overlay` against the exclusion, decided where the
+// clean copy is taken.
+//
+// CE's own overlay is drawn onto the back buffer by this same Present, after this copy. The frame this
+// call takes therefore cannot carry CE's overlay without also carrying the third-party overlay that
+// has not drawn yet, and the capture path reads the back buffer straight into the shared texture (no
+// offscreen render target), so honoring the flag here would take an extra full-frame copy plus a
+// second overlay draw. The exclusion wins, and the operator gets one line per chain and kind saying
+// why the recording has no CE overlay - otherwise the setting looks silently broken.
+void LogOverlayIncludedCaptureSuperseded(IDXGISwapChain* swapChain, const OverlayConfig& cfg, bool videoCaptured,
+                                         bool screenshotServiced) {
+    // Without the overlay on screen it is not part of the frame either: the configuration is exactly
+    // what the operator asked for and there is nothing to explain.
+    if (!cfg.showOverlay)
+        return;
+    if (videoCaptured && cfg.captureIncludeOverlay) {
+        static ce::log_meter::ChangeGate gate;
+        const auto verdict = gate.Observe(ce::log_meter::FieldKey(swapChain, static_cast<uint64_t>('v')));
+        if (verdict) {
+            HookLogImportant(
+                "DX12: capture_include_overlay is not applied to this recording (sc=%p) - a third-party overlay "
+                "submits before CE's Present on this chain, so the frame was recorded from the clean pre-third-party "
+                "copy without CE's overlay; set capture_include_third_party_overlays=true to record both%s",
+                swapChain, ce::log_meter::SuppressedNote(verdict.suppressed).c_str());
+        }
+    }
+    if (screenshotServiced && cfg.screenshotIncludeOverlay) {
+        static ce::log_meter::ChangeGate gate;
+        const auto verdict = gate.Observe(ce::log_meter::FieldKey(swapChain, static_cast<uint64_t>('s')));
+        if (verdict) {
+            HookLogImportant(
+                "DX12: screenshot_include_overlay is not applied to this screenshot (sc=%p) - a third-party overlay "
+                "submits before CE's Present on this chain, so the request was serviced from the clean "
+                "pre-third-party copy without CE's overlay; set screenshot_include_third_party_overlays=true to "
+                "capture both%s",
+                swapChain, ce::log_meter::SuppressedNote(verdict.suppressed).c_str());
+        }
+    }
+}
+
+void LogPreThirdPartyCapture(const char* what, IDXGISwapChain* swapChain, ID3D12CommandQueue* queue,
+                             const ce::third_party_capture::FrameCaptureState& frame, const char* modulePath) {
+    static ce::log_meter::ChangeGate gate;
+    const auto verdict = gate.Observe(ce::log_meter::FieldKey(swapChain, static_cast<uint64_t>(what[0])));
+    if (!verdict)
+        return;
+    HookLogImportant(
+        "DX12: Captured before third-party overlay %s (%s) - sc=%p queue=%p video=%d screenshot=%d req=%llu "
+        "postProcess=%d%s",
+        modulePath[0] ? modulePath : "unknown", what, swapChain, queue, frame.preThirdPartyVideoCaptured ? 1 : 0,
+        frame.preThirdPartyScreenshotCaptured ? 1 : 0,
+        static_cast<unsigned long long>(frame.preThirdPartyScreenshotRequestId),
+        frame.preThirdPartyPostProcessApplied ? 1 : 0,
+        ce::log_meter::SuppressedNote(verdict.suppressed).c_str());
+}
+
+}  // namespace
+
+void NoteActiveSwapChain(IDXGISwapChain* swapChain, ID3D12CommandQueue* queue) {
+    if (!swapChain || !queue)
+        return;
+    // The Present thread is recorded here, unconditionally and on every Present: the trigger compares
+    // against it to keep a third-party overlay's own render thread out of the frame's present-time
+    // window, and the Present site's own provenance is only published for an application source
+    // Present (dx12_hook_process_session_stage2b_queue_selection.cpp), so it is not enough on its own.
+    // A chain seen for the first time is the only one that needs a destruction witness: the QI and
+    // the registration are per-chain, not per-frame.
+    if (g_tracking.NoteActiveSwapChain(swapChain, queue, GetCurrentThreadId())) {
+        WatchActiveSwapChainDestruction(swapChain);
+    }
+}
+
+void NoteExclusionConfigured(bool exclusionRequested) {
+    g_ExclusionConfigured.store(exclusionRequested, std::memory_order_relaxed);
+}
+
+void NoteFocusLossBackbufferWorkHeld(bool held) {
+    g_FocusLossBackbufferWorkHeld.store(held, std::memory_order_relaxed);
+}
+
+void ClearActiveSwapChain(IDXGISwapChain* swapChain) {
+    // A chain calling back with its own identity is on its way out: DXGI already dropped the
+    // registration and the address must not be touched again. The no-argument form is the
+    // caller-driven clear (a resize, a shutdown) for a chain that is still alive, and its witness has
+    // to come off first - otherwise unloading this hook while that chain lives would leave DXGI
+    // calling freed code.
+    if (!swapChain)
+        UnregisterActiveSwapChainWitness();
+    if (!g_tracking.ClearActiveSwapChain(swapChain))
+        return;
+    static ce::log_meter::ChangeGate gate;
+    if (gate.Observe(ce::log_meter::FieldKey(swapChain))) {
+        HookLog("DX12: Third-party capture exclusion forgot the active swapchain (sc=%p lists=%zu)", swapChain,
+                g_tracking.TrackedOverlayCommandLists());
+    }
+}
+
+void Shutdown() {
+    // The hook is going dormant, not the application: the chain it watched is still alive and still
+    // holds this module's destruction callback. Removing it is the last chance to do so - a
+    // registration left behind would call into this module's code after it is unloaded.
+    UnregisterActiveSwapChainWitness();
+    const size_t trackedLists = g_tracking.TrackedOverlayCommandLists();
+    g_tracking.ClearAll();
+    HookLog("DX12: Third-party capture exclusion shut down (forgot the output and %zu overlay command list(s))",
+            trackedLists);
+}
+
+void ClearDeviceState() {
+    // A device reset/recreate or a device change: its swapchain is gone with it, so nothing here may
+    // QueryInterface that address. The registration dies with the chain (see Shutdown for the case
+    // where the chain is still alive).
+    const size_t trackedLists = g_tracking.TrackedOverlayCommandLists();
+    g_tracking.ClearAll();
+    HookLog("DX12: Third-party capture exclusion forgot the device's output and %zu overlay command list(s)",
+            trackedLists);
+}
+
+void NoteThirdPartyOverlayCommandListCreated(ID3D12CommandList* list) {
+    g_tracking.NoteOverlayCommandList(list);
+}
+
+void ForgetThirdPartyOverlayCommandList(ID3D12CommandList* list) {
+    if (!g_tracking.ForgetOverlayCommandList(list))
+        return;
+    static ce::log_meter::ChangeGate gate;
+    if (gate.Observe(ce::log_meter::FieldKey(list))) {
+        HookLog("DX12: Third-party capture exclusion forgot reused command-list address %p (lists=%zu)", list,
+                g_tracking.TrackedOverlayCommandLists());
+    }
+}
+
+bool IsThirdPartyOverlayCommandListBatch(UINT numLists, ID3D12CommandList* const* lists) {
+    return g_tracking.IsOverlayCommandListBatch(reinterpret_cast<const void* const*>(lists), numLists);
+}
+
+ce::third_party_capture::FrameCaptureState ConsumeFrameCaptureStateForPresent() {
+    // Consumed once and cleared for the next Present in the same step: what an overlay recorded for
+    // this Present can never be read by another one, and the Present's capture decision is closed.
+    return g_tracking.ConsumeFrameState();
+}
+
+void ResetFrameCaptureStateForPresent() {
+    g_tracking.ResetFrameState();
+}
+
+void NotePresentFrameVideoCaptured() {
+    g_tracking.NoteVideoCaptured();
+}
+
+void MaybeCaptureBeforeThirdPartyOverlayECL(ID3D12CommandQueue* queue, UINT numLists,
+                                            ID3D12CommandList* const* lists, ExecuteCommandListsPtr originalEcl,
+                                            const void* returnAddress, bool isOverlayOwnedEcl) {
+    // Zero-overhead fast path: with both configuration flags at their defaults (no exclusion
+    // requested) this is the entire cost - one relaxed load, taken before shared memory, the
+    // pending screenshot request or the configuration are touched. ProcessFrame publishes the
+    // latch from the one place that reads OverlayConfig.
+    if (!g_ExclusionConfigured.load(std::memory_order_relaxed))
+        return;
+    IPCClient* const ipc = g_IPC;
+    if (!ipc || !queue || !originalEcl)
+        return;
+    SharedMemoryLayout* const shm = ipc->GetSharedMem();
+    if (!shm)
+        return;
+    const bool isRecording = ipc->IsRecording();
+    const uint64_t pendingScreenshotRequestId = GetPendingScreenshotRequestId(shm);
+    if (!isRecording && pendingScreenshotRequestId == 0)
+        return;
+    const OverlayConfig cfg = GetActiveDX12OverlayConfig(shm);
+    const ce::third_party_capture::CaptureExclusionDemand demand = ce::third_party_capture::EvaluateDemand(
+        isRecording, shm->runtimeState.IsInjectVideoCaptureRequested(), cfg.captureIncludeThirdPartyOverlays,
+        pendingScreenshotRequestId != 0, cfg.screenshotIncludeThirdPartyOverlays);
+    if (!demand.AnyNeeded())
+        return;
+
+    // Frame generation runtimes that own the final output capture it themselves,
+    // in the same present call but before any overlay draws (no-callback FSR, an FFX
+    // frame the topmost route owns, Streamline's PostSL route, a runtime-owned
+    // swapchain). Capturing again here would duplicate their work in an order their
+    // pacing depends on.
+    const bool runtimeOwnsFinalOutput = DX12_IsNativeFSRInternalNoCallbackCompositionActive() ||
+                                       DX12_IsFFXComposingFrameOwnedByTopmost() ||
+                                       DX12_ShouldUseStreamlineFinalOutputCapture() ||
+                                       g_PostSLLifecycle.RouteActive() || dx12_hook_g_FGRuntimeOwnsSwapchain;
+    ce::dx12_pre_third_party_capture::SubmitInspectionInputs inputs;
+    inputs.demandNeeded = demand.AnyNeeded();
+    inputs.shuttingDown = HookIsShuttingDown();
+    inputs.deviceRemoved = dx12_hook_g_DeviceRemoved.load(std::memory_order_relaxed);
+    inputs.insideOwnOverlayEcl = dx12_hook_s_insideCEOverlayECLDepth > 0 || g_insidePreThirdPartyCaptureDepth > 0;
+    inputs.insidePostSlOverlayEcl = dx12_hook_s_insidePostSLOverlayECL;
+    inputs.runtimeOwnsFinalOutput = runtimeOwnsFinalOutput;
+    // The Present site's own GPU holds apply here unchanged: the sharpen pass, the
+    // capture copy and the screenshot all touch the same back buffer CE keeps off the
+    // swapchain while the focus-loss hold is up.
+    inputs.gpuWorkHeldForFocusLoss = g_FocusLossBackbufferWorkHeld.load(std::memory_order_relaxed);
+    // One injection order only: below the foreign chain the overlay draws before CE's
+    // DetourPresent, so this copy is the frame's only one. Above it - and inside CE's
+    // own wrapper Present - ProcessFrame already captured before the overlay drew.
+    inputs.belowForeignPresentChain = DXGIShared::IsPresentInterceptedBelowForeignChain();
+    inputs.inWrapperPresent = IsInWrapperPresent();
+    // The overlay's draw belongs to the frame the game already submitted, on the
+    // presenting thread: a worker thread, or a submission before the game's frame,
+    // presents nothing and must not be turned into a present-time window.
+    //
+    // The thread comes from the recorded connection, which NoteActiveSwapChain stamps on every
+    // Present. It fails closed: a chain whose Present thread was never recorded, and a caller without
+    // a thread, never match, so a third-party overlay's own render thread can never fire a mid-frame
+    // transition on a back buffer that is not in its PRESENT state.
+    inputs.onPresentThread = g_tracking.MatchesPresentingThread(GetCurrentThreadId());
+    inputs.gameFrameSubmitted = dx12_hook_g_CommandListsExecutedThisFrame.load(std::memory_order_relaxed) > 0;
+    inputs.presentCaptureCommitted = g_tracking.PresentCaptureCommitted();
+    inputs.activeOutputMatchesQueue = g_tracking.IsActiveOutputQueue(queue);
+    if (!ShouldInspectSubmitForPreThirdPartyCapture(inputs))
+        return;
+    // Last, and only once every cheap gate passed: the swapchain's own separate-GPU-work
+    // latch, which the overlay draw chain consults before it queues anything.
+    inputs.separateGpuWorkBlocked = ShouldSkipSeparateOverlayGpuWorkForCurrentSwapchain(nullptr);
+    if (!ShouldInspectSubmitForPreThirdPartyCapture(inputs))
+        return;
+
+    // The caller classification is the expensive step of the gate, so it runs only here: the
+    // submitted lists were created by an overlay module, or the overlay is the immediate caller of a
+    // queue CE owns the entry of (its own submission, not the application's forwarded call).
+    char callerModulePath[MAX_PATH] = {};
+    const bool immediateOverlayCaller =
+        ce::overlay_compat::IsThirdPartyOverlayCallerForCaptureExclusion(returnAddress, callerModulePath,
+                                                                        sizeof(callerModulePath));
+    const bool overlayListBatch = IsThirdPartyOverlayCommandListBatch(numLists, lists);
+    const bool overlayOwnedSubmit = immediateOverlayCaller && (isOverlayOwnedEcl || QueueEntryIsOwnDetour(queue));
+    const bool callerIsThirdPartyOverlay = overlayListBatch || overlayOwnedSubmit;
+
+    const ce::third_party_capture::FrameCaptureState frame = g_tracking.FrameState();
+    const ce::third_party_capture::PreOverlayTriggerPlan plan = ce::third_party_capture::PlanPreOverlayTrigger(
+        demand, frame, pendingScreenshotRequestId, callerIsThirdPartyOverlay, inputs.insideOwnOverlayEcl,
+        inputs.shuttingDown);
+    if (!plan.AnyWork())
+        return;
+
+    // A reference only while this call uses it: a resize or device reset cannot
+    // free the chain under the capture, and nothing this module holds extends the
+    // application's or a runtime's own reference count.
+    IDXGISwapChain* const swapChain = AcquireActiveSwapChain(queue);
+    if (!swapChain)
+        return;
+    auto swapChainGuard = ce::make_scope_guard([&]() { swapChain->Release(); });
+
+    ScopedCEOverlayECLSubmission submission("pre-third-party overlay capture");
+    ++g_insidePreThirdPartyCaptureDepth;
+    auto depthGuard = ce::make_scope_guard([&]() { --g_insidePreThirdPartyCaptureDepth; });
+
+    // Marked before the first submission: a second overlay in the same frame must
+    // not copy (or post-process) the frame again.
+    g_tracking.NoteThirdPartyOverlayObserved();
+
+    if (plan.triggerPostProcessBeforeCapture) {
+        // The pass reads and restores the presented state, which is exactly where
+        // this interception point sits.
+        const ce::post_process_route::PassResult result =
+            SharpenDX12PresentedFrame(swapChain, queue, false, 0);
+        if (result == ce::post_process_route::PassResult::Applied ||
+            result == ce::post_process_route::PassResult::AlreadyApplied) {
+            g_tracking.NotePostProcessApplied();
+        }
+    }
+
+    bool videoCaptured = false;
+    if (plan.triggerVideoCapture) {
+        // One cadence decision per frame: when this call takes it, the Present site
+        // sees the frame already captured and does not ask again. A skipped cadence
+        // still marks the frame captured - the Present site must not copy the
+        // overlay's pixels a few instructions later.
+        const bool cadenceSkip = ShouldSkipCaptureForTargetCadence(shm, "DX12");
+        bool captured = false;
+        if (!cadenceSkip) {
+            // Before the limiter's pre-present wait, so the frame carries the
+            // present it reaches; the same stamp source the Present site uses.
+            ce::present_release_forecast::ScopedPreLimiterCapture preLimiterCapture;
+            captured = PublishDX12CapturedFrame(swapChain, shm, queue, false, 0, nullptr, originalEcl);
+        }
+        if (cadenceSkip || captured) {
+            g_tracking.NoteVideoCaptured();
+        }
+        // A skipped cadence copied nothing from the back buffer: only a real copy is the clean frame
+        // that replaces the overlay-included one the configuration asked for.
+        videoCaptured = captured;
+    }
+
+    if (plan.triggerScreenshot) {
+        CaptureRequestedDX12Screenshot(swapChain, shm, pendingScreenshotRequestId, queue);
+        g_tracking.NoteScreenshotCaptured(pendingScreenshotRequestId);
+    }
+
+    // What this call took is what the Present site will not copy, so the precedence question
+    // (CE's own overlay versus the exclusion) is settled here, once per chain and kind.
+    LogOverlayIncludedCaptureSuperseded(swapChain, cfg, videoCaptured, plan.triggerScreenshot);
+
+    LogPreThirdPartyCapture(overlayListBatch ? "module-created command list" : "overlay-owned submission", swapChain,
+                            queue, g_tracking.FrameState(), callerModulePath);
+}
+
+void InstallDeviceCommandListTracking(ID3D12Device* device) {
+    void** const vtable = device ? *reinterpret_cast<void***>(device) : nullptr;
+    if (!vtable)
+        return;
+    const CreateCommandListFn current = reinterpret_cast<CreateCommandListFn>(
+        std::atomic_ref<void*>(vtable[kCreateCommandListSlot]).load(std::memory_order_acquire));
+    if (!current)
+        return;
+    const auto captured = CommandListHookRegistry().Install(
+        vtable, current, &DetourCreateCommandList, [&](CreateCommandListFn* original) {
+            return VTableHook::Create(static_cast<void*>(&vtable[kCreateCommandListSlot]),
+                                      reinterpret_cast<void*>(&DetourCreateCommandList),
+                                      reinterpret_cast<void**>(original)) == VTableHook::Success;
+        });
+    using Result = ce::dx12::ExecuteDispatchRegistry<CreateCommandListFn>::InstallResult;
+    if (captured.result == Result::kCaptured) {
+        HookLogImportant("DX12: Third-party overlay command-list tracking hooked CreateCommandList for device=%p vtable=%p",
+                         device, vtable);
+        return;
+    }
+    const auto verdict = CommandListInstallGate().Observe(
+        ce::log_meter::FieldKey(vtable, static_cast<uint64_t>(captured.result)));
+    if (verdict) {
+        HookLog("DX12: Third-party overlay command-list tracking capture=%d device=%p vtable=%p%s",
+                static_cast<int>(captured.result), device, vtable,
+                ce::log_meter::SuppressedNote(verdict.suppressed).c_str());
+    }
+}
+
+namespace {
+
+HRESULT STDMETHODCALLTYPE DetourCreateCommandList(ID3D12Device* device, UINT nodeMask, D3D12_COMMAND_LIST_TYPE type,
+                                                  ID3D12CommandAllocator* allocator, ID3D12PipelineState* initialState,
+                                                  REFIID riid, void** commandList) {
+    const void* const returnAddress = CE_RETURN_ADDRESS();
+    void** const vtable = device ? *reinterpret_cast<void***>(device) : nullptr;
+    CreateCommandListFn target = nullptr;
+    if (vtable) {
+        target = CommandListHookRegistry().ResolveInterception(
+            vtable, &DetourCreateCommandList,
+            [&] {
+                void* original = nullptr;
+                VTableHook::GetOriginal(static_cast<void*>(&vtable[kCreateCommandListSlot]),
+                                        reinterpret_cast<void*>(&DetourCreateCommandList), &original);
+                return reinterpret_cast<CreateCommandListFn>(original);
+            },
+            [&] {
+                return reinterpret_cast<CreateCommandListFn>(
+                    std::atomic_ref<void*>(vtable[kCreateCommandListSlot]).load(std::memory_order_acquire));
+            });
+    }
+    if (!target) {
+        static ce::log_meter::ChangeGate missing;
+        if (missing.Observe(ce::log_meter::FieldKey(device, vtable))) {
+            HookLogImportant("DX12: CreateCommandList forward refused - no exact predecessor (device=%p vtable=%p)",
+                             device, vtable);
+        }
+        return E_FAIL;
+    }
+    const HRESULT hr = target(device, nodeMask, type, allocator, initialState, riid, commandList);
+    // Deliberately not gated on g_ExclusionConfigured: CreateCommandList runs when a list is created,
+    // which is init, a resize or a resource rebuild - never the per-frame path - and an overlay may
+    // create its list long before (or long after) a recording turns the exclusion on, while
+    // config.ini can be reloaded mid-session. Classifying here keeps that window covered at no
+    // per-frame cost.
+    if (SUCCEEDED(hr) && commandList && *commandList) {
+        auto* const created = static_cast<ID3D12CommandList*>(*commandList);
+        if (ce::overlay_compat::IsThirdPartyOverlayCallerForCaptureExclusion(returnAddress)) {
+            NoteThirdPartyOverlayCommandListCreated(created);
+        } else {
+            // A caller that is not an overlay module created a list at this address: whatever was
+            // recorded there belonged to an object that is gone, and keeping it would turn the game's
+            // own submission into an overlay batch.
+            ForgetThirdPartyOverlayCommandList(created);
+        }
+    }
+    return hr;
+}
+
+}  // namespace
+
+}  // namespace ce::dx12_pre_third_party_capture

@@ -96,6 +96,11 @@ private:
     bool holdFocusLossBackbufferWork = false;
     SharedMemoryLayout* captureShm;
     OverlayConfig captureOverlayCfg;
+    // What third-party overlay capture exclusion recorded for this Present: an overlay's own
+    // ExecuteCommandLists submission before the present may already have copied (and filtered) the
+    // frame while the back buffer still held only the application's pixels. Taken once, where the
+    // presenting output is resolved (dx12_pre_third_party_capture.cpp).
+    ce::third_party_capture::FrameCaptureState thirdPartyFrameState{};
     bool captureWantsOverlay;
     bool captureUsePostSL;
     bool captureAfterOverlay = false;

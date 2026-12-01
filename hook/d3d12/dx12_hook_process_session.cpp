@@ -33,6 +33,16 @@ void ProcessFrame(IDXGISwapChain* pSwapChain, bool processCapture, bool applicat
 void FrameProcessSession::Run() {
     auto metricsCompletion = ce::make_scope_guard([&] { if (metricsGuardArmed) LogFrameMetrics(); });
     auto postProcessLedger = ce::make_scope_guard([&] { NotePostProcessOutcome(); });
+    // One Present is one frame for third-party capture exclusion (dx12_pre_third_party_capture.cpp).
+    // The trigger only runs with CE intercepted below the foreign overlay chain, where every foreign
+    // overlay draws before this ProcessFrame for the frame and none after it: this exit is therefore
+    // after all of them and before the next frame's overlays. The state was already consumed and
+    // closed once the presenting output was resolved; this clears it again for the early returns that
+    // never got there, so no Present inherits another one's marks.
+    auto thirdPartyCaptureGuard = ce::make_scope_guard([&] {
+        ce::dx12_pre_third_party_capture::ResetFrameCaptureStateForPresent();
+        thirdPartyFrameState.Reset();
+    });
     ProcessFrameFlow flow = ProcessFrameFlow::kContinue;
     flow = PrepareFrame();
     if (flow == ProcessFrameFlow::kReturn) {
@@ -42,6 +52,12 @@ void FrameProcessSession::Run() {
     if (flow == ProcessFrameFlow::kReturn) {
         return;
     }
+    // Swapchain and queue are both resolved: this is the output an overlay's own submission may
+    // arrive on, and the state it accumulated since the previous Present. Consuming clears the
+    // module's copy in the same step, so this Present's overlay marks can never reach another one
+    // and a submission seen after this point is refused rather than copying the frame twice.
+    ce::dx12_pre_third_party_capture::NoteActiveSwapChain(pSwapChain, gameQueue);
+    thirdPartyFrameState = ce::dx12_pre_third_party_capture::ConsumeFrameCaptureStateForPresent();
     // This renderer owns an independent backbuffer/queue/completion contract. Run it before InitOverlayBackend: once the
     // transition cooldown reaches zero, InitOverlayBackend skips normal-backend initialization while runtime-owned FSR
     // presentation is active (the frame continues only for capture). The route must not depend on anything InitOverlayBackend

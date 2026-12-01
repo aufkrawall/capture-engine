@@ -58,6 +58,8 @@ DX12RetiredQueueBinding DX12_AdoptCommandQueue(ID3D12CommandQueue* queue, bool f
     if (deviceChanged) {
         retired.device.attach(g_Device.exchange(incomingDevice.release(), std::memory_order_acq_rel));
         dx12_hook_g_DeviceRemoved.store(false, std::memory_order_release);
+        // The previous device's swapchain and the command lists an overlay created on it are gone.
+        ce::dx12_pre_third_party_capture::ClearDeviceState();
         DXGIShared::g_SharedState.deviceRemovedFatal.store(false, std::memory_order_release);
         g_RenderWatchdog.SetForceMonitor(false);
         dx12_hook_g_LastSuccessfulPostSLSwapchain.store(nullptr, std::memory_order_release);

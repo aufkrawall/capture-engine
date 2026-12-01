@@ -746,6 +746,12 @@ skip_command_queue_registration:
 
 
     if (original) {
+        // Third-party overlay capture exclusion runs before this submission reaches the GPU: an injected
+        // overlay's own command list is the last chance to copy the frame (and service a pending screenshot)
+        // while the back buffer still holds only the application's pixels. A status-quo process stops at the
+        // demand check inside; see dx12_pre_third_party_capture.cpp.
+        ce::dx12_pre_third_party_capture::MaybeCaptureBeforeThirdPartyOverlayECL(
+            pThis, NumCommandLists, ppCommandLists, original, CE_RETURN_ADDRESS(), callerFromThirdPartyOverlay);
         const bool streamlineUiObservers = !ce::fg_cost_probe::Active(ce::fg_cost_probe::kEclStreamlineUiHooksOff);
         // Arm coverage before entering a wrapped queue. Its ExecuteCommandLists implementation may
         // synchronously re-enter Present; the PostSL consumer accounts the official-UI route only

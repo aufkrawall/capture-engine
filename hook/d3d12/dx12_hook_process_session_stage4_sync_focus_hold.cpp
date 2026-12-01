@@ -305,6 +305,11 @@ ProcessFrameFlow FrameProcessSession::InitOverlaySyncAndFocusHold() {
     }
     captureShm = g_IPC ? g_IPC->GetSharedMem() : nullptr;
     captureOverlayCfg = GetActiveDX12OverlayConfig(captureShm);
+    // Third-party overlay capture exclusion: one relaxed store per frame replaces the
+    // ExecuteCommandLists detour's shared-memory, screenshot-request and configuration reads while
+    // the published configuration asks for no exclusion (dx12_pre_third_party_capture.cpp).
+    ce::dx12_pre_third_party_capture::NoteExclusionConfigured(
+        !captureOverlayCfg.captureIncludeThirdPartyOverlays || !captureOverlayCfg.screenshotIncludeThirdPartyOverlays);
     captureWantsOverlay = captureOverlayCfg.showOverlay && captureOverlayCfg.captureIncludeOverlay;
     // Once PostSL has proved the final Streamline route, both overlay variants
     // are captured there so generated outputs are preserved. During a suspended
@@ -556,4 +561,8 @@ void FrameProcessSession::UpdateFocusLossHoldState() {
                                                        std::memory_order_release);
     }
     holdFocusLossBackbufferWork = pendingFocusLossBackbufferWorkHold || focusLossBackgroundBackbufferHold;
+    // Published for the one route that touches the back buffer outside this ProcessFrame: a
+    // third-party overlay's own ExecuteCommandLists submission must refuse the same sharpen, capture
+    // and screenshot GPU work this Present site refuses (dx12_pre_third_party_capture.cpp).
+    ce::dx12_pre_third_party_capture::NoteFocusLossBackbufferWorkHeld(holdFocusLossBackbufferWork);
 }

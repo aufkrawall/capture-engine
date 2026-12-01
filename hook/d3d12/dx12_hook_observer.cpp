@@ -5,6 +5,10 @@ OverlayConfig GetActiveDX12OverlayConfig(SharedMemoryLayout* shm) {
 OverlayConfig cfg{};
 cfg.captureIncludeOverlay = true;
 cfg.screenshotIncludeOverlay = true;
+// Absent a published configuration the third-party overlay exclusion stays off, as in the
+// published defaults: a value-initialized config would otherwise request it by accident.
+cfg.captureIncludeThirdPartyOverlays = true;
+cfg.screenshotIncludeThirdPartyOverlays = true;
 if (shm) {
     cfg = shm->ReadOverlayConfig();
 }

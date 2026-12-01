@@ -368,6 +368,11 @@ void DX12Hook::Shutdown() {
     g_PostSLLifecycle.InvalidateGeneration();
     LogOverlayCoverageSummary("shutdown summary");
     ce::dx12_sampler_hooks::LogSummary("shutdown");
+    // Nothing an overlay submitted after this point may reach the capture exclusion, and the chain
+    // that registered a destruction callback for it is still alive in this process: the callback has
+    // to come off before this module could be unloaded, or DXGI would call freed code when the
+    // application finally destroys that swapchain.
+    ce::dx12_pre_third_party_capture::Shutdown();
     HookLogImportant(
         "DX12: Shutdown — cleaning up FFX state (runtime=%s overlayInit=%d syncInit=%d "
         "fgOwned=%d nativeFGPath=%d progressResolved=%d callbackBridges=%zu)",

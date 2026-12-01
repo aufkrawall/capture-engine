@@ -377,23 +377,46 @@ ProcessFrameFlow FrameProcessSession::DrawCooldownAndRoute() {
     // Before capture and before the overlay: the recording and the screen both
     // show the filtered frame, and CE's own overlay pixels are written after the
     // filter has already run so they are never sharpened.
-    RunPostProcessOnNormalRoute();
+    //
+    // Third-party injected overlay exclusion (dx12_pre_third_party_capture.cpp):
+    // an overlay's own ExecuteCommandLists submission may already have copied and
+    // filtered this frame before its pixels were drawn, in which case the Present
+    // site must not repeat either - the second copy would carry the overlay.
+    SharedMemoryLayout* const thirdPartyShm = g_IPC ? g_IPC->GetSharedMem() : nullptr;
+    const uint64_t thirdPartyScreenshotRequestId = GetPendingScreenshotRequestId(thirdPartyShm);
+    const ce::third_party_capture::PresentSitePlan thirdPartyPresentPlan =
+        ce::third_party_capture::PlanPresentSite(g_IPC && g_IPC->IsRecording(),
+                                                 thirdPartyScreenshotRequestId != 0,
+                                                 thirdPartyScreenshotRequestId, thirdPartyFrameState);
+
+    if (thirdPartyPresentPlan.runNormalPostProcess) {
+        RunPostProcessOnNormalRoute();
+    }
 
     if (captureBeforeOverlay) {
+        // Published before the copy, and even when the pre-overlay capture already took the frame:
+        // the overlay-free fallback in PublishPostOverlayCapture must not copy it again.
         captureBeforeOverlayPublished = true;
-        ce::present_stage_cost::StageScope captureStage(ce::present_stage_cost::Stage::kCapture);
-        int64_t captureStartUs = PerfLogger::GetQpcUs();
-        PublishDX12CapturedFrame(pSwapChain, captureShm, gameQueue, hasCurrentBackBufferIdx, currentBackBufferIdx);
-        const int64_t captureUs = PerfLogger::GetQpcUs() - captureStartUs;
-        perfMetrics.captureUs = static_cast<int32_t>(captureUs);
-        if (diagnostics) {
-            diagnostics->captureUs += captureUs;
+        if (thirdPartyPresentPlan.runNormalVideoCapture) {
+            ce::present_stage_cost::StageScope captureStage(ce::present_stage_cost::Stage::kCapture);
+            int64_t captureStartUs = PerfLogger::GetQpcUs();
+            if (PublishDX12CapturedFrame(pSwapChain, captureShm, gameQueue, hasCurrentBackBufferIdx,
+                                         currentBackBufferIdx)) {
+                // The frame is taken for this Present; an overlay submission forwarded later must
+                // not copy it a second time.
+                ce::dx12_pre_third_party_capture::NotePresentFrameVideoCaptured();
+            }
+            const int64_t captureUs = PerfLogger::GetQpcUs() - captureStartUs;
+            perfMetrics.captureUs = static_cast<int32_t>(captureUs);
+            if (diagnostics) {
+                diagnostics->captureUs += captureUs;
+            }
         }
     }
 
-    SharedMemoryLayout* screenshotShm = g_IPC ? g_IPC->GetSharedMem() : nullptr;
+    SharedMemoryLayout* screenshotShm = thirdPartyShm;
     const uint64_t screenshotRequestId = GetPendingScreenshotRequestId(screenshotShm);
-    if (screenshotRequestId != 0) {
+    if (screenshotRequestId != 0 && thirdPartyPresentPlan.runNormalScreenshot) {
         OverlayConfig screenshotOverlayCfg = GetActiveDX12OverlayConfig(screenshotShm);
         const bool screenshotWantsOverlay =
             screenshotOverlayCfg.showOverlay && screenshotOverlayCfg.screenshotIncludeOverlay;

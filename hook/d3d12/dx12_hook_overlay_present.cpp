@@ -52,6 +52,9 @@ void DX12_OnSwapchainResizeBegin() {
     // interfering with FSR FG's reference count management.  Do NOT Release it.
     dx12_hook_g_PendingSwapChainCleanup = nullptr;
     dx12_hook_g_LastSwapChain = nullptr;
+    // The back buffers this Present copied from are gone; a third-party overlay submission on the
+    // old chain must not reach the capture exclusion (dx12_pre_third_party_capture.cpp).
+    ce::dx12_pre_third_party_capture::ClearActiveSwapChain();
     HookLog("DX12: DX12_OnSwapchainResizeBegin - complete (GPU flushed)");
 }
 

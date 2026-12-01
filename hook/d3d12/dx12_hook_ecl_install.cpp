@@ -181,6 +181,12 @@ void DX12_HookDeviceVTable(ID3D12Device* device) {
     // root-signature blobs without expanding this already-large overlay module.
     ce::dx12_sampler_hooks::HookDevice(device);
 
+    // Third-party overlay capture exclusion recognises an overlay's own submission by the command
+    // lists its module created (ID3D12Device::CreateCommandList, slot 12). The detour forwards
+    // unchanged and records a list only when the creating caller is a third-party overlay module,
+    // so a status-quo process keeps exactly the game's lists untracked and unused.
+    ce::dx12_pre_third_party_capture::InstallDeviceCommandListTracking(device);
+
     // DX12 trace: hook device creation calls to inspect queue/resource architecture (own command
     // queue? what resources/heaps?). CreateCommandQueue=8, CreateDescriptorHeap=14,
     // CreateCommittedResource=27. Only installed when tracing is enabled (Dx12TraceEnabled).

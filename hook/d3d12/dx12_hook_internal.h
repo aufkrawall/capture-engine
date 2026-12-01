@@ -87,6 +87,7 @@ namespace {
 #include "hook/wrappers/wrapper_base.h"
 #include "hook/present/dxgi_shared.h"
 #include "dx12_hook_types.h"
+#include "dx12_pre_third_party_capture.h"
 #if defined(__clang__) || defined(__GNUC__)
 #define CE_RETURN_ADDRESS() __builtin_extract_return_addr(__builtin_return_address(0))
 #elif defined(_MSC_VER)
