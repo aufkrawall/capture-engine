@@ -126,7 +126,7 @@ std::wstring ChunkName(uint32_t processId, uint32_t sessionId, uint32_t gopId) {
 class ReplayBufferTest : public ::testing::Test {
 protected:
     void TearDown() override {
-        buffer_.reset();
+        buffer_.Reset();
         template_.reset();
     }
 
@@ -346,7 +346,8 @@ TEST_F(ReplayBufferTest, SnapshotStartsAtTheNewestKeyframeInsideTheWindow) {
 TEST_F(ReplayBufferTest, ConcurrentPushAndSnapshotStayConsistent) {
     Configure(RamConfig(2));
     std::atomic<bool> stop{false};
-    std::thread pusher([this, &stop] {
+    std::atomic<bool> pushed{false};
+    std::thread pusher([this, &stop, &pushed] {
         int frame = 0;
         int audio = 0;
         while (!stop.load(std::memory_order_relaxed)) {
@@ -359,8 +360,13 @@ TEST_F(ReplayBufferTest, ConcurrentPushAndSnapshotStayConsistent) {
                 buffer_.PushPacket(sound.get());
             ++frame;
             ++audio;
+            pushed.store(true, std::memory_order_release);
         }
     });
+    // 64 snapshots of an empty ring finish faster than the producer thread gets scheduled, which would leave the
+    // final assertions looking at a buffer nothing ever pushed into.
+    while (!pushed.load(std::memory_order_acquire))
+        std::this_thread::yield();
     for (int attempt = 0; attempt < 64; ++attempt) {
         std::unique_ptr<ce::mux::ReplaySnapshot> snapshot;
         buffer_.SnapshotForSave(snapshot);

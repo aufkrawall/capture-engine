@@ -50,7 +50,7 @@ static bool IsValidMode(ProcessMode mode) {
 
 bool IsValidCommand(uint16_t opcode) {
     return opcode >= static_cast<uint16_t>(ProcessCommand::Shutdown) &&
-           opcode <= static_cast<uint16_t>(ProcessCommand::ToggleBenchmark);
+           opcode <= static_cast<uint16_t>(ProcessCommand::SaveReplay);
 }
 
 static bool IsValidResponse(uint16_t opcode) {

@@ -34,7 +34,7 @@ size_t SideDataBytes(const AVPacket& packet) {
     size_t total = 0;
     for (int index = 0; index < packet.side_data_elems; ++index) {
         const AVPacketSideData& sideData = packet.side_data[index];
-        total += static_cast<size_t>(std::max(sideData.size, 0));
+        total += sideData.size;
     }
     return total;
 }

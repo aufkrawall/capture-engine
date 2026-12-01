@@ -16,6 +16,7 @@
 #include "mediaengine/mux/matroska_timing.h"
 
 extern "C" {
+#include <libavutil/error.h>
 #include <libavutil/intreadwrite.h>
 }
 
@@ -261,14 +262,21 @@ ReplayBuffer::SaveResult ReplayBuffer::WriteSnapshotToFile(std::unique_ptr<Repla
                 replay_detail::LogPath(staging.Path()).c_str());
         return abort("open output");
     }
-    if (avformat_write_header(output.context, nullptr) < 0) {
-        DLL_Log("[ReplayBuffer] ERROR: the replay container header was refused");
-        return abort("header");
+    const int headerResult = avformat_write_header(output.context, nullptr);
+    if (headerResult < 0) {
+        char errorText[AV_ERROR_MAX_STRING_SIZE] = {};
+        av_strerror(headerResult, errorText, sizeof(errorText));
+        DLL_Log("[ReplayBuffer] ERROR: the replay container header was refused container=%s error=%d (%s)",
+                container.c_str(), headerResult, errorText);
+        const std::string headerDetail = std::string("header: ") + errorText;
+        return abort(headerDetail.c_str());
     }
 
     replay_detail::SnapshotPacketSource source(*snapshot);
     size_t packetIndex = 0;
     int writeErrors = 0;
+    int firstWriteError = 0;
+    std::string firstWriteErrorContext;
     bool failed = false;
     while (!failed) {
         if (replay_detail::Canceled(cancel)) {
@@ -310,6 +318,17 @@ ReplayBuffer::SaveResult ReplayBuffer::WriteSnapshotToFile(std::unique_ptr<Repla
         packet->pts = action.pts;
         packet->dts = action.dts;
         packet->duration = action.duration;
+        // The plan's timestamps are in the units it reasoned about: the source time base for video, decoded samples
+        // for audio. avformat_write_header() may have replaced the stream's time base since (the MP4 muxer picks a
+        // timescale divisible by the frame rate, Matroska switches to its microsecond precision), and the muxer reads
+        // packet timestamps in the time base it left behind. Without this rescale the clip's video is written in
+        // frame ticks that the container reads as 1/15360 or 1/1000000 seconds.
+        const AVRational actionTimeBase = replay_detail::ActionTimeBase(descriptor);
+        const AVStream* outStream = output.context->streams[outIndex];
+        if (actionTimeBase.num > 0 && actionTimeBase.den > 0 && outStream->time_base.num > 0 &&
+            outStream->time_base.den > 0 && av_cmp_q(actionTimeBase, outStream->time_base) != 0) {
+            av_packet_rescale_ts(packet, actionTimeBase, outStream->time_base);
+        }
         if (action.kind == replay_detail::PacketActionKind::kPcmTrim) {
             if (action.leadBytes < 0 || action.leadBytes > packet->size) {
                 detail = "pcm trim outside the packet";
@@ -330,16 +349,35 @@ ReplayBuffer::SaveResult ReplayBuffer::WriteSnapshotToFile(std::unique_ptr<Repla
                 break;
             }
         }
-        if (av_interleaved_write_frame(output.context, packet) < 0)
+        const int writeResult = av_interleaved_write_frame(output.context, packet);
+        if (writeResult < 0) {
+            if (writeErrors == 0) {
+                firstWriteError = writeResult;
+                // The packet is consumed by the call, so the context has to be taken from the action.
+                firstWriteErrorContext = "stream=" + std::to_string(outIndex) +
+                                         " pts=" + std::to_string(action.pts) +
+                                         " dts=" + std::to_string(action.dts) +
+                                         " duration=" + std::to_string(action.duration) +
+                                         " index=" + std::to_string(index);
+                DLL_Log("[ReplayBuffer] ERROR: replay packet refused by the muxer %s error=%d",
+                        firstWriteErrorContext.c_str(), writeResult);
+            }
             ++writeErrors;
+        }
     }
 
     if (failed || writeErrors > 0) {
         result.videoDegraded = result.videoDegraded || writeErrors > 0;
+        std::string writeErrorDetail = "packet write errors";
+        if (writeErrors > 0) {
+            char errorText[AV_ERROR_MAX_STRING_SIZE] = {};
+            av_strerror(firstWriteError, errorText, sizeof(errorText));
+            writeErrorDetail += std::string(": ") + errorText + " (" + firstWriteErrorContext + ")";
+        }
         DLL_Log("[ReplayBuffer] ERROR: replay clip write failed reason=%s write_errors=%d staging=%s",
-                (failed ? detail : std::string("packet write errors")).c_str(), writeErrors,
+                (failed ? detail : writeErrorDetail).c_str(), writeErrors,
                 replay_detail::LogPath(staging.Path()).c_str());
-        return abort(failed ? detail.c_str() : "packet write errors");
+        return abort(failed ? detail.c_str() : writeErrorDetail.c_str());
     }
     if (av_write_trailer(output.context) < 0 || avio_closep(&output.context->pb) < 0) {
         DLL_Log("[ReplayBuffer] ERROR: the replay clip could not be finalized");

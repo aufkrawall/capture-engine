@@ -194,7 +194,7 @@ bool WriteChunkFile(const std::filesystem::path& file, uint32_t processId, uint3
         }
         payloadBytes += static_cast<uint64_t>(std::max(buffered->size, 0));
         for (int index = 0; index < buffered->side_data_elems; ++index) {
-            const int sideSize = std::max(buffered->side_data[index].size, 0);
+            const size_t sideSize = buffered->side_data[index].size;
             sideDataBytes += kChunkSideDataHeaderSize + static_cast<uint64_t>(sideSize);
         }
     }
@@ -232,13 +232,13 @@ bool WriteChunkFile(const std::filesystem::path& file, uint32_t processId, uint3
         cursor += kChunkPacketHeaderSize;
         for (int index = 0; index < packet.side_data_elems; ++index) {
             const AVPacketSideData& sideData = packet.side_data[index];
-            const int sideSize = std::max(sideData.size, 0);
+            const size_t sideSize = sideData.size;
             AV_WL32(cursor + 0, static_cast<uint32_t>(sideData.type));
             AV_WL32(cursor + 4, static_cast<uint32_t>(sideSize));
             cursor += kChunkSideDataHeaderSize;
             if (sideSize > 0 && sideData.data)
-                std::memcpy(cursor, sideData.data, static_cast<size_t>(sideSize));
-            cursor += static_cast<size_t>(sideSize);
+                std::memcpy(cursor, sideData.data, sideSize);
+            cursor += sideSize;
         }
         if (payloadSize > 0 && packet.data)
             std::memcpy(cursor, packet.data, static_cast<size_t>(payloadSize));

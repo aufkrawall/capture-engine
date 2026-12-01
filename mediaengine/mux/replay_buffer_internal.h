@@ -331,6 +331,11 @@ bool PlanAudioTrack(const StreamDescriptor& stream, const std::vector<AudioPacke
 void ApplyAudioPlan(const StreamDescriptor& stream, const AudioTrackPlan& plan,
                     const std::vector<AudioPacketTiming>& timings, std::vector<PacketAction>* actions);
 
+// The time base a PacketAction's timestamps are expressed in: the source time base for video, decoded samples for
+// audio. The output stream's own time base can differ once avformat_write_header() has run, so a writer has to
+// rescale from here to the stream it writes into.
+AVRational ActionTimeBase(const StreamDescriptor& stream);
+
 // Live ring state. ReplayBuffer::Impl owns one of these behind its mutex; the translation units below add
 // behaviour (RAM ring, disk chunks, snapshots) to the same state.
 struct BufferState {

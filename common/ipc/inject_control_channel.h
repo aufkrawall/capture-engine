@@ -21,15 +21,15 @@ struct ControlResult {
 struct RecordingHealthObservation {
     bool live = false;
     bool audioOnly = false;
+    int64_t liveSince = 0;
+    uint32_t failure = 0;
+    uint64_t mediaEnded = 0;  // ce::media_end notice, raw
     bool replayBuffer = false;
     uint32_t replayBufferedMs = 0;
     uint32_t replaySaveSeq = 0;
     int32_t replaySaveStatus = 0;
     uint32_t replaySaveDegradedFlags = 0;
     std::string replaySavedPath;
-    int64_t liveSince = 0;
-    uint32_t failure = 0;
-    uint64_t mediaEnded = 0;  // ce::media_end notice, raw
 };
 
 // The owner an inject channel is bound to (DR-46). A helper process is its own owner: its process handle, whose

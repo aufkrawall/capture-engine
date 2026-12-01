@@ -139,6 +139,9 @@ bool EncodeVideo(Recording* recording, double seconds) {
     encoder->framerate = AVRational{kFps, 1};
     encoder->gop_size = kGopFrames;
     encoder->max_b_frames = 0;
+    // A muxed track carries its codec configuration out of band. Matroska refuses an AV1 track without the av1C, so
+    // ask the encoder for extradata instead of relying on the in-band sequence header of a raw stream.
+    encoder->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
     if (std::string(name) == "libsvtav1")
         av_opt_set(encoder->priv_data, "preset", "12", 0);
     if (avcodec_open2(encoder, codec, nullptr) < 0)
@@ -189,6 +192,13 @@ bool EncodeVideo(Recording* recording, double seconds) {
         copy->stream_index = recording->videoStream;
         recording->videoPackets.push_back(std::move(copy));
     }
+    // AV1 encoders only publish their codec configuration once the first frame has been encoded, so the parameters
+    // copied before encoding carry no extradata. The replay buffer describes its streams from this one and a Matroska
+    // AV1 track without an av1C is refused, so take the parameters again now that they are complete.
+    if (avcodec_parameters_from_context(stream->codecpar, encoder) < 0)
+        return false;
+    stream->time_base = AVRational{1, kFps};
+    stream->avg_frame_rate = AVRational{kFps, 1};
     return !recording->videoPackets.empty();
 }
 
@@ -421,6 +431,41 @@ struct SaveFixture {
     }
 };
 
+// A container refuses a video codec it cannot carry (MOV has a fixed codec tag list and no AV1 entry). Neither
+// avformat_query_codec() nor the muxer's tag table answers that reliably - Matroska muxes AV1 by codec id and its
+// query table simply does not list it - so ask the container itself: offer it the real track layout and see whether
+// it accepts the header.
+bool ContainerAcceptsTrackLayout(const char* container, const AVFormatContext* source) {
+    AVFormatContext* output = nullptr;
+    if (avformat_alloc_output_context2(&output, nullptr, container, nullptr) < 0 || !output)
+        return true;  // cannot probe; let the save itself report the problem
+    bool accepted = true;
+    for (unsigned index = 0; index < source->nb_streams && accepted; ++index) {
+        AVStream* stream = avformat_new_stream(output, nullptr);
+        if (!stream || avcodec_parameters_copy(stream->codecpar, source->streams[index]->codecpar) < 0) {
+            accepted = false;
+            break;
+        }
+        stream->codecpar->codec_tag = 0;
+        stream->time_base = source->streams[index]->time_base;
+        stream->avg_frame_rate = source->streams[index]->avg_frame_rate;
+    }
+    if (accepted) {
+        AVIOContext* buffer = nullptr;
+        if (avio_open_dyn_buf(&buffer) >= 0 && buffer) {
+            output->pb = buffer;
+            output->flags |= AVFMT_FLAG_CUSTOM_IO;
+            accepted = avformat_write_header(output, nullptr) >= 0;
+            output->pb = nullptr;
+            uint8_t* payload = nullptr;
+            avio_close_dyn_buf(buffer, &payload);
+            av_free(payload);
+        }
+    }
+    avformat_free_context(output);
+    return accepted;
+}
+
 // Builds the fixture, pushes every packet, saves one clip and verifies every track of the result.
 void ExpectExactReplayClip(const std::vector<const char*>& codecs, const char* container, bool diskMode,
                           double bufferedSeconds = 3.0, uint32_t windowSeconds = 4) {
@@ -434,6 +479,11 @@ void ExpectExactReplayClip(const std::vector<const char*>& codecs, const char* c
     for (const char* codec : codecs) {
         if (!EncodeAudioTrack(&fixture.recording, codec, signal, bufferedSeconds))
             GTEST_SKIP() << codec << " cannot be encoded in this FFmpeg build";
+    }
+    if (!ContainerAcceptsTrackLayout(container, fixture.recording.context.get())) {
+        GTEST_SKIP() << "the " << container
+                     << " muxer refuses this track layout: the only software video encoder in this FFmpeg build "
+                        "produces a codec the container cannot carry";
     }
 
     ce::mux::ReplayBuffer::Config config;

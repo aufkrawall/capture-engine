@@ -49,6 +49,15 @@ int AudioSampleRate(const StreamDescriptor& descriptor) {
 
 }  // namespace
 
+AVRational ActionTimeBase(const StreamDescriptor& stream) {
+    if (stream.video)
+        return stream.timeBase;
+    const int sampleRate = AudioSampleRate(stream);
+    if (sampleRate <= 0)
+        return stream.timeBase;
+    return AVRational{1, sampleRate};
+}
+
 PlanStatus BuildRemuxPlan(ReplaySnapshot& snapshot, std::vector<PacketAction>* actions,
                           std::vector<AudioTrackPlan>* audioPlans, int64_t* clipStartUs, int64_t* commonEndUs,
                           uint64_t* videoPackets, std::string* detail, const volatile long* cancel) {
