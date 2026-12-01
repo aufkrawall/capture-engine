@@ -96,6 +96,8 @@ namespace {
     ExpectHotkey(config.hotkeyScreenshot, '0', "screenshot");
     ExpectHotkey(config.hotkeyAudioOnly, VK_OEM_MINUS, "audio_only");
     ExpectHotkey(config.hotkeyBenchmark, '7', "benchmark");
+    ExpectHotkey(config.hotkeySaveReplay, '5', "save_replay");
+    ExpectHotkey(config.hotkeyToggleReplay, '6', "toggle_replay");
     EXPECT_EQ(config.video.outputDir, "%VIDEOS%\\Capture Engine");
     EXPECT_EQ(config.screenshotDir, "%VIDEOS%\\Capture Engine\\Screenshots");
     EXPECT_EQ(config.video.encoder, "auto");
@@ -104,6 +106,21 @@ namespace {
     EXPECT_EQ(config.captureMethod, "auto");
     EXPECT_EQ(config.logLevel, LogLevel::Trace);
     EXPECT_EQ(config.audioSources.size(), 1u);
+    // [ReplayBuffer]: buffering is off until asked for, holds 30 s of RAM and trims rather than spilling to
+    // disk. The bare defaults agree, so both routes to "no config.ini yet" end here.
+    EXPECT_FALSE(config.replayBuffer.autoStart);
+    EXPECT_EQ(config.replayBuffer.durationSeconds, ce::replay::kDefaultDurationSeconds);
+    EXPECT_EQ(config.replayBuffer.storage, ce::replay::StorageMode::kRam);
+    EXPECT_TRUE(config.replayBuffer.bufferDir.empty());
+    EXPECT_TRUE(config.replayBuffer.outputDir.empty());
+    EXPECT_TRUE(config.replayBuffer.maxMemoryAuto);
+    EXPECT_EQ(config.replayBuffer.maxMemoryMb, 0u);
+    EXPECT_TRUE(config.replayBuffer.maxDiskAuto);
+    EXPECT_EQ(config.replayBuffer.maxDiskMb, 0u);
+    EXPECT_FALSE(config.replayBuffer.clearAfterSave);
+    EXPECT_TRUE(config.replayBuffer.resumeAfterRecording);
+    // The media role reads the same values through [Video].replayBuffer.
+    EXPECT_TRUE(config.video.replayBuffer == config.replayBuffer);
 }
 }  // namespace
 

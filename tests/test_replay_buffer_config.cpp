@@ -158,8 +158,9 @@ TEST(ReplayBufferConfigTest, AutomaticMemoryCapIsTheDefaultAndTheFallback) {
 
 TEST(ReplayBufferConfigTest, AnUnusableMemoryCapWarnsAndReturnsToAutomatic) {
     // 0 and 32 are below the documented 64 MB floor, 65537 above the ceiling; none of them may leave the
-    // buffer without a cap, which is what maxMemoryAuto=false with maxMemoryMb=0 would mean.
-    for (const char* rejected : {"0", "32", "65537", "lots"}) {
+    // buffer without a cap, which is what maxMemoryAuto=false with maxMemoryMb=0 would mean. 1GB quotes
+    // the value as the user wrote it, not the lowercased form the comparison folds to.
+    for (const char* rejected : {"0", "32", "65537", "lots", "1GB"}) {
         SCOPED_TRACE(rejected);
         ConfigDiagnostics diagnostics;
         const AppConfig config =
@@ -184,8 +185,9 @@ TEST(ReplayBufferConfigTest, DiskCapTreatsZeroAndEmptyAsNoExplicitCap) {
 }
 
 TEST(ReplayBufferConfigTest, AnUnusableDiskCapWarnsAndReturnsToAutomatic) {
-    // 255 is below the documented 256 MB floor, 1048577 above the ceiling.
-    for (const char* rejected : {"255", "1048577", "1G"}) {
+    // 255 is below the documented 256 MB floor, 1048577 above the ceiling; 2TB keeps its capitalization
+    // in the warning.
+    for (const char* rejected : {"255", "1048577", "2TB"}) {
         SCOPED_TRACE(rejected);
         ConfigDiagnostics diagnostics;
         const AppConfig config =
@@ -246,7 +248,9 @@ TEST(ReplayBufferConfigTest, TheSectionAndItsProfileOverridesAreKnownKeysToTheLo
 
 TEST(ReplayBufferPolicyTest, AutomaticMemoryCapStaysWithinASafeShareOfRam) {
     // 25% of physical RAM, but never more than half of what is currently available.
-    EXPECT_EQ(ce::replay::ComputeAutoMaxMemoryMb(16 * kGib, 8 * kGib), 2048u);
+    EXPECT_EQ(ce::replay::ComputeAutoMaxMemoryMb(16 * kGib, 8 * kGib), 4096u);  // both bounds meet at 4 GiB
+    EXPECT_EQ(ce::replay::ComputeAutoMaxMemoryMb(8 * kGib, 6 * kGib), 2048u);   // the total RAM binds
+    EXPECT_EQ(ce::replay::ComputeAutoMaxMemoryMb(16 * kGib, 1 * kGib), 512u);   // the free RAM binds
     // The ceiling protects a long buffer from reserving a whole workstation's memory.
     EXPECT_EQ(ce::replay::ComputeAutoMaxMemoryMb(256 * kGib, 256 * kGib), ce::replay::kAutoMemoryCeilingMb);
     // The floor still allows a few seconds of a high-bitrate clip on a small machine.
@@ -271,7 +275,11 @@ TEST(ReplayBufferPolicyTest, ResolvedMemoryBudgetIsClampedAndAutomaticWhenAskedF
 
     config.maxMemoryAuto = true;
     config.maxMemoryMb = 512;  // ignored while automatic
-    EXPECT_EQ(ce::replay::ResolveMaxMemoryBytes(config, 16 * kGib, 8 * kGib), 2048u * kMb);
+    EXPECT_EQ(ce::replay::ResolveMaxMemoryBytes(config, 8 * kGib, 6 * kGib), 2048u * kMb);
+    EXPECT_EQ(ce::replay::ResolveMaxMemoryBytes(config, 16 * kGib, 8 * kGib), 4096u * kMb);
+    // Whatever the machine, an automatic budget still cannot exceed the ceiling.
+    EXPECT_EQ(ce::replay::ResolveMaxMemoryBytes(config, 256 * kGib, 128 * kGib),
+              static_cast<uint64_t>(ce::replay::kAutoMemoryCeilingMb) * kMb);
 }
 
 TEST(ReplayBufferPolicyTest, ExplicitDiskBudgetIsZeroWhenAutomatic) {

@@ -37,7 +37,7 @@ public:
 // The real RegisterHotKey / low-level keyboard hook implementation (global_hotkeys_system.cpp).
 HotkeySystem& SystemHotkeys();
 
-// The five global hotkeys: their RegisterHotKey registrations, the ownership record, and the keyboard
+// The seven global hotkeys: their RegisterHotKey registrations, the ownership record, and the keyboard
 // hook that backs them. Port of the registration block in CompleteControllerStartup, the reload block
 // of the controller loop, DispatchHotkey and the shutdown unregistration.
 //
@@ -68,7 +68,7 @@ public:
     // Does nothing before Start / after Stop.
     void Apply(const AppConfig& previous, const AppConfig& current);
 
-    // Stops the keyboard hook first, then unregisters all five hotkeys. Idempotent.
+    // Stops the keyboard hook first, then unregisters all seven hotkeys. Idempotent.
     void Stop();
 
     // Logs what the keyboard hook counted since the previous call (cheap when nothing changed).

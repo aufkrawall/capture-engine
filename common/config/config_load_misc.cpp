@@ -25,10 +25,12 @@ void LoadReplayBufferSettings(ConfigReader& reader, AppConfig& config) {
     replay.outputDir = reader.GetStr("ReplayBuffer", "output_dir", "");
 
     // The caps are read as text, not as integers: "auto" is the documented default and must not turn into
-    // an invalid-integer warning on every load.
-    const std::string maxMemoryMb = Lowercase(reader.GetStr("ReplayBuffer", "max_memory_mb", "auto"));
+    // an invalid-integer warning on every load. The comparison folds case; the value that reaches the
+    // warning is the one the user wrote.
+    const std::string maxMemoryMb = reader.GetStr("ReplayBuffer", "max_memory_mb", "auto");
+    const std::string maxMemorySpelling = Lowercase(maxMemoryMb);
     int parsedMb = 0;
-    if (maxMemoryMb.empty() || maxMemoryMb == "auto") {
+    if (maxMemorySpelling.empty() || maxMemorySpelling == "auto") {
         replay.maxMemoryAuto = true;
         replay.maxMemoryMb = 0;
     } else if (TryParseInt(maxMemoryMb, parsedMb) && parsedMb >= static_cast<int>(ce::replay::kMinMemoryMb) &&
@@ -41,10 +43,11 @@ void LoadReplayBufferSettings(ConfigReader& reader, AppConfig& config) {
         replay.maxMemoryMb = 0;
     }
 
-    const std::string maxDiskMb = Lowercase(reader.GetStr("ReplayBuffer", "max_disk_mb", "auto"));
+    const std::string maxDiskMb = reader.GetStr("ReplayBuffer", "max_disk_mb", "auto");
+    const std::string maxDiskSpelling = Lowercase(maxDiskMb);
     // 0 is the documented spelling of "no explicit cap" for the disk budget. The RAM budget has no such
     // value: a 0 MB buffer could not hold a single frame, so it is rejected as below the floor.
-    if (maxDiskMb.empty() || maxDiskMb == "auto" || maxDiskMb == "0") {
+    if (maxDiskSpelling.empty() || maxDiskSpelling == "auto" || maxDiskSpelling == "0") {
         replay.maxDiskAuto = true;
         replay.maxDiskMb = 0;
     } else if (TryParseInt(maxDiskMb, parsedMb) && parsedMb >= static_cast<int>(ce::replay::kMinDiskMb) &&
