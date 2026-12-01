@@ -320,10 +320,30 @@ void BufferState::DrainStagedAudio() {
         return;
     }
     const int64_t keyframeStartUs = gops.back().videoStartUs;
-    while (!stagedAudio.empty()) {
+    // A primed codec (AAC, Opus) carries its decoder delay in the packet that ends at or before the keyframe: its
+    // samples already sit before the clip start, but the container skips them by priming, so dropping it would move
+    // every later sample of the track and leave the track shorter than its priming claims. Keep the newest such packet
+    // per primed track; anything older is decode warm-up the saved GOP carries through its own preroll rule.
+    std::vector<size_t> primingKeep(streams.size(), stagedAudio.size());
+    for (size_t index = 0; index < stagedAudio.size(); ++index) {
+        const BufferedPacket& staged = stagedAudio[index];
+        if (staged.video || staged.streamIndex < 0 || static_cast<size_t>(staged.streamIndex) >= streams.size())
+            continue;
+        const AVCodecParameters* parameters = streams[static_cast<size_t>(staged.streamIndex)].codecpar;
+        if (!parameters || parameters->initial_padding <= 0)
+            continue;
+        if (staged.endUs == AV_NOPTS_VALUE || keyframeStartUs == AV_NOPTS_VALUE || staged.endUs > keyframeStartUs)
+            continue;
+        primingKeep[static_cast<size_t>(staged.streamIndex)] = index;
+    }
+    for (size_t index = 0; !stagedAudio.empty(); ++index) {
         BufferedPacket staged = std::move(stagedAudio.front());
         stagedAudio.pop_front();
-        if (staged.endUs != AV_NOPTS_VALUE && keyframeStartUs != AV_NOPTS_VALUE && staged.endUs <= keyframeStartUs) {
+        const bool carriesPriming = staged.streamIndex >= 0 &&
+                                    static_cast<size_t>(staged.streamIndex) < primingKeep.size() &&
+                                    primingKeep[static_cast<size_t>(staged.streamIndex)] == index;
+        if (!carriesPriming && staged.endUs != AV_NOPTS_VALUE && keyframeStartUs != AV_NOPTS_VALUE &&
+            staged.endUs <= keyframeStartUs) {
             // Entirely before the clip: only used for decode warm-up if the codec needs it, which the saved GOP
             // keeps through its one-preroll rule instead.
             ramBytes -= staged.bytes;
@@ -355,15 +375,20 @@ void BufferState::TrimStagedAudio() {
 // -----------------------------------------------------------------------------------------------------------------
 
 void BufferState::EvictForWindow() {
+    // A save opens on the newest keyframe at or before the window start (SelectStartGop), and the ring keeps one GOP
+    // behind that keyframe: the audio packet that straddles the clip start was pushed while the older GOP was active,
+    // and for a codec with a decoder delay it *is* the head trim (the audio the clip would otherwise open into
+    // silence, or drop the priming samples of). The eviction therefore has to leave one more GOP behind the clip
+    // start than the window strictly needs, which is why the coverage test looks one further than the next GOP.
     while (gops.size() >= 3 && latestVideoEndUs != AV_NOPTS_VALUE) {
         const BufferedGop& oldest = gops.front();
         if (oldest.videoStartUs == AV_NOPTS_VALUE)
             break;
         if (latestVideoEndUs - oldest.videoStartUs <= durationUs)
             break;
-        // Dropping the oldest GOP has to leave a full window behind, otherwise the clip would suddenly be shorter
-        // than the configured duration while the ring had the data.
-        const int64_t remainingStartUs = gops[1].videoStartUs;
+        // Dropping the oldest GOP has to leave a full window behind the new clip start, otherwise the clip would
+        // suddenly be shorter than the configured duration while the ring had the data.
+        const int64_t remainingStartUs = gops[2].videoStartUs;
         if (remainingStartUs == AV_NOPTS_VALUE || latestVideoEndUs - remainingStartUs < durationUs)
             break;
         const int64_t droppedStartUs = oldest.videoStartUs;
@@ -501,8 +526,13 @@ void BufferState::RecomputeLatestVideoEnd() {
 
 ReplayBuffer::Stats BufferState::Stats() const {
     ReplayBuffer::Stats stats;
-    if (!gops.empty() && gops.front().videoStartUs != AV_NOPTS_VALUE && latestVideoEndUs != AV_NOPTS_VALUE)
-        stats.bufferedDurationUs = std::max<int64_t>(0, latestVideoEndUs - gops.front().videoStartUs);
+    // The reported span is the one a save would clip, measured from the keyframe that opens it - not from the GOP
+    // retained in front of that keyframe, which only carries the head audio the clip start needs.
+    if (!gops.empty() && latestVideoEndUs != AV_NOPTS_VALUE) {
+        const int64_t clipStartUs = gops[SelectStartGop(gops, latestVideoEndUs, durationUs)].videoStartUs;
+        if (clipStartUs != AV_NOPTS_VALUE)
+            stats.bufferedDurationUs = std::max<int64_t>(0, latestVideoEndUs - clipStartUs);
+    }
     stats.bufferedBytes = ramBytes + diskBytes;
     stats.gopCount = static_cast<uint32_t>(gops.size());
     stats.packetCount = packetCount;

@@ -38,6 +38,7 @@ struct SnapshotPacketInfo {
     int64_t samples = AV_NOPTS_VALUE;
     int64_t dtsSamples = AV_NOPTS_VALUE;
     int64_t durationSamples = 0;
+    int64_t endSkipSamples = 0;
     int size = 0;
 };
 
@@ -128,6 +129,7 @@ PlanStatus BuildRemuxPlan(ReplaySnapshot& snapshot, std::vector<PacketAction>* a
                     view.duration > 0 ? std::max<int64_t>(0, TimestampToSamples(view.duration, descriptor->timeBase,
                                                                                sampleRate))
                                       : 0;
+                info.endSkipSamples = view.endSkipSamples;
             }
         }
         // Every source packet owns one slot, so pass 2's absolute counter indexes the same action.
@@ -231,6 +233,7 @@ PlanStatus BuildRemuxPlan(ReplaySnapshot& snapshot, std::vector<PacketAction>* a
             timing.samples = info.samples;
             timing.dts = info.dtsSamples;
             timing.durationSamples = info.durationSamples;
+            timing.endSkipSamples = info.endSkipSamples;
             timing.size = info.size;
             timings.push_back(timing);
         }

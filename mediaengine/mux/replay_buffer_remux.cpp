@@ -162,6 +162,9 @@ ReplayBuffer::SaveResult ReplayBuffer::WriteSnapshotToFile(std::unique_ptr<Repla
 
     const std::string container = replay_detail::NormalizeContainer(options.container);
     const std::wstring extension(container.begin(), container.end());
+    // The MP4 family has no per-stream priming field: its muxer turns the first packet's dts into the edit list's
+    // media time, which is the head trim (a positive dts or none at all leaves the decoder delay in the clip).
+    const bool editListPriming = container == "mp4" || container == "mov";
     std::filesystem::path outputDirectory = options.outputDirectory;
     if (outputDirectory.empty()) {
         std::error_code error;
@@ -205,6 +208,7 @@ ReplayBuffer::SaveResult ReplayBuffer::WriteSnapshotToFile(std::unique_ptr<Repla
     }
 
     std::vector<int> outStreamFor(snapshot->impl->streams.size(), -1);
+    std::vector<bool> audioStarted(snapshot->impl->streams.size(), false);
     for (size_t index = 0; index < snapshot->impl->streams.size(); ++index) {
         const replay_detail::StreamDescriptor& descriptor = snapshot->impl->streams[index];
         if (!descriptor.codecpar || (!descriptor.video && !descriptor.audio))
@@ -231,18 +235,19 @@ ReplayBuffer::SaveResult ReplayBuffer::WriteSnapshotToFile(std::unique_ptr<Repla
             DLL_Log("[ReplayBuffer] ERROR: replay audio stream %d has no sample rate", descriptor.index);
             return abort("audio stream has no sample rate");
         }
-        // Audio is written in samples: one time-base tick is one sample, so a trim is exact.
+        // PCM is written in samples: one time-base tick is one sample, so a trim is exact.
         stream->time_base = AVRational{1, sampleRate};
         stream->avg_frame_rate = AVRational{0, 1};
         // PCM is cut by exact byte slices and needs no container priming - setting it would discard samples a second
-        // time. Only the compressed codecs carry the trim as priming (CodecDelay / edit-list media_time) plus a
-        // trailing discard (DiscardPadding / the second edit-list entry).
+        // time. Only the compressed codecs of a Matroska clip carry the trim as priming (CodecDelay) plus a trailing
+        // discard (DiscardPadding); the MP4 family states the head trim through its edit list instead (see the packet
+        // write below) and has no field either of these would reach.
         const bool pcmTrack = replay_detail::IsPcmCodec(descriptor.codecpar);
         const replay_detail::AudioTrackPlan* plan = replay_detail::FindAudioPlan(audioPlans, descriptor.index);
-        if (pcmTrack) {
+        if (pcmTrack || editListPriming || !plan) {
             stream->codecpar->initial_padding = 0;
             stream->codecpar->trailing_padding = 0;
-        } else if (plan) {
+        } else {
             stream->codecpar->initial_padding = plan->frontSkipSamples;
             stream->codecpar->trailing_padding =
                 static_cast<int>(std::clamp<int64_t>(plan->tailSkipSamples, 0, std::numeric_limits<int>::max()));
@@ -318,6 +323,19 @@ ReplayBuffer::SaveResult ReplayBuffer::WriteSnapshotToFile(std::unique_ptr<Repla
         packet->pts = action.pts;
         packet->dts = action.dts;
         packet->duration = action.duration;
+        // An MP4-family track states its head trim as the edit list's media time, which its muxer takes from the first
+        // packet's dts: starting that packet at -frontSkipSamples is the same cut Matroska writes as CodecDelay.
+        if (editListPriming && descriptor.audio && !audioStarted[static_cast<size_t>(view.streamIndex)]) {
+            const replay_detail::AudioTrackPlan* audioPlan =
+                replay_detail::FindAudioPlan(audioPlans, view.streamIndex);
+            if (audioPlan) {
+                audioStarted[static_cast<size_t>(view.streamIndex)] = true;
+                if (!audioPlan->pcm && audioPlan->frontSkipSamples > 0) {
+                    packet->pts -= audioPlan->frontSkipSamples;
+                    packet->dts -= audioPlan->frontSkipSamples;
+                }
+            }
+        }
         // The plan's timestamps are in the units it reasoned about: the source time base for video, decoded samples
         // for audio. avformat_write_header() may have replaced the stream's time base since (the MP4 muxer picks a
         // timescale divisible by the frame rate, Matroska switches to its microsecond precision), and the muxer reads

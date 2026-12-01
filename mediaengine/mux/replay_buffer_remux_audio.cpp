@@ -7,8 +7,10 @@
 // `clipEndSamples - clipStartSamples` samples so all tracks (and the video) end together and stay in sync.
 //
 // Timeline convention of the source stream (the one the audio encoder writes): a packet's pts counts decoded
-// samples, and the stream's own `initial_padding` says how many of the first decoded samples are codec priming.
-// Audible sample A therefore sits in the packet with pts <= A + priming < pts + duration.
+// samples, and a codec with a decoder delay bakes that delay into the grid by starting its first packet at a negative
+// pts of `-initial_padding` samples. Audible sample A therefore sits at pts A - exactly where the clip start is - and
+// the priming samples are the ones with a negative pts. A stream that declares `initial_padding` but starts its grid
+// at zero still has those samples in front of its first packet; `headPriming` adds them to the cut.
 //
 // Two mechanisms carry the cut, the same pair the recording path uses:
 //   * PCM: exact byte slices. block_align bytes per sample, so leading and trailing samples are cut from the
@@ -18,7 +20,8 @@
 //         samples from the head of the track. The first written packet's pts is 0, so the first *audible* sample of
 //         the track is the clip start. For AAC/Opus one preroll packet precedes the straddling one and its samples
 //         are simply part of that front skip, which is what gives the decoder the history the first kept frame
-//         needs (no start pop/click).
+//         needs (no start pop/click). The MP4 family derives that media time from the first packet's dts instead, so
+//         the writer starts the track at `-frontSkipSamples` there.
 //       - `AV_PKT_DATA_SKIP_SAMPLES` end skip on the last packet (Matroska DiscardPadding) plus
 //         `trailing_padding` (the second MP4/MOV edit-list entry) drops `tailSkipSamples` samples from the tail.
 //     Both skips stay smaller than one codec frame, which is what the containers can express: an end discard of a
@@ -37,10 +40,6 @@ namespace {
 
 int64_t PacketDuration(const AudioPacketTiming& timing) {
     return std::max<int64_t>(0, timing.durationSamples);
-}
-
-int64_t PacketEnd(const AudioPacketTiming& timing) {
-    return timing.samples + PacketDuration(timing);
 }
 
 }  // namespace
@@ -66,19 +65,51 @@ bool PlanAudioTrack(const StreamDescriptor& stream, const std::vector<AudioPacke
         return false;
     // Priming beyond one second is a broken stream description, not a codec delay.
     plan->sourcePriming = plan->pcm ? 0 : std::clamp<int64_t>(stream.codecpar->initial_padding, 0, sampleRate);
-    // In decoded-sample space the clip starts `sourcePriming` samples after the audible cut (PCM has no priming).
-    const int64_t cutStart = plan->clipStartSamples + plan->sourcePriming;
-    const int64_t cutEnd = plan->clipEndSamples + plan->sourcePriming;
+
+    // How many decoded samples every packet yields, and where its packet ends in the sample timeline. A packet without
+    // a duration (libopus leaves it to the container) spans up to the next packet's pts: the packets of a track are
+    // contiguous. The last packet reuses the previous stride, and a packet whose own end skip trimmed its duration is
+    // one full stride long, because the decoder still emits the whole frame.
+    const size_t count = timings.size();
+    std::vector<int64_t> stride(count, 0);
+    for (size_t index = 0; index < count; ++index) {
+        if (timings[index].samples == AV_NOPTS_VALUE)
+            continue;
+        if (index + 1 < count && timings[index + 1].samples != AV_NOPTS_VALUE &&
+            timings[index + 1].samples > timings[index].samples) {
+            stride[index] = timings[index + 1].samples - timings[index].samples;
+        } else if (index > 0 && timings[index - 1].samples != AV_NOPTS_VALUE &&
+                   timings[index].samples > timings[index - 1].samples) {
+            stride[index] = timings[index].samples - timings[index - 1].samples;
+        } else {
+            stride[index] = PacketDuration(timings[index]);
+        }
+    }
+    auto decodedSamples = [&timings, &stride](size_t index) {
+        const int64_t declared = PacketDuration(timings[index]);
+        if (timings[index].endSkipSamples > 0 && stride[index] > declared)
+            return stride[index];  // the duration already had the discard subtracted from it
+        return declared > 0 ? declared : stride[index];
+    };
+
+    // The track's own sample timeline is anchored at its first packet's pts. A codec that bakes its priming into that
+    // grid (libopus and the native AAC encoder both start at -initial_padding) has the delay inside the packets, so the
+    // audible clip start is simply `clipStartSamples` in the grid. A source that declares priming but starts its grid
+    // at zero still carries those samples in front of the first packet, and only that priming has to be added.
+    const int64_t gridStart = timings.front().samples != AV_NOPTS_VALUE ? timings.front().samples : 0;
+    const int64_t headPriming = gridStart > 0 ? 0 : std::max<int64_t>(0, plan->sourcePriming + gridStart);
+    const int64_t cutStart = plan->clipStartSamples + headPriming;
+    const int64_t cutEnd = plan->clipEndSamples + headPriming;
 
     // The packet that contains the clip start. Packets are contiguous, so the search is a scan of the track.
     size_t first = timings.size();
-    for (size_t index = 0; index < timings.size(); ++index) {
+    for (size_t index = 0; index < count; ++index) {
         const AudioPacketTiming& timing = timings[index];
-        if (timing.samples == AV_NOPTS_VALUE || timing.durationSamples <= 0)
+        if (timing.samples == AV_NOPTS_VALUE)
             continue;
         if (timing.samples > cutStart)
             break;  // a gap: nothing covers the clip start
-        if (PacketEnd(timing) > cutStart) {
+        if (timing.samples + decodedSamples(index) > cutStart) {
             first = index;
             break;
         }
@@ -86,7 +117,7 @@ bool PlanAudioTrack(const StreamDescriptor& stream, const std::vector<AudioPacke
     if (first == timings.size()) {
         // The buffered audio starts after the clip start: fall back to the first packet at or after it, which
         // shortens the front skip but keeps the track usable.
-        for (size_t index = 0; index < timings.size(); ++index) {
+        for (size_t index = 0; index < count; ++index) {
             if (timings[index].samples >= cutStart) {
                 first = index;
                 break;
@@ -102,13 +133,13 @@ bool PlanAudioTrack(const StreamDescriptor& stream, const std::vector<AudioPacke
     // The packet that contains the last sample the clip keeps (cutEnd - 1).
     const int64_t lastSample = cutEnd - 1;
     size_t last = timings.size();
-    for (size_t index = first; index < timings.size(); ++index) {
+    for (size_t index = first; index < count; ++index) {
         const AudioPacketTiming& timing = timings[index];
-        if (timing.durationSamples <= 0)
+        if (timing.samples == AV_NOPTS_VALUE)
             continue;
         if (timing.samples > lastSample)
             break;
-        if (PacketEnd(timing) > lastSample) {
+        if (timing.samples + decodedSamples(index) > lastSample) {
             last = index;
             break;
         }
@@ -116,7 +147,7 @@ bool PlanAudioTrack(const StreamDescriptor& stream, const std::vector<AudioPacke
     if (last == timings.size()) {
         // The buffered audio ends before the clip does (the encoder trimmed its terminal packet): keep every
         // packet that starts before the end and report the track as inexact.
-        for (size_t index = first; index < timings.size(); ++index) {
+        for (size_t index = first; index < count; ++index) {
             if (timings[index].samples != AV_NOPTS_VALUE && timings[index].samples < cutEnd)
                 last = index;
             else
@@ -130,19 +161,20 @@ bool PlanAudioTrack(const StreamDescriptor& stream, const std::vector<AudioPacke
     plan->lastPacket = last;
     plan->frontSkipSamples = static_cast<int>(
         std::clamp<int64_t>(cutStart - timings[first].samples, 0, std::numeric_limits<int>::max()));
-    plan->tailSkipSamples = std::max<int64_t>(0, PacketEnd(timings[last]) - cutEnd);
+    plan->tailSkipSamples = std::max<int64_t>(0, timings[last].samples + decodedSamples(last) - cutEnd);
     // Shrink the tail until the discard fits inside the last packet, so no container has to discard a whole frame
     // (Matroska DiscardPadding is a within-block discard and the MP4 edit list is a per-track duration).
     while (plan->lastPacket > plan->firstPacket &&
            (timings[plan->lastPacket].samples >= cutEnd ||
-            plan->tailSkipSamples >= std::max<int64_t>(timings[plan->lastPacket].durationSamples, 1))) {
+            plan->tailSkipSamples >= std::max<int64_t>(decodedSamples(plan->lastPacket), 1))) {
         --plan->lastPacket;
-        plan->tailSkipSamples = std::max<int64_t>(0, PacketEnd(timings[plan->lastPacket]) - cutEnd);
+        plan->tailSkipSamples =
+            std::max<int64_t>(0, timings[plan->lastPacket].samples + decodedSamples(plan->lastPacket) - cutEnd);
     }
     plan->structExact = timings[plan->firstPacket].samples <= cutStart &&
                         timings[plan->lastPacket].samples < cutEnd &&
-                        PacketEnd(timings[plan->lastPacket]) >= cutEnd &&
-                        plan->tailSkipSamples < std::max<int64_t>(timings[plan->lastPacket].durationSamples, 1);
+                        timings[plan->lastPacket].samples + decodedSamples(plan->lastPacket) >= cutEnd &&
+                        plan->tailSkipSamples < std::max<int64_t>(decodedSamples(plan->lastPacket), 1);
     return true;
 }
 
@@ -168,7 +200,7 @@ void ApplyAudioPlan(const StreamDescriptor& stream, const AudioTrackPlan& plan,
                 continue;
             }
             const int64_t keptStart = std::max<int64_t>(timing.samples, plan.clipStartSamples);
-            const int64_t keptEnd = std::min<int64_t>(PacketEnd(timing), plan.clipEndSamples);
+            const int64_t keptEnd = std::min<int64_t>(timing.samples + timing.durationSamples, plan.clipEndSamples);
             const int64_t keepSamples = keptEnd - keptStart;
             if (keepSamples <= 0) {
                 action = PacketAction{};

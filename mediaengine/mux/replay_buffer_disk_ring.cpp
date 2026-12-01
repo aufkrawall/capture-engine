@@ -17,6 +17,10 @@
 #include <cstring>
 #include <utility>
 
+extern "C" {
+#include <libavutil/intreadwrite.h>
+}
+
 namespace ce::mux {
 
 namespace replay_detail {
@@ -54,6 +58,23 @@ AVPacket* MaterializeChunkPacket(const ChunkFileImage& image, const ChunkPacketR
         std::memcpy(target, sideData.data.data(), sideData.data.size());
     }
     return packet;
+}
+
+// AV_PKT_DATA_SKIP_SAMPLES carries a 32-bit start skip then a 32-bit end skip. Only the end skip is a packing fact
+// the plan has to know before it can read a packet's payload: it is the samples the encoder trimmed off the packet's
+// declared duration.
+int64_t EndSkipSamplesOf(const std::vector<ChunkSideData>& sideData) {
+    for (const ChunkSideData& entry : sideData) {
+        if (entry.type == AV_PKT_DATA_SKIP_SAMPLES && entry.data.size() >= 10)
+            return AV_RL32(entry.data.data() + 4);
+    }
+    return 0;
+}
+
+int64_t EndSkipSamplesOf(const AVPacket& packet) {
+    size_t size = 0;
+    const uint8_t* skip = av_packet_get_side_data(&packet, AV_PKT_DATA_SKIP_SAMPLES, &size);
+    return skip && size >= 10 ? AV_RL32(skip + 4) : 0;
 }
 
 }  // namespace
@@ -271,6 +292,7 @@ bool SnapshotPacketSource::Next(bool materialize, SnapshotPacketView* out, std::
                 out->dts = record.dts;
                 out->duration = record.duration;
                 out->size = record.size;
+                out->endSkipSamples = EndSkipSamplesOf(record.sideData);
                 out->sourceIndex = sourceIndex_;
                 if (materialize) {
                     if (packet_)
@@ -296,6 +318,7 @@ bool SnapshotPacketSource::Next(bool materialize, SnapshotPacketView* out, std::
             out->dts = packet->dts;
             out->duration = packet->duration;
             out->size = packet->size;
+            out->endSkipSamples = EndSkipSamplesOf(*packet);
             out->sourceIndex = sourceIndex_;
             if (materialize)
                 out->packet = packet;

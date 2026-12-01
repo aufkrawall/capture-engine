@@ -17,8 +17,6 @@ namespace ce::mux {
 
 namespace replay_detail {
 
-namespace {
-
 // The GOP whose keyframe is the latest one at or before the target start. Buffering less than the configured window
 // means every buffered GOP belongs to the clip, so the oldest keyframe opens it.
 size_t SelectStartGop(const std::vector<BufferedGop>& gops, int64_t latestEndUs, int64_t durationUs) {
@@ -30,8 +28,6 @@ size_t SelectStartGop(const std::vector<BufferedGop>& gops, int64_t latestEndUs,
     }
     return 0;
 }
-
-}  // namespace
 
 bool BufferState::SnapshotForSave(std::unique_ptr<ReplaySnapshot>& outSnapshot) {
     outSnapshot.reset();

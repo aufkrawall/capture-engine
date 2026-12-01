@@ -155,6 +155,11 @@ struct BufferedGop {
     std::vector<BufferedPacket> packets;
 };
 
+// The GOP whose keyframe opens a save: the newest one that starts at or before `latestEndUs - durationUs`, so the clip
+// covers the configured window. The ring keeps one GOP behind it (EvictForWindow) for the audio that straddles the clip
+// start, so the result is normally >= 1 and everything before it is head audio, never video.
+size_t SelectStartGop(const std::vector<BufferedGop>& gops, int64_t latestEndUs, int64_t durationUs);
+
 // Owns one `.rbuf` chunk file. It is shared with every ReplaySnapshot that saved the chunk: the file is deleted when
 // the last owner lets go, so a ring reset or an eviction can never pull data out from under a running save.
 struct DiskChunkGuard {
@@ -242,6 +247,10 @@ struct AudioPacketTiming {
     int64_t samples = AV_NOPTS_VALUE;  // pts in {1, sampleRate}
     int64_t dts = AV_NOPTS_VALUE;      // dts in {1, sampleRate}
     int64_t durationSamples = 0;
+    // The source packet's own AV_PKT_DATA_SKIP_SAMPLES end skip, in samples. A fixed-frame encoder trims the packet's
+    // duration by its end padding and reports the trimmed samples here, so a packet that declares one is one codec
+    // frame long while every other packet is as long as its duration says.
+    int64_t endSkipSamples = 0;
     int size = 0;
 };
 
@@ -283,6 +292,9 @@ struct SnapshotPacketView {
     int64_t dts = AV_NOPTS_VALUE;
     int64_t duration = 0;
     int size = 0;
+    // The packet's own AV_PKT_DATA_SKIP_SAMPLES end skip, read without materializing the packet: the remux plan needs
+    // it to size the last packet of an audio track (its duration may already be trimmed by it).
+    int64_t endSkipSamples = 0;
     size_t sourceIndex = 0;  // which snapshot source this packet came from
     // Set only when the caller asked for a materialized packet: a mutable AVPacket owned by the source and valid
     // until the next Next() call. RAM sources hand out the snapshot's own packet, chunks a freshly decoded one.
