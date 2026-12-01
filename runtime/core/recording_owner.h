@@ -50,6 +50,7 @@ public:
     ce::controller::CommandOutcome Start(RecordingStartIntent intent, const char* reason);
     ce::controller::CommandOutcome Toggle(RecordingStartIntent intent, const char* reason);
     bool Stop(const char* reason);
+    ce::controller::CommandOutcome SaveReplay(const char* reason);
     // Folds the published live/failure observations into the session. Without `children` only a media
     // transport failure is applied: it must clear ownership before child recovery can mistake the
     // intentional failed stop for a crash. With them, the session acts on that readiness sample and never

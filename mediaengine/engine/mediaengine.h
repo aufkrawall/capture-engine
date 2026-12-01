@@ -82,6 +82,19 @@ MEDIAENGINE_API void MediaEngine_SetScreenGrabLatencyReductionQpc(MediaEngineHan
 // Must be called before MediaEngine_Init to take effect.
 MEDIAENGINE_API void MediaEngine_SetAudioOnly(MediaEngineHandle engine, bool audioOnly);
 
+// Enable replay-buffer mode (encodes into a rolling RAM or disk ring buffer instead of a live output file).
+// Must be called before MediaEngine_StartRecording.
+MEDIAENGINE_API void MediaEngine_SetReplayBuffer(MediaEngineHandle engine, bool replayBuffer);
+
+// Snapshot the active replay buffer and save the last configured seconds asynchronously as a clip file.
+// Returns true when the snapshot was accepted for saving; false when replay mode is inactive, busy, or empty.
+MEDIAENGINE_API bool MediaEngine_SaveReplay(MediaEngineHandle engine);
+
+// Queries the latest completed asynchronous replay save result (sequence > 0 once at least one save finished).
+MEDIAENGINE_API bool MediaEngine_GetReplaySaveResult(MediaEngineHandle engine, uint32_t* outSeq, int32_t* outStatus,
+                                                     uint32_t* outDegradedFlags, char* pathBuf,
+                                                     uint32_t pathCapacity);
+
 // Frame submission (inject, WGC/DXGI) and repeat go through the versioned *WithResultV1 entry points
 // below; their positional and bool-returning predecessors were dropped once no caller was left (DR-12).
 

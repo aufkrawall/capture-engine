@@ -101,6 +101,8 @@ struct MediaSessionState {
     std::atomic<bool> preferScreenGrab{false};  // Preferred mode for the next recording
     // Audio-only recording flag (set via IPC or shared memory).
     bool audioOnly = false;
+    // Replay-buffer mode flag (set when starting CE_MODE_REPLAY_BUFFER).
+    std::atomic<bool> replayBuffer{false};
     std::atomic<bool> autoWgcFallbackArmed{false};
     std::string recordingManifestLogPath;
     // Diagnostic recording id (--recording-id) and the log sink this session's threads write to. The

@@ -2,6 +2,7 @@
 
 #include <windows.h>
 #include <cstdint>
+#include <string>
 
 enum class RecordingStartIntent : uint8_t;
 enum class OverlayNotificationType : uint32_t;
@@ -20,6 +21,12 @@ struct ControlResult {
 struct RecordingHealthObservation {
     bool live = false;
     bool audioOnly = false;
+    bool replayBuffer = false;
+    uint32_t replayBufferedMs = 0;
+    uint32_t replaySaveSeq = 0;
+    int32_t replaySaveStatus = 0;
+    uint32_t replaySaveDegradedFlags = 0;
+    std::string replaySavedPath;
     int64_t liveSince = 0;
     uint32_t failure = 0;
     uint64_t mediaEnded = 0;  // ce::media_end notice, raw

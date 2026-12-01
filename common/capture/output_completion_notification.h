@@ -40,15 +40,49 @@ inline CompletionText DescribeOutputCompletion(OverlayNotificationType type) {
             return {"Stream ended - audio and video degraded", true};
         case OverlayNotificationType::StreamingFailed:
             return {"Stream failed", true};
+        case OverlayNotificationType::ReplaySaved:
+            return {"Replay saved", false};
+        case OverlayNotificationType::ReplaySavedDegraded:
+            return {"Replay saved - video degraded", true};
+        case OverlayNotificationType::ReplaySavedAudioDegraded:
+            return {"Replay saved - audio degraded", true};
+        case OverlayNotificationType::ReplaySavedAudioVideoDegraded:
+            return {"Replay saved - audio and video degraded", true};
+        case OverlayNotificationType::ReplayFailed:
+            return {"Replay save failed", true};
+        case OverlayNotificationType::ReplayBufferInactive:
+            return {"Replay buffer inactive", true};
         default:
             return {};
     }
 }
 
+// Replay clip save notifications may appear while ReplayBuffering stays active (unlike recording
+// finalization notices, which are idle-only so they never cover a newer recording).
+inline bool IsReplayNotification(uint32_t type) {
+    const auto notification = static_cast<OverlayNotificationType>(type);
+    switch (notification) {
+        case OverlayNotificationType::ReplaySaving:
+        case OverlayNotificationType::ReplaySaved:
+        case OverlayNotificationType::ReplaySavedDegraded:
+        case OverlayNotificationType::ReplaySavedAudioDegraded:
+        case OverlayNotificationType::ReplaySavedAudioVideoDegraded:
+        case OverlayNotificationType::ReplayFailed:
+        case OverlayNotificationType::ReplayBufferInactive:
+            return true;
+        default:
+            return false;
+    }
+}
+
 // Finalization feedback (in progress or completed) is idle-only: it must not cover a
-// newer recording. A numeric range check here missed the audio-degraded values (11-14).
+// newer recording. Replay notifications are excluded from the idle-only restriction when
+// replay buffering continues.
 inline bool IsRecordingFinalizationNotification(uint32_t type) {
     const auto notification = static_cast<OverlayNotificationType>(type);
+    if (IsReplayNotification(type)) {
+        return false;
+    }
     return notification == OverlayNotificationType::RecordingFinalizing ||
            DescribeOutputCompletion(notification).text != nullptr;
 }
@@ -67,6 +101,12 @@ inline constexpr OverlayNotificationType kOutputCompletionNotificationTypes[] = 
     OverlayNotificationType::StreamingEndedAudioDegraded,
     OverlayNotificationType::StreamingEndedAudioVideoDegraded,
     OverlayNotificationType::StreamingFailed,
+    OverlayNotificationType::ReplaySaved,
+    OverlayNotificationType::ReplaySavedDegraded,
+    OverlayNotificationType::ReplaySavedAudioDegraded,
+    OverlayNotificationType::ReplaySavedAudioVideoDegraded,
+    OverlayNotificationType::ReplayFailed,
+    OverlayNotificationType::ReplayBufferInactive,
 };
 
 }  // namespace ce::output_completion

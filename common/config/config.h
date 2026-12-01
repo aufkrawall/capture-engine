@@ -14,6 +14,7 @@
 #include "config_ini_reader.h"
 #include "face_camera_config.h"
 #include "pseudo_overlay_config.h"
+#include "replay_buffer_config.h"
 #include "common/ipc/shared_defs.h"
 
 static constexpr int kMaxAudioSections = 8;
@@ -145,6 +146,9 @@ struct VideoConfig {
 
     // GPU Scaling
     ScalingConfig scaling;
+
+    // Replay Buffer settings forwarded to VideoEncoder when replay mode is active.
+    ce::replay::Config replayBuffer;
 };
 
 // [Runtime] isolated_helpers: whether the helper roles run as separate processes (crash isolation) or on runtime
@@ -540,6 +544,11 @@ struct AppConfig {
     HotkeyConfig hotkeyScreenshot;
     HotkeyConfig hotkeyAudioOnly;
     HotkeyConfig hotkeyBenchmark;
+    HotkeyConfig hotkeySaveReplay;
+    HotkeyConfig hotkeyToggleReplay;
+
+    // Replay Buffer
+    ce::replay::Config replayBuffer;
 
     // Benchmark
     BenchmarkConfig benchmark;

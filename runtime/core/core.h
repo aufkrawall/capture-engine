@@ -44,6 +44,7 @@ enum class CommandKind : uint8_t {
     StartRecording,
     StopRecording,
     ToggleRecording,
+    SaveReplay,
     ToggleOverlay,
     ToggleBenchmark,
     TakeScreenshot,

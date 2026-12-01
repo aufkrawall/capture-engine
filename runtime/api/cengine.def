@@ -15,6 +15,7 @@ EXPORTS
     ce_recording_start
     ce_recording_stop
     ce_recording_toggle
+    ce_replay_save
     ce_overlay_toggle
     ce_benchmark_toggle
     ce_screenshot_take

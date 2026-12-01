@@ -10,11 +10,19 @@ enum class State : uint8_t {
     StartingAudio,
     RecordingVideo,
     RecordingAudio,
+    StartingReplay,
+    ReplayBuffering,
 };
 
-inline State SelectState(bool recordingActive, bool recordingAudioOnly, RecordingStartIntent startIntent) {
+inline State SelectState(bool recordingActive, bool recordingAudioOnly, RecordingStartIntent startIntent,
+                         bool replayBufferActive = false) {
     if (recordingActive) {
+        if (replayBufferActive)
+            return State::ReplayBuffering;
         return recordingAudioOnly ? State::RecordingAudio : State::RecordingVideo;
+    }
+    if (startIntent == RecordingStartIntent::ReplayBuffer) {
+        return State::StartingReplay;
     }
     if (startIntent == RecordingStartIntent::AudioOnly) {
         return State::StartingAudio;
@@ -26,11 +34,15 @@ inline State SelectState(bool recordingActive, bool recordingAudioOnly, Recordin
 }
 
 inline bool IsStarting(State state) {
-    return state == State::StartingVideo || state == State::StartingAudio;
+    return state == State::StartingVideo || state == State::StartingAudio || state == State::StartingReplay;
+}
+
+inline bool IsReplayBuffering(State state) {
+    return state == State::ReplayBuffering;
 }
 
 inline bool IsRecording(State state) {
-    return state == State::RecordingVideo || state == State::RecordingAudio;
+    return state == State::RecordingVideo || state == State::RecordingAudio || state == State::ReplayBuffering;
 }
 
 inline bool IsVisible(State state) {
@@ -38,6 +50,8 @@ inline bool IsVisible(State state) {
 }
 
 inline const char* GetStartingText(State state) {
+    if (state == State::StartingReplay)
+        return "STARTING REPLAY...";
     return state == State::StartingAudio ? "STARTING AUDIO..." : "STARTING RECORDING...";
 }
 

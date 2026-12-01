@@ -31,7 +31,7 @@ extern "C" {
 #endif
 
 #define CE_API_VERSION_MAJOR 2u
-#define CE_API_VERSION_MINOR 1u
+#define CE_API_VERSION_MINOR 2u
 #define CE_API_VERSION ((CE_API_VERSION_MAJOR << 16) | CE_API_VERSION_MINOR)
 
 typedef int32_t ce_status_t;
@@ -116,6 +116,7 @@ CE_API ce_status_t ce_runtime_destroy(ce_runtime_t* runtime);
 
 #define CE_MODE_VIDEO 1
 #define CE_MODE_AUDIO_ONLY 2
+#define CE_MODE_REPLAY_BUFFER 3
 
 #define CE_HELPER_INJECT (1u << 0)
 #define CE_HELPER_MEDIA (1u << 1)
@@ -143,6 +144,8 @@ CE_API ce_status_t ce_recording_start(ce_runtime_t* rt, int32_t mode, const char
 CE_API ce_status_t ce_recording_stop(ce_runtime_t* rt, const char* reason, ce_request_t* out);
 /* Engine-owned toggle policy (pending start, stop-while-starting, mode switch). */
 CE_API ce_status_t ce_recording_toggle(ce_runtime_t* rt, int32_t mode, const char* reason, ce_request_t* out);
+/* Saves the buffered tail while CE_MODE_REPLAY_BUFFER is active; CE_EVENT_REPLAY_SAVED reports the file. */
+CE_API ce_status_t ce_replay_save(ce_runtime_t* rt, const char* reason, ce_request_t* out);
 CE_API ce_status_t ce_overlay_toggle(ce_runtime_t* rt, ce_request_t* out);
 CE_API ce_status_t ce_benchmark_toggle(ce_runtime_t* rt, ce_request_t* out);
 CE_API ce_status_t ce_screenshot_take(ce_runtime_t* rt, ce_request_t* out);
@@ -161,6 +164,7 @@ CE_API ce_status_t ce_target_launch(ce_runtime_t* rt, const char* command_line, 
 #define CE_EVENT_HOTKEY 9 /* informational: a runtime-owned hotkey fired */
 #define CE_EVENT_EVENTS_DROPPED 10
 #define CE_EVENT_RECORDING_RECOVERED 11 /* an interrupted recording was repaired (data.finalized: recording_id 0, output_path) */
+#define CE_EVENT_REPLAY_SAVED 12        /* a replay clip finished saving (data.finalized: recording_id, output_path) */
 
 #define CE_HELPER_STATE_READY 1
 #define CE_HELPER_STATE_LOST 2
@@ -174,6 +178,8 @@ CE_API ce_status_t ce_target_launch(ce_runtime_t* rt, const char* command_line, 
 #define CE_HOTKEY_SCREENSHOT 3
 #define CE_HOTKEY_OVERLAY 4
 #define CE_HOTKEY_BENCHMARK 5
+#define CE_HOTKEY_SAVE_REPLAY 6
+#define CE_HOTKEY_TOGGLE_REPLAY 7
 
 typedef struct ce_event {
     uint32_t struct_size; /* runtime-allocated; >= what the client compiled against */

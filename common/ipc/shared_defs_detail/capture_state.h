@@ -247,6 +247,17 @@ struct alignas(8) CaptureState {
     std::atomic<uint64_t> notificationExpiry{0};
     std::atomic<uint32_t> notificationType{0};
 
+    // Replay Buffer live telemetry & async clip-save publication (media -> controller/overlays).
+    // replaySaveSeq is a seqlock-protected publication counter (odd = write in progress, even = committed):
+    // readers spin up to 4 times while odd or changed to read replaySaveStatus/degraded/path atomically.
+    std::atomic<uint32_t> replayBufferedMs{0};
+    std::atomic<uint64_t> replayBufferBytes{0};
+    std::atomic<bool> replayBufferTrimmedByCap{false};
+    std::atomic<uint32_t> replaySaveSeq{0};
+    std::atomic<int32_t> replaySaveStatus{0};
+    std::atomic<uint32_t> replaySaveDegradedFlags{0};
+    char replaySavedPath[512]{};
+
     bool HasRuntimeFlag(uint32_t flag) const {
         return (runtimeFlags.load(std::memory_order_acquire) & flag) != 0;
     }
@@ -361,18 +372,24 @@ struct alignas(8) CaptureState {
         if ((flags & kCaptureRuntimeFlagRecordingStartPending) == 0) {
             return RecordingStartIntent::Idle;
         }
+        if ((flags & kCaptureRuntimeFlagRecordingStartReplay) != 0) {
+            return RecordingStartIntent::ReplayBuffer;
+        }
         return (flags & kCaptureRuntimeFlagRecordingStartAudioOnly) != 0 ? RecordingStartIntent::AudioOnly
                                                                         : RecordingStartIntent::Video;
     }
 
     void SetRecordingStartIntent(RecordingStartIntent intent) {
-        constexpr uint32_t intentMask =
-            kCaptureRuntimeFlagRecordingStartPending | kCaptureRuntimeFlagRecordingStartAudioOnly;
+        constexpr uint32_t intentMask = kCaptureRuntimeFlagRecordingStartPending |
+                                        kCaptureRuntimeFlagRecordingStartAudioOnly |
+                                        kCaptureRuntimeFlagRecordingStartReplay;
         uint32_t intentFlags = 0;
         if (intent != RecordingStartIntent::Idle) {
             intentFlags |= kCaptureRuntimeFlagRecordingStartPending;
             if (intent == RecordingStartIntent::AudioOnly) {
                 intentFlags |= kCaptureRuntimeFlagRecordingStartAudioOnly;
+            } else if (intent == RecordingStartIntent::ReplayBuffer) {
+                intentFlags |= kCaptureRuntimeFlagRecordingStartReplay;
             }
         }
 
@@ -384,6 +401,44 @@ struct alignas(8) CaptureState {
                 return;
             }
         }
+    }
+
+    void PublishReplaySaveResult(int32_t status, uint32_t degradedFlags, const char* utf8Path) {
+        replaySaveSeq.fetch_add(1, std::memory_order_acq_rel);
+        replaySaveStatus.store(status, std::memory_order_relaxed);
+        replaySaveDegradedFlags.store(degradedFlags, std::memory_order_relaxed);
+        std::memset(replaySavedPath, 0, sizeof(replaySavedPath));
+        if (utf8Path && utf8Path[0] != '\0') {
+            std::strncpy(replaySavedPath, utf8Path, sizeof(replaySavedPath) - 1);
+            replaySavedPath[sizeof(replaySavedPath) - 1] = '\0';
+        }
+        replaySaveSeq.fetch_add(1, std::memory_order_release);
+    }
+
+    bool ReadReplaySaveResult(uint32_t& outSeq, int32_t& outStatus, uint32_t& outDegradedFlags, char* outPath,
+                              size_t outPathCap) const {
+        for (int attempt = 0; attempt < 4; ++attempt) {
+            const uint32_t before = replaySaveSeq.load(std::memory_order_acquire);
+            if ((before & 1u) != 0)
+                continue;
+            const int32_t status = replaySaveStatus.load(std::memory_order_relaxed);
+            const uint32_t degraded = replaySaveDegradedFlags.load(std::memory_order_relaxed);
+            char tmp[sizeof(replaySavedPath)]{};
+            std::memcpy(tmp, replaySavedPath, sizeof(tmp));
+            tmp[sizeof(tmp) - 1] = '\0';
+            const uint32_t after = replaySaveSeq.load(std::memory_order_acquire);
+            if (before == after && (after & 1u) == 0) {
+                outSeq = after;
+                outStatus = status;
+                outDegradedFlags = degraded;
+                if (outPath && outPathCap > 0) {
+                    std::strncpy(outPath, tmp, outPathCap - 1);
+                    outPath[outPathCap - 1] = '\0';
+                }
+                return true;
+            }
+        }
+        return false;
     }
 
     void SetRuntimeFlag(uint32_t flag, bool enabled) {

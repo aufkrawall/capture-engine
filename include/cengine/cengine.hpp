@@ -34,7 +34,11 @@ private:
     ce_status_t code_;
 };
 
-enum class Mode : int32_t { Video = CE_MODE_VIDEO, AudioOnly = CE_MODE_AUDIO_ONLY };
+enum class Mode : int32_t {
+    Video = CE_MODE_VIDEO,
+    AudioOnly = CE_MODE_AUDIO_ONLY,
+    ReplayBuffer = CE_MODE_REPLAY_BUFFER,
+};
 enum class LogLevel : int32_t { Error = CE_LOG_ERROR, Warning = CE_LOG_WARN, Info = CE_LOG_INFO, Debug = CE_LOG_DEBUG };
 
 struct Options {
@@ -272,6 +276,12 @@ public:
     }
     Status toggleRecording(Mode mode, std::string_view reason, ce_request_t* request = nullptr) {
         return recording(ce_recording_toggle, mode, reason, request);
+    }
+    Status saveReplay(std::string_view reason, ce_request_t* request = nullptr) {
+        if (detail::HasNull(reason))
+            return Status(CE_E_INVALID_ARGUMENT);
+        const std::string text(reason);
+        return Status(ce_replay_save(raw(), text.c_str(), request));
     }
     Status toggleOverlay(ce_request_t* request = nullptr) noexcept {
         return Status(ce_overlay_toggle(raw(), request));

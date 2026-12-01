@@ -22,6 +22,7 @@ enum class ProcessCommand : uint16_t {
     Ping = 5,
     ToggleOverlay = 6,
     ToggleBenchmark = 7,
+    SaveReplay = 8,
 };
 
 enum class ProcessResponse : uint16_t {

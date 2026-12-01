@@ -37,6 +37,20 @@ inline ce::pseudo_overlay::RecordingNotificationKind ToPseudoRecordingNotificati
             return ce::pseudo_overlay::RecordingNotificationKind::StreamEndedAudioDegraded;
         case OverlayNotificationType::StreamingEndedAudioVideoDegraded:
             return ce::pseudo_overlay::RecordingNotificationKind::StreamEndedAudioVideoDegraded;
+        case OverlayNotificationType::ReplaySaving:
+            return ce::pseudo_overlay::RecordingNotificationKind::ReplaySaving;
+        case OverlayNotificationType::ReplaySaved:
+            return ce::pseudo_overlay::RecordingNotificationKind::ReplaySaved;
+        case OverlayNotificationType::ReplaySavedDegraded:
+            return ce::pseudo_overlay::RecordingNotificationKind::ReplaySavedDegraded;
+        case OverlayNotificationType::ReplaySavedAudioDegraded:
+            return ce::pseudo_overlay::RecordingNotificationKind::ReplaySavedAudioDegraded;
+        case OverlayNotificationType::ReplaySavedAudioVideoDegraded:
+            return ce::pseudo_overlay::RecordingNotificationKind::ReplaySavedAudioVideoDegraded;
+        case OverlayNotificationType::ReplayFailed:
+            return ce::pseudo_overlay::RecordingNotificationKind::ReplayFailed;
+        case OverlayNotificationType::ReplayBufferInactive:
+            return ce::pseudo_overlay::RecordingNotificationKind::ReplayBufferInactive;
         default:
             return ce::pseudo_overlay::RecordingNotificationKind::None;
     }
@@ -69,6 +83,18 @@ inline OverlayNotificationType ToOutputCompletionNotification(ce::pseudo_overlay
             return OverlayNotificationType::StreamingEndedAudioVideoDegraded;
         case Kind::StreamingFailed:
             return OverlayNotificationType::StreamingFailed;
+        case Kind::ReplaySaved:
+            return OverlayNotificationType::ReplaySaved;
+        case Kind::ReplaySavedDegraded:
+            return OverlayNotificationType::ReplaySavedDegraded;
+        case Kind::ReplaySavedAudioDegraded:
+            return OverlayNotificationType::ReplaySavedAudioDegraded;
+        case Kind::ReplaySavedAudioVideoDegraded:
+            return OverlayNotificationType::ReplaySavedAudioVideoDegraded;
+        case Kind::ReplayFailed:
+            return OverlayNotificationType::ReplayFailed;
+        case Kind::ReplayBufferInactive:
+            return OverlayNotificationType::ReplayBufferInactive;
         default:
             return OverlayNotificationType::None;
     }

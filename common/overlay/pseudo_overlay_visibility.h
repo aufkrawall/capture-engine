@@ -20,6 +20,13 @@ enum class RecordingNotificationKind : uint8_t {
     SavedAudioVideoDegraded,
     StreamEndedAudioDegraded,
     StreamEndedAudioVideoDegraded,
+    ReplaySaving,
+    ReplaySaved,
+    ReplaySavedDegraded,
+    ReplaySavedAudioDegraded,
+    ReplaySavedAudioVideoDegraded,
+    ReplayFailed,
+    ReplayBufferInactive,
 };
 
 // Pure, Windows-free decision for whether the controller-side pseudo-overlay should have
@@ -75,7 +82,29 @@ enum class OverlayTextKind : uint8_t {
     RecordingSavedAudioVideoDegraded,
     StreamingEndedAudioDegraded,
     StreamingEndedAudioVideoDegraded,
+    ReplaySaving,
+    ReplaySaved,
+    ReplaySavedDegraded,
+    ReplaySavedAudioDegraded,
+    ReplaySavedAudioVideoDegraded,
+    ReplayFailed,
+    ReplayBufferInactive,
 };
+
+inline bool IsReplayNotificationKind(RecordingNotificationKind kind) {
+    switch (kind) {
+        case RecordingNotificationKind::ReplaySaving:
+        case RecordingNotificationKind::ReplaySaved:
+        case RecordingNotificationKind::ReplaySavedDegraded:
+        case RecordingNotificationKind::ReplaySavedAudioDegraded:
+        case RecordingNotificationKind::ReplaySavedAudioVideoDegraded:
+        case RecordingNotificationKind::ReplayFailed:
+        case RecordingNotificationKind::ReplayBufferInactive:
+            return true;
+        default:
+            return false;
+    }
+}
 
 inline OverlayTextKind SelectPseudoOverlayText(const OverlayVisibilityInputs& in) {
     if (ce::recording_indicator::IsStarting(in.recordingState)) {
@@ -87,8 +116,11 @@ inline OverlayTextKind SelectPseudoOverlayText(const OverlayVisibilityInputs& in
     if (in.screenshotNotifyUntilMs != 0 && in.nowMs < in.screenshotNotifyUntilMs) {
         return OverlayTextKind::Screenshot;
     }
-    if (in.recordingState == ce::recording_indicator::State::Idle &&
-        in.recordingNotifyUntilMs != 0 && in.nowMs < in.recordingNotifyUntilMs) {
+    const bool allowNotification =
+        in.recordingState == ce::recording_indicator::State::Idle ||
+        (ce::recording_indicator::IsReplayBuffering(in.recordingState) &&
+         IsReplayNotificationKind(in.recordingNotification));
+    if (allowNotification && in.recordingNotifyUntilMs != 0 && in.nowMs < in.recordingNotifyUntilMs) {
         switch (in.recordingNotification) {
             case RecordingNotificationKind::Finalizing:
                 return OverlayTextKind::RecordingFinalizing;
@@ -114,6 +146,20 @@ inline OverlayTextKind SelectPseudoOverlayText(const OverlayVisibilityInputs& in
                 return OverlayTextKind::StreamingEndedAudioDegraded;
             case RecordingNotificationKind::StreamEndedAudioVideoDegraded:
                 return OverlayTextKind::StreamingEndedAudioVideoDegraded;
+            case RecordingNotificationKind::ReplaySaving:
+                return OverlayTextKind::ReplaySaving;
+            case RecordingNotificationKind::ReplaySaved:
+                return OverlayTextKind::ReplaySaved;
+            case RecordingNotificationKind::ReplaySavedDegraded:
+                return OverlayTextKind::ReplaySavedDegraded;
+            case RecordingNotificationKind::ReplaySavedAudioDegraded:
+                return OverlayTextKind::ReplaySavedAudioDegraded;
+            case RecordingNotificationKind::ReplaySavedAudioVideoDegraded:
+                return OverlayTextKind::ReplaySavedAudioVideoDegraded;
+            case RecordingNotificationKind::ReplayFailed:
+                return OverlayTextKind::ReplayFailed;
+            case RecordingNotificationKind::ReplayBufferInactive:
+                return OverlayTextKind::ReplayBufferInactive;
             default:
                 break;
         }

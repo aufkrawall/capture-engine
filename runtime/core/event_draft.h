@@ -80,6 +80,17 @@ inline EventDraft RecordingRecoveredEvent(std::string_view outputPath, std::stri
     return draft;
 }
 
+inline EventDraft ReplaySavedEvent(uint64_t recordingId, ce_status_t status, std::string_view outputPath,
+                                   std::string_view message = {}) {
+    EventDraft draft;
+    draft.type = CE_EVENT_REPLAY_SAVED;
+    draft.status = status;
+    draft.message = message;
+    draft.outputPath = outputPath;
+    draft.payload.finalized.recording_id = recordingId;
+    return draft;
+}
+
 inline EventDraft ScreenshotEvent(ce_request_t request, ce_status_t status, std::span<const std::string_view> paths,
                                   std::string_view message = {}) {
     EventDraft draft;

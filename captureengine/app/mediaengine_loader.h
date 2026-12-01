@@ -57,6 +57,10 @@ typedef bool (*MediaEngine_DetachSharedMem_t)(MediaEngineHandle engine, const vo
 typedef void (*MediaEngine_LockD3D11_t)(MediaEngineHandle engine);
 typedef void (*MediaEngine_UnlockD3D11_t)(MediaEngineHandle engine);
 typedef void (*MediaEngine_SetAudioOnly_t)(MediaEngineHandle engine, bool audioOnly);
+typedef void (*MediaEngine_SetReplayBuffer_t)(MediaEngineHandle engine, bool replayBuffer);
+typedef bool (*MediaEngine_SaveReplay_t)(MediaEngineHandle engine);
+typedef bool (*MediaEngine_GetReplaySaveResult_t)(MediaEngineHandle engine, uint32_t* outSeq, int32_t* outStatus,
+                                                  uint32_t* outDegradedFlags, char* pathBuf, uint32_t pathCapacity);
 typedef void (*MediaEngine_SetSourcePrefers10Bit_t)(MediaEngineHandle engine, bool prefer10Bit);
 typedef void (*MediaEngine_SetCursorCompositionSuppressed_t)(MediaEngineHandle engine, bool suppressed);
 typedef bool (*MediaEngine_QueryRetainedFrameRoute_t)(MediaEngineHandle engine,
@@ -122,6 +126,9 @@ inline MediaEngine_DetachSharedMem_t MediaEngine_DetachSharedMem = nullptr;
 inline MediaEngine_LockD3D11_t MediaEngine_LockD3D11 = nullptr;
 inline MediaEngine_UnlockD3D11_t MediaEngine_UnlockD3D11 = nullptr;
 inline MediaEngine_SetAudioOnly_t MediaEngine_SetAudioOnly = nullptr;
+inline MediaEngine_SetReplayBuffer_t MediaEngine_SetReplayBuffer = nullptr;
+inline MediaEngine_SaveReplay_t MediaEngine_SaveReplay = nullptr;
+inline MediaEngine_GetReplaySaveResult_t MediaEngine_GetReplaySaveResult = nullptr;
 inline MediaEngine_SetSourcePrefers10Bit_t MediaEngine_SetSourcePrefers10Bit = nullptr;
 inline MediaEngine_SetCursorCompositionSuppressed_t MediaEngine_SetCursorCompositionSuppressed = nullptr;
 inline MediaEngine_QueryRetainedFrameRoute_t MediaEngine_QueryRetainedFrameRoute = nullptr;
