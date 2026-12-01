@@ -63,10 +63,21 @@ bool MediaEngine::Init(const AppConfig* config) {
         if (audioOnly) {
             DLL_Log("MediaEngine::Init audio-only mode - skipping VideoEncoder");
             videoEnc = nullptr;
+            if (replayBuffer) {
+                // No video encoder exists to buffer into: drop the mutually exclusive replay request here so a
+                // later autostart cannot believe it is buffering.
+                replayBuffer = false;
+                DLL_Log("[ReplayBuffer] Audio-only mode excludes replay buffering; replay request dropped");
+            }
             InitAudioOnlyMuxer(config);
         } else {
             DLL_Log("MediaEngine::Init creating VideoEncoder");
             videoEnc = std::make_unique<VideoEncoder>(instance);
+            // The replay latch is applied before VideoEncoder::Init so the session configures its replay
+            // keyframe interval and never opens a file. MediaEngine_SetReplayBuffer can latch it before this
+            // engine (or its encoder) exists, which is exactly why it is re-applied here.
+            if (replayBuffer)
+                videoEnc->SetReplayBufferMode(true);
             DLL_Log("MediaEngine::Init calling VideoEncoder::Init");
             bool vRes = videoEnc->Init(config->video, 0, 0, config->video.fps,
                                        [this](AVPacket* pkt) { this->WritePacket(pkt); });

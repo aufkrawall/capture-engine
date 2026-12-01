@@ -31,11 +31,15 @@ struct VideoEncoderReplayState {
     std::atomic<bool> enabled{false};
     std::unique_ptr<ce::mux::ReplayBuffer> buffer;  // guarded by mutex
     std::mutex mutex;
+    // Guards the save worker alone (thread, future, in-flight flag). The worker itself never takes it, and
+    // no path takes it while holding `mutex`, so a save can never race a snapshot or a teardown.
+    std::mutex saveMutex;
     std::thread saveThread;
     std::future<void> saveFinished;
     std::atomic<bool> saveInFlight{false};
-    SaveResult lastResult;         // guarded by mutex
-    uint64_t lastTelemetryMs = 0;  // writer thread only
+    SaveResult lastResult;                     // guarded by mutex
+    std::atomic<uint64_t> lastTelemetryMs{0};  // the writer thread publishes, the teardown clears
+    std::atomic<bool> storageWriteErrorLogged{false};
     bool staleDiskBuffersCleaned = false;
 
     // Joins a still-running save worker so no ring outlives its reader.

@@ -431,12 +431,18 @@ ce::media_result::Result PublishFinalizationResult(const ce::media_result::Final
 
 void CompleteRecordingFinalization(bool canceled, bool outputSaved) {
     const bool liveStream = MediaState().liveStreamRecording.exchange(false, std::memory_order_acq_rel);
-    // A replay buffer session publishes no full recording by design: its stop is a clean end, never a failed or
-    // canceled recording, so the manifest and the overlay must not claim one.
-    const bool replayBuffer = MediaState().replayBuffer.exchange(false, std::memory_order_acq_rel);
-    if (replayBuffer) {
-        canceled = true;
-        outputSaved = false;
+    // A replay buffer session publishes no full recording by design, so its stop is a clean end: nothing was
+    // supposed to be saved, which is neither a failure nor a canceled recording. Publishing no finalization at
+    // all is what says so - the result slot keeps its "never published" count and the child exits with 0
+    // (EncodeExitCode(Status::kNone)), exactly like a loop that ended without a recording. The clips the user
+    // asked for are published asynchronously by the replay saver and carry their own notifications.
+    if (MediaState().replayBuffer.exchange(false, std::memory_order_acq_rel)) {
+        MediaState().lastFinalization = ce::media_result::Result{};
+        LogInfo(
+            "[RECORDING FINALIZATION] mode=replay status=%s result=none finalizationComplete=1 outputSaved=0 "
+            "settingsChanged=0 (no recording file is published by a replay buffer stop)",
+            ce::media_result::StatusName(ce::media_result::Status::kNone));
+        return;
     }
     uint32_t healthFlags = MediaState().recordingHealthFlags.load(std::memory_order_acquire);
     // Output loss found at finalization never passes through the capacity-health
@@ -473,18 +479,12 @@ void CompleteRecordingFinalization(bool canceled, bool outputSaved) {
     LogInfo(
         "[RECORDING FINALIZATION] mode=%s status=%s health=%s cause=%s degraded=%s flags=0x%X currentDebtMs=%u "
         "peakDebtMs=%u capacityDebtMs=%u outputSaved=%d finalizationComplete=1 settingsChanged=0",
-        replayBuffer ? "replay" : (liveStream ? "stream" : "recording"),
+        liveStream ? "stream" : "recording",
         canceled ? "canceled" : (outputSaved ? "media_finalized" : "failed"), healthStatus, healthCause,
         degradedScope, healthFlags, currentDebtMs, peakDebtMs, capacityAttributedDebtMs, outputSaved ? 1 : 0);
     FinalizeRecordingManifest(MediaState().recordingManifestLogPath, MediaState().recordingId, canceled, outputSaved,
                               healthStatus, healthCause, degradedScope, healthFlags, currentDebtMs, peakDebtMs,
                               capacityAttributedDebtMs, finalization);
-
-    if (replayBuffer) {
-        // The requested clip saves own their completion notifications; a replay buffer stop has none to publish.
-        LogInfo("[RECORDING FINALIZATION] Replay buffer session ended; no recording file is published");
-        return;
-    }
 
     // The completion notification is an event for whoever shows the overlay, also after this session detached: it
     // goes to the live layout, and only while no newer recording is active there.

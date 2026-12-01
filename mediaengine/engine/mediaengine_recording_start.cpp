@@ -187,7 +187,9 @@ bool MediaEngine::StartRecording() {
         // pointer changed. VideoEncoder needs the new CodecCtx. audioSources
         // already have the right encoder object.)
 
-        // Replay Buffer mode latches on the encoder before it opens anything: the ring replaces the file.
+        // Replay Buffer mode latches on the encoder before it opens anything: the ring replaces the file. This is
+        // the session's mode (Init already applied a latched one) and a no-op unless it changed between sessions;
+        // the encoder itself refuses to switch while a session is live.
         videoEnc->SetReplayBufferMode(replayBuffer);
 
         // Start Video (Write Header / Open File)

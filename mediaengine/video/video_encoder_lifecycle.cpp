@@ -2,8 +2,9 @@
 
 void VideoEncoder::CleanupResources() {
     // Replay buffering owns no recording file: wait for its save worker and free the ring here, the one place
-    // every stop path runs through. It must happen before the muxer/encoder contexts go.
-    if (replayState && replayState->enabled.load(std::memory_order_acquire))
+    // every stop path runs through. It runs for every session that ever touched replay state - not only while
+    // the mode is still enabled - so a ring or a stale buffered window can never outlive its recording.
+    if (replayState)
         ce::media::ResetReplayRing(*replayState, pSharedMem);
     StopFaceCamera();
     // The exported input textures belong to the pipeline (MediaEngineInstance::encoderTextures),

@@ -104,9 +104,12 @@ int64_t ResolveReplayVideoBitsPerSecond(const VideoConfig& config) {
 }  // namespace
 
 VideoEncoderReplayState::~VideoEncoderReplayState() {
-    if (saveThread.joinable()) {
-        DLL_Log("[ReplayBuffer] Replay state destroyed while a clip save worker was still joining");
-        saveThread.join();
+    {
+        std::lock_guard<std::mutex> saveLock(saveMutex);
+        if (saveThread.joinable()) {
+            DLL_Log("[ReplayBuffer] Replay state destroyed while a clip save worker was still joining");
+            saveThread.join();
+        }
     }
     if (buffer)
         buffer->Reset();
@@ -218,9 +221,10 @@ bool PushReplayPacket(VideoEncoderReplayState& state, const AVPacket* packet) {
 
 void PublishReplayTelemetry(VideoEncoderReplayState& state, RecordingMemory& sharedMem, bool force) {
     const uint64_t nowMs = GetTickCount64();
-    if (!force && state.lastTelemetryMs != 0 && nowMs - state.lastTelemetryMs < kReplayTelemetryIntervalMs)
+    const uint64_t lastMs = state.lastTelemetryMs.load(std::memory_order_relaxed);
+    if (!force && lastMs != 0 && nowMs - lastMs < kReplayTelemetryIntervalMs)
         return;
-    state.lastTelemetryMs = nowMs;
+    state.lastTelemetryMs.store(nowMs, std::memory_order_relaxed);
 
     ce::mux::ReplayBuffer::Stats stats;
     bool haveStats = false;
@@ -229,6 +233,20 @@ void PublishReplayTelemetry(VideoEncoderReplayState& state, RecordingMemory& sha
         if (state.buffer) {
             stats = state.buffer->GetStats();
             haveStats = true;
+        }
+    }
+
+    // A chunk write that fails only shortens the clips written from it, so it must never be silent. The
+    // warning is edge-triggered and re-armed by a healthy pass, not repeated every 250 ms.
+    if (haveStats) {
+        if (stats.storageWriteError) {
+            if (!state.storageWriteErrorLogged.exchange(true, std::memory_order_acq_rel)) {
+                DLL_Log(
+                    "[ReplayBuffer] WARNING: a disk buffer chunk write failed; saved clips may be shorter than the "
+                    "requested duration and the disk budget can under-report usage");
+            }
+        } else {
+            state.storageWriteErrorLogged.store(false, std::memory_order_release);
         }
     }
 
@@ -248,6 +266,9 @@ bool StartReplaySave(VideoEncoderReplayState& state, const VideoConfig& config, 
         DLL_Log("[ReplayBuffer] Clip save refused: replay buffer mode is not active");
         return false;
     }
+    // Held for the whole save so two callers can never both pass the joinable check and assign over a
+    // std::thread, and so JoinReplaySaveWorker never sees a half-assigned worker.
+    std::lock_guard<std::mutex> saveLock(state.saveMutex);
     if (state.saveThread.joinable()) {
         if (state.saveInFlight.load(std::memory_order_acquire)) {
             DLL_Log("[ReplayBuffer] Clip save refused: the previous clip is still being written");
@@ -320,6 +341,7 @@ bool ReadReplaySaveResult(VideoEncoderReplayState& state, uint32_t* outSeq, int3
 }
 
 bool JoinReplaySaveWorker(VideoEncoderReplayState& state, uint64_t timeoutMs) {
+    std::lock_guard<std::mutex> saveLock(state.saveMutex);
     if (!state.saveThread.joinable())
         return true;
     if (timeoutMs > 0 && state.saveFinished.valid() &&
@@ -335,6 +357,7 @@ bool JoinReplaySaveWorker(VideoEncoderReplayState& state, uint64_t timeoutMs) {
 
 void ResetReplayRing(VideoEncoderReplayState& state, RecordingMemory& sharedMem) {
     const bool workerJoined = JoinReplaySaveWorker(state, kReplaySaveJoinTimeoutMs);
+    const bool wasEnabled = state.enabled.load(std::memory_order_acquire);
     bool hadRing = false;
     bool freed = false;
     {
@@ -347,31 +370,49 @@ void ResetReplayRing(VideoEncoderReplayState& state, RecordingMemory& sharedMem)
                 freed = true;
             }
         }
-        state.lastTelemetryMs = 0;
+        state.lastTelemetryMs.store(0, std::memory_order_relaxed);
+        state.storageWriteErrorLogged.store(false, std::memory_order_release);
     }
-    if (auto publication = sharedMem.Publish(); publication) {
-        publication->runtimeState.replayBufferedMs.store(0, std::memory_order_release);
-        publication->runtimeState.replayBufferBytes.store(0, std::memory_order_release);
-        publication->runtimeState.replayBufferTrimmedByCap.store(false, std::memory_order_release);
+    // Also runs for a session that never used replay: publishing zeros there is pointless, and a session that
+    // did use it must never leave a stale buffered window behind.
+    if (hadRing || wasEnabled) {
+        if (auto publication = sharedMem.Publish(); publication) {
+            publication->runtimeState.replayBufferedMs.store(0, std::memory_order_release);
+            publication->runtimeState.replayBufferBytes.store(0, std::memory_order_release);
+            publication->runtimeState.replayBufferTrimmedByCap.store(false, std::memory_order_release);
+        }
     }
     if (hadRing)
-        DLL_Log("[ReplayBuffer] Ring reset (freed=%d saveWorker=%d)", freed ? 1 : 0,
-                state.saveThread.joinable() ? 1 : 0);
+        DLL_Log("[ReplayBuffer] Ring reset (freed=%d saveWorkerJoined=%d)", freed ? 1 : 0, workerJoined ? 1 : 0);
 }
 
 }  // namespace ce::media
 
 void VideoEncoder::SetReplayBufferMode(bool enabled) {
     ce::media::VideoEncoderReplayState& state = ce::media::EnsureReplayState(replayState);
-    const bool previous = state.enabled.exchange(enabled, std::memory_order_acq_rel);
+    if (state.enabled.load(std::memory_order_acquire) == enabled)
+        return;  // StartRecording re-applies the session's mode; only a change is a mode toggle
+    // A live session owns its output path: diverting a recording into the ring would abandon its file, and
+    // switching an active replay session off would leave the writer calling WriteInterleavedPacket without an
+    // opened muxer. The mode is only changeable between sessions.
+    if (fileOpened.load(std::memory_order_acquire) || recordingRequested.load(std::memory_order_acquire) ||
+        writerRunning.load(std::memory_order_acquire)) {
+        DLL_Log(
+            "[ReplayBuffer] WARNING: refused to switch replay buffer mode to %s while a media session is live "
+            "(fileOpened=%d recording=%d writer=%d); the mode takes effect on the next session",
+            enabled ? "enabled" : "disabled", fileOpened.load(std::memory_order_relaxed) ? 1 : 0,
+            recordingRequested.load(std::memory_order_relaxed) ? 1 : 0,
+            writerRunning.load(std::memory_order_relaxed) ? 1 : 0);
+        return;
+    }
+    state.enabled.store(enabled, std::memory_order_release);
     if (enabled && liveOutput) {
         // A replay buffer never streams: its output target is the ring, not the endpoint.
         liveOutput = false;
         liveOutputFailed.store(false, std::memory_order_relaxed);
         DLL_Log("[ReplayBuffer] Live stream output disabled while replay buffer mode is active");
     }
-    if (previous != enabled)
-        DLL_Log("[ReplayBuffer] Mode %s", enabled ? "enabled" : "disabled");
+    DLL_Log("[ReplayBuffer] Mode %s", enabled ? "enabled" : "disabled");
 }
 
 bool VideoEncoder::IsReplayBufferMode() const {

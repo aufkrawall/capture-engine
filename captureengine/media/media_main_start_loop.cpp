@@ -120,6 +120,15 @@ void MediaProcessSession::Loop() {
                     // snapshot was accepted, and the result arrives through the runtime state.
                     if (!MediaState().recording || !MediaState().replayBuffer.load(std::memory_order_acquire)) {
                         LogWarn("[ReplayBuffer] Clip save refused: no replay buffer session is active");
+                        // The IPC error alone is invisible to the player, so tell the overlay why nothing was
+                        // saved - a direct/hotkey request has no other feedback path.
+                        if (auto publication = MediaState().pSharedMem.Publish(); publication) {
+                            publication->runtimeState.notificationType.store(
+                                static_cast<uint32_t>(OverlayNotificationType::ReplayBufferInactive),
+                                std::memory_order_release);
+                            publication->runtimeState.notificationExpiry.store(GetTickCount64() + 4000ULL,
+                                                                             std::memory_order_release);
+                        }
                         channel->SendResponse(ProcessResponse::Error, "replay_not_active");
                         break;
                     }
