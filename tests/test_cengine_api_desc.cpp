@@ -19,8 +19,6 @@ using ce::capi::RuntimeDescCopy;
 using ce::capi::ValidateRuntimeDesc;
 
 constexpr unsigned char kCanary = 0xCD;
-constexpr uint32_t kMajor2Minor1 = (2u << 16) | 1u;
-constexpr uint32_t kMajor2Minor2 = (2u << 16) | 2u;
 constexpr uint32_t kMajor3 = 3u << 16;
 constexpr uint32_t kMajor1 = 1u << 16;
 
@@ -106,8 +104,8 @@ TEST(CengineApiDescTest, InitAppliesTheVersionPolicy) {
         {kMajor3, CE_E_VERSION, "a newer major"},
         {kMajor1, CE_E_VERSION, "an older major"},
         {0, CE_E_VERSION, "no version"},
-        {kMajor2Minor1, CE_OK, "the runtime's own minor"},
-        {kMajor2Minor2, CE_E_VERSION, "a client minor newer than the runtime's needs features it lacks"},
+        {CE_API_VERSION - 1u, CE_OK, "an older minor of the runtime's own major"},
+        {CE_API_VERSION + 1u, CE_E_VERSION, "a client minor newer than the runtime's needs features it lacks"},
         {(2u << 16) | 0xFFFFu, CE_E_VERSION, "the largest minor"},
     };
     for (const Case& test : cases) {
@@ -216,7 +214,7 @@ TEST(CengineApiDescTest, ValidateRejectsVersionsReservedAndUnknownFeatureBits) {
     EXPECT_EQ(ValidateRuntimeDesc(&desc, nullptr), CE_E_VERSION);
     desc.api_version = kMajor1;
     EXPECT_EQ(ValidateRuntimeDesc(&desc, nullptr), CE_E_VERSION);
-    desc.api_version = kMajor2Minor2;
+    desc.api_version = CE_API_VERSION + 1u;
     EXPECT_EQ(ValidateRuntimeDesc(&desc, nullptr), CE_E_VERSION);
 
     desc = ValidDesc();

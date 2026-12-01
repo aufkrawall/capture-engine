@@ -135,7 +135,12 @@ TEST(RecordingStartFeedbackSourceTest, RecordingFinalizationTextInInjectOverlay)
     // OutputCompletionNotificationTest for the texts themselves).
     EXPECT_NE(source.find("ce::output_completion::DescribeOutputCompletion("), std::string::npos);
     EXPECT_NE(source.find("ce::output_completion::kOutputCompletionNotificationTypes"), std::string::npos);
-    EXPECT_NE(source.find("ce::output_completion::IsRecordingFinalizationNotification("), std::string::npos);
+    // The idle-only finalization gate no longer sits inline in the adapter: it is one shared policy so the in-game
+    // overlay and the desktop indicator cannot drift apart (common/overlay/pseudo_overlay_visibility.h).
+    const std::string visibility = ReadSource("common/overlay/pseudo_overlay_visibility.h");
+    ASSERT_FALSE(visibility.empty());
+    EXPECT_NE(visibility.find("ce::output_completion::IsRecordingFinalizationNotification("), std::string::npos);
+    EXPECT_NE(visibility.find("state == ce::recording_indicator::State::Idle"), std::string::npos);
     EXPECT_EQ(source.find("\"Recording saved - video degraded\""), std::string::npos);
 
     const std::string pseudo = ReadSource("runtime/desktop/pseudo_overlay_render.cpp");
@@ -181,10 +186,16 @@ TEST(RecordingStartFeedbackSourceTest, MediaPublishesSavedStateOnlyAfterMuxFinal
     ASSERT_FALSE(manifest.empty());
     EXPECT_NE(manifest.find("\"recording_degraded=\""), std::string::npos);
 
-    const std::string overlay = ReadSource("hook/overlay/overlay_adapter.cpp");
-    ASSERT_FALSE(overlay.empty());
-    EXPECT_NE(overlay.find("recordingFinalizationNotification"), std::string::npos);
-    EXPECT_NE(overlay.find("recordingState == ce::recording_indicator::State::Idle"), std::string::npos);
+    const std::string renderFrame = ReadSource("hook/overlay/overlay_adapter_render_frame.cpp");
+    ASSERT_FALSE(renderFrame.empty());
+    EXPECT_NE(renderFrame.find("ce::pseudo_overlay::AllowsOverlayNotification("), std::string::npos)
+        << "the in-game overlay asks the shared visibility policy instead of re-deriving the idle gate";
+    const std::string visibility = ReadSource("common/overlay/pseudo_overlay_visibility.h");
+    ASSERT_FALSE(visibility.empty());
+    EXPECT_NE(visibility.find("AllowsReplayNotification(state)"), std::string::npos)
+        << "replay clip feedback stays up while its buffered session runs";
+    EXPECT_NE(visibility.find("state == ce::recording_indicator::State::Idle"), std::string::npos)
+        << "finalization feedback stays idle-only so it never covers a newer recording";
 }
 
 TEST(RecordingStartFeedbackSourceTest, MediaPublishesFailureNotificationOnStartFailure) {
