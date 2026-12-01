@@ -117,7 +117,13 @@ void PseudoOverlay::OnTimerTick() {
         const uint32_t sharedNotificationType =
             pSharedMem_->runtimeState.notificationType.load(std::memory_order_relaxed);
         const auto sharedRecordingNotification = ToPseudoRecordingNotification(sharedNotificationType);
-        if (recordingIndicatorState_ == ce::recording_indicator::State::Idle &&
+        // Replay clip feedback stays valid while the buffer that produced it keeps running;
+        // every other completion is idle-only so it can never cover a newer recording.
+        const bool sharedNotificationAllowed =
+            recordingIndicatorState_ == ce::recording_indicator::State::Idle ||
+            (ce::recording_indicator::IsReplayBuffering(recordingIndicatorState_) &&
+             ce::pseudo_overlay::IsReplayNotificationKind(sharedRecordingNotification));
+        if (sharedNotificationAllowed &&
             sharedRecordingNotification != ce::pseudo_overlay::RecordingNotificationKind::None &&
             sharedNotificationExpiry > GetTickCount64() &&
             (recordingNotification_.load(std::memory_order_relaxed) != sharedRecordingNotification ||
@@ -426,8 +432,15 @@ void PseudoOverlay::UpdateOverlay() {
         indAlpha = showInd ? 255 : 0;
     }
 
-    // Determine color
-    COLORREF curCol = isStarting ? pseudo_overlay_kColStarting : (isRecording ? RGB(255, 0, 0) : RGB(0, 100, 255));
+    // Determine color. Buffering is an active recording state, so the replay dot has to be
+    // chosen before the recording red: teal is what says "buffering, not writing a file".
+    COLORREF curCol = RGB(0, 100, 255);  // idle
+    if (isStarting)
+        curCol = pseudo_overlay_kColStarting;
+    else if (ce::recording_indicator::IsReplayBuffering(recordingState))
+        curCol = pseudo_overlay_kColReplay;
+    else if (isRecording)
+        curCol = RGB(255, 0, 0);
 
     // Change detection
     bool doUpdateInd = false;
@@ -543,13 +556,18 @@ void PseudoOverlay::UpdateOverlay() {
     const std::string overloadMsg = FormatRecordingHealthMessage(
         overloadWarnKind_.load(std::memory_order_relaxed), overloadWarnSustainFpsX100, overloadTargetFps);
     const bool showRecordingFinalizing = textKind == ce::pseudo_overlay::OverlayTextKind::RecordingFinalizing;
+    // A replay save runs in the background while buffering continues, so it is progress rather
+    // than a result and has no entry in the shared completion table.
+    const bool showReplaySaving = textKind == ce::pseudo_overlay::OverlayTextKind::ReplaySaving;
+    const bool showReplayResult = IsReplayTextKind(textKind) && !showReplaySaving;
     const auto completion = ce::output_completion::DescribeOutputCompletion(ToOutputCompletionNotification(textKind));
     const char* msg = showStarting ? ce::recording_indicator::GetStartingText(recordingState)
                        : showScreenshot ? (screenshotSucceeded ? "Screenshot saved!" : "Screenshot failed!")
                        : showRecordingFinalizing ? "Finalizing recording..."
-                       : completion.text ? completion.text
-                       : showOverload   ? overloadMsg.c_str()
-                                        : "NOT RECORDING";
+                       : showReplaySaving        ? "Saving replay..."
+                       : completion.text         ? completion.text
+                       : showOverload            ? overloadMsg.c_str()
+                                                 : "NOT RECORDING";
     if (ghostActive) {
         warnAlpha = showW ? 255 : 0;
         if ((warnAlpha > 0) != lastWarnVis_ || ghostActive != lastOv_.ghost || msg != lastWarnMsg_)
@@ -628,13 +646,24 @@ void PseudoOverlay::UpdateOverlay() {
             DeleteObject(hK);
 
             SelectObject(hdcWarn_, fontWarn_);
-            SetTextColor(hdcWarn_, showStarting   ? pseudo_overlay_kColStarting
-                                   : showScreenshot ? (screenshotSucceeded ? pseudo_overlay_kColScreenshotText
-                                                                            : pseudo_overlay_kColScreenshotFailureText)
-                                    : completion.text ? (completion.warning ? pseudo_overlay_kColWarnText
-                                                                            : pseudo_overlay_kColScreenshotText)
-                                    : showRecordingFinalizing ? pseudo_overlay_kColScreenshotText
-                                                              : pseudo_overlay_kColWarnText);
+            // The warning color is the fallback: encoder trouble and NOT RECORDING are the two
+            // states that need attention and have no completion entry.
+            COLORREF textColor = pseudo_overlay_kColWarnText;
+            if (showStarting) {
+                textColor = pseudo_overlay_kColStarting;
+            } else if (showScreenshot) {
+                textColor = screenshotSucceeded ? pseudo_overlay_kColScreenshotText
+                                                : pseudo_overlay_kColScreenshotFailureText;
+            } else if (showReplaySaving) {
+                textColor = pseudo_overlay_kColReplaySaving;
+            } else if (showReplayResult) {
+                textColor = completion.warning ? pseudo_overlay_kColWarnText : pseudo_overlay_kColReplay;
+            } else if (completion.text) {
+                textColor = completion.warning ? pseudo_overlay_kColWarnText : pseudo_overlay_kColScreenshotText;
+            } else if (showRecordingFinalizing) {
+                textColor = pseudo_overlay_kColScreenshotText;
+            }
+            SetTextColor(hdcWarn_, textColor);
             SetBkMode(hdcWarn_, TRANSPARENT);
 
             RECT rT = {S(10), S(5), warnW, warnH};

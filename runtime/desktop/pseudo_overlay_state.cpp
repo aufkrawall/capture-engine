@@ -271,12 +271,17 @@ bool PseudoOverlay::IsInjectOverlayPending() {
 bool PseudoOverlay::RefreshRecordingState() {
     bool recordingActive = false;
     bool recordingAudioOnly = false;
+    bool replayBufferActive = false;
     bool statusDarkForCapture = false;
     RecordingStartIntent sharedIntent = RecordingStartIntent::Idle;
     const bool haveSharedState = EnsureSharedMemoryMapping() && pSharedMem_;
     if (haveSharedState) {
         recordingActive = pSharedMem_->runtimeState.isRecording.load(std::memory_order_acquire);
         recordingAudioOnly = pSharedMem_->runtimeState.audioOnly.load(std::memory_order_acquire);
+        // Media-owned: the live session is buffering for the Replay Buffer instead of writing
+        // the file it was started for. The indicator state follows the flag, because the dot
+        // color and the notification gate both depend on telling the two apart.
+        replayBufferActive = pSharedMem_->runtimeState.HasRuntimeFlag(kCaptureRuntimeFlagReplayBufferActive);
         sharedIntent = pSharedMem_->runtimeState.GetRecordingStartIntent();
         statusDarkForCapture =
             pSharedMem_->runtimeState.HasRuntimeFlag(kCaptureRuntimeFlagStatusOverlayDarkForCapture);
@@ -303,7 +308,7 @@ bool PseudoOverlay::RefreshRecordingState() {
         startIntent = requestedStartIntent_.load(std::memory_order_acquire);
     }
     const auto nextState =
-        ce::recording_indicator::SelectState(recordingActive, recordingAudioOnly, startIntent);
+        ce::recording_indicator::SelectState(recordingActive, recordingAudioOnly, startIntent, replayBufferActive);
     if (recordingActive) {
         requestedStartIntent_.store(RecordingStartIntent::Idle, std::memory_order_release);
     }

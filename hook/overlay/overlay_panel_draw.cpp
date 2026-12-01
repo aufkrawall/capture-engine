@@ -44,6 +44,10 @@ uint32_t ToneColor(Tone tone, const SceneStyle& style) {
             return ColorRGBA(0xFF, 0x5F, 0x52);
         case Tone::OnChip:
             return ColorRGBA(0xFF, 0xFF, 0xFF);
+        case Tone::Replay:
+            // Replay Buffer: teal reads as neither the recording red nor a warning, so a
+            // buffered session cannot be mistaken for either.
+            return ColorRGBA(0x35, 0xD6, 0xC4);
     }
     return style.value;
 }

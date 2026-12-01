@@ -97,6 +97,13 @@ inline constexpr COLORREF pseudo_overlay_kColScreenshotFailureText = RGB(255, 64
 
 inline constexpr COLORREF pseudo_overlay_kColStarting = RGB(255, 191, 0);
 
+// Replay Buffer feedback. Teal keeps the dot and a finished clip apart from the recording
+// red without borrowing the warning colors; the amber is the in-progress save, which also
+// says the buffer itself keeps running.
+inline constexpr COLORREF pseudo_overlay_kColReplay = RGB(53, 214, 196);
+
+inline constexpr COLORREF pseudo_overlay_kColReplaySaving = RGB(255, 191, 0);
+
 inline std::string NormalizeProcessName(std::string value) {
     static constexpr const char* kTrimChars = " \t\r\n\"";
 
@@ -239,6 +246,25 @@ inline HWND GetMainWindowForProcess(DWORD pid) {
     WindowSearch search = {pid, NULL};
     EnumWindows(EnumWindowsCallback, reinterpret_cast<LPARAM>(&search));
     return search.hwnd;
+}
+
+// Replay clip feedback is the only group a running replay buffer may show (see
+// ce::pseudo_overlay::IsReplayNotificationKind): its wording and warning color come from the
+// same table the in-game overlay draws, so both overlays say the same thing.
+inline bool IsReplayTextKind(ce::pseudo_overlay::OverlayTextKind kind) {
+    using Kind = ce::pseudo_overlay::OverlayTextKind;
+    switch (kind) {
+        case Kind::ReplaySaving:
+        case Kind::ReplaySaved:
+        case Kind::ReplaySavedDegraded:
+        case Kind::ReplaySavedAudioDegraded:
+        case Kind::ReplaySavedAudioVideoDegraded:
+        case Kind::ReplayFailed:
+        case Kind::ReplayBufferInactive:
+            return true;
+        default:
+            return false;
+    }
 }
 
 inline bool ShouldOverlayBeVisible(const PseudoOverlayConfig& config, ce::recording_indicator::State recordingState,

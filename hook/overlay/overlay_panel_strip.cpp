@@ -214,6 +214,10 @@ void DrawRecordingCell(Composer& c, float x, const CellRows& rows, float) {
     const float top = rows.top + std::round((rows.height - c.Pitch(Size::Small)) * 0.5f);
     if (recording.kind == RecordingKind::Starting) {
         c.Text(x, c.Baseline(top, c.Pitch(Size::Small), Size::Small), recording.text, Size::Small, Tone::Warn);
+    } else if (recording.kind == RecordingKind::Replay) {
+        // Replay Buffer: teal text, not the recording-red chip, so the strip tells a buffered
+        // session apart from a running recording at a glance.
+        c.Text(x, c.Baseline(top, c.Pitch(Size::Small), Size::Small), recording.text, Size::Small, Tone::Replay);
     } else if (recording.kind != RecordingKind::None) {
         const Short text = RecordingChipText(c);
         DrawChip(c, x, top, c.W(text, Size::Small) + c.Px(kChipPadX) * 2.0f, text.c());

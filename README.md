@@ -125,6 +125,8 @@ profile](#application-profiles), but read [Anti-cheat safety](#anti-cheat-safety
 | Ctrl+0 | Take a screenshot |
 | Ctrl+Minus | Start or stop an audio-only recording |
 | Ctrl+7 | Start, stop, or clear an in-game benchmark |
+| Ctrl+5 | Save the last seconds of gameplay from the Replay Buffer |
+| Ctrl+6 | Start or stop Replay Buffer buffering |
 
 Change them under `[Hotkeys]`; combinations such as `Ctrl+Shift+F10` work.
 
@@ -288,6 +290,39 @@ How profiles work:
 - **Encoder overload:** short overloads are absorbed by repeating frames on the constant-rate grid without breaking
   sync. Sustained overload cannot be fixed inside CaptureEngine: lower the game's GPU load or frame-rate limit, or
   reduce encoder complexity, most notably B-frames, lookahead, and multipass.
+
+### Replay Buffer
+
+The Replay Buffer keeps the last `duration_seconds` of the encoded session in a rolling buffer without writing a
+recording, so a clip can still be saved after something worth keeping happened. **Ctrl+6** starts or stops buffering,
+**Ctrl+5** saves the buffered span, and `[ReplayBuffer] auto_start=true` starts buffering with CaptureEngine. Saving
+never interrupts the buffer: the clip is remuxed in the background, starting on a keyframe and with sample-exact
+matching audio, and the buffer keeps filling while it runs.
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| `auto_start` | `false` | Starts buffering when CaptureEngine starts |
+| `duration_seconds` | `30` | Length of the buffered window, 5 to 3600 |
+| `storage` | `ram` | `ram` holds the encoded packets in memory; `disk` streams them to temporary chunk files |
+| `buffer_dir` | empty | Disk mode only: where the chunks go; empty uses a temporary subfolder |
+| `output_dir` | empty | Where saved clips go; empty inherits `[Output] output_dir` |
+| `max_memory_mb` | `auto` | RAM cap in RAM mode. `auto` uses a quarter of physical RAM and at most half of what is free, between 256 and 4096 MB |
+| `max_disk_mb` | `auto` | Disk cap in disk mode. `auto` bounds the buffer by the duration plus a 1 GiB free-space reserve |
+| `clear_after_save` | `false` | Empties the buffer after a save, so consecutive clips do not overlap |
+| `resume_after_recording` | `true` | Resumes buffering after a normal recording ends, if it was buffering before |
+
+**RAM or disk.** RAM mode is the default and never touches the SSD: there are no buffer writes at all, so buffering
+costs no write endurance and cannot stall the game on storage. Budget about `bitrate / 8 x (duration + 2 s)`, which is
+roughly 1 GB per minute at 130 Mbit/s: lower `duration_seconds`, or set `max_memory_mb` explicitly, when memory is
+tight. At its cap the buffer drops the oldest keyframe group instead of spilling to disk. Disk mode keeps RAM free and
+allows much longer buffers; point `buffer_dir` at a different drive than the recording `output_dir` so the buffer's
+continuous writes and the saved clip's write do not compete for the same device.
+
+Saved clips start with `capture_replay_`, or with `<ProfileName>_replay_` inside an
+[application profile](#application-profiles), followed by the local timestamp. The name is collision-safe and a clip
+appears under its final name only once its remux has finished. The in-game overlay and the desktop indicator label a
+buffered session `REPLAY 00:24` in teal instead of the red `REC` timer, and report the save as `Saving replay...`,
+`Replay saved`, `Replay saved - audio degraded`, or `Replay save failed`.
 
 ### Screenshots
 

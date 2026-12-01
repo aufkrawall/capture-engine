@@ -344,9 +344,12 @@ void OverlayAdapter::RenderOverlay(int viewportWidth, int viewportHeight, GraphO
 
     frameLayout.recordingActive = sharedMem->runtimeState.isRecording.load(std::memory_order_acquire);
     frameLayout.recordingAudioOnly = sharedMem->runtimeState.audioOnly.load(std::memory_order_acquire);
+    // Media-owned: the live session is buffering for the Replay Buffer rather than recording a
+    // file. The indicator state, and with it the wording and the color, follows this flag.
+    const bool replayBufferActive = sharedMem->runtimeState.HasRuntimeFlag(kCaptureRuntimeFlagReplayBufferActive);
     const RecordingStartIntent recordingStartIntent = sharedMem->runtimeState.GetRecordingStartIntent();
     frameLayout.recordingState = ce::recording_indicator::SelectState(
-        frameLayout.recordingActive, frameLayout.recordingAudioOnly, recordingStartIntent);
+        frameLayout.recordingActive, frameLayout.recordingAudioOnly, recordingStartIntent, replayBufferActive);
     frameLayout.recordingStatusDark =
         sharedMem->runtimeState.HasRuntimeFlag(kCaptureRuntimeFlagStatusOverlayDarkForCapture) &&
         ce::recording_indicator::IsStarting(frameLayout.recordingState);
@@ -390,9 +393,18 @@ void OverlayAdapter::RenderOverlay(int viewportWidth, int viewportHeight, GraphO
     frameLayout.notificationType = sharedMem->runtimeState.notificationType.load(std::memory_order_relaxed);
     const bool recordingFinalizationNotification =
         ce::output_completion::IsRecordingFinalizationNotification(frameLayout.notificationType);
+    // Replay clip feedback belongs to the buffered session that produced it, so it stays on
+    // screen while that session keeps buffering. Recording finalization feedback stays
+    // idle-only: it must never cover a newer recording.
+    const auto notificationRecordingState = frameLayout.recordingState;
+    const bool notificationAllowed =
+        ce::output_completion::IsReplayNotification(frameLayout.notificationType)
+            ? (notificationRecordingState == ce::recording_indicator::State::Idle ||
+               ce::recording_indicator::IsReplayBuffering(notificationRecordingState))
+            : (!recordingFinalizationNotification ||
+               notificationRecordingState == ce::recording_indicator::State::Idle);
     frameLayout.notificationVisible =
-        notificationExpiry > nowTick64 && frameLayout.notificationType != 0 &&
-        (!recordingFinalizationNotification || frameLayout.recordingState == ce::recording_indicator::State::Idle);
+        notificationExpiry > nowTick64 && frameLayout.notificationType != 0 && notificationAllowed;
 
     const BenchmarkState benchState = BenchmarkManager::Get().GetState();
     frameLayout.benchmarkState = benchState;

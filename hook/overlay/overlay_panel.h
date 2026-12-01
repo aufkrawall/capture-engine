@@ -18,7 +18,9 @@ namespace ce::overlay_panel {
 
 enum class Layout : uint8_t { Hero, List, Meters, Strip };
 enum class Size : uint8_t { Base, Small, Hero };
-enum class Tone : uint8_t { Value, Label, Unit, Fps, FgStatus, Good, Warn, Crit, OnChip };
+// Replay is its own tone: a buffered session has to be readable at a glance as something
+// other than red REC, which keeps meaning "a recording the user started".
+enum class Tone : uint8_t { Value, Label, Unit, Fps, FgStatus, Good, Warn, Crit, OnChip, Replay };
 enum class Fill : uint8_t { Chip, BarTrack, BarValue, BarWarn, BarCrit, BarMark, Rule };
 
 struct FontMetrics {
@@ -71,11 +73,11 @@ struct MemoryValue {
     float totalGb = 0.0f;
 };
 
-enum class RecordingKind : uint8_t { None, Starting, Live, NotRecording };
+enum class RecordingKind : uint8_t { None, Starting, Live, Replay, NotRecording };
 
 struct RecordingValue {
     RecordingKind kind = RecordingKind::None;
-    const char* text = "";     // "REC 00:00:01"
+    const char* text = "";     // "REC 00:00:01", or "REPLAY 00:24" while buffering
     const char* warning = "";  // "!ENCODER OVERLOAD!" while a live recording is in trouble
     bool visible = true;       // Off for the dark phase of a blink: the slot stays reserved.
 };

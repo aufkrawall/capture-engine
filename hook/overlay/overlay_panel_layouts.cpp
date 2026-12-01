@@ -121,20 +121,39 @@ float HeaderWidth(const Composer& c, Size size) {
     return api + (api > 0.0f && slot > 0.0f ? c.Px(kLabelGap) : 0.0f) + slot;
 }
 
+// Replay Buffer feedback: the timer line in its own teal tone instead of the red recording
+// chip. A buffered session is not a recording the user started, and the color is what makes
+// the two readable apart without reading the word.
+float DrawReplayRow(Composer& c, float y, float width) {
+    const float pitch = c.Pitch(Size::Small);
+    if (!c.in.recording.visible)
+        return y + pitch;
+    return c.WrappedText(c.left, y, width, c.in.recording.text, Size::Small, Tone::Replay);
+}
+
 float DrawHeader(Composer& c, float y, float width, Size size) {
     const bool api = c.Has(kRowFPS) && c.in.api[0] != '\0';
     const bool slot = c.Has(kRowRecording) && !HasRecordingWarning(c);
+    const bool replay = slot && c.in.recording.kind == RecordingKind::Replay;
     if (!api && !slot)
         return y;
     if (width < HeaderWidth(c, size)) {
         if (api)
             y = c.WrappedText(c.left, y, width, c.in.api, size, Tone::Label);
-        return slot ? DrawRecordingFullRow(c, y, width) : y;
+        if (!slot)
+            return y;
+        return replay ? DrawReplayRow(c, y, width) : DrawRecordingFullRow(c, y, width);
     }
     const float pitch = c.Pitch(size);
     if (api)
         c.Text(c.left, c.Baseline(y, pitch, size), c.in.api, size, Tone::Label);
-    if (slot) {
+    if (replay) {
+        if (c.in.recording.visible) {
+            const float top = y + std::round((pitch - c.Pitch(Size::Small)) * 0.5f);
+            c.TextRight(c.left + width, c.Baseline(top, c.Pitch(Size::Small), Size::Small), c.in.recording.text,
+                        Size::Small, Tone::Replay);
+        }
+    } else if (slot) {
         const float chipTop = y + std::round((pitch - c.Pitch(Size::Small)) * 0.5f);
         DrawRecordingSlotRight(c, c.left + width, chipTop);
     }
@@ -685,8 +704,10 @@ void BuildList(Composer& c) {
         if (c.Has(kRowRAM))
             flow.Set(DrawListMemory(c, flow.Y(), width, "RAM", c.in.ram));
     }
-    if (flow.Group(c.Has(kRowRecording)))
-        flow.Set(DrawRecordingFullRow(c, flow.Y(), width));
+    if (flow.Group(c.Has(kRowRecording))) {
+        flow.Set(c.in.recording.kind == RecordingKind::Replay ? DrawReplayRow(c, flow.Y(), width)
+                                                              : DrawRecordingFullRow(c, flow.Y(), width));
+    }
     if (flow.Group(c.Has(kRowBenchmarkTimer) || c.Has(kRowBenchmarkFPS)))
         flow.Set(DrawBenchmark(c, flow.Y(), width));
     c.Finish(width, flow.Y());

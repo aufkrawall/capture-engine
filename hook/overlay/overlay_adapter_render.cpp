@@ -1,6 +1,22 @@
 #include "overlay_adapter_internal.h"
 #include "hook/runtime/hook_clock.h"
 
+namespace {
+
+// How much gameplay the Replay Buffer currently holds, straight from the media publication.
+// Zero until media has buffered its first span, which is what makes the overlay say REPLAY
+// instead of a timer that has not started yet.
+uint32_t ReplayBufferedSeconds(const IPCClient* client) {
+    if (!client)
+        return 0;
+    const SharedMemoryLayout* shared = client->GetSharedMem();
+    if (!shared)
+        return 0;
+    return shared->runtimeState.replayBufferedMs.load(std::memory_order_relaxed) / 1000u;
+}
+
+}  // namespace
+
 void OverlayAdapter::RenderContent(int viewportWidth, int viewportHeight, const OverlayConfig& cfg,
                                    const FrameLayoutSnapshot& frameLayout, bool refreshLayout,
                                    const GraphFrame* graph) {
@@ -207,6 +223,18 @@ void OverlayAdapter::FillPanelInputs(const OverlayConfig& cfg, const FrameLayout
             in.recording.kind = panel::RecordingKind::Starting;
             in.recording.text = ce::recording_indicator::GetStartingText(frameLayout.recordingState);
             in.recording.visible = !frameLayout.recordingStatusDark;
+        } else if (ce::recording_indicator::IsReplayBuffering(frameLayout.recordingState)) {
+            // Replay Buffer keeps the slot but not the wording or the color: a buffered
+            // session shows its own span, so REPLAY can never be read as REC 00:00:00.
+            in.recording.kind = panel::RecordingKind::Replay;
+            const uint32_t bufferedSeconds = ReplayBufferedSeconds(ipc);
+            if (bufferedSeconds > 0) {
+                std::snprintf(recordingText, sizeof(recordingText), "REPLAY %02u:%02u", bufferedSeconds / 60u,
+                              bufferedSeconds % 60u);
+            } else {
+                std::snprintf(recordingText, sizeof(recordingText), "REPLAY");
+            }
+            in.recording.text = recordingText;
         } else if (frameLayout.recordingActive) {
             in.recording.kind = panel::RecordingKind::Live;
             const int hours = static_cast<int>(frameLayout.recordingSeconds / 3600);
@@ -239,15 +267,23 @@ void OverlayAdapter::FillPanelInputs(const OverlayConfig& cfg, const FrameLayout
         } else if (type == static_cast<uint32_t>(OverlayNotificationType::RecordingFinalizing)) {
             in.notification = "Finalizing recording...";
             in.notificationTone = panel::Tone::Warn;
+        } else if (type == static_cast<uint32_t>(OverlayNotificationType::ReplaySaving)) {
+            // A replay save runs in the background while buffering continues; it is progress,
+            // not a result, so it keeps the warning tone rather than the red failure one.
+            in.notification = "Saving replay...";
+            in.notificationTone = panel::Tone::Warn;
         } else {
             const auto completion =
                 ce::output_completion::DescribeOutputCompletion(static_cast<OverlayNotificationType>(type));
-            in.notification = completion.text;
-            if (completion.warning)
-                in.notificationTone = panel::Tone::Crit;
+            if (completion.text) {
+                in.notification = completion.text;
+                if (completion.warning)
+                    in.notificationTone = panel::Tone::Crit;
+            }
         }
         // Reserved for every text it can become, so the panel does not jump between them.
-        for (const char* reserved : {"Screenshot saved!", "Screenshot failed!", "Finalizing recording..."})
+        for (const char* reserved : {"Screenshot saved!", "Screenshot failed!", "Finalizing recording...",
+                                     "Saving replay..."})
             in.notificationMinWidth = (std::max)(in.notificationMinWidth, measure.Width(reserved, panel::Size::Base));
         for (const OverlayNotificationType completion : ce::output_completion::kOutputCompletionNotificationTypes) {
             const char* reserved = ce::output_completion::DescribeOutputCompletion(completion).text;
