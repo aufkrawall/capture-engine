@@ -11,10 +11,10 @@ Changes since [v0.1.7162](https://github.com/aufkrawall/capture-engine/releases/
 - **Third-party overlays left out of injected captures (`[Overlay]`):** an injected recording or screenshot can now
   show the game as it was before other injected overlays drew onto the frame, so an OSD such as RTSS's or Steam's no
   longer lands in the saved clip or screenshot while it keeps drawing on screen at its usual topmost position.
-  `capture_include_third_party_overlays` and `screenshot_include_third_party_overlays` (both `true` by default) take
-  the capture at the frame's first third-party overlay draw on Direct3D 12, 11, 10, 9, 8, DirectDraw/Direct3D 6/7,
-  OpenGL and Vulkan, without patching a `Present` entry or changing the overlay draw order, and can be overridden per
-  `[Profile.*]`. That point also comes before Capture Engine draws its own overlay, so on a frame where another
+  `capture_include_third_party_overlays` and `screenshot_include_third_party_overlays` (both `true` by default) move
+  the capture to the frame's first third-party overlay draw when set to `false` on Direct3D 12, 11, 10, 9, 8,
+  DirectDraw/Direct3D 6/7, OpenGL and Vulkan, without patching a `Present` entry or changing the overlay draw order,
+  and can be overridden per `[Profile.*]`. That point also comes before Capture Engine draws its own overlay, so on a
   overlay draws first the exclusion wins and neither overlay is in the file, while a frame in which no third-party
   overlay drew is captured at the normal point with `capture_include_overlay`/`screenshot_include_overlay` behaving as
   before - no frame or screenshot is lost either way. `true` keeps the previous ordering with no extra pre-overlay

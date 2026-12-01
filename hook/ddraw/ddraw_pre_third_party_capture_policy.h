@@ -108,10 +108,11 @@ inline uintptr_t ResolveInlineJumpTarget(const uint8_t* entryBytes, size_t avail
     }
     const auto base = reinterpret_cast<uintptr_t>(entryAddress);
     if (entryBytes[0] == 0xE9) {
-        int32_t relative = 0;
+        uint32_t relativeBits = 0;
         for (int i = 4; i >= 1; --i) {
-            relative = (relative << 8) | static_cast<int32_t>(entryBytes[i]);
+            relativeBits = (relativeBits << 8) | static_cast<uint32_t>(entryBytes[i]);
         }
+        const auto relative = static_cast<int32_t>(relativeBits);
         return base + 5u + static_cast<uintptr_t>(static_cast<intptr_t>(relative));
     }
     if (entryBytes[0] == 0x68) {
@@ -141,15 +142,16 @@ inline uintptr_t ResolveIndirectSlotAddress(const uint8_t* entryBytes, size_t av
     if (entryBytes[0] != 0xFF || entryBytes[1] != 0x25) {
         return 0;
     }
-    int32_t displacement = 0;
+    uint32_t displacementBits = 0;
     for (int i = 5; i >= 2; --i) {
-        displacement = (displacement << 8) | static_cast<int32_t>(entryBytes[i]);
+        displacementBits = (displacementBits << 8) | static_cast<uint32_t>(entryBytes[i]);
     }
 #if defined(_WIN64)
+    const auto displacement = static_cast<int32_t>(displacementBits);
     return reinterpret_cast<uintptr_t>(entryAddress) + 6u +
            static_cast<uintptr_t>(static_cast<intptr_t>(displacement));
 #else
-    return static_cast<uintptr_t>(static_cast<uint32_t>(displacement));
+    return static_cast<uintptr_t>(displacementBits);
 #endif
 }
 
