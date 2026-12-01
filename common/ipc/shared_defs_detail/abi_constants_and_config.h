@@ -160,21 +160,22 @@ static constexpr uint32_t SHARED_MEMORY_MAGIC = 0xCECAB001;
 //             implemented compactMode and horizontalMode. It grows `sizeof`.
 // Version 77: ShmemBuffer records geometry per frame-ring slot and EncoderTextures validates KMT adapter LUID.
 // Version 78: Added Replay Buffer intent/runtime flags, notifications, and replay telemetry/completion fields in CaptureState.
-static constexpr uint32_t SHARED_MEMORY_VERSION = 78;
+// Version 79: Added OverlayConfig::captureIncludeThirdPartyOverlays and screenshotIncludeThirdPartyOverlays.
+static constexpr uint32_t SHARED_MEMORY_VERSION = 79;
 
 // IPC Constants - base names, actual names are generated with process ID for
 // uniqueness. The embedded number must be bumped together with
 // SHARED_MEMORY_VERSION above: it is what stops a hook or Vulkan layer built
 // against an older layout from ever opening this mapping (ABI 34). Forgetting it
 // is caught by SharedDefsTest.NameGeneratorsIncludeExpectedPidFormatting.
-static constexpr const wchar_t* SHARED_MEM_BASE_NAME = CE_SESSION_NAMESPACE L"SM_78_";
+static constexpr const wchar_t* SHARED_MEM_BASE_NAME = CE_SESSION_NAMESPACE L"SM_79_";
 // Discovery shared memory - fixed name, contains inject process PID for fast
 // lookup. The product literal stays the first spelling in this header: the
 // Vulkan layer probe (testapp/run_vulkan_layer_participation.py) reads it there.
 #if !defined(CE_UNIT_TESTS) && !defined(CE_FLOW_TEST)
-static constexpr const wchar_t* SHARED_MEM_DISCOVERY = L"Local\\CE_Disc_78";
+static constexpr const wchar_t* SHARED_MEM_DISCOVERY = L"Local\\CE_Disc_79";
 #else
-static constexpr const wchar_t* SHARED_MEM_DISCOVERY = CE_SESSION_NAMESPACE L"Disc_78";
+static constexpr const wchar_t* SHARED_MEM_DISCOVERY = CE_SESSION_NAMESPACE L"Disc_79";
 #endif
 static constexpr uint32_t IPC_BUFFER_SIZE = 4096;
 
@@ -487,6 +488,8 @@ struct OverlayConfig {
                                               // probe pieces
     bool captureIncludeOverlay = false;       // Include overlay in video recordings
     bool screenshotIncludeOverlay = false;    // Include overlay in screenshots
+    bool captureIncludeThirdPartyOverlays = true;     // Include third-party injected overlays in video recordings
+    bool screenshotIncludeThirdPartyOverlays = true;  // Include third-party injected overlays in screenshots
     // Display Elements
     bool showFPS = false;
     bool showFrameTime = false;  // Frame time graph

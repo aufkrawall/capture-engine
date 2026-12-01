@@ -207,6 +207,8 @@ void UpdateSharedMemoryFromConfig(SharedMemoryLayout* sharedMemory, const AppCon
         (static_cast<uint64_t>(sharedMemory->overlayConfig.observerOnly) << 19) ^
         (static_cast<uint64_t>(sharedMemory->overlayConfig.captureIncludeOverlay) << 20) ^
         (static_cast<uint64_t>(sharedMemory->overlayConfig.screenshotIncludeOverlay) << 21) ^
+        (static_cast<uint64_t>(sharedMemory->overlayConfig.captureIncludeThirdPartyOverlays) << 47) ^
+        (static_cast<uint64_t>(sharedMemory->overlayConfig.screenshotIncludeThirdPartyOverlays) << 48) ^
         (static_cast<uint64_t>(sharedMemory->overlayConfig.frameTimeSource) << 32) ^
         (static_cast<uint64_t>(sharedMemory->overlayConfig.showSystemLatency) << 33) ^
         // A live sharpen change has to show up in the publication summary or a
@@ -260,7 +262,8 @@ void UpdateSharedMemoryFromConfig(SharedMemoryLayout* sharedMemory, const AppCon
             "[Inject] SharedMem config updated: logLevel=%s vsync=%s af=%s sampler=%s mip=%s mipBias=%s "
             "mode=%s mipBiasLimits=%s..%s mipBiasClamp=%d cpuPrerender=%.2f "
             "backBuffer=%d fpsLimit=%d(%s) overlayEnabled=%d observerOnly=%d observerPolicyOnly=%d "
-            "observerStartupPresentOnly=%d captureOverlay=%d screenshotOverlay=%d frameTiming=%s systemLatency=%d "
+            "observerStartupPresentOnly=%d captureOverlay=%d screenshotOverlay=%d "
+            "captureThirdPartyOverlays=%d screenshotThirdPartyOverlays=%d frameTiming=%s systemLatency=%d "
             "dlssAutoExp=%s sharpen=%.2f srPreset=%u rrPreset=%u fgPreset=%u indicator=%s "
             "fgMode=%s fgFixed=%u fgDynMax=%u fgTargetFps=%u "
             "sharpen=%s/%.2f/%.2f/%s gamma=%s->%s "
@@ -280,6 +283,8 @@ void UpdateSharedMemoryFromConfig(SharedMemoryLayout* sharedMemory, const AppCon
             sharedMemory->overlayConfig.observerStartupPresentOnly,
             sharedMemory->overlayConfig.captureIncludeOverlay,
             sharedMemory->overlayConfig.screenshotIncludeOverlay,
+            sharedMemory->overlayConfig.captureIncludeThirdPartyOverlays,
+            sharedMemory->overlayConfig.screenshotIncludeThirdPartyOverlays,
             sharedMemory->overlayConfig.frameTimeSource == FrameTimeSource::DisplayChange ? "display-change"
                                                                                            : "presentation",
             sharedMemory->overlayConfig.showSystemLatency,

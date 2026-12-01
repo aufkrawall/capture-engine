@@ -486,6 +486,12 @@ enabled=true
 ; Include that overlay in recordings and screenshots, respectively.
 capture_include_overlay=true
 screenshot_include_overlay=true
+; Include third-party injected overlays (for example RTSS or Steam) in injected
+; recordings and screenshots, respectively. Set to false to capture before
+; third-party overlays draw onto the frame. Applies to injected capture; screen
+; capture (WGC / DXGI Duplication) always records the composited display output.
+capture_include_third_party_overlays=true
+screenshot_include_third_party_overlays=true
 ; TopLeft, TopRight, BottomLeft, or BottomRight.
 position=TopLeft
 ; 0-4096 pixels.

@@ -99,6 +99,10 @@ void LoadOverlay(ConfigReader& reader, AppConfig& config) {
         reader.GetBoolCompat("Diagnostics", "dx12_focus_analysis", "Overlay", "dx12_focus_analysis", false);
     config.overlay.captureIncludeOverlay = reader.GetBool("Overlay", "capture_include_overlay", true);
     config.overlay.screenshotIncludeOverlay = reader.GetBool("Overlay", "screenshot_include_overlay", true);
+    config.overlay.captureIncludeThirdPartyOverlays =
+        reader.GetBool("Overlay", "capture_include_third_party_overlays", true);
+    config.overlay.screenshotIncludeThirdPartyOverlays =
+        reader.GetBool("Overlay", "screenshot_include_third_party_overlays", true);
 
     std::string pos = reader.GetStr("Overlay", "position", "TopLeft");
     if (pos == "TopRight")

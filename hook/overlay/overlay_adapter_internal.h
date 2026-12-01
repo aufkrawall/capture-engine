@@ -62,7 +62,9 @@ using namespace ce::overlay_layout;
 
 inline bool OverlayConfigEquals(const OverlayConfig& a, const OverlayConfig& b) {
     return a.showOverlay == b.showOverlay && a.captureIncludeOverlay == b.captureIncludeOverlay &&
-           a.screenshotIncludeOverlay == b.screenshotIncludeOverlay && a.showFPS == b.showFPS &&
+           a.screenshotIncludeOverlay == b.screenshotIncludeOverlay &&
+           a.captureIncludeThirdPartyOverlays == b.captureIncludeThirdPartyOverlays &&
+           a.screenshotIncludeThirdPartyOverlays == b.screenshotIncludeThirdPartyOverlays && a.showFPS == b.showFPS &&
            a.showFrameTime == b.showFrameTime && a.frameTimeSource == b.frameTimeSource && a.showCPU == b.showCPU &&
            a.showGPU == b.showGPU &&
            a.showRAM == b.showRAM && a.showVRAM == b.showVRAM && a.showRecording == b.showRecording &&
