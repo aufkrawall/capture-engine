@@ -206,6 +206,8 @@ TEST_F(ConfigTest, BooleanTyposUseDocumentedFallbacks) {
         "[Overlay]\n"
         "enabled=perhaps\n"
         "capture_include_overlay=perhaps\n"
+        "capture_include_third_party_overlays=perhaps\n"
+        "screenshot_include_third_party_overlays=perhaps\n"
         "[Video]\n"
         "capture_cursor=perhaps\n"
         "[Audio]\n"
@@ -218,6 +220,8 @@ TEST_F(ConfigTest, BooleanTyposUseDocumentedFallbacks) {
 
     EXPECT_TRUE(config.overlay.showOverlay);
     EXPECT_TRUE(config.overlay.captureIncludeOverlay);
+    EXPECT_TRUE(config.overlay.captureIncludeThirdPartyOverlays);
+    EXPECT_TRUE(config.overlay.screenshotIncludeThirdPartyOverlays);
     EXPECT_TRUE(config.video.captureCursor);
     ASSERT_EQ(config.audioSources.size(), 1u);
     EXPECT_EQ(config.audioSources.front().sourceType, AudioConfig::SystemAudio);
