@@ -143,24 +143,26 @@ inline bool IsThirdPartyOverlayModuleForCaptureExclusion(const wchar_t* path) {
 
 struct CaptureExclusionCallerVerdict {
     bool isThirdPartyOverlay = false;
-    char modulePath[MAX_PATH] = {};
 };
 
 // Hot-path caller classification: per-thread cached when unload notifications
 // are enabled (`module_address_cache::IsEnabled()`), loader-backed otherwise.
+// Kept intentionally tiny (bool only, no MAX_PATH per slot) so the DLL TLS
+// template stays well below the 16 KiB per-thread ceiling.
 inline const CaptureExclusionCallerVerdict& ClassifyCallerForCaptureExclusion(const void* codeAddress) {
-    thread_local CallerVerdictCache<CaptureExclusionCallerVerdict, 32> s_cache;
+    thread_local CallerVerdictCache<CaptureExclusionCallerVerdict, 16> s_cache;
     return GetCallerVerdict(s_cache, codeAddress, [&](CaptureExclusionCallerVerdict& out) {
         out = {};
         if (!codeAddress) {
             return false;
         }
+        char modulePath[MAX_PATH] = {};
         bool hasPath = false;
-        if (!module_address_cache::Lookup(codeAddress, nullptr, out.modulePath, sizeof(out.modulePath), &hasPath)) {
+        if (!module_address_cache::Lookup(codeAddress, nullptr, modulePath, sizeof(modulePath), &hasPath)) {
             return false;
         }
         if (hasPath) {
-            out.isThirdPartyOverlay = IsThirdPartyOverlayModuleForCaptureExclusion(out.modulePath);
+            out.isThirdPartyOverlay = IsThirdPartyOverlayModuleForCaptureExclusion(modulePath);
         }
         return true;
     });
@@ -170,7 +172,14 @@ inline bool IsThirdPartyOverlayCallerForCaptureExclusion(const void* codeAddress
                                                          size_t pathOutSize = 0) {
     const CaptureExclusionCallerVerdict& verdict = ClassifyCallerForCaptureExclusion(codeAddress);
     if (pathOut && pathOutSize > 0) {
-        strncpy_s(pathOut, pathOutSize, verdict.modulePath, _TRUNCATE);
+        pathOut[0] = '\0';
+        if (verdict.isThirdPartyOverlay && codeAddress) {
+            bool hasPath = false;
+            module_address_cache::Lookup(codeAddress, nullptr, pathOut, pathOutSize, &hasPath);
+            if (!hasPath) {
+                pathOut[0] = '\0';
+            }
+        }
     }
     return verdict.isThirdPartyOverlay;
 }
