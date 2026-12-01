@@ -46,7 +46,7 @@ struct VideoEncoderReplayState {
     // encoder must not inherit the ring's output route or its forced keyframe interval.
     int preReplayKeyframeInterval = 0;
     bool preReplayLiveOutput = false;
-    bool keyframeIntervalOverridden = false;
+    bool replayOverridesRecorded = false;
 
     // Joins a still-running save worker so no ring outlives its reader.
     ~VideoEncoderReplayState();

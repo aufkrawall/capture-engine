@@ -440,15 +440,21 @@ void CompleteRecordingFinalization(bool canceled, bool outputSaved) {
         MediaState().lastFinalization = ce::media_result::Result{};
         // A replay buffer stop publishes no completion of its own, but a stop caller may already have announced
         // "Finalizing recording..." (60 s expiry, runtime/core/recording_owner.cpp). Clear exactly that notice so
-        // neither overlay can sit on it; a clip-save result or a live indicator is left untouched.
-        if (auto publication = MediaState().pSharedMem.Publish(); publication) {
-            auto& overlayState = publication->runtimeState;
-            if (overlayState.notificationType.load(std::memory_order_acquire) ==
-                static_cast<uint32_t>(OverlayNotificationType::RecordingFinalizing)) {
-                overlayState.notificationType.store(static_cast<uint32_t>(OverlayNotificationType::None),
-                                                    std::memory_order_release);
-                overlayState.notificationExpiry.store(0, std::memory_order_release);
-            }
+        // neither overlay can sit on it; a clip-save result or a live indicator is left untouched. Both stop paths
+        // detach this session first, so the controller's notice lives in the live layout (as the completion notice
+        // further down does) and this session's route is only the fallback.
+        auto clearFinalizing = [](CaptureState& overlay) {
+            if (overlay.notificationType.load(std::memory_order_acquire) !=
+                static_cast<uint32_t>(OverlayNotificationType::RecordingFinalizing))
+                return;
+            overlay.notificationType.store(static_cast<uint32_t>(OverlayNotificationType::None),
+                                           std::memory_order_release);
+            overlay.notificationExpiry.store(0, std::memory_order_release);
+        };
+        if (SharedMemoryLayout* live = MediaState().liveSharedMem) {
+            clearFinalizing(live->runtimeState);
+        } else if (auto publication = MediaState().pSharedMem.Publish(); publication) {
+            clearFinalizing(publication->runtimeState);
         }
         LogInfo(
             "[RECORDING FINALIZATION] mode=replay status=%s result=none finalizationComplete=1 outputSaved=0 "

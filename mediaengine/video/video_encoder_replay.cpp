@@ -406,30 +406,57 @@ void VideoEncoder::SetReplayBufferMode(bool enabled) {
         return;
     }
     state.enabled.store(enabled, std::memory_order_release);
+    // Init has run for this encoder when its format context exists (the mode change is refused while a session is
+    // live, so nothing can be opened here). Only then do savedConfig and liveOutput describe a real session.
+    const bool configApplied = fmtCtx != nullptr;
+    const int previousKeyframeInterval = configApplied ? savedConfig.keyframeInterval : 0;
+    const bool previousLiveOutput = liveOutput;
+
     if (enabled) {
-        // A replay buffer never streams: its output target is the ring, not the endpoint. Remember the route this
-        // config derives so leaving the mode gives the session its endpoint (or file) back.
-        state.preReplayLiveOutput = liveOutput;
-        if (liveOutput) {
-            liveOutput = false;
-            liveOutputFailed.store(false, std::memory_order_relaxed);
-            DLL_Log("[ReplayBuffer] Live stream output disabled while replay buffer mode is active");
+        // A replay buffer never streams: its output target is the ring, not the endpoint, and its clips need
+        // periodic keyframes. Both overrides are remembered so leaving the mode restores what this config asked
+        // for.
+        if (configApplied) {
+            if (!state.replayOverridesRecorded) {
+                state.preReplayKeyframeInterval = savedConfig.keyframeInterval;
+                state.preReplayLiveOutput = liveOutput;
+                state.replayOverridesRecorded = true;
+            }
+            savedConfig.keyframeInterval =
+                ce::replay::ResolveReplayKeyframeIntervalSeconds(savedConfig.keyframeInterval);
         }
+        liveOutput = false;
+        liveOutputFailed.store(false, std::memory_order_relaxed);
     } else {
-        // The mode is over for this encoder: restore what Init derived for this config, so the next session
-        // streams to its endpoint again instead of silently writing a file, and keeps its configured GOP instead
-        // of the ring's forced keyframe cadence.
-        if (state.keyframeIntervalOverridden) {
+        if (state.replayOverridesRecorded) {
             savedConfig.keyframeInterval = state.preReplayKeyframeInterval;
-            state.keyframeIntervalOverridden = false;
+            state.replayOverridesRecorded = false;
         }
         liveOutput = state.preReplayLiveOutput;
         if (liveOutput)
             liveOutputFailed.store(false, std::memory_order_relaxed);
-        DLL_Log("[ReplayBuffer] Session output restored (live=%d keyframeInterval=%d)", liveOutput ? 1 : 0,
-                savedConfig.keyframeInterval);
     }
-    DLL_Log("[ReplayBuffer] Mode %s", enabled ? "enabled" : "disabled");
+
+    // MediaEngine_Init builds the encoder before the start command arrives and a start with an already-ready
+    // engine does not run Init again, so nothing else would ever re-derive this session's GOP. Rebuild the idle
+    // encoder from the updated config, which is what puts the new interval into codecCtx->gop_size and the
+    // hardware encoder's own GOP options.
+    const bool sessionSettingsChanged =
+        liveOutput != previousLiveOutput || (configApplied && savedConfig.keyframeInterval != previousKeyframeInterval);
+    bool reinitialized = false;
+    if (sessionSettingsChanged && configApplied) {
+        Stop();  // releases the un-opened contexts and the device; nothing is live
+        initDone = false;
+        codecOpenFailed = false;
+        reinitialized = ReinitWithSavedConfig(width, height);
+        if (!reinitialized) {
+            DLL_Log("[ReplayBuffer] WARNING: re-initializing the idle encoder for replay mode %s failed",
+                    enabled ? "enabled" : "disabled");
+        }
+    }
+    DLL_Log("[ReplayBuffer] Mode %s (keyframeInterval=%d live=%d settingsChanged=%d reinitialized=%d)",
+            enabled ? "enabled" : "disabled", configApplied ? savedConfig.keyframeInterval : 0, liveOutput ? 1 : 0,
+            sessionSettingsChanged ? 1 : 0, reinitialized ? 1 : 0);
 }
 
 bool VideoEncoder::IsReplayBufferMode() const {

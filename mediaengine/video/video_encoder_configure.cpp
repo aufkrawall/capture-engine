@@ -50,11 +50,14 @@ bool VideoEncoder::Init(const VideoConfig& config, int frameWidth, int frameHeig
     if (ce::media::IsReplayModeActive(replayState.get())) {
         // A saved clip starts at a keyframe, so replay buffering needs them at least every
         // ResolveReplayKeyframeIntervalSeconds even when [Video] keyframe_interval=0 leaves the cadence to the
-        // encoder. Replay buffering also never streams: the ring is the only output target. Both overrides are
-        // remembered so leaving the mode restores what this config asked for.
-        replayState->preReplayKeyframeInterval = config.keyframeInterval;
-        replayState->keyframeIntervalOverridden = true;
-        replayState->preReplayLiveOutput = liveOutput;
+        // encoder. Replay buffering also never streams: the ring is the only output target. What a non-replay
+        // session of this config would use is recorded once per replay session - SetReplayBufferMode may already
+        // have recorded it when it switched the mode on an initialized encoder.
+        if (!replayState->replayOverridesRecorded) {
+            replayState->preReplayKeyframeInterval = config.keyframeInterval;
+            replayState->preReplayLiveOutput = liveOutput;
+            replayState->replayOverridesRecorded = true;
+        }
         savedConfig.keyframeInterval = ce::replay::ResolveReplayKeyframeIntervalSeconds(config.keyframeInterval);
         liveOutput = false;
         DLL_Log("[ReplayBuffer] Session configured: keyframeInterval=%ds (configured %d), live output disabled",
