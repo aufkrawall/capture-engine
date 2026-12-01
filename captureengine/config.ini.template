@@ -94,9 +94,14 @@ container=mkv
 fragmented_mp4=false
 
 [ReplayBuffer]
-; Keeps the last seconds encoded in the background, so a hotkey can save footage
-; you did not record. Nothing reaches the selected output folder until you save.
-; Start buffering as soon as a capture starts.
+; The replay buffer keeps encoding the last duration_seconds in the background
+; without recording, so the save_replay hotkey (Ctrl+5) can still save something
+; after it happened. Nothing reaches the output folder until you save.
+; false (default): the buffer stays off until you turn it on with the
+; toggle_replay hotkey (Ctrl+6) or Replay Buffer in the tray menu; saving while
+; it is off only shows a notice.
+; true: buffering starts by itself as soon as CaptureEngine is ready, so a save
+; always works, at the cost of continuous encoding and the buffer's RAM or disk.
 auto_start=false
 ; Seconds to keep buffered, and the length of a saved clip (5-3600). A longer
 ; duration costs RAM or disk space in proportion to the bitrate.
