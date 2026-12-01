@@ -88,6 +88,9 @@ private:
     const SettingsSource& settings_;
     Clock clock_;
     ce::controller::RecordingSession session_;
+    // The intent of the recording that is running. The session clears its own pendingIntent before it reports
+    // Finalizing, so that notice reads the intent here instead of from the snapshot it is given.
+    RecordingStartIntent lastStartIntent_ = RecordingStartIntent::Idle;
 };
 
 }  // namespace ce::engine

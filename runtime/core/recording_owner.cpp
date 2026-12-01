@@ -14,11 +14,6 @@
 
 namespace ce::engine {
 using namespace ce::controller;
-namespace {
-// The intent of the recording that is running, per engine thread. The session clears its own pendingIntent before it
-// reports Finalizing, so the notice cannot read the intent from the snapshot it gets; one engine runs per thread.
-thread_local RecordingStartIntent t_lastStartIntent = RecordingStartIntent::Idle;
-}  // namespace
 
 RecordingOwner::RecordingOwner(ce::runtime::HostChildren& children, RecordingObserver& observer,
                                const SettingsSource& settings, const Clock& clock)
@@ -115,7 +110,7 @@ void RecordingOwner::PrepareIdentity() { PrepareDiagnosticIdentity(); }
 
 bool RecordingOwner::PublishIntent(RecordingStartIntent intent, const char* reason) {
     if (intent != RecordingStartIntent::Idle)
-        t_lastStartIntent = intent;  // kept until the next start: Finalizing is reported after the intent is cleared
+        lastStartIntent_ = intent;  // kept until the next start: Finalizing is reported after it is cleared
     const bool published = static_cast<bool>(children_.PublishRecordingIntent(intent));
     observer_.OnStartIntent(intent);
     LogInfo("[ControllerSession] request=%llu intent=%u published=%d reason=%s",
@@ -198,7 +193,7 @@ void RecordingOwner::Notice(RecordingNotice notice, const RecordingSnapshot& sna
                         static_cast<unsigned long long>(elapsedMs));
             // A stopped Replay Buffer has no clip to finalize: media publishes its own completion, and a 60 s
             // "Finalizing recording..." banner would sit over the game long after the buffer ended.
-            if (t_lastStartIntent != RecordingStartIntent::ReplayBuffer)
+            if (lastStartIntent_ != RecordingStartIntent::ReplayBuffer)
                 children_.PublishNotification(OverlayNotificationType::RecordingFinalizing, clock_.nowMs() + 60000ULL);
             observer_.OnFinalizing();
             break;

@@ -156,6 +156,7 @@ struct ReplayScript {
     std::vector<std::string> calls;
     std::map<HostChild, bool> present;
     std::atomic<bool> live{false};
+    std::atomic<bool> injectStartFails{false};  // the inject endpoint refuses the recording start
     std::vector<uint64_t> retired;
     uint32_t finalizing = 0;
     uint32_t saveSeq = 0;
@@ -201,8 +202,10 @@ public:
         Record("send-" + Name(child) + "-" + std::to_string(static_cast<int>(command)));
         if (!Present(child))
             return false;
+        const bool refuseStart =
+            child == HostChild::Inject && command == ProcessCommand::StartRecording && script_->injectStartFails.load();
         if (response)
-            *response = ProcessResponse::Ack;
+            *response = refuseStart ? ProcessResponse::Error : ProcessResponse::Ack;
         return true;
     }
     void SendToAll(ProcessCommand command) override {
@@ -507,6 +510,104 @@ TEST(ReplayEngineTest, ARecordingThatReplacedNoBufferDoesNotResumeOne) {
     for (const SeenEvent& event : seen)
         EXPECT_FALSE(event.type == CE_EVENT_RECORDING_STATE && event.state == CE_RECORDING_STARTING)
             << "only a recording that replaced a buffer resumes one";
+}
+
+TEST(ReplayEngineTest, TheSameClipPublicationIsAnnouncedOnlyOnce) {
+    ReplayEngine engine;
+    auto runtime = engine.Start();
+    ASSERT_NE(runtime, nullptr);
+    ASSERT_TRUE(StartAndWaitReplayLive(engine, *runtime));
+
+    int saves = 0;
+    engine.children->PublishSave(2u, CE_OK, kClipPath);
+    ASSERT_TRUE(WaitFor(*runtime, [&](const ce_event_t& e) {
+        if (e.type != CE_EVENT_REPLAY_SAVED)
+            return false;
+        ++saves;
+        return true;
+    }));
+    EXPECT_EQ(saves, 1);
+
+    // The media keeps the sequence published; later ticks must not announce the same clip again.
+    std::vector<SeenEvent> seen;
+    const Admission overlay = runtime->Submit(Make(CommandKind::ToggleOverlay));
+    ASSERT_EQ(overlay.status, CE_OK);
+    ASSERT_TRUE(WaitFor(*runtime, Completion(overlay.request), &seen));
+    for (const SeenEvent& event : seen)
+        EXPECT_FALSE(event.type == CE_EVENT_REPLAY_SAVED) << "one publication sequence is one clip";
+}
+
+TEST(ReplayEngineTest, StoppingTheSessionStopsTheClipPolling) {
+    ReplayEngine engine;
+    auto runtime = engine.Start();
+    ASSERT_NE(runtime, nullptr);
+    ASSERT_TRUE(StartAndWaitReplayLive(engine, *runtime));
+    ASSERT_EQ(runtime->Submit(Make(CommandKind::StopRecording)).status, CE_OK);
+    ASSERT_TRUE(WaitFor(*runtime, RecordingState(CE_RECORDING_IDLE, CE_MODE_REPLAY_BUFFER)));
+
+    // A publication that arrives after the session ended is not read: an idle engine opens no shared memory for it.
+    std::vector<SeenEvent> seen;
+    engine.children->PublishSave(2u, CE_OK, kClipPath);
+    const Admission overlay = runtime->Submit(Make(CommandKind::ToggleOverlay));
+    ASSERT_EQ(overlay.status, CE_OK);
+    ASSERT_TRUE(WaitFor(*runtime, Completion(overlay.request), &seen));
+    for (const SeenEvent& event : seen)
+        EXPECT_FALSE(event.type == CE_EVENT_REPLAY_SAVED) << "a finished session publishes no clip";
+}
+
+TEST(ReplayEngineTest, StartRecordingHandsOffFromTheBuffer) {
+    ReplayEngine engine;
+    engine.settings->config.replayBuffer.resumeAfterRecording = true;
+    auto runtime = engine.Start();
+    ASSERT_NE(runtime, nullptr);
+    ASSERT_TRUE(StartAndWaitReplayLive(engine, *runtime));
+
+    // ce_recording_start(CE_MODE_VIDEO) replaces the buffer exactly as the toggle does.
+    const Admission video = runtime->Submit(Make(CommandKind::StartRecording, CE_MODE_VIDEO));
+    ASSERT_EQ(video.status, CE_OK);
+    ASSERT_TRUE(WaitFor(*runtime, RecordingState(CE_RECORDING_LIVE, CE_MODE_VIDEO)));
+    EXPECT_EQ(runtime->Status().recordingMode, CE_MODE_VIDEO);
+    ASSERT_TRUE(engine.children->Called("stop-media")) << "the buffer stopped before the recording started";
+
+    const Admission stop = runtime->Submit(Make(CommandKind::StopRecording));
+    ASSERT_EQ(stop.status, CE_OK);
+    ASSERT_TRUE(WaitFor(*runtime, RecordingState(CE_RECORDING_LIVE, CE_MODE_REPLAY_BUFFER)));
+}
+
+TEST(ReplayEngineTest, AFailedHandoffDoesNotArmTheResume) {
+    ReplayEngine engine;
+    engine.settings->config.replayBuffer.resumeAfterRecording = true;
+    auto runtime = engine.Start();
+    ASSERT_NE(runtime, nullptr);
+    ASSERT_TRUE(StartAndWaitReplayLive(engine, *runtime));
+
+    // The handoff starts the video recording on the inject endpoint: make that start fail.
+    engine.children->injectStartFails = true;
+    const Admission handoff = runtime->Submit(Make(CommandKind::StartRecording, CE_MODE_VIDEO));
+    ASSERT_EQ(handoff.status, CE_OK);
+    const auto completion = WaitFor(*runtime, Completion(handoff.request));
+    ASSERT_TRUE(completion.has_value());
+    if (!completion)
+        return;
+    EXPECT_EQ(completion->status, CE_E_PROCESS) << "the handoff start failed";
+    engine.children->injectStartFails = false;
+
+    // A later, unrelated recording ends: the buffer the failed handoff replaced must not come back.
+    ASSERT_EQ(runtime->Submit(Make(CommandKind::StartRecording, CE_MODE_VIDEO)).status, CE_OK);
+    ASSERT_TRUE(WaitFor(*runtime, RecordingState(CE_RECORDING_LIVE, CE_MODE_VIDEO)));
+    ASSERT_EQ(runtime->Submit(Make(CommandKind::StopRecording)).status, CE_OK);
+    ASSERT_TRUE(WaitFor(*runtime, RecordingState(CE_RECORDING_IDLE, CE_MODE_VIDEO)));
+
+    bool replayRestart = false;
+    const Admission overlay = runtime->Submit(Make(CommandKind::ToggleOverlay));
+    ASSERT_EQ(overlay.status, CE_OK);
+    ASSERT_TRUE(WaitFor(*runtime, [&](const ce_event_t& e) {
+        if (e.type == CE_EVENT_RECORDING_STATE && e.data.recording.state == CE_RECORDING_STARTING &&
+            e.data.recording.mode == CE_MODE_REPLAY_BUFFER)
+            replayRestart = true;
+        return e.type == CE_EVENT_COMMAND_COMPLETED && e.request == overlay.request;
+    }));
+    EXPECT_FALSE(replayRestart) << "a handoff that did not start its recording must not arm the resume";
 }
 
 // ---- ce_replay_save ---------------------------------------------------------------------------------------------

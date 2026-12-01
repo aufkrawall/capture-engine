@@ -66,6 +66,10 @@ TEST(ProcessIPCLateReplyTest, OnlyIdempotentCommandsSurviveOneMissedReply) {
     EXPECT_EQ(ClassifyReplyTimeout(ProcessCommand::StopRecording, false), ReplyTimeoutOutcome::kBreakChannel);
     EXPECT_EQ(ClassifyReplyTimeout(ProcessCommand::ToggleOverlay, false), ReplyTimeoutOutcome::kBreakChannel);
     EXPECT_EQ(ClassifyReplyTimeout(ProcessCommand::Shutdown, false), ReplyTimeoutOutcome::kBreakChannel);
+    // A snapshot request outruns the ack window on a slow disk; one missed ack is no evidence that the live replay
+    // buffer is gone. A second miss still ends the channel.
+    EXPECT_EQ(ClassifyReplyTimeout(ProcessCommand::SaveReplay, false), ReplyTimeoutOutcome::kKeepChannel);
+    EXPECT_EQ(ClassifyReplyTimeout(ProcessCommand::SaveReplay, true), ReplyTimeoutOutcome::kBreakChannel);
 }
 
 // Regression: one ReloadConfig ack that missed the 1 s window closed the pipe,
@@ -134,5 +138,60 @@ TEST(ProcessIPCLateReplyTest, StateChangingCommandTimeoutStillBreaksTheChannel) 
     });
     EXPECT_FALSE(client.SendCommand(ProcessCommand::StartRecording, nullptr, nullptr, 20));
     EXPECT_FALSE(client.IsConnected());
+    childThread.join();
+}
+
+// A snapshot ack that arrives after the client gave up: the live buffer must keep its channel and the stale ack must
+// not be taken for the reply of a later command.
+TEST(ProcessIPCLateReplyTest, ALateSaveReplayAckIsDiscardedAndTheBufferStaysConnected) {
+    ProcessIPCClient client(ProcessMode::Media);
+    FakeChild child(client);
+    ASSERT_TRUE(client.IsConnected());
+
+    HANDLE answerLate = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    ASSERT_NE(answerLate, nullptr);
+    bool childOk = true;
+    ProcessCommand secondCommand = ProcessCommand::None;
+    std::thread childThread([&]() {
+        ProcessMessage save{};
+        childOk = child.ReadCommand(save);
+        WaitForSingleObject(answerLate, INFINITE);
+        childOk = childOk && child.Reply(save, ProcessResponse::Ack);  // arrives after the client gave up
+        ProcessMessage ping{};
+        childOk = childOk && child.ReadCommand(ping);
+        secondCommand = static_cast<ProcessCommand>(ping.opcode);
+        childOk = childOk && child.Reply(ping, ProcessResponse::Pong);
+    });
+
+    EXPECT_FALSE(client.SendCommand(ProcessCommand::SaveReplay, nullptr, nullptr, 20));
+    EXPECT_TRUE(client.IsConnected()) << "one missed snapshot ack must not tear the live buffer down";
+    SetEvent(answerLate);
+
+    ProcessResponse response = ProcessResponse::None;
+    EXPECT_TRUE(client.SendCommand(ProcessCommand::Ping, nullptr, &response, 10000));
+    EXPECT_EQ(response, ProcessResponse::Pong) << "the stale ack must not be taken as the Ping reply";
+    EXPECT_TRUE(client.IsConnected());
+
+    childThread.join();
+    CloseHandle(answerLate);
+    EXPECT_TRUE(childOk);
+    EXPECT_EQ(secondCommand, ProcessCommand::Ping);
+}
+
+// The ack the media does send in time: allowed for SaveReplay, so it is a reply and not an invalid one.
+TEST(ProcessIPCLateReplyTest, ASaveReplayAckIsAValidReply) {
+    ProcessIPCClient client(ProcessMode::Media);
+    FakeChild child(client);
+    ASSERT_TRUE(client.IsConnected());
+    std::thread childThread([&]() {
+        ProcessMessage save{};
+        child.ReadCommand(save);
+        child.Reply(save, ProcessResponse::Ack);
+    });
+
+    ProcessResponse response = ProcessResponse::None;
+    EXPECT_TRUE(client.SendCommand(ProcessCommand::SaveReplay, nullptr, &response, 10000));
+    EXPECT_EQ(response, ProcessResponse::Ack);
+    EXPECT_TRUE(client.IsConnected()) << "an allowed reply must not be taken as an invalid one";
     childThread.join();
 }

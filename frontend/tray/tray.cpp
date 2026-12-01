@@ -220,8 +220,11 @@ void TrayIcon::ShowContextMenu() {
     constexpr UINT kIdSaveReplay = 1009;
 
     AppendMenuW(hMenu, MF_STRING, kIdOpenConfig, L"Open config");
-    AppendMenuW(hMenu, MF_STRING | (replayBufferActive ? MF_CHECKED : MF_UNCHECKED), kIdToggleReplay,
-                L"Replay Buffer");
+    // A regular recording owns the endpoints: the buffer cannot start until it ends, so the item is grayed instead of
+    // silently failing (the runtime refuses a replay toggle while a recording is live).
+    const UINT replayToggleFlags = MF_STRING | (replayBufferActive ? MF_CHECKED : MF_UNCHECKED) |
+                                   (recordingActive ? MF_GRAYED : 0);
+    AppendMenuW(hMenu, replayToggleFlags, kIdToggleReplay, L"Replay Buffer");
     AppendMenuW(hMenu, MF_STRING | (replayBufferActive ? 0 : MF_GRAYED), kIdSaveReplay, L"Save Replay");
     AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
 

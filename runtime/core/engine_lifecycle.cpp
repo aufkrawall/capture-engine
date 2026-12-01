@@ -7,6 +7,8 @@
 #include "runtime/core/block_timer.h"
 #include "runtime/core/service_policy.h"
 
+#include <cstdio>
+
 namespace ce::engine {
 namespace {
 constexpr UINT kHookHotkeyMessage = WM_APP + 2;  // matches engine.cpp
@@ -113,12 +115,29 @@ bool Engine::Startup() {
 // The deferred restart belongs to the smart mode: the regular recording that replaced the buffer ended, and the
 // buffer comes back on its own.
 void Engine::ServiceReplayBuffer() {
-    if (activeRecordingMode_ == CE_MODE_REPLAY_BUFFER) {
+    // Only a running buffer publishes clips. A finished session is not polled, so an idle engine opens no shared
+    // memory for the slot it no longer reads.
+    const bool replayRunning =
+        recording_->Snapshot().requested && activeRecordingMode_ == CE_MODE_REPLAY_BUFFER;
+    if (replayRunning) {
         ce::ipc::RecordingHealthObservation health;
         children_->ReadRecordingHealth(health);
         if (health.replaySaveSeq != 0 && health.replaySaveSeq != lastReplaySaveSeq_) {
             lastReplaySaveSeq_ = health.replaySaveSeq;
-            const std::string_view text = health.replaySaveStatus == CE_OK ? "" : "replay save failed";
+            std::string text;
+            if (health.replaySaveStatus != CE_OK) {
+                text = "replay save failed";
+            } else if (health.replaySaveDegradedFlags != 0) {
+                // Saved with a degraded path (dropped frames or a trimmed tail): the clip exists, its quality is not
+                // what the buffer promised. The C ABI has no field for the flags, so they travel in the message and
+                // in the log.
+                char degraded[64]{};
+                snprintf(degraded, sizeof(degraded), "replay save degraded (flags=0x%08x)",
+                         health.replaySaveDegradedFlags);
+                text = degraded;
+                LogWarn("[Replay] clip saved with degraded flags=0x%08x seq=%u path=%s",
+                        health.replaySaveDegradedFlags, health.replaySaveSeq, health.replaySavedPath.c_str());
+            }
             shared_.events->PushState(ReplaySavedEvent(recording_->Snapshot().request, health.replaySaveStatus,
                                                        health.replaySavedPath, text));
         }
