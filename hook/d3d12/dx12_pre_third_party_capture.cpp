@@ -10,7 +10,7 @@
 #include "hook/pacing/present_release_forecast.h"
 // IsInWrapperPresent(): CE's own swapchain wrapper owns that Present, where the overlay's submission
 // is not the frame's present-time draw (see MaybeCaptureBeforeThirdPartyOverlayECL).
-#include "hook/wrappers/dxgi_swapchain_wrap_internal.h"
+#include "hook/wrappers/dxgi_swapchain_wrap.h"
 
 // Third-party injected overlay capture exclusion for D3D12 (see
 // dx12_pre_third_party_capture.h for the contract).

@@ -247,3 +247,6 @@ private:
 
 // Shutdown safety function - sets the global shutdown flag
 void SetSwapchainWrapperShutdown();
+
+// True on the current thread while CWrapDXGISwapChain owns an in-flight Present/Present1 call.
+bool IsInWrapperPresent();

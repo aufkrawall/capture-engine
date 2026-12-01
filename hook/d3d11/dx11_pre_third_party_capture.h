@@ -5,6 +5,16 @@
 
 #include "common/overlay/third_party_capture_policy.h"
 
+#if !defined(CE_CAPTURE_RETURN_ADDRESS)
+#if defined(__clang__) || defined(__GNUC__)
+#define CE_CAPTURE_RETURN_ADDRESS() __builtin_extract_return_addr(__builtin_return_address(0))
+#elif defined(_MSC_VER)
+#define CE_CAPTURE_RETURN_ADDRESS() _ReturnAddress()
+#else
+#define CE_CAPTURE_RETURN_ADDRESS() nullptr
+#endif
+#endif
+
 // Third-party injected overlays (RTSS, Steam, Discord, Rockstar, EOS, ...) draw
 // into the same back buffer CE captures, so the Present-site capture always
 // contains their pixels. While `captureIncludeThirdPartyOverlays` /

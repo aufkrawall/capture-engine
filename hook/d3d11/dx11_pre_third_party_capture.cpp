@@ -5,7 +5,6 @@
 #include "dx11_back_buffer_view_cache.h"  // kDX11ApplicationBackBuffer
 #include "dx11_frame_phases.h"        // DX11PreOverlayCaptureTimer
 #include "dx11_pre_third_party_capture.h"
-#include "hook/present/dxgi_shared_internal.h"  // CE_CAPTURE_RETURN_ADDRESS, IsInWrapperPresent
 
 namespace ce::dx11_pre_third_party {
 

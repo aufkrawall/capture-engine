@@ -2,7 +2,6 @@
 
 #include "d3d10_vtable_slots.h"
 #include "dx11_pre_third_party_capture.h"
-#include "hook/present/dxgi_shared_internal.h"  // CE_CAPTURE_RETURN_ADDRESS
 
 // The D3D10 half of third-party overlay capture exclusion
 // (dx11_pre_third_party_capture.h). D3D10 publishes no immediate context - the

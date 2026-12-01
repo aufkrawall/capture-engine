@@ -1,5 +1,5 @@
 #include "dx11_hook_internal.h"
-#include "hook/present/dxgi_shared_internal.h"  // CE_CAPTURE_RETURN_ADDRESS
+#include "dx11_pre_third_party_capture.h"
 #include "hook/present/translated_swapchain_owner.h"
 #include "hook/present/swapchain_flag_apply.h"
 
