@@ -4,6 +4,9 @@
 // Pass 1 of a replay save: read every snapshot packet's timestamps, find the common end all tracks are cut to
 // (the same decode-order prefix rule recording_recovery.cpp::PlanCut uses), and turn that into one action per
 // packet. Nothing is decoded and no payload is read: the plan only needs timestamps, durations and sizes.
+//
+// The action list is indexed by the packet's absolute position in the snapshot stream, including packets this pass
+// drops or ignores. Pass 2 walks the same stream with the same counter, so a skipped packet must still own its slot.
 
 #include "mediaengine/mux/replay_buffer_internal.h"
 
@@ -54,9 +57,14 @@ PlanStatus BuildRemuxPlan(ReplaySnapshot& snapshot, std::vector<PacketAction>* a
     actions->clear();
     audioPlans->clear();
     *videoPackets = 0;
-    const size_t streamCount = snapshot.streams.size();
-    if (snapshot.videoStreamIndex < 0 || static_cast<size_t>(snapshot.videoStreamIndex) >= streamCount ||
-        !snapshot.streams[snapshot.videoStreamIndex].video) {
+    if (!snapshot.impl) {
+        *detail = "no snapshot";
+        return PlanStatus::kFailed;
+    }
+    const ReplaySnapshot::Impl& state = *snapshot.impl;
+    const size_t streamCount = state.streams.size();
+    if (state.videoStreamIndex < 0 || static_cast<size_t>(state.videoStreamIndex) >= streamCount ||
+        !state.streams[static_cast<size_t>(state.videoStreamIndex)].video) {
         *detail = "no video stream in the snapshot";
         return PlanStatus::kFailed;
     }
@@ -78,38 +86,44 @@ PlanStatus BuildRemuxPlan(ReplaySnapshot& snapshot, std::vector<PacketAction>* a
             }
             break;
         }
-        if (view.streamIndex < 0 || static_cast<size_t>(view.streamIndex) >= streamCount)
-            continue;
-        const StreamDescriptor& descriptor = snapshot.streams[static_cast<size_t>(view.streamIndex)];
-        if (!descriptor.codecpar || (!descriptor.video && !descriptor.audio))
-            continue;
-        if (descriptor.video && view.sourceIndex < snapshot.firstClipSource)
-            continue;  // the carried-over GOP before the clip start only contributes the head audio packet
         SnapshotPacketInfo info;
         info.streamIndex = view.streamIndex;
-        info.pts = view.pts;
-        info.dts = view.dts;
-        info.duration = view.duration;
-        info.size = view.size;
-        info.startUs = StartUsFromTimestamps(view.pts, view.dts, descriptor.timeBase);
-        if (info.startUs == AV_NOPTS_VALUE)
-            continue;  // nothing can place this packet on the timeline
-        info.endUs = EndUsFromTimestamps(view.pts, view.dts, view.duration, descriptor.timeBase, descriptor.video,
-                                         descriptor.avgFrameRate);
-        if (info.endUs == AV_NOPTS_VALUE)
-            info.endUs = info.startUs;
-        if (descriptor.audio) {
-            const int sampleRate = AudioSampleRate(descriptor);
-            info.samples = TimestampToSamples(view.pts != AV_NOPTS_VALUE ? view.pts : view.dts, descriptor.timeBase,
-                                              sampleRate);
-            info.dtsSamples = TimestampToSamples(view.dts != AV_NOPTS_VALUE ? view.dts : view.pts, descriptor.timeBase,
-                                                 sampleRate);
-            info.durationSamples = view.duration > 0
-                                       ? std::max<int64_t>(0, TimestampToSamples(view.duration, descriptor.timeBase,
-                                                                                sampleRate))
-                                       : 0;
+        const bool knownStream =
+            view.streamIndex >= 0 && static_cast<size_t>(view.streamIndex) < streamCount &&
+            state.streams[static_cast<size_t>(view.streamIndex)].codecpar != nullptr;
+        const StreamDescriptor* descriptor =
+            knownStream ? &state.streams[static_cast<size_t>(view.streamIndex)] : nullptr;
+        const bool audioOrVideo = descriptor && (descriptor->video || descriptor->audio);
+        // The carried-over GOP before the clip start contributes only its audio; its video is never written.
+        const bool carried =
+            audioOrVideo && !(descriptor->video && view.sourceIndex < state.firstClipSource);
+        if (carried) {
+            info.pts = view.pts;
+            info.dts = view.dts;
+            info.duration = view.duration;
+            info.size = view.size;
+            info.startUs = StartUsFromTimestamps(view.pts, view.dts, descriptor->timeBase);
+            info.endUs = info.startUs == AV_NOPTS_VALUE
+                             ? AV_NOPTS_VALUE
+                             : EndUsFromTimestamps(view.pts, view.dts, view.duration, descriptor->timeBase,
+                                                   descriptor->video, descriptor->avgFrameRate);
+            if (info.endUs == AV_NOPTS_VALUE)
+                info.endUs = info.startUs;
+            if (descriptor->audio && info.startUs != AV_NOPTS_VALUE) {
+                const int sampleRate = AudioSampleRate(*descriptor);
+                info.samples = TimestampToSamples(view.pts != AV_NOPTS_VALUE ? view.pts : view.dts,
+                                                  descriptor->timeBase, sampleRate);
+                info.dtsSamples = TimestampToSamples(view.dts != AV_NOPTS_VALUE ? view.dts : view.pts,
+                                                     descriptor->timeBase, sampleRate);
+                info.durationSamples =
+                    view.duration > 0 ? std::max<int64_t>(0, TimestampToSamples(view.duration, descriptor->timeBase,
+                                                                               sampleRate))
+                                      : 0;
+            }
         }
-        perStream[static_cast<size_t>(view.streamIndex)].push_back(infos.size());
+        // Every source packet owns one slot, so pass 2's absolute counter indexes the same action.
+        if (carried && info.startUs != AV_NOPTS_VALUE)
+            perStream[static_cast<size_t>(view.streamIndex)].push_back(infos.size());
         infos.push_back(info);
     }
     if (infos.empty()) {
@@ -121,7 +135,7 @@ PlanStatus BuildRemuxPlan(ReplaySnapshot& snapshot, std::vector<PacketAction>* a
     // rule a recovered recording is cut with).
     int64_t commonEnd = kNoEnd;
     for (size_t index = 0; index < streamCount; ++index) {
-        const StreamDescriptor& descriptor = snapshot.streams[index];
+        const StreamDescriptor& descriptor = state.streams[index];
         if (!descriptor.codecpar || (!descriptor.video && !descriptor.audio))
             continue;
         int64_t streamEndUs = AV_NOPTS_VALUE;
@@ -140,7 +154,7 @@ PlanStatus BuildRemuxPlan(ReplaySnapshot& snapshot, std::vector<PacketAction>* a
 
     // Video ends on a complete frame: the decode-order prefix whose frames all end by the common end. The audio is
     // cut to that frame boundary, so every track ends at the same instant.
-    const std::vector<size_t>& videoOrder = perStream[static_cast<size_t>(snapshot.videoStreamIndex)];
+    const std::vector<size_t>& videoOrder = perStream[static_cast<size_t>(state.videoStreamIndex)];
     int64_t prefixEndUs = AV_NOPTS_VALUE;
     size_t prefixCount = 0;
     for (size_t position : videoOrder) {
@@ -155,7 +169,7 @@ PlanStatus BuildRemuxPlan(ReplaySnapshot& snapshot, std::vector<PacketAction>* a
         return PlanStatus::kEmpty;
     }
     commonEnd = std::min(commonEnd, prefixEndUs);
-    if (commonEnd <= snapshot.clipStartUs) {
+    if (commonEnd <= state.clipStartUs) {
         *detail = "clip range is empty";
         return PlanStatus::kEmpty;
     }
@@ -165,7 +179,7 @@ PlanStatus BuildRemuxPlan(ReplaySnapshot& snapshot, std::vector<PacketAction>* a
     // Video: the decode-order prefix from the keyframe, rebased so the keyframe's pts is 0. The distance between the
     // keyframe's pts and dts (a B-frame reorder delay) is kept, so the container's uniform negative-timestamp shift
     // still lands audio and video on one origin.
-    const int64_t videoBase = snapshot.clipStartPts != AV_NOPTS_VALUE ? snapshot.clipStartPts : 0;
+    const int64_t videoBase = state.clipStartPts != AV_NOPTS_VALUE ? state.clipStartPts : 0;
     for (size_t order = 0; order < videoOrder.size(); ++order) {
         const size_t position = videoOrder[order];
         const SnapshotPacketInfo& info = infos[position];
@@ -190,9 +204,10 @@ PlanStatus BuildRemuxPlan(ReplaySnapshot& snapshot, std::vector<PacketAction>* a
         return PlanStatus::kEmpty;
     }
 
-    // Audio: every track is planned to the same common end, so all of them decode to the same sample count.
+    // Audio: every track is planned to the same common end, so all of them decode to the same sample count. A track
+    // that cannot be cut exactly fails the save instead of publishing an empty or short audio stream.
     for (size_t index = 0; index < streamCount; ++index) {
-        const StreamDescriptor& descriptor = snapshot.streams[index];
+        const StreamDescriptor& descriptor = state.streams[index];
         if (!descriptor.audio || perStream[index].empty())
             continue;
         const int sampleRate = AudioSampleRate(descriptor);
@@ -211,21 +226,28 @@ PlanStatus BuildRemuxPlan(ReplaySnapshot& snapshot, std::vector<PacketAction>* a
             timings.push_back(timing);
         }
         AudioTrackPlan plan;
-        if (!PlanAudioTrack(descriptor, timings, snapshot.clipStartUs, commonEnd, &plan)) {
-            DLL_Log("[ReplayBuffer] WARN: audio stream %d could not be cut to the clip range (packets=%zu)",
-                    descriptor.index, timings.size());
-            AudioTrackPlan degraded;
-            degraded.streamIndex = descriptor.index;
-            degraded.sampleRate = sampleRate;
-            degraded.structExact = false;
-            audioPlans->push_back(degraded);
-            continue;
+        if (!PlanAudioTrack(descriptor, timings, state.clipStartUs, commonEnd, &plan)) {
+            *detail = "audio stream " + std::to_string(descriptor.index) + " cannot be cut to the clip range";
+            DLL_Log("[ReplayBuffer] ERROR: %s (packets=%zu)", detail->c_str(), timings.size());
+            return PlanStatus::kFailed;
         }
         ApplyAudioPlan(descriptor, plan, timings, actions);
+        bool anyKept = false;
+        for (const AudioPacketTiming& timing : timings) {
+            if ((*actions)[timing.globalIndex].kind != PacketActionKind::kDrop) {
+                anyKept = true;
+                break;
+            }
+        }
+        if (!anyKept) {
+            *detail = "audio stream " + std::to_string(descriptor.index) + " has no packet inside the clip range";
+            DLL_Log("[ReplayBuffer] ERROR: %s", detail->c_str());
+            return PlanStatus::kFailed;
+        }
         audioPlans->push_back(plan);
     }
 
-    *clipStartUs = snapshot.clipStartUs;
+    *clipStartUs = state.clipStartUs;
     *commonEndUs = commonEnd;
     return PlanStatus::kPlanned;
 }

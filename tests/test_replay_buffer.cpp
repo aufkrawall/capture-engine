@@ -240,16 +240,61 @@ TEST_F(ReplayBufferTest, RamModeRollsTheWindowAndKeepsAtLeastTwoGops) {
     EXPECT_TRUE(ChunkFiles(directory_.path()).empty());
 }
 
-TEST_F(ReplayBufferTest, RamModeEnforcesTheMemoryBudgetAndFlagsIt) {
-    // 24 KiB of payload per packet: the cap holds a handful of them, so the oldest GOPs have to go.
+// Every video frame of a surviving source, in decode order: the first must be the GOP's keyframe and the rest must
+// follow it one frame at a time. A mid-GOP eviction would show up here as a missing or non-key picture.
+void ExpectIntactDecodeChains(const ce::mux::ReplaySnapshot& snapshot, int videoStream) {
+    ASSERT_TRUE(snapshot.impl);
+    ASSERT_FALSE(snapshot.impl->sources.empty());
+    for (const ce::mux::ReplaySnapshot::Impl::Source& source : snapshot.impl->sources) {
+        EXPECT_EQ(source.chunk, nullptr) << "a RAM snapshot never references a chunk file";
+        int64_t previousPts = AV_NOPTS_VALUE;
+        bool sawKeyframeFirst = false;
+        for (const AVPacket* packet : source.packets) {
+            if (!packet || packet->stream_index != videoStream)
+                continue;
+            if (previousPts == AV_NOPTS_VALUE) {
+                EXPECT_NE(packet->flags & AV_PKT_FLAG_KEY, 0) << "a surviving GOP must open on its keyframe";
+                sawKeyframeFirst = true;
+            } else {
+                EXPECT_EQ(packet->pts, previousPts + 1) << "the decode chain has a hole";
+            }
+            previousPts = packet->pts;
+        }
+        EXPECT_TRUE(sawKeyframeFirst);
+    }
+}
+
+TEST_F(ReplayBufferTest, RamCapEvictsWholeGopsAndKeepsEveryDecodeChainIntact) {
+    // 1 KiB packets: one GOP is well under the cap, so the budget is met by dropping whole GOPs and nothing else.
     const uint64_t cap = 200ull * 1024ull;
     Configure(RamConfig(30, cap));
-    PushSeconds(4.0, 24 * 1024);
+    PushSeconds(5.0);
     const ce::mux::ReplayBuffer::Stats stats = buffer_.GetStats();
     EXPECT_TRUE(stats.trimmedByMemoryCap);
     EXPECT_LE(stats.bufferedBytes, cap);
     EXPECT_GE(stats.gopCount, 1u) << "the active GOP is never evicted by the RAM cap";
+    EXPECT_LE(stats.gopCount, 3u);
     EXPECT_TRUE(ChunkFiles(directory_.path()).empty()) << "kRam never spills to disk";
+
+    std::unique_ptr<ce::mux::ReplaySnapshot> snapshot;
+    ASSERT_TRUE(buffer_.SnapshotForSave(snapshot));
+    EXPECT_NO_FATAL_FAILURE(ExpectIntactDecodeChains(*snapshot, 0));
+}
+
+TEST_F(ReplayBufferTest, RamCapBelowASingleGopReportsTheOverrunWithoutCuttingTheChain) {
+    // A budget smaller than one GOP: the GOP is kept whole and the overrun is reported, never repaired by dropping
+    // frames out of the middle of the chain.
+    const uint64_t cap = 16ull * 1024ull;
+    Configure(RamConfig(30, cap));
+    PushSeconds(2.0);
+    const ce::mux::ReplayBuffer::Stats stats = buffer_.GetStats();
+    EXPECT_TRUE(stats.trimmedByMemoryCap);
+    EXPECT_EQ(stats.gopCount, 1u);
+    EXPECT_GT(stats.bufferedBytes, cap) << "the single GOP cannot be cut to the budget";
+
+    std::unique_ptr<ce::mux::ReplaySnapshot> snapshot;
+    ASSERT_TRUE(buffer_.SnapshotForSave(snapshot));
+    EXPECT_NO_FATAL_FAILURE(ExpectIntactDecodeChains(*snapshot, 0));
 }
 
 TEST_F(ReplayBufferTest, SnapshotHonoursClearAfterSaveAndKeepsBuffering) {
@@ -261,8 +306,8 @@ TEST_F(ReplayBufferTest, SnapshotHonoursClearAfterSaveAndKeepsBuffering) {
     std::unique_ptr<ce::mux::ReplaySnapshot> snapshot;
     ASSERT_TRUE(buffer_.SnapshotForSave(snapshot));
     ASSERT_TRUE(snapshot != nullptr);
-    EXPECT_GT(snapshot->durationUs, 0);
-    EXPECT_FALSE(snapshot->sources.empty());
+    EXPECT_GT(snapshot->impl->durationUs, 0);
+    EXPECT_FALSE(snapshot->impl->sources.empty());
     EXPECT_TRUE(buffer_.IsConfigured()) << "clearing after a save must not disable the ring";
     EXPECT_EQ(buffer_.GetStats().gopCount, 0u);
     EXPECT_EQ(buffer_.GetStats().packetCount, 0u);
@@ -292,10 +337,10 @@ TEST_F(ReplayBufferTest, SnapshotStartsAtTheNewestKeyframeInsideTheWindow) {
     ASSERT_TRUE(buffer_.SnapshotForSave(snapshot));
     ASSERT_TRUE(snapshot != nullptr);
     // A two second window over one second GOPs starts at a whole keyframe, never at a mid-GOP frame.
-    EXPECT_EQ(snapshot->clipStartPts % kVideoFps, 0);
-    EXPECT_GT(snapshot->clipStartUs, 0);
-    EXPECT_LE(snapshot->durationUs, 2 * kMicrosPerSecond + kMicrosPerSecond / kVideoFps);
-    EXPECT_GE(snapshot->firstClipSource, 1u) << "the GOP before the clip start comes along for its head audio";
+    EXPECT_EQ(snapshot->impl->clipStartPts % kVideoFps, 0);
+    EXPECT_GT(snapshot->impl->clipStartUs, 0);
+    EXPECT_LE(snapshot->impl->durationUs, 2 * kMicrosPerSecond + kMicrosPerSecond / kVideoFps);
+    EXPECT_GE(snapshot->impl->firstClipSource, 1u) << "the GOP before the clip start comes along for its head audio";
 }
 
 TEST_F(ReplayBufferTest, ConcurrentPushAndSnapshotStayConsistent) {
@@ -390,6 +435,35 @@ TEST_F(ReplayBufferTest, DiskModeKeepsPinnedChunksReadableUntilTheSnapshotIsRele
 
     snapshot.reset();
     EXPECT_TRUE(ChunkFiles(chunks).empty()) << "the last owner deletes the chunk";
+}
+
+TEST_F(ReplayBufferTest, DiskClearAfterSaveNeverOverwritesAChunkAPinnedSnapshotReads) {
+    ce::mux::ReplayBuffer::Config config = DiskConfig(2);
+    config.clearAfterSave = true;
+    Configure(config);
+    PushSeconds(4.0);
+    const fs::path chunks = directory_.path() / L"chunks";
+    const std::vector<fs::path> pinned = ChunkFiles(chunks);
+    ASSERT_FALSE(pinned.empty());
+
+    std::unique_ptr<ce::mux::ReplaySnapshot> first;
+    ASSERT_TRUE(buffer_.SnapshotForSave(first));  // clearAfterSave drops the ring but pins these files
+    ASSERT_TRUE(first != nullptr);
+    ASSERT_TRUE(buffer_.IsConfigured());
+
+    // A second window of GOPs after the clear: a reused GOP id would rename a new chunk onto a pinned file.
+    PushSeconds(4.0);
+    std::unique_ptr<ce::mux::ReplaySnapshot> second;
+    ASSERT_TRUE(buffer_.SnapshotForSave(second));
+
+    for (const fs::path& file : pinned)
+        EXPECT_TRUE(fs::exists(file)) << file.filename().wstring() << " was taken over by a later GOP";
+    EXPECT_GT(ChunkFiles(chunks).size(), pinned.size()) << "the new GOPs need chunk names of their own";
+
+    first.reset();
+    second.reset();
+    buffer_.Reset();
+    EXPECT_TRUE(ChunkFiles(chunks).empty());
 }
 
 TEST_F(ReplayBufferTest, DiskModeEnforcesTheByteBudgetAndFlagsIt) {

@@ -42,9 +42,8 @@ inline constexpr int64_t kAudioPrerollMarginUs = 250000;
 inline constexpr size_t kMaxStagedAudioPackets = 32;
 inline constexpr uint64_t kMaxStagedAudioBytes = 512ull * 1024ull;
 
-// Free-space probing writes a directory query per sealed chunk at most; a slower cadence keeps a 2 s GOP interval
-// from querying the volume more often than once a second.
-inline constexpr uint64_t kDiskFreeSpaceProbeIntervalMs = 1000;
+// One free-space query per sealed chunk, and that query plus the chunk write itself happen outside the ring mutex
+// (replay_buffer.cpp): a slow or dying volume must never stall packet intake.
 
 inline constexpr char kChunkMagic[4] = {'C', 'E', 'R', 'B'};
 inline constexpr uint16_t kChunkFormatVersion = 1;
@@ -151,6 +150,7 @@ struct BufferedGop {
     uint64_t chunkBytes = 0;   // file size once sealed
     uint64_t packetCount = 0;  // packets represented by this GOP, RAM or on disk
     bool sealed = false;
+    bool sealing = false;      // a chunk write is in flight on a worker that released the ring mutex
     std::shared_ptr<DiskChunkGuard> chunk;
     std::vector<BufferedPacket> packets;
 };
@@ -165,6 +165,22 @@ struct DiskChunkGuard {
 
     std::filesystem::path path;
     uint64_t bytes = 0;
+};
+
+// A closed GOP handed to the writer that runs outside the ring mutex. It holds ref-counted shares of the GOP's
+// packets (never payload copies) plus the identity the ring uses to accept or discard the result afterwards.
+struct PendingChunkSeal {
+    uint32_t gopId = 0;
+    uint32_t processId = 0;
+    uint32_t sessionId = 0;
+    uint64_t generation = 0;  // the ring generation that queued it; a Reset/ClearBuffered in between discards it
+    int64_t videoStartPts = AV_NOPTS_VALUE;
+    int64_t videoStartUs = AV_NOPTS_VALUE;
+    std::filesystem::path file;
+    std::vector<AVPacket*> packets;
+    uint64_t bytes = 0;
+    bool written = false;
+    std::string detail;
 };
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -208,8 +224,10 @@ struct ChunkFileImage {
 std::filesystem::path ChunkFilePath(const std::filesystem::path& directory, uint32_t processId, uint32_t sessionId,
                                     uint32_t gopId);
 bool WriteChunkFile(const std::filesystem::path& file, uint32_t processId, uint32_t sessionId, uint32_t gopId,
-                    int64_t videoStartPts, int64_t videoStartUs, const std::vector<BufferedPacket>& packets,
+                    int64_t videoStartPts, int64_t videoStartUs, const std::vector<AVPacket*>& packets,
                     uint64_t* outBytes, std::string* detail);
+// Writes one queued seal. Runs outside the ring mutex; the caller re-acquires it to publish the result.
+void WritePendingSeal(PendingChunkSeal& seal);
 bool LoadChunkFile(const std::filesystem::path& file, ChunkFileImage* image, std::string* detail);
 bool QueryFreeBytes(const std::filesystem::path& directory, uint64_t* freeBytes);
 std::filesystem::path DefaultDiskBufferDirectory();
@@ -336,12 +354,13 @@ struct BufferState {
     bool trimmedByMemoryCap = false;
     bool trimmedByDiskCap = false;
     bool storageWriteError = false;
-    uint32_t nextGopId = 1;
+    uint32_t nextGopId = 1;  // strictly monotonic for the life of this buffer; never reused for a chunk name
     uint32_t memoryCapLogs = 0;
     uint32_t diskCapLogs = 0;
     uint32_t evictionLogs = 0;
     uint32_t writeErrorLogs = 0;
-    uint64_t lastFreeSpaceProbeMs = 0;
+    uint64_t bufferGeneration = 0;  // bumped by every Reset/ClearBuffered so an in-flight chunk write is discarded
+    std::vector<PendingChunkSeal> pendingSeals;
 
     bool Configure(const ReplayBuffer::Config& newConfig, const AVFormatContext* templateCtx, int videoStreamIndex);
     bool PushPacket(const AVPacket* packet);
@@ -360,7 +379,6 @@ struct BufferState {
     void EnforceMemoryCap();
     void DropOldestGop();
     void DropBufferedPacket(BufferedGop& gop, size_t index);
-    bool TrimGopFront(BufferedGop& gop);
     void TrimOldestGopPreroll();
     void ReleaseGop(BufferedGop& gop);
     void ReleasePacket(BufferedPacket& packet);
@@ -369,24 +387,23 @@ struct BufferState {
 
     // replay_buffer_disk_ring.cpp
     void CloseActiveGop();
-    bool SealGop(BufferedGop& gop);
-    void EnforceDiskCaps(bool forceProbe);
+    void QueueSeal(BufferedGop& gop);
+    std::vector<PendingChunkSeal> TakePendingSeals();
+    void CompleteSeals(std::vector<PendingChunkSeal>& seals);
+    void EnforceDiskCaps();
+    void ApplyFreeSpaceReserve(bool queried, uint64_t freeBytes);
 };
 
 }  // namespace replay_detail
 
 // A snapshot taken from a live ring: stream metadata plus either ref-counted packet shares (RAM mode) or pinned
-// chunk guards (Disk mode). Destroying it releases the data and deletes any chunk whose last owner it was.
-struct ReplaySnapshot {
+// chunk guards (Disk mode). The public header only carries the pImpl handle, so a TU that includes replay_buffer.h
+// alone can own a std::unique_ptr<ReplaySnapshot>; the fields live here.
+struct ReplaySnapshot::Impl {
     struct Source {
         std::shared_ptr<replay_detail::DiskChunkGuard> chunk;
         std::vector<AVPacket*> packets;
     };
-
-    ReplaySnapshot();
-    ~ReplaySnapshot();
-    ReplaySnapshot(const ReplaySnapshot&) = delete;
-    ReplaySnapshot& operator=(const ReplaySnapshot&) = delete;
 
     std::vector<replay_detail::StreamDescriptor> streams;
     std::vector<Source> sources;

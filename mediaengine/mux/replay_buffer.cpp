@@ -271,7 +271,7 @@ bool BufferState::PushPacket(const AVPacket* packet) {
     EvictForWindow();
     EnforceMemoryCap();
     if (diskMode)
-        EnforceDiskCaps(false);
+        EnforceDiskCaps();
     return true;
 }
 
@@ -383,24 +383,23 @@ void BufferState::EnforceMemoryCap() {
     if (cap == 0)
         return;
     bool trimmed = false;
-    if (diskMode) {
-        // Sealed chunks live on disk, so the RAM a disk ring holds is just the GOPs that still have packets. Trim
-        // those in place first: deleting a chunk to satisfy a memory budget would throw buffered history away.
-        for (size_t index = 0; index < gops.size() && ramBytes > cap; ++index)
-            trimmed = TrimGopFront(gops[index]) || trimmed;
-    }
+    // Only whole GOPs are ever evicted: every surviving GOP keeps the complete decode chain from its IDR keyframe, so
+    // a saved clip never contains a frame whose references were dropped.
     while (ramBytes > cap && gops.size() > 1) {
-        // kRam never spills to disk: the oldest whole GOPs go instead, the active one always stays.
         DropOldestGop();
         trimmed = true;
     }
-    if (ramBytes > cap && gops.size() == 1)
-        trimmed = TrimGopFront(gops.front()) || trimmed;
-    if (ramBytes > cap && !stagedAudio.empty()) {
+    if (ramBytes > cap && !gops.empty()) {
+        // One GOP alone is larger than the whole budget. It is kept intact and reported: publishing a truncated or
+        // unreferenced chain would be worse than a clip shorter than the configured window.
+        trimmed = true;
+    }
+    if (ramBytes > cap) {
         while (ramBytes > cap && !stagedAudio.empty()) {
             BufferedPacket& oldest = stagedAudio.front();
             ramBytes -= oldest.bytes;
-            --packetCount;
+            if (packetCount > 0)
+                --packetCount;
             ReleasePacket(oldest);
             stagedAudio.pop_front();
             trimmed = true;
@@ -419,28 +418,6 @@ void BufferState::WarnMemoryCap() {
             "staged_audio=%zu (the replay window is shorter than configured; kRam never spills to disk)",
             static_cast<unsigned long long>(config.maxMemoryBytes), static_cast<unsigned long long>(ramBytes),
             gops.size(), stagedAudio.size());
-}
-
-bool BufferState::TrimGopFront(BufferedGop& gop) {
-    if (config.maxMemoryBytes == 0)
-        return false;
-    bool trimmed = false;
-    while (ramBytes > config.maxMemoryBytes && gop.packets.size() > 1) {
-        // The keyframe is the clip anchor and is never dropped; everything else may go from the front so the newest
-        // data (the most likely replay target) survives a pathological single-GOP overrun.
-        size_t victim = gop.packets.size();
-        for (size_t index = 1; index < gop.packets.size(); ++index) {
-            if (!gop.packets[index].keyframe) {
-                victim = index;
-                break;
-            }
-        }
-        if (victim == gop.packets.size())
-            break;
-        DropBufferedPacket(gop, victim);
-        trimmed = true;
-    }
-    return trimmed;
 }
 
 void BufferState::DropBufferedPacket(BufferedGop& gop, size_t index) {
@@ -506,6 +483,7 @@ void BufferState::ReleaseGop(BufferedGop& gop) {
     gop.chunkBytes = 0;
     gop.chunk.reset();  // deletes the .rbuf file unless a snapshot still pins it
     gop.sealed = false;
+    gop.sealing = false;
 }
 
 void BufferState::RecomputeLatestVideoEnd() {
@@ -541,21 +519,27 @@ ReplayBuffer::Stats BufferState::Stats() const {
 }
 
 void BufferState::ClearBuffered() {
+    // Only the buffered data goes. `nextGopId` keeps climbing for the life of this buffer and the generation moves
+    // on, so a chunk still pinned by an in-flight save can never be overwritten by a later GOP of this same session.
+    ++bufferGeneration;
     for (BufferedGop& gop : gops)
         ReleaseGop(gop);
     gops.clear();
     for (BufferedPacket& staged : stagedAudio)
         ReleasePacket(staged);
     stagedAudio.clear();
+    for (PendingChunkSeal& seal : pendingSeals) {
+        for (AVPacket* packet : seal.packets)
+            av_packet_free(&packet);
+    }
+    pendingSeals.clear();
     ramBytes = 0;
     diskBytes = 0;
     packetCount = 0;
     latestVideoEndUs = AV_NOPTS_VALUE;
     haveKeyframe = false;
-    nextGopId = 1;
     trimmedByMemoryCap = false;
     trimmedByDiskCap = false;
-    lastFreeSpaceProbeMs = 0;
 }
 
 void BufferState::Reset() {
@@ -576,21 +560,6 @@ void BufferState::Reset() {
 }
 
 }  // namespace replay_detail
-
-ReplaySnapshot::ReplaySnapshot() = default;
-
-ReplaySnapshot::~ReplaySnapshot() {
-    for (Source& source : sources) {
-        for (AVPacket* packet : source.packets)
-            av_packet_free(&packet);
-        source.packets.clear();
-        source.chunk.reset();
-    }
-    sources.clear();
-    for (replay_detail::StreamDescriptor& descriptor : streams)
-        descriptor.Release();
-    streams.clear();
-}
 
 // -----------------------------------------------------------------------------------------------------------------
 // Public surface
@@ -618,8 +587,33 @@ bool ReplayBuffer::Configure(const Config& config, const AVFormatContext* templa
 bool ReplayBuffer::PushPacket(const AVPacket* packet) {
     if (!impl_)
         return false;
+    std::vector<replay_detail::PendingChunkSeal> seals;
+    std::filesystem::path probeDirectory;
+    bool result = false;
+    {
+        std::lock_guard<std::mutex> lock(impl_->mutex);
+        result = impl_->state.PushPacket(packet);
+        seals = impl_->state.TakePendingSeals();
+        if (!seals.empty() && impl_->state.config.diskFreeSafetyReserveBytes > 0)
+            probeDirectory = impl_->state.directory;
+    }
+    if (seals.empty())
+        return result;
+
+    // The chunk write, its rename and the volume query all happen without the ring mutex: a stalled or dying
+    // volume must never block packet intake. Intake only ever waits for the ref-counted shares taken above.
+    uint64_t freeBytes = 0;
+    bool queriedFree = false;
+    for (replay_detail::PendingChunkSeal& seal : seals)
+        replay_detail::WritePendingSeal(seal);
+    if (!probeDirectory.empty())
+        queriedFree = replay_detail::QueryFreeBytes(probeDirectory, &freeBytes);
+
     std::lock_guard<std::mutex> lock(impl_->mutex);
-    return impl_->state.PushPacket(packet);
+    impl_->state.CompleteSeals(seals);
+    if (!probeDirectory.empty())
+        impl_->state.ApplyFreeSpaceReserve(queriedFree, freeBytes);
+    return result;
 }
 
 bool ReplayBuffer::SnapshotForSave(std::unique_ptr<ReplaySnapshot>& outSnapshot) {

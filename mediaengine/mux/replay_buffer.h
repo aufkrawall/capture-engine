@@ -21,7 +21,22 @@ namespace ce::mux {
 // Snapshot taken from a live ReplayBuffer for asynchronous remuxing to disk.
 // In RAM mode, packets hold ref-counted AVBufferRef shares (zero payload copy);
 // in Disk mode, immutable GOP chunk files are pinned until this snapshot is destroyed.
-struct ReplaySnapshot;
+//
+// A complete, movable pImpl handle: every TU that includes only this header can own a
+// std::unique_ptr<ReplaySnapshot> (std::default_delete needs a complete type), while the fields stay private in
+// replay_buffer_internal.h. The destructor, constructor and moves are defined out-of-line in
+// replay_buffer_snapshot.cpp.
+struct ReplaySnapshot {
+    struct Impl;
+    ReplaySnapshot();
+    ~ReplaySnapshot();
+    ReplaySnapshot(ReplaySnapshot&&) noexcept;
+    ReplaySnapshot& operator=(ReplaySnapshot&&) noexcept;
+    ReplaySnapshot(const ReplaySnapshot&) = delete;
+    ReplaySnapshot& operator=(const ReplaySnapshot&) = delete;
+
+    std::unique_ptr<Impl> impl;
+};
 
 class ReplayBuffer {
 public:

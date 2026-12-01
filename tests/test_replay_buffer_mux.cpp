@@ -484,7 +484,11 @@ void ExpectExactReplayClip(const std::vector<const char*>& codecs, const char* c
         ASSERT_TRUE(ProbeAudio(output, static_cast<int>(index), &probe))
             << container << "/" << codecs[index] << ": " << probe.failure;
         SCOPED_TRACE(std::string(container) + "/" + codecs[index]);
-        EXPECT_NEAR(static_cast<double>(probe.samples), static_cast<double>(expectedSamples), 1.0);
+        // Exact, not approximate: the clip's own duration in samples is the only length any track may decode to,
+        // for PCM, the lossless codecs and the overlap-add codecs alike.
+        EXPECT_EQ(probe.samples, expectedSamples)
+            << container << "/" << codecs[index] << ": " << probe.samples << " decoded samples for a "
+            << result.durationUs << " us clip (expected " << expectedSamples << ")";
         sampleCounts.push_back(probe.samples);
     }
     ASSERT_FALSE(sampleCounts.empty());
@@ -611,5 +615,5 @@ TEST(ReplayBufferMuxTest, ConcurrentPushDuringASaveKeepsTheFileComplete) {
     AudioProbe probe;
     ASSERT_TRUE(ProbeAudio(fs::path(result.outputPath), 0, &probe)) << probe.failure;
     const int64_t expectedSamples = (result.durationUs * kSampleRate + kMicrosPerSecond / 2) / kMicrosPerSecond;
-    EXPECT_NEAR(static_cast<double>(probe.samples), static_cast<double>(expectedSamples), 1.0);
+    EXPECT_EQ(probe.samples, expectedSamples);
 }

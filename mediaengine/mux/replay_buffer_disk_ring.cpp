@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 aufkrawall
 
-// Disk-mode ring behaviour: closing a GOP into an immutable chunk, enforcing the byte budget and the free-space
-// reserve, and streaming a snapshot's chunks back out. Only the GOP that is still accumulating stays in RAM.
+// Disk-mode ring behaviour: closing a GOP into an immutable chunk, publishing the chunk files a writer produced
+// outside the ring mutex, enforcing the byte budget and the free-space reserve, and streaming a snapshot's chunks
+// back out. Only the GOP that is still accumulating stays in RAM, and no disk call ever runs under the ring mutex.
 
 #include <windows.h>
 
@@ -57,44 +58,86 @@ AVPacket* MaterializeChunkPacket(const ChunkFileImage& image, const ChunkPacketR
 }  // namespace
 
 // -----------------------------------------------------------------------------------------------------------------
-// Sealing
+// Sealing: queued under the lock, written outside it, published under the lock again
 // -----------------------------------------------------------------------------------------------------------------
 
-bool BufferState::SealGop(BufferedGop& gop) {
-    if (gop.sealed)
-        return true;
-    if (!diskMode || directory.empty())
-        return false;
-    if (gop.packets.empty()) {
-        gop.sealed = true;
-        return true;
-    }
-    const std::filesystem::path file = ChunkFilePath(directory, processId, sessionId, gop.gopId);
-    uint64_t bytes = 0;
-    std::string detail;
-    if (!WriteChunkFile(file, processId, sessionId, gop.gopId, gop.videoStartPts, gop.videoStartUs, gop.packets, &bytes,
-                        &detail)) {
-        // The data stays in RAM and the snapshot path still reads it from there: a full or dead volume degrades the
-        // buffer into a RAM ring instead of losing the window.
-        storageWriteError = true;
-        if (ce::log_meter::ShouldLogCadence(++writeErrorLogs, 3, 64)) {
-            DLL_Log("[ReplayBuffer] ERROR: replay chunk write failed file=%s gop=%u packets=%zu reason=%s "
-                    "(the GOP stays in RAM)",
-                    LogPath(file).c_str(), gop.gopId, gop.packets.size(), detail.c_str());
+void BufferState::QueueSeal(BufferedGop& gop) {
+    if (!diskMode || directory.empty() || gop.sealed || gop.sealing || gop.packets.empty())
+        return;
+    PendingChunkSeal seal;
+    seal.gopId = gop.gopId;
+    seal.processId = processId;
+    seal.sessionId = sessionId;
+    seal.generation = bufferGeneration;
+    seal.videoStartPts = gop.videoStartPts;
+    seal.videoStartUs = gop.videoStartUs;
+    seal.file = ChunkFilePath(directory, processId, sessionId, gop.gopId);
+    seal.packets.reserve(gop.packets.size());
+    for (const BufferedPacket& buffered : gop.packets) {
+        AVPacket* share = av_packet_clone(buffered.packet);  // a ref, never a payload copy
+        if (!share) {
+            for (AVPacket* taken : seal.packets)
+                av_packet_free(&taken);
+            seal.packets.clear();
+            storageWriteError = true;
+            return;
         }
-        return false;
+        seal.packets.push_back(share);
     }
-    gop.chunk = std::make_shared<DiskChunkGuard>(file, bytes);
-    gop.sealed = true;
-    gop.chunkBytes = bytes;
-    diskBytes += bytes;
-    for (BufferedPacket& buffered : gop.packets) {
-        ramBytes -= std::min<uint64_t>(ramBytes, buffered.bytes);
-        ReleasePacket(buffered);
+    // The GOP keeps its own packets until the writer reports: a snapshot taken in the meantime still sees them.
+    gop.sealing = true;
+    pendingSeals.push_back(std::move(seal));
+}
+
+std::vector<PendingChunkSeal> BufferState::TakePendingSeals() {
+    std::vector<PendingChunkSeal> seals;
+    seals.swap(pendingSeals);
+    return seals;
+}
+
+void BufferState::CompleteSeals(std::vector<PendingChunkSeal>& seals) {
+    for (PendingChunkSeal& seal : seals) {
+        BufferedGop* gop = nullptr;
+        for (BufferedGop& candidate : gops) {
+            if (candidate.gopId == seal.gopId) {
+                gop = &candidate;
+                break;
+            }
+        }
+        const bool obsolete = seal.generation != bufferGeneration || gop == nullptr || gop->sealed;
+        if (!seal.written) {
+            // A full or dead volume turns the disk ring into a RAM ring instead of losing the window: the packets
+            // stay where they are and the next keyframe retries the seal.
+            storageWriteError = true;
+            if (gop)
+                gop->sealing = false;
+            if (ce::log_meter::ShouldLogCadence(++writeErrorLogs, 3, 64)) {
+                DLL_Log("[ReplayBuffer] ERROR: replay chunk write failed file=%s gop=%u packets=%zu reason=%s "
+                        "(the GOP stays in RAM)",
+                        LogPath(seal.file).c_str(), seal.gopId, seal.packets.size(), seal.detail.c_str());
+            }
+        } else if (obsolete) {
+            // The ring was reset or cleared, or this GOP is no longer the one that asked: the freshly written file
+            // belongs to nobody and must never be attached to a live ring.
+            DeleteFileW(seal.file.c_str());
+        } else {
+            gop->chunk = std::make_shared<DiskChunkGuard>(seal.file, seal.bytes);
+            gop->sealed = true;
+            gop->sealing = false;
+            gop->chunkBytes = seal.bytes;
+            diskBytes += seal.bytes;
+            for (BufferedPacket& buffered : gop->packets) {
+                ramBytes -= std::min<uint64_t>(ramBytes, buffered.bytes);
+                ReleasePacket(buffered);
+            }
+            gop->packets.clear();
+            gop->bytes = 0;
+        }
+        for (AVPacket* packet : seal.packets)
+            av_packet_free(&packet);
+        seal.packets.clear();
     }
-    gop.packets.clear();
-    gop.bytes = 0;
-    return true;
+    EnforceDiskCaps();
 }
 
 void BufferState::CloseActiveGop() {
@@ -103,65 +146,66 @@ void BufferState::CloseActiveGop() {
     // Every GOP present when a new keyframe arrives is closed: its packets become an immutable chunk.
     for (BufferedGop& gop : gops) {
         if (!gop.sealed)
-            SealGop(gop);
+            QueueSeal(gop);
     }
-    EnforceDiskCaps(true);
 }
 
-void BufferState::EnforceDiskCaps(bool forceProbe) {
-    if (!diskMode)
+void BufferState::EnforceDiskCaps() {
+    if (!diskMode || config.maxDiskBytes == 0)
         return;
     bool trimmed = false;
-    auto evictFrontChunk = [this]() -> bool {
+    while (diskBytes > config.maxDiskBytes) {
         if (gops.size() < 2)
-            return false;  // the active GOP is never evicted
+            break;  // the active GOP is never evicted
         const BufferedGop& front = gops.front();
         if (!front.sealed || !front.chunk)
-            return false;
+            break;
         if (front.chunk.use_count() > 1)
-            return false;  // a running save pinned it; its data cannot vanish under that reader
+            break;  // a running save pinned it; its data cannot vanish under that reader
         DropOldestGop();
-        return true;
-    };
-
-    if (config.maxDiskBytes > 0) {
-        while (diskBytes > config.maxDiskBytes) {
-            if (!evictFrontChunk())
-                break;
-            trimmed = true;
-        }
+        trimmed = true;
     }
-
-    const uint64_t nowMs = GetTickCount64();
-    const bool probe = forceProbe || lastFreeSpaceProbeMs == 0 ||
-                       nowMs - lastFreeSpaceProbeMs >= kDiskFreeSpaceProbeIntervalMs;
-    if (probe && config.diskFreeSafetyReserveBytes > 0) {
-        lastFreeSpaceProbeMs = nowMs;
-        uint64_t freeBytes = 0;
-        if (!QueryFreeBytes(directory, &freeBytes)) {
-            if (ce::log_meter::ShouldLogCadence(++diskCapLogs, 3, 64)) {
-                DLL_Log("[ReplayBuffer] WARN: free space of the replay buffer volume is unknown: %s",
-                        LogPath(directory).c_str());
-            }
-        } else {
-            while (freeBytes < config.diskFreeSafetyReserveBytes) {
-                const uint64_t before = diskBytes;
-                if (!evictFrontChunk())
-                    break;
-                trimmed = true;
-                freeBytes += before - diskBytes;
-            }
-        }
-    }
-
     if (trimmed) {
         trimmedByDiskCap = true;
         if (ce::log_meter::ShouldLogCadence(++diskCapLogs, 3, 64)) {
             DLL_Log("[ReplayBuffer] WARNING: disk budget reached cap_bytes=%llu buffered_bytes=%llu chunks=%zu "
-                    "free_reserve_bytes=%llu (the replay window is shorter than configured)",
+                    "(the replay window is shorter than configured)",
                     static_cast<unsigned long long>(config.maxDiskBytes),
+                    static_cast<unsigned long long>(diskBytes), gops.size());
+        }
+    }
+}
+
+void BufferState::ApplyFreeSpaceReserve(bool queried, uint64_t freeBytes) {
+    if (!diskMode || config.diskFreeSafetyReserveBytes == 0)
+        return;
+    if (!queried) {
+        if (ce::log_meter::ShouldLogCadence(++diskCapLogs, 3, 64)) {
+            DLL_Log("[ReplayBuffer] WARN: free space of the replay buffer volume is unknown: %s",
+                    LogPath(directory).c_str());
+        }
+        return;
+    }
+    bool trimmed = false;
+    while (freeBytes < config.diskFreeSafetyReserveBytes) {
+        if (gops.size() < 2)
+            break;  // the active GOP is never evicted
+        const BufferedGop& front = gops.front();
+        if (!front.sealed || !front.chunk || front.chunk.use_count() > 1)
+            break;
+        const uint64_t before = diskBytes;
+        DropOldestGop();
+        trimmed = true;
+        freeBytes += before - diskBytes;
+    }
+    if (trimmed) {
+        trimmedByDiskCap = true;
+        if (ce::log_meter::ShouldLogCadence(++diskCapLogs, 3, 64)) {
+            DLL_Log("[ReplayBuffer] WARNING: free-space reserve reached reserve_bytes=%llu buffered_bytes=%llu "
+                    "chunks=%zu free_bytes=%llu (the replay window is shorter than configured)",
+                    static_cast<unsigned long long>(config.diskFreeSafetyReserveBytes),
                     static_cast<unsigned long long>(diskBytes), gops.size(),
-                    static_cast<unsigned long long>(config.diskFreeSafetyReserveBytes));
+                    static_cast<unsigned long long>(freeBytes));
         }
     }
 }
@@ -190,9 +234,12 @@ void SnapshotPacketSource::Rewind() {
 }
 
 bool SnapshotPacketSource::LoadCurrentChunk(std::string* detail) {
-    if (sourceIndex_ >= snapshot_.sources.size())
+    if (!snapshot_.impl)
         return false;
-    const ReplaySnapshot::Source& source = snapshot_.sources[sourceIndex_];
+    const std::vector<ReplaySnapshot::Impl::Source>& sources = snapshot_.impl->sources;
+    if (sourceIndex_ >= sources.size())
+        return false;
+    const ReplaySnapshot::Impl::Source& source = sources[sourceIndex_];
     if (!source.chunk)
         return false;
     std::string reason;
@@ -206,10 +253,11 @@ bool SnapshotPacketSource::LoadCurrentChunk(std::string* detail) {
 }
 
 bool SnapshotPacketSource::Next(bool materialize, SnapshotPacketView* out, std::string* detail) {
-    if (!out)
+    if (!out || !snapshot_.impl)
         return false;
-    while (sourceIndex_ < snapshot_.sources.size()) {
-        ReplaySnapshot::Source& source = snapshot_.sources[sourceIndex_];
+    const std::vector<ReplaySnapshot::Impl::Source>& sources = snapshot_.impl->sources;
+    while (sourceIndex_ < sources.size()) {
+        const ReplaySnapshot::Impl::Source& source = sources[sourceIndex_];
         if (source.chunk) {
             if (!imageLoaded_ && !LoadCurrentChunk(detail))
                 return false;

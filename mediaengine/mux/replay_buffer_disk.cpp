@@ -39,6 +39,7 @@ constexpr size_t kMaxChunkSideDataEntries = 64;
 constexpr uint64_t kMaxChunkFileBytes = 512ull * 1024ull * 1024ull;
 constexpr wchar_t kChunkNamePrefix[] = L"ce_replay_buf_p";
 constexpr wchar_t kChunkNameExtension[] = L".rbuf";
+constexpr wchar_t kChunkNameTempSuffix[] = L".tmp";
 
 bool WriteAll(HANDLE handle, const uint8_t* data, size_t size) {
     size_t written = 0;
@@ -81,30 +82,36 @@ bool ParseDigits(const std::wstring& text, size_t begin, size_t end, uint32_t* v
 }
 
 // `<prefix><pid>_s<session>_g<gop>.rbuf`, parsed field by field: only files this ring wrote are ever considered.
+// A `.tmp` suffix is accepted too: a process that died between the write and the rename leaves one of those behind,
+// and it is just as stale as a published chunk.
 bool ParseChunkFileName(const std::wstring& name, uint32_t* processId) {
     const size_t prefixLength = (sizeof(kChunkNamePrefix) / sizeof(kChunkNamePrefix[0])) - 1;
     const size_t extensionLength = (sizeof(kChunkNameExtension) / sizeof(kChunkNameExtension[0])) - 1;
-    if (name.size() <= prefixLength + extensionLength)
+    std::wstring body = name;
+    const size_t tempLength = (sizeof(kChunkNameTempSuffix) / sizeof(kChunkNameTempSuffix[0])) - 1;
+    if (body.size() > tempLength && body.compare(body.size() - tempLength, tempLength, kChunkNameTempSuffix) == 0)
+        body.resize(body.size() - tempLength);
+    if (body.size() <= prefixLength + extensionLength)
         return false;
-    if (name.compare(0, prefixLength, kChunkNamePrefix) != 0)
+    if (body.compare(0, prefixLength, kChunkNamePrefix) != 0)
         return false;
-    if (name.compare(name.size() - extensionLength, extensionLength, kChunkNameExtension) != 0)
+    if (body.compare(body.size() - extensionLength, extensionLength, kChunkNameExtension) != 0)
         return false;
-    const size_t bodyEnd = name.size() - extensionLength;
-    const size_t pidEnd = name.find(L"_s", prefixLength);
+    const size_t bodyEnd = body.size() - extensionLength;
+    const size_t pidEnd = body.find(L"_s", prefixLength);
     if (pidEnd == std::wstring::npos || pidEnd >= bodyEnd)
         return false;
     const size_t sessionStart = pidEnd + 2;
-    const size_t sessionEnd = name.find(L"_g", sessionStart);
+    const size_t sessionEnd = body.find(L"_g", sessionStart);
     if (sessionEnd == std::wstring::npos || sessionEnd >= bodyEnd)
         return false;
     const size_t gopStart = sessionEnd + 2;
     uint32_t parsedPid = 0;
     uint32_t parsedSession = 0;
     uint32_t parsedGop = 0;
-    if (!ParseDigits(name, prefixLength, pidEnd, &parsedPid) ||
-        !ParseDigits(name, sessionStart, sessionEnd, &parsedSession) ||
-        !ParseDigits(name, gopStart, bodyEnd, &parsedGop))
+    if (!ParseDigits(body, prefixLength, pidEnd, &parsedPid) ||
+        !ParseDigits(body, sessionStart, sessionEnd, &parsedSession) ||
+        !ParseDigits(body, gopStart, bodyEnd, &parsedGop))
         return false;
     if (processId)
         *processId = parsedPid;
@@ -116,14 +123,16 @@ bool IsProcessAlive(uint32_t processId) {
         return false;
     HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, processId);
     if (!process) {
-        // A live process this one may not query (another user, a protected game) must never be judged dead: its
-        // chunks are in use. Only a vanished process reports a last-error the sweep may act on.
-        return GetLastError() == ERROR_ACCESS_DENIED;
+        // Only a nonexistent process id is proof of death. Any other failure (another user, a protected game, a
+        // transient condition) must keep the files: a live owner's chunks are in use.
+        return GetLastError() != ERROR_INVALID_PARAMETER;
     }
     DWORD exitCode = 0;
     const bool queried = GetExitCodeProcess(process, &exitCode) != FALSE;
     CloseHandle(process);
-    return queried && exitCode == STILL_ACTIVE;
+    if (!queried)
+        return true;  // unknown, so treat the owner as alive and keep its chunks
+    return exitCode == STILL_ACTIVE;
 }
 
 }  // namespace
@@ -166,7 +175,7 @@ std::filesystem::path ChunkFilePath(const std::filesystem::path& directory, uint
 }
 
 bool WriteChunkFile(const std::filesystem::path& file, uint32_t processId, uint32_t sessionId, uint32_t gopId,
-                    int64_t videoStartPts, int64_t videoStartUs, const std::vector<BufferedPacket>& packets,
+                    int64_t videoStartPts, int64_t videoStartUs, const std::vector<AVPacket*>& packets,
                     uint64_t* outBytes, std::string* detail) {
     if (file.empty()) {
         *detail = "no chunk path";
@@ -178,14 +187,14 @@ bool WriteChunkFile(const std::filesystem::path& file, uint32_t processId, uint3
     }
     uint64_t payloadBytes = 0;
     uint64_t sideDataBytes = 0;
-    for (const BufferedPacket& buffered : packets) {
-        if (!buffered.packet) {
+    for (const AVPacket* buffered : packets) {
+        if (!buffered) {
             *detail = "packet without payload";
             return false;
         }
-        payloadBytes += static_cast<uint64_t>(std::max(buffered.packet->size, 0));
-        for (int index = 0; index < buffered.packet->side_data_elems; ++index) {
-            const int sideSize = std::max(buffered.packet->side_data[index].size, 0);
+        payloadBytes += static_cast<uint64_t>(std::max(buffered->size, 0));
+        for (int index = 0; index < buffered->side_data_elems; ++index) {
+            const int sideSize = std::max(buffered->side_data[index].size, 0);
             sideDataBytes += kChunkSideDataHeaderSize + static_cast<uint64_t>(sideSize);
         }
     }
@@ -210,10 +219,10 @@ bool WriteChunkFile(const std::filesystem::path& file, uint32_t processId, uint3
     AV_WL64(cursor + 40, payloadBytes);
     cursor += kChunkHeaderSize;
 
-    for (const BufferedPacket& buffered : packets) {
-        const AVPacket& packet = *buffered.packet;
+    for (const AVPacket* buffered : packets) {
+        const AVPacket& packet = *buffered;
         const int payloadSize = std::max(packet.size, 0);
-        AV_WL32(cursor + 0, static_cast<uint32_t>(buffered.streamIndex));
+        AV_WL32(cursor + 0, static_cast<uint32_t>(packet.stream_index));
         AV_WL32(cursor + 4, static_cast<uint32_t>(packet.flags));
         AV_WL64(cursor + 8, static_cast<uint64_t>(packet.pts));
         AV_WL64(cursor + 16, static_cast<uint64_t>(packet.dts));
@@ -265,6 +274,17 @@ bool WriteChunkFile(const std::filesystem::path& file, uint32_t processId, uint3
     return true;
 }
 
+// Runs on the packet-intake thread but outside the ring mutex: writing, flushing and renaming a chunk is exactly the
+// work that must never block live buffering.
+void WritePendingSeal(PendingChunkSeal& seal) {
+    seal.written = false;
+    seal.detail.clear();
+    uint64_t bytes = 0;
+    seal.written = WriteChunkFile(seal.file, seal.processId, seal.sessionId, seal.gopId, seal.videoStartPts,
+                                  seal.videoStartUs, seal.packets, &bytes, &seal.detail);
+    seal.bytes = seal.written ? bytes : 0;
+}
+
 bool LoadChunkFile(const std::filesystem::path& file, ChunkFileImage* image, std::string* detail) {
     if (!image) {
         *detail = "no image";
@@ -313,7 +333,10 @@ bool LoadChunkFile(const std::filesystem::path& file, ChunkFileImage* image, std
     image->videoStartPts = static_cast<int64_t>(AV_RL64(data + 24));
     image->videoStartUs = static_cast<int64_t>(AV_RL64(data + 32));
     const uint64_t payloadBytes = AV_RL64(data + 40);
-    if (packetCount == 0 || packetCount > kMaxChunkPacketCount) {
+    // Bounded by what the file can physically hold: a corrupt count must never reserve a huge vector up front.
+    const uint32_t packetsFitInFile = static_cast<uint32_t>(
+        std::min<uint64_t>((total - kChunkHeaderSize) / kChunkPacketHeaderSize, kMaxChunkPacketCount));
+    if (packetCount == 0 || packetCount > packetsFitInFile) {
         *detail = "bad packet count " + std::to_string(packetCount);
         image->Clear();
         return false;

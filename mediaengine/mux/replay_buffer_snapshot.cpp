@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 aufkrawall
 
-// Snapshot selection: which GOP opens the clip, and the ref-counted share of every packet the clip will carry.
-// The work under the ring mutex is a few pointer copies and one av_packet_clone per packet - no payload is copied,
-// and in disk mode only the chunk guards are pinned, so live buffering continues while a save streams out.
+// Snapshot selection and lifetime: which GOP opens the clip, the ref-counted share of every packet the clip will
+// carry, and the out-of-line pImpl handle the public header exposes. The work under the ring mutex is a few pointer
+// copies and one av_packet_clone per packet - no payload is copied, and in disk mode only the chunk guards are
+// pinned, so live buffering continues while a save streams out.
 
 #include "mediaengine/mux/replay_buffer_internal.h"
 
@@ -41,21 +42,24 @@ bool BufferState::SnapshotForSave(std::unique_ptr<ReplaySnapshot>& outSnapshot) 
     const size_t firstIndex = SelectStartGop(gops, latestVideoEndUs, durationUs);
 
     auto snapshot = std::make_unique<ReplaySnapshot>();
-    snapshot->streams.reserve(streams.size());
+    if (!snapshot || !snapshot->impl)
+        return false;
+    ReplaySnapshot::Impl& state = *snapshot->impl;
+    state.streams.reserve(streams.size());
     for (const StreamDescriptor& descriptor : streams) {
         StreamDescriptor copy;
         if (!CloneStreamDescriptor(descriptor, &copy)) {
             DLL_Log("[ReplayBuffer] ERROR: snapshot stream metadata could not be cloned");
             return false;
         }
-        snapshot->streams.push_back(std::move(copy));
+        state.streams.push_back(std::move(copy));
     }
-    snapshot->videoStreamIndex = videoStreamIndex;
-    snapshot->clipStartUs = gops[firstIndex].videoStartUs;
-    snapshot->clipStartPts = gops[firstIndex].videoStartPts;
-    snapshot->latestEndUs = latestVideoEndUs;
-    snapshot->durationUs = std::max<int64_t>(0, latestVideoEndUs - snapshot->clipStartUs);
-    snapshot->diskBacked = diskMode;
+    state.videoStreamIndex = videoStreamIndex;
+    state.clipStartUs = gops[firstIndex].videoStartUs;
+    state.clipStartPts = gops[firstIndex].videoStartPts;
+    state.latestEndUs = latestVideoEndUs;
+    state.durationUs = std::max<int64_t>(0, latestVideoEndUs - state.clipStartUs);
+    state.diskBacked = diskMode;
 
     uint64_t bytes = 0;
     uint64_t packets = 0;
@@ -65,9 +69,9 @@ bool BufferState::SnapshotForSave(std::unique_ptr<ReplaySnapshot>& outSnapshot) 
     const size_t sourceStart = firstIndex > 0 ? firstIndex - 1 : 0;
     for (size_t index = sourceStart; index < gops.size(); ++index) {
         if (index == firstIndex)
-            snapshot->firstClipSource = snapshot->sources.size();
+            state.firstClipSource = state.sources.size();
         const BufferedGop& gop = gops[index];
-        ReplaySnapshot::Source source;
+        ReplaySnapshot::Impl::Source source;
         if (gop.chunk) {
             source.chunk = gop.chunk;  // the chunk file outlives eviction and reset until this snapshot lets go
             bytes += gop.chunkBytes;
@@ -84,23 +88,23 @@ bool BufferState::SnapshotForSave(std::unique_ptr<ReplaySnapshot>& outSnapshot) 
             ++packets;
         }
         if (source.chunk || !source.packets.empty())
-            snapshot->sources.push_back(std::move(source));
+            state.sources.push_back(std::move(source));
     }
-    snapshot->bytes = bytes;
-    snapshot->packetCount = packets;
-    if (snapshot->sources.empty() || snapshot->durationUs <= 0) {
+    state.bytes = bytes;
+    state.packetCount = packets;
+    if (state.sources.empty() || state.durationUs <= 0) {
         DLL_Log("[ReplayBuffer] snapshot refused: the selected window is empty (gops=%zu start_ms=%lld end_ms=%lld)",
-                gops.size(), static_cast<long long>(snapshot->clipStartUs / 1000),
-                static_cast<long long>(snapshot->latestEndUs / 1000));
+                gops.size(), static_cast<long long>(state.clipStartUs / 1000),
+                static_cast<long long>(state.latestEndUs / 1000));
         return false;
     }
 
     DLL_Log("[ReplayBuffer] snapshot_taken storage=%s clip_start_ms=%lld duration_ms=%lld packets=%llu bytes=%llu "
             "sources=%zu clip_source=%zu disk_backed=%d clear_after_save=%d",
-            diskMode ? "disk" : "ram", static_cast<long long>(snapshot->clipStartUs / 1000),
-            static_cast<long long>(snapshot->durationUs / 1000), static_cast<unsigned long long>(snapshot->packetCount),
-            static_cast<unsigned long long>(snapshot->bytes), snapshot->sources.size(), snapshot->firstClipSource,
-            snapshot->diskBacked ? 1 : 0, config.clearAfterSave ? 1 : 0);
+            diskMode ? "disk" : "ram", static_cast<long long>(state.clipStartUs / 1000),
+            static_cast<long long>(state.durationUs / 1000), static_cast<unsigned long long>(state.packetCount),
+            static_cast<unsigned long long>(state.bytes), state.sources.size(), state.firstClipSource,
+            state.diskBacked ? 1 : 0, config.clearAfterSave ? 1 : 0);
     outSnapshot = std::move(snapshot);
     if (config.clearAfterSave)
         ClearBuffered();
@@ -108,5 +112,31 @@ bool BufferState::SnapshotForSave(std::unique_ptr<ReplaySnapshot>& outSnapshot) 
 }
 
 }  // namespace replay_detail
+
+// The public pImpl handle. Defined here so replay_buffer.h stays a complete-but-opaque type for every other TU.
+ReplaySnapshot::ReplaySnapshot() : impl(std::make_unique<Impl>()) {}
+
+ReplaySnapshot::~ReplaySnapshot() {
+    if (!impl)
+        return;
+    for (Impl::Source& source : impl->sources) {
+        for (AVPacket* packet : source.packets)
+            av_packet_free(&packet);
+        source.packets.clear();
+        source.chunk.reset();  // deletes the .rbuf file when this was the last owner
+    }
+    impl->sources.clear();
+    for (replay_detail::StreamDescriptor& descriptor : impl->streams)
+        descriptor.Release();
+    impl->streams.clear();
+}
+
+ReplaySnapshot::ReplaySnapshot(ReplaySnapshot&& other) noexcept : impl(std::move(other.impl)) {}
+
+ReplaySnapshot& ReplaySnapshot::operator=(ReplaySnapshot&& other) noexcept {
+    if (this != &other)
+        impl = std::move(other.impl);  // the previous Impl is destroyed, releasing its packets and chunk pins
+    return *this;
+}
 
 }  // namespace ce::mux

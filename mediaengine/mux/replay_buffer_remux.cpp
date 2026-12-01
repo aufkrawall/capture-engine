@@ -125,7 +125,7 @@ bool SetEndSkipSideData(AVPacket* packet, int64_t samples) {
 ReplayBuffer::SaveResult ReplayBuffer::WriteSnapshotToFile(std::unique_ptr<ReplaySnapshot> snapshot,
                                                            const SaveOptions& options, const volatile long* cancel) {
     SaveResult result;
-    if (!snapshot || snapshot->sources.empty() || snapshot->videoStreamIndex < 0) {
+    if (!snapshot || !snapshot->impl || snapshot->impl->sources.empty() || snapshot->impl->videoStreamIndex < 0) {
         result.empty = true;
         result.errorDetail = "no snapshot";
         return result;
@@ -203,9 +203,9 @@ ReplayBuffer::SaveResult ReplayBuffer::WriteSnapshotToFile(std::unique_ptr<Repla
         return abort("cannot create the output context");
     }
 
-    std::vector<int> outStreamFor(snapshot->streams.size(), -1);
-    for (size_t index = 0; index < snapshot->streams.size(); ++index) {
-        const replay_detail::StreamDescriptor& descriptor = snapshot->streams[index];
+    std::vector<int> outStreamFor(snapshot->impl->streams.size(), -1);
+    for (size_t index = 0; index < snapshot->impl->streams.size(); ++index) {
+        const replay_detail::StreamDescriptor& descriptor = snapshot->impl->streams[index];
         if (!descriptor.codecpar || (!descriptor.video && !descriptor.audio))
             continue;
         AVStream* stream = avformat_new_stream(output.context, nullptr);
@@ -233,7 +233,15 @@ ReplayBuffer::SaveResult ReplayBuffer::WriteSnapshotToFile(std::unique_ptr<Repla
         // Audio is written in samples: one time-base tick is one sample, so a trim is exact.
         stream->time_base = AVRational{1, sampleRate};
         stream->avg_frame_rate = AVRational{0, 1};
-        if (const replay_detail::AudioTrackPlan* plan = replay_detail::FindAudioPlan(audioPlans, descriptor.index)) {
+        // PCM is cut by exact byte slices and needs no container priming - setting it would discard samples a second
+        // time. Only the compressed codecs carry the trim as priming (CodecDelay / edit-list media_time) plus a
+        // trailing discard (DiscardPadding / the second edit-list entry).
+        const bool pcmTrack = replay_detail::IsPcmCodec(descriptor.codecpar);
+        const replay_detail::AudioTrackPlan* plan = replay_detail::FindAudioPlan(audioPlans, descriptor.index);
+        if (pcmTrack) {
+            stream->codecpar->initial_padding = 0;
+            stream->codecpar->trailing_padding = 0;
+        } else if (plan) {
             stream->codecpar->initial_padding = plan->frontSkipSamples;
             stream->codecpar->trailing_padding =
                 static_cast<int>(std::clamp<int64_t>(plan->tailSkipSamples, 0, std::numeric_limits<int>::max()));
@@ -294,7 +302,8 @@ ReplayBuffer::SaveResult ReplayBuffer::WriteSnapshotToFile(std::unique_ptr<Repla
         const int outIndex = outStreamFor[static_cast<size_t>(view.streamIndex)];
         if (outIndex < 0)
             continue;
-        const replay_detail::StreamDescriptor& descriptor = snapshot->streams[static_cast<size_t>(view.streamIndex)];
+        const replay_detail::StreamDescriptor& descriptor =
+            snapshot->impl->streams[static_cast<size_t>(view.streamIndex)];
         AVPacket* packet = view.packet;
         packet->stream_index = outIndex;
         packet->pos = -1;
@@ -312,7 +321,10 @@ ReplayBuffer::SaveResult ReplayBuffer::WriteSnapshotToFile(std::unique_ptr<Repla
             if (action.keepBytes >= 0 && action.keepBytes < packet->size)
                 packet->size = static_cast<int>(action.keepBytes);
         } else if (descriptor.audio) {
-            if (!replay_detail::SetEndSkipSideData(packet, action.tailSkipSamples)) {
+            // PCM is already byte-sliced above and must never carry a container discard; a stale encoder skip on any
+            // written packet is cleared so the clip's own cut is the only trim that applies.
+            const bool pcmTrack = replay_detail::IsPcmCodec(descriptor.codecpar);
+            if (!replay_detail::SetEndSkipSideData(packet, pcmTrack ? 0 : action.tailSkipSamples)) {
                 detail = "cannot signal the audio end discard";
                 failed = true;
                 break;
