@@ -1,5 +1,7 @@
 #include "ddraw_hook_internal.h"
 
+#include "ddraw_pre_third_party_capture.h"
+
 // Legacy Direct3D (DX6/DX7) device interception: immediate-mode device
 // creation, the sampler/render-state reconciliation those devices need, and
 // the scene-end hooks that keep the forced-filtering policy applied.
@@ -201,7 +203,24 @@ HRESULT STDMETHODCALLTYPE DetourD3D7EndScene(void* ddraw_hook_device) {
     // The application is still inside its own scene here. Drawing before the
     // one real EndScene avoids the synthetic scene boundary that confused the
     // co-resident Steam overlay, while keeping every overlay pixel on the GPU.
-    DrawNativeLegacyD3DOverlayAtEndScene(ddraw_hook_device);
+    //
+    // Third-party overlay exclusion reads the frame at the point its configured
+    // consumers need: before CE's own native draw for the ones that exclude it,
+    // after it for the ones that include it. Both points sit before the
+    // forwarded EndScene, where a co-resident overlay draws into this very
+    // render target - the last moment the frame is still the application's.
+    ce::ddraw_pre_third_party::HandleLegacyEndScene(ddraw_hook_device, reinterpret_cast<void*>(endScene),
+                                                    CE_DDRAW_RETURN_ADDRESS(), "D3D7",
+                                                    ce::ddraw_pre_third_party::EndScenePoint::BeforeOwnOverlay,
+                                                    /*ownOverlayDrawn=*/false);
+    const bool nativeOverlayDrawn = DrawNativeLegacyD3DOverlayAtEndScene(ddraw_hook_device);
+    // The after-overlay point only serves a consumer when the draw above really
+    // put CE's pixels there; without them the presentation site's CPU composite
+    // still restores the overlay before it reads the frame.
+    ce::ddraw_pre_third_party::HandleLegacyEndScene(ddraw_hook_device, reinterpret_cast<void*>(endScene),
+                                                    CE_DDRAW_RETURN_ADDRESS(), "D3D7",
+                                                    ce::ddraw_pre_third_party::EndScenePoint::AfterOwnOverlay,
+                                                    nativeOverlayDrawn);
     return endScene(ddraw_hook_device);
 
 }
@@ -354,6 +373,12 @@ void InstallD3D7StateBlockTrackingHooks(LegacyD3DSamplerVTableRecord* record, vo
 
 HRESULT STDMETHODCALLTYPE DetourD3D6EndScene(void* ddraw_hook_device) {
 
+    // No third-party overlay exclusion read here: IDirect3DDevice3's render
+    // target has no verified vtable contract in this tree (this build has no
+    // d3d.h), and locking an unverified slot pointer is a crash, not a
+    // fallback. A D3D6 title keeps the presentation-site ordering
+    // (ddraw_hook_capture.cpp), which already excludes everything a co-resident
+    // overlay draws inside Flip/Blt.
 
     auto* record = ResolveLegacyD3DSamplerVTable(ce::legacy_d3d_sampler_state::Api::D3D6, ddraw_hook_device);
     auto endScene = record ? record->endScene.load(std::memory_order_acquire) : nullptr;

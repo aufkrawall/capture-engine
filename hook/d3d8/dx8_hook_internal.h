@@ -40,6 +40,8 @@ struct DX8Capture;
 
 #include <vector>
 
+#include "dx8_pre_third_party_capture.h"
+
 #include "hook/capture/capture_base.h"
 
 #include "hook/pacing/fps_limiter.h"

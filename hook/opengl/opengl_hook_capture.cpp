@@ -1,4 +1,7 @@
 #include "opengl_hook_internal.h"
+
+#include "opengl_pre_third_party_capture.h"
+
 #include "hook/runtime/hook_clock.h"
 
 #include "hook/present/present_reentry_guard.h"
@@ -56,7 +59,14 @@ static void WINAPI DetourGlTexImage2DMultisample(GLenum target, GLsizei samples,
     // NOLINTNEXTLINE(bugprone-throwing-static-initialization) - static object default construction is non-allocating (members are trivial or empty)
 static OpenGLCapture g_OpenGLCapture;
 
+OpenGLCapture& MutableOpenGLCapture() {
+    return g_OpenGLCapture;
+}
+
 void ResetTrackedOpenGLState(HGLRC contextToReset) {
+    // A context change ends the frame: the pre-overlay markers belong to a
+    // context that is going away (opengl_pre_third_party_capture.h).
+    ce::opengl_pre_third_party::ResetFrameState();
     const bool resetAll = (contextToReset == NULL);
     const bool resetCapture = resetAll || contextToReset == opengl_hook_g_CaptureContext;
     const bool resetOverlay = resetAll || contextToReset == opengl_hook_g_OverlayContext;
@@ -168,6 +178,7 @@ static bool LoadGLFunctions() {
     LOAD_GL(glFramebufferTexture2D);
     LOAD_GL(glCheckFramebufferStatus);
     LOAD_GL(glBlitFramebuffer);
+    LOAD_GL(glPixelStorei);
     LOAD_GL(glGenBuffers);
     LOAD_GL(glDeleteBuffers);
     LOAD_GL(glBindBuffer);
@@ -346,13 +357,21 @@ static void DrawOpenGLOverlay(HDC hdc) {
         int width = rect.right - rect.left;
         int height = rect.bottom - rect.top;
         if (width > 0 && height > 0) {
+            // CE's own overlay is not a third-party draw: the exclusion must not
+            // trigger on the viewport/bind calls it makes.
+            opengl_hook_g_InOverlayRender = true;
             g_OverlayAdapter.RenderOverlay(width, height);
+            opengl_hook_g_InOverlayRender = false;
         }
     }
 }
 
 // Swap hook logic
 static void SwapBegin(HDC hdc) {
+    // An overlay draw below this entry point reaches the interception points
+    // with the swap already in flight; the copy below happens before it, so it
+    // must not be taken twice (opengl_pre_third_party_capture.h).
+    ce::opengl_pre_third_party::BeginSwapCall();
     if (opengl_hook_g_SwapRecurse == 0) {
         if (opengl_hook_g_HostGenerationResetPending.exchange(false, std::memory_order_acq_rel)) {
             ResetTrackedOpenGLState(wglGetCurrentContext());
@@ -420,96 +439,20 @@ static void SwapBegin(HDC hdc) {
         bool diagSwap = (swapFrameCount++ < 10);
         if (opengl_hook_g_FunctionsLoaded) {
             SharedMemoryLayout* shm = g_IPC ? g_IPC->GetSharedMem() : nullptr;
-            bool shouldDraw = shm && shm->overlayConfig.showOverlay;
+            // One configuration read serves the whole swap site: the demand
+            // cache and both consumers' inclusion flags.
+            const OverlayConfig overlayConfig = shm ? shm->ReadOverlayConfig() : OverlayConfig{};
+            bool shouldDraw = shm && overlayConfig.showOverlay;
             if (diagSwap)
                 HookLog(
                     "OpenGL: SwapBegin(HDC=0x%p) - shm=%p, shouldDraw=%d, "
                     "isRecording=%d",
                     hdc, shm, (int)shouldDraw, (int)(g_IPC && g_IPC->IsRecording()));
 
-            bool captureIncludeOverlay = shm ? shm->overlayConfig.captureIncludeOverlay : true;
-            bool screenshotIncludeOverlay = shm ? shm->overlayConfig.screenshotIncludeOverlay : true;
-            bool shouldDrawOverlay = shouldDraw;
-            bool isRecording = g_IPC && g_IPC->IsRecording();
-            const uint64_t screenshotRequestId = GetPendingScreenshotRequestId(shm);
-            const bool screenshotRequested = screenshotRequestId != 0;
-            const bool screenshotAfterOverlay = screenshotRequested && shouldDrawOverlay && screenshotIncludeOverlay;
-            const bool screenshotBeforeOverlay = screenshotRequested && !screenshotAfterOverlay;
-
-            // Lambda for capture operation
-            auto doCapture = [hdc, isRecording]() {
-                if (isRecording) {
-                    if (!g_OpenGLCapture.initialized && !opengl_hook_g_LegacyContext) {
-                        g_OpenGLCapture.Init(hdc);
-                        if (g_OpenGLCapture.initialized) {
-                            opengl_hook_g_CaptureContext = wglGetCurrentContext();
-                        }
-                    }
-                    if (g_OpenGLCapture.initialized) {
-                        g_OpenGLCapture.CaptureFrame(hdc);
-                    }
-                } else if (g_OpenGLCapture.initialized) {
-                    g_OpenGLCapture.Cleanup();
-                }
-            };
-
-            // Lambda for overlay drawing
-            auto doOverlay = [hdc, shouldDrawOverlay]() {
-                if (shouldDrawOverlay) {
-                    DrawOpenGLOverlay(hdc);
-                }
-            };
-
-            auto doScreenshot = [hdc, shm, screenshotRequestId]() {
-                if (!shm)
-                    return;
-                bool queued = false;
-                if (opengl_hook_pglReadPixels) {
-                    // Get viewport dimensions from the DC window
-                    RECT rc;
-                    if (GetClientRect(WindowFromDC(hdc), &rc)) {
-                        int w = rc.right;
-                        int h = rc.bottom;
-                        if (w > 0 && h > 0 && w <= 16384 && h <= 16384) {
-                            const size_t rowPitch = static_cast<size_t>(w) * 4;
-                            std::vector<uint8_t> pixels(rowPitch * static_cast<size_t>(h));
-                            opengl_hook_pglReadPixels(0, 0, w, h, 0x80E1 /*GL_BGRA*/, 0x1401 /*GL_UNSIGNED_BYTE*/, pixels.data());
-                            if (!opengl_hook_pglGetError || opengl_hook_pglGetError() == 0 /* GL_NO_ERROR */) {
-                                std::vector<uint8_t> row(rowPitch);
-                                for (int y = 0; y < h / 2; ++y) {
-                                    uint8_t* top = pixels.data() + static_cast<size_t>(y) * rowPitch;
-                                    uint8_t* bottom = pixels.data() + static_cast<size_t>(h - 1 - y) * rowPitch;
-                                    memcpy(row.data(), top, rowPitch);
-                                    memcpy(top, bottom, rowPitch);
-                                    memcpy(bottom, row.data(), rowPitch);
-                                }
-                                queued = QueueScreenshotPixels(
-                                    shm, screenshotRequestId, pixels.data(), static_cast<uint32_t>(w),
-                                    static_cast<uint32_t>(h), static_cast<uint32_t>(rowPitch),
-                                    ScreenshotPixelFormat::BGRA8, ScreenshotColorEncoding::SRGB);
-                            }
-                        }
-                    }
-                }
-                if (!queued) {
-                    CompleteScreenshotRequest(shm, screenshotRequestId, ScreenshotRequestStatus::Failed,
-                                              ERROR_READ_FAULT);
-                }
-            };
-
-            if (!opengl_hook_g_LegacyContext && !captureIncludeOverlay)
-                doCapture();
-            if (screenshotBeforeOverlay)
-                doScreenshot();
-            const int64_t overlayStartUs = PerfLogger::Get().IsEnabled() ? PerfLogger::GetQpcUs() : 0;
-            doOverlay();
-            if (overlayStartUs != 0) {
-                opengl_hook_g_LastOverlayUs = static_cast<int32_t>(PerfLogger::GetQpcUs() - overlayStartUs);
-            }
-            if (!opengl_hook_g_LegacyContext && captureIncludeOverlay)
-                doCapture();
-            if (screenshotAfterOverlay)
-                doScreenshot();
+            // Capture/overlay/screenshot ordering, including what a third-party
+            // overlay's own pre-swap draw already copied for this frame.
+            ce::opengl_pre_third_party::RunSwapSiteWork(hdc, shm, overlayConfig, g_IPC && g_IPC->IsRecording(),
+                                                        shouldDraw, &DrawOpenGLOverlay);
         }
     }
     opengl_hook_g_SwapRecurse++;
@@ -517,6 +460,12 @@ static void SwapBegin(HDC hdc) {
 
 static void SwapEnd(HDC hdc) {
     opengl_hook_g_SwapRecurse--;
+
+    if (opengl_hook_g_SwapRecurse == 0) {
+        // The frame is over: the swap window closes and the pre-overlay markers
+        // are dropped, so a marker can never suppress a later frame's capture.
+        ce::opengl_pre_third_party::EndSwapCall();
+    }
 
     if (opengl_hook_g_SwapRecurse == 0 && opengl_hook_g_FunctionsLoaded) {
         // Update performance metrics
@@ -721,6 +670,12 @@ PROC WINAPI DetourWglGetProcAddress(LPCSTR lpszProc) {
         if (proc)
             opengl_hook_pglTexImage2DMultisample = (glTexImage2DMultisample_t)proc;
         return (PROC)DetourGlTexImage2DMultisample;
+    }
+
+    // A framebuffer bind is how an overlay that renders through its own FBO
+    // announces its draw (opengl_pre_third_party_capture.h).
+    if (void* bindFramebufferDetour = ce::opengl_pre_third_party::InterceptBindFramebufferProc(lpszProc)) {
+        return reinterpret_cast<PROC>(bindFramebufferDetour);
     }
 
     PROC original = opengl_hook_oWglGetProcAddress(lpszProc);

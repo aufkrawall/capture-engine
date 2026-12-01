@@ -456,19 +456,49 @@ HRESULT STDMETHODCALLTYPE DetourD3D8Present(IDirect3DDevice8* device,  const REC
         ApplyPrerenderLimitDX8(device, g_IPC->GetSharedMem()->graphicsConfig.prerenderLimit);
     }
 
-    if (isRecording && shouldDrawOverlay && !captureIncludeOverlay && ensureCapture()) {
-        dx8_hook_g_DX8Capture.CaptureFrame(device, false);
+    // Third-party overlay exclusion: the demand cache is refreshed once per
+    // presentation, the BeginScene detour is armed only while an exclusion is
+    // configured, and a copy taken before an overlay drew suppresses the one
+    // below so a frame is never captured twice.
+    ce::dx8_pre_third_party::RefreshDemand(shm, isRecording);
+    ce::dx8_pre_third_party::ArmBeginSceneHook(device);
+    // Read the marker first: the frame guard below drops it when this
+    // presentation ends, so a BeginScene an overlay ran earlier in this frame has
+    // to be visible here. A reset ordered before the read answers "nothing
+    // copied" and publishes the overlay's pixels a second time.
+    const bool capturedBeforeOverlay = ce::dx8_pre_third_party::VideoCapturedBeforeOverlay();
+    const ce::dx8_pre_third_party::FrameGuard frameGuard;
+    const ce::dx8_pre_third_party::PresentCapturePlan presentPlan = ce::dx8_pre_third_party::PlanPresentCapture(
+        isRecording, shouldDrawOverlay, captureIncludeOverlay,
+        !ce::dx8_pre_third_party::CaptureExcludesThirdPartyOverlays(), capturedBeforeOverlay);
+
+    if (presentPlan.order == ce::dx8_pre_third_party::PresentCaptureOrder::BeforeOverlayDraw && ensureCapture()) {
+        dx8_hook_g_DX8Capture.CaptureFrame(device, presentPlan.useFrontBuffer);
     }
 
     if (shouldDrawOverlay) {
         DrawDX8Overlay(device, targetHwnd);
     }
 
-    HRESULT hr = dx8_hook_oD3D8Present(device, pSourceRect, pDestRect, hDestWindowOverride, dx8_hook_pDirtyRegion);
+    if (presentPlan.order == ce::dx8_pre_third_party::PresentCaptureOrder::AfterOverlayDrawBeforePresent &&
+        ensureCapture()) {
+        dx8_hook_g_DX8Capture.CaptureFrame(device, presentPlan.useFrontBuffer);
+    }
 
-    if (isRecording && (!shouldDrawOverlay || captureIncludeOverlay) && ensureCapture()) {
-        dx8_hook_g_DX8Capture.CaptureFrame(device, true);
-    } else if (!helperRequired && (dx8_hook_g_DX8Capture.initialized || dx8_hook_g_DX8Capture.d3d9DeviceEx)) {
+    HRESULT hr = D3D_OK;
+    {
+        // An overlay whose Present detour runs below CE begins its own scene from
+        // inside this call, after CE's own overlay is already in the buffer. The
+        // BeginScene detour must not copy that frame again.
+        const ce::dx8_pre_third_party::ForwardedPresentGuard forwardedPresent;
+        hr = dx8_hook_oD3D8Present(device, pSourceRect, pDestRect, hDestWindowOverride, dx8_hook_pDirtyRegion);
+    }
+
+    if (presentPlan.order == ce::dx8_pre_third_party::PresentCaptureOrder::AfterPresent) {
+        if (ensureCapture())
+            dx8_hook_g_DX8Capture.CaptureFrame(device, presentPlan.useFrontBuffer);
+    } else if (!capturedBeforeOverlay && !helperRequired &&
+               (dx8_hook_g_DX8Capture.initialized || dx8_hook_g_DX8Capture.d3d9DeviceEx)) {
         dx8_hook_g_DX8Capture.Cleanup();
     }
 

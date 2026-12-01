@@ -1,4 +1,7 @@
 #include "ddraw_hook_internal.h"
+
+#include "ddraw_pre_third_party_capture.h"
+
 #include "hook/runtime/hook_clock.h"
 
 static ce::graphics_api_identity::DirectDrawVersion DirectDrawVersionFromIID(REFIID iid) {
@@ -182,6 +185,11 @@ bool ComposePresentation(IDirectDrawSurface7* visibleSurface, IDirectDrawSurface
             // its presentation. Touching it here creates the visible tear the
             // next Flip immediately replaces.
             diag.scanoutWritesLeftToFlip.fetch_add(1, std::memory_order_relaxed);
+            // The Flip that presents this frame takes the copy instead, so the
+            // markers of a copy an overlay's EndScene already ran must not
+            // outlive this call if that Flip never comes
+            // (ddraw_pre_third_party_capture.h AbandonFrame).
+            ce::ddraw_pre_third_party::AbandonFrame();
             return false;
         }
     }
@@ -190,13 +198,16 @@ bool ComposePresentation(IDirectDrawSurface7* visibleSurface, IDirectDrawSurface
     if (target == ce::ddraw_present_policy::CompositeTarget::None) {
         if (kind != ce::ddraw_present_policy::PresentKind::None)
             diag.skippedNoPublishedImage.fetch_add(1, std::memory_order_relaxed);
+        ce::ddraw_pre_third_party::AbandonFrame();
         return false;
     }
 
     IDirectDrawSurface7* compositeTarget =
         target == ce::ddraw_present_policy::CompositeTarget::PresentSource ? presentSource : visibleSurface;
-    if (!compositeTarget)
+    if (!compositeTarget) {
+        ce::ddraw_pre_third_party::AbandonFrame();
         return false;
+    }
 
     // Compositing re-enters DirectDraw through the same hooked surface methods
     // (Lock/Unlock, GetDC/ReleaseDC), so the recursion guard has to cover the
@@ -212,16 +223,39 @@ bool ComposePresentation(IDirectDrawSurface7* visibleSurface, IDirectDrawSurface
     }
 
     SharedMemoryLayout* shm = g_IPC ? g_IPC->GetSharedMem() : nullptr;
-    const bool captureIncludeOverlay = shm ? shm->overlayConfig.captureIncludeOverlay : true;
-    const bool screenshotIncludeOverlay = shm ? shm->overlayConfig.screenshotIncludeOverlay : true;
-    const bool shouldDrawOverlay = shm && shm->overlayConfig.showOverlay;
+    // One configuration snapshot for the whole presentation: the mix counters
+    // below and the exclusion read the same seqlock-read values.
+    const OverlayConfig overlayConfig = shm ? shm->ReadOverlayConfig() : OverlayConfig{};
+    const bool captureIncludeOverlay = shm ? overlayConfig.captureIncludeOverlay : true;
+    const bool screenshotIncludeOverlay = shm ? overlayConfig.screenshotIncludeOverlay : true;
+    const bool shouldDrawOverlay = shm && overlayConfig.showOverlay;
     const bool isRecording = g_IPC && g_IPC->IsRecording();
     const uint64_t screenshotRequestId = GetPendingScreenshotRequestId(shm);
     const bool screenshotRequested = screenshotRequestId != 0;
-    const auto capturePhase = ce::ddraw_present_policy::SelectOverlayReadPhase(
-        isRecording, shouldDrawOverlay, captureIncludeOverlay);
-    const auto screenshotPhase = ce::ddraw_present_policy::SelectOverlayReadPhase(
-        screenshotRequested, shouldDrawOverlay, screenshotIncludeOverlay);
+    // Third-party overlay exclusion: a clean copy taken during the legacy D3D
+    // EndScene interruption already published this frame, so neither consumer
+    // may capture it again here - the overlay had its chance to draw by now.
+    // The read comes before the frame accounting is dropped, and the demand cache
+    // is refreshed here from the configuration read above - the same read serves
+    // the EndScene interruption, which then pays for no configuration read of its
+    // own (ddraw_pre_third_party_capture.h).
+    ce::ddraw_pre_third_party::RefreshDemand(shm, overlayConfig, isRecording, screenshotRequestId);
+    const bool videoCapturedBeforeOverlay = ce::ddraw_pre_third_party::VideoCapturedBeforeOverlay();
+    const bool screenshotCapturedBeforeOverlay =
+        ce::ddraw_pre_third_party::ScreenshotCapturedBeforeOverlay(screenshotRequestId);
+    const bool thirdPartyMayHaveDrawn = ce::ddraw_pre_third_party::ThirdPartyMayHaveDrawnThisFrame();
+    ce::ddraw_pre_third_party::BeginFrame();
+    // Only the work this presentation still owns may drive the read phases: a
+    // consumer the EndScene interruption already served must not restore CE's
+    // composites or trigger a second overlay composite here.
+    const bool runVideoInCompose = isRecording && !videoCapturedBeforeOverlay;
+    const bool runScreenshotInCompose = screenshotRequested && !screenshotCapturedBeforeOverlay;
+    const auto capturePhase = ce::ddraw_pre_third_party::SelectCapturePhase(
+        runVideoInCompose, shouldDrawOverlay, captureIncludeOverlay,
+        overlayConfig.captureIncludeThirdPartyOverlays, thirdPartyMayHaveDrawn);
+    const auto screenshotPhase = ce::ddraw_pre_third_party::SelectCapturePhase(
+        runScreenshotInCompose, shouldDrawOverlay, screenshotIncludeOverlay,
+        overlayConfig.screenshotIncludeThirdPartyOverlays, thirdPartyMayHaveDrawn);
     const bool screenshotAfterOverlay =
         screenshotPhase == ce::ddraw_present_policy::OverlayReadPhase::AfterOverlay;
     HWND targetHwnd = ResolveDirectDrawTargetWindow();
@@ -281,7 +315,7 @@ bool ComposePresentation(IDirectDrawSurface7* visibleSurface, IDirectDrawSurface
     };
 
     auto doScreenshot = [&]() {
-        if (!screenshotRequested)
+        if (!screenshotRequested || screenshotCapturedBeforeOverlay)
             return;
         if (!haveSurfaceSize) {
             HookLogImportant("[Screenshot] DirectDraw request=%llu has no surface geometry",
@@ -323,7 +357,7 @@ bool ComposePresentation(IDirectDrawSurface7* visibleSurface, IDirectDrawSurface
                              changedRect.bottom >= static_cast<int>(surfaceHeight));
 
     auto doCapture = [&]() {
-        if (!isRecording || !changeCoversSurface)
+        if (!isRecording || !changeCoversSurface || videoCapturedBeforeOverlay)
             return;
         if (capturePhase == ce::ddraw_present_policy::OverlayReadPhase::BeforeOverlay) {
             size_t repairCount = 0;

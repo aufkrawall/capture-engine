@@ -90,6 +90,12 @@ void OpenGLHook::Init() {
     LogOpenGLSwapInlineHookResult("opengl32.dll", "wglSwapLayerBuffers", swapTargets[2], swapTrampolines[2],
                                   wglSwapLayerBuffersInline);
 
+    // Third-party overlay capture exclusion patches opengl32!glViewport and
+    // opengl32!glPushAttrib only once the option is configured, at the first swap
+    // that sees it (opengl_pre_third_party_capture.cpp ArmOverlayHooksIfNeeded):
+    // with both options at their default the dispatch table stays untouched, so
+    // the interception costs nothing instead of one relaxed load per call.
+
     // Where an inline trampoline is live, the IAT/dynamic routes must not write
     // the raw export back over it - the detour would then call itself forever.
     LPVOID* const swapBuffersOriginal =

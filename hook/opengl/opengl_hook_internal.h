@@ -116,6 +116,14 @@ typedef uint64_t GLuint64;
 
 #define GL_PIXEL_PACK_BUFFER_BINDING 0x88ED
 
+#define GL_PACK_ALIGNMENT 0x0D05
+
+#define GL_PACK_ROW_LENGTH 0x0D02
+
+#define GL_PACK_SKIP_ROWS 0x0D03
+
+#define GL_PACK_SKIP_PIXELS 0x0D04
+
 #define GL_READ_ONLY 0x88B8
 
 #define GL_TEXTURE_BINDING_2D 0x8069
@@ -190,6 +198,8 @@ typedef void(WINAPI* glFramebufferTexture2D_t)(GLenum, GLenum, GLenum, GLuint, G
 typedef GLenum(WINAPI* glCheckFramebufferStatus_t)(GLenum);
 
 typedef void(WINAPI* glBlitFramebuffer_t)(GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLbitfield, GLenum);
+
+typedef void(WINAPI* glPixelStorei_t)(GLenum, GLint);
 
 typedef void(WINAPI* glGenBuffers_t)(GLsizei, GLuint*);
 
@@ -306,6 +316,8 @@ inline glCheckFramebufferStatus_t opengl_hook_pglCheckFramebufferStatus = nullpt
 
 inline glBlitFramebuffer_t opengl_hook_pglBlitFramebuffer = nullptr;
 
+inline glPixelStorei_t opengl_hook_pglPixelStorei = nullptr;
+
 inline glGenBuffers_t opengl_hook_pglGenBuffers = nullptr;
 
 inline glDeleteBuffers_t opengl_hook_pglDeleteBuffers = nullptr;
@@ -363,6 +375,11 @@ inline HDC opengl_hook_g_CaptureHDC = NULL;
 // counter would be corrupted by two GL threads swapping concurrently and could
 // latch above zero, silently disabling the overlay for the rest of the session.
 inline thread_local int opengl_hook_g_SwapRecurse = 0;
+
+// True while CE's own overlay draws. The overlay adapter binds GL objects and
+// sets viewports, and those calls arrive through the same entry points the
+// third-party overlay exclusion intercepts (opengl_pre_third_party_capture.h).
+inline thread_local bool opengl_hook_g_InOverlayRender = false;
 
 inline thread_local int32_t opengl_hook_g_LastOverlayUs = 0;
 
@@ -491,3 +508,8 @@ public:
 
     void CaptureFrame(HDC hDC);
 };
+
+// The one capture instance. Shared with the third-party overlay exclusion, whose
+// pre-overlay copy publishes through the same transport
+// (opengl_pre_third_party_capture.cpp).
+OpenGLCapture& MutableOpenGLCapture();
