@@ -43,7 +43,7 @@ inline constexpr size_t kMaxStagedAudioPackets = 32;
 inline constexpr uint64_t kMaxStagedAudioBytes = 512ull * 1024ull;
 
 // One free-space query per sealed chunk, and that query plus the chunk write itself happen outside the ring mutex
-// (replay_buffer.cpp): a slow or dying volume must never stall packet intake.
+// (replay_buffer.cpp) so a slow volume never holds the ring lock across snapshots or telemetry reads.
 
 inline constexpr char kChunkMagic[4] = {'C', 'E', 'R', 'B'};
 inline constexpr uint16_t kChunkFormatVersion = 1;

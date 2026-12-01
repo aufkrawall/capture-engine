@@ -151,7 +151,8 @@ inline bool AllowsOverlayNotification(ce::recording_indicator::State state, Reco
     if (IsReplayNotificationKind(kind)) {
         return AllowsReplayNotification(state);
     }
-    if (kind == RecordingNotificationKind::None) {
+    if (kind == RecordingNotificationKind::None ||
+        static_cast<uint32_t>(kind) > static_cast<uint32_t>(RecordingNotificationKind::ReplayBufferInactive)) {
         return false;
     }
     return state == ce::recording_indicator::State::Idle;

@@ -294,10 +294,11 @@ How profiles work:
 ### Replay Buffer
 
 The Replay Buffer keeps the last `duration_seconds` of the encoded session in a rolling buffer without writing a
-recording, so a clip can still be saved after something worth keeping happened. **Ctrl+6** starts or stops buffering,
-**Ctrl+5** saves the buffered span, and `[ReplayBuffer] auto_start=true` starts buffering with CaptureEngine. Saving
-never interrupts the buffer: the clip is remuxed in the background, starting on a keyframe and with sample-exact
-matching audio, and the buffer keeps filling while it runs.
+recording, so a clip can still be saved after something worth keeping happened. **Ctrl+6** (or **Replay Buffer** in the
+tray menu) starts or stops buffering, **Ctrl+5** (or **Save Replay** in the tray menu) saves the buffered span, and
+`[ReplayBuffer] auto_start=true` starts buffering with CaptureEngine. Saving never interrupts the buffer: the clip is
+remuxed in the background, starting on a keyframe and with sample-exact matching audio, and the buffer keeps filling
+while it runs.
 
 | Setting | Default | Effect |
 | --- | --- | --- |

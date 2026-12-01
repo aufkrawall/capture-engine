@@ -3,7 +3,8 @@
 
 // Disk-mode ring behaviour: closing a GOP into an immutable chunk, publishing the chunk files a writer produced
 // outside the ring mutex, enforcing the byte budget and the free-space reserve, and streaming a snapshot's chunks
-// back out. Only the GOP that is still accumulating stays in RAM, and no disk call ever runs under the ring mutex.
+// back out. Only the GOP that is still accumulating stays in RAM; chunk writes and free-space queries run outside
+// the ring mutex.
 
 #include <windows.h>
 

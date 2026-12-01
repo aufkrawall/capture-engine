@@ -12,7 +12,9 @@ namespace pov = ce::pseudo_overlay;
 
 namespace {
 
-constexpr uint32_t kLastNotificationType = static_cast<uint32_t>(OverlayNotificationType::StreamingEndedAudioVideoDegraded);
+constexpr uint32_t kLastFinalizationNotificationType =
+    static_cast<uint32_t>(OverlayNotificationType::StreamingEndedAudioVideoDegraded);
+constexpr uint32_t kLastNotificationType = static_cast<uint32_t>(OverlayNotificationType::ReplayBufferInactive);
 
 }  // namespace
 
@@ -77,10 +79,10 @@ TEST(OutputCompletionNotificationTest, FinalizationNotificationsIncludeTheAudioD
     EXPECT_FALSE(
         oc::IsRecordingFinalizationNotification(static_cast<uint32_t>(OverlayNotificationType::ScreenshotFailed)));
     for (uint32_t value = static_cast<uint32_t>(OverlayNotificationType::RecordingFinalizing);
-         value <= kLastNotificationType; ++value) {
+         value <= kLastFinalizationNotificationType; ++value) {
         EXPECT_TRUE(oc::IsRecordingFinalizationNotification(value)) << value;
     }
-    EXPECT_FALSE(oc::IsRecordingFinalizationNotification(kLastNotificationType + 1));
+    EXPECT_FALSE(oc::IsRecordingFinalizationNotification(kLastFinalizationNotificationType + 1));
 }
 
 // The controller pseudo overlay maps the shared notification through its own kinds; every
