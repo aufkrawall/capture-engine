@@ -571,6 +571,13 @@ extern "C" __declspec(dllexport) void CEFlow_AdoptQueue(ID3D12CommandQueue* queu
 extern "C" __declspec(dllexport) void CEFlow_BindSwapchainQueue(ID3D12CommandQueue* queue, IDXGISwapChain* swapchain) {
     DX12_SetSwapchainQueue(queue, false, false, true, swapchain, false);
 }
+// The command lists counted as the game's frame work since the last ProcessFrame (frame classification).
+extern "C" __declspec(dllexport) int CEFlow_GameCommandListsThisFrame() {
+    return dx12_hook_g_CommandListsExecutedThisFrame.load(std::memory_order_acquire);
+}
+extern "C" __declspec(dllexport) const void* CEFlow_InlineEclEntryOwnedByDetour(const void* liveEntry) {
+    return ce::dx12_queue_dispatch::InlineEclEntryOwnedByDetour(liveEntry);
+}
 extern "C" __declspec(dllexport) void* CEFlow_QueueOriginal(ID3D12CommandQueue* queue) {
     return reinterpret_cast<void*>(GetOriginalExecuteCommandLists(queue));
 }

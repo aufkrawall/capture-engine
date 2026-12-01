@@ -154,15 +154,37 @@ ce::log_meter::ChangeGate& CommandListInstallGate() {
     return gate;
 }
 
-// Whether CE holds this queue's live entry, so an overlay immediate caller is that
+// Whether CE holds this queue's live entry - its detour in the slot, or its intact inline
+// patch on the native method the slot still holds - so an overlay immediate caller is that
 // overlay's own submission rather than the application's forwarded call.
-bool QueueEntryIsOwnDetour(ID3D12CommandQueue* queue) {
+bool QueueEntryIsOwnDetour(ID3D12CommandQueue* queue, const void** liveEntryOut) {
     void** const queueVtable = queue ? *reinterpret_cast<void***>(queue) : nullptr;
     if (!queueVtable)
         return false;
     const void* const entry = std::atomic_ref<void*>(queueVtable[10]).load(std::memory_order_acquire);
-    return ce::dx12_overlay_policy::IsOverlayOwnedEclSubmission(true, entry,
-                                                                reinterpret_cast<const void*>(&DetourExecuteCommandLists));
+    if (liveEntryOut)
+        *liveEntryOut = entry;
+    return ce::dx12_overlay_policy::IsOverlayOwnedEclSubmission(
+        true, entry, reinterpret_cast<const void*>(&DetourExecuteCommandLists),
+        ce::dx12_queue_dispatch::InlineEclEntryOwnedByDetour(entry));
+}
+
+// An overlay called ExecuteCommandLists inside the frame's present window, yet nothing proves the
+// submission is its own: its lists were not created by an overlay module that CE saw, and the queue
+// entry is not CE's, so the overlay may be forwarding the game's frame. The exclusion stays off for it
+// and the recording keeps that overlay's pixels; this line is what names the cause.
+void LogOverlaySubmissionUnproven(ID3D12CommandQueue* queue, const void* liveEntry, const char* modulePath,
+                                  UINT numLists) {
+    static ce::log_meter::ChangeGate gate;
+    const auto verdict = gate.Observe(ce::log_meter::FieldKey(queue, liveEntry));
+    if (!verdict)
+        return;
+    HookLogImportant(
+        "DX12: Third-party capture exclusion cannot prove %s's submission is its own (queue=%p liveEntry=%p "
+        "lists=%u trackedOverlayLists=%zu) - the queue entry is not CE's and its lists are untracked, so this "
+        "frame is recorded with that overlay's pixels%s",
+        modulePath[0] ? modulePath : "unknown", queue, liveEntry, numLists, g_tracking.TrackedOverlayCommandLists(),
+        ce::log_meter::SuppressedNote(verdict.suppressed).c_str());
 }
 
 // Takes a reference on the swapchain the present frames go through, or nothing. The
@@ -294,6 +316,22 @@ void NoteThirdPartyOverlayCommandListCreated(ID3D12CommandList* list) {
     g_tracking.NoteOverlayCommandList(list);
 }
 
+namespace {
+
+// One line per creating call site (an overlay creates its lists from one place), so the log shows which
+// overlay's lists the exclusion can recognise by identity and how many are tracked.
+void LogOverlayCommandListTracked(ID3D12CommandList* list, const void* returnAddress, const char* modulePath) {
+    static ce::log_meter::ChangeGate gate;
+    const auto verdict = gate.Observe(ce::log_meter::FieldKey(returnAddress));
+    if (!verdict)
+        return;
+    HookLog("DX12: Third-party capture exclusion tracks command list %p created by %s (lists=%zu)%s", list,
+            modulePath[0] ? modulePath : "unknown", g_tracking.TrackedOverlayCommandLists(),
+            ce::log_meter::SuppressedNote(verdict.suppressed).c_str());
+}
+
+}  // namespace
+
 void ForgetThirdPartyOverlayCommandList(ID3D12CommandList* list) {
     if (!g_tracking.ForgetOverlayCommandList(list))
         return;
@@ -401,8 +439,12 @@ void MaybeCaptureBeforeThirdPartyOverlayECL(ID3D12CommandQueue* queue, UINT numL
         ce::overlay_compat::IsThirdPartyOverlayCallerForCaptureExclusion(returnAddress, callerModulePath,
                                                                         sizeof(callerModulePath));
     const bool overlayListBatch = IsThirdPartyOverlayCommandListBatch(numLists, lists);
-    const bool overlayOwnedSubmit = immediateOverlayCaller && (isOverlayOwnedEcl || QueueEntryIsOwnDetour(queue));
+    const void* liveEntry = nullptr;
+    const bool overlayOwnedSubmit =
+        immediateOverlayCaller && (isOverlayOwnedEcl || QueueEntryIsOwnDetour(queue, &liveEntry));
     const bool callerIsThirdPartyOverlay = overlayListBatch || overlayOwnedSubmit;
+    if (immediateOverlayCaller && !callerIsThirdPartyOverlay)
+        LogOverlaySubmissionUnproven(queue, liveEntry, callerModulePath, numLists);
 
     const ce::third_party_capture::FrameCaptureState frame = g_tracking.FrameState();
     const ce::third_party_capture::PreOverlayTriggerPlan plan = ce::third_party_capture::PlanPreOverlayTrigger(
@@ -540,8 +582,11 @@ HRESULT STDMETHODCALLTYPE DetourCreateCommandList(ID3D12Device* device, UINT nod
     // per-frame cost.
     if (SUCCEEDED(hr) && commandList && *commandList) {
         auto* const created = static_cast<ID3D12CommandList*>(*commandList);
-        if (ce::overlay_compat::IsThirdPartyOverlayCallerForCaptureExclusion(returnAddress)) {
+        char creatorPath[MAX_PATH] = {};
+        if (ce::overlay_compat::IsThirdPartyOverlayCallerForCaptureExclusion(returnAddress, creatorPath,
+                                                                            sizeof(creatorPath))) {
             NoteThirdPartyOverlayCommandListCreated(created);
+            LogOverlayCommandListTracked(created, returnAddress, creatorPath);
         } else {
             // A caller that is not an overlay module created a list at this address: whatever was
             // recorded there belonged to an object that is gone, and keeping it would turn the game's

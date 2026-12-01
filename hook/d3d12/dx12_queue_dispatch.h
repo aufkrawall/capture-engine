@@ -34,6 +34,11 @@ ExecuteCommandListsPtr CallableMethodForNative(ExecuteCommandListsPtr nativeMeth
 SignalPtr CallableSignalForNative(SignalPtr nativeMethod);
 ExecuteCommandListsPtr NativeMethodForCallable(ExecuteCommandListsPtr callable);
 bool MethodsShareImplementation(ExecuteCommandListsPtr a, ExecuteCommandListsPtr b);
+// `liveEntry` (a queue's current ExecuteCommandLists slot) when it is a native method CE inline-hooked and whose
+// entry bytes are still CE's patch: every dispatch through that slot reaches DetourExecuteCommandLists first.
+// nullptr when CE did not inline-hook that method or another component re-patched its entry above CE. Feeds
+// ecl_caller_gate.h; takes the inline-hook registry lock, so call it only for overlay-caller submissions.
+const void* InlineEclEntryOwnedByDetour(const void* liveEntry);
 bool HasBinding(ID3D12CommandQueue* queue);
 std::vector<Binding> Snapshot();
 uint64_t Generation();

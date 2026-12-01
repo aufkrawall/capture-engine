@@ -1,5 +1,17 @@
 # llm-wiki Log
 
+### 2026-12-01 - D3D12 capture exclusion was dead under the inline ECL hook (RTSS recorded)
+
+- Strange Brigade DX12, RTSS + Steam, `capture_include_third_party_overlays=false`, 0.1.7563 (session
+  20261201_212237): no `Captured before third-party overlay` line; CE was below the foreign Present chain, so the D3D12
+  trigger was eligible. Root cause: since 922667a0 the queue's `vtable[10]` keeps D3D12Core's method (CE patches its
+  body), but `IsOverlayOwnedEclSubmission` still required the slot to equal `DetourExecuteCommandLists`, so an overlay's
+  own submission was never proven. Fixed with `InlineEclEntryOwnedByDetour` (CE record + intact entry bytes); see
+  `dx12-injection-bootstrap.md`. The command-list-identity route also missed RTSS's lists (0 tracked, cause unknown;
+  RTSS may create via `CreateCommandList1`, unhooked) - new `tracks command list` / `cannot prove ... submission`
+  lines will show it on the next run. Other APIs classify the immediate caller without a slot check; unaffected.
+  Hardware retest pending.
+
 ### 2026-12-01 - Third-party overlay capture exclusion documented across all 8 graphics APIs (ABI 79 opt-out)
 
 - Documented the feature in `CHANGELOG.md` (Unreleased), `README.md` ("In-game overlay"), `configuration.md`

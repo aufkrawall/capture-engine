@@ -331,6 +331,20 @@ bool MethodsShareImplementation(ExecuteCommandListsPtr a, ExecuteCommandListsPtr
     return a == b || NativeMethodForCallable(a) == NativeMethodForCallable(b);
 }
 
+const void* InlineEclEntryOwnedByDetour(const void* liveEntry) {
+    if (!liveEntry)
+        return nullptr;
+    // TryGetInstalledTrampoline matches CE's own record for this exact detour and re-reads the entry bytes, so a
+    // foreign patch written over CE's afterwards (that overlay now sits above CE) is never reported as CE's.
+    void* trampoline = nullptr;
+    if (!InlineHook::TryGetInstalledTrampoline(const_cast<void*>(liveEntry),
+                                               reinterpret_cast<void*>(&DetourExecuteCommandLists), &trampoline) ||
+        !trampoline) {
+        return nullptr;
+    }
+    return liveEntry;
+}
+
 bool HasBinding(ID3D12CommandQueue* queue) {
     return queue && registry.HasBinding(*reinterpret_cast<void***>(queue));
 }

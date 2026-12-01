@@ -1,8 +1,16 @@
 # DX12 Injection Bootstrap
 
-ECL caller ownership, last verified 2026-11-04: `dx12_hook_ecl.cpp` samples the current queue's live slot only for an
+ECL caller ownership, last verified 2026-12-01: `dx12_hook_ecl.cpp` samples the current queue's live slot only for an
 overlay caller. `dx12_overlay_policy/ecl_caller_gate.h` excludes that caller's lists only with CE at that entry;
-a follower entry or missing proof stays counted as game/unproven. There is no process-wide direct-caller history:
+a follower entry or missing proof stays counted as game/unproven. CE is "at the entry" in two forms: its detour in the
+slot (vtable hook) or D3D12Core's native method in the slot with CE's inline patch still intact
+(`dx12_queue_dispatch::InlineEclEntryOwnedByDetour`, which re-reads the entry bytes). Since the inline queue hook
+(922667a0, 2026-11-21) the slot always keeps the native method, so the detour-only comparison classified every overlay
+submission as unproven and silently disabled D3D12 third-party capture exclusion (Strange Brigade DX12 + RTSS +
+Steam recorded RTSS's OSD, session 20261201_212237: RTSS's `ExecuteCommandLists` enters CE's inline detour, CE's
+trampoline then enters RTSS's own earlier body hook - stack `capture_hook!DetourExecuteCommandLists` ->
+`RTSSHooks64+0x71a86` -> `D3D12Core`). `FlowQueueDispatch.AnOverlaysOwnSubmissionThroughAnInlineHookedQueueIsNotTheGamesWork`
+pins it with a real inline hook and an RTSS-named stand-in. There is no process-wide direct-caller history:
 an already-loaded overlay can install later without a module-load notification, and other queues prove nothing.
 `EclCallerGateTest` covers late install/removal, independent queues and missing proof. The per-queue change-gated
 `ExecuteCommandLists from ...: overlay-owned|game or unproven` line includes the sampled live entry. Hardware retest

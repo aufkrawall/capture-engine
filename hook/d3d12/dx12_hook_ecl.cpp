@@ -530,7 +530,9 @@ void STDMETHODCALLTYPE DetourExecuteCommandLists(ID3D12CommandQueue* pThis, UINT
             currentQueueEntry = std::atomic_ref<void*>(queueVtable[10]).load(std::memory_order_acquire);
         }
         callerFromThirdPartyOverlay = ce::dx12_overlay_policy::IsOverlayOwnedEclSubmission(
-            immediateCallerIsOverlay, currentQueueEntry, reinterpret_cast<const void*>(&DetourExecuteCommandLists));
+            immediateCallerIsOverlay, currentQueueEntry, reinterpret_cast<const void*>(&DetourExecuteCommandLists),
+            immediateCallerIsOverlay ? ce::dx12_queue_dispatch::InlineEclEntryOwnedByDetour(currentQueueEntry)
+                                     : nullptr);
         if (immediateCallerIsOverlay) {
             static ce::log_meter::StreamChangeGate<16> s_overlayCallerGate;
             if (const auto verdict = s_overlayCallerGate.Observe(
