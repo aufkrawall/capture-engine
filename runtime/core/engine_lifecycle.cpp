@@ -100,9 +100,44 @@ bool Engine::Startup() {
     PublishRecordingState();
     PublishStatus();
     SetRuntimeState(CE_RUNTIME_READY);
+    // [Replay Buffer] auto_start: the buffer runs from READY, so the first frames of the session are already in it.
+    if (config.replayBuffer.autoStart && !recording_->Snapshot().requested)
+        StartReplayBuffer("replay auto-start");
     // Recordings a crashed runtime (this client's process, or a media helper of a dead controller) left unfinished.
     StartRecovery("startup");
     return true;
+}
+
+// Replay Buffer lifecycle. The media publishes every finished clip on its seqlock slot, so a new nonzero publication
+// sequence is exactly one save to announce (status, degraded flags and path were written under that sequence).
+// The deferred restart belongs to the smart mode: the regular recording that replaced the buffer ended, and the
+// buffer comes back on its own.
+void Engine::ServiceReplayBuffer() {
+    if (activeRecordingMode_ == CE_MODE_REPLAY_BUFFER) {
+        ce::ipc::RecordingHealthObservation health;
+        children_->ReadRecordingHealth(health);
+        if (health.replaySaveSeq != 0 && health.replaySaveSeq != lastReplaySaveSeq_) {
+            lastReplaySaveSeq_ = health.replaySaveSeq;
+            const std::string_view text = health.replaySaveStatus == CE_OK ? "" : "replay save failed";
+            shared_.events->PushState(ReplaySavedEvent(recording_->Snapshot().request, health.replaySaveStatus,
+                                                       health.replaySavedPath, text));
+        }
+    }
+    if (pendingResumeReplay_ && !recording_->Snapshot().requested) {
+        pendingResumeReplay_ = false;
+        StartReplayBuffer("resume replay after recording");
+    }
+}
+
+// The buffer starts through the same command path a client uses, so admission and the published state agree.
+void Engine::StartReplayBuffer(const char* reason) {
+    Command command;
+    command.kind = CommandKind::StartRecording;
+    command.mode = CE_MODE_REPLAY_BUFFER;
+    command.text = reason ? reason : "replay buffer";
+    std::string message;
+    if (RunRecordingCommand(command, message) != CE_OK)
+        LogWarn("[Controller] Replay buffer start refused (%s): %s", command.text.c_str(), message.c_str());
 }
 
 // The settings fan-out, a fixed list in today's order (DR-16). The revision is the source's, so the status and every

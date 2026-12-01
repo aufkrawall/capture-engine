@@ -130,6 +130,19 @@ ControlResult InjectControlChannel::ReadRecordingHealth(RecordingHealthObservati
         observation.liveSince = view.state->recordingStartTime.load(std::memory_order_acquire);
         observation.audioOnly = view.state->audioOnly.load(std::memory_order_acquire);
         observation.mediaEnded = view.state->mediaEndedRecording.load(std::memory_order_acquire);
+        // Replay Buffer: the media owns the buffering flag and publishes each finished clip under a seqlock seq.
+        observation.replayBuffer = view.state->HasRuntimeFlag(kCaptureRuntimeFlagReplayBufferActive);
+        observation.replayBufferedMs = view.state->replayBufferedMs.load(std::memory_order_acquire);
+        uint32_t saveSeq = 0;
+        int32_t saveStatus = 0;
+        uint32_t degraded = 0;
+        char savedPath[512]{};
+        if (view.state->ReadReplaySaveResult(saveSeq, saveStatus, degraded, savedPath, sizeof(savedPath))) {
+            observation.replaySaveSeq = saveSeq;
+            observation.replaySaveStatus = saveStatus;
+            observation.replaySaveDegradedFlags = degraded;
+            observation.replaySavedPath = savedPath;
+        }
     }
     return view.result;
 }
@@ -150,6 +163,11 @@ ControlResult InjectControlChannel::ClearDeadMediaState() const {
         view.state->isRecording.store(false, std::memory_order_release);
         view.state->recordingStartTime.store(0, std::memory_order_release);
         view.state->mediaEndedRecording.store(0, std::memory_order_release);
+        // The dead media owned the replay buffer: its live telemetry must not outlive the process that published it.
+        view.state->SetRuntimeFlag(kCaptureRuntimeFlagReplayBufferActive, false);
+        view.state->replayBufferedMs.store(0, std::memory_order_release);
+        view.state->replayBufferBytes.store(0, std::memory_order_release);
+        view.state->replayBufferTrimmedByCap.store(false, std::memory_order_release);
     }
     return view.result;
 }

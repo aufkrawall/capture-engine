@@ -14,6 +14,11 @@
 
 namespace ce::engine {
 using namespace ce::controller;
+namespace {
+// The intent of the recording that is running, per engine thread. The session clears its own pendingIntent before it
+// reports Finalizing, so the notice cannot read the intent from the snapshot it gets; one engine runs per thread.
+thread_local RecordingStartIntent t_lastStartIntent = RecordingStartIntent::Idle;
+}  // namespace
 
 RecordingOwner::RecordingOwner(ce::runtime::HostChildren& children, RecordingObserver& observer,
                                const SettingsSource& settings, const Clock& clock)
@@ -31,6 +36,28 @@ CommandOutcome RecordingOwner::Toggle(RecordingStartIntent intent, const char* r
 
 bool RecordingOwner::Stop(const char* reason) {
     return session_.Stop(reason, clock_.nowMs()) == CommandOutcome::Accepted;
+}
+
+// The clip itself is written by the media, which answers once it owns the snapshot request; the finished file is
+// published separately (replaySaveSeq). Nothing to save without a recording and a live media child.
+CommandOutcome RecordingOwner::SaveReplay(const char* reason) {
+    CommandOutcome outcome = CommandOutcome::Rejected;
+    if (session_.Snapshot().requested && children_.Ready(ce::runtime::HostChild::Media)) {
+        ProcessResponse response = ProcessResponse::Error;
+        if (!children_.Send(ce::runtime::HostChild::Media, ProcessCommand::SaveReplay, nullptr, &response, 5000))
+            outcome = CommandOutcome::AcknowledgementUnknown;
+        else
+            outcome = response == ProcessResponse::Error ? CommandOutcome::Rejected : CommandOutcome::Accepted;
+    }
+    const char* result = "acknowledgement-unknown";
+    if (outcome == CommandOutcome::Accepted)
+        result = "accepted";
+    else if (outcome == CommandOutcome::Rejected)
+        result = "rejected";
+    LogInfo("[ControllerSession] request=%llu replay_save=%s reason=%s",
+            static_cast<unsigned long long>(session_.Snapshot().request), result,
+            reason ? reason : "unspecified");
+    return outcome;
 }
 
 void RecordingOwner::Reconcile(std::optional<ChildReadiness> children) {
@@ -87,6 +114,8 @@ void RecordingOwner::PublishRecordingFailureOverlayNotification(const char* reas
 void RecordingOwner::PrepareIdentity() { PrepareDiagnosticIdentity(); }
 
 bool RecordingOwner::PublishIntent(RecordingStartIntent intent, const char* reason) {
+    if (intent != RecordingStartIntent::Idle)
+        t_lastStartIntent = intent;  // kept until the next start: Finalizing is reported after the intent is cleared
     const bool published = static_cast<bool>(children_.PublishRecordingIntent(intent));
     observer_.OnStartIntent(intent);
     LogInfo("[ControllerSession] request=%llu intent=%u published=%d reason=%s",
@@ -167,15 +196,23 @@ void RecordingOwner::Notice(RecordingNotice notice, const RecordingSnapshot& sna
             if (elapsedMs)
                 LogWarn("[Controller] Stop requested %llu ms after start, before controller observed recording live; awaiting media finalization",
                         static_cast<unsigned long long>(elapsedMs));
-            children_.PublishNotification(OverlayNotificationType::RecordingFinalizing, clock_.nowMs() + 60000ULL);
+            // A stopped Replay Buffer has no clip to finalize: media publishes its own completion, and a 60 s
+            // "Finalizing recording..." banner would sit over the game long after the buffer ended.
+            if (t_lastStartIntent != RecordingStartIntent::ReplayBuffer)
+                children_.PublishNotification(OverlayNotificationType::RecordingFinalizing, clock_.nowMs() + 60000ULL);
             observer_.OnFinalizing();
             break;
-        case RecordingNotice::Live:
+        case RecordingNotice::Live: {
+            const char* kind = "video";
+            if (snapshot.pendingIntent == RecordingStartIntent::AudioOnly)
+                kind = "audio-only";
+            else if (snapshot.pendingIntent == RecordingStartIntent::ReplayBuffer)
+                kind = "replay-buffer";
             LogInfo("[Controller] Recording is live (%s, %llu ms after the start request; liveStamp=%s request=%llu)",
-                    snapshot.pendingIntent == RecordingStartIntent::AudioOnly ? "audio-only" : "video",
-                    static_cast<unsigned long long>(elapsedMs), exact ? "media" : "unavailable",
+                    kind, static_cast<unsigned long long>(elapsedMs), exact ? "media" : "unavailable",
                     static_cast<unsigned long long>(snapshot.request));
             break;
+        }
         case RecordingNotice::EndedByMedia:
             // The media publishes its own "Finalizing" and completion notifications: one published here could land
             // after the completion and hide it.

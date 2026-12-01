@@ -106,11 +106,26 @@ void TrayIcon::RestoreAfterTaskbarCreated() {
 }
 
 void TrayIcon::SetRecordingState(bool recording) {
-    nid.hIcon = (recording && hIconRecording) ? hIconRecording : hIconIdle;
+    recordingActive = recording;
+    RefreshIconAndTooltip();
+}
+
+void TrayIcon::SetReplayBufferState(bool active) {
+    replayBufferActive = active;
+    RefreshIconAndTooltip();
+}
+
+// The recording indicator owns the icon; the tooltip names the Replay Buffer while it buffers without a recording.
+void TrayIcon::RefreshIconAndTooltip() {
+    nid.hIcon = (recordingActive && hIconRecording) ? hIconRecording : hIconIdle;
     if (!nid.hIcon)
         nid.hIcon = LoadIcon(NULL, IDI_APPLICATION);
-
-    strcpy_s(nid.szTip, recording ? "Capture Engine (Recording...)" : "Capture Engine");
+    if (recordingActive)
+        strcpy_s(nid.szTip, "Capture Engine (Recording...)");
+    else if (replayBufferActive)
+        strcpy_s(nid.szTip, "Capture Engine (Replay Buffer)");
+    else
+        strcpy_s(nid.szTip, "Capture Engine");
     Shell_NotifyIconA(NIM_MODIFY, &nid);
 }
 
@@ -201,8 +216,13 @@ void TrayIcon::ShowContextMenu() {
     constexpr UINT kIdElevationService = 1005;
     constexpr UINT kIdLaunchElevated = 1006;
     constexpr UINT kIdAutostart = 1007;
+    constexpr UINT kIdToggleReplay = 1008;
+    constexpr UINT kIdSaveReplay = 1009;
 
     AppendMenuW(hMenu, MF_STRING, kIdOpenConfig, L"Open config");
+    AppendMenuW(hMenu, MF_STRING | (replayBufferActive ? MF_CHECKED : MF_UNCHECKED), kIdToggleReplay,
+                L"Replay Buffer");
+    AppendMenuW(hMenu, MF_STRING | (replayBufferActive ? 0 : MF_GRAYED), kIdSaveReplay, L"Save Replay");
     AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
 
     const ce::frontend::TraySetupState setup = callbacks.setupState ? callbacks.setupState() : ce::frontend::TraySetupState{};
@@ -261,6 +281,12 @@ void TrayIcon::ShowContextMenu() {
     if (cmd == kIdOpenConfig) {
         if (callbacks.onOpenConfig)
             callbacks.onOpenConfig();
+    } else if (cmd == kIdToggleReplay) {
+        if (callbacks.onToggleReplay)
+            callbacks.onToggleReplay();
+    } else if (cmd == kIdSaveReplay) {
+        if (callbacks.onSaveReplay)
+            callbacks.onSaveReplay();
     } else if (cmd == kIdInstallPawnIo || cmd == kIdUninstallPawnIo || cmd == kIdElevationService ||
                cmd == kIdLaunchElevated || cmd == kIdAutostart) {
         if (callbacks.onSetupCommand) {

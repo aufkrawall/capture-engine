@@ -214,6 +214,15 @@ int FrontendMain(HINSTANCE hInstance) {
         frontendLog.Write(opened.opened ? cengine::LogLevel::Info : cengine::LogLevel::Warning,
                           "[Controller] Open config: " + opened.description);
     };
+    // The Replay Buffer items drive the same commands the hotkeys do; the runtime owns what they mean.
+    trayCallbacks.onToggleReplay = [&]() {
+        if (runtime)
+            (void)runtime.toggleRecording(cengine::Mode::ReplayBuffer, "tray toggle replay");
+    };
+    trayCallbacks.onSaveReplay = [&]() {
+        if (runtime)
+            (void)runtime.saveReplay("tray save replay");
+    };
     trayCallbacks.setupState = [&]() { return setup.State(runtime); };
     trayCallbacks.onSetupCommand = [&](ce::frontend::TrayCommand command) {
         if (runtime)
@@ -304,10 +313,34 @@ int FrontendMain(HINSTANCE hInstance) {
                 }
                 case CE_EVENT_RECORDING_STATE: {
                     const int32_t state = raw->data.recording.state;
-                    tray->SetRecordingState(state == CE_RECORDING_STARTING || state == CE_RECORDING_LIVE);
+                    const bool active = state == CE_RECORDING_STARTING || state == CE_RECORDING_LIVE;
+                    // A replay buffer is not a recording: it buffers without an indicator, and the menu names it.
+                    if (raw->data.recording.mode == CE_MODE_REPLAY_BUFFER) {
+                        tray->SetReplayBufferState(active);
+                        tray->SetRecordingState(false);
+                    } else {
+                        tray->SetRecordingState(active);
+                        tray->SetReplayBufferState(false);
+                    }
                     if (autoRecord.OnRecordingState(state, raw->data.recording.failure))
                         frontendLog.Write(cengine::LogLevel::Error,
                                           "[Controller] Auto-record disabled after a recording-integrity failure");
+                    break;
+                }
+                case CE_EVENT_REPLAY_SAVED: {
+                    // A saved clip (include/cengine 03 "Replay Buffer"): say which file, from its leaf name only.
+                    const char* path = raw->data.finalized.output_path ? raw->data.finalized.output_path : "";
+                    const std::u8string leaf =
+                        std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(path))).filename().u8string();
+                    const std::string fileName(reinterpret_cast<const char*>(leaf.data()), leaf.size());
+                    if (raw->status != CE_OK) {
+                        const std::string reason = raw->message ? raw->message : "the clip was not saved";
+                        frontendLog.Write(cengine::LogLevel::Warning, "[Controller] Replay save failed: " + reason);
+                        tray->ShowNotification("CaptureEngine", ("Replay save failed: " + reason).c_str());
+                    } else {
+                        frontendLog.Write(cengine::LogLevel::Info, "[Controller] Replay saved: " + fileName);
+                        tray->ShowNotification("CaptureEngine", ("Replay saved: " + fileName).c_str());
+                    }
                     break;
                 }
                 case CE_EVENT_RECORDING_RECOVERED: {

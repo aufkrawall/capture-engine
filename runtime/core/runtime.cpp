@@ -109,7 +109,8 @@ Runtime::Impl::~Impl() {
 
 Admission Runtime::Impl::Submit(Command command) {
     Admission admission;
-    if (IsRecordingCommand(command.kind) && command.mode != CE_MODE_VIDEO && command.mode != CE_MODE_AUDIO_ONLY) {
+    if (IsRecordingCommand(command.kind) && command.mode != CE_MODE_VIDEO && command.mode != CE_MODE_AUDIO_ONLY &&
+        command.mode != CE_MODE_REPLAY_BUFFER) {
         admission.status = CE_E_INVALID_ARGUMENT;
         return admission;
     }

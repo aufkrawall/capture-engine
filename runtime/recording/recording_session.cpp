@@ -63,7 +63,9 @@ CommandOutcome RecordingSession::Start(RecordingStartIntent intent, bool streami
     effects_.Notice(RecordingNotice::Clear, state_, reason);
     const bool published = effects_.PublishIntent(intent, reason);
     effects_.Notice(RecordingNotice::Requested, state_, reason);
-    if (intent == RecordingStartIntent::Video)
+    // The Replay Buffer shares the video capture path: the media needs the display-timing sensor exactly as a
+    // regular video recording does.
+    if (intent == RecordingStartIntent::Video || intent == RecordingStartIntent::ReplayBuffer)
         effects_.EnsureSensor();
     if (!state_.requested || state_.request != request)
         return CommandOutcome::Rejected;
@@ -71,8 +73,10 @@ CommandOutcome RecordingSession::Start(RecordingStartIntent intent, bool streami
     if (!state_.requested || state_.request != request)
         return CommandOutcome::Rejected;
     if (!ready) {
-        Fail(intent == RecordingStartIntent::Video ? "media readiness failure" : "audio-only media readiness failure",
-             0, false, false, false);
+        if (intent == RecordingStartIntent::AudioOnly)
+            Fail("audio-only media readiness failure", 0, false, false, false);
+        else
+            Fail("media readiness failure", 0, false, false, false);
         return CommandOutcome::Rejected;
     }
     CommandOutcome outcome = CommandOutcome::Rejected;
@@ -156,13 +160,15 @@ void RecordingSession::Observe(const RecordingObservation& observation) {
         state_.pendingIntent = RecordingStartIntent::Idle;
     }
     const ce::media_end::Notice ended = ce::media_end::Decode(observation.mediaEnded);
+    // The Replay Buffer captures video exactly as a regular recording does, so both need the inject endpoint.
+    const bool needsInject = state_.pendingIntent == RecordingStartIntent::Video ||
+                             state_.pendingIntent == RecordingStartIntent::ReplayBuffer;
     if (observation.failure != 0) {
         Fail("recording failure", observation.failure, false, true, true);
     } else if (ce::media_end::EndsRequest(ended, state_.requestedSince)) {
         EndByMedia(ce::media_end::ReasonName(ended.reason));
     } else if (state_.pendingIntent != RecordingStartIntent::Idle &&
-               (!observation.mediaAvailable ||
-                (state_.pendingIntent == RecordingStartIntent::Video && !observation.injectAvailable))) {
+               (!observation.mediaAvailable || (needsInject && !observation.injectAvailable))) {
         Fail("required child exited before recording live", 0, false, true, false);
     } else if (state_.observedLive && !observation.mediaAvailable) {
         Fail("media process exited while recording live", 0, true, false, true);

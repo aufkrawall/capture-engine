@@ -15,6 +15,9 @@ public:
     struct Callbacks {
         std::function<void()> onQuit;
         std::function<void()> onOpenConfig;
+        // The Replay Buffer items: start/stop the buffer, and save the buffered tail as a clip.
+        std::function<void()> onToggleReplay;
+        std::function<void()> onSaveReplay;
         // The setup items: the state the menu draws, and the item the user picked (SetupRequests decides what it means).
         std::function<ce::frontend::TraySetupState()> setupState;
         std::function<void(ce::frontend::TrayCommand)> onSetupCommand;
@@ -30,6 +33,9 @@ public:
     void Run();     // Blocking message loop
 
     void SetRecordingState(bool recording);
+    // Whether a Replay Buffer is running (buffering without a regular recording). Names the state in the tooltip and
+    // checks the menu item; the "Save Replay" item is grayed while no buffer is active.
+    void SetReplayBufferState(bool active);
 
     // A balloon notification from the tray icon (UTF-8 title and text). Ignored before the icon exists and while
     // shutting down.
@@ -59,6 +65,8 @@ private:
 
     bool shuttingDown = false;
     bool blinkState = false;
+    bool recordingActive = false;
+    bool replayBufferActive = false;
     bool iconInitialized = false;
     bool iconRemovalRequested = false;
     UINT_PTR blinkTimerId = 0;
@@ -68,6 +76,7 @@ private:
     void InitIcon();
     void RestoreAfterTaskbarCreated();
     void Log(int32_t level, const char* format, ...) const __attribute__((format(printf, 3, 4)));
+    void RefreshIconAndTooltip();
     void UpdateBlinkState();
     void ShowContextMenu();
 };

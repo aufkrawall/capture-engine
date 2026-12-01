@@ -21,10 +21,14 @@ constexpr int64_t kLoopSummaryWindowUs = 60'000'000;
 constexpr int64_t kSlowIterationUs = 100'000;
 
 int32_t ModeOf(RecordingStartIntent intent) {
+    if (intent == RecordingStartIntent::ReplayBuffer)
+        return CE_MODE_REPLAY_BUFFER;
     return intent == RecordingStartIntent::AudioOnly ? CE_MODE_AUDIO_ONLY : CE_MODE_VIDEO;
 }
 
 RecordingStartIntent IntentOf(int32_t mode) {
+    if (mode == CE_MODE_REPLAY_BUFFER)
+        return RecordingStartIntent::ReplayBuffer;
     return mode == CE_MODE_AUDIO_ONLY ? RecordingStartIntent::AudioOnly : RecordingStartIntent::Video;
 }
 
@@ -40,6 +44,10 @@ int32_t HotkeyEventAction(HotkeyAction action) {
             return CE_HOTKEY_OVERLAY;
         case HotkeyAction::Benchmark:
             return CE_HOTKEY_BENCHMARK;
+        case HotkeyAction::SaveReplay:
+            return CE_HOTKEY_SAVE_REPLAY;
+        case HotkeyAction::ToggleReplay:
+            return CE_HOTKEY_TOGGLE_REPLAY;
     }
     return 0;
 }
@@ -315,11 +323,23 @@ void Engine::RunHotkey(HotkeyAction action) {
     std::string message;
     switch (action) {
         case HotkeyAction::Record:
-        case HotkeyAction::AudioOnly: {
+        case HotkeyAction::AudioOnly:
+        case HotkeyAction::ToggleReplay:
+        case HotkeyAction::SaveReplay: {
             Command command;
             command.kind = CommandKind::ToggleRecording;
-            command.mode = action == HotkeyAction::AudioOnly ? CE_MODE_AUDIO_ONLY : CE_MODE_VIDEO;
-            command.text = action == HotkeyAction::AudioOnly ? "audio-only hotkey" : "record hotkey";
+            command.mode = CE_MODE_VIDEO;
+            command.text = "record hotkey";
+            if (action == HotkeyAction::AudioOnly) {
+                command.mode = CE_MODE_AUDIO_ONLY;
+                command.text = "audio-only hotkey";
+            } else if (action == HotkeyAction::ToggleReplay) {
+                command.mode = CE_MODE_REPLAY_BUFFER;
+                command.text = "toggle replay hotkey";
+            } else if (action == HotkeyAction::SaveReplay) {
+                command.kind = CommandKind::SaveReplay;
+                command.text = "save replay hotkey";
+            }
             RunRecordingCommand(command, message);
             break;
         }
@@ -381,6 +401,7 @@ ce_status_t Engine::Execute(const Command& command, std::string& message, ce::ru
         case CommandKind::StartRecording:
         case CommandKind::StopRecording:
         case CommandKind::ToggleRecording:
+        case CommandKind::SaveReplay:
             return RunRecordingCommand(command, message);
         case CommandKind::ToggleOverlay:
         case CommandKind::ToggleBenchmark: {
@@ -425,6 +446,13 @@ ce_status_t Engine::Execute(const Command& command, std::string& message, ce::ru
 // Recording commands share one admission policy with the hotkeys; RecordingSession owns the toggle semantics.
 ce_status_t Engine::RunRecordingCommand(const Command& command, std::string& message) {
     const ce::controller::RecordingSnapshot before = recording_->Snapshot();
+    const bool replayActive = before.requested && activeRecordingMode_ == CE_MODE_REPLAY_BUFFER;
+    // An accidental replay hotkey must never interrupt a live recording: refused before anything changes.
+    if (command.kind == CommandKind::ToggleRecording && command.mode == CE_MODE_REPLAY_BUFFER && before.requested &&
+        !replayActive) {
+        message = "cannot toggle replay buffer while a regular recording is active";
+        return CE_E_BUSY;
+    }
     const bool stopping = command.kind == CommandKind::StopRecording ||
                           (command.kind == CommandKind::ToggleRecording && before.requested);
     if (stopping && before.requested) {
@@ -434,35 +462,72 @@ ce_status_t Engine::RunRecordingCommand(const Command& command, std::string& mes
         shared_.events->PushState(RecordingStateEvent(0, before.request, CE_RECORDING_STOPPING,
                                                       activeRecordingMode_, 0));
     }
+    const char* reason = ReasonOr(command.text, "client toggle");
     switch (command.kind) {
         case CommandKind::StartRecording: {
             if (before.requested) {
                 message = "a recording is already requested";
                 return CE_E_INVALID_STATE;
             }
-            const auto outcome = recording_->Start(IntentOf(command.mode), ReasonOr(command.text, "client start"));
-            if (outcome == ce::controller::CommandOutcome::Accepted)
-                return CE_OK;
-            message = "recording did not start";
-            return CE_E_PROCESS;
+            if (recording_->Start(IntentOf(command.mode), ReasonOr(command.text, "client start")) !=
+                ce::controller::CommandOutcome::Accepted) {
+                message = "recording did not start";
+                return CE_E_PROCESS;
+            }
+            return CE_OK;
         }
         case CommandKind::StopRecording:
-            if (!before.requested) {
-                message = "no recording is requested";
+        case CommandKind::ToggleRecording:
+            break;  // handled below: both may stop the current recording
+        case CommandKind::SaveReplay: {
+            if (!before.requested || !replayActive) {
+                children_->PublishNotification(OverlayNotificationType::ReplayBufferInactive, clock_.nowMs() + 3000ULL);
+                message = "replay buffer is not active";
                 return CE_E_INVALID_STATE;
             }
-            if (recording_->Stop(ReasonOr(command.text, "client stop")))
-                return CE_OK;
-            message = "a helper did not acknowledge the stop";
-            return CE_E_IPC;
-        default: {
-            const auto outcome = recording_->Toggle(IntentOf(command.mode), ReasonOr(command.text, "client toggle"));
+            const auto outcome = recording_->SaveReplay(ReasonOr(command.text, "client save replay"));
             if (outcome == ce::controller::CommandOutcome::Accepted)
                 return CE_OK;
-            message = stopping ? "a helper did not acknowledge the stop" : "recording did not start";
-            return stopping ? CE_E_IPC : CE_E_PROCESS;
+            if (outcome == ce::controller::CommandOutcome::Rejected) {
+                message = "replay buffer is empty or a save is already in progress";
+                return CE_E_BUSY;
+            }
+            message = "the media helper did not answer the replay save";
+            return CE_E_IPC;
         }
+        default:
+            message = "unknown recording command";
+            return CE_E_INVALID_ARGUMENT;
     }
+    if (command.kind == CommandKind::StopRecording && !before.requested) {
+        message = "no recording is requested";
+        return CE_E_INVALID_STATE;
+    }
+    if (replayActive) {
+        // Replay -> regular recording hands off at once: stop the buffer, remember the smart-mode resume, and let the
+        // toggle below start the requested mode on the freed endpoints. A stop, or a toggle to replay, only stops.
+        const bool stopsOnly = command.kind == CommandKind::StopRecording || command.mode == CE_MODE_REPLAY_BUFFER;
+        if (!recording_->Stop(reason)) {
+            message = "a helper did not acknowledge the stop";
+            return CE_E_IPC;
+        }
+        resumeReplayAfterRecording_ = !stopsOnly && parts_.settings->Current().replayBuffer.resumeAfterRecording;
+        if (stopsOnly)
+            return CE_OK;
+    }
+    // Nothing requested starts a recording; a regular recording is stopped, and the handoff start happens here too.
+    const bool stopsRegular = before.requested && !replayActive;
+    const auto outcome = recording_->Toggle(IntentOf(command.mode), reason);
+    if (outcome != ce::controller::CommandOutcome::Accepted) {
+        message = stopsRegular ? "a helper did not acknowledge the stop" : "recording did not start";
+        return stopsRegular ? CE_E_IPC : CE_E_PROCESS;
+    }
+    if (stopsRegular) {
+        // Smart mode: the recording that replaced the replay buffer ended, so the buffer comes back on its own.
+        pendingResumeReplay_ = resumeReplayAfterRecording_;
+        resumeReplayAfterRecording_ = false;
+    }
+    return CE_OK;
 }
 
 void Engine::ServiceOnce(int64_t& healthUs, int64_t& configUs) {
@@ -471,6 +536,7 @@ void Engine::ServiceOnce(int64_t& healthUs, int64_t& configUs) {
     // before the HELPER step and health recovery can mistake the intentional stop for a crash: a media child that
     // finished such a recording and exited between two ticks is retired here and announced as finalized, not lost.
     recording_->Reconcile(std::nullopt);
+    ServiceReplayBuffer();
     ReportHelpers();
     if (hotkeys_)
         hotkeys_->ReportDiagnostics();

@@ -91,6 +91,10 @@ ReplyTimeoutOutcome ClassifyReplyTimeout(ProcessCommand command, bool earlierRep
         case ProcessCommand::ReloadConfig:
         case ProcessCommand::Ping:
             return ReplyTimeoutOutcome::kKeepChannel;
+        case ProcessCommand::SaveReplay:
+            // Writing the clip tail can outrun the ack window on a slow disk. A missed snapshot ack is no evidence
+            // that the live replay buffer is gone, so the channel survives the first miss like a ping does.
+            return ReplyTimeoutOutcome::kKeepChannel;
         default:
             return ReplyTimeoutOutcome::kBreakChannel;
     }
@@ -109,6 +113,9 @@ bool IsResponseAllowed(ProcessCommand command, ProcessResponse response) {
             return response == ProcessResponse::Ack || response == ProcessResponse::RecordingStarted;
         case ProcessCommand::StopRecording:
             return response == ProcessResponse::Ack || response == ProcessResponse::RecordingStopped;
+        case ProcessCommand::SaveReplay:
+            // The media acknowledges the snapshot request once it owns it; the file arrives later as a publication.
+            return response == ProcessResponse::Ack;
         case ProcessCommand::Ping:
             return response == ProcessResponse::Pong;
         default:

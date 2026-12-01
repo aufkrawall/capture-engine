@@ -88,6 +88,10 @@ private:
                         std::optional<AppConfig>& replaced);
     ce_status_t RunRecordingCommand(const Command& command, std::string& message);
     void ServiceOnce(int64_t& healthUs, int64_t& configUs);
+    // Replay Buffer lifecycle (engine_lifecycle.cpp): the media's clip publications, the smart-mode restart, and the
+    // start of the buffer itself (startup auto_start, resume, handoff).
+    void ServiceReplayBuffer();
+    void StartReplayBuffer(const char* reason);
     // Platform setup (engine_setup.cpp): the admitted command starts its action; its completion waits here.
     void StartSetup(PendingCommand& pending);
     void PublishSensorSettings();
@@ -139,6 +143,12 @@ private:
     int32_t activeRecordingMode_ = CE_MODE_VIDEO;  // the last start intent (pendingIntent clears once live)
     uint64_t publishedRecordingId_ = 0;
     uint32_t pendingFailure_ = 0;
+
+    // Replay Buffer: the last clip save announced (media publication counter), the smart-mode resume armed by a
+    // Replay -> regular handoff, and the deferred restart once that regular recording has ended.
+    uint32_t lastReplaySaveSeq_ = 0;
+    bool resumeReplayAfterRecording_ = false;
+    bool pendingResumeReplay_ = false;
 
     // One RECORDING_FINALIZED slot per requested recording (taken at request time). Finalizations collected from
     // the children wait in order until their recording's slot can be taken.

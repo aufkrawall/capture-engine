@@ -78,6 +78,15 @@ ce_status_t ce_recording_toggle(ce_runtime_t* rt, int32_t mode, const char* reas
     });
 }
 
+// Saves the buffered tail of an active Replay Buffer; the finished file arrives as CE_EVENT_REPLAY_SAVED. The engine
+// decides whether a buffer is running (CE_E_INVALID_STATE) and whether the media accepted the snapshot.
+ce_status_t ce_replay_save(ce_runtime_t* rt, const char* reason, ce_request_t* out) {
+    return ce::capi::RunCommand("ce_replay_save", rt, out, [&](ce::engine::Command& command) -> ce_status_t {
+        command.kind = ce::engine::CommandKind::SaveReplay;
+        return reason ? ce::capi::ReadClientText(reason, ce::capi::kMaxReasonBytes, command.text) : CE_OK;
+    });
+}
+
 ce_status_t ce_overlay_toggle(ce_runtime_t* rt, ce_request_t* out) {
     return ce::capi::RunCommand("ce_overlay_toggle", rt, out, [](ce::engine::Command& command) {
         return ce::capi::PlainCommand(command, ce::engine::CommandKind::ToggleOverlay);
