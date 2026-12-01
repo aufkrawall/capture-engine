@@ -266,13 +266,34 @@ bool MediaEngine::Init(const AppConfig* config) {
 // recording has no video encoder to buffer, so the two modes are mutually exclusive.
 void MediaEngine::SetReplayBuffer(bool enabled) {
     std::lock_guard<std::recursive_mutex> lock(muxMutex);
+    if (replayBuffer == enabled)
+        return;
+    // The mode only changes between sessions. Accepting a change mid-session would leave this latch and the
+    // encoder's own mode disagreeing, and a stop would then take the replay branch on a live recording and
+    // drop its published output path.
+    if (recording) {
+        DLL_Log(
+            "[ReplayBuffer] WARNING: refused to change replay buffer mode to %s while a recording is active; it "
+            "applies to the next session",
+            enabled ? "enabled" : "disabled");
+        return;
+    }
+    if (videoEnc) {
+        videoEnc->SetReplayBufferMode(enabled);
+        if (videoEnc->IsReplayBufferMode() != enabled) {
+            // The encoder still owns a session and refused the switch: the latch follows the encoder, never
+            // the request, so a stop can never take the replay branch on a live recording.
+            replayBuffer = videoEnc->IsReplayBufferMode();
+            DLL_Log("[ReplayBuffer] Encoder refused the mode change mid-session; pipeline latch stays %s",
+                    replayBuffer ? "enabled" : "disabled");
+            return;
+        }
+    }
     replayBuffer = enabled;
     if (enabled && audioOnly) {
         audioOnly = false;
         DLL_Log("[ReplayBuffer] Replay buffer mode clears audio-only recording");
     }
-    if (videoEnc)
-        videoEnc->SetReplayBufferMode(enabled);
     DLL_Log("[ReplayBuffer] Pipeline replay buffer mode %s", enabled ? "enabled" : "disabled");
 }
 

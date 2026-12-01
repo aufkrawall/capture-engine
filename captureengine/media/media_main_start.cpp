@@ -260,6 +260,11 @@ bool MediaProcessSession::ensureMediaEngineReady() {
     if (MediaState().audioOnly && ce::mediaengine_api::MediaEngine_SetAudioOnly) {
         ce::mediaengine_api::MediaEngine_SetAudioOnly(MediaState().engine, true);
     }
+    // Propagate the replay-buffer intent before Init as well: Init creates the VideoEncoder, and only a mode
+    // applied before that call gives the replay session its keyframe interval and keeps it off the filesystem.
+    if (MediaState().replayBuffer.load(std::memory_order_acquire) && ce::mediaengine_api::MediaEngine_SetReplayBuffer) {
+        ce::mediaengine_api::MediaEngine_SetReplayBuffer(MediaState().engine, true);
+    }
     // Auto-detect the render-domain delay before Init. The product-safe path is audio-only:
     // no calibration window, no WGC/DX stimulus, and no config.ini delay writeback. Apply the
     // result (or explicit low-confidence reason) before the media engine snapshots config.

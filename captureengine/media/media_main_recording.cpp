@@ -438,6 +438,18 @@ void CompleteRecordingFinalization(bool canceled, bool outputSaved) {
     // asked for are published asynchronously by the replay saver and carry their own notifications.
     if (MediaState().replayBuffer.exchange(false, std::memory_order_acq_rel)) {
         MediaState().lastFinalization = ce::media_result::Result{};
+        // A replay buffer stop publishes no completion of its own, but a stop caller may already have announced
+        // "Finalizing recording..." (60 s expiry, runtime/core/recording_owner.cpp). Clear exactly that notice so
+        // neither overlay can sit on it; a clip-save result or a live indicator is left untouched.
+        if (auto publication = MediaState().pSharedMem.Publish(); publication) {
+            auto& overlayState = publication->runtimeState;
+            if (overlayState.notificationType.load(std::memory_order_acquire) ==
+                static_cast<uint32_t>(OverlayNotificationType::RecordingFinalizing)) {
+                overlayState.notificationType.store(static_cast<uint32_t>(OverlayNotificationType::None),
+                                                    std::memory_order_release);
+                overlayState.notificationExpiry.store(0, std::memory_order_release);
+            }
+        }
         LogInfo(
             "[RECORDING FINALIZATION] mode=replay status=%s result=none finalizationComplete=1 outputSaved=0 "
             "settingsChanged=0 (no recording file is published by a replay buffer stop)",

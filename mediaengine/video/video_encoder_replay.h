@@ -41,6 +41,12 @@ struct VideoEncoderReplayState {
     std::atomic<uint64_t> lastTelemetryMs{0};  // the writer thread publishes, the teardown clears
     std::atomic<bool> storageWriteErrorLogged{false};
     bool staleDiskBuffersCleaned = false;
+    // What replay mode takes over from the session and gives back when the mode ends
+    // (video_encoder_configure.cpp, SetReplayBufferMode): a later live-stream or file session of the same
+    // encoder must not inherit the ring's output route or its forced keyframe interval.
+    int preReplayKeyframeInterval = 0;
+    bool preReplayLiveOutput = false;
+    bool keyframeIntervalOverridden = false;
 
     // Joins a still-running save worker so no ring outlives its reader.
     ~VideoEncoderReplayState();

@@ -121,13 +121,26 @@ void MediaProcessSession::Loop() {
                     if (!MediaState().recording || !MediaState().replayBuffer.load(std::memory_order_acquire)) {
                         LogWarn("[ReplayBuffer] Clip save refused: no replay buffer session is active");
                         // The IPC error alone is invisible to the player, so tell the overlay why nothing was
-                        // saved - a direct/hotkey request has no other feedback path.
+                        // saved - unless a recording notice is live or pending (a "Finalizing recording..." or a
+                        // completion still waiting to be shown), which this advisory must never overwrite.
                         if (auto publication = MediaState().pSharedMem.Publish(); publication) {
-                            publication->runtimeState.notificationType.store(
-                                static_cast<uint32_t>(OverlayNotificationType::ReplayBufferInactive),
-                                std::memory_order_release);
-                            publication->runtimeState.notificationExpiry.store(GetTickCount64() + 4000ULL,
-                                                                             std::memory_order_release);
+                            auto& state = publication->runtimeState;
+                            const uint32_t activeType = state.notificationType.load(std::memory_order_acquire);
+                            const bool notificationPending =
+                                activeType != static_cast<uint32_t>(OverlayNotificationType::None) &&
+                                state.notificationExpiry.load(std::memory_order_acquire) > GetTickCount64();
+                            const bool recordingActive =
+                                MediaState().recording || state.isRecording.load(std::memory_order_acquire) ||
+                                state.captureRequested.load(std::memory_order_acquire) ||
+                                state.GetRecordingStartIntent() != RecordingStartIntent::Idle;
+                            if (notificationPending || recordingActive) {
+                                LogInfo("[ReplayBuffer] Inactive-save notice suppressed: a recording notice is active");
+                            } else {
+                                state.notificationType.store(
+                                    static_cast<uint32_t>(OverlayNotificationType::ReplayBufferInactive),
+                                    std::memory_order_release);
+                                state.notificationExpiry.store(GetTickCount64() + 4000ULL, std::memory_order_release);
+                            }
                         }
                         channel->SendResponse(ProcessResponse::Error, "replay_not_active");
                         break;

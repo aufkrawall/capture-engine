@@ -182,6 +182,10 @@ void MediaEngine::ReloadConfig(const AppConfig* newConfig) {
         // Re-create VideoEncoder to apply all new settings
         videoEnc.reset();
         videoEnc = std::make_unique<VideoEncoder>(instance);
+        // A reload builds a fresh encoder, so the session's replay mode has to be re-applied before Init for the
+        // replay keyframe interval and the no-output-file route to be configured again.
+        if (replayBuffer)
+            videoEnc->SetReplayBufferMode(true);
 
         bool vRes =
             videoEnc->Init(config.video, 0, 0, config.video.fps, [this](AVPacket* pkt) { this->WritePacket(pkt); });

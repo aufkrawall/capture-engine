@@ -690,13 +690,16 @@ bool MediaEngine::StopRecording(bool cancelUncommittedVideo) {
                         audioContentHoles ? 1 : 0, audioContentLost ? 1 : 0);
             }
         }
-        if (replayBuffer) {
+        // !videoOutputPublished keeps the guard honest even if the latch ever disagreed with the encoder: a
+        // recording that did publish keeps its path and its saved result instead of being reported as nothing.
+        if (replayBuffer && !videoOutputPublished) {
             // Stopping a replay buffer publishes no full recording: the ring is freed and only the clip saves
             // that were requested own output files, so there is nothing to report as a recording here.
             replayBuffer = false;
             DLL_Log("[ReplayBuffer] Replay buffer stopped cleanly; no recording file is published");
             return false;
         }
+        replayBuffer = false;
         return videoOutputPublished;
 
 }
