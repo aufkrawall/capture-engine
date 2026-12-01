@@ -532,6 +532,16 @@ inline SetShaderResources11_t dx11_hook_oPSSetShaderResources11 = NULL;
 
 inline SetSamplers11_t dx11_hook_oPSSetSamplers11 = NULL;
 
+// The submit slots third-party overlay capture exclusion hooks; null unless the
+// exclusion was configured at least once (dx11_pre_third_party_capture.cpp).
+inline OMSetRenderTargets11_t dx11_hook_oOMSetRenderTargets11 = NULL;
+
+inline OMSetRenderTargetsAndUAVs11_t dx11_hook_oOMSetRenderTargetsAndUAVs11 = NULL;
+
+inline CopySubresourceRegion11_t dx11_hook_oCopySubresourceRegion11 = NULL;
+
+inline CopyResource11_t dx11_hook_oCopyResource11 = NULL;
+
 struct D3D11ContextVTableOriginals {
     SetShaderResources11_t psSetShaderResources = nullptr;
     PSSetShader11_t psSetShader = nullptr;
@@ -543,6 +553,10 @@ struct D3D11ContextVTableOriginals {
     DrawAuto11_t drawAuto = nullptr;
     DrawIndexedInstancedIndirect11_t drawIndexedInstancedIndirect = nullptr;
     DrawInstancedIndirect11_t drawInstancedIndirect = nullptr;
+    OMSetRenderTargets11_t omSetRenderTargets = nullptr;
+    OMSetRenderTargetsAndUAVs11_t omSetRenderTargetsAndUAVs = nullptr;
+    CopySubresourceRegion11_t copySubresourceRegion = nullptr;
+    CopyResource11_t copyResource = nullptr;
     ExecuteCommandList11_t executeCommandList = nullptr;
     ClearState11_t clearState = nullptr;
     FinishCommandList11_t finishCommandList = nullptr;

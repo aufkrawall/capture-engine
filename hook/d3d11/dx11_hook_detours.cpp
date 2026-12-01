@@ -1,4 +1,5 @@
 #include "dx11_hook_internal.h"
+#include "hook/present/dxgi_shared_internal.h"  // CE_CAPTURE_RETURN_ADDRESS
 #include "hook/present/translated_swapchain_owner.h"
 #include "hook/present/swapchain_flag_apply.h"
 
@@ -27,7 +28,10 @@ HRESULT STDMETHODCALLTYPE DetourCreateDeferredContext11(ID3D11Device* device,  U
     if (!HookIsShuttingDown() && SUCCEEDED(hr) && deferredContext && *deferredContext) {
         // A new context can reuse a destroyed one's address; its tracked state must not carry over.
         ClearTrackedContextState11(*deferredContext);
-        InstallContextVTableHooks11(*deferredContext, "CreateDeferredContext");
+        // No capture exclusion here: a deferred context records no presented frame, so its
+        // submits never snapshot; the immediate context's ExecuteCommandList is the submit
+        // that reaches the back buffer (dx11_pre_third_party_capture.h).
+        InstallContextVTableHooks11(*deferredContext, "CreateDeferredContext", /*captureExclusion=*/false);
         int idx = dx11_hook_g_DiagCreateDeferredContext11.fetch_add(1, std::memory_order_relaxed);
         if (idx < 16) {
             void** vtable = *reinterpret_cast<void***>(*deferredContext);
@@ -101,6 +105,9 @@ void STDMETHODCALLTYPE DetourDrawIndexed11(ID3D11DeviceContext* context,  UINT i
                                                   UINT startIndexLocation,  INT baseVertexLocation) {
 
 
+    // Snapshot before this submit reaches the back buffer when a third-party
+    // overlay excludes itself (dx11_pre_third_party_capture.h).
+    ce::dx11_pre_third_party::MaybeCaptureBeforeThirdPartyOverlay11(context, CE_CAPTURE_RETURN_ADDRESS());
     ReconcilePixelSamplersBeforeDraw11(context);
     DrawIndexed11_t original =
         ResolveContextOriginal11(context, 12, &D3D11ContextVTableOriginals::drawIndexed, dx11_hook_oDrawIndexed11);
@@ -113,6 +120,7 @@ void STDMETHODCALLTYPE DetourDrawIndexed11(ID3D11DeviceContext* context,  UINT i
 void STDMETHODCALLTYPE DetourDraw11(ID3D11DeviceContext* context,  UINT vertexCount,  UINT startVertexLocation) {
 
 
+    ce::dx11_pre_third_party::MaybeCaptureBeforeThirdPartyOverlay11(context, CE_CAPTURE_RETURN_ADDRESS());
     ReconcilePixelSamplersBeforeDraw11(context);
     Draw11_t original = ResolveContextOriginal11(context, 13, &D3D11ContextVTableOriginals::draw, dx11_hook_oDraw11);
     if (original) {
@@ -126,6 +134,7 @@ void STDMETHODCALLTYPE DetourDrawIndexedInstanced11(ID3D11DeviceContext* context
                                                            INT baseVertexLocation,  UINT startInstanceLocation) {
 
 
+    ce::dx11_pre_third_party::MaybeCaptureBeforeThirdPartyOverlay11(context, CE_CAPTURE_RETURN_ADDRESS());
     ReconcilePixelSamplersBeforeDraw11(context);
     DrawIndexedInstanced11_t original = ResolveContextOriginal11(
         context, 20, &D3D11ContextVTableOriginals::drawIndexedInstanced, dx11_hook_oDrawIndexedInstanced11);
@@ -141,6 +150,7 @@ void STDMETHODCALLTYPE DetourDrawInstanced11(ID3D11DeviceContext* context,  UINT
                                                     UINT startInstanceLocation) {
 
 
+    ce::dx11_pre_third_party::MaybeCaptureBeforeThirdPartyOverlay11(context, CE_CAPTURE_RETURN_ADDRESS());
     ReconcilePixelSamplersBeforeDraw11(context);
     DrawInstanced11_t original =
         ResolveContextOriginal11(context, 21, &D3D11ContextVTableOriginals::drawInstanced, dx11_hook_oDrawInstanced11);
@@ -153,6 +163,7 @@ void STDMETHODCALLTYPE DetourDrawInstanced11(ID3D11DeviceContext* context,  UINT
 void STDMETHODCALLTYPE DetourDrawAuto11(ID3D11DeviceContext* context) {
 
 
+    ce::dx11_pre_third_party::MaybeCaptureBeforeThirdPartyOverlay11(context, CE_CAPTURE_RETURN_ADDRESS());
     ReconcilePixelSamplersBeforeDraw11(context);
     DrawAuto11_t original = ResolveContextOriginal11(context, 38, &D3D11ContextVTableOriginals::drawAuto, dx11_hook_oDrawAuto11);
     if (original) {
@@ -166,6 +177,7 @@ void STDMETHODCALLTYPE DetourDrawIndexedInstancedIndirect11(ID3D11DeviceContext*
                                                                    UINT alignedByteOffsetForArgs) {
 
 
+    ce::dx11_pre_third_party::MaybeCaptureBeforeThirdPartyOverlay11(context, CE_CAPTURE_RETURN_ADDRESS());
     ReconcilePixelSamplersBeforeDraw11(context);
     DrawIndexedInstancedIndirect11_t original = ResolveContextOriginal11(
         context, 39, &D3D11ContextVTableOriginals::drawIndexedInstancedIndirect, dx11_hook_oDrawIndexedInstancedIndirect11);
@@ -179,6 +191,7 @@ void STDMETHODCALLTYPE DetourDrawInstancedIndirect11(ID3D11DeviceContext* contex
                                                             UINT alignedByteOffsetForArgs) {
 
 
+    ce::dx11_pre_third_party::MaybeCaptureBeforeThirdPartyOverlay11(context, CE_CAPTURE_RETURN_ADDRESS());
     ReconcilePixelSamplersBeforeDraw11(context);
     DrawInstancedIndirect11_t original = ResolveContextOriginal11(
         context, 40, &D3D11ContextVTableOriginals::drawInstancedIndirect, dx11_hook_oDrawInstancedIndirect11);
@@ -201,6 +214,12 @@ void STDMETHODCALLTYPE DetourExecuteCommandList11(ID3D11DeviceContext* context, 
             dx11_hook_g_DiagCreateDeferredContext11.load(std::memory_order_relaxed),
             dx11_hook_g_DiagSamplerDrawReconcileCalls.load(std::memory_order_relaxed), idx + 1);
     }
+
+    // A list an overlay recorded binds its own targets inside itself, so it is a submit that
+    // reaches the back buffer like a draw is (dx11_pre_third_party_capture.h).
+    ce::dx11_pre_third_party::OverlaySubmit11 submit;
+    submit.kind = ce::dx11_pre_third_party::OverlaySubmitKind::kCommandList;
+    ce::dx11_pre_third_party::MaybeCaptureBeforeThirdPartyOverlay11(context, CE_CAPTURE_RETURN_ADDRESS(), submit);
 
     ExecuteCommandList11_t original =
         ResolveContextOriginal11(context, 58, &D3D11ContextVTableOriginals::executeCommandList, dx11_hook_oExecuteCommandList11);

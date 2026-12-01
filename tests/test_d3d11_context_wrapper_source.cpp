@@ -106,7 +106,8 @@ TEST(D3D11ContextWrapperSourceTest, BothPathsDelegateForcedAFToTheSharedEngine) 
     // A deferred context at a reused address must not inherit a destroyed one's state.
     const size_t deferredClear = detours.find("ClearTrackedContextState11(*deferredContext);");
     ASSERT_NE(deferredClear, std::string::npos);
-    EXPECT_LT(deferredClear, detours.find("InstallContextVTableHooks11(*deferredContext, \"CreateDeferredContext\");"));
+    EXPECT_LT(deferredClear, detours.find("InstallContextVTableHooks11(*deferredContext, \"CreateDeferredContext\", "
+                                          "/*captureExclusion=*/false);"));
 
     // The raw state step holds only its context's slot: no process-wide mutex and no map lookup
     // in the steady state, and a slot dropped behind the thread's cached lookup is detected.

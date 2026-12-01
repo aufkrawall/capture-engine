@@ -6,10 +6,13 @@
 namespace {
 
 // The slots CE intercepts on every context it hooks, with their detours (the same set the slot
-// hooks below install one by one).
-size_t ContextDetours11(bool context1, ce::d3d11_dispatch::Detour* out) {
+// hooks below install one by one). The four submit slots capture exclusion snapshots from come
+// last and only while an exclusion is configured: with both capture settings keeping third-party
+// overlays nothing ever reads them, and a default session should not pay a detour on every
+// submit for a feature it turned off (dx11_pre_third_party_capture.h).
+size_t ContextDetours11(bool context1, bool captureExclusion, ce::d3d11_dispatch::Detour* out) {
     namespace slots = ce::d3d11_slots;
-    const ce::d3d11_dispatch::Detour detours[] = {
+    const ce::d3d11_dispatch::Detour core[] = {
         {slots::kPSSetShaderResources, reinterpret_cast<void*>(&DetourPSSetShaderResources11)},
         {slots::kPSSetShader, reinterpret_cast<void*>(&DetourPSSetShader11)},
         {slots::kPSSetSamplers, reinterpret_cast<void*>(&DetourPSSetSamplers11)},
@@ -24,12 +27,25 @@ size_t ContextDetours11(bool context1, ce::d3d11_dispatch::Detour* out) {
         {slots::kPSGetSamplers, reinterpret_cast<void*>(&DetourPSGetSamplers11)},
         {slots::kClearState, reinterpret_cast<void*>(&DetourClearState11)},
         {slots::kFinishCommandList, reinterpret_cast<void*>(&DetourFinishCommandList11)},
-        {slots::kSwapDeviceContextState, reinterpret_cast<void*>(&DetourSwapDeviceContextState11)},
     };
-    constexpr size_t kAll = sizeof(detours) / sizeof(detours[0]);
-    const size_t count = context1 ? kAll : kAll - 1;  // SwapDeviceContextState is ID3D11DeviceContext1's
-    for (size_t i = 0; i < count; ++i) {
-        out[i] = detours[i];
+    size_t count = 0;
+    for (const ce::d3d11_dispatch::Detour& detour : core) {
+        out[count++] = detour;
+    }
+    if (context1) {  // SwapDeviceContextState is ID3D11DeviceContext1's
+        out[count++] = {slots::kSwapDeviceContextState, reinterpret_cast<void*>(&DetourSwapDeviceContextState11)};
+    }
+    if (captureExclusion) {
+        const ce::d3d11_dispatch::Detour exclusion[] = {
+            {slots::kOMSetRenderTargets, reinterpret_cast<void*>(&DetourOMSetRenderTargets11)},
+            {slots::kOMSetRenderTargetsAndUnorderedAccessViews,
+             reinterpret_cast<void*>(&DetourOMSetRenderTargetsAndUAVs11)},
+            {slots::kCopySubresourceRegion, reinterpret_cast<void*>(&DetourCopySubresourceRegion11)},
+            {slots::kCopyResource, reinterpret_cast<void*>(&DetourCopyResource11)},
+        };
+        for (const ce::d3d11_dispatch::Detour& detour : exclusion) {
+            out[count++] = detour;
+        }
     }
     return count;
 }
@@ -41,11 +57,11 @@ bool ContextVTableHooksActive11(ID3D11DeviceContext* context) {
            (dx11_hook_oPSSetSamplers11 && dx11_hook_oPSSetShaderResources11);
 }
 
-void InstallContextVTableHooks11(ID3D11DeviceContext* context,  const char* source) {
+bool InstallContextVTableHooks11(ID3D11DeviceContext* context,  const char* source,  bool captureExclusion) {
 
 
     if (!context) {
-        return;
+        return false;
     }
 
     // The slot exists only on an ID3D11DeviceContext1 vtable.
@@ -61,12 +77,12 @@ void InstallContextVTableHooks11(ID3D11DeviceContext* context,  const char* sour
 
     // A function table the runtime rewrites (d3d11.dll's own contexts) gets a CE table instead
     // of slot hooks the runtime would overwrite (d3d11_context_dispatch.h).
-    ce::d3d11_dispatch::Detour detours[16];
-    const size_t detourCount = ContextDetours11(context1, detours);
+    ce::d3d11_dispatch::Detour detours[24];
+    const size_t detourCount = ContextDetours11(context1, captureExclusion, detours);
     const ce::d3d11_dispatch::AdoptResult adopted = ce::d3d11_dispatch::Adopt(context, detours, detourCount, source);
     if (adopted == ce::d3d11_dispatch::AdoptResult::kAdopted ||
         adopted == ce::d3d11_dispatch::AdoptResult::kAlreadyAdopted) {
-        return;
+        return true;  // the table routes every slot the caller asked for
     }
 
     void** pContextVTable = *(void***)context;
@@ -97,6 +113,28 @@ void InstallContextVTableHooks11(ID3D11DeviceContext* context,  const char* sour
     InstallContextVTableHookSlot11(pContextVTable, 40, (LPVOID)&DetourDrawInstancedIndirect11, dx11_hook_oDrawInstancedIndirect11,
                                    &D3D11ContextVTableOriginals::drawInstancedIndirect, "DrawInstancedIndirect",
                                    source);
+    // The submits a third-party overlay that skips CE's draw path still reaches the back buffer
+    // with (dx11_pre_third_party_capture.h). Only installed while an exclusion asks for them: with
+    // both capture settings keeping third-party overlays no submit pays a detour for them.
+    bool exclusionInstalled = false;
+    if (captureExclusion) {
+        exclusionInstalled = InstallContextVTableHookSlot11(
+            pContextVTable, ce::d3d11_slots::kOMSetRenderTargets, (LPVOID)&DetourOMSetRenderTargets11,
+            dx11_hook_oOMSetRenderTargets11, &D3D11ContextVTableOriginals::omSetRenderTargets, "OMSetRenderTargets",
+            source);
+        exclusionInstalled &= InstallContextVTableHookSlot11(
+            pContextVTable, ce::d3d11_slots::kOMSetRenderTargetsAndUnorderedAccessViews,
+            (LPVOID)&DetourOMSetRenderTargetsAndUAVs11, dx11_hook_oOMSetRenderTargetsAndUAVs11,
+            &D3D11ContextVTableOriginals::omSetRenderTargetsAndUAVs, "OMSetRenderTargetsAndUnorderedAccessViews",
+            source);
+        exclusionInstalled &= InstallContextVTableHookSlot11(
+            pContextVTable, ce::d3d11_slots::kCopySubresourceRegion, (LPVOID)&DetourCopySubresourceRegion11,
+            dx11_hook_oCopySubresourceRegion11, &D3D11ContextVTableOriginals::copySubresourceRegion,
+            "CopySubresourceRegion", source);
+        exclusionInstalled &= InstallContextVTableHookSlot11(
+            pContextVTable, ce::d3d11_slots::kCopyResource, (LPVOID)&DetourCopyResource11, dx11_hook_oCopyResource11,
+            &D3D11ContextVTableOriginals::copyResource, "CopyResource", source);
+    }
     InstallContextVTableHookSlot11(pContextVTable, 58, (LPVOID)&DetourExecuteCommandList11, dx11_hook_oExecuteCommandList11,
                                    &D3D11ContextVTableOriginals::executeCommandList, "ExecuteCommandList", source);
     // State resets and the read-back the shared AF engine keeps consistent, as the wrapper does.
@@ -116,6 +154,9 @@ void InstallContextVTableHooks11(ID3D11DeviceContext* context,  const char* sour
                                        source);
     }
 
+    // The caller marks its swap chain on true, so a context the exclusion detours never
+    // reached retries at the next Present instead of silently snapshotting nothing.
+    return captureExclusion ? exclusionInstalled : ContextVTableHooksActive11(context);
 }
 void InstallVTableHooks(ID3D11Device* pDevice,  ID3D11DeviceContext* pContext,  IDXGISwapChain* pSwapChain) {
 
@@ -135,7 +176,7 @@ void InstallVTableHooks(ID3D11Device* pDevice,  ID3D11DeviceContext* pContext,  
     }
 
     InstallD3D11IdentityQueryHook(pContext, "context");
-    InstallContextVTableHooks11(pContext, "immediate");
+    InstallContextVTableHooks11(pContext, "immediate", /*captureExclusion=*/false);
 
     // Some DX11 implementations expose D3D10 compatibility interfaces too.
     // Only install the D3D10 runtime hooks when the swapchain actually belongs
@@ -155,6 +196,11 @@ void InstallVTableHooks(ID3D11Device* pDevice,  ID3D11DeviceContext* pContext,  
                             ce::d3d10_vtable_slots::kDeviceCreateSamplerState);
                 }
             }
+
+            // Only the target: the exclusion's own submit detours come from the Present site, and
+            // only while a capture setting actually asks for them, so a default session leaves the
+            // device's vtable untouched (dx11_pre_third_party_capture.h).
+            ce::dx11_pre_third_party::NoteActiveSwapChain10(pSwapChain, pDevice10);
             pDevice10->Release();
         }
     }

@@ -72,6 +72,14 @@ DX11FramePhases TakeDX11FramePhases() {
     g_TestDX11FramePhases = {};
     return phases;
 }
+void DiscardStaleDX11FramePhases() {
+    g_TestDX11FramePhases = {};
+}
+void DX11FramePhasesAddCaptureUs(int64_t elapsedUs) {
+    if (elapsedUs > 0) {
+        g_TestDX11FramePhases.captureUs += static_cast<int32_t>(elapsedUs);
+    }
+}
 
 // Stubs for InlineHook - need to match actual class definition
 // The real InlineHook is a class with static methods, so we provide definitions here

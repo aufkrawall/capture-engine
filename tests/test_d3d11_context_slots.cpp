@@ -60,6 +60,14 @@ TEST_F(D3D11ContextSlotsTest, EveryHookedSlotIsTheMethodsVtableIndex) {
     EXPECT_EQ(SlotOf([](auto* c) { c->DrawIndexedInstancedIndirect(nullptr, 0); }),
               slots::kDrawIndexedInstancedIndirect);
     EXPECT_EQ(SlotOf([](auto* c) { c->DrawInstancedIndirect(nullptr, 0); }), slots::kDrawInstancedIndirect);
+    EXPECT_EQ(SlotOf([](auto* c) { c->OMSetRenderTargets(0, nullptr, nullptr); }), slots::kOMSetRenderTargets);
+    EXPECT_EQ(SlotOf([](auto* c) {
+                  c->OMSetRenderTargetsAndUnorderedAccessViews(0, nullptr, nullptr, 0, 0, nullptr, nullptr);
+              }),
+              slots::kOMSetRenderTargetsAndUnorderedAccessViews);
+    EXPECT_EQ(SlotOf([](auto* c) { c->CopySubresourceRegion(nullptr, 0, 0, 0, 0, nullptr, 0, nullptr); }),
+              slots::kCopySubresourceRegion);
+    EXPECT_EQ(SlotOf([](auto* c) { c->CopyResource(nullptr, nullptr); }), slots::kCopyResource);
     EXPECT_EQ(SlotOf([](auto* c) { c->ExecuteCommandList(nullptr, FALSE); }), slots::kExecuteCommandList);
     EXPECT_EQ(SlotOf([](auto* c) { c->PSGetSamplers(0, 0, nullptr); }), slots::kPSGetSamplers);
     EXPECT_EQ(SlotOf([](auto* c) { c->ClearState(); }), slots::kClearState);

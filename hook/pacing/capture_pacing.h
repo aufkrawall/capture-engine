@@ -91,7 +91,27 @@ inline bool ShouldSkipCaptureForTargetCadenceAtUs(
     }
 }
 
-inline bool ShouldSkipCaptureForTargetCadence(SharedMemoryLayout* shm, const char* apiTag) {
+// The gate a Present-site capture paces on. Exposed so a route that captures earlier in the
+// same frame - before a third-party overlay draws into it - charges the frame it took here,
+// and that site then skips a frame which is already captured.
+inline CaptureCadenceGateState& DefaultCaptureCadenceGate() {
     static CaptureCadenceGateState s_defaultGate;
-    return ShouldSkipCaptureForTargetCadenceAtUs(shm, apiTag, PerfLogger::GetQpcUs(), s_defaultGate);
+    return s_defaultGate;
+}
+
+// Charges `gate` a frame the caller already took, without asking it for a decision. A route that
+// paces on its own gate calls this only once its capture succeeded: an attempt that failed took
+// nothing and must stay available to the site it falls back to.
+// Monotonic: the pre-overlay snapshot and the Present site can both charge this gate in the same
+// frame, and the one that charges last may hold the earlier timestamp. Only a forward move is
+// published, so a stale charge can never rewind the gate and let the next frame publish twice.
+inline void NoteCaptureCadenceFrameTaken(CaptureCadenceGateState& gate, int64_t nowUs) {
+    int64_t prev = gate.lastCaptureUs.load(std::memory_order_acquire);
+    while (nowUs > prev && !gate.lastCaptureUs.compare_exchange_weak(prev, nowUs, std::memory_order_acq_rel,
+                                                                    std::memory_order_acquire)) {
+    }
+}
+
+inline bool ShouldSkipCaptureForTargetCadence(SharedMemoryLayout* shm, const char* apiTag) {
+    return ShouldSkipCaptureForTargetCadenceAtUs(shm, apiTag, PerfLogger::GetQpcUs(), DefaultCaptureCadenceGate());
 }

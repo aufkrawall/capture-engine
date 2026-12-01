@@ -16,6 +16,12 @@ inline constexpr unsigned kDrawInstanced = 21;
 inline constexpr unsigned kDrawAuto = 38;
 inline constexpr unsigned kDrawIndexedInstancedIndirect = 39;
 inline constexpr unsigned kDrawInstancedIndirect = 40;
+// The submits a third-party overlay reaches the back buffer with, hooked while a
+// capture or screenshot excludes those overlays (dx11_pre_third_party_capture.h).
+inline constexpr unsigned kOMSetRenderTargets = 33;
+inline constexpr unsigned kOMSetRenderTargetsAndUnorderedAccessViews = 34;
+inline constexpr unsigned kCopySubresourceRegion = 46;
+inline constexpr unsigned kCopyResource = 47;
 inline constexpr unsigned kExecuteCommandList = 58;
 inline constexpr unsigned kPSGetSamplers = 75;
 inline constexpr unsigned kClearState = 110;

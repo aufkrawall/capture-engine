@@ -170,6 +170,25 @@ typedef void(STDMETHODCALLTYPE* DrawInstancedIndirect11_t)(ID3D11DeviceContext* 
 typedef void(STDMETHODCALLTYPE* ExecuteCommandList11_t)(ID3D11DeviceContext* pContext, ID3D11CommandList* pCommandList,
                                                         BOOL RestoreContextState);
 
+// Slots a third-party overlay submits through, hooked for capture exclusion only
+// (dx11_pre_third_party_capture.h).
+typedef void(STDMETHODCALLTYPE* OMSetRenderTargets11_t)(ID3D11DeviceContext* pContext, UINT NumViews,
+                                                        ID3D11RenderTargetView* const* ppRenderTargetViews,
+                                                        ID3D11DepthStencilView* pDepthStencilView);
+
+typedef void(STDMETHODCALLTYPE* OMSetRenderTargetsAndUAVs11_t)(
+    ID3D11DeviceContext* pContext, UINT NumRTVs, ID3D11RenderTargetView* const* ppRenderTargetViews,
+    ID3D11DepthStencilView* pDepthStencilView, UINT UAVStartSlot, UINT NumUAVs,
+    ID3D11UnorderedAccessView* const* ppUnorderedAccessViews, const UINT* pUAVInitialCounts);
+
+typedef void(STDMETHODCALLTYPE* CopySubresourceRegion11_t)(ID3D11DeviceContext* pContext, ID3D11Resource* pDstResource,
+                                                          UINT DstSubresource, UINT DstX, UINT DstY, UINT DstZ,
+                                                          ID3D11Resource* pSrcResource, UINT SrcSubresource,
+                                                          const D3D11_BOX* pSrcBox);
+
+typedef void(STDMETHODCALLTYPE* CopyResource11_t)(ID3D11DeviceContext* pContext, ID3D11Resource* pDstResource,
+                                                  ID3D11Resource* pSrcResource);
+
 // D3D10 CreateSamplerState hook
 typedef HRESULT(STDMETHODCALLTYPE* CreateSamplerState10_t)(ID3D10Device* pDevice,
                                                            const D3D10_SAMPLER_DESC* pSamplerDesc,
@@ -268,7 +287,7 @@ bool CaptureFrame(IDXGISwapChain* swapChain);
     // NOLINTNEXTLINE(bugprone-throwing-static-initialization) - static object default construction is non-allocating (members are trivial or empty)
 inline DX11Capture dx11_hook_g_DX11Capture;
 OverlayConfig GetActiveDX11OverlayConfig(SharedMemoryLayout* shm);
-void CaptureDX11Screenshot(IDXGISwapChain* pSwapChain, SharedMemoryLayout* shm, uint64_t requestId);
-void CaptureDX10Screenshot(IDXGISwapChain* pSwapChain, SharedMemoryLayout* shm, uint64_t requestId);
-void CaptureRequestedDX11Screenshot(IDXGISwapChain* pSwapChain, SharedMemoryLayout* shm, uint64_t requestId);
+bool CaptureDX11Screenshot(IDXGISwapChain* pSwapChain, SharedMemoryLayout* shm, uint64_t requestId);
+bool CaptureDX10Screenshot(IDXGISwapChain* pSwapChain, SharedMemoryLayout* shm, uint64_t requestId);
+bool CaptureRequestedDX11Screenshot(IDXGISwapChain* pSwapChain, SharedMemoryLayout* shm, uint64_t requestId);
 void ProcessDX11FrameWithOverlayOrdering(IDXGISwapChain* pSwapChain);

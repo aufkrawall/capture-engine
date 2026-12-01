@@ -117,6 +117,8 @@ extern ce::DeferredReleaseQueue g_DeferredRelease;
 
 #include "hook/d3d11/d3d11_af_engine.h"
 
+#include "dx11_pre_third_party_capture.h"
+
 // Raw-context forced-AF state: the engine shared with CE's context wrapper
 // (d3d11_af_engine.h). Each lives in a per-context slot (dx11_hook_af_raw.cpp) and is
 // heap-held so a dropped one can be moved out and released with no lock held.
@@ -159,7 +161,11 @@ ce::d3d11_af::CostSnapshot RawAF_SumCost(size_t* contexts);
 // Dirty pixel-sampler slots forced AF reconciled so far, both paths (per-context counts summed).
 uint64_t DX11Hook_ReconciledSamplerSlots();
 
-void InstallContextVTableHooks11(ID3D11DeviceContext* context, const char* source);
+// `captureExclusion` adds the four submit slots third-party overlay capture exclusion
+// snapshots from (dx11_pre_third_party_capture.h). Only the exclusion asks for them, so a
+// session that keeps third-party overlays leaves those slots unhooked. Answers whether the
+// context ends up dispatching through the detours, so the caller marks its chain only then.
+bool InstallContextVTableHooks11(ID3D11DeviceContext* context, const char* source, bool captureExclusion);
 // True when CE's raw hooks reach the context: it dispatches through a CE table, or CE's slot hooks exist.
 bool ContextVTableHooksActive11(ID3D11DeviceContext* context);
 HRESULT STDMETHODCALLTYPE DetourCreatePixelShader11(ID3D11Device* device, const void* shaderBytecode,
@@ -196,6 +202,22 @@ void STDMETHODCALLTYPE DetourSwapDeviceContextState11(ID3D11DeviceContext1* cont
                                                       ID3DDeviceContextState** previousState);
 void STDMETHODCALLTYPE DetourPSGetSamplers11(ID3D11DeviceContext* context, UINT startSlot, UINT numSamplers,
                                              ID3D11SamplerState** samplers);
+// Third-party overlay capture exclusion: each one snapshots the frame before the
+// overlay's own submit reaches the back buffer, then forwards
+// (dx11_pre_third_party_capture.cpp).
+void STDMETHODCALLTYPE DetourOMSetRenderTargets11(ID3D11DeviceContext* context, UINT numViews,
+                                                  ID3D11RenderTargetView* const* renderTargetViews,
+                                                  ID3D11DepthStencilView* depthStencilView);
+void STDMETHODCALLTYPE DetourOMSetRenderTargetsAndUAVs11(
+    ID3D11DeviceContext* context, UINT numViews, ID3D11RenderTargetView* const* renderTargetViews,
+    ID3D11DepthStencilView* depthStencilView, UINT uavStartSlot, UINT numUavs,
+    ID3D11UnorderedAccessView* const* unorderedAccessViews, const UINT* uavInitialCounts);
+void STDMETHODCALLTYPE DetourCopySubresourceRegion11(ID3D11DeviceContext* context, ID3D11Resource* dstResource,
+                                                     UINT dstSubresource, UINT dstX, UINT dstY, UINT dstZ,
+                                                     ID3D11Resource* srcResource, UINT srcSubresource,
+                                                     const D3D11_BOX* srcBox);
+void STDMETHODCALLTYPE DetourCopyResource11(ID3D11DeviceContext* context, ID3D11Resource* dstResource,
+                                            ID3D11Resource* srcResource);
 
 // Pinned runtime entry used by the supplemental detour and the discovery probe.
 // The primary IAT wrapper's own forward target is resolved by IATHook.
@@ -386,7 +408,7 @@ static bool InstallContextVTableHookSlot11(void** vtable, UINT index, LPVOID det
                          name, status, index, source ? source : "unknown", current, capturedOriginal, *slot);
     }
     return false;
-}void InstallContextVTableHooks11(ID3D11DeviceContext* context, const char* source);
+}bool InstallContextVTableHooks11(ID3D11DeviceContext* context, const char* source, bool captureExclusion);
 
 // Helper to install vtable hooks
 void InstallVTableHooks(ID3D11Device* pDevice, ID3D11DeviceContext* pContext, IDXGISwapChain* pSwapChain);

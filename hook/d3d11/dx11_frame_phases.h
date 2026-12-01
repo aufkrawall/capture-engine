@@ -7,6 +7,8 @@
 
 #include <cstdint>
 
+#include "hook/metrics/perf_logger.h"
+
 struct DX11FramePhases {
     int32_t overlayUs = 0;     // CPU: CE's overlay draw
     int32_t captureUs = 0;     // CPU: the recording's frame copy and any screenshot
@@ -15,3 +17,28 @@ struct DX11FramePhases {
 
 // The phases of the last DX11 frame this thread processed; reading resets them.
 DX11FramePhases TakeDX11FramePhases();
+
+// Drops the phases a frame left behind that no row took. A capture this present already took
+// ahead of its row survives it (DX11FramePhasesAddCaptureUs).
+void DiscardStaleDX11FramePhases();
+
+// Adds the CPU time a pre-overlay capture spent before the present site opened the frame's
+// phases: the third-party overlay exclusion snapshots the frame at the overlay's first submit,
+// which runs ahead of that site. Held until the frame's row takes its phases, so it carries it.
+void DX11FramePhasesAddCaptureUs(int64_t elapsedUs);
+
+// Times one such snapshot for the perf CSV; no clock is read while the CSV is off.
+class DX11PreOverlayCaptureTimer {
+public:
+    DX11PreOverlayCaptureTimer() : startUs_(PerfLogger::Get().IsEnabled() ? PerfLogger::GetQpcUs() : 0) {}
+    ~DX11PreOverlayCaptureTimer() {
+        if (startUs_ != 0) {
+            DX11FramePhasesAddCaptureUs(PerfLogger::GetQpcUs() - startUs_);
+        }
+    }
+    DX11PreOverlayCaptureTimer(const DX11PreOverlayCaptureTimer&) = delete;
+    DX11PreOverlayCaptureTimer& operator=(const DX11PreOverlayCaptureTimer&) = delete;
+
+private:
+    int64_t startUs_ = 0;
+};

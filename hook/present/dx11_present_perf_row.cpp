@@ -65,7 +65,7 @@ DX11PresentPerfRow::DX11PresentPerfRow(bool enabled, const char* api, const char
         return;
     }
     // Phases a frame left behind that no row took belong to no present of this row.
-    (void)TakeDX11FramePhases();
+    DiscardStaleDX11FramePhases();
 }
 
 DX11PresentPerfRow::~DX11PresentPerfRow() {

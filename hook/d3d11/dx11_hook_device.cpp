@@ -55,6 +55,11 @@ void DX11_UpdatePerformanceMetrics(int64_t qpcUs) {
 }
 
 void CleanupDX11Resources(bool releaseDeviceContext) {
+    // First: the pre-overlay detours must stop reading a target whose resources are
+    // about to go away (dx11_pre_third_party_capture.h). The next Present re-arms
+    // them for the new chain, which also re-ensures the context hooks after a resize.
+    ce::dx11_pre_third_party::ClearActiveSwapChain();
+
     ReleaseTrackedShaderResources11();
     ReleaseDX11SharpenResources(releaseDeviceContext);
     ce::dx11_overlay_gpu::Release(releaseDeviceContext);
