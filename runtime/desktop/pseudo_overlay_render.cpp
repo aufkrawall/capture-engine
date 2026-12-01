@@ -558,8 +558,11 @@ void PseudoOverlay::UpdateOverlay() {
     // A replay save runs in the background while buffering continues, so it is progress rather
     // than a result and has no entry in the shared completion table.
     const bool showReplaySaving = textKind == ce::pseudo_overlay::OverlayTextKind::ReplaySaving;
-    const bool showReplayResult = IsReplayTextKind(textKind) && !showReplaySaving;
-    const auto completion = ce::output_completion::DescribeOutputCompletion(ToOutputCompletionNotification(textKind));
+    // A replay result is whichever text the shared table names as replay feedback, so the set
+    // of replay texts is defined in one place (common/capture/output_completion_notification.h).
+    const OverlayNotificationType completionType = ToOutputCompletionNotification(textKind);
+    const bool showReplayResult = ce::output_completion::IsReplayNotification(static_cast<uint32_t>(completionType));
+    const auto completion = ce::output_completion::DescribeOutputCompletion(completionType);
     const char* msg = showStarting ? ce::recording_indicator::GetStartingText(recordingState)
                        : showScreenshot ? (screenshotSucceeded ? "Screenshot saved!" : "Screenshot failed!")
                        : showRecordingFinalizing ? "Finalizing recording..."

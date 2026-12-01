@@ -117,20 +117,32 @@ inline bool AllowsReplayNotification(ce::recording_indicator::State state) {
 
 // The single rule every overlay applies to a shared-memory notification. The in-game overlay
 // and the controller pseudo overlay both call this, so a notification can never be shown by
-// one surface and dropped by the other.
+// one surface and dropped by the other. Both overloads agree on every verdict, including
+// "nothing to draw" for None and for a value this build does not know.
 //
 // - Replay feedback follows AllowsReplayNotification.
-// - Screenshots and anything that is not a recording/stream completion are never held back.
+// - Screenshots are feedback on the user's own action and are never held back.
 // - Finalization feedback (in progress or finished) is idle-only: it must not cover a newer
 //   recording, which is why it cannot appear during a buffering or recording state.
 inline bool AllowsOverlayNotification(ce::recording_indicator::State state, OverlayNotificationType type) {
+    switch (type) {
+        case OverlayNotificationType::ScreenshotSaved:
+        case OverlayNotificationType::ScreenshotFailed:
+            return true;
+        case OverlayNotificationType::None:
+            return false;
+        default:
+            break;
+    }
     if (ce::output_completion::IsReplayNotification(static_cast<uint32_t>(type))) {
         return AllowsReplayNotification(state);
     }
-    if (!ce::output_completion::IsRecordingFinalizationNotification(static_cast<uint32_t>(type))) {
-        return true;
+    if (ce::output_completion::IsRecordingFinalizationNotification(static_cast<uint32_t>(type))) {
+        return state == ce::recording_indicator::State::Idle;
     }
-    return state == ce::recording_indicator::State::Idle;
+    // A newer producer's notification: drawing a text this build cannot name would be worse
+    // than showing nothing.
+    return false;
 }
 
 // The same rule for the pseudo overlay's own vocabulary, which has no separate "other" kind:

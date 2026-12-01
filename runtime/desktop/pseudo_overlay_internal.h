@@ -248,25 +248,6 @@ inline HWND GetMainWindowForProcess(DWORD pid) {
     return search.hwnd;
 }
 
-// Replay clip feedback is the only group a running replay buffer may show (see
-// ce::pseudo_overlay::IsReplayNotificationKind): its wording and warning color come from the
-// same table the in-game overlay draws, so both overlays say the same thing.
-inline bool IsReplayTextKind(ce::pseudo_overlay::OverlayTextKind kind) {
-    using Kind = ce::pseudo_overlay::OverlayTextKind;
-    switch (kind) {
-        case Kind::ReplaySaving:
-        case Kind::ReplaySaved:
-        case Kind::ReplaySavedDegraded:
-        case Kind::ReplaySavedAudioDegraded:
-        case Kind::ReplaySavedAudioVideoDegraded:
-        case Kind::ReplayFailed:
-        case Kind::ReplayBufferInactive:
-            return true;
-        default:
-            return false;
-    }
-}
-
 inline bool ShouldOverlayBeVisible(const PseudoOverlayConfig& config, ce::recording_indicator::State recordingState,
                              bool warnVisible,
                              ULONGLONG overloadWarnUntil, ULONGLONG screenshotNotifyUntil,

@@ -208,9 +208,14 @@ TEST(ReplayOverlayPolicyTest, WidthListCoversEveryDescribedReplayCompletion) {
         if (oc::IsReplayNotification(static_cast<uint32_t>(candidate))) {
             ++listedReplay;
         }
+        // "Saving replay..." is progress text the overlays draw themselves, so it must not be
+        // reserved as a completion: it would widen the panel for a state it never reaches.
+        EXPECT_NE(candidate, OverlayNotificationType::ReplaySaving);
     }
     EXPECT_EQ(described, std::size(oc::kOutputCompletionNotificationTypes));
-    EXPECT_EQ(listedReplay, std::size(kReplayNotificationTypes));
+    // Every replay type except ReplaySaving is a completion with a reserved width.
+    EXPECT_EQ(listedReplay, std::size(kReplayNotificationTypes) - 1);
+    EXPECT_EQ(listedReplay, 6U);
 }
 
 // ---- Shared notification gate (both overlays call this) ----
@@ -264,6 +269,19 @@ TEST(ReplayOverlayPolicyTest, ScreenshotFeedbackIsNeverHeldBack) {
                                   State::StartingReplay, State::ReplayBuffering}) {
             EXPECT_TRUE(Allows(value, state)) << value << " state " << static_cast<int>(state);
         }
+    }
+}
+
+// "Nothing to draw" is one verdict for both vocabularies, and a notification a newer producer
+// invented is not something this build can name on screen.
+TEST(ReplayOverlayPolicyTest, NoneAndUnknownTypesAreRefusedByBothOverloads) {
+    const auto unknown = static_cast<OverlayNotificationType>(kLastNotificationType + 1);
+    for (const State state : {State::Idle, State::StartingVideo, State::RecordingVideo, State::StartingReplay,
+                              State::ReplayBuffering}) {
+        EXPECT_FALSE(pov::AllowsOverlayNotification(state, OverlayNotificationType::None)) << static_cast<int>(state);
+        EXPECT_FALSE(pov::AllowsOverlayNotification(state, pov::RecordingNotificationKind::None))
+            << static_cast<int>(state);
+        EXPECT_FALSE(pov::AllowsOverlayNotification(state, unknown)) << static_cast<int>(state);
     }
 }
 
