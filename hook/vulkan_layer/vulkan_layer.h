@@ -131,6 +131,7 @@ struct DeviceDispatch {
     PFN_vkEndCommandBuffer fp_vkEndCommandBuffer = nullptr;
     PFN_vkResetCommandBuffer fp_vkResetCommandBuffer = nullptr;
     PFN_vkCmdBeginRenderPass fp_vkCmdBeginRenderPass = nullptr;
+    PFN_vkCmdBeginRendering fp_vkCmdBeginRendering = nullptr;
     PFN_vkCmdEndRenderPass fp_vkCmdEndRenderPass = nullptr;
     PFN_vkCmdBindPipeline fp_vkCmdBindPipeline = nullptr;
     PFN_vkCmdDraw fp_vkCmdDraw = nullptr;
@@ -263,6 +264,12 @@ struct SwapchainData {
     // burst. Keep a swapchain-local virtual/display-correlated recording clock;
     // the planning mutex is always acquired with try_lock on the Present path.
     VulkanFinalOutputCaptureState finalOutputCapture;
+    // A generated output whose pre-third-party capture already consumed the
+    // virtual ordinal. The overlay's submit for a frame runs BEFORE that frame's
+    // present, so whoever plans the output first owns its timestamp; the present
+    // consumes this flag and leaves the clock alone instead of advancing it a
+    // second time for the same output.
+    std::atomic<bool> preOverlayFinalOutputPlanned{false};
     // `backbuffer_count` queue-depth pacing (vulkan_queue_depth_pacing.cpp). Only the present path
     // touches these, and vkQueuePresentKHR is externally synchronized per swapchain.
     ce::vulkan_queue_depth_pacing::SwapchainState queueDepth;
@@ -280,6 +287,16 @@ public:
     void RegisterDevice(VkDevice device, DeviceDispatch* dispatch);
     void UnregisterDevice(VkDevice device);
     DeviceDispatch* GetDeviceDispatch(VkDevice device);
+    // A VkCommandBuffer is a dispatchable handle the loader stamps with the same
+    // dispatch key it stamps onto its device, so the key answers for the buffer
+    // with no per-buffer table that could saturate.
+    DeviceDispatch* GetDispatchForCommandBuffer(VkCommandBuffer commandBuffer);
+    // The device a command buffer was allocated on, recorded by CE's own
+    // vkAllocateCommandBuffers hook. A layer above CE that wraps VkCommandBuffer
+    // hides the loader's dispatch key, and this is the exact answer that survives
+    // it - fixed capacity, because this runs at pool creation and never per frame.
+    void RegisterCommandBufferOwner(VkCommandBuffer commandBuffer, VkDevice device);
+    void UnregisterCommandBufferOwner(VkCommandBuffer commandBuffer);
 
     void RegisterQueue(VkQueue queue, VkDevice device, uint32_t familyIndex);
     void UnregisterQueue(VkQueue queue) {
@@ -463,6 +480,15 @@ private:
     // chain returned from vkGetDeviceQueue. So the key is recorded per device
     // and consulted at lookup time, never captured from a fresh queue handle.
     std::unordered_map<const void*, VkDevice> m_DevicesByDispatchKey;
+    // Which device allocated a command buffer, for the buffers whose loader key a
+    // layer above CE replaced. Only consulted when the key lookup misses, and only
+    // written at allocation, so the recording path keeps its cost.
+    struct CommandBufferOwner {
+        VkCommandBuffer commandBuffer = VK_NULL_HANDLE;
+        VkDevice device = VK_NULL_HANDLE;
+    };
+    static constexpr uint32_t kMaxCommandBufferOwners = 256;
+    CommandBufferOwner m_CommandBufferOwners[kMaxCommandBufferOwners] = {};
     std::unordered_map<VkDevice, uint32_t> m_DeviceLastSubmitThreadIds;
     std::unordered_map<VkDevice, uint64_t> m_DeviceLastSubmitTicks;
     std::unordered_map<VkQueue, uint32_t> m_QueueLastSubmitThreadIds;
@@ -553,6 +579,36 @@ VKAPI_ATTR VkResult VKAPI_CALL Capture_vkAcquireNextImage2KHR(VkDevice device,
 VKAPI_ATTR VkResult VKAPI_CALL Capture_vkQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR* pPresentInfo);
 VKAPI_ATTR VkResult VKAPI_CALL Capture_vkCreateSampler(VkDevice device, const VkSamplerCreateInfo* pCreateInfo,
                                                        const VkAllocationCallbacks* pAllocator, VkSampler* pSampler);
+
+// vulkan_pre_third_party_capture_targets.cpp - names the swapchain image a
+// submit is drawing into, so a capture taken below a third-party overlay reads
+// the frame that overlay was about to draw over.
+VKAPI_ATTR VkResult VKAPI_CALL Capture_vkCreateImageView(VkDevice device,
+                                                        const VkImageViewCreateInfo* pCreateInfo,
+                                                        const VkAllocationCallbacks* pAllocator,
+                                                        VkImageView* pView);
+VKAPI_ATTR void VKAPI_CALL Capture_vkDestroyImageView(VkDevice device, VkImageView view,
+                                                      const VkAllocationCallbacks* pAllocator);
+VKAPI_ATTR VkResult VKAPI_CALL Capture_vkCreateFramebuffer(VkDevice device,
+                                                          const VkFramebufferCreateInfo* pCreateInfo,
+                                                          const VkAllocationCallbacks* pAllocator,
+                                                          VkFramebuffer* pFramebuffer);
+VKAPI_ATTR void VKAPI_CALL Capture_vkDestroyFramebuffer(VkDevice device, VkFramebuffer framebuffer,
+                                                        const VkAllocationCallbacks* pAllocator);
+VKAPI_ATTR VkResult VKAPI_CALL Capture_vkAllocateCommandBuffers(
+    VkDevice device, const VkCommandBufferAllocateInfo* pAllocateInfo, VkCommandBuffer* pCommandBuffers);
+VKAPI_ATTR void VKAPI_CALL Capture_vkFreeCommandBuffers(VkDevice device, VkCommandPool commandPool,
+                                                        uint32_t commandBufferCount,
+                                                        const VkCommandBuffer* pCommandBuffers);
+VKAPI_ATTR VkResult VKAPI_CALL Capture_vkBeginCommandBuffer(VkCommandBuffer commandBuffer,
+                                                            const VkCommandBufferBeginInfo* pBeginInfo);
+VKAPI_ATTR VkResult VKAPI_CALL Capture_vkResetCommandBuffer(VkCommandBuffer commandBuffer,
+                                                            VkCommandBufferResetFlags flags);
+VKAPI_ATTR void VKAPI_CALL Capture_vkCmdBeginRenderPass(VkCommandBuffer commandBuffer,
+                                                        const VkRenderPassBeginInfo* pRenderPassBegin,
+                                                        VkSubpassContents contents);
+VKAPI_ATTR void VKAPI_CALL Capture_vkCmdBeginRendering(VkCommandBuffer commandBuffer,
+                                                       const VkRenderingInfo* pRenderingInfo);
 VKAPI_ATTR VkResult VKAPI_CALL Capture_vkSetLatencySleepModeNV(
     VkDevice device, VkSwapchainKHR swapchain, const VkLatencySleepModeInfoNV* pSleepModeInfo);
 VKAPI_ATTR VkResult VKAPI_CALL Capture_vkLatencySleepNV(VkDevice device, VkSwapchainKHR swapchain,
@@ -601,10 +657,15 @@ bool CaptureFrame(VkDevice device, VkSwapchainKHR swapchain, VkQueue queue, VkIm
                   uint32_t waitSemaphoreCount, VkSemaphore* signaledSemaphore,
                   bool* captureStateMissing, const FrameCaptureMetadata* metadata = nullptr);
 
+// Reads the presentable image back. Waits on `waitSemaphores` and, when
+// `signalSemaphore` is not VK_NULL_HANDLE, signals it so a capture that ran
+// before a third-party overlay drew can hand the wait chain to that overlay's
+// own submit instead of consuming its binary semaphores twice.
 bool TakeVulkanScreenshot(struct DeviceDispatch* disp, VkDevice device, VkQueue queue, VkImage srcImage, uint32_t width,
                           uint32_t height, VkFormat format, VkColorSpaceKHR colorSpace,
                           const VkSemaphore* waitSemaphores,
-                          uint32_t waitSemaphoreCount, SharedMemoryLayout* sharedMemory, uint64_t requestId);
+                          uint32_t waitSemaphoreCount, SharedMemoryLayout* sharedMemory, uint64_t requestId,
+                          VkSemaphore signalSemaphore = VK_NULL_HANDLE);
 
 // Overlay submission queue ownership (layer_overlay_queue.cpp). The overlay is
 // a render pass, so it needs a graphics-capable queue even when the game

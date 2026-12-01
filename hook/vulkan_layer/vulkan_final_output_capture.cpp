@@ -2,6 +2,7 @@
 
 #include "hook/pacing/capture_pacing.h"
 #include "layer_main.h"
+#include "vulkan_layer_internal.h"
 
 namespace {
 
@@ -27,6 +28,49 @@ int64_t QpcDeltaToUs(int64_t deltaQpc, int64_t qpcFrequency) {
 }
 
 }  // namespace
+
+ce::dlss_fg_publication::Snapshot ReadSharedFinalOutputPublication(SharedMemoryLayout* sharedMemory) {
+    if (!sharedMemory)
+        return {};
+    const uint64_t claim = sharedMemory->runtimeState.vulkanLayerClaim.load(std::memory_order_acquire);
+    const ce::dlss_fg_publication::Snapshot snapshot =
+        sharedMemory->dlssState.ReadFGStateForProcess(GetCurrentProcessId(), claim);
+    // The claim is what decides ownership, so a host that republished it while the
+    // state was being read leaves nothing this process may act on.
+    if (sharedMemory->runtimeState.vulkanLayerClaim.load(std::memory_order_acquire) != claim)
+        return {};
+    return snapshot;
+}
+
+float ObservedFinalOutputFps(VkDevice queueDevice, int finalOutputMultiplier) {
+    if (auto* metrics = GetOverlayPerformanceMetrics(queueDevice)) {
+        const float presentationFps = metrics->GetCurrentFPS();
+        if (presentationFps >= 10.0f && presentationFps <= 1000.0f)
+            return presentationFps;
+    }
+    const float detectedOutputFps = g_FGCompat.GetOutputFPS();
+    if (detectedOutputFps >= 10.0f && detectedOutputFps <= 1000.0f)
+        return detectedOutputFps;
+    return 60.0f * static_cast<float>((std::min)((std::max)(finalOutputMultiplier, 2), 4));
+}
+
+void LogCapturedFinalOutput(const VulkanFinalOutputCaptureState& state, const FrameCaptureMetadata& metadata,
+                            const VulkanFinalOutputCapturePlan& plan, float outputFps, int multiplier) {
+    static std::atomic<uint64_t> s_captureCount{0};
+    const uint64_t captureCount = s_captureCount.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (captureCount > 10 && (captureCount % 600) != 0)
+        return;
+    LayerLog(
+        "Vulkan Layer: captured generated final output #%llu "
+        "(timestamp=%lld displaySequence=%llu/%u skipped=%u outputFps=%.1f multiplier=%d "
+        "virtualLeadUs=%lld sourceExpiry=%llu leadClamps=%llu causalAnchors=%llu)",
+        static_cast<unsigned long long>(captureCount), static_cast<long long>(metadata.timestampQpc),
+        static_cast<unsigned long long>(metadata.displayTimingSequence), metadata.displayTimingGeneration,
+        plan.skippedOutputs, outputFps, multiplier, static_cast<long long>(plan.virtualLeadUs),
+        static_cast<unsigned long long>(state.timeline.sourceGroupExpiryCount.load(std::memory_order_relaxed)),
+        static_cast<unsigned long long>(state.timeline.virtualLeadClampCount.load(std::memory_order_relaxed)),
+        static_cast<unsigned long long>(state.timeline.causalAnchorCount.load(std::memory_order_relaxed)));
+}
 
 VulkanFinalOutputCapturePlan PlanVulkanFinalOutputCapture(VulkanFinalOutputCaptureState& state,
                                                           SharedMemoryLayout* sharedMemory,
@@ -71,6 +115,7 @@ VulkanFinalOutputCapturePlan PlanVulkanFinalOutputCapture(VulkanFinalOutputCaptu
     plan.metadata.timestampQpc = ce::capture_policy::NextFinalOutputTimestampQpc(
         state.timeline, callbackQpc, qpcFrequency, observedOutputFps,
         meteredBatchOutput);
+    plan.consumedOrdinal = true;
     plan.virtualLeadUs = QpcDeltaToUs(plan.metadata.timestampQpc - callbackQpc, qpcFrequency);
     plan.metadata.captureFlags = SHARED_FRAME_CAPTURE_FINAL_PRESENTED_OUTPUT;
     if (sharedMemory) {

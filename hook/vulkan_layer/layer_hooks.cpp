@@ -5,6 +5,7 @@
  */
 
 #include <cstring>
+#include <intrin.h>
 #include <vector>
 #include "hook/pacing/fps_limiter.h"
 #include "layer_main.h"
@@ -63,6 +64,14 @@ inline void NotePresentTopologyDependencies2(VkQueue queue, uint32_t submitCount
 // vkQueueSubmit - wrapper to track submissions
 VkResult VKAPI_CALL Capture_vkQueueSubmit(VkQueue queue, uint32_t submitCount, const VkSubmitInfo* pSubmits,
                                           VkFence fence) {
+    // Below a third-party overlay layer, its own vkQueueSubmit arrives here
+    // before this queue's vkQueuePresentKHR does. The clean capture it can chain
+    // has to be planned before that submit is forwarded; while no exclusion is
+    // configured this is one relaxed load.
+    ce::vulkan_pre_third_party::SubmitRewrite preOverlay;
+    ce::vulkan_pre_third_party::PrepareSubmit(queue, submitCount, pSubmits, _ReturnAddress(), &preOverlay);
+    const VkSubmitInfo* forwardedSubmits = preOverlay.pSubmits ? preOverlay.pSubmits : pSubmits;
+
     // Use TLS caching for performance
     if (queue == tls_LastQueue && tls_LastDispatch) {
         if (!g_LayerState.whitelisted.load(std::memory_order_acquire))
@@ -74,7 +83,7 @@ VkResult VKAPI_CALL Capture_vkQueueSubmit(VkQueue queue, uint32_t submitCount, c
         const bool paceProducer = prerenderLimit >= 0.0f &&
                                   VulkanLayerState::Get().IsPrerenderProducerSubmit(queue, submitCount, pSubmits);
         ScopedBorrowedQueueSubmission submissionGuard(queue);
-        const VkResult result = tls_LastDispatch->fp_vkQueueSubmit(queue, submitCount, pSubmits, fence);
+        const VkResult result = tls_LastDispatch->fp_vkQueueSubmit(queue, submitCount, forwardedSubmits, fence);
         if (result == VK_SUCCESS && paceProducer) {
             ApplyPrerenderLimitVulkan(VulkanLayerState::Get().GetVkDeviceFromQueue(queue), queue, prerenderLimit,
                                       true);
@@ -103,7 +112,7 @@ VkResult VKAPI_CALL Capture_vkQueueSubmit(VkQueue queue, uint32_t submitCount, c
     const bool paceProducer = prerenderLimit >= 0.0f &&
                               VulkanLayerState::Get().IsPrerenderProducerSubmit(queue, submitCount, pSubmits);
     ScopedBorrowedQueueSubmission submissionGuard(queue);
-    const VkResult result = disp->fp_vkQueueSubmit(queue, submitCount, pSubmits, fence);
+    const VkResult result = disp->fp_vkQueueSubmit(queue, submitCount, forwardedSubmits, fence);
     if (result == VK_SUCCESS && paceProducer) {
         ApplyPrerenderLimitVulkan(VulkanLayerState::Get().GetVkDeviceFromQueue(queue), queue, prerenderLimit, true);
     }
@@ -113,6 +122,10 @@ VkResult VKAPI_CALL Capture_vkQueueSubmit(VkQueue queue, uint32_t submitCount, c
 // vkQueueSubmit2 - Vulkan 1.3 version
 VkResult VKAPI_CALL Capture_vkQueueSubmit2(VkQueue queue, uint32_t submitCount, const VkSubmitInfo2* pSubmits,
                                            VkFence fence) {
+    ce::vulkan_pre_third_party::SubmitRewrite preOverlay;
+    ce::vulkan_pre_third_party::PrepareSubmit2(queue, submitCount, pSubmits, _ReturnAddress(), &preOverlay);
+    const VkSubmitInfo2* forwardedSubmits = preOverlay.pSubmits2 ? preOverlay.pSubmits2 : pSubmits;
+
     // Use TLS caching for performance
     if (queue == tls_LastQueue && tls_LastDispatch) {
         if (!g_LayerState.whitelisted.load(std::memory_order_acquire))
@@ -124,7 +137,7 @@ VkResult VKAPI_CALL Capture_vkQueueSubmit2(VkQueue queue, uint32_t submitCount, 
         const bool paceProducer = prerenderLimit >= 0.0f &&
                                   VulkanLayerState::Get().IsPrerenderProducerSubmit2(queue, submitCount, pSubmits);
         ScopedBorrowedQueueSubmission submissionGuard(queue);
-        const VkResult result = tls_LastDispatch->fp_vkQueueSubmit2(queue, submitCount, pSubmits, fence);
+        const VkResult result = tls_LastDispatch->fp_vkQueueSubmit2(queue, submitCount, forwardedSubmits, fence);
         if (result == VK_SUCCESS && paceProducer) {
             ApplyPrerenderLimitVulkan(VulkanLayerState::Get().GetVkDeviceFromQueue(queue), queue, prerenderLimit,
                                       true);
@@ -153,7 +166,7 @@ VkResult VKAPI_CALL Capture_vkQueueSubmit2(VkQueue queue, uint32_t submitCount, 
     const bool paceProducer = prerenderLimit >= 0.0f &&
                               VulkanLayerState::Get().IsPrerenderProducerSubmit2(queue, submitCount, pSubmits);
     ScopedBorrowedQueueSubmission submissionGuard(queue);
-    const VkResult result = disp->fp_vkQueueSubmit2(queue, submitCount, pSubmits, fence);
+    const VkResult result = disp->fp_vkQueueSubmit2(queue, submitCount, forwardedSubmits, fence);
     if (result == VK_SUCCESS && paceProducer) {
         ApplyPrerenderLimitVulkan(VulkanLayerState::Get().GetVkDeviceFromQueue(queue), queue, prerenderLimit, true);
     }
@@ -163,6 +176,10 @@ VkResult VKAPI_CALL Capture_vkQueueSubmit2(VkQueue queue, uint32_t submitCount, 
 // vkQueueSubmit2KHR - extension version
 VkResult VKAPI_CALL Capture_vkQueueSubmit2KHR(VkQueue queue, uint32_t submitCount, const VkSubmitInfo2* pSubmits,
                                               VkFence fence) {
+    ce::vulkan_pre_third_party::SubmitRewrite preOverlay;
+    ce::vulkan_pre_third_party::PrepareSubmit2(queue, submitCount, pSubmits, _ReturnAddress(), &preOverlay);
+    const VkSubmitInfo2* forwardedSubmits = preOverlay.pSubmits2 ? preOverlay.pSubmits2 : pSubmits;
+
     if (queue == tls_LastQueue && tls_LastDispatch) {
         if (!g_LayerState.whitelisted.load(std::memory_order_acquire))
             return tls_LastDispatch->fp_vkQueueSubmit2KHR(queue, submitCount, pSubmits, fence);
@@ -172,7 +189,7 @@ VkResult VKAPI_CALL Capture_vkQueueSubmit2KHR(VkQueue queue, uint32_t submitCoun
         const bool paceProducer = prerenderLimit >= 0.0f &&
                                   VulkanLayerState::Get().IsPrerenderProducerSubmit2(queue, submitCount, pSubmits);
         ScopedBorrowedQueueSubmission submissionGuard(queue);
-        const VkResult result = tls_LastDispatch->fp_vkQueueSubmit2KHR(queue, submitCount, pSubmits, fence);
+        const VkResult result = tls_LastDispatch->fp_vkQueueSubmit2KHR(queue, submitCount, forwardedSubmits, fence);
         if (result == VK_SUCCESS && paceProducer) {
             ApplyPrerenderLimitVulkan(VulkanLayerState::Get().GetVkDeviceFromQueue(queue), queue, prerenderLimit,
                                       true);
@@ -198,7 +215,7 @@ VkResult VKAPI_CALL Capture_vkQueueSubmit2KHR(VkQueue queue, uint32_t submitCoun
     const bool paceProducer = prerenderLimit >= 0.0f &&
                               VulkanLayerState::Get().IsPrerenderProducerSubmit2(queue, submitCount, pSubmits);
     ScopedBorrowedQueueSubmission submissionGuard(queue);
-    const VkResult result = disp->fp_vkQueueSubmit2KHR(queue, submitCount, pSubmits, fence);
+    const VkResult result = disp->fp_vkQueueSubmit2KHR(queue, submitCount, forwardedSubmits, fence);
     if (result == VK_SUCCESS && paceProducer) {
         ApplyPrerenderLimitVulkan(VulkanLayerState::Get().GetVkDeviceFromQueue(queue), queue, prerenderLimit, true);
     }

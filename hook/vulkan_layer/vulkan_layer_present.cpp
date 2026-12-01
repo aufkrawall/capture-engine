@@ -10,6 +10,12 @@
 VKAPI_ATTR VkResult VKAPI_CALL Capture_vkQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR* pPresentInfo) {
     DeviceDispatch* disp = VulkanLayerState::Get().GetDeviceFromQueue(queue);
     if (!g_LayerState.whitelisted.load(std::memory_order_acquire)) {
+        // A present ends an acquisition whether or not this process is eligible for
+        // capture: the image went to the WSI. Left in the acquire FIFO, the
+        // acquisitions an alt-tabbed application keeps making pile up, and the first
+        // overlay submit after the resume resolves one that was presented minutes
+        // ago. Still lock-free while nothing is in flight.
+        ce::vulkan_pre_third_party::NotePresentedWithoutCapture(pPresentInfo);
         return (disp && disp->fp_vkQueuePresentKHR) ? disp->fp_vkQueuePresentKHR(queue, pPresentInfo)
                                                    : VK_ERROR_INITIALIZATION_FAILED;
     }
@@ -145,11 +151,7 @@ VKAPI_ATTR VkResult VKAPI_CALL Capture_vkQueuePresentKHR(VkQueue queue, const Vk
     // therefore the overlay, stayed frozen on the factor the game started with.
     const uint64_t vulkanClaim =
         shm ? shm->runtimeState.vulkanLayerClaim.load(std::memory_order_acquire) : 0;
-    ce::dlss_fg_publication::Snapshot sharedDLSSFG =
-        shm ? shm->dlssState.ReadFGStateForProcess(GetCurrentProcessId(), vulkanClaim)
-            : ce::dlss_fg_publication::Snapshot{};
-    if (shm && shm->runtimeState.vulkanLayerClaim.load(std::memory_order_acquire) != vulkanClaim)
-        sharedDLSSFG = {};
+    const ce::dlss_fg_publication::Snapshot sharedDLSSFG = ReadSharedFinalOutputPublication(shm);
     const bool sharedDLSSFGActive = sharedDLSSFG.active;
     const int sharedDLSSFGMultiplier = sharedDLSSFG.multiplier;
     if (shm) {
@@ -247,22 +249,16 @@ VKAPI_ATTR VkResult VKAPI_CALL Capture_vkQueuePresentKHR(VkQueue queue, const Vk
         sd && ce::capture_policy::ConsumeFinalOutputMeteredBatchPresent(
                   sd->finalOutputMeteredPresentsRemaining, newMeteredBatchSize);
     const bool finalGeneratedOutput = sharedDLSSFGActive || meteredBatchOutput;
+    // The overlay's submit runs before this present, so a generated output whose
+    // frame it already captured had its virtual ordinal spent there. Consumed
+    // unconditionally: a stale flag must never suppress a later output's plan.
+    const bool preOverlayFinalOutputPlanned =
+        sd && sd->preOverlayFinalOutputPlanned.exchange(false, std::memory_order_acq_rel);
     const int meteredBatchMultiplier =
         sd ? static_cast<int>(sd->finalOutputMeteredBatchSize.load(std::memory_order_acquire)) : 0;
     const int finalOutputMultiplier = std::clamp(
         sharedDLSSFGActive ? sharedDLSSFGMultiplier : meteredBatchMultiplier,
         2, 4);
-    auto getObservedFinalOutputFps = [&]() {
-        if (auto* metrics = GetOverlayPerformanceMetrics(queueDevice)) {
-            const float presentationFps = metrics->GetCurrentFPS();
-            if (presentationFps >= 10.0f && presentationFps <= 1000.0f)
-                return presentationFps;
-        }
-        const float detectedOutputFps = g_FGCompat.GetOutputFPS();
-        if (detectedOutputFps >= 10.0f && detectedOutputFps <= 1000.0f)
-            return detectedOutputFps;
-        return 60.0f * static_cast<float>(finalOutputMultiplier);
-    };
 
     // Preserve NVIDIA's generated-frame spacing signal. Native relative timing
     // adds the display-rate ceiling later without unlinking application-owned
@@ -340,6 +336,8 @@ VKAPI_ATTR VkResult VKAPI_CALL Capture_vkQueuePresentKHR(VkQueue queue, const Vk
             OverlayConfig overlayCfg{};
             overlayCfg.captureIncludeOverlay = true;
             overlayCfg.screenshotIncludeOverlay = true;
+            overlayCfg.captureIncludeThirdPartyOverlays = true;
+            overlayCfg.screenshotIncludeThirdPartyOverlays = true;
             if (shm) {
                 overlayCfg = shm->ReadOverlayConfig();
             }
@@ -347,6 +345,8 @@ VKAPI_ATTR VkResult VKAPI_CALL Capture_vkQueuePresentKHR(VkQueue queue, const Vk
             const bool captureRequested = injectCaptureRequested;
             const uint64_t screenshotRequestId = GetPendingScreenshotRequestId(shm);
             const bool screenshotRequested = screenshotRequestId != 0;
+            const ce::third_party_capture::PresentSitePlan presentSite = ce::vulkan_pre_third_party::BeginVulkanPresent(
+                shm, pPresentInfo, overlayCfg, captureRequested, screenshotRequested, screenshotRequestId);
             const bool captureAfterOverlay = captureRequested && overlayEnabled && overlayCfg.captureIncludeOverlay;
             const bool captureBeforeOverlay = captureRequested && !captureAfterOverlay;
             const bool screenshotAfterOverlay =
@@ -384,24 +384,33 @@ VKAPI_ATTR VkResult VKAPI_CALL Capture_vkQueuePresentKHR(VkQueue queue, const Vk
             auto doCapture = [&]() {
                 if (!captureRequested || !shm)
                     return;
+                // A generated output consumes its virtual ordinal even while capture
+                // is throttled or this candidate loses cadence; otherwise the next
+                // successful texture inherits an older generated output's timestamp.
+                // It is planned ONCE per output, whoever takes the pixels: a frame
+                // the pre-third-party capture already took spent its ordinal at the
+                // overlay's submit, so this present must not advance the same output's
+                // clock again.
+                const bool ownsFinalOutputPlan = finalGeneratedOutput && !preOverlayFinalOutputPlanned;
                 VulkanFinalOutputCapturePlan finalOutputPlan;
                 const FrameCaptureMetadata* captureMetadata = nullptr;
                 float finalOutputFps = 0.0f;
-                if (finalGeneratedOutput) {
-                    finalOutputFps = getObservedFinalOutputFps();
+                if (ownsFinalOutputPlan) {
+                    finalOutputFps = ObservedFinalOutputFps(queueDevice, finalOutputMultiplier);
                     finalOutputPlan = PlanVulkanFinalOutputCapture(
                         sd->finalOutputCapture, shm, finalOutputFps,
                         newMeteredBatchSize >= 2, meteredBatchOutput);
                     captureMetadata = &finalOutputPlan.metadata;
                 }
-                // A generated output consumes its virtual ordinal even
-                // while capture is throttled or this candidate loses cadence;
-                // otherwise the next successful texture inherits an older
-                // generated output's timestamp.
+                // Reached for a frame this present captures itself, and for one the
+                // pre-overlay capture settled - whose ordinal is already spent, so
+                // nothing is left to plan here.
+                if (!presentSite.runNormalVideoCapture)
+                    return;
                 if (shm->throttleCapture.load(std::memory_order_acquire)) {
                     return;
                 }
-                if (finalGeneratedOutput && !finalOutputPlan.shouldCapture) {
+                if (ownsFinalOutputPlan && !finalOutputPlan.shouldCapture) {
                     return;
                 }
                 if (!finalGeneratedOutput && ShouldSkipCaptureForTargetCadence(shm, "Vulkan")) {
@@ -439,32 +448,13 @@ VKAPI_ATTR VkResult VKAPI_CALL Capture_vkQueuePresentKHR(VkQueue queue, const Vk
                     modified = true;
                 }
                 if (captureSubmitted && captureMetadata) {
-                    static std::atomic<uint64_t> s_finalOutputCaptureCount{0};
-                    const uint64_t captureCount =
-                        s_finalOutputCaptureCount.fetch_add(1, std::memory_order_relaxed) + 1;
-                    if (captureCount <= 10 || (captureCount % 600) == 0) {
-                        LayerLog(
-                            "Vulkan Layer: captured generated final output #%llu "
-                            "(timestamp=%lld displaySequence=%llu/%u skipped=%u outputFps=%.1f multiplier=%d "
-                            "virtualLeadUs=%lld sourceExpiry=%llu leadClamps=%llu causalAnchors=%llu)",
-                            static_cast<unsigned long long>(captureCount),
-                            static_cast<long long>(captureMetadata->timestampQpc),
-                            static_cast<unsigned long long>(captureMetadata->displayTimingSequence),
-                            captureMetadata->displayTimingGeneration, finalOutputPlan.skippedOutputs,
-                            finalOutputFps, finalOutputMultiplier,
-                            static_cast<long long>(finalOutputPlan.virtualLeadUs),
-                            static_cast<unsigned long long>(sd->finalOutputCapture.timeline.sourceGroupExpiryCount.load(
-                                std::memory_order_relaxed)),
-                            static_cast<unsigned long long>(sd->finalOutputCapture.timeline.virtualLeadClampCount.load(
-                                std::memory_order_relaxed)),
-                            static_cast<unsigned long long>(sd->finalOutputCapture.timeline.causalAnchorCount.load(
-                                std::memory_order_relaxed)));
-                    }
+                    LogCapturedFinalOutput(sd->finalOutputCapture, *captureMetadata, finalOutputPlan,
+                                           finalOutputFps, finalOutputMultiplier);
                 }
             };
 
             auto doScreenshot = [&]() {
-                if (!screenshotRequested || !shm)
+                if (!screenshotRequested || !shm || !presentSite.runNormalScreenshot)
                     return;
                 bool waitsConsumed = false;
                 DeviceDispatch* vkDisp = VulkanLayerState::Get().GetDeviceDispatch(sd->device);
@@ -486,8 +476,8 @@ VKAPI_ATTR VkResult VKAPI_CALL Capture_vkQueuePresentKHR(VkQueue queue, const Vk
 
             // Before capture and before the overlay: the recording and the
             // screen both show the filtered frame, and CE's own overlay pixels
-            // are written after the filter has run so they are never sharpened.
-            {
+            // are written after the filter ran - which a clean capture already did.
+            if (presentSite.runNormalPostProcess) {
                 CostScope postProcessStage(CostStage::kPostProcess);
                 VkSemaphore sharpenDone = VK_NULL_HANDLE;
                 if (SharpenPresentedFrame(sd->device, sd->swapchain, queue, sd->images[idx], idx, sd->format,

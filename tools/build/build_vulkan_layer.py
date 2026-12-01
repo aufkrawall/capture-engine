@@ -37,6 +37,12 @@ def compile_vulkan_layer(env, clang_exe, cflags, arch):
         os.path.join(layer_dir, "vulkan_layer_capabilities.cpp"),
         os.path.join(layer_dir, "vulkan_final_output_capture.cpp"),
         os.path.join(layer_dir, "vulkan_layer_present.cpp"),
+        # Third-party overlay exclusion from injected captures: the tracker and
+        # present-site state, the vkQueueSubmit interception and semaphore
+        # chaining, and the object hooks that name the render target.
+        os.path.join(layer_dir, "vulkan_pre_third_party_capture.cpp"),
+        os.path.join(layer_dir, "vulkan_pre_third_party_capture_submit.cpp"),
+        os.path.join(layer_dir, "vulkan_pre_third_party_capture_targets.cpp"),
         os.path.join(layer_dir, "vulkan_queue_depth_pacing.cpp"),
         os.path.join(layer_dir, "vulkan_flip_metering_bridge.cpp"),
         os.path.join(layer_dir, "vulkan_layer_swapchain.cpp"),

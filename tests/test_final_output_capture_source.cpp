@@ -101,6 +101,65 @@ TEST(FinalOutputCaptureSourceTest, VulkanGeneratedPresentsUseVirtualAndScheduled
         << "intentional retained history must not feed producer throttling";
 }
 
+TEST(FinalOutputCaptureSourceTest, VulkanGeneratedOutputIsPlannedOnceWhoeverCapturesIt) {
+    const std::string present = ReadSource("hook/vulkan_layer/vulkan_layer_present.cpp");
+    const std::string submit = ReadSource("hook/vulkan_layer/vulkan_pre_third_party_capture_submit.cpp");
+    ASSERT_FALSE(present.empty());
+    ASSERT_FALSE(submit.empty());
+
+    // The overlay's submit runs BEFORE the present that owns a generated output, so
+    // the pre-third-party capture plans it - and the present must then leave that
+    // output's virtual ordinal alone instead of advancing the same clock twice.
+    EXPECT_NE(submit.find("PlanVulkanFinalOutputCapture"), std::string::npos)
+        << "the pre-overlay capture carries the generated output's metadata itself";
+    EXPECT_NE(submit.find("preOverlayFinalOutputPlanned.store"), std::string::npos);
+    const std::string captureBody =
+        FunctionBody(present, "auto doCapture = [&]()", "auto doScreenshot = [&]()");
+    ASSERT_FALSE(captureBody.empty());
+    EXPECT_NE(captureBody.find("preOverlayFinalOutputPlanned"), std::string::npos)
+        << "the present must not consume an ordinal the submit site already spent";
+    const size_t ownership = captureBody.find("const bool ownsFinalOutputPlan");
+    const size_t plan = captureBody.find("PlanVulkanFinalOutputCapture");
+    ASSERT_NE(ownership, std::string::npos);
+    ASSERT_NE(plan, std::string::npos);
+    EXPECT_LT(ownership, plan) << "ownership is decided before anything is planned";
+}
+
+TEST(FinalOutputCaptureSourceTest, VulkanIneligiblePresentStillEndsTheAcquire) {
+    const std::string present = ReadSource("hook/vulkan_layer/vulkan_layer_present.cpp");
+    ASSERT_FALSE(present.empty());
+
+    // Alt-tabbing drops capture eligibility while the application keeps acquiring
+    // and presenting. Popping the acquire FIFO only on the capturing path leaves
+    // those acquisitions in place, and the first overlay submit after the resume
+    // resolves one that was presented minutes ago.
+    const size_t notWhitelisted = present.find("if (!g_LayerState.whitelisted.load");
+    ASSERT_NE(notWhitelisted, std::string::npos);
+    const size_t forwarded = present.find("disp->fp_vkQueuePresentKHR(queue, pPresentInfo)", notWhitelisted);
+    ASSERT_NE(forwarded, std::string::npos);
+    const size_t noted = present.find("NotePresentedWithoutCapture", notWhitelisted);
+    ASSERT_NE(noted, std::string::npos) << "the ineligible present path still has to reset the acquire FIFO";
+    EXPECT_LT(noted, forwarded) << "the reset applies to this present, before it is forwarded";
+}
+
+TEST(FinalOutputCaptureSourceTest, VulkanCommandBufferResolvesWithoutItsLoaderKey) {
+    const std::string state = ReadSource("hook/vulkan_layer/vulkan_layer_state.cpp");
+    ASSERT_FALSE(state.empty());
+
+    // A layer above CE that wraps VkCommandBuffer, or an ICD that stamps its own
+    // dispatch table, leaves the loader key with nothing - and returning null there
+    // drops a vkCmdBeginRenderPass the application made correctly.
+    const size_t resolution = state.find("DeviceDispatch* VulkanLayerState::GetDispatchForCommandBuffer");
+    ASSERT_NE(resolution, std::string::npos);
+    const size_t next = state.find("void VulkanLayerState::RegisterCommandBufferOwner", resolution);
+    ASSERT_NE(next, std::string::npos);
+    const std::string body = state.substr(resolution, next - resolution);
+    EXPECT_NE(body.find("m_CommandBufferOwners"), std::string::npos)
+        << "the device CE recorded for this buffer answers exactly, on any number of devices";
+    EXPECT_NE(body.find("m_Devices.size() == 1"), std::string::npos)
+        << "and the sole registered device is the last resort, exactly like GetInstanceDispatch";
+}
+
 TEST(FinalOutputCaptureSourceTest, DX12RecordingStartsWithFreshFinalOutputClock) {
     const std::string timing = ReadSource("hook/d3d12/dx12_hook_final_output_capture.cpp");
     ASSERT_FALSE(timing.empty());

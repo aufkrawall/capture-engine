@@ -113,6 +113,13 @@ void VulkanLayerState::UnregisterDevice(VkDevice device) {
     m_DeviceLastSubmitThreadIds.erase(device);
     m_DeviceLastSubmitTicks.erase(device);
     m_DeviceLastGraphicsSubmitQueues.erase(device);
+    // A command buffer dies with its device's pools, and its handle value can come
+    // back on the next device. An owner record left behind would answer that later
+    // lookup with a destroyed chain.
+    for (auto& owner : m_CommandBufferOwners) {
+        if (owner.device == device)
+            owner = CommandBufferOwner{};
+    }
     // NOLINTNEXTLINE(bugprone-nondeterministic-pointer-iteration-order) - erase-by-value, order-independent
     for (auto keyIt = m_DevicesByDispatchKey.begin(); keyIt != m_DevicesByDispatchKey.end();) {
         keyIt = (keyIt->second == device) ? m_DevicesByDispatchKey.erase(keyIt) : std::next(keyIt);
@@ -125,6 +132,94 @@ DeviceDispatch* VulkanLayerState::GetDeviceDispatch(VkDevice device) {
     if (it != m_Devices.end())
         return it->second;
     return ResolveDispatchByKey(device);
+}
+
+// A command buffer is never registered here as a handle CE saw created: the loader
+// gives it its device's dispatch key, so the key resolves it through the same map a
+// queue uses.
+//
+// That contract is not guaranteed. A layer above CE that wraps VkCommandBuffer, or
+// an ICD that stamps its own dispatch table at offset 0, leaves the key lookup with
+// nothing - and failing the call would drop a vkBeginCommandBuffer,
+// vkCmdBeginRenderPass or vkCmdBeginRendering the application made correctly, i.e.
+// render into a target this layer then never sees. Two fallbacks answer instead,
+// most-exact first, exactly like GetInstanceDispatch:
+//
+//   1. the device CE's own vkAllocateCommandBuffers recorded for this buffer, which
+//      is exact and works with any number of devices;
+//   2. the sole registered device, which cannot be the wrong chain when it is the
+//      only one there is.
+//
+// Each step is logged once: a fallback that becomes load-bearing has to be visible
+// in the log, and a per-call line here would be the log flooding itself.
+DeviceDispatch* VulkanLayerState::GetDispatchForCommandBuffer(VkCommandBuffer commandBuffer) {
+    std::lock_guard<std::recursive_mutex> lock(m_Lock);
+    if (DeviceDispatch* resolved = ResolveDispatchByKey(commandBuffer))
+        return resolved;
+
+    static std::atomic<int> s_recordedOwnerLogCount{0};
+    static std::atomic<int> s_soleDeviceLogCount{0};
+    static std::atomic<int> s_unresolvedLogCount{0};
+
+    for (const auto& owner : m_CommandBufferOwners) {
+        if (!owner.commandBuffer || owner.commandBuffer != commandBuffer)
+            continue;
+        auto deviceIt = m_Devices.find(owner.device);
+        if (deviceIt == m_Devices.end() || !deviceIt->second)
+            break;
+        if (s_recordedOwnerLogCount.fetch_add(1, std::memory_order_relaxed) < 1) {
+            LayerLog("Vulkan Layer: command buffer %p resolved through its recorded allocation on device %p",
+                     commandBuffer, owner.device);
+        }
+        return deviceIt->second;
+    }
+
+    if (m_Devices.size() == 1) {
+        if (s_soleDeviceLogCount.fetch_add(1, std::memory_order_relaxed) < 1) {
+            LayerLog("Vulkan Layer: command buffer %p resolved through the sole registered device %p",
+                     commandBuffer, m_Devices.begin()->first);
+        }
+        return m_Devices.begin()->second;
+    }
+
+    if (s_unresolvedLogCount.fetch_add(1, std::memory_order_relaxed) < 1) {
+        LayerLog("Vulkan Layer: command buffer %p resolved to no device dispatch (%u live devices)",
+                 commandBuffer, static_cast<unsigned>(m_Devices.size()));
+    }
+    return nullptr;
+}
+
+void VulkanLayerState::RegisterCommandBufferOwner(VkCommandBuffer commandBuffer, VkDevice device) {
+    if (!commandBuffer || device == VK_NULL_HANDLE)
+        return;
+    std::lock_guard<std::recursive_mutex> lock(m_Lock);
+    for (auto& owner : m_CommandBufferOwners) {
+        if (owner.commandBuffer == commandBuffer) {
+            owner.device = device;
+            return;
+        }
+    }
+    for (auto& owner : m_CommandBufferOwners) {
+        if (!owner.commandBuffer) {
+            owner.commandBuffer = commandBuffer;
+            owner.device = device;
+            return;
+        }
+    }
+    // Saturated: the loader key still answers for every buffer a wrapping layer
+    // did not hide, and the sole-device step covers the rest.
+}
+
+void VulkanLayerState::UnregisterCommandBufferOwner(VkCommandBuffer commandBuffer) {
+    if (!commandBuffer)
+        return;
+    std::lock_guard<std::recursive_mutex> lock(m_Lock);
+    for (auto& owner : m_CommandBufferOwners) {
+        if (owner.commandBuffer == commandBuffer) {
+            owner = CommandBufferOwner{};
+            return;
+        }
+    }
 }
 
 // Last resort for a dispatchable device-level handle CE never recorded. The

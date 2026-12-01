@@ -475,6 +475,28 @@ extern "C" __declspec(dllexport) VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetI
         return (PFN_vkVoidFunction)Capture_vkQueuePresentKHR;
     if (strcmp(pName, "vkCreateSampler") == 0)
         return (PFN_vkVoidFunction)Capture_vkCreateSampler;
+    // Which swapchain image a submit is drawing into, so a capture taken below a
+    // third-party overlay reads the frame that overlay was about to draw over.
+    if (strcmp(pName, "vkCreateImageView") == 0)
+        return (PFN_vkVoidFunction)Capture_vkCreateImageView;
+    if (strcmp(pName, "vkDestroyImageView") == 0)
+        return (PFN_vkVoidFunction)Capture_vkDestroyImageView;
+    if (strcmp(pName, "vkCreateFramebuffer") == 0)
+        return (PFN_vkVoidFunction)Capture_vkCreateFramebuffer;
+    if (strcmp(pName, "vkDestroyFramebuffer") == 0)
+        return (PFN_vkVoidFunction)Capture_vkDestroyFramebuffer;
+    if (strcmp(pName, "vkAllocateCommandBuffers") == 0)
+        return (PFN_vkVoidFunction)Capture_vkAllocateCommandBuffers;
+    if (strcmp(pName, "vkFreeCommandBuffers") == 0)
+        return (PFN_vkVoidFunction)Capture_vkFreeCommandBuffers;
+    if (strcmp(pName, "vkBeginCommandBuffer") == 0)
+        return (PFN_vkVoidFunction)Capture_vkBeginCommandBuffer;
+    if (strcmp(pName, "vkResetCommandBuffer") == 0)
+        return (PFN_vkVoidFunction)Capture_vkResetCommandBuffer;
+    if (strcmp(pName, "vkCmdBeginRenderPass") == 0)
+        return (PFN_vkVoidFunction)Capture_vkCmdBeginRenderPass;
+    if (strcmp(pName, "vkCmdBeginRendering") == 0)
+        return (PFN_vkVoidFunction)Capture_vkCmdBeginRendering;
     if (strcmp(pName, "vkSetLatencySleepModeNV") == 0)
         return (PFN_vkVoidFunction)Capture_vkSetLatencySleepModeNV;
     if (strcmp(pName, "vkLatencySleepNV") == 0)
@@ -525,6 +547,28 @@ extern "C" __declspec(dllexport) VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetD
         return (PFN_vkVoidFunction)Capture_vkQueueSubmit2KHR;
     if (strcmp(pName, "vkCreateSampler") == 0)
         return (PFN_vkVoidFunction)Capture_vkCreateSampler;
+    // Which swapchain image a submit is drawing into, so a capture taken below a
+    // third-party overlay reads the frame that overlay was about to draw over.
+    if (strcmp(pName, "vkCreateImageView") == 0)
+        return (PFN_vkVoidFunction)Capture_vkCreateImageView;
+    if (strcmp(pName, "vkDestroyImageView") == 0)
+        return (PFN_vkVoidFunction)Capture_vkDestroyImageView;
+    if (strcmp(pName, "vkCreateFramebuffer") == 0)
+        return (PFN_vkVoidFunction)Capture_vkCreateFramebuffer;
+    if (strcmp(pName, "vkDestroyFramebuffer") == 0)
+        return (PFN_vkVoidFunction)Capture_vkDestroyFramebuffer;
+    if (strcmp(pName, "vkAllocateCommandBuffers") == 0)
+        return (PFN_vkVoidFunction)Capture_vkAllocateCommandBuffers;
+    if (strcmp(pName, "vkFreeCommandBuffers") == 0)
+        return (PFN_vkVoidFunction)Capture_vkFreeCommandBuffers;
+    if (strcmp(pName, "vkBeginCommandBuffer") == 0)
+        return (PFN_vkVoidFunction)Capture_vkBeginCommandBuffer;
+    if (strcmp(pName, "vkResetCommandBuffer") == 0)
+        return (PFN_vkVoidFunction)Capture_vkResetCommandBuffer;
+    if (strcmp(pName, "vkCmdBeginRenderPass") == 0)
+        return (PFN_vkVoidFunction)Capture_vkCmdBeginRenderPass;
+    if (strcmp(pName, "vkCmdBeginRendering") == 0)
+        return (PFN_vkVoidFunction)Capture_vkCmdBeginRendering;
     if (strcmp(pName, "vkSetLatencySleepModeNV") == 0)
         return (PFN_vkVoidFunction)Capture_vkSetLatencySleepModeNV;
     if (strcmp(pName, "vkLatencySleepNV") == 0)

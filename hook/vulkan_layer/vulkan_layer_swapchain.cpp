@@ -458,6 +458,9 @@ VKAPI_ATTR VkResult VKAPI_CALL Capture_vkCreateSwapchainKHR(VkDevice device,
         }
 
         VulkanLayerState::Get().RegisterSwapchain(*pSwapchain, sd);
+        // The images are what a third-party overlay's submit is resolved
+        // against when it lands below that overlay.
+        ce::vulkan_pre_third_party::NoteSwapchainCreated(device, *pSwapchain, sd->images.data(), count);
         // A new swapchain generation is one present-topology boundary. The
         // present hook also catches a live queue-family move on the same
         // generation before re-arming this bounded identification window.
@@ -487,6 +490,9 @@ VKAPI_ATTR void VKAPI_CALL Capture_vkDestroySwapchainKHR(VkDevice device, VkSwap
     g_VulkanReflexLimiter.ForgetSwapchain(device, swapchain);
     if (disp && disp->fp_vkDestroySwapchainKHR)
         disp->fp_vkDestroySwapchainKHR(device, swapchain, pAllocator);
+    // After the driver's destroy: that is the only point proving no present of
+    // this swapchain is still waiting on a pre-overlay capture's gate semaphore.
+    ce::vulkan_pre_third_party::NoteSwapchainDestroyed(device, swapchain);
     // The other half of the ordering: the semaphores composited presents waited
     // on may only be destroyed once the swapchain those presents were made
     // against is gone. A device-idle wait does not prove a present's semaphore
@@ -558,6 +564,10 @@ void EndAcquireBoundary(SwapchainData* sd, VkResult acquireResult, const uint32_
     if ((acquireResult == VK_SUCCESS || acquireResult == VK_SUBOPTIMAL_KHR) && sd && pImageIndex &&
         sd->imageAcquireGeneration && *pImageIndex < sd->imageCount) {
         sd->imageAcquireGeneration[*pImageIndex].fetch_add(1, std::memory_order_acq_rel);
+        // The acquire FIFO is the fallback answer to "which image is the
+        // third-party overlay about to draw into" when no submitted command
+        // buffer names one.
+        ce::vulkan_pre_third_party::NoteAcquired(sd->swapchain, *pImageIndex);
     }
 }
 

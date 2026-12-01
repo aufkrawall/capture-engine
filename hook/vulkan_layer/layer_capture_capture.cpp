@@ -503,7 +503,8 @@ bool CaptureFrame(VkDevice device, VkSwapchainKHR swapchain, VkQueue queue, VkIm
 bool TakeVulkanScreenshot(DeviceDispatch* disp, VkDevice device, VkQueue queue, VkImage srcImage, uint32_t width,
                           uint32_t height, VkFormat format, VkColorSpaceKHR colorSpace,
                           const VkSemaphore* waitSemaphores,
-                          uint32_t waitSemaphoreCount, SharedMemoryLayout* sharedMemory, uint64_t requestId) {
+                          uint32_t waitSemaphoreCount, SharedMemoryLayout* sharedMemory, uint64_t requestId,
+                          VkSemaphore signalSemaphore) {
     if (!disp || !device || !srcImage || !sharedMemory || requestId == 0 || width == 0 || height == 0 ||
         width > 16384 || height > 16384) {
         return false;
@@ -727,6 +728,13 @@ bool TakeVulkanScreenshot(DeviceDispatch* disp, VkDevice device, VkQueue queue, 
         submitInfo.waitSemaphoreCount = waitSemaphoreCount;
         submitInfo.pWaitSemaphores = waitSemaphores;
         submitInfo.pWaitDstStageMask = waitStages.data();
+    }
+    if (signalSemaphore != VK_NULL_HANDLE) {
+        // The caller consumed the waits above and needs a semaphore that says so,
+        // because a binary wait may only be waited on once. The fence wait below
+        // proves this one has fired before the caller forwards anything.
+        submitInfo.signalSemaphoreCount = 1;
+        submitInfo.pSignalSemaphores = &signalSemaphore;
     }
     ScopedBorrowedQueueSubmission screenshotSubmissionGuard(queue);
     const VkResult submitResult = disp->fp_vkQueueSubmit(queue, 1, &submitInfo, fence);

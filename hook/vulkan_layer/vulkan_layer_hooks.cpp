@@ -108,6 +108,7 @@ void PopulateDeviceDispatch(DeviceDispatch* dispatch, VkDevice device, PFN_vkGet
     dispatch->fp_vkEndCommandBuffer = (PFN_vkEndCommandBuffer)gdpa(device, "vkEndCommandBuffer");
     dispatch->fp_vkResetCommandBuffer = (PFN_vkResetCommandBuffer)gdpa(device, "vkResetCommandBuffer");
     dispatch->fp_vkCmdBeginRenderPass = (PFN_vkCmdBeginRenderPass)gdpa(device, "vkCmdBeginRenderPass");
+    dispatch->fp_vkCmdBeginRendering = (PFN_vkCmdBeginRendering)gdpa(device, "vkCmdBeginRendering");
     dispatch->fp_vkCmdEndRenderPass = (PFN_vkCmdEndRenderPass)gdpa(device, "vkCmdEndRenderPass");
     dispatch->fp_vkCmdBindPipeline = (PFN_vkCmdBindPipeline)gdpa(device, "vkCmdBindPipeline");
     dispatch->fp_vkCmdDraw = (PFN_vkCmdDraw)gdpa(device, "vkCmdDraw");
@@ -767,6 +768,9 @@ VKAPI_ATTR void VKAPI_CALL Capture_vkDestroyDevice(VkDevice device, const VkAllo
     CleanupCapture(device);
     CleanupPrerenderFences(device);
     g_VulkanReflexLimiter.ShutdownDevice(device);
+    // While the device is still alive: the pre-overlay capture's gate semaphores
+    // and swapchain bookkeeping belong to it.
+    ce::vulkan_pre_third_party::NoteDeviceDestroyed(device);
     DeviceDispatch* disp = VulkanLayerState::Get().GetDeviceDispatch(device);
     if (disp && disp->fp_vkDestroyDevice)
         disp->fp_vkDestroyDevice(device, pAllocator);
