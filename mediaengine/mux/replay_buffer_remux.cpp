@@ -1,0 +1,362 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 aufkrawall
+
+// Pass 2 of a replay save: create the staging output, apply the plan to every packet, and publish the finished file.
+// The container options are the ones every other output here uses, so a replay clip has the same crash behaviour
+// (short clusters / fragments) and the same microsecond Matroska timestamps as a recording.
+
+#include <windows.h>
+
+#include "mediaengine/mux/replay_buffer_internal.h"
+
+#include "common/capture/reserved_capture_output.h"
+#include "common/logging/log_privacy.h"
+#include "mediaengine/engine/mediaengine.h"
+#include "mediaengine/mux/crash_safe_muxing.h"
+#include "mediaengine/mux/matroska_timing.h"
+
+extern "C" {
+#include <libavutil/intreadwrite.h>
+}
+
+#include <algorithm>
+#include <cctype>
+#include <cstring>
+#include <limits>
+#include <string>
+#include <system_error>
+#include <vector>
+
+namespace ce::mux {
+
+namespace replay_detail {
+
+namespace {
+
+bool Canceled(const volatile long* cancel) {
+    return cancel && *cancel != 0;
+}
+
+// FFmpeg polls this during blocking writes.
+int InterruptRequested(void* opaque) {
+    return Canceled(static_cast<const volatile long*>(opaque)) ? 1 : 0;
+}
+
+std::string NormalizeContainer(const std::string& container) {
+    std::string value;
+    value.reserve(container.size());
+    for (const char character : container) {
+        const unsigned char lowered = static_cast<unsigned char>(std::tolower(static_cast<unsigned char>(character)));
+        if (lowered == '.' || std::isspace(lowered))
+            continue;
+        value.push_back(static_cast<char>(lowered));
+    }
+    if (value == "mp4")
+        return "mp4";
+    if (value == "mov")
+        return "mov";
+    return "mkv";  // matroska, mkv, and anything the config could not have produced
+}
+
+const char* MuxerNameFor(const std::string& container) {
+    if (container == "mp4")
+        return "mp4";
+    if (container == "mov")
+        return "mov";
+    return "matroska";
+}
+
+struct OutputGuard {
+    AVFormatContext* context = nullptr;
+    ~OutputGuard() {
+        if (!context)
+            return;
+        if (context->pb)
+            avio_closep(&context->pb);
+        avformat_free_context(context);
+    }
+    OutputGuard() = default;
+    OutputGuard(const OutputGuard&) = delete;
+    OutputGuard& operator=(const OutputGuard&) = delete;
+};
+
+const AudioTrackPlan* FindAudioPlan(const std::vector<AudioTrackPlan>& plans, int streamIndex) {
+    for (const AudioTrackPlan& plan : plans) {
+        if (plan.streamIndex == streamIndex)
+            return &plan;
+    }
+    return nullptr;
+}
+
+// The end discard of the last kept packet (Matroska DiscardPadding). The head trim is container-level
+// (initial_padding), so the start skip stays 0 and no container can apply it twice.
+bool SetEndSkipSideData(AVPacket* packet, int64_t samples) {
+    if (!packet)
+        return false;
+    size_t size = 0;
+    uint8_t* side = av_packet_get_side_data(packet, AV_PKT_DATA_SKIP_SAMPLES, &size);
+    if (samples <= 0) {
+        // No discard: an encoder-set end skip from the original recording end must not survive into the clip.
+        if (side && size >= 10) {
+            AV_WL32(side, 0);
+            AV_WL32(side + 4, 0);
+            side[8] = 0;
+            side[9] = 0;
+        }
+        return true;
+    }
+    if (!side || size < 10) {
+        side = av_packet_new_side_data(packet, AV_PKT_DATA_SKIP_SAMPLES, 10);
+        if (!side)
+            return false;
+        std::memset(side, 0, 10);
+    }
+    AV_WL32(side, 0);
+    AV_WL32(side + 4, static_cast<uint32_t>(std::min<int64_t>(samples, std::numeric_limits<uint32_t>::max())));
+    side[8] = 0;
+    side[9] = 0;
+    return true;
+}
+
+}  // namespace
+
+}  // namespace replay_detail
+
+ReplayBuffer::SaveResult ReplayBuffer::WriteSnapshotToFile(std::unique_ptr<ReplaySnapshot> snapshot,
+                                                           const SaveOptions& options, const volatile long* cancel) {
+    SaveResult result;
+    if (!snapshot || snapshot->sources.empty() || snapshot->videoStreamIndex < 0) {
+        result.empty = true;
+        result.errorDetail = "no snapshot";
+        return result;
+    }
+
+    std::vector<replay_detail::PacketAction> actions;
+    std::vector<replay_detail::AudioTrackPlan> audioPlans;
+    int64_t clipStartUs = 0;
+    int64_t commonEndUs = 0;
+    std::string detail;
+    const replay_detail::PlanStatus planned = replay_detail::BuildRemuxPlan(
+        *snapshot, &actions, &audioPlans, &clipStartUs, &commonEndUs, &result.videoPackets, &detail, cancel);
+    if (planned == replay_detail::PlanStatus::kCanceled) {
+        result.errorDetail = "canceled";
+        DLL_Log("[ReplayBuffer] save canceled before any output was written");
+        return result;
+    }
+    if (planned == replay_detail::PlanStatus::kEmpty) {
+        result.empty = true;
+        result.errorDetail = detail;
+        DLL_Log("[ReplayBuffer] save skipped: %s", detail.c_str());
+        return result;
+    }
+    if (planned != replay_detail::PlanStatus::kPlanned) {
+        result.errorDetail = detail;
+        DLL_Log("[ReplayBuffer] ERROR: replay clip cannot be planned: %s", detail.c_str());
+        return result;
+    }
+    for (const replay_detail::AudioTrackPlan& plan : audioPlans) {
+        if (!plan.structExact)
+            result.audioDegraded = true;
+    }
+
+    const std::string container = replay_detail::NormalizeContainer(options.container);
+    const std::wstring extension(container.begin(), container.end());
+    std::filesystem::path outputDirectory = options.outputDirectory;
+    if (outputDirectory.empty()) {
+        std::error_code error;
+        outputDirectory = std::filesystem::temp_directory_path(error);
+        if (error) {
+            result.errorDetail = "no output directory";
+            DLL_Log("[ReplayBuffer] ERROR: replay clip has no output directory");
+            return result;
+        }
+    }
+    ce::capture_output::ReservedCaptureOutput staging =
+        ce::capture_output::ReservedCaptureOutput::Reserve(outputDirectory, L"capture_replay_stage", extension);
+    if (!staging || !staging.ReleaseToWriter()) {
+        staging.CleanupOwnedFile();
+        result.errorDetail = "cannot reserve the replay staging file";
+        DLL_Log("[ReplayBuffer] ERROR: could not reserve a replay staging file in: %s",
+                replay_detail::LogPath(outputDirectory).c_str());
+        return result;
+    }
+    const std::string stagingPath = staging.Utf8Path();
+
+    replay_detail::OutputGuard output;
+    // Every failure drops the reservation, but only after the writer's handle is closed: an open file cannot be
+    // deleted on Windows, and a replay save must never leave a staging file behind.
+    auto abort = [&result, &output, &staging](const char* reason) {
+        if (output.context) {
+            if (output.context->pb)
+                avio_closep(&output.context->pb);
+            avformat_free_context(output.context);
+            output.context = nullptr;
+        }
+        staging.CleanupOwnedFile();
+        result.errorDetail = reason;
+        return result;
+    };
+    if (avformat_alloc_output_context2(&output.context, nullptr, replay_detail::MuxerNameFor(container),
+                                      stagingPath.c_str()) < 0 ||
+        !output.context) {
+        DLL_Log("[ReplayBuffer] ERROR: replay output context for container %s", container.c_str());
+        return abort("cannot create the output context");
+    }
+
+    std::vector<int> outStreamFor(snapshot->streams.size(), -1);
+    for (size_t index = 0; index < snapshot->streams.size(); ++index) {
+        const replay_detail::StreamDescriptor& descriptor = snapshot->streams[index];
+        if (!descriptor.codecpar || (!descriptor.video && !descriptor.audio))
+            continue;
+        AVStream* stream = avformat_new_stream(output.context, nullptr);
+        if (!stream || avcodec_parameters_copy(stream->codecpar, descriptor.codecpar) < 0) {
+            DLL_Log("[ReplayBuffer] ERROR: replay stream %d metadata could not be copied", descriptor.index);
+            return abort("cannot copy stream metadata");
+        }
+        stream->codecpar->codec_tag = 0;
+        stream->time_base = descriptor.timeBase;
+        stream->disposition = descriptor.disposition;
+        av_dict_copy(&stream->metadata, descriptor.metadata, 0);
+        outStreamFor[index] = stream->index;
+        if (descriptor.video) {
+            stream->avg_frame_rate = descriptor.avgFrameRate.num > 0 && descriptor.avgFrameRate.den > 0
+                                         ? descriptor.avgFrameRate
+                                         : AVRational{std::max(options.configuredFps, 0), 1};
+            stream->r_frame_rate = stream->avg_frame_rate;
+            continue;
+        }
+        const int sampleRate = descriptor.sampleRate > 0 ? descriptor.sampleRate : descriptor.codecpar->sample_rate;
+        if (sampleRate <= 0) {
+            DLL_Log("[ReplayBuffer] ERROR: replay audio stream %d has no sample rate", descriptor.index);
+            return abort("audio stream has no sample rate");
+        }
+        // Audio is written in samples: one time-base tick is one sample, so a trim is exact.
+        stream->time_base = AVRational{1, sampleRate};
+        stream->avg_frame_rate = AVRational{0, 1};
+        if (const replay_detail::AudioTrackPlan* plan = replay_detail::FindAudioPlan(audioPlans, descriptor.index)) {
+            stream->codecpar->initial_padding = plan->frontSkipSamples;
+            stream->codecpar->trailing_padding =
+                static_cast<int>(std::clamp<int64_t>(plan->tailSkipSamples, 0, std::numeric_limits<int>::max()));
+        }
+    }
+
+    if (!ce::media::RequireMicrosecondMatroskaTimestampPrecision(output.context)) {
+        DLL_Log("[ReplayBuffer] ERROR: the Matroska muxer refused microsecond timestamp precision");
+        return abort("matroska timestamp precision");
+    }
+    ce::media::ApplyCrashSafeMuxing(output.context, options.fragmentedMp4);
+    output.context->interrupt_callback.callback = &replay_detail::InterruptRequested;
+    output.context->interrupt_callback.opaque = const_cast<long*>(cancel);
+    if (avio_open2(&output.context->pb, stagingPath.c_str(), AVIO_FLAG_WRITE, &output.context->interrupt_callback,
+                   nullptr) < 0) {
+        DLL_Log("[ReplayBuffer] ERROR: the replay staging file could not be opened: %s",
+                replay_detail::LogPath(staging.Path()).c_str());
+        return abort("open output");
+    }
+    if (avformat_write_header(output.context, nullptr) < 0) {
+        DLL_Log("[ReplayBuffer] ERROR: the replay container header was refused");
+        return abort("header");
+    }
+
+    replay_detail::SnapshotPacketSource source(*snapshot);
+    size_t packetIndex = 0;
+    int writeErrors = 0;
+    bool failed = false;
+    while (!failed) {
+        if (replay_detail::Canceled(cancel)) {
+            detail = "canceled";
+            failed = true;
+            break;
+        }
+        replay_detail::SnapshotPacketView view;
+        std::string readDetail;
+        if (!source.Next(true, &view, &readDetail)) {
+            if (!readDetail.empty()) {
+                detail = readDetail;
+                failed = true;
+            }
+            break;
+        }
+        const size_t index = packetIndex++;
+        if (index >= actions.size()) {
+            detail = "the snapshot packet stream changed while saving";
+            failed = true;
+            break;
+        }
+        const replay_detail::PacketAction& action = actions[index];
+        if (action.kind == replay_detail::PacketActionKind::kDrop)
+            continue;
+        if (!view.packet || view.streamIndex < 0 || static_cast<size_t>(view.streamIndex) >= outStreamFor.size()) {
+            detail = "packet payload unavailable";
+            failed = true;
+            break;
+        }
+        const int outIndex = outStreamFor[static_cast<size_t>(view.streamIndex)];
+        if (outIndex < 0)
+            continue;
+        const replay_detail::StreamDescriptor& descriptor = snapshot->streams[static_cast<size_t>(view.streamIndex)];
+        AVPacket* packet = view.packet;
+        packet->stream_index = outIndex;
+        packet->pos = -1;
+        packet->pts = action.pts;
+        packet->dts = action.dts;
+        packet->duration = action.duration;
+        if (action.kind == replay_detail::PacketActionKind::kPcmTrim) {
+            if (action.leadBytes < 0 || action.leadBytes > packet->size) {
+                detail = "pcm trim outside the packet";
+                failed = true;
+                break;
+            }
+            packet->data += action.leadBytes;
+            packet->size -= static_cast<int>(action.leadBytes);
+            if (action.keepBytes >= 0 && action.keepBytes < packet->size)
+                packet->size = static_cast<int>(action.keepBytes);
+        } else if (descriptor.audio) {
+            if (!replay_detail::SetEndSkipSideData(packet, action.tailSkipSamples)) {
+                detail = "cannot signal the audio end discard";
+                failed = true;
+                break;
+            }
+        }
+        if (av_interleaved_write_frame(output.context, packet) < 0)
+            ++writeErrors;
+    }
+
+    if (failed || writeErrors > 0) {
+        result.videoDegraded = result.videoDegraded || writeErrors > 0;
+        DLL_Log("[ReplayBuffer] ERROR: replay clip write failed reason=%s write_errors=%d staging=%s",
+                (failed ? detail : std::string("packet write errors")).c_str(), writeErrors,
+                replay_detail::LogPath(staging.Path()).c_str());
+        return abort(failed ? detail.c_str() : "packet write errors");
+    }
+    if (av_write_trailer(output.context) < 0 || avio_closep(&output.context->pb) < 0) {
+        DLL_Log("[ReplayBuffer] ERROR: the replay clip could not be finalized");
+        return abort("finalize");
+    }
+
+    result.durationUs = commonEndUs - clipStartUs;
+    const std::wstring prefix = ce::capture_output::RecordingOutputPrefix(options.activeProfile, L"capture_replay");
+    if (!staging.PublishToNewPath(outputDirectory, prefix, extension)) {
+        // The clip is complete and playable; only its final name was taken. Keep it under the staging name rather
+        // than deleting a finished save.
+        const DWORD publishError = GetLastError();
+        staging.Publish();
+        result.saved = true;
+        result.outputPath = stagingPath;
+        DLL_Log("[ReplayBuffer] WARN: replay clip published under its staging name error=%lu file=%s duration_ms=%lld",
+                publishError, replay_detail::LogPath(staging.Path()).c_str(),
+                static_cast<long long>(result.durationUs / 1000));
+        return result;
+    }
+
+    result.saved = true;
+    result.outputPath = staging.Utf8Path();
+    DLL_Log("[ReplayBuffer] replay_saved file=%s duration_ms=%lld video_packets=%llu audio_tracks=%zu "
+            "clip_start_ms=%lld audio_degraded=%d",
+            replay_detail::LogPath(staging.Path()).c_str(), static_cast<long long>(result.durationUs / 1000),
+            static_cast<unsigned long long>(result.videoPackets), audioPlans.size(),
+            static_cast<long long>(clipStartUs / 1000), result.audioDegraded ? 1 : 0);
+    return result;
+}
+
+}  // namespace ce::mux
