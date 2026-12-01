@@ -35,14 +35,17 @@ TEST(OutputCompletionNotificationTest, DegradedTextNamesTheAffectedTrack) {
                  "Stream ended - audio and video degraded");
 }
 
-TEST(OutputCompletionNotificationTest, OnlyDegradedAndFailedCompletionsAreWarnings) {
+// A completion is neutral unless something went wrong. Besides a degraded or failed output that covers requesting a
+// replay clip from a buffer that was not running: the save did not happen, so the notice has to read as a problem
+// even though nothing degraded.
+TEST(OutputCompletionNotificationTest, OnlyProblemCompletionsAreWarnings) {
     for (const OverlayNotificationType type : oc::kOutputCompletionNotificationTypes) {
         const auto completion = oc::DescribeOutputCompletion(type);
         ASSERT_NE(completion.text, nullptr) << static_cast<uint32_t>(type);
         const std::string text = completion.text;
-        const bool degradedOrFailed =
-            text.find("degraded") != std::string::npos || text.find("failed") != std::string::npos;
-        EXPECT_EQ(completion.warning, degradedOrFailed) << text;
+        const bool problem = text.find("degraded") != std::string::npos || text.find("failed") != std::string::npos ||
+                             text.find("inactive") != std::string::npos;
+        EXPECT_EQ(completion.warning, problem) << text;
     }
 }
 
