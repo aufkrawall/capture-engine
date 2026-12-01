@@ -1,4 +1,5 @@
 #include "dx9_hook_internal.h"
+#include "dx9_pre_third_party_capture.h"
 #include "hook/runtime/hook_clock.h"
 
 namespace {
@@ -106,11 +107,27 @@ HRESULT STDMETHODCALLTYPE DetourEndScene(IDirect3DDevice9* device) {
         return dx9_hook_oEndScene(device);
     }
 
-    if (shm && shm->overlayConfig.showOverlay && dx9_hook_g_PresentRecurse == 0 && !preferPresentEndScene &&
-        !dx9_hook_g_overlayDrawnBeforePresent) {
+    // Third-party overlay capture exclusion: an overlay may have replaced this
+    // slot's original with its own EndScene below CE, in which case it draws
+    // inside the forwarded call. Sample the frame while it is still clean; the
+    // Present site reads that image instead of the polluted back buffer. CE's own
+    // overlay lands in this same scene, so the two calls below bracket its draw:
+    // whichever side the capture options asked for is the one that samples.
+    const bool ceOverlayWillDrawHere = shm && shm->overlayConfig.showOverlay && dx9_hook_g_PresentRecurse == 0 &&
+                                       !preferPresentEndScene && !dx9_hook_g_overlayDrawnBeforePresent;
+    // A fact of this scene, read once and handed to both calls: "CE's overlay is
+    // still ahead in this scene" is what tells the plan which side of that draw it
+    // is on. Telling the second call otherwise would ask it for the image from
+    // before a draw that has already happened, so neither call would sample.
+    const bool ceOverlayStillPending = ceOverlayWillDrawHere;
+    if (ceOverlayWillDrawHere) {
+        ce::dx9_pre_third_party::HandleEndSceneBeforeForward(device, dx9_hook_g_overlayDrawnBeforePresent,
+                                                            ceOverlayStillPending);
         DrawDX9Overlay(device);
         dx9_hook_g_overlayDrawnBeforePresent = true;
     }
+    ce::dx9_pre_third_party::HandleEndSceneBeforeForward(device, dx9_hook_g_overlayDrawnBeforePresent,
+                                                        ceOverlayStillPending);
     return dx9_hook_oEndScene(device);
 
 }

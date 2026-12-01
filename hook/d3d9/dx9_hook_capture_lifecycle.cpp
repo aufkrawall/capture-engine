@@ -1,4 +1,5 @@
 #include "dx9_hook_internal.h"
+#include "dx9_pre_third_party_capture.h"
 
 
 DX9Capture::DX9Capture() {
@@ -22,6 +23,9 @@ void DX9Capture::Cleanup() {
 void DX9Capture::ForceCleanup() {
 
 
+        // Process exit path: the pre-overlay snapshot surface is CE's own
+        // default-pool render target and has to be gone with the rest.
+        ce::dx9_pre_third_party::OnShutdown();
         CleanupDX9(false, true);
 
 }
@@ -36,6 +40,9 @@ void DX9Capture::ForceCleanup() {
 void DX9Capture::RetireHostGeneration() {
 
 
+        // The snapshot surface is a Direct3D object: HookThread only marks it, the
+        // game's thread releases it at its next Reset or Present.
+        ce::dx9_pre_third_party::OnHostDisconnect();
         std::unique_lock<std::recursive_mutex> captureLock(captureMutex);
         const bool held = d3d9Device != nullptr;
         initialized = false;

@@ -1,4 +1,5 @@
 #include "dx9_hook_internal.h"
+#include "dx9_pre_third_party_capture.h"
 #include "hook/d3d9/dx9_pacing_policy.h"
 #include "hook/runtime/hook_clock.h"
 
@@ -208,7 +209,11 @@ void DX9_PresentBegin(IDirect3DDevice9* device, IDirect3DSurface9*& backBuffer) 
 
         // Draw overlay
         SharedMemoryLayout* shm = g_IPC ? g_IPC->GetSharedMem() : nullptr;
-        bool captureIncludeOverlay = shm ? shm->overlayConfig.captureIncludeOverlay : true;
+        // The frame's single seqlock read of the overlay config: the capture
+        // options below and the third-party exclusion flags further down all come
+        // from this snapshot, so no present pays for a second memcpy of it.
+        const OverlayConfig overlayConfigSnapshot = shm ? shm->ReadOverlayConfig() : OverlayConfig{};
+        bool captureIncludeOverlay = shm ? overlayConfigSnapshot.captureIncludeOverlay : true;
         static int isTrine3Process = -1;
         if (isTrine3Process < 0) {
             char exePath[MAX_PATH] = {};
@@ -250,17 +255,46 @@ void DX9_PresentBegin(IDirect3DDevice9* device, IDirect3DSurface9*& backBuffer) 
         // table rewrite nobody reported is answered.
         ReclaimD3D9DeviceTableIfRewritten(device);
         CheckD3D9SamplerHookDrift(vtable);
+        // Third-party overlay capture exclusion: the demands are refreshed from
+        // the snapshot above; the EndScene/BeginScene intercept points only read
+        // the resulting atomics, and the BeginScene detour is armed only while an
+        // exclusion is configured.
+        ce::dx9_pre_third_party::RefreshDemand(shm, overlayConfigSnapshot, ipc && ipc->IsRecording(),
+                                              GetPendingScreenshotRequestId(shm) != 0);
+        ce::dx9_pre_third_party::ArmBeginSceneHook(device);
         bool preferEndSceneOverlay = shouldDrawOverlay && endSceneHookActive;
         const bool captureAfterOverlay = captureIncludeOverlay;
         const bool captureBeforeOverlay = !captureAfterOverlay;
         const uint64_t screenshotRequestId = GetPendingScreenshotRequestId(shm);
         const bool screenshotRequested = screenshotRequestId != 0;
         const bool screenshotAfterOverlay =
-            screenshotRequested && shouldDrawOverlay && (shm ? shm->overlayConfig.screenshotIncludeOverlay : true);
+            screenshotRequested && shouldDrawOverlay && (shm ? overlayConfigSnapshot.screenshotIncludeOverlay : true);
         const bool screenshotBeforeOverlay = screenshotRequested && !screenshotAfterOverlay;
-        const bool deferCaptureToPresentEndScene = captureAfterOverlay && shouldDrawOverlay &&
-                                                   dx9_hook_g_PreferOverlayInPresentEndScene.load(std::memory_order_acquire);
-        const bool deferScreenshotToPresentEndScene = screenshotAfterOverlay && preferEndSceneOverlay;
+        // A clean pre-overlay snapshot can stand in for the live back buffer,
+        // which by now carries an overlay's drawing. Video and screenshot resolve
+        // their own surface: their include options are independent, so neither is
+        // ever served the other's substitute.
+        const ce::dx9_pre_third_party::PresentSiteSource presentSource =
+            ce::dx9_pre_third_party::SelectPresentSiteSource(device, backBuffer, shm);
+        IDirect3DSurface9* const captureSource = presentSource.videoSurface ? presentSource.videoSurface : backBuffer;
+        // This frame's normal Present-site work: what a pre-overlay copy already
+        // published must not be published again here.
+        const ce::third_party_capture::PresentSitePlan presentPlan = ce::third_party_capture::PlanPresentSite(
+            ipc && ipc->IsRecording(), screenshotRequested, screenshotRequestId,
+            ce::dx9_pre_third_party::CurrentFrameState());
+        // A deferral reads the live back buffer in the nested EndScene, which is
+        // exactly the polluted image the snapshot avoids: with a clean surface for
+        // that consumer the copy happens here instead.
+        const bool deferCaptureToPresentEndScene =
+            presentSource.videoSurface == nullptr &&
+            ce::dx9_pre_third_party::AllowDeferredCaptureToPresentEndScene(
+                captureAfterOverlay && shouldDrawOverlay &&
+                    dx9_hook_g_PreferOverlayInPresentEndScene.load(std::memory_order_acquire),
+                shm);
+        const bool deferScreenshotToPresentEndScene =
+            presentSource.screenshotSurface == nullptr &&
+            ce::dx9_pre_third_party::AllowDeferredScreenshotToPresentEndScene(
+                screenshotAfterOverlay && preferEndSceneOverlay, shm);
 
         // Lambda for overlay drawing — skip if EndScene already handled it for this frame
         auto doOverlay = [&]() {
@@ -323,8 +357,11 @@ void DX9_PresentBegin(IDirect3DDevice9* device, IDirect3DSurface9*& backBuffer) 
                 lastRec = isRec;
             }
             if (ipc && ipc->IsRecording()) {
-                if (dx9_hook_g_DX9Capture.initialized && backBuffer) {
-                    if (deferCaptureToPresentEndScene) {
+                if (dx9_hook_g_DX9Capture.initialized && captureSource) {
+                    if (!presentPlan.runNormalVideoCapture) {
+                        // The frame was copied before the third-party overlay drew
+                        // into it; a second copy here would publish the overlay.
+                    } else if (deferCaptureToPresentEndScene) {
                         static int deferredCaptureLogCount = 0;
                         if (deferredCaptureLogCount < 8) {
                             HookLogImportant("DX9: Deferring capture until nested EndScene overlay draw");
@@ -334,7 +371,7 @@ void DX9_PresentBegin(IDirect3DDevice9* device, IDirect3DSurface9*& backBuffer) 
                     } else {
                         SharedMemoryLayout* shm = ipc ? ipc->GetSharedMem() : nullptr;
                         if (!ShouldSkipCaptureForTargetCadence(shm, "DX9")) {
-                            dx9_hook_g_DX9Capture.CaptureFrame(device, backBuffer);
+                            dx9_hook_g_DX9Capture.CaptureFrame(device, captureSource);
                         }
                     }
                 }
@@ -343,9 +380,16 @@ void DX9_PresentBegin(IDirect3DDevice9* device, IDirect3DSurface9*& backBuffer) 
         };
 
         auto doScreenshot = [&]() {
-            if (screenshotRequested && shm) {
-                CaptureDX9Screenshot(device, shm, screenshotRequestId);
+            if (!presentPlan.runNormalScreenshot || !shm) {
+                return;
             }
+            if (presentSource.screenshotSurface) {
+                // The live back buffer already carries the overlay's drawing.
+                ce::dx9_pre_third_party::CaptureScreenshotFromSurface(device, shm, presentSource.screenshotSurface,
+                                                                     screenshotRequestId);
+                return;
+            }
+            CaptureDX9Screenshot(device, shm, screenshotRequestId);
         };
 
         if (captureBeforeOverlay) {
@@ -362,6 +406,14 @@ void DX9_PresentBegin(IDirect3DDevice9* device, IDirect3DSurface9*& backBuffer) 
             dx9_hook_g_screenshotDeferredToPresentEndScene = screenshotRequestId;
         } else if (screenshotAfterOverlay) {
             doScreenshot();
+        }
+        // Both consumers are done with the snapshot references, and the module may
+        // release the surface itself from here on.
+        if (presentSource.videoSurface) {
+            presentSource.videoSurface->Release();
+        }
+        if (presentSource.screenshotSurface) {
+            presentSource.screenshotSurface->Release();
         }
 
         ce::hook_clock::QueryCounter(&qpc);
@@ -561,6 +613,9 @@ void DX9_PresentEnd(IDirect3DDevice9* device, IDirect3DSurface9* backBuffer) {
         dx9_hook_g_overlayDrawnInPresentEndScene = false;
         dx9_hook_g_sawPresentNestedEndScene = false;
         dx9_hook_g_Timing.overlayTime = 0;
+        // The next frame starts with no pre-overlay work done and no snapshot
+        // inherited from this one.
+        ce::dx9_pre_third_party::ResetFrameState();
     }
 
     if (dx9_hook_g_PresentRecurse == 1) {
