@@ -338,8 +338,12 @@ int FrontendMain(HINSTANCE hInstance) {
                         frontendLog.Write(cengine::LogLevel::Warning, "[Controller] Replay save failed: " + reason);
                         tray->ShowNotification("CaptureEngine", ("Replay save failed: " + reason).c_str());
                     } else {
-                        frontendLog.Write(cengine::LogLevel::Info, "[Controller] Replay saved: " + fileName);
-                        tray->ShowNotification("CaptureEngine", ("Replay saved: " + fileName).c_str());
+                        // A saved clip may still carry a hint (a degraded save says what was lost): keep it visible.
+                        std::string text = "Replay saved: " + fileName;
+                        if (raw->message && raw->message[0] != '\0')
+                            text += " - " + std::string(raw->message);
+                        frontendLog.Write(cengine::LogLevel::Info, "[Controller] " + text);
+                        tray->ShowNotification("CaptureEngine", text.c_str());
                     }
                     break;
                 }

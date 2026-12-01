@@ -512,6 +512,9 @@ ce_status_t Engine::RunRecordingCommand(const Command& command, std::string& mes
             message = "a helper did not acknowledge the stop";
             return CE_E_IPC;
         }
+        // The stop may have waited for a clip the media was already writing: one last read announces it instead of
+        // dropping it, under the session that is ending (its request is still the current one).
+        PollReplaySave(false);
         resumeReplayAfterRecording_ = handoff && parts_.settings->Current().replayBuffer.resumeAfterRecording;
         if (!handoff)
             return CE_OK;
@@ -739,6 +742,9 @@ void Engine::OnFinalizing() {
 }
 
 void Engine::OnFailed(bool integrity) {
+    // A recording that failed never hands back to the replay buffer it replaced: an armed resume would come back
+    // after a later, unrelated recording.
+    resumeReplayAfterRecording_ = false;
     pendingFailure_ = (std::max)(pendingFailure_, integrity ? kRecordingFailureIntegrity : kRecordingFailureGeneric);
     // A media helper that died while recording left its staging file behind; the controller survived, so it repairs
     // it now instead of at the next start.

@@ -92,6 +92,9 @@ private:
     // start of the buffer itself (startup auto_start, resume, handoff).
     void ServiceReplayBuffer();
     void StartReplayBuffer(const char* reason);
+    // One read of the media's clip slot. A new publication is announced under the current session; `resync` adopts
+    // the sequence instead, so a clip the slot already held is never attributed to the session starting now.
+    void PollReplaySave(bool resync);
     // Platform setup (engine_setup.cpp): the admitted command starts its action; its completion waits here.
     void StartSetup(PendingCommand& pending);
     void PublishSensorSettings();
@@ -144,9 +147,10 @@ private:
     uint64_t publishedRecordingId_ = 0;
     uint32_t pendingFailure_ = 0;
 
-    // Replay Buffer: the last clip save announced (media publication counter), the smart-mode resume armed by a
-    // Replay -> regular handoff, and the deferred restart once that regular recording has ended.
+    // Replay Buffer: the last clip save announced (media publication counter), the session that counter belongs to, the
+    // smart-mode resume armed by a Replay -> regular handoff, and the deferred restart once that recording has ended.
     uint32_t lastReplaySaveSeq_ = 0;
+    uint64_t replaySessionRequest_ = 0;
     bool resumeReplayAfterRecording_ = false;
     bool pendingResumeReplay_ = false;
 

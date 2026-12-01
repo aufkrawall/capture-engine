@@ -157,6 +157,7 @@ struct ReplayScript {
     std::map<HostChild, bool> present;
     std::atomic<bool> live{false};
     std::atomic<bool> injectStartFails{false};  // the inject endpoint refuses the recording start
+    std::atomic<bool> saveOnStop{false};        // the media finishes a clip while its stop waits for it
     std::vector<uint64_t> retired;
     uint32_t finalizing = 0;
     uint32_t saveSeq = 0;
@@ -178,6 +179,12 @@ struct ReplayScript {
         saveSeq = publishedSeq;
         saveStatus = publishedStatus;
         savePath = publishedPath;
+    }
+    // The clip the media was already writing when the stop arrived: it is published as the stop is answered.
+    void PublishSaveOnStop() {
+        std::lock_guard<std::mutex> lock(mutex);
+        saveSeq += 2;
+        savePath = kClipPath;
     }
 };
 
@@ -226,6 +233,8 @@ public:
     }
     ce::ipc::CommandOutcome StopRecording(HostChild child, uint32_t) override {
         Record("stop-" + Name(child));
+        if (child == HostChild::Media && script_->saveOnStop.exchange(false))
+            script_->PublishSaveOnStop();
         return ce::ipc::CommandOutcome::Accepted;
     }
     void Service(ce::runtime::AuxiliaryServices, const std::function<void()>& beforeRecovery) override {
@@ -608,6 +617,80 @@ TEST(ReplayEngineTest, AFailedHandoffDoesNotArmTheResume) {
         return e.type == CE_EVENT_COMMAND_COMPLETED && e.request == overlay.request;
     }));
     EXPECT_FALSE(replayRestart) << "a handoff that did not start its recording must not arm the resume";
+}
+
+TEST(ReplayEngineTest, AClipFinishedDuringTheStopIsStillAnnounced) {
+    ReplayEngine engine;
+    auto runtime = engine.Start();
+    ASSERT_NE(runtime, nullptr);
+    ASSERT_TRUE(StartAndWaitReplayLive(engine, *runtime));
+    const uint64_t session = runtime->Status().recordingId;
+    ASSERT_NE(session, 0u);
+    // The media is writing a clip when the stop arrives and publishes it as the stop is answered.
+    engine.children->saveOnStop = true;
+
+    std::string savedPath;
+    uint64_t savedRecording = 0;
+    ASSERT_EQ(runtime->Submit(Make(CommandKind::StopRecording)).status, CE_OK);
+    ASSERT_TRUE(WaitFor(*runtime, [&](const ce_event_t& e) {
+        if (e.type != CE_EVENT_REPLAY_SAVED)
+            return false;
+        savedPath = e.data.finalized.output_path ? e.data.finalized.output_path : "";
+        savedRecording = e.data.finalized.recording_id;
+        return true;
+    }));
+    EXPECT_EQ(savedPath, kClipPath) << "the clip the stop waited for is not dropped";
+    EXPECT_EQ(savedRecording, session) << "it belongs to the session that buffered it";
+}
+
+TEST(ReplayEngineTest, ANewSessionAdoptsAClipItDidNotBuffer) {
+    ReplayEngine engine;
+    // The slot still holds a clip an earlier session or runtime published.
+    engine.children->PublishSave(2u, CE_OK, kClipPath);
+    auto runtime = engine.Start();
+    ASSERT_NE(runtime, nullptr);
+    ASSERT_TRUE(StartAndWaitReplayLive(engine, *runtime));
+    std::vector<SeenEvent> seen;
+    const Admission overlay = runtime->Submit(Make(CommandKind::ToggleOverlay));
+    ASSERT_EQ(overlay.status, CE_OK);
+    ASSERT_TRUE(WaitFor(*runtime, Completion(overlay.request), &seen));
+    for (const SeenEvent& event : seen)
+        EXPECT_FALSE(event.type == CE_EVENT_REPLAY_SAVED) << "a clip the slot already held is not this session's";
+}
+
+TEST(ReplayEngineTest, AFailedReplacementRecordingDoesNotResumeTheBuffer) {
+    ReplayEngine engine;
+    engine.settings->config.replayBuffer.resumeAfterRecording = true;
+    auto runtime = engine.Start();
+    ASSERT_NE(runtime, nullptr);
+    ASSERT_TRUE(StartAndWaitReplayLive(engine, *runtime));
+
+    // The handoff replaces the buffer with a video recording, and that media helper dies while it records.
+    ASSERT_EQ(runtime->Submit(Make(CommandKind::StartRecording, CE_MODE_VIDEO)).status, CE_OK);
+    ASSERT_TRUE(WaitFor(*runtime, RecordingState(CE_RECORDING_LIVE, CE_MODE_VIDEO)));
+    {
+        std::lock_guard<std::mutex> lock(engine.children->mutex);
+        engine.children->present[HostChild::Media] = false;
+    }
+    ASSERT_TRUE(WaitFor(*runtime, RecordingState(CE_RECORDING_IDLE, CE_MODE_VIDEO)))
+        << "the lost media helper ended the recording on a failure";
+
+    // A later, unrelated recording ends: the failed replacement must not have left the resume armed.
+    ASSERT_EQ(runtime->Submit(Make(CommandKind::StartRecording, CE_MODE_VIDEO)).status, CE_OK);
+    ASSERT_TRUE(WaitFor(*runtime, RecordingState(CE_RECORDING_LIVE, CE_MODE_VIDEO)));
+    ASSERT_EQ(runtime->Submit(Make(CommandKind::StopRecording)).status, CE_OK);
+    ASSERT_TRUE(WaitFor(*runtime, RecordingState(CE_RECORDING_IDLE, CE_MODE_VIDEO)));
+
+    bool replayRestart = false;
+    const Admission overlay = runtime->Submit(Make(CommandKind::ToggleOverlay));
+    ASSERT_EQ(overlay.status, CE_OK);
+    ASSERT_TRUE(WaitFor(*runtime, [&](const ce_event_t& e) {
+        if (e.type == CE_EVENT_RECORDING_STATE && e.data.recording.state == CE_RECORDING_STARTING &&
+            e.data.recording.mode == CE_MODE_REPLAY_BUFFER)
+            replayRestart = true;
+        return e.type == CE_EVENT_COMMAND_COMPLETED && e.request == overlay.request;
+    }));
+    EXPECT_FALSE(replayRestart) << "a failed replacement recording must not bring the buffer back";
 }
 
 // ---- ce_replay_save ---------------------------------------------------------------------------------------------

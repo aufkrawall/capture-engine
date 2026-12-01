@@ -117,35 +117,52 @@ bool Engine::Startup() {
 void Engine::ServiceReplayBuffer() {
     // Only a running buffer publishes clips. A finished session is not polled, so an idle engine opens no shared
     // memory for the slot it no longer reads.
-    const bool replayRunning =
-        recording_->Snapshot().requested && activeRecordingMode_ == CE_MODE_REPLAY_BUFFER;
+    const ce::controller::RecordingSnapshot snapshot = recording_->Snapshot();
+    const bool replayRunning = snapshot.requested && activeRecordingMode_ == CE_MODE_REPLAY_BUFFER;
     if (replayRunning) {
-        ce::ipc::RecordingHealthObservation health;
-        children_->ReadRecordingHealth(health);
-        if (health.replaySaveSeq != 0 && health.replaySaveSeq != lastReplaySaveSeq_) {
-            lastReplaySaveSeq_ = health.replaySaveSeq;
-            std::string text;
-            if (health.replaySaveStatus != CE_OK) {
-                text = "replay save failed";
-            } else if (health.replaySaveDegradedFlags != 0) {
-                // Saved with a degraded path (dropped frames or a trimmed tail): the clip exists, its quality is not
-                // what the buffer promised. The C ABI has no field for the flags, so they travel in the message and
-                // in the log.
-                char degraded[64]{};
-                snprintf(degraded, sizeof(degraded), "replay save degraded (flags=0x%08x)",
-                         health.replaySaveDegradedFlags);
-                text = degraded;
-                LogWarn("[Replay] clip saved with degraded flags=0x%08x seq=%u path=%s",
-                        health.replaySaveDegradedFlags, health.replaySaveSeq, health.replaySavedPath.c_str());
-            }
-            shared_.events->PushState(ReplaySavedEvent(recording_->Snapshot().request, health.replaySaveStatus,
-                                                       health.replaySavedPath, text));
-        }
+        // A session that just started adopts whatever the slot already held: that clip belongs to the previous one.
+        const bool newSession = snapshot.request != replaySessionRequest_;
+        replaySessionRequest_ = snapshot.request;
+        PollReplaySave(newSession);
+    } else if (!snapshot.requested) {
+        // The session ended outside a command (the media ended it, a helper was lost, it failed): a replacement
+        // recording that never finished must not leave the smart mode armed for a later, unrelated recording.
+        resumeReplayAfterRecording_ = false;
     }
-    if (pendingResumeReplay_ && !recording_->Snapshot().requested) {
+    if (pendingResumeReplay_ && !snapshot.requested) {
         pendingResumeReplay_ = false;
         StartReplayBuffer("resume replay after recording");
     }
+}
+
+// Reads the media's clip slot once. The media publishes status, degraded flags and path under one sequence, so a new
+// nonzero sequence is exactly one clip. `resync` adopts the published sequence without announcing it.
+void Engine::PollReplaySave(bool resync) {
+    ce::ipc::RecordingHealthObservation health;
+    children_->ReadRecordingHealth(health);
+    if (resync) {
+        lastReplaySaveSeq_ = health.replaySaveSeq;
+        return;
+    }
+    if (health.replaySaveSeq == 0 || health.replaySaveSeq == lastReplaySaveSeq_)
+        return;
+    lastReplaySaveSeq_ = health.replaySaveSeq;
+    std::string text;
+    if (health.replaySaveStatus != CE_OK) {
+        text = "replay save failed";
+    } else if (health.replaySaveDegradedFlags != 0) {
+        // Saved with a degraded path (dropped frames or a trimmed tail): the clip exists, its quality is not what the
+        // buffer promised. The C ABI has no field for the flags, so they travel in the message and in the log.
+        char degraded[64]{};
+        snprintf(degraded, sizeof(degraded), "replay save degraded (flags=0x%08x)", health.replaySaveDegradedFlags);
+        text = degraded;
+        LogWarn("[Replay] clip saved with degraded flags=0x%08x seq=%u path=%s", health.replaySaveDegradedFlags,
+                health.replaySaveSeq, health.replaySavedPath.c_str());
+    }
+    // The session's request is still current after a stop, so a clip the media finished while that stop waited for it
+    // is announced under the recording that buffered it.
+    shared_.events->PushState(ReplaySavedEvent(recording_->Snapshot().request, health.replaySaveStatus,
+                                               health.replaySavedPath, text));
 }
 
 // The buffer starts through the same command path a client uses, so admission and the published state agree.
