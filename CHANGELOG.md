@@ -8,6 +8,19 @@ Changes since [v0.1.7162](https://github.com/aufkrawall/capture-engine/releases/
 
 - **Rolling Replay Buffer with RAM and disk modes (`[ReplayBuffer]`):** continuously buffers the last `duration_seconds` (5–3600 s, default 30 s) of gameplay and saves the buffered span on demand via `CTRL+5` (`save_replay`) or the tray menu, without interrupting capture or creating a full recording file. Toggle buffering with `CTRL+6` (`toggle_replay`), the tray menu, or `[ReplayBuffer] auto_start=true`. Defaults to zero-disk-write `storage=ram` with an automatic physical/available memory cap (`max_memory_mb=auto`, clamped 256–4096 MB) that drops oldest whole keyframe groups in RAM rather than spilling to disk, and optionally supports `storage=disk` with a user-selected `buffer_dir`, `max_disk_mb=auto`, and a 1 GiB free-space reserve so users can isolate continuous writes to a chosen drive. Saved clips use distinct collision-safe `capture_replay_<timestamp>.<ext>` or `<ProfileName>_replay_<timestamp>.<ext>` filenames, remux asynchronously with sample-exact video/audio synchronization across MKV, MP4, and MOV (AAC, ALAC, FLAC, Opus, PCM, multi-track), display distinct teal `REPLAY` indicators and save notifications in both the in-game and desktop overlays, support `clear_after_save` and seamless handoff to regular recording with automatic resume (`resume_after_recording=true`), and expose `CE_MODE_REPLAY_BUFFER`, `ce_replay_save()`, and `CE_EVENT_REPLAY_SAVED` in `cengine.h` (API v2.2).
 
+- **Third-party overlays left out of injected captures (`[Overlay]`):** an injected recording or screenshot can now
+  show the game as it was before other injected overlays drew onto the frame, so an OSD such as RTSS's or Steam's no
+  longer lands in the saved clip or screenshot while it keeps drawing on screen at its usual topmost position.
+  `capture_include_third_party_overlays` and `screenshot_include_third_party_overlays` (both `true` by default) take
+  the capture at the frame's first third-party overlay draw on Direct3D 12, 11, 10, 9, 8, DirectDraw/Direct3D 6/7,
+  OpenGL and Vulkan, without patching a `Present` entry or changing the overlay draw order, and can be overridden per
+  `[Profile.*]`. That point also comes before Capture Engine draws its own overlay, so on a frame where another
+  overlay draws first the exclusion wins and neither overlay is in the file, while a frame in which no third-party
+  overlay drew is captured at the normal point with `capture_include_overlay`/`screenshot_include_overlay` behaving as
+  before - no frame or screenshot is lost either way. `true` keeps the previous ordering with no extra pre-overlay
+  capture work. WGC and DXGI Duplication record the composited display, so overlays already drawn into the game window
+  stay in that output.
+
 ### Fixed
 
 - **Replay clips saved with AAC or Opus audio decoded short and out of step:** a saved clip's compressed track ended a codec frame early and every other track then disagreed by that amount - on a 3 s clip the AAC track decoded 143360 and the Opus track 144336 samples where 144000 is the clip. The ring dropped the packet that carries a primed codec's decoder delay (it ends exactly at the clip start) while the stream kept declaring that delay, and the remux plan then added the delay to the cut a second time for Opus. The ring now keeps the delay packet of a primed track, and the plan derives the head cut, the tail discard and any packet without a duration from the packet grid itself, so every track - PCM, lossless, AAC and Opus alike - decodes to exactly the clip's sample count and `audioDegraded` stays false.

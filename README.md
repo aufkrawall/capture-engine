@@ -373,11 +373,18 @@ settings.
 
 The injected overlay (Ctrl+8) shows FPS, frame time and 1% lows, a frame-time graph, CPU/GPU/RAM/VRAM load, hardware
 sensors, PC latency, frame-generation status, and the recording state; `[Overlay]` sets which rows appear, the layout,
-and the colors, and whether the overlay appears in recordings and screenshots. By default frame timing comes from
-when frames actually reach the screen (`frametime_source=display_change`), so generated frames and variable refresh
-are included; when that data is unavailable, the overlay falls back to the game's own presentation timing. The
-overlay works alongside other overlays such as Steam and RTSS and with object-wrapping DX11 graphics proxies; a
-combination nobody has tried yet still depends on the game, API, runtime, driver, and overlay versions involved.
+and the colors, and whether the overlay appears in recordings and screenshots. `capture_include_third_party_overlays`
+and `screenshot_include_third_party_overlays` (both `true` by default) decide whether other injected overlays appear in
+them: set either to `false` and the recording or screenshot shows the game as it was before those overlays drew, while
+they keep drawing on screen at their usual topmost position. That clean frame is older than Capture Engine's own
+overlay composite too, so on frames where another overlay draws first the file holds neither overlay, and frames
+without one still follow `capture_include_overlay` / `screenshot_include_overlay`. Both are per-profile settings too.
+WGC and DXGI Duplication record the composited display, so overlays drawn into the game window are always part of that
+output. By default frame timing comes from when frames actually reach the screen
+(`frametime_source=display_change`), so generated frames and variable refresh are included; when that data is
+unavailable, the overlay falls back to the game's own presentation timing. The overlay works alongside other overlays
+such as Steam and RTSS and with object-wrapping DX11 graphics proxies; a combination nobody has tried yet still
+depends on the game, API, runtime, driver, and overlay versions involved.
 
 ### Desktop recording indicator
 

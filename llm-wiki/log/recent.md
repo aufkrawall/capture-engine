@@ -1,5 +1,33 @@
 # llm-wiki Log
 
+### 2026-12-01 - Third-party overlay capture exclusion documented across all 8 graphics APIs (ABI 79 opt-out)
+
+- Documented the feature in `CHANGELOG.md` (Unreleased), `README.md` ("In-game overlay"), `configuration.md`
+  (`[Overlay]` keys plus the ABI 79 layout bullet), `screenshots.md` (the pre-overlay screenshot copy) and
+  `dx12-overlay-third-party-coexistence.md`, which now carries the one canonical contract that the other pages
+  summarize and cross-reference instead of repeating.
+- One shared implementation, not a per-API fork. `common/overlay/third_party_capture_policy.h` holds the demand and
+  ordering state machine (`EvaluateDemand` -> `PlanPreOverlayTrigger` -> `PlanPresentSite`), and
+  `hook/overlay/overlay_compat_detail/capture_exclusion_classifier.h` classifies the calling module without loader
+  work while excluding CE's own modules, frame-generation runtimes (DLSS FG/Streamline, FSR FG, XeFG, Smooth Motion),
+  present interposers and OptiScaler. All eight hooked backends - D3D12; D3D11/D3D10; Vulkan; D3D9; D3D8,
+  DirectDraw/Direct3D 6/7 and OpenGL - route their own draw/submit interception point through those two headers.
+- Config and ABI: `[Overlay] capture_include_third_party_overlays`/`screenshot_include_third_party_overlays` (parser
+  booleans, `true` by default, profile-overridable) reach the hook as `OverlayConfig` fields at ABI 79
+  (`SHARED_MEMORY_VERSION = 79`), entered in `OverlayConfigEquals` (`hook/overlay/overlay_adapter_internal.h`) and
+  the publication hash (`captureengine/injection/inject_config.cpp`), so a live change republishes.
+- Capture ordering: `false` captures at the frame's first third-party overlay draw/submit, before that overlay's GPU
+  work is forwarded; later overlays in the frame copy nothing, CE's own overlay work and shutdown never trigger it,
+  post-process runs once ahead of the copy, and a frame without a third-party draw still captures at the Present site.
+  Because that snapshot precedes CE's own overlay composite, the exclusion also outranks
+  `capture_include_overlay`/`screenshot_include_overlay=true` on a frame where a foreign overlay draws first; frames
+  without one keep the previous behavior. `true` adds no extra pre-overlay capture work. Nothing patches a
+  `dxgi!Present` entry or reorders foreign GPU work, and WGC/DXGI Duplication still copy the composited display.
+- Verification for the whole feature - build, native/Python suite, and live runtime checks per graphics API - happens
+  once at the closing gate on `main` after this documentation branch and the five backend branches merge. No build,
+  test or lint ran in this documentation unit, and read scope here was the policy header, the classifier header, the
+  ABI/config declarations, the template comment, `config_load_overlay.cpp` and the two hash/equality sites.
+
 ### 2026-12-01 - Replay Buffer feature implemented across 5 parallel worktrees (build blocked on fresh MSYS2 `i686-vulkan-*`)
 
 - Implemented the rolling Replay Buffer (`[ReplayBuffer]`, RAM zero-disk-write ring + disk chunk ring with user-selectable `buffer_dir`, sample-exact multi-track A/V remuxer across MKV/MP4/MOV & AAC/ALAC/FLAC/Opus/PCM, `CTRL+5`/`CTRL+6`, tray controls, `cengine.h` v2.2 `CE_MODE_REPLAY_BUFFER`/`ce_replay_save`/`CE_EVENT_REPLAY_SAVED`, `SHARED_MEMORY_VERSION = 78`, and teal `REPLAY` in-game/desktop indicators); see `replay-buffer.md`.
