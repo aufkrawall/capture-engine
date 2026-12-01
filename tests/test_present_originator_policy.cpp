@@ -289,3 +289,56 @@ TEST_F(PresentOriginatorPolicyTest, UnrelatedOverlay64RemainsApplicationOriginat
 }
 
 }  // namespace
+
+// RTSS draws its D3D12 OSD through D3D11On12 (Strange Brigade DX12, 20261201_214437): d3d11on12.dll creates and submits
+// the command lists under the D3D11 runtime, so only the first module above those system frames names the overlay.
+TEST_F(PresentOriginatorPolicyTest, ATranslationLayerCreationServesTheFirstModuleAboveTheSystemFrames) {
+    const FrameKind kinds[] = {
+        ClassifyFrame(R"(C:\Program Files\Capture Engine\capture_hook_x64.dll)", true, kSystemDirectory),
+        ClassifyFrame(R"(C:\WINDOWS\SYSTEM32\d3d11on12.dll)", false, kSystemDirectory),
+        ClassifyFrame(R"(C:\WINDOWS\SYSTEM32\d3d11on12.dll)", false, kSystemDirectory),
+        ClassifyFrame(R"(C:\WINDOWS\SYSTEM32\d3d11.dll)", false, kSystemDirectory),
+        ClassifyFrame("", false, kSystemDirectory),
+        ClassifyFrame(R"(C:\Program Files (x86)\RivaTuner Statistics Server\RTSSHooks64.dll)", false,
+                      kSystemDirectory),
+        ClassifyFrame(R"(C:\Program Files (x86)\Steam\gameoverlayrenderer64.dll)", false, kSystemDirectory),
+        ClassifyFrame(R"(D:\SteamLibrary\steamapps\common\StrangeBrigade\StrangeBrigade_DX12.exe)", false,
+                      kSystemDirectory),
+    };
+    EXPECT_EQ(kinds[1], FrameKind::kGraphicsDispatch);
+    EXPECT_EQ(kinds[3], FrameKind::kGraphicsDispatch);
+    ASSERT_EQ(kinds[5], FrameKind::kThirdPartyOverlay);
+    EXPECT_EQ(SelectDispatchedRequesterFrame(kinds, 8), 5);
+}
+
+// The game's own D3D11On12 use (UI, video) is the game's: its first module above the system frames is the game even
+// when an overlay's hook is further up the stack.
+TEST_F(PresentOriginatorPolicyTest, AGamesOwnTranslationLayerWorkIsNeverAnOverlays) {
+    const FrameKind kinds[] = {
+        FrameKind::kCaptureEngine,
+        ClassifyFrame(R"(C:\WINDOWS\SYSTEM32\d3d11on12.dll)", false, kSystemDirectory),
+        ClassifyFrame(R"(D:\Games\Game\Game.exe)", false, kSystemDirectory),
+        ClassifyFrame(R"(C:\Program Files (x86)\RivaTuner Statistics Server\RTSSHooks64.dll)", false,
+                      kSystemDirectory),
+    };
+    EXPECT_EQ(SelectDispatchedRequesterFrame(kinds, 4), 2);
+    EXPECT_EQ(kinds[2], FrameKind::kOther);
+}
+
+// No translation layer between the creation and its caller: nothing to attribute (the immediate caller decides).
+TEST_F(PresentOriginatorPolicyTest, ACreationWithoutSystemFramesHasNoDispatchedRequester) {
+    const FrameKind direct[] = {FrameKind::kCaptureEngine, FrameKind::kOther, FrameKind::kThirdPartyOverlay};
+    EXPECT_EQ(SelectDispatchedRequesterFrame(direct, 3), -1);
+    const FrameKind overlayFirst[] = {FrameKind::kNoImage, FrameKind::kThirdPartyOverlay, FrameKind::kGraphicsDispatch};
+    EXPECT_EQ(SelectDispatchedRequesterFrame(overlayFirst, 3), -1);
+    const FrameKind onlySystem[] = {FrameKind::kGraphicsDispatch, FrameKind::kGraphicsDispatch};
+    EXPECT_EQ(SelectDispatchedRequesterFrame(onlySystem, 2), -1);
+    EXPECT_EQ(SelectDispatchedRequesterFrame(nullptr, 2), -1);
+    // A same-named proxy outside the system directory is code of its own, not a translation layer to look through.
+    const FrameKind proxy[] = {
+        ClassifyFrame(R"(D:\Games\Game\d3d11.dll)", false, kSystemDirectory),
+        ClassifyFrame(R"(C:\Program Files (x86)\RivaTuner Statistics Server\RTSSHooks64.dll)", false,
+                      kSystemDirectory),
+    };
+    EXPECT_EQ(SelectDispatchedRequesterFrame(proxy, 2), -1);
+}

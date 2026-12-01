@@ -10,7 +10,11 @@ submission as unproven and silently disabled D3D12 third-party capture exclusion
 Steam recorded RTSS's OSD, session 20261201_212237: RTSS's `ExecuteCommandLists` enters CE's inline detour, CE's
 trampoline then enters RTSS's own earlier body hook - stack `capture_hook!DetourExecuteCommandLists` ->
 `RTSSHooks64+0x71a86` -> `D3D12Core`). `FlowQueueDispatch.AnOverlaysOwnSubmissionThroughAnInlineHookedQueueIsNotTheGamesWork`
-pins it with a real inline hook and an RTSS-named stand-in. There is no process-wide direct-caller history:
+pins it with a real inline hook and an RTSS-named stand-in. Overlays drawing through D3D11On12 (RTSS's D3D12 OSD)
+never call ECL or CreateCommandList themselves: a list created by a system dispatch module is attributed to the first
+module above the dispatch frames (`DXGIShared::ResolveOverlayBehindGraphicsDispatch`, creation path only), and
+`ID3D12Device4::CreateCommandList1` is classified like `CreateCommandList`
+(`FlowQueueDispatch.ListsAnOverlayCreatesThroughD3D11On12AreTheOverlays`). There is no process-wide direct-caller history:
 an already-loaded overlay can install later without a module-load notification, and other queues prove nothing.
 `EclCallerGateTest` covers late install/removal, independent queues and missing proof. The per-queue change-gated
 `ExecuteCommandLists from ...: overlay-owned|game or unproven` line includes the sampled live entry. Hardware retest

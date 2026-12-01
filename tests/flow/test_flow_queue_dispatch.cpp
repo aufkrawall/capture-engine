@@ -1,3 +1,5 @@
+#include <d3d11.h>
+
 #include <filesystem>
 
 #include "common/platform/raii_helpers.h"
@@ -275,6 +277,86 @@ TEST(FlowQueueDispatch, AnOverlaysOwnSubmissionThroughAnInlineHookedQueueIsNotTh
     ID3D12CommandList* lists[] = {list.Get()};
     native->ExecuteCommandLists(1, lists);
     EXPECT_EQ(gameLists(), before + 1) << "the game's submission through the same entry still counts";
+
+    ComPtr<ID3D12Fence> fence;
+    ASSERT_EQ(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence)), S_OK);
+    const HANDLE done = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    ASSERT_NE(done, nullptr);
+    ASSERT_EQ(native->Signal(fence.Get(), 1), S_OK);
+    ASSERT_EQ(fence->SetEventOnCompletion(1, done), S_OK);
+    const DWORD wait = WaitForSingleObject(done, 5000);
+    CloseHandle(done);
+    ASSERT_EQ(wait, WAIT_OBJECT_0);
+    EXPECT_EQ(device->GetDeviceRemovedReason(), S_OK);
+}
+
+// RTSS draws its D3D12 OSD through D3D11On12 on the game's queue: d3d11on12.dll creates and submits the command lists,
+// so neither the creating nor the submitting caller names RTSS and Strange Brigade DX12 recorded the OSD with
+// capture_include_third_party_overlays=false (20261201_214437). The lists created for the overlay through the system
+// translation layer must be attributed to it; the same layer used by the game's own code must not be.
+TEST(FlowQueueDispatch, ListsAnOverlayCreatesThroughD3D11On12AreTheOverlays) {
+    FlowGame game(CurrentTestName());
+    const HMODULE hook = GetModuleHandleW(L"capture_hook_x64.dll");
+    using CountFn = size_t (*)();
+    auto tracked = reinterpret_cast<CountFn>(GetProcAddress(hook, "CEFlow_TrackedOverlayCommandLists"));
+    ASSERT_NE(tracked, nullptr);
+
+    const auto standIn = std::filesystem::path(game.LogDirectory()) / "RTSSHooks64.dll";
+    ASSERT_TRUE(std::filesystem::copy_file("third_party\\RTSSHooks64.dll", standIn));
+    const auto removeStandIn = ce::make_scope_guard([&] { std::filesystem::remove(standIn); });
+    const HMODULE overlay = LoadLibraryW(standIn.c_str());
+    ASSERT_NE(overlay, nullptr);
+    const auto unloadOverlay = ce::make_scope_guard([&] { FreeLibrary(overlay); });
+    using DrawFn = bool (*)(ID3D12Device*, ID3D12CommandQueue*);
+    auto overlayDraw = reinterpret_cast<DrawFn>(GetProcAddress(overlay, "CEFakeOverlay_DrawThroughD3D11On12"));
+    ASSERT_NE(overlayDraw, nullptr);
+
+    ComPtr<IDXGIFactory4> factory;
+    ComPtr<IDXGIAdapter> warp;
+    ComPtr<ID3D12Device> device;
+    ASSERT_EQ(CreateDXGIFactory1(IID_PPV_ARGS(&factory)), S_OK);
+    ASSERT_EQ(factory->EnumWarpAdapter(IID_PPV_ARGS(&warp)), S_OK);
+    ASSERT_EQ(D3D12CreateDevice(warp.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device)), S_OK);
+    D3D12_COMMAND_QUEUE_DESC desc{};
+    desc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
+    ComPtr<ID3D12CommandQueue> native;
+    ASSERT_EQ(device->CreateCommandQueue(&desc, IID_PPV_ARGS(&native)), S_OK);
+    // Hooks the queue and, through it, the device's command-list creation methods.
+    game.TrackQueue(native.Get());
+    // The game's first submission: CE adopts the queue and its device here, as it does frames before an overlay
+    // creates anything in a real game (adopting a new device forgets every list tracked so far).
+    ComPtr<ID3D12CommandAllocator> allocator;
+    ComPtr<ID3D12GraphicsCommandList> list;
+    ASSERT_EQ(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator)), S_OK);
+    ASSERT_EQ(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator.Get(), nullptr,
+                                        IID_PPV_ARGS(&list)),
+              S_OK);
+    ASSERT_EQ(list->Close(), S_OK);
+    ID3D12CommandList* gameLists[] = {list.Get()};
+    native->ExecuteCommandLists(1, gameLists);
+    EXPECT_EQ(tracked(), 0u) << "the game's own list is not an overlay's";
+
+    // The game's own D3D11On12 device: the first module above the system frames is this test executable.
+    using CreateFn = HRESULT(WINAPI*)(IUnknown*, UINT, const D3D_FEATURE_LEVEL*, UINT, IUnknown* const*, UINT, UINT,
+                                      ID3D11Device**, ID3D11DeviceContext**, D3D_FEATURE_LEVEL*);
+    const HMODULE d3d11 = LoadLibraryW(L"d3d11.dll");
+    ASSERT_NE(d3d11, nullptr);
+    auto create = reinterpret_cast<CreateFn>(GetProcAddress(d3d11, "D3D11On12CreateDevice"));
+    ASSERT_NE(create, nullptr);
+    const size_t beforeGame = tracked();
+    {
+        IUnknown* queues[] = {native.Get()};
+        ComPtr<ID3D11Device> device11;
+        ComPtr<ID3D11DeviceContext> context;
+        ASSERT_EQ(create(device.Get(), 0, nullptr, 0, queues, 1, 0, &device11, &context, nullptr), S_OK);
+        context->ClearState();
+        context->Flush();
+    }
+    EXPECT_EQ(tracked(), beforeGame) << "the game's own D3D11On12 lists are not an overlay's";
+
+    const size_t beforeOverlay = tracked();
+    ASSERT_TRUE(overlayDraw(device.Get(), native.Get()));
+    EXPECT_GT(tracked(), beforeOverlay) << "D3D11On12 created the overlay's lists on its behalf";
 
     ComPtr<ID3D12Fence> fence;
     ASSERT_EQ(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence)), S_OK);

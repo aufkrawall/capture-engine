@@ -9,6 +9,7 @@
 #include "hook/d3d12/dx12_hook_internal.h"
 #include "hook/d3d12/dx12_hook_ecl_forward.h"
 #include "hook/d3d12/dx12_device_trace.h"
+#include "hook/d3d12/dx12_pre_third_party_capture.h"
 #include "hook/fg/fg_presenter.h"
 #include "hook/metrics/perf_logger.h"
 #include "hook/overlay/custom_overlay_dx12.h"
@@ -574,6 +575,11 @@ extern "C" __declspec(dllexport) void CEFlow_BindSwapchainQueue(ID3D12CommandQue
 // The command lists counted as the game's frame work since the last ProcessFrame (frame classification).
 extern "C" __declspec(dllexport) int CEFlow_GameCommandListsThisFrame() {
     return dx12_hook_g_CommandListsExecutedThisFrame.load(std::memory_order_acquire);
+}
+// Command lists third-party capture exclusion attributes to an overlay (created by one, or for one through a
+// system translation layer such as D3D11On12).
+extern "C" __declspec(dllexport) size_t CEFlow_TrackedOverlayCommandLists() {
+    return ce::dx12_pre_third_party_capture::TrackedOverlayCommandListsForDiagnostics();
 }
 extern "C" __declspec(dllexport) const void* CEFlow_InlineEclEntryOwnedByDetour(const void* liveEntry) {
     return ce::dx12_queue_dispatch::InlineEclEntryOwnedByDetour(liveEntry);

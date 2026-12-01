@@ -8,6 +8,8 @@
 #include "dx12_overlay_policy/ecl_caller_gate.h"
 #include "execute_dispatch_registry.h"
 #include "hook/pacing/present_release_forecast.h"
+// ResolveOverlayBehindGraphicsDispatch(): the overlay a translation layer (D3D11On12) creates command lists for.
+#include "hook/present/present_origin.h"
 // IsInWrapperPresent(): CE's own swapchain wrapper owns that Present, where the overlay's submission
 // is not the frame's present-time draw (see MaybeCaptureBeforeThirdPartyOverlayECL).
 #include "hook/wrappers/dxgi_swapchain_wrap.h"
@@ -149,9 +151,49 @@ ce::dx12::ExecuteDispatchRegistry<CreateCommandListFn>& CommandListHookRegistry(
     return registry;
 }
 
+using CreateCommandList1Fn = HRESULT(STDMETHODCALLTYPE*)(ID3D12Device4*, UINT, D3D12_COMMAND_LIST_TYPE,
+                                                         D3D12_COMMAND_LIST_FLAGS, REFIID, void**);
+
+// ID3D12Device ends at GetAdapterLuid=43; ID3D12Device1 adds 44..46, ID3D12Device2 47, ID3D12Device3 48..50, and
+// ID3D12Device4 starts with CreateCommandList1=51. Lists created closed through it are tracked the same way.
+constexpr size_t kCreateCommandList1Slot = 51;
+
+HRESULT STDMETHODCALLTYPE DetourCreateCommandList1(ID3D12Device4* device, UINT nodeMask, D3D12_COMMAND_LIST_TYPE type,
+                                                   D3D12_COMMAND_LIST_FLAGS flags, REFIID riid, void** commandList);
+
 ce::log_meter::ChangeGate& CommandListInstallGate() {
     static ce::log_meter::ChangeGate gate;
     return gate;
+}
+
+void LogOverlayCommandListTracked(ID3D12CommandList* list, const void* returnAddress, const char* modulePath,
+                                  bool throughTranslationLayer);
+
+// Every created list, from either creation method. Deliberately not gated on g_ExclusionConfigured: a list is
+// created at init, a resize or a resource rebuild - never the per-frame path - and an overlay may create its list
+// long before (or long after) a recording turns the exclusion on, while config.ini can be reloaded mid-session.
+// Classifying here keeps that window covered at no per-frame cost.
+void ClassifyCreatedCommandList(void* createdObject, const void* returnAddress) {
+    if (!createdObject)
+        return;
+    auto* const created = static_cast<ID3D12CommandList*>(createdObject);
+    char creatorPath[MAX_PATH] = {};
+    if (ce::overlay_compat::IsThirdPartyOverlayCallerForCaptureExclusion(returnAddress, creatorPath,
+                                                                        sizeof(creatorPath))) {
+        NoteThirdPartyOverlayCommandListCreated(created);
+        LogOverlayCommandListTracked(created, returnAddress, creatorPath, false);
+    } else if (DXGIShared::ResolveOverlayBehindGraphicsDispatch(returnAddress, creatorPath, sizeof(creatorPath)) &&
+               ce::overlay_compat::IsThirdPartyOverlayModuleForCaptureExclusion(creatorPath)) {
+        // An overlay drawing through a system translation layer (RTSS's D3D12 OSD runs on D3D11On12): the layer
+        // creates and later submits the list, so the list's identity is the only thing that names the overlay.
+        NoteThirdPartyOverlayCommandListCreated(created);
+        LogOverlayCommandListTracked(created, returnAddress, creatorPath, true);
+    } else {
+        // A caller that is not an overlay module created a list at this address: whatever was recorded there
+        // belonged to an object that is gone, and keeping it would turn the game's own submission into an overlay
+        // batch.
+        ForgetThirdPartyOverlayCommandList(created);
+    }
 }
 
 // Whether CE holds this queue's live entry - its detour in the slot, or its intact inline
@@ -320,14 +362,16 @@ namespace {
 
 // One line per creating call site (an overlay creates its lists from one place), so the log shows which
 // overlay's lists the exclusion can recognise by identity and how many are tracked.
-void LogOverlayCommandListTracked(ID3D12CommandList* list, const void* returnAddress, const char* modulePath) {
+void LogOverlayCommandListTracked(ID3D12CommandList* list, const void* returnAddress, const char* modulePath,
+                                  bool throughTranslationLayer) {
     static ce::log_meter::ChangeGate gate;
-    const auto verdict = gate.Observe(ce::log_meter::FieldKey(returnAddress));
+    const auto verdict = gate.Observe(ce::log_meter::FieldKey(returnAddress, throughTranslationLayer));
     if (!verdict)
         return;
-    HookLog("DX12: Third-party capture exclusion tracks command list %p created by %s (lists=%zu)%s", list,
-            modulePath[0] ? modulePath : "unknown", g_tracking.TrackedOverlayCommandLists(),
-            ce::log_meter::SuppressedNote(verdict.suppressed).c_str());
+    HookLog("DX12: Third-party capture exclusion tracks command list %p created by %s%s (lists=%zu)%s", list,
+            modulePath[0] ? modulePath : "unknown",
+            throughTranslationLayer ? " through a system translation layer" : "",
+            g_tracking.TrackedOverlayCommandLists(), ce::log_meter::SuppressedNote(verdict.suppressed).c_str());
 }
 
 }  // namespace
@@ -344,6 +388,10 @@ void ForgetThirdPartyOverlayCommandList(ID3D12CommandList* list) {
 
 bool IsThirdPartyOverlayCommandListBatch(UINT numLists, ID3D12CommandList* const* lists) {
     return g_tracking.IsOverlayCommandListBatch(reinterpret_cast<const void* const*>(lists), numLists);
+}
+
+size_t TrackedOverlayCommandListsForDiagnostics() {
+    return g_tracking.TrackedOverlayCommandLists();
 }
 
 ce::third_party_capture::FrameCaptureState ConsumeFrameCaptureStateForPresent() {
@@ -533,14 +581,39 @@ void InstallDeviceCommandListTracking(ID3D12Device* device) {
     if (captured.result == Result::kCaptured) {
         HookLogImportant("DX12: Third-party overlay command-list tracking hooked CreateCommandList for device=%p vtable=%p",
                          device, vtable);
+    } else {
+        const auto verdict = CommandListInstallGate().Observe(
+            ce::log_meter::FieldKey(vtable, static_cast<uint64_t>(captured.result)));
+        if (verdict) {
+            HookLog("DX12: Third-party overlay command-list tracking capture=%d device=%p vtable=%p%s",
+                    static_cast<int>(captured.result), device, vtable,
+                    ce::log_meter::SuppressedNote(verdict.suppressed).c_str());
+        }
+    }
+
+    // CreateCommandList1 exists only from ID3D12Device4 on: the interface answers whether slot 51 is in this vtable.
+    ID3D12Device4* device4 = nullptr;
+    if (FAILED(device->QueryInterface(IID_PPV_ARGS(&device4))) || !device4)
+        return;
+    void** const vtable4 = *reinterpret_cast<void***>(device4);
+    device4->Release();
+    // A creation path, never per frame: VTableHook's own record of the slot is the whole state (an
+    // ExecuteDispatchRegistry instantiation would add a per-thread cache to a DLL at its TLS ceiling).
+    void* original1 = nullptr;
+    const VTableHook::Status status1 =
+        VTableHook::Create(static_cast<void*>(&vtable4[kCreateCommandList1Slot]),
+                           reinterpret_cast<void*>(&DetourCreateCommandList1), &original1);
+    if (status1 == VTableHook::Success) {
+        HookLogImportant(
+            "DX12: Third-party overlay command-list tracking hooked CreateCommandList1 for device=%p vtable=%p", device,
+            vtable4);
         return;
     }
-    const auto verdict = CommandListInstallGate().Observe(
-        ce::log_meter::FieldKey(vtable, static_cast<uint64_t>(captured.result)));
-    if (verdict) {
-        HookLog("DX12: Third-party overlay command-list tracking capture=%d device=%p vtable=%p%s",
-                static_cast<int>(captured.result), device, vtable,
-                ce::log_meter::SuppressedNote(verdict.suppressed).c_str());
+    const auto verdict1 = CommandListInstallGate().Observe(
+        ce::log_meter::FieldKey(vtable4, static_cast<uint64_t>(status1), static_cast<uint64_t>(kCreateCommandList1Slot)));
+    if (verdict1) {
+        HookLog("DX12: Third-party overlay command-list tracking CreateCommandList1 status=%d device=%p vtable=%p%s",
+                static_cast<int>(status1), device, vtable4, ce::log_meter::SuppressedNote(verdict1.suppressed).c_str());
     }
 }
 
@@ -575,25 +648,41 @@ HRESULT STDMETHODCALLTYPE DetourCreateCommandList(ID3D12Device* device, UINT nod
         return E_FAIL;
     }
     const HRESULT hr = target(device, nodeMask, type, allocator, initialState, riid, commandList);
-    // Deliberately not gated on g_ExclusionConfigured: CreateCommandList runs when a list is created,
-    // which is init, a resize or a resource rebuild - never the per-frame path - and an overlay may
-    // create its list long before (or long after) a recording turns the exclusion on, while
-    // config.ini can be reloaded mid-session. Classifying here keeps that window covered at no
-    // per-frame cost.
-    if (SUCCEEDED(hr) && commandList && *commandList) {
-        auto* const created = static_cast<ID3D12CommandList*>(*commandList);
-        char creatorPath[MAX_PATH] = {};
-        if (ce::overlay_compat::IsThirdPartyOverlayCallerForCaptureExclusion(returnAddress, creatorPath,
-                                                                            sizeof(creatorPath))) {
-            NoteThirdPartyOverlayCommandListCreated(created);
-            LogOverlayCommandListTracked(created, returnAddress, creatorPath);
+    if (SUCCEEDED(hr) && commandList)
+        ClassifyCreatedCommandList(*commandList, returnAddress);
+    return hr;
+}
+
+HRESULT STDMETHODCALLTYPE DetourCreateCommandList1(ID3D12Device4* device, UINT nodeMask,
+                                                   D3D12_COMMAND_LIST_TYPE type, D3D12_COMMAND_LIST_FLAGS flags,
+                                                   REFIID riid, void** commandList) {
+    const void* const returnAddress = CE_RETURN_ADDRESS();
+    void** const vtable = device ? *reinterpret_cast<void***>(device) : nullptr;
+    CreateCommandList1Fn target = nullptr;
+    if (vtable) {
+        // The exact predecessor CE saved for this slot; a live slot that is not CE's detour is the caller's own.
+        void* original = nullptr;
+        if (VTableHook::GetOriginal(static_cast<void*>(&vtable[kCreateCommandList1Slot]),
+                                    reinterpret_cast<void*>(&DetourCreateCommandList1), &original) &&
+            original && original != reinterpret_cast<void*>(&DetourCreateCommandList1)) {
+            target = reinterpret_cast<CreateCommandList1Fn>(original);
         } else {
-            // A caller that is not an overlay module created a list at this address: whatever was
-            // recorded there belonged to an object that is gone, and keeping it would turn the game's
-            // own submission into an overlay batch.
-            ForgetThirdPartyOverlayCommandList(created);
+            void* const live = std::atomic_ref<void*>(vtable[kCreateCommandList1Slot]).load(std::memory_order_acquire);
+            if (live != reinterpret_cast<void*>(&DetourCreateCommandList1))
+                target = reinterpret_cast<CreateCommandList1Fn>(live);
         }
     }
+    if (!target) {
+        static ce::log_meter::ChangeGate missing;
+        if (missing.Observe(ce::log_meter::FieldKey(device, vtable))) {
+            HookLogImportant("DX12: CreateCommandList1 forward refused - no exact predecessor (device=%p vtable=%p)",
+                             device, vtable);
+        }
+        return E_FAIL;
+    }
+    const HRESULT hr = target(device, nodeMask, type, flags, riid, commandList);
+    if (SUCCEEDED(hr) && commandList)
+        ClassifyCreatedCommandList(*commandList, returnAddress);
     return hr;
 }
 

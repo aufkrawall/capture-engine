@@ -92,6 +92,9 @@ void ForgetThirdPartyOverlayCommandList(ID3D12CommandList* list);
 // Whether any list of a submitted batch was created by an overlay module.
 bool IsThirdPartyOverlayCommandListBatch(UINT numLists, ID3D12CommandList* const* lists);
 
+// How many command lists are attributed to overlays right now (the same count the log lines carry).
+size_t TrackedOverlayCommandListsForDiagnostics();
+
 // The ExecuteCommandLists detour's exclusion opportunity, called right before
 // forwarding this submission to the queue's own implementation.
 //

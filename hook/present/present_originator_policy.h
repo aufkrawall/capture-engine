@@ -132,6 +132,33 @@ inline int SelectOriginatorFrame(const FrameKind* kinds, int count) {
     return -1;
 }
 
+// The module a system graphics translation layer is working for, from a call it made (innermost frame first). RTSS
+// draws its D3D12 OSD through D3D11On12: the command lists are created and submitted by d3d11on12.dll under the D3D11
+// runtime, so the immediate caller names no overlay. The requester is the first frame past CE's frames, thunks and a
+// leading run of system dispatch frames - and only when that run exists: a creation whose first module of its own is
+// the caller went through no translation layer, and a module further up (an overlay that called into the game) is
+// that caller's caller, never the requester. -1 when there is none.
+inline int SelectDispatchedRequesterFrame(const FrameKind* kinds, int count) {
+    if (!kinds) {
+        return -1;
+    }
+    bool throughDispatch = false;
+    for (int i = 0; i < count; ++i) {
+        switch (kinds[i]) {
+            case FrameKind::kNoImage:
+            case FrameKind::kCaptureEngine:
+                continue;
+            case FrameKind::kGraphicsDispatch:
+                throughDispatch = true;
+                continue;
+            case FrameKind::kThirdPartyOverlay:
+            case FrameKind::kOther:
+                return throughDispatch ? i : -1;
+        }
+    }
+    return -1;
+}
+
 // What the originating module is. XeFG first: its module identity is exact (base name) and must win over any
 // other classification of the folder it lives in.
 inline Originator ClassifyOriginatorModule(const char* modulePath, bool streamlineModule) {

@@ -182,7 +182,8 @@ void DX12_HookDeviceVTable(ID3D12Device* device) {
     ce::dx12_sampler_hooks::HookDevice(device);
 
     // Third-party overlay capture exclusion recognises an overlay's own submission by the command
-    // lists its module created (ID3D12Device::CreateCommandList, slot 12). The detour forwards
+    // lists its module created (ID3D12Device::CreateCommandList, slot 12, and ID3D12Device4::
+    // CreateCommandList1, slot 51), directly or through a system translation layer. The detour forwards
     // unchanged and records a list only when the creating caller is a third-party overlay module,
     // so a status-quo process keeps exactly the game's lists untracked and unused.
     ce::dx12_pre_third_party_capture::InstallDeviceCommandListTracking(device);
