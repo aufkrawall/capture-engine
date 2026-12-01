@@ -14,6 +14,8 @@ struct FrameStats;
 
 #include "video_encoder.h"
 
+#include "video_encoder_replay.h"
+
 #include "common/capture/capture_pipeline_policy.h"
 
 #include "common/capture/frame_timing_utils.h"

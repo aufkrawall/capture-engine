@@ -92,6 +92,9 @@ static void ReleaseMediaEngineModule() {
     ce::mediaengine_api::MediaEngine_LockD3D11 = nullptr;
     ce::mediaengine_api::MediaEngine_UnlockD3D11 = nullptr;
     ce::mediaengine_api::MediaEngine_SetAudioOnly = nullptr;
+    ce::mediaengine_api::MediaEngine_SetReplayBuffer = nullptr;
+    ce::mediaengine_api::MediaEngine_SaveReplay = nullptr;
+    ce::mediaengine_api::MediaEngine_GetReplaySaveResult = nullptr;
     ce::mediaengine_api::MediaEngine_SetSourcePrefers10Bit = nullptr;
     ce::mediaengine_api::MediaEngine_SetCursorCompositionSuppressed = nullptr;
     ce::mediaengine_api::MediaEngine_QueryRetainedFrameRoute = nullptr;
@@ -187,6 +190,10 @@ static bool ResolveMediaEngineExports(HMODULE module, Resolver resolve) {
     success &= GetFunc(module, "MediaEngine_ReportCaptureGpuMemory",
                        &ce::mediaengine_api::MediaEngine_ReportCaptureGpuMemory, resolve);
     success &= GetFunc(module, "MediaEngine_SetAudioOnly", &ce::mediaengine_api::MediaEngine_SetAudioOnly, resolve);
+    success &= GetFunc(module, "MediaEngine_SetReplayBuffer", &ce::mediaengine_api::MediaEngine_SetReplayBuffer, resolve);
+    success &= GetFunc(module, "MediaEngine_SaveReplay", &ce::mediaengine_api::MediaEngine_SaveReplay, resolve);
+    success &= GetFunc(module, "MediaEngine_GetReplaySaveResult",
+                       &ce::mediaengine_api::MediaEngine_GetReplaySaveResult, resolve);
     success &= GetFunc(module, "MediaEngine_MeasureRenderEndpointLatency",
                        &ce::mediaengine_api::MediaEngine_MeasureRenderEndpointLatency, resolve);
     success &= GetFunc(module, "MediaEngine_RecoverRecording", &ce::mediaengine_api::MediaEngine_RecoverRecording,

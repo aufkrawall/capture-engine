@@ -287,6 +287,9 @@ public:
 
     // Audio-only recording mode (no video capture/encoding)
     bool audioOnly = false;
+    // Replay Buffer mode: the video encoder feeds a rolling ring instead of a recording file. Mutually
+    // exclusive with audioOnly (SetReplayBuffer clears it).
+    bool replayBuffer = false;
     AVFormatContext* audioOnlyFmtCtx = nullptr;
     std::string audioOnlyFilename;           // the staging file while recording
     std::filesystem::path audioOnlyOutputDirectory;  // where the finished file is published
@@ -472,6 +475,10 @@ public:
     void SetCursorCompositionSuppressedHint(bool suppressed);
     void SetActiveScreenGrab(bool enabled);
     void SetAudioOnly(bool enabled);
+    void SetReplayBuffer(bool enabled);
+    bool SaveReplay();
+    bool GetReplaySaveResult(uint32_t* outSeq, int32_t* outStatus, uint32_t* outDegradedFlags, char* pathBuf,
+                             uint32_t pathCapacity) const;
     void InitAudioOnlyMuxer(const AppConfig* config);
     bool CleanupAudioOnlyMuxer();
 

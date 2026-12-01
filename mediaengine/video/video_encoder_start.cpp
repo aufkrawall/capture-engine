@@ -377,6 +377,9 @@ bool VideoEncoder::Start() {
         outputReservation.CleanupOwnedFile();
         outputFilename = savedConfig.outputDir;
         DLL_Log("[LiveStream] Prepared live output endpoint=<redacted>");
+    } else if (ce::media::IsReplayModeActive(replayState.get())) {
+        // Replay buffer mode touches no file before a clip is saved, so it reserves no staging output.
+        DLL_Log("[ReplayBuffer] Start: no staging output reserved; the ring holds the encoded packets");
     } else if (!outputReservation) {
         outputReservation = ReserveOutputStagingFile(savedConfig);
         if (!outputReservation) {

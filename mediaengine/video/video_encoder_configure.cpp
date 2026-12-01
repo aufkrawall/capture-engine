@@ -47,6 +47,15 @@ bool VideoEncoder::Init(const VideoConfig& config, int frameWidth, int frameHeig
                 savedConfig.encoder.c_str());
     }
     liveOutput = ce::live_stream::IsLiveStreamTarget(config.outputDir);
+    if (ce::media::IsReplayModeActive(replayState.get())) {
+        // A saved clip starts at a keyframe, so replay buffering needs them at least every
+        // ResolveReplayKeyframeIntervalSeconds even when [Video] keyframe_interval=0 leaves the cadence to the
+        // encoder. Replay buffering also never streams: the ring is the only output target.
+        savedConfig.keyframeInterval = ce::replay::ResolveReplayKeyframeIntervalSeconds(config.keyframeInterval);
+        liveOutput = false;
+        DLL_Log("[ReplayBuffer] Session configured: keyframeInterval=%ds (configured %d), live output disabled",
+                savedConfig.keyframeInterval, config.keyframeInterval);
+    }
     liveOutputFailed.store(false, std::memory_order_relaxed);
     outputIoAbort.store(false, std::memory_order_relaxed);
     outputIoDeadlineMs.store(0, std::memory_order_relaxed);

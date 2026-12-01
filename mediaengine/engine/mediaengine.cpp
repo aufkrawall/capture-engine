@@ -161,6 +161,11 @@ MEDIAENGINE_API bool MediaEngine_Init(MediaEngineHandle engine, const AppConfig*
         instance.pendingAudioOnly = false;
         DLL_Log("[Media] MediaEngine_Init: audio-only mode enabled");
     }
+    if (instance.pendingReplayBuffer) {
+        instance.engine->SetReplayBuffer(true);
+        instance.pendingReplayBuffer = false;
+        DLL_Log("[Media] MediaEngine_Init: replay buffer mode enabled");
+    }
     // config is a pointer, pass it directly
     return instance.engine->Init(config);
 }
@@ -225,6 +230,58 @@ MEDIAENGINE_API void MediaEngine_SetAudioOnly(MediaEngineHandle engine, bool aud
     instance.pendingAudioOnly = audioOnly;
     if (instance.engine)
         instance.engine->SetAudioOnly(audioOnly);
+}
+
+MEDIAENGINE_API void MediaEngine_SetReplayBuffer(MediaEngineHandle engine, bool replayBuffer) {
+    MediaEngineLease lease(engine);
+    if (!lease)
+        return;
+    MediaEngineInstance& instance = *lease;
+    std::lock_guard<std::recursive_mutex> apiLock(instance.apiMutex);
+    instance.pendingReplayBuffer = replayBuffer;
+    if (instance.engine)
+        instance.engine->SetReplayBuffer(replayBuffer);
+}
+
+MEDIAENGINE_API bool MediaEngine_SaveReplay(MediaEngineHandle engine) {
+    MediaEngineLease lease(engine);
+    if (!lease)
+        return false;
+    MediaEngineInstance& instance = *lease;
+    std::lock_guard<std::recursive_mutex> apiLock(instance.apiMutex);
+    return instance.engine ? instance.engine->SaveReplay() : false;
+}
+
+MEDIAENGINE_API bool MediaEngine_GetReplaySaveResult(MediaEngineHandle engine, uint32_t* outSeq, int32_t* outStatus,
+                                                     uint32_t* outDegradedFlags, char* pathBuf,
+                                                     uint32_t pathCapacity) {
+    MediaEngineLease lease(engine);
+    if (!lease) {
+        // No pipeline: the no-pipeline result is an empty record, so a caller never reads a stale sequence.
+        if (outSeq)
+            *outSeq = 0;
+        if (outStatus)
+            *outStatus = 0;
+        if (outDegradedFlags)
+            *outDegradedFlags = 0;
+        if (pathBuf && pathCapacity > 0)
+            pathBuf[0] = '\0';
+        return false;
+    }
+    MediaEngineInstance& instance = *lease;
+    std::lock_guard<std::recursive_mutex> apiLock(instance.apiMutex);
+    if (!instance.engine) {
+        if (outSeq)
+            *outSeq = 0;
+        if (outStatus)
+            *outStatus = 0;
+        if (outDegradedFlags)
+            *outDegradedFlags = 0;
+        if (pathBuf && pathCapacity > 0)
+            pathBuf[0] = '\0';
+        return false;
+    }
+    return instance.engine->GetReplaySaveResult(outSeq, outStatus, outDegradedFlags, pathBuf, pathCapacity);
 }
 
 MEDIAENGINE_API bool MediaEngine_StopRecording(MediaEngineHandle engine, bool cancelUncommittedVideo) {

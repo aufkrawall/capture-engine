@@ -87,6 +87,9 @@ public:
     // SetAudioOnly before Init latches here; Init applies it to the engine it creates.
     bool pendingAudioOnly = false;
 
+    // SetReplayBuffer before Init latches here; Init applies it to the engine it creates.
+    bool pendingReplayBuffer = false;
+
     // Returns the shared device, creating it on first use (adapter choice follows the engine's config
     // when one exists). Null when creation fails.
     ID3D11Device* GetSharedDevice();

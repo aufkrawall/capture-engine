@@ -9,6 +9,10 @@ bool MediaEngine::StartRecording() {
         if (recording)
             return true;
         ApplyConfigDeferredDuringRecording();
+        if (replayBuffer) {
+            // Replay buffering needs the video pipeline, so the two output modes are mutually exclusive.
+            audioOnly = false;
+        }
         processLoopbackIntegrityFailureSignaled = false;
         audioWorkerFailedThisRecording.store(false, std::memory_order_release);
         audioOverrunLostSamplesThisRecording = 0;
@@ -182,6 +186,9 @@ bool MediaEngine::StartRecording() {
         // source. That instance is stable, but its internal codecCtx execution
         // pointer changed. VideoEncoder needs the new CodecCtx. audioSources
         // already have the right encoder object.)
+
+        // Replay Buffer mode latches on the encoder before it opens anything: the ring replaces the file.
+        videoEnc->SetReplayBufferMode(replayBuffer);
 
         // Start Video (Write Header / Open File)
         if (!videoEnc->Start())

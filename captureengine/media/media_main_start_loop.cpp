@@ -57,6 +57,10 @@ void MediaProcessSession::Loop() {
                     break;
                 case ProcessCommand::StartRecording: {
                     MediaState().audioOnly = (strcmp(cmdPayload, "audio_only") == 0);
+                    MediaState().replayBuffer.store(strcmp(cmdPayload, "replay_buffer") == 0,
+                                                    std::memory_order_release);
+                    if (MediaState().replayBuffer.load(std::memory_order_acquire))
+                        MediaState().audioOnly = false;  // replay buffering needs the video pipeline
                     if (!ensureMediaEngineReady()) {
                         LogError("[Media] Failed to reinitialize MediaEngine for recording start");
                         PublishRecordingStartFailure(RecordingFailureCode::RecordingStartFailed,
@@ -68,6 +72,10 @@ void MediaProcessSession::Loop() {
                     prepareCaptureForRecordingStart();
                     PublishMediaScreenGrabTarget(activeConfigSourcePid, d3dDevice,
                                                  !MediaState().audioOnly && IsPreferredScreenGrab(), "recording start");
+                    if (ce::mediaengine_api::MediaEngine_SetReplayBuffer) {
+                        ce::mediaengine_api::MediaEngine_SetReplayBuffer(
+                            MediaState().engine, MediaState().replayBuffer.load(std::memory_order_acquire));
+                    }
                     const bool started = StartRecording(config);
                     if (!started)
                         PublishMediaScreenGrabTarget(0, nullptr, false, "recording start failure");
@@ -106,6 +114,23 @@ void MediaProcessSession::Loop() {
                     break;
                 case ProcessCommand::Ping:
                     channel->SendResponse(ProcessResponse::Pong);
+                    break;
+                case ProcessCommand::SaveReplay:
+                    // The clip is remuxed asynchronously by the media engine; the ack only reports that the
+                    // snapshot was accepted, and the result arrives through the runtime state.
+                    if (!MediaState().recording || !MediaState().replayBuffer.load(std::memory_order_acquire)) {
+                        LogWarn("[ReplayBuffer] Clip save refused: no replay buffer session is active");
+                        channel->SendResponse(ProcessResponse::Error, "replay_not_active");
+                        break;
+                    }
+                    if (!ce::mediaengine_api::MediaEngine_SaveReplay ||
+                        !ce::mediaengine_api::MediaEngine_SaveReplay(MediaState().engine)) {
+                        LogWarn("[ReplayBuffer] Clip save rejected (buffer empty or a clip is still being saved)");
+                        channel->SendResponse(ProcessResponse::Error, "replay_save_rejected");
+                        break;
+                    }
+                    LogInfo("[ReplayBuffer] Clip save accepted");
+                    channel->SendResponse(ProcessResponse::Ack);
                     break;
                 case ProcessCommand::ReloadConfig: {
                     // Acknowledge before the work. Nothing in the controller
@@ -172,6 +197,13 @@ void MediaProcessSession::Loop() {
                     MediaState().audioOnly = LoadAcquire(MediaState().pSharedMem->runtimeState.audioOnly);
                     // Always clear after consuming to prevent stale carry-over
                     StoreRelease(MediaState().pSharedMem->runtimeState.audioOnly, false);
+                    // The controller publishes the replay-buffer intent next to the start command.
+                    MediaState().replayBuffer.store(
+                        MediaState().pSharedMem->runtimeState.GetRecordingStartIntent() ==
+                            RecordingStartIntent::ReplayBuffer,
+                        std::memory_order_release);
+                    if (MediaState().replayBuffer.load(std::memory_order_acquire))
+                        MediaState().audioOnly = false;  // replay buffering needs the video pipeline
                     if (!ensureMediaEngineReady()) {
                         LogError("[Media] Failed to reinitialize MediaEngine for shared-memory recording start");
                         PublishRecordingStartFailure(RecordingFailureCode::RecordingStartFailed,
@@ -181,6 +213,10 @@ void MediaProcessSession::Loop() {
                         PublishMediaScreenGrabTarget(activeConfigSourcePid, d3dDevice,
                                                      !MediaState().audioOnly && IsPreferredScreenGrab(),
                                                      "shared-memory recording start");
+                        if (ce::mediaengine_api::MediaEngine_SetReplayBuffer) {
+                            ce::mediaengine_api::MediaEngine_SetReplayBuffer(
+                                MediaState().engine, MediaState().replayBuffer.load(std::memory_order_acquire));
+                        }
                         const bool started = StartRecording(config);
                         if (!started)
                             PublishMediaScreenGrabTarget(0, nullptr, false, "shared-memory start failure");

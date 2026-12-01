@@ -1,6 +1,10 @@
 #include "video_encoder_internal.h"
 
 void VideoEncoder::CleanupResources() {
+    // Replay buffering owns no recording file: wait for its save worker and free the ring here, the one place
+    // every stop path runs through. It must happen before the muxer/encoder contexts go.
+    if (replayState && replayState->enabled.load(std::memory_order_acquire))
+        ce::media::ResetReplayRing(*replayState, pSharedMem);
     StopFaceCamera();
     // The exported input textures belong to the pipeline (MediaEngineInstance::encoderTextures),
     // not to this device, so a producer's imports survive the encoder releasing everything here.
@@ -277,7 +281,11 @@ void VideoEncoder::Stop() {
     }
 
     // Fallback: if thread wasn't running and file is still open, close it now
-    if (fileOpened && !writerRunning.load(std::memory_order_acquire)) {
+    // A replay buffer session publishes no recording file: its stop only frees the ring in CleanupResources.
+    const bool replayFinalize = replayState && replayState->enabled.load(std::memory_order_acquire);
+    if (replayFinalize && fileOpened)
+        DLL_Log("[VideoEncoder] Sync Stop: Replay buffer session ended; no recording file is published");
+    if (fileOpened && !replayFinalize && !writerRunning.load(std::memory_order_acquire)) {
         DLL_Log("[VideoEncoder] Sync Stop: Finalizing file...");
         if (fmtCtx) {
             outputSink.EnterFinalizePhase();
@@ -372,7 +380,14 @@ void VideoEncoder::AsyncWriteLoop() {
 
             lock.unlock();  // Release lock while doing I/O
 
-            if (fileOpened && fmtCtx && !(liveOutput && liveOutputFailed.load(std::memory_order_acquire))) {
+            if (replayState && replayState->enabled.load(std::memory_order_acquire)) {
+                // The ring takes a reference to the payload; nothing is copied and no file is touched.
+                if (!ce::media::PushReplayPacket(*replayState, pkt) && asyncWriteErrorCount++ < 10) {
+                    DLL_Log("[ReplayBuffer] WARNING: ring refused packet stream=%d pts=%lld size=%d", pkt->stream_index,
+                            (long long)pkt->pts, pkt->size);
+                }
+                ce::media::PublishReplayTelemetry(*replayState, pSharedMem, false);
+            } else if (fileOpened && fmtCtx && !(liveOutput && liveOutputFailed.load(std::memory_order_acquire))) {
                 // Log last few audio/video packets to verify PTS alignment
                 if (pkt->stream_index != stream->index) {
                     ++audioWriteLogCount;
@@ -428,12 +443,14 @@ void VideoEncoder::AsyncWriteLoop() {
 
         // Handle Stop/Flush signal
         if (isStopping) {
+            const bool replayFinalize = replayState && replayState->enabled.load(std::memory_order_acquire);
             outputSink.EnterFinalizePhase();
             SetWriterFinalizePhase(kWriterPhaseFinalizeStarting);
-            DLL_Log("[VideoEncoder] Async Finalize: Starting...");
+            DLL_Log("[VideoEncoder] Async Finalize: %s",
+                    replayFinalize ? "Starting replay buffer teardown..." : "Starting...");
 
-            // 1. Flush Encoder if valid
-            if (initDone && codecCtx && fileOpened) {
+            // 1. Flush Encoder if valid (a replay buffer session keeps its ring and publishes no recording)
+            if (!replayFinalize && initDone && codecCtx && fileOpened) {
                 SetWriterFinalizePhase(kWriterPhaseFlushingEncoder);
                 DLL_Log("[VideoEncoder] Async Finalize: Flushing encoder...");
                 avcodec_send_frame(codecCtx, nullptr);
@@ -514,7 +531,7 @@ void VideoEncoder::AsyncWriteLoop() {
             }
 
             // 2. Write Trailer and Close File
-            if (fmtCtx && fileOpened) {
+            if (!replayFinalize && fmtCtx && fileOpened) {
                 SetWriterFinalizePhase(kWriterPhaseWritingTrailer);
                 DLL_Log("[VideoEncoder] Async Finalize: Writing Trailer...");
                 int64_t finalDurationUs = encodedDurationUs.load(std::memory_order_relaxed);

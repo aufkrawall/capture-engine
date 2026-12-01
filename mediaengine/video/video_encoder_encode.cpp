@@ -277,6 +277,28 @@ bool VideoEncoder::OpenOutputAndWriteHeader() {
     if (fileOpened)
         return true;
 
+    if (replayState && replayState->enabled.load(std::memory_order_acquire)) {
+        // Replay buffer mode writes no file: no staging identity, no AVIO, no header. The ring takes the
+        // packets with canonical stream timebases and remuxes a clip only when one is saved.
+        if (!fmtCtx || !stream) {
+            DLL_Log("[ReplayBuffer] ERROR: Refusing to open a ring without a format context or video stream");
+            return false;
+        }
+        if (!ce::media::PrepareReplayStreams(fmtCtx, stream->index) || !ValidateFormatContextForHeader(fmtCtx))
+            return false;
+        if (!ce::media::ConfigureReplayRing(*replayState, savedConfig, fmtCtx, stream->index,
+                                            static_cast<uint32_t>(width), static_cast<uint32_t>(height),
+                                            static_cast<uint32_t>(audioContexts.size()))) {
+            return false;
+        }
+        fileOpened = true;
+        lockedGeometryWidth = static_cast<uint32_t>(width);
+        lockedGeometryHeight = static_cast<uint32_t>(height);
+        DLL_Log("[VideoEncoder] Replay ring accepted geometry=%ux%u videoStream=%d", lockedGeometryWidth,
+                lockedGeometryHeight, stream->index);
+        return true;
+    }
+
     DLL_Log("[VideoEncoder] Opening output target: %s", OutputTargetForLog().c_str());
     auto closeRejectedOutput = [this](const char* reason) {
         if (!(fmtCtx->oformat->flags & AVFMT_NOFILE) && fmtCtx->pb) {

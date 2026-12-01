@@ -406,7 +406,9 @@ bool StartRecording(const AppConfig& config) {
     }
 
     MediaState().liveStreamRecording.store(
-        ce::live_stream::IsLiveStreamTarget(config.video.outputDir), std::memory_order_release);
+        !MediaState().replayBuffer.load(std::memory_order_acquire) &&
+            ce::live_stream::IsLiveStreamTarget(config.video.outputDir),
+        std::memory_order_release);
 
     if (IsVideoCaptureDisabledMethod(config.captureMethod)) {
         LogError("[Media] Video recording is disabled by the active application profile");
@@ -526,7 +528,9 @@ bool StartRecording(const AppConfig& config) {
     MediaState().recording = true;
     MediaState().recordingEverStarted.store(true, std::memory_order_release);
     MediaState().liveStreamRecording.store(
-        ce::live_stream::IsLiveStreamTarget(config.video.outputDir), std::memory_order_release);
+        !MediaState().replayBuffer.load(std::memory_order_acquire) &&
+            ce::live_stream::IsLiveStreamTarget(config.video.outputDir),
+        std::memory_order_release);
     MediaState().encoderRunning = true;
     MediaState().recordingUsesVfr.store(config.video.useVFR, std::memory_order_release);
     MediaState().drainOutstandingCfrTicks.store(false, std::memory_order_release);

@@ -250,3 +250,45 @@ bool MediaEngine::Init(const AppConfig* config) {
         return true;
 
 }
+
+// Replay Buffer mode is a video-encoder output mode: the ring replaces the recording file. Audio-only
+// recording has no video encoder to buffer, so the two modes are mutually exclusive.
+void MediaEngine::SetReplayBuffer(bool enabled) {
+    std::lock_guard<std::recursive_mutex> lock(muxMutex);
+    replayBuffer = enabled;
+    if (enabled && audioOnly) {
+        audioOnly = false;
+        DLL_Log("[ReplayBuffer] Replay buffer mode clears audio-only recording");
+    }
+    if (videoEnc)
+        videoEnc->SetReplayBufferMode(enabled);
+    DLL_Log("[ReplayBuffer] Pipeline replay buffer mode %s", enabled ? "enabled" : "disabled");
+}
+
+bool MediaEngine::SaveReplay() {
+    if (!videoEnc) {
+        DLL_Log("[ReplayBuffer] Clip save refused: the pipeline has no video encoder");
+        return false;
+    }
+    if (audioOnly) {
+        DLL_Log("[ReplayBuffer] Clip save refused: this recording is audio-only");
+        return false;
+    }
+    return videoEnc->SaveReplay();
+}
+
+bool MediaEngine::GetReplaySaveResult(uint32_t* outSeq, int32_t* outStatus, uint32_t* outDegradedFlags, char* pathBuf,
+                                      uint32_t pathCapacity) const {
+    if (!videoEnc) {
+        if (outSeq)
+            *outSeq = 0;
+        if (outStatus)
+            *outStatus = 0;
+        if (outDegradedFlags)
+            *outDegradedFlags = 0;
+        if (pathBuf && pathCapacity > 0)
+            pathBuf[0] = '\0';
+        return false;
+    }
+    return videoEnc->GetReplaySaveResult(outSeq, outStatus, outDegradedFlags, pathBuf, pathCapacity);
+}

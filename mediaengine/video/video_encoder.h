@@ -60,6 +60,9 @@ class MediaEngineInstance;  // mediaengine_instance.h
 enum class FaceCameraColorMode : uint32_t;
 struct FrameStats;     // Forward declaration (defined in video_encoder_internal.h)
 struct ResolvedVideoFormat;
+namespace ce::media {
+struct VideoEncoderReplayState;  // video_encoder_replay.h
+}  // namespace ce::media
 
 // Logging interval constants (in frames)
 constexpr int kCacheLogIntervalFrames = 500;  // Log cache hits periodically
@@ -106,6 +109,13 @@ public:
     // outcome is unknown). Drives the honest "saved (degraded)" completion
     // instead of a clean-save claim over a holey file.
     bool WasLastOutputDegraded() const;
+
+    // Replay Buffer: encode into a rolling RAM/disk ring instead of a recording file.
+    void SetReplayBufferMode(bool enabled);
+    bool IsReplayBufferMode() const;
+    bool SaveReplay();
+    bool GetReplaySaveResult(uint32_t* outSeq, int32_t* outStatus, uint32_t* outDegradedFlags, char* pathBuf,
+                             uint32_t pathCapacity) const;
 
     // Set Adapter LUID (call before Start or EncodeFrame)
     void SetAdapterLUID(int32_t low, int32_t high);
@@ -369,6 +379,7 @@ private:
     std::string outputFilename;
     ce::capture_output::ReservedCaptureOutput outputReservation;
     ce::mux::ResilientOutputSink outputSink;
+    std::unique_ptr<ce::media::VideoEncoderReplayState> replayState;  // video_encoder_replay.h
 
     // Audio stream support (deferred creation after video stream)
     // Single source backward compatibility

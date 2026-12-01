@@ -201,6 +201,7 @@ bool MediaVideoConfigEquals(const VideoConfig& lhs, const VideoConfig& rhs) {
            lhs.colorRange == rhs.colorRange && lhs.chromaSubsampling == rhs.chromaSubsampling &&
            lhs.hdrNominalPeakNits == rhs.hdrNominalPeakNits &&
            lhs.useVFR == rhs.useVFR && lhs.useVFR_AudioSync == rhs.useVFR_AudioSync &&
+           lhs.replayBuffer == rhs.replayBuffer &&
            MediaScalingConfigEquals(lhs.scaling, rhs.scaling);
 
 }
@@ -430,6 +431,13 @@ ce::media_result::Result PublishFinalizationResult(const ce::media_result::Final
 
 void CompleteRecordingFinalization(bool canceled, bool outputSaved) {
     const bool liveStream = MediaState().liveStreamRecording.exchange(false, std::memory_order_acq_rel);
+    // A replay buffer session publishes no full recording by design: its stop is a clean end, never a failed or
+    // canceled recording, so the manifest and the overlay must not claim one.
+    const bool replayBuffer = MediaState().replayBuffer.exchange(false, std::memory_order_acq_rel);
+    if (replayBuffer) {
+        canceled = true;
+        outputSaved = false;
+    }
     uint32_t healthFlags = MediaState().recordingHealthFlags.load(std::memory_order_acquire);
     // Output loss found at finalization never passes through the capacity-health
     // classifier: mux-level video loss (write failures, dropped packets or
@@ -465,12 +473,18 @@ void CompleteRecordingFinalization(bool canceled, bool outputSaved) {
     LogInfo(
         "[RECORDING FINALIZATION] mode=%s status=%s health=%s cause=%s degraded=%s flags=0x%X currentDebtMs=%u "
         "peakDebtMs=%u capacityDebtMs=%u outputSaved=%d finalizationComplete=1 settingsChanged=0",
-        liveStream ? "stream" : "recording",
+        replayBuffer ? "replay" : (liveStream ? "stream" : "recording"),
         canceled ? "canceled" : (outputSaved ? "media_finalized" : "failed"), healthStatus, healthCause,
         degradedScope, healthFlags, currentDebtMs, peakDebtMs, capacityAttributedDebtMs, outputSaved ? 1 : 0);
     FinalizeRecordingManifest(MediaState().recordingManifestLogPath, MediaState().recordingId, canceled, outputSaved,
                               healthStatus, healthCause, degradedScope, healthFlags, currentDebtMs, peakDebtMs,
                               capacityAttributedDebtMs, finalization);
+
+    if (replayBuffer) {
+        // The requested clip saves own their completion notifications; a replay buffer stop has none to publish.
+        LogInfo("[RECORDING FINALIZATION] Replay buffer session ended; no recording file is published");
+        return;
+    }
 
     // The completion notification is an event for whoever shows the overlay, also after this session detached: it
     // goes to the live layout, and only while no newer recording is active there.
@@ -511,6 +525,25 @@ void CompleteAbortedRecordingStart(const char* reason) {
     CompleteRecordingFinalization(true /*canceled*/, false /*outputSaved*/);
 }
 
+namespace {
+
+// Replay buffer live state is media-owned and per session: it never survives a detach or a stop, so the
+// overlay never shows a stale clip length or a ring that no session feeds any more.
+void ClearReplayBufferLiveState(SharedMemoryLayout* sharedMem, const char* reason) {
+    if (!sharedMem)
+        return;
+    auto& state = sharedMem->runtimeState;
+    const bool wasActive = state.HasRuntimeFlag(kCaptureRuntimeFlagReplayBufferActive);
+    state.SetRuntimeFlag(kCaptureRuntimeFlagReplayBufferActive, false);
+    state.replayBufferedMs.store(0, std::memory_order_release);
+    state.replayBufferBytes.store(0, std::memory_order_release);
+    state.replayBufferTrimmedByCap.store(false, std::memory_order_release);
+    if (wasActive)
+        LogInfo("[ReplayBuffer] Cleared live replay state (%s)", reason ? reason : "unspecified");
+}
+
+}  // namespace
+
 void DetachFromSharedLiveState(const char* reason) {
     SharedMemoryLayout* const live = MediaState().liveSharedMem;
     if (!live || MediaState().detachedSharedMem) {
@@ -548,6 +581,7 @@ void DetachFromSharedLiveState(const char* reason) {
     live->runtimeState.isRecording.store(false, std::memory_order_release);
     live->runtimeState.recordingStartTime.store(0, std::memory_order_release);
     live->runtimeState.audioOnly.store(false, std::memory_order_release);
+    ClearReplayBufferLiveState(live, reason);
     SignalStatusOverlaySync();
     // The hook drops its imports of this session's encoder textures now, not after the drain: a newer recording
     // publishes its own. The drain keeps encoding from them through the copied handshake.
@@ -568,6 +602,7 @@ void ReleaseSharedLiveRecordingState(const char* reason) {
     SetInjectVideoCaptureRequestedState(false, reason);
     SetCaptureRequestedState(false);
     SetRecordingVisibleState(false);
+    ClearReplayBufferLiveState(MediaState().pSharedMem.get(), reason);
     PublishMediaScreenGrabTarget(0, nullptr, false, reason);
 }
 
@@ -642,6 +677,9 @@ void SetRecordingVisibleState(bool enabled) {
             }
             // Propagate audio-only flag so overlay can show AUDIO vs REC
             publication->runtimeState.audioOnly.store(MediaState().audioOnly, std::memory_order_release);
+            // Replay buffering is a distinct live mode: the overlay shows the buffered window instead of REC.
+            publication->runtimeState.SetRuntimeFlag(kCaptureRuntimeFlagReplayBufferActive,
+                                                     MediaState().replayBuffer.load(std::memory_order_acquire));
             publication->runtimeState.SetRecordingStartIntent(RecordingStartIntent::Idle);
         }
         ReleaseStatusOverlayDarkForCapture("recording live");
@@ -650,6 +688,10 @@ void SetRecordingVisibleState(bool enabled) {
             publication->runtimeState.isRecording.store(false, std::memory_order_release);
             publication->runtimeState.recordingStartTime.store(0, std::memory_order_release);
             publication->runtimeState.audioOnly.store(false, std::memory_order_release);
+            publication->runtimeState.SetRuntimeFlag(kCaptureRuntimeFlagReplayBufferActive, false);
+            publication->runtimeState.replayBufferedMs.store(0, std::memory_order_release);
+            publication->runtimeState.replayBufferBytes.store(0, std::memory_order_release);
+            publication->runtimeState.replayBufferTrimmedByCap.store(false, std::memory_order_release);
         }
         ReleaseStatusOverlayDarkForCapture("recording not live");
     }
