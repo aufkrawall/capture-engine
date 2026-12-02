@@ -384,6 +384,9 @@ HRESULT ExecutePresentCore(IDXGISwapChain* pSwapChain, UINT SyncInterval, UINT F
                     CostScope topmostStage(CostStage::kFsrTopmost);
                     DX12_ObserveNoCallbackFSRTopmostPresent(pSwapChain, topmostSameBatchEligible,
                                                             ctx.presentOriginatorFrame);
+                    // The output AMD composed - and CE copied in that batch - before its pacing wait is the one
+                    // this Present shows: its recording time is now, not the composition's.
+                    DX12_PublishCaptureAtPresent();
                 }
                 // bundleOverlayActivelyFiring is hardwired false: the fenced composite is driven ONLY from the
                 // kSkipBundleCovers arm below, and while AMD owns the swapchain the route selects kSkipBundleCovers

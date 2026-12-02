@@ -155,6 +155,20 @@ struct HeldPublication {
 HeldPublication g_HeldPublication;
 std::atomic<DWORD> g_HeldCaptureThread{0};
 std::atomic<bool> g_HeldCaptureOverlayRecorded{false};
+// A copy made inside a runtime's composition batch, waiting for the Present that shows it (DX12_PublishCaptureAtPresent).
+// Guarded by dx12_hook_g_DX12CaptureMutex.
+struct PresentPendingPublication {
+    bool pending = false;
+    SharedMemoryLayout* shm = nullptr;
+    SharedFrameDescriptor desc{};
+    int64_t copyTimestampQpc = 0;
+    uint32_t transportGeneration = 0;
+    UINT bbIdx = 0;
+    DWORD thread = 0;
+};
+PresentPendingPublication g_PresentPending;
+std::atomic<bool> g_AnyPresentPending{false};
+
 // A copy held for the Present site's capture: read before the capture mutex by every capture that might adopt it.
 std::atomic<bool> g_HeldForPresentSite{false};
 std::atomic<bool> g_HeldWantsOwnOverlay{false};
@@ -365,6 +379,22 @@ if (!held && !dx12_hook_g_SharedCaptureD3D12.GetCurrentFrame(&desc))
 const int64_t sourceTimestampQpc = timestampQpc > 0 ? static_cast<int64_t>(desc.presentTime)
                                                     : g_SharedFpsLimiter.StampPreLimiterCapture(
                                                           static_cast<int64_t>(desc.presentTime));
+if (embeddedCopy && !metadata && !held) {
+    // Copied in the runtime's composition batch, ahead of its pacing wait: published by the Present that shows it.
+    // One still waiting here met no Present on its thread; it keeps the time it was copied.
+    if (g_PresentPending.pending) {
+        static std::atomic<uint32_t> s_unpresented{0};
+        if (ce::log_meter::ShouldLogCadence(s_unpresented.fetch_add(1, std::memory_order_relaxed) + 1, 5, 600))
+            HookLogImportant("DX12: composed output published with its copy time - no Present on its thread "
+                             "followed (frame=%u)", g_PresentPending.desc.frameNumber);
+        PublishFrameToRing(g_PresentPending.shm, g_PresentPending.desc, g_PresentPending.copyTimestampQpc, nullptr,
+                           g_PresentPending.transportGeneration, g_PresentPending.bbIdx);
+    }
+    g_PresentPending = PresentPendingPublication{true, shm, desc, sourceTimestampQpc, g_TransportGeneration, bbIdx,
+                                                 GetCurrentThreadId()};
+    g_AnyPresentPending.store(true, std::memory_order_release);
+    return true;
+}
 if (held) {
     g_HeldPublication.pending = true;
     g_HeldPublication.forPresentSite = handoff == DX12CaptureHandoff::kHoldForPresentSite ||
@@ -384,6 +414,31 @@ if (held) {
     return true;
 }
 return PublishFrameToRing(shm, desc, sourceTimestampQpc, metadata, g_TransportGeneration, bbIdx);
+}
+
+void DX12_PublishCaptureAtPresent() {
+    if (!g_AnyPresentPending.load(std::memory_order_acquire))
+        return;
+    LARGE_INTEGER now{};
+    ce::hook_clock::QueryCounter(&now);
+    std::lock_guard<std::recursive_mutex> capLock(dx12_hook_g_DX12CaptureMutex);
+    if (!g_PresentPending.pending || g_PresentPending.thread != GetCurrentThreadId())
+        return;
+    const PresentPendingPublication pending = g_PresentPending;
+    g_PresentPending = {};
+    g_AnyPresentPending.store(false, std::memory_order_release);
+    // Never before the copy it publishes.
+    const int64_t presentedQpc = (std::max)(static_cast<int64_t>(now.QuadPart), pending.copyTimestampQpc);
+    static ce::log_meter::ChangeGate s_gate;
+    if (const auto verdict = s_gate.Observe(ce::log_meter::FieldKey(pending.shm))) {
+        const int64_t frequency = PerfLogger::GetQpcFrequency();
+        HookLogImportant("DX12: composed outputs are stamped at the Present that shows them (lead=%lldus)%s",
+                         static_cast<long long>(frequency > 0 ? (presentedQpc - pending.copyTimestampQpc) * 1000000 /
+                                                                    frequency
+                                                              : 0),
+                         ce::log_meter::SuppressedNote(verdict.suppressed).c_str());
+    }
+    PublishFrameToRing(pending.shm, pending.desc, presentedQpc, nullptr, pending.transportGeneration, pending.bbIdx);
 }
 
 uint32_t DX12_HeldCaptureOverlayTargets(ID3D12CommandQueue* queue, IDXGISwapChain* swapChain,

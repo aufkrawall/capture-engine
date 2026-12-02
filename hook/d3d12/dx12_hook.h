@@ -224,6 +224,9 @@ bool DX12_IsNativeFSRFGSuspendedDisablePending();
 // Present and appends CE to that same batch on stable frames. This is generic across Steam/RTSS/ReShade/etc.
 // `presentOriginatorFrame`: this Present's originator (PresentOrigin::originatorFrame), which names a presenter nested
 // between the runtime and the native swapchain.
+// Publishes the output a runtime composed - and CE copied in that batch - before its pacing wait, stamped with this
+// Present's time (dx12_held_capture.h).
+void DX12_PublishCaptureAtPresent();
 void DX12_ObserveNoCallbackFSRTopmostPresent(IDXGISwapChain* swapChain, bool routeEligible,
                                              const void* presentOriginatorFrame);
 bool DX12_IsNoCallbackFSRTopmostBatchActive();

@@ -55,3 +55,10 @@ bool DX12_HeldScreenshotOverlayTarget(ID3D12CommandQueue* queue, IDXGISwapChain*
                                       DX12HeldCaptureTarget* target);
 void DX12_NoteHeldScreenshotOverlayRecorded();
 void DX12_ReleaseHeldScreenshot(const char* reasonWithoutOverlay);
+
+// An output copied inside a frame generation runtime's own composition batch (no-callback FSR) is composed before
+// the runtime's pacing wait for its Present - a generated output right after the real one before it. Its ring entry
+// therefore waits for the next Present on the composing thread, the one that shows it, and carries that Present's
+// time; stamped at composition, a generated output took the time of the real one before it (FlowThirdPartyCaptureFG.
+// FSRWithoutAPresentCallback*: every pair shared one timestamp).
+void DX12_PublishCaptureAtPresent();

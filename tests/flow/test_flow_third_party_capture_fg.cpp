@@ -129,17 +129,19 @@ void RecordUnderOsd(FGRoute route) {
         << "); logs: " << game.LogDirectory();
     EXPECT_GE(reader.framesWithOverlayOutsideForeignRegion + 2, reader.frames)
         << "recorded outputs without CE's own overlay; logs: " << game.LogDirectory();
-    // Each output once, in presentation order: an adopted copy keeps the timing the route would have stamped.
-    // FSR without a callback captures inside AMD's batch, untouched by the exclusion, and stamps a real output and
-    // the generated one beside it alike - with or without capture_include_third_party_overlays (2026-12-02).
-    const bool pairsShareAStamp = route == FGRoute::kFSRNoCallback;
-    for (size_t i = 1; i < reader.timeline.size(); ++i) {
-        if (pairsShareAStamp) {
-            EXPECT_GE(reader.timeline[i], reader.timeline[i - 1]) << "output " << i << "; logs: " << game.LogDirectory();
-        } else {
-            EXPECT_GT(reader.timeline[i], reader.timeline[i - 1])
-                << "output " << i << " is not after the one before it; logs: " << game.LogDirectory();
-        }
+    // Each output once, in presentation order, half a game frame apart at 2x: an adopted copy keeps the timing the
+    // route would have stamped. FSR without a callback composes (and CE copies) an output before AMD's pacing wait
+    // for its Present; stamped at the copy, every generated output took the time of the real one before it
+    // (DX12_PublishCaptureAtPresent, 2026-12-02).
+    LARGE_INTEGER frequency{};
+    QueryPerformanceFrequency(&frequency);
+    const double outputUs = 1000000.0 / 144.0 / (route == FGRoute::kStreamlineOff ? 1 : 2);
+    for (size_t i = 2; i < reader.timeline.size(); ++i) {
+        const double us = static_cast<double>(reader.timeline[i] - reader.timeline[i - 1]) * 1e6 /
+                          static_cast<double>(frequency.QuadPart);
+        EXPECT_GE(us, outputUs * 0.5) << "output " << i << " stamped with the one before it; logs: "
+                                      << game.LogDirectory();
+        EXPECT_LE(us, outputUs * 1.5) << "output " << i << " stamped late; logs: " << game.LogDirectory();
     }
     ExpectNoDebugLayerErrors();
 }
