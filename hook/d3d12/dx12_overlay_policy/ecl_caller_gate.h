@@ -15,9 +15,15 @@ namespace ce::dx12_overlay_policy {
 // it or another component re-patched it above CE). Comparing the slot only against the detour made every overlay
 // submission "unproven" once the inline hook shipped, which silently disabled third-party capture exclusion
 // (Strange Brigade DX12 + RTSS, 2026-12-01).
+//
+// CE at the entry does not put CE first: an overlay can hook the code CE's entry jump leads to. RTSS injected into a
+// running game does (20261203_000959) - it follows the jump and hooks behind it, so every application submission
+// reached CE with RTSS as the immediate caller. Counting none of them, CE saw no game frame and stopped drawing its
+// overlay. `batchHoldsApplicationList` - a submitted list that a non-overlay caller created - is that forward.
 inline bool IsOverlayOwnedEclSubmission(bool immediateCallerIsOverlay, const void* currentQueueEntry,
-                                        const void* ceEntry, const void* ceInlineOwnedEntry) {
-    if (!immediateCallerIsOverlay || !currentQueueEntry)
+                                        const void* ceEntry, const void* ceInlineOwnedEntry,
+                                        bool batchHoldsApplicationList) {
+    if (!immediateCallerIsOverlay || !currentQueueEntry || batchHoldsApplicationList)
         return false;
     return (ceEntry && currentQueueEntry == ceEntry) || (ceInlineOwnedEntry && currentQueueEntry == ceInlineOwnedEntry);
 }

@@ -116,7 +116,10 @@ struct GameWithOverlayOsd {
 };
 
 // `osdCostUs` is the virtual time the OSD spends between its submission and forwarding the Present.
-void RecordGameWithOverlayOsd(bool throughD3D11On12, bool includeOwnOverlay, int64_t osdCostUs = 0) {
+// `forwardGameSubmits` routes the game's own submissions through the overlay module from the recording on, as RTSS's
+// ExecuteCommandLists hook does once it is injected into a running game.
+void RecordGameWithOverlayOsd(bool throughD3D11On12, bool includeOwnOverlay, int64_t osdCostUs = 0,
+                              bool forwardGameSubmits = false) {
     GameWithOverlayOsd scenario(throughD3D11On12, includeOwnOverlay);
     ASSERT_TRUE(scenario.ready);
     FlowGame& game = scenario.game;
@@ -127,6 +130,13 @@ void RecordGameWithOverlayOsd(bool throughD3D11On12, bool includeOwnOverlay, int
         reinterpret_cast<void (*)(int64_t)>(GetProcAddress(scenario.overlay, "CEFakeOverlay_SetOsdCost"));
     ASSERT_NE(setOsdCost, nullptr);
     setOsdCost(osdCostUs);
+    if (forwardGameSubmits) {
+        const auto forward = reinterpret_cast<FlowGame::SubmitForwarder>(
+            GetProcAddress(scenario.overlay, "CEFakeOverlay_ForwardExecuteCommandLists"));
+        ASSERT_NE(forward, nullptr);
+        game.SubmitThrough(forward);
+    }
+    const CEFlowOverlayCoverage coverageBefore = game.Coverage();
 
     capture(true);
     const auto stopCapture = ce::make_scope_guard([&] { capture(false); });
@@ -140,6 +150,11 @@ void RecordGameWithOverlayOsd(bool throughD3D11On12, bool includeOwnOverlay, int
         ASSERT_TRUE(reader.Consume()) << "logs: " << game.LogDirectory();
     }
     EXPECT_EQ(scenario.draws() - drawsBefore, static_cast<uint32_t>(kRecordedFrames)) << "the overlay drew on every frame";
+    const CEFlowOverlayCoverage coverage = game.Coverage();
+    EXPECT_EQ(coverage.uncovered - coverageBefore.uncovered, 0u)
+        << "CE's overlay is missing from presented frames; logs: " << game.LogDirectory();
+    EXPECT_GE(coverage.draws - coverageBefore.draws, static_cast<uint64_t>(kRecordedFrames))
+        << "CE drew its overlay on every frame; logs: " << game.LogDirectory();
     EXPECT_EQ(reader.frames, static_cast<uint64_t>(kRecordedFrames))
         << "every game frame must reach the recording once; logs: " << game.LogDirectory();
     EXPECT_EQ(reader.framesWithForeignRegionTouched, 0u)
@@ -231,6 +246,13 @@ TEST(FlowThirdPartyCapture, CEsOwnOverlayStaysInEveryFrameRecordedWithoutAD3D11O
 // after it and was skipped. The OSD here spends most of the 144 Hz frame the same way.
 TEST(FlowThirdPartyCapture, ASlowOsdStillLeavesEveryFrameInTheRecording) {
     RecordGameWithOverlayOsd(true, true, 5500);
+}
+
+// RTSS injected into a running Strange Brigade (20261203_000959) hooked ExecuteCommandLists behind CE's intact entry
+// patch, so every game submission reached CE with RTSS as the immediate caller. CE took them all for RTSS's own work,
+// counted no game frame, and skipped its overlay on every Present (`zero-ecl-skip`).
+TEST(FlowThirdPartyCapture, AnOverlayForwardingTheGamesSubmissionsLeavesCEsOverlayAndTheRecordingIntact) {
+    RecordGameWithOverlayOsd(true, true, 0, true);
 }
 
 TEST(FlowThirdPartyCapture, AScreenshotWithoutTheOsdKeepsCEsOwnOverlay) {

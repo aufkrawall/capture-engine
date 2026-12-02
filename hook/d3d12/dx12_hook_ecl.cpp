@@ -536,20 +536,28 @@ void STDMETHODCALLTYPE DetourExecuteCommandLists(ID3D12CommandQueue* pThis, UINT
         const bool immediateCallerIsOverlay =
             IsECLCallerFromThirdPartyOverlay(CE_RETURN_ADDRESS(), eclCallerModulePath, sizeof(eclCallerModulePath));
         const void* currentQueueEntry = nullptr;
+        bool forwardsApplicationLists = false;
         if (immediateCallerIsOverlay) {
             void** const queueVtable = *reinterpret_cast<void***>(pThis);
             currentQueueEntry = std::atomic_ref<void*>(queueVtable[10]).load(std::memory_order_acquire);
+            forwardsApplicationLists =
+                ce::dx12_pre_third_party_capture::BatchHoldsApplicationCommandList(NumCommandLists, ppCommandLists);
         }
         callerFromThirdPartyOverlay = ce::dx12_overlay_policy::IsOverlayOwnedEclSubmission(
             immediateCallerIsOverlay, currentQueueEntry, reinterpret_cast<const void*>(&DetourExecuteCommandLists),
             immediateCallerIsOverlay ? ce::dx12_queue_dispatch::InlineEclEntryOwnedByDetour(currentQueueEntry)
-                                     : nullptr);
+                                     : nullptr,
+            forwardsApplicationLists);
         if (immediateCallerIsOverlay) {
             static ce::log_meter::StreamChangeGate<16> s_overlayCallerGate;
             if (const auto verdict = s_overlayCallerGate.Observe(
-                    ce::log_meter::FieldKey(pThis), ce::log_meter::FieldKey(currentQueueEntry, callerFromThirdPartyOverlay))) {
-                HookLogImportant("DX12: ExecuteCommandLists from %s: %s (queue=%p liveEntry=%p)%s",
-                                 eclCallerModulePath, callerFromThirdPartyOverlay ? "overlay-owned" : "game or unproven",
+                    ce::log_meter::FieldKey(pThis),
+                    ce::log_meter::FieldKey(currentQueueEntry, callerFromThirdPartyOverlay, forwardsApplicationLists))) {
+                HookLogImportant("DX12: ExecuteCommandLists from %s: %s (queue=%p liveEntry=%p)%s", eclCallerModulePath,
+                                 callerFromThirdPartyOverlay ? "overlay-owned"
+                                 : forwardsApplicationLists
+                                     ? "forwarding the application's lists - its hook sits in front of CE's handler"
+                                     : "game or unproven",
                                  pThis, currentQueueEntry, ce::log_meter::SuppressedNote(verdict.suppressed).c_str());
             }
         }

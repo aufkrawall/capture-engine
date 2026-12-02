@@ -199,14 +199,15 @@ void ClassifyCreatedCommandList(void* createdObject, const void* returnAddress) 
     if (owner == DispatchedCreationOwner::kSystemInsideOverlay)
         LogSystemCommandListInsideOverlay(created, returnAddress, creatorPath);
     // A caller that is not an overlay module created a list at this address: whatever was recorded there belonged to
-    // an object that is gone, and keeping it would turn the game's own submission into an overlay batch.
-    ForgetThirdPartyOverlayCommandList(created);
+    // an object that is gone, and keeping it would turn the game's own submission into an overlay batch. The list is
+    // the application's from now on, which is what tells an overlay forwarding its submission from the overlay's own.
+    NoteNonOverlayCommandListCreated(created);
 }
 
 // Whether CE holds this queue's live entry - its detour in the slot, or its intact inline
 // patch on the native method the slot still holds - so an overlay immediate caller is that
 // overlay's own submission rather than the application's forwarded call.
-bool QueueEntryIsOwnDetour(ID3D12CommandQueue* queue, const void** liveEntryOut) {
+bool QueueEntryIsOwnDetour(ID3D12CommandQueue* queue, bool forwardsApplicationLists, const void** liveEntryOut) {
     void** const queueVtable = queue ? *reinterpret_cast<void***>(queue) : nullptr;
     if (!queueVtable)
         return false;
@@ -215,7 +216,7 @@ bool QueueEntryIsOwnDetour(ID3D12CommandQueue* queue, const void** liveEntryOut)
         *liveEntryOut = entry;
     return ce::dx12_overlay_policy::IsOverlayOwnedEclSubmission(
         true, entry, reinterpret_cast<const void*>(&DetourExecuteCommandLists),
-        ce::dx12_queue_dispatch::InlineEclEntryOwnedByDetour(entry));
+        ce::dx12_queue_dispatch::InlineEclEntryOwnedByDetour(entry), forwardsApplicationLists);
 }
 
 // An overlay called ExecuteCommandLists inside the frame's present window, yet nothing proves the
@@ -402,8 +403,8 @@ void LogSystemCommandListInsideOverlay(ID3D12CommandList* list, const void* retu
 
 }  // namespace
 
-void ForgetThirdPartyOverlayCommandList(ID3D12CommandList* list) {
-    if (!g_tracking.ForgetOverlayCommandList(list))
+void NoteNonOverlayCommandListCreated(ID3D12CommandList* list) {
+    if (!g_tracking.NoteApplicationCommandList(list))
         return;
     static ce::log_meter::ChangeGate gate;
     if (gate.Observe(ce::log_meter::FieldKey(list))) {
@@ -414,6 +415,10 @@ void ForgetThirdPartyOverlayCommandList(ID3D12CommandList* list) {
 
 bool IsThirdPartyOverlayCommandListBatch(UINT numLists, ID3D12CommandList* const* lists) {
     return g_tracking.IsOverlayCommandListBatch(reinterpret_cast<const void* const*>(lists), numLists);
+}
+
+bool BatchHoldsApplicationCommandList(UINT numLists, ID3D12CommandList* const* lists) {
+    return g_tracking.BatchHoldsApplicationCommandList(reinterpret_cast<const void* const*>(lists), numLists);
 }
 
 size_t TrackedOverlayCommandListsForDiagnostics() {
@@ -517,11 +522,15 @@ void MaybeCaptureBeforeThirdPartyOverlayECL(ID3D12CommandQueue* queue, UINT numL
         ce::overlay_compat::IsThirdPartyOverlayCallerForCaptureExclusion(returnAddress, callerModulePath,
                                                                         sizeof(callerModulePath));
     const bool overlayListBatch = IsThirdPartyOverlayCommandListBatch(numLists, lists);
+    // An overlay hooked in front of CE's handler forwards the application's own lists: that submission is the game's
+    // frame, never the overlay's draw (ecl_caller_gate.h).
+    const bool forwardsApplicationLists = immediateOverlayCaller && BatchHoldsApplicationCommandList(numLists, lists);
     const void* liveEntry = nullptr;
     const bool overlayOwnedSubmit =
-        immediateOverlayCaller && (isOverlayOwnedEcl || QueueEntryIsOwnDetour(queue, &liveEntry));
+        immediateOverlayCaller && !forwardsApplicationLists &&
+        (isOverlayOwnedEcl || QueueEntryIsOwnDetour(queue, forwardsApplicationLists, &liveEntry));
     const bool callerIsThirdPartyOverlay = overlayListBatch || overlayOwnedSubmit;
-    if (immediateOverlayCaller && !callerIsThirdPartyOverlay)
+    if (immediateOverlayCaller && !callerIsThirdPartyOverlay && !forwardsApplicationLists)
         LogOverlaySubmissionUnproven(queue, liveEntry, callerModulePath, numLists);
 
     const ce::third_party_capture::FrameCaptureState frame = g_tracking.FrameState();

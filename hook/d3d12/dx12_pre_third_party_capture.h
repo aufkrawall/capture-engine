@@ -101,11 +101,17 @@ void InstallDeviceCommandListTracking(ID3D12Device* device);
 void NoteThirdPartyOverlayCommandListCreated(ID3D12CommandList* list);
 
 // The complement: a non-overlay caller created a list at this address. Called for
-// every successfully created list whose caller is not an overlay module.
-void ForgetThirdPartyOverlayCommandList(ID3D12CommandList* list);
+// every successfully created list whose caller is not an overlay module; the list is
+// the application's (or the system's, or CE's) from then on.
+void NoteNonOverlayCommandListCreated(ID3D12CommandList* list);
 
 // Whether any list of a submitted batch was created by an overlay module.
 bool IsThirdPartyOverlayCommandListBatch(UINT numLists, ID3D12CommandList* const* lists);
+
+// Whether any list of a submitted batch was created by a caller that is not an overlay module. An overlay
+// immediately calling ExecuteCommandLists with such a list is forwarding the application's submission (its hook
+// sits in front of CE's handler), not submitting its own work.
+bool BatchHoldsApplicationCommandList(UINT numLists, ID3D12CommandList* const* lists);
 
 // How many command lists are attributed to overlays right now (the same count the log lines carry).
 size_t TrackedOverlayCommandListsForDiagnostics();

@@ -25,6 +25,14 @@ extern "C" __declspec(dllexport) __attribute__((noinline, disable_tail_calls)) v
 
 // RTSS's D3D12 OSD path: a D3D11On12 device on the game's queue, one clear and a flush. d3d11on12.dll creates and
 // submits the D3D12 command lists; this module only appears further up the stack.
+// The application's submission forwarded by this module, as RTSS's ExecuteCommandLists hook forwards it once RTSS is
+// injected into a running game: it hooks the code behind CE's entry patch, so CE's detour sees this module as the
+// immediate caller of the game's own lists while its entry stays intact (20261203_000959).
+extern "C" __declspec(dllexport) __attribute__((noinline, disable_tail_calls)) void
+CEFakeOverlay_ForwardExecuteCommandLists(ID3D12CommandQueue* queue, UINT count, ID3D12CommandList* const* lists) {
+    queue->ExecuteCommandLists(count, lists);
+}
+
 extern "C" __declspec(dllexport) __attribute__((noinline, disable_tail_calls)) bool CEFakeOverlay_DrawThroughD3D11On12(
     ID3D12Device* device, ID3D12CommandQueue* queue) {
     using CreateFn = HRESULT(WINAPI*)(IUnknown*, UINT, const D3D_FEATURE_LEVEL*, UINT, IUnknown* const*, UINT, UINT,

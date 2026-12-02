@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <mutex>
@@ -125,6 +126,49 @@ private:
     const void* slots_[kCapacity] = {};
     size_t next_ = 0;
     size_t count_ = 0;
+};
+
+// Command lists created by a caller that is not an overlay module: the application's, the system's, CE's own.
+//
+// An overlay that hooks ExecuteCommandLists in front of CE's handler forwards every application submission with
+// itself as the immediate caller while CE's entry patch stays intact: RTSS injected into a running game follows CE's
+// entry jump and hooks the code behind it (20261203_000959). The lists are what still tells that forward apart from
+// the overlay's own work. Direct-mapped and lock-free, so the creation path never allocates or waits: a collision only
+// evicts, and that list falls back to the caller classification alone. Never cleared on a resize - the application
+// keeps its lists across one, and an address an overlay reuses is forgotten when the overlay creates its list there.
+class ApplicationCommandListCache {
+public:
+    static constexpr size_t kSlots = 4096;
+
+    void Note(const void* list) {
+        if (list)
+            slots_[SlotOf(list)].store(list, std::memory_order_relaxed);
+    }
+
+    void Forget(const void* list) {
+        if (!list)
+            return;
+        const void* expected = list;
+        slots_[SlotOf(list)].compare_exchange_strong(expected, nullptr, std::memory_order_relaxed);
+    }
+
+    bool ContainsAny(const void* const* lists, size_t count) const {
+        if (!lists)
+            return false;
+        for (size_t i = 0; i < count; ++i) {
+            if (lists[i] && slots_[SlotOf(lists[i])].load(std::memory_order_relaxed) == lists[i])
+                return true;
+        }
+        return false;
+    }
+
+private:
+    static size_t SlotOf(const void* list) {
+        const uint64_t key = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(list)) >> 4;
+        return static_cast<size_t>((key * 0x9E3779B97F4A7C15ull) >> 52);  // the top 12 bits: kSlots == 1 << 12
+    }
+
+    std::atomic<const void*> slots_[kSlots]{};
 };
 
 // The swapchain and queue the presenting frame goes through, and the per-frame
@@ -318,9 +362,21 @@ public:
     }
 
     // --- Command lists -------------------------------------------------------
-    void NoteOverlayCommandList(const void* list) { overlayLists_.Note(list); }
+    // An overlay module created `list`: an application list that lived at this address before is gone.
+    void NoteOverlayCommandList(const void* list) {
+        applicationLists_.Forget(list);
+        overlayLists_.Note(list);
+    }
 
-    bool ForgetOverlayCommandList(const void* list) { return overlayLists_.Forget(list); }
+    // A caller that is not an overlay module created `list`.
+    bool NoteApplicationCommandList(const void* list) {
+        applicationLists_.Note(list);
+        return overlayLists_.Forget(list);
+    }
+
+    bool BatchHoldsApplicationCommandList(const void* const* lists, size_t count) const {
+        return applicationLists_.ContainsAny(lists, count);
+    }
 
     bool IsOverlayCommandListBatch(const void* const* lists, size_t count) const {
         return overlayLists_.ContainsAny(lists, count);
@@ -366,6 +422,7 @@ private:
     bool presentCaptureCommitted_ = false;
     ce::third_party_capture::FrameCaptureState frame_{};
     CommandListRegistry overlayLists_;
+    ApplicationCommandListCache applicationLists_;  // not dropped by ClearAll (see the class)
 };
 
 // Everything the ExecuteCommandLists detour checks before doing any work. Pure so

@@ -15,6 +15,7 @@
 // right facts.
 namespace {
 
+using ce::dx12_pre_third_party_capture::ApplicationCommandListCache;
 using ce::dx12_pre_third_party_capture::CommandListRegistry;
 using ce::dx12_pre_third_party_capture::ShouldInspectSubmitForPreThirdPartyCapture;
 using ce::dx12_pre_third_party_capture::SubmitInspectionInputs;
@@ -139,6 +140,50 @@ TEST(OverlayCommandListRegistryTest, AReusedAddressIsForgotten) {
     registry.Note(&g_listA);
     EXPECT_TRUE(registry.Contains(&g_listA));
     EXPECT_EQ(registry.TrackedCount(), 2u);
+}
+
+// The lists that tell an overlay forwarding the application's submission from its own (RTSS injected into a running
+// game hooks behind CE's entry, 20261203_000959).
+TEST(ApplicationCommandListTrackingTest, AListANonOverlayCallerCreatedMarksTheBatchAsTheApplications) {
+    // Distinct objects the size of a real command list apart: the cache keys on 16-byte granules.
+    struct alignas(64) FakeList {
+        int unused;
+    };
+    static FakeList game;
+    static FakeList overlay;
+    TrackingState state;
+    const void* gameBatch[] = {&game};
+    const void* overlayBatch[] = {&overlay};
+    const void* mixedBatch[] = {&overlay, &game};
+    EXPECT_FALSE(state.BatchHoldsApplicationCommandList(gameBatch, 1));
+    state.NoteApplicationCommandList(&game);
+    state.NoteOverlayCommandList(&overlay);
+    EXPECT_TRUE(state.BatchHoldsApplicationCommandList(gameBatch, 1));
+    EXPECT_FALSE(state.BatchHoldsApplicationCommandList(overlayBatch, 1));
+    EXPECT_TRUE(state.BatchHoldsApplicationCommandList(mixedBatch, 2));
+    EXPECT_FALSE(state.BatchHoldsApplicationCommandList(nullptr, 0));
+    // The application keeps its lists across a resize or a device-scoped clear of the overlay lists.
+    state.ClearAll();
+    EXPECT_TRUE(state.BatchHoldsApplicationCommandList(gameBatch, 1));
+    // An overlay that creates its list at the address the application's list had takes the address over, and the
+    // reverse evicts the overlay's record.
+    state.NoteOverlayCommandList(&game);
+    EXPECT_FALSE(state.BatchHoldsApplicationCommandList(gameBatch, 1));
+    EXPECT_TRUE(state.IsOverlayCommandListBatch(gameBatch, 1));
+    EXPECT_TRUE(state.NoteApplicationCommandList(&game));
+    EXPECT_FALSE(state.IsOverlayCommandListBatch(gameBatch, 1));
+    EXPECT_TRUE(state.BatchHoldsApplicationCommandList(gameBatch, 1));
+}
+
+TEST(ApplicationCommandListTrackingTest, TheCacheStaysBoundedAndKeepsTheNewestList) {
+    ApplicationCommandListCache cache;
+    std::vector<int64_t> lists(ApplicationCommandListCache::kSlots * 2);
+    for (int64_t& list : lists)
+        cache.Note(&list);
+    const void* newest[] = {&lists.back()};
+    EXPECT_TRUE(cache.ContainsAny(newest, 1));
+    cache.Forget(&lists.back());
+    EXPECT_FALSE(cache.ContainsAny(newest, 1));
 }
 
 TEST(OverlayCommandListRegistryTest, ForgettingInsideAFullWindowKeepsTheNextWriteInBounds) {
@@ -564,7 +609,7 @@ TEST(PreThirdPartyCaptureWiringTest, EveryCallerClassificationIsQualified) {
     EXPECT_EQ(CountOccurrences(source, bare), CountOccurrences(source, qualified));
     EXPECT_GT(CountOccurrences(source, qualified), 0u);
     // The reuse rule lives beside the classification: a non-overlay caller must evict the address.
-    EXPECT_NE(source.find("ForgetThirdPartyOverlayCommandList(created);"), std::string::npos);
+    EXPECT_NE(source.find("NoteNonOverlayCommandListCreated(created);"), std::string::npos);
 }
 
 TEST(PreThirdPartyCaptureWiringTest, TheGateAsksForTheBelowChainPresentWindowAndTheGpuHolds) {

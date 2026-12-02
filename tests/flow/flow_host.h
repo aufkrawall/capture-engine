@@ -274,6 +274,11 @@ public:
     };
     DescFreeProbeResult ProbeOverlayBackendFormats(const std::vector<DXGI_FORMAT>& formats);
 
+    // From the next frame on, the game's own batch goes through `forward` instead of straight to the queue: an
+    // overlay that hooked ExecuteCommandLists in front of CE's handler (nullptr restores the direct call).
+    using SubmitForwarder = void (*)(ID3D12CommandQueue*, UINT, ID3D12CommandList* const*);
+    void SubmitThrough(SubmitForwarder forward) { submitForwarder_ = forward; }
+
     CEFlowOverlayCoverage Coverage() const;
     CEFlowPostProcess PostProcess() const;
     uint64_t DrainPresentStageCalls() const;
@@ -421,6 +426,7 @@ private:
     DWORD debugMessageCookie_ = 0;
     ComPtr<ID3D12CommandQueue> queue_;
     ComPtr<ID3D12CommandQueue> submitQueue_;  // ReShade's object for queue_; null without that stand-in
+    SubmitForwarder submitForwarder_ = nullptr;
     DXGI_FORMAT backBufferFormat_ = DXGI_FORMAT_R8G8B8A8_UNORM;
     DXGI_COLOR_SPACE_TYPE colorSpace_ = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
     bool presentedSdr_ = false;

@@ -563,7 +563,11 @@ bool FlowGame::RenderFrame(PresentMethod method) {
     if (FAILED(hr))
         return Fail("CommandList::Close", hr);
     ID3D12CommandList* lists[] = {list_.Get()};
-    (submitQueue_ ? submitQueue_ : queue_)->ExecuteCommandLists(1, lists);
+    ID3D12CommandQueue* const submitTo = submitQueue_ ? submitQueue_.Get() : queue_.Get();
+    if (submitForwarder_)
+        submitForwarder_(submitTo, 1, lists);
+    else
+        submitTo->ExecuteCommandLists(1, lists);
     if (kind_ == SwapchainKind::kStreamline)
         MarkStreamlinePresent(true);
     DXGI_PRESENT_PARAMETERS parameters{};
