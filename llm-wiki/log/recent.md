@@ -11,6 +11,8 @@
   as the immediate caller of every submission. `IsOverlayOwnedEclSubmission` trusted "overlay caller + CE owns the
   entry" as proof of the overlay's own work; the frame count stayed 0 and `ShouldSkipProcessFrameForZeroECLPresent`
   skipped every Present. Checking CE's own code bytes would not work: RTSS also restore-calls-repatches some hooks.
+- VALIDATED 0.1.7579 (`20261203_004645`): RTSS late inject logs `forwarding the application's lists`, no `zero-ecl-skip`;
+  the excluded recording kept 120/120 unique ticks at a 183 fps source (d055009b validated too).
 - dafeec80: `ApplicationCommandListCache` (lock-free direct-mapped, 4096 slots, in `TrackingState`) remembers lists
   created by non-overlay callers; a batch holding one is the application's forward (`batchHoldsApplicationList`), for
   the ECL count and the third-party capture trigger. Not cleared by `ClearAll` (a resize keeps the game's lists).
