@@ -1,5 +1,23 @@
 # llm-wiki Log
 
+### 2026-12-03 - Excluded D3D12 recording lost two thirds of its frames at 190 fps (cadence asked twice)
+
+- Evidence: Strange Brigade DX12 + RTSS + Steam on 0.1.7576 (`20261202_152459`). Recording 1 (exclusion active): game
+  ~190 fps, but `[Inject Perf] Input` ~60/s, `DupStreak` up to 17 ticks (~140 ms frozen), `PubToIngest` ~3.5 ms.
+  Recording 2 (Present-site copies, CSV `capture_us` on every row): 183/183 frames. Hook log: `Pacing capture skip`
+  with `until=7..220us`, i.e. 1.6-1.8 ms after the previous charge (minSpacing 1823 us at capture 120 fps).
+- Root cause: the clean copy (`MaybeCaptureBeforeThirdPartyOverlayECL`) asks the default cadence gate at the OSD's
+  submit; `InitOverlaySyncAndFocusHold` (stage4) asked it again at CE's Present. RTSS spends ~3.5 ms between the two,
+  past minSpacing, so the Present-site call re-charged the gate, and the next frame's clean copy (5.2 - 3.5 ms later) was
+  skipped. At 140 fps (0.1.7575 validation) the gap stayed above minSpacing, which is why it looked fine.
+- d055009b: stage4 no longer asks the gate when `thirdPartyFrameState.preThirdPartyVideoCaptured`. D3D11 (own
+  `s_preOverlayGate`), D3D9, Vulkan Present sites already skipped the question for a settled frame.
+  `FlowThirdPartyCapture.ASlowOsdStillLeavesEveryFrameInTheRecording` (stand-in `CEFakeOverlay_SetOsdCost` 5500 us of a
+  6944 us frame): 1/24 frames before, 24/24 after.
+- Vulkan CE-overlay-on-clean-copy assessed, not started: slot images are `TRANSFER_SRC|DST` only, normalized to UNORM, and
+  the overlay render pass/pipeline use the swapchain format - needs render-target slots (D3D11 interop textures too), a
+  slot-format pipeline variant and a held publication. D3D9/D3D8/OpenGL still need a GPU snapshot target.
+
 ### 2026-12-02 - CE's overlay on clean copies beyond D3D12 video; FG routes now exclude third-party overlays
 
 - Ask (after the 0.1.7575 validation): screenshots and the other APIs too; must work with Streamline off, DLSS FG, FSR FG,
