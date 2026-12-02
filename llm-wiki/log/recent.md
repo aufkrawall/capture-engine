@@ -22,6 +22,11 @@
   from `%LOCALAPPDATA%\SecurityAuditTools\bin`. `debug-tool-warnings.txt` is absent because the
   helper pipes an empty collection into `Set-Content` then, so the page now says the file only
   appears when an override fails.
+- Deleted the two stale generated copies this exposed: `build/debug-tools/` and
+  `build/verification/audio-audit-tools/` held 2026-10-09 manifests naming MSVC `14.51.36231` (gone) and
+  were read by nothing - only `llm-wiki/debug-tools.md` mentioned them. Generated manifests stay in
+  `%LOCALAPPDATA%\LLMDebugTools`; `multi-audio-capture.md` also stops pointing at that directory for
+  the audit ffmpeg, which never lived there (the manifest named the security-audit build).
 - Verified: the documented lookup snippet resolves `cdb.exe` and its architecture rows from the real
   AppData manifest, `tools/tests/test_debug_tool_discovery.ps1` passes, and every repository-relative
   path the page keeps exists. The helper stops on `WinDbgX.exe` under a write-sandboxed agent (the App
