@@ -475,6 +475,15 @@ void OverlayAdapter::SetDX12NextUploadSlot(int slot) {
 #endif
 }
 
+void OverlayAdapter::SetDX12MirrorRenderTarget(void* rtvHandle) {
+#ifndef VK_LAYER_CE_OVERLAY
+    std::lock_guard<std::mutex> lock(stateMutex);
+    if (backendType == OverlayBackendType::DX12 && backend) {
+        backend->SetMirrorRenderTarget(reinterpret_cast<uintptr_t>(rtvHandle));
+    }
+#endif
+}
+
 bool OverlayAdapter::PrimeDX12Resources(void* cmdList) {
 #ifndef VK_LAYER_CE_OVERLAY
     std::lock_guard<std::mutex> lock(stateMutex);

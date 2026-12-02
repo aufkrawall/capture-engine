@@ -128,12 +128,91 @@ void CaptureRequestedDX12Screenshot(IDXGISwapChain* swapChain, SharedMemoryLayou
 }
 
 
+namespace {
+
+// Guarded by dx12_hook_g_DX12CaptureMutex. Initialize() closes the previous generation's shared handles right
+// before creating new ones, so the new handles can carry the old numeric values.
+uint32_t g_TransportGeneration = 0;
+SharedMemoryLayout* g_TransportGenerationShm = nullptr;
+
+// What a held copy publishes once CE's own overlay is drawn onto it (DX12_ReleaseHeldCapture). Guarded by
+// dx12_hook_g_DX12CaptureMutex; `frameNumber` pairs it with the copy SharedCaptureD3D12 hands over.
+struct HeldPublication {
+    bool pending = false;
+    SharedMemoryLayout* shm = nullptr;
+    const void* swapChain = nullptr;  // identity, for the log only
+    int64_t sourceTimestampQpc = 0;
+    uint32_t transportGeneration = 0;
+    UINT bbIdx = 0;
+    UINT frameNumber = 0;
+};
+HeldPublication g_HeldPublication;
+std::atomic<DWORD> g_HeldCaptureThread{0};
+std::atomic<bool> g_HeldCaptureOverlayRecorded{false};
+
+// The ring write every published copy ends in, under dx12_hook_g_DX12CaptureMutex (the ring has one producer).
+bool PublishFrameToRing(SharedMemoryLayout* shm, const SharedFrameDescriptor& desc, int64_t sourceTimestampQpc,
+                        const FrameCaptureMetadata* metadata, uint32_t transportGeneration, UINT bbIdx) {
+    for (UINT i = 0; i < SharedCaptureD3D12::kSharedTextureCount; ++i) {
+        shm->SetSharedHandle(static_cast<int>(i), (uint64_t)dx12_hook_g_SharedCaptureD3D12.GetSharedHandle((int)i));
+    }
+    shm->SetFenceShareHandle((uint64_t)dx12_hook_g_SharedCaptureD3D12.GetFenceShareHandle());
+    shm->SetWidth(desc.width);
+    shm->SetHeight(desc.height);
+    shm->SetFormat(desc.format);
+
+    uint32_t wIdx = shm->frameRing.writeIndex.load(std::memory_order_acquire);
+    uint32_t rIdx = shm->frameRing.readIndex.load(std::memory_order_acquire);
+    if ((uint32_t)(wIdx - rIdx) >= (uint32_t)FRAME_RING_SIZE) {
+        shm->frameRing.droppedFrames.fetch_add(1, std::memory_order_relaxed);
+        shm->runtimeState.injectProducerMetadataFullDrops.fetch_add(1, std::memory_order_relaxed);
+        return false;
+    }
+    const bool ringWasEmpty = wIdx == shm->frameRing.ingestIndex.load(std::memory_order_acquire);
+    FrameSlot& slot = shm->frameRing.slots[wIdx % FRAME_RING_SIZE];
+    slot.fenceValue = desc.fenceValue;
+    slot.timestamp = sourceTimestampQpc;
+    slot.displayTimingSequence = metadata ? metadata->displayTimingSequence : 0;
+    slot.frameIndex = desc.frameNumber;
+    slot.textureIndex = desc.textureIndex;
+    slot.sourcePid = GetCurrentProcessId();
+    slot.captureFlags = metadata ? metadata->captureFlags : SHARED_FRAME_CAPTURE_NONE;
+    slot.displayTimingGeneration = metadata ? metadata->displayTimingGeneration : 0;
+    slot.transportGeneration = transportGeneration;
+    std::atomic_thread_fence(std::memory_order_release);
+    slot.valid.store(1, std::memory_order_release);
+    shm->frameRing.writeIndex.store(wIdx + 1, std::memory_order_release);
+    if (ringWasEmpty && g_IPC) {
+        g_IPC->SignalInjectFrameReady();
+    }
+    DXGIShared::SetLatestSourceFrameIndex(desc.frameNumber);
+    static uint64_t s_lastPublishLineageLogTick = 0;
+    uint64_t nowTick = ce::hook_clock::TickCount64();
+    if (nowTick - s_lastPublishLineageLogTick >= 1000) {
+        HookLog("DX12: Publish frame=%u ring=%u tex=%d fence=%llu ts=%llu bb=%u depth=%u flags=0x%X "
+                "displaySequence=%llu/%u", desc.frameNumber, wIdx,
+                desc.textureIndex, static_cast<unsigned long long>(desc.fenceValue),
+                static_cast<unsigned long long>(desc.presentTime), bbIdx, static_cast<unsigned>(wIdx - rIdx),
+                slot.captureFlags, static_cast<unsigned long long>(slot.displayTimingSequence),
+                slot.displayTimingGeneration);
+        s_lastPublishLineageLogTick = nowTick;
+    }
+    return true;
+}
+
+}  // namespace
+
 bool PublishDX12CapturedFrame(IDXGISwapChain* pSwapChain, SharedMemoryLayout* shm,
                              ID3D12CommandQueue* captureQueue, bool hasCurrentBackBufferIdx,
                              UINT currentBackBufferIdx, const FrameCaptureMetadata* metadata,
-                             ExecuteCommandListsPtr executeCommandLists, bool embeddedCopy) {
+                             ExecuteCommandListsPtr executeCommandLists, bool embeddedCopy,
+                             DX12CaptureHandoff handoff) {
 if (!pSwapChain || !shm || !captureQueue)
     return false;
+// A copy this thread still holds is handed over before the next one is taken: the capture refuses to copy while
+// one is held, and its frame belongs before this one.
+if (g_HeldCaptureThread.load(std::memory_order_acquire) == GetCurrentThreadId())
+    DX12_ReleaseHeldCapture("the next capture began before CE's overlay pass drew onto it");
 if (shm->throttleCapture.load(std::memory_order_acquire))
     return false;
 
@@ -169,29 +248,24 @@ if (!embeddedCopy && dx12_hook_g_ExplicitNativeFSROffPendingRuntimeOwnedTeardown
     }
 }
 ID3D12Device* captureDevice = embeddedCopy ? queueDevice.Get() : g_Device.load(std::memory_order_acquire);
-// Initialize() closes the previous generation's shared handles right before
-// creating new ones, so the new handles can carry the old numeric values.
-// Guarded by dx12_hook_g_DX12CaptureMutex like the publication below.
-static uint32_t s_transportGeneration = 0;
-static SharedMemoryLayout* s_transportGenerationShm = nullptr;
 // A replacement host's mapping (possibly at the same address) starts at 0; the
 // handles below are republished into it every frame, under a generation of ours.
 const bool captureInitialized = dx12_hook_g_SharedCaptureD3D12.IsInitializedFor(captureDevice, pSwapChain, embeddedCopy);
 const bool newTransportGeneration = ce::ShouldBeginInjectTransportGeneration(
-    captureInitialized, s_transportGenerationShm == shm, shm->GetTransportGeneration(), s_transportGeneration);
+    captureInitialized, g_TransportGenerationShm == shm, shm->GetTransportGeneration(), g_TransportGeneration);
 if (newTransportGeneration) {
     // Before Initialize() closes the previous handles, not after: a frame of the
     // outgoing generation that media reads in between must already fail the
     // generation check instead of resolving a reused handle value to a new texture.
-    s_transportGeneration = static_cast<uint32_t>(shm->BeginTransportGeneration());
-    s_transportGenerationShm = shm;
+    g_TransportGeneration = static_cast<uint32_t>(shm->BeginTransportGeneration());
+    g_TransportGenerationShm = shm;
 }
 if (!captureInitialized && !dx12_hook_g_SharedCaptureD3D12.Initialize(captureDevice, pSwapChain, embeddedCopy)) {
     return false;
 }
 if (newTransportGeneration) {
     HookLogImportant("DX12: Shared capture initialized for swapchain generation sc=%p device=%p transport=%u",
-                     pSwapChain, captureDevice, s_transportGeneration);
+                     pSwapChain, captureDevice, g_TransportGeneration);
 }
 
 UINT bbIdx = 0;
@@ -206,67 +280,98 @@ if (hasCurrentBackBufferIdx) {
 }
 
 const int64_t timestampQpc = metadata ? metadata->timestampQpc : 0;
+// Only a plain base-frame copy waits for CE's overlay: final outputs carry metadata of their own.
+const bool holdForOwnOverlay = handoff == DX12CaptureHandoff::kHoldForOwnOverlay && !metadata && !embeddedCopy;
 ScopedCEOverlayECLSubmission captureECLGuard("shared capture command list");
 if (!dx12_hook_g_SharedCaptureD3D12.CaptureFrame(captureQueue, pSwapChain, bbIdx, timestampQpc,
-                                                 executeCommandLists))
+                                                 executeCommandLists,
+                                                 holdForOwnOverlay ? SharedCaptureD3D12::Handoff::kHeld
+                                                                   : SharedCaptureD3D12::Handoff::kImmediate))
     return false;
 
 SharedFrameDescriptor desc;
-if (!dx12_hook_g_SharedCaptureD3D12.GetCurrentFrame(&desc))
+const bool held = holdForOwnOverlay && dx12_hook_g_SharedCaptureD3D12.PeekHeldFrame(&desc);
+if (!held && !dx12_hook_g_SharedCaptureD3D12.GetCurrentFrame(&desc))
     return false;
-
-for (UINT i = 0; i < SharedCaptureD3D12::kSharedTextureCount; ++i) {
-    shm->SetSharedHandle(static_cast<int>(i), (uint64_t)dx12_hook_g_SharedCaptureD3D12.GetSharedHandle((int)i));
-}
-shm->SetFenceShareHandle((uint64_t)dx12_hook_g_SharedCaptureD3D12.GetFenceShareHandle());
-shm->SetWidth(desc.width);
-shm->SetHeight(desc.height);
-shm->SetFormat(desc.format);
-
-uint32_t wIdx = shm->frameRing.writeIndex.load(std::memory_order_acquire);
-uint32_t rIdx = shm->frameRing.readIndex.load(std::memory_order_acquire);
-if ((uint32_t)(wIdx - rIdx) < (uint32_t)FRAME_RING_SIZE) {
-    const bool ringWasEmpty = wIdx == shm->frameRing.ingestIndex.load(std::memory_order_acquire);
-    FrameSlot& slot = shm->frameRing.slots[wIdx % FRAME_RING_SIZE];
-    slot.fenceValue = desc.fenceValue;
-    // A final output carries its planned output time. A base frame copied before the FPS limiter's
-    // pre-present wait carries the Present it reaches after it (fps_limiter_detail/release_forecast.h).
-    const int64_t sourceTimestampQpc = timestampQpc > 0
-                                           ? static_cast<int64_t>(desc.presentTime)
-                                           : g_SharedFpsLimiter.StampPreLimiterCapture(
-                                                 static_cast<int64_t>(desc.presentTime));
-    slot.timestamp = sourceTimestampQpc;
-    slot.displayTimingSequence = metadata ? metadata->displayTimingSequence : 0;
-    slot.frameIndex = desc.frameNumber;
-    slot.textureIndex = desc.textureIndex;
-    slot.sourcePid = GetCurrentProcessId();
-    slot.captureFlags = metadata ? metadata->captureFlags : SHARED_FRAME_CAPTURE_NONE;
-    slot.displayTimingGeneration = metadata ? metadata->displayTimingGeneration : 0;
-    slot.transportGeneration = s_transportGeneration;
-    std::atomic_thread_fence(std::memory_order_release);
-    slot.valid.store(1, std::memory_order_release);
-    shm->frameRing.writeIndex.store(wIdx + 1, std::memory_order_release);
-    if (ringWasEmpty && g_IPC) {
-        g_IPC->SignalInjectFrameReady();
-    }
-    DXGIShared::SetLatestSourceFrameIndex(desc.frameNumber);
-    static uint64_t s_lastPublishLineageLogTick = 0;
-    uint64_t nowTick = ce::hook_clock::TickCount64();
-    if (nowTick - s_lastPublishLineageLogTick >= 1000) {
-        HookLog("DX12: Publish frame=%u ring=%u tex=%d fence=%llu ts=%llu bb=%u depth=%u flags=0x%X "
-                "displaySequence=%llu/%u", desc.frameNumber, wIdx,
-                desc.textureIndex, static_cast<unsigned long long>(desc.fenceValue),
-                static_cast<unsigned long long>(desc.presentTime), bbIdx, static_cast<unsigned>(wIdx - rIdx),
-                slot.captureFlags, static_cast<unsigned long long>(slot.displayTimingSequence),
-                slot.displayTimingGeneration);
-        s_lastPublishLineageLogTick = nowTick;
-    }
+// A final output carries its planned output time. A base frame copied before the FPS limiter's
+// pre-present wait carries the Present it reaches after it (fps_limiter_detail/release_forecast.h).
+const int64_t sourceTimestampQpc = timestampQpc > 0 ? static_cast<int64_t>(desc.presentTime)
+                                                    : g_SharedFpsLimiter.StampPreLimiterCapture(
+                                                          static_cast<int64_t>(desc.presentTime));
+if (held) {
+    g_HeldPublication.pending = true;
+    g_HeldPublication.shm = shm;
+    g_HeldPublication.swapChain = pSwapChain;
+    g_HeldPublication.sourceTimestampQpc = sourceTimestampQpc;
+    g_HeldPublication.transportGeneration = g_TransportGeneration;
+    g_HeldPublication.bbIdx = bbIdx;
+    g_HeldPublication.frameNumber = desc.frameNumber;
+    g_HeldCaptureOverlayRecorded.store(false, std::memory_order_relaxed);
+    g_HeldCaptureThread.store(GetCurrentThreadId(), std::memory_order_release);
     return true;
-} else {
-    shm->frameRing.droppedFrames.fetch_add(1, std::memory_order_relaxed);
-    shm->runtimeState.injectProducerMetadataFullDrops.fetch_add(1, std::memory_order_relaxed);
 }
-return false;
+return PublishFrameToRing(shm, desc, sourceTimestampQpc, metadata, g_TransportGeneration, bbIdx);
+}
+
+bool DX12_HeldCaptureOverlayTarget(ID3D12CommandQueue* queue, IDXGISwapChain* swapChain,
+                                   DX12HeldCaptureTarget* target) {
+    SharedCaptureD3D12::HeldFrameTarget held;
+    if (!target || !dx12_hook_g_SharedCaptureD3D12.GetHeldFrameTarget(queue, swapChain, &held))
+        return false;
+    target->texture = held.texture;
+    target->rtv = held.rtv;
+    return true;
+}
+
+void DX12_NoteHeldCaptureOverlayRecorded() {
+    g_HeldCaptureOverlayRecorded.store(true, std::memory_order_relaxed);
+}
+
+void DX12_ReleaseHeldCapture(const char* reasonWithoutOverlay) {
+    if (!dx12_hook_g_SharedCaptureD3D12.HasHeldFrame())
+        return;
+    const bool overlayRecorded = g_HeldCaptureOverlayRecorded.exchange(false, std::memory_order_relaxed);
+    // The signal goes out before the capture mutex is taken: a resize holds that mutex while it waits for it.
+    SharedFrameDescriptor desc;
+    const bool released = dx12_hook_g_SharedCaptureD3D12.ReleaseHeldFrame(&desc);
+    std::lock_guard<std::recursive_mutex> capLock(dx12_hook_g_DX12CaptureMutex);
+    const HeldPublication publication = g_HeldPublication;
+    const bool matches = released && publication.pending && publication.frameNumber == desc.frameNumber;
+    if (matches || !dx12_hook_g_SharedCaptureD3D12.HasHeldFrame()) {
+        g_HeldPublication = {};
+        g_HeldCaptureThread.store(0, std::memory_order_release);
+    }
+    if (!matches) {
+        static std::atomic<uint32_t> s_dropped{0};
+        const uint32_t dropped = s_dropped.fetch_add(1, std::memory_order_relaxed) + 1;
+        if (ce::log_meter::ShouldLogCadence(dropped, 5, 300)) {
+            HookLogImportant("DX12: Held clean capture dropped (released=%d pending=%d frame=%u/%u) - its generation "
+                             "was reset before CE's overlay pass handed it over (count=%u)",
+                             released ? 1 : 0, publication.pending ? 1 : 0, desc.frameNumber,
+                             publication.frameNumber, dropped);
+        }
+        return;
+    }
+    if (overlayRecorded) {
+        static ce::log_meter::ChangeGate gate;
+        const auto verdict = gate.Observe(ce::log_meter::FieldKey(publication.swapChain));
+        if (verdict) {
+            HookLogImportant("DX12: CE's overlay drawn onto the clean pre-third-party copy (sc=%p tex=%d fence=%llu) - "
+                             "the recording carries CE's overlay without the third-party overlay's%s",
+                             publication.swapChain, desc.textureIndex,
+                             static_cast<unsigned long long>(desc.fenceValue),
+                             ce::log_meter::SuppressedNote(verdict.suppressed).c_str());
+        }
+    } else {
+        static std::atomic<uint32_t> s_withoutOverlay{0};
+        const uint32_t count = s_withoutOverlay.fetch_add(1, std::memory_order_relaxed) + 1;
+        if (ce::log_meter::ShouldLogCadence(count, 5, 600)) {
+            HookLogImportant("DX12: Clean pre-third-party copy recorded without CE's overlay - %s (sc=%p count=%u)",
+                             reasonWithoutOverlay ? reasonWithoutOverlay : "unknown", publication.swapChain, count);
+        }
+    }
+    PublishFrameToRing(publication.shm, desc, publication.sourceTimestampQpc, nullptr,
+                       publication.transportGeneration, publication.bbIdx);
 }
 
 extern "C" __declspec(dllexport) bool DX12_SampleCaptureCopyProgress(CaptureCopyProgress* progress) {

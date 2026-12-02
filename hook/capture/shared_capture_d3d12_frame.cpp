@@ -2,10 +2,19 @@
 
 bool SharedCaptureD3D12::CaptureFrame(ID3D12CommandQueue* pCommandQueue, IDXGISwapChain* pSwapChain,
                                      UINT backBufferIndex, int64_t timestampQpc,
-                                     SharedCaptureExecuteCommandListsPtr executeCommandLists) {
+                                     SharedCaptureExecuteCommandListsPtr executeCommandLists, Handoff handoff) {
     std::unique_lock<std::recursive_mutex> stateLock(m_StateLock, std::try_to_lock);
     if (!stateLock.owns_lock())
         return false;
+    if (HasHeldFrame()) {
+        // The held copy's fence value is reserved but not signaled yet: a later value signaled first would complete
+        // it before CE's overlay is on it. Its owner releases it before its own next capture.
+        static std::atomic<uint32_t> s_heldRefusals{0};
+        const uint32_t refusals = s_heldRefusals.fetch_add(1, std::memory_order_relaxed) + 1;
+        if (refusals <= 5 || (refusals % 600) == 0)
+            EarlyLog("DX12: SharedCapture - capture refused while a held copy awaits its release (count=%u)", refusals);
+        return false;
+    }
     ReapRetiredGenerations();
     if (m_InlineCompletion && FAILED(m_InlineCompletion->Refresh(m_Fence.Get())))
         return false;
@@ -162,6 +171,7 @@ bool SharedCaptureD3D12::CaptureFrame(ID3D12CommandQueue* pCommandQueue, IDXGISw
     if (timed)
         m_CopyGpuTimer.EndCopy(m_CommandList.Get(), writeIdx);
 
+    const bool held = handoff == Handoff::kHeld && !m_InlineCompletion;
     UINT64 fenceVal = m_FenceValue.fetch_add(1, std::memory_order_relaxed) + 1;
     if (m_InlineCompletion && static_cast<uint32_t>(fenceVal) == 0)
         fenceVal = m_FenceValue.fetch_add(1, std::memory_order_relaxed) + 1;
@@ -201,11 +211,11 @@ bool SharedCaptureD3D12::CaptureFrame(ID3D12CommandQueue* pCommandQueue, IDXGISw
     }
     stageReferences.executed = probe::HeldByOthersBesidesCaller(backBuffer.Get());
 
-    // Signal fence
+    // Signal fence (a held copy's signal is ReleaseHeldFrame's)
     if (m_InlineCompletion) {
         m_InlineCompletion->Submitted(writeIdx, fenceVal);
         hr = m_InlineCompletion->Refresh(m_Fence.Get());
-    } else {
+    } else if (!held) {
         hr = pCommandQueue->Signal(m_Fence.Get(), fenceVal);
     }
     stageReferences.signaled = probe::HeldByOthersBesidesCaller(backBuffer.Get());
@@ -235,28 +245,105 @@ bool SharedCaptureD3D12::CaptureFrame(ID3D12CommandQueue* pCommandQueue, IDXGISw
     if (m_LastCopyQueue.Get() != pCommandQueue)
         m_LastCopyQueue = pCommandQueue;
 
-    // Store completion value for this allocator
+    // Store completion value for this allocator. A held copy's value is not signaled yet: the slot stays busy, and
+    // a generation reset meanwhile retires until the release signals it.
     m_FenceValues[writeIdx] = fenceVal;
 
-    // Update frame descriptor
-    {
+    SharedFrameDescriptor frame;
+    frame.sharedHandle = m_SharedHandles[writeIdx];
+    frame.width = (UINT)resDesc.Width;
+    frame.height = resDesc.Height;
+    frame.format = resDesc.Format;
+    frame.fenceValue = fenceVal;
+    frame.presentTime = qpc.QuadPart;
+    frame.frameNumber = ++m_FrameCounter;
+    frame.textureIndex = (int32_t)writeIdx;
+    frame.ready = true;
+    if (held) {
+        auto record = std::make_unique<HeldFrame>();
+        record->fence = m_Fence;
+        record->queue = pCommandQueue;
+        record->texture = m_SharedResources[writeIdx];
+        record->rtvHeap = m_RtvHeap;
+        record->swapChainKey = m_SwapChainBinding.Key();
+        if (m_RtvHeap) {
+            record->rtv = m_RtvHeap->GetCPUDescriptorHandleForHeapStart();
+            record->rtv.ptr += static_cast<SIZE_T>(writeIdx) * m_RtvIncrement;
+        }
+        record->fenceValue = fenceVal;
+        record->slot = writeIdx;
+        record->frame = frame;
+        std::lock_guard<std::mutex> heldLock(m_HeldLock);
+        m_Held = std::move(record);
+    } else {
         std::lock_guard<std::mutex> lock(m_Lock);
-
-        m_CurrentFrame.sharedHandle = m_SharedHandles[writeIdx];
-        m_CurrentFrame.width = (UINT)resDesc.Width;
-        m_CurrentFrame.height = resDesc.Height;
-        m_CurrentFrame.format = resDesc.Format;
-        m_CurrentFrame.fenceValue = fenceVal;
-        m_CurrentFrame.presentTime = qpc.QuadPart;
-        m_CurrentFrame.frameNumber = ++m_FrameCounter;
-        m_CurrentFrame.textureIndex = (int32_t)writeIdx;
-        m_CurrentFrame.ready = true;
+        m_CurrentFrame = frame;
     }
 
     // Advance through the full producer ring so temporary GPU backlog does not
     // collapse capture onto just two textures.
     m_WriteIndex.store((writeIdx + 1) % kSharedTextureCount, std::memory_order_relaxed);
 
+    return true;
+}
+
+bool SharedCaptureD3D12::HasHeldFrame() const {
+    std::lock_guard<std::mutex> heldLock(m_HeldLock);
+    return m_Held != nullptr;
+}
+
+bool SharedCaptureD3D12::PeekHeldFrame(SharedFrameDescriptor* frame) const {
+    std::lock_guard<std::mutex> heldLock(m_HeldLock);
+    if (!m_Held || !frame)
+        return false;
+    *frame = m_Held->frame;
+    return true;
+}
+
+bool SharedCaptureD3D12::GetHeldFrameTarget(ID3D12CommandQueue* queue, IDXGISwapChain* pSwapChain,
+                                            HeldFrameTarget* target) const {
+    if (!queue || !pSwapChain || !target)
+        return false;
+    std::lock_guard<std::mutex> heldLock(m_HeldLock);
+    if (!m_Held || !m_Held->texture || m_Held->rtv.ptr == 0 || m_Held->queue.Get() != queue)
+        return false;
+    // Identity only, the way the generation binds its chain: the held copy is that chain's back buffer.
+    if (ce::capture::ResolveComIdentityKey(pSwapChain) != m_Held->swapChainKey)
+        return false;
+    target->texture = m_Held->texture.Get();
+    target->rtv = m_Held->rtv;
+    target->slot = m_Held->slot;
+    return true;
+}
+
+bool SharedCaptureD3D12::ReleaseHeldFrame(SharedFrameDescriptor* frame) {
+    std::unique_ptr<HeldFrame> held;
+    {
+        std::lock_guard<std::mutex> heldLock(m_HeldLock);
+        held = std::move(m_Held);
+    }
+    if (!held)
+        return false;
+    // Without m_StateLock: a resize on another thread may hold it while it waits for exactly this value.
+    const HRESULT hr = held->queue->Signal(held->fence.Get(), held->fenceValue);
+    std::lock_guard<std::recursive_mutex> stateLock(m_StateLock);
+    if (FAILED(hr)) {
+        EarlyLog("DX12: SharedCapture - held copy Signal failed slot=%u fence=%llu hr=0x%08X", held->slot,
+                 static_cast<unsigned long long>(held->fenceValue), hr);
+        if (held->fence.Get() == m_Fence.Get()) {
+            m_AbandonResourcesOnReset.store(true, std::memory_order_release);
+            m_Active.store(false, std::memory_order_release);
+        }
+        return false;
+    }
+    if (held->fence.Get() != m_Fence.Get() || !m_Active.load(std::memory_order_acquire))
+        return false;  // reset meanwhile: the signal completes the retired generation, nothing is published
+    {
+        std::lock_guard<std::mutex> lock(m_Lock);
+        m_CurrentFrame = held->frame;
+    }
+    if (frame)
+        *frame = held->frame;
     return true;
 }
 

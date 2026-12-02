@@ -293,13 +293,22 @@ void DX12DescFreeBackend::Render(const std::vector<CustomOverlay::DrawVertex>& v
             }
         }
     }
-    for (const auto& cmd : commands) {
-        auto* pso = cmd.useTexture ? targetPipelines.textured : targetPipelines.solid;
-        if (pso != lastPSO) {
-            cmdList->SetPipelineState(pso);
-            lastPSO = pso;
+    auto drawCommands = [&] {
+        for (const auto& cmd : commands) {
+            auto* pso = cmd.useTexture ? targetPipelines.textured : targetPipelines.solid;
+            if (pso != lastPSO) {
+                cmdList->SetPipelineState(pso);
+                lastPSO = pso;
+            }
+            cmdList->DrawIndexedInstanced(cmd.indexCount, 1, cmd.indexOffset, 0, 0);
         }
-        cmdList->DrawIndexedInstanced(cmd.indexCount, 1, cmd.indexOffset, 0, 0);
+    };
+    drawCommands();
+    // The copy that carries the overlay too: same list, geometry, pipelines and viewport, so the upload slot's guard
+    // above covers this read as well - one more render-target bind and the same draws.
+    if (mirrorRtv_.ptr != 0) {
+        cmdList->OMSetRenderTargets(1, &mirrorRtv_, FALSE, nullptr);
+        drawCommands();
     }
     slotFenceValue_[slot] = dx12_hook_s_descFreeSlotGuardValue;
 

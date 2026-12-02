@@ -112,6 +112,8 @@ public:
     void SetDX11RenderTarget(void* renderTargetView);
     void SetDX12UploadSlotFence(void* fence, uint64_t guardValue);
     void SetDX12NextUploadSlot(int slot);
+    // The copy the next RenderOverlay draws into as well (RendererBackend::SetMirrorRenderTarget); null clears it.
+    void SetDX12MirrorRenderTarget(void* rtvHandle);
     bool PrimeDX12Resources(void* cmdList);
     bool HasPendingDX12Resources() const;
 

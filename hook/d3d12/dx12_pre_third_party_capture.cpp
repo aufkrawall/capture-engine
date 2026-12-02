@@ -243,32 +243,17 @@ IDXGISwapChain* AcquireActiveSwapChain(ID3D12CommandQueue* queue) {
     return g_tracking.AcquireActiveSwapChainForQueue<IDXGISwapChain>(queue);
 }
 
-// `capture_include_overlay` / `screenshot_include_overlay` against the exclusion, decided where the
-// clean copy is taken.
+// `screenshot_include_overlay` against the exclusion, decided where the clean copy is taken.
 //
-// CE's own overlay is drawn onto the back buffer by this same Present, after this copy. The frame this
-// call takes therefore cannot carry CE's overlay without also carrying the third-party overlay that
-// has not drawn yet, and the capture path reads the back buffer straight into the shared texture (no
-// offscreen render target), so honoring the flag here would take an extra full-frame copy plus a
-// second overlay draw. The exclusion wins, and the operator gets one line per chain and kind saying
-// why the recording has no CE overlay - otherwise the setting looks silently broken.
-void LogOverlayIncludedCaptureSuperseded(IDXGISwapChain* swapChain, const OverlayConfig& cfg, bool videoCaptured,
-                                         bool screenshotServiced) {
+// CE's own overlay is drawn onto the back buffer by this same Present, after this copy. A recorded frame
+// waits for that pass to draw onto it too (DX12CaptureHandoff::kHoldForOwnOverlay); a screenshot's
+// readback does not yet, so the exclusion wins there, and the operator gets one line per chain saying
+// why the screenshot has no CE overlay - otherwise the setting looks silently broken.
+void LogScreenshotOverlaySuperseded(IDXGISwapChain* swapChain, const OverlayConfig& cfg, bool screenshotServiced) {
     // Without the overlay on screen it is not part of the frame either: the configuration is exactly
     // what the operator asked for and there is nothing to explain.
     if (!cfg.showOverlay)
         return;
-    if (videoCaptured && cfg.captureIncludeOverlay) {
-        static ce::log_meter::ChangeGate gate;
-        const auto verdict = gate.Observe(ce::log_meter::FieldKey(swapChain, static_cast<uint64_t>('v')));
-        if (verdict) {
-            HookLogImportant(
-                "DX12: capture_include_overlay is not applied to this recording (sc=%p) - a third-party overlay "
-                "submits before CE's Present on this chain, so the frame was recorded from the clean pre-third-party "
-                "copy without CE's overlay; set capture_include_third_party_overlays=true to record both%s",
-                swapChain, ce::log_meter::SuppressedNote(verdict.suppressed).c_str());
-        }
-    }
     if (screenshotServiced && cfg.screenshotIncludeOverlay) {
         static ce::log_meter::ChangeGate gate;
         const auto verdict = gate.Observe(ce::log_meter::FieldKey(swapChain, static_cast<uint64_t>('s')));
@@ -551,7 +536,6 @@ void MaybeCaptureBeforeThirdPartyOverlayECL(ID3D12CommandQueue* queue, UINT numL
         }
     }
 
-    bool videoCaptured = false;
     if (plan.triggerVideoCapture) {
         // One cadence decision per frame: when this call takes it, the Present site
         // sees the frame already captured and does not ask again. A skipped cadence
@@ -563,14 +547,17 @@ void MaybeCaptureBeforeThirdPartyOverlayECL(ID3D12CommandQueue* queue, UINT numL
             // Before the limiter's pre-present wait, so the frame carries the
             // present it reaches; the same stamp source the Present site uses.
             ce::present_release_forecast::ScopedPreLimiterCapture preLimiterCapture;
-            captured = PublishDX12CapturedFrame(swapChain, shm, queue, false, 0, nullptr, originalEcl);
+            // CE's own overlay composites after this copy, in this Present's overlay pass below the
+            // chain: with capture_include_overlay the copy waits there to be drawn onto as well.
+            const DX12CaptureHandoff handoff =
+                ce::third_party_capture::ShouldHoldCleanFrameForOwnOverlay(cfg.showOverlay, cfg.captureIncludeOverlay)
+                    ? DX12CaptureHandoff::kHoldForOwnOverlay
+                    : DX12CaptureHandoff::kPublish;
+            captured = PublishDX12CapturedFrame(swapChain, shm, queue, false, 0, nullptr, originalEcl, false, handoff);
         }
         if (cadenceSkip || captured) {
             g_tracking.NoteVideoCaptured();
         }
-        // A skipped cadence copied nothing from the back buffer: only a real copy is the clean frame
-        // that replaces the overlay-included one the configuration asked for.
-        videoCaptured = captured;
     }
 
     if (plan.triggerScreenshot) {
@@ -578,9 +565,9 @@ void MaybeCaptureBeforeThirdPartyOverlayECL(ID3D12CommandQueue* queue, UINT numL
         g_tracking.NoteScreenshotCaptured(pendingScreenshotRequestId);
     }
 
-    // What this call took is what the Present site will not copy, so the precedence question
-    // (CE's own overlay versus the exclusion) is settled here, once per chain and kind.
-    LogOverlayIncludedCaptureSuperseded(swapChain, cfg, videoCaptured, plan.triggerScreenshot);
+    // What this call took is what the Present site will not copy, so the screenshot's precedence
+    // question (CE's own overlay versus the exclusion) is settled here, once per chain.
+    LogScreenshotOverlaySuperseded(swapChain, cfg, plan.triggerScreenshot);
 
     LogPreThirdPartyCapture(overlayListBatch ? "module-created command list" : "overlay-owned submission", swapChain,
                             queue, g_tracking.FrameState(), callerModulePath);

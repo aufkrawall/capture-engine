@@ -18,6 +18,9 @@
 //   `preThirdPartyVideoCaptured == false` / `preThirdPartyScreenshotCaptured == false`
 //   and falls through to the normal Present-site capture so no frame or
 //   screenshot is ever dropped.
+// - CE's own overlay is not a third-party overlay: with `capture_include_overlay`
+//   the clean copy waits for CE's overlay pass to draw onto it as well
+//   (ShouldHoldCleanFrameForOwnOverlay).
 
 namespace ce::third_party_capture {
 
@@ -85,6 +88,14 @@ constexpr PreOverlayTriggerPlan PlanPreOverlayTrigger(const CaptureExclusionDema
                              !frameState.preThirdPartyScreenshotCaptured;
     plan.triggerPostProcessBeforeCapture = plan.AnyWork() && !frameState.preThirdPartyPostProcessApplied;
     return plan;
+}
+
+// CE's own overlay on the clean frame (`capture_include_overlay`). The pre-overlay copy precedes CE's own overlay
+// composite too, because CE presents below the foreign overlays' chain. A backend that can draw its overlay onto that
+// copy withholds it from the recording until its overlay pass has drawn there; a pass that draws nothing hands the
+// copy over as taken, before the Present returns. With CE's overlay hidden there is nothing to wait for.
+constexpr bool ShouldHoldCleanFrameForOwnOverlay(bool ownOverlayShown, bool captureIncludeOverlay) {
+    return ownOverlayShown && captureIncludeOverlay;
 }
 
 inline void NoteThirdPartyOverlayObserved(FrameCaptureState& state) {

@@ -266,20 +266,30 @@ void DX12Backend::Render(const std::vector<DrawVertex>& vertices, const std::vec
             }
         }
     }
-    for (const auto& cmd : commands) {
-        ID3D12PipelineState* pso = cmd.useTexture
-                                       ? (useHdrTextShader ? pipelineState.Get() : pipelineStateTexturedSdr.Get())
-                                       : pipelineStateSolid.Get();
-        if (pso != lastPSO) {
-            currentCmdList->SetPipelineState(pso);
-            lastPSO = pso;
-            ++psoBindCount;
+    auto drawCommands = [&] {
+        for (const auto& cmd : commands) {
+            ID3D12PipelineState* pso = cmd.useTexture
+                                           ? (useHdrTextShader ? pipelineState.Get() : pipelineStateTexturedSdr.Get())
+                                           : pipelineStateSolid.Get();
+            if (pso != lastPSO) {
+                currentCmdList->SetPipelineState(pso);
+                lastPSO = pso;
+                ++psoBindCount;
+            }
+            if (probeMode == DX12RenderProbeMode::kStateSetupOnly) {
+                continue;
+            }
+            currentCmdList->DrawIndexedInstanced(cmd.indexCount, 1, cmd.indexOffset, static_cast<INT>(cmd.baseVertex),
+                                                 0);
+            drawCallCount++;
         }
-        if (probeMode == DX12RenderProbeMode::kStateSetupOnly) {
-            continue;
-        }
-        currentCmdList->DrawIndexedInstanced(cmd.indexCount, 1, cmd.indexOffset, static_cast<INT>(cmd.baseVertex), 0);
-        drawCallCount++;
+    };
+    drawCommands();
+    // The copy that carries the overlay too: same list, geometry, pipelines and viewport, so this slot's completion
+    // (fence guard or inline marker below) covers this read as well - one more render-target bind and the same draws.
+    if (mirrorRTV.ptr != 0) {
+        currentCmdList->OMSetRenderTargets(1, &mirrorRTV, FALSE, nullptr);
+        drawCommands();
     }
     if (needsInlineCompletion)
         MarkInlineUploadComplete(inlineList.Get(), slot);

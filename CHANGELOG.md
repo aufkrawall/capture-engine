@@ -14,10 +14,12 @@ Changes since [v0.1.7162](https://github.com/aufkrawall/capture-engine/releases/
   `capture_include_third_party_overlays` and `screenshot_include_third_party_overlays` (both `true` by default) move
   the capture to the frame's first third-party overlay draw when set to `false` on Direct3D 12, 11, 10, 9, 8,
   DirectDraw/Direct3D 6/7, OpenGL and Vulkan, without patching a `Present` entry or changing the overlay draw order,
-  and can be overridden per `[Profile.*]`. That point also comes before Capture Engine draws its own overlay, so on a
-  overlay draws first the exclusion wins and neither overlay is in the file, while a frame in which no third-party
-  overlay drew is captured at the normal point with `capture_include_overlay`/`screenshot_include_overlay` behaving as
-  before - no frame or screenshot is lost either way. `true` keeps the previous ordering with no extra pre-overlay
+  and can be overridden per `[Profile.*]`. That point also comes before Capture Engine draws its own overlay: on
+  Direct3D 12 a recording with `capture_include_overlay=true` gets Capture Engine's overlay drawn onto that clean frame
+  as well, without an extra frame copy, while on the other APIs and for screenshots a frame in which a third-party
+  overlay drew first is saved without Capture Engine's overlay. A frame in which no third-party overlay drew is
+  captured at the normal point with `capture_include_overlay`/`screenshot_include_overlay` behaving as before - no
+  frame or screenshot is lost either way. `true` keeps the previous ordering with no extra pre-overlay
   capture work. WGC and DXGI Duplication record the composited display, so overlays already drawn into the game window
   stay in that output.
 

@@ -1,5 +1,27 @@
 # llm-wiki Log
 
+### 2026-12-02 - D3D12 clean capture now carries CE's own overlay (capture_include_overlay)
+
+- Retest of e8d4720b on 0.1.7574 (session `20261202_092925`, Strange Brigade DX12 + RTSS + Steam,
+  `capture_include_third_party_overlays=false`): recording smooth (Publish frame 1 -> 1345 in 10.5 s, 1262 CFR frames,
+  RTSS excluded) but CE's own overlay was missing too. The hook said why: `capture_include_overlay is not applied to
+  this recording ... recorded from the clean pre-third-party copy without CE's overlay` - a documented precedence
+  (the clean copy precedes CE's overlay pass because CE presents below the foreign chain), not a regression.
+- Fix: the clean copy is held instead of published (`SharedCaptureD3D12::Handoff::kHeld`: copy executed, fence value
+  reserved in `m_FenceValues`, no Signal, no current frame); the same Present's normal overlay pass repeats its draws
+  onto it via `RendererBackend::SetMirrorRenderTarget` (DescFree x64 and Texture2D x86 backends; same list, upload
+  slot and pipelines), then `SubmitOverlayDraw` -> `DX12_ReleaseHeldCapture` signals on the copy's queue and writes
+  the ring. ProcessFrame exit releases a copy no pass drew onto (reason logged); `CaptureFrame` refuses while held.
+  Cost: two barriers, one RTV bind and the overlay's draw calls again per recorded frame; no extra full-frame copy.
+- Rejected: drawing CE's overlay onto the back buffer at the pre-point (puts RTSS/Steam above CE, against the
+  0.1.5960 draw-order requirement), a second full RenderOverlay into the capture list (second layout pass plus an
+  upload slot guarded by another fence), a private full-frame copy (extra 4K copy per frame).
+- Verified: `FlowThirdPartyCapture.CEsOwnOverlayStaysInEveryFrameRecordedWithout{TheOsd,AD3D11On12Osd}` record 0/24
+  frames with CE's overlay with the hold disabled, 24/24 with it, OSD in none (640x400 frame: CE's overlay spans about
+  180x130 px and covered the whole 256x160 default). Not hardware-verified yet.
+- Open: screenshots (`screenshot_include_overlay`) and D3D11/D3D9/Vulkan still let the exclusion win over CE's
+  overlay; the shared rule is `ShouldHoldCleanFrameForOwnOverlay` (common/overlay/third_party_capture_policy.h).
+
 ### 2026-12-02 - D3D12 capture exclusion froze recordings: DXGI's present list taken for Steam's
 
 - Strange Brigade DX12 + RTSS (D3D11On12 OSD) + Steam, `capture_include_third_party_overlays=false`, 0.1.7572

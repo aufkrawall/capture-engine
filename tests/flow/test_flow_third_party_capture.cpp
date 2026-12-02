@@ -6,6 +6,10 @@
 // claimed the next frame's capture and the video repeated one frame. Every game frame must reach the recording exactly
 // once, and none may carry the OSD - drawn natively from the overlay's own command list, or through D3D11On12 the way
 // RTSS draws on D3D12.
+//
+// With capture_include_overlay=true CE's own overlay belongs in every one of those frames as well. It composites after
+// the clean copy (CE's Present is below the overlay's chain), and 0.1.7574 recorded the clean frames without it
+// (20261202_092925: "capture_include_overlay is not applied to this recording").
 
 #include "tests/flow/flow_capture_reader.h"
 #include "tests/flow/flow_test_support.h"
@@ -21,7 +25,10 @@ using EntryWriter = bool (*)(void*, const void*, const void*, size_t);
 using CreateSwapchainThrough = HRESULT (*)(IDXGIFactory2*, IUnknown*, HWND, const DXGI_SWAP_CHAIN_DESC1*,
                                            IDXGISwapChain1**);
 
-void RecordGameWithOverlayOsd(bool throughD3D11On12) {
+// The stand-in's OSD box (kOsdBox in third_party_overlay_stand_in.cpp).
+constexpr D3D12_RECT kStandInOsd = {24, 24, 56, 40};
+
+void RecordGameWithOverlayOsd(bool throughD3D11On12, bool includeOwnOverlay) {
     FlowGame game(CurrentTestName());
     const HMODULE hook = GetModuleHandleW(L"capture_hook_x64.dll");
     const auto writer = reinterpret_cast<EntryWriter>(GetProcAddress(hook, "CEFlow_WritePresentEntry"));
@@ -48,6 +55,9 @@ void RecordGameWithOverlayOsd(bool throughD3D11On12) {
 
     GameOptions options;
     options.fullPostProcess = true;  // the capture reader judges every recorded pixel (flow_capture_reader.h)
+    // Room for CE's overlay (about 180x130 pixels) in the bottom-left corner, apart from the OSD in the top-left one.
+    options.width = 640;
+    options.height = 400;
     options.createSwapchainThrough = reinterpret_cast<CreateSwapchainThrough>(
         GetProcAddress(overlay, "CEFakeOverlay_ForwardCreateSwapChainForHwnd"));
     ASSERT_NE(options.createSwapchainThrough, nullptr);
@@ -59,8 +69,10 @@ void RecordGameWithOverlayOsd(bool throughD3D11On12) {
     auto* memory = game.CaptureMemory();
     ASSERT_NE(memory, nullptr);
     memory->BeginWriteOverlayConfig();
-    memory->overlayConfig.captureIncludeOverlay = false;
+    memory->overlayConfig.captureIncludeOverlay = includeOwnOverlay;
     memory->overlayConfig.captureIncludeThirdPartyOverlays = false;
+    // Away from the OSD, so each overlay is judged on its own pixels.
+    memory->overlayConfig.position = OverlayPosition::BottomLeft;
     memory->EndWriteOverlayConfig();
 
     ComPtr<IDXGISwapChain4> native;
@@ -76,6 +88,7 @@ void RecordGameWithOverlayOsd(bool throughD3D11On12) {
     const auto stopCapture = ce::make_scope_guard([&] { capture(false); });
     memory->fpsLimiter.SetCaptureFps(120);  // the shipped cadence gate, below the scenario's 144 Hz game rate
     CaptureReader reader(game);
+    reader.foreignRegion = kStandInOsd;
     constexpr int kRecordedFrames = 24;
     const uint32_t drawsBefore = draws();
     for (int i = 0; i < kRecordedFrames; ++i) {
@@ -85,17 +98,33 @@ void RecordGameWithOverlayOsd(bool throughD3D11On12) {
     EXPECT_EQ(draws() - drawsBefore, static_cast<uint32_t>(kRecordedFrames)) << "the overlay drew on every frame";
     EXPECT_EQ(reader.frames, static_cast<uint64_t>(kRecordedFrames))
         << "every game frame must reach the recording once; logs: " << game.LogDirectory();
-    EXPECT_EQ(reader.framesWithOverlay, 0u) << "a recorded frame carries the overlay's OSD; logs: "
-                                            << game.LogDirectory();
+    EXPECT_EQ(reader.framesWithForeignRegionTouched, 0u)
+        << "a recorded frame carries the overlay's OSD (changed pixels span " << reader.changedBounds.left << ","
+        << reader.changedBounds.top << " - " << reader.changedBounds.right << "," << reader.changedBounds.bottom
+        << "); logs: " << game.LogDirectory();
+    if (includeOwnOverlay) {
+        EXPECT_EQ(reader.framesWithOverlayOutsideForeignRegion, static_cast<uint64_t>(kRecordedFrames))
+            << "every recorded frame carries CE's own overlay; logs: " << game.LogDirectory();
+    } else {
+        EXPECT_EQ(reader.framesWithOverlay, 0u) << "a recorded frame carries an overlay; logs: " << game.LogDirectory();
+    }
     ExpectNoDebugLayerErrors();
 }
 
 TEST(FlowThirdPartyCapture, AnOsdFromTheOverlaysOwnCommandListStaysOutOfEveryRecordedFrame) {
-    RecordGameWithOverlayOsd(false);
+    RecordGameWithOverlayOsd(false, false);
 }
 
 TEST(FlowThirdPartyCapture, AnOsdDrawnThroughD3D11On12StaysOutOfEveryRecordedFrame) {
-    RecordGameWithOverlayOsd(true);
+    RecordGameWithOverlayOsd(true, false);
+}
+
+TEST(FlowThirdPartyCapture, CEsOwnOverlayStaysInEveryFrameRecordedWithoutTheOsd) {
+    RecordGameWithOverlayOsd(false, true);
+}
+
+TEST(FlowThirdPartyCapture, CEsOwnOverlayStaysInEveryFrameRecordedWithoutAD3D11On12Osd) {
+    RecordGameWithOverlayOsd(true, true);
 }
 
 }  // namespace

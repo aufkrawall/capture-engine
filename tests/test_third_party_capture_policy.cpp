@@ -206,6 +206,14 @@ TEST(ThirdPartyCapturePresentSiteTest, ANewScreenshotRequestAfterThePreOverlaySh
     EXPECT_FALSE(PlanPresentSite(true, false, 4, frame).runNormalScreenshot);
 }
 
+// 20261202_092925: the clean copy was recorded without CE's own overlay, which composites after it.
+TEST(ThirdPartyCaptureOwnOverlayTest, TheCleanFrameWaitsForCEsOverlayOnlyWhenTheRecordingIncludesAShownOne) {
+    EXPECT_TRUE(ShouldHoldCleanFrameForOwnOverlay(/*ownOverlayShown=*/true, /*captureIncludeOverlay=*/true));
+    EXPECT_FALSE(ShouldHoldCleanFrameForOwnOverlay(true, false));
+    EXPECT_FALSE(ShouldHoldCleanFrameForOwnOverlay(false, true)) << "a hidden overlay is in no frame";
+    EXPECT_FALSE(ShouldHoldCleanFrameForOwnOverlay(false, false));
+}
+
 TEST(ThirdPartyCaptureFrameStateTest, ResetClearsEveryPieceOfPerFrameState) {
     FrameCaptureState frame;
     NotePreThirdPartyVideoCaptured(frame);

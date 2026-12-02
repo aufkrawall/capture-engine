@@ -51,9 +51,20 @@ SharedCaptureD3D12::~SharedCaptureD3D12() {
             m_SharedResources[i].Detach();
         }
         m_CommandList.Detach();
+        m_RtvHeap.Detach();
         m_CopyGpuTimer.Abandon();
         if (m_InlineCompletion)
             m_InlineCompletion->Abandon();
+        {
+            std::lock_guard<std::mutex> heldLock(m_HeldLock);
+            if (m_Held) {
+                m_Held->fence.Detach();
+                m_Held->queue.Detach();
+                m_Held->texture.Detach();
+                m_Held->rtvHeap.Detach();
+                (void)m_Held.release();
+            }
+        }
         m_EmbeddedQueue.Detach();
         m_LastCopyQueue.Detach();
         AbandonRetiredGenerations();
@@ -185,6 +196,7 @@ bool SharedCaptureD3D12::Reset(bool force) {
         m_pDevice.Detach();
         m_Fence.Detach();
         m_CommandList.Detach();
+        m_RtvHeap.Detach();
         m_CopyGpuTimer.Abandon();
         for (UINT i = 0; i < kSharedTextureCount; ++i) {
             m_CommandAllocators[i].Detach();
@@ -216,6 +228,7 @@ bool SharedCaptureD3D12::Reset(bool force) {
     m_InlineCompletion.reset();
     m_EmbeddedQueue.Reset();
     m_LastCopyQueue.Reset();
+    m_RtvHeap.Reset();
     for (UINT i = 0; i < kSharedTextureCount; ++i) {
         m_CommandAllocators[i].Reset();
         m_SharedResources[i].Reset();
@@ -483,6 +496,16 @@ bool SharedCaptureD3D12::CreateSharedResources(UINT width, UINT height, DXGI_FOR
     heapProps.CreationNodeMask = 1;
     heapProps.VisibleNodeMask = 1;
 
+    D3D12_DESCRIPTOR_HEAP_DESC rtvHeapDesc = {};
+    rtvHeapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
+    rtvHeapDesc.NumDescriptors = kSharedTextureCount;
+    HRESULT rtvHr = m_pDevice->CreateDescriptorHeap(&rtvHeapDesc, IID_PPV_ARGS(&m_RtvHeap));
+    if (FAILED(rtvHr) || !m_RtvHeap) {
+        EarlyLog("DX12: CreateSharedResources - Failed to create the render-target view heap (hr=0x%08X)", rtvHr);
+        return false;
+    }
+    m_RtvIncrement = m_pDevice->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
+
     for (UINT i = 0; i < kSharedTextureCount; ++i) {
         // KEY: Old working state - COMMON (not COPY_DEST)
         // KEY: Old working heap flag - just D3D12_HEAP_FLAG_SHARED (not
@@ -501,6 +524,9 @@ bool SharedCaptureD3D12::CreateSharedResources(UINT width, UINT height, DXGI_FOR
         wchar_t resourceName[64] = {};
         swprintf(resourceName, std::size(resourceName), L"CE Shared Capture Texture %u", i);
         m_SharedResources[i]->SetName(resourceName);
+        D3D12_CPU_DESCRIPTOR_HANDLE rtv = m_RtvHeap->GetCPUDescriptorHandleForHeapStart();
+        rtv.ptr += static_cast<SIZE_T>(i) * m_RtvIncrement;
+        m_pDevice->CreateRenderTargetView(m_SharedResources[i].Get(), nullptr, rtv);
 
         // Create shared NT handle
         hr = m_pDevice->CreateSharedHandle(m_SharedResources[i].Get(), nullptr, GENERIC_ALL, nullptr,

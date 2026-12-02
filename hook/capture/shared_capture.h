@@ -81,11 +81,37 @@ public:
     // identity only; no reference on it outlives the call.
     bool Initialize(ID3D12Device* pDevice, IDXGISwapChain* pSwapChain, bool embeddedCopy = false);
 
+    // How a copy reaches the consumer. kHeld withholds it - no fence signal, no current frame - until
+    // ReleaseHeldFrame, so CE can draw onto it first: the clean copy taken before a third-party overlay draws
+    // precedes CE's own overlay as well (hook/d3d12/dx12_pre_third_party_capture.cpp). Embedded copies (inline
+    // completion) are always handed over immediately; HasHeldFrame says which one a capture became.
+    enum class Handoff : uint8_t { kImmediate, kHeld };
+
     // Call before Present to capture the frame using the specified command
     // queue. `pSwapChain` is the chain being presented: the capture copies from
-    // it only while it is the one this generation was initialized for.
+    // it only while it is the one this generation was initialized for. Refused
+    // while a held copy is outstanding.
     bool CaptureFrame(ID3D12CommandQueue* pCommandQueue, IDXGISwapChain* pSwapChain, UINT backBufferIndex,
-                      int64_t timestampQpc = 0, SharedCaptureExecuteCommandListsPtr executeCommandLists = nullptr);
+                      int64_t timestampQpc = 0, SharedCaptureExecuteCommandListsPtr executeCommandLists = nullptr,
+                      Handoff handoff = Handoff::kImmediate);
+
+    // The held copy as a render target for work recorded for `queue`, the queue the copy ran on (the only one
+    // ordered after it) and `pSwapChain`, the chain it was copied from. The pointers stay valid until
+    // ReleaseHeldFrame, whatever resets in between.
+    struct HeldFrameTarget {
+        ID3D12Resource* texture = nullptr;
+        D3D12_CPU_DESCRIPTOR_HANDLE rtv{};
+        UINT slot = 0;
+    };
+    bool GetHeldFrameTarget(ID3D12CommandQueue* queue, IDXGISwapChain* pSwapChain, HeldFrameTarget* target) const;
+    bool HasHeldFrame() const;
+    // The held copy's descriptor, as ReleaseHeldFrame will publish it.
+    bool PeekHeldFrame(SharedFrameDescriptor* frame) const;
+    // Hands the held copy over: its fence is signaled on the copy's queue, after everything submitted there since
+    // (CE's overlay drawn onto it). True, with `frame` filled, when that copy became the current frame; false when
+    // nothing was held, the signal failed or the copy's generation was reset meanwhile (the signal still went out,
+    // so a retired generation completes).
+    bool ReleaseHeldFrame(SharedFrameDescriptor* frame);
 
     // Copy-fence progress for the Present-stall attribution. Try-only: invalid
     // while another thread holds the capture state.
@@ -178,6 +204,21 @@ private:
         CaptureCopyGpuTimer::Resources copyGpuTiming;
     };
 
+    // A copy withheld from the consumer (Handoff::kHeld). It owns references on everything the release and the
+    // work drawn onto it need, so a reset on another thread in between frees none of it; its fence value is in
+    // m_FenceValues already, so a retired generation waits for the release's signal.
+    struct HeldFrame {
+        ComPtr<ID3D12Fence> fence;
+        ComPtr<ID3D12CommandQueue> queue;
+        ComPtr<ID3D12Resource> texture;
+        ComPtr<ID3D12DescriptorHeap> rtvHeap;
+        const void* swapChainKey = nullptr;  // identity only
+        D3D12_CPU_DESCRIPTOR_HANDLE rtv{};
+        UINT64 fenceValue = 0;
+        UINT slot = 0;
+        SharedFrameDescriptor frame;
+    };
+
     bool CreateSharedResources(UINT width, UINT height, DXGI_FORMAT format);
     void ReapRetiredGenerations();
     void AbandonRetiredGenerations();
@@ -191,6 +232,9 @@ private:
     // A deeper ring avoids source-side capture starvation when the GPU is saturated.
     ComPtr<ID3D12Resource> m_SharedResources[kSharedTextureCount];
     HANDLE m_SharedHandles[kSharedTextureCount];
+    // One render-target view per shared texture, for drawing onto a held copy (CPU-only heap).
+    ComPtr<ID3D12DescriptorHeap> m_RtvHeap;
+    UINT m_RtvIncrement = 0;
 
     // Fence for synchronization
     ComPtr<ID3D12Fence> m_Fence;
@@ -217,6 +261,10 @@ private:
     std::atomic<bool> m_AbandonResourcesOnReset{false};
     std::vector<RetiredGeneration> m_RetiredGenerations;
     CaptureLeaseDeferralEpisode m_LeaseDeferral;  // guarded by m_StateLock
+    // Taken alone or inside m_StateLock, never the other way round: the release signals with only this lock, so a
+    // resize waiting for that signal under m_StateLock cannot hold it up.
+    mutable std::mutex m_HeldLock;
+    std::unique_ptr<HeldFrame> m_Held;  // guarded by m_HeldLock
 };
 
 // ============================================================================

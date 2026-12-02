@@ -153,6 +153,9 @@ private:
     bool usedDescFree;
     bool offscreenCompositeRequired;
     bool overlayDrawRecorded;
+    // This frame's overlay list also draws CE's overlay onto the held clean pre-third-party copy
+    // (DX12_HeldCaptureOverlayTarget); the copy is handed to the recording once the list is submitted.
+    bool heldCaptureOverlayRecorded = false;
     HRESULT closeHr = E_FAIL;
 
 

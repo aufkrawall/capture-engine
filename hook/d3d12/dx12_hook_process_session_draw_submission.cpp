@@ -199,6 +199,18 @@ ProcessFrameFlow FrameProcessSession::SubmitOverlayDraw() {
             }
         }
     }
+    // The list just submitted drew CE's overlay onto the held clean pre-third-party copy as well; the copy's
+    // fence signal follows it on that queue, and only then does the recording see the frame. A back-buffer list
+    // never leaves the game queue (ShouldUseDedicatedQueueForOverlaySubmit), which is the copy's queue.
+    if (std::exchange(heldCaptureOverlayRecorded, false)) {
+        if (eclQueue == gameQueue) {
+            DX12_NoteHeldCaptureOverlayRecorded();
+            DX12_ReleaseHeldCapture(nullptr);
+        } else {
+            HookLogImportant("DX12: Overlay list for the held clean copy went to queue %p, not the copy's %p",
+                             eclQueue, gameQueue);
+        }
+    }
     if (overlayDrawRecorded) {
         NoteDX12OverlayRendered(DX12OverlayRenderRoute::kNormal);
         auto* submissionDevice = g_Device.load(std::memory_order_acquire);

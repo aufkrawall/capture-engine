@@ -65,6 +65,9 @@ public:
     // Force the next Render call to use the upload slot associated with an externally owned backbuffer index.
     // Used by FFX proxy rendering so AMD's buffer-reuse fence and CE's VB/IB slot have identical lifetimes.
     void SetNextUploadSlot(int slot) override;
+    void SetMirrorRenderTarget(uintptr_t rtv) override {
+        mirrorRTV.ptr = rtv;
+    }
     bool PrimeResources(ID3D12GraphicsCommandList* cmdList);
     bool HasPendingResources() const {
         return !fontUploaded.load(std::memory_order_acquire) && uploadBuffer && fontTexture;
@@ -133,6 +136,7 @@ private:
 
     ID3D12GraphicsCommandList* currentCmdList = nullptr;
     D3D12_CPU_DESCRIPTOR_HANDLE currentRTV = {};
+    D3D12_CPU_DESCRIPTOR_HANDLE mirrorRTV = {};  // RendererBackend::SetMirrorRenderTarget
 
     std::atomic<bool> fontUploaded{false};
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT fontTextureFootprint = {};

@@ -235,6 +235,11 @@ public:
     // command allocator whose completion was proved by the caller.
     virtual void SetNextUploadSlot(int) {}
 
+    // D3D12: a second render target (a CPU descriptor handle's ptr; 0 for none) every Render also draws into, right
+    // after its own and with the same geometry: a copy of the frame that must carry the overlay too. The caller
+    // keeps it in RENDER_TARGET state, of the same size and format as the first, until it clears it again.
+    virtual void SetMirrorRenderTarget(uintptr_t) {}
+
     // API identity alone does not imply the texture renderer's concrete type.
     virtual DX12Backend* AsTextureDX12Backend() { return nullptr; }
 

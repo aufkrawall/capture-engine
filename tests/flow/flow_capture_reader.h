@@ -2,6 +2,8 @@
 
 // A recording consumer for the FG flow scenarios: it reads the inject capture ring the way the media process does.
 
+#include <algorithm>
+#include <climits>
 #include <cstdint>
 #include <cstdlib>
 #include <set>
@@ -101,18 +103,37 @@ public:
             const size_t stride = footprint.Footprint.RowPitch / sizeof(uint32_t);
             const uint32_t background = pixels[(desc.Height - 1) * stride + desc.Width - 1];
             bool overlay = false;
+            bool foreignTouched = false;
+            bool overlayOutsideForeign = false;
             for (UINT y = 0; y < desc.Height; ++y)
-                for (UINT x = 0; x < desc.Width; ++x)
+                for (UINT x = 0; x < desc.Width; ++x) {
+                    bool changed = false;
                     for (unsigned channel = 0; channel < 3; ++channel) {
                         const int sample = static_cast<int>((pixels[y * stride + x] >> (channel * 8)) & 255u);
                         const int base = static_cast<int>((background >> (channel * 8)) & 255u);
-                        overlay = overlay || std::abs(sample - base) > 3;  // ignore gamma quantization dither
+                        changed = changed || std::abs(sample - base) > 3;  // ignore gamma quantization dither
                     }
+                    if (!changed)
+                        continue;
+                    overlay = true;
+                    changedBounds.left = std::min<LONG>(changedBounds.left, static_cast<LONG>(x));
+                    changedBounds.top = std::min<LONG>(changedBounds.top, static_cast<LONG>(y));
+                    changedBounds.right = std::max<LONG>(changedBounds.right, static_cast<LONG>(x) + 1);
+                    changedBounds.bottom = std::max<LONG>(changedBounds.bottom, static_cast<LONG>(y) + 1);
+                    const bool inForeign = static_cast<LONG>(x) >= foreignRegion.left &&
+                                           static_cast<LONG>(x) < foreignRegion.right &&
+                                           static_cast<LONG>(y) >= foreignRegion.top &&
+                                           static_cast<LONG>(y) < foreignRegion.bottom;
+                    foreignTouched = foreignTouched || inForeign;
+                    overlayOutsideForeign = overlayOutsideForeign || !inForeign;
+                }
             readback->Unmap(0, nullptr);
             ++frames;
             const unsigned red = background & 255;
             if (red >= 16 && red <= 22) ++gammaFrames;
             if (overlay) ++framesWithOverlay;
+            if (foreignTouched) ++framesWithForeignRegionTouched;
+            if (overlayOutsideForeign) ++framesWithOverlayOutsideForeignRegion;
             shades.insert(background);
             generations.insert(current);
             timestamps.insert(slot.timestamp);
@@ -122,8 +143,16 @@ public:
         return true;
     }
 
+    // The pixels a scenario's stand-in overlay draws into (empty: none). Frames are also judged per side of it, so a
+    // recording carrying CE's overlay and one carrying the stand-in's tell apart.
+    D3D12_RECT foreignRegion{};
+    // Every pixel any consumed frame changed against its background, for failure messages.
+    D3D12_RECT changedBounds{LONG_MAX, LONG_MAX, LONG_MIN, LONG_MIN};
+
     uint64_t frames = 0;
     uint64_t framesWithOverlay = 0;
+    uint64_t framesWithForeignRegionTouched = 0;
+    uint64_t framesWithOverlayOutsideForeignRegion = 0;
     uint64_t gammaFrames = 0;
     std::set<uint32_t> shades;
     std::set<uint32_t> generations;
