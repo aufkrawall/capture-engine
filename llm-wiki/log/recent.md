@@ -1,5 +1,26 @@
 # llm-wiki Log
 
+### 2026-12-02 - Debug-tool paths come from the AppData discovery manifest, not the wiki
+
+- `llm-wiki/debug-tools.md` carried machine paths that had drifted away from the install: Windows SDK
+  debuggers under `Program Files` while the SDK resolves them under `Program Files (x86)`; MSVC
+  `14.44.35207` while `14.51.36231` (Oct-9 manifest) and `14.52.37025` (Dec-1 manifest) came and went;
+  Sysinternals under `%LOCALAPPDATA%\Microsoft\WinGet\Packages`, which does not exist on this machine;
+  and `build/msys64/clang64/bin/ffmpeg.exe`/`ffprobe.exe`, which the pinned MSYS2 tree no longer ships
+  (it has `clang++.exe`, `llvm-objdump.exe`, `llvm-strings.exe`, `llvm-readobj.exe`).
+- The page now resolves every tool from `%LOCALAPPDATA%\LLMDebugTools\debug-tool-manifest.json`
+  (`debug-tool-availability.md` and `debug-tool-warnings.txt` beside it, overrides from the uncommitted
+  `tool-paths.env`, written by `tools/discover-debug-tools.ps1`), documents the regeneration and lookup
+  commands, and requires checking `generated_at`/`project_root`/`tool_paths_env` before trusting an
+  entry - the file in AppData was generated for the `llm-prompt-templates` checkout, not this
+  repository. The tool table keeps purposes only; `regression-testing-and-logging.md` and
+  `refactor-contracts.md` no longer pass the removed msys64 `ffprobe.exe` and point at the manifest.
+- Verified: the documented lookup snippet resolves `cdb.exe` x64/x86 rows from the real AppData
+  manifest, `tools/tests/test_debug_tool_discovery.ps1` passes, and every repository-relative path the
+  page keeps exists. The helper itself stops on `WinDbgX.exe` under a write-sandboxed agent (the App
+  Execution Alias is access-denied to `Test-Path`), so the page says to read the manifest fields
+  directly then and report the reduced coverage.
+
 ### 2026-12-02 - D3D12 clean capture now carries CE's own overlay (capture_include_overlay)
 
 - Retest of e8d4720b on 0.1.7574 (session `20261202_092925`, Strange Brigade DX12 + RTSS + Steam,

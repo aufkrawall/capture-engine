@@ -544,7 +544,7 @@ Reproducible user validation:
    end. Inspect decoded audio for discontinuities, distortion/pitch changes and cut-outs; compare all
    tracks against video content, not container duration alone. Use packet PTS/duration and codec trim/
    priming metadata plus decoded samples to verify the exact effective endpoints and synchronization.
-   Example inspection: `build/msys64/clang64/bin/ffprobe.exe -v error -show_streams -show_packets
+   Example inspection: `<ffprobe from the discovery manifest, see debug-tools.md> -v error -show_streams -show_packets
    -of json <recording>` (large output stays local and must not be committed).
 4. Exercise sustained encoder overload and recovery with the same source/audio matrix. Expect CFR
    continuity with the existing repeat/drop policy, retained/released leases at the correct points,

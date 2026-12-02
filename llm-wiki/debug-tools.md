@@ -93,21 +93,59 @@ These checks validate the WARP harness's attribution, not real-game pixels or ha
 
 ## Tool/path resolution precedence
 
-On Windows, `tools/discover-debug-tools.ps1` is the shared non-mutating discovery helper. Its machine-local output is `debug-tool-manifest.json` (under `%LOCALAPPDATA%\LLMDebugTools` by default).
+On Windows, `tools/discover-debug-tools.ps1` is the shared non-mutating discovery helper. It writes
+three machine-local files into `%LOCALAPPDATA%\LLMDebugTools` (`-OutputRoot` moves the directory,
+`-NoWrite` discovers without writing):
+
+- `debug-tool-manifest.json` - per tool `name`/`category`/`status`/`path`/`source`, plus the
+  `windows_sdk_debugger_architectures` matrix (one row per tool and architecture)
+- `debug-tool-availability.md` - the same inventory as a Markdown table, cheaper to read by hand
+- `debug-tool-warnings.txt` - overrides that did not resolve
+
+**No machine tool path belongs in this repository's pages.** Query the manifest instead of pasting a
+path into a page or a commit message: every SDK, Visual Studio, Sysinternals and LLVM install puts the
+same tool elsewhere, and each update moves it again.
 
 Use the first reliable source available:
 
-1. generated `debug-tool-manifest.json`
-2. local, uncommitted `tool-paths.env` (see `tool-paths.example.env`)
-3. repository-local or pinned tool locations
+1. generated `%LOCALAPPDATA%\LLMDebugTools\debug-tool-manifest.json`
+2. local, uncommitted `tool-paths.env` (see `tool-paths.example.env`; `-ToolPathsEnv` names the file)
+3. repository-local or pinned tool locations (`build/msys64/clang64/bin`, `external/`)
 4. shell discovery such as `Get-Command`, `where.exe`, or `command -v`
-5. documented project-specific known-good paths below
+5. documented project-specific known-good paths below (repository-relative only)
 6. safe system defaults/fallbacks
 
 These are candidate path sources, not permission to replace the repository's declared toolchain,
 versions or target architecture. Verify a candidate exists and is the required tool before using it;
 if a required tool is missing or declarations conflict, report it instead of silently choosing an
 unrelated system/global substitute. Keep SDK/MSVC path generation in the discovery helper.
+
+```powershell
+# Re-run after an SDK/Visual Studio/LLVM/Sysinternals update; a missing tool-paths.env is allowed.
+pwsh -NoProfile -File .\tools\discover-debug-tools.ps1 -ToolPathsEnv .\tool-paths.env
+
+# Resolve one tool. Check the provenance fields first - they name the checkout and override file the
+# manifest was generated for, so a manifest built elsewhere is visible.
+$m = Get-Content "$env:LOCALAPPDATA\LLMDebugTools\debug-tool-manifest.json" -Raw | ConvertFrom-Json
+$m | Select-Object generated_at, project_root, tool_paths_env
+$m.results | Where-Object name -eq 'cdb.exe' | Select-Object name, category, status, path
+$m.windows_sdk_debugger_architectures | Where-Object tool -eq 'cdb.exe' | Select-Object architecture, status, path
+```
+
+A manifest older than the last toolchain update, or one whose `project_root`/`tool_paths_env` names
+another directory, is not evidence: regenerate it. Live examples on 2026-12-02 - the file in AppData
+was generated for the `llm-prompt-templates` checkout, and the leftover copies under
+`build/debug-tools/` and `build/verification/audio-audit-tools/` (both 2026-10-09) still name MSVC
+`14.51.36231`, which this Visual Studio install no longer has (it has `14.44.35207` and `14.52.37025`).
+This page meanwhile used to name the debuggers under `Program Files` while the SDK resolves them under
+`Program Files (x86)`: that is the failure mode the manifest lookup removes.
+
+`Get-Command <tool>` stays the fallback for tools the helper does not model (the secret scanners
+`gitleaks`/`trufflehog` are on `PATH`, see `secret-leak-prevention.md`). Under a write-sandboxed agent
+the helper can fail while probing an App Execution Alias (`WinDbgX.exe` under
+`%LOCALAPPDATA%\Microsoft\WindowsApps` is access-denied to a sandboxed process, while
+`tools/tests/test_debug_tool_discovery.ps1` still passes): read the manifest fields directly then, and
+report the reduced coverage.
 
 The discovery helper must not install packages, download tools, edit PATH, or mutate debugger/system state.
 
@@ -117,9 +155,9 @@ Windows SDK Debugging Tools commonly live in architecture-specific subdirectorie
 
 ## Windows debugging and binary analysis tools
 
-- When analyzing crash dumps, use the correct symbol path that includes both the Microsoft symbol server AND the local PDB directory:
+- When analyzing crash dumps, use the correct symbol path that includes both the Microsoft symbol server AND the local PDB directory (run from the repository root; the resolved `cdb.exe` path comes from the manifest):
 ```
-cdb -z crash.dmp -y "srv*;%USERPROFILE%\Programme\build\captureproject\installed\captureengine" -c ".ecxr; k; q"
+cdb -z crash.dmp -y "srv*;installed\captureengine" -c ".ecxr; k; q"
 ```
 The `srv*`-only path misses CE's local PDBs and produces incomplete stack traces.
 
@@ -198,40 +236,48 @@ cdb -z build\stages\sanitize\tests\unit_tests.exe -y build\stages\sanitize\tests
   the object bytes + decoded message to crash.log (see
   common/crash/cpp_exception_message.{h,cpp}).
 
-- Installed Windows tools for `.dmp`, symbol, PE/COFF, Sysinternals, and media/capture analysis:
+- Installed Windows tools for `.dmp`, symbol, PE/COFF, Sysinternals, and media/capture analysis. This
+  is the inventory of what to look for, not a path list: resolve the path of every entry from the
+  discovery manifest (above) and pass it to the command you run.
 
-| Tool | Purpose | Installed/default path |
-| --- | --- | --- |
-| `cdb.exe` | Command-line 64-bit `.dmp` debugging and stack inspection | `C:\Program Files\Windows Kits\10\Debuggers\x64\cdb.exe` |
-| `cdb.exe` | Command-line 32-bit/WoW64 `.dmp` debugging and stack inspection | `C:\Program Files (x86)\Windows Kits\10\Debuggers\x86\cdb.exe` |
-| `windbg.exe` | Interactive `.dmp` debugging | `C:\Program Files\Windows Kits\10\Debuggers\x64\windbg.exe` |
-| `WinDbgX.exe` | Interactive WinDbg Preview `.dmp` debugging | `%LOCALAPPDATA%\Microsoft\WindowsApps\WinDbgX.exe` |
-| `dumpchk.exe` | Validate dump readability and basic dump metadata | `C:\Program Files\Windows Kits\10\Debuggers\x64\dumpchk.exe` |
-| `symchk.exe` | Verify/download symbols for binaries and dumps | `C:\Program Files\Windows Kits\10\Debuggers\x64\symchk.exe` |
-| `dbh.exe` | Inspect symbols and PDB contents | `C:\Program Files\Windows Kits\10\Debuggers\x64\dbh.exe` |
-| `pdbcopy.exe` | Copy/strip PDBs for symbol handling | `C:\Program Files\Windows Kits\10\Debuggers\x64\pdbcopy.exe` |
-| `symstore.exe` | Add/query files in a symbol store | `C:\Program Files\Windows Kits\10\Debuggers\x64\symstore.exe` |
-| `gflags.exe` | Configure debug/runtime flags; use only with explicit intent | `C:\Program Files\Windows Kits\10\Debuggers\x64\gflags.exe` |
-| `umdh.exe` | Heap snapshot and leak investigation | `C:\Program Files\Windows Kits\10\Debuggers\x64\umdh.exe` |
-| `dumpbin.exe` | Inspect PE/COFF headers, imports, exports, sections, symbols, and disassembly | `C:\Program Files\Microsoft Visual Studio\18\Community\VC\Tools\MSVC\14.44.35207\bin\Hostx64\x64\dumpbin.exe` |
-| `undname.exe` | Undecorate MSVC C++ symbols | `C:\Program Files\Microsoft Visual Studio\18\Community\VC\Tools\MSVC\14.44.35207\bin\Hostx64\x64\undname.exe` |
-| `link.exe /dump` | `dumpbin`-style fallback inspection | `C:\Program Files\Microsoft Visual Studio\18\Community\VC\Tools\MSVC\14.44.35207\bin\Hostx64\x64\link.exe` |
-| `lib.exe /list` | List static library contents | `C:\Program Files\Microsoft Visual Studio\18\Community\VC\Tools\MSVC\14.44.35207\bin\Hostx64\x64\lib.exe` |
-| `editbin.exe` | PE/COFF mutation; do not use unless explicitly requested | `C:\Program Files\Microsoft Visual Studio\18\Community\VC\Tools\MSVC\14.44.35207\bin\Hostx64\x64\editbin.exe` |
-| `procdump.exe` | Capture process dumps | `%LOCALAPPDATA%\Microsoft\WinGet\Packages\Microsoft.Sysinternals.Suite_Microsoft.Winget.Source_8wekyb3d8bbwe\procdump.exe` |
-| `procmon.exe` | Trace process, registry, file, and network activity | `%LOCALAPPDATA%\Microsoft\WinGet\Packages\Microsoft.Sysinternals.Suite_Microsoft.Winget.Source_8wekyb3d8bbwe\procmon.exe` |
-| `procexp.exe` | Inspect processes, handles, DLLs, and threads | `%LOCALAPPDATA%\Microsoft\WinGet\Packages\Microsoft.Sysinternals.Suite_Microsoft.Winget.Source_8wekyb3d8bbwe\procexp.exe` |
-| `vmmap.exe` | Inspect process virtual memory layout | `%LOCALAPPDATA%\Microsoft\WinGet\Packages\Microsoft.Sysinternals.Suite_Microsoft.Winget.Source_8wekyb3d8bbwe\vmmap.exe` |
-| `handle.exe` | Find open handles | `%LOCALAPPDATA%\Microsoft\WinGet\Packages\Microsoft.Sysinternals.Suite_Microsoft.Winget.Source_8wekyb3d8bbwe\handle.exe` |
-| `listdlls.exe` | List loaded DLLs for a process | `%LOCALAPPDATA%\Microsoft\WinGet\Packages\Microsoft.Sysinternals.Suite_Microsoft.Winget.Source_8wekyb3d8bbwe\listdlls.exe` |
-| `sigcheck.exe` | Inspect signatures, versions, hashes, and VirusTotal metadata | `%LOCALAPPDATA%\Microsoft\WinGet\Packages\Microsoft.Sysinternals.Suite_Microsoft.Winget.Source_8wekyb3d8bbwe\sigcheck.exe` |
-| `strings.exe` | Extract printable strings from binaries or dumps | `%LOCALAPPDATA%\Microsoft\WinGet\Packages\Microsoft.Sysinternals.Suite_Microsoft.Winget.Source_8wekyb3d8bbwe\strings.exe` |
-| `ffmpeg.exe` | Media conversion/inspection helper for captures | `%USERPROFILE%\Programme\build\captureproject\build\msys64\clang64\bin\ffmpeg.exe` |
-| `ffprobe.exe` | Media metadata/probing helper for captures | `%USERPROFILE%\Programme\build\captureproject\build\msys64\clang64\bin\ffprobe.exe` |
-| `llvm-strings.exe` | Extract printable strings from COFF objects / DLLs (reliable on `.o`/`.dll` where `grep -a` mis-parses) | `%USERPROFILE%\Programme\build\captureproject\build\msys64\clang64\bin\llvm-strings.exe` |
-| `llvm-objdump.exe` | Disassemble / inspect sections of the hook DLL/objects | `%USERPROFILE%\Programme\build\captureproject\build\msys64\clang64\bin\llvm-objdump.exe` |
-| `gitleaks.exe` | Secret scanning of git history/ranges | `%USERPROFILE%\Programme\bin\gitleaks.exe` |
-| `trufflehog.exe` | Secret scanning of git history/ranges | `%USERPROFILE%\Programme\bin\trufflehog.exe` |
+| Tool | Purpose |
+| --- | --- |
+| `cdb.exe` | Command-line `.dmp` debugging and stack inspection. Take the architecture from the manifest's debugger matrix (x64 for native dumps, x86 for 32-bit debugging, or x64 plus `.effmach x86` as described above) instead of assuming x64 |
+| `windbg.exe` | Interactive `.dmp` debugging (one install per architecture) |
+| `WinDbgX.exe` | Interactive WinDbg Preview `.dmp` debugging; reached through an App Execution Alias under `%LOCALAPPDATA%\Microsoft\WindowsApps` |
+| `dumpchk.exe` | Validate dump readability and basic dump metadata |
+| `symchk.exe` | Verify/download symbols for binaries and dumps |
+| `dbh.exe` | Inspect symbols and PDB contents |
+| `pdbcopy.exe` | Copy/strip PDBs for symbol handling |
+| `symstore.exe` | Add/query files in a symbol store |
+| `gflags.exe` | Configure debug/runtime flags; use only with explicit intent |
+| `umdh.exe` | Heap snapshot and leak investigation |
+| `dumpbin.exe` | Inspect PE/COFF headers, imports, exports, sections, symbols, and disassembly |
+| `undname.exe` | Undecorate MSVC C++ symbols |
+| `link.exe /dump` | `dumpbin`-style fallback inspection |
+| `lib.exe /list` | List static library contents |
+| `editbin.exe` | PE/COFF mutation; do not use unless explicitly requested |
+| `procdump.exe` | Capture process dumps |
+| `procmon.exe` | Trace process, registry, file, and network activity |
+| `procexp.exe` | Inspect processes, handles, DLLs, and threads |
+| `vmmap.exe` | Inspect process virtual memory layout |
+| `handle.exe` | Find open handles |
+| `listdlls.exe` | List loaded DLLs for a process |
+| `sigcheck.exe` | Inspect signatures, versions, hashes, and VirusTotal metadata |
+| `strings.exe` | Extract printable strings from binaries or dumps |
+| `ffmpeg.exe` | Media conversion/inspection helper for captures |
+| `ffprobe.exe` | Media metadata/probing helper for captures |
+| `llvm-strings.exe` | Extract printable strings from COFF objects / DLLs (reliable on `.o`/`.dll` where `grep -a` mis-parses) |
+| `llvm-objdump.exe` | Disassemble / inspect sections of the hook DLL/objects |
+| `gitleaks.exe` | Secret scanning of git history/ranges |
+| `trufflehog.exe` | Secret scanning of git history/ranges |
+
+`build/msys64/clang64/bin` carries the pinned MSYS2 clang/LLVM toolchain (`clang++.exe`,
+`llvm-objdump.exe`, `llvm-strings.exe`, `llvm-readobj.exe`, ...) and is the right place for those, but
+it no longer ships `ffmpeg.exe`/`ffprobe.exe` (verified 2026-12-02): media tools come from
+`FFMPEG_ROOT`, from the security-audit install the manifest records, or from
+`external/ffmpeg/bin` - and that last one does not start standalone (missing dependent DLLs), so use
+the `ffmpeg`/`ffprobe` the manifest resolves for recordings.
 
 ## Commit secret-leak checks
 

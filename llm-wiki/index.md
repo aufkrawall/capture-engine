@@ -49,7 +49,7 @@ DX12 overlay/injection/FG work needs, in order: `dx12-injection-bootstrap.md`,
 | `changelog-guidelines.md` | 8 | CHANGELOG / release-note rules and `tools/manage_changelog.py` |
 | `regression-testing-and-logging.md` | 112 | test expectations, complete log records, shared ring/restart protocol and commit-driven logger wakeup (2026-10-27), raw timing residual diagnostics (2026-10-27), log metering ownership (2026-10-04), foreground freeze deadline (2026-10-28); first-chance dump policy records `0xC0000420` instead of dumping it (2026-11-30) |
 | `secret-leak-prevention.md` | 11 | mandatory staged/message and exact-commit/metadata secret checks, manual fallback and remediation (2026-10-05) |
-| `debug-tools.md` | 24 | log digest, dated recording windows/ingress aliases (2026-10-10), debugger paths, WoW64 dumps, DX12 DIAG, DRED, debug layer |
+| `debug-tools.md` | 29 | log digest, dated recording windows/ingress aliases (2026-10-10), tool paths resolved from the AppData discovery manifest instead of the page (2026-12-02), WoW64 dumps, DX12 DIAG, DRED, debug layer |
 | `debug-tools-security-audit.md` | 26 | binary/dependency security-audit tooling |
 | `known-debt.md` | 9 | accepted debt and falsified audit findings |
 | `fuzzing.md` | 6 | libFuzzer harnesses, corpora, `--run-fuzz` |

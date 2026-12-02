@@ -685,7 +685,7 @@ python .\tools\tools/analysis/run_av_sync_matrix.py --full-matrix --include-sour
 python .\tools\tools/analysis/run_av_sync_matrix.py --long-soak --long-soak-minutes 40
 python .\tools\tools/analysis/run_av_sync_matrix.py --capture-methods wgc,inject --codecs alac --fps 60 --duration-sec 7
 python .\tools\tools/analysis/analyze_capture_av.py --session-dir .\installed\captureengine\logs\<session> --json-out .\installed\captureengine\logs\<session>\av_triage_report.json
-python .\tools\tools/analysis/analyze_capture_av.py --session-dir .\installed\captureengine\logs\<session> --recording-id r0001 --capture <capture.mkv> --metadata-only --ffprobe .\build\msys64\clang64\bin\ffprobe.exe
+python .\tools\tools/analysis/analyze_capture_av.py --session-dir .\installed\captureengine\logs\<session> --recording-id r0001 --capture <capture.mkv> --metadata-only --ffprobe <ffprobe path resolved from the discovery manifest, see debug-tools.md>
 
 powershell -ExecutionPolicy Bypass -File .\analysis\analyze_dump.ps1 .\installed\captureengine\logs\<session>\<dump>.dmp
 ```
