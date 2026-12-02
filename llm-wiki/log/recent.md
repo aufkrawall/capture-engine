@@ -12,14 +12,21 @@
   (`debug-tool-availability.md` and `debug-tool-warnings.txt` beside it, overrides from the uncommitted
   `tool-paths.env`, written by `tools/discover-debug-tools.ps1`), documents the regeneration and lookup
   commands, and requires checking `generated_at`/`project_root`/`tool_paths_env` before trusting an
-  entry - the file in AppData was generated for the `llm-prompt-templates` checkout, not this
-  repository. The tool table keeps purposes only; `regression-testing-and-logging.md` and
-  `refactor-contracts.md` no longer pass the removed msys64 `ffprobe.exe` and point at the manifest.
-- Verified: the documented lookup snippet resolves `cdb.exe` x64/x86 rows from the real AppData
-  manifest, `tools/tests/test_debug_tool_discovery.ps1` passes, and every repository-relative path the
-  page keeps exists. The helper itself stops on `WinDbgX.exe` under a write-sandboxed agent (the App
-  Execution Alias is access-denied to `Test-Path`), so the page says to read the manifest fields
-  directly then and report the reduced coverage.
+  entry - the file in AppData had been generated for the `llm-prompt-templates` checkout. The tool
+  table keeps purposes only; `regression-testing-and-logging.md` and `refactor-contracts.md` no longer
+  pass the removed msys64 `ffprobe.exe` and point at the manifest.
+- Regenerated in the user's shell (`pwsh -NoProfile -File .\tools\discover-debug-tools.ps1
+  -ToolPathsEnv .\tool-paths.env`, 2026-12-02 11:51): `project_root` is this checkout,
+  `tool_paths_env` its (absent, tolerated) `tool-paths.env`, zero warnings, and all 28 modeled tools
+  resolve - SDK debuggers x64/x86/arm64, MSVC `14.52.37025`, Sysinternals and ffmpeg/ffprobe 8.1.2
+  from `%LOCALAPPDATA%\SecurityAuditTools\bin`. `debug-tool-warnings.txt` is absent because the
+  helper pipes an empty collection into `Set-Content` then, so the page now says the file only
+  appears when an override fails.
+- Verified: the documented lookup snippet resolves `cdb.exe` and its architecture rows from the real
+  AppData manifest, `tools/tests/test_debug_tool_discovery.ps1` passes, and every repository-relative
+  path the page keeps exists. The helper stops on `WinDbgX.exe` under a write-sandboxed agent (the App
+  Execution Alias is access-denied to `Test-Path` there but resolves normally in an ordinary shell), so
+  the page says to read the manifest fields directly then and report the reduced coverage.
 
 ### 2026-12-02 - D3D12 clean capture now carries CE's own overlay (capture_include_overlay)
 

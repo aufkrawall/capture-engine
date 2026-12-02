@@ -100,7 +100,8 @@ three machine-local files into `%LOCALAPPDATA%\LLMDebugTools` (`-OutputRoot` mov
 - `debug-tool-manifest.json` - per tool `name`/`category`/`status`/`path`/`source`, plus the
   `windows_sdk_debugger_architectures` matrix (one row per tool and architecture)
 - `debug-tool-availability.md` - the same inventory as a Markdown table, cheaper to read by hand
-- `debug-tool-warnings.txt` - overrides that did not resolve
+- `debug-tool-warnings.txt` - overrides that did not resolve; the helper only writes this file when at
+  least one did, and prints its path either way
 
 **No machine tool path belongs in this repository's pages.** Query the manifest instead of pasting a
 path into a page or a commit message: every SDK, Visual Studio, Sysinternals and LLVM install puts the
@@ -133,12 +134,15 @@ $m.windows_sdk_debugger_architectures | Where-Object tool -eq 'cdb.exe' | Select
 ```
 
 A manifest older than the last toolchain update, or one whose `project_root`/`tool_paths_env` names
-another directory, is not evidence: regenerate it. Live examples on 2026-12-02 - the file in AppData
-was generated for the `llm-prompt-templates` checkout, and the leftover copies under
-`build/debug-tools/` and `build/verification/audio-audit-tools/` (both 2026-10-09) still name MSVC
-`14.51.36231`, which this Visual Studio install no longer has (it has `14.44.35207` and `14.52.37025`).
-This page meanwhile used to name the debuggers under `Program Files` while the SDK resolves them under
-`Program Files (x86)`: that is the failure mode the manifest lookup removes.
+another directory, is not evidence: regenerate it. The rule is not theoretical - the AppData file
+carried the `llm-prompt-templates` checkout until it was regenerated for this repository on 2026-12-02,
+and the leftover copies under `build/debug-tools/` and `build/verification/audio-audit-tools/` (both
+2026-10-09) still name MSVC `14.51.36231`, which this Visual Studio install no longer has (it has
+`14.44.35207` and `14.52.37025`). Regenerated for this checkout, the manifest resolves everything it
+models - SDK debuggers for x64/x86/arm64, MSVC `14.52.37025`, Sysinternals plus `ffmpeg`/`ffprobe`
+from `%LOCALAPPDATA%\SecurityAuditTools\bin` - with no warnings. This page meanwhile used to name the
+debuggers under `Program Files` while the SDK resolves them under `Program Files (x86)`: that is the
+failure mode the manifest lookup removes.
 
 `Get-Command <tool>` stays the fallback for tools the helper does not model (the secret scanners
 `gitleaks`/`trufflehog` are on `PATH`, see `secret-leak-prevention.md`). Under a write-sandboxed agent
