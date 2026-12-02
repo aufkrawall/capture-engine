@@ -322,7 +322,15 @@ ProcessFrameFlow FrameProcessSession::InitOverlaySyncAndFocusHold() {
     // Evaluate base cadence only after PrepareFrame has had the opportunity to route
     // a suspended output through its exact PostSL queue. This prevents both
     // routes from consuming the same cadence budget at the transition seam.
-    if (processCapture && recording && !captureUsePostSL && ShouldSkipCaptureForTargetCadence()) {
+    //
+    // A frame the clean pre-third-party copy already settled - taken, or skipped by this same gate - had its one
+    // cadence decision there, and nothing here copies it again. Asking the gate a second time charged it: an
+    // overlay that spends long enough between its submission and this Present (RTSS's D3D11On12 OSD, ~3.5 ms of a
+    // 5.2 ms frame) opened the gate here, and the next frame's clean copy came too soon after it and was skipped -
+    // the recording kept ~60 of 190 frames per second (20261202_152459).
+    const bool cadenceSettledBeforeThirdParty = thirdPartyFrameState.preThirdPartyVideoCaptured;
+    if (processCapture && recording && !captureUsePostSL && !cadenceSettledBeforeThirdParty &&
+        ShouldSkipCaptureForTargetCadence()) {
         processCapture = false;
     }
     captureAfterOverlay = processCapture && recording && captureWantsOverlay &&

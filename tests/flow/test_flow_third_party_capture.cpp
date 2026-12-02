@@ -115,13 +115,18 @@ struct GameWithOverlayOsd {
     bool ready = false;
 };
 
-void RecordGameWithOverlayOsd(bool throughD3D11On12, bool includeOwnOverlay) {
+// `osdCostUs` is the virtual time the OSD spends between its submission and forwarding the Present.
+void RecordGameWithOverlayOsd(bool throughD3D11On12, bool includeOwnOverlay, int64_t osdCostUs = 0) {
     GameWithOverlayOsd scenario(throughD3D11On12, includeOwnOverlay);
     ASSERT_TRUE(scenario.ready);
     FlowGame& game = scenario.game;
     const HMODULE hook = GetModuleHandleW(L"capture_hook_x64.dll");
     const auto capture = reinterpret_cast<void (*)(bool)>(GetProcAddress(hook, "CEFlow_SetInjectCapture"));
     ASSERT_NE(capture, nullptr);
+    const auto setOsdCost =
+        reinterpret_cast<void (*)(int64_t)>(GetProcAddress(scenario.overlay, "CEFakeOverlay_SetOsdCost"));
+    ASSERT_NE(setOsdCost, nullptr);
+    setOsdCost(osdCostUs);
 
     capture(true);
     const auto stopCapture = ce::make_scope_guard([&] { capture(false); });
@@ -217,6 +222,15 @@ TEST(FlowThirdPartyCapture, CEsOwnOverlayStaysInEveryFrameRecordedWithoutTheOsd)
 
 TEST(FlowThirdPartyCapture, CEsOwnOverlayStaysInEveryFrameRecordedWithoutAD3D11On12Osd) {
     RecordGameWithOverlayOsd(true, true);
+}
+
+// RTSS's D3D11On12 OSD took about 3.5 ms of each 5.2 ms frame in Strange Brigade (20261202_152459), and the recording
+// kept ~60 of 190 frames per second, frozen for up to 17 output ticks at a time. The clean copy charged the capture
+// cadence gate at the OSD's submission, and CE's Present site, reached that long after it, asked the gate again: past
+// its minimum spacing, the gate opened and re-charged at the Present, so the next frame's clean copy came too soon
+// after it and was skipped. The OSD here spends most of the 144 Hz frame the same way.
+TEST(FlowThirdPartyCapture, ASlowOsdStillLeavesEveryFrameInTheRecording) {
+    RecordGameWithOverlayOsd(true, true, 5500);
 }
 
 TEST(FlowThirdPartyCapture, AScreenshotWithoutTheOsdKeepsCEsOwnOverlay) {

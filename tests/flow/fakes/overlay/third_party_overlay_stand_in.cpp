@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <cstring>
 
+#include "tests/flow/fakes/fake_clock.h"
 #include "tests/flow/fakes/present_queue_tag.h"
 
 // The overlay's own submission, called from this module's code the way RTSS submits its OSD inside Present: the
@@ -105,6 +106,8 @@ struct OsdPresent {
     ID3D11DeviceContext1* context11 = nullptr;
     ID3D11On12Device* on12 = nullptr;
     uint32_t draws = 0;
+    // Virtual time the OSD spends between its submission and forwarding the Present (CEFakeOverlay_SetOsdCost).
+    int64_t costMicroseconds = 0;
 };
 OsdPresent g_osd;
 
@@ -209,6 +212,7 @@ __attribute__((noinline, disable_tail_calls)) bool DrawOsd(IDXGISwapChain* chain
 HRESULT STDMETHODCALLTYPE OsdPresentHook(IDXGISwapChain* chain, UINT interval, UINT flags) {
     if (DrawOsd(chain))
         ++g_osd.draws;
+    ce::flow::fake::AdvanceClock(g_osd.costMicroseconds);
     if (!g_osd.write(g_osd.target, g_osd.patch, g_osd.saved, sizeof(g_osd.saved)))
         return E_FAIL;
     const auto original = reinterpret_cast<HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain*, UINT, UINT)>(g_osd.target);
@@ -285,6 +289,12 @@ extern "C" __declspec(dllexport) bool CEFakeOverlay_RemoveOsdPresent() {
 
 extern "C" __declspec(dllexport) uint32_t CEFakeOverlay_OsdDraws() {
     return g_osd.draws;
+}
+
+// The time the OSD takes from its submission to forwarding the Present, on the scenario's virtual clock: RTSS's
+// D3D11On12 OSD took about 3.5 ms of a 5.2 ms frame in Strange Brigade (20261202_152459).
+extern "C" __declspec(dllexport) void CEFakeOverlay_SetOsdCost(int64_t microseconds) {
+    g_osd.costMicroseconds = microseconds;
 }
 
 BOOL WINAPI DllMain(HINSTANCE /*module*/, DWORD /*reason*/, LPVOID /*reserved*/) {
