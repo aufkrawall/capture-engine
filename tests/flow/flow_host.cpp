@@ -261,6 +261,7 @@ bool FlowGame::CreateDeviceAndSwapchain(const GameOptions& options) {
     frameIntervalSpikeDuration_ = options.frameIntervalSpikeDuration;
     frameIntervalSpikeMicroseconds_ = options.frameIntervalSpikeMicroseconds;
     xefgFromSwapchain_ = options.xefgFromSwapchain;
+    createSwapchainThrough_ = options.createSwapchainThrough;
     setOverlayDpiScale_(options.overlayDpiScale);
     setPostProcessShadedExtent_(fullPostProcessRun_ || options.fullPostProcess ? 0 : kPostProcessShadedExtent);
     hostMemory_->BeginWriteOverlayConfig();
@@ -404,7 +405,9 @@ bool FlowGame::CreateSwapchain(SwapchainKind kind) {
         }
         hr = streamlineFactory_->CreateSwapChainForHwnd(queue_.Get(), window_, &desc, nullptr, nullptr, &swapchain1);
     } else {
-        hr = nativeFactory_->CreateSwapChainForHwnd(queue_.Get(), window_, &desc, nullptr, nullptr, &swapchain1);
+        hr = createSwapchainThrough_
+                 ? createSwapchainThrough_(nativeFactory_.Get(), queue_.Get(), window_, &desc, &swapchain1)
+                 : nativeFactory_->CreateSwapChainForHwnd(queue_.Get(), window_, &desc, nullptr, nullptr, &swapchain1);
         if (SUCCEEDED(hr) && !WrapGameSwapchain(swapchain1))
             return false;
     }

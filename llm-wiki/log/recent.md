@@ -1,5 +1,28 @@
 # llm-wiki Log
 
+### 2026-12-02 - D3D12 capture exclusion froze recordings: DXGI's present list taken for Steam's
+
+- Strange Brigade DX12 + RTSS (D3D11On12 OSD) + Steam, `capture_include_third_party_overlays=false`, 0.1.7572
+  (session `20261202_084223`): no crash, but the hook published 2 frames in the 20 s before a focus loss (`Publish
+  frame=1` 08:42:52, `frame=2` 08:43:07) and ~10 in the whole recording; the encoder waited 15 s for its CFR start
+  frame and the video repeated one frame. `Pacing capture skip` logged once per frame (~140/s); no contention counters.
+- Cause (regression from 563a4228, never released): `tracks command list 0CB562F0 created by gameoverlayrenderer64.dll
+  through a system translation layer` at 08:42:36.380, 4 ms after `CreateSwapChain: CALLED` - DXGI's own present list,
+  created inside Steam's CreateSwapChain hook. DXGI submits it inside every Present, after ProcessFrame reset the frame
+  state; the pre-route fired there (gameFrameSubmitted is true because that submission itself is counted), cadence-
+  skipped 0.1 ms after the Present site's gate charge, and marked the *next* frame captured, so neither site copied it.
+  The rare success (frame 1) came when that submission ran >1.8 ms after the charge.
+- Fix: only a system translation layer (`d3d11on12.dll`, `d3d9on12.dll`) attributes a dispatched creation
+  (`IsTranslationLayerModulePath`, `SelectTranslatedRequesterFrame`, `ClassifyDispatchedCreation`); DXGI/D3D12 runtime
+  lists stay the system's and are logged as `leaves command list ... to the system`. Harness: the game's swap chain
+  can now be created through a stand-in (`GameOptions::createSwapchainThrough`); the RTSS stand-in also patches the
+  Present entry and draws an OSD natively or through D3D11On12 (`CEFakeOverlay_InstallOsdPresent`).
+  `FlowThirdPartyCapture.*` reproduced it before the fix (1 of 24 frames, `tracked()==1`) and passes after it.
+- Rejected: refusing submissions "inside CE's Present" via `IsRecursivePresent`'s scope - it is released before
+  `ExecutePresentCore`, so it never covers DXGI's present-time submission (probe: frames still 1/24).
+- Open: hardware retest; the pre-route still charges the Present site's cadence gate before its copy succeeds
+  (DX11 charges only on success) - a failed pre-overlay copy drops that frame instead of falling back.
+
 ### 2026-12-01 - Chained ECL forward jumped into a departed overlay's memory (Strange Brigade DX12 crash)
 
 - Strange Brigade DX12 + RTSS inject (D3D11On12 OSD) + Steam, `capture_include_third_party_overlays=false`, 0.1.7569
@@ -180,35 +203,3 @@
     keeping full parser compatibility, and added `tests/test_amf_matrix_probe.cpp` (always-run FFmpeg `av_opt_set`
     matrix check + opt-in `DISABLED_PrintHardwareCompatibilityMatrix` for real Radeon hardware). Live AMD hardware
     validation remains pending (no Radeon GPU on dev host).
-
-### 2026-11-21 - ReLimiter 4.0 / ReShade add-on coexistence (5 root causes fixed)
-
-- User report: with Capture Engine injected alongside ReLimiter 4.0 (`relimiter.addon64`), ReLimiter disabled frame
-  pacing due to "unknown FG source" and its performance overlay stopped working. Source audit of ReLimiter v4.0.0
-  against CE identified five generic hook-coexistence bugs (fixed across 4 commits: `070ae4c8`, `2371b142`,
-  `e987ab5`, `922667a0`):
-  1. **DACL-protected peer threads** (`070ae4c8`): ReLimiter's permanent hook-installer thread denies
-     `THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_SET_CONTEXT` (`0x1A`) to `WinWorldSid`, causing CE's
-     Toolhelp thread walk (`WalkCurrentProcessThreadsViaSystemSnapshot`) to abort with `ERROR_ACCESS_DENIED` ->
-     `QuiesceFailure::kEnumeration`. Both `NtGetNextThread` and Toolhelp walks now fall back to
-     query-only handles (`ThreadAccessVisitor`) and `ThreadQuiescence` skips DACL-protected peers (kept open across
-     passes so snapshots stay stable, logged post-resume) while still failing closed on normal `SuspendThread` errors.
-     Verified with a real-kernel DACL test on both `NtGetNextThread` and forced Toolhelp paths (`test_thread_quiescence.cpp`).
-  2. **ReShade add-on IAT/GetProcAddress & NVAPI flip-metering exclusion** (`2371b142`): `.addon64`/`.addon32`/`.addon`
-     modules were missing from `IsThirdPartyOverlayModulePath` (`module_table.h`), so CE patched `relimiter.addon64`'s
-     IAT (`GetProcAddress` -> `DetourGetProcAddress`) and `flip_metering_bridge::MaybeAnswerQueryInterface` handed it
-     `Observed_SetFlipConfig` instead of `nvapi64.dll`'s real `NvAPI_D3D12_SetFlipConfig` (breaking `FlipMeteringFlowing`).
-     ReShade add-ons are now excluded from IAT/GetProcAddress interception (without inflating tracked-overlay counts),
-     and third-party overlay/add-on callers receive native `NvAPI_D3D12_SetFlipConfig` unwrapped.
-  3. **Streamline feature-function wrapper substitution** (`e987ab5`): `Hooked_slGetFeatureFunction` unconditionally
-     replaced `*outPtr` for `slDLSSGSetOptions`/`slDLSSGGetState` even when CE's direct inline hook on `sl.dlss_g.dll`
-     succeeded — breaking ReLimiter's `StreamlineQueue_SetFeatureModule` range discovery (`capture_hook_x64.dll` instead
-     of `sl.dlss_g.dll`) and letting games bypass ReLimiter's MinHook entry hooks. Wrapper substitution now runs only
-     when the inline hook is unavailable, and never for third-party overlay/add-on callers.
-  4. **Native D3D12 command queue vtable patching** (`922667a0`): CE patched `ID3D12CommandQueue` vtable slots `[10]`
-     (`ExecuteCommandLists`) and `[14]` (`Signal`) in place, breaking ReLimiter's `RuntimeMethods`/`MatchesQueue`/
-     `IsD3D12Method` checks that require those slots to stay inside `D3D12Core.dll`/`d3d12.dll`. Native D3D12 queue
-     methods are now intercepted via `InlineHook::InstallPublished` (leaving vtable slots untouched in `D3D12Core.dll`),
-     separating native identity from callable inline trampolines; non-native/proxy queues keep `VTableHook::Create`.
-     Verified with unit tests (`Dx12QueueDispatchPolicyTest`) and headless WARP flow test
-     `FlowQueueDispatch.NativeD3D12QueueKeepsVTableSlotsInD3D12Core`. Live in-game ReLimiter 4.0 hardware retest pending.

@@ -168,6 +168,7 @@ ce::log_meter::ChangeGate& CommandListInstallGate() {
 
 void LogOverlayCommandListTracked(ID3D12CommandList* list, const void* returnAddress, const char* modulePath,
                                   bool throughTranslationLayer);
+void LogSystemCommandListInsideOverlay(ID3D12CommandList* list, const void* returnAddress, const char* overlayPath);
 
 // Every created list, from either creation method. Deliberately not gated on g_ExclusionConfigured: a list is
 // created at init, a resize or a resource rebuild - never the per-frame path - and an overlay may create its list
@@ -182,18 +183,24 @@ void ClassifyCreatedCommandList(void* createdObject, const void* returnAddress) 
                                                                         sizeof(creatorPath))) {
         NoteThirdPartyOverlayCommandListCreated(created);
         LogOverlayCommandListTracked(created, returnAddress, creatorPath, false);
-    } else if (DXGIShared::ResolveOverlayBehindGraphicsDispatch(returnAddress, creatorPath, sizeof(creatorPath)) &&
-               ce::overlay_compat::IsThirdPartyOverlayModuleForCaptureExclusion(creatorPath)) {
+        return;
+    }
+    using ce::present_originator::DispatchedCreationOwner;
+    const DispatchedCreationOwner owner =
+        DXGIShared::ResolveOverlayBehindGraphicsDispatch(returnAddress, creatorPath, sizeof(creatorPath));
+    if (owner == DispatchedCreationOwner::kOverlay &&
+        ce::overlay_compat::IsThirdPartyOverlayModuleForCaptureExclusion(creatorPath)) {
         // An overlay drawing through a system translation layer (RTSS's D3D12 OSD runs on D3D11On12): the layer
         // creates and later submits the list, so the list's identity is the only thing that names the overlay.
         NoteThirdPartyOverlayCommandListCreated(created);
         LogOverlayCommandListTracked(created, returnAddress, creatorPath, true);
-    } else {
-        // A caller that is not an overlay module created a list at this address: whatever was recorded there
-        // belonged to an object that is gone, and keeping it would turn the game's own submission into an overlay
-        // batch.
-        ForgetThirdPartyOverlayCommandList(created);
+        return;
     }
+    if (owner == DispatchedCreationOwner::kSystemInsideOverlay)
+        LogSystemCommandListInsideOverlay(created, returnAddress, creatorPath);
+    // A caller that is not an overlay module created a list at this address: whatever was recorded there belonged to
+    // an object that is gone, and keeping it would turn the game's own submission into an overlay batch.
+    ForgetThirdPartyOverlayCommandList(created);
 }
 
 // Whether CE holds this queue's live entry - its detour in the slot, or its intact inline
@@ -371,6 +378,22 @@ void LogOverlayCommandListTracked(ID3D12CommandList* list, const void* returnAdd
     HookLog("DX12: Third-party capture exclusion tracks command list %p created by %s%s (lists=%zu)%s", list,
             modulePath[0] ? modulePath : "unknown",
             throughTranslationLayer ? " through a system translation layer" : "",
+            g_tracking.TrackedOverlayCommandLists(), ce::log_meter::SuppressedNote(verdict.suppressed).c_str());
+}
+
+// DXGI's or the D3D12 runtime's own list, created inside an overlay's hook (Steam's and RTSS's CreateSwapChain hooks
+// forward the game's call): DXGI submits a swap chain's present lists inside every Present, after CE's Present site
+// closed the frame. One line per creating call site.
+void LogSystemCommandListInsideOverlay(ID3D12CommandList* list, const void* returnAddress, const char* overlayPath) {
+    static ce::log_meter::ChangeGate gate;
+    const auto verdict = gate.Observe(ce::log_meter::FieldKey(returnAddress));
+    if (!verdict)
+        return;
+    char creatorPath[MAX_PATH] = {};
+    ce::overlay_compat::TryGetModulePathFromCodeAddress(returnAddress, creatorPath, sizeof(creatorPath));
+    HookLog("DX12: Third-party capture exclusion leaves command list %p to the system: %s created it inside %s's hook "
+            "with no translation layer between them (lists=%zu)%s",
+            list, creatorPath[0] ? creatorPath : "unknown", overlayPath[0] ? overlayPath : "unknown",
             g_tracking.TrackedOverlayCommandLists(), ce::log_meter::SuppressedNote(verdict.suppressed).c_str());
 }
 

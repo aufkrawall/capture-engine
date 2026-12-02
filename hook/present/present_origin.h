@@ -44,12 +44,13 @@ void NoteModuleForPresentOriginator(HMODULE module);
 // Runs once, off the Present thread, after the loader notification is registered.
 void SeedPresentOriginatorModules();
 
-// The third-party overlay a system graphics translation layer is working for (SelectDispatchedRequesterFrame): true,
-// with that overlay's path, when `immediateCaller` is one of the system's dispatch modules (D3D11On12, the D3D11
-// runtime) and the first module above them on this thread's stack is an identified overlay. Walks the stack only after
-// the immediate caller qualified, so a game's own call costs one cached module lookup. For object-creation paths, not
-// per-frame submission.
-bool ResolveOverlayBehindGraphicsDispatch(const void* immediateCaller, char* overlayPathOut, size_t overlayPathOutCount);
+// Walks this thread's stack (ce::present_originator::ClassifyDispatchedCreation) when `immediateCaller` is one of the
+// system's dispatch modules and reports whom the created object belongs to; `overlayPathOut` names the overlay for
+// kOverlay and kSystemInsideOverlay. kNone when the immediate caller is no system dispatch module. A game's own call
+// costs one cached module lookup. For object-creation paths, not per-frame submission.
+ce::present_originator::DispatchedCreationOwner ResolveOverlayBehindGraphicsDispatch(const void* immediateCaller,
+                                                                                    char* overlayPathOut,
+                                                                                    size_t overlayPathOutCount);
 
 // The same classification for the immediate caller (CE above or without a foreign chain).
 void ClassifyPresentCallerOrigin(const void* callerAddress, PresentOrigin* out);

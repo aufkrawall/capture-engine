@@ -138,6 +138,11 @@ struct GameOptions {
     // Overlays wrapped around the swapchain that reaches the screen, outermost first: the game's own (kNative) or the
     // one the FidelityFX runtime presents to (kFidelityFX). GTA V Enhanced: Rockstar's, Epic's, then ReShade.
     std::vector<PresentChainOverlay> presentChainOverlays;
+    // kNative: the game's CreateSwapChainForHwnd goes through this instead of the factory's own call - an overlay that
+    // hooks swap-chain creation and forwards it (Steam, RTSS), so DXGI builds the chain's own D3D12 objects with that
+    // overlay's module up the stack.
+    HRESULT (*createSwapchainThrough)(IDXGIFactory2*, IUnknown*, HWND, const DXGI_SWAP_CHAIN_DESC1*,
+                                      IDXGISwapChain1**) = nullptr;
     // The game's back buffers: HDR10 is R10G10B10A2 with G2084/P2020, scRGB R16G16B16A16_FLOAT with G10/P709.
     DXGI_FORMAT backBufferFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
     DXGI_COLOR_SPACE_TYPE colorSpace = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
@@ -393,6 +398,8 @@ private:
     UINT width_ = 0;
     UINT height_ = 0;
     SwapchainKind kind_ = SwapchainKind::kNative;
+    HRESULT (*createSwapchainThrough_)(IDXGIFactory2*, IUnknown*, HWND, const DXGI_SWAP_CHAIN_DESC1*,
+                                       IDXGISwapChain1**) = nullptr;  // GameOptions::createSwapchainThrough
     FSRUiResource fsrUi_ = FSRUiResource::kNone;
     FSRUiBuffering fsrUiBuffering_ = FSRUiBuffering::kSwapchainCopy;
     bool fsrTestSolidUi_ = false;

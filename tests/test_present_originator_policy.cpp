@@ -9,6 +9,7 @@
 
 #include <gtest/gtest.h>
 
+#include <initializer_list>
 #include <string>
 
 #include "hook/overlay/overlay_compat.h"
@@ -290,55 +291,142 @@ TEST_F(PresentOriginatorPolicyTest, UnrelatedOverlay64RemainsApplicationOriginat
 
 }  // namespace
 
+namespace {
+
+// A D3D12 command-list creation's frames (innermost first), classified the way present_origin.cpp classifies them.
+constexpr const char* kCaptureEngineFrame = R"(C:\Program Files\Capture Engine\capture_hook_x64.dll)";
+struct CreationFrames {
+    CreationFrames(std::initializer_list<const char*> paths) {
+        for (const char* path : paths) {
+            kinds[count] = ClassifyFrame(path, path == kCaptureEngineFrame, kSystemDirectory);
+            translationLayer[count] = IsTranslationLayerModulePath(path, kSystemDirectory);
+            ++count;
+        }
+    }
+    int Requester() const { return SelectTranslatedRequesterFrame(kinds, translationLayer, count); }
+    FrameKind kinds[10] = {};
+    bool translationLayer[10] = {};
+    int count = 0;
+};
+
+}  // namespace
+
+// Only the system's translation layers record another API's work as D3D12 lists; DXGI and the D3D12 runtime create
+// lists for their own work, and a same-named proxy is code of its own.
+TEST_F(PresentOriginatorPolicyTest, OnlyTheSystemsTranslationLayersRecordAnotherApisWork) {
+    EXPECT_TRUE(IsTranslationLayerModulePath(R"(C:\WINDOWS\SYSTEM32\d3d11on12.dll)", kSystemDirectory));
+    EXPECT_TRUE(IsTranslationLayerModulePath(R"(c:\windows\system32\D3D9On12.dll)", kSystemDirectory));
+    EXPECT_FALSE(IsTranslationLayerModulePath(R"(C:\WINDOWS\SYSTEM32\dxgi.dll)", kSystemDirectory));
+    EXPECT_FALSE(IsTranslationLayerModulePath(R"(C:\WINDOWS\SYSTEM32\D3D12Core.dll)", kSystemDirectory));
+    EXPECT_FALSE(IsTranslationLayerModulePath(R"(C:\WINDOWS\SYSTEM32\d3d12.dll)", kSystemDirectory));
+    EXPECT_FALSE(IsTranslationLayerModulePath(R"(C:\WINDOWS\SYSTEM32\d3d11.dll)", kSystemDirectory));
+    EXPECT_FALSE(IsTranslationLayerModulePath(R"(D:\Games\Game\d3d11on12.dll)", kSystemDirectory));
+    EXPECT_FALSE(IsTranslationLayerModulePath("", kSystemDirectory));
+    EXPECT_FALSE(IsTranslationLayerModulePath(nullptr, kSystemDirectory));
+    EXPECT_TRUE(IsGraphicsDispatchModulePath(R"(C:\WINDOWS\SYSTEM32\d3d9on12.dll)", kSystemDirectory));
+}
+
 // RTSS draws its D3D12 OSD through D3D11On12 (Strange Brigade DX12, 20261201_214437): d3d11on12.dll creates and submits
 // the command lists under the D3D11 runtime, so only the first module above those system frames names the overlay.
 TEST_F(PresentOriginatorPolicyTest, ATranslationLayerCreationServesTheFirstModuleAboveTheSystemFrames) {
-    const FrameKind kinds[] = {
-        ClassifyFrame(R"(C:\Program Files\Capture Engine\capture_hook_x64.dll)", true, kSystemDirectory),
-        ClassifyFrame(R"(C:\WINDOWS\SYSTEM32\d3d11on12.dll)", false, kSystemDirectory),
-        ClassifyFrame(R"(C:\WINDOWS\SYSTEM32\d3d11on12.dll)", false, kSystemDirectory),
-        ClassifyFrame(R"(C:\WINDOWS\SYSTEM32\d3d11.dll)", false, kSystemDirectory),
-        ClassifyFrame("", false, kSystemDirectory),
-        ClassifyFrame(R"(C:\Program Files (x86)\RivaTuner Statistics Server\RTSSHooks64.dll)", false,
-                      kSystemDirectory),
-        ClassifyFrame(R"(C:\Program Files (x86)\Steam\gameoverlayrenderer64.dll)", false, kSystemDirectory),
-        ClassifyFrame(R"(D:\SteamLibrary\steamapps\common\StrangeBrigade\StrangeBrigade_DX12.exe)", false,
-                      kSystemDirectory),
+    const CreationFrames frames{
+        kCaptureEngineFrame,
+        R"(C:\WINDOWS\SYSTEM32\d3d11on12.dll)",
+        R"(C:\WINDOWS\SYSTEM32\d3d11on12.dll)",
+        R"(C:\WINDOWS\SYSTEM32\d3d11.dll)",
+        "",
+        R"(C:\Program Files (x86)\RivaTuner Statistics Server\RTSSHooks64.dll)",
+        R"(C:\Program Files (x86)\Steam\gameoverlayrenderer64.dll)",
+        R"(D:\SteamLibrary\steamapps\common\StrangeBrigade\StrangeBrigade_DX12.exe)",
     };
-    EXPECT_EQ(kinds[1], FrameKind::kGraphicsDispatch);
-    EXPECT_EQ(kinds[3], FrameKind::kGraphicsDispatch);
-    ASSERT_EQ(kinds[5], FrameKind::kThirdPartyOverlay);
-    EXPECT_EQ(SelectDispatchedRequesterFrame(kinds, 8), 5);
+    EXPECT_EQ(frames.kinds[1], FrameKind::kGraphicsDispatch);
+    EXPECT_EQ(frames.kinds[3], FrameKind::kGraphicsDispatch);
+    ASSERT_EQ(frames.kinds[5], FrameKind::kThirdPartyOverlay);
+    EXPECT_EQ(frames.Requester(), 5);
+    int owner = -2;
+    EXPECT_EQ(ClassifyDispatchedCreation(frames.kinds, frames.translationLayer, frames.count, &owner),
+              DispatchedCreationOwner::kOverlay);
+    EXPECT_EQ(owner, 5);
+}
+
+// DXGI creates a swap chain's present command list inside the hooks that forward the game's CreateSwapChain - Steam's
+// and RTSS's - and submits it inside every Present. Taken for Steam's (Strange Brigade DX12, 20261202_084223), DXGI's
+// submission after CE's Present claimed the next frame's capture on every frame and the recording froze.
+TEST_F(PresentOriginatorPolicyTest, ASwapChainsOwnListsCreatedInsideAnOverlaysHookAreNobodysRequest) {
+    const CreationFrames steam{
+        kCaptureEngineFrame,
+        R"(C:\WINDOWS\SYSTEM32\D3D12Core.dll)",
+        R"(C:\WINDOWS\SYSTEM32\dxgi.dll)",
+        R"(C:\WINDOWS\SYSTEM32\dxgi.dll)",
+        kCaptureEngineFrame,
+        "",
+        R"(C:\Program Files (x86)\Steam\gameoverlayrenderer64.dll)",
+        R"(D:\SteamLibrary\steamapps\common\StrangeBrigade\StrangeBrigade_DX12.exe)",
+    };
+    ASSERT_EQ(steam.kinds[6], FrameKind::kThirdPartyOverlay);
+    EXPECT_EQ(steam.Requester(), -1);
+    int owner = -2;
+    EXPECT_EQ(ClassifyDispatchedCreation(steam.kinds, steam.translationLayer, steam.count, &owner),
+              DispatchedCreationOwner::kSystemInsideOverlay);
+    EXPECT_EQ(owner, 6) << "the log names the overlay whose hook the system created the list in";
+    const CreationFrames rtss{
+        R"(C:\WINDOWS\SYSTEM32\d3d12.dll)",
+        R"(C:\WINDOWS\SYSTEM32\dxgi.dll)",
+        R"(C:\Program Files (x86)\RivaTuner Statistics Server\RTSSHooks64.dll)",
+    };
+    EXPECT_EQ(rtss.Requester(), -1);
+    // A translation layer further down the same stack still makes the overlay's own D3D11On12 work its request.
+    const CreationFrames resized{
+        R"(C:\WINDOWS\SYSTEM32\d3d11on12.dll)",
+        R"(C:\WINDOWS\SYSTEM32\dxgi.dll)",
+        R"(C:\Program Files (x86)\RivaTuner Statistics Server\RTSSHooks64.dll)",
+    };
+    EXPECT_EQ(resized.Requester(), 2);
 }
 
 // The game's own D3D11On12 use (UI, video) is the game's: its first module above the system frames is the game even
 // when an overlay's hook is further up the stack.
 TEST_F(PresentOriginatorPolicyTest, AGamesOwnTranslationLayerWorkIsNeverAnOverlays) {
-    const FrameKind kinds[] = {
-        FrameKind::kCaptureEngine,
-        ClassifyFrame(R"(C:\WINDOWS\SYSTEM32\d3d11on12.dll)", false, kSystemDirectory),
-        ClassifyFrame(R"(D:\Games\Game\Game.exe)", false, kSystemDirectory),
-        ClassifyFrame(R"(C:\Program Files (x86)\RivaTuner Statistics Server\RTSSHooks64.dll)", false,
-                      kSystemDirectory),
+    const CreationFrames frames{
+        kCaptureEngineFrame,
+        R"(C:\WINDOWS\SYSTEM32\d3d11on12.dll)",
+        R"(D:\Games\Game\Game.exe)",
+        R"(C:\Program Files (x86)\RivaTuner Statistics Server\RTSSHooks64.dll)",
     };
-    EXPECT_EQ(SelectDispatchedRequesterFrame(kinds, 4), 2);
-    EXPECT_EQ(kinds[2], FrameKind::kOther);
+    EXPECT_EQ(frames.Requester(), 2);
+    EXPECT_EQ(frames.kinds[2], FrameKind::kOther);
+    EXPECT_EQ(ClassifyDispatchedCreation(frames.kinds, frames.translationLayer, frames.count, nullptr),
+              DispatchedCreationOwner::kOther);
+    // DXGI's own list for the game's CreateSwapChain: the system's, and no overlay's either.
+    const CreationFrames swapchain{
+        R"(C:\WINDOWS\SYSTEM32\dxgi.dll)",
+        R"(D:\Games\Game\Game.exe)",
+    };
+    EXPECT_EQ(ClassifyDispatchedCreation(swapchain.kinds, swapchain.translationLayer, swapchain.count, nullptr),
+              DispatchedCreationOwner::kOther);
 }
 
 // No translation layer between the creation and its caller: nothing to attribute (the immediate caller decides).
-TEST_F(PresentOriginatorPolicyTest, ACreationWithoutSystemFramesHasNoDispatchedRequester) {
+TEST_F(PresentOriginatorPolicyTest, ACreationWithoutATranslationLayerHasNoRequester) {
     const FrameKind direct[] = {FrameKind::kCaptureEngine, FrameKind::kOther, FrameKind::kThirdPartyOverlay};
-    EXPECT_EQ(SelectDispatchedRequesterFrame(direct, 3), -1);
+    const bool none[3] = {};
+    EXPECT_EQ(SelectTranslatedRequesterFrame(direct, none, 3), -1);
+    int owner = -2;
+    EXPECT_EQ(ClassifyDispatchedCreation(direct, none, 3, &owner), DispatchedCreationOwner::kNone);
+    EXPECT_EQ(owner, -1);
+    EXPECT_EQ(ClassifyDispatchedCreation(nullptr, none, 3, &owner), DispatchedCreationOwner::kNone);
     const FrameKind overlayFirst[] = {FrameKind::kNoImage, FrameKind::kThirdPartyOverlay, FrameKind::kGraphicsDispatch};
-    EXPECT_EQ(SelectDispatchedRequesterFrame(overlayFirst, 3), -1);
+    const bool translationAfter[3] = {false, false, true};
+    EXPECT_EQ(SelectTranslatedRequesterFrame(overlayFirst, translationAfter, 3), -1);
     const FrameKind onlySystem[] = {FrameKind::kGraphicsDispatch, FrameKind::kGraphicsDispatch};
-    EXPECT_EQ(SelectDispatchedRequesterFrame(onlySystem, 2), -1);
-    EXPECT_EQ(SelectDispatchedRequesterFrame(nullptr, 2), -1);
+    const bool both[2] = {true, true};
+    EXPECT_EQ(SelectTranslatedRequesterFrame(onlySystem, both, 2), -1);
+    EXPECT_EQ(SelectTranslatedRequesterFrame(nullptr, both, 2), -1);
+    EXPECT_EQ(SelectTranslatedRequesterFrame(onlySystem, nullptr, 2), -1);
     // A same-named proxy outside the system directory is code of its own, not a translation layer to look through.
-    const FrameKind proxy[] = {
-        ClassifyFrame(R"(D:\Games\Game\d3d11.dll)", false, kSystemDirectory),
-        ClassifyFrame(R"(C:\Program Files (x86)\RivaTuner Statistics Server\RTSSHooks64.dll)", false,
-                      kSystemDirectory),
+    const CreationFrames proxy{
+        R"(D:\Games\Game\d3d11on12.dll)",
+        R"(C:\Program Files (x86)\RivaTuner Statistics Server\RTSSHooks64.dll)",
     };
-    EXPECT_EQ(SelectDispatchedRequesterFrame(proxy, 2), -1);
+    EXPECT_EQ(proxy.Requester(), -1);
 }

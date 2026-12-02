@@ -66,9 +66,10 @@ inline bool IsGraphicsDispatchModulePath(const char* modulePath, const char* sys
             return true;
         }
     }
-    static const char* const kSystemDispatchModules[] = {"dxgi.dll",  "d3d12.dll", "d3d11.dll",
-                                                         "d3d11on12.dll", "d3d10.dll", "d3d10_1.dll",
-                                                         "d3d9.dll",  "dcomp.dll", "dwmapi.dll"};
+    static const char* const kSystemDispatchModules[] = {"dxgi.dll",      "d3d12.dll",    "d3d11.dll",
+                                                         "d3d11on12.dll", "d3d9on12.dll", "d3d10.dll",
+                                                         "d3d10_1.dll",   "d3d9.dll",     "dcomp.dll",
+                                                         "dwmapi.dll"};
     bool dispatchName = false;
     for (const char* candidate : kSystemDispatchModules) {
         if (ce::overlay_compat::detail::EqualsInsensitive(baseName, candidate)) {
@@ -132,15 +133,81 @@ inline int SelectOriginatorFrame(const FrameKind* kinds, int count) {
     return -1;
 }
 
-// The module a system graphics translation layer is working for, from a call it made (innermost frame first). RTSS
-// draws its D3D12 OSD through D3D11On12: the command lists are created and submitted by d3d11on12.dll under the D3D11
-// runtime, so the immediate caller names no overlay. The requester is the first frame past CE's frames, thunks and a
-// leading run of system dispatch frames - and only when that run exists: a creation whose first module of its own is
-// the caller went through no translation layer, and a module further up (an overlay that called into the game) is
-// that caller's caller, never the requester. -1 when there is none.
-inline int SelectDispatchedRequesterFrame(const FrameKind* kinds, int count) {
-    if (!kinds) {
+// The system's graphics translation layers: they record another API's work (D3D11, D3D9) as D3D12 command lists, so
+// a list one of them creates is work for whoever called that API. Only the system's copies (IsGraphicsDispatchModulePath
+// decides the folder). DXGI and the D3D12 runtime are not among them: the lists they create are their own - a swap
+// chain's present lists - whoever called into them.
+inline bool IsTranslationLayerModulePath(const char* modulePath, const char* systemDirectory) {
+    if (!IsGraphicsDispatchModulePath(modulePath, systemDirectory)) {
+        return false;
+    }
+    const char* baseName = ce::overlay_compat::ExtractModuleBaseName(modulePath);
+    static const char* const kTranslationLayers[] = {"d3d11on12.dll", "d3d9on12.dll"};
+    for (const char* candidate : kTranslationLayers) {
+        if (ce::overlay_compat::detail::EqualsInsensitive(baseName, candidate)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// The module a system translation layer created a D3D12 command list for, from the creation's frames (innermost
+// first; `translationLayer[i]` marks the dispatch frames IsTranslationLayerModulePath accepts). RTSS draws its D3D12
+// OSD through D3D11On12: d3d11on12.dll creates and submits the lists under the D3D11 runtime, so the immediate caller
+// names no overlay. The requester is the first frame past CE's frames, thunks and a leading run of system dispatch
+// frames that contains a translation layer. Without one the creation was the system's own work: DXGI creates a swap
+// chain's present lists inside whatever overlay hooked the chain's creation (Steam, RTSS), and submits them inside
+// every Present - they never were the overlay's draw (Strange Brigade DX12, 20261202_084223). A creation whose first
+// module of its own is the caller went through no translation layer either, and a module further up (an overlay that
+// called into the game) is that caller's caller, never the requester. -1 when there is none.
+inline int SelectTranslatedRequesterFrame(const FrameKind* kinds, const bool* translationLayer, int count) {
+    if (!kinds || !translationLayer) {
         return -1;
+    }
+    bool throughTranslation = false;
+    for (int i = 0; i < count; ++i) {
+        switch (kinds[i]) {
+            case FrameKind::kNoImage:
+            case FrameKind::kCaptureEngine:
+                continue;
+            case FrameKind::kGraphicsDispatch:
+                throughTranslation = throughTranslation || translationLayer[i];
+                continue;
+            case FrameKind::kThirdPartyOverlay:
+            case FrameKind::kOther:
+                return throughTranslation ? i : -1;
+        }
+    }
+    return -1;
+}
+
+// Whom a D3D12 object a system dispatch module created belongs to.
+enum class DispatchedCreationOwner : uint8_t {
+    kNone,     // no system dispatch frame before the first module of a caller's own, or no such module at all
+    kOverlay,  // a translation layer (D3D11On12, D3D9On12) created it for an identified overlay
+    // The system's own object - DXGI's or the D3D12 runtime's, a swap chain's present command lists - created inside an
+    // identified overlay's hook (Steam's and RTSS's CreateSwapChain hooks): never that overlay's.
+    kSystemInsideOverlay,
+    kOther,  // for the game or another module that is not an overlay
+};
+
+// SelectTranslatedRequesterFrame's verdict, with the system's own creations inside an overlay's hook told apart for the
+// log. `ownerFrame` (optional) receives the deciding frame's index, -1 for kNone.
+inline DispatchedCreationOwner ClassifyDispatchedCreation(const FrameKind* kinds, const bool* translationLayer,
+                                                          int count, int* ownerFrame) {
+    if (ownerFrame) {
+        *ownerFrame = -1;
+    }
+    const int requester = SelectTranslatedRequesterFrame(kinds, translationLayer, count);
+    if (requester >= 0) {
+        if (ownerFrame) {
+            *ownerFrame = requester;
+        }
+        return kinds[requester] == FrameKind::kThirdPartyOverlay ? DispatchedCreationOwner::kOverlay
+                                                                 : DispatchedCreationOwner::kOther;
+    }
+    if (!kinds || !translationLayer) {
+        return DispatchedCreationOwner::kNone;
     }
     bool throughDispatch = false;
     for (int i = 0; i < count; ++i) {
@@ -153,10 +220,17 @@ inline int SelectDispatchedRequesterFrame(const FrameKind* kinds, int count) {
                 continue;
             case FrameKind::kThirdPartyOverlay:
             case FrameKind::kOther:
-                return throughDispatch ? i : -1;
+                if (!throughDispatch) {
+                    return DispatchedCreationOwner::kNone;
+                }
+                if (ownerFrame) {
+                    *ownerFrame = i;
+                }
+                return kinds[i] == FrameKind::kThirdPartyOverlay ? DispatchedCreationOwner::kSystemInsideOverlay
+                                                                 : DispatchedCreationOwner::kOther;
         }
     }
-    return -1;
+    return DispatchedCreationOwner::kNone;
 }
 
 // What the originating module is. XeFG first: its module identity is exact (base name) and must win over any

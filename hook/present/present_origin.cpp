@@ -203,32 +203,39 @@ FrameKind ClassifyCodeAddress(const void* address, char* pathOut, size_t pathOut
 
 }  // namespace
 
-bool ResolveOverlayBehindGraphicsDispatch(const void* immediateCaller, char* overlayPathOut,
-                                          size_t overlayPathOutCount) {
+ce::present_originator::DispatchedCreationOwner ResolveOverlayBehindGraphicsDispatch(const void* immediateCaller,
+                                                                                    char* overlayPathOut,
+                                                                                    size_t overlayPathOutCount) {
+    using ce::present_originator::DispatchedCreationOwner;
     if (overlayPathOut && overlayPathOutCount > 0)
         overlayPathOut[0] = '\0';
     char path[MAX_PATH] = {};
     if (!immediateCaller || ClassifyCodeAddress(immediateCaller, path, sizeof(path)) != FrameKind::kGraphicsDispatch)
-        return false;
+        return DispatchedCreationOwner::kNone;
     // A translation layer's own frames (D3D11On12's queue and list managers, the D3D11 runtime's context) sit between
     // the creation and its requester; 32 frames cover them with room for CE's detour and an overlay's thunks.
     constexpr USHORT kMaxFrames = 32;
     void* frames[kMaxFrames] = {};
     FrameKind kinds[kMaxFrames] = {};
+    bool translationLayer[kMaxFrames] = {};
     const USHORT frameCount = CaptureStackBackTrace(1, kMaxFrames, frames, nullptr);
     for (USHORT i = 0; i < frameCount; ++i) {
         char framePath[MAX_PATH] = {};
         kinds[i] = ClassifyCodeAddress(frames[i], framePath, sizeof(framePath));
+        translationLayer[i] = kinds[i] == FrameKind::kGraphicsDispatch &&
+                              ce::present_originator::IsTranslationLayerModulePath(framePath, SystemDirectory());
         // The first frame of the caller's own decides: the rest is never classified.
         if (kinds[i] == FrameKind::kThirdPartyOverlay || kinds[i] == FrameKind::kOther)
             break;
     }
-    const int requester = ce::present_originator::SelectDispatchedRequesterFrame(kinds, frameCount);
-    if (requester < 0 || kinds[requester] != FrameKind::kThirdPartyOverlay)
-        return false;
-    if (overlayPathOut && overlayPathOutCount > 0)
-        TryGetModulePathFromCodeAddress(frames[requester], overlayPathOut, overlayPathOutCount);
-    return true;
+    int ownerFrame = -1;
+    const DispatchedCreationOwner owner =
+        ce::present_originator::ClassifyDispatchedCreation(kinds, translationLayer, frameCount, &ownerFrame);
+    const bool namesOverlay =
+        owner == DispatchedCreationOwner::kOverlay || owner == DispatchedCreationOwner::kSystemInsideOverlay;
+    if (namesOverlay && ownerFrame >= 0 && overlayPathOut && overlayPathOutCount > 0)
+        TryGetModulePathFromCodeAddress(frames[ownerFrame], overlayPathOut, overlayPathOutCount);
+    return owner;
 }
 
 const PresentOrigin& ResolvePresentOriginatorBelowForeignChain() {

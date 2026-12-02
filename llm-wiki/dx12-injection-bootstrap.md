@@ -12,9 +12,18 @@ trampoline then enters RTSS's own earlier body hook - stack `capture_hook!Detour
 `RTSSHooks64+0x71a86` -> `D3D12Core`). `FlowQueueDispatch.AnOverlaysOwnSubmissionThroughAnInlineHookedQueueIsNotTheGamesWork`
 pins it with a real inline hook and an RTSS-named stand-in. Overlays drawing through D3D11On12 (RTSS's D3D12 OSD)
 never call ECL or CreateCommandList themselves: a list created by a system dispatch module is attributed to the first
-module above the dispatch frames (`DXGIShared::ResolveOverlayBehindGraphicsDispatch`, creation path only), and
-`ID3D12Device4::CreateCommandList1` is classified like `CreateCommandList`
-(`FlowQueueDispatch.ListsAnOverlayCreatesThroughD3D11On12AreTheOverlays`). There is no process-wide direct-caller history:
+module above the dispatch frames only when a translation layer (system `d3d11on12.dll`/`d3d9on12.dll`) is among them
+(`DXGIShared::ResolveOverlayBehindGraphicsDispatch` -> `present_originator::ClassifyDispatchedCreation`, creation path
+only), and `ID3D12Device4::CreateCommandList1` is classified like `CreateCommandList`
+(`FlowQueueDispatch.ListsAnOverlayCreatesThroughD3D11On12AreTheOverlays`). Invariant: DXGI's and the D3D12 runtime's
+own lists are never an overlay's, whoever is up the stack - DXGI creates a swap chain's present list inside Steam's and
+RTSS's CreateSwapChain hooks and submits it inside every Present, after ProcessFrame reset the frame state; taken for
+Steam's (0.1.7569-0.1.7572), that submission cadence-skipped and marked the *next* frame captured on every Present, so
+recordings froze (`Pacing capture skip` once per frame, `Publish frame=` ~never; `FlowThirdPartyCapture.*` creates the
+game's swap chain through the stand-in and checks every frame is recorded without the OSD). The log names such a list:
+`leaves command list ... to the system: <dxgi/D3D12 module> created it inside <overlay>'s hook`. CE's
+`IsRecursivePresent` scope does not cover `ExecutePresentCore` (released at the end of `ExecuteStartupRouting`), so it
+cannot tell "inside CE's Present" for the real Present call. There is no process-wide direct-caller history:
 an already-loaded overlay can install later without a module-load notification, and other queues prove nothing.
 `EclCallerGateTest` covers late install/removal, independent queues and missing proof. The per-queue change-gated
 `ExecuteCommandLists from ...: overlay-owned|game or unproven` line includes the sampled live entry. Hardware retest
