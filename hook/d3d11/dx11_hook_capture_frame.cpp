@@ -1,4 +1,5 @@
 #include "dx11_hook_internal.h"
+#include "common/logging/log_meter.h"
 #include "hook/runtime/hook_clock.h"
 
 namespace {
@@ -38,7 +39,7 @@ void ResetCaptureSlotStarvation() {
 
 }  // namespace
 
-bool DX11Capture::CaptureFrame(IDXGISwapChain* swapChain) {
+bool DX11Capture::CaptureFrame(IDXGISwapChain* swapChain, Handoff handoff) {
 
 
         std::unique_lock<std::recursive_mutex> captureLock(captureMutex, std::try_to_lock);
@@ -55,6 +56,16 @@ bool DX11Capture::CaptureFrame(IDXGISwapChain* swapChain) {
         }
         if (HookIsShuttingDown())
             return false;
+        if (heldFrame.active) {
+            // Its slot is not published yet, and nothing may reach the ring ahead of it.
+            static std::atomic<uint32_t> s_heldRefusals{0};
+            const uint32_t refusals = s_heldRefusals.fetch_add(1, std::memory_order_relaxed) + 1;
+            if (ce::log_meter::ShouldLogCadence(refusals, 5, 600)) {
+                HookLogImportant("DX11Capture: capture refused while a held copy awaits its release (slot=%d count=%u)",
+                                 heldFrame.slot, refusals);
+            }
+            return false;
+        }
 
         static std::atomic<int> s_captureFrameCount{0};
         int frameNum = s_captureFrameCount.fetch_add(1, std::memory_order_relaxed) + 1;
@@ -173,26 +184,11 @@ bool DX11Capture::CaptureFrame(IDXGISwapChain* swapChain) {
             cachedDevice10->CopyResource(sharedTextures10[writeIdx], backbuffer10);
             backbuffer10->Release();
 
-            if (copyQueries10[writeIdx]) {
-                copyQueries10[writeIdx]->End();
-                copyQueryIssued[writeIdx] = true;
+            if (handoff == Handoff::kHeld) {
+                heldFrame = HeldFrame{true, writeIdx, timestamp, frameNum};
+                return true;
             }
-
-            // D3D10->D3D11 shared-texture interop requires a producer-side Flush()
-            // so the media process sees the latest contents of the shared surface.
-            cachedDevice10->Flush();
-
-            if (g_IPC) {
-                SignalFrameReady(g_IPC, writeIdx, timestamp, 0);
-                if (frameNum <= 10) {
-                    HookLog("DX10Capture: [%d] Signaled frame ready via IPC (texture=%d)", frameNum, writeIdx);
-                }
-            } else {
-                HookLog("DX10Capture: [%d] g_IPC is NULL - cannot signal frame", frameNum);
-            }
-
-            AdvanceWriteIndex();
-            return true;
+            return PublishCopiedSlot(writeIdx, timestamp, frameNum);
         }
 
         // Get immediate context for copy
@@ -287,7 +283,44 @@ bool DX11Capture::CaptureFrame(IDXGISwapChain* swapChain) {
         context->CopyResource(copyTarget, backbuffer);
         backbuffer->Release();
 
-        // Issue query for GPU completion tracking
+        if (handoff == Handoff::kHeld) {
+            heldFrame = HeldFrame{true, writeIdx, timestamp, frameNum};
+            return true;
+        }
+        return PublishCopiedSlot(writeIdx, timestamp, frameNum);
+
+}
+
+bool DX11Capture::PublishCopiedSlot(int writeIdx, int64_t timestamp, int frameNum) {
+        if (isDX10Mode) {
+            if (copyQueries10[writeIdx]) {
+                copyQueries10[writeIdx]->End();
+                copyQueryIssued[writeIdx] = true;
+            }
+
+            // D3D10->D3D11 shared-texture interop requires a producer-side Flush()
+            // so the media process sees the latest contents of the shared surface.
+            cachedDevice10->Flush();
+
+            if (g_IPC) {
+                SignalFrameReady(g_IPC, writeIdx, timestamp, 0);
+                if (frameNum <= 10) {
+                    HookLog("DX10Capture: [%d] Signaled frame ready via IPC (texture=%d)", frameNum, writeIdx);
+                }
+            } else {
+                HookLog("DX10Capture: [%d] g_IPC is NULL - cannot signal frame", frameNum);
+            }
+
+            AdvanceWriteIndex();
+            return true;
+        }
+
+        ID3D11DeviceContext* context = GetCaptureContext();
+        if (!context)
+            return false;
+
+        // Issue query for GPU completion tracking: after everything that writes the slot, a held copy's overlay
+        // draws included.
         if (copyQueries[writeIdx]) {
             context->End(copyQueries[writeIdx]);
             copyQueryIssued[writeIdx] = true;
@@ -336,4 +369,63 @@ bool DX11Capture::CaptureFrame(IDXGISwapChain* swapChain) {
 
         return true;
 
+}
+
+bool DX11Capture::HasHeldFrame() {
+    std::lock_guard<std::recursive_mutex> captureLock(captureMutex);
+    return heldFrame.active;
+}
+
+uintptr_t DX11Capture::HeldFrameRenderTarget() {
+    std::lock_guard<std::recursive_mutex> captureLock(captureMutex);
+    if (!heldFrame.active || !initialized || heldFrame.slot < 0 || heldFrame.slot >= CAPTURE_TEXTURE_COUNT)
+        return 0;
+    const int slot = heldFrame.slot;
+    HRESULT hr = S_OK;
+    if (isDX10Mode) {
+        if (!slotRenderTargets10[slot] && cachedDevice10 && sharedTextures10[slot])
+            hr = cachedDevice10->CreateRenderTargetView(sharedTextures10[slot], nullptr, &slotRenderTargets10[slot]);
+        if (slotRenderTargets10[slot])
+            return reinterpret_cast<uintptr_t>(slotRenderTargets10[slot]);
+    } else {
+        // The texture the copy wrote, on the device the game - and CE's overlay - draws with: under DXVK that is
+        // the import of the system device's ring texture.
+        ID3D11Texture2D* target =
+            (isDXVKMode && dxvkImportedTextures[slot]) ? dxvkImportedTextures[slot] : sharedTextures[slot];
+        if (!slotRenderTargets[slot] && cachedDevice && target)
+            hr = cachedDevice->CreateRenderTargetView(target, nullptr, &slotRenderTargets[slot]);
+        if (slotRenderTargets[slot])
+            return reinterpret_cast<uintptr_t>(slotRenderTargets[slot]);
+    }
+    static ce::log_meter::ChangeGate s_viewGate;
+    if (const auto verdict = s_viewGate.Observe(ce::log_meter::FieldKey(slot, isDX10Mode, isDXVKMode, hr))) {
+        HookLogImportant("%sCapture: no render-target view of held slot %d (hr=0x%08X dxvk=%d); CE's overlay cannot "
+                         "be drawn onto the clean copy%s",
+                         isDX10Mode ? "DX10" : "DX11", slot, static_cast<unsigned>(hr), isDXVKMode ? 1 : 0,
+                         ce::log_meter::SuppressedNote(verdict.suppressed).c_str());
+    }
+    return 0;
+}
+
+bool DX11Capture::ReleaseHeldFrame() {
+    std::unique_lock<std::recursive_mutex> captureLock(captureMutex);
+    if (!heldFrame.active)
+        return false;
+    const HeldFrame held = heldFrame;
+    heldFrame = HeldFrame{};
+    // A teardown since the copy (Cleanup, a resize's generation reset) took the slot with it.
+    if (!initialized || HookIsShuttingDown()) {
+        droppedFrames.fetch_add(1, std::memory_order_relaxed);
+        return false;
+    }
+    return PublishCopiedSlot(held.slot, held.timestamp, held.frameNum);
+}
+
+void DX11Capture::ReleaseSlotRenderTargets() {
+    for (int i = 0; i < CAPTURE_TEXTURE_COUNT; ++i) {
+        g_DeferredRelease.Queue(slotRenderTargets[i]);
+        slotRenderTargets[i] = nullptr;
+        g_DeferredRelease.Queue(slotRenderTargets10[i]);
+        slotRenderTargets10[i] = nullptr;
+    }
 }

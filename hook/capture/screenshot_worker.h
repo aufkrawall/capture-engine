@@ -17,6 +17,7 @@ struct ID3D12Fence;
 struct ID3D12Resource;
 struct ID3D12CommandAllocator;
 struct ID3D12GraphicsCommandList;
+struct IUnknown;
 
 // A submitted D3D12 backbuffer copy the worker still has to collect. The render
 // thread records, submits and signals, then hands ownership over without
@@ -45,6 +46,10 @@ struct ScreenshotDx12Readback {
     uint64_t fenceValue = 0;
     uint64_t bufferSize = 0;
     bool submitted = false;
+    // What the copy reads that its producer does not keep: a held source texture and the list that filled it
+    // (dx12_held_screenshot.cpp). Released with the rest, once the GPU is done with them.
+    static constexpr size_t kMaxRetained = 4;
+    IUnknown* retained[kMaxRetained] = {};
 };
 
 // Releases every interface the readback holds. Only safe once the GPU has

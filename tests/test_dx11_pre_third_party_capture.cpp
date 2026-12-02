@@ -299,7 +299,9 @@ TEST(Dx11PreThirdPartySourceTest, AFailedSnapshotDoesNotSpendThePresentSitesCade
     EXPECT_EQ(source.find("ShouldSkipCaptureForTargetCadence(live.shm"), std::string::npos)
         << "the shared gate is advanced by the Present site's own capture, not by this route";
 
-    const size_t capture = source.find("taken = dx11_hook_g_DX11Capture.CaptureFrame(swapChain);");
+    // Held for CE's own overlay (dx11_held_clean_capture.h) or published at once: either is the frame taken.
+    const size_t capture = source.find("taken = live.holdVideoForOwnOverlay ? ce::dx11_held_clean_capture::HoldVideo(swapChain)");
+    EXPECT_NE(source.find(": dx11_hook_g_DX11Capture.CaptureFrame(swapChain);", capture), std::string::npos);
     const size_t charge = source.find("NoteCaptureCadenceFrameTaken(DefaultCaptureCadenceGate(), pacingUs);");
     ASSERT_NE(capture, std::string::npos);
     ASSERT_NE(charge, std::string::npos);

@@ -1,4 +1,5 @@
 #include "dx11_hook_internal.h"
+#include "dx11_held_clean_capture.h"
 #include "hook/runtime/api_translator_modules.h"
 #include "hook/runtime/dxup_api_label.h"
 #include "hook/runtime/module_set_generation.h"
@@ -155,7 +156,11 @@ static void DrawDX10Overlay(IDXGISwapChain* pSwapChain, HWND currentHwnd, int fr
                 device->OMGetRenderTargets(1, &previousRTV, &previousDSV);
                 ID3D10RenderTargetView* overlayRTV = dx11_hook_g_mainRenderTargetView10;
                 device->OMSetRenderTargets(1, &overlayRTV, nullptr);
-                g_OverlayAdapter.RenderOverlay(width, height);
+                {
+                    // Clean copies taken before a third-party overlay drew get the same draws.
+                    const ce::dx11_held_clean_capture::OverlayMirrorScope heldCopies(pSwapChain);
+                    g_OverlayAdapter.RenderOverlay(width, height);
+                }
                 device->OMSetRenderTargets(1, &previousRTV, previousDSV);
                 if (previousRTV) {
                     previousRTV->Release();
@@ -516,8 +521,12 @@ void DrawDX11Overlay(IDXGISwapChain* pSwapChain) {
         ce::dx11_overlay_gpu::BeginOverlay(device, context);
     }
     dx11_hook_g_InOverlayRender = true;
-    // NOLINTNEXTLINE(bugprone-narrowing-conversions) - intentional narrowing; value is range-bounded by the surrounding API/geometry contract
-    g_OverlayAdapter.RenderOverlay(desc.BufferDesc.Width, desc.BufferDesc.Height);
+    {
+        // Clean copies taken before a third-party overlay drew get the same draws.
+        const ce::dx11_held_clean_capture::OverlayMirrorScope heldCopies(pSwapChain);
+        // NOLINTNEXTLINE(bugprone-narrowing-conversions) - intentional narrowing; value is range-bounded by the surrounding API/geometry contract
+        g_OverlayAdapter.RenderOverlay(desc.BufferDesc.Width, desc.BufferDesc.Height);
+    }
     dx11_hook_g_InOverlayRender = false;
     if (timeGpu) {
         ce::dx11_overlay_gpu::EndOverlay(context);

@@ -300,6 +300,8 @@ ScreenshotDx12Readback& ScreenshotDx12Readback::operator=(ScreenshotDx12Readback
     fenceValue = other.fenceValue;
     bufferSize = other.bufferSize;
     submitted = other.submitted;
+    for (size_t i = 0; i < kMaxRetained; ++i)
+        retained[i] = other.retained[i];
     other.Disown();
     return *this;
 }
@@ -313,6 +315,8 @@ void ScreenshotDx12Readback::Disown() noexcept {
     fenceValue = 0;
     bufferSize = 0;
     submitted = false;
+    for (IUnknown*& object : retained)
+        object = nullptr;
 }
 
 void ReleaseScreenshotDx12Readback(ScreenshotDx12Readback& readback) {
@@ -326,6 +330,10 @@ void ReleaseScreenshotDx12Readback(ScreenshotDx12Readback& readback) {
         readback.buffer->Release();
     if (readback.device)
         readback.device->Release();
+    for (IUnknown* object : readback.retained) {
+        if (object)
+            object->Release();
+    }
     readback.Disown();
 }
 

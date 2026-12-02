@@ -7,6 +7,9 @@ void DX11Capture::Cleanup() {
 
         std::lock_guard<std::recursive_mutex> captureLock(captureMutex);
         CaptureBase::StopCaptureThread();
+        // A held copy's slot goes with the ring; its release finds nothing to publish.
+        heldFrame = HeldFrame{};
+        ReleaseSlotRenderTargets();
         for (int i = 0; i < CAPTURE_TEXTURE_COUNT; ++i) {
             HANDLE handle = sharedTextureHandles[i].exchange(NULL, std::memory_order_acq_rel);
             if (handle && sharedTextureHandlesAreNt[i]) {

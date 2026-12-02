@@ -279,9 +279,40 @@ bool WaitForCopy(ID3D11DeviceContext* context, int idx, DWORD timeoutMs = 10);
     // Get the context to use for DX11 capture operations
 ID3D11DeviceContext* GetCaptureContext();
 
+    // How a copy reaches the recording. kHeld: a clean copy taken before a third-party overlay drew, while CE's own
+    // overlay belongs in the recording too (third_party_capture_policy.h ShouldHoldCleanFrameForOwnOverlay). It is
+    // copied into its ring slot now, and signaled and published by ReleaseHeldFrame once the same Present's overlay
+    // pass drew onto that slot (HeldFrameRenderTarget). No frame is copied twice.
+    enum class Handoff : uint8_t { kImmediate, kHeld };
+
     // Capture a frame from the swapchain to shared texture
-    // Returns true if frame was captured, false if skipped/dropped
-bool CaptureFrame(IDXGISwapChain* swapChain);
+    // Returns true if frame was captured (or held), false if skipped/dropped
+bool CaptureFrame(IDXGISwapChain* swapChain, Handoff handoff = Handoff::kImmediate);
+
+    bool HasHeldFrame();
+    // The held copy as a render target of the device the overlay draws with - an ID3D11RenderTargetView*, or an
+    // ID3D10RenderTargetView* in D3D10 mode - or 0 when nothing is held or no view could be made.
+    uintptr_t HeldFrameRenderTarget();
+    // Signals and publishes the held copy; false when nothing was held or the capture was torn down under it.
+    bool ReleaseHeldFrame();
+
+private:
+    struct HeldFrame {
+        bool active = false;
+        int slot = -1;
+        int64_t timestamp = 0;
+        int frameNum = 0;
+    };
+    // Guarded by captureMutex. CaptureFrame refuses while a copy is held: its slot is not published yet, and a
+    // later copy must not reach the ring ahead of it.
+    HeldFrame heldFrame;
+    // Render-target views of the ring slots for the overlay's mirrored draws, made on first use.
+    ID3D11RenderTargetView* slotRenderTargets[CAPTURE_TEXTURE_COUNT]{};
+    ID3D10RenderTargetView* slotRenderTargets10[CAPTURE_TEXTURE_COUNT]{};
+
+    // The copy's completion query, its fence signal (or flush) and its ring entry.
+    bool PublishCopiedSlot(int slot, int64_t timestamp, int frameNum);
+    void ReleaseSlotRenderTargets();
 };
 
     // NOLINTNEXTLINE(bugprone-throwing-static-initialization) - static object default construction is non-allocating (members are trivial or empty)
@@ -289,5 +320,8 @@ inline DX11Capture dx11_hook_g_DX11Capture;
 OverlayConfig GetActiveDX11OverlayConfig(SharedMemoryLayout* shm);
 bool CaptureDX11Screenshot(IDXGISwapChain* pSwapChain, SharedMemoryLayout* shm, uint64_t requestId);
 bool CaptureDX10Screenshot(IDXGISwapChain* pSwapChain, SharedMemoryLayout* shm, uint64_t requestId);
+// Reads `texture` back into the pending screenshot `requestId`; false when its pixels could not be queued.
+bool SaveD3D10TextureAsScreenshot(ID3D10Device* device, ID3D10Texture2D* texture, SharedMemoryLayout* shm,
+                                  uint64_t requestId, ce::presentation_color::Encoding presentationEncoding);
 bool CaptureRequestedDX11Screenshot(IDXGISwapChain* pSwapChain, SharedMemoryLayout* shm, uint64_t requestId);
 void ProcessDX11FrameWithOverlayOrdering(IDXGISwapChain* pSwapChain);

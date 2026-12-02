@@ -2,6 +2,7 @@
 
 #include "common/overlay/third_party_capture_policy.h"
 #include "dx11_frame_phases.h"
+#include "dx11_held_clean_capture.h"
 #include "dx11_overlay_gpu_timer.h"
 #include "hook/metrics/perf_logger.h"
 
@@ -81,6 +82,47 @@ bool CaptureDX11Screenshot(IDXGISwapChain* pSwapChain,  SharedMemoryLayout* shm,
     return true;
 
 }
+bool SaveD3D10TextureAsScreenshot(ID3D10Device* device, ID3D10Texture2D* texture, SharedMemoryLayout* shm,
+                                  uint64_t requestId, ce::presentation_color::Encoding presentationEncoding) {
+    if (!device || !texture || presentationEncoding == ce::presentation_color::Encoding::Unsupported)
+        return false;
+    D3D10_TEXTURE2D_DESC desc;
+    texture->GetDesc(&desc);
+
+    D3D10_TEXTURE2D_DESC stagingDesc = desc;
+    stagingDesc.Usage = D3D10_USAGE_STAGING;
+    stagingDesc.BindFlags = 0;
+    stagingDesc.CPUAccessFlags = D3D10_CPU_ACCESS_READ;
+    stagingDesc.MiscFlags = 0;
+
+    bool queued = false;
+    ID3D10Texture2D* staging = nullptr;
+    if (SUCCEEDED(device->CreateTexture2D(&stagingDesc, nullptr, &staging))) {
+        device->CopyResource(staging, texture);
+        D3D10_MAPPED_TEXTURE2D mapped;
+        if (SUCCEEDED(staging->Map(0, D3D10_MAP_READ, 0, &mapped))) {
+            ScreenshotPixelFormat pixelFormat = ScreenshotPixelFormat::BGRA8;
+            ScreenshotColorEncoding colorEncoding = ScreenshotColorEncoding::SRGB;
+            if (desc.Format == DXGI_FORMAT_R8G8B8A8_UNORM || desc.Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB) {
+                pixelFormat = ScreenshotPixelFormat::RGBA8;
+            } else if (desc.Format == DXGI_FORMAT_R10G10B10A2_UNORM) {
+                pixelFormat = ScreenshotPixelFormat::R10G10B10A2;
+                colorEncoding = presentationEncoding == ce::presentation_color::Encoding::Hdr10Pq
+                                    ? ScreenshotColorEncoding::BT2020_PQ
+                                    : ScreenshotColorEncoding::BT709_G22;
+            } else if (desc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT) {
+                pixelFormat = ScreenshotPixelFormat::RGBA16F;
+                colorEncoding = ScreenshotColorEncoding::LinearScRGB;
+            }
+            queued = QueueScreenshotPixels(shm, requestId, static_cast<const uint8_t*>(mapped.pData), desc.Width,
+                                           desc.Height, mapped.RowPitch, pixelFormat, colorEncoding);
+            staging->Unmap(0);
+        }
+        staging->Release();
+    }
+    return queued;
+}
+
 bool CaptureDX10Screenshot(IDXGISwapChain* pSwapChain,  SharedMemoryLayout* shm,  uint64_t requestId) {
 
 
@@ -99,42 +141,8 @@ bool CaptureDX10Screenshot(IDXGISwapChain* pSwapChain,  SharedMemoryLayout* shm,
     if (SUCCEEDED(pSwapChain->GetBuffer(kDX11ApplicationBackBuffer, __uuidof(ID3D10Texture2D), (void**)&backbuffer))) {
         D3D10_TEXTURE2D_DESC bbDesc;
         backbuffer->GetDesc(&bbDesc);
-
-        D3D10_TEXTURE2D_DESC stagingDesc = bbDesc;
-        stagingDesc.Usage = D3D10_USAGE_STAGING;
-        stagingDesc.BindFlags = 0;
-        stagingDesc.CPUAccessFlags = D3D10_CPU_ACCESS_READ;
-        stagingDesc.MiscFlags = 0;
-
-        ID3D10Texture2D* staging = nullptr;
-        if (SUCCEEDED(device->CreateTexture2D(&stagingDesc, nullptr, &staging))) {
-            device->CopyResource(staging, backbuffer);
-            D3D10_MAPPED_TEXTURE2D mapped;
-            if (SUCCEEDED(staging->Map(0, D3D10_MAP_READ, 0, &mapped))) {
-                ScreenshotPixelFormat pixelFormat = ScreenshotPixelFormat::BGRA8;
-                ScreenshotColorEncoding colorEncoding = ScreenshotColorEncoding::SRGB;
-                const auto presentationEncoding =
-                    DXGIShared::ResolveSwapChainPresentationEncoding(pSwapChain, bbDesc.Format);
-                if (bbDesc.Format == DXGI_FORMAT_R8G8B8A8_UNORM || bbDesc.Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB) {
-                    pixelFormat = ScreenshotPixelFormat::RGBA8;
-                } else if (bbDesc.Format == DXGI_FORMAT_R10G10B10A2_UNORM) {
-                    pixelFormat = ScreenshotPixelFormat::R10G10B10A2;
-                    colorEncoding = presentationEncoding == ce::presentation_color::Encoding::Hdr10Pq
-                                        ? ScreenshotColorEncoding::BT2020_PQ
-                                        : ScreenshotColorEncoding::BT709_G22;
-                } else if (bbDesc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT) {
-                    pixelFormat = ScreenshotPixelFormat::RGBA16F;
-                    colorEncoding = ScreenshotColorEncoding::LinearScRGB;
-                }
-                if (presentationEncoding != ce::presentation_color::Encoding::Unsupported) {
-                    queued = QueueScreenshotPixels(shm, requestId, static_cast<const uint8_t*>(mapped.pData),
-                                                   bbDesc.Width, bbDesc.Height, mapped.RowPitch, pixelFormat,
-                                                   colorEncoding);
-                }
-                staging->Unmap(0);
-            }
-            staging->Release();
-        }
+        queued = SaveD3D10TextureAsScreenshot(device, backbuffer, shm, requestId,
+                                              DXGIShared::ResolveSwapChainPresentationEncoding(pSwapChain, bbDesc.Format));
         backbuffer->Release();
     }
 
@@ -170,6 +178,10 @@ void ProcessDX11FrameWithOverlayOrdering(IDXGISwapChain* pSwapChain) {
     // that consumes it, whichever way this function returns
     // (dx11_pre_third_party_capture.h).
     ce::dx11_pre_third_party::FrameResetScope thirdPartyFrameReset;
+    // A clean copy an overlay's first submit held for CE's own overlay is handed over before this Present returns,
+    // drawn onto by the overlay pass below or as it is (dx11_held_clean_capture.h).
+    const auto releaseHeldCopies =
+        ce::make_scope_guard([pSwapChain]() { ce::dx11_held_clean_capture::Release(pSwapChain); });
 
     dx11_hook_g_UnsafeSwapChainObserved = false;
     if (!pSwapChain)

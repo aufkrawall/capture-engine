@@ -246,9 +246,9 @@ IDXGISwapChain* AcquireActiveSwapChain(ID3D12CommandQueue* queue) {
 // `screenshot_include_overlay` against the exclusion, decided where the clean copy is taken.
 //
 // CE's own overlay is drawn onto the back buffer by this same Present, after this copy. A recorded frame
-// waits for that pass to draw onto it too (DX12CaptureHandoff::kHoldForOwnOverlay); a screenshot's
-// readback does not yet, so the exclusion wins there, and the operator gets one line per chain saying
-// why the screenshot has no CE overlay - otherwise the setting looks silently broken.
+// and a screenshot both wait for that pass to draw onto them too (DX12CaptureHandoff::kHoldForOwnOverlay,
+// DX12_HoldScreenshotForOwnOverlay). `screenshotServiced` is a screenshot that could not be held - its
+// render-target copy failed - and the operator gets one line per chain saying why it has no CE overlay.
 void LogScreenshotOverlaySuperseded(IDXGISwapChain* swapChain, const OverlayConfig& cfg, bool screenshotServiced) {
     // Without the overlay on screen it is not part of the frame either: the configuration is exactly
     // what the operator asked for and there is nothing to explain.
@@ -260,9 +260,8 @@ void LogScreenshotOverlaySuperseded(IDXGISwapChain* swapChain, const OverlayConf
         if (verdict) {
             HookLogImportant(
                 "DX12: screenshot_include_overlay is not applied to this screenshot (sc=%p) - a third-party overlay "
-                "submits before CE's Present on this chain, so the request was serviced from the clean "
-                "pre-third-party copy without CE's overlay; set screenshot_include_third_party_overlays=true to "
-                "capture both%s",
+                "submits before CE's Present on this chain and no render-target copy could hold the clean frame "
+                "for CE's overlay pass, so the request was serviced without CE's overlay%s",
                 swapChain, ce::log_meter::SuppressedNote(verdict.suppressed).c_str());
         }
     }
@@ -560,14 +559,22 @@ void MaybeCaptureBeforeThirdPartyOverlayECL(ID3D12CommandQueue* queue, UINT numL
         }
     }
 
+    bool screenshotHeld = false;
     if (plan.triggerScreenshot) {
-        CaptureRequestedDX12Screenshot(swapChain, shm, pendingScreenshotRequestId, queue);
+        // CE's own overlay composites after this copy as well: with screenshot_include_overlay the copy waits for
+        // this Present's overlay pass in a render-target texture, and is read back after it.
+        screenshotHeld = ce::third_party_capture::ShouldHoldCleanFrameForOwnOverlay(cfg.showOverlay,
+                                                                                   cfg.screenshotIncludeOverlay) &&
+                         DX12_HoldScreenshotForOwnOverlay(swapChain, shm, pendingScreenshotRequestId, queue,
+                                                          originalEcl);
+        if (!screenshotHeld)
+            CaptureRequestedDX12Screenshot(swapChain, shm, pendingScreenshotRequestId, queue);
         g_tracking.NoteScreenshotCaptured(pendingScreenshotRequestId);
     }
 
     // What this call took is what the Present site will not copy, so the screenshot's precedence
     // question (CE's own overlay versus the exclusion) is settled here, once per chain.
-    LogScreenshotOverlaySuperseded(swapChain, cfg, plan.triggerScreenshot);
+    LogScreenshotOverlaySuperseded(swapChain, cfg, plan.triggerScreenshot && !screenshotHeld);
 
     LogPreThirdPartyCapture(overlayListBatch ? "module-created command list" : "overlay-owned submission", swapChain,
                             queue, g_tracking.FrameState(), callerModulePath);

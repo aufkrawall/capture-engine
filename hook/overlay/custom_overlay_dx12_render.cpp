@@ -285,10 +285,12 @@ void DX12Backend::Render(const std::vector<DrawVertex>& vertices, const std::vec
         }
     };
     drawCommands();
-    // The copy that carries the overlay too: same list, geometry, pipelines and viewport, so this slot's completion
-    // (fence guard or inline marker below) covers this read as well - one more render-target bind and the same draws.
-    if (mirrorRTV.ptr != 0) {
-        currentCmdList->OMSetRenderTargets(1, &mirrorRTV, FALSE, nullptr);
+    // The copies that carry the overlay too: same list, geometry, pipelines and viewport, so this slot's completion
+    // (fence guard or inline marker below) covers these reads as well - one more render-target bind and the same
+    // draws each.
+    for (uint32_t i = 0; i < mirrorRTVs.count; ++i) {
+        const D3D12_CPU_DESCRIPTOR_HANDLE mirror{static_cast<SIZE_T>(mirrorRTVs.targets[i])};
+        currentCmdList->OMSetRenderTargets(1, &mirror, FALSE, nullptr);
         drawCommands();
     }
     if (needsInlineCompletion)

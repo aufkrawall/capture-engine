@@ -666,7 +666,7 @@ TEST(PreThirdPartyCaptureWiringTest, TheGateFailsClosedOnAnUnknownPresentThread)
               std::string::npos);
 }
 
-TEST(PreThirdPartyCaptureWiringTest, OnlyAScreenshotYieldsCEsOverlayToTheExclusionDiagnosedOnce) {
+TEST(PreThirdPartyCaptureWiringTest, BothCleanCopiesWaitForCEsOverlayAndOnlyAFailedScreenshotHoldIsDiagnosed) {
     const std::string source = ReadHookSource("dx12_pre_third_party_capture.cpp");
     ASSERT_FALSE(source.empty());
     // A recorded clean copy waits for CE's overlay pass (FlowThirdPartyCapture.CEsOwnOverlay*): with
@@ -674,8 +674,15 @@ TEST(PreThirdPartyCaptureWiringTest, OnlyAScreenshotYieldsCEsOverlayToTheExclusi
     EXPECT_NE(source.find("ShouldHoldCleanFrameForOwnOverlay(cfg.showOverlay, cfg.captureIncludeOverlay)"),
               std::string::npos);
     EXPECT_EQ(source.find("capture_include_overlay is not applied"), std::string::npos);
-    // screenshot_include_overlay cannot be honored by the readback yet, so the clean copy wins there and
-    // the operator is told once per chain.
+    // So does a screenshot's, in a render-target copy read back after the overlay pass
+    // (FlowThirdPartyCapture.AScreenshot*); only a hold that failed takes the bare readback.
+    const size_t hold = source.find("ShouldHoldCleanFrameForOwnOverlay(cfg.showOverlay,");
+    ASSERT_NE(hold, std::string::npos);
+    EXPECT_NE(source.find("cfg.screenshotIncludeOverlay) &&", hold), std::string::npos);
+    EXPECT_NE(source.find("DX12_HoldScreenshotForOwnOverlay(swapChain, shm, pendingScreenshotRequestId, queue,"),
+              std::string::npos);
+    EXPECT_NE(source.find("if (!screenshotHeld)\n            CaptureRequestedDX12Screenshot("), std::string::npos);
+    // The operator is told once per chain when CE's overlay could not be held for a screenshot.
     const size_t log = source.find("void LogScreenshotOverlaySuperseded(");
     ASSERT_NE(log, std::string::npos);
     const size_t logEnd = source.find("\n}\n", log);
@@ -688,7 +695,8 @@ TEST(PreThirdPartyCaptureWiringTest, OnlyAScreenshotYieldsCEsOverlayToTheExclusi
     EXPECT_EQ(CountOccurrences(body, "static ce::log_meter::ChangeGate gate;"), 1u) << "rate-limited";
     EXPECT_NE(body.find("ce::log_meter::SuppressedNote(verdict.suppressed).c_str()"), std::string::npos);
     // Called where the copy is actually taken, so it never reports a shot that was not captured.
-    const size_t call = source.find("LogScreenshotOverlaySuperseded(swapChain, cfg, plan.triggerScreenshot);");
+    const size_t call =
+        source.find("LogScreenshotOverlaySuperseded(swapChain, cfg, plan.triggerScreenshot && !screenshotHeld);");
     ASSERT_NE(call, std::string::npos);
     const size_t screenshot = source.find("g_tracking.NoteScreenshotCaptured(pendingScreenshotRequestId);");
     ASSERT_NE(screenshot, std::string::npos);

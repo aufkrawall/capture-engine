@@ -313,21 +313,31 @@ if (held) {
 return PublishFrameToRing(shm, desc, sourceTimestampQpc, metadata, g_TransportGeneration, bbIdx);
 }
 
-bool DX12_HeldCaptureOverlayTarget(ID3D12CommandQueue* queue, IDXGISwapChain* swapChain,
-                                   DX12HeldCaptureTarget* target) {
+uint32_t DX12_HeldCaptureOverlayTargets(ID3D12CommandQueue* queue, IDXGISwapChain* swapChain,
+                                        DX12HeldCaptureTarget* targets, uint32_t capacity) {
+    if (!targets || capacity == 0)
+        return 0;
+    uint32_t count = 0;
     SharedCaptureD3D12::HeldFrameTarget held;
-    if (!target || !dx12_hook_g_SharedCaptureD3D12.GetHeldFrameTarget(queue, swapChain, &held))
-        return false;
-    target->texture = held.texture;
-    target->rtv = held.rtv;
-    return true;
+    if (dx12_hook_g_SharedCaptureD3D12.GetHeldFrameTarget(queue, swapChain, &held)) {
+        targets[count].texture = held.texture;
+        targets[count].rtv = held.rtv;
+        ++count;
+    }
+    if (count < capacity && DX12_HeldScreenshotOverlayTarget(queue, swapChain, &targets[count]))
+        ++count;
+    return count;
 }
 
 void DX12_NoteHeldCaptureOverlayRecorded() {
     g_HeldCaptureOverlayRecorded.store(true, std::memory_order_relaxed);
+    DX12_NoteHeldScreenshotOverlayRecorded();
 }
 
 void DX12_ReleaseHeldCapture(const char* reasonWithoutOverlay) {
+    // After the recording's copy: its ring entry does not wait for a readback.
+    const auto releaseScreenshot =
+        ce::make_scope_guard([reasonWithoutOverlay]() { DX12_ReleaseHeldScreenshot(reasonWithoutOverlay); });
     if (!dx12_hook_g_SharedCaptureD3D12.HasHeldFrame())
         return;
     const bool overlayRecorded = g_HeldCaptureOverlayRecorded.exchange(false, std::memory_order_relaxed);

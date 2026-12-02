@@ -304,10 +304,11 @@ void DX12DescFreeBackend::Render(const std::vector<CustomOverlay::DrawVertex>& v
         }
     };
     drawCommands();
-    // The copy that carries the overlay too: same list, geometry, pipelines and viewport, so the upload slot's guard
-    // above covers this read as well - one more render-target bind and the same draws.
-    if (mirrorRtv_.ptr != 0) {
-        cmdList->OMSetRenderTargets(1, &mirrorRtv_, FALSE, nullptr);
+    // The copies that carry the overlay too: same list, geometry, pipelines and viewport, so the upload slot's guard
+    // above covers these reads as well - one more render-target bind and the same draws each.
+    for (uint32_t i = 0; i < mirrorRtvs_.count; ++i) {
+        const D3D12_CPU_DESCRIPTOR_HANDLE mirror{static_cast<SIZE_T>(mirrorRtvs_.targets[i])};
+        cmdList->OMSetRenderTargets(1, &mirror, FALSE, nullptr);
         drawCommands();
     }
     slotFenceValue_[slot] = dx12_hook_s_descFreeSlotGuardValue;

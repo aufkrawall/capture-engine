@@ -4,6 +4,7 @@
 #include "d3d10_vtable_slots.h"
 #include "dx11_back_buffer_view_cache.h"  // kDX11ApplicationBackBuffer
 #include "dx11_frame_phases.h"        // DX11PreOverlayCaptureTimer
+#include "dx11_held_clean_capture.h"
 #include "dx11_pre_third_party_capture.h"
 
 namespace ce::dx11_pre_third_party {
@@ -289,6 +290,9 @@ struct LiveFrameDemand {
     SharedMemoryLayout* shm = nullptr;
     ce::third_party_capture::CaptureExclusionDemand demand{};
     uint64_t pendingScreenshotRequestId = 0;
+    // CE's own overlay belongs on the clean copy too: it is held for this Present's overlay pass.
+    bool holdVideoForOwnOverlay = false;
+    bool holdScreenshotForOwnOverlay = false;
 };
 
 LiveFrameDemand ReadLiveDemand() {
@@ -301,6 +305,11 @@ LiveFrameDemand ReadLiveDemand() {
     live.demand = ce::third_party_capture::EvaluateDemand(
         recording, injectVideoRequested, overlayCfg.captureIncludeThirdPartyOverlays,
         live.pendingScreenshotRequestId != 0, overlayCfg.screenshotIncludeThirdPartyOverlays);
+    const bool overlayShown = live.shm && overlayCfg.showOverlay;
+    live.holdVideoForOwnOverlay =
+        ce::third_party_capture::ShouldHoldCleanFrameForOwnOverlay(overlayShown, overlayCfg.captureIncludeOverlay);
+    live.holdScreenshotForOwnOverlay =
+        ce::third_party_capture::ShouldHoldCleanFrameForOwnOverlay(overlayShown, overlayCfg.screenshotIncludeOverlay);
     return live;
 }
 
@@ -446,8 +455,10 @@ void RunPreThirdPartySnapshot(const ce::third_party_capture::PreOverlayTriggerPl
                 [usesOverlayRTV]() { dx11_hook_g_CaptureUsesOverlayRTV = usesOverlayRTV; });
             // A capture that failed took nothing: the frame stays with the Present
             // site, which records it with the overlay in it rather than dropping
-            // it. No session means the same, for the same reason.
-            taken = dx11_hook_g_DX11Capture.CaptureFrame(swapChain);
+            // it. No session means the same, for the same reason. A held copy is
+            // published once this Present's overlay pass drew CE's overlay onto it.
+            taken = live.holdVideoForOwnOverlay ? ce::dx11_held_clean_capture::HoldVideo(swapChain)
+                                                : dx11_hook_g_DX11Capture.CaptureFrame(swapChain);
             if (taken) {
                 // Spent here: the Present site must not capture the same frame again.
                 NoteCaptureCadenceFrameTaken(DefaultCaptureCadenceGate(), pacingUs);
@@ -465,7 +476,9 @@ void RunPreThirdPartySnapshot(const ce::third_party_capture::PreOverlayTriggerPl
         // completion it already sent as failed. An attempt that reached neither
         // leaves the Present site's own screenshot in place.
         const uint64_t requestId = live.pendingScreenshotRequestId;
-        if (CaptureRequestedDX11Screenshot(swapChain, live.shm, requestId)) {
+        const bool held = live.holdScreenshotForOwnOverlay &&
+                          ce::dx11_held_clean_capture::HoldScreenshot(swapChain, live.shm, requestId);
+        if (held || CaptureRequestedDX11Screenshot(swapChain, live.shm, requestId)) {
             UpdateFrameState([requestId](ce::third_party_capture::FrameCaptureState& state) {
                 ce::third_party_capture::NotePreThirdPartyScreenshotCaptured(state, requestId);
             });
@@ -650,6 +663,7 @@ void EnsureCaptureOrderingHooks(IDXGISwapChain* swapChain) {
 
 void ClearActiveSwapChain() {
     g_AnyThirdPartyExclusionConfigured.store(false, std::memory_order_relaxed);
+    ce::dx11_held_clean_capture::Discard();
     ClearArmState();
     ResetFrameCaptureState();
     PublishActiveSwapChain(nullptr);

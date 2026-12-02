@@ -46,6 +46,26 @@ struct DrawCommand {
     uint32_t baseVertex = 0;
 };
 
+// Render targets an overlay pass mirrors its draws into (RendererBackend::SetMirrorRenderTargets): one per held
+// clean copy of the frame - the recording's and a screenshot's. Each API names a target its own way: D3D12 a CPU
+// descriptor handle's ptr, D3D11 an ID3D11RenderTargetView*, D3D10 an ID3D10RenderTargetView*, D3D9 and D3D8 a
+// render-target surface, OpenGL a framebuffer object name, Vulkan a VkFramebuffer of the overlay's render pass.
+struct MirrorTargets {
+    static constexpr uint32_t kMax = 2;
+    uintptr_t targets[kMax] = {};
+    uint32_t count = 0;
+
+    bool Add(uintptr_t target) {
+        if (target == 0 || count >= kMax)
+            return false;
+        targets[count++] = target;
+        return true;
+    }
+    bool Empty() const {
+        return count == 0;
+    }
+};
+
 // The font the atlas is rasterized from. An empty face or one that is not installed falls back through
 // ce::overlay_font::kDefaultFaces. A weight or size of 0 means automatic.
 struct FontRequest {
@@ -235,10 +255,12 @@ public:
     // command allocator whose completion was proved by the caller.
     virtual void SetNextUploadSlot(int) {}
 
-    // D3D12: a second render target (a CPU descriptor handle's ptr; 0 for none) every Render also draws into, right
-    // after its own and with the same geometry: a copy of the frame that must carry the overlay too. The caller
-    // keeps it in RENDER_TARGET state, of the same size and format as the first, until it clears it again.
-    virtual void SetMirrorRenderTarget(uintptr_t) {}
+    // Copies of the frame that must carry the overlay too - a clean capture taken before a third-party overlay
+    // drew (third_party_capture_policy.h ShouldHoldCleanFrameForOwnOverlay). Every Render also draws into each of
+    // them, right after its own target, with the same geometry, pipeline and viewport: no second layout pass and
+    // no copy. The caller keeps them valid, of the overlay target's size and in the state its API draws into,
+    // until it clears them again.
+    virtual void SetMirrorRenderTargets(const MirrorTargets&) {}
 
     // API identity alone does not imply the texture renderer's concrete type.
     virtual DX12Backend* AsTextureDX12Backend() { return nullptr; }

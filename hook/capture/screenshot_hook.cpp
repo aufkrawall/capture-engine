@@ -335,8 +335,10 @@ bool SaveD3D11TextureAsScreenshotRaw(ID3D11Device* device, ID3D11DeviceContext* 
 
 bool SaveDX12TextureAsScreenshotRaw(ID3D12Device* device, ID3D12CommandQueue* queue, ID3D12Resource* backBuffer,
                                     SharedMemoryLayout* sharedMemory, uint64_t requestId,
-                                    ce::presentation_color::Encoding presentationEncoding) {
-    if (!device || !queue || !backBuffer || !sharedMemory || requestId == 0)
+                                    ce::presentation_color::Encoding presentationEncoding,
+                                    IUnknown* const* keepAlive, size_t keepAliveCount) {
+    if (!device || !queue || !backBuffer || !sharedMemory || requestId == 0 ||
+        keepAliveCount > ScreenshotDx12Readback::kMaxRetained)
         return false;
 
     const D3D12_RESOURCE_DESC sourceDesc = backBuffer->GetDesc();
@@ -393,6 +395,12 @@ bool SaveDX12TextureAsScreenshotRaw(ID3D12Device* device, ID3D12CommandQueue* qu
     device->AddRef();
     readback.device = device;
     readback.bufferSize = bufferSize;
+    for (size_t i = 0; i < keepAliveCount; ++i) {
+        if (keepAlive[i]) {
+            keepAlive[i]->AddRef();
+            readback.retained[i] = keepAlive[i];
+        }
+    }
     HRESULT hr = device->CreateCommittedResource(&heapProps, D3D12_HEAP_FLAG_NONE, &bufferDesc,
                                                  D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
                                                  IID_PPV_ARGS(&readback.buffer));

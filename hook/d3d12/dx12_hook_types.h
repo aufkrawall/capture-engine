@@ -109,8 +109,8 @@ bool Initialize(int fontWidth, int fontHeight, const uint8_t* fontData) override
 void Render(const std::vector<CustomOverlay::DrawVertex>& vertices, const std::vector<uint16_t>& indices, const std::vector<CustomOverlay::DrawCommand>& commands, int vpW, int vpH) override;
 
 void SetNextUploadSlot(int allocatorSlot) override;
-void SetMirrorRenderTarget(uintptr_t rtv) override {
-    mirrorRtv_.ptr = rtv;
+void SetMirrorRenderTargets(const CustomOverlay::MirrorTargets& targets) override {
+    mirrorRtvs_ = targets;
 }
 void OnDrawDataChanged() override {
     uploadedGeometry_.NoteWholeFrame();
@@ -173,7 +173,7 @@ bool IsUploadSlotReusable(int slot);
     std::atomic<int> nextUploadSlot_{-1};
     int frameIdx_ = 0;
     uint32_t inFlightSkipStreak_ = 0;
-    D3D12_CPU_DESCRIPTOR_HANDLE mirrorRtv_{};  // RendererBackend::SetMirrorRenderTarget
+    CustomOverlay::MirrorTargets mirrorRtvs_;  // RendererBackend::SetMirrorRenderTargets: RTV handles' ptr
 };
 
 struct DX12OverlayState {

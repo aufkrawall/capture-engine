@@ -9,12 +9,15 @@
 //
 // With capture_include_overlay=true CE's own overlay belongs in every one of those frames as well. It composites after
 // the clean copy (CE's Present is below the overlay's chain), and 0.1.7574 recorded the clean frames without it
-// (20261202_092925: "capture_include_overlay is not applied to this recording").
+// (20261202_092925: "capture_include_overlay is not applied to this recording"). A screenshot with
+// screenshot_include_third_party_overlays=false and screenshot_include_overlay=true is held the same way.
 
 #include "tests/flow/flow_capture_reader.h"
+#include "tests/flow/flow_screenshot_request.h"
 #include "tests/flow/flow_test_support.h"
 #include "common/platform/raii_helpers.h"
 
+#include <cstdlib>
 #include <filesystem>
 
 namespace {
@@ -28,74 +31,110 @@ using CreateSwapchainThrough = HRESULT (*)(IDXGIFactory2*, IUnknown*, HWND, cons
 // The stand-in's OSD box (kOsdBox in third_party_overlay_stand_in.cpp).
 constexpr D3D12_RECT kStandInOsd = {24, 24, 56, 40};
 
+// A game whose swap chain the stand-in overlay created and whose Present it hooked above CE's, drawing its OSD on
+// every frame: the setup both the recording and the screenshot scenarios run under. Fatal failures end the
+// scenario through `ready`.
+struct GameWithOverlayOsd {
+    GameWithOverlayOsd(bool throughD3D11On12, bool includeOwnOverlay) : game(CurrentTestName()) {
+        Start(throughD3D11On12, includeOwnOverlay);
+    }
+    ~GameWithOverlayOsd() {
+        if (remove && installed)
+            EXPECT_TRUE(remove());
+        if (overlay)
+            FreeLibrary(overlay);
+        if (!standIn.empty())
+            std::filesystem::remove(standIn);
+    }
+
+    void Start(bool throughD3D11On12, bool includeOwnOverlay) {
+        const HMODULE hook = GetModuleHandleW(L"capture_hook_x64.dll");
+        const auto writer = reinterpret_cast<EntryWriter>(GetProcAddress(hook, "CEFlow_WritePresentEntry"));
+        tracked = reinterpret_cast<size_t (*)()>(GetProcAddress(hook, "CEFlow_TrackedOverlayCommandLists"));
+        ASSERT_NE(writer, nullptr);
+        ASSERT_NE(tracked, nullptr);
+
+        // The overlay is in the process before the game creates its swap chain, as RTSS and Steam are.
+        standIn = std::filesystem::path(game.LogDirectory()) / "RTSSHooks64.dll";
+        ASSERT_TRUE(std::filesystem::copy_file("third_party\\RTSSHooks64.dll", standIn));
+        overlay = LoadLibraryW(standIn.c_str());
+        ASSERT_NE(overlay, nullptr);
+        const auto install = reinterpret_cast<bool (*)(void*, EntryWriter, ID3D12CommandQueue*, bool)>(
+            GetProcAddress(overlay, "CEFakeOverlay_InstallOsdPresent"));
+        remove = reinterpret_cast<bool (*)()>(GetProcAddress(overlay, "CEFakeOverlay_RemoveOsdPresent"));
+        draws = reinterpret_cast<uint32_t (*)()>(GetProcAddress(overlay, "CEFakeOverlay_OsdDraws"));
+        ASSERT_NE(install, nullptr);
+        ASSERT_NE(remove, nullptr);
+        ASSERT_NE(draws, nullptr);
+
+        GameOptions options;
+        options.fullPostProcess = true;  // every recorded pixel is judged (flow_capture_reader.h)
+        // Room for CE's overlay (about 180x130 pixels) in the bottom-left corner, apart from the OSD in the top-left.
+        options.width = 640;
+        options.height = 400;
+        options.createSwapchainThrough = reinterpret_cast<CreateSwapchainThrough>(
+            GetProcAddress(overlay, "CEFakeOverlay_ForwardCreateSwapChainForHwnd"));
+        ASSERT_NE(options.createSwapchainThrough, nullptr);
+        ASSERT_TRUE(game.CreateDeviceAndSwapchain(options)) << game.Error();
+        EXPECT_EQ(tracked(), 0u) << "DXGI's lists for the swap chain are not the overlay's; logs: "
+                                 << game.LogDirectory();
+        ASSERT_TRUE(game.RenderFrames(4)) << game.Error();
+        Configure(includeOwnOverlay);
+
+        ComPtr<IDXGISwapChain4> native;
+        ASSERT_EQ(game.RetainUnderlyingGameSwapchain().As(&native), S_OK);
+        game.ReleasePresentVTableHooks();
+        void** const vtable = *reinterpret_cast<void***>(native.Get());
+        ASSERT_TRUE(install(vtable[8], writer, game.RetainGameQueue().Get(), throughD3D11On12));
+        installed = true;
+        ASSERT_TRUE(game.RenderFrames(8)) << game.Error();
+        EXPECT_GT(tracked(), 0u) << "the OSD's command lists are the overlay's; logs: " << game.LogDirectory();
+        ready = true;
+    }
+
+    // The configuration is in place long before the user records or takes a screenshot.
+    void Configure(bool includeOwnOverlay) {
+        auto* memory = game.CaptureMemory();
+        memory->BeginWriteOverlayConfig();
+        memory->overlayConfig.captureIncludeOverlay = includeOwnOverlay;
+        memory->overlayConfig.screenshotIncludeOverlay = includeOwnOverlay;
+        memory->overlayConfig.captureIncludeThirdPartyOverlays = false;
+        memory->overlayConfig.screenshotIncludeThirdPartyOverlays = false;
+        // Away from the OSD, so each overlay is judged on its own pixels.
+        memory->overlayConfig.position = OverlayPosition::BottomLeft;
+        memory->EndWriteOverlayConfig();
+    }
+
+    FlowGame game;
+    std::filesystem::path standIn;
+    HMODULE overlay = nullptr;
+    size_t (*tracked)() = nullptr;
+    bool (*remove)() = nullptr;
+    uint32_t (*draws)() = nullptr;
+    bool installed = false;
+    bool ready = false;
+};
+
 void RecordGameWithOverlayOsd(bool throughD3D11On12, bool includeOwnOverlay) {
-    FlowGame game(CurrentTestName());
+    GameWithOverlayOsd scenario(throughD3D11On12, includeOwnOverlay);
+    ASSERT_TRUE(scenario.ready);
+    FlowGame& game = scenario.game;
     const HMODULE hook = GetModuleHandleW(L"capture_hook_x64.dll");
-    const auto writer = reinterpret_cast<EntryWriter>(GetProcAddress(hook, "CEFlow_WritePresentEntry"));
     const auto capture = reinterpret_cast<void (*)(bool)>(GetProcAddress(hook, "CEFlow_SetInjectCapture"));
-    const auto tracked = reinterpret_cast<size_t (*)()>(GetProcAddress(hook, "CEFlow_TrackedOverlayCommandLists"));
-    ASSERT_NE(writer, nullptr);
     ASSERT_NE(capture, nullptr);
-    ASSERT_NE(tracked, nullptr);
-
-    // The overlay is in the process before the game creates its swap chain, as RTSS and Steam are.
-    const auto standIn = std::filesystem::path(game.LogDirectory()) / "RTSSHooks64.dll";
-    ASSERT_TRUE(std::filesystem::copy_file("third_party\\RTSSHooks64.dll", standIn));
-    const auto removeStandIn = ce::make_scope_guard([&] { std::filesystem::remove(standIn); });
-    const HMODULE overlay = LoadLibraryW(standIn.c_str());
-    ASSERT_NE(overlay, nullptr);
-    const auto unloadOverlay = ce::make_scope_guard([&] { FreeLibrary(overlay); });
-    const auto install = reinterpret_cast<bool (*)(void*, EntryWriter, ID3D12CommandQueue*, bool)>(
-        GetProcAddress(overlay, "CEFakeOverlay_InstallOsdPresent"));
-    const auto remove = reinterpret_cast<bool (*)()>(GetProcAddress(overlay, "CEFakeOverlay_RemoveOsdPresent"));
-    const auto draws = reinterpret_cast<uint32_t (*)()>(GetProcAddress(overlay, "CEFakeOverlay_OsdDraws"));
-    ASSERT_NE(install, nullptr);
-    ASSERT_NE(remove, nullptr);
-    ASSERT_NE(draws, nullptr);
-
-    GameOptions options;
-    options.fullPostProcess = true;  // the capture reader judges every recorded pixel (flow_capture_reader.h)
-    // Room for CE's overlay (about 180x130 pixels) in the bottom-left corner, apart from the OSD in the top-left one.
-    options.width = 640;
-    options.height = 400;
-    options.createSwapchainThrough = reinterpret_cast<CreateSwapchainThrough>(
-        GetProcAddress(overlay, "CEFakeOverlay_ForwardCreateSwapChainForHwnd"));
-    ASSERT_NE(options.createSwapchainThrough, nullptr);
-    ASSERT_TRUE(game.CreateDeviceAndSwapchain(options)) << game.Error();
-    EXPECT_EQ(tracked(), 0u) << "DXGI's lists for the swap chain are not the overlay's; logs: " << game.LogDirectory();
-    ASSERT_TRUE(game.RenderFrames(4)) << game.Error();
-
-    // The configuration is in place long before the user starts recording.
-    auto* memory = game.CaptureMemory();
-    ASSERT_NE(memory, nullptr);
-    memory->BeginWriteOverlayConfig();
-    memory->overlayConfig.captureIncludeOverlay = includeOwnOverlay;
-    memory->overlayConfig.captureIncludeThirdPartyOverlays = false;
-    // Away from the OSD, so each overlay is judged on its own pixels.
-    memory->overlayConfig.position = OverlayPosition::BottomLeft;
-    memory->EndWriteOverlayConfig();
-
-    ComPtr<IDXGISwapChain4> native;
-    ASSERT_EQ(game.RetainUnderlyingGameSwapchain().As(&native), S_OK);
-    game.ReleasePresentVTableHooks();
-    void** const vtable = *reinterpret_cast<void***>(native.Get());
-    ASSERT_TRUE(install(vtable[8], writer, game.RetainGameQueue().Get(), throughD3D11On12));
-    const auto detach = ce::make_scope_guard([&] { EXPECT_TRUE(remove()); });
-    ASSERT_TRUE(game.RenderFrames(8)) << game.Error();
-    EXPECT_GT(tracked(), 0u) << "the OSD's command lists are the overlay's; logs: " << game.LogDirectory();
 
     capture(true);
     const auto stopCapture = ce::make_scope_guard([&] { capture(false); });
-    memory->fpsLimiter.SetCaptureFps(120);  // the shipped cadence gate, below the scenario's 144 Hz game rate
+    game.CaptureMemory()->fpsLimiter.SetCaptureFps(120);  // the shipped cadence gate, below the 144 Hz game rate
     CaptureReader reader(game);
     reader.foreignRegion = kStandInOsd;
     constexpr int kRecordedFrames = 24;
-    const uint32_t drawsBefore = draws();
+    const uint32_t drawsBefore = scenario.draws();
     for (int i = 0; i < kRecordedFrames; ++i) {
         ASSERT_TRUE(game.RenderFrame()) << game.Error();
         ASSERT_TRUE(reader.Consume()) << "logs: " << game.LogDirectory();
     }
-    EXPECT_EQ(draws() - drawsBefore, static_cast<uint32_t>(kRecordedFrames)) << "the overlay drew on every frame";
+    EXPECT_EQ(scenario.draws() - drawsBefore, static_cast<uint32_t>(kRecordedFrames)) << "the overlay drew on every frame";
     EXPECT_EQ(reader.frames, static_cast<uint64_t>(kRecordedFrames))
         << "every game frame must reach the recording once; logs: " << game.LogDirectory();
     EXPECT_EQ(reader.framesWithForeignRegionTouched, 0u)
@@ -107,6 +146,59 @@ void RecordGameWithOverlayOsd(bool throughD3D11On12, bool includeOwnOverlay) {
             << "every recorded frame carries CE's own overlay; logs: " << game.LogDirectory();
     } else {
         EXPECT_EQ(reader.framesWithOverlay, 0u) << "a recorded frame carries an overlay; logs: " << game.LogDirectory();
+    }
+    ExpectNoDebugLayerErrors();
+}
+
+// What a screenshot holds besides the game's flat frame: pixels that differ from its background (the bottom-right
+// pixel, which no overlay covers) inside the OSD's box and outside it.
+struct ScreenshotOverlays {
+    bool osd = false;
+    bool outsideOsd = false;
+};
+
+ScreenshotOverlays JudgeScreenshot(const ScreenshotResult& shot) {
+    ScreenshotOverlays found;
+    const uint32_t width = shot.header.width;
+    const uint32_t height = shot.header.height;
+    const uint32_t pitch = shot.header.rowPitch;
+    if (width == 0 || height == 0 || shot.pixels.size() < static_cast<size_t>(pitch) * height)
+        return found;
+    const uint8_t* background = shot.pixels.data() + static_cast<size_t>(height - 1) * pitch + (width - 1) * 4;
+    for (uint32_t y = 0; y < height; ++y) {
+        for (uint32_t x = 0; x < width; ++x) {
+            const uint8_t* pixel = shot.pixels.data() + static_cast<size_t>(y) * pitch + x * 4;
+            bool changed = false;
+            for (int channel = 0; channel < 3; ++channel)
+                changed = changed || std::abs(static_cast<int>(pixel[channel]) - background[channel]) > 3;
+            if (!changed)
+                continue;
+            const bool inOsd = static_cast<LONG>(x) >= kStandInOsd.left && static_cast<LONG>(x) < kStandInOsd.right &&
+                               static_cast<LONG>(y) >= kStandInOsd.top && static_cast<LONG>(y) < kStandInOsd.bottom;
+            found.osd = found.osd || inOsd;
+            found.outsideOsd = found.outsideOsd || !inOsd;
+        }
+    }
+    return found;
+}
+
+// screenshot_include_third_party_overlays=false under the same overlay: the screenshot is the frame before the OSD
+// drew, and with screenshot_include_overlay=true CE's own overlay is in it - drawn onto the clean copy on the GPU
+// before the readback (dx12_held_screenshot.cpp). Until 2026-12-02 the exclusion took CE's overlay with it.
+void ScreenshotGameWithOverlayOsd(bool throughD3D11On12, bool includeOwnOverlay) {
+    GameWithOverlayOsd scenario(throughD3D11On12, includeOwnOverlay);
+    ASSERT_TRUE(scenario.ready);
+    for (uint64_t requestId = 1; requestId <= 2; ++requestId) {
+        const ScreenshotResult shot = TakeScreenshot(scenario.game, requestId);
+        ASSERT_EQ(static_cast<uint32_t>(shot.status), static_cast<uint32_t>(ScreenshotRequestStatus::Succeeded))
+            << "error " << shot.error << "; logs: " << scenario.game.LogDirectory();
+        ASSERT_EQ(shot.header.width, 640u);
+        ASSERT_EQ(shot.header.height, 400u);
+        const ScreenshotOverlays found = JudgeScreenshot(shot);
+        EXPECT_FALSE(found.osd) << "the screenshot carries the overlay's OSD; logs: " << scenario.game.LogDirectory();
+        EXPECT_EQ(found.outsideOsd, includeOwnOverlay)
+            << (includeOwnOverlay ? "CE's own overlay is missing from" : "an overlay is in")
+            << " screenshot " << requestId << "; logs: " << scenario.game.LogDirectory();
     }
     ExpectNoDebugLayerErrors();
 }
@@ -125,6 +217,18 @@ TEST(FlowThirdPartyCapture, CEsOwnOverlayStaysInEveryFrameRecordedWithoutTheOsd)
 
 TEST(FlowThirdPartyCapture, CEsOwnOverlayStaysInEveryFrameRecordedWithoutAD3D11On12Osd) {
     RecordGameWithOverlayOsd(true, true);
+}
+
+TEST(FlowThirdPartyCapture, AScreenshotWithoutTheOsdKeepsCEsOwnOverlay) {
+    ScreenshotGameWithOverlayOsd(false, true);
+}
+
+TEST(FlowThirdPartyCapture, AScreenshotWithoutAD3D11On12OsdKeepsCEsOwnOverlay) {
+    ScreenshotGameWithOverlayOsd(true, true);
+}
+
+TEST(FlowThirdPartyCapture, AScreenshotWithoutTheOsdAndWithoutCEsOverlayIsTheBareFrame) {
+    ScreenshotGameWithOverlayOsd(false, false);
 }
 
 }  // namespace

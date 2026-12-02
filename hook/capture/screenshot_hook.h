@@ -13,6 +13,7 @@ struct ID3D11Texture2D;
 struct ID3D12Device;
 struct ID3D12CommandQueue;
 struct ID3D12Resource;
+struct IUnknown;
 
 uint64_t GetPendingScreenshotRequestId(SharedMemoryLayout* sharedMemory);
 
@@ -31,8 +32,11 @@ bool SaveD3D11TextureAsScreenshotRaw(ID3D11Device* device, ID3D11DeviceContext* 
                                      SharedMemoryLayout* sharedMemory, uint64_t requestId,
                                      ce::presentation_color::Encoding presentationEncoding);
 
+// `keepAlive` (up to ScreenshotDx12Readback::kMaxRetained objects) stays referenced until the readback completed:
+// what the copy reads that the caller releases right after this call.
 bool SaveDX12TextureAsScreenshotRaw(ID3D12Device* device, ID3D12CommandQueue* queue, ID3D12Resource* backBuffer,
                                     SharedMemoryLayout* sharedMemory, uint64_t requestId,
-                                    ce::presentation_color::Encoding presentationEncoding);
+                                    ce::presentation_color::Encoding presentationEncoding,
+                                    IUnknown* const* keepAlive = nullptr, size_t keepAliveCount = 0);
 
 void ShutdownScreenshotWorker();

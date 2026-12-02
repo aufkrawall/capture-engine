@@ -371,15 +371,35 @@ void DX10Backend::Render(const std::vector<DrawVertex>& vertices, const std::vec
 
     // Draw with shader caching
     lastPixelShader = nullptr;
-    for (const auto& cmd : commands) {
-        ID3D10PixelShader* targetPS = cmd.useTexture ? pixelShader.Get() : pixelShaderSolid.Get();
+    const auto drawCommands = [&]() {
+        for (const auto& cmd : commands) {
+            ID3D10PixelShader* targetPS = cmd.useTexture ? pixelShader.Get() : pixelShaderSolid.Get();
 
-        if (targetPS != lastPixelShader) {
-            device->PSSetShader(targetPS);
-            lastPixelShader = targetPS;
+            if (targetPS != lastPixelShader) {
+                device->PSSetShader(targetPS);
+                lastPixelShader = targetPS;
+            }
+
+            device->DrawIndexed(cmd.indexCount, cmd.indexOffset, 0);
         }
-
-        device->DrawIndexed(cmd.indexCount, cmd.indexOffset, 0);
+    };
+    drawCommands();
+    // The clean copies that carry the overlay too (RendererBackend::SetMirrorRenderTargets): the same geometry and
+    // state, one render-target bind and the same draws each, then the caller's target goes back.
+    if (!mirrorTargets.Empty()) {
+        ID3D10RenderTargetView* boundRTV = nullptr;
+        ID3D10DepthStencilView* boundDSV = nullptr;
+        device->OMGetRenderTargets(1, &boundRTV, &boundDSV);
+        for (uint32_t i = 0; i < mirrorTargets.count; ++i) {
+            ID3D10RenderTargetView* mirror = reinterpret_cast<ID3D10RenderTargetView*>(mirrorTargets.targets[i]);
+            device->OMSetRenderTargets(1, &mirror, nullptr);
+            drawCommands();
+        }
+        device->OMSetRenderTargets(1, &boundRTV, boundDSV);
+        if (boundRTV)
+            boundRTV->Release();
+        if (boundDSV)
+            boundDSV->Release();
     }
 
     // Restore full pipeline state and release raw pointers

@@ -42,6 +42,10 @@ public:
 
     void Render(const std::vector<DrawVertex>& vertices, const std::vector<uint16_t>& indices,
                 const std::vector<DrawCommand>& commands, int viewportWidth, int viewportHeight) override;
+    // ID3D10RenderTargetView* each.
+    void SetMirrorRenderTargets(const MirrorTargets& targets) override {
+        mirrorTargets = targets;
+    }
 
 private:
     bool CreateShaders();
@@ -71,6 +75,7 @@ private:
 
     // Shader caching
     ID3D10PixelShader* lastPixelShader = nullptr;
+    MirrorTargets mirrorTargets;
     LegacyGeometryUploadState geometryUpload;
     DX10ConstantBufferState constantBufferState;
 

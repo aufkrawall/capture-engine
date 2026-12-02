@@ -630,13 +630,26 @@ struct DX12HeldCaptureTarget {
     ID3D12Resource* texture = nullptr;  // COMMON between submissions (simultaneous-access texture)
     D3D12_CPU_DESCRIPTOR_HANDLE rtv{};
 };
-bool DX12_HeldCaptureOverlayTarget(ID3D12CommandQueue* queue, IDXGISwapChain* swapChain,
-                                   DX12HeldCaptureTarget* target);
-// CE's overlay was recorded onto the held copy, in a list submitted to its queue before the release.
+// Every held copy - the recording's and a screenshot's - the overlay pass of `queue`/`swapChain` draws onto; the
+// number written to `targets`.
+uint32_t DX12_HeldCaptureOverlayTargets(ID3D12CommandQueue* queue, IDXGISwapChain* swapChain,
+                                        DX12HeldCaptureTarget* targets, uint32_t capacity);
+// CE's overlay was recorded onto the held copies, in a list submitted to their queue before the release.
 void DX12_NoteHeldCaptureOverlayRecorded();
-// Hands a held copy to the recording, after the list that drew CE's overlay onto it was submitted - or as copied,
-// naming why CE's overlay is missing from it. A no-op when nothing is held.
+// Hands the held copies over - the recording's to the ring, a screenshot's to its readback - after the list that
+// drew CE's overlay onto them was submitted, or as copied, naming why CE's overlay is missing. A no-op when nothing
+// is held.
 void DX12_ReleaseHeldCapture(const char* reasonWithoutOverlay);
+
+// A screenshot taken before a third-party overlay drew, held for CE's own overlay (dx12_held_screenshot.cpp): the
+// back buffer is copied on `queue` now and read back after this Present's overlay list. False leaves the request
+// to the caller's own screenshot.
+bool DX12_HoldScreenshotForOwnOverlay(IDXGISwapChain* swapChain, SharedMemoryLayout* shm, uint64_t requestId,
+                                      ID3D12CommandQueue* queue, ExecuteCommandListsPtr executeCommandLists);
+bool DX12_HeldScreenshotOverlayTarget(ID3D12CommandQueue* queue, IDXGISwapChain* swapChain,
+                                      DX12HeldCaptureTarget* target);
+void DX12_NoteHeldScreenshotOverlayRecorded();
+void DX12_ReleaseHeldScreenshot(const char* reasonWithoutOverlay);
 
 const char* DX12WaitResultName(DWORD waitResult);
 bool CanUseFSRFGHeuristics(const char** blockedReason = nullptr);

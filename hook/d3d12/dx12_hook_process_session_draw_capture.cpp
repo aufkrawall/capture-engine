@@ -27,13 +27,11 @@ ProcessFrameFlow FrameProcessSession::PublishPostOverlayCapture() {
     // A pre-overlay capture already took this frame, and that copy is the one without the overlay's
     // pixels: nothing may copy over it here.
     //
-    // `capture_include_overlay` against the exclusion: this copy is the only one that carries CE's own
-    // overlay (drawn onto the back buffer above, after the clean copy), and it is exactly the one that
-    // must not run once a third-party overlay submitted before this Present - the back buffer already
-    // holds its pixels, so copying here would record them and undo the exclusion. The clean copy wins
-    // and the frame is recorded without CE's overlay; dx12_pre_third_party_capture.cpp logs that
-    // once per chain at the point it claims the frame. A frame no third-party overlay touched still
-    // reaches this copy, so CE's overlay is in the recording whenever nothing else polluted it.
+    // `capture_include_overlay` against the exclusion: once a third-party overlay submitted before this
+    // Present the back buffer holds its pixels, so this copy must not run - it would record them and undo
+    // the exclusion. CE's own overlay reaches that frame anyway: the clean copy was held, and the overlay
+    // pass above drew onto it as well (DX12CaptureHandoff::kHoldForOwnOverlay). A frame no third-party
+    // overlay touched still reaches this copy, CE's overlay already on the back buffer.
     if (captureAfterOverlay || overlayFreeCaptureMissedByDraw) {
         if (!thirdPartyCapturedThisFrame) {
             ce::present_stage_cost::StageScope captureStage(ce::present_stage_cost::Stage::kCapture);

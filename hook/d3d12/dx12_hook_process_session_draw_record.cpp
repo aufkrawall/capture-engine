@@ -447,32 +447,33 @@ ProcessFrameFlow FrameProcessSession::RecordOverlayDraw() {
                 }
 
                 SyncSecondaryDx12OverlayColorState(dx12_hook_g_State.format);
-                // A clean copy taken before a third-party overlay drew (capture_include_third_party_overlays=false)
-                // waits for CE's overlay: the same draws go onto it, in this list on the copy's own queue.
-                DX12HeldCaptureTarget heldCapture;
-                heldCaptureOverlayRecorded = bb && DX12_HeldCaptureOverlayTarget(gameQueue, pSwapChain, &heldCapture);
-                if (heldCaptureOverlayRecorded) {
-                    D3D12_RESOURCE_BARRIER toTarget = {};
-                    toTarget.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-                    toTarget.Transition.pResource = heldCapture.texture;
-                    toTarget.Transition.StateBefore = D3D12_RESOURCE_STATE_COMMON;
-                    toTarget.Transition.StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET;
-                    toTarget.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-                    list->ResourceBarrier(1, &toTarget);
-                    dx12_hook_g_NativeOverlayAdapter.SetDX12MirrorRenderTarget(
-                        reinterpret_cast<void*>(heldCapture.rtv.ptr));
+                // Clean copies taken before a third-party overlay drew (capture_ / screenshot_include_third_party_
+                // overlays=false) wait for CE's overlay: the same draws go onto them, in this list on their own queue.
+                DX12HeldCaptureTarget heldCopies[CustomOverlay::MirrorTargets::kMax];
+                const uint32_t heldCount =
+                    bb ? DX12_HeldCaptureOverlayTargets(gameQueue, pSwapChain, heldCopies, std::size(heldCopies)) : 0;
+                heldCaptureOverlayRecorded = heldCount != 0;
+                D3D12_RESOURCE_BARRIER heldBarriers[CustomOverlay::MirrorTargets::kMax] = {};
+                CustomOverlay::MirrorTargets mirrors;
+                for (uint32_t i = 0; i < heldCount; ++i) {
+                    heldBarriers[i].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+                    heldBarriers[i].Transition.pResource = heldCopies[i].texture;
+                    heldBarriers[i].Transition.StateBefore = D3D12_RESOURCE_STATE_COMMON;
+                    heldBarriers[i].Transition.StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET;
+                    heldBarriers[i].Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+                    mirrors.Add(static_cast<uintptr_t>(heldCopies[i].rtv.ptr));
+                }
+                if (heldCount != 0) {
+                    list->ResourceBarrier(heldCount, heldBarriers);
+                    dx12_hook_g_NativeOverlayAdapter.SetMirrorRenderTargets(mirrors);
                 }
                 dx12_hook_g_NativeOverlayAdapter.RenderOverlay(dx12_hook_g_State.cachedWidth,
                                                  dx12_hook_g_State.cachedHeight, graphOutput);
-                if (heldCaptureOverlayRecorded) {
-                    dx12_hook_g_NativeOverlayAdapter.SetDX12MirrorRenderTarget(nullptr);
-                    D3D12_RESOURCE_BARRIER toCommon = {};
-                    toCommon.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-                    toCommon.Transition.pResource = heldCapture.texture;
-                    toCommon.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
-                    toCommon.Transition.StateAfter = D3D12_RESOURCE_STATE_COMMON;
-                    toCommon.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-                    list->ResourceBarrier(1, &toCommon);
+                if (heldCount != 0) {
+                    dx12_hook_g_NativeOverlayAdapter.SetMirrorRenderTargets({});
+                    for (uint32_t i = 0; i < heldCount; ++i)
+                        std::swap(heldBarriers[i].Transition.StateBefore, heldBarriers[i].Transition.StateAfter);
+                    list->ResourceBarrier(heldCount, heldBarriers);
                 }
 
                 // Transition back to PRESENT after overlay draw

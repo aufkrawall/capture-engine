@@ -52,6 +52,10 @@ public:
     void SetExternalRenderTarget(void* renderTargetView) override {
         renderTarget = static_cast<ID3D11RenderTargetView*>(renderTargetView);
     }
+    // ID3D11RenderTargetView* each.
+    void SetMirrorRenderTargets(const MirrorTargets& targets) override {
+        mirrorTargets = targets;
+    }
 
     // Buffer writes Render issued and skipped, for the overlay's cost line.
     struct UploadCounts {
@@ -100,6 +104,7 @@ private:
 
     // Not a reference: the caller's view for the Render calls it brackets.
     ID3D11RenderTargetView* renderTarget = nullptr;
+    MirrorTargets mirrorTargets;
     // The dynamic buffers keep what was last written; a cached frame draws them again unwritten.
     bool drawDataDirty = true;
     bool constantsValid = false;
