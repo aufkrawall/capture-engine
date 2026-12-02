@@ -18,7 +18,11 @@
   upload slot guarded by another fence), a private full-frame copy (extra 4K copy per frame).
 - Verified: `FlowThirdPartyCapture.CEsOwnOverlayStaysInEveryFrameRecordedWithout{TheOsd,AD3D11On12Osd}` record 0/24
   frames with CE's overlay with the hold disabled, 24/24 with it, OSD in none (640x400 frame: CE's overlay spans about
-  180x130 px and covered the whole 256x160 default). Not hardware-verified yet.
+  180x130 px and covered the whole 256x160 default).
+- VALIDATED on hardware (0.1.7575, session `20261202_104440`, user: "seems to work now"): recording 2
+  (`captureThirdPartyOverlays=0`, `captureOverlay=1`) logged `CE's overlay drawn onto the clean pre-third-party copy`
+  once, no `recorded without CE's overlay`, `Held clean capture dropped` or `capture refused` lines; Publish advanced
+  ~140 frames/s (1047 -> 2289 in 9 s), 1107 CFR frames, finalization healthy. Recording 1 ran with the exclusion off.
 - Open: screenshots (`screenshot_include_overlay`) and D3D11/D3D9/Vulkan still let the exclusion win over CE's
   overlay; the shared rule is `ShouldHoldCleanFrameForOwnOverlay` (common/overlay/third_party_capture_policy.h).
 
@@ -175,53 +179,3 @@
 - An intended-vs-effective divergence line is not possible in `ce::pacing_health`: the module is a sample ring plus
   a pure classifier with no emitter and no timer (`pacing_health_telemetry.{h,cpp}`), so that line needs a home
   beside the `Pacing health` emitter instead.
-
-### 2026-11-24 - FFmpeg 9.1 stable pin and release-gate robustness
-
-- Upstream released FFmpeg 9.1 as annotated tag `n9.1` (`9d106a4c...`), peeling to commit
-  `74e4393595cf2b5857f0da925c4e0dd74ea306e5` with tree `eed36c7cb77a542a4dcbda4805fafeec0ade05e7`.
-  Both `git.ffmpeg.org` and `github.com/FFmpeg/FFmpeg` report the same tag object and peeled commit.
-  The release source contains `AAC_CODER_NMR` and the `aac_nmr_speed` encoder option.
-- Replaced the pre-release `fb306509...` pin with `n9.1`. All seven CE FFmpeg patches apply in order, the
-  clean source build records commit `74e43935`, the bundled `avcodec-ce-63.dll` reports ProductVersion
-  `n9.1` (file version `63.24.100`), and the full native/Python suite passes. Focused evidence:
-  `AudioEncoderContractTest`, `AacNmrRuntimeTest`, and `AacNmrBudgetTest` (15/15).
-- Release run `45309314055` failed at the final ratchet because three GPU-load test argument comments
-  named the wrong parameters; its fatal lint exit also raced concurrent packaging and produced an
-  interpreter-shutdown error. Commit `8be40e7b` fixed the labels, refreshed the full clang-tidy scope,
-  and drains packaging before re-raising the lint exit. Run `45316494885` was cancelled when the
-  FFmpeg-stable requirement landed; neither failed/cancelled run created a tag or GitHub release.
-- Release run `45321475462` passed the source build, sanitizer, unit, flow, Python and lint gates but
-  failed corresponding-source packaging because it compared checkout HEAD (`74e43935...`) to the tag
-  string `n9.1`. `build_corresponding_source.py` now peels commit/tag refs to the expected commit before
-  checking HEAD; the compatible manifest records both `n9.1` and `74e43935...`. Real staging of all
-  11,105 files and all seven patches passed.
-- Release run `45326642405` succeeded in 43m31s on commit `f507bf31` and published non-draft,
-  non-prerelease `v0.1.7162` with all six assets. `gh attestation verify` passed every asset against
-  `release-stable.yml`, `refs/heads/main`, and source commit `f507bf31`; the downloaded product's
-  `avcodec-ce-63.dll` reports ProductVersion `n9.1`, and the corresponding-source manifest records
-  `n9.1` plus commit `74e43935...`.
-- The first post-release promotion exposed that `manage_changelog.py` flattened nested release bullets
-  through its validation parser. Extraction now returns each section body verbatim (minus only the
-  `Changes since` baseline line), with regression coverage for nested detail; the live changelog and
-  GitHub release notes were regenerated from the preserved structure.
-
-### 2026-11-22 - AMD AMF option compatibility fixes, codec-open trace capture, template curation
-
-- Audited `mediaengine/video/video_encoder_backend_options.cpp` against bundled FFmpeg `amfenc_{h264,hevc,av1}.c` and
-  AMF 1.5.2 docs/samples (`AMF_Video_Encode*_API.md`, `AMF_Video_PreAnalysis_API.md`, `DisplayDvrPipeline.cpp`):
-  - **Planner fixes (`bb3cec2a`):** made `[AMF] preanalysis` tri-state (`auto|disabled|enabled`, default `auto`) so
-    `CQ`/`QVBR`/`HQVBR`/`HQCBR` enable PreAnalysis automatically instead of forcing `preanalysis=0`; prevented
-    simultaneous encoder-side (`vbaq`/`aq_mode`, `high_motion_quality_boost_enable`) and PA AQ/boost flags; always
-    emitted `pa_lookahead_buffer_depth` (raising `0 -> 1` for TAQ/PA boost, using DX11 gaming `pa_taq_mode=2`, and
-    raising `async_depth > lookahead`) so AMF's 11-frame default cannot deadlock a smaller `async_depth`; guarded CQP
-    (incl. `av1_amf` `aq_mode`), non-CBR `filler_data`, low-latency `preencode`, 10-bit P010 PreAnalysis (fail closed
-    on PA-dependent RCs, clean degradation for optional PA assists), and `1..51` QVBR / `1..255` AV1 CQP bounds.
-  - **Open-failure trace diagnostics (`9aecb93c`):** `hwcontext_amf.c` logs `AMF_TRACE_WARNING`/`ERROR` through
-    `av_log(..., AV_LOG_DEBUG, ...)`, which `CaptureEngineAvLogCallback` previously dropped at `AV_LOG_INFO`. Added
-    `ScopedAvOpenDebugCapture` (`mediaengine/engine/av_log_open_capture.{h,cpp}`) to retain a bounded, redacted tail
-    during `avcodec_open2` and flush it only on failure (zero noise on success; tail line also in `encoder_auto_probe`).
-  - **Template & hardware probe:** commented out advanced/streaming-only `[AMF]` keys in `config.ini.template` while
-    keeping full parser compatibility, and added `tests/test_amf_matrix_probe.cpp` (always-run FFmpeg `av_opt_set`
-    matrix check + opt-in `DISABLED_PrintHardwareCompatibilityMatrix` for real Radeon hardware). Live AMD hardware
-    validation remains pending (no Radeon GPU on dev host).
