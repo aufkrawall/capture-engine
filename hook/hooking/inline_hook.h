@@ -153,6 +153,25 @@ bool RemoveDeepHook(void* target);
 // Returns callable trampoline pointer, or nullptr on failure.
 void* CreateBypassTrampoline(void* target);
 
+// The foreign entry an install chained to (ForeignEntryPolicy::kPrepend over another component's
+// entry jump), so callers can re-decide that forward later. False for an ordinary install or when CE
+// left the entry to its owner.
+bool GetChainedForward(void* target, void** chainedEntryOut);
+
+// The loader reported a module unload, so any chained foreign entry may have left with it. Cheap and
+// loader-safe (one relaxed atomic increment); callers holding a chain re-check it once per epoch.
+void NoteChainedForwardModuleUnload();
+
+// Bumped by every NoteChainedForwardModuleUnload, so a caller can cache a chain verdict per epoch
+// instead of re-querying memory on every call.
+uint64_t ChainedForwardEpoch();
+
+// Whether a chained foreign entry may still be called right now: its bytes are committed executable
+// memory AND CE's prepended entry patch is still the live one. kOwnerGone once the owning component
+// has unloaded or restored the module's own entry bytes. Read-only, no loader call, takes the hook
+// lock - so cache the verdict per ChainedForwardEpoch instead of asking on every call.
+ce::inline_hook_policy::ChainedForwardState ChainedForwardStatus(void* target, const void* chainedEntry);
+
 // Report whether CE's installed entry patch at `target` is still the live one.
 // Returns false when CE never hooked the target, or when another component has
 // re-patched those bytes over CE (the foreign tools that share dxgi!Present all

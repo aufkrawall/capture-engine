@@ -324,3 +324,39 @@ queue-based pacing reject the queue).
   an inline jump (`FF 25` or `E9` from CE or a peer hooker like MinHook) without rejecting the native method.
 - Regression anchors: `Dx12QueueDispatchPolicyTest.InlineHookAppliesOnlyToNativeD3D12QueueImplementations` and
   `FlowQueueDispatch.NativeD3D12QueueKeepsVTableSlotsInD3D12Core`. Live in-game ReLimiter 4.0 hardware check pending.
+
+## Chained foreign ECL forwards (2026-12-01)
+
+A peer overlay can own `D3D12Core!ID3D12CommandQueue::ExecuteCommandLists` before CE installs its inline hook. CE then
+prepends over that component's five-byte entry and the trampoline it publishes as the "original" *forwards into that
+component's code* (`InlineHook: Prepended CE at ... preserving external entry ...`), which is what keeps the peer's OSD
+drawing. Those bytes are not CE's and leave the process with their owner.
+
+- Failure case: Strange Brigade DX12 with RTSS + Steam, `capture_include_third_party_overlays=false`, 0.1.7569
+  (session `20261201_220607`). `D3D12Core.dll+0x39820` already held RTSS's `E9 BFF76953` to `0x7FFB5BB30178`
+  (`InlineHook: IsAlreadyHooked: Detected JMP rel32 ... jumps to 00007FFB5BB30178`), a private allocation outside every
+  module (`owner=unknown recognizedOverlay=0`). `RTSSHooks64.dll` unloaded at 22:08:05,
+  `DllNotification: third-party overlay module unloaded`; at 22:08:10 the overlay submit died with `0xC0000005` at
+  `0x7FFB5BB30178`. The pre-termination dump shows `capture_hook_x64!SubmitOverlayDraw -> 0x7FFB9BEE0000`, the
+  trampoline slot, whose cell still held the freed `0x7FFB5BB30178`; `!address` reports that range `MEM_FREE`. The
+  component had also put the module's own entry bytes back, which wiped CE's prepended `E9` (the dump's entry bytes at
+  `0x7FFB9BBB9820` are the pristine prolog), so the next repairs are separate: the forward must not be used, and the
+  lost entry patch is what makes the exclusion report `cannot prove ... submission` from then on - it fails safe
+  (frame recorded with the overlay's pixels) and names the cause.
+- Invariant: `InlineHook::GetChainedForward` reports the preserved foreign entry per install; the published original
+  may only be called while `InlineHook::ChainedForwardStatus` says `kLive`, i.e. the foreign bytes are committed
+  executable code **and** CE's prepended entry bytes are still the live ones. `NoteChainedForwardModuleUnload`
+  (bumped once, lock-free, from the loader's unload notification in `main_overlay_detect.cpp`) is the epoch that makes
+  the query cacheable per module event instead of per call.
+- Fallback: `[inline_hook_policy.h](../hook/hooking/inline_hook_policy.h)` (`ClassifyChainedForward`,
+  `ChooseChainedForward`) selects the chained entry while live and CE's own continuation once the owner is gone.
+  `dx12_queue_dispatch.cpp` builds that continuation with `InlineHook::CreateBypassTrampoline` at install time (pristine
+  image prolog plus `jmp target+resume`) and applies `LiveTrampolineForNative` in `Resolve` and
+  `CallableMethodForNative`, so both the detour forward and `realECL` stop entering a component that left. Without a
+  buildable continuation the chain stays (old behaviour) rather than turning a missing fallback into a null call.
+  `DX12 ECL: chained third-party forward <state> -> <state>` names every transition.
+- Behaviour that must not change: while the peer is loaded the chain is used exactly as before, so Steam's overlay,
+  RTSS's OSD and the third-party capture exclusion keep working, and no overlay is route-skipped or re-ordered.
+- Regression anchors: `InlineHookChainedForward.*` in `tests/test_inline_hook_chained_forward.cpp`. In-game retest of
+  an overlay that unloads mid-session is still open; the entry-patch repair after a peer restores the module's own
+  bytes is a separate follow-up (see `log/recent.md`).

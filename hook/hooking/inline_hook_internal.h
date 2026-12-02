@@ -12,6 +12,7 @@
 #pragma once
 
 #include <windows.h>
+#include <atomic>
 #include <cstdint>
 #include <mutex>
 #include <vector>
@@ -32,6 +33,10 @@ struct HookEntry {
     uint8_t installedBytes[32];
     int patchSize;
     bool installed;
+    // Set only for a prepend over another component's entry jump: the foreign entry this entry's
+    // trampoline forwards to. Those bytes leave the process with that component, so callers that hold
+    // the trampoline ask ChainedForwardStatus before reusing it (see inline_hook_policy.h).
+    void* chainedEntry;
 };
 
 struct DeepHookEntry {
@@ -61,6 +66,9 @@ extern std::mutex g_hookMutex;
 extern uint8_t* g_trampolinePool;
 extern std::vector<uint8_t*> g_trampolinePools;
 extern size_t g_trampolineOffset;
+// Loader-side counter for chained foreign forwards (see inline_hook.h): one relaxed increment per
+// module unload notification, read by callers that cache a chain verdict.
+extern std::atomic<uint64_t> s_chainedForwardEpoch;
 
 // Defined in inline_hook_pristine_image.cpp: read a function's unpatched bytes
 // from its module's image file with the image-base relocations applied, so deep

@@ -6,6 +6,7 @@
 #include "hook/hooking/inline_hook.h"
 #include "common/logging/log_meter.h"
 
+#include <algorithm>
 #include <map>
 #include <mutex>
 #include <vector>
@@ -16,6 +17,28 @@ namespace {
 ce::dx12::ExecuteDispatchRegistry<ExecuteCommandListsPtr> registry;
 // NOLINTNEXTLINE(bugprone-throwing-static-initialization) - process-lifetime synchronization must initialize before hooks are callable.
 ce::dx12::ExecuteDispatchRegistry<SignalPtr> signalRegistry;
+
+// One line per chained-forward state change, not per call: the transition is what a session has to
+// show, because the next submit after it either reached the component's code or CE's own.
+template <typename Target>
+void LogChainedForwardTransition(Target nativeMethod, Target chainedEntry, Target chainFreeOriginal,
+                                 ce::inline_hook_policy::ChainedForwardState previous,
+                                 ce::inline_hook_policy::ChainedForwardState current) {
+    static ce::log_meter::ChangeGate gate;
+    const auto verdict = gate.Observe(ce::log_meter::FieldKey(nativeMethod, current));
+    if (!verdict)
+        return;
+    const bool usesOwnContinuation = current == ce::inline_hook_policy::ChainedForwardState::kOwnerGone &&
+                                     chainFreeOriginal != nullptr;
+    HookLogImportant(
+        "DX12 ECL: chained third-party forward %s -> %s (method=%p chainedEntry=%p ceContinuation=%p); "
+        "submissions now call %s%s",
+        ce::inline_hook_policy::ChainedForwardStateName(previous),
+        ce::inline_hook_policy::ChainedForwardStateName(current), reinterpret_cast<void*>(nativeMethod),
+        reinterpret_cast<const void*>(chainedEntry), reinterpret_cast<void*>(chainFreeOriginal),
+        usesOwnContinuation ? "CE's own continuation" : "the chained entry",
+        ce::log_meter::SuppressedNote(verdict.suppressed).c_str());
+}
 
 template <typename Target>
 class InlineMethodTable {
@@ -62,10 +85,90 @@ public:
             return nullptr;
         std::lock_guard<std::mutex> lock(mutex_);
         for (const auto& pair : pairs_) {
-            if (pair.trampoline == callable)
+            if (pair.trampoline == callable || pair.chainFreeOriginal == callable)
                 return pair.nativeMethod;
         }
         return callable;
+    }
+
+    // True once this method's chain is recorded, so the bypass trampoline is built once per method
+    // rather than on every capture pass (CreateBypassTrampoline re-reads the image before caching).
+    bool HasChainedForward(Target nativeMethod) const {
+        if (!nativeMethod)
+            return false;
+        std::lock_guard<std::mutex> lock(mutex_);
+        return std::any_of(pairs_.begin(), pairs_.end(), [nativeMethod](const Pair& pair) {
+            return pair.nativeMethod == nativeMethod && pair.chainedEntry != nullptr;
+        });
+    }
+
+    // The install had to prepend over another component's entry jump, so the published trampoline
+    // forwards into that component's code. `chainFreeOriginal` is CE's own continuation over the
+    // pristine image bytes: the pointer to call once those bytes are gone (inline_hook_policy.h).
+    void RecordChainedForward(Target nativeMethod, Target chainedEntry, Target chainFreeOriginal) {
+        if (!nativeMethod || !chainedEntry)
+            return;
+        std::lock_guard<std::mutex> lock(mutex_);
+        for (auto& pair : pairs_) {
+            if (pair.nativeMethod == nativeMethod) {
+                pair.chainedEntry = chainedEntry;
+                pair.chainFreeOriginal = chainFreeOriginal;
+                pair.chainEpoch = 0;
+                pair.chainState = ce::inline_hook_policy::ChainedForwardState::kNone;
+                return;
+            }
+        }
+    }
+
+    // TrampolineForNative() once the chained forward has been re-decided: a chain whose owner left
+    // the process resolves to CE's own continuation instead of a jump into freed memory. Cached per
+    // loader epoch, so the memory query runs once per module unload rather than once per call.
+    Target LiveTrampolineForNative(Target nativeMethod) {
+        if (!nativeMethod)
+            return nullptr;
+        Target chained = nullptr;
+        Target chainFree = nullptr;
+        uint64_t chainEpoch = 0;
+        ce::inline_hook_policy::ChainedForwardState chainState = ce::inline_hook_policy::ChainedForwardState::kNone;
+        Target trampoline = nullptr;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            const auto it = std::find_if(pairs_.begin(), pairs_.end(),
+                                         [nativeMethod](const Pair& pair) { return pair.nativeMethod == nativeMethod; });
+            if (it == pairs_.end())
+                return nullptr;
+            trampoline = it->trampoline;
+            chained = it->chainedEntry;
+            chainFree = it->chainFreeOriginal;
+            chainEpoch = it->chainEpoch;
+            chainState = it->chainState;
+        }
+        if (!chained)
+            return trampoline;
+        const uint64_t epoch = InlineHook::ChainedForwardEpoch();
+        if (epoch != chainEpoch) {
+            // Outside the table lock: the hook engine has its own lock and must never be nested here.
+            const ce::inline_hook_policy::ChainedForwardState previous = chainState;
+            chainState = InlineHook::ChainedForwardStatus(reinterpret_cast<void*>(nativeMethod),
+                                                           reinterpret_cast<const void*>(chained));
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                for (auto& pair : pairs_) {
+                    if (pair.nativeMethod == nativeMethod) {
+                        pair.chainEpoch = epoch;
+                        pair.chainState = chainState;
+                        break;
+                    }
+                }
+            }
+            if (chainState != previous) {
+                LogChainedForwardTransition(nativeMethod, chained, chainFree, previous, chainState);
+            }
+        }
+        return ce::inline_hook_policy::ChooseChainedForward(chainState, chainFree != nullptr) ==
+                       ce::inline_hook_policy::ChainedForwardChoice::kChainFreeOriginal
+                   ? chainFree
+                   : trampoline;
     }
 
     void ClearVTableBindings() {
@@ -80,6 +183,11 @@ private:
     struct Pair {
         Target nativeMethod = nullptr;
         Target trampoline = nullptr;
+        // Set only when the install prepended over another component's entry jump.
+        Target chainedEntry = nullptr;
+        Target chainFreeOriginal = nullptr;
+        uint64_t chainEpoch = 0;
+        ce::inline_hook_policy::ChainedForwardState chainState = ce::inline_hook_policy::ChainedForwardState::kNone;
     };
     mutable std::mutex mutex_;
     std::vector<Pair> pairs_;
@@ -157,6 +265,49 @@ bool TryInstallInlineQueueHook(void** vtable, Target current, Target detour, Tar
 }
 }  // namespace
 
+namespace {
+
+// A prepend over another component's entry jump publishes a trampoline that forwards into that
+// component's code. Remember the foreign entry and CE's own continuation, so every later caller can
+// fall back once those bytes are gone (inline_hook_policy.h).
+void RecordChainedForwardFor(ExecuteCommandListsPtr nativeMethod) {
+    if (!nativeMethod || inlineEclTable.HasChainedForward(nativeMethod))
+        return;
+    void* chainedEntry = nullptr;
+    if (!InlineHook::GetChainedForward(reinterpret_cast<void*>(nativeMethod), &chainedEntry))
+        return;
+    // Forked off here rather than in the caller: the bypass trampoline replays the module's own
+    // prolog bytes, so it reaches the implementation without that component in between. Built once,
+    // while the component is still loaded and its entry patch is the live one.
+    ExecuteCommandListsPtr chainFree = reinterpret_cast<ExecuteCommandListsPtr>(
+        InlineHook::CreateBypassTrampoline(reinterpret_cast<void*>(nativeMethod)));
+    static ce::log_meter::ChangeGate chainedGate;
+    if (const auto verdict = chainedGate.Observe(ce::log_meter::FieldKey(chainedEntry, chainFree))) {
+        HookLogImportant(
+            "DX12 ECL: chained third-party entry %p owns native method %p; CE keeps continuation %p for "
+            "when that component's code leaves the process%s",
+            chainedEntry, reinterpret_cast<void*>(nativeMethod), reinterpret_cast<void*>(chainFree),
+            ce::log_meter::SuppressedNote(verdict.suppressed).c_str());
+    }
+    inlineEclTable.RecordChainedForward(nativeMethod, reinterpret_cast<ExecuteCommandListsPtr>(chainedEntry),
+                                        chainFree);
+}
+
+// Resolve() answers with whatever CE published for the method, which for a chained install forwards
+// into another component's code. Re-decide that per loader epoch so a component that unloaded cannot
+// leave CE jumping into freed memory.
+ExecuteCommandListsPtr LiveCallable(ExecuteCommandListsPtr callable) {
+    if (!callable)
+        return callable;
+    const ExecuteCommandListsPtr nativeMethod = inlineEclTable.NativeForCallable(callable);
+    if (!nativeMethod || nativeMethod == callable)
+        return callable;
+    const ExecuteCommandListsPtr live = inlineEclTable.LiveTrampolineForNative(nativeMethod);
+    return live ? live : callable;
+}
+
+}  // namespace
+
 Capture CaptureVTable(void** vtable) {
     if (!vtable)
         return {CaptureResult::kFailed};
@@ -180,6 +331,11 @@ Capture CaptureVTable(void** vtable) {
         });
     using Result = decltype(registry)::InstallResult;
     const ExecuteCommandListsPtr reportedOriginal = inlineEclTable.NativeForCallable(result.original);
+    if (result.result == Result::kCaptured || result.result == Result::kKnown) {
+        // Only a fresh or confirmed CE-owned install can carry a chained forward; kFollower means
+        // another component's binding, and kRetired a torn-down one.
+        RecordChainedForwardFor(reportedOriginal);
+    }
     switch (result.result) {
         case Result::kCaptured:
             return {CaptureResult::kCaptured, reportedOriginal};
@@ -227,7 +383,7 @@ ExecuteCommandListsPtr Resolve(ID3D12CommandQueue* queue) {
                              ce::log_meter::SuppressedNote(verdict.suppressed).c_str());
         }
     }
-    return target;
+    return LiveCallable(target);
 }
 
 SignalCapture CaptureSignalVTable(void** vtable) {
@@ -308,7 +464,7 @@ SignalPtr ResolveSignal(ID3D12CommandQueue* queue) {
 ExecuteCommandListsPtr CallableMethodForNative(ExecuteCommandListsPtr nativeMethod) {
     if (!nativeMethod)
         return nullptr;
-    if (const ExecuteCommandListsPtr tramp = inlineEclTable.TrampolineForNative(nativeMethod))
+    if (const ExecuteCommandListsPtr tramp = inlineEclTable.LiveTrampolineForNative(nativeMethod))
         return tramp;
     return nativeMethod;
 }

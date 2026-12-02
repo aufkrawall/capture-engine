@@ -39,6 +39,7 @@ std::mutex g_hookMutex;
 uint8_t* g_trampolinePool = nullptr;
 std::vector<uint8_t*> g_trampolinePools;
 size_t g_trampolineOffset = 0;
+std::atomic<uint64_t> s_chainedForwardEpoch{0};
 
 static bool IsControlFlowGuardEnabled();
 

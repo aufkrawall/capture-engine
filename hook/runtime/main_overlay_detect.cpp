@@ -231,6 +231,13 @@ static VOID CALLBACK OverlayDllNotificationCallback(ULONG reason,
       FFXHook::OnModuleUnloaded(data->DllBase, data->SizeOfImage, base);
     }
     XeFGHook::OnModuleUnloaded(data->DllBase, base);
+    // A prepend over another component's entry jump publishes a trampoline that forwards into that
+    // component's code; when the component unloads, that memory leaves the process while CE keeps the
+    // pointer. One relaxed increment here (no lock, no allocation - this runs in the loader) is the
+    // epoch every chained caller re-checks before it forwards again. Strange Brigade DX12,
+    // logs/20261201_220607: RTSSHooks64.dll unloaded, the freed D3D12Core ECL relay took the next
+    // overlay submit with it (0xC0000005 at 0x7FFB5BB30178, MEM_FREE).
+    InlineHook::NoteChainedForwardModuleUnload();
   }
   g_OverlayIdentityRefreshNeeded.store(true, std::memory_order_release);
   g_DllNotificationWakes.fetch_add(1, std::memory_order_release);

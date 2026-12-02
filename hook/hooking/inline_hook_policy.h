@@ -54,6 +54,58 @@ inline bool ShouldRestoreOwnedPatch(bool liveBytesMatchInstalledBytes) {
     return liveBytesMatchInstalledBytes;
 }
 
+// A prepend over another component's entry jump (ForeignEntryPolicy::kPrepend) makes CE's published
+// "original" a trampoline that forwards into that component's code. Those bytes are not CE's and
+// leave the process when the component does, so the forward has to be re-decided later: RTSS's
+// D3D11On12 overlay entry-patched D3D12Core!ID3D12CommandQueue::ExecuteCommandLists, RTSSHooks64.dll
+// unloaded mid-session, and every overlay submit that still went through CE's trampoline jumped into
+// the freed range (Strange Brigade DX12, logs/20261201_220607, fault 0xC0000005 at 0x7FFB5BB30178 -
+// an address no module owned and MEM_FREE by crash time).
+enum class ChainedForwardState : unsigned char {
+    kNone,      // CE's install did not chain to a foreign entry
+    kLive,      // the chained entry is still the component's executing code
+    kOwnerGone, // the chained bytes are gone, or the component replaced CE's prepended entry
+};
+
+// Whether a chained foreign forward can still be trusted. `chainedEntryReadable` is the committed,
+// executable-memory answer for the foreign entry; `prependedEntryIntact` is whether CE's own five
+// prepended bytes are still the live ones. A component that restores the module's own entry bytes
+// has unhooked itself, and whatever its handler does afterwards is not a state CE may enter.
+inline ChainedForwardState ClassifyChainedForward(bool hasChainedEntry, bool chainedEntryReadable,
+                                                 bool prependedEntryIntact) {
+    if (!hasChainedEntry) {
+        return ChainedForwardState::kNone;
+    }
+    if (!chainedEntryReadable || !prependedEntryIntact) {
+        return ChainedForwardState::kOwnerGone;
+    }
+    return ChainedForwardState::kLive;
+}
+
+// Which pointer a caller on the method's path must use. kChainFreeOriginal is CE's own continuation
+// (its bypass trampoline over the pristine image bytes), so the caller reaches the real
+// implementation without entering any other component's code. Without one - the trampoline could not
+// be built - the chained entry stays the only way to reach the method at all; that keeps the old
+// behaviour instead of turning a missing fallback into a call through nullptr.
+enum class ChainedForwardChoice : unsigned char {
+    kChainedEntry,
+    kChainFreeOriginal,
+};
+
+inline ChainedForwardChoice ChooseChainedForward(ChainedForwardState state, bool chainFreeOriginalAvailable) {
+    return (state == ChainedForwardState::kOwnerGone && chainFreeOriginalAvailable) ? ChainedForwardChoice::kChainFreeOriginal
+                                                                                    : ChainedForwardChoice::kChainedEntry;
+}
+
+inline const char* ChainedForwardStateName(ChainedForwardState state) {
+    switch (state) {
+        case ChainedForwardState::kNone: return "no-chain";
+        case ChainedForwardState::kLive: return "live";
+        case ChainedForwardState::kOwnerGone: return "owner-gone";
+    }
+    return "unknown";
+}
+
 inline bool IsVerifiedExternalHookResumeOffset(int resumeOffset, int externalJumpSize, bool liveBytesMatchDisk) {
     return resumeOffset >= externalJumpSize && liveBytesMatchDisk;
 }

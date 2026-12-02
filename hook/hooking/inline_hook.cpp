@@ -242,6 +242,7 @@ static bool InstallImpl(void* target, void* detour, void** outTrampoline, Trampo
         entry.patchDestination = prependTarget;
         entry.trampoline = trampoline;
         entry.patchSize = ce::inline_hook_policy::kExternalPrependPatchSize;
+        entry.chainedEntry = chainedEntry;
         memcpy(entry.origBytes, code, entry.patchSize);
         try {
             g_hooks.push_back(entry);
@@ -597,6 +598,45 @@ bool IsInstalledEntryPatchIntact(void* target, void** currentJumpTargetOut) {
         return false;
     }
     return false;
+}
+
+bool GetChainedForward(void* target, void** chainedEntryOut) {
+    if (chainedEntryOut) {
+        *chainedEntryOut = nullptr;
+    }
+    if (!target || !chainedEntryOut) {
+        return false;
+    }
+
+    std::lock_guard<std::mutex> lock(g_hookMutex);
+    for (const auto& h : g_hooks) {
+        if (h.target == target && h.installed && h.chainedEntry) {
+            *chainedEntryOut = h.chainedEntry;
+            return true;
+        }
+    }
+    return false;
+}
+
+void NoteChainedForwardModuleUnload() {
+    s_chainedForwardEpoch.fetch_add(1, std::memory_order_relaxed);
+}
+
+uint64_t ChainedForwardEpoch() {
+    return s_chainedForwardEpoch.load(std::memory_order_acquire);
+}
+
+ce::inline_hook_policy::ChainedForwardState ChainedForwardStatus(void* target, const void* chainedEntry) {
+    if (!target || !chainedEntry) {
+        return ce::inline_hook_policy::ChainedForwardState::kNone;
+    }
+    // The component's bytes first: an unloaded image leaves the region MEM_FREE, which is exactly the
+    // state that made every chained submit fault on Strange Brigade DX12 (20261201_220607).
+    const bool readable = ce::module_pin::IsReadableCode(chainedEntry, 1);
+    // Then CE's own prepended bytes. A component that unhooks itself puts the module's entry back,
+    // which takes CE's five bytes with it - its handler is then not a reachable state any more.
+    const bool prependedIntact = readable && IsInstalledEntryPatchIntact(target, nullptr);
+    return ce::inline_hook_policy::ClassifyChainedForward(true, readable, prependedIntact);
 }
 
 bool Remove(void* target) {
