@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "hook/d3d12/dx12_queue_identity.h"
+#include "tests/flow/fakes/present_queue_tag.h"
 #include "tests/flow/fakes/fake_clock.h"
 #include "tests/flow/fakes/fake_dxgi_forwarders.h"
 #include "tests/flow/fakes/fake_runtime_log.h"
@@ -681,6 +682,8 @@ ffxReturnCode_t CreateSwapchainContext(ffxContext* context,
         delete swapchainContext;
         return FFX_API_RETURN_ERROR_RUNTIME_ERROR;
     }
+    if (real)
+        TagPresentQueue(real.Get(), swapchainContext->presentQueue.Get());
     ComPtr<IDXGISwapChain4> real4;
     if (real)
         real.As(&real4);

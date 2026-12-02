@@ -12,6 +12,8 @@
 #include <cstdint>
 #include <cstring>
 
+#include "tests/flow/fakes/present_queue_tag.h"
+
 // The overlay's own submission, called from this module's code the way RTSS submits its OSD inside Present: the
 // immediate caller CE's ExecuteCommandLists detour sees is this module (FlowQueueDispatch).
 extern "C" __declspec(dllexport) __attribute__((noinline, disable_tail_calls)) void CEFakeOverlay_SubmitOwnList(
@@ -76,8 +78,10 @@ CEFakeOverlay_ForwardCreateSwapChainForHwnd(IDXGIFactory2* factory, IUnknown* qu
 
 // RTSS's OSD inside its Present hook: a box drawn into the back buffer about to be presented, then the original
 // Present, with CE's body hook below this module's entry patch. Natively the box comes from this module's own D3D12
-// command list on the game's queue; through D3D11On12 (RTSS's D3D12 route) from a D3D11On12 device that wraps the
-// back buffer, so d3d11on12.dll creates and submits the lists. Both are the overlay's pixels, never the game's.
+// command list on the presenting swap chain's own queue (fakes/present_queue_tag.h) - a frame generation runtime's
+// present queue under FG; through D3D11On12 (RTSS's D3D12 route) from a D3D11On12 device that
+// wraps the back buffer, so d3d11on12.dll creates and submits the lists. Both are the overlay's pixels, never the
+// game's.
 namespace {
 using EntryWriter = bool (*)(void*, const void*, const void*, size_t);
 
@@ -94,6 +98,9 @@ struct OsdPresent {
     ID3D12CommandAllocator* allocator = nullptr;
     ID3D12GraphicsCommandList* list = nullptr;
     ID3D12DescriptorHeap* rtvHeap = nullptr;
+    // The list's last submission, waited on before the allocator is reused.
+    ID3D12Fence* fence = nullptr;
+    uint64_t fenceValue = 0;
     ID3D11Device* device11 = nullptr;
     ID3D11DeviceContext1* context11 = nullptr;
     ID3D11On12Device* on12 = nullptr;
@@ -109,17 +116,26 @@ void ReleaseInto(T*& object) {
 }
 
 void ReleaseOsd() {
+    // The last OSD list may still run: its allocator goes once the GPU is past it.
+    if (g_osd.fence && g_osd.fence->GetCompletedValue() < g_osd.fenceValue)
+        g_osd.fence->SetEventOnCompletion(g_osd.fenceValue, nullptr);
     ReleaseInto(g_osd.on12);
     ReleaseInto(g_osd.context11);
     ReleaseInto(g_osd.device11);
     ReleaseInto(g_osd.rtvHeap);
+    ReleaseInto(g_osd.fence);
+    g_osd.fenceValue = 0;
     ReleaseInto(g_osd.list);
     ReleaseInto(g_osd.allocator);
     ReleaseInto(g_osd.device);
     ReleaseInto(g_osd.queue);
 }
 
-__attribute__((noinline, disable_tail_calls)) bool DrawNativeOsd(ID3D12Resource* backBuffer) {
+__attribute__((noinline, disable_tail_calls)) bool DrawNativeOsd(ID3D12Resource* backBuffer,
+                                                                 ID3D12CommandQueue* queue) {
+    if (g_osd.fence->GetCompletedValue() < g_osd.fenceValue &&
+        FAILED(g_osd.fence->SetEventOnCompletion(g_osd.fenceValue, nullptr)))
+        return false;
     const D3D12_CPU_DESCRIPTOR_HANDLE rtv = g_osd.rtvHeap->GetCPUDescriptorHandleForHeapStart();
     g_osd.device->CreateRenderTargetView(backBuffer, nullptr, rtv);
     if (FAILED(g_osd.allocator->Reset()) || FAILED(g_osd.list->Reset(g_osd.allocator, nullptr)))
@@ -139,8 +155,8 @@ __attribute__((noinline, disable_tail_calls)) bool DrawNativeOsd(ID3D12Resource*
     if (FAILED(g_osd.list->Close()))
         return false;
     ID3D12CommandList* lists[] = {g_osd.list};
-    g_osd.queue->ExecuteCommandLists(1, lists);
-    return true;
+    queue->ExecuteCommandLists(1, lists);
+    return SUCCEEDED(queue->Signal(g_osd.fence, ++g_osd.fenceValue));
 }
 
 __attribute__((noinline, disable_tail_calls)) bool DrawD3D11On12Osd(ID3D12Resource* backBuffer) {
@@ -176,7 +192,16 @@ __attribute__((noinline, disable_tail_calls)) bool DrawOsd(IDXGISwapChain* chain
     chain3->Release();
     if (FAILED(hr))
         return false;
-    const bool drawn = g_osd.throughD3D11On12 ? DrawD3D11On12Osd(backBuffer) : DrawNativeOsd(backBuffer);
+    // The queue the chain presents on - a back buffer may only be written there - as its creation recorded it; the
+    // game's own chain presents on the game's queue.
+    ID3D12CommandQueue* presentQueue = ce::flow::fake::TaggedPresentQueue(chain);
+    if (!presentQueue) {
+        presentQueue = g_osd.queue;
+        presentQueue->AddRef();
+    }
+    const bool drawn =
+        g_osd.throughD3D11On12 ? DrawD3D11On12Osd(backBuffer) : DrawNativeOsd(backBuffer, presentQueue);
+    presentQueue->Release();
     backBuffer->Release();
     return drawn;
 }
@@ -207,7 +232,8 @@ __attribute__((noinline, disable_tail_calls)) bool CreateOsdRenderer(ID3D12Comma
                                                               IID_PPV_ARGS(&g_osd.allocator))) &&
                SUCCEEDED(g_osd.device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, g_osd.allocator,
                                                          nullptr, IID_PPV_ARGS(&g_osd.list))) &&
-               SUCCEEDED(g_osd.list->Close());
+               SUCCEEDED(g_osd.list->Close()) &&
+               SUCCEEDED(g_osd.device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&g_osd.fence)));
     }
     using CreateFn = HRESULT(WINAPI*)(IUnknown*, UINT, const D3D_FEATURE_LEVEL*, UINT, IUnknown* const*, UINT, UINT,
                                       ID3D11Device**, ID3D11DeviceContext**, D3D_FEATURE_LEVEL*);

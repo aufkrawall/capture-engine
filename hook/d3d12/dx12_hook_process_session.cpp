@@ -41,8 +41,10 @@ void FrameProcessSession::Run() {
     // never got there, so no Present inherits another one's marks.
     auto thirdPartyCaptureGuard = ce::make_scope_guard([&] {
         // A clean copy still held here met no overlay pass that drew onto it: it reaches the recording as copied,
-        // before this Present, so the next frame's capture never waits on it.
-        DX12_ReleaseHeldCapture(!dx12_hook_g_State.overlayInit ? "CE's overlay is not initialized on this chain"
+        // before this Present, so the next frame's capture never waits on it. One held for this site's own
+        // final-output capture that it did not adopt is discarded.
+        DX12_ReleaseHeldCapture(DX12HeldCaptureMoment::kPresentExit,
+                                !dx12_hook_g_State.overlayInit ? "CE's overlay is not initialized on this chain"
                                 : skipOverlayDraw              ? "this Present skipped CE's overlay draw"
                                                                : "this Present drew CE's overlay on another route");
         ce::dx12_pre_third_party_capture::ResetFrameCaptureStateForPresent();

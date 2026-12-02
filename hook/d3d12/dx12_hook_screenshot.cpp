@@ -139,8 +139,14 @@ SharedMemoryLayout* g_TransportGenerationShm = nullptr;
 // dx12_hook_g_DX12CaptureMutex; `frameNumber` pairs it with the copy SharedCaptureD3D12 hands over.
 struct HeldPublication {
     bool pending = false;
+    // DX12CaptureHandoff::kHoldForPresentSite: adopted by that site's capture, never published on its own.
+    bool forPresentSite = false;
+    // CE's overlay pass draws onto it: never a copy whose capture excludes CE's overlay, which that capture may
+    // publish before the overlay's list runs.
+    bool wantsOwnOverlay = false;
     SharedMemoryLayout* shm = nullptr;
-    const void* swapChain = nullptr;  // identity, for the log only
+    const void* swapChain = nullptr;  // for the log only
+    const void* swapChainKey = nullptr;  // COM identity, matched by the adopting capture
     int64_t sourceTimestampQpc = 0;
     uint32_t transportGeneration = 0;
     UINT bbIdx = 0;
@@ -149,6 +155,9 @@ struct HeldPublication {
 HeldPublication g_HeldPublication;
 std::atomic<DWORD> g_HeldCaptureThread{0};
 std::atomic<bool> g_HeldCaptureOverlayRecorded{false};
+// A copy held for the Present site's capture: read before the capture mutex by every capture that might adopt it.
+std::atomic<bool> g_HeldForPresentSite{false};
+std::atomic<bool> g_HeldWantsOwnOverlay{false};
 
 // The ring write every published copy ends in, under dx12_hook_g_DX12CaptureMutex (the ring has one producer).
 bool PublishFrameToRing(SharedMemoryLayout* shm, const SharedFrameDescriptor& desc, int64_t sourceTimestampQpc,
@@ -200,6 +209,58 @@ bool PublishFrameToRing(SharedMemoryLayout* shm, const SharedFrameDescriptor& de
     return true;
 }
 
+// The Present site's final-output capture takes the clean copy held before a third-party overlay drew instead of
+// copying the back buffer it drew onto: the held slot is signaled on its queue (after CE's overlay, when a pass
+// drew there) and published with this capture's timing. False when there was none to adopt for `swapChain`; a copy
+// held for another chain or generation is discarded on the way.
+bool AdoptHeldCaptureForPresentSite(IDXGISwapChain* swapChain, SharedMemoryLayout* shm,
+                                    const FrameCaptureMetadata* metadata) {
+    if (!g_HeldForPresentSite.load(std::memory_order_acquire) || !dx12_hook_g_SharedCaptureD3D12.HasHeldFrame())
+        return false;
+    const bool overlayRecorded = g_HeldCaptureOverlayRecorded.exchange(false, std::memory_order_relaxed);
+    SharedFrameDescriptor desc;
+    const bool released = dx12_hook_g_SharedCaptureD3D12.ReleaseHeldFrame(&desc);
+    std::lock_guard<std::recursive_mutex> capLock(dx12_hook_g_DX12CaptureMutex);
+    const HeldPublication publication = g_HeldPublication;
+    if (released || !dx12_hook_g_SharedCaptureD3D12.HasHeldFrame()) {
+        g_HeldPublication = {};
+        g_HeldCaptureThread.store(0, std::memory_order_release);
+        g_HeldForPresentSite.store(false, std::memory_order_release);
+        g_HeldWantsOwnOverlay.store(false, std::memory_order_release);
+    }
+    const bool sameChain = publication.swapChainKey == ce::capture::ResolveComIdentityKey(swapChain);
+    const bool matches = released && publication.pending && publication.forPresentSite &&
+                         publication.frameNumber == desc.frameNumber && sameChain && publication.shm == shm;
+    if (!matches || shm->throttleCapture.load(std::memory_order_acquire)) {
+        static std::atomic<uint32_t> s_unadopted{0};
+        const uint32_t count = s_unadopted.fetch_add(1, std::memory_order_relaxed) + 1;
+        if (ce::log_meter::ShouldLogCadence(count, 5, 300)) {
+            HookLogImportant("DX12: Held clean copy not adopted by the final-output capture (released=%d sameChain=%d "
+                             "frame=%u/%u throttled=%d count=%u)",
+                             released ? 1 : 0, sameChain ? 1 : 0, desc.frameNumber, publication.frameNumber,
+                             shm->throttleCapture.load(std::memory_order_relaxed) ? 1 : 0, count);
+        }
+        return false;
+    }
+    const int64_t timestampQpc = metadata ? metadata->timestampQpc : 0;
+    LARGE_INTEGER now{};
+    ce::hook_clock::QueryCounter(&now);
+    // The capture this replaces would have stamped its own copy: the output's planned time, or the Present
+    // reached after the limiter's wait.
+    const int64_t sourceTimestampQpc =
+        timestampQpc > 0 ? timestampQpc : g_SharedFpsLimiter.StampPreLimiterCapture(now.QuadPart);
+    static ce::log_meter::ChangeGate s_adoptGate;
+    if (const auto verdict =
+            s_adoptGate.Observe(ce::log_meter::FieldKey(publication.swapChain, overlayRecorded, metadata != nullptr))) {
+        HookLogImportant("DX12: Final output recorded from the clean pre-third-party copy (sc=%p ceOverlayDrawn=%d "
+                         "metadata=%d)%s",
+                         publication.swapChain, overlayRecorded ? 1 : 0, metadata ? 1 : 0,
+                         ce::log_meter::SuppressedNote(verdict.suppressed).c_str());
+    }
+    return PublishFrameToRing(shm, desc, sourceTimestampQpc, metadata, publication.transportGeneration,
+                              publication.bbIdx);
+}
+
 }  // namespace
 
 bool PublishDX12CapturedFrame(IDXGISwapChain* pSwapChain, SharedMemoryLayout* shm,
@@ -209,10 +270,15 @@ bool PublishDX12CapturedFrame(IDXGISwapChain* pSwapChain, SharedMemoryLayout* sh
                              DX12CaptureHandoff handoff) {
 if (!pSwapChain || !shm || !captureQueue)
     return false;
-// A copy this thread still holds is handed over before the next one is taken: the capture refuses to copy while
-// one is held, and its frame belongs before this one.
-if (g_HeldCaptureThread.load(std::memory_order_acquire) == GetCurrentThreadId())
-    DX12_ReleaseHeldCapture("the next capture began before CE's overlay pass drew onto it");
+// The Present site's own capture of a frame whose clean copy was held for it: that copy is the frame.
+if (handoff == DX12CaptureHandoff::kPublish && !embeddedCopy && AdoptHeldCaptureForPresentSite(pSwapChain, shm, metadata))
+    return true;
+// A copy still held is handed over before the next one is taken: the capture refuses to copy while one is held, and
+// its frame belongs before this one.
+if (g_HeldCaptureThread.load(std::memory_order_acquire) == GetCurrentThreadId() ||
+    g_HeldForPresentSite.load(std::memory_order_acquire))
+    DX12_ReleaseHeldCapture(DX12HeldCaptureMoment::kPresentExit,
+                            "the next capture began before CE's overlay pass drew onto it");
 if (shm->throttleCapture.load(std::memory_order_acquire))
     return false;
 
@@ -280,8 +346,9 @@ if (hasCurrentBackBufferIdx) {
 }
 
 const int64_t timestampQpc = metadata ? metadata->timestampQpc : 0;
-// Only a plain base-frame copy waits for CE's overlay: final outputs carry metadata of their own.
-const bool holdForOwnOverlay = handoff == DX12CaptureHandoff::kHoldForOwnOverlay && !metadata && !embeddedCopy;
+// Only a plain base-frame copy is held (for CE's overlay, or for the Present site's final-output capture): final
+// outputs carry metadata of their own.
+const bool holdForOwnOverlay = handoff != DX12CaptureHandoff::kPublish && !metadata && !embeddedCopy;
 ScopedCEOverlayECLSubmission captureECLGuard("shared capture command list");
 if (!dx12_hook_g_SharedCaptureD3D12.CaptureFrame(captureQueue, pSwapChain, bbIdx, timestampQpc,
                                                  executeCommandLists,
@@ -300,13 +367,19 @@ const int64_t sourceTimestampQpc = timestampQpc > 0 ? static_cast<int64_t>(desc.
                                                           static_cast<int64_t>(desc.presentTime));
 if (held) {
     g_HeldPublication.pending = true;
+    g_HeldPublication.forPresentSite = handoff == DX12CaptureHandoff::kHoldForPresentSite ||
+                                       handoff == DX12CaptureHandoff::kHoldForPresentSiteAndOwnOverlay;
+    g_HeldPublication.wantsOwnOverlay = handoff != DX12CaptureHandoff::kHoldForPresentSite;
     g_HeldPublication.shm = shm;
     g_HeldPublication.swapChain = pSwapChain;
+    g_HeldPublication.swapChainKey = ce::capture::ResolveComIdentityKey(pSwapChain);
     g_HeldPublication.sourceTimestampQpc = sourceTimestampQpc;
     g_HeldPublication.transportGeneration = g_TransportGeneration;
     g_HeldPublication.bbIdx = bbIdx;
     g_HeldPublication.frameNumber = desc.frameNumber;
     g_HeldCaptureOverlayRecorded.store(false, std::memory_order_relaxed);
+    g_HeldForPresentSite.store(g_HeldPublication.forPresentSite, std::memory_order_release);
+    g_HeldWantsOwnOverlay.store(g_HeldPublication.wantsOwnOverlay, std::memory_order_release);
     g_HeldCaptureThread.store(GetCurrentThreadId(), std::memory_order_release);
     return true;
 }
@@ -319,7 +392,8 @@ uint32_t DX12_HeldCaptureOverlayTargets(ID3D12CommandQueue* queue, IDXGISwapChai
         return 0;
     uint32_t count = 0;
     SharedCaptureD3D12::HeldFrameTarget held;
-    if (dx12_hook_g_SharedCaptureD3D12.GetHeldFrameTarget(queue, swapChain, &held)) {
+    if (g_HeldWantsOwnOverlay.load(std::memory_order_acquire) &&
+        dx12_hook_g_SharedCaptureD3D12.GetHeldFrameTarget(queue, swapChain, &held)) {
         targets[count].texture = held.texture;
         targets[count].rtv = held.rtv;
         ++count;
@@ -334,11 +408,15 @@ void DX12_NoteHeldCaptureOverlayRecorded() {
     DX12_NoteHeldScreenshotOverlayRecorded();
 }
 
-void DX12_ReleaseHeldCapture(const char* reasonWithoutOverlay) {
+void DX12_ReleaseHeldCapture(DX12HeldCaptureMoment moment, const char* reasonWithoutOverlay) {
     // After the recording's copy: its ring entry does not wait for a readback.
     const auto releaseScreenshot =
         ce::make_scope_guard([reasonWithoutOverlay]() { DX12_ReleaseHeldScreenshot(reasonWithoutOverlay); });
     if (!dx12_hook_g_SharedCaptureD3D12.HasHeldFrame())
+        return;
+    // The Present site's final-output capture adopts it later in this Present; only its end discards it.
+    const bool forPresentSite = g_HeldForPresentSite.load(std::memory_order_acquire);
+    if (forPresentSite && moment == DX12HeldCaptureMoment::kAfterOverlayList)
         return;
     const bool overlayRecorded = g_HeldCaptureOverlayRecorded.exchange(false, std::memory_order_relaxed);
     // The signal goes out before the capture mutex is taken: a resize holds that mutex while it waits for it.
@@ -350,6 +428,19 @@ void DX12_ReleaseHeldCapture(const char* reasonWithoutOverlay) {
     if (matches || !dx12_hook_g_SharedCaptureD3D12.HasHeldFrame()) {
         g_HeldPublication = {};
         g_HeldCaptureThread.store(0, std::memory_order_release);
+        g_HeldForPresentSite.store(false, std::memory_order_release);
+        g_HeldWantsOwnOverlay.store(false, std::memory_order_release);
+    }
+    if (matches && publication.forPresentSite) {
+        // Signaled, so the slot retires, but never published: the site recorded nothing of this output.
+        static std::atomic<uint32_t> s_discarded{0};
+        const uint32_t discarded = s_discarded.fetch_add(1, std::memory_order_relaxed) + 1;
+        if (ce::log_meter::ShouldLogCadence(discarded, 5, 600)) {
+            HookLogImportant("DX12: Clean pre-third-party copy discarded - the Present site's final-output capture did "
+                             "not record this output (sc=%p count=%u)",
+                             publication.swapChain, discarded);
+        }
+        return;
     }
     if (!matches) {
         static std::atomic<uint32_t> s_dropped{0};

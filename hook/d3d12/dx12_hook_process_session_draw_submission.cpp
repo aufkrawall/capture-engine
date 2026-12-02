@@ -205,7 +205,7 @@ ProcessFrameFlow FrameProcessSession::SubmitOverlayDraw() {
     if (std::exchange(heldCaptureOverlayRecorded, false)) {
         if (eclQueue == gameQueue) {
             DX12_NoteHeldCaptureOverlayRecorded();
-            DX12_ReleaseHeldCapture(nullptr);
+            DX12_ReleaseHeldCapture(DX12HeldCaptureMoment::kAfterOverlayList, nullptr);
         } else {
             HookLogImportant("DX12: Overlay list for the held clean copy went to queue %p, not the copy's %p",
                              eclQueue, gameQueue);

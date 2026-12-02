@@ -17,8 +17,11 @@ Changes since [v0.1.7162](https://github.com/aufkrawall/capture-engine/releases/
   and can be overridden per `[Profile.*]`. That point also comes before Capture Engine draws its own overlay, so with
   `capture_include_overlay=true` / `screenshot_include_overlay=true` Capture Engine's overlay is drawn onto that clean
   frame on the GPU before it is recorded or read back - on Direct3D 12, 11 and 10, with no extra frame copy for a
-  recording (a screenshot takes one copy of its own). On the other APIs a frame in which a third-party overlay drew
-  first is still saved without Capture Engine's overlay. A frame in which no third-party overlay drew is
+  recording (a screenshot takes one copy of its own). This also holds with frame generation on Direct3D 12 -
+  Streamline with DLSS frame generation off or on, FSR frame generation with or without a present callback and XeFG -
+  where third-party overlays used to land in every recorded output: the clean copy is now taken there too and recorded
+  with each output's own timing. On the other APIs a frame in which a third-party overlay drew first is still saved
+  without Capture Engine's overlay. A frame in which no third-party overlay drew is
   captured at the normal point with `capture_include_overlay`/`screenshot_include_overlay` behaving as before - no
   frame or screenshot is lost either way. `true` keeps the previous ordering with no extra pre-overlay
   capture work. WGC and DXGI Duplication record the composited display, so overlays already drawn into the game window

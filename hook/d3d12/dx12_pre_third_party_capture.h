@@ -44,6 +44,17 @@ namespace ce::dx12_pre_third_party_capture {
 // that is not on it.
 void NoteActiveSwapChain(IDXGISwapChain* swapChain, ID3D12CommandQueue* queue);
 
+// A submission that is not a third-party overlay's, made by the calling thread: the frame that thread presents next
+// has content. Counted per thread, because a frame generation runtime submits and presents its generated outputs on
+// a presenter thread of its own, beside the application's frames; NoteActiveSwapChain on that thread starts its
+// next frame.
+void NoteFrameSubmissionOnThisThread();
+
+// CE's own overlay is already on the back buffer this thread presents next: a frame generation runtime's present
+// callback route composited it before the runtime presents (FSR with a callback). A clean copy taken in that
+// Present carries it, so it is published at once instead of waiting for an overlay pass.
+void NoteOwnOverlayOnNextPresentedFrame();
+
 // A resize or shutdown: forget the active output (nullptr: always) and remove the
 // destruction callback it registered, which is only valid here because a caller-driven
 // clear names a chain that is still alive. The command lists stay: an overlay keeps the
@@ -61,6 +72,10 @@ void ClearDeviceState();
 // this, unloading the hook would leave DXGI calling into freed code the moment that chain
 // is destroyed.
 void Shutdown();
+
+// Whether either option asks for the exclusion right now: one relaxed load, for a submission path that forwards
+// before the trigger's own gates and must not pay anything more in the default configuration.
+bool ExclusionConfigured();
 
 // ProcessFrame: whether the published configuration asks for overlay exclusion at
 // all (`!captureIncludeThirdPartyOverlays || !screenshotIncludeThirdPartyOverlays`).

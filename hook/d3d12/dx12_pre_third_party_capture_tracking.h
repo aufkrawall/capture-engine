@@ -156,6 +156,11 @@ public:
             destructionCookie_ = 0;
             frame_.Reset();
             presentCaptureCommitted_ = false;
+            previousPresentThread_ = 0;
+        } else if (presentThreadId != presentThread_) {
+            // A frame generation runtime presents one chain from two threads - the application's real frames
+            // from its own, the generated ones from the runtime's presenter (XeFG) - so both stay recognized.
+            previousPresentThread_ = presentThread_;
         }
         queue_ = queue;
         presentThread_ = presentThreadId;
@@ -193,13 +198,15 @@ public:
         return *cookie != 0;
     }
 
-    // Whether `currentThreadId` is the thread this connection presents on. Unknown on both sides
-    // fails closed: a submission whose Present thread was never recorded, or a caller without a
-    // thread, is never the frame's present-time draw. A third-party overlay's own render thread must
+    // Whether `currentThreadId` is a thread this connection presents on: the last one, or the one before it
+    // when the chain alternates between two (a frame generation runtime's presenter and the application).
+    // Unknown on both sides fails closed: a submission whose Present thread was never recorded, or a caller
+    // without a thread, is never the frame's present-time draw. A third-party overlay's own render thread must
     // not be able to fire a mid-frame back buffer transition on a non-PRESENT back buffer.
     bool MatchesPresentingThread(uint32_t currentThreadId) const {
         std::lock_guard<std::mutex> lock(mutex_);
-        return currentThreadId != 0 && presentThread_ != 0 && currentThreadId == presentThread_;
+        return currentThreadId != 0 && ((presentThread_ != 0 && currentThreadId == presentThread_) ||
+                                        (previousPresentThread_ != 0 && currentThreadId == previousPresentThread_));
     }
 
     uint32_t PresentThread() const {
@@ -331,6 +338,7 @@ public:
             swapChain_ = nullptr;
             queue_ = nullptr;
             presentThread_ = 0;
+            previousPresentThread_ = 0;
             watchRegistered_ = false;
             destructionCookie_ = 0;
             presentCaptureCommitted_ = false;
@@ -349,6 +357,7 @@ private:
     const void* queue_ = nullptr;
     // The Present thread recorded for this connection; 0 until the first note.
     uint32_t presentThread_ = 0;
+    uint32_t previousPresentThread_ = 0;  // a second thread presenting the same chain
     // Set once the recorded chain's destruction is observed; no reference is taken without it.
     bool watchRegistered_ = false;
     // The registration's handle, kept only while it can still be unregistered (see
@@ -367,10 +376,13 @@ struct SubmitInspectionInputs {
     bool deviceRemoved = false;        // g_DeviceRemoved
     bool insideOwnOverlayEcl = false;  // dx12_hook_s_insideCEOverlayECLDepth > 0
     bool insidePostSlOverlayEcl = false;
-    // The frame generation runtime's own route already captures the final output
-    // before the overlay draws: no-callback FSR, Streamline PostSL, an FFX frame the
-    // topmost route owns, or a runtime-owned swapchain.
-    bool runtimeOwnsFinalOutput = false;
+    // The frame generation runtime's own batch already captured the final output before
+    // any overlay drew: no-callback FSR composition, an FFX frame the topmost route owns.
+    // A route that captures the final output at CE's Present site instead - Streamline
+    // and DLSS frame generation, a runtime-owned swapchain (FSR with a present callback,
+    // XeFG) - is not this: there the overlay draws first, and the clean copy taken here
+    // is held for that site's capture to adopt (DX12CaptureHandoff::kHoldForPresentSite).
+    bool runtimeCapturedBeforeOverlays = false;
     // Present-site GPU safety holds: CE must keep backbuffer work off this swapchain
     // (pending focus-loss fence, occluded/minimized/device-lost hold), or the overlay
     // itself must not submit separate GPU work on it.
@@ -400,7 +412,7 @@ constexpr bool ShouldInspectSubmitForPreThirdPartyCapture(const SubmitInspection
         return false;
     if (in.insideOwnOverlayEcl || in.insidePostSlOverlayEcl)
         return false;
-    if (in.runtimeOwnsFinalOutput || in.gpuWorkHeldForFocusLoss || in.separateGpuWorkBlocked)
+    if (in.runtimeCapturedBeforeOverlays || in.gpuWorkHeldForFocusLoss || in.separateGpuWorkBlocked)
         return false;
     // One injection order only, and only while this Present's decision is still open.
     if (!in.belowForeignPresentChain || in.inWrapperPresent || in.presentCaptureCommitted)

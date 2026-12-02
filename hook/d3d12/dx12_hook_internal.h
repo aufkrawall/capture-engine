@@ -616,40 +616,7 @@ ce::post_process_route::PassResult SharpenDX12PresentedFrame(IDXGISwapChain* pSw
                                                              bool hasBackBufferIndex, UINT backBufferIndex);
 void ReleaseDX12SharpenResources(bool releaseObjects = true);
 
-// kHoldForOwnOverlay: the copy is withheld from the recording until DX12_ReleaseHeldCapture, so CE's own overlay
-// can be drawn onto it first (a clean pre-third-party copy precedes CE's overlay pass; dx12_pre_third_party_capture).
-enum class DX12CaptureHandoff : uint8_t { kPublish, kHoldForOwnOverlay };
-bool PublishDX12CapturedFrame(IDXGISwapChain* pSwapChain, SharedMemoryLayout* shm,
-                             ID3D12CommandQueue* captureQueue, bool hasCurrentBackBufferIdx,
-                             UINT currentBackBufferIdx, const FrameCaptureMetadata* metadata = nullptr,
-                             ExecuteCommandListsPtr executeCommandLists = nullptr, bool embeddedCopy = false,
-                             DX12CaptureHandoff handoff = DX12CaptureHandoff::kPublish);
-// A held copy as a render target for a command list submitted to `queue` next, for `swapChain`'s overlay pass: the
-// copy's own queue and chain only, so the draw is ordered after the copy. Valid until DX12_ReleaseHeldCapture.
-struct DX12HeldCaptureTarget {
-    ID3D12Resource* texture = nullptr;  // COMMON between submissions (simultaneous-access texture)
-    D3D12_CPU_DESCRIPTOR_HANDLE rtv{};
-};
-// Every held copy - the recording's and a screenshot's - the overlay pass of `queue`/`swapChain` draws onto; the
-// number written to `targets`.
-uint32_t DX12_HeldCaptureOverlayTargets(ID3D12CommandQueue* queue, IDXGISwapChain* swapChain,
-                                        DX12HeldCaptureTarget* targets, uint32_t capacity);
-// CE's overlay was recorded onto the held copies, in a list submitted to their queue before the release.
-void DX12_NoteHeldCaptureOverlayRecorded();
-// Hands the held copies over - the recording's to the ring, a screenshot's to its readback - after the list that
-// drew CE's overlay onto them was submitted, or as copied, naming why CE's overlay is missing. A no-op when nothing
-// is held.
-void DX12_ReleaseHeldCapture(const char* reasonWithoutOverlay);
-
-// A screenshot taken before a third-party overlay drew, held for CE's own overlay (dx12_held_screenshot.cpp): the
-// back buffer is copied on `queue` now and read back after this Present's overlay list. False leaves the request
-// to the caller's own screenshot.
-bool DX12_HoldScreenshotForOwnOverlay(IDXGISwapChain* swapChain, SharedMemoryLayout* shm, uint64_t requestId,
-                                      ID3D12CommandQueue* queue, ExecuteCommandListsPtr executeCommandLists);
-bool DX12_HeldScreenshotOverlayTarget(ID3D12CommandQueue* queue, IDXGISwapChain* swapChain,
-                                      DX12HeldCaptureTarget* target);
-void DX12_NoteHeldScreenshotOverlayRecorded();
-void DX12_ReleaseHeldScreenshot(const char* reasonWithoutOverlay);
+#include "dx12_held_capture.h"  // PublishDX12CapturedFrame and the clean copies held for CE's overlay
 
 const char* DX12WaitResultName(DWORD waitResult);
 bool CanUseFSRFGHeuristics(const char** blockedReason = nullptr);

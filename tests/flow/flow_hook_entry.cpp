@@ -697,6 +697,12 @@ extern "C" __declspec(dllexport) unsigned CEFlow_PresentHookState() {
     return (views.presentEntryTrampoline ? 1u : 0u) | (views.present1EntryTrampoline ? 2u : 0u) |
            (views.presentDeepBody ? 4u : 0u) | (views.present1DeepBody ? 8u : 0u);
 }
+// DXGI's own Present entry, the one CE reserves for third-party overlays: what an overlay like RTSS patches, whichever
+// proxy (Streamline, FidelityFX, XeFG) presents through it.
+extern "C" __declspec(dllexport) void* CEFlow_PresentEntryAddress() {
+    return DXGIShared::dxgi_shared_s_presentEntryAddress;
+}
+
 extern "C" __declspec(dllexport) bool CEFlow_WritePresentEntry(
     void* target, const void* expected, const void* replacement, size_t size) {
     if (!target || !expected || !replacement || size != 14 ||

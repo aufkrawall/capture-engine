@@ -116,6 +116,17 @@ void STDMETHODCALLTYPE DetourExecuteCommandLists(ID3D12CommandQueue* pThis, UINT
         }
         ce::pacing_trace::Record(ce::pacing_trace::Kind::Submit, 0, pThis,
             reinterpret_cast<uintptr_t>(NumCommandLists && ppCommandLists ? ppCommandLists[0] : nullptr), NumCommandLists);
+        // A third-party overlay drawing on the runtime's output (RTSS above FSR's present) still has to find the
+        // clean frame first while its exclusion is configured; otherwise this stays one relaxed load.
+        if (ce::dx12_pre_third_party_capture::ExclusionConfigured()) {
+            if (ExecuteCommandListsPtr eclOriginal = GetOriginalExecuteCommandLists(pThis)) {
+                ce::dx12_pre_third_party_capture::MaybeCaptureBeforeThirdPartyOverlayECL(
+                    pThis, NumCommandLists, ppCommandLists, eclOriginal, CE_RETURN_ADDRESS(), false);
+            }
+            // The runtime's own submissions on its presenter thread are what that thread presents next.
+            if (!ce::overlay_compat::IsThirdPartyOverlayCallerForCaptureExclusion(CE_RETURN_ADDRESS()))
+                ce::dx12_pre_third_party_capture::NoteFrameSubmissionOnThisThread();
+        }
         ce::dx12_ecl_forward::TransparentNativeFSRCallback(pThis, NumCommandLists, ppCommandLists);
         ce::pacing_trace::Record(ce::pacing_trace::Kind::Submit, 0, pThis,
             reinterpret_cast<uintptr_t>(NumCommandLists && ppCommandLists ? ppCommandLists[0] : nullptr), NumCommandLists, 0, 2);
@@ -543,6 +554,8 @@ void STDMETHODCALLTYPE DetourExecuteCommandLists(ID3D12CommandQueue* pThis, UINT
             }
         }
     }
+    if (!callerFromThirdPartyOverlay)
+        ce::dx12_pre_third_party_capture::NoteFrameSubmissionOnThisThread();
     if ((!classificationQueue || pThis == classificationQueue) && !callerFromThirdPartyOverlay) {
         // NOLINTNEXTLINE(bugprone-narrowing-conversions) - intentional narrowing; value is range-bounded by the surrounding API/geometry contract
         dx12_hook_g_CommandListsExecutedThisFrame.fetch_add(NumCommandLists, std::memory_order_relaxed);

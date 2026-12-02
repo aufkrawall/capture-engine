@@ -25,6 +25,7 @@
 #include "tests/flow/fakes/fake_clock.h"
 #include "tests/flow/fakes/fake_dxgi_forwarders.h"
 #include "tests/flow/fakes/fake_runtime_log.h"
+#include "tests/flow/fakes/present_queue_tag.h"
 
 namespace ce::flow::fake {
 namespace {
@@ -338,6 +339,7 @@ Result CreateNative(FakeContext* context, HWND window, const DXGI_SWAP_CHAIN_DES
         return -6;
     ComPtr<IDXGISwapChain4> native4;
     native.As(&native4);
+    TagPresentQueue(native4.Get(), context->presentQueue.Get());
     context->proxy = new XeFGProxySwapChain(native4.Get(), context->presentQueue.Get(), gameQueue, &context->settings,
                                             &context->settingsMutex);
     // Binds the native buffers to the module's queue and makes the proxy's buffers over them.

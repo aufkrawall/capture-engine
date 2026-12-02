@@ -243,6 +243,27 @@ TEST(PresentThreadTrackingTest, ThePresentThreadIsRecordedForTheConnection) {
     EXPECT_FALSE(state.MatchesPresentingThread(0));
 }
 
+// XeFG presents the application's frames from the application's thread and the generated ones from its presenter
+// thread, alternately, on one chain: the overlay draws inside either Present (FlowThirdPartyCaptureFG.XeFG*). Only
+// the last two presenting threads count, and a new chain starts over.
+TEST(PresentThreadTrackingTest, AChainPresentedFromTwoThreadsMatchesBoth) {
+    constexpr uint32_t kPresenterThreadId = 0x2222;
+    FakeSwapChain swapChain;
+    TrackingState state;
+    state.NoteActiveSwapChain(&swapChain, &g_queue, kPresentThreadId);
+    state.NoteActiveSwapChain(&swapChain, &g_queue, kPresenterThreadId);
+    EXPECT_TRUE(state.MatchesPresentingThread(kPresentThreadId));
+    EXPECT_TRUE(state.MatchesPresentingThread(kPresenterThreadId));
+    EXPECT_FALSE(state.MatchesPresentingThread(kOverlayRenderThreadId));
+    state.NoteActiveSwapChain(&swapChain, &g_queue, kPresentThreadId);
+    EXPECT_TRUE(state.MatchesPresentingThread(kPresenterThreadId)) << "alternating keeps both";
+
+    FakeSwapChain other;
+    state.NoteActiveSwapChain(&other, &g_queue, kPresenterThreadId);
+    EXPECT_TRUE(state.MatchesPresentingThread(kPresenterThreadId));
+    EXPECT_FALSE(state.MatchesPresentingThread(kPresentThreadId)) << "the previous chain's thread is not this one's";
+}
+
 TEST(PresentThreadTrackingTest, AnUnrecordedPresentThreadNeverMatches) {
     // The event-command-list detour reaches this state before any Present recorded it: nothing may
     // match, because an unknown Present thread must never widen the present-time window.
@@ -450,10 +471,11 @@ TEST(SubmitInspectionGateTest, EveryUnsafeWindowRefusesTheTrigger) {
     input = ready;
     input.insidePostSlOverlayEcl = true;
     EXPECT_FALSE(ShouldInspectSubmitForPreThirdPartyCapture(input));
-    // FSR without a callback, an FFX frame the topmost route owns, Streamline's PostSL route and a
-    // runtime-owned swapchain already copied the final output.
+    // FSR without a callback and an FFX frame the topmost route owns already copied the final output
+    // inside the runtime's own batch. (Streamline, DLSS FG, FSR with a callback and XeFG capture at
+    // CE's Present site, after the overlay: those hold the clean copy for it instead.)
     input = ready;
-    input.runtimeOwnsFinalOutput = true;
+    input.runtimeCapturedBeforeOverlays = true;
     EXPECT_FALSE(ShouldInspectSubmitForPreThirdPartyCapture(input));
     // The Present site's focus-loss hold and the swapchain's separate-GPU-work latch keep the
     // back buffer untouched, and they keep it untouched for an overlay's submission too.
@@ -472,7 +494,16 @@ TEST(SubmitInspectionGateTest, EveryUnsafeWindowRefusesTheTrigger) {
 TEST(PreThirdPartyCaptureWiringTest, TheEclDetourAsksBeforeForwardingTheOverlaySubmission) {
     const std::string ecl = ReadHookSource("dx12_hook_ecl.cpp");
     ASSERT_FALSE(ecl.empty());
-    const size_t ask = ecl.find("MaybeCaptureBeforeThirdPartyOverlayECL(");
+    // FSR with a present callback forwards every submission transparently: it asks there first, while the
+    // exclusion is configured (FlowThirdPartyCaptureFG.FSRWithAPresentCallback*).
+    const size_t transparent = ecl.find("if (ce::dx12_pre_third_party_capture::ExclusionConfigured()) {");
+    ASSERT_NE(transparent, std::string::npos);
+    const size_t transparentAsk = ecl.find("MaybeCaptureBeforeThirdPartyOverlayECL(", transparent);
+    const size_t transparentForward = ecl.find("ce::dx12_ecl_forward::TransparentNativeFSRCallback(pThis", transparent);
+    ASSERT_NE(transparentAsk, std::string::npos);
+    ASSERT_NE(transparentForward, std::string::npos);
+    EXPECT_LT(transparentAsk, transparentForward);
+    const size_t ask = ecl.find("MaybeCaptureBeforeThirdPartyOverlayECL(", transparentForward);
     ASSERT_NE(ask, std::string::npos);
     // It must carry the detour's own return address and what the detour already proved about the
     // caller, and it must run before the forward whose submission draws the overlay.
@@ -545,10 +576,15 @@ TEST(PreThirdPartyCaptureWiringTest, TheGateAsksForTheBelowChainPresentWindowAnd
     // Present-time facts: the game's frame is already submitted and this is the presenting thread.
     EXPECT_NE(source.find("dx12_hook_g_CommandListsExecutedThisFrame.load(std::memory_order_relaxed) > 0"),
               std::string::npos);
+    // A frame generation runtime's presenter thread submits and presents its own outputs.
+    EXPECT_NE(source.find("t_submissionsSincePresent > 0;"), std::string::npos);
     EXPECT_NE(source.find("inputs.onPresentThread = g_tracking.MatchesPresentingThread(GetCurrentThreadId());"),
               std::string::npos);
-    // Present-site GPU safety holds and the runtime-owned final-output routes.
-    EXPECT_NE(source.find("ShouldSkipSeparateOverlayGpuWorkForCurrentSwapchain(nullptr)"), std::string::npos);
+    // Present-site GPU safety holds and the runtime-owned final-output routes. The overlay's own
+    // separate-work latch decides which route draws CE's overlay, not whether a capture copy may run.
+    EXPECT_NE(source.find("inputs.separateGpuWorkBlocked = ShouldQuiesceCESideEffectsForProtectedOfficialFFXStartup();"),
+              std::string::npos);
+    EXPECT_EQ(source.find("ShouldSkipSeparateOverlayGpuWorkForCurrentSwapchain("), std::string::npos);
     EXPECT_NE(source.find("g_FocusLossBackbufferWorkHeld.load(std::memory_order_relaxed)"), std::string::npos);
     EXPECT_NE(source.find("DX12_ShouldUseStreamlineFinalOutputCapture()"), std::string::npos);
     EXPECT_NE(source.find("DX12_IsNativeFSRInternalNoCallbackCompositionActive()"), std::string::npos);
@@ -662,7 +698,9 @@ TEST(PreThirdPartyCaptureWiringTest, TheGateFailsClosedOnAnUnknownPresentThread)
               std::string::npos);
     const std::string tracking = ReadHookSource("dx12_pre_third_party_capture_tracking.h");
     ASSERT_FALSE(tracking.empty());
-    EXPECT_NE(tracking.find("return currentThreadId != 0 && presentThread_ != 0 && currentThreadId == presentThread_;"),
+    EXPECT_NE(tracking.find("return currentThreadId != 0 && ((presentThread_ != 0 && currentThreadId == presentThread_) ||"),
+              std::string::npos);
+    EXPECT_NE(tracking.find("(previousPresentThread_ != 0 && currentThreadId == previousPresentThread_));"),
               std::string::npos);
 }
 
@@ -671,8 +709,9 @@ TEST(PreThirdPartyCaptureWiringTest, BothCleanCopiesWaitForCEsOverlayAndOnlyAFai
     ASSERT_FALSE(source.empty());
     // A recorded clean copy waits for CE's overlay pass (FlowThirdPartyCapture.CEsOwnOverlay*): with
     // capture_include_overlay it is taken held, never published bare (20261202_092925).
-    EXPECT_NE(source.find("ShouldHoldCleanFrameForOwnOverlay(cfg.showOverlay, cfg.captureIncludeOverlay)"),
-              std::string::npos);
+    const size_t videoHold = source.find("? DX12CaptureHandoff::kHoldForOwnOverlay");
+    ASSERT_NE(videoHold, std::string::npos);
+    EXPECT_NE(source.rfind("cfg.captureIncludeOverlay)", videoHold), std::string::npos);
     EXPECT_EQ(source.find("capture_include_overlay is not applied"), std::string::npos);
     // So does a screenshot's, in a render-target copy read back after the overlay pass
     // (FlowThirdPartyCapture.AScreenshot*); only a hold that failed takes the bare readback.

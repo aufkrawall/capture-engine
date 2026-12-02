@@ -281,6 +281,10 @@ bool RenderOverlayViaFFXPresentCallback(const ce::ffx_api::CallbackDescFrameGene
 
     const D3D12_RESOURCE_STATES outputState = GetDX12StateFromFFXResourceState(desc->outputSwapChainBuffer.state);
     const bool renderedOutput = renderOverlayToResource(outputResource, outputState, "output");
+    // The runtime presents this output next on this thread: a clean copy a third-party overlay's draw triggers
+    // there already carries CE's overlay.
+    if (renderedOutput)
+        ce::dx12_pre_third_party_capture::NoteOwnOverlayOnNextPresentedFrame();
     if (!renderedOutput) {
         return false;
     }

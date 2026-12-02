@@ -20,6 +20,7 @@
 #include <thread>
 #include <vector>
 
+#include "tests/flow/fakes/present_queue_tag.h"
 #include "tests/flow/fakes/streamline/nested_output_probe.h"
 #include "tests/flow/fakes/streamline/plugin_chain_refs.h"
 
@@ -590,6 +591,7 @@ HRESULT CreateNestedSwapChainForHwnd(IDXGIFactory2* factory, ID3D12CommandQueue*
         real.Get(), ownQueue.Get());
     if (FAILED(hr))
         return hr;
+    TagPresentQueue(real.Get(), ownQueue.Get());
     ComPtr<IDXGISwapChain4> real4;
     real.As(&real4);
     using WrapPresentation = void (*)(IDXGISwapChain4*, ID3D12CommandQueue*, IDXGISwapChain4**, ID3D12CommandQueue**);
@@ -660,6 +662,7 @@ HRESULT CreateProxySwapChainForHwnd(IDXGIFactory2* realFactory, IUnknown* queue,
         realDesc.BufferCount);
     if (FAILED(hr))
         return hr;
+    TagPresentQueue(real.Get(), presentQueue.Get());
     ComPtr<IDXGISwapChain4> real4;
     real.As(&real4);
     *swapchain = new DLSSGProxySwapChain(real4.Get(), presentQueue.Get(), gameQueue.Get(), desc->BufferCount);

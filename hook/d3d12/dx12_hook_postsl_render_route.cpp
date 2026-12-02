@@ -578,7 +578,11 @@ if (willRender) {
         dx12_hook_s_descFreeCmdList = list;
         dx12_hook_s_descFreeRtv = dx12_hook_g_State.offscreenRtvHeap->GetCPUDescriptorHandleForHeapStart();
         SyncSecondaryDx12OverlayColorState(dx12_hook_g_State.format);
-        dx12_hook_g_NativeOverlayAdapter.RenderOverlay(dx12_hook_g_State.cachedWidth, dx12_hook_g_State.cachedHeight, graphOutput);
+        // A clean copy held before a third-party overlay drew on Streamline's output gets these draws too.
+        if (DX12_RenderOverlayOntoHeldCopies(dx12_hook_g_NativeOverlayAdapter, list, scQueue ? scQueue : queue,
+                                             pSwapChain, dx12_hook_g_State.cachedWidth, dx12_hook_g_State.cachedHeight,
+                                             graphOutput))
+            DX12_NoteHeldCaptureOverlayRecorded();
         dx12_hook_s_descFreeCmdList = nullptr;
 
         D3D12_RESOURCE_BARRIER toCopySource = {};
@@ -628,7 +632,11 @@ if (willRender) {
         dx12_hook_s_descFreeCmdList = list;
         dx12_hook_s_descFreeRtv = rtvHandle;
         SyncSecondaryDx12OverlayColorState(dx12_hook_g_State.format);
-        dx12_hook_g_NativeOverlayAdapter.RenderOverlay(dx12_hook_g_State.cachedWidth, dx12_hook_g_State.cachedHeight, graphOutput);
+        // A clean copy held before a third-party overlay drew on Streamline's output gets these draws too.
+        if (DX12_RenderOverlayOntoHeldCopies(dx12_hook_g_NativeOverlayAdapter, list, scQueue ? scQueue : queue,
+                                             pSwapChain, dx12_hook_g_State.cachedWidth, dx12_hook_g_State.cachedHeight,
+                                             graphOutput))
+            DX12_NoteHeldCaptureOverlayRecorded();
         dx12_hook_s_descFreeCmdList = nullptr;
     }
     rendered = true;

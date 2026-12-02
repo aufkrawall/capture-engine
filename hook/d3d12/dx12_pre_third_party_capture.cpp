@@ -285,7 +285,22 @@ void LogPreThirdPartyCapture(const char* what, IDXGISwapChain* swapChain, ID3D12
 
 }  // namespace
 
+namespace {
+thread_local uint32_t t_submissionsSincePresent = 0;
+thread_local bool t_ownOverlayOnNextPresent = false;
+}  // namespace
+
+void NoteFrameSubmissionOnThisThread() {
+    ++t_submissionsSincePresent;
+}
+
+void NoteOwnOverlayOnNextPresentedFrame() {
+    t_ownOverlayOnNextPresent = true;
+}
+
 void NoteActiveSwapChain(IDXGISwapChain* swapChain, ID3D12CommandQueue* queue) {
+    t_submissionsSincePresent = 0;
+    t_ownOverlayOnNextPresent = false;
     if (!swapChain || !queue)
         return;
     // The Present thread is recorded here, unconditionally and on every Present: the trigger compares
@@ -297,6 +312,10 @@ void NoteActiveSwapChain(IDXGISwapChain* swapChain, ID3D12CommandQueue* queue) {
     if (g_tracking.NoteActiveSwapChain(swapChain, queue, GetCurrentThreadId())) {
         WatchActiveSwapChainDestruction(swapChain);
     }
+}
+
+bool ExclusionConfigured() {
+    return g_ExclusionConfigured.load(std::memory_order_relaxed);
 }
 
 void NoteExclusionConfigured(bool exclusionRequested) {
@@ -441,22 +460,23 @@ void MaybeCaptureBeforeThirdPartyOverlayECL(ID3D12CommandQueue* queue, UINT numL
     if (!demand.AnyNeeded())
         return;
 
-    // Frame generation runtimes that own the final output capture it themselves,
-    // in the same present call but before any overlay draws (no-callback FSR, an FFX
-    // frame the topmost route owns, Streamline's PostSL route, a runtime-owned
-    // swapchain). Capturing again here would duplicate their work in an order their
-    // pacing depends on.
-    const bool runtimeOwnsFinalOutput = DX12_IsNativeFSRInternalNoCallbackCompositionActive() ||
-                                       DX12_IsFFXComposingFrameOwnedByTopmost() ||
-                                       DX12_ShouldUseStreamlineFinalOutputCapture() ||
-                                       g_PostSLLifecycle.RouteActive() || dx12_hook_g_FGRuntimeOwnsSwapchain;
+    // A frame generation runtime that captures the final output inside its own batch, before any
+    // overlay drew (no-callback FSR composition, an FFX frame the topmost route owns), already has the
+    // clean frame: copying again here would duplicate its work in an order its pacing depends on.
+    const bool runtimeCapturedBeforeOverlays =
+        DX12_IsNativeFSRInternalNoCallbackCompositionActive() || DX12_IsFFXComposingFrameOwnedByTopmost();
+    // Streamline's final output (DLSS frame generation, on or off) is captured at CE's Present site, below
+    // this overlay, with the output's own timing: the clean copy is held for that capture to adopt.
+    // FSR with a present callback and XeFG capture there without such timing, as a plain chain does.
+    const bool presentSiteCapturesFinalOutput =
+        DX12_ShouldUseStreamlineFinalOutputCapture() || g_PostSLLifecycle.RouteActive();
     ce::dx12_pre_third_party_capture::SubmitInspectionInputs inputs;
     inputs.demandNeeded = demand.AnyNeeded();
     inputs.shuttingDown = HookIsShuttingDown();
     inputs.deviceRemoved = dx12_hook_g_DeviceRemoved.load(std::memory_order_relaxed);
     inputs.insideOwnOverlayEcl = dx12_hook_s_insideCEOverlayECLDepth > 0 || g_insidePreThirdPartyCaptureDepth > 0;
     inputs.insidePostSlOverlayEcl = dx12_hook_s_insidePostSLOverlayECL;
-    inputs.runtimeOwnsFinalOutput = runtimeOwnsFinalOutput;
+    inputs.runtimeCapturedBeforeOverlays = runtimeCapturedBeforeOverlays;
     // The Present site's own GPU holds apply here unchanged: the sharpen pass, the
     // capture copy and the screenshot all touch the same back buffer CE keeps off the
     // swapchain while the focus-loss hold is up.
@@ -475,14 +495,17 @@ void MaybeCaptureBeforeThirdPartyOverlayECL(ID3D12CommandQueue* queue, UINT numL
     // a thread, never match, so a third-party overlay's own render thread can never fire a mid-frame
     // transition on a back buffer that is not in its PRESENT state.
     inputs.onPresentThread = g_tracking.MatchesPresentingThread(GetCurrentThreadId());
-    inputs.gameFrameSubmitted = dx12_hook_g_CommandListsExecutedThisFrame.load(std::memory_order_relaxed) > 0;
+    inputs.gameFrameSubmitted = dx12_hook_g_CommandListsExecutedThisFrame.load(std::memory_order_relaxed) > 0 ||
+                                t_submissionsSincePresent > 0;
     inputs.presentCaptureCommitted = g_tracking.PresentCaptureCommitted();
     inputs.activeOutputMatchesQueue = g_tracking.IsActiveOutputQueue(queue);
     if (!ShouldInspectSubmitForPreThirdPartyCapture(inputs))
         return;
-    // Last, and only once every cheap gate passed: the swapchain's own separate-GPU-work
-    // latch, which the overlay draw chain consults before it queues anything.
-    inputs.separateGpuWorkBlocked = ShouldSkipSeparateOverlayGpuWorkForCurrentSwapchain(nullptr);
+    // Last, and only once every cheap gate passed: a protected official FFX startup keeps every CE side
+    // effect off the queues. The overlay's own separate-work latch is not consulted - it decides which
+    // route draws CE's overlay (a native FSR present callback owns it, say), not whether a capture copy
+    // may run, and the Present site's capture copies on such a chain too.
+    inputs.separateGpuWorkBlocked = ShouldQuiesceCESideEffectsForProtectedOfficialFFXStartup();
     if (!ShouldInspectSubmitForPreThirdPartyCapture(inputs))
         return;
 
@@ -535,7 +558,17 @@ void MaybeCaptureBeforeThirdPartyOverlayECL(ID3D12CommandQueue* queue, UINT numL
         }
     }
 
-    if (plan.triggerVideoCapture) {
+    if (plan.triggerVideoCapture && presentSiteCapturesFinalOutput) {
+        // The final-output plan at the Present site decides whether this output is recorded and when it
+        // was shown; it adopts this copy instead of copying the back buffer the overlay drew onto. The
+        // frame is not marked captured, so that site still runs.
+        ce::present_release_forecast::ScopedPreLimiterCapture preLimiterCapture;
+        const bool ownOverlayPending = !t_ownOverlayOnNextPresent && ce::third_party_capture::ShouldHoldCleanFrameForOwnOverlay(
+                                                                         cfg.showOverlay, cfg.captureIncludeOverlay);
+        PublishDX12CapturedFrame(swapChain, shm, queue, false, 0, nullptr, originalEcl, false,
+                                 ownOverlayPending ? DX12CaptureHandoff::kHoldForPresentSiteAndOwnOverlay
+                                                   : DX12CaptureHandoff::kHoldForPresentSite);
+    } else if (plan.triggerVideoCapture) {
         // One cadence decision per frame: when this call takes it, the Present site
         // sees the frame already captured and does not ask again. A skipped cadence
         // still marks the frame captured - the Present site must not copy the
@@ -548,8 +581,12 @@ void MaybeCaptureBeforeThirdPartyOverlayECL(ID3D12CommandQueue* queue, UINT numL
             ce::present_release_forecast::ScopedPreLimiterCapture preLimiterCapture;
             // CE's own overlay composites after this copy, in this Present's overlay pass below the
             // chain: with capture_include_overlay the copy waits there to be drawn onto as well.
+            // A present-callback route that composited CE's overlay before the runtime presents left it in this
+            // copy already.
             const DX12CaptureHandoff handoff =
-                ce::third_party_capture::ShouldHoldCleanFrameForOwnOverlay(cfg.showOverlay, cfg.captureIncludeOverlay)
+                !t_ownOverlayOnNextPresent &&
+                        ce::third_party_capture::ShouldHoldCleanFrameForOwnOverlay(cfg.showOverlay,
+                                                                                   cfg.captureIncludeOverlay)
                     ? DX12CaptureHandoff::kHoldForOwnOverlay
                     : DX12CaptureHandoff::kPublish;
             captured = PublishDX12CapturedFrame(swapChain, shm, queue, false, 0, nullptr, originalEcl, false, handoff);
