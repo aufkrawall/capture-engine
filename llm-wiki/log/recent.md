@@ -1,5 +1,24 @@
 # llm-wiki Log
 
+### 2026-12-03 - CE's overlay gone after RTSS injected into a running D3D12 game
+
+- Evidence: Strange Brigade DX12 + Steam on 0.1.7577 (`20261203_000959`), RTSS loaded at 00:11:03. From then on
+  `[OVERLAY VISIBILITY] INTERRUPTED/UNPROVEN ... gate=zero-ecl-skip`, `FG-composed inheritance refused` (2000+), and
+  ~22k `Ignoring command-list count from third-party overlay caller RTSSHooks64.dll` on the game's queue - from the
+  game's render thread and a worker thread on a second queue, i.e. the game's own submissions. The queue slot still held
+  D3D12Core's method with CE's inline patch intact (`liveEntry=...9820`, `overlay-owned`).
+- Root cause: RTSS (Detours-style, follows entry jumps) hooks the code behind CE's entry patch, so CE's detour sees RTSS
+  as the immediate caller of every submission. `IsOverlayOwnedEclSubmission` trusted "overlay caller + CE owns the
+  entry" as proof of the overlay's own work; the frame count stayed 0 and `ShouldSkipProcessFrameForZeroECLPresent`
+  skipped every Present. Checking CE's own code bytes would not work: RTSS also restore-calls-repatches some hooks.
+- dafeec80: `ApplicationCommandListCache` (lock-free direct-mapped, 4096 slots, in `TrackingState`) remembers lists
+  created by non-overlay callers; a batch holding one is the application's forward (`batchHoldsApplicationList`), for
+  the ECL count and the third-party capture trigger. Not cleared by `ClearAll` (a resize keeps the game's lists).
+  `FlowThirdPartyCapture.AnOverlayForwardingTheGamesSubmissions...` (stand-in `CEFakeOverlay_ForwardExecuteCommandLists`,
+  `FlowGame::SubmitThrough`): CE drew 0/24 before, 24/24 after. ReShade's queue proxy had the same misreading on the
+  game's first submissions: `AStartupOverlayModuleDoesNotDelayTheFirstDrawOnTheGamesSwapchain` now expects a draw on
+  the first Present.
+
 ### 2026-12-03 - Excluded D3D12 recording lost two thirds of its frames at 190 fps (cadence asked twice)
 
 - Evidence: Strange Brigade DX12 + RTSS + Steam on 0.1.7576 (`20261202_152459`). Recording 1 (exclusion active): game

@@ -263,20 +263,29 @@ TEST(FlowQueueDispatch, AnOverlaysOwnSubmissionThroughAnInlineHookedQueueIsNotTh
     EXPECT_EQ(inlineOwned(reinterpret_cast<const void*>(overlaySubmit)), nullptr)
         << "a method CE never inline-hooked is not CE's entry";
 
+    using CreateOwnListFn = HRESULT (*)(ID3D12Device*, ID3D12CommandAllocator*, ID3D12GraphicsCommandList**);
+    const auto createOwnList = reinterpret_cast<CreateOwnListFn>(GetProcAddress(overlay, "CEFakeOverlay_CreateOwnList"));
+    ASSERT_NE(createOwnList, nullptr);
     ComPtr<ID3D12CommandAllocator> allocator;
+    ComPtr<ID3D12GraphicsCommandList> overlayList;
     ComPtr<ID3D12GraphicsCommandList> list;
     ASSERT_EQ(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator)), S_OK);
+    ASSERT_EQ(createOwnList(device.Get(), allocator.Get(), &overlayList), S_OK);
+    ASSERT_EQ(overlayList->Close(), S_OK);
     ASSERT_EQ(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator.Get(), nullptr,
                                         IID_PPV_ARGS(&list)),
               S_OK);
     ASSERT_EQ(list->Close(), S_OK);
 
     const int before = gameLists();
-    overlaySubmit(native.Get(), list.Get());
+    overlaySubmit(native.Get(), overlayList.Get());
     EXPECT_EQ(gameLists(), before) << "the overlay's own submission must not count as the game's frame work";
     ID3D12CommandList* lists[] = {list.Get()};
     native->ExecuteCommandLists(1, lists);
     EXPECT_EQ(gameLists(), before + 1) << "the game's submission through the same entry still counts";
+    // An overlay hooked behind CE's entry forwards the game's own list (RTSS injected late, 20261203_000959).
+    overlaySubmit(native.Get(), list.Get());
+    EXPECT_EQ(gameLists(), before + 2) << "the game's list forwarded by the overlay is still the game's work";
 
     ComPtr<ID3D12Fence> fence;
     ASSERT_EQ(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence)), S_OK);
