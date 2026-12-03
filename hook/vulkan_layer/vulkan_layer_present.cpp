@@ -77,7 +77,7 @@ VKAPI_ATTR VkResult VKAPI_CALL Capture_vkQueuePresentKHR(VkQueue queue, const Vk
         if (runtimeEligible) {
             InitializeOverlay(sd->device, sd->swapchain, sd->format, sd->colorSpace, sd->extent, sd->imageUsage,
                               sd->imageCount, sd->images.data(), sd->window);
-            LayerLog("[InjectLifecycle] Late-initialized Vulkan swapchain %p", sd->swapchain);
+            LayerLog("[InjectLifecycle] Late-initialized Vulkan swapchain 0x%llx", LayerLogHandle(sd->swapchain));
         }
     }
 

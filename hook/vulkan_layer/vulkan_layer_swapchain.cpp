@@ -370,7 +370,8 @@ VKAPI_ATTR VkResult VKAPI_CALL Capture_vkCreateSwapchainKHR(VkDevice device,
     // CRITICAL: Clean up old swapchain resources before creating new one
     // This prevents fence/semaphore conflicts when the game recreates the swapchain
     if (pCreateInfo->oldSwapchain != VK_NULL_HANDLE) {
-        LayerLog("Vulkan Layer: Cleaning up old swapchain %p before recreation", pCreateInfo->oldSwapchain);
+        LayerLog("Vulkan Layer: Cleaning up old swapchain 0x%llx before recreation",
+                 LayerLogHandle(pCreateInfo->oldSwapchain));
         SwapchainData* oldSd = VulkanLayerState::Get().GetSwapchainData(pCreateInfo->oldSwapchain);
         if (oldSd) {
             ReleaseSharpenForSwapchain(oldSd->device, pCreateInfo->oldSwapchain);
@@ -428,7 +429,8 @@ VKAPI_ATTR VkResult VKAPI_CALL Capture_vkCreateSwapchainKHR(VkDevice device,
         // `count - surfaceCaps.minImageCount`, so a session that fails inside
         // vkAcquireNextImageKHR has to be able to prove from the log whether CE
         // asked the driver for a different count than the game did.
-        LayerLog("Vulkan Layer: Swapchain %p images=%u (game asked minImageCount=%u, CE requested %u)", *pSwapchain,
+        LayerLog("Vulkan Layer: Swapchain 0x%llx images=%u (game asked minImageCount=%u, CE requested %u)",
+                 LayerLogHandle(*pSwapchain),
                  count, pCreateInfo->minImageCount, pFinalCI->minImageCount);
 
         sd->window = VulkanLayerState::Get().GetSurfaceWindow(pCreateInfo->surface);
@@ -444,7 +446,8 @@ VKAPI_ATTR VkResult VKAPI_CALL Capture_vkCreateSwapchainKHR(VkDevice device,
                 "swapchain %ux%u",
                 sd->extent.width, sd->extent.height);
         } else if (activateNow) {
-            LayerLog("Vulkan Layer: Initializing overlay for swapchain %p, images=%d", *pSwapchain, count);
+            LayerLog("Vulkan Layer: Initializing overlay for swapchain 0x%llx, images=%d", LayerLogHandle(*pSwapchain),
+                     count);
             InitializeOverlay(device, *pSwapchain, sd->format, sd->colorSpace, sd->extent, sd->imageUsage, count,
                               sd->images.data(), sd->window);
             LayerLog(
@@ -588,9 +591,9 @@ void LogSwapchainInvalidationResult(const char* call, VkResult result, VkSwapcha
     const SwapchainData* sd = swapchain ? VulkanLayerState::Get().GetSwapchainData(swapchain) : nullptr;
     // The handle goes last: it is a 64-bit integer on 32-bit builds.
     LayerLog("Vulkan Layer: %s returned %s (%d) - the application is told to recreate the swapchain "
-             "(%ux%u, occurrence #%u) %p",
+             "(%ux%u, occurrence #%u) 0x%llx",
              call, name, static_cast<int>(result), sd ? sd->extent.width : 0u, sd ? sd->extent.height : 0u,
-             occurrence, swapchain);
+             occurrence, LayerLogHandle(swapchain));
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL Capture_vkAcquireNextImageKHR(VkDevice device, VkSwapchainKHR swapchain,

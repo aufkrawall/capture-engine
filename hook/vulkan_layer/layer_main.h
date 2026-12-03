@@ -14,8 +14,10 @@
 #include <vulkan/vulkan.h>
 #include <windows.h>
 #include <winver.h>
+#include <cstdint>
 #include <mutex>
 #include <string>
+#include <type_traits>
 
 #include "hook/runtime/dll_utils.h"
 #include "hook/runtime/ipc_client.h"
@@ -80,6 +82,16 @@ void LayerIPC_SetShmemDimensions(uint32_t width, uint32_t height, uint32_t forma
 
 // Logging
 void LayerLog(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
+// A Vulkan handle as a "0x%llx" LayerLog field. Non-dispatchable handles are 64-bit integers in a 32-bit process,
+// where passing one for %p shifts every later argument; dispatchable ones are pointers everywhere.
+template <typename Handle>
+inline unsigned long long LayerLogHandle(Handle handle) {
+    if constexpr (std::is_pointer_v<Handle>) {
+        return static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(handle));
+    } else {
+        return static_cast<unsigned long long>(handle);
+    }
+}
 // The layer connected to a host: vulkan_layer.log moves to that host's session directory.
 void LayerRebindLogFile();
 
