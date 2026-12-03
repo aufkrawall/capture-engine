@@ -203,6 +203,65 @@ TEST(Dx9PreThirdPartyCaptureTest, AConsumerThatIncludesCeOverlayRefusesASnapshot
     EXPECT_TRUE(retained.screenshotFromSnapshot);
 }
 
+TEST(Dx9PreThirdPartyCaptureTest, ASnapshotHeldForCeOverlayServesTheConsumersThatIncludeIt) {
+    // Held at the overlay's BeginScene: CE's overlay pass draws onto it before it is read.
+    const policy::PresentSourcePlan plan = policy::PlanPresentSource(
+        VideoAndScreenshotDemanded(), FreshFrame(), /*snapshotAvailable=*/true,
+        /*snapshotRetainsCeOverlay=*/false, false, false, /*captureIncludeOverlay=*/true,
+        /*screenshotIncludeOverlay=*/true, /*snapshotAwaitsCeOverlay=*/true);
+    EXPECT_TRUE(plan.videoFromSnapshot);
+    EXPECT_TRUE(plan.screenshotFromSnapshot);
+}
+
+policy::BeginSceneHoldInputs RecordingWithCeOverlayAhead() {
+    policy::BeginSceneHoldInputs in;
+    in.videoDue = true;
+    in.ceOverlayShown = true;
+    in.ceOverlayAlreadyDrawn = false;
+    in.videoIncludesCeOverlay = true;
+    in.screenshotIncludesCeOverlay = true;
+    return in;
+}
+
+TEST(Dx9PreThirdPartyCaptureTest, ARecordingThatIncludesCeOverlayHoldsTheCleanImageForIt) {
+    const policy::BeginSceneHoldPlan plan = policy::PlanBeginSceneHold(RecordingWithCeOverlayAhead());
+    EXPECT_TRUE(plan.video);
+    EXPECT_FALSE(plan.screenshot);
+
+    policy::BeginSceneHoldInputs in = RecordingWithCeOverlayAhead();
+    in.videoDue = false;
+    in.screenshotDue = true;
+    EXPECT_TRUE(policy::PlanBeginSceneHold(in).screenshot);
+    EXPECT_FALSE(policy::PlanBeginSceneHold(in).video);
+}
+
+TEST(Dx9PreThirdPartyCaptureTest, AConsumerThatExcludesCeOverlayCopiesAtTheBeginScene) {
+    policy::BeginSceneHoldInputs in = RecordingWithCeOverlayAhead();
+    in.screenshotDue = true;
+    in.videoIncludesCeOverlay = false;
+    const policy::BeginSceneHoldPlan plan = policy::PlanBeginSceneHold(in);
+    EXPECT_FALSE(plan.video);
+    EXPECT_TRUE(plan.screenshot);
+}
+
+TEST(Dx9PreThirdPartyCaptureTest, NothingIsHeldWhenCeOverlayIsAlreadyInTheImageOrHidden) {
+    policy::BeginSceneHoldInputs drawn = RecordingWithCeOverlayAhead();
+    drawn.screenshotDue = true;
+    drawn.ceOverlayAlreadyDrawn = true;
+    EXPECT_FALSE(policy::PlanBeginSceneHold(drawn).Any());
+
+    policy::BeginSceneHoldInputs hidden = RecordingWithCeOverlayAhead();
+    hidden.screenshotDue = true;
+    hidden.ceOverlayShown = false;
+    EXPECT_FALSE(policy::PlanBeginSceneHold(hidden).Any());
+}
+
+TEST(Dx9PreThirdPartyCaptureTest, AFrameTheCadenceSkippedIsNotHeld) {
+    policy::BeginSceneHoldInputs in = RecordingWithCeOverlayAhead();
+    in.videoDue = false;
+    EXPECT_FALSE(policy::PlanBeginSceneHold(in).Any());
+}
+
 TEST(Dx9PreThirdPartyCaptureTest, AFramesAlreadyCapturedVideoIsNotOfferedTheSnapshot) {
     capture::FrameCaptureState state = FreshFrame();
     state.preThirdPartyVideoCaptured = true;

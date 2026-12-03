@@ -514,33 +514,51 @@ void DX9Backend::Render(const std::vector<DrawVertex>& vertices, const std::vect
     SetOverlayState(device, states, vp, preserveAlpha, fontTexture, vertexBuffer, indexBuffer);
 
     // Draw with texture caching. Track the texture we just bound above.
-    bool lastUseTexture = true;
-    lastTexture = fontTexture;
     static int drawHrLogCount = 0;
-    for (const auto& cmd : commands) {
-        if (cmd.useTexture != lastUseTexture) {
-            SetStage0Mode(states, cmd.useTexture);
-            lastUseTexture = cmd.useTexture;
+    bool lastUseTexture = true;
+    auto drawCommands = [&]() {
+        for (const auto& cmd : commands) {
+            if (cmd.useTexture != lastUseTexture) {
+                SetStage0Mode(states, cmd.useTexture);
+                lastUseTexture = cmd.useTexture;
+            }
+
+            IDirect3DBaseTexture9* targetTex = cmd.useTexture ? fontTexture : nullptr;
+
+            if (targetTex != lastTexture) {
+                device->SetTexture(0, targetTex);
+                lastTexture = targetTex;
+            }
+
+            frameLayout.ForEachRun(cmd.indexOffset, cmd.indexCount, static_cast<uint32_t>(vertices.size()),
+                                   [&](uint32_t base, uint32_t firstVertex, uint32_t vertexCount, uint32_t firstIndex,
+                                       uint32_t indexCount) {
+                                       HRESULT drawHr = device->DrawIndexedPrimitive(
+                                           D3DPT_TRIANGLELIST, static_cast<INT>(base), firstVertex, vertexCount,
+                                           firstIndex, indexCount / 3);
+                                       if (drawHrLogCount < 4) {
+                                           HookLogImportant(
+                                               "[Overlay] DX9::Draw: hr=0x%08X base=%u verts=%u idxOff=%u idxCnt=%u "
+                                               "tex=%p",
+                                               (unsigned)drawHr, base, vertexCount, firstIndex, indexCount,
+                                               (void*)targetTex);
+                                           drawHrLogCount++;
+                                       }
+                                   });
         }
-
-        IDirect3DBaseTexture9* targetTex = cmd.useTexture ? fontTexture : nullptr;
-
-        if (targetTex != lastTexture) {
-            device->SetTexture(0, targetTex);
-            lastTexture = targetTex;
-        }
-
-        frameLayout.ForEachRun(
-            cmd.indexOffset, cmd.indexCount, static_cast<uint32_t>(vertices.size()),
-            [&](uint32_t base, uint32_t firstVertex, uint32_t vertexCount, uint32_t firstIndex, uint32_t indexCount) {
-                HRESULT drawHr = device->DrawIndexedPrimitive(D3DPT_TRIANGLELIST, static_cast<INT>(base), firstVertex,
-                                                              vertexCount, firstIndex, indexCount / 3);
-                if (drawHrLogCount < 4) {
-                    HookLogImportant("[Overlay] DX9::Draw: hr=0x%08X base=%u verts=%u idxOff=%u idxCnt=%u tex=%p",
-                                     (unsigned)drawHr, base, vertexCount, firstIndex, indexCount, (void*)targetTex);
-                    drawHrLogCount++;
-                }
-            });
+    };
+    lastTexture = fontTexture;
+    drawCommands();
+    // The clean copies that carry the overlay too (SetMirrorRenderTargets): the same geometry and state, one render
+    // target each. Switching the target resets the viewport, which is set again.
+    bool mirrored = false;
+    for (uint32_t i = 0; oldRT && i < mirrorTargets.count; ++i) {
+        auto* mirror = reinterpret_cast<IDirect3DSurface9*>(mirrorTargets.targets[i]);
+        if (FAILED(device->SetRenderTarget(0, mirror)))
+            continue;
+        mirrored = true;
+        device->SetViewport(&vp);
+        drawCommands();
     }
 
     if (weStartedScene) {
@@ -555,7 +573,7 @@ void DX9Backend::Render(const std::vector<DrawVertex>& vertices, const std::vect
     // Render target first: switching it resets the viewport and the scissor
     // rectangle, which are restored after it.
     if (oldRT) {
-        if (switchedRT) {
+        if (switchedRT || mirrored) {
             device->SetRenderTarget(0, oldRT);
         }
         oldRT->Release();

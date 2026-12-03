@@ -50,6 +50,11 @@ public:
     void SetPreserveAlpha(bool preserve) {
         preserveAlpha = preserve;
     }
+    // The clean copies that carry the overlay too: render-target surfaces of the back buffer's size, drawn with the
+    // same geometry and state right after the back buffer.
+    void SetMirrorRenderTargets(const MirrorTargets& targets) override {
+        mirrorTargets = targets;
+    }
 
 private:
     bool ResizeVertexBuffer(size_t requiredBytes);
@@ -63,6 +68,7 @@ private:
     IDirect3DStateBlock9* stateBlock = nullptr;
     bool pureDevice = false;
     bool preserveAlpha = false;
+    MirrorTargets mirrorTargets;
 
     size_t vertexBufferSize = 0;
     size_t indexBufferSize = 0;

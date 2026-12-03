@@ -108,7 +108,9 @@ constexpr bool ShouldSampleEndSceneNow(const EndSceneSnapshotPlan& plan, bool ce
 //
 // `snapshotRetainsCeOverlay` says whether CE's own overlay was already in the
 // back buffer when the snapshot was taken; a consumer that includes CE's overlay
-// can only be served an image that kept it.
+// can only be served an image that kept it - or one held for CE's overlay pass to
+// draw onto (`snapshotAwaitsCeOverlay`, PlanBeginSceneHold), which is read after
+// that pass.
 struct PresentSourcePlan {
     bool videoFromSnapshot = false;
     bool screenshotFromSnapshot = false;
@@ -119,18 +121,53 @@ constexpr PresentSourcePlan PlanPresentSource(const ce::third_party_capture::Cap
                                               bool snapshotAvailable, bool snapshotRetainsCeOverlay,
                                               bool captureIncludeThirdPartyOverlays,
                                               bool screenshotIncludeThirdPartyOverlays, bool captureIncludeOverlay,
-                                              bool screenshotIncludeOverlay) {
+                                              bool screenshotIncludeOverlay, bool snapshotAwaitsCeOverlay = false) {
     PresentSourcePlan plan{};
     if (!snapshotAvailable) {
         return plan;
     }
+    const bool carriesCeOverlay = snapshotRetainsCeOverlay || snapshotAwaitsCeOverlay;
     plan.videoFromSnapshot = !captureIncludeThirdPartyOverlays && demand.videoNeedsPreThirdPartyCapture &&
-                             !frameState.preThirdPartyVideoCaptured &&
-                             (snapshotRetainsCeOverlay || !captureIncludeOverlay);
+                             !frameState.preThirdPartyVideoCaptured && (carriesCeOverlay || !captureIncludeOverlay);
     plan.screenshotFromSnapshot = !screenshotIncludeThirdPartyOverlays &&
                                   demand.screenshotNeedsPreThirdPartyCapture &&
                                   !frameState.preThirdPartyScreenshotCaptured &&
-                                  (snapshotRetainsCeOverlay || !screenshotIncludeOverlay);
+                                  (carriesCeOverlay || !screenshotIncludeOverlay);
+    return plan;
+}
+
+// Topology A, when CE's own overlay is still ahead of the frame: the overlay above
+// CE begins its scene before CE's Present runs, and CE's overlay is drawn after it
+// (in CE's Present, or in a scene nested in it) unless the frame's own EndScene
+// already drew it. A consumer that wants CE's overlay therefore does not take its
+// copy at the overlay's BeginScene: the clean image goes into the snapshot
+// surface, CE's overlay pass draws onto it as well (RendererBackend mirror), and
+// the Present site reads it from there. One GPU copy of the frame.
+struct BeginSceneHoldInputs {
+    // The copy this BeginScene would take: a recorded frame (cadence already
+    // decided) and/or a screenshot request.
+    bool videoDue = false;
+    bool screenshotDue = false;
+    bool ceOverlayShown = false;
+    bool ceOverlayAlreadyDrawn = false;
+    bool videoIncludesCeOverlay = true;
+    bool screenshotIncludesCeOverlay = true;
+};
+struct BeginSceneHoldPlan {
+    bool video = false;
+    bool screenshot = false;
+    constexpr bool Any() const {
+        return video || screenshot;
+    }
+};
+constexpr BeginSceneHoldPlan PlanBeginSceneHold(const BeginSceneHoldInputs& in) {
+    BeginSceneHoldPlan plan{};
+    // Already in the image, or never coming: the copy here is the right one.
+    if (!in.ceOverlayShown || in.ceOverlayAlreadyDrawn) {
+        return plan;
+    }
+    plan.video = in.videoDue && in.videoIncludesCeOverlay;
+    plan.screenshot = in.screenshotDue && in.screenshotIncludesCeOverlay;
     return plan;
 }
 

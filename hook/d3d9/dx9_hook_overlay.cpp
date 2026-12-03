@@ -1,4 +1,5 @@
 #include "dx9_hook_internal.h"
+#include "dx9_pre_third_party_capture.h"
 #include "hook/runtime/api_translator_modules.h"
 #include "hook/runtime/module_set_generation.h"
 #include "hook/wrappers/wrapper_hooks.h"
@@ -108,8 +109,13 @@ void DrawDX9Overlay(IDirect3DDevice9* device) {
     // Note: RenderOverlay calls BeginFrame/RenderContent/EndFrame.
     // DX9 backend handles state saving/restoring internally.
     dx9_hook_g_InOverlayRender = true;
-    // NOLINTNEXTLINE(bugprone-narrowing-conversions) - intentional narrowing; value is range-bounded by the surrounding API/geometry contract
-    g_OverlayAdapter.RenderOverlay(vp.Width, vp.Height);
+    {
+        // A clean snapshot held at a third-party overlay's BeginScene for CE's
+        // overlay receives the same draws (PlanBeginSceneHold).
+        const ce::dx9_pre_third_party::CeOverlayMirrorScope mirrorScope(device);
+        // NOLINTNEXTLINE(bugprone-narrowing-conversions) - intentional narrowing; value is range-bounded by the surrounding API/geometry contract
+        g_OverlayAdapter.RenderOverlay(vp.Width, vp.Height);
+    }
     dx9_hook_g_InOverlayRender = false;
 
 }

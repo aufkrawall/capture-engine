@@ -114,6 +114,10 @@ void HandleEndSceneBeforeForward(IDirect3DDevice9* device, bool ceOverlayAlready
 struct PresentSiteSource {
     IDirect3DSurface9* videoSurface = nullptr;
     IDirect3DSurface9* screenshotSurface = nullptr;
+    // `videoSurface` is the snapshot held for CE's overlay at the overlay's
+    // BeginScene, whose cadence was decided there: the Present site records it
+    // without asking again.
+    bool videoHeldForCeOverlay = false;
 };
 
 PresentSiteSource SelectPresentSiteSource(IDirect3DDevice9* device, IDirect3DSurface9* backBuffer,
@@ -133,6 +137,41 @@ bool AllowDeferredScreenshotToPresentEndScene(bool requested, SharedMemoryLayout
 // either way.
 bool CaptureScreenshotFromSurface(IDirect3DDevice9* device, SharedMemoryLayout* sharedMemory,
                                   IDirect3DSurface9* source, uint64_t requestId);
+
+// CE's own overlay on the clean snapshot held at a third-party overlay's
+// BeginScene (PlanBeginSceneHold; dx9_pre_third_party_held_overlay.cpp).
+//
+// The snapshot of this frame when it carries CE's overlay or is held for it, as
+// an owned reference; `*awaitsCeOverlay` says whether CE's overlay pass has yet to
+// draw onto it.
+IDirect3DSurface9* AcquireHeldSnapshot(IDirect3DDevice9* device, bool* awaitsCeOverlay);
+// CE's overlay pass drew onto the held snapshot: it now carries CE's overlay.
+void NoteCeOverlayMirrored();
+
+// For the duration of one DrawDX9Overlay: the held snapshot is a mirror target of
+// that overlay pass, wherever the pass runs (CE's Present, or a scene nested in
+// it). Nothing while no snapshot awaits CE's overlay.
+class CeOverlayMirrorScope {
+public:
+    explicit CeOverlayMirrorScope(IDirect3DDevice9* device);
+    ~CeOverlayMirrorScope();
+    CeOverlayMirrorScope(const CeOverlayMirrorScope&) = delete;
+    CeOverlayMirrorScope& operator=(const CeOverlayMirrorScope&) = delete;
+
+private:
+    IDirect3DSurface9* mirror_ = nullptr;
+};
+
+// The Present site reads a held snapshot only once CE's overlay is on it. While
+// CE's overlay pass is still ahead - drawn in a scene nested in the original
+// Present - the read waits for it: video and/or the screenshot request are
+// deferred, run after that pass (`RunDeferredHeldSnapshotRead` from the nested
+// EndScene), or after the original Present when no such pass came, then without
+// CE's overlay - never lost.
+bool HeldSnapshotAwaitsCeOverlay(IDirect3DDevice9* device);
+void DeferHeldSnapshotRead(bool video, uint64_t screenshotRequestId);
+bool HeldSnapshotReadDeferred();
+void RunDeferredHeldSnapshotRead(IDirect3DDevice9* device, SharedMemoryLayout* sharedMemory, bool afterCeOverlay);
 
 // Releases the reusable snapshot surface. Must run on the game's thread and
 // before the application's Reset, or Reset fails with D3DERR_INVALIDCALL.

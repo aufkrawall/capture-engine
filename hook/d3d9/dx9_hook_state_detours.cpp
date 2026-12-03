@@ -76,6 +76,9 @@ HRESULT STDMETHODCALLTYPE DetourEndScene(IDirect3DDevice9* device) {
             DrawDX9Overlay(device);
             dx9_hook_g_overlayDrawnInPresentEndScene = true;
         }
+        // The clean image held at a third-party overlay's BeginScene now carries
+        // CE's overlay as well: its read was deferred to this scene.
+        ce::dx9_pre_third_party::RunDeferredHeldSnapshotRead(device, shm, true);
         if (dx9_hook_g_captureDeferredToPresentEndScene && g_IPC && g_IPC->IsRecording() && dx9_hook_g_DX9Capture.initialized) {
             IDirect3DSurface9* captureBackBuffer = nullptr;
             if (SUCCEEDED(device->GetRenderTarget(0, &captureBackBuffer)) && captureBackBuffer) {

@@ -368,6 +368,15 @@ void DX9_PresentBegin(IDirect3DDevice9* device, IDirect3DSurface9*& backBuffer) 
                             deferredCaptureLogCount++;
                         }
                         dx9_hook_g_captureDeferredToPresentEndScene = true;
+                    } else if (presentSource.videoHeldForCeOverlay) {
+                        // A clean image held for CE's overlay at the third-party overlay's
+                        // BeginScene, where its cadence was decided. CE's overlay may still be
+                        // ahead, in a scene nested in the original Present: read it there.
+                        if (ce::dx9_pre_third_party::HeldSnapshotAwaitsCeOverlay(device)) {
+                            ce::dx9_pre_third_party::DeferHeldSnapshotRead(true, 0);
+                        } else {
+                            dx9_hook_g_DX9Capture.CaptureFrame(device, captureSource);
+                        }
                     } else {
                         SharedMemoryLayout* shm = ipc ? ipc->GetSharedMem() : nullptr;
                         if (!ShouldSkipCaptureForTargetCadence(shm, "DX9")) {
@@ -384,7 +393,12 @@ void DX9_PresentBegin(IDirect3DDevice9* device, IDirect3DSurface9*& backBuffer) 
                 return;
             }
             if (presentSource.screenshotSurface) {
-                // The live back buffer already carries the overlay's drawing.
+                // The live back buffer already carries the overlay's drawing. A clean
+                // image still waiting for CE's overlay is read once that pass drew.
+                if (ce::dx9_pre_third_party::HeldSnapshotAwaitsCeOverlay(device)) {
+                    ce::dx9_pre_third_party::DeferHeldSnapshotRead(false, screenshotRequestId);
+                    return;
+                }
                 ce::dx9_pre_third_party::CaptureScreenshotFromSurface(device, shm, presentSource.screenshotSurface,
                                                                      screenshotRequestId);
                 return;
@@ -439,6 +453,12 @@ void DX9_PresentEnd(IDirect3DDevice9* device, IDirect3DSurface9* backBuffer) {
     // Only run at the outermost Present level to avoid double-processing when
     // both VTable and inline hooks fire for the same call.
     if (dx9_hook_g_PresentRecurse == 1) {
+        // A held clean image whose CE overlay pass never came (no nested scene, the
+        // overlay switched off): read as it is, ahead of this Present's readback.
+        if (ce::dx9_pre_third_party::HeldSnapshotReadDeferred()) {
+            ce::dx9_pre_third_party::RunDeferredHeldSnapshotRead(device, g_IPC ? g_IPC->GetSharedMem() : nullptr,
+                                                                 false);
+        }
         dx9_hook_g_DX9Capture.PostPresentReadback(device);
     }
 

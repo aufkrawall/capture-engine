@@ -68,6 +68,9 @@ D3DFORMAT g_snapshotFormat = D3DFMT_UNKNOWN;
 // Whether the snapshot already holds CE's own overlay, which is what a consumer
 // with captureIncludeOverlay/screenshotIncludeOverlay set needs.
 bool g_snapshotRetainsCeOverlay = false;
+// Held at a third-party overlay's BeginScene for CE's overlay pass to draw onto (PlanBeginSceneHold); cleared once
+// it did, which sets g_snapshotRetainsCeOverlay.
+bool g_snapshotAwaitsCeOverlay = false;
 // Creation failed for this device; do not retry on every frame.
 ce::dx9_pre_third_party::SnapshotCreationFailureLatch g_snapshotCreationFailure;
 // Only one surface exists, and it belongs to the device that created it. A second
@@ -148,6 +151,7 @@ struct SnapshotLease {
     uint32_t width = 0;
     uint32_t height = 0;
     bool retainsCeOverlay = false;
+    bool awaitsCeOverlay = false;
 };
 
 // An AddRef is a refcount increment, not a driver call, so it may run under the
@@ -162,6 +166,7 @@ SnapshotLease LeaseSnapshot(IDirect3DDevice9* device) {
     lease.width = g_snapshotWidth;
     lease.height = g_snapshotHeight;
     lease.retainsCeOverlay = g_snapshotRetainsCeOverlay;
+    lease.awaitsCeOverlay = g_snapshotAwaitsCeOverlay;
     lease.surface->AddRef();
     return lease;
 }
@@ -251,6 +256,7 @@ bool EnsureSnapshotSurface(IDirect3DDevice9* device, IDirect3DSurface9* backBuff
             g_snapshotHeight = desc.Height;
             g_snapshotFormat = desc.Format;
             g_snapshotRetainsCeOverlay = false;
+            g_snapshotAwaitsCeOverlay = false;
             g_snapshotContender = nullptr;
             g_snapshotContenderStreak = 0;
             g_snapshotCreationFailure.Clear();
@@ -311,6 +317,35 @@ void SnapshotCleanBackBuffer(IDirect3DDevice9* device, bool ceOverlayAlreadyDraw
         }
     }
     renderTarget->Release();
+}
+
+// Topology A with CE's overlay still ahead (PlanBeginSceneHold): the clean back
+// buffer goes into the snapshot surface, which CE's overlay pass then draws onto.
+bool HoldSnapshotForCeOverlay(IDirect3DDevice9* device, IDirect3DSurface9* backBuffer) {
+    if (g_snapshotValidForFrame.load(std::memory_order_relaxed) || !EnsureSnapshotSurface(device, backBuffer))
+        return false;
+    SnapshotLease lease = LeaseSnapshot(device);
+    if (!lease.surface)
+        return false;
+    const HRESULT hr = device->StretchRect(backBuffer, nullptr, lease.surface, nullptr, D3DTEXF_NONE);
+    if (SUCCEEDED(hr)) {
+        {
+            std::lock_guard<std::mutex> lock(g_snapshotMutex);
+            g_snapshotRetainsCeOverlay = false;
+            g_snapshotAwaitsCeOverlay = true;
+        }
+        g_snapshotValidForFrame.store(true, std::memory_order_relaxed);
+    }
+    lease.surface->Release();
+    static ce::log_meter::ChangeGate gate;
+    const auto verdict = gate.Observe(ce::log_meter::FieldKey(static_cast<unsigned>(hr), lease.width, lease.height));
+    if (verdict) {
+        HookLogImportant("DX9: Clean image held for CE's overlay at the third-party overlay's BeginScene (%ux%u "
+                         "hr=0x%08X)%s",
+                         lease.width, lease.height, static_cast<unsigned>(hr),
+                         ce::log_meter::SuppressedNote(verdict.suppressed).c_str());
+    }
+    return SUCCEEDED(hr);
 }
 
 // OnHostDisconnect runs on HookThread; this performs the deferred release on the
@@ -375,6 +410,7 @@ void ResetFrameState() {
     std::lock_guard<std::mutex> lock(g_snapshotMutex);
     g_snapshotValidForFrame.store(false, std::memory_order_relaxed);
     g_snapshotRetainsCeOverlay = false;
+    g_snapshotAwaitsCeOverlay = false;
 }
 
 void ArmBeginSceneHook(IDirect3DDevice9* device) {
@@ -466,8 +502,32 @@ void HandleBeginScene(IDirect3DDevice9* device, const void* callerReturnAddress)
             plan.triggerScreenshot ? 1 : 0, ce::log_meter::SuppressedNote(verdict.suppressed).c_str());
     }
 
-    if (plan.triggerVideoCapture && dx9_hook_g_DX9Capture.initialized &&
-        !ShouldSkipCaptureForTargetCadence(sharedMemory, "DX9")) {
+    // The cadence is decided once per frame, here: a frame it skips is settled, so the Present site neither copies
+    // it from the back buffer RTSS's drawing is in by now, nor asks the cadence a second time.
+    bool videoDue = false;
+    if (plan.triggerVideoCapture && dx9_hook_g_DX9Capture.initialized) {
+        videoDue = !ShouldSkipCaptureForTargetCadence(sharedMemory, "DX9");
+        if (!videoDue) {
+            UpdateFrameState(view.generation, [](ce::third_party_capture::FrameCaptureState& state) {
+                ce::third_party_capture::NotePreThirdPartyVideoCaptured(state);
+            });
+        }
+    }
+    // CE's own overlay is drawn after this BeginScene unless the frame's EndScene already drew it: a consumer that
+    // wants it reads the snapshot CE's overlay pass draws onto, at the Present site.
+    const OverlayConfig& frameConfig = sharedMemory->overlayConfig;
+    ce::dx9_pre_third_party::BeginSceneHoldInputs holdInputs;
+    holdInputs.videoDue = videoDue;
+    holdInputs.screenshotDue = plan.triggerScreenshot;
+    holdInputs.ceOverlayShown = frameConfig.showOverlay;
+    holdInputs.ceOverlayAlreadyDrawn = dx9_hook_g_overlayDrawnBeforePresent;
+    holdInputs.videoIncludesCeOverlay = frameConfig.captureIncludeOverlay;
+    holdInputs.screenshotIncludesCeOverlay = frameConfig.screenshotIncludeOverlay;
+    ce::dx9_pre_third_party::BeginSceneHoldPlan hold = ce::dx9_pre_third_party::PlanBeginSceneHold(holdInputs);
+    if (hold.Any() && !HoldSnapshotForCeOverlay(device, source))
+        hold = {};
+
+    if (videoDue && !hold.video) {
         const uint32_t droppedBefore = dx9_hook_g_DX9Capture.droppedFrames.load(std::memory_order_relaxed);
         dx9_hook_g_DX9Capture.CaptureFrame(device, source);
         // CaptureFrame drops instead of failing - its capture mutex was busy, the
@@ -481,7 +541,7 @@ void HandleBeginScene(IDirect3DDevice9* device, const void* callerReturnAddress)
             });
         }
     }
-    if (plan.triggerScreenshot) {
+    if (plan.triggerScreenshot && !hold.screenshot) {
         // The readback answers the request on both paths: on failure it has
         // already completed it with Failed. Noting it either way is what keeps the
         // Present site from completing the same requestId a second time.
@@ -546,7 +606,7 @@ PresentSiteSource SelectPresentSiteSource(IDirect3DDevice9* device, IDirect3DSur
     const ce::dx9_pre_third_party::PresentSourcePlan plan = ce::dx9_pre_third_party::PlanPresentSource(
         demand, view.state, lease.surface != nullptr, lease.retainsCeOverlay, CaptureIncludeThirdParty(),
         ScreenshotIncludeThirdParty(), sharedMemory->overlayConfig.captureIncludeOverlay,
-        sharedMemory->overlayConfig.screenshotIncludeOverlay);
+        sharedMemory->overlayConfig.screenshotIncludeOverlay, lease.awaitsCeOverlay);
 
     // One reference per consumer: the caller may still be holding the surfaces
     // when a release path runs, and two consumers can be served the same one. The
@@ -554,6 +614,8 @@ PresentSiteSource SelectPresentSiteSource(IDirect3DDevice9* device, IDirect3DSur
     if (plan.videoFromSnapshot) {
         source.videoSurface = lease.surface;
         source.videoSurface->AddRef();
+        // Its cadence was decided at the overlay's BeginScene.
+        source.videoHeldForCeOverlay = lease.awaitsCeOverlay;
     }
     if (plan.screenshotFromSnapshot) {
         source.screenshotSurface = lease.surface;
@@ -633,36 +695,24 @@ bool AllowDeferredScreenshotToPresentEndScene(bool requested, SharedMemoryLayout
     return KeepDeferredToPresentEndScene(requested, sharedMemory, false);
 }
 
-bool CaptureScreenshotFromSurface(IDirect3DDevice9* device, SharedMemoryLayout* sharedMemory,
-                                  IDirect3DSurface9* source, uint64_t requestId) {
-    if (!device || !sharedMemory || !source || requestId == 0)
-        return false;
+IDirect3DSurface9* AcquireHeldSnapshot(IDirect3DDevice9* device, bool* awaitsCeOverlay) {
+    *awaitsCeOverlay = false;
+    if (!device || !g_snapshotValidForFrame.load(std::memory_order_relaxed))
+        return nullptr;
+    std::lock_guard<std::mutex> lock(g_snapshotMutex);
+    if (!g_snapshotSurface || g_snapshotDevice != device || (!g_snapshotAwaitsCeOverlay && !g_snapshotRetainsCeOverlay))
+        return nullptr;
+    *awaitsCeOverlay = g_snapshotAwaitsCeOverlay;
+    g_snapshotSurface->AddRef();
+    return g_snapshotSurface;
+}
 
-    bool queued = false;
-    D3DSURFACE_DESC sourceDesc = {};
-    if (SUCCEEDED(source->GetDesc(&sourceDesc))) {
-        IDirect3DSurface9* staging = nullptr;
-        if (SUCCEEDED(device->CreateOffscreenPlainSurface(sourceDesc.Width, sourceDesc.Height, sourceDesc.Format,
-                                                          D3DPOOL_SYSTEMMEM, &staging, nullptr))) {
-            if (SUCCEEDED(device->GetRenderTargetData(source, staging))) {
-                D3DLOCKED_RECT locked = {};
-                if (SUCCEEDED(staging->LockRect(&locked, nullptr, D3DLOCK_READONLY))) {
-                    if (locked.Pitch > 0) {
-                        queued = QueueScreenshotPixels(sharedMemory, requestId,
-                                                       static_cast<const uint8_t*>(locked.pBits), sourceDesc.Width,
-                                                       sourceDesc.Height, static_cast<uint32_t>(locked.Pitch),
-                                                       ScreenshotPixelFormat::BGRA8, ScreenshotColorEncoding::SRGB);
-                    }
-                    staging->UnlockRect();
-                }
-            }
-            staging->Release();
-        }
-    }
-    if (!queued) {
-        CompleteScreenshotRequest(sharedMemory, requestId, ScreenshotRequestStatus::Failed, ERROR_READ_FAULT);
-    }
-    return queued;
+void NoteCeOverlayMirrored() {
+    std::lock_guard<std::mutex> lock(g_snapshotMutex);
+    if (!g_snapshotAwaitsCeOverlay)
+        return;
+    g_snapshotAwaitsCeOverlay = false;
+    g_snapshotRetainsCeOverlay = true;
 }
 
 void ReleaseSnapshotSurface(bool clearFailureLatch) {
@@ -676,6 +726,7 @@ void ReleaseSnapshotSurface(bool clearFailureLatch) {
         g_snapshotHeight = 0;
         g_snapshotFormat = D3DFMT_UNKNOWN;
         g_snapshotRetainsCeOverlay = false;
+        g_snapshotAwaitsCeOverlay = false;
         g_snapshotContender = nullptr;
         g_snapshotContenderStreak = 0;
         if (clearFailureLatch) {
