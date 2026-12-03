@@ -213,7 +213,7 @@ CeOverlayMirrorScope::CeOverlayMirrorScope() {
     if (!framebuffer)
         return;
     CustomOverlay::MirrorTargets targets;
-    targets.Add(static_cast<uintptr_t>(framebuffer));
+    targets.AddHandle(framebuffer);
     g_OverlayAdapter.SetMirrorRenderTargets(targets);
     active_ = true;
 }

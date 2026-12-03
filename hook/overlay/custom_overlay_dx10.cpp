@@ -391,7 +391,7 @@ void DX10Backend::Render(const std::vector<DrawVertex>& vertices, const std::vec
         ID3D10DepthStencilView* boundDSV = nullptr;
         device->OMGetRenderTargets(1, &boundRTV, &boundDSV);
         for (uint32_t i = 0; i < mirrorTargets.count; ++i) {
-            ID3D10RenderTargetView* mirror = reinterpret_cast<ID3D10RenderTargetView*>(mirrorTargets.targets[i]);
+            ID3D10RenderTargetView* mirror = mirrorTargets.HandleAt<ID3D10RenderTargetView*>(i);
             device->OMSetRenderTargets(1, &mirror, nullptr);
             drawCommands();
         }

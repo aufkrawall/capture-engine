@@ -553,7 +553,7 @@ void DX9Backend::Render(const std::vector<DrawVertex>& vertices, const std::vect
     // target each. Switching the target resets the viewport, which is set again.
     bool mirrored = false;
     for (uint32_t i = 0; oldRT && i < mirrorTargets.count; ++i) {
-        auto* mirror = reinterpret_cast<IDirect3DSurface9*>(mirrorTargets.targets[i]);
+        auto* mirror = mirrorTargets.HandleAt<IDirect3DSurface9*>(i);
         if (FAILED(device->SetRenderTarget(0, mirror)))
             continue;
         mirrored = true;

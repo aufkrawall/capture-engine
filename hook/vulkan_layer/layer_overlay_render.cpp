@@ -489,7 +489,7 @@ bool RenderOverlay(VkDevice device, VkQueue queue, uint32_t imageIndex, const Vk
                                         mirror->queueFamilyIndex == submitQueueFamily;
                 if (drawMirror) {
                     CustomOverlay::MirrorTargets mirrors;
-                    mirrors.Add(reinterpret_cast<uintptr_t>(mirror->framebuffer));
+                    mirrors.AddHandle(mirror->framebuffer);
                     vkBackend->SetMirrorRenderTargets(mirrors);
                     vkBackend->SetMirrorRenderPass(mirror->renderPass);
                 }

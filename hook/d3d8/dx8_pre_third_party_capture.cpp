@@ -106,7 +106,7 @@ CeOverlayMirrorScope::CeOverlayMirrorScope() {
         return;
     }
     CustomOverlay::MirrorTargets targets;
-    targets.Add(reinterpret_cast<uintptr_t>(held));
+    targets.AddHandle(held);
     g_OverlayAdapter.SetMirrorRenderTargets(targets);
     active_ = true;
 }

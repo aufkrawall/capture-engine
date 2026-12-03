@@ -447,7 +447,7 @@ void DX11Backend::Render(const std::vector<DrawVertex>& vertices, const std::vec
     // The clean copies that carry the overlay too (RendererBackend::SetMirrorRenderTargets): the same geometry and
     // state, one render-target bind and the same draws each. The restore below rebinds the application's targets.
     for (uint32_t i = 0; i < mirrorTargets.count; ++i) {
-        ID3D11RenderTargetView* mirror = reinterpret_cast<ID3D11RenderTargetView*>(mirrorTargets.targets[i]);
+        ID3D11RenderTargetView* mirror = mirrorTargets.HandleAt<ID3D11RenderTargetView*>(i);
         context->OMSetRenderTargets(1, &mirror, nullptr);
         drawCommands();
     }

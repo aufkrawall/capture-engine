@@ -665,7 +665,7 @@ void VulkanBackend::Render(const std::vector<DrawVertex>& vertices, const std::v
         disp->fp_vkCmdEndRenderPass(currentCmdBuffer);
         VkRenderPassBeginInfo mirrorBegin = {VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
         mirrorBegin.renderPass = mirrorRenderPass;
-        mirrorBegin.framebuffer = reinterpret_cast<VkFramebuffer>(mirrorTargets.targets[i]);
+        mirrorBegin.framebuffer = mirrorTargets.HandleAt<VkFramebuffer>(i);
         mirrorBegin.renderArea.extent = currentExtent;
         disp->fp_vkCmdBeginRenderPass(currentCmdBuffer, &mirrorBegin, VK_SUBPASS_CONTENTS_INLINE);
         drawCommands();

@@ -346,7 +346,7 @@ inline void DrawIntoMirrorFramebuffers(const CustomOverlay::MirrorTargets& mirro
     GLint previousDrawFramebuffer = 0;
     custom_overlay_gl_pglGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &previousDrawFramebuffer);
     for (uint32_t i = 0; i < mirrors.count; ++i) {
-        custom_overlay_gl_pglBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(mirrors.targets[i]));
+        custom_overlay_gl_pglBindFramebuffer(GL_DRAW_FRAMEBUFFER, mirrors.HandleAt<GLuint>(i));
         draw();
     }
     custom_overlay_gl_pglBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(previousDrawFramebuffer));

@@ -64,7 +64,7 @@ CeOverlayMirrorScope::CeOverlayMirrorScope(IDirect3DDevice9* device) {
         return;
     }
     CustomOverlay::MirrorTargets targets;
-    targets.Add(reinterpret_cast<uintptr_t>(snapshot));
+    targets.AddHandle(snapshot);
     g_OverlayAdapter.SetMirrorRenderTargets(targets);
     mirror_ = snapshot;
 }

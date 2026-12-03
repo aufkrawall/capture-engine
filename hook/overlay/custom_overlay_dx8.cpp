@@ -465,7 +465,7 @@ void DX8Backend::Render(const std::vector<DrawVertex>& vertices, const std::vect
     // target each, without a depth buffer (the overlay neither tests nor writes depth, and the game's may be smaller).
     // Switching the target resets the viewport, which is set again.
     for (uint32_t i = 0; oldRT && i < mirrorTargets.count; ++i) {
-        auto* mirror = reinterpret_cast<IDirect3DSurface8*>(mirrorTargets.targets[i]);
+        auto* mirror = mirrorTargets.HandleAt<IDirect3DSurface8*>(i);
         if (FAILED(device->SetRenderTarget(mirror, nullptr)))
             continue;
         device->SetViewport(&viewport);

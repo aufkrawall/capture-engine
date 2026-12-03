@@ -382,10 +382,16 @@ VkSemaphore RunPreOverlayWork(VkQueue queue, const void* callerAddress, const Wa
         s_triggerGate.Observe(ce::log_meter::FieldKey(target.swapchain, target.imageIndex, stageFlags));
     if (verdict) {
         const ce::log_meter::SuppressedNote note(verdict.suppressed);
+        // A non-dispatchable handle is 64 bits wide in a 32-bit process too: logged as an integer, never as %p.
+#if (VK_USE_64_BIT_PTR_DEFINES == 1)
+        const unsigned long long swapchainForLog = reinterpret_cast<uintptr_t>(target.swapchain);
+#else
+        const unsigned long long swapchainForLog = target.swapchain;
+#endif
         LayerLog(
-            "Vulkan Layer: clean pre-overlay capture swapchain %p image %u (video=%d screenshot=%d sharpen=%d "
+            "Vulkan Layer: clean pre-overlay capture swapchain 0x%llx image %u (video=%d screenshot=%d sharpen=%d "
             "cadenceSkip=%d throttled=%d finalOutput=%d virtualLeadUs=%lld heldForCeOverlay=%d%s%s caller=%s)%s",
-            target.swapchain, target.imageIndex, videoCaptured ? 1 : 0, screenshotTaken ? 1 : 0,
+            swapchainForLog, target.imageIndex, videoCaptured ? 1 : 0, screenshotTaken ? 1 : 0,
             postProcessApplied ? 1 : 0, cadenceSkip ? 1 : 0, throttled ? 1 : 0, finalOutputPlanned ? 1 : 0,
             static_cast<long long>(finalOutputPlan.virtualLeadUs), held ? 1 : 0,
             holdFailure ? " - not held, without CE's overlay: " : "", holdFailure ? holdFailure : "",

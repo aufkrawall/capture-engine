@@ -13,6 +13,15 @@ namespace ce::vulkan_held_clean_frame {
 
 namespace {
 
+// Non-dispatchable handles are 64 bits wide in a 32-bit process too, so they are logged as integers.
+unsigned long long LogHandle(VkSwapchainKHR handle) {
+#if (VK_USE_64_BIT_PTR_DEFINES == 1)
+    return static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(handle));
+#else
+    return static_cast<unsigned long long>(handle);
+#endif
+}
+
 // The holder between the copy and the reads: TRANSFER_SRC_OPTIMAL at every submission boundary. The overlay's mirror
 // render pass loads and leaves it there, so CaptureFrame and the screenshot read it in that layout.
 constexpr VkImageLayout kHeldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
@@ -283,9 +292,9 @@ Holder* EnsureHolderLocked(SwapchainData& sd, DeviceDispatch* disp, uint32_t que
     holder.extent = sd.extent;
     holder.queueFamilyIndex = queueFamilyIndex;
     if (!CreateHolder(holder, disp, sd.imageCount)) {
-        LayerLog("Vulkan Layer: [Warn] Could not create the held clean frame of swapchain %p (%ux%u format=%d); "
+        LayerLog("Vulkan Layer: [Warn] Could not create the held clean frame of swapchain 0x%llx (%ux%u format=%d); "
                  "its clean copies stay without CE's overlay",
-                 sd.swapchain, sd.extent.width, sd.extent.height, static_cast<int>(sd.format));
+                 LogHandle(sd.swapchain), sd.extent.width, sd.extent.height, static_cast<int>(sd.format));
         DestroyHolder(holder, disp);
         // Kept as an empty entry with no image: a failed creation is not retried every frame.
         holder.device = sd.device;
@@ -294,8 +303,8 @@ Holder* EnsureHolderLocked(SwapchainData& sd, DeviceDispatch* disp, uint32_t que
         *reason = "the holder image could not be created";
         return nullptr;
     }
-    LayerLog("Vulkan Layer: Held clean frame created for swapchain %p (%ux%u format=%d family=%u images=%u)",
-             sd.swapchain, sd.extent.width, sd.extent.height, static_cast<int>(sd.format), queueFamilyIndex,
+    LayerLog("Vulkan Layer: Held clean frame created for swapchain 0x%llx (%ux%u format=%d family=%u images=%u)",
+             LogHandle(sd.swapchain), sd.extent.width, sd.extent.height, static_cast<int>(sd.format), queueFamilyIndex,
              sd.imageCount);
     return &holder;
 }
@@ -566,19 +575,19 @@ bool Release(SwapchainData& sd, VkQueue queue, uint32_t imageIndex, SharedMemory
     if (verdict) {
         const ce::log_meter::SuppressedNote note(verdict.suppressed);
         if (action != ReleaseAction::kRead) {
-            LayerLog("Vulkan Layer: [Warn] Held clean frame of swapchain %p image %u discarded at the present of "
+            LayerLog("Vulkan Layer: [Warn] Held clean frame of swapchain 0x%llx image %u discarded at the present of "
                      "image %u (queue %s) - this frame is not recorded%s",
-                     sd.swapchain, holder->heldImageIndex, imageIndex,
+                     LogHandle(sd.swapchain), holder->heldImageIndex, imageIndex,
                      holder->heldQueue == queue ? "same" : "changed", note.c_str());
         } else if (withoutOverlay) {
-            LayerLog("Vulkan Layer: Held clean frame of swapchain %p image %u recorded without CE's overlay: %s "
+            LayerLog("Vulkan Layer: Held clean frame of swapchain 0x%llx image %u recorded without CE's overlay: %s "
                      "(video=%d screenshot=%d)%s",
-                     sd.swapchain, imageIndex, withoutOverlay, videoRead ? 1 : 0, screenshotRead ? 1 : 0,
+                     LogHandle(sd.swapchain), imageIndex, withoutOverlay, videoRead ? 1 : 0, screenshotRead ? 1 : 0,
                      note.c_str());
         } else {
-            LayerLog("Vulkan Layer: CE's overlay drawn onto the clean pre-third-party copy of swapchain %p image %u "
+            LayerLog("Vulkan Layer: CE's overlay drawn onto the clean pre-third-party copy of swapchain 0x%llx image %u "
                      "(video=%d screenshot=%d)%s",
-                     sd.swapchain, imageIndex, videoRead ? 1 : 0, screenshotRead ? 1 : 0, note.c_str());
+                     LogHandle(sd.swapchain), imageIndex, videoRead ? 1 : 0, screenshotRead ? 1 : 0, note.c_str());
         }
     }
     return modified;
@@ -597,8 +606,8 @@ void ReleaseForSwapchain(VkDevice device, VkSwapchainKHR swapchain) {
         if (holder.held && disp && holder.heldQueue != VK_NULL_HANDLE)
             SubmitSlotFence(disp, holder.heldQueue, holder, holder.heldSlot);
         if (holder.image != VK_NULL_HANDLE)
-            LayerLog("Vulkan Layer: Releasing the held clean frame of swapchain %p before the driver destroys it",
-                     swapchain);
+            LayerLog("Vulkan Layer: Releasing the held clean frame of swapchain 0x%llx before the driver destroys it",
+                     LogHandle(swapchain));
         DestroyHolder(holder, disp);
         it = g_holders.erase(it);
     }

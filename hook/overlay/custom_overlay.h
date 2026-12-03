@@ -12,6 +12,7 @@
 
 #include <windows.h>
 #include <cstdint>
+#include <type_traits>
 #include <vector>
 #include "custom_font.h"
 
@@ -50,16 +51,34 @@ struct DrawCommand {
 // clean copy of the frame - the recording's and a screenshot's. Each API names a target its own way: D3D12 a CPU
 // descriptor handle's ptr, D3D11 an ID3D11RenderTargetView*, D3D10 an ID3D10RenderTargetView*, D3D9 and D3D8 a
 // render-target surface, OpenGL a framebuffer object name, Vulkan a VkFramebuffer of the overlay's render pass.
+// Stored as 64 bits: a Vulkan non-dispatchable handle is 64 bits wide in a 32-bit process too.
 struct MirrorTargets {
     static constexpr uint32_t kMax = 2;
-    uintptr_t targets[kMax] = {};
+    uint64_t targets[kMax] = {};
     uint32_t count = 0;
 
-    bool Add(uintptr_t target) {
+    bool Add(uint64_t target) {
         if (target == 0 || count >= kMax)
             return false;
         targets[count++] = target;
         return true;
+    }
+    // A pointer or an integral handle, without truncation on either side.
+    template <typename Handle>
+    bool AddHandle(Handle handle) {
+        if constexpr (std::is_pointer_v<Handle>) {
+            return Add(static_cast<uint64_t>(reinterpret_cast<uintptr_t>(handle)));
+        } else {
+            return Add(static_cast<uint64_t>(handle));
+        }
+    }
+    template <typename Handle>
+    Handle HandleAt(uint32_t index) const {
+        if constexpr (std::is_pointer_v<Handle>) {
+            return reinterpret_cast<Handle>(static_cast<uintptr_t>(targets[index]));
+        } else {
+            return static_cast<Handle>(targets[index]);
+        }
     }
     bool Empty() const {
         return count == 0;
