@@ -2,6 +2,7 @@
 
 #include "opengl_pre_third_party_capture.h"
 
+#include <atomic>
 #include <mutex>
 
 #include "common/logging/log_meter.h"
@@ -38,11 +39,32 @@ struct HeldFrame {
 std::mutex g_heldMutex;
 HeldFrame g_held;
 
-// What this frame's held frame is for, and whether CE's overlay pass drew onto it. The render thread's own: the
-// overlay's call, CE's overlay and the swap run on it in that order.
-thread_local bool t_heldVideo = false;
-thread_local uint64_t t_heldScreenshot = 0;
-thread_local bool t_heldMirrored = false;
+// What this frame's held frame is for, and whether CE's overlay pass drew onto it. The overlay's call, CE's overlay
+// and the swap run on the presenting thread in that order. Keyed by that thread's id (under g_heldMutex) rather than
+// kept in thread_local storage, whose per-thread template has a hard budget (tools/verify_pe_hardening.py);
+// `g_markedThread` is the lock-free fast path every swap reads. A thread id is never 0.
+struct HeldMarkers {
+    DWORD thread = 0;
+    bool video = false;
+    uint64_t screenshotRequestId = 0;
+    bool mirrored = false;
+};
+HeldMarkers g_markers;
+std::atomic<DWORD> g_markedThread{0};
+
+bool MarkedOnThisThread() {
+    return g_markedThread.load(std::memory_order_relaxed) == GetCurrentThreadId();
+}
+
+// Requires g_heldMutex. This thread's markers, cleared.
+HeldMarkers TakeMarkersLocked() {
+    if (g_markers.thread != GetCurrentThreadId())
+        return HeldMarkers{};
+    const HeldMarkers taken = g_markers;
+    g_markers = HeldMarkers{};
+    g_markedThread.store(0, std::memory_order_relaxed);
+    return taken;
+}
 
 typedef GLboolean(WINAPI* glIsEnabledProc_t)(GLenum cap);
 typedef void(WINAPI* glDisableProc_t)(GLenum cap);
@@ -181,33 +203,43 @@ bool HoldCleanFrame(HDC hdc) {
 }
 
 void NoteHeld(bool video, uint64_t screenshotRequestId) {
-    t_heldVideo = t_heldVideo || video;
+    const DWORD self = GetCurrentThreadId();
+    std::lock_guard<std::mutex> lock(g_heldMutex);
+    // Another thread's markers belong to a frame of its own; the held framebuffer is the current context's anyway.
+    if (g_markers.thread != self)
+        g_markers = HeldMarkers{self, false, 0, false};
+    g_markers.video = g_markers.video || video;
     if (screenshotRequestId != 0)
-        t_heldScreenshot = screenshotRequestId;
+        g_markers.screenshotRequestId = screenshotRequestId;
+    g_markedThread.store(self, std::memory_order_relaxed);
 }
 
 void ResetHeldFrameMarkers() {
+    if (!MarkedOnThisThread())
+        return;
+    HeldMarkers dropped;
+    {
+        std::lock_guard<std::mutex> lock(g_heldMutex);
+        dropped = TakeMarkersLocked();
+    }
     // A held screenshot whose swap never came is answered, not left waiting.
-    if (t_heldScreenshot != 0) {
+    if (dropped.screenshotRequestId != 0) {
         SharedMemoryLayout* sharedMemory = g_IPC ? g_IPC->GetSharedMem() : nullptr;
         if (sharedMemory)
-            CompleteScreenshotRequest(sharedMemory, t_heldScreenshot, ScreenshotRequestStatus::Failed,
+            CompleteScreenshotRequest(sharedMemory, dropped.screenshotRequestId, ScreenshotRequestStatus::Failed,
                                       ERROR_READ_FAULT);
         HookLogImportant("OpenGL: Held screenshot request %llu dropped: the frame ended before its swap",
-                         static_cast<unsigned long long>(t_heldScreenshot));
+                         static_cast<unsigned long long>(dropped.screenshotRequestId));
     }
-    t_heldVideo = false;
-    t_heldScreenshot = 0;
-    t_heldMirrored = false;
 }
 
 CeOverlayMirrorScope::CeOverlayMirrorScope() {
-    if (!t_heldVideo && t_heldScreenshot == 0)
+    if (!MarkedOnThisThread())
         return;
     GLuint framebuffer = 0;
     {
         std::lock_guard<std::mutex> lock(g_heldMutex);
-        if (g_held.context == wglGetCurrentContext())
+        if (g_markers.thread == GetCurrentThreadId() && g_held.context == wglGetCurrentContext())
             framebuffer = g_held.framebuffer;
     }
     if (!framebuffer)
@@ -222,29 +254,31 @@ CeOverlayMirrorScope::~CeOverlayMirrorScope() {
     if (!active_)
         return;
     g_OverlayAdapter.SetMirrorRenderTargets({});
-    t_heldMirrored = true;
+    std::lock_guard<std::mutex> lock(g_heldMutex);
+    if (g_markers.thread == GetCurrentThreadId())
+        g_markers.mirrored = true;
 }
 
 void ReadHeldFrame(HDC hdc, SharedMemoryLayout* sharedMemory, bool isRecording) {
-    const bool video = t_heldVideo;
-    const uint64_t screenshotRequestId = t_heldScreenshot;
-    const bool mirrored = t_heldMirrored;
-    t_heldVideo = false;
-    t_heldScreenshot = 0;
-    t_heldMirrored = false;
-    if (!video && screenshotRequestId == 0)
+    if (!MarkedOnThisThread())
         return;
-
     OpenGLCapture::Source source;
     source.cadenceDecided = true;
+    HeldMarkers markers;
     {
         std::lock_guard<std::mutex> lock(g_heldMutex);
+        markers = TakeMarkersLocked();
         if (g_held.context == wglGetCurrentContext()) {
             source.framebuffer = g_held.framebuffer;
             source.width = g_held.width;
             source.height = g_held.height;
         }
     }
+    const bool video = markers.video;
+    const uint64_t screenshotRequestId = markers.screenshotRequestId;
+    const bool mirrored = markers.mirrored;
+    if (!video && screenshotRequestId == 0)
+        return;
     bool videoRead = false;
     if (video && isRecording && source.framebuffer) {
         OpenGLCapture& capture = MutableOpenGLCapture();

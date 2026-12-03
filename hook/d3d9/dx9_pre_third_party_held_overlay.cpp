@@ -2,6 +2,9 @@
 
 #include "dx9_hook_internal.h"
 
+#include <atomic>
+#include <mutex>
+
 #include "common/logging/log_meter.h"
 #include "hook/runtime/hook_clock.h"
 
@@ -15,10 +18,33 @@ namespace ce::dx9_pre_third_party {
 namespace {
 
 // The read deferred to CE's overlay pass in a scene nested in the original
-// Present. The render thread's own: the Present detour sets it, the nested
-// EndScene and the end of that Present run it.
-thread_local bool t_videoDeferred = false;
-thread_local uint64_t t_screenshotDeferred = 0;
+// Present: the Present detour sets it, the nested EndScene and the end of that
+// Present run it, all on the presenting thread. Keyed by that thread's id rather
+// than kept in thread_local storage, whose per-thread template has a hard budget
+// (tools/verify_pe_hardening.py); `g_deferredThread` is the lock-free fast path
+// every Present and nested EndScene reads.
+struct DeferredRead {
+    DWORD thread = 0;
+    bool video = false;
+    uint64_t screenshotRequestId = 0;
+};
+std::mutex g_deferredMutex;
+DeferredRead g_deferred;
+std::atomic<DWORD> g_deferredThread{0};
+
+bool DeferredOnThisThread() {
+    return g_deferredThread.load(std::memory_order_relaxed) == GetCurrentThreadId();
+}
+
+DeferredRead TakeDeferredRead() {
+    std::lock_guard<std::mutex> lock(g_deferredMutex);
+    if (g_deferred.thread != GetCurrentThreadId())
+        return DeferredRead{};
+    const DeferredRead taken = g_deferred;
+    g_deferred = DeferredRead{};
+    g_deferredThread.store(0, std::memory_order_relaxed);
+    return taken;
+}
 
 }  // namespace
 
@@ -86,22 +112,29 @@ bool HeldSnapshotAwaitsCeOverlay(IDirect3DDevice9* device) {
 }
 
 void DeferHeldSnapshotRead(bool video, uint64_t screenshotRequestId) {
-    t_videoDeferred = t_videoDeferred || video;
+    const DWORD self = GetCurrentThreadId();
+    std::lock_guard<std::mutex> lock(g_deferredMutex);
+    // Another thread's deferral belongs to a frame that ended without reading it.
+    if (g_deferred.thread != self)
+        g_deferred = DeferredRead{self, false, 0};
+    g_deferred.video = g_deferred.video || video;
     if (screenshotRequestId != 0)
-        t_screenshotDeferred = screenshotRequestId;
+        g_deferred.screenshotRequestId = screenshotRequestId;
+    g_deferredThread.store(self, std::memory_order_relaxed);
 }
 
 bool HeldSnapshotReadDeferred() {
-    return t_videoDeferred || t_screenshotDeferred != 0;
+    return DeferredOnThisThread();
 }
 
 void RunDeferredHeldSnapshotRead(IDirect3DDevice9* device, SharedMemoryLayout* sharedMemory, bool afterCeOverlay) {
-    if (!HeldSnapshotReadDeferred())
+    if (!DeferredOnThisThread())
         return;
-    const bool video = t_videoDeferred;
-    const uint64_t screenshotRequestId = t_screenshotDeferred;
-    t_videoDeferred = false;
-    t_screenshotDeferred = 0;
+    const DeferredRead deferred = TakeDeferredRead();
+    const bool video = deferred.video;
+    const uint64_t screenshotRequestId = deferred.screenshotRequestId;
+    if (!video && screenshotRequestId == 0)
+        return;
     bool awaits = false;
     IDirect3DSurface9* snapshot = AcquireHeldSnapshot(device, &awaits);
     if (video && snapshot && g_IPC && g_IPC->IsRecording() && dx9_hook_g_DX9Capture.initialized) {

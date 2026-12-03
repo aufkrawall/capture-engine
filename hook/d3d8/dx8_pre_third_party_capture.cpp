@@ -21,10 +21,16 @@ ce::third_party_capture::FrameCaptureState& MutableFrameState() {
 // The forwarded Present is in flight on this thread (ForwardedPresentGuard).
 thread_local bool g_insideForwardedPresent = false;
 
-// This frame's clean copy is held for CE's overlay pass (HoldForCeOverlayAtBeginScene), and whether that pass drew
-// onto it. The render thread's own: the overlay's BeginScene, CE's overlay and the Present run on it in that order.
-thread_local bool g_heldForCeOverlay = false;
-thread_local bool g_heldCopyMirrored = false;
+// The thread whose frame holds the clean copy for CE's overlay pass (HoldForCeOverlayAtBeginScene), 0 for none, and
+// whether that pass drew onto it. The overlay's BeginScene, CE's overlay and the Present run on that thread in that
+// order. Kept out of thread_local storage: the hook's per-thread TLS template has a hard budget
+// (tools/verify_pe_hardening.py), and a thread id is never 0.
+std::atomic<DWORD> g_heldThread{0};
+std::atomic<bool> g_heldCopyMirrored{false};
+
+bool HeldOnThisThread() {
+    return g_heldThread.load(std::memory_order_relaxed) == GetCurrentThreadId();
+}
 
 // The BeginScene hook is attempted at most once a second and 32 times in total,
 // from whichever thread presents first. Two devices (or two windows) can present
@@ -73,15 +79,16 @@ bool VideoCapturedBeforeOverlay() {
 }
 
 bool VideoHeldForCeOverlay() {
-    return g_heldForCeOverlay;
+    return HeldOnThisThread();
 }
 
 void NoteHeldCopyRead() {
     static ce::log_meter::ChangeGate gate;
-    const auto verdict = gate.Observe(ce::log_meter::FieldKey(g_heldCopyMirrored));
+    const bool mirrored = g_heldCopyMirrored.load(std::memory_order_relaxed);
+    const auto verdict = gate.Observe(ce::log_meter::FieldKey(mirrored));
     if (verdict) {
         HookLogImportant("DX8: Held clean back buffer recorded %s%s",
-                         g_heldCopyMirrored ? "with CE's overlay drawn onto it"
+                         mirrored ? "with CE's overlay drawn onto it"
                                             : "without CE's overlay (switched off, or its pass did not draw this frame)",
                          ce::log_meter::SuppressedNote(verdict.suppressed).c_str());
     }
@@ -89,12 +96,13 @@ void NoteHeldCopyRead() {
 
 void EndFrame() {
     MutableFrameState().Reset();
-    g_heldForCeOverlay = false;
-    g_heldCopyMirrored = false;
+    DWORD self = GetCurrentThreadId();
+    if (g_heldThread.compare_exchange_strong(self, 0, std::memory_order_relaxed))
+        g_heldCopyMirrored.store(false, std::memory_order_relaxed);
 }
 
 CeOverlayMirrorScope::CeOverlayMirrorScope() {
-    if (!g_heldForCeOverlay)
+    if (!HeldOnThisThread())
         return;
     // The capture lock keeps the held surface alive for the pass; a busy lock leaves this frame without CE's overlay
     // rather than waiting on the render thread.
@@ -115,7 +123,7 @@ CeOverlayMirrorScope::~CeOverlayMirrorScope() {
     if (!active_)
         return;
     g_OverlayAdapter.SetMirrorRenderTargets({});
-    g_heldCopyMirrored = true;
+    g_heldCopyMirrored.store(true, std::memory_order_relaxed);
     dx8_hook_g_DX8Capture.captureMutex.unlock();
 }
 
@@ -193,7 +201,8 @@ void HandleBeginScene(IDirect3DDevice8* device, const void* callerAddress) {
             holdWanted ? 1 : 0, held ? 1 : 0, ce::log_meter::SuppressedNote(verdict.suppressed).c_str());
     }
     if (held) {
-        g_heldForCeOverlay = true;
+        g_heldCopyMirrored.store(false, std::memory_order_relaxed);
+        g_heldThread.store(GetCurrentThreadId(), std::memory_order_relaxed);
     } else {
         // Back buffer, before the overlay draws into it.
         dx8_hook_g_DX8Capture.CaptureFrame(device, false);
