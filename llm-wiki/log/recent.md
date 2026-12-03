@@ -23,6 +23,12 @@
 - Verified: unit tests only (`VulkanHeldCleanFrame.*`, `Dx9PreThirdPartyCaptureTest.*`, `Dx8PreThirdPartyCaptureTest.*`,
   `OpenGLPreThirdPartyCaptureTest.*`), syntax checks, closing gate. No hardware run; no flow test (flow host is D3D12).
   DirectDraw unchanged (CPU capture; exclusion still wins over CE's overlay there).
+- Gate findings, fixed: (1) `MirrorTargets` stored `uintptr_t`, truncating 64-bit `VkFramebuffer` in x86 (fb4f5d6f:
+  64-bit storage, `AddHandle`/`HandleAt`); (2) the x64 hook's TLS template hit 16416 > 16384 bytes
+  (`tools/verify_pe_hardening.py`) from ~40 bytes of new `thread_local` markers - it had only ~16 bytes headroom, so
+  new per-frame state goes into module state keyed by thread id, not TLS (f0cec658); (3) `%p` with a Vulkan
+  non-dispatchable handle shifts later varargs on x86: use `LayerLogHandle` + `0x%llx` (55c2b08e; ~20 older sites in
+  untouched files still warn). Gate 0.1.7582 passed (flow + unit tests, package).
 
 ### 2026-12-03 - CE's overlay gone after RTSS injected into a running D3D12 game
 
