@@ -513,6 +513,7 @@ void VulkanBackend::SetRenderContext(VkCommandBuffer cmdBuffer, VkRenderPass ren
 namespace CustomOverlay {
 void VulkanBackend::Render(const std::vector<DrawVertex>& vertices, const std::vector<uint16_t>& indices,
                            const std::vector<DrawCommand>& commands, int viewportWidth, int viewportHeight) {
+    lastMirrorsDrawn = 0;
     // Fast-path validation (no logging in hot path)
     if (!initialized || !deviceDispatch || currentCmdBuffer == VK_NULL_HANDLE || currentRenderPass == VK_NULL_HANDLE)
         return;
@@ -601,57 +602,74 @@ void VulkanBackend::Render(const std::vector<DrawVertex>& vertices, const std::v
                 static_cast<double>(uploadReport.frameBytes) / 1024.0 / uploadReport.frames);
     }
 
-    // Set viewport (standard setup - shader handles NDC conversion)
-    VkViewport viewport = {};
-    viewport.x = 0.0f;
-    viewport.y = 0.0f;
-    viewport.width = (float)viewportWidth;
-    viewport.height = (float)viewportHeight;
-    viewport.minDepth = 0.0f;
-    viewport.maxDepth = 1.0f;
-    disp->fp_vkCmdSetViewport(currentCmdBuffer, 0, 1, &viewport);
-
-    // Set scissor
-    VkRect2D scissor = {};
-    scissor.offset = {0, 0};
-    scissor.extent = {(uint32_t)viewportWidth, (uint32_t)viewportHeight};
-    disp->fp_vkCmdSetScissor(currentCmdBuffer, 0, 1, &scissor);
-
-    // Bind vertex buffer
-    VkDeviceSize vertexOffset = 0;
-    disp->fp_vkCmdBindVertexBuffers(currentCmdBuffer, 0, 1, &vertexBuffer[slot], &vertexOffset);
-
-    // Bind index buffer
-    disp->fp_vkCmdBindIndexBuffer(currentCmdBuffer, indexBuffer[slot], 0, VK_INDEX_TYPE_UINT16);
-
-    // Push constants: viewport size + HDR params
-    float pushConstants[4] = {(float)viewportWidth, (float)viewportHeight, (float)hdrMode, paperWhiteNits};
-    disp->fp_vkCmdPushConstants(currentCmdBuffer, pipelineLayout,
-                                VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(pushConstants),
-                                pushConstants);
-
     if (pipelineLayout == VK_NULL_HANDLE || descriptorSet == VK_NULL_HANDLE)
         return;
 
-    // Bind descriptor set (font texture)
-    disp->fp_vkCmdBindDescriptorSets(currentCmdBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout, 0, 1,
-                                     &descriptorSet, 0, nullptr);
+    // Everything a render pass of these draws needs. Command buffer state outlives a render pass, but it is set
+    // again for every mirror so each pass stands on its own.
+    float pushConstants[4] = {(float)viewportWidth, (float)viewportHeight, (float)hdrMode, paperWhiteNits};
+    auto drawCommands = [&]() {
+        // Set viewport (standard setup - shader handles NDC conversion)
+        VkViewport viewport = {};
+        viewport.x = 0.0f;
+        viewport.y = 0.0f;
+        viewport.width = (float)viewportWidth;
+        viewport.height = (float)viewportHeight;
+        viewport.minDepth = 0.0f;
+        viewport.maxDepth = 1.0f;
+        disp->fp_vkCmdSetViewport(currentCmdBuffer, 0, 1, &viewport);
 
-    // Draw commands with pipeline binding cache
-    VkPipeline lastBoundPipeline = VK_NULL_HANDLE;
-    for (const auto& cmd : commands) {
-        VkPipeline pipelineToUse = cmd.useTexture ? pipeline : pipelineSolid;
-        if (pipelineToUse == VK_NULL_HANDLE)
-            pipelineToUse = pipeline;
-        if (pipelineToUse == VK_NULL_HANDLE)
-            continue;
+        VkRect2D scissor = {};
+        scissor.offset = {0, 0};
+        scissor.extent = {(uint32_t)viewportWidth, (uint32_t)viewportHeight};
+        disp->fp_vkCmdSetScissor(currentCmdBuffer, 0, 1, &scissor);
 
-        if (pipelineToUse != lastBoundPipeline) {
-            disp->fp_vkCmdBindPipeline(currentCmdBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineToUse);
-            lastBoundPipeline = pipelineToUse;
+        VkDeviceSize vertexOffset = 0;
+        disp->fp_vkCmdBindVertexBuffers(currentCmdBuffer, 0, 1, &vertexBuffer[slot], &vertexOffset);
+        disp->fp_vkCmdBindIndexBuffer(currentCmdBuffer, indexBuffer[slot], 0, VK_INDEX_TYPE_UINT16);
+
+        // Push constants: viewport size + HDR params
+        disp->fp_vkCmdPushConstants(currentCmdBuffer, pipelineLayout,
+                                    VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
+                                    sizeof(pushConstants), pushConstants);
+        // Bind descriptor set (font texture)
+        disp->fp_vkCmdBindDescriptorSets(currentCmdBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout, 0, 1,
+                                         &descriptorSet, 0, nullptr);
+
+        // Draw commands with pipeline binding cache
+        VkPipeline lastBoundPipeline = VK_NULL_HANDLE;
+        for (const auto& cmd : commands) {
+            VkPipeline pipelineToUse = cmd.useTexture ? pipeline : pipelineSolid;
+            if (pipelineToUse == VK_NULL_HANDLE)
+                pipelineToUse = pipeline;
+            if (pipelineToUse == VK_NULL_HANDLE)
+                continue;
+
+            if (pipelineToUse != lastBoundPipeline) {
+                disp->fp_vkCmdBindPipeline(currentCmdBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineToUse);
+                lastBoundPipeline = pipelineToUse;
+            }
+
+            disp->fp_vkCmdDrawIndexed(currentCmdBuffer, cmd.indexCount, 1, cmd.indexOffset, 0, 0);
         }
+    };
+    drawCommands();
 
-        disp->fp_vkCmdDrawIndexed(currentCmdBuffer, cmd.indexCount, 1, cmd.indexOffset, 0, 0);
+    // The clean copies that carry the overlay too (SetMirrorRenderTargets): the same geometry from the same pool
+    // slot, one render pass each. Never on the transparent offscreen route, whose target is not the frame.
+    if (mirrorTargets.Empty() || mirrorRenderPass == VK_NULL_HANDLE || clearTransparentTarget ||
+        !disp->fp_vkCmdEndRenderPass || !disp->fp_vkCmdBeginRenderPass) {
+        return;
+    }
+    for (uint32_t i = 0; i < mirrorTargets.count; ++i) {
+        disp->fp_vkCmdEndRenderPass(currentCmdBuffer);
+        VkRenderPassBeginInfo mirrorBegin = {VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+        mirrorBegin.renderPass = mirrorRenderPass;
+        mirrorBegin.framebuffer = reinterpret_cast<VkFramebuffer>(mirrorTargets.targets[i]);
+        mirrorBegin.renderArea.extent = currentExtent;
+        disp->fp_vkCmdBeginRenderPass(currentCmdBuffer, &mirrorBegin, VK_SUBPASS_CONTENTS_INLINE);
+        drawCommands();
+        ++lastMirrorsDrawn;
     }
 }
 }

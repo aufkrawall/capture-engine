@@ -43,6 +43,8 @@ def compile_vulkan_layer(env, clang_exe, cflags, arch):
         os.path.join(layer_dir, "vulkan_pre_third_party_capture.cpp"),
         os.path.join(layer_dir, "vulkan_pre_third_party_capture_submit.cpp"),
         os.path.join(layer_dir, "vulkan_pre_third_party_capture_targets.cpp"),
+        # CE's own overlay on that clean copy: the holder its overlay pass draws onto.
+        os.path.join(layer_dir, "vulkan_held_clean_frame.cpp"),
         os.path.join(layer_dir, "vulkan_queue_depth_pacing.cpp"),
         os.path.join(layer_dir, "vulkan_flip_metering_bridge.cpp"),
         os.path.join(layer_dir, "vulkan_layer_swapchain.cpp"),

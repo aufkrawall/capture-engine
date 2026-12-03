@@ -122,9 +122,12 @@ void RecordOverlayComposite(OverlayState& state, uint32_t imageIndex, uint64_t a
 bool RenderOverlay(VkDevice device, VkQueue queue, uint32_t imageIndex, const VkSemaphore* waitSemaphores,
                    uint32_t waitSemaphoreCount, VkSemaphore* signalSemaphoreOut, bool gameSubmitsConcurrently,
                    int32_t* fenceWaitUs, int32_t* overlayGpuUs,
-                   const std::atomic<uint64_t>* imageAcquireGeneration, uint32_t imageAcquireGenerationCount) {
+                   const std::atomic<uint64_t>* imageAcquireGeneration, uint32_t imageAcquireGenerationCount,
+                   const VulkanOverlayMirror* mirror, bool* mirrorDrawn) {
     if (signalSemaphoreOut)
         *signalSemaphoreOut = VK_NULL_HANDLE;
+    if (mirrorDrawn)
+        *mirrorDrawn = false;
     // Early out if overlay is disabled (use seqlock for consistent read)
     if (g_IPCClient.GetSharedMem() && !g_IPCClient.GetSharedMem()->ReadOverlayConfig().showOverlay) {
         return false;
@@ -468,6 +471,7 @@ bool RenderOverlay(VkDevice device, VkQueue queue, uint32_t imageIndex, const Vk
     disp->fp_vkCmdBeginRenderPass(cmd, &rpBeginInfo, VK_SUBPASS_CONTENTS_INLINE);
 
     // Set render context for VulkanBackend and render via OverlayAdapter
+    bool renderedMirror = false;
     if (state.overlayAdapter && state.overlayAdapter->IsInitialized()) {
         // Verify backend type before casting
         if (state.overlayAdapter->GetBackendType() != OverlayBackendType::Vulkan) {
@@ -476,9 +480,27 @@ bool RenderOverlay(VkDevice device, VkQueue queue, uint32_t imageIndex, const Vk
             auto* vkBackend = static_cast<CustomOverlay::VulkanBackend*>(state.overlayAdapter->GetBackend());
             if (vkBackend) {
                 vkBackend->SetRenderContext(cmd, state.renderPass, state.framebuffers[imageIndex], state.extent);
+                // The held clean copy shares the swapchain's format and extent, and an image is owned by one queue
+                // family: drawn onto only from the family it lives in.
+                const bool drawMirror = mirror && mirror->framebuffer != VK_NULL_HANDLE &&
+                                        mirror->renderPass != VK_NULL_HANDLE && mirror->format == state.format &&
+                                        mirror->extent.width == state.extent.width &&
+                                        mirror->extent.height == state.extent.height &&
+                                        mirror->queueFamilyIndex == submitQueueFamily;
+                if (drawMirror) {
+                    CustomOverlay::MirrorTargets mirrors;
+                    mirrors.Add(reinterpret_cast<uintptr_t>(mirror->framebuffer));
+                    vkBackend->SetMirrorRenderTargets(mirrors);
+                    vkBackend->SetMirrorRenderPass(mirror->renderPass);
+                }
                 // RenderOverlay will check if pipeline is ready
                 // NOLINTNEXTLINE(bugprone-narrowing-conversions) - intentional narrowing; value is range-bounded by the surrounding API/geometry contract
                 state.overlayAdapter->RenderOverlay(state.extent.width, state.extent.height);
+                if (drawMirror) {
+                    renderedMirror = vkBackend->LastMirrorsDrawn() != 0;
+                    vkBackend->SetMirrorRenderTargets({});
+                    vkBackend->SetMirrorRenderPass(VK_NULL_HANDLE);
+                }
             } else {
                 LayerLog("Vulkan Layer: [Error] Vulkan backend is null");
             }
@@ -566,6 +588,8 @@ bool RenderOverlay(VkDevice device, VkQueue queue, uint32_t imageIndex, const Vk
     if (writeTimestamps) {
         state.timestampWritten[submissionSlot] = true;
     }
+    if (mirrorDrawn)
+        *mirrorDrawn = renderedMirror;
     *signalSemaphoreOut = signalSemaphore;
     RecordOverlayComposite(state, imageIndex, acquireGeneration);
     return true;

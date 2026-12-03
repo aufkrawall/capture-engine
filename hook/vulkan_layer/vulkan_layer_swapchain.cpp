@@ -1,4 +1,5 @@
 #include "vulkan_layer_internal.h"
+#include "vulkan_held_clean_frame.h"
 #include "vulkan_flip_metering_bridge.h"
 #include "vulkan_queue_depth_pacing.h"
 #include "vulkan_present_boundary.h"
@@ -482,6 +483,8 @@ VKAPI_ATTR void VKAPI_CALL Capture_vkDestroySwapchainKHR(VkDevice device, VkSwap
     // The sharpen pass follows the same rule: it holds a view and framebuffer
     // per presentable image too.
     ReleaseSharpenForSwapchain(device, swapchain);
+    // The clean frame held for CE's overlay is a copy of these images, read in their presents' wait chains.
+    ce::vulkan_held_clean_frame::ReleaseForSwapchain(device, swapchain);
     ReleaseOverlayForSwapchain(device, swapchain);
     RetireCaptureSwapchain(device, swapchain);
     // Same rule for the limiter's record of the application's own VK_NV_low_latency2 mode: Clear()
@@ -498,6 +501,7 @@ VKAPI_ATTR void VKAPI_CALL Capture_vkDestroySwapchainKHR(VkDevice device, VkSwap
     // against is gone. A device-idle wait does not prove a present's semaphore
     // wait has executed - see overlay_present_semaphore_lifetime.
     DestroyDeferredSharpenSemaphores(device, swapchain);
+    ce::vulkan_held_clean_frame::DestroyDeferredSemaphores(device, swapchain);
     DestroyDeferredOverlayPresentSemaphores(device, swapchain);
     RetireFlipMeteringSwapchain(swapchain);
     VulkanLayerState::Get().UnregisterSwapchain(swapchain);

@@ -270,6 +270,8 @@ struct SwapchainData {
     // consumes this flag and leaves the clock alone instead of advancing it a
     // second time for the same output.
     std::atomic<bool> preOverlayFinalOutputPlanned{false};
+    // The queue of the last present (vulkan_held_clean_frame: a clean frame is held only on it).
+    std::atomic<VkQueue> lastPresentQueue{VK_NULL_HANDLE};
     // `backbuffer_count` queue-depth pacing (vulkan_queue_depth_pacing.cpp). Only the present path
     // touches these, and vkQueuePresentKHR is externally synchronized per swapchain.
     ce::vulkan_queue_depth_pacing::SwapchainState queueDepth;
@@ -640,11 +642,23 @@ void DestroyDeferredOverlayPresentSemaphores(VkDevice device, VkSwapchainKHR swa
 // The same store, drained unconditionally for a device that is going away.
 void DestroyAllDeferredOverlayPresentSemaphores(VkDevice device);
 void CleanupOverlay(VkDevice device);
+// A clean copy of the frame CE's overlay is drawn onto as well (vulkan_held_clean_frame.h): a framebuffer of a
+// render pass with one `format` attachment, usable on `queueFamilyIndex` only. Drawn onto only when the overlay's
+// own render pass has the same format and extent - then the two are compatible and one pipeline serves both.
+struct VulkanOverlayMirror {
+    VkFramebuffer framebuffer = VK_NULL_HANDLE;
+    VkRenderPass renderPass = VK_NULL_HANDLE;
+    VkFormat format = VK_FORMAT_UNDEFINED;
+    VkExtent2D extent = {0, 0};
+    uint32_t queueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+};
+// `mirror`: draws the same overlay onto that copy in the same submission; `*mirrorDrawn` says whether it did.
 bool RenderOverlay(VkDevice device, VkQueue queue, uint32_t imageIndex, const VkSemaphore* waitSemaphores,
                    uint32_t waitSemaphoreCount, VkSemaphore* signalSemaphoreOut, bool gameSubmitsConcurrently,
                    int32_t* fenceWaitUs = nullptr, int32_t* overlayGpuUs = nullptr,
                    const std::atomic<uint64_t>* imageAcquireGeneration = nullptr,
-                   uint32_t imageAcquireGenerationCount = 0);
+                   uint32_t imageAcquireGenerationCount = 0, const VulkanOverlayMirror* mirror = nullptr,
+                   bool* mirrorDrawn = nullptr);
 PerformanceMetrics* GetOverlayPerformanceMetrics(VkDevice device);
 void InitializeCapture(VkDevice device, VkSwapchainKHR swapchain, VkFormat format, VkColorSpaceKHR colorSpace,
                        VkExtent2D extent,
@@ -655,7 +669,8 @@ void CleanupCapture(VkDevice device);
 bool CaptureFrame(VkDevice device, VkSwapchainKHR swapchain, VkQueue queue, VkImage srcImage,
                   uint32_t swapchainImageIndex, const VkSemaphore* waitSemaphores,
                   uint32_t waitSemaphoreCount, VkSemaphore* signaledSemaphore,
-                  bool* captureStateMissing, const FrameCaptureMetadata* metadata = nullptr);
+                  bool* captureStateMissing, const FrameCaptureMetadata* metadata = nullptr,
+                  VkImageLayout sourceLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
 
 // Reads the presentable image back. Waits on `waitSemaphores` and, when
 // `signalSemaphore` is not VK_NULL_HANDLE, signals it so a capture that ran
@@ -665,7 +680,8 @@ bool TakeVulkanScreenshot(struct DeviceDispatch* disp, VkDevice device, VkQueue 
                           uint32_t height, VkFormat format, VkColorSpaceKHR colorSpace,
                           const VkSemaphore* waitSemaphores,
                           uint32_t waitSemaphoreCount, SharedMemoryLayout* sharedMemory, uint64_t requestId,
-                          VkSemaphore signalSemaphore = VK_NULL_HANDLE);
+                          VkSemaphore signalSemaphore = VK_NULL_HANDLE,
+                          VkImageLayout sourceLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
 
 // Overlay submission queue ownership (layer_overlay_queue.cpp). The overlay is
 // a render pass, so it needs a graphics-capable queue even when the game

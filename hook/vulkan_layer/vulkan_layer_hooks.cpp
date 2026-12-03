@@ -1,4 +1,5 @@
 #include "vulkan_layer_internal.h"
+#include "vulkan_held_clean_frame.h"
 #include "vulkan_queue_depth_pacing.h"
 #include "vulkan_flip_metering_bridge.h"
 #include "hook/ngx/nv_lod_spread_override.h"
@@ -761,6 +762,7 @@ VKAPI_ATTR void VKAPI_CALL Capture_vkDestroyDevice(VkDevice device, const VkAllo
     // The sharpen pass holds views of the swapchain's presentable images and a
     // full-frame copy, so it is torn down with the overlay, not after it.
     CleanupSharpen(device);
+    ce::vulkan_held_clean_frame::CleanupDevice(device);
     CleanupOverlay(device);
     // Every swapchain on the device is destroyed before the device is, so no
     // present can still be waiting on the deferred overlay semaphores.

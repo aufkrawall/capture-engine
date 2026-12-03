@@ -5,7 +5,7 @@
 bool CaptureFrame(VkDevice device, VkSwapchainKHR swapchain, VkQueue queue, VkImage srcImage,
                   uint32_t swapchainImageIndex, const VkSemaphore* waitSemaphores,
                   uint32_t waitSemaphoreCount, VkSemaphore* signaledSemaphore,
-                  bool* captureStateMissing, const FrameCaptureMetadata* metadata) {
+                  bool* captureStateMissing, const FrameCaptureMetadata* metadata, VkImageLayout sourceLayout) {
     if (signaledSemaphore)
         *signaledSemaphore = VK_NULL_HANDLE;
     if (captureStateMissing)
@@ -283,7 +283,9 @@ bool CaptureFrame(VkDevice device, VkSwapchainKHR swapchain, VkQueue queue, VkIm
     srcBarrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
     srcBarrier.srcAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;  // Paranoid: Wait for everything
     srcBarrier.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
-    srcBarrier.oldLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;  // Assume presentable layout from game
+    // A presentable image is in the layout the game put it in for the present; a held clean copy
+    // (vulkan_held_clean_frame) names its own.
+    srcBarrier.oldLayout = sourceLayout;
     srcBarrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
     srcBarrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     srcBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
@@ -323,7 +325,7 @@ bool CaptureFrame(VkDevice device, VkSwapchainKHR swapchain, VkQueue queue, VkIm
     srcBarrier2.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
     srcBarrier2.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
     srcBarrier2.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-    srcBarrier2.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+    srcBarrier2.newLayout = sourceLayout;
     srcBarrier2.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     srcBarrier2.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     srcBarrier2.image = srcImage;
@@ -504,7 +506,7 @@ bool TakeVulkanScreenshot(DeviceDispatch* disp, VkDevice device, VkQueue queue, 
                           uint32_t height, VkFormat format, VkColorSpaceKHR colorSpace,
                           const VkSemaphore* waitSemaphores,
                           uint32_t waitSemaphoreCount, SharedMemoryLayout* sharedMemory, uint64_t requestId,
-                          VkSemaphore signalSemaphore) {
+                          VkSemaphore signalSemaphore, VkImageLayout sourceLayout) {
     if (!disp || !device || !srcImage || !sharedMemory || requestId == 0 || width == 0 || height == 0 ||
         width > 16384 || height > 16384) {
         return false;
@@ -671,12 +673,12 @@ bool TakeVulkanScreenshot(DeviceDispatch* disp, VkDevice device, VkQueue queue, 
         return false;
     }
 
-    // Transition image: PRESENT_SRC_KHR -> TRANSFER_SRC_OPTIMAL
+    // Transition image: its layout (PRESENT_SRC_KHR for a presentable image) -> TRANSFER_SRC_OPTIMAL
     VkImageMemoryBarrier imgBarrier{};
     imgBarrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
     imgBarrier.srcAccessMask = VK_ACCESS_MEMORY_READ_BIT;
     imgBarrier.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
-    imgBarrier.oldLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+    imgBarrier.oldLayout = sourceLayout;
     imgBarrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
     imgBarrier.image = srcImage;
     imgBarrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
@@ -690,11 +692,11 @@ bool TakeVulkanScreenshot(DeviceDispatch* disp, VkDevice device, VkQueue queue, 
     disp->fp_vkCmdCopyImageToBuffer(cmdBuf, srcImage, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, stagingBuffer, 1,
                                     &copyRegion);
 
-    // Transition image back: TRANSFER_SRC_OPTIMAL -> PRESENT_SRC_KHR
+    // Transition image back to the layout it came in
     imgBarrier.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
     imgBarrier.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
     imgBarrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-    imgBarrier.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+    imgBarrier.newLayout = sourceLayout;
     disp->fp_vkCmdPipelineBarrier(cmdBuf, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0,
                                   nullptr, 0, nullptr, 1, &imgBarrier);
 

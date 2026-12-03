@@ -60,9 +60,9 @@ void CleanupCapture(VkDevice device);
 bool CaptureFrame(VkDevice device, VkSwapchainKHR swapchain, VkQueue queue, VkImage srcImage,
                   uint32_t swapchainImageIndex, const VkSemaphore* waitSemaphores,
                   uint32_t waitSemaphoreCount, VkSemaphore* signaledSemaphore,
-                  bool* captureStateMissing, const FrameCaptureMetadata* metadata);
+                  bool* captureStateMissing, const FrameCaptureMetadata* metadata, VkImageLayout sourceLayout);
 
-bool TakeVulkanScreenshot(DeviceDispatch* disp, VkDevice device, VkQueue queue, VkImage srcImage, uint32_t width, uint32_t height, VkFormat format, VkColorSpaceKHR colorSpace, const VkSemaphore* waitSemaphores, uint32_t waitSemaphoreCount, SharedMemoryLayout* sharedMemory, uint64_t requestId, VkSemaphore signalSemaphore);
+bool TakeVulkanScreenshot(DeviceDispatch* disp, VkDevice device, VkQueue queue, VkImage srcImage, uint32_t width, uint32_t height, VkFormat format, VkColorSpaceKHR colorSpace, const VkSemaphore* waitSemaphores, uint32_t waitSemaphoreCount, SharedMemoryLayout* sharedMemory, uint64_t requestId, VkSemaphore signalSemaphore, VkImageLayout sourceLayout);
 
 struct D3D11InteropDevice {
     uint64_t luidKey = 0;  // Combined LUID as single key

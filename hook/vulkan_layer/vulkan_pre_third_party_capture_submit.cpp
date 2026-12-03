@@ -8,6 +8,7 @@
 #include "common/logging/log_meter.h"
 #include "hook/capture/screenshot_hook.h"
 #include "hook/overlay/overlay_compat.h"
+#include "vulkan_held_clean_frame.h"
 #include "vulkan_layer_internal.h"
 #include "vulkan_pre_third_party_capture_gates.h"
 #include "vulkan_pre_third_party_capture_internal.h"
@@ -239,6 +240,7 @@ VkSemaphore RunPreOverlayWork(VkQueue queue, const void* callerAddress, const Wa
     VkSemaphore sharpenDone = VK_NULL_HANDLE;
     VkSemaphore captureDone = VK_NULL_HANDLE;
     VkSemaphore screenshotGate = VK_NULL_HANDLE;
+    VkSemaphore holdDone = VK_NULL_HANDLE;
 
     if (work.sharpen) {
         if (SharpenPresentedFrame(sd->device, sd->swapchain, queue, image, target.imageIndex, sd->format,
@@ -262,13 +264,13 @@ VkSemaphore RunPreOverlayWork(VkQueue queue, const void* callerAddress, const Wa
     FinalOutputFrame finalOutput;
     float finalOutputFps = 0.0f;
     bool finalOutputPlanned = false;
+    const FrameCaptureMetadata* captureMetadata = nullptr;
+    bool cadenceAllowsCapture = true;
     if (work.videoCapture) {
         const ce::dlss_fg_publication::Snapshot dlssFg = ReadSharedFinalOutputPublication(shm);
         finalOutput = ResolveFinalOutputFrame(dlssFg.active, dlssFg.multiplier,
                                               sd->finalOutputMeteredBatchSize.load(std::memory_order_acquire),
                                               sd->finalOutputMeteredPresentsRemaining.load(std::memory_order_acquire));
-        const FrameCaptureMetadata* captureMetadata = nullptr;
-        bool cadenceAllowsCapture = true;
         if (finalOutput.generatedOutput) {
             finalOutputFps = ObservedFinalOutputFps(sd->device, finalOutput.multiplier);
             finalOutputPlan = PlanVulkanFinalOutputCapture(sd->finalOutputCapture, shm, finalOutputFps, false,
@@ -279,9 +281,45 @@ VkSemaphore RunPreOverlayWork(VkQueue queue, const void* callerAddress, const Wa
             captureMetadata = &finalOutputPlan.metadata;
             cadenceAllowsCapture = finalOutputPlan.shouldCapture;
         }
+    }
+    const bool videoWanted = work.videoCapture && cadenceAllowsCapture;
+
+    // CE's own overlay belongs in the clean copy too (capture_/screenshot_include_overlay), but it is drawn at this
+    // frame's present, after this submit: the frame waits in a holder that overlay pass draws onto as well, and the
+    // present reads it (vulkan_held_clean_frame.h). Whatever cannot be held is copied here as before - clean, without
+    // CE's overlay, never lost.
+    ce::vulkan_held_clean_frame::HoldInputs holdInputs;
+    holdInputs.videoCapture = videoWanted;
+    holdInputs.screenshot = work.screenshot;
+    holdInputs.overlayShown = overlayConfig.showOverlay;
+    holdInputs.videoIncludesCeOverlay = overlayConfig.captureIncludeOverlay;
+    holdInputs.screenshotIncludesCeOverlay = overlayConfig.screenshotIncludeOverlay;
+    holdInputs.submitQueueIsPresentQueue = ce::vulkan_held_clean_frame::IsPresentQueue(*sd, queue);
+    holdInputs.presentQueueSupportsGraphics = state.QueueSupportsGraphics(queue);
+    const ce::vulkan_held_clean_frame::HoldPlan holdPlan = ce::vulkan_held_clean_frame::PlanHold(holdInputs);
+    bool held = false;
+    const char* holdFailure = nullptr;
+    if (holdPlan.Any()) {
+        ce::vulkan_held_clean_frame::HeldConsumers consumers;
+        consumers.plan = holdPlan;
+        consumers.screenshotRequestId = holdPlan.screenshot ? requestId : 0;
+        consumers.metadata = holdPlan.video ? captureMetadata : nullptr;
+        if (ce::vulkan_held_clean_frame::Hold(*sd, queue, target.imageIndex, stageWaits, stageWaitCount, consumers,
+                                              &holdDone, &holdFailure) &&
+            holdDone != VK_NULL_HANDLE) {
+            stageWaits = &holdDone;
+            stageWaitCount = 1;
+            stageSignal = holdDone;
+            held = true;
+        }
+    }
+    const bool videoHeld = held && holdPlan.video;
+    const bool screenshotHeld = held && holdPlan.screenshot;
+
+    videoCaptured = videoHeld;
+    if (videoWanted && !videoHeld) {
         bool captureStateMissing = false;
-        if (cadenceAllowsCapture &&
-            CaptureFrame(sd->device, sd->swapchain, queue, image, target.imageIndex, stageWaits, stageWaitCount,
+        if (CaptureFrame(sd->device, sd->swapchain, queue, image, target.imageIndex, stageWaits, stageWaitCount,
                          &captureDone, &captureStateMissing, captureMetadata) &&
             captureDone != VK_NULL_HANDLE) {
             stageWaits = &captureDone;
@@ -297,8 +335,8 @@ VkSemaphore RunPreOverlayWork(VkQueue queue, const void* callerAddress, const Wa
                                    finalOutputFps, finalOutput.multiplier);
     }
 
-    bool screenshotTaken = false;
-    if (work.screenshot) {
+    bool screenshotTaken = screenshotHeld;
+    if (work.screenshot && !screenshotHeld) {
         screenshotGate = EnsureGateSemaphore(sd->device, sd->swapchain, target.imageIndex, sd->imageCount);
         DeviceDispatch* vkDisp = state.GetDeviceDispatch(sd->device);
         if (screenshotGate != VK_NULL_HANDLE && vkDisp) {
@@ -338,17 +376,19 @@ VkSemaphore RunPreOverlayWork(VkQueue queue, const void* callerAddress, const Wa
     static ce::log_meter::ChangeGate s_triggerGate;
     const uint32_t stageFlags = (videoCaptured ? 1u : 0u) | (screenshotTaken ? 2u : 0u) |
                                 (postProcessApplied ? 4u : 0u) | (work.videoSettled ? 8u : 0u) |
-                                (finalOutputPlanned ? 16u : 0u);
+                                (finalOutputPlanned ? 16u : 0u) | (held ? 32u : 0u) |
+                                (holdPlan.Any() && !held ? 64u : 0u);
     const ce::log_meter::ChangeGate::Verdict verdict =
         s_triggerGate.Observe(ce::log_meter::FieldKey(target.swapchain, target.imageIndex, stageFlags));
     if (verdict) {
         const ce::log_meter::SuppressedNote note(verdict.suppressed);
         LayerLog(
             "Vulkan Layer: clean pre-overlay capture swapchain %p image %u (video=%d screenshot=%d sharpen=%d "
-            "cadenceSkip=%d throttled=%d finalOutput=%d virtualLeadUs=%lld caller=%s)%s",
+            "cadenceSkip=%d throttled=%d finalOutput=%d virtualLeadUs=%lld heldForCeOverlay=%d%s%s caller=%s)%s",
             target.swapchain, target.imageIndex, videoCaptured ? 1 : 0, screenshotTaken ? 1 : 0,
             postProcessApplied ? 1 : 0, cadenceSkip ? 1 : 0, throttled ? 1 : 0, finalOutputPlanned ? 1 : 0,
-            static_cast<long long>(finalOutputPlan.virtualLeadUs),
+            static_cast<long long>(finalOutputPlan.virtualLeadUs), held ? 1 : 0,
+            holdFailure ? " - not held, without CE's overlay: " : "", holdFailure ? holdFailure : "",
             callerPath[0] ? callerPath : "third-party overlay", note.c_str());
     }
 

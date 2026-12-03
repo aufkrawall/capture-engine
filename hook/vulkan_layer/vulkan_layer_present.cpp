@@ -1,5 +1,6 @@
 #include "vulkan_layer_internal.h"
 #include "vulkan_flip_metering_bridge.h"
+#include "vulkan_held_clean_frame.h"
 #include "vulkan_prerender_policy.h"
 #include "vulkan_present_boundary.h"
 #include "vulkan_queue_depth_pacing.h"
@@ -322,6 +323,7 @@ VKAPI_ATTR VkResult VKAPI_CALL Capture_vkQueuePresentKHR(VkQueue queue, const Vk
         if (sd) {
             uint32_t idx = pPresentInfo->pImageIndices[0];
             perfMetrics.sourceFrameIndex = idx + 1;
+            ce::vulkan_held_clean_frame::NotePresentQueue(*sd, queue);
             // Sparse and change-gated: a window that only reaches its final
             // geometry after the swapchain was created is logged once here.
             if (sd->presentationPathPresentCount.fetch_add(1, std::memory_order_relaxed) %
@@ -352,6 +354,12 @@ VKAPI_ATTR VkResult VKAPI_CALL Capture_vkQueuePresentKHR(VkQueue queue, const Vk
             const bool screenshotAfterOverlay =
                 screenshotRequested && overlayEnabled && overlayCfg.screenshotIncludeOverlay;
             const bool screenshotBeforeOverlay = screenshotRequested && !screenshotAfterOverlay;
+            // A clean frame a third-party overlay's submit held for CE's overlay (vulkan_held_clean_frame.h): the
+            // overlay pass draws onto it as well, and it is read right after.
+            VulkanOverlayMirror heldMirror;
+            const bool heldFrame = ce::vulkan_held_clean_frame::MirrorFor(*sd, idx, &heldMirror);
+            bool overlayRenderedThisPresent = false;
+            bool heldMirrorDrawn = false;
 
             auto doOverlay = [&]() {
                 if (!overlayEnabled)
@@ -366,7 +374,9 @@ VKAPI_ATTR VkResult VKAPI_CALL Capture_vkQueuePresentKHR(VkQueue queue, const Vk
                 bool overlayRendered = RenderOverlay(sd->device, queue, idx, currentWaitSemaphores,
                                                      currentWaitSemaphoreCount, &overlayDone, asyncPresentDetected,
                                                      &fenceWaitUs, &overlayGpuUs,
-                                                     sd->imageAcquireGeneration.get(), sd->imageCount);
+                                                     sd->imageAcquireGeneration.get(), sd->imageCount,
+                                                     heldFrame ? &heldMirror : nullptr, &heldMirrorDrawn);
+                overlayRenderedThisPresent = overlayRendered;
                 perfMetrics.overlayGpuUs = overlayGpuUs;
                 perfMetrics.overlayUs = static_cast<int32_t>(PerfLogger::GetQpcUs() - overlayStartUs);
                 perfMetrics.fenceWaitUs = fenceWaitUs;
@@ -498,6 +508,12 @@ VKAPI_ATTR VkResult VKAPI_CALL Capture_vkQueuePresentKHR(VkQueue queue, const Vk
                 doScreenshot();
             }
             doOverlay();
+            if (ce::vulkan_held_clean_frame::Release(*sd, queue, idx, shm, overlayEnabled,
+                                                     overlayRenderedThisPresent, heldMirrorDrawn,
+                                                     &currentWaitSemaphores, &currentWaitSemaphoreCount,
+                                                     &chainedWaitSemaphore)) {
+                modified = true;
+            }
             if (captureAfterOverlay) {
                 doCapture();
             }

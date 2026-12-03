@@ -100,6 +100,21 @@ public:
     VkRect2D GetLastRenderBounds() const {
         return lastRenderBounds;
     }
+    // The clean copies that carry the overlay too (RendererBackend::SetMirrorRenderTargets): framebuffers of
+    // `mirrorRenderPass`, which has to be compatible with the render pass of SetRenderContext (same attachment
+    // format and samples) so the same pipelines draw into it. Render ends the caller's render pass, draws the same
+    // commands into each mirror in a render pass of its own and leaves the last one open: the caller's
+    // vkCmdEndRenderPass closes it.
+    void SetMirrorRenderTargets(const MirrorTargets& targets) override {
+        mirrorTargets = targets;
+    }
+    void SetMirrorRenderPass(VkRenderPass renderPass) {
+        mirrorRenderPass = renderPass;
+    }
+    // Mirrors the last Render drew into.
+    uint32_t LastMirrorsDrawn() const {
+        return lastMirrorsDrawn;
+    }
 
 private:
     bool CreateDescriptorSetLayout();
@@ -155,6 +170,9 @@ private:
     VkExtent2D currentExtent = {};
     VkRect2D lastRenderBounds = {};
     bool clearTransparentTarget = false;
+    MirrorTargets mirrorTargets;
+    VkRenderPass mirrorRenderPass = VK_NULL_HANDLE;
+    uint32_t lastMirrorsDrawn = 0;
 
     // Dispatch tables (casted from void* in .cpp to avoid circular dependency)
     void* deviceDispatch = nullptr;    // DeviceDispatch*
