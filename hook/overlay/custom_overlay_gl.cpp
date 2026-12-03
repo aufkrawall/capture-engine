@@ -229,6 +229,9 @@ static void LoadGLLegacyOptionalFunctions() {
         custom_overlay_gl_pglBindSampler = (PFN_glBindSampler)GetOptionalGLProc("glBindSampler");
     if (!custom_overlay_gl_pglUseProgramState)
         custom_overlay_gl_pglUseProgramState = (PFN_glUseProgram)GetOptionalGLProc("glUseProgram");
+    if (!custom_overlay_gl_pglBindFramebuffer)
+        custom_overlay_gl_pglBindFramebuffer =
+            (PFN_glBindFramebuffer)GetOptionalGLProc("glBindFramebuffer", "glBindFramebufferEXT");
 }
 }
 
@@ -713,23 +716,27 @@ void OpenGLBackend::RenderModern(const std::vector<DrawVertex>& vertices, const 
     // NOLINTNEXTLINE(bugprone-narrowing-conversions) - intentional narrowing; value is range-bounded by the surrounding API/geometry contract
     pglBufferData(GL_ELEMENT_ARRAY_BUFFER, indices.size() * sizeof(uint16_t), indices.data(), GL_DYNAMIC_DRAW);
 
-    for (const auto& cmd : commands) {
-        GLuint program = cmd.useTexture ? modern.programTextured : modern.programSolid;
-        pglUseProgram(program);
+    auto drawCommands = [&]() {
+        for (const auto& cmd : commands) {
+            GLuint program = cmd.useTexture ? modern.programTextured : modern.programSolid;
+            pglUseProgram(program);
 
-        if (cmd.useTexture) {
-            pglUniform2f(modern.uViewportTextured, (float)viewportWidth, (float)viewportHeight);
-            custom_overlay_gl_pglBindTexture(GL_TEXTURE_2D, fontTextureId);
-            pglUniform1i(modern.uTexture, 0);
-        } else {
-            pglUniform2f(modern.uViewportSolid, (float)viewportWidth, (float)viewportHeight);
-            custom_overlay_gl_pglBindTexture(GL_TEXTURE_2D, 0);
+            if (cmd.useTexture) {
+                pglUniform2f(modern.uViewportTextured, (float)viewportWidth, (float)viewportHeight);
+                custom_overlay_gl_pglBindTexture(GL_TEXTURE_2D, fontTextureId);
+                pglUniform1i(modern.uTexture, 0);
+            } else {
+                pglUniform2f(modern.uViewportSolid, (float)viewportWidth, (float)viewportHeight);
+                custom_overlay_gl_pglBindTexture(GL_TEXTURE_2D, 0);
+            }
+
+            // NOLINTNEXTLINE(bugprone-narrowing-conversions) - intentional narrowing; value is range-bounded by the surrounding API/geometry contract
+            custom_overlay_gl_pglDrawElements(GL_TRIANGLES, cmd.indexCount, GL_UNSIGNED_SHORT,
+                                              (const void*)(cmd.indexOffset * sizeof(uint16_t)));
         }
-
-        // NOLINTNEXTLINE(bugprone-narrowing-conversions) - intentional narrowing; value is range-bounded by the surrounding API/geometry contract
-        custom_overlay_gl_pglDrawElements(GL_TRIANGLES, cmd.indexCount, GL_UNSIGNED_SHORT,
-                        (const void*)(cmd.indexOffset * sizeof(uint16_t)));
-    }
+    };
+    drawCommands();
+    DrawIntoMirrorFramebuffers(mirrorTargets, drawCommands);
 
     ce::gl_overlay_state::Restore(stateApi, stateCaps, applicationState);
 }

@@ -506,7 +506,19 @@ public:
 
     void Init(HDC hDC);
 
+    // What CaptureFrame reads: the back buffer, or the clean frame held for CE's overlay
+    // (opengl_pre_third_party_capture.h), whose cadence was decided where it was held.
+    struct Source {
+        // 0: the default framebuffer's back buffer.
+        GLuint framebuffer = 0;
+        // Of `framebuffer`; a frame of another size than the capture's is dropped.
+        uint32_t width = 0;
+        uint32_t height = 0;
+        bool cadenceDecided = false;
+    };
+
     void CaptureFrame(HDC hDC);
+    void CaptureFrame(HDC hDC, const Source& source);
 };
 
 // The one capture instance. Shared with the third-party overlay exclusion, whose

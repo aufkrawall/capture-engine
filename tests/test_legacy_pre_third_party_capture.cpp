@@ -402,3 +402,44 @@ TEST(OpenGLPreThirdPartyCaptureTest, AScreenshotCannotBeMarkedAsIncludedTwice) {
     EXPECT_TRUE(tpc::PlanPresentSite(false, true, 12, frame).runNormalScreenshot);
     EXPECT_FALSE(tpc::PlanPresentSite(false, true, 11, frame).runNormalScreenshot);
 }
+
+namespace {
+
+gl::HoldInputs GlRecordingWithCeOverlayAhead() {
+    gl::HoldInputs in;
+    in.videoDue = true;
+    in.ceOverlayShown = true;
+    in.videoIncludesCeOverlay = true;
+    in.screenshotIncludesCeOverlay = true;
+    return in;
+}
+
+}  // namespace
+
+TEST(OpenGLPreThirdPartyCaptureTest, AConsumerThatIncludesCeOverlayHoldsTheCleanFrameForIt) {
+    gl::HoldInputs in = GlRecordingWithCeOverlayAhead();
+    in.screenshotDue = true;
+    const gl::HoldPlan plan = gl::PlanHold(in);
+    EXPECT_TRUE(plan.video);
+    EXPECT_TRUE(plan.screenshot);
+
+    // A consumer that excludes CE's overlay copies at the overlay's call, as before.
+    in.screenshotIncludesCeOverlay = false;
+    EXPECT_TRUE(gl::PlanHold(in).video);
+    EXPECT_FALSE(gl::PlanHold(in).screenshot);
+}
+
+TEST(OpenGLPreThirdPartyCaptureTest, NothingIsHeldWhileCeOverlayIsHiddenOrOnALegacyContext) {
+    gl::HoldInputs hidden = GlRecordingWithCeOverlayAhead();
+    hidden.ceOverlayShown = false;
+    EXPECT_FALSE(gl::PlanHold(hidden).Any());
+
+    // A GL2 context has no framebuffer object to hold the frame in.
+    gl::HoldInputs legacy = GlRecordingWithCeOverlayAhead();
+    legacy.legacyContext = true;
+    EXPECT_FALSE(gl::PlanHold(legacy).Any());
+
+    gl::HoldInputs nothingDue = GlRecordingWithCeOverlayAhead();
+    nothingDue.videoDue = false;
+    EXPECT_FALSE(gl::PlanHold(nothingDue).Any());
+}

@@ -99,45 +99,49 @@ void OpenGLBackend::RenderLegacy(const std::vector<DrawVertex>& vertices, const 
 
     const LegacyGLDrawPath drawPath =
         SelectLegacyGLDrawPath(legacyMatrixValid, arrayFunctionsAvailable, legacyArrayProbeSucceeded);
-    if (drawPath == LegacyGLDrawPath::Arrays) {
-        custom_overlay_gl_pglEnableClientState(GL_VERTEX_ARRAY);
-        custom_overlay_gl_pglEnableClientState(GL_TEXTURE_COORD_ARRAY);
-        custom_overlay_gl_pglEnableClientState(GL_COLOR_ARRAY);
+    auto drawCommands = [&]() {
+        if (drawPath == LegacyGLDrawPath::Arrays) {
+            custom_overlay_gl_pglEnableClientState(GL_VERTEX_ARRAY);
+            custom_overlay_gl_pglEnableClientState(GL_TEXTURE_COORD_ARRAY);
+            custom_overlay_gl_pglEnableClientState(GL_COLOR_ARRAY);
 
-        const DrawVertex* vtx = vertices.data();
-        custom_overlay_gl_pglVertexPointer(2, GL_FLOAT, sizeof(DrawVertex), &vtx->x);
-        custom_overlay_gl_pglTexCoordPointer(2, GL_FLOAT, sizeof(DrawVertex), &vtx->u);
-        custom_overlay_gl_pglColorPointer(4, GL_UNSIGNED_BYTE, sizeof(DrawVertex), &vtx->color);
+            const DrawVertex* vtx = vertices.data();
+            custom_overlay_gl_pglVertexPointer(2, GL_FLOAT, sizeof(DrawVertex), &vtx->x);
+            custom_overlay_gl_pglTexCoordPointer(2, GL_FLOAT, sizeof(DrawVertex), &vtx->u);
+            custom_overlay_gl_pglColorPointer(4, GL_UNSIGNED_BYTE, sizeof(DrawVertex), &vtx->color);
 
-        for (const auto& cmd : commands) {
-            custom_overlay_gl_pglBindTexture(GL_TEXTURE_2D, cmd.useTexture ? fontTextureId : 0);
-            // NOLINTNEXTLINE(bugprone-narrowing-conversions) - intentional narrowing; value is range-bounded by the surrounding API/geometry contract
-            custom_overlay_gl_pglDrawElements(GL_TRIANGLES, cmd.indexCount, GL_UNSIGNED_SHORT, indices.data() + cmd.indexOffset);
-        }
-    } else if (custom_overlay_gl_pglBegin && custom_overlay_gl_pglEnd && custom_overlay_gl_pglVertex2f && custom_overlay_gl_pglTexCoord2f && custom_overlay_gl_pglColor4ub) {
-        for (const auto& cmd : commands) {
-            custom_overlay_gl_pglBindTexture(GL_TEXTURE_2D, cmd.useTexture ? fontTextureId : 0);
-
-            custom_overlay_gl_pglBegin(GL_TRIANGLES);
-            for (uint32_t i = 0; i < cmd.indexCount; i++) {
-                const uint16_t idx = indices[cmd.indexOffset + i];
-                const DrawVertex& v = vertices[idx];
-                const GLubyte r = (v.color >> 0) & 0xFF;
-                const GLubyte g = (v.color >> 8) & 0xFF;
-                const GLubyte b = (v.color >> 16) & 0xFF;
-                const GLubyte a = (v.color >> 24) & 0xFF;
-
+            for (const auto& cmd : commands) {
+                custom_overlay_gl_pglBindTexture(GL_TEXTURE_2D, cmd.useTexture ? fontTextureId : 0);
                 // NOLINTNEXTLINE(bugprone-narrowing-conversions) - intentional narrowing; value is range-bounded by the surrounding API/geometry contract
-                const float vx = legacyMatrixValid ? v.x : (v.x / viewportWidth) * 2.0f - 1.0f;
-                // NOLINTNEXTLINE(bugprone-narrowing-conversions) - intentional narrowing; value is range-bounded by the surrounding API/geometry contract
-                const float vy = legacyMatrixValid ? v.y : 1.0f - (v.y / viewportHeight) * 2.0f;
-                custom_overlay_gl_pglColor4ub(r, g, b, a);
-                custom_overlay_gl_pglTexCoord2f(v.u, v.v);
-                custom_overlay_gl_pglVertex2f(vx, vy);
+                custom_overlay_gl_pglDrawElements(GL_TRIANGLES, cmd.indexCount, GL_UNSIGNED_SHORT, indices.data() + cmd.indexOffset);
             }
-            custom_overlay_gl_pglEnd();
+        } else if (custom_overlay_gl_pglBegin && custom_overlay_gl_pglEnd && custom_overlay_gl_pglVertex2f && custom_overlay_gl_pglTexCoord2f && custom_overlay_gl_pglColor4ub) {
+            for (const auto& cmd : commands) {
+                custom_overlay_gl_pglBindTexture(GL_TEXTURE_2D, cmd.useTexture ? fontTextureId : 0);
+
+                custom_overlay_gl_pglBegin(GL_TRIANGLES);
+                for (uint32_t i = 0; i < cmd.indexCount; i++) {
+                    const uint16_t idx = indices[cmd.indexOffset + i];
+                    const DrawVertex& v = vertices[idx];
+                    const GLubyte r = (v.color >> 0) & 0xFF;
+                    const GLubyte g = (v.color >> 8) & 0xFF;
+                    const GLubyte b = (v.color >> 16) & 0xFF;
+                    const GLubyte a = (v.color >> 24) & 0xFF;
+
+                    // NOLINTNEXTLINE(bugprone-narrowing-conversions) - intentional narrowing; value is range-bounded by the surrounding API/geometry contract
+                    const float vx = legacyMatrixValid ? v.x : (v.x / viewportWidth) * 2.0f - 1.0f;
+                    // NOLINTNEXTLINE(bugprone-narrowing-conversions) - intentional narrowing; value is range-bounded by the surrounding API/geometry contract
+                    const float vy = legacyMatrixValid ? v.y : 1.0f - (v.y / viewportHeight) * 2.0f;
+                    custom_overlay_gl_pglColor4ub(r, g, b, a);
+                    custom_overlay_gl_pglTexCoord2f(v.u, v.v);
+                    custom_overlay_gl_pglVertex2f(vx, vy);
+                }
+                custom_overlay_gl_pglEnd();
+            }
         }
-    }
+    };
+    drawCommands();
+    DrawIntoMirrorFramebuffers(mirrorTargets, drawCommands);
 
     if (legacyMatrixValid) {
         custom_overlay_gl_pglMatrixMode(GL_PROJECTION);

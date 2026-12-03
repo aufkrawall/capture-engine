@@ -67,6 +67,8 @@ void ResetTrackedOpenGLState(HGLRC contextToReset) {
     // A context change ends the frame: the pre-overlay markers belong to a
     // context that is going away (opengl_pre_third_party_capture.h).
     ce::opengl_pre_third_party::ResetFrameState();
+    // CE's framebuffer for the held clean frame belongs to the context as well.
+    ce::opengl_pre_third_party::ForgetHeldFrame(contextToReset);
     const bool resetAll = (contextToReset == NULL);
     const bool resetCapture = resetAll || contextToReset == opengl_hook_g_CaptureContext;
     const bool resetOverlay = resetAll || contextToReset == opengl_hook_g_OverlayContext;

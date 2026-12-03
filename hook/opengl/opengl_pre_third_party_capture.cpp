@@ -59,7 +59,7 @@ tpc::CaptureExclusionDemand CurrentDemand() {
 //
 // Only an uninitialized transport or a missing DC answers "not handled": nothing
 // could have been published, so the swap site still has to do the work.
-bool CaptureVideoAt(HDC hdc) {
+bool VideoTransportReadyAt(HDC hdc) {
     if (!hdc)
         return false;
     OpenGLCapture& capture = MutableOpenGLCapture();
@@ -70,17 +70,16 @@ bool CaptureVideoAt(HDC hdc) {
         if (!capture.initialized)
             return false;
     }
-    if (wglGetCurrentContext() != opengl_hook_g_CaptureContext || hdc != opengl_hook_g_CaptureHDC)
-        return false;
-    capture.CaptureFrame(hdc);
-    return true;
+    return wglGetCurrentContext() == opengl_hook_g_CaptureContext && hdc == opengl_hook_g_CaptureHDC;
 }
 
 void TriggerPreOverlayCopy() {
     SharedMemoryLayout* shm = g_IPC ? g_IPC->GetSharedMem() : nullptr;
     const bool isRecording = g_IPC && g_IPC->IsRecording();
     const uint64_t requestId = GetPendingScreenshotRequestId(shm);
-    RefreshDemand(shm, isRecording, requestId);
+    // One configuration read serves the demand and the hold below.
+    const OverlayConfig config = shm ? shm->ReadOverlayConfig() : OverlayConfig{};
+    RefreshDemand(shm, config, isRecording, requestId);
 
     tpc::FrameCaptureState& state = MutableFrameState();
     const tpc::PreOverlayTriggerPlan plan = PlanInterruption(CurrentDemand(), state, requestId, true);
@@ -92,15 +91,49 @@ void TriggerPreOverlayCopy() {
         return;
 
     g_insidePreOverlayCopy = true;
+    // CE's own overlay is drawn at CE's swap, after this call: a consumer that
+    // wants it holds the clean frame for that pass instead of copying it here.
+    const bool videoReady = plan.triggerVideoCapture && VideoTransportReadyAt(hdc);
+    HoldInputs holdInputs;
+    holdInputs.videoDue = videoReady;
+    holdInputs.screenshotDue = plan.triggerScreenshot;
+    holdInputs.ceOverlayShown = shm && config.showOverlay;
+    holdInputs.videoIncludesCeOverlay = config.captureIncludeOverlay;
+    holdInputs.screenshotIncludesCeOverlay = config.screenshotIncludeOverlay;
+    holdInputs.legacyContext = opengl_hook_g_LegacyContext;
+    HoldPlan hold = PlanHold(holdInputs);
+    // The cadence is decided once per frame: CaptureFrame asks it for a frame
+    // copied here, and a held frame asks it now. A frame it skips is settled.
+    bool cadenceSkipped = false;
+    if (hold.video && ShouldSkipCaptureForTargetCadence(shm, "OpenGL")) {
+        hold.video = false;
+        cadenceSkipped = true;
+    }
+    const bool cadenceAsked = hold.video;
+    if (hold.Any() && !HoldCleanFrame(hdc))
+        hold = HoldPlan{};
+
     bool videoCopied = false;
     bool screenshotCopied = false;
-    if (plan.triggerVideoCapture) {
-        videoCopied = CaptureVideoAt(hdc);
-        if (videoCopied)
-            tpc::NotePreThirdPartyVideoCaptured(state);
+    if (videoReady) {
+        if (hold.video) {
+            NoteHeld(true, 0);
+        } else if (!cadenceSkipped) {
+            OpenGLCapture::Source source;
+            source.cadenceDecided = cadenceAsked;
+            MutableOpenGLCapture().CaptureFrame(hdc, source);
+        }
+        videoCopied = true;
+        tpc::NotePreThirdPartyVideoCaptured(state);
     }
     if (plan.triggerScreenshot) {
-        screenshotCopied = ReadScreenshotPixels(hdc, shm, requestId);
+        if (hold.screenshot) {
+            // Answered at the swap, from the held frame (or failed there).
+            NoteHeld(false, requestId);
+            screenshotCopied = true;
+        } else {
+            screenshotCopied = ReadScreenshotPixels(hdc, shm, requestId);
+        }
         if (screenshotCopied) {
             tpc::NotePreThirdPartyScreenshotCaptured(state, requestId);
         } else {
@@ -110,14 +143,14 @@ void TriggerPreOverlayCopy() {
     g_insidePreOverlayCopy = false;
 
     static ce::log_meter::ChangeGate gate;
-    const auto verdict = gate.Observe(
-        ce::log_meter::FieldKey(videoCopied, screenshotCopied, opengl_hook_g_LegacyContext));
+    const auto verdict = gate.Observe(ce::log_meter::FieldKey(videoCopied, screenshotCopied, hold.video,
+                                                              hold.screenshot, opengl_hook_g_LegacyContext));
     if (verdict) {
         HookLogImportant(
             "OpenGL: Third-party overlay drew before CE's swap; copied the clean frame first (video=%d screenshot=%d "
-            "legacy=%d hdc=%p)%s",
-            videoCopied ? 1 : 0, screenshotCopied ? 1 : 0, opengl_hook_g_LegacyContext ? 1 : 0, hdc,
-            ce::log_meter::SuppressedNote(verdict.suppressed).c_str());
+            "heldForCeOverlay=%d/%d legacy=%d hdc=%p)%s",
+            videoCopied ? 1 : 0, screenshotCopied ? 1 : 0, hold.video ? 1 : 0, hold.screenshot ? 1 : 0,
+            opengl_hook_g_LegacyContext ? 1 : 0, hdc, ce::log_meter::SuppressedNote(verdict.suppressed).c_str());
     }
 }
 
@@ -172,10 +205,12 @@ void BeginSwapCall() {
 void EndSwapCall() {
     g_insideSwapCall = false;
     MutableFrameState().Reset();
+    ResetHeldFrameMarkers();
 }
 
 void ResetFrameState() {
     MutableFrameState().Reset();
+    ResetHeldFrameMarkers();
 }
 
 tpc::PresentSitePlan PlanSwapSite(bool isRecording, bool screenshotRequested, uint64_t pendingScreenshotRequestId) {
@@ -247,24 +282,35 @@ void RunSwapSiteWork(HDC hdc, SharedMemoryLayout* sharedMemory, const OverlayCon
     if (runScreenshot && screenshotBeforeOverlay)
         doScreenshot();
     const int64_t overlayStartUs = PerfLogger::Get().IsEnabled() ? PerfLogger::GetQpcUs() : 0;
-    doOverlay();
+    {
+        // A clean frame held at an overlay's call for CE's overlay receives the
+        // same draws (PlanHold).
+        const CeOverlayMirrorScope mirrorScope;
+        doOverlay();
+    }
     if (overlayStartUs != 0) {
         opengl_hook_g_LastOverlayUs = static_cast<int32_t>(PerfLogger::GetQpcUs() - overlayStartUs);
     }
+    ReadHeldFrame(hdc, sharedMemory, isRecording);
     if (videoRunsHere && captureIncludeOverlay)
         doCapture();
     if (runScreenshot && screenshotAfterOverlay)
         doScreenshot();
 }
 
-bool ReadScreenshotPixels(HDC hdc, SharedMemoryLayout* sharedMemory, uint64_t requestId) {
+bool ReadScreenshotPixels(HDC hdc, SharedMemoryLayout* sharedMemory, uint64_t requestId, GLuint sourceFramebuffer,
+                          int sourceWidth, int sourceHeight) {
     if (!sharedMemory || !opengl_hook_pglReadPixels)
         return false;
-    RECT rect = {};
-    if (!GetClientRect(WindowFromDC(hdc), &rect))
-        return false;
-    const int width = rect.right - rect.left;
-    const int height = rect.bottom - rect.top;
+    int width = sourceWidth;
+    int height = sourceHeight;
+    if (sourceFramebuffer == 0) {
+        RECT rect = {};
+        if (!GetClientRect(WindowFromDC(hdc), &rect))
+            return false;
+        width = rect.right - rect.left;
+        height = rect.bottom - rect.top;
+    }
     if (width <= 0 || height <= 0 || width > 16384 || height > 16384)
         return false;
 
@@ -310,7 +356,7 @@ bool ReadScreenshotPixels(HDC hdc, SharedMemoryLayout* sharedMemory, uint64_t re
     if (opengl_hook_pglBindBuffer)
         opengl_hook_pglBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
     if (opengl_hook_pglBindFramebuffer)
-        opengl_hook_pglBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+        opengl_hook_pglBindFramebuffer(GL_READ_FRAMEBUFFER, sourceFramebuffer);
 
     // An error the application left pending is indistinguishable from this
     // read's own, so drain it first: otherwise a frame the application already

@@ -77,4 +77,38 @@ constexpr tpc::PreOverlayTriggerPlan PlanInterruption(const tpc::CaptureExclusio
     return tpc::PlanPreOverlayTrigger(demand, frameState, pendingScreenshotRequestId, eligible, false, false);
 }
 
+// CE's own overlay is drawn at CE's swap, after every interception point above
+// (they only act while no swap is in flight). A consumer that wants it in the
+// image therefore does not take its copy at the overlay's call: the clean frame is
+// blitted into a held framebuffer, CE's overlay pass draws onto it as well
+// (RendererBackend mirror), and the swap reads it from there. One GPU copy of the
+// frame. A legacy (GL2) context has no framebuffer objects to hold it in.
+struct HoldInputs {
+    // The copy this interception would take: a recorded frame (cadence already
+    // decided) and/or a screenshot request.
+    bool videoDue = false;
+    bool screenshotDue = false;
+    bool ceOverlayShown = false;
+    bool videoIncludesCeOverlay = true;
+    bool screenshotIncludesCeOverlay = true;
+    bool legacyContext = false;
+};
+
+struct HoldPlan {
+    bool video = false;
+    bool screenshot = false;
+    constexpr bool Any() const {
+        return video || screenshot;
+    }
+};
+
+constexpr HoldPlan PlanHold(const HoldInputs& in) {
+    HoldPlan plan{};
+    if (!in.ceOverlayShown || in.legacyContext)
+        return plan;
+    plan.video = in.videoDue && in.videoIncludesCeOverlay;
+    plan.screenshot = in.screenshotDue && in.screenshotIncludesCeOverlay;
+    return plan;
+}
+
 }  // namespace ce::opengl_pre_third_party

@@ -28,6 +28,12 @@ typedef char GLchar;
 #define GL_CLIENT_ACTIVE_TEXTURE 0x84E1
 #define GL_STATIC_DRAW 0x88E4
 #define GL_DYNAMIC_DRAW 0x88E8
+#ifndef GL_DRAW_FRAMEBUFFER
+#define GL_DRAW_FRAMEBUFFER 0x8CA9
+#endif
+#ifndef GL_DRAW_FRAMEBUFFER_BINDING
+#define GL_DRAW_FRAMEBUFFER_BINDING 0x8CA6
+#endif
 #endif
 
 #ifndef GL_VERTEX_ARRAY_BINDING
@@ -235,6 +241,8 @@ typedef void(APIENTRY* PFN_glPixelStorei)(GLenum, GLint);
 
 typedef void(APIENTRY* PFN_glGetPointerv)(GLenum, void**);
 
+typedef void(APIENTRY* PFN_glBindFramebuffer)(GLenum, GLuint);
+
 // Optional entry points used only to save and restore application state.
 inline PFN_glBlendEquationSeparate custom_overlay_gl_pglBlendEquationSeparate = nullptr;
 
@@ -247,6 +255,9 @@ inline PFN_glBindSampler custom_overlay_gl_pglBindSampler = nullptr;
 inline PFN_glPixelStorei custom_overlay_gl_pglPixelStorei = nullptr;
 
 inline PFN_glGetPointerv custom_overlay_gl_pglGetPointerv = nullptr;
+
+// Binds a mirror framebuffer (RendererBackend::SetMirrorRenderTargets); optional.
+inline PFN_glBindFramebuffer custom_overlay_gl_pglBindFramebuffer = nullptr;
 
 inline PFN_glUseProgram custom_overlay_gl_pglUseProgramState = nullptr;
 
@@ -324,6 +335,22 @@ struct GLHookStateApi {
         custom_overlay_gl_pglTexCoordPointer(size, static_cast<GLenum>(type), stride, pointer);
     }
 };
+
+// The clean copies that carry the overlay too: `draw` runs once more with each mirror framebuffer bound for drawing,
+// in the state it already set up (viewport, blending and bindings are not framebuffer state), and the draw
+// framebuffer the application had bound is put back.
+template <typename Draw>
+inline void DrawIntoMirrorFramebuffers(const CustomOverlay::MirrorTargets& mirrors, Draw&& draw) {
+    if (mirrors.Empty() || !custom_overlay_gl_pglBindFramebuffer || !custom_overlay_gl_pglGetIntegerv)
+        return;
+    GLint previousDrawFramebuffer = 0;
+    custom_overlay_gl_pglGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &previousDrawFramebuffer);
+    for (uint32_t i = 0; i < mirrors.count; ++i) {
+        custom_overlay_gl_pglBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(mirrors.targets[i]));
+        draw();
+    }
+    custom_overlay_gl_pglBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(previousDrawFramebuffer));
+}
 
 inline void ClearGLErrors() {
     if (custom_overlay_gl_pglGetError) {

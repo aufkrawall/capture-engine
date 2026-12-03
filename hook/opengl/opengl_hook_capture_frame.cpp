@@ -3,6 +3,10 @@
 
 
 void OpenGLCapture::CaptureFrame(HDC hDC) {
+    CaptureFrame(hDC, Source{});
+}
+
+void OpenGLCapture::CaptureFrame(HDC hDC, const Source& source) {
 
 
         std::unique_lock<std::recursive_mutex> captureLock(captureMutex, std::try_to_lock);
@@ -58,7 +62,12 @@ void OpenGLCapture::CaptureFrame(HDC hDC) {
         // Cadence gating: skip frames to maintain target FPS cadence.
         // Replaces the old hard-coded 500fps cap with proper deadline-based pacing.
         SharedMemoryLayout* shm = g_IPC ? g_IPC->GetSharedMem() : nullptr;
-        if (ShouldSkipCaptureForTargetCadence(shm, "OpenGL")) {
+        if (!source.cadenceDecided && ShouldSkipCaptureForTargetCadence(shm, "OpenGL")) {
+            return;
+        }
+        // A held frame from before a resize the lines above just applied: its pixels no longer fit the transport.
+        if (source.framebuffer != 0 && (source.width != width || source.height != height)) {
+            droppedFrames.fetch_add(1, std::memory_order_relaxed);
             return;
         }
 
@@ -84,8 +93,8 @@ void OpenGLCapture::CaptureFrame(HDC hDC) {
         opengl_hook_pglGetIntegerv(GL_TEXTURE_BINDING_2D, &previousTexture2D);
         opengl_hook_pglGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &previousPixelPackBuffer);
 
-        // Blit backbuffer to capture texture
-        opengl_hook_pglBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+        // Blit backbuffer (or the held clean frame) to capture texture
+        opengl_hook_pglBindFramebuffer(GL_READ_FRAMEBUFFER, source.framebuffer);
         opengl_hook_pglBindFramebuffer(GL_DRAW_FRAMEBUFFER, fbo);
         // Flip Y during blit: OpenGL framebuffer is bottom-up (y=0=bottom) but
         // D3D11 textures are top-down (row 0=top). Swapping srcY0/srcY1 flips

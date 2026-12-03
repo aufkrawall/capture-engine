@@ -72,8 +72,39 @@ void RunSwapSiteWork(HDC hdc, SharedMemoryLayout* sharedMemory, const OverlayCon
                      bool shouldDrawOverlay, void (*drawOverlay)(HDC));
 
 // The `glReadPixels` readback SwapBegin uses. Shared so a pre-overlay screenshot
-// is pixel-identical to an overlay-included one.
-bool ReadScreenshotPixels(HDC hdc, SharedMemoryLayout* sharedMemory, uint64_t requestId);
+// is pixel-identical to an overlay-included one. `sourceFramebuffer` (with its
+// size) replaces the back buffer: the held clean frame.
+bool ReadScreenshotPixels(HDC hdc, SharedMemoryLayout* sharedMemory, uint64_t requestId,
+                          GLuint sourceFramebuffer = 0, int sourceWidth = 0, int sourceHeight = 0);
+
+// CE's own overlay on the clean frame held at an overlay's call (PlanHold;
+// opengl_pre_third_party_held_overlay.cpp).
+//
+// Blits the back buffer into the current context's held framebuffer, restoring
+// every binding it touches. False leaves the frame to the caller's own copy.
+bool HoldCleanFrame(HDC hdc);
+// What this frame's held frame is read into at the swap.
+void NoteHeld(bool video, uint64_t screenshotRequestId);
+// Drops this frame's held-frame markers; a held screenshot not yet read is
+// completed as failed. Part of ResetFrameState.
+void ResetHeldFrameMarkers();
+// For the duration of CE's overlay pass at the swap: the held frame is a mirror
+// target of it. A no-op when this frame holds nothing.
+class CeOverlayMirrorScope {
+public:
+    CeOverlayMirrorScope();
+    ~CeOverlayMirrorScope();
+    CeOverlayMirrorScope(const CeOverlayMirrorScope&) = delete;
+    CeOverlayMirrorScope& operator=(const CeOverlayMirrorScope&) = delete;
+
+private:
+    bool active_ = false;
+};
+// At the swap, after CE's overlay pass: reads the held frame into the recording
+// (its cadence was decided where it was held) and/or the screenshot.
+void ReadHeldFrame(HDC hdc, SharedMemoryLayout* sharedMemory, bool isRecording);
+// `context` is going away (null: every context): its held framebuffer goes with it.
+void ForgetHeldFrame(HGLRC context);
 
 // One hook point that a co-resident overlay's draw arrives through.
 // `callerAddress` is that overlay's return address, taken inside the detour

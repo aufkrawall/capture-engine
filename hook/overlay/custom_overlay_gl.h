@@ -27,6 +27,12 @@ public:
     void Render(const std::vector<DrawVertex>& vertices, const std::vector<uint16_t>& indices,
                 const std::vector<DrawCommand>& commands, int viewportWidth, int viewportHeight) override;
 
+    // The clean copies that carry the overlay too: framebuffer object names of the default framebuffer's size, in
+    // the current context, drawn with the same geometry and state right after it.
+    void SetMirrorRenderTargets(const MirrorTargets& targets) override {
+        mirrorTargets = targets;
+    }
+
 private:
     GLuint fontTextureId = 0;
     int texWidth = 0;
@@ -38,6 +44,7 @@ private:
     bool legacyMatrixValid = true;
     bool legacyArrayChecked = false;
     bool legacyArrayProbeSucceeded = false;
+    MirrorTargets mirrorTargets;
     // Which application state this context lets the overlay save and restore.
     ce::gl_overlay_state::Capabilities stateCaps;
 
