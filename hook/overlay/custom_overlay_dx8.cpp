@@ -435,27 +435,41 @@ void DX8Backend::Render(const std::vector<DrawVertex>& vertices, const std::vect
     bool lastUseTexture = true;
     lastTexture = fontTexture;
     uint32_t boundBaseVertex = frameLayout.headBaseVertex;
-    for (const auto& cmd : commands) {
-        if (cmd.useTexture != lastUseTexture) {
-            SetStage0Mode(states, cmd.useTexture);
-            lastUseTexture = cmd.useTexture;
-        }
+    auto drawCommands = [&]() {
+        for (const auto& cmd : commands) {
+            if (cmd.useTexture != lastUseTexture) {
+                SetStage0Mode(states, cmd.useTexture);
+                lastUseTexture = cmd.useTexture;
+            }
 
-        IDirect3DBaseTexture8* targetTexture = cmd.useTexture ? fontTexture : nullptr;
-        if (targetTexture != lastTexture) {
-            device->SetTexture(0, targetTexture);
-            lastTexture = targetTexture;
-        }
+            IDirect3DBaseTexture8* targetTexture = cmd.useTexture ? fontTexture : nullptr;
+            if (targetTexture != lastTexture) {
+                device->SetTexture(0, targetTexture);
+                lastTexture = targetTexture;
+            }
 
-        frameLayout.ForEachRun(
-            cmd.indexOffset, cmd.indexCount, static_cast<uint32_t>(vertices.size()),
-            [&](uint32_t base, uint32_t firstVertex, uint32_t vertexCount, uint32_t firstIndex, uint32_t indexCount) {
-                if (base != boundBaseVertex) {
-                    device->SetIndices(indexBuffer, base);
-                    boundBaseVertex = base;
-                }
-                device->DrawIndexedPrimitive(D3DPT_TRIANGLELIST, firstVertex, vertexCount, firstIndex, indexCount / 3);
-            });
+            frameLayout.ForEachRun(cmd.indexOffset, cmd.indexCount, static_cast<uint32_t>(vertices.size()),
+                                   [&](uint32_t base, uint32_t firstVertex, uint32_t vertexCount, uint32_t firstIndex,
+                                       uint32_t indexCount) {
+                                       if (base != boundBaseVertex) {
+                                           device->SetIndices(indexBuffer, base);
+                                           boundBaseVertex = base;
+                                       }
+                                       device->DrawIndexedPrimitive(D3DPT_TRIANGLELIST, firstVertex, vertexCount,
+                                                                    firstIndex, indexCount / 3);
+                                   });
+        }
+    };
+    drawCommands();
+    // The clean copies that carry the overlay too (SetMirrorRenderTargets): the same geometry and state, one render
+    // target each, without a depth buffer (the overlay neither tests nor writes depth, and the game's may be smaller).
+    // Switching the target resets the viewport, which is set again.
+    for (uint32_t i = 0; oldRT && i < mirrorTargets.count; ++i) {
+        auto* mirror = reinterpret_cast<IDirect3DSurface8*>(mirrorTargets.targets[i]);
+        if (FAILED(device->SetRenderTarget(mirror, nullptr)))
+            continue;
+        device->SetViewport(&viewport);
+        drawCommands();
     }
 
     if (weStartedScene) {

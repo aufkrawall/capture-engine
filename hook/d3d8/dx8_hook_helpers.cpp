@@ -373,6 +373,9 @@ void DrawDX8Overlay(IDirect3DDevice8* device,  HWND hwnd) {
 
     {
         DX8StateHookBypassScope bypassScope;
+        // A clean back buffer held at a third-party overlay's BeginScene for CE's
+        // overlay receives the same draws (HoldForCeOverlayAtBeginScene).
+        const ce::dx8_pre_third_party::CeOverlayMirrorScope mirrorScope;
         g_OverlayAdapter.RenderOverlay(static_cast<int>(renderWidth), static_cast<int>(renderHeight));
     }
     static uint32_t overlayRenderSubmitCount = 0;

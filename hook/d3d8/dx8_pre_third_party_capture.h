@@ -33,6 +33,24 @@ bool CaptureExcludesThirdPartyOverlays();
 // Read it before the FrameGuard below drops the marker, or the presentation site
 // sees "nothing copied" and publishes the frame a second time.
 bool VideoCapturedBeforeOverlay();
+// Whether that copy is held for CE's overlay pass instead of published
+// (HoldForCeOverlayAtBeginScene): the Present reads it after CE's overlay.
+bool VideoHeldForCeOverlay();
+// The Present read the held copy: logs, on change, whether CE's overlay is in it.
+void NoteHeldCopyRead();
+
+// For the duration of one DrawDX8Overlay: the held clean copy is a mirror target
+// of CE's overlay pass. A no-op when this frame holds nothing.
+class CeOverlayMirrorScope {
+public:
+    CeOverlayMirrorScope();
+    ~CeOverlayMirrorScope();
+    CeOverlayMirrorScope(const CeOverlayMirrorScope&) = delete;
+    CeOverlayMirrorScope& operator=(const CeOverlayMirrorScope&) = delete;
+
+private:
+    bool active_ = false;
+};
 
 // Frame accounting: a pre-overlay BeginScene records that the copy already
 // happened, and the presentation that consumes the marker drops it when it ends.

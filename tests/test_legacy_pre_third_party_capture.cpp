@@ -62,6 +62,30 @@ TEST(Dx8PreThirdPartyCaptureTest, ACopyTakenBeforeAnOverlayDrewIsNotRepeated) {
 
 TEST(Dx8PreThirdPartyCaptureTest, NothingIsPlannedWhileNotRecording) {
     EXPECT_EQ(dx8::PlanPresentCapture(false, true, true, false, false).order, dx8::PresentCaptureOrder::None);
+    EXPECT_EQ(dx8::PlanPresentCapture(false, true, true, false, true, true).order, dx8::PresentCaptureOrder::None);
+}
+
+TEST(Dx8PreThirdPartyCaptureTest, ARecordingThatIncludesCeOverlayHoldsTheCleanBackBufferForIt) {
+    EXPECT_TRUE(dx8::HoldForCeOverlayAtBeginScene(/*ceOverlayShown=*/true, /*captureIncludeOverlay=*/true));
+    // Excluded or hidden: the copy at the BeginScene is the right image already.
+    EXPECT_FALSE(dx8::HoldForCeOverlayAtBeginScene(true, false));
+    EXPECT_FALSE(dx8::HoldForCeOverlayAtBeginScene(false, true));
+}
+
+TEST(Dx8PreThirdPartyCaptureTest, AHeldCopyIsReadAfterCeOverlayInsteadOfTheBackBuffer) {
+    // The BeginScene marks the frame copied as well, so no second overlay copies it again.
+    const auto plan = dx8::PlanPresentCapture(true, true, true, false, /*alreadyCapturedBeforeOverlay=*/true,
+                                              /*heldForCeOverlay=*/true);
+    EXPECT_EQ(plan.order, dx8::PresentCaptureOrder::AfterOverlayDrawBeforePresent);
+    EXPECT_TRUE(plan.useHeldCopy);
+    EXPECT_FALSE(plan.useFrontBuffer);
+
+    // CE's overlay switched off between the BeginScene and the Present: still the held clean frame.
+    const auto hidden = dx8::PlanPresentCapture(true, false, true, false, true, true);
+    EXPECT_EQ(hidden.order, dx8::PresentCaptureOrder::AfterOverlayDrawBeforePresent);
+    EXPECT_TRUE(hidden.useHeldCopy);
+
+    EXPECT_FALSE(dx8::PlanPresentCapture(true, true, true, false, false).useHeldCopy);
 }
 
 TEST(Dx8PreThirdPartyCaptureTest, ExclusionIsOnlyConfiguredWhenTheOptionIsOff) {

@@ -42,6 +42,12 @@ public:
     void Render(const std::vector<DrawVertex>& vertices, const std::vector<uint16_t>& indices,
                 const std::vector<DrawCommand>& commands, int viewportWidth, int viewportHeight) override;
 
+    // The clean copies that carry the overlay too: render-target surfaces of the back buffer's size, drawn with the
+    // same geometry and state right after the back buffer.
+    void SetMirrorRenderTargets(const MirrorTargets& targets) override {
+        mirrorTargets = targets;
+    }
+
 private:
     bool ResizeVertexBuffer(size_t requiredBytes);
     bool ResizeIndexBuffer(size_t requiredBytes);
@@ -53,6 +59,7 @@ private:
     // A D3DSBT_ALL block, used only on a pure device (see Render).
     DWORD stateBlock = 0;
     bool pureDevice = false;
+    MirrorTargets mirrorTargets;
 
     size_t vertexBufferSize = 0;
     size_t indexBufferSize = 0;

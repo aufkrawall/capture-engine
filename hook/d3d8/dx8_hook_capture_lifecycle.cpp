@@ -85,6 +85,7 @@ bool DX8Capture::CleanupDX8(bool force) {
 
         ReleaseD3D8Surface(d3d8SnapshotSurface);
         ReleaseD3D8Surface(d3d8FrontBufferSurface);
+        ReleaseHeldSurface();
         d3d8SnapshotFormat = D3DFMT_UNKNOWN;
 
         d3d8Device = nullptr;
@@ -139,6 +140,7 @@ void DX8Capture::PrepareForDeviceReset() {
         // the independently-owned D3D11 transport generation is still leased.
         ReleaseD3D8Surface(d3d8SnapshotSurface);
         ReleaseD3D8Surface(d3d8FrontBufferSurface);
+        ReleaseHeldSurface();
         d3d8SnapshotFormat = D3DFMT_UNKNOWN;
         d3d8Device = nullptr;
         initialized = false;

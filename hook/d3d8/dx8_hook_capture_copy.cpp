@@ -248,7 +248,8 @@ bool DX8Capture::CopySurfaceToSurface9(IDirect3DSurface8* sourceSurface,  D3DFOR
         return copied;
 
 }
-bool DX8Capture::CopyBackBufferToSurface9(IDirect3DDevice8* device,  IDirect3DSurface9* destinationSurface) {
+bool DX8Capture::CopyBackBufferToSurface9(IDirect3DDevice8* device,  IDirect3DSurface9* destinationSurface,
+                                          IDirect3DSurface8* source) {
 
 
         if (!device || !destinationSurface || !EnsureSnapshotSurface(device)) {
@@ -256,18 +257,22 @@ bool DX8Capture::CopyBackBufferToSurface9(IDirect3DDevice8* device,  IDirect3DSu
         }
 
         IDirect3DSurface8* backBuffer = nullptr;
-        HRESULT hr = GetD3D8GetBackBuffer(device)(device, 0, D3DBACKBUFFER_TYPE_MONO, &backBuffer);
-        if (FAILED(hr) || !backBuffer) {
-            static int getBackBufferFailLogCount = 0;
-            if (getBackBufferFailLogCount < 4) {
-                HookLog("DX8: Failed to reacquire backbuffer for overlay composite (hr=0x%08x)", hr);
-                getBackBufferFailLogCount++;
+        HRESULT hr = D3D_OK;
+        if (!source) {
+            hr = GetD3D8GetBackBuffer(device)(device, 0, D3DBACKBUFFER_TYPE_MONO, &backBuffer);
+            if (FAILED(hr) || !backBuffer) {
+                static int getBackBufferFailLogCount = 0;
+                if (getBackBufferFailLogCount < 4) {
+                    HookLog("DX8: Failed to reacquire backbuffer for overlay composite (hr=0x%08x)", hr);
+                    getBackBufferFailLogCount++;
+                }
+                return false;
             }
-            return false;
         }
 
-        hr = GetD3D8CopyRects(device)(device, backBuffer, nullptr, 0, d3d8SnapshotSurface, nullptr);
-        ReleaseD3D8Surface(backBuffer);
+        hr = GetD3D8CopyRects(device)(device, source ? source : backBuffer, nullptr, 0, d3d8SnapshotSurface, nullptr);
+        if (backBuffer)
+            ReleaseD3D8Surface(backBuffer);
         if (FAILED(hr)) {
             static int copyRectsFailLogCount = 0;
             if (copyRectsFailLogCount < 4) {

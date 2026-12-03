@@ -21,6 +21,11 @@ ce::third_party_capture::FrameCaptureState& MutableFrameState() {
 // The forwarded Present is in flight on this thread (ForwardedPresentGuard).
 thread_local bool g_insideForwardedPresent = false;
 
+// This frame's clean copy is held for CE's overlay pass (HoldForCeOverlayAtBeginScene), and whether that pass drew
+// onto it. The render thread's own: the overlay's BeginScene, CE's overlay and the Present run on it in that order.
+thread_local bool g_heldForCeOverlay = false;
+thread_local bool g_heldCopyMirrored = false;
+
 // The BeginScene hook is attempted at most once a second and 32 times in total,
 // from whichever thread presents first. Two devices (or two windows) can present
 // concurrently, so the attempt budget and its timestamp are atomic: a plain pair
@@ -67,8 +72,51 @@ bool VideoCapturedBeforeOverlay() {
     return ce::dx8_pre_third_party::CapturedBeforeOverlayInFrame(MutableFrameState());
 }
 
+bool VideoHeldForCeOverlay() {
+    return g_heldForCeOverlay;
+}
+
+void NoteHeldCopyRead() {
+    static ce::log_meter::ChangeGate gate;
+    const auto verdict = gate.Observe(ce::log_meter::FieldKey(g_heldCopyMirrored));
+    if (verdict) {
+        HookLogImportant("DX8: Held clean back buffer recorded %s%s",
+                         g_heldCopyMirrored ? "with CE's overlay drawn onto it"
+                                            : "without CE's overlay (switched off, or its pass did not draw this frame)",
+                         ce::log_meter::SuppressedNote(verdict.suppressed).c_str());
+    }
+}
+
 void EndFrame() {
     MutableFrameState().Reset();
+    g_heldForCeOverlay = false;
+    g_heldCopyMirrored = false;
+}
+
+CeOverlayMirrorScope::CeOverlayMirrorScope() {
+    if (!g_heldForCeOverlay)
+        return;
+    // The capture lock keeps the held surface alive for the pass; a busy lock leaves this frame without CE's overlay
+    // rather than waiting on the render thread.
+    if (!dx8_hook_g_DX8Capture.captureMutex.try_lock())
+        return;
+    IDirect3DSurface8* held = dx8_hook_g_DX8Capture.d3d8HeldSurface;
+    if (!held) {
+        dx8_hook_g_DX8Capture.captureMutex.unlock();
+        return;
+    }
+    CustomOverlay::MirrorTargets targets;
+    targets.Add(reinterpret_cast<uintptr_t>(held));
+    g_OverlayAdapter.SetMirrorRenderTargets(targets);
+    active_ = true;
+}
+
+CeOverlayMirrorScope::~CeOverlayMirrorScope() {
+    if (!active_)
+        return;
+    g_OverlayAdapter.SetMirrorRenderTargets({});
+    g_heldCopyMirrored = true;
+    dx8_hook_g_DX8Capture.captureMutex.unlock();
 }
 
 ForwardedPresentGuard::ForwardedPresentGuard() {
@@ -127,14 +175,29 @@ void HandleBeginScene(IDirect3DDevice8* device, const void* callerAddress) {
     if (!dx8_hook_g_DX8Capture.initialized)
         return;
 
+    // CE's own overlay is drawn at CE's Present, after this scene: a recording that includes it holds the clean
+    // back buffer for that pass and publishes it at the Present.
+    SharedMemoryLayout* sharedMemory = g_IPC ? g_IPC->GetSharedMem() : nullptr;
+    const bool holdWanted =
+        sharedMemory && ce::dx8_pre_third_party::HoldForCeOverlayAtBeginScene(
+                            sharedMemory->overlayConfig.showOverlay, sharedMemory->overlayConfig.captureIncludeOverlay);
+    const bool held = holdWanted && dx8_hook_g_DX8Capture.HoldBackBuffer(device);
+
     static ce::log_meter::ChangeGate gate;
-    if (gate.Observe(ce::log_meter::FieldKey(overlayPath[0]))) {
+    const auto verdict = gate.Observe(ce::log_meter::FieldKey(overlayPath[0], holdWanted, held));
+    if (verdict) {
         HookLogImportant(
-            "DX8: Third-party overlay began its scene above CE (%s); copying the clean back buffer first",
-            overlayPath[0] ? overlayPath : "unknown");
+            "DX8: Third-party overlay began its scene above CE (%s); %s (ceOverlayWanted=%d held=%d)%s",
+            overlayPath[0] ? overlayPath : "unknown",
+            held ? "holding the clean back buffer for CE's overlay" : "copying the clean back buffer first",
+            holdWanted ? 1 : 0, held ? 1 : 0, ce::log_meter::SuppressedNote(verdict.suppressed).c_str());
     }
-    // Back buffer, before the overlay draws into it.
-    dx8_hook_g_DX8Capture.CaptureFrame(device, false);
+    if (held) {
+        g_heldForCeOverlay = true;
+    } else {
+        // Back buffer, before the overlay draws into it.
+        dx8_hook_g_DX8Capture.CaptureFrame(device, false);
+    }
     ce::third_party_capture::NotePreThirdPartyVideoCaptured(state);
 }
 

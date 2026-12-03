@@ -2,7 +2,7 @@
 #include "hook/runtime/hook_clock.h"
 
 
-void DX8Capture::CaptureFrame(IDirect3DDevice8* device,  bool useFrontBuffer) {
+void DX8Capture::CaptureFrame(IDirect3DDevice8* device,  bool useFrontBuffer,  bool fromHeldCopy) {
 
 
         std::unique_lock<std::recursive_mutex> captureLock(captureMutex, std::try_to_lock);
@@ -55,8 +55,14 @@ void DX8Capture::CaptureFrame(IDirect3DDevice8* device,  bool useFrontBuffer) {
         ce::hook_clock::QueryCounter(&qpc);
         int64_t us = (qpc.QuadPart * 1000000) / qpcFreq;
 
-        const bool copied = useFrontBuffer ? CopyFrontBufferToSurface9(device, d3d9SharedSurface)
-                                           : CopyBackBufferToSurface9(device, d3d9SharedSurface);
+        // A held clean copy that is gone (resize, Reset) is not replaced by the back buffer: a third-party
+        // overlay has drawn into that by now.
+        if (fromHeldCopy && !d3d8HeldSurface)
+            return;
+        const bool copied = useFrontBuffer
+                                ? CopyFrontBufferToSurface9(device, d3d9SharedSurface)
+                                : CopyBackBufferToSurface9(device, d3d9SharedSurface,
+                                                           fromHeldCopy ? d3d8HeldSurface : nullptr);
         if (!copied) {
             return;
         }

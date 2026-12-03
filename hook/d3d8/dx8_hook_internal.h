@@ -72,6 +72,8 @@ struct DX8Capture;
 
 #define D3D8_VTABLE_GETBACKBUFFER 16
 
+#define D3D8_VTABLE_CREATERENDERTARGET 25
+
 #define D3D8_VTABLE_CREATEIMAGESURFACE 27
 
 #define D3D8_VTABLE_COPYRECTS 28
@@ -339,6 +341,11 @@ public:
     IDirect3DSurface8* d3d8SnapshotSurface = nullptr;
     IDirect3DSurface8* d3d8FrontBufferSurface = nullptr;
     D3DFORMAT d3d8SnapshotFormat = D3DFMT_UNKNOWN;
+    // The clean back buffer held at a third-party overlay's BeginScene for CE's overlay pass to draw onto
+    // (dx8_pre_third_party_capture.h): a render target of the back buffer's size and format, default pool.
+    IDirect3DSurface8* d3d8HeldSurface = nullptr;
+    // A create or copy that failed is not retried every frame; Reset and a new capture generation retry it.
+    bool heldCopyFailed = false;
 
     // D3D11 for shared texture
     ID3D11Device* d3d11Device = nullptr;
@@ -374,7 +381,13 @@ public:
     bool CopyLockedPixelsToOverlayBackbuffer(const D3DLOCKED_RECT& sourceLockedRect, D3DFORMAT sourceFormat);
     bool CopySurfaceToSurface9(IDirect3DSurface8* sourceSurface, D3DFORMAT sourceFormat,
                                IDirect3DSurface9* destinationSurface);
-    bool CopyBackBufferToSurface9(IDirect3DDevice8* device, IDirect3DSurface9* destinationSurface);
+    // `source` replaces the back buffer (the held clean copy); null reads the back buffer.
+    bool CopyBackBufferToSurface9(IDirect3DDevice8* device, IDirect3DSurface9* destinationSurface,
+                                  IDirect3DSurface8* source = nullptr);
+    // Copies the back buffer into d3d8HeldSurface on the GPU (CopyRects). False leaves the frame to the caller's
+    // own copy of the back buffer.
+    bool HoldBackBuffer(IDirect3DDevice8* device);
+    void ReleaseHeldSurface();
     bool CopyFrontBufferToSurface9(IDirect3DDevice8* device, IDirect3DSurface9* destinationSurface);
     bool CopyFrontBufferToOverlayBackbuffer(IDirect3DDevice8* device);
     bool PresentOverlay();
@@ -383,7 +396,8 @@ public:
     bool CreateD3D9ExSharedSurface();
     bool EnsureOverlayDevice(IDirect3DDevice8* device, HWND hwnd);
     void Init(IDirect3DDevice8* device, HWND hwnd);
-    void CaptureFrame(IDirect3DDevice8* device, bool useFrontBuffer = true);
+    // `fromHeldCopy` reads d3d8HeldSurface instead of the back buffer, and drops the frame when it is gone.
+    void CaptureFrame(IDirect3DDevice8* device, bool useFrontBuffer = true, bool fromHeldCopy = false);
 };
 
     // NOLINTNEXTLINE(bugprone-throwing-static-initialization) - static object default construction is non-allocating (members are trivial or empty)

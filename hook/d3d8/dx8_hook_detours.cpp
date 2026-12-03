@@ -467,10 +467,11 @@ HRESULT STDMETHODCALLTYPE DetourD3D8Present(IDirect3DDevice8* device,  const REC
     // to be visible here. A reset ordered before the read answers "nothing
     // copied" and publishes the overlay's pixels a second time.
     const bool capturedBeforeOverlay = ce::dx8_pre_third_party::VideoCapturedBeforeOverlay();
+    const bool heldForCeOverlay = ce::dx8_pre_third_party::VideoHeldForCeOverlay();
     const ce::dx8_pre_third_party::FrameGuard frameGuard;
     const ce::dx8_pre_third_party::PresentCapturePlan presentPlan = ce::dx8_pre_third_party::PlanPresentCapture(
         isRecording, shouldDrawOverlay, captureIncludeOverlay,
-        !ce::dx8_pre_third_party::CaptureExcludesThirdPartyOverlays(), capturedBeforeOverlay);
+        !ce::dx8_pre_third_party::CaptureExcludesThirdPartyOverlays(), capturedBeforeOverlay, heldForCeOverlay);
 
     if (presentPlan.order == ce::dx8_pre_third_party::PresentCaptureOrder::BeforeOverlayDraw && ensureCapture()) {
         dx8_hook_g_DX8Capture.CaptureFrame(device, presentPlan.useFrontBuffer);
@@ -482,7 +483,9 @@ HRESULT STDMETHODCALLTYPE DetourD3D8Present(IDirect3DDevice8* device,  const REC
 
     if (presentPlan.order == ce::dx8_pre_third_party::PresentCaptureOrder::AfterOverlayDrawBeforePresent &&
         ensureCapture()) {
-        dx8_hook_g_DX8Capture.CaptureFrame(device, presentPlan.useFrontBuffer);
+        dx8_hook_g_DX8Capture.CaptureFrame(device, presentPlan.useFrontBuffer, presentPlan.useHeldCopy);
+        if (presentPlan.useHeldCopy)
+            ce::dx8_pre_third_party::NoteHeldCopyRead();
     }
 
     HRESULT hr = D3D_OK;

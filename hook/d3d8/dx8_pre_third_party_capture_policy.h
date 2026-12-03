@@ -34,14 +34,27 @@ struct PresentCapturePlan {
     PresentCaptureOrder order = PresentCaptureOrder::None;
     // Read the front buffer instead of the back buffer.
     bool useFrontBuffer = false;
+    // Read the clean copy held at the overlay's BeginScene (HoldForCeOverlayAtBeginScene), after CE's overlay pass
+    // drew onto it, instead of the back buffer the overlay drew into.
+    bool useHeldCopy = false;
 };
 
 constexpr PresentCapturePlan PlanPresentCapture(bool isRecording, bool shouldDrawOverlay,
                                                 bool captureIncludeOverlay,
                                                 bool captureIncludeThirdPartyOverlays,
-                                                bool alreadyCapturedBeforeOverlay) {
+                                                bool alreadyCapturedBeforeOverlay, bool heldForCeOverlay = false) {
     PresentCapturePlan plan{};
-    if (!isRecording || alreadyCapturedBeforeOverlay) {
+    if (!isRecording) {
+        return plan;
+    }
+    // Held, not yet published: read after CE's overlay - even if CE's overlay was switched off since, the held
+    // copy is the clean frame.
+    if (heldForCeOverlay) {
+        plan.order = PresentCaptureOrder::AfterOverlayDrawBeforePresent;
+        plan.useHeldCopy = true;
+        return plan;
+    }
+    if (alreadyCapturedBeforeOverlay) {
         return plan;
     }
     const bool includeOwnOverlay = !shouldDrawOverlay || captureIncludeOverlay;
@@ -73,6 +86,15 @@ constexpr bool ExclusionConfigured(bool captureIncludeThirdPartyOverlays) {
 // answers "nothing copied" and publishes the overlay's pixels a second time.
 constexpr bool CapturedBeforeOverlayInFrame(const ce::third_party_capture::FrameCaptureState& frameState) {
     return frameState.preThirdPartyVideoCaptured;
+}
+
+// An overlay above CE begins its own scene before CE's Present, where CE draws its
+// own overlay: at that BeginScene CE's overlay is always still ahead. A recording
+// that includes it does not publish the back buffer there; the clean image goes
+// into a render target that CE's overlay pass draws onto as well (RendererBackend
+// mirror), and the Present reads that. One GPU copy of the frame.
+constexpr bool HoldForCeOverlayAtBeginScene(bool ceOverlayShown, bool captureIncludeOverlay) {
+    return ceOverlayShown && captureIncludeOverlay;
 }
 
 // An overlay above CE begins its own scene from its own module, which is the last
