@@ -4,6 +4,8 @@
 // invariant 2). Every call is a C API call on the server's worker thread, never on a capture or encode thread.
 #include "frontend/webui/webui_runtime_facade_capi.h"
 
+#include "frontend/app/desktop_user_open.h"
+
 #include <memory>
 
 namespace ce::frontend::webui {
@@ -146,6 +148,16 @@ public:
     }
 
     CommandResult LaunchTarget(std::string_view command) override {
+        // A launch takes a command the user chose, and this process may run with the administrator token: starting a
+        // user-writable program here would be a privilege escalation (llm-wiki/webui.md, invariant 4). Until the
+        // desktop-user agent exists, an elevated tray refuses the action and says so; an ordinary one is the user,
+        // so ce_target_launch starts it at the same integrity level the game would get.
+        if (ce::frontend::IsProcessElevated()) {
+            CommandResult refused;
+            refused.outcome = CommandOutcome::Unavailable;
+            refused.message = "Launching from an elevated CaptureEngine is not available yet.";
+            return refused;
+        }
         ce_request_t request = 0;
         const std::string text(command);
         const ce_status_t status = ce_target_launch(runtime_, text.c_str(), &request);

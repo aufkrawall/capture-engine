@@ -210,6 +210,8 @@ TEST(WebUiServer, StatusSessionAndAssetsAreServed) {
     EXPECT_NE(response.find("\"state\":\"live\""), std::string::npos) << response;
     EXPECT_NE(response.find("\"mode\":\"replay_buffer\""), std::string::npos) << response;
     EXPECT_NE(response.find("\"target\":null"), std::string::npos);
+    // The shipped status struct has no per-recording telemetry, and the document says so.
+    EXPECT_NE(response.find("\"telemetry\":false"), std::string::npos);
 
     // An unknown path is a 404 page, and an unsafe asset name never resolves.
     response = Exchange(fixture, 24, fixture.Request("GET", "/does-not-exist", auth));
@@ -223,6 +225,40 @@ TEST(WebUiServer, StatusSessionAndAssetsAreServed) {
                                          fixture.server->csrf_token() + "\r\nContent-Length: 16\r\n\r\n{\"mode\":\"audio\"}");
     EXPECT_NE(response.find("200 OK"), std::string::npos) << response;
     EXPECT_EQ(fixture.runtime.last_mode, RecordingMode::Audio);
+}
+
+TEST(WebUiServer, AnUnsupportedValueIsRefusedInsteadOfStored) {
+    Fixture fixture;
+    ASSERT_TRUE(fixture.started) << fixture.errors;
+    const std::string token = fixture.server->IssueBootstrapToken(0);
+    const std::string cookie = SessionCookie(Exchange(
+        fixture, 0,
+        "GET " + fixture.prefix() + "/auth?token=" + token + " HTTP/1.1" + CRLF + "Host: " + fixture.host() + CRLF + CRLF));
+    const std::string body = "{\"theme\":\"neon\"}";
+    const std::string response =
+        Exchange(fixture, 10, "PUT " + fixture.prefix() + "/api/v1/prefs HTTP/1.1" + CRLF + "Host: " + fixture.host() +
+                                  CRLF + "Cookie: ce_sid=" + cookie + CRLF + "X-CE-CSRF: " + fixture.server->csrf_token() +
+                                  CRLF + "Content-Length: " + std::to_string(body.size()) + CRLF + CRLF + body);
+    EXPECT_NE(response.find("400"), std::string::npos) << response;
+    // The stored document keeps what it had.
+    EXPECT_EQ(fixture.preferences.prefs().theme, "system");
+}
+
+TEST(WebUiServer, AnUnparsableRecordingModeIsRefusedByToggleToo) {
+    Fixture fixture;
+    ASSERT_TRUE(fixture.started) << fixture.errors;
+    const std::string token = fixture.server->IssueBootstrapToken(0);
+    const std::string cookie = SessionCookie(Exchange(
+        fixture, 0,
+        "GET " + fixture.prefix() + "/auth?token=" + token + " HTTP/1.1" + CRLF + "Host: " + fixture.host() + CRLF + CRLF));
+    const std::string body = "{\"mode\":\"bogus\"}";
+    const std::string response =
+        Exchange(fixture, 10, "POST " + fixture.prefix() + "/api/v1/commands/recording/toggle HTTP/1.1" + CRLF + "Host: " +
+                                  fixture.host() + CRLF + "Cookie: ce_sid=" + cookie + CRLF + "X-CE-CSRF: " +
+                                  fixture.server->csrf_token() + CRLF + "Content-Length: " +
+                                  std::to_string(body.size()) + CRLF + CRLF + body);
+    EXPECT_NE(response.find("400"), std::string::npos) << response;
+    EXPECT_EQ(fixture.runtime.last_mode, RecordingMode::None) << "a bogus mode must not start a video recording";
 }
 
 TEST(WebUiServer, ARuntimeThatWentAwayReportsStopped) {

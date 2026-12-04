@@ -58,6 +58,9 @@ struct StatusSnapshot {
     TargetSnapshot target;
     uint64_t output_free_bytes = 0;
     std::string output_folder;
+    // False while the shipped status struct carries no per-recording telemetry (bytes, bitrate, dropped frames,
+    // replay fill): the page then shows an em dash instead of formatting a zero nobody measured.
+    bool telemetry_available = false;
 };
 
 // One health entry for the Home page's setup list. `ok` false is shown with the amber dot.

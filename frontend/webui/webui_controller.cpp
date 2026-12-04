@@ -17,8 +17,13 @@ WebUiController::~WebUiController() {
 }
 
 bool WebUiController::EnsureStarted(std::string& error) {
-    if (server_)
+    if (server_ && server_->running())
         return true;
+    if (server_) {
+        // The idle timer stopped it (llm-wiki/webui.md 5.5). A click must start a fresh session, not mint a token for
+        // a listener that is gone; the next Start gets a new port, new secrets and an empty hub.
+        Stop();
+    }
     if (!options_.runtime) {
         error = "the runtime is not available";
         return false;

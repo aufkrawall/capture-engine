@@ -85,6 +85,8 @@ std::string WebUiRouter::BuildStatusJson(int64_t now_ms) const {
     writer.Unsigned(status.finalizing_count);
     writer.Key("revision");
     writer.Unsigned(status.settings_revision);
+    writer.Key("telemetry");
+    writer.Bool(status.telemetry_available);
     writer.Key("target");
     TargetSnapshot target;
     if (have_runtime && runtime_.GetTarget(target)) {
@@ -277,7 +279,8 @@ RouteOutcome WebUiRouter::HandlePreferences(const HttpRequest& request, HttpResp
     if (!preferences_.Load(prefs))
         prefs = UiPreferences{};
     bool valid = true;
-    if (!MergeUiPreferences(request.body, prefs, valid)) {
+    if (!MergeUiPreferences(request.body, prefs, valid) || !valid) {
+        // An unknown value is refused, not silently replaced by the default: the page keeps what the user picked.
         WriteError(out, 400, "invalid_prefs", "Those settings could not be read.");
         return RouteOutcome::Handled;
     }
@@ -315,6 +318,10 @@ RouteOutcome WebUiRouter::HandleCommands(const HttpRequest& request, std::string
         result = runtime_.StopRecording();
     } else if (name == "recording/toggle") {
         const RecordingMode mode = mode_text.empty() ? RecordingMode::Video : ParseMode(mode_text);
+        if (mode == RecordingMode::None) {
+            WriteError(out, 400, "invalid_mode", "Choose video, replay buffer or audio.");
+            return RouteOutcome::Handled;
+        }
         result = runtime_.ToggleRecording(mode);
     } else if (name == "replay/save") {
         result = runtime_.SaveReplay();

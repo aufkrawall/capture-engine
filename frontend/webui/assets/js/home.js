@@ -203,11 +203,15 @@
         hero.state.set(pick(RUNTIME_LABELS, status ? status.state : null));
         hero.recording.set(pick(RECORDING_LABELS, recording.state));
         hero.mode.set(pick(MODE_LABELS, recording.mode));
-        hero.elapsed.set(fmt.duration(recording.elapsedMs));
-        hero.size.set(fmt.bytes(recording.bytes));
-        hero.bitrate.set(fmt.bitrate(recording.bitrateKbps));
+        // The shipped status struct carries no per-recording telemetry yet, and the server says so with
+        // `telemetry`. Formatting a zero nobody measured would show a recording that is not running; the em dash
+        // (what these formatters already answer for null) says "no reading" until the runtime reports one.
+        const measured = Boolean(status && status.telemetry);
+        hero.elapsed.set(measured ? fmt.duration(recording.elapsedMs) : null);
+        hero.size.set(measured ? fmt.bytes(recording.bytes) : null);
+        hero.bitrate.set(measured ? fmt.bitrate(recording.bitrateKbps) : null);
+        hero.frames.set(measured ? fmt.framePair(recording.droppedFrames, recording.repeatedFrames) : null);
         hero.free.set(fmt.bytes(output.freeBytes));
-        hero.frames.set(fmt.framePair(recording.droppedFrames, recording.repeatedFrames));
 
         hero.fill.style.setProperty('--fill', (fill * 100).toFixed(1) + '%');
         hero.meter.setAttribute('aria-valuenow', String(Math.round(fill * 100)));
