@@ -29,12 +29,11 @@
     "hook/pacing/pacing_trace.cpp": 360,
     "hook/present/dxgi_shared_internal.h": 228,
     "hook/runtime/main_internal.h": 267,
-    "hook/vulkan_layer/layer_capture_internal.h": 294,
     "mediaengine/video/video_encoder_internal.h": 207,
     "testapp/dx12_fg_switch_fsr.cpp": 201,
     "testapp/dx12_fg_switch_input.cpp": 214,
     "testapp/dx12_fg_switch_render.cpp": 217,
     "testapp/dx12_fg_switch_streamline.cpp": 210
   },
-  "count": 22
+  "count": 21
 }
