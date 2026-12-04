@@ -616,8 +616,13 @@ void WebUiServer::ResetHub() {
         Connection* target = FindConnection(static_cast<WebUiSocket>(client));
         if (!target)
             return false;
-        if (target->out.size() - target->sent + bytes.size() > kMaxPendingOutBytes)
-            return false;  // the tab stopped reading: drop it instead of buffering for it forever
+        if (target->out.size() - target->sent + bytes.size() > kMaxPendingOutBytes) {
+            // The tab stopped reading: the hub drops it, and the socket must go with it. Left open, a page that
+            // resumes reading would get the backlog and then silence - no status, no ping, no error - so its
+            // EventSource would never reconnect and it would show a frozen state for good.
+            target->abandoned = true;
+            return false;
+        }
         target->out.append(bytes);
         return true;
     });
@@ -627,8 +632,8 @@ void WebUiServer::FlushWrites() {
     std::vector<WebUiSocket> finished;
     for (auto& entry : connections_) {
         Connection& connection = entry.second;
-        bool failed = false;
-        while (connection.sent < connection.out.size()) {
+        bool failed = connection.abandoned;
+        while (!failed && connection.sent < connection.out.size()) {
             const int written = transport_.Send(connection.socket, connection.out.data() + connection.sent,
                                                 connection.out.size() - connection.sent);
             if (written < 0) {
@@ -659,7 +664,10 @@ void WebUiServer::CloseConnection(WebUiSocket socket) {
     if (Connection* connection = FindConnection(socket)) {
         if (connection->stream) {
             sse_.RemoveClient(socket);
-            Log(0, "[WebUI.SSE] client disconnected (" + std::to_string(sse_.client_count()) + " left)");
+            Log(connection->abandoned ? 1 : 0,
+                std::string(connection->abandoned ? "[WebUI.SSE] dropped a client that stopped reading ("
+                                                  : "[WebUI.SSE] client disconnected (") +
+                    std::to_string(sse_.client_count()) + " left)");
         }
     }
     transport_.Close(socket);

@@ -100,6 +100,7 @@ private:
         int64_t accepted_ms = 0;
         bool stream = false;   // SSE: kept open, never parsed again
         bool closing = false;  // close once `out` is flushed; further input is read and dropped
+        bool abandoned = false;  // a stream whose page stopped reading: the hub gave up on it, so it is closed
     };
 
     void LoopThread();

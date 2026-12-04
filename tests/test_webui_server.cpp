@@ -618,6 +618,37 @@ TEST(WebUiServer, QueuedOutputIsWatchedAndALaterRequestIsNotAnswered) {
     EXPECT_FALSE(fixture.transport.IsOpen(socket));
 }
 
+// A page that stops reading fills its backlog until the hub gives up on it. The socket must close with it: left open,
+// a page that resumed reading got the backlog and then nothing (no status, no ping, no error), so its EventSource
+// never reconnected and it showed a frozen state until the tab was reloaded.
+TEST(WebUiServer, AStreamWhosePageStoppedReadingIsClosedSoThePageReconnects) {
+    Fixture fixture;
+    ASSERT_TRUE(fixture.started) << fixture.errors;
+    const std::string token = fixture.server->IssueBootstrapToken(0);
+    const std::string cookie = SessionCookie(Exchange(
+        fixture, 0,
+        "GET " + fixture.prefix() + "/auth?token=" + token + " HTTP/1.1" + CRLF + "Host: " + fixture.host() + CRLF + CRLF));
+    const auto socket = fixture.transport.Connect();
+    fixture.transport.Deliver(socket, fixture.Request("GET", "/events", "Cookie: ce_sid=" + cookie + CRLF));
+    fixture.server->RunOnce(1000, 0);
+    fixture.server->RunOnce(1050, 0);  // the idle rule counts the stream from the tick after its upgrade
+    ASSERT_EQ(fixture.server->phase(), WebUiPhase::Active);
+    fixture.transport.blocked_sockets.insert(socket);
+    const std::string large(16 * 1024, 'x');
+    for (int index = 0; index < 20; ++index)
+        fixture.server->PublishEvent(SseEvent{"toast", "{\"text\":\"" + large + "\"}"});
+    fixture.server->RunOnce(1100, 0);
+    EXPECT_FALSE(fixture.transport.IsOpen(socket)) << "320 KiB of backlog passed the 256 KiB a stalled page may hold";
+    fixture.server->RunOnce(1200, 0);
+    EXPECT_EQ(fixture.server->phase(), WebUiPhase::IdleCountdown) << "the dropped page no longer counts as a tab";
+    bool logged = false;
+    for (const std::string& line : fixture.log) {
+        if (line.find("[WebUI.SSE] dropped a client that stopped reading (0 left)") != std::string::npos)
+            logged = true;
+    }
+    EXPECT_TRUE(logged);
+}
+
 TEST(WebUiServer, AMalformedRequestIsRejectedWithItsStatus) {
     Fixture fixture;
     ASSERT_TRUE(fixture.started) << fixture.errors;
