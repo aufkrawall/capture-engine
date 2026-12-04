@@ -1,4 +1,4 @@
-"""The web UI in a real browser (llm-wiki/webui-plan.md section 12 "Browser E2E", Slice 1A item 11).
+"""The web UI in a real browser (the web UI plan, section 12 "Browser E2E", Slice 1A item 11).
 
 Drives a Chromium-family browser found on this machine (Chrome, Brave or Edge; CE_WEBUI_BROWSER overrides) in headless
 mode with a throwaway profile, over the DevTools protocol through a minimal RFC 6455 client, against the fixture

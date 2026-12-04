@@ -421,7 +421,7 @@ TEST(FrontendCommandLineTest, ConfigPathSurvivesTheCommandLineTokenizer) {
     EXPECT_TRUE(options.autoRecordRequested);
 }
 
-// ---- web UI launch matrix (llm-wiki/webui-plan.md 4.1) ----------------------------------------------------
+// ---- web UI launch matrix (the web UI plan, 4.1) ----------------------------------------------------
 
 TEST(FrontendCommandLineTest, WebUiLaunchMatrix) {
     struct Row {

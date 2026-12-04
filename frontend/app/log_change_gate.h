@@ -2,7 +2,7 @@
 // Copyright (c) 2026 aufkrawall
 #pragma once
 
-// Log-on-change with counted repeats for the frontend (llm-wiki/webui-plan.md section 11).
+// Log-on-change with counted repeats for the frontend (the web UI plan, section 11).
 //
 // The frontend cannot include common/, so it cannot use ce::log_meter::ChangeGate. This keeps that contract for
 // lines keyed by name: the first report of a key is logged, so is a report whose value differs from the key's last

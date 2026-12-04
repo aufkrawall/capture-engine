@@ -32,7 +32,7 @@ struct FrontendOptions {
     // rest; the elevation bootstrap is skipped for either informational token (SkipsElevationBootstrap).
     bool listMonitors = false;
     bool licenseToken = false;
-    // The web UI's tokens (llm-wiki/webui-plan.md 4.2): exact, case-insensitive argv tokens that count only while the
+    // The web UI's tokens (the web UI plan, 4.2): exact, case-insensitive argv tokens that count only while the
     // line is still the app's own. The first token containing "--launch" starts the game's command line, so a flag
     // behind it is the game's and never sets these.
     bool uiToken = false;         // --ui: open the web UI on launch, even with [UI] open_on_launch=false

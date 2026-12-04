@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 aufkrawall
-// The web UI fixture server (llm-wiki/webui-plan.md section 12 "Browser E2E"): the real server, the real winsock
+// The web UI fixture server (the web UI plan, section 12 "Browser E2E"): the real server, the real winsock
 // transport and the committed page bundle over a scripted runtime, so a browser can load the page without
 // CaptureEngine. It runs only when CE_WEBUI_FIXTURE=1 is set (tools/tests/test_webui_e2e.py sets it); otherwise it
 // is skipped, so the ordinary unit-test run never opens a port.

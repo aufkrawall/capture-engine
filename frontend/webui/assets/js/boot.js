@@ -17,7 +17,7 @@
 
     const dom = ce.dom;
 
-    // Pages this build does not have yet say so and what to use instead (llm-wiki/webui-plan.md section 13: the
+    // Pages this build does not have yet say so and what to use instead (the web UI plan, section 13: the
     // settings editor is Slice 1B, games 1C, the overlay preview 1D, the library 2, benchmarks 3). `settingsFile`
     // offers the settings file, which is where those settings live until their page exists.
     const SETTINGS_LATER = 'These settings cannot be changed here yet. Until they can, they are in CaptureEngine\'s ' +

@@ -2,7 +2,7 @@
    Copyright (c) 2026 aufkrawall
 */
 
-/* Design tokens (llm-wiki/webui-plan.md section 9) plus the base element styles built on them.
+/* Design tokens (the web UI plan, section 9) plus the base element styles built on them.
    A theme is only a token set: `:root, :root[data-theme="dark"]` and `:root[data-theme="light"]` define the
    same names, so no rule outside this file has to know which theme is active. The attribute-less `:root`
    carries the dark values, so the very first frame - painted before boot.js has read the stored preference -

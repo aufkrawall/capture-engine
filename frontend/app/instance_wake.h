@@ -2,7 +2,7 @@
 // Copyright (c) 2026 aufkrawall
 #pragma once
 
-// Waking an already running frontend for a second launch (llm-wiki/webui-plan.md 4.1 and 4.3): the new process posts
+// Waking an already running frontend for a second launch (the web UI plan, 4.1 and 4.3): the new process posts
 // a registered window message to the running tray's hidden window instead of starting a second runtime, so a plain
 // double click never raises UAC for a tray that runs elevated.
 //

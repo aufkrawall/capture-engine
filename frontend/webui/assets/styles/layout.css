@@ -3,7 +3,7 @@
 */
 
 /* Shell geometry: the sidebar, the scrolling content column and the page grid.
-   Breakpoints (llm-wiki/webui-plan.md section 9): 220px sidebar from 1280px up, a 56px icon rail between 960
+   Breakpoints (the web UI plan, section 9): 220px sidebar from 1280px up, a 56px icon rail between 960
    and 1279px, and a 56px rail with a narrower gutter below 960px. A stored sidebar preference of `full` or
    `rail` pins the width in either direction; `auto` follows the breakpoints. The rail is expressed through
    custom properties rather than a duplicated rail block, so one declaration per property decides how a rail

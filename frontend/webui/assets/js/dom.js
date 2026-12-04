@@ -3,7 +3,7 @@
 
 // DOM construction and text formatting for the loopback web UI.
 //
-// Invariant 6 (llm-wiki/webui-plan.md section 12): markup never reaches the DOM as markup. Every node is built
+// Invariant 6 (the web UI plan, section 12): markup never reaches the DOM as markup. Every node is built
 // with createElement/createElementNS and every string is written through textContent, so a process name, a
 // game path or a server message cannot become an element. This file is the only place the rest of the shell
 // creates nodes, which keeps that rule reviewable in one screen instead of scattered over five files.

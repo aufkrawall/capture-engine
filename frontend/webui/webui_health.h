@@ -2,7 +2,7 @@
 // Copyright (c) 2026 aufkrawall
 #pragma once
 
-// The Home page's "Setup health" list (llm-wiki/webui-plan.md section 10), decided from facts the runtime reports:
+// The Home page's "Setup health" list (the web UI plan, section 10), decided from facts the runtime reports:
 // which helpers run (ce_status_info_t.helpers_ready) and the platform setup (ce_setup_get_status). Pure and
 // socket-free, so every row is unit tested.
 //

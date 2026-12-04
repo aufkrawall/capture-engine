@@ -1,6 +1,6 @@
 # Web UI (loopback page)
 
-Status: in progress. Slice 1A of `llm-wiki/webui-plan.md` is being built in commit order; the sections below
+Status: in progress. Slice 1A of the web UI plan (kept outside the repository) is built; the sections below
 describe what exists in the tree and mark what does not. Last verified: 2026-12-04 (after the audit against the
 plan, `fix(webui): close a stream whose page stopped reading ...` and the commits around it) against the sources named
 here.
