@@ -123,6 +123,25 @@ CE_API ce_status_t ce_runtime_destroy(ce_runtime_t* runtime);
 #define CE_HELPER_LOGGER (1u << 2)
 #define CE_HELPER_SENSORS (1u << 3)
 
+/* Graphics API and frame-generation kinds a hooked target reports. They are plain constants (no export, no
+ * struct yet): the web UI's status JSON names them, and ce_target_info_t of the API 2.3 plan is the struct
+ * that will carry them. CE_GRAPHICS_API_NONE means "nothing hooked". */
+#define CE_GRAPHICS_API_NONE 0
+#define CE_GRAPHICS_API_D3D8 1
+#define CE_GRAPHICS_API_D3D9 2
+#define CE_GRAPHICS_API_D3D10 3
+#define CE_GRAPHICS_API_D3D11 4
+#define CE_GRAPHICS_API_D3D12 5
+#define CE_GRAPHICS_API_VULKAN 6
+#define CE_GRAPHICS_API_OPENGL 7
+#define CE_GRAPHICS_API_DDRAW 8
+
+#define CE_FG_NONE 0
+#define CE_FG_DLSS 1
+#define CE_FG_FSR 2
+#define CE_FG_XEFG 3
+#define CE_FG_SMOOTH_MOTION 4
+
 typedef struct ce_status_info {
     uint32_t struct_size;
     int32_t runtime_state;     /* CE_RUNTIME_* */

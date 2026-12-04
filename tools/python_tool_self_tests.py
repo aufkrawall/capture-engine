@@ -58,6 +58,7 @@ def _commands(project_root: str, python_executable: str) -> List[tuple[str, List
         ("build_lint_policy", unittest_command("test_build_lint_policy")),
         ("module_boundary_policy", unittest_command("test_module_boundaries")),
         ("module_boundary_gates", unittest_command("test_module_boundary_gates")),
+        ("webui_assets", unittest_command("test_webui_assets")),
         ("module_boundary_tree", [python_executable, os.path.join(project_root, "tools", "check_module_boundaries.py"),
                                   "--json"]),
         ("module_depth", [python_executable, os.path.join(project_root, "tools", "analysis", "module_depth.py")]),

@@ -51,11 +51,19 @@ RUNTIME_FOUNDATION_TEST_SOURCES = (
 )
 
 # Pure frontend units (llm-wiki/library/05): command-line parser, auto-record script. They reference no
-# ce_* function and no common/ code, so unit_tests.exe links them as they are.
+# ce_* function and no common/ code, so unit_tests.exe links them as they are. The web UI's own units follow
+# the same rule: the HTTP parser, the JSON reader/writer, the secrets, the request gate, the event hub, the idle
+# machine, the asset lookup and the route table are all socket-free and clock-injected (llm-wiki/webui.md).
 FRONTEND_TEST_SOURCES = (
     "frontend/app/auto_record.cpp",
     "frontend/app/command_line.cpp",
     "frontend/app/setup_model.cpp",
+    "frontend/webui/webui_asset_bundle.cpp",
+    "frontend/webui/webui_auth.cpp",
+    "frontend/webui/webui_idle.cpp",
+    "frontend/webui/webui_request_gate.cpp",
+    "frontend/webui/webui_runtime_names.cpp",
+    "frontend/webui/webui_sse.cpp",
 )
 
 # Media-role units the unit tests drive through their own interface (no capture or desktop needed).
