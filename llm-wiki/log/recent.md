@@ -1,5 +1,15 @@
 # llm-wiki Log
 
+### 2026-12-04 - Web UI Slice 1A audited against webui-plan.md
+
+- Item by item (table in `webui.md` "Slice 1A against the plan"): 1-7 and 10 match, incl. section 9's tokens and
+  breakpoints; 8 (API 2.3 telemetry/target) and 11 (fixture server + browser E2E) not built; 9 partial.
+- Found and fixed with tests: a page that stopped reading past 256 KiB was dropped by the hub but its socket stayed
+  open, so a resumed page got the backlog and then silence (frozen state, no reconnect, a slot held);
+  `frontend/app/log_change_gate.h` had no test or user and lost the folded count on a change; section 11's SSE minute
+  summary, dropped-client line and prefs read/write failure lines were missing; `PublishToast` had no caller (the
+  tray's replay/recovery notices now reach the page through `frontend/app/runtime_notice`).
+
 ### 2026-12-04 - Web UI Slice 1A built, then reviewed and fixed
 
 - Built in commit order c2ff7533..b5014c5e (see `webui.md`): wake + launch matrix, `[UI]` keys, HTTP/JSON parsers with

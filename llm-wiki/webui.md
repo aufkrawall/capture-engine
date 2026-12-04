@@ -1,8 +1,9 @@
 # Web UI (loopback page)
 
 Status: in progress. Slice 1A of `llm-wiki/webui-plan.md` is being built in commit order; the sections below
-describe what exists in the tree and mark what does not. Last verified: 2026-12-04 (after the review fixes
-`fix(webui): sleep until the next deadline ...` and the four around it) against the sources named here.
+describe what exists in the tree and mark what does not. Last verified: 2026-12-04 (after the audit against the
+plan, `fix(webui): close a stream whose page stopped reading ...` and the commits around it) against the sources named
+here.
 
 ## What it is
 
@@ -41,7 +42,8 @@ preference, which is not a user-path action in the sense of invariant 4.
 | `tools/build/pack_webui_assets.py` | content-hashed bundle writer (`--write`, `--check`) |
 | `tools/tests/test_webui_assets.py` | asset lint, registered as a Python self-test: forbidden APIs, no external origin, every reference resolving inside the bundle, and every computed attribute name guarded |
 | `tests/fuzz/fuzz_webui_json.cpp`, `tests/fuzz/fuzz_webui_http.cpp` | the two fuzz harnesses the slice promised, with corpora in `tests/fuzz/corpus/webui_json` and `webui_http` and their frontend units in `FUZZ_TARGET_EXTRA_SOURCES` |
-| `frontend/app/log_change_gate.h` | log-on-change with counted repeats (the frontend cannot include `common/`) |
+| `frontend/app/log_change_gate.h` | log-on-change with counted repeats and an optional heartbeat, `ce::log_meter::ChangeGate`'s contract keyed by line (the frontend cannot include `common/`); used for gate rejections and prefs failures |
+| `frontend/app/runtime_notice.{h,cpp}` | the one wording of a saved/failed replay and a recovered recording, shown as tray balloon and page toast |
 | `frontend/app/instance_wake.{h,cpp}` | the wake message a second launch posts |
 | `frontend/tray/tray.cpp` | the receiver: `CaptureEngine_OpenUi`, `ChangeWindowMessageFilterEx`, left click and the default menu item |
 | `common/config/config.h` (`UiConfig`), `config_load_misc.cpp` | `[UI] open_on_launch`, `show_config_keys`, `first_run_done` |
@@ -107,7 +109,12 @@ upgrades to `text/event-stream`. Events: `status` (sampled on a 250 ms grid whil
 document as `GET /api/v1/status`, and sent to a client only when it differs from the one that client has), `toast`,
 `recording`, `settings`, `agent`, `hotkey`. `js/sse_worker.js` multiplexes one `EventSource` per tab group through
 a `SharedWorker` with a `BroadcastChannel` fallback. A ping (`: ping`) keeps a quiet stream alive every 15 s
-(counted from the stream's start) and its failure drops the client.
+(counted from the stream's start) and its failure drops the client. A page that stops reading may leave 256 KiB
+queued; past that the hub drops it and the server closes its socket, so the page's `EventSource` reconnects. Before
+2026-12-04 the socket stayed open, and a page that resumed reading got the backlog and then silence (a frozen page).
+Toasts today: the app's event loop sends the tray's replay-saved/failed and recovered-recording notices
+(`DescribeRuntimeNotice`) through `WebUiController::PublishToast`; `recording`, `settings`, `agent` and `hotkey`
+have no publisher yet.
 
 A stream error makes `js/api.js` probe `api/v1/session` once: a refused request or `403/404/410` means the session's
 server is gone (a session is never served again on a port it closed), so the page closes its stream, sends the
@@ -142,9 +149,9 @@ clients.
 
 | Prefix | Lines |
 | --- | --- |
-| `[WebUI]` | listen (port), open requested (tray/wake/launch), `idle shutdown` / `listener-failure shutdown` (uptime, requests, peak clients) |
-| `[WebUI.Auth]` | token issued/consumed/expired, `no token: this session has closed` (the controller restarts), rejections by reason (first and every 100th) |
-| `[WebUI.SSE]` | client connected/disconnected with counts, `event queue full: N events dropped in total` |
+| `[WebUI]` | listen (port), open requested (tray/wake/launch), `idle shutdown` / `listener-failure shutdown` (uptime, requests, peak clients), `prefs read|write failed (<step>, error <Win32>)` once per distinct cause and `prefs ... works again (+N unchanged)` (a missing file is the first run and silent) |
+| `[WebUI.Auth]` | token issued/consumed/expired, `no token: this session has closed` (the controller restarts), `rejected: <reason> (N total)` first per reason and then at most once a minute (ChangeGate heartbeat), plus a final line at the close for what no line carried |
+| `[WebUI.SSE]` | client connected/disconnected with counts, `dropped a client that stopped reading`, `event queue full: N events dropped in total`, and while a page is connected `last 60 s: N status frames, M unchanged samples skipped, E events, P pings, D clients dropped; C connected` (the remainder `at close`) |
 | `[WebUI.Agent]` | Slice 1C: start, connect, nonce or image mismatch, exit code, restart, op failures |
 | `[Hotkey]` | Slice 1C: capture begin/end/timeout |
 
@@ -160,6 +167,9 @@ Tokens, cookies, CSRF values and full links with a token never reach a log line.
   different `Host` than the bound one - a proxy or a manually edited URL.
 - **The page closes after a minute.** That is the idle timer: no tab was connected. Clicking the tray icon issues
   a fresh token.
+- **A page shows stale values and never reconnects.** Look for `[WebUI.SSE] dropped a client that stopped reading`:
+  the server closed that stream, and the page should have reconnected. The minute summary shows whether status
+  frames were still being sent.
 - **An open tab says "CaptureEngine closed this page".** Its session probe was refused or not recognised: the tray
   exited or restarted. A tab that stays on "Reconnecting" has a server that still answers `api/v1/session`.
 - **A refused launch.** An elevated tray answers `501` with "Launching from an elevated CaptureEngine is not available
@@ -182,5 +192,19 @@ automated test. The session probe in `js/api.js` was checked once with a throwaw
 and `EventSource` (refused, `403` and live-server cases); the E2E should take that over.
 
 Not built from the plan on purpose or not yet: the two worker threads for blocking runtime calls (every facade call
-is a status snapshot or a C API admission that answers with a request id, so routes run on the loop thread), gzip in the bundle (loopback only), and
-HTTP keep-alive (one request per connection; the page's traffic is one stream plus a few fetches).
+is a status snapshot or a C API admission that answers with a request id, so routes run on the loop thread), gzip in
+the bundle (loopback only), HTTP keep-alive (one request per connection; the page's traffic is one stream plus a few
+fetches), a build step that regenerates the bundle (it is committed; the asset self-test fails the gate when it is
+stale) and the `FILE_SIZE_*` ratchet for assets (the asset lint enforces the same 800-line ceiling).
+
+## Slice 1A against the plan (audit 2026-12-04)
+
+| Item | State |
+| --- | --- |
+| 1-7, 10 | built; design tokens, breakpoints, focus ring, reduced motion and the ASCII-only icon rule match section 9 |
+| 6 | the change gate existed without a test or a user and lost its folded count on a change; fixed, tested, now used |
+| 8 | not built: needs runtime plumbing (media-helper telemetry, hook target state) and the 2.3 version bump |
+| 9 | partial: routes exist, the target route reports only what the 2.2 status exposes |
+| 11 | not built: no fixture server, no browser E2E |
+| 12 | done after the fact (this page, `fuzzing.md`, `elevation-and-startup.md`, `log/recent.md`) |
+| section 11 logging | completed by the audit: SSE minute summary, dropped client, prefs failures, gated rejections |
