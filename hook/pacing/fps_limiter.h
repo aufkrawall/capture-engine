@@ -477,8 +477,7 @@ private:
     bool AcquireApplyCadenceGate(const ce::fps_limiter_detail::ApplyFrame& frame,
                                  std::unique_lock<std::mutex>& lock, bool& strictGrid, bool& useDuplicateWindow);
     ce::fps_limiter_detail::ApplyPhaseOutcome ApplyDuplicatePresentSkip(
-        const ce::fps_limiter_detail::ApplyFrame& frame, const ce::fps_limiter_detail::ApplyPacingPlan& plan,
-        bool useDuplicateWindow);
+        const ce::fps_limiter_detail::ApplyFrame& frame, bool useDuplicateWindow);
     void RecheckNativePacingApis();
     void RecordTimerOvershoot(int64_t overshootUs);
     // Runs and disarms this thread's armed submission; its CPU time in microseconds, or -1 if none.

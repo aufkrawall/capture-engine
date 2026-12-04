@@ -72,7 +72,7 @@ inline void FpsLimiter::Apply(bool allowPostPresentReflexCadence, ce::fps_limite
     if (!AcquireApplyCadenceGate(frame, cadenceLock, strictGrid, useDuplicateWindow)) {
         return;
     }
-    if (ApplyDuplicatePresentSkip(frame, plan, useDuplicateWindow) ==
+    if (ApplyDuplicatePresentSkip(frame, useDuplicateWindow) ==
         ce::fps_limiter_detail::ApplyPhaseOutcome::kFinished) {
         return;
     }
@@ -291,8 +291,8 @@ inline void FpsLimiter::Apply(bool allowPostPresentReflexCadence, ce::fps_limite
         if (reflexHandoffReady) {
             reflexLimiterActive_ = true;
             loggedNativeFallback_ = false;
-            g_ReflexLimiter.ConfigureHybridPacing(qpcFrequency, cadencePlan.renderCadenceTargetFps,
-                                                  cadencePlan.renderCadenceScale);
+            g_ReflexLimiter.ConfigureHybridPacing(qpcFrequency, plan.renderCadenceTargetFps,
+                                                  plan.renderCadenceScale);
 
             if (!reflexNativeSleepActive_) {
                 reflexNativeSleepActive_ = true;

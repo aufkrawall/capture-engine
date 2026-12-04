@@ -153,8 +153,7 @@ inline bool FpsLimiter::AcquireApplyCadenceGate(const ce::fps_limiter_detail::Ap
 // for one frame reaches it, and only while the limiter is not already pacing.
 // The comparison uses the single clock read PrepareApplyFrame took.
 inline ce::fps_limiter_detail::ApplyPhaseOutcome FpsLimiter::ApplyDuplicatePresentSkip(
-    const ce::fps_limiter_detail::ApplyFrame& frame, const ce::fps_limiter_detail::ApplyPacingPlan& plan,
-    bool useDuplicateWindow) {
+    const ce::fps_limiter_detail::ApplyFrame& frame, bool useDuplicateWindow) {
     // Dedup guard: DXVK fires Present+PresentEx per render frame. The second call
     // arrives within ~1ms. Skip if called within 2ms of the previous return.
     // BUT: when the FPS limiter is active and ALLOW_TEARING disables vsync,
