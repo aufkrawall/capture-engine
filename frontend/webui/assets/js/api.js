@@ -26,6 +26,9 @@
     const HANDSHAKE_MS = 1200;
     const CHANNEL_GRACE_MS = 1200;
     const CLOSED_READY_STATE = 2;  // EventSource.CLOSED; CONNECTING is 0 and means the browser is retrying
+    const SESSION_PATH = 'api/v1/session';
+    // Answers that mean this page's session no longer exists on the port it was served from.
+    const SESSION_GONE_STATUSES = [403, 404, 410];
 
     const listeners = new Map();
 
@@ -38,6 +41,7 @@
     let graceTimer = 0;
     let eventsUrl = '';
     let fallbackTaken = false;
+    let probing = false;
 
     // Event bus ---------------------------------------------------------------------------------------------
 
@@ -172,6 +176,36 @@
 
     // Event transport ---------------------------------------------------------------------------------------
 
+    // A failing stream has two causes the browser cannot tell apart: a blip its own retry heals, or a server that
+    // is gone. EventSource retries a refused connection forever, so the page would say "Reconnecting" and keep
+    // knocking on a port another program may own by now. CaptureEngine never serves a session again on the port
+    // it closed, so a refused request, or an answer that does not know this session, is final.
+    function checkSession() {
+        if (probing || !started) return;
+        probing = true;
+        fetch(SESSION_PATH, { credentials: 'same-origin', cache: 'no-store' }).then(function (response) {
+            probing = false;
+            if (SESSION_GONE_STATUSES.indexOf(response.status) >= 0) sessionGone();
+        }, function () {
+            probing = false;
+            sessionGone();
+        });
+    }
+
+    function sessionGone() {
+        if (transport && transport.kind === 'worker') {
+            try {
+                // The shared stream belongs to every tab of this session, and they are all gone with it.
+                transport.port.postMessage({ t: 'stop' });
+            } catch (error) {
+                // The worker is gone too; nothing to stop.
+            }
+        }
+        closeTransport();
+        fallbackTaken = true;
+        setConnection('closed');
+    }
+
     function handleMessage(raw) {
         const message = raw && typeof raw === 'object' ? raw : null;
         if (!message) return;
@@ -185,6 +219,7 @@
                 return;
             }
             setConnection(message.state);
+            if (message.state === 'reconnecting') checkSession();
             return;
         }
         if (message.t === 'event' && typeof message.name === 'string') emit(message.name, message.data);
@@ -200,7 +235,15 @@
         if (!current) return;
         if (current.kind === 'source') current.source.close();
         if (current.kind === 'channel') current.channel.close();
-        if (current.kind === 'worker') current.port.close();
+        if (current.kind === 'worker') {
+            try {
+                // A closed port tells the worker nothing, so it would keep posting into it for the tab's lifetime.
+                current.port.postMessage({ t: 'close' });
+            } catch (error) {
+                // The worker is already gone.
+            }
+            current.port.close();
+        }
     }
 
     function startEventSource() {
@@ -220,7 +263,12 @@
             setConnection('live');
         });
         source.addEventListener('error', function () {
-            setConnection(source.readyState === CLOSED_READY_STATE ? 'closed' : 'reconnecting');
+            if (source.readyState === CLOSED_READY_STATE) {
+                setConnection('closed');
+                return;
+            }
+            setConnection('reconnecting');
+            checkSession();
         });
         EVENT_NAMES.forEach(function (name) {
             source.addEventListener(name, function (event) {

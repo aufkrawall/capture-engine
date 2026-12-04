@@ -41,8 +41,9 @@
         reconnecting: 'dot--amber',
         closed: 'dot--red'
     };
-    const CLOSED_MESSAGE = 'CaptureEngine closed this page after a minute without use. Click the tray icon ' +
-        'to open it again.';
+    // An open tab keeps its session alive, so this mostly follows CaptureEngine exiting or restarting; the idle
+    // minute only ends a session no tab was connected to.
+    const CLOSED_MESSAGE = 'CaptureEngine closed this page. Click the tray icon to open it again.';
     const TOAST_MS = 4000;
 
     const els = {};

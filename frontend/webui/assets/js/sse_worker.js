@@ -12,6 +12,8 @@
 // Protocol: plain structured-clone objects in both directions, never strings.
 //   page -> worker  { t: 'start', path: '<absolute events URL>' }  first message of a page
 //                   { t: 'close' }                                 this page stops listening
+//                   { t: 'stop' }                                  a page found the session's server gone: close
+//                                                                  the stream for every page instead of retrying
 //                   { t: 'hello' }                                 channel only: asks for the current state
 //   worker -> page  { t: 'state', state: 'connecting'|'live'|'reconnecting'|'closed' }
 //                   { t: 'event', name: '<event name>', data: <payload> }
@@ -148,6 +150,12 @@
                 publishState();
             } else if (message.t === 'close') {
                 ports.delete(port);
+            } else if (message.t === 'stop') {
+                if (source) {
+                    source.close();
+                    source = null;
+                }
+                setState('closed');
             }
         };
         if (typeof port.start === 'function') port.start();
