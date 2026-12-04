@@ -439,6 +439,94 @@ TEST(WebUiServer, ARestartedServerDoesNotKeepTheOldHubClients) {
     EXPECT_EQ(fixture.server->phase(), WebUiPhase::IdleCountdown);
 }
 
+// The loop sleeps until the next thing that is due instead of waking on a fixed period: the idle deadline, a pending
+// link's expiry, a silent connection's header deadline and the 250 ms status grid each bound the wait.
+TEST(WebUiServer, TheLoopSleepsUntilItsNextDeadline) {
+    constexpr int kLongWait = 600000;
+    {
+        Fixture fixture;
+        ASSERT_TRUE(fixture.started) << fixture.errors;
+        fixture.server->RunOnce(1000, 0);  // the idle countdown starts here
+        fixture.server->RunOnce(31000, kLongWait);
+        EXPECT_EQ(fixture.transport.last_poll_timeout, 30000);
+    }
+    {
+        Fixture fixture;
+        ASSERT_TRUE(fixture.started) << fixture.errors;
+        fixture.server->IssueBootstrapToken(100000);
+        fixture.server->RunOnce(390000, kLongWait);
+        EXPECT_EQ(fixture.transport.last_poll_timeout, 10001) << "the link stops counting at issue + 300 s + 1 ms";
+    }
+    {
+        Fixture fixture;
+        ASSERT_TRUE(fixture.started) << fixture.errors;
+        fixture.server->IssueBootstrapToken(0);
+        fixture.transport.Connect();
+        fixture.server->RunOnce(5000, 0);  // accepted, silent
+        fixture.server->RunOnce(6000, kLongWait);
+        EXPECT_EQ(fixture.transport.last_poll_timeout, 9001) << "the header deadline is 10 s after the accept";
+    }
+    {
+        Fixture fixture;
+        ASSERT_TRUE(fixture.started) << fixture.errors;
+        const std::string token = fixture.server->IssueBootstrapToken(0);
+        const std::string cookie = SessionCookie(Exchange(
+            fixture, 0,
+            "GET " + fixture.prefix() + "/auth?token=" + token + " HTTP/1.1" + CRLF + "Host: " + fixture.host() + CRLF + CRLF));
+        const auto socket = fixture.transport.Connect();
+        fixture.transport.Deliver(socket, fixture.Request("GET", "/events", "Cookie: ce_sid=" + cookie + CRLF));
+        fixture.server->RunOnce(1000, 0);
+        fixture.server->RunOnce(1100, kLongWait);
+        EXPECT_EQ(fixture.transport.last_poll_timeout, 150) << "the next status sample is due 250 ms after the first";
+    }
+}
+
+// With every slot taken the listener is left alone: a pending connection would otherwise make every poll return at
+// once while the server refuses to accept it. It is accepted as soon as a slot frees.
+TEST(WebUiServer, AFullServerStopsWatchingTheListenerUntilASlotFrees) {
+    Fixture fixture;
+    ASSERT_TRUE(fixture.started) << fixture.errors;
+    fixture.server->IssueBootstrapToken(0);
+    for (int index = 0; index < 32; ++index)
+        fixture.transport.Connect();
+    fixture.server->RunOnce(0, 0);
+    ASSERT_EQ(fixture.transport.open_connections(), 32u);
+    const auto waiting = fixture.transport.Connect();
+    fixture.server->RunOnce(1, 0);
+    EXPECT_FALSE(fixture.transport.last_interest.accept);
+    EXPECT_FALSE(fixture.transport.IsOpen(waiting));
+    fixture.server->RunOnce(10001, 0);  // the 32 silent ones hit their header deadline and are answered with 408
+    fixture.server->RunOnce(10002, 0);
+    EXPECT_TRUE(fixture.transport.last_interest.accept);
+    EXPECT_TRUE(fixture.transport.IsOpen(waiting));
+}
+
+// An answer that could not be written yet is watched for writability, and nothing after the request on that
+// connection is parsed: a second request in the same stream is never answered behind "Connection: close".
+TEST(WebUiServer, QueuedOutputIsWatchedAndALaterRequestIsNotAnswered) {
+    Fixture fixture;
+    ASSERT_TRUE(fixture.started) << fixture.errors;
+    fixture.server->IssueBootstrapToken(0);
+    const auto socket = fixture.transport.Connect();
+    const std::string request = "GET " + fixture.prefix() + "/api/v1/status HTTP/1.1" + CRLF + "Host: " +
+                                fixture.host() + CRLF + CRLF;
+    fixture.transport.blocked_sockets.insert(socket);
+    fixture.transport.Deliver(socket, request + request);
+    fixture.server->RunOnce(10, 0);
+    fixture.transport.Deliver(socket, request);
+    fixture.server->RunOnce(20, 0);
+    ASSERT_EQ(fixture.transport.last_interest.want_write.size(), 1u);
+    EXPECT_EQ(fixture.transport.last_interest.want_write.front(), socket);
+    fixture.transport.blocked_sockets.clear();
+    fixture.server->RunOnce(30, 0);
+    const std::string output = fixture.transport.Output(socket);
+    size_t answers = 0;
+    for (size_t at = output.find("HTTP/1.1 "); at != std::string::npos; at = output.find("HTTP/1.1 ", at + 1))
+        ++answers;
+    EXPECT_EQ(answers, 1u) << output;
+    EXPECT_FALSE(fixture.transport.IsOpen(socket));
+}
+
 TEST(WebUiServer, AMalformedRequestIsRejectedWithItsStatus) {
     Fixture fixture;
     ASSERT_TRUE(fixture.started) << fixture.errors;

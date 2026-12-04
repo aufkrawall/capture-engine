@@ -19,6 +19,14 @@ constexpr size_t kMaxBufferedBytes = 192 * 1024;
 // What a client that stopped reading may leave queued before it is dropped. A status frame is well under 2 KiB
 // and four go out per second, so this holds minutes of frames for a slow reader and nothing for a dead one.
 constexpr size_t kMaxPendingOutBytes = 256 * 1024;
+// The longest the loop thread sleeps. Every state has an earlier deadline (status, header, token, idle), so this only
+// bounds a deadline the computation might miss; a stop, a token and an event wake the loop through the transport.
+constexpr int kMaxPollWaitMs = 60000;
+// How much a connection that is not parsed any more (closing, or an event stream) may send per tick before the loop
+// moves on; the rest waits for the next poll.
+constexpr int kMaxDiscardReadsPerTick = 8;
+// The server's own connection cap, whatever the configuration asks for (invariant 5.3).
+constexpr size_t kConnectionCeiling = 32;
 
 int64_t SteadyNowMs() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
@@ -95,7 +103,7 @@ bool WebUiServer::Start(std::string& error) {
     port_ = port;
     running_ = true;
     stop_requested_ = false;
-    sse_ = ::ce::frontend::webui::SseHub();
+    ResetHub();
     idle_ = IdleStateMachine(config_.idle_timeout_ms);
     Log(0, "[WebUI] listening on 127.0.0.1:" + std::to_string(port_));
     return true;
@@ -116,6 +124,8 @@ void WebUiServer::Stop() {
     if (!running_ && !thread_)
         return;
     stop_requested_ = true;
+    // The loop may be asleep until its next deadline (up to a minute): the wake ends that wait now.
+    transport_.Wake();
     if (thread_) {
         thread_->join();
         thread_.reset();
@@ -124,7 +134,7 @@ void WebUiServer::Stop() {
         transport_.Close(entry.first);
     connections_.clear();
     // Sockets are closed here rather than through CloseConnection, so the hub is cleared as a whole.
-    sse_ = ::ce::frontend::webui::SseHub();
+    ResetHub();
     transport_.StopListening();
     if (running_) {
         Log(0, "[WebUI] server stopped");
@@ -149,14 +159,15 @@ std::string WebUiServer::BootstrapUrl(std::string_view token) const {
 void WebUiServer::LoopThread() {
     // The server never competes with capture, encode or hook threads (invariant 8).
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
-    while (!stop_requested_) {
-        RunOnce(SteadyNowMs(), 200);
-        if (!running_)
-            break;
-    }
+    while (!stop_requested_ && running_)
+        Tick(SteadyNowMs(), kMaxPollWaitMs, /*reread_clock=*/true);
 }
 
 void WebUiServer::RunOnce(int64_t now_ms, int poll_timeout_ms) {
+    Tick(now_ms, poll_timeout_ms, /*reread_clock=*/false);
+}
+
+void WebUiServer::Tick(int64_t now_ms, int max_wait_ms, bool reread_clock) {
     if (!running_)
         return;
     if (started_ms_ == 0)
@@ -165,24 +176,75 @@ void WebUiServer::RunOnce(int64_t now_ms, int poll_timeout_ms) {
     const WebUiPhase phase = idle_.Observe(IdleStateMachine::Observation{now_ms, tokens_.HasPending(now_ms),
                                                                         sse_.client_count()});
     if (phase == WebUiPhase::Closed) {
-        Shutdown(now_ms);
+        Shutdown(now_ms, "idle");
         return;
     }
-    std::vector<WebUiSocket> readable;
-    if (!transport_.Poll(poll_timeout_ms, readable)) {
+    // Sleep until the next thing that is due, not on a fixed period: an idle server wakes for its idle deadline and
+    // nothing else, and a connected page gets its status frame on the 250 ms grid instead of the next 200 ms tick
+    // after it (which made 4 Hz into 2.5 Hz). Bytes, a writable socket and Wake() end the wait early.
+    const int64_t wait = (std::min)(static_cast<int64_t>((std::max)(max_wait_ms, 0)), NextDeadlineDelayMs(now_ms));
+    WebUiPollReady ready;
+    if (!transport_.Poll(static_cast<int>(wait), BuildPollInterest(), ready)) {
         Log(2, "[WebUI] the listener failed; closing the server");
-        Shutdown(now_ms);
+        Shutdown(now_ms, "listener-failure");
         return;
     }
-    ObserveReadable(readable, now_ms);
+    // What arrived during a long wait is served at the time it arrived: an accept stamped with the time the wait
+    // began would start its header deadline up to a minute early.
+    if (reread_clock)
+        now_ms = SteadyNowMs();
+    ObserveReadable(ready.readable, now_ms);
     FlushWrites();
     sse_.Tick(now_ms);
-    // A connected page gets a status frame at most four times a second, whether or not the runtime spoke: the
-    // page never polls, and a quiet engine still shows a live timer.
-    if (sse_.client_count() > 0 && now_ms - last_status_publish_ms_ >= SseHub::kStatusIntervalMs) {
-        last_status_publish_ms_ = now_ms;
-        PublishEvent(SseEvent{"status", router_.BuildStatusJson(now_ms)}, now_ms);
+    PublishStatusIfDue(now_ms);
+    ExpireHeaderDeadlines(now_ms);
+    FlushWrites();
+}
+
+int64_t WebUiServer::NextDeadlineDelayMs(int64_t now_ms) const {
+    int64_t delay = kMaxPollWaitMs;
+    auto consider = [&](int64_t due_ms) { delay = (std::min)(delay, (std::max)(int64_t{0}, due_ms - now_ms)); };
+    // The status sample also carries the SSE pings, which fall due on the same ticks.
+    if (sse_.client_count() > 0)
+        consider(last_status_publish_ms_ + SseHub::kStatusIntervalMs);
+    for (const auto& entry : connections_) {
+        const Connection& connection = entry.second;
+        if (!connection.stream && !connection.closing)
+            consider(connection.accepted_ms + config_.header_deadline_ms + 1);  // ExpireHeaderDeadlines uses '>'
     }
+    const int64_t idle_left = idle_.RemainingMs(now_ms);
+    if (idle_left >= 0)
+        consider(now_ms + idle_left);
+    const int64_t token_expiry = tokens_.NextExpiryMs();
+    if (token_expiry >= 0)
+        consider(token_expiry);
+    return delay;
+}
+
+WebUiPollInterest WebUiServer::BuildPollInterest() const {
+    WebUiPollInterest interest;
+    interest.accept = connections_.size() < MaxConnections();
+    for (const auto& entry : connections_) {
+        if (entry.second.sent < entry.second.out.size())
+            interest.want_write.push_back(entry.first);
+    }
+    return interest;
+}
+
+size_t WebUiServer::MaxConnections() const {
+    return (std::min)(config_.max_connections, kConnectionCeiling);
+}
+
+void WebUiServer::PublishStatusIfDue(int64_t now_ms) {
+    // A connected page gets a status sample at most four times a second, whether or not the runtime spoke: the page
+    // never polls, so this is how a change reaches it.
+    if (sse_.client_count() == 0 || now_ms - last_status_publish_ms_ < SseHub::kStatusIntervalMs)
+        return;
+    last_status_publish_ms_ = now_ms;
+    PublishEvent(SseEvent{"status", router_.BuildStatusJson(now_ms)}, now_ms);
+}
+
+void WebUiServer::ExpireHeaderDeadlines(int64_t now_ms) {
     // A connection that never completed a request is answered and dropped, so a socket that is opened and then
     // left silent cannot hold one of the 32 slots: the poll only reports a socket with bytes, so a socket that
     // never sends one is never read and only this deadline can reclaim it.
@@ -207,7 +269,6 @@ void WebUiServer::RunOnce(int64_t now_ms, int poll_timeout_ms) {
         // next tick if the flush could not complete.
         connection->in.clear();
     }
-    FlushWrites();
 }
 
 void WebUiServer::ObserveReadable(const std::vector<WebUiSocket>& readable, int64_t now_ms) {
@@ -223,7 +284,7 @@ void WebUiServer::ObserveReadable(const std::vector<WebUiSocket>& readable, int6
 
 void WebUiServer::AcceptConnections(int64_t now_ms) {
     for (;;) {
-        if (connections_.size() >= config_.max_connections || connections_.size() >= 32)
+        if (connections_.size() >= MaxConnections())
             return;
         const WebUiSocket socket = transport_.Accept();
         if (socket < 0)
@@ -237,6 +298,21 @@ void WebUiServer::AcceptConnections(int64_t now_ms) {
 
 void WebUiServer::ReadConnection(Connection& connection, int64_t now_ms) {
     char buffer[kReadChunk];
+    if (connection.closing || connection.stream) {
+        // One request per connection, and a stream only writes: nothing more is parsed here, or a second request in
+        // the same packet would be answered after "Connection: close". What the peer sends is read and dropped, so
+        // the close that follows the answer is not turned into a reset by unread bytes, and its end is noticed.
+        for (int round = 0; round < kMaxDiscardReadsPerTick; ++round) {
+            const int received = transport_.Receive(connection.socket, buffer, sizeof(buffer));
+            if (received == -2)
+                return;
+            if (received <= 0) {
+                CloseConnection(connection.socket);
+                return;
+            }
+        }
+        return;
+    }
     for (;;) {
         // Parse what is already buffered before asking for more: a complete request must be answered even when
         // the peer keeps the socket open and nothing else arrives.
@@ -447,7 +523,20 @@ void WebUiServer::UpgradeToEventStream(Connection& connection, int64_t now_ms) {
     connection.sent = 0;
     connection.stream = true;
     connection.closing = false;
-    connection.client_id = next_client_id_++;
+    if (!sse_.AddClient(connection.socket))
+        return;
+    peak_clients_ = (std::max)(peak_clients_, static_cast<uint64_t>(sse_.client_count()));
+    Log(0, "[WebUI.SSE] client connected (" + std::to_string(sse_.client_count()) + " now)");
+    // The first status frame goes out immediately so the page paints without waiting for a change: a new client has
+    // sent nothing yet, so the hub's 250 ms window does not hold it back. The sample restarts the 4 Hz grid.
+    last_status_publish_ms_ = now_ms;
+    PublishEvent(SseEvent{"status", router_.BuildStatusJson(now_ms)}, now_ms);
+}
+
+void WebUiServer::ResetHub() {
+    // The hub holds socket numbers that winsock may hand out again; a restarted server must not write a page's frames
+    // to a stranger, and the idle rule must not stay Active because of a client that no longer exists.
+    sse_ = ::ce::frontend::webui::SseHub();
     sse_.SetSendFunction([this](uint64_t client, std::string_view bytes) {
         Connection* target = FindConnection(static_cast<WebUiSocket>(client));
         if (!target)
@@ -457,15 +546,6 @@ void WebUiServer::UpgradeToEventStream(Connection& connection, int64_t now_ms) {
         target->out.append(bytes);
         return true;
     });
-    if (!sse_.AddClient(connection.socket))
-        return;
-    peak_clients_ = (std::max)(peak_clients_, static_cast<uint64_t>(sse_.client_count()));
-    Log(0, "[WebUI.SSE] client connected (" + std::to_string(sse_.client_count()) + " now)");
-    (void)now_ms;
-    // The first status frame goes out immediately so the page paints without waiting for a change.
-    PublishEvent(SseEvent{"status", router_.BuildStatusJson(now_ms)}, now_ms);
-    sse_.Tick(now_ms + SseHub::kStatusIntervalMs);
-    FlushWrites();
 }
 
 void WebUiServer::FlushWrites() {
@@ -477,11 +557,11 @@ void WebUiServer::FlushWrites() {
             const int written = transport_.Send(connection.socket, connection.out.data() + connection.sent,
                                                 connection.out.size() - connection.sent);
             if (written < 0) {
-                failed = true;  // the transport closed it: the connection and its hub entry go with it
+                failed = true;  // the peer is gone: the connection and its hub entry go with it
                 break;
             }
             if (written == 0)
-                break;  // would block; the next tick retries
+                break;  // would block: the poll's write interest wakes the loop once the peer reads again
             connection.sent += static_cast<size_t>(written);
         }
         if (connection.sent >= connection.out.size()) {
@@ -542,18 +622,16 @@ void WebUiServer::LogRejection(std::string_view reason) {
     }
 }
 
-void WebUiServer::Shutdown(int64_t now_ms) {
+void WebUiServer::Shutdown(int64_t now_ms, const char* reason) {
     if (!running_)
         return;
     const int64_t uptime = started_ms_ == 0 ? 0 : now_ms - started_ms_;
-    Log(0, "[WebUI] idle shutdown (uptime " + std::to_string(uptime) + " ms, " + std::to_string(requests_served_) +
-               " requests, peak " + std::to_string(peak_clients_) + " clients)");
+    Log(0, std::string("[WebUI] ") + reason + " shutdown (uptime " + std::to_string(uptime) + " ms, " +
+               std::to_string(requests_served_) + " requests, peak " + std::to_string(peak_clients_) + " clients)");
     for (auto& entry : connections_)
         transport_.Close(entry.first);
     connections_.clear();
-    // The hub holds socket numbers that winsock may hand out again; a restarted server must not write a page's
-    // frames to a stranger, and the idle rule must not stay Active because of a client that no longer exists.
-    sse_ = ::ce::frontend::webui::SseHub();
+    ResetHub();
     transport_.StopListening();
     running_ = false;
     stop_requested_ = true;

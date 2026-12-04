@@ -128,6 +128,18 @@ bool BootstrapTokens::HasPending(int64_t now_ms) const {
     return false;
 }
 
+int64_t BootstrapTokens::NextExpiryMs() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    int64_t earliest = -1;
+    for (const Entry& entry : entries_) {
+        // HasPending counts a token up to and including `issued + ttl`; one millisecond later it is gone.
+        const int64_t expiry = entry.issued_ms + ttl_ms_ + 1;
+        if (earliest < 0 || expiry < earliest)
+            earliest = expiry;
+    }
+    return earliest;
+}
+
 size_t BootstrapTokens::pending() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return entries_.size();

@@ -17,6 +17,8 @@ namespace {
 
 using ce::frontend::webui::kWebUiListenerSocket;
 using ce::frontend::webui::MakeWinSockTransport;
+using ce::frontend::webui::WebUiPollInterest;
+using ce::frontend::webui::WebUiPollReady;
 using ce::frontend::webui::WebUiSocket;
 using ce::frontend::webui::WebUiTransport;
 
@@ -54,18 +56,18 @@ TEST(WebUiTransportWin, ListensPollsAcceptsAndExchangesBytes) {
     ASSERT_NE(port, 0);
 
     // Nothing connected yet: the poll times out and reports success, not a failure.
-    std::vector<WebUiSocket> readable;
-    ASSERT_TRUE(transport->Poll(10, readable)) << "WSAGetLastError=" << WSAGetLastError();
-    EXPECT_TRUE(readable.empty());
+    WebUiPollReady ready;
+    ASSERT_TRUE(transport->Poll(10, WebUiPollInterest{}, ready)) << "WSAGetLastError=" << WSAGetLastError();
+    EXPECT_TRUE(ready.readable.empty());
+    EXPECT_FALSE(ready.woken);
 
     LoopbackClient client(port);
     ASSERT_TRUE(client.connected());
 
     WebUiSocket accepted = -1;
     for (int attempt = 0; attempt < 200 && accepted < 0; ++attempt) {
-        readable.clear();
-        ASSERT_TRUE(transport->Poll(10, readable));
-        for (WebUiSocket socket : readable) {
+        ASSERT_TRUE(transport->Poll(10, WebUiPollInterest{}, ready));
+        for (WebUiSocket socket : ready.readable) {
             if (socket == kWebUiListenerSocket)
                 accepted = transport->Accept();
         }
@@ -75,13 +77,10 @@ TEST(WebUiTransportWin, ListensPollsAcceptsAndExchangesBytes) {
     ASSERT_TRUE(client.Send("GET / HTTP/1.1\r\n\r\n"));
     std::string received;
     for (int attempt = 0; attempt < 200; ++attempt) {
-        readable.clear();
-        ASSERT_TRUE(transport->Poll(10, readable));
-        bool saw_peer = false;
-        for (WebUiSocket socket : readable) {
+        ASSERT_TRUE(transport->Poll(10, WebUiPollInterest{}, ready));
+        for (WebUiSocket socket : ready.readable) {
             if (socket != accepted)
                 continue;
-            saw_peer = true;
             char buffer[512];
             const int got = transport->Receive(accepted, buffer, sizeof(buffer));
             if (got > 0)
@@ -89,12 +88,63 @@ TEST(WebUiTransportWin, ListensPollsAcceptsAndExchangesBytes) {
         }
         if (!received.empty())
             break;
-        (void)saw_peer;
     }
     EXPECT_EQ(received, "GET / HTTP/1.1\r\n\r\n");
+    // A socket nobody asked about for writing is never reported writable: that would make every poll return at once.
+    EXPECT_TRUE(ready.writable.empty());
 
     const std::string reply = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n";
     EXPECT_GT(transport->Send(accepted, reply.data(), reply.size()), 0);
+    transport->Close(accepted);
+    transport->StopListening();
+}
+
+// Another thread's Wake() ends a wait that nothing else would end; the wait bound only turns a broken wake into a
+// failure, it is not part of the expectation.
+TEST(WebUiTransportWin, WakeEndsAPollThatWouldOtherwiseWait) {
+    std::unique_ptr<WebUiTransport> transport = MakeWinSockTransport();
+    uint16_t port = 0;
+    std::string error;
+    ASSERT_TRUE(transport->Listen(port, error)) << error;
+    transport->Wake();
+    transport->Wake();
+    WebUiPollReady ready;
+    ASSERT_TRUE(transport->Poll(5000, WebUiPollInterest{}, ready));
+    EXPECT_TRUE(ready.woken);
+    // Both wakes were drained by the one poll that saw them: the next one has nothing to report.
+    ASSERT_TRUE(transport->Poll(0, WebUiPollInterest{}, ready));
+    EXPECT_FALSE(ready.woken);
+    transport->StopListening();
+}
+
+// The listener is only watched while the server can take a connection, and a socket with queued output is reported
+// once it takes bytes.
+TEST(WebUiTransportWin, ThePollWatchesOnlyWhatItIsAskedFor) {
+    std::unique_ptr<WebUiTransport> transport = MakeWinSockTransport();
+    uint16_t port = 0;
+    std::string error;
+    ASSERT_TRUE(transport->Listen(port, error)) << error;
+    LoopbackClient client(port);
+    ASSERT_TRUE(client.connected());
+
+    // The connection is pending: a poll that watches the listener says so, one that does not stays quiet about it.
+    WebUiPollReady ready;
+    ASSERT_TRUE(transport->Poll(5000, WebUiPollInterest{}, ready));
+    ASSERT_EQ(ready.readable.size(), 1u);
+    ASSERT_EQ(ready.readable.front(), kWebUiListenerSocket);
+    WebUiPollInterest full;
+    full.accept = false;
+    ASSERT_TRUE(transport->Poll(0, full, ready));
+    EXPECT_TRUE(ready.readable.empty()) << "a pending connection must not be reported while every slot is taken";
+
+    const WebUiSocket accepted = transport->Accept();
+    ASSERT_GE(accepted, 0);
+
+    WebUiPollInterest writing;
+    writing.want_write.push_back(accepted);
+    ASSERT_TRUE(transport->Poll(5000, writing, ready));
+    ASSERT_EQ(ready.writable.size(), 1u);
+    EXPECT_EQ(ready.writable.front(), accepted);
     transport->Close(accepted);
     transport->StopListening();
 }

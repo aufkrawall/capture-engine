@@ -71,6 +71,9 @@ public:
 
     // True while at least one unexpired, unconsumed token exists: the idle timer stays disarmed.
     bool HasPending(int64_t now_ms) const;
+    // The first moment a pending token stops counting as pending (the server's poll sleeps until then at most), or
+    // -1 when none is pending.
+    int64_t NextExpiryMs() const;
     size_t pending() const;
     // Drops expired entries; call once per poll tick so `pending()` stays truthful.
     void PruneExpired(int64_t now_ms);

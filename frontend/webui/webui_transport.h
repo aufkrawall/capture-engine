@@ -6,8 +6,8 @@
 //
 // `WebUiServer` never touches Winsock: it polls this interface, so the poll loop, the connection state
 // machine, the gate and the SSE plumbing run in a unit test over an in-memory fake with an injected clock
-// (tests/test_webui_server.cpp). `webui_transport_win.cpp` is the only file that includes <winsock2.h> and
-// is therefore compiled into the product only.
+// (tests/test_webui_server.cpp). `webui_transport_win.cpp` is the only file that includes <winsock2.h>.
+// Every member but Wake() belongs to the server's loop thread.
 
 #include <cstddef>
 #include <cstdint>
@@ -20,6 +20,23 @@ namespace ce::frontend::webui {
 // A socket handle. -1 is "none"; the fake transport hands out small positive numbers.
 using WebUiSocket = int64_t;
 
+// What one Poll waits for besides readable clients. The server decides it per tick, so the transport never has to
+// know about connection slots or queued answers.
+struct WebUiPollInterest {
+    // Watch the listener. False while every connection slot is taken: a pending connection would otherwise keep the
+    // poll returning at once while the server refuses to accept it, which spins the loop until a slot frees.
+    bool accept = true;
+    // Sockets with queued output that the last send could not finish. They are reported once they take bytes again.
+    std::vector<WebUiSocket> want_write;
+};
+
+// What became ready.
+struct WebUiPollReady {
+    std::vector<WebUiSocket> readable;  // bytes, end of stream or an error; the listener appears as kWebUiListenerSocket
+    std::vector<WebUiSocket> writable;  // only sockets named in `want_write`
+    bool woken = false;                 // Wake() ended the wait
+};
+
 class WebUiTransport {
 public:
     virtual ~WebUiTransport() = default;
@@ -28,10 +45,13 @@ public:
     virtual bool Listen(uint16_t& port, std::string& error) = 0;
     virtual void StopListening() = 0;
 
-    // Waits up to `timeout_ms` for activity. `readable` receives every socket with bytes to read; the
-    // listener appears in it when a connection is pending. Returns false on a fatal error (the server then
-    // shuts down instead of spinning).
-    virtual bool Poll(int timeout_ms, std::vector<WebUiSocket>& readable) = 0;
+    // Waits up to `timeout_ms` for activity (0 = just look) and fills `ready`. Returns false on a fatal error (the
+    // server then shuts down instead of spinning).
+    virtual bool Poll(int timeout_ms, const WebUiPollInterest& interest, WebUiPollReady& ready) = 0;
+    // Ends a Poll that is waiting now, or makes the next one return at once. The only member another thread may call
+    // while the server's loop runs: it is how a stop, a new bootstrap token or a published event reaches a loop that
+    // sleeps until its next deadline.
+    virtual void Wake() = 0;
     // The listener is readable: returns the accepted socket, or -1 when the accept raced with a reset.
     virtual WebUiSocket Accept() = 0;
 

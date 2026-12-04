@@ -75,8 +75,9 @@ public:
     std::string IssueBootstrapToken(int64_t now_ms);
     std::string BootstrapUrl(std::string_view token) const;
 
-    // One poll iteration, used by the loop thread and by the tests. `poll_timeout_ms` is how long the
-    // transport may block waiting for activity.
+    // One poll iteration at `now_ms`, for the tests: the transport may wait up to `poll_timeout_ms`, but never past
+    // the server's next deadline (status sample, header deadline, token expiry, idle shutdown). The loop thread runs
+    // the same iteration with a long bound and the real clock re-read after the wait.
     void RunOnce(int64_t now_ms, int poll_timeout_ms);
     WebUiPhase phase() const { return idle_.phase(); }
     // Publishes an event to every page; the server coalesces `status` itself.
@@ -91,11 +92,17 @@ private:
         size_t sent = 0;
         int64_t accepted_ms = 0;
         bool stream = false;   // SSE: kept open, never parsed again
-        bool closing = false;  // close once `out` is flushed
-        uint64_t client_id = 0;
+        bool closing = false;  // close once `out` is flushed; further input is read and dropped
     };
 
     void LoopThread();
+    void Tick(int64_t now_ms, int max_wait_ms, bool reread_clock);
+    int64_t NextDeadlineDelayMs(int64_t now_ms) const;
+    WebUiPollInterest BuildPollInterest() const;
+    size_t MaxConnections() const;
+    void PublishStatusIfDue(int64_t now_ms);
+    void ExpireHeaderDeadlines(int64_t now_ms);
+    void ResetHub();
     void ObserveReadable(const std::vector<WebUiSocket>& readable, int64_t now_ms);
     void AcceptConnections(int64_t now_ms);
     void ReadConnection(Connection& connection, int64_t now_ms);
@@ -111,7 +118,7 @@ private:
     void SendResponse(Connection& connection, const HttpResponse& response);
     void Log(int32_t level, const std::string& line) const;
     void LogRejection(std::string_view reason);
-    void Shutdown(int64_t now_ms);
+    void Shutdown(int64_t now_ms, const char* reason);
 
     WebUiTransport& transport_;
     WebUiServerConfig config_;
@@ -131,7 +138,6 @@ private:
     uint64_t requests_served_ = 0;
     uint64_t peak_clients_ = 0;
     // Written from the tray thread (Stop) and read from the loop thread, so neither is a plain bool.
-    std::atomic<uint64_t> next_client_id_{1};
     std::atomic<bool> running_{false};
     std::atomic<bool> stop_requested_{false};
     std::unique_ptr<class WebUiServerThread> thread_;

@@ -9,6 +9,7 @@
 // already closed (a browser tab sees those too). `FakeRuntime` answers the facade with values a test sets, so a
 // route is exercised without a runtime, a helper or a capture.
 
+#include <atomic>
 #include <cstdint>
 #include <map>
 #include <set>
@@ -32,16 +33,32 @@ public:
     }
     void StopListening() override { listening = false; }
 
-    bool Poll(int timeout_ms, std::vector<WebUiSocket>& readable) override {
-        (void)timeout_ms;
-        readable.clear();
-        if (listening && !accept_queue.empty())
-            readable.push_back(kWebUiListenerSocket);
+    // Never blocks: the test is the clock. What the server asked for is kept so a test can check the wait it chose
+    // and whether it was still watching the listener.
+    bool Poll(int timeout_ms, const WebUiPollInterest& interest, WebUiPollReady& ready) override {
+        last_poll_timeout = timeout_ms;
+        last_interest = interest;
+        ++polls;
+        ready.readable.clear();
+        ready.writable.clear();
+        ready.woken = pending_wakes.exchange(0) > 0;
+        if (listening && interest.accept && !accept_queue.empty())
+            ready.readable.push_back(kWebUiListenerSocket);
         for (const auto& entry : peers) {
             if (!entry.second.in.empty())
-                readable.push_back(entry.first);
+                ready.readable.push_back(entry.first);
+        }
+        for (WebUiSocket socket : interest.want_write) {
+            if (peers.count(socket) != 0 && blocked_sockets.count(socket) == 0)
+                ready.writable.push_back(socket);
         }
         return true;
+    }
+
+    // The one member the server's other threads call.
+    void Wake() override {
+        ++wakes;
+        ++pending_wakes;
     }
 
     WebUiSocket Accept() override {
@@ -114,6 +131,11 @@ public:
     std::map<WebUiSocket, std::string> finished;
     std::set<WebUiSocket> failing_sockets;
     std::set<WebUiSocket> blocked_sockets;
+    int last_poll_timeout = -1;
+    WebUiPollInterest last_interest;
+    size_t polls = 0;
+    std::atomic<size_t> wakes{0};
+    std::atomic<size_t> pending_wakes{0};
 
 private:
     struct Peer {
