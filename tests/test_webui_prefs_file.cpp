@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 aufkrawall
+// The web UI's preferences file (frontend/webui/webui_prefs_file.cpp): a missing file is the first run, a failure is
+// logged once per distinct cause with its repeats counted, and the first success after one says so (plan section 11
+// "prefs read/write failure"). Each test works in its own directory under the temp folder.
+#include "frontend/webui/webui_prefs_file.h"
+
+#include <gtest/gtest.h>
+#include <windows.h>
+
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <vector>
+
+namespace {
+
+using ce::frontend::webui::MakeFilePreferencesStore;
+using ce::frontend::webui::UiPreferences;
+
+class WebUiPreferencesFile : public ::testing::Test {
+protected:
+    void SetUp() override {
+        const ::testing::TestInfo* info = ::testing::UnitTest::GetInstance()->current_test_info();
+        directory_ = std::filesystem::temp_directory_path() /
+                     ("ce_webui_prefs_" + std::to_string(GetCurrentProcessId()) + "_" + info->name());
+        std::filesystem::remove_all(directory_);
+        std::filesystem::create_directories(directory_);
+    }
+    void TearDown() override {
+        std::error_code ignored;
+        std::filesystem::remove_all(directory_, ignored);
+    }
+
+    std::string Directory() const { return directory_.string(); }
+    std::filesystem::path File() const { return directory_ / "webui_prefs.json"; }
+    void Write(const std::string& text) const { std::ofstream(File(), std::ios::binary) << text; }
+    ce::frontend::webui::PreferencesLog Sink() {
+        return [this](int32_t, const std::string& line) { log_.push_back(line); };
+    }
+    size_t Lines(const std::string& text) const {
+        size_t count = 0;
+        for (const std::string& line : log_)
+            count += line.find(text) != std::string::npos ? 1 : 0;
+        return count;
+    }
+
+    std::filesystem::path directory_;
+    std::vector<std::string> log_;
+};
+
+TEST_F(WebUiPreferencesFile, AMissingFileIsTheFirstRunAndASavedOneReadsBack) {
+    auto store = MakeFilePreferencesStore(Directory(), Sink());
+    UiPreferences prefs;
+    EXPECT_FALSE(store->Load(prefs));
+    EXPECT_EQ(prefs.theme, "system");
+    EXPECT_TRUE(log_.empty()) << "no file yet is not a failure";
+    prefs.theme = "dark";
+    ASSERT_TRUE(store->Save(prefs));
+    UiPreferences read_back;
+    ASSERT_TRUE(store->Load(read_back));
+    EXPECT_EQ(read_back.theme, "dark");
+    EXPECT_TRUE(log_.empty());
+}
+
+TEST_F(WebUiPreferencesFile, AnInvalidFileIsLoggedOnceUntilItIsReadableAgain) {
+    Write("{\"theme\": \"plaid\"}");
+    auto store = MakeFilePreferencesStore(Directory(), Sink());
+    UiPreferences prefs;
+    for (int attempt = 0; attempt < 3; ++attempt)
+        EXPECT_FALSE(store->Load(prefs));
+    EXPECT_EQ(prefs.theme, "system") << "the page shows the defaults";
+    EXPECT_EQ(Lines("[WebUI] prefs read failed (not a valid preferences document)"), 1u);
+    prefs.theme = "light";
+    ASSERT_TRUE(store->Save(prefs));
+    ASSERT_TRUE(store->Load(prefs));
+    EXPECT_EQ(Lines("[WebUI] prefs read works again (+2 unchanged)"), 1u);
+}
+
+// A folder the store cannot write to (here: a file where the folder should be) fails every save the same way: one
+// line names the step and the Win32 error, and the repeats are not logged one by one.
+TEST_F(WebUiPreferencesFile, AFailingSaveIsLoggedOnceWithItsStepAndError) {
+    const std::filesystem::path blocker = directory_ / "not_a_folder";
+    std::ofstream(blocker) << "x";
+    auto store = MakeFilePreferencesStore(blocker.string(), Sink());
+    UiPreferences prefs;
+    EXPECT_FALSE(store->Save(prefs));
+    EXPECT_FALSE(store->Save(prefs));
+    ASSERT_EQ(Lines("[WebUI] prefs write failed (create, error "), 1u) << (log_.empty() ? "" : log_.front());
+    EXPECT_EQ(log_.size(), 1u);
+}
+
+}  // namespace

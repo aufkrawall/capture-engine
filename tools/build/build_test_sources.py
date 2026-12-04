@@ -67,6 +67,7 @@ FRONTEND_TEST_SOURCES = (
     "frontend/webui/webui_json_read.cpp",
     "frontend/webui/webui_json_write.cpp",
     "frontend/webui/webui_prefs.cpp",
+    "frontend/webui/webui_prefs_file.cpp",
     "frontend/webui/webui_request_gate.cpp",
     "frontend/webui/webui_router.cpp",
     "frontend/webui/webui_runtime_names.cpp",
