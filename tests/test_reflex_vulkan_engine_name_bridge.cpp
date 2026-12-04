@@ -102,7 +102,7 @@ TEST(ReflexVulkanEngineNameBridge, TheHookExportsTheSinkAndPullsTheNameBeforeItD
     const std::string init = ReadProjectSource("hook/pacing/reflex_limiter_detail/nvapi_hooks.h");
     const std::string pull =
         ReadProjectSource("hook/pacing/reflex_limiter_detail/vulkan_layer_engine_name.h");
-    const std::string limiterHeader = ReadProjectSource("hook/pacing/reflex_limiter.h");
+    const std::string limiterHeader = ReadProjectSource("hook/pacing/reflex_limiter_detail/interception.h");
     ASSERT_FALSE(bootstrap.empty());
     ASSERT_FALSE(init.empty());
     ASSERT_FALSE(pull.empty());

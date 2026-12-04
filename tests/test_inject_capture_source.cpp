@@ -519,7 +519,8 @@ TEST(InjectLifecycleSourceTest, DormantLoaderAndVendorHooksAreExactPassThrough) 
 }
 
 TEST(InjectLifecycleSourceTest, DormantReflexKeepsResidentPredecessorsAndForwardsCalls) {
-    const std::string reflex = ReadSource("hook/pacing/reflex_limiter.h");
+    // The NvAPI detours live in reflex_limiter_detail/interception.h (split out of reflex_limiter.h).
+    const std::string reflex = ReadSource("hook/pacing/reflex_limiter_detail/interception.h");
     const std::string pacing = ReadSource("hook/pacing/reflex_limiter_detail/pacing.h");
     ASSERT_FALSE(reflex.empty());
     ASSERT_FALSE(pacing.empty());

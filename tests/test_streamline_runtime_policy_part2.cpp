@@ -542,7 +542,7 @@ TEST(StreamlineRuntimePolicyTest, ReflexWrappersCoalesceNestedNativeSleepPacing)
     const std::string streamline = ce::test_source::ReadLogicalSource(
         fs::current_path() / "hook" / "streamline" / "streamline_hook_api.cpp");
     const std::string reflex = ce::test_source::ReadLogicalSource(
-        fs::current_path() / "hook" / "pacing" / "reflex_limiter.h");
+        fs::current_path() / "hook" / "pacing" / "reflex_limiter_detail" / "interception.h");
     ASSERT_FALSE(streamline.empty());
     ASSERT_FALSE(reflex.empty());
 

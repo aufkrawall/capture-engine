@@ -5,7 +5,8 @@ from the 2026-11-30 entries. Last verified 2026-11-30.
 
 ## Source anchors
 
-- `hook/pacing/reflex_limiter.h`, `hook/pacing/reflex_limiter_detail/translation_wrapper.h`,
+- `hook/pacing/reflex_limiter.h`, `hook/pacing/reflex_limiter_detail/interception.h` (the QueryInterface
+  interception and the NvAPI detours), `hook/pacing/reflex_limiter_detail/translation_wrapper.h`,
   `hook/pacing/reflex_limiter_detail/vulkan_layer_engine_name.h`
 - `hook/present/dxgi_limiter_stage.cpp` (`DXGIShared::ApplyFpsLimiterStage`)
 - `hook/vulkan_layer/` (`IsD3DToVulkanTranslationEngine`, `CEVulkanLayerApplicationEngineName`, `VulkanReflexLimiter`)
