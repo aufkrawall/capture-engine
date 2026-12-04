@@ -9,6 +9,7 @@ Apply() entries mean, frame-generation output-group admission, and the native lo
 Primary sources:
 - `hook/pacing/{fps_limiter,fps_limiter_policy,limiter_mode_policy,runtime_input_site_policy,reflex_warmup_policy}.h`
 - `hook/pacing/fps_limiter_detail/{apply,frame_pacing,front_load,cadence_diagnostics,lifecycle,runtime_input,reflex_warmup}.h`
+- `hook/pacing/fps_limiter_detail/apply_{phases,prepare,admission,mode,reflex,timer_cadence}.h` (the phases `apply.h` coordinates)
 - `hook/d3d12/dx12_hook_ffx_proxy_present.cpp` (`DX12_PaceFFXProxyApplicationPresent`, the FSR FG game-thread site)
 - `hook/pacing/reflex_limiter.h`
 - `hook/metrics/performance_metrics.cpp` (`ConsumeDisplayTiming` publishes present-to-display to the limiter)
@@ -488,23 +489,27 @@ rules and diagnostics: `present-interposers.md`, section FPS limiter. Sources: `
   presented output including generated frames (native-Vulkan present/acquire) and is the only contract allowed to own
   output-group admission. `ShouldGateEveryApplyOnCadenceGrid()` selects blocking cadence-lock serialization;
   `ShouldUseDuplicatePresentWindow()` separately selects time-based duplicate filtering.
-- **`Apply()` is a coordinator over phase headers (2026-12-04).** The one `inline void FpsLimiter::Apply(...)`
-  definition in `hook/pacing/fps_limiter_detail/apply.h` had grown to 823 lines. It now holds the
-  `ReleaseForecastScope`, the runtime-input pass at the top and the phase order; every phase is an `inline` member
-  definition in its own detail header, so the present path is unchanged. `apply_phases.h` carries the plain-data
-  hand-offs between phases: `ApplyPhaseOutcome`, `ApplyFrame` (the per-callback configuration snapshot and site
-  facts), `ApplyPacingPlan` (the FG-scaled targets and cadence) and `ApplyModePlan` (the resolved mode).
-  `apply_prepare.h` owns the entry and configuration snapshot (`shm`, QPC frequency, the `fpsLimiter` config reads,
-  the one FG runtime detection snapshot, target selection, configured mode) plus the inactive path that resets
+- **`Apply()` is a coordinator over phase headers (2026-12-04).** `hook/pacing/fps_limiter_detail/apply.h` was 823
+  lines - one `inline void FpsLimiter::Apply(...)` definition spanning 9-823 - over the 800-line file ceiling lint
+  measures. It is 75 lines now and holds the `ReleaseForecastScope`, the runtime-input pass at the top, the
+  post-present owner thread and the phase order; every phase is an `inline` member definition in its own detail
+  header, so the present entry gains no call boundary. `apply_phases.h` carries the plain-data hand-offs between
+  phases: `ApplyPhaseOutcome`, `ApplyFrame` (the per-callback configuration snapshot and site facts),
+  `ApplyPacingPlan` (the FG-scaled targets and cadence) and `ApplyModePlan` (the resolved mode). `apply_prepare.h`
+  owns the entry and configuration snapshot (`shm`, QPC frequency, the `fpsLimiter` config reads, the one FG
+  runtime detection snapshot, target selection, configured mode) plus the inactive path that resets
   cadence/admission/timer-resolution state. `apply_admission.h` owns the FG-aware target adjustment, the rational
-  output-group cadence grid, the admission epoch that re-bases the output-group ordinal, output-group
-  classification, the strict-grid cadence gate and the duplicate-present windows. `apply_mode.h` owns the
-  limiter-mode resolution (the AUTO fallback chain and its validation), the mode-transition log with its cadence
-  reset, and the API-native back-end hand-off. `apply_reflex.h` owns the Reflex phase (device supply, target,
-  game-Sleep warmup, the handoff decision, post-present arming, the CE-owned Sleep fallback, the timer-fallback
-  diagnostics), and `apply_timer_cadence.h` the timer cadence tail (the active duplicate guard, `RunLocalCadence`,
-  the front-loaded release arming, the release forecast settle, the cadence stats). The split moved lines only - no
-  statement, comment or order changed - which is what keeps the per-frame present path identical.
+  output-group cadence grid, the admission epoch that re-bases the output-group ordinal before classification (so a
+  reset can never discard the group the callback just opened), output-group classification, the strict-grid cadence
+  gate, the duplicate-present windows and `ResetOutputGroupAdmission`, which it took out of the class body.
+  `apply_mode.h` owns the limiter-mode resolution (the AUTO fallback chain and its validation), the mode-transition
+  reset with its log, and the API-native back-end hand-off. `apply_reflex.h` owns the Reflex phase (device supply,
+  target, game-Sleep warmup, the handoff decision, post-present arming, the CE-owned Sleep fallback, the
+  timer-fallback diagnostics), and `apply_timer_cadence.h` the timer cadence tail (the active duplicate guard,
+  `RunLocalCadence`, the front-loaded release arming, the forecast it settles through the scope it takes by
+  reference, the cadence stats). The extraction wrote the phase signatures and the plain-data hand-offs and kept
+  the pre-split statement order inside each phase; the only edits were the two `cadencePlan` reads now taken from
+  `plan` (same values) and the parameters and plan fields it dropped because nothing read them.
 - **DXGI top-level presents are gated on the grid, FG off.** Strange Brigade DX12 (session `20260913_122208`, cap 90,
   `general_limiter_mode=basic`) presented ~130 fps with alternating short/long frame times while the limiter's own
   stats read a perfect `waited=120 late=0 avgFps=90.0`: the game renders a frame in 1-2 ms, so ~46 genuine presents

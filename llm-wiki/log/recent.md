@@ -2,9 +2,9 @@
 
 ### 2026-12-04 - The FPS limiter's Apply is a coordinator over phase headers
 
-- `hook/pacing/fps_limiter_detail/apply.h` held one `FpsLimiter::Apply` definition of 823 lines, a new violation of
-  the 800-line ceiling. It now keeps `ReleaseForecastScope`, the runtime-input pass and the phase order; every phase
-  is an `inline` member definition, and every line and comment moved unchanged, in the original statement order.
+- `hook/pacing/fps_limiter_detail/apply.h` was 823 lines (one `FpsLimiter::Apply` definition, 9-823), over the
+  800-line file ceiling. It is 75 lines now and keeps `ReleaseForecastScope`, the runtime-input pass, the
+  post-present owner thread and the phase order; every phase is an `inline` member definition in its own header.
 - `apply_phases.h` holds the plain-data hand-offs (`ApplyPhaseOutcome`, `ApplyFrame`, `ApplyPacingPlan`,
   `ApplyModePlan`); `apply_prepare.h` the entry and config snapshot plus the inactive reset; `apply_admission.h` the
   FG-aware target adjustment, the group cadence grid, the admission epoch and ordinal, output-group classification,
@@ -14,7 +14,7 @@
   post-present arming, the CE-owned Sleep fallback, the timer-fallback diagnostics), `apply_timer_cadence.h` the
   timer cadence tail (active duplicate guard, `RunLocalCadence`, front-loaded release arming, forecast settle).
 - Each phase's state lives with it, inline because `Apply()` is the per-frame present path: no call boundary is
-  added to the present entry. Verification had not run when this was written.
+  added to the present entry. No build, test or lint run has been made.
 
 ### 2026-12-04 - Web UI: the first browser run, and the handoff
 
