@@ -58,6 +58,7 @@ FRONTEND_TEST_SOURCES = (
     "frontend/app/auto_record.cpp",
     "frontend/app/command_line.cpp",
     "frontend/app/instance_wake.cpp",
+    "frontend/app/runtime_notice.cpp",
     "frontend/app/setup_model.cpp",
     "frontend/webui/webui_asset_bundle.cpp",
     "frontend/webui/webui_auth.cpp",

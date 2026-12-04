@@ -6,6 +6,7 @@
 #include "frontend/app/auto_record.h"
 #include "frontend/app/desktop_user_open.h"
 #include "frontend/app/instance_wake.h"
+#include "frontend/app/runtime_notice.h"
 #include "frontend/app/setup_requests.h"
 #include "frontend/app/command_line.h"
 #include "frontend/tray/tray.h"
@@ -18,7 +19,6 @@
 #include <atomic>
 #include <cctype>
 #include <chrono>
-#include <filesystem>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -450,36 +450,17 @@ int FrontendMain(HINSTANCE hInstance) {
                                           "[Controller] Auto-record disabled after a recording-integrity failure");
                     break;
                 }
-                case CE_EVENT_REPLAY_SAVED: {
-                    // A saved clip (include/cengine 03 "Replay Buffer"): say which file, from its leaf name only.
-                    const char* path = raw->data.finalized.output_path ? raw->data.finalized.output_path : "";
-                    const std::u8string leaf =
-                        std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(path))).filename().u8string();
-                    const std::string fileName(reinterpret_cast<const char*>(leaf.data()), leaf.size());
-                    if (raw->status != CE_OK) {
-                        const std::string reason = raw->message ? raw->message : "the clip was not saved";
-                        frontendLog.Write(cengine::LogLevel::Warning, "[Controller] Replay save failed: " + reason);
-                        tray->ShowNotification("CaptureEngine", ("Replay save failed: " + reason).c_str());
-                    } else {
-                        // A saved clip may still carry a hint (a degraded save says what was lost): keep it visible.
-                        std::string text = "Replay saved: " + fileName;
-                        if (raw->message && raw->message[0] != '\0')
-                            text += " - " + std::string(raw->message);
-                        frontendLog.Write(cengine::LogLevel::Info, "[Controller] " + text);
-                        tray->ShowNotification("CaptureEngine", text.c_str());
-                    }
-                    break;
-                }
+                case CE_EVENT_REPLAY_SAVED:
                 case CE_EVENT_RECORDING_RECOVERED: {
-                    // A recording a crash interrupted was repaired (libcengine 11, part 3): say where it is.
-                    const char* path = raw->data.finalized.output_path ? raw->data.finalized.output_path : "";
-                    const std::u8string leaf =
-                        std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(path))).filename().u8string();
-                    const std::string fileName(reinterpret_cast<const char*>(leaf.data()), leaf.size());
-                    frontendLog.Write(cengine::LogLevel::Info,
-                                      "[Controller] Recovered an interrupted recording: " + fileName);
-                    tray->ShowNotification("CaptureEngine",
-                                           ("Recovered an interrupted recording: " + fileName).c_str());
+                    // A saved or failed clip, a repaired recording: one wording for the log, the tray balloon and an
+                    // open page's toast (frontend/app/runtime_notice.h). A page without a session ignores it.
+                    if (const auto notice = ce::frontend::DescribeRuntimeNotice(*raw)) {
+                        frontendLog.Write(notice->error ? cengine::LogLevel::Warning : cengine::LogLevel::Info,
+                                          "[Controller] " + notice->text);
+                        tray->ShowNotification("CaptureEngine", notice->text.c_str());
+                        if (webUi)
+                            webUi->PublishToast(notice->text, notice->error);
+                    }
                     break;
                 }
                 case CE_EVENT_COMMAND_COMPLETED:
