@@ -71,7 +71,15 @@ The CaptureEngine app's own UX: `app/frontend_main.cpp` (`FrontendMain`: its com
 `tray/` (tray icon, menu, `tray_resources.h` icon ids). It drives the runtime only through
 `include/cengine/cengine.hpp`; `frontend/**` includes `include/cengine/**` and `frontend/**` only (no exceptions),
 and the build fails if a frontend object references `Log_*` or runtime internals. `WinMain`
-(`captureengine/app/main_entry.cpp`) hands controller mode to `FrontendMain` before the role prelude.
+(`captureengine/app/main_entry.cpp`) hands controller mode to `FrontendMain` before the role prelude, after
+`TryWakeRunningFrontendFromLaunch` may have woken a running instance (`app/instance_wake.*`).
+
+| Dir | Owns |
+| --- | --- |
+| `app/` | the app shell: command line, tray callbacks, console handler, auto-record, setup requests, the desktop-user open routes, the wake message and `log_change_gate.h` |
+| `tray/` | the notification icon, its menu (default item "Open CaptureEngine"), the icon states and the wake-message receiver |
+| `webui/` | the loopback web page (`llm-wiki/webui.md`): HTTP parser and serializer, bounded JSON, secrets, the request gate, the idle rule, the SSE hub, the poll loop, the winsock transport, the route table, the asset bundle and its RCDATA reader, the preferences file and the controller the app drives |
+| `webui/assets/` | the page itself: `index.html`, `styles/*.css`, `js/*.js`, packed by `tools/build/pack_webui_assets.py` into `webui/generated/webui_bundle.bin` (RCDATA `IDR_WEBUI_BUNDLE`) |
 
 ## runtime/ - the engine units moved out of the controller (libcengine M3)
 
