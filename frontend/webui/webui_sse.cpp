@@ -64,6 +64,7 @@ void SseHub::Publish(const SseEvent& event, int64_t now_ms) {
         }
         return;
     }
+    ++statistics_.events_forwarded;
     const std::string frame = FormatEvent(event.name, event.data);
     std::vector<uint64_t> dropped;
     for (const auto& entry : coalesced_) {
@@ -96,6 +97,7 @@ void SseHub::Tick(int64_t now_ms) {
                 state.pending_status.clear();
                 state.last_status_ms = now_ms;
                 state.status_sent = true;
+                ++statistics_.status_sent;
             }
         }
         // Every 15 s whatever else went out: the ping is cheap, and a stream that only carries unchanged status

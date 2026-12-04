@@ -150,6 +150,9 @@ void WebUiServer::Stop() {
         thread_->join();
         thread_.reset();
     }
+    // The loop thread is joined: its counters are this thread's to read now.
+    if (running_)
+        LogClosingSummaries();
     for (auto& entry : connections_)
         transport_.Close(entry.first);
     connections_.clear();
@@ -274,6 +277,7 @@ void WebUiServer::Tick(int64_t now_ms, int max_wait_ms, bool reread_clock) {
     PublishStatusIfDue(now_ms);
     ExpireHeaderDeadlines(now_ms);
     FlushWrites();
+    LogStreamSummary(now_ms, /*closing=*/false);
 }
 
 int64_t WebUiServer::NextDeadlineDelayMs(int64_t now_ms) const {
@@ -466,7 +470,7 @@ void WebUiServer::HandleBootstrap(Connection& connection, const HttpRequest& req
     // request leaves the token unused, so the tab the tray opened still gets in.
     const GateRejection rejection = CheckGate(request, /*require_cookie=*/false);
     if (rejection != GateRejection::None) {
-        RefuseByGate(connection, rejection);
+        RefuseByGate(connection, rejection, now_ms);
         return;
     }
     std::string token;
@@ -496,7 +500,7 @@ void WebUiServer::HandleBootstrap(Connection& connection, const HttpRequest& req
                 break;
             case BootstrapTokens::ConsumeResult::Unknown:
             case BootstrapTokens::ConsumeResult::Accepted:
-                LogRejection("token");
+                LogRejection("token", now_ms);
                 break;
         }
         response.status = 410;
@@ -531,8 +535,8 @@ GateRejection WebUiServer::CheckGate(const HttpRequest& request, bool require_co
     return EvaluateRequestGate(input, gate);
 }
 
-void WebUiServer::RefuseByGate(Connection& connection, GateRejection rejection) {
-    LogRejection(GateRejectionName(rejection));
+void WebUiServer::RefuseByGate(Connection& connection, GateRejection rejection, int64_t now_ms) {
+    LogRejection(GateRejectionName(rejection), now_ms);
     HttpResponse response;
     WebUiRouter::WriteError(response, rejection == GateRejection::Method ? 405 : 403, "forbidden",
                             "CaptureEngine refused this request.");
@@ -544,7 +548,7 @@ void WebUiServer::RefuseByGate(Connection& connection, GateRejection rejection) 
 void WebUiServer::HandleGated(Connection& connection, const HttpRequest& request, int64_t now_ms) {
     const GateRejection rejection = CheckGate(request, /*require_cookie=*/true);
     if (rejection != GateRejection::None) {
-        RefuseByGate(connection, rejection);
+        RefuseByGate(connection, rejection, now_ms);
         return;
     }
     // Path relative to the session prefix: "/" is the page, "/api/v1/..." the API, "/events" the stream.
@@ -696,18 +700,59 @@ void WebUiServer::Log(int32_t level, const std::string& line) const {
         log_(level, line);
 }
 
-void WebUiServer::LogRejection(std::string_view reason) {
+void WebUiServer::LogRejection(std::string_view reason, int64_t now_ms) {
     const std::string key(reason);
-    ++rejection_counts_[key];
-    // One line per reason and per 100 repeats: a scan must not turn into a log flood.
-    if (rejection_counts_[key] == 1 || rejection_counts_[key] % 100 == 0) {
-        Log(1, "[WebUI.Auth] rejected: " + key + " (" + std::to_string(rejection_counts_[key]) + " total)");
+    const size_t total = ++rejection_counts_[key];
+    // The first rejection per reason, then at most one line a minute that says how many it stands for: a scan must
+    // not turn into a log flood. Every 100th, as before, left a burst of 99 unreported for good.
+    if (rejection_gate_.Observe(key, {}, now_ms))
+        Log(1, "[WebUI.Auth] rejected: " + key + " (" + std::to_string(total) + " total)");
+}
+
+void WebUiServer::LogStreamSummary(int64_t now_ms, bool closing) {
+    // While a page is connected, one line a minute says what its stream carried (plan section 11). The 250 ms status
+    // grid keeps the loop awake meanwhile, so the line needs no deadline of its own; a window that outlived its pages
+    // is reported when the next one connects or when the session ends.
+    const SseHub::Statistics& now = sse_.statistics();
+    if (!closing && summary_start_ms_ < 0) {
+        if (sse_.client_count() > 0) {
+            summary_start_ms_ = now_ms;
+            summary_baseline_ = now;
+        }
+        return;
     }
+    if (summary_start_ms_ < 0 || (!closing && (sse_.client_count() == 0 || now_ms - summary_start_ms_ < 60000)))
+        return;
+    const SseHub::Statistics& base = summary_baseline_;
+    const uint64_t status_sent = now.status_sent - base.status_sent;
+    const uint64_t unchanged = now.status_unchanged - base.status_unchanged;
+    const uint64_t events = now.events_forwarded - base.events_forwarded;
+    const uint64_t pings = now.pings - base.pings;
+    const uint64_t dropped = now.clients_dropped - base.clients_dropped;
+    if (status_sent + unchanged + events + pings + dropped != 0) {
+        const std::string window =
+            closing ? "at close" : "last " + std::to_string((now_ms - summary_start_ms_) / 1000) + " s";
+        Log(0, "[WebUI.SSE] " + window + ": " + std::to_string(status_sent) + " status frames, " +
+                   std::to_string(unchanged) + " unchanged samples skipped, " + std::to_string(events) + " events, " +
+                   std::to_string(pings) + " pings, " + std::to_string(dropped) + " clients dropped; " +
+                   std::to_string(sse_.client_count()) + " connected");
+    }
+    summary_start_ms_ = closing ? -1 : now_ms;
+    summary_baseline_ = now;
+}
+
+void WebUiServer::LogClosingSummaries() {
+    // What the minute lines did not carry yet: the stream's last window and the rejections folded since their line.
+    LogStreamSummary(0, /*closing=*/true);
+    rejection_gate_.TakeAllSuppressed([&](const std::string& reason, uint64_t) {
+        Log(1, "[WebUI.Auth] rejected: " + reason + " (" + std::to_string(rejection_counts_[reason]) + " total)");
+    });
 }
 
 void WebUiServer::Shutdown(int64_t now_ms, const char* reason) {
     if (!running_)
         return;
+    LogClosingSummaries();
     const int64_t uptime = started_ms_ == 0 ? 0 : now_ms - started_ms_;
     Log(0, std::string("[WebUI] ") + reason + " shutdown (uptime " + std::to_string(uptime) + " ms, " +
                std::to_string(requests_served_) + " requests, peak " + std::to_string(peak_clients_) + " clients)");

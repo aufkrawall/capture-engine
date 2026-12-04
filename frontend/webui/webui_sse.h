@@ -57,6 +57,8 @@ public:
         uint64_t clients_dropped = 0;
         uint64_t pings = 0;
         uint64_t status_unchanged = 0;  // samples a client already had, so nothing was sent
+        uint64_t status_sent = 0;       // status frames written, one per client
+        uint64_t events_forwarded = 0;  // other events published (toast, settings, ...), one per Publish
     };
     const Statistics& statistics() const { return statistics_; }
 

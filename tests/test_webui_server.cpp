@@ -649,6 +649,55 @@ TEST(WebUiServer, AStreamWhosePageStoppedReadingIsClosedSoThePageReconnects) {
     EXPECT_TRUE(logged);
 }
 
+size_t CountLines(const std::vector<std::string>& log, const std::string& text) {
+    size_t count = 0;
+    for (const std::string& line : log)
+        count += line.find(text) != std::string::npos ? 1 : 0;
+    return count;
+}
+
+// A scan that keeps hitting the gate costs one line per reason and minute, and none of its count is lost: the old rule
+// (first and every 100th) never reported a burst of 99. What no line carried is reported when the session ends.
+TEST(WebUiServer, RejectionsAreLoggedOncePerReasonAndMinuteAndSummedAtTheEnd) {
+    Fixture fixture;
+    ASSERT_TRUE(fixture.started) << fixture.errors;
+    fixture.server->IssueBootstrapToken(0);
+    const std::string foreign = "GET " + fixture.prefix() + "/api/v1/status HTTP/1.1" + CRLF +
+                                "Host: rebound.example" + CRLF + CRLF;
+    for (int64_t at : {1000, 1001, 1002})
+        Exchange(fixture, at, foreign);
+    EXPECT_EQ(CountLines(fixture.log, "[WebUI.Auth] rejected: host"), 1u);
+    Exchange(fixture, 61000, foreign);
+    EXPECT_EQ(CountLines(fixture.log, "[WebUI.Auth] rejected: host (4 total)"), 1u) << "a minute later it says so again";
+    Exchange(fixture, 61001, foreign);
+    fixture.server->Stop();
+    EXPECT_EQ(CountLines(fixture.log, "[WebUI.Auth] rejected: host (5 total)"), 1u) << "the folded fifth is not lost";
+}
+
+// While a page is connected, one line a minute says what its stream carried; the rest is reported at the close.
+TEST(WebUiServer, AConnectedStreamIsSummarizedOnceAMinute) {
+    Fixture fixture;
+    ASSERT_TRUE(fixture.started) << fixture.errors;
+    const std::string token = fixture.server->IssueBootstrapToken(0);
+    const std::string cookie = SessionCookie(Exchange(
+        fixture, 0,
+        "GET " + fixture.prefix() + "/auth?token=" + token + " HTTP/1.1" + CRLF + "Host: " + fixture.host() + CRLF + CRLF));
+    const auto socket = fixture.transport.Connect();
+    fixture.transport.Deliver(socket, fixture.Request("GET", "/events", "Cookie: ce_sid=" + cookie + CRLF));
+    fixture.server->RunOnce(1000, 0);
+    for (int64_t at = 1250; at <= 61000; at += 250)
+        fixture.server->RunOnce(at, 0);
+    EXPECT_EQ(CountLines(fixture.log, "[WebUI.SSE] last 60 s: 0 status frames, 240 unchanged samples skipped, 0 events, "
+                                      "4 pings, 0 clients dropped; 1 connected"),
+              1u);
+    fixture.server->PublishEvent(SseEvent{"toast", "{\"text\":\"saved\"}"});
+    fixture.server->RunOnce(61100, 0);
+    EXPECT_EQ(CountLines(fixture.log, "[WebUI.SSE] last"), 1u) << "one line a minute, not one per tick";
+    fixture.server->Stop();
+    EXPECT_EQ(CountLines(fixture.log, "[WebUI.SSE] at close: 0 status frames, 0 unchanged samples skipped, 1 events"),
+              1u);
+}
+
 TEST(WebUiServer, AMalformedRequestIsRejectedWithItsStatus) {
     Fixture fixture;
     ASSERT_TRUE(fixture.started) << fixture.errors;

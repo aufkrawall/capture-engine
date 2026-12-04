@@ -23,6 +23,7 @@
 #include <string_view>
 #include <vector>
 
+#include "frontend/app/log_change_gate.h"
 #include "frontend/webui/webui_auth.h"
 #include "frontend/webui/webui_http.h"
 #include "frontend/webui/webui_idle.h"
@@ -121,14 +122,16 @@ private:
     void HandleBootstrap(Connection& connection, const HttpRequest& request, int64_t now_ms);
     void HandleGated(Connection& connection, const HttpRequest& request, int64_t now_ms);
     GateRejection CheckGate(const HttpRequest& request, bool require_cookie) const;
-    void RefuseByGate(Connection& connection, GateRejection rejection);
+    void RefuseByGate(Connection& connection, GateRejection rejection, int64_t now_ms);
     void UpgradeToEventStream(Connection& connection, int64_t now_ms);
     void FlushWrites();
     void CloseConnection(WebUiSocket socket);
     Connection* FindConnection(WebUiSocket socket);
     void SendResponse(Connection& connection, const HttpResponse& response);
     void Log(int32_t level, const std::string& line) const;
-    void LogRejection(std::string_view reason);
+    void LogRejection(std::string_view reason, int64_t now_ms);
+    void LogStreamSummary(int64_t now_ms, bool closing);
+    void LogClosingSummaries();
     void Shutdown(int64_t now_ms, const char* reason);
 
     WebUiTransport& transport_;
@@ -143,6 +146,11 @@ private:
     WebUiSecrets secrets_;
     std::map<WebUiSocket, Connection> connections_;
     std::map<std::string, size_t> rejection_counts_;
+    // One line per reason and minute; what no line carried is reported when the session ends.
+    ::ce::frontend::ChangeGate rejection_gate_{60000};
+    // The stream summary's window: the hub's counters when it began, and when (-1 = no stream since the last line).
+    SseHub::Statistics summary_baseline_{};
+    int64_t summary_start_ms_ = -1;
     uint16_t port_ = 0;
     int64_t started_ms_ = 0;
     int64_t last_status_publish_ms_ = 0;
