@@ -488,6 +488,23 @@ rules and diagnostics: `present-interposers.md`, section FPS limiter. Sources: `
   presented output including generated frames (native-Vulkan present/acquire) and is the only contract allowed to own
   output-group admission. `ShouldGateEveryApplyOnCadenceGrid()` selects blocking cadence-lock serialization;
   `ShouldUseDuplicatePresentWindow()` separately selects time-based duplicate filtering.
+- **`Apply()` is a coordinator over phase headers (2026-12-04).** The one `inline void FpsLimiter::Apply(...)`
+  definition in `hook/pacing/fps_limiter_detail/apply.h` had grown to 823 lines. It now holds the
+  `ReleaseForecastScope`, the runtime-input pass at the top and the phase order; every phase is an `inline` member
+  definition in its own detail header, so the present path is unchanged. `apply_phases.h` carries the plain-data
+  hand-offs between phases: `ApplyPhaseOutcome`, `ApplyFrame` (the per-callback configuration snapshot and site
+  facts), `ApplyPacingPlan` (the FG-scaled targets and cadence) and `ApplyModePlan` (the resolved mode).
+  `apply_prepare.h` owns the entry and configuration snapshot (`shm`, QPC frequency, the `fpsLimiter` config reads,
+  the one FG runtime detection snapshot, target selection, configured mode) plus the inactive path that resets
+  cadence/admission/timer-resolution state. `apply_admission.h` owns the FG-aware target adjustment, the rational
+  output-group cadence grid, the admission epoch that re-bases the output-group ordinal, output-group
+  classification, the strict-grid cadence gate and the duplicate-present windows. `apply_mode.h` owns the
+  limiter-mode resolution (the AUTO fallback chain and its validation), the mode-transition log with its cadence
+  reset, and the API-native back-end hand-off. `apply_reflex.h` owns the Reflex phase (device supply, target,
+  game-Sleep warmup, the handoff decision, post-present arming, the CE-owned Sleep fallback, the timer-fallback
+  diagnostics), and `apply_timer_cadence.h` the timer cadence tail (the active duplicate guard, `RunLocalCadence`,
+  the front-loaded release arming, the release forecast settle, the cadence stats). The split moved lines only - no
+  statement, comment or order changed - which is what keeps the per-frame present path identical.
 - **DXGI top-level presents are gated on the grid, FG off.** Strange Brigade DX12 (session `20260913_122208`, cap 90,
   `general_limiter_mode=basic`) presented ~130 fps with alternating short/long frame times while the limiter's own
   stats read a perfect `waited=120 late=0 avgFps=90.0`: the game renders a frame in 1-2 ms, so ~46 genuine presents
@@ -502,8 +519,9 @@ rules and diagnostics: `present-interposers.md`, section FPS limiter. Sources: `
   stays unconditionally strict and is owned by `OutputGroupAdmission`.
   **Same invariant, stated generally (2026-11-30): a slot is consumed only by a callback that reaches
   `RunLocalCadence`, so the limiter's own fps cannot prove the presented rate.** The paced side advances there (and is
-  reset by Apply's transition paths, `apply.h:152-165,387-399`, and `Shutdown`), while an escape - the window above, a
-  lock-contention pass, a generated-slot pass - leaves the grid where it was. `avgFps = localStatsFrameCount_ * 1e6 /
+  reset by Apply's transition paths - the inactive path in `apply_prepare.h`, the mode-transition reset in
+  `apply_mode.h` - and by `Shutdown`), while an escape - the window above, a lock-contention pass, a generated-slot
+  pass - leaves the grid where it was. `avgFps = localStatsFrameCount_ * 1e6 /
   (now - localStatsIntervalStart_)` and `instFps = 1e6 / interFrameUs` with
   `interFrameUs = (now - lastApplyEntryQpc_) * 1e6 / qpcFrequency` (`frame_pacing.h:126,130`) therefore divide by a span
   only paced applies wrote: a window with escapes reads "on target" while the swapchain sees more frames. **The

@@ -1,5 +1,21 @@
 # llm-wiki Log
 
+### 2026-12-04 - The FPS limiter's Apply is a coordinator over phase headers
+
+- `hook/pacing/fps_limiter_detail/apply.h` held one `FpsLimiter::Apply` definition of 823 lines, a new violation of
+  the 800-line ceiling. It now keeps `ReleaseForecastScope`, the runtime-input pass and the phase order; every phase
+  is an `inline` member definition, and every line and comment moved unchanged, in the original statement order.
+- `apply_phases.h` holds the plain-data hand-offs (`ApplyPhaseOutcome`, `ApplyFrame`, `ApplyPacingPlan`,
+  `ApplyModePlan`); `apply_prepare.h` the entry and config snapshot plus the inactive reset; `apply_admission.h` the
+  FG-aware target adjustment, the group cadence grid, the admission epoch and ordinal, output-group classification,
+  the strict-grid gate and the duplicate windows; `apply_mode.h` mode resolution (AUTO fallback and validation), the
+  transition log and cadence reset, and the API-native hand-off.
+- `apply_reflex.h` holds the Reflex phase (device supply, target, game-Sleep warmup, the handoff decision,
+  post-present arming, the CE-owned Sleep fallback, the timer-fallback diagnostics), `apply_timer_cadence.h` the
+  timer cadence tail (active duplicate guard, `RunLocalCadence`, front-loaded release arming, forecast settle).
+- Each phase's state lives with it, inline because `Apply()` is the per-frame present path: no call boundary is
+  added to the present entry. Verification had not run when this was written.
+
 ### 2026-12-04 - Web UI: the first browser run, and the handoff
 
 - A user ran the page: footer in the middle of the window, "0 B" free space, "Capture services starting" forever,
