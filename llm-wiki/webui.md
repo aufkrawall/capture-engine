@@ -37,6 +37,8 @@ preference, which is not a user-path action in the sense of invariant 4.
 | `frontend/webui/webui_router.cpp` | `/api/v1/session`, `status`, `target`, `prefs`, `commands/*`, the index document and asset lookup |
 | `frontend/webui/webui_asset_bundle.cpp`, `webui_assets_rcdata.cpp` | bundle format and the RCDATA reader |
 | `frontend/webui/webui_prefs.cpp`, `webui_prefs_file.cpp` | the three view preferences and their atomic file write |
+| `frontend/webui/webui_health.cpp` | the Home page's "Setup health" rows from the helpers and `ce_setup_get_status` |
+| `tests/test_webui_fixture_server.cpp`, `tools/tests/test_webui_e2e.py` | the browser fixture (`CE_WEBUI_FIXTURE=1`) and the CDP browser test |
 | `frontend/webui/webui_controller.cpp` | the frontend's entry point: start on demand, open the page, publish a toast, stop |
 | `frontend/webui/assets/**` | `index.html`, `styles/*.css`, `js/*.js`, icons |
 | `tools/build/pack_webui_assets.py` | content-hashed bundle writer (`--write`, `--check`) |
@@ -179,23 +181,42 @@ Tokens, cookies, CSRF values and full links with a token never reach a log line.
   did not answer the wake` means the message was filtered (UIPI on an elevated tray) or the window class was not
   found.
 
-## Not implemented yet
+## Not implemented yet (handoff, 2026-12-04)
 
-Slice 1A items 8, 9 (partially) and 11 of the plan, and slices 1B, 1C, 1D, 2 and 3: the API 2.3 telemetry and
-target structs (`ce_status_info_t` extension, `ce_target_info_t`, `ce_runtime_get_target`), the settings schema
-and layout, the desktop-user agent, hotkey capture, device enumeration, the overlay preview, the library and the
-benchmarks page. The status JSON already carries the fields those need and reports what the shipped status struct
-exposes; the page renders an em dash where a value has no source yet instead of inventing a zero.
+Of the plan's seven parts only Slice 1A exists, and only the Home page works. Every other page shows what it will
+hold and, where its settings live in the settings file, an "Open settings file" button (`config/open`, the tray's
+"Open config" through `OpenForDesktopUser`). Not started: the standalone tray icons, 1B (settings schema, C API 6.3,
+layout and editor: Recording, Audio, Overlay, Enhancements, Settings), 1C (agent, devices, hotkey capture, launch
+profiles, discovery, Games page, first-run wizard, toasts with Open/Show in folder), 1D (overlay core move, preview,
+Enhancements page), 2 (Library) and 3 (Benchmarks).
 
-Item 11 (`webui_fixture_server.exe` + the CDP browser E2E) is the page's only missing test layer: the JS has no
-automated test. The session probe in `js/api.js` was checked once with a throwaway Node harness that stubs `fetch`
-and `EventSource` (refused, `403` and live-server cases); the E2E should take that over.
+Slice 1A is open in two places:
+
+- **Item 8, C API 2.3 telemetry and target** (`ce_status_info_t` extension, `ce_target_info_t`,
+  `ce_runtime_get_target`; `ce_runtime_get_recent_targets` only serves 1C's Games page). The facade and the status
+  document are ready: every reading is `std::optional` and goes out as `null` until the runtime reports it.
+  Sources found in the tree: the runtime already maps the inject helper's `SharedMemoryLayout` read-only (see
+  `PseudoOverlay::EnsureSharedMemoryMapping`), whose `runtimeState` (`capture_state.h`) carries `recordingStartTime`,
+  `gameFPS`, `currentFPS`, `hostDroppedFrames`, `duplicateFrames`, `replayBufferedMs` and `replayBufferBytes`, plus
+  `GetSourcePid()` for the hooked process and `fgPublication` (active, multiplier) for frame generation. Not found:
+  the hooked graphics API and the bytes written to the output file; both need a new publication (hook or media
+  helper) or a different source. Free space belongs to the runtime (it owns the output folder setting).
+- **Item 9** is complete once item 8 lands (the target route reports `null` until then).
+
+Built late, by the audit: item 11 as `WebUiFixtureServer.Serve` inside `unit_tests.exe` (only with
+`CE_WEBUI_FIXTURE=1`; real server, transport and committed bundle over a scripted runtime, stdin commands) and
+`tools/tests/test_webui_e2e.py` (headless Chrome/Brave/Edge over CDP, registered as the `webui_e2e` self-test,
+skipped with its reason when no browser or `unit_tests.exe` exists; `CE_WEBUI_E2E_SCREENSHOTS=<folder>` saves PNGs).
+It found the two bugs a user reported from a live install: the shell's footer took the stretching grid row (empty
+banner host was `display:none` under positional rows) and unmeasured free space read "0 B". New page behaviour gets
+a step in that test.
 
 Not built from the plan on purpose or not yet: the two worker threads for blocking runtime calls (every facade call
-is a status snapshot or a C API admission that answers with a request id, so routes run on the loop thread), gzip in
-the bundle (loopback only), HTTP keep-alive (one request per connection; the page's traffic is one stream plus a few
-fetches), a build step that regenerates the bundle (it is committed; the asset self-test fails the gate when it is
-stale) and the `FILE_SIZE_*` ratchet for assets (the asset lint enforces the same 800-line ceiling).
+is a status snapshot or a C API admission that answers with a request id, so routes run on the loop thread; the
+setup status is cached for 5 s for that reason), gzip in the bundle (loopback only), HTTP keep-alive (one request per
+connection; the page's traffic is one stream plus a few fetches), a build step that regenerates the bundle (it is
+committed; the asset self-test fails the gate when it is stale) and the `FILE_SIZE_*` ratchet for assets (the asset
+lint enforces the same 800-line ceiling).
 
 ## Slice 1A against the plan (audit 2026-12-04)
 
@@ -203,8 +224,9 @@ stale) and the `FILE_SIZE_*` ratchet for assets (the asset lint enforces the sam
 | --- | --- |
 | 1-7, 10 | built; design tokens, breakpoints, focus ring, reduced motion and the ASCII-only icon rule match section 9 |
 | 6 | the change gate existed without a test or a user and lost its folded count on a change; fixed, tested, now used |
-| 8 | not built: needs runtime plumbing (media-helper telemetry, hook target state) and the 2.3 version bump |
-| 9 | partial: routes exist, the target route reports only what the 2.2 status exposes |
-| 11 | not built: no fixture server, no browser E2E |
+| 8 | not built (see above) |
+| 9 | partial: routes exist, the target is `null` until item 8 |
+| 10 | Home only; the "Setup health" card now reads helpers plus `ce_setup_get_status` (`webui_health.cpp`) |
+| 11 | built by the audit (fixture in `unit_tests.exe` + CDP browser test) |
 | 12 | done after the fact (this page, `fuzzing.md`, `elevation-and-startup.md`, `log/recent.md`) |
 | section 11 logging | completed by the audit: SSE minute summary, dropped client, prefs failures, gated rejections |

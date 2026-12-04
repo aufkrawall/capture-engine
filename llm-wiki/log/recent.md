@@ -1,5 +1,13 @@
 # llm-wiki Log
 
+### 2026-12-04 - Web UI: the first browser run, and the handoff
+
+- A user ran the page: footer in the middle of the window, "0 B" free space, "Capture services starting" forever,
+  and every page but Home a placeholder. Nobody had rendered the page; plan item 11 (browser E2E) had been listed
+  as remaining instead of built. Built it (fixture in `unit_tests.exe`, CDP test); it reproduced both layout and
+  zero bugs before the fixes. Health now reads helpers plus setup status; unbuilt pages say so and offer the
+  settings file. Only Slice 1A of seven plan parts exists; handoff state is in `webui.md` "Not implemented yet".
+
 ### 2026-12-04 - Web UI Slice 1A audited against webui-plan.md
 
 - Item by item (table in `webui.md` "Slice 1A against the plan"): 1-7 and 10 match, incl. section 9's tokens and
