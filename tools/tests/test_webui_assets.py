@@ -38,6 +38,9 @@ CSS_EXTERNAL = re.compile(r"url\(\s*['\"]?(?:https?:)?//", re.IGNORECASE)
 SCRIPT_TAG = re.compile(r"<script\b([^>]*)>", re.IGNORECASE)
 STYLE_TAG = re.compile(r"<style\b", re.IGNORECASE)
 REFERENCE = re.compile(r"""(?:src|href)\s*=\s*["']([^"']+)["']""", re.IGNORECASE)
+# A script may name another asset in a string (js/api.js hands the worker path to `new SharedWorker`).
+QUOTED_ASSET = re.compile(r"""['"]([A-Za-z0-9._/-]+\.(?:js|css|svg|png|ico))['"]""")
+HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 MAX_LINES = 800
 
 
@@ -90,7 +93,8 @@ class WebUiAssetTest(unittest.TestCase):
             self.assertIsNone(CSS_EXTERNAL.search(text), f"{relative(path)}: external url() in CSS")
 
     def test_shell_has_no_inline_script_or_style(self) -> None:
-        index = read(os.path.join(ASSETS, "index.html"))
+        # Comments explain the rule and must not trip it, so they are stripped before scanning.
+        index = HTML_COMMENT.sub("", read(os.path.join(ASSETS, "index.html")))
         self.assertIsNone(STYLE_TAG.search(index), "index.html: inline <style> violates the CSP")
         for attributes in SCRIPT_TAG.findall(index):
             self.assertIn("src=", attributes, "index.html: inline <script> violates the CSP")
@@ -106,10 +110,12 @@ class WebUiAssetTest(unittest.TestCase):
     def test_no_orphan_assets(self) -> None:
         referenced = set()
         for path in self.files:
-            if path.endswith((".html", ".css", ".js")):
-                for reference in REFERENCE.findall(read(path)):
-                    referenced.add(os.path.basename(reference))
-                    referenced.add(reference.replace("\\", "/"))
+            if not path.endswith((".html", ".css", ".js")):
+                continue
+            text = read(path)
+            for reference in REFERENCE.findall(text) + QUOTED_ASSET.findall(text):
+                referenced.add(os.path.basename(reference))
+                referenced.add(reference.replace("\\", "/"))
         for path in self.files:
             name = relative(path)
             if name == "index.html" or name.endswith("README.md"):

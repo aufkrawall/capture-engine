@@ -19,6 +19,11 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     // The app (llm-wiki/library/05) drives the runtime only through its C API. Settings, the session directory,
     // logging, crash handling and the one-runtime-per-session claim belong to the runtime it creates, so nothing
     // below runs in this process.
+    // A second launch with an ordinary command line wakes the running instance and exits 0, before the elevation
+    // bootstrap can raise a prompt (llm-wiki/webui.md, invariant 4.1/4.3).
+    if (TryWakeRunningFrontendFromLaunch())
+        return 0;
+
     const bool informational =
         HasExactCommandLineArgument(L"--list-monitors") || HasExactCommandLineArgument(L"--license");
     if (const auto startupResult = ce::startup::Bootstrap(!informational))

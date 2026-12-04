@@ -1,5 +1,6 @@
 #include <winuser.h>
 #include "../frontend/tray/tray_resources.h"
+#include "../frontend/webui/webui_resources.h"
 #include "../common/config/config_resource.h"
 
 // Manifest resource - ID 1 is for EXE main manifest
@@ -12,3 +13,7 @@ IDI_ICON_SHUTDOWN  ICON "icon_shutdown.ico"
 
 // Authoritative first-run config, loaded by common/config.cpp.
 IDR_DEFAULT_CONFIG RCDATA "config.ini.template"
+
+// The web UI page: one content-hashed bundle packed by tools/build/pack_webui_assets.py and served over
+// loopback (llm-wiki/webui.md). Read-only RCDATA, never written, never extracted to disk.
+IDR_WEBUI_BUNDLE RCDATA "../frontend/webui/generated/webui_bundle.bin"

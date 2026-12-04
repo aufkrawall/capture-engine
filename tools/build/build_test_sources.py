@@ -57,12 +57,20 @@ RUNTIME_FOUNDATION_TEST_SOURCES = (
 FRONTEND_TEST_SOURCES = (
     "frontend/app/auto_record.cpp",
     "frontend/app/command_line.cpp",
+    "frontend/app/instance_wake.cpp",
     "frontend/app/setup_model.cpp",
     "frontend/webui/webui_asset_bundle.cpp",
     "frontend/webui/webui_auth.cpp",
+    "frontend/webui/webui_http_parse.cpp",
+    "frontend/webui/webui_http_response.cpp",
     "frontend/webui/webui_idle.cpp",
+    "frontend/webui/webui_json_read.cpp",
+    "frontend/webui/webui_json_write.cpp",
+    "frontend/webui/webui_prefs.cpp",
     "frontend/webui/webui_request_gate.cpp",
+    "frontend/webui/webui_router.cpp",
     "frontend/webui/webui_runtime_names.cpp",
+    "frontend/webui/webui_server.cpp",
     "frontend/webui/webui_sse.cpp",
 )
 

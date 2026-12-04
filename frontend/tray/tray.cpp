@@ -44,6 +44,11 @@ void TrayIcon::InitWindow() {
     taskbarCreatedMessage = RegisterWindowMessageA("TaskbarCreated");
     if (taskbarCreatedMessage == 0)
         Log(CE_LOG_WARN, "[Tray] Failed to register Explorer taskbar recreation message (error=%lu)", GetLastError());
+    // A second launch of captureengine.exe wakes this instance instead of starting a runtime (llm-wiki/webui.md,
+    // invariant 4.3). The id is session-wide, so both processes agree on it without sharing a header constant.
+    wakeMessage = RegisterWindowMessageW(L"CaptureEngine_OpenUi");
+    if (wakeMessage == 0)
+        Log(CE_LOG_WARN, "[Tray] Failed to register the wake message (error=%lu)", GetLastError());
 
     WNDCLASSEXA wc = {};
     wc.cbSize = sizeof(WNDCLASSEX);
@@ -65,6 +70,10 @@ void TrayIcon::InitWindow() {
     }
     ShowWindow(hWnd, SW_HIDE);
     UpdateWindow(hWnd);
+    // A medium-integrity launch has to reach this window even when the tray runs as administrator; without this
+    // the post is filtered by UIPI and "already running" would silently do nothing.
+    if (wakeMessage != 0)
+        ChangeWindowMessageFilterEx(hWnd, wakeMessage, MSGFLT_ALLOW, nullptr);
 }
 
 void TrayIcon::InitIcon() {
@@ -334,6 +343,11 @@ LRESULT CALLBACK TrayIcon::WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARA
 
     if (pThis && pThis->taskbarCreatedMessage != 0 && message == pThis->taskbarCreatedMessage) {
         pThis->RestoreAfterTaskbarCreated();
+        return 0;
+    } else if (pThis && pThis->wakeMessage != 0 && message == pThis->wakeMessage) {
+        // Another process asked for the window: same action as a left click, and debounced by Windows itself
+        // because a posted message is only handled once per GetMessage.
+        pThis->OpenUi();
         return 0;
     } else if (message == WM_INITMENUPOPUP) {
         HWND hMenuWnd = FindWindowW(L"#32768", nullptr);

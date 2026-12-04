@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 aufkrawall
+#include "frontend/webui/webui_controller.h"
+
+#include "frontend/webui/webui_prefs_file.h"
+#include "frontend/webui/webui_json.h"
+#include "frontend/webui/webui_runtime_facade_capi.h"
+
+#include <utility>
+
+namespace ce::frontend::webui {
+
+WebUiController::WebUiController(WebUiControllerOptions options) : options_(std::move(options)) {}
+
+WebUiController::~WebUiController() {
+    Stop();
+}
+
+bool WebUiController::EnsureStarted(std::string& error) {
+    if (server_)
+        return true;
+    if (!options_.runtime) {
+        error = "the runtime is not available";
+        return false;
+    }
+    if (assets_.empty()) {
+        if (!LoadAssetBundleFromResource(assets_, error))
+            return false;
+    }
+    transport_ = MakeWinSockTransport();
+    runtime_ = MakeCapiRuntimeFacade(options_.runtime);
+    preferences_ = MakeFilePreferencesStore(options_.preferences_directory);
+    WebUiServerConfig config;
+    config.app_version = options_.app_version;
+    config.require_csrf = options_.require_csrf;
+    server_ = std::make_unique<WebUiServer>(*transport_, *runtime_, *preferences_, assets_, SystemRandomBytes,
+                                            options_.log, config);
+    if (!server_->Start(error)) {
+        server_.reset();
+        transport_.reset();
+        runtime_.reset();
+        preferences_.reset();
+        return false;
+    }
+    server_->RunLoop();
+    return true;
+}
+
+bool WebUiController::OpenPage(std::string& url, std::string& error) {
+    if (!EnsureStarted(error))
+        return false;
+    const std::string token = server_->IssueBootstrapToken(WebUiNowMs());
+    if (token.empty()) {
+        error = "a page link could not be created";
+        return false;
+    }
+    url = server_->BootstrapUrl(token);
+    return true;
+}
+
+void WebUiController::Stop() {
+    if (!server_)
+        return;
+    server_->Stop();
+    server_.reset();
+    preferences_.reset();
+    runtime_.reset();
+    transport_.reset();
+}
+
+void WebUiController::PublishToast(std::string text, bool error) {
+    if (!running())
+        return;
+    JsonWriter writer(256);
+    writer.BeginObject();
+    writer.Key("text");
+    writer.String(text);
+    writer.Key("kind");
+    writer.String(error ? "error" : "info");
+    writer.EndObject();
+    server_->PublishEvent(SseEvent{"toast", writer.ok() ? writer.str() : std::string("{}")}, WebUiNowMs());
+}
+
+}  // namespace ce::frontend::webui

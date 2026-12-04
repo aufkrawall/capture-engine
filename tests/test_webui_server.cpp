@@ -1,0 +1,306 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 aufkrawall
+// The poll loop over an in-memory transport (llm-wiki/webui.md, invariant 5): bootstrap handshake, request gate,
+// routes, event stream and idle shutdown, all without a socket, a sleep or a runtime.
+#include "frontend/webui/webui_server.h"
+
+#include "tests/webui_fakes.h"
+
+#include <gtest/gtest.h>
+
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace {
+
+using ce::frontend::webui::AssetBundle;
+using ce::frontend::webui::MemoryPreferencesStore;
+using ce::frontend::webui::RandomBytes;
+using ce::frontend::webui::RecordingMode;
+using ce::frontend::webui::SseEvent;
+using ce::frontend::webui::WebUiPhase;
+using ce::frontend::webui::WebUiServer;
+using ce::frontend::webui::WebUiServerConfig;
+using ce::frontend::webui::testing::FakeRuntime;
+using ce::frontend::webui::testing::FakeTransport;
+using ce::frontend::webui::testing::PackBundleForTest;
+
+// A deterministic random source: enough for a secret, and comparable in an expectation.
+RandomBytes FixedRandom() {
+    return [](uint8_t* buffer, size_t length) {
+        for (size_t index = 0; index < length; ++index)
+            buffer[index] = static_cast<uint8_t>(index * 7 + 3);
+        return true;
+    };
+}
+
+// One server wrapped around the fakes. `port` matches the bound port the Host header must repeat.
+struct Fixture {
+    FakeTransport transport;
+    FakeRuntime runtime;
+    MemoryPreferencesStore preferences;
+    AssetBundle assets;
+    std::string errors;
+    // Declared before the server: the server logs from its own destructor, and the sink must outlive it.
+    std::vector<std::string> log;
+    std::unique_ptr<WebUiServer> server;
+
+    Fixture() {
+        std::string error;
+        if (!assets.Parse(PackBundleForTest({{"index.html", "<html>shell</html>"},
+                                             {"js/api.1234.js", "console.log('api');"}}),
+                          error)) {
+            errors = error;
+        }
+        WebUiServerConfig config;
+        config.app_version = "1.2.3";
+        config.api_version = "2.2";
+        server = std::make_unique<WebUiServer>(
+            transport, runtime, preferences, assets, FixedRandom(),
+            [this](int32_t, const std::string& line) { log.push_back(line); }, config);
+        std::string start_error;
+        started = server->Start(start_error);
+        if (!started)
+            errors += start_error;
+    }
+
+    std::string prefix() const { return "/s/" + server->session_prefix(); }
+    std::string host() const { return "127.0.0.1:" + std::to_string(transport.bound_port); }
+
+    std::string Request(const char* method, const std::string& relative, const std::string& extra_headers,
+                        const std::string& body = {}) {
+        return std::string(method) + " " + prefix() + relative + " HTTP/1.1\r\nHost: " + host() + "\r\n" +
+               extra_headers + "Connection: close\r\n" + (body.empty() ? "" : "Content-Length: " +
+                                                                              std::to_string(body.size()) + "\r\n") +
+               "\r\n" + body;
+    }
+
+    std::string Cookie() const { return "Cookie: ce_sid=" + server->csrf_token() + "\r\n"; }
+
+    bool started = false;
+};
+
+std::string Exchange(Fixture& fixture, int64_t now_ms, const std::string& request) {
+    const auto socket = fixture.transport.Connect();
+    fixture.transport.Deliver(socket, request);
+    fixture.server->RunOnce(now_ms, 0);
+    return fixture.transport.Output(socket);
+}
+
+// The cookie value the server set on the bootstrap redirect.
+std::string SessionCookie(const std::string& response) {
+    const std::string marker = "Set-Cookie: ce_sid=";
+    const size_t begin = response.find(marker);
+    if (begin == std::string::npos)
+        return {};
+    const size_t value_begin = begin + marker.size();
+    const size_t end = response.find(';', value_begin);
+    return response.substr(value_begin, end == std::string::npos ? end : end - value_begin);
+}
+
+TEST(WebUiServer, TheBootstrapLinkRedirectsAndSetsAPathScopedCookie) {
+    Fixture fixture;
+    ASSERT_TRUE(fixture.started) << fixture.errors;
+    const std::string token = fixture.server->IssueBootstrapToken(1000);
+    ASSERT_FALSE(token.empty());
+    const std::string response =
+        Exchange(fixture, 1000, "GET " + fixture.prefix() + "/auth?token=" + token + " HTTP/1.1\r\nHost: " +
+                                    fixture.host() + "\r\n\r\n");
+    EXPECT_NE(response.find("302 Found"), std::string::npos) << response;
+    EXPECT_NE(response.find("Location: " + fixture.prefix() + "/"), std::string::npos);
+    EXPECT_NE(response.find("Path=/s/" + fixture.server->session_prefix() + "/"), std::string::npos);
+    EXPECT_NE(response.find("HttpOnly"), std::string::npos);
+    EXPECT_NE(response.find("SameSite=Strict"), std::string::npos);
+    EXPECT_NE(response.find("Cache-Control: no-store"), std::string::npos);
+    // A second use of the same link is refused, and says so.
+    const std::string again = Exchange(fixture, 1001, "GET " + fixture.prefix() + "/auth?token=" + token +
+                                                         " HTTP/1.1\r\nHost: " + fixture.host() + "\r\n\r\n");
+    EXPECT_NE(again.find("410 Gone"), std::string::npos) << again;
+    EXPECT_NE(again.find("This link has expired"), std::string::npos);
+}
+
+TEST(WebUiServer, AnExpiredBootstrapLinkIsGone) {
+    Fixture fixture;
+    ASSERT_TRUE(fixture.started) << fixture.errors;
+    const std::string token = fixture.server->IssueBootstrapToken(0);
+    const std::string response =
+        Exchange(fixture, 300001, "GET " + fixture.prefix() + "/auth?token=" + token + " HTTP/1.1\r\nHost: " +
+                                     fixture.host() + "\r\n\r\n");
+    EXPECT_NE(response.find("410 Gone"), std::string::npos) << response;
+}
+
+TEST(WebUiServer, EveryGateRejectionIsRefusedWithoutReachingARoute) {
+    Fixture fixture;
+    ASSERT_TRUE(fixture.started) << fixture.errors;
+    const std::string token = fixture.server->IssueBootstrapToken(0);
+    const std::string bootstrap =
+        Exchange(fixture, 0, "GET " + fixture.prefix() + "/auth?token=" + token + " HTTP/1.1\r\nHost: " +
+                                 fixture.host() + "\r\n\r\n");
+    const std::string cookie = SessionCookie(bootstrap);
+    ASSERT_FALSE(cookie.empty());
+
+    // No cookie at all.
+    std::string response = Exchange(fixture, 10, "GET " + fixture.prefix() + "/api/v1/status HTTP/1.1\r\nHost: " +
+                                                     fixture.host() + "\r\n\r\n");
+    EXPECT_NE(response.find("403 Forbidden"), std::string::npos) << response;
+
+    // A foreign Host.
+    response = Exchange(fixture, 11, "GET " + fixture.prefix() + "/api/v1/status HTTP/1.1\r\nHost: localhost\r\n" +
+                                         "Cookie: ce_sid=" + cookie + "\r\n\r\n");
+    EXPECT_NE(response.find("403 Forbidden"), std::string::npos) << response;
+
+    // A cross-site Origin.
+    response = Exchange(fixture, 12, "GET " + fixture.prefix() + "/api/v1/status HTTP/1.1\r\nHost: " +
+                                         fixture.host() + "\r\nOrigin: https://evil.example\r\nCookie: ce_sid=" +
+                                         cookie + "\r\n\r\n");
+    EXPECT_NE(response.find("403 Forbidden"), std::string::npos) << response;
+
+    // A mutating request without the CSRF header.
+    response = Exchange(fixture, 13, "POST " + fixture.prefix() + "/api/v1/commands/recording/stop HTTP/1.1\r\nHost: " +
+                                         fixture.host() + "\r\nCookie: ce_sid=" + cookie +
+                                         "\r\nContent-Length: 2\r\n\r\n{}");
+    EXPECT_NE(response.find("403 Forbidden"), std::string::npos) << response;
+
+    // The same request with the token is admitted and reaches the runtime.
+    response = Exchange(fixture, 14, "POST " + fixture.prefix() + "/api/v1/commands/recording/stop HTTP/1.1\r\nHost: " +
+                                         fixture.host() + "\r\nCookie: ce_sid=" + cookie +
+                                         "\r\nX-CE-CSRF: " + fixture.server->csrf_token() +
+                                         "\r\nContent-Length: 2\r\n\r\n{}");
+    EXPECT_NE(response.find("200 OK"), std::string::npos) << response;
+    EXPECT_NE(response.find("\"request\":12"), std::string::npos) << response;
+}
+
+TEST(WebUiServer, StatusSessionAndAssetsAreServed) {
+    Fixture fixture;
+    ASSERT_TRUE(fixture.started) << fixture.errors;
+    fixture.runtime.status.recording_mode = 0;
+    const std::string token = fixture.server->IssueBootstrapToken(0);
+    const std::string cookie =
+        SessionCookie(Exchange(fixture, 0, "GET " + fixture.prefix() + "/auth?token=" + token +
+                                                " HTTP/1.1\r\nHost: " + fixture.host() + "\r\n\r\n"));
+    const std::string auth = "Cookie: ce_sid=" + cookie + "\r\n";
+
+    // The page itself: the index document, never cached.
+    std::string response = Exchange(fixture, 20, fixture.Request("GET", "/", auth));
+    EXPECT_NE(response.find("200 OK"), std::string::npos) << response;
+    EXPECT_NE(response.find("<html>shell</html>"), std::string::npos);
+    EXPECT_NE(response.find("Cache-Control: no-store"), std::string::npos);
+    EXPECT_NE(response.find("Content-Security-Policy: default-src 'self'"), std::string::npos);
+
+    // A content-hashed asset is immutable.
+    response = Exchange(fixture, 21, fixture.Request("GET", "/js/api.1234.js", auth));
+    EXPECT_NE(response.find("200 OK"), std::string::npos);
+    EXPECT_NE(response.find("max-age=31536000, immutable"), std::string::npos);
+
+    // The session document carries the CSRF token the page needs.
+    response = Exchange(fixture, 22, fixture.Request("GET", "/api/v1/session", auth));
+    EXPECT_NE(response.find("\"csrf\":\"" + fixture.server->csrf_token() + "\""), std::string::npos) << response;
+
+    // Status reflects the fake runtime.
+    fixture.runtime.status.recording_mode = 3;
+    fixture.runtime.status.recording.mode = RecordingMode::ReplayBuffer;
+    fixture.runtime.status.recording.state = ce::frontend::webui::RecordingState::Live;
+    response = Exchange(fixture, 23, fixture.Request("GET", "/api/v1/status", auth));
+    EXPECT_NE(response.find("\"state\":\"live\""), std::string::npos) << response;
+    EXPECT_NE(response.find("\"mode\":\"replay_buffer\""), std::string::npos) << response;
+    EXPECT_NE(response.find("\"target\":null"), std::string::npos);
+
+    // An unknown path is a 404 page, and an unsafe asset name never resolves.
+    response = Exchange(fixture, 24, fixture.Request("GET", "/does-not-exist", auth));
+    EXPECT_NE(response.find("404"), std::string::npos);
+    response = Exchange(fixture, 25, fixture.Request("GET", "/../webui_router.cpp", auth));
+    EXPECT_NE(response.find("404"), std::string::npos) << response;
+
+    // A command without a body still reaches the runtime with its mode.
+    response = Exchange(fixture, 26, "POST " + fixture.prefix() + "/api/v1/commands/recording/start HTTP/1.1\r\nHost: " +
+                                         fixture.host() + "\r\n" + auth + "X-CE-CSRF: " +
+                                         fixture.server->csrf_token() + "\r\nContent-Length: 16\r\n\r\n{\"mode\":\"audio\"}");
+    EXPECT_NE(response.find("200 OK"), std::string::npos) << response;
+    EXPECT_EQ(fixture.runtime.last_mode, RecordingMode::Audio);
+}
+
+TEST(WebUiServer, ARuntimeThatWentAwayReportsStopped) {
+    Fixture fixture;
+    ASSERT_TRUE(fixture.started) << fixture.errors;
+    const std::string token = fixture.server->IssueBootstrapToken(0);
+    const std::string cookie =
+        SessionCookie(Exchange(fixture, 0, "GET " + fixture.prefix() + "/auth?token=" + token +
+                                                " HTTP/1.1\r\nHost: " + fixture.host() + "\r\n\r\n"));
+    fixture.runtime.alive = false;
+    const std::string response = Exchange(fixture, 30, fixture.Request("GET", "/api/v1/status", "Cookie: ce_sid=" + cookie + "\r\n"));
+    EXPECT_NE(response.find("\"state\":\"stopped\""), std::string::npos) << response;
+}
+
+TEST(WebUiServer, TheEventStreamUpgradesAndDeliversCoalescedStatus) {
+    Fixture fixture;
+    ASSERT_TRUE(fixture.started) << fixture.errors;
+    const std::string token = fixture.server->IssueBootstrapToken(0);
+    const std::string cookie =
+        SessionCookie(Exchange(fixture, 0, "GET " + fixture.prefix() + "/auth?token=" + token +
+                                                " HTTP/1.1\r\nHost: " + fixture.host() + "\r\n\r\n"));
+    const auto socket = fixture.transport.Connect();
+    fixture.transport.Deliver(socket, fixture.Request("GET", "/events", "Cookie: ce_sid=" + cookie + "\r\n"));
+    fixture.server->RunOnce(1000, 0);
+    const std::string response = fixture.transport.Output(socket);
+    // The idle rule is observed at the start of a tick, so the client counts from the next one.
+    fixture.server->RunOnce(1100, 0);
+    EXPECT_NE(response.find("200 OK"), std::string::npos) << response;
+    EXPECT_NE(response.find("Content-Type: text/event-stream"), std::string::npos);
+    EXPECT_TRUE(fixture.transport.IsOpen(socket));
+    EXPECT_EQ(fixture.server->phase(), WebUiPhase::Active);
+    // The first status frame arrives with the upgrade, coalesced to one per 250 ms.
+    EXPECT_NE(response.find("event: status"), std::string::npos) << response;
+    fixture.server->PublishEvent(SseEvent{"toast", "{\"text\":\"hi\"}"}, 1100);
+    fixture.server->RunOnce(1500, 0);
+    const std::string after = fixture.transport.Output(socket);
+    EXPECT_NE(after.find("event: toast"), std::string::npos) << after;
+}
+
+TEST(WebUiServer, AnIdleServerClosesItselfAfterAMinute) {
+    Fixture fixture;
+    ASSERT_TRUE(fixture.started) << fixture.errors;
+    fixture.server->RunOnce(1000, 0);
+    EXPECT_EQ(fixture.server->phase(), WebUiPhase::IdleCountdown);
+    fixture.server->RunOnce(1000 + 59999, 0);
+    EXPECT_TRUE(fixture.server->running());
+    fixture.server->RunOnce(1000 + 60000, 0);
+    EXPECT_FALSE(fixture.server->running());
+    EXPECT_EQ(fixture.server->phase(), WebUiPhase::Closed);
+    bool logged = false;
+    for (const std::string& line : fixture.log) {
+        if (line.find("[WebUI] idle shutdown") != std::string::npos)
+            logged = true;
+    }
+    EXPECT_TRUE(logged);
+}
+
+TEST(WebUiServer, APendingBootstrapTokenKeepsTheServerAlive) {
+    Fixture fixture;
+    ASSERT_TRUE(fixture.started) << fixture.errors;
+    fixture.server->IssueBootstrapToken(0);
+    fixture.server->RunOnce(0, 0);
+    fixture.server->RunOnce(60000, 0);
+    EXPECT_TRUE(fixture.server->running());
+    EXPECT_EQ(fixture.server->phase(), WebUiPhase::PendingAuth);
+}
+
+TEST(WebUiServer, ARequestForAnotherSessionPrefixIsNotFound) {
+    Fixture fixture;
+    ASSERT_TRUE(fixture.started) << fixture.errors;
+    const std::string response =
+        Exchange(fixture, 10, "GET /s/000000000000000000000000/api/v1/status HTTP/1.1\r\nHost: " + fixture.host() +
+                                  "\r\n\r\n");
+    EXPECT_NE(response.find("404"), std::string::npos) << response;
+}
+
+TEST(WebUiServer, AMalformedRequestIsRejectedWithItsStatus) {
+    Fixture fixture;
+    ASSERT_TRUE(fixture.started) << fixture.errors;
+    const std::string response = Exchange(fixture, 10, "NONSENSE\r\n\r\n");
+    EXPECT_NE(response.find("400"), std::string::npos) << response;
+}
+
+}  // namespace

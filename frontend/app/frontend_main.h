@@ -4,6 +4,8 @@
 
 #include <windows.h>
 
+#include <cstdint>
+
 inline void PrimeStartupCursor() {
     MSG msg = {};
     PeekMessage(&msg, NULL, 0, 0, PM_NOREMOVE);
@@ -12,6 +14,13 @@ inline void PrimeStartupCursor() {
         SetCursor(arrow);
     }
 }
+
+// A second launch of captureengine.exe with a command line that opens the app (no --launch, --config=, --ce-* or
+// other role token) posts a registered window message to the running instance and exits 0, so the wake never raises
+// UAC for an elevated tray. Returns true when a running instance answered and this process must exit 0
+// (llm-wiki/webui.md, invariant 4.1/4.3). Called by WinMain before the elevation bootstrap, which is why it lives in
+// this header rather than behind a new module edge.
+bool TryWakeRunningFrontendFromLaunch();
 
 // The CaptureEngine app: its command line, tray, console handler and automation, driving the runtime through its
 // public C API (include/cengine/cengine.hpp). WinMain dispatches to it before any role prelude runs, so this process

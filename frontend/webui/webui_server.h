@@ -1,0 +1,143 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 aufkrawall
+#pragma once
+
+// The loopback HTTP server (llm-wiki/webui.md, invariant 5 and 3 "Threads").
+//
+// One thread runs a deadline-driven poll loop over the injected transport: accept up to 32 connections,
+// read one request per connection under a 10 s header deadline, pass it through the bootstrap route or the
+// request gate, hand it to the router, and flush the answers. SSE clients never leave the loop; they are
+// registered in the hub and written from the same thread, so no page state is shared between threads.
+//
+// The clock, the transport and the random source are injected. That is what makes the idle shutdown, the
+// header deadline, every gate rejection and the event coalescing unit testable without a socket or a sleep.
+
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "frontend/webui/webui_auth.h"
+#include "frontend/webui/webui_http.h"
+#include "frontend/webui/webui_idle.h"
+#include "frontend/webui/webui_prefs.h"
+#include "frontend/webui/webui_router.h"
+#include "frontend/webui/webui_runtime_facade.h"
+#include "frontend/webui/webui_sse.h"
+#include "frontend/webui/webui_transport.h"
+
+namespace ce::frontend::webui {
+
+// 0 = info, 1 = warning, 2 = error; the frontend's own log level numbering.
+using WebUiLogSink = std::function<void(int32_t level, const std::string& line)>;
+
+struct WebUiServerConfig {
+    std::string api_version = "2.3";
+    std::string app_version;
+    bool require_csrf = true;
+    size_t max_connections = 32;
+    int64_t header_deadline_ms = 10000;
+    int64_t idle_timeout_ms = IdleStateMachine::kDefaultIdleTimeoutMs;
+    HttpLimits http_limits{};
+};
+
+class WebUiServer {
+public:
+    // `assets` is the caller's packed bundle: the controller loads it from the executable's RCDATA and a test
+    // hands over its own, so the served page and the page under test go through exactly one lookup path.
+    WebUiServer(WebUiTransport& transport, RuntimeFacade& runtime, PreferencesStore& preferences,
+                const AssetBundle& assets, RandomBytes random, WebUiLogSink log, WebUiServerConfig config = {});
+    ~WebUiServer();
+    WebUiServer(const WebUiServer&) = delete;
+    WebUiServer& operator=(const WebUiServer&) = delete;
+
+    // Generates the per-launch secrets and opens the listener. The listener's port is ephemeral: the returned
+    // value is what the bootstrap link and the Host check use. On failure the server is left stopped and `error`
+    // explains why. No thread is started: `RunLoop()` serves on its own thread, and a test drives `RunOnce()`
+    // itself so the clock stays injected.
+    bool Start(std::string& error);
+    // Starts the poll-loop thread (below normal priority). Idempotent; `Stop()` joins it.
+    void RunLoop();
+    void Stop();
+    bool running() const { return running_; }
+
+    uint16_t port() const { return port_; }
+    const std::string& session_prefix() const { return secrets_.session_prefix; }
+    const std::string& csrf_token() const { return secrets_.csrf_token; }
+
+    // A single-use bootstrap token and the URL the tray opens. The empty token means the random source failed;
+    // the tray then reports that the page cannot be opened instead of opening a link that cannot work.
+    std::string IssueBootstrapToken(int64_t now_ms);
+    std::string BootstrapUrl(std::string_view token) const;
+
+    // One poll iteration, used by the loop thread and by the tests. `poll_timeout_ms` is how long the
+    // transport may block waiting for activity.
+    void RunOnce(int64_t now_ms, int poll_timeout_ms);
+    WebUiPhase phase() const { return idle_.phase(); }
+    // Publishes an event to every page; the server coalesces `status` itself.
+    void PublishEvent(const SseEvent& event, int64_t now_ms);
+    const SseHub::Statistics& sse_statistics() const { return sse_.statistics(); }
+
+private:
+    struct Connection {
+        WebUiSocket socket = -1;
+        std::string in;
+        std::string out;
+        size_t sent = 0;
+        int64_t accepted_ms = 0;
+        bool stream = false;   // SSE: kept open, never parsed again
+        bool closing = false;  // close once `out` is flushed
+        uint64_t client_id = 0;
+    };
+
+    void LoopThread();
+    void ObserveReadable(const std::vector<WebUiSocket>& readable, int64_t now_ms);
+    void AcceptConnections(int64_t now_ms);
+    void ReadConnection(Connection& connection, int64_t now_ms);
+    void Dispatch(Connection& connection, const HttpRequest& request, int64_t now_ms);
+    void HandleBootstrap(Connection& connection, const HttpRequest& request, int64_t now_ms);
+    void HandleGated(Connection& connection, const HttpRequest& request, int64_t now_ms);
+    void UpgradeToEventStream(Connection& connection, int64_t now_ms);
+    void FlushWrites();
+    void CloseConnection(WebUiSocket socket);
+    Connection* FindConnection(WebUiSocket socket);
+    void SendResponse(Connection& connection, const HttpResponse& response);
+    void Log(int32_t level, const std::string& line) const;
+    void LogRejection(std::string_view reason);
+    void Shutdown(int64_t now_ms);
+
+    WebUiTransport& transport_;
+    WebUiServerConfig config_;
+    RandomBytes random_;
+    WebUiLogSink log_;
+    const AssetBundle& assets_;
+    WebUiRouter router_;
+    BootstrapTokens tokens_;
+    SseHub sse_;
+    IdleStateMachine idle_;
+    WebUiSecrets secrets_;
+    std::map<WebUiSocket, Connection> connections_;
+    std::map<std::string, size_t> rejection_counts_;
+    uint16_t port_ = 0;
+    int64_t started_ms_ = 0;
+    int64_t last_status_publish_ms_ = 0;
+    uint64_t requests_served_ = 0;
+    uint64_t peak_clients_ = 0;
+    uint64_t next_client_id_ = 1;
+    bool running_ = false;
+    bool stop_requested_ = false;
+    std::unique_ptr<class WebUiServerThread> thread_;
+};
+
+// Loads the packed asset bundle from the executable's RCDATA (product build). Returns false and explains why
+// when the resource is missing or stale, which the caller logs and treats as "no UI available".
+bool LoadAssetBundleFromResource(AssetBundle& bundle, std::string& error);
+
+// The monotonic millisecond clock the server, its tokens and its idle timer run on. One definition so a token
+// issued by the tray and a request served by the loop cannot disagree about "now".
+int64_t WebUiNowMs();
+
+}  // namespace ce::frontend::webui

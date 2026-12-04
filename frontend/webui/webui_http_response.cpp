@@ -191,9 +191,10 @@ std::string SerializeHttpResponse(const HttpResponse& response) {
         AppendHeader(wire, header.name, header.value);
     }
 
-    // 204 and 304 carry no body, and a caller that suppressed it (HEAD, or an intentionally empty answer) must
-    // not claim one either.
-    const bool bounded = response.status != 204 && response.status != 304 && !response.head_only;
+    // 204 and 304 carry no body, and a caller that suppressed it (HEAD, an intentionally empty answer, or an
+    // open event stream) must not claim one either: a `Content-Length: 0` on an event stream tells the browser
+    // the response is already complete.
+    const bool bounded = response.status != 204 && response.status != 304 && !response.head_only && !response.stream;
     if (bounded && !has_content_length) {
         const std::string length = std::to_string(response.body.size());
         AppendHeader(wire, "Content-Length", length);

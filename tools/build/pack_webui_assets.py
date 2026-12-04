@@ -62,6 +62,9 @@ def relative_files(root: str) -> list[str]:
     collected: list[str] = []
     for current, _dirs, files in os.walk(assets):
         for name in sorted(files):
+            # Documentation stays documentation: only what a page can request is packed.
+            if name.lower().endswith(".md"):
+                continue
             absolute = os.path.join(current, name)
             collected.append(os.path.relpath(absolute, assets).replace("\\", "/"))
     return sorted(collected)

@@ -60,6 +60,8 @@ private:
     HWND hWnd = nullptr;
     NOTIFYICONDATAA nid{};
     UINT taskbarCreatedMessage = 0;
+    // RegisterWindowMessageW(L"CaptureEngine_OpenUi"): a second launch posts this to open the page (invariant 4.3).
+    UINT wakeMessage = 0;
     Callbacks callbacks;
 
     HICON hIconIdle = nullptr;

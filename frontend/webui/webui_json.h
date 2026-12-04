@@ -114,7 +114,7 @@ public:
     void RawJson(std::string_view json);
 
     bool ok() const { return ok_; }
-    bool in_object() const { return !stack_.empty() && stack_.back() == Slot::Object; }
+    bool in_object() const { return !stack_.empty() && stack_.back().slot == Slot::Object; }
     size_t depth() const { return stack_.size(); }
     const std::string& str() const { return buffer_; }
 

@@ -5,15 +5,18 @@
 
 #include "frontend/app/auto_record.h"
 #include "frontend/app/desktop_user_open.h"
+#include "frontend/app/instance_wake.h"
 #include "frontend/app/setup_requests.h"
 #include "frontend/app/command_line.h"
 #include "frontend/tray/tray.h"
+#include "frontend/webui/webui_controller.h"
 #include "include/cengine/cengine.hpp"
 
 #include <shellapi.h>
 
 #include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <chrono>
 #include <filesystem>
 #include <memory>
@@ -166,7 +169,54 @@ void DisablePowerThrottling() {
     SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &state, sizeof(state));
 }
 
+std::wstring Utf8ToWide(const std::string& text) {
+    if (text.empty())
+        return {};
+    const int size = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
+    if (size <= 0)
+        return {};
+    std::wstring wide(static_cast<size_t>(size), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), wide.data(), size);
+    return wide;
+}
+
+// A [UI] switch, read through the C API after READY (DR-31: the runtime owns the schema). A key the settings do not
+// store answers with `fallback`, which is the schema default; an unreadable one warns and does the same.
+bool ReadUiSetting(ce_runtime_t* runtime, const char* key, bool fallback) {
+    char value[16] = {};
+    size_t needed = 0;
+    const ce_status_t status = ce_settings_get(runtime, "UI", key, value, sizeof(value), &needed);
+    if (status == CE_E_NOT_FOUND)
+        return fallback;
+    if (status != CE_OK) {
+        FrontendLogSink().Write(cengine::LogLevel::Warning,
+                                std::string("[WebUI] Could not read UI.") + key + "; using the default");
+        return fallback;
+    }
+    std::string text(value);
+    for (char& character : text)
+        character = static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
+    return text == "true" || text == "1" || text == "yes" || text == "on";
+}
+
 }  // namespace
+
+bool TryWakeRunningFrontendFromLaunch() {
+    // Only a launch that could itself be an "open the app" click wakes the running instance; --launch, --config=,
+    // --auto-record=, --ce-*, --mode=, --license, --list-monitors and --restart-from-pid= keep their own behaviour
+    // (llm-wiki/webui.md, invariant 4.1).
+    const ce::frontend::FrontendOptions cli = ce::frontend::ParseCommandLine(GetCommandLineW());
+    if (!cli.AllowsWake())
+        return false;
+    const ce::frontend::WakeResult result = ce::frontend::TryWakeRunningFrontend();
+    if (result == ce::frontend::WakeResult::Woken) {
+        FrontendLogSink().Write(cengine::LogLevel::Info, "[WebUI] open requested (source: wake)");
+        return true;
+    }
+    if (result == ce::frontend::WakeResult::Failed)
+        FrontendLogSink().Write(cengine::LogLevel::Warning, "[WebUI] the running instance did not answer the wake");
+    return false;
+}
 
 int FrontendMain(HINSTANCE hInstance) {
     using AutoRecordStep = ce::frontend::AutoRecordScript::Step;
@@ -200,6 +250,31 @@ int FrontendMain(HINSTANCE hInstance) {
     // The app's setup requests (tray items, startup driver offer); every answer is handled on this thread.
     ce::frontend::SetupRequests setup;
 
+    // The web UI (llm-wiki/webui.md). Declared before the tray so a click that arrives before the runtime exists is
+    // remembered and answered once it is READY; the controller itself is created right after Runtime::create, because
+    // the server talks to the runtime through its handle.
+    std::unique_ptr<ce::frontend::webui::WebUiController> webUi;
+    bool runtimeReady = false;
+    bool openUiWhenReady = false;
+    std::string lastOpenSource;
+    auto openWebUi = [&](const char* source) {
+        if (!runtimeReady || !webUi) {
+            openUiWhenReady = true;
+            lastOpenSource = source;
+            return;
+        }
+        std::string url;
+        std::string error;
+        if (!webUi->OpenPage(url, error)) {
+            frontendLog.Write(cengine::LogLevel::Error, std::string("[WebUI] could not open the page: ") + error);
+            return;
+        }
+        frontendLog.Write(cengine::LogLevel::Info, std::string("[WebUI] open requested (source: ") + source + ")");
+        const ce::frontend::OpenResult opened = ce::frontend::OpenForDesktopUser(Utf8ToWide(url));
+        if (!opened.opened)
+            frontendLog.Write(cengine::LogLevel::Warning, "[WebUI] open failed: " + opened.description);
+    };
+
     // Give Explorer a real UI owner before registration or child startup can extend the launch-feedback cursor.
     // The window remains hidden and inactive.
     frontendLog.Write(cengine::LogLevel::Info, "[Controller] Creating tray icon...");
@@ -209,6 +284,7 @@ int FrontendMain(HINSTANCE hInstance) {
         if (runtime)
             (void)runtime.requestShutdown();
     };
+    trayCallbacks.onOpenUi = [&]() { openWebUi("tray"); };
     trayCallbacks.onOpenConfig = [&]() {
         const ce::frontend::OpenResult opened = ce::frontend::OpenForDesktopUser(settingsFile);
         frontendLog.Write(opened.opened ? cengine::LogLevel::Info : cengine::LogLevel::Warning,
@@ -267,6 +343,19 @@ int FrontendMain(HINSTANCE hInstance) {
     g_ConsoleRuntime.store(runtime.raw());
     SetConsoleCtrlHandler(ControllerConsoleHandler, TRUE);
 
+    // The server is created here but only starts on the first open (llm-wiki/webui.md, invariant 4.1), so a silent
+    // start costs no port, no secrets and no thread.
+    {
+        ce::frontend::webui::WebUiControllerOptions webUiOptions;
+        webUiOptions.runtime = runtime.raw();
+        const char* version = ce_version_string();
+        webUiOptions.app_version = version ? version : "";
+        webUiOptions.log = [](int32_t level, const std::string& line) {
+            FrontendLogSink().Write(static_cast<cengine::LogLevel>(level), line);
+        };
+        webUi = std::make_unique<ce::frontend::webui::WebUiController>(std::move(webUiOptions));
+    }
+
     ce::frontend::AutoRecordScript autoRecord =
         cli.autoRecordRequested ? ce::frontend::AutoRecordScript(cli.autoRecord.delayMs, cli.autoRecord.durationMs)
                                 : ce::frontend::AutoRecordScript();
@@ -305,7 +394,19 @@ int FrontendMain(HINSTANCE hInstance) {
                                                   std::to_string(cli.autoRecord.delayMs) + "ms, duration=" +
                                                   std::to_string(cli.autoRecord.durationMs) + "ms");
                         PrimeStartupCursor();
+                        // Open the page only now: a request that arrived before READY is answered here, and an
+                        // ordinary launch follows [UI] open_on_launch unless it was silent (invariant 4.1).
+                        runtimeReady = true;
+                        const bool silentLaunch = cli.silentToken || cli.autostartToken;
+                        bool shouldOpen = openUiWhenReady || cli.OpensUiOnLaunch();
+                        if (!shouldOpen && !silentLaunch)
+                            shouldOpen = ReadUiSetting(runtime.raw(), "open_on_launch", true);
+                        if (shouldOpen && !silentLaunch) {
+                            openWebUi(openUiWhenReady ? lastOpenSource.c_str() : "launch");
+                            openUiWhenReady = false;
+                        }
                     } else if (state == CE_RUNTIME_STOPPED || state == CE_RUNTIME_FAILED) {
+                        runtimeReady = false;
                         runtimeFailed = state == CE_RUNTIME_FAILED;
                         runtimeEnded = true;
                     }
@@ -406,6 +507,11 @@ int FrontendMain(HINSTANCE hInstance) {
     }
 
     g_ConsoleRuntime.store(nullptr);
+    // The server goes first: its routes hold the runtime handle, and a page must not ask a dying runtime anything.
+    if (webUi) {
+        webUi->Stop();
+        webUi.reset();
+    }
     tray->StartShutdownAnimation();
     frontendLog.Write(cengine::LogLevel::Info, "[Controller] Exiting");
     frontendLog.Close();

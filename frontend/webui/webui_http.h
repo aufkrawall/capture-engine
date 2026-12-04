@@ -97,6 +97,9 @@ struct HttpResponse {
     std::string body;
     bool head_only = false;   // serialize headers only (HEAD, or a body the caller suppressed)
     bool close_after = false; // add `Connection: close`
+    // An open-ended stream (Server-Sent Events): no Content-Length and no body, because the payload arrives
+    // after the header block and the connection stays open.
+    bool stream = false;
 
     void SetHeader(std::string_view name, std::string_view value);  // replaces an existing one
     void AddHeader(std::string_view name, std::string_view value);
