@@ -25,6 +25,7 @@
 #include "frontend/webui/webui_http.h"
 #include "frontend/webui/webui_idle.h"
 #include "frontend/webui/webui_prefs.h"
+#include "frontend/webui/webui_request_gate.h"
 #include "frontend/webui/webui_router.h"
 #include "frontend/webui/webui_runtime_facade.h"
 #include "frontend/webui/webui_sse.h"
@@ -101,6 +102,8 @@ private:
     void Dispatch(Connection& connection, const HttpRequest& request, int64_t now_ms);
     void HandleBootstrap(Connection& connection, const HttpRequest& request, int64_t now_ms);
     void HandleGated(Connection& connection, const HttpRequest& request, int64_t now_ms);
+    GateRejection CheckGate(const HttpRequest& request, bool require_cookie) const;
+    void RefuseByGate(Connection& connection, GateRejection rejection);
     void UpgradeToEventStream(Connection& connection, int64_t now_ms);
     void FlushWrites();
     void CloseConnection(WebUiSocket socket);

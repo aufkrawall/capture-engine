@@ -46,6 +46,8 @@ GateRejection EvaluateRequestGate(const GateInput& input, const GateConfig& conf
     // Same-origin GETs may omit Origin; a cross-site one never does.
     if (!input.origin.empty() && !ConstantTimeEquals(input.origin, config.expected_origin))
         return GateRejection::Origin;
+    if (!config.require_cookie)
+        return GateRejection::None;
     const std::string_view presented = ParseCookieValue(input.cookie, config.cookie_name);
     if (presented.empty() || !ConstantTimeEquals(presented, config.cookie_value))
         return GateRejection::Cookie;

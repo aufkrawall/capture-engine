@@ -2,7 +2,8 @@
 // Copyright (c) 2026 aufkrawall
 #pragma once
 
-// The request gate every route but the bootstrap link passes through (llm-wiki/webui.md, invariant 5.3).
+// The request gate every request passes through (llm-wiki/webui.md, invariant 5.3). The bootstrap link is how a tab
+// gets its cookie, so it is checked with `require_cookie = false`: Host and Origin still apply to it.
 //
 // The server is reachable from any process on the machine, and a browser tab can be pointed at it by a web
 // page, so a request is admitted only when all of these hold:
@@ -27,6 +28,8 @@ struct GateConfig {
     std::string csrf_header = "X-CE-CSRF";
     std::string csrf_token;
     bool require_csrf = true;
+    // False only for the bootstrap link: it hands out the cookie, so it cannot ask for one (and it is GET-only).
+    bool require_cookie = true;
 };
 
 struct GateInput {

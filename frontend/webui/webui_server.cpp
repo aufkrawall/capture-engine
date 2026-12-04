@@ -2,8 +2,6 @@
 // Copyright (c) 2026 aufkrawall
 #include "frontend/webui/webui_server.h"
 
-#include "frontend/webui/webui_request_gate.h"
-
 #include <algorithm>
 #include <chrono>
 #include <thread>
@@ -295,7 +293,8 @@ void WebUiServer::Dispatch(Connection& connection, const HttpRequest& request, i
         return;
     }
     std::string_view rest = std::string_view(request.path).substr(prefix.size());
-    if (rest == "/auth" || rest.rfind("/auth?", 0) == 0) {
+    // The query is already split off the path, so this is the whole bootstrap route; an escaped "%3F" is a path byte.
+    if (rest == "/auth") {
         HandleBootstrap(connection, request, now_ms);
         return;
     }
@@ -309,6 +308,14 @@ void WebUiServer::HandleBootstrap(Connection& connection, const HttpRequest& req
         response.close_after = true;
         SendResponse(connection, response);
         connection.closing = true;
+        return;
+    }
+    // The link carries no cookie yet, but it is still a request to this exact origin (invariant 5.2): a page that
+    // rebinds its own name to 127.0.0.1 must not trade a leaked link for a cookie scoped to that name. A refused
+    // request leaves the token unused, so the tab the tray opened still gets in.
+    const GateRejection rejection = CheckGate(request, /*require_cookie=*/false);
+    if (rejection != GateRejection::None) {
+        RefuseByGate(connection, rejection);
         return;
     }
     std::string token;
@@ -351,7 +358,11 @@ void WebUiServer::HandleBootstrap(Connection& connection, const HttpRequest& req
     connection.closing = true;
 }
 
-void WebUiServer::HandleGated(Connection& connection, const HttpRequest& request, int64_t now_ms) {
+GateRejection WebUiServer::CheckGate(const HttpRequest& request, bool require_cookie) const {
+    if (request.Headers("Host").size() > 1 || request.Headers("Origin").size() > 1 ||
+        request.Headers("X-CE-CSRF").size() > 1) {
+        return GateRejection::Duplicate;
+    }
     GateConfig gate;
     gate.expected_host = "127.0.0.1:" + std::to_string(port_);
     gate.expected_origin = "http://" + gate.expected_host;
@@ -359,27 +370,30 @@ void WebUiServer::HandleGated(Connection& connection, const HttpRequest& request
     gate.cookie_value = secrets_.cookie_value;
     gate.csrf_token = secrets_.csrf_token;
     gate.require_csrf = config_.require_csrf;
+    gate.require_cookie = require_cookie;
     GateInput input;
     input.method = request.method;
     input.host = request.Header("Host");
     input.origin = request.Header("Origin");
     input.cookie = request.Header("Cookie");
     input.csrf = request.Header("X-CE-CSRF");
-    GateRejection rejection = GateRejection::None;
-    if (request.Headers("Host").size() > 1 || request.Headers("Origin").size() > 1 ||
-        request.Headers("X-CE-CSRF").size() > 1) {
-        rejection = GateRejection::Duplicate;
-    } else {
-        rejection = EvaluateRequestGate(input, gate);
-    }
+    return EvaluateRequestGate(input, gate);
+}
+
+void WebUiServer::RefuseByGate(Connection& connection, GateRejection rejection) {
+    LogRejection(GateRejectionName(rejection));
+    HttpResponse response;
+    WebUiRouter::WriteError(response, rejection == GateRejection::Method ? 405 : 403, "forbidden",
+                            "CaptureEngine refused this request.");
+    response.close_after = true;
+    SendResponse(connection, response);
+    connection.closing = true;
+}
+
+void WebUiServer::HandleGated(Connection& connection, const HttpRequest& request, int64_t now_ms) {
+    const GateRejection rejection = CheckGate(request, /*require_cookie=*/true);
     if (rejection != GateRejection::None) {
-        LogRejection(GateRejectionName(rejection));
-        HttpResponse response;
-        WebUiRouter::WriteError(response, rejection == GateRejection::Method ? 405 : 403, "forbidden",
-                                "CaptureEngine refused this request.");
-        response.close_after = true;
-        SendResponse(connection, response);
-        connection.closing = true;
+        RefuseByGate(connection, rejection);
         return;
     }
     // Path relative to the session prefix: "/" is the page, "/api/v1/..." the API, "/events" the stream.

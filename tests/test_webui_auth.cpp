@@ -209,6 +209,20 @@ TEST(WebUiRequestGate, MutatingRequestsNeedTheCsrfHeader) {
     EXPECT_EQ(EvaluateRequestGate(input, GoodConfig()), GateRejection::Csrf);
 }
 
+// The bootstrap link carries no cookie, but its Host and Origin are held to the same rule as every other request.
+TEST(WebUiRequestGate, TheBootstrapLinkSkipsOnlyTheCookie) {
+    GateConfig config = GoodConfig();
+    config.require_cookie = false;
+    GateInput input = GoodInput();
+    input.cookie = "";
+    EXPECT_EQ(EvaluateRequestGate(input, config), GateRejection::None);
+    input.host = "rebound.example:4321";
+    EXPECT_EQ(EvaluateRequestGate(input, config), GateRejection::Host);
+    input.host = "127.0.0.1:4321";
+    input.origin = "https://evil.example";
+    EXPECT_EQ(EvaluateRequestGate(input, config), GateRejection::Origin);
+}
+
 TEST(WebUiRequestGate, CsrfCanBeSwitchedOffForTheFixtureServer) {
     GateConfig config = GoodConfig();
     config.require_csrf = false;

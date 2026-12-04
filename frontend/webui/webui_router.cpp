@@ -191,8 +191,15 @@ RouteOutcome WebUiRouter::Handle(const HttpRequest& request, const RouteContext&
     }
     if (!path.empty() && path.front() == '/')
         path.remove_prefix(1);
-    if (path == "events")
+    if (path == "events") {
+        // EventSource only ever sends GET. Any other method would otherwise hold a slot and count as a connected tab
+        // for the idle rule while it receives nothing it can use.
+        if (request.method != "GET") {
+            WriteError(out, 405, "method_not_allowed", "This address only answers GET.");
+            return RouteOutcome::Handled;
+        }
         return RouteOutcome::EventStream;
+    }
     if (path.rfind("api/", 0) == 0)
         return HandleApi(request, path, context, out);
     // Assets live under the page root; the API namespace is never shadowed by one.
@@ -359,7 +366,9 @@ RouteOutcome WebUiRouter::HandleCommands(const HttpRequest& request, std::string
                        result.message.empty() ? "CaptureEngine cannot do that right now." : result.message);
             break;
         case CommandOutcome::Unavailable:
-            WriteError(out, 501, "unavailable", "This action is not available in this build.");
+            // The facade knows why (an elevated launch, an action this build lacks); the page shows that sentence.
+            WriteError(out, 501, "unavailable",
+                       result.message.empty() ? "This action is not available in this build." : result.message);
             break;
     }
     return RouteOutcome::Handled;

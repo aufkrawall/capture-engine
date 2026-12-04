@@ -125,6 +125,23 @@ TEST(WebUiServer, TheBootstrapLinkRedirectsAndSetsAPathScopedCookie) {
     EXPECT_NE(again.find("This link has expired"), std::string::npos);
 }
 
+// A rebinding page that learned the link must not trade it for a cookie on its own name, and its refused attempt
+// must not use the token up: the tab the tray opened still gets in.
+TEST(WebUiServer, TheBootstrapLinkChecksHostAndOriginWithoutSpendingTheToken) {
+    Fixture fixture;
+    ASSERT_TRUE(fixture.started) << fixture.errors;
+    const std::string token = fixture.server->IssueBootstrapToken(1000);
+    const std::string link = "GET " + fixture.prefix() + "/auth?token=" + token + " HTTP/1.1\r\n";
+    std::string response = Exchange(fixture, 1000, link + "Host: rebound.example:41234\r\n\r\n");
+    EXPECT_NE(response.find("403 Forbidden"), std::string::npos) << response;
+    EXPECT_EQ(response.find("Set-Cookie"), std::string::npos) << response;
+    response = Exchange(fixture, 1001, link + "Host: " + fixture.host() + "\r\nOrigin: https://evil.example\r\n\r\n");
+    EXPECT_NE(response.find("403 Forbidden"), std::string::npos) << response;
+    response = Exchange(fixture, 1002, link + "Host: " + fixture.host() + "\r\n\r\n");
+    EXPECT_NE(response.find("302 Found"), std::string::npos) << response;
+    EXPECT_NE(response.find("Set-Cookie: ce_sid="), std::string::npos) << response;
+}
+
 TEST(WebUiServer, AnExpiredBootstrapLinkIsGone) {
     Fixture fixture;
     ASSERT_TRUE(fixture.started) << fixture.errors;
@@ -259,6 +276,44 @@ TEST(WebUiServer, AnUnparsableRecordingModeIsRefusedByToggleToo) {
                                   std::to_string(body.size()) + CRLF + CRLF + body);
     EXPECT_NE(response.find("400"), std::string::npos) << response;
     EXPECT_EQ(fixture.runtime.last_mode, RecordingMode::None) << "a bogus mode must not start a video recording";
+}
+
+// The facade's reason reaches the page: an elevated tray's launch refusal must not read "not in this build".
+TEST(WebUiServer, AnUnavailableCommandKeepsTheFacadesReason) {
+    Fixture fixture;
+    ASSERT_TRUE(fixture.started) << fixture.errors;
+    fixture.runtime.launch_result = {ce::frontend::webui::CommandOutcome::Unavailable, 0,
+                                     "Launching from an elevated CaptureEngine is not available yet."};
+    const std::string token = fixture.server->IssueBootstrapToken(0);
+    const std::string cookie = SessionCookie(Exchange(
+        fixture, 0,
+        "GET " + fixture.prefix() + "/auth?token=" + token + " HTTP/1.1" + CRLF + "Host: " + fixture.host() + CRLF + CRLF));
+    const std::string body = "{\"command\":\"game.exe\"}";
+    const std::string response =
+        Exchange(fixture, 10, "POST " + fixture.prefix() + "/api/v1/commands/target/launch HTTP/1.1" + CRLF + "Host: " +
+                                  fixture.host() + CRLF + "Cookie: ce_sid=" + cookie + CRLF + "X-CE-CSRF: " +
+                                  fixture.server->csrf_token() + CRLF + "Content-Length: " +
+                                  std::to_string(body.size()) + CRLF + CRLF + body);
+    EXPECT_NE(response.find("501"), std::string::npos) << response;
+    EXPECT_NE(response.find("elevated CaptureEngine"), std::string::npos) << response;
+    EXPECT_EQ(fixture.runtime.last_launch, "game.exe");
+}
+
+// EventSource only sends GET; a HEAD or POST must not become a stream that holds a slot and keeps the server awake.
+TEST(WebUiServer, OnlyAGetOpensTheEventStream) {
+    Fixture fixture;
+    ASSERT_TRUE(fixture.started) << fixture.errors;
+    const std::string token = fixture.server->IssueBootstrapToken(0);
+    const std::string cookie = SessionCookie(Exchange(
+        fixture, 0,
+        "GET " + fixture.prefix() + "/auth?token=" + token + " HTTP/1.1" + CRLF + "Host: " + fixture.host() + CRLF + CRLF));
+    const auto head = fixture.transport.Connect();
+    fixture.transport.Deliver(head, fixture.Request("HEAD", "/events", "Cookie: ce_sid=" + cookie + CRLF));
+    fixture.server->RunOnce(10, 0);
+    EXPECT_NE(fixture.transport.Output(head).find("405"), std::string::npos) << fixture.transport.Output(head);
+    EXPECT_FALSE(fixture.transport.IsOpen(head));
+    fixture.server->RunOnce(20, 0);
+    EXPECT_EQ(fixture.server->phase(), WebUiPhase::IdleCountdown) << "a refused stream is not a connected tab";
 }
 
 TEST(WebUiServer, ARuntimeThatWentAwayReportsStopped) {
