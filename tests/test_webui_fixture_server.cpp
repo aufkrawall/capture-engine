@@ -11,6 +11,7 @@
 //   telemetry on|off                           whether elapsed/bytes/bitrate/frames/replay fill/free space are known
 //   target on|off                              a hooked game, or none
 //   toast <text>                               a toast event, as the tray's notices send it
+//   opens                                      "OK opens <n>": how often the page asked to open the settings file
 //   token                                      a fresh bootstrap link
 //   stop                                       closes the server the way CaptureEngine's exit does
 // End of input ends the test.
@@ -93,6 +94,16 @@ public:
         return CommandResult{CommandOutcome::Accepted, ++request_, ""};
     }
 
+    CommandResult OpenSettingsFile() override {
+        std::lock_guard<std::mutex> lock(mutex_);
+        ++settings_file_opens_;
+        return CommandResult{CommandOutcome::Accepted, 0, ""};
+    }
+    int settings_file_opens() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return settings_file_opens_;
+    }
+
     CommandResult SetRecording(RecordingState state, RecordingMode mode) {
         std::lock_guard<std::mutex> lock(mutex_);
         status_.recording.state = state;
@@ -137,6 +148,7 @@ private:
     TargetSnapshot target_;
     bool has_target_ = false;
     bool telemetry_ = false;
+    int settings_file_opens_ = 0;
     int64_t live_since_ms_ = 0;
     uint64_t request_ = 100;
     std::string last_launch_;
@@ -204,6 +216,9 @@ TEST(WebUiFixtureServer, Serve) {
             for (char c : text)
                 escaped += (c == '"' || c == '\\') ? std::string("\\") + c : std::string(1, c);
             server.PublishEvent(ce::frontend::webui::SseEvent{"toast", "{\"text\":\"" + escaped + "\",\"kind\":\"info\"}"});
+        } else if (command == "opens") {
+            Say("OK opens " + std::to_string(runtime.settings_file_opens()));
+            continue;
         } else if (command == "token") {
             Say("READY url=" + server.BootstrapUrl(server.IssueBootstrapToken(WebUiNowMs())));
             continue;

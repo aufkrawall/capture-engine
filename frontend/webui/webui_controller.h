@@ -24,6 +24,7 @@ struct WebUiControllerOptions {
     ce_runtime_t* runtime = nullptr;
     std::string app_version;
     std::string preferences_directory;  // "" = %LOCALAPPDATA%\CaptureEngine
+    std::wstring settings_file;         // the config.ini this instance runs on; the pages' "Open settings file"
     bool require_csrf = true;
     WebUiLogSink log;
 };

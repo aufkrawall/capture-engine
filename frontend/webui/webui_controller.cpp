@@ -34,7 +34,7 @@ bool WebUiController::EnsureStarted(std::string& error) {
             return false;
     }
     transport_ = MakeWinSockTransport();
-    runtime_ = MakeCapiRuntimeFacade(options_.runtime);
+    runtime_ = MakeCapiRuntimeFacade(options_.runtime, options_.settings_file);
     preferences_ = MakeFilePreferencesStore(options_.preferences_directory, options_.log);
     WebUiServerConfig config;
     config.app_version = options_.app_version;

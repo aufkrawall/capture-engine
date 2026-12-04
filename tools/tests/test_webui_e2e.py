@@ -182,6 +182,20 @@ STAT_JS = ("(label => { for (const s of document.querySelectorAll('.stat')) {"
            " if (s.querySelector('.stat__label').textContent === label)"
            " return s.querySelector('.stat__value').textContent;"
            " } return null; })")
+ERROR_COLLECTOR_JS = """window.__ceErrors = [];
+addEventListener('error', e => window.__ceErrors.push(String(e.message)));
+addEventListener('unhandledrejection', e => window.__ceErrors.push(String(e.reason)));"""
+# The page ids of the navigation and the sentence each unbuilt page starts with.
+UNBUILT_PAGES = {
+    "games": "Game profiles cannot be edited here yet.",
+    "recording": "These settings cannot be changed here yet.",
+    "audio": "These settings cannot be changed here yet.",
+    "overlay": "These settings cannot be changed here yet.",
+    "enhancements": "These settings cannot be changed here yet.",
+    "library": "Recordings, replays and screenshots are not listed here yet.",
+    "benchmarks": "Benchmark results cannot be compared here yet.",
+    "settings": "Theme and sidebar are at the bottom of the sidebar.",
+}
 BUTTON_JS = "(text => [...document.querySelectorAll('button')].find(b => b.textContent === text))"
 THEME_BUTTON_JS = "[...document.querySelectorAll('button')].find(b => b.textContent.startsWith('Theme:'))"
 GEOMETRY_JS = """(() => {
@@ -227,6 +241,8 @@ class WebUiInTheBrowser(unittest.TestCase):
                              "a page target")
         cls.page = Page(targets[0]["webSocketDebuggerUrl"])
         cls.page.call("Page.enable")
+        # Installed before any page script, so an error during the first paint is caught too.
+        cls.page.call("Page.addScriptToEvaluateOnNewDocument", source=ERROR_COLLECTOR_JS)
         cls.page.resize(1600, 1000)
         cls.page.call("Page.navigate", url=cls.url)
         cls.page.wait_for("document.getElementById('connection-text')?.textContent === 'Live'", "a live stream")
@@ -274,7 +290,7 @@ class WebUiInTheBrowser(unittest.TestCase):
         raise AssertionError("the fixture server ended before it was ready")
 
     @classmethod
-    def send(cls, command: str) -> None:
+    def send(cls, command: str) -> str:
         assert cls.fixture.stdin is not None and cls.fixture.stdout is not None
         cls.fixture.stdin.write(command + "\n")
         cls.fixture.stdin.flush()
@@ -282,7 +298,7 @@ class WebUiInTheBrowser(unittest.TestCase):
             if line.startswith("OK ") or line.startswith("ERROR "):
                 if line.startswith("ERROR "):
                     raise AssertionError(line.strip())
-                return
+                return line.strip()
         raise AssertionError("the fixture server ended")
 
     def click(self, text: str) -> None:
@@ -373,6 +389,25 @@ class WebUiInTheBrowser(unittest.TestCase):
                              "none", "the rail shows icons only")
         finally:
             self.page.resize(1600, 1000)
+
+    def test_8_every_page_renders_and_says_what_is_not_built(self) -> None:
+        opens_before = int(self.send("opens").split()[-1])
+        offered = 0
+        for page_id, sentence in UNBUILT_PAGES.items():
+            self.page.evaluate(f"location.hash = {json.dumps('#' + page_id)}")
+            self.page.wait_for(
+                f"document.querySelector('.content .empty')?.textContent.startsWith({json.dumps(sentence)})",
+                f"the {page_id} page")
+            if self.page.evaluate(f"Boolean({BUTTON_JS}('Open settings file'))"):
+                self.click("Open settings file")
+                offered += 1
+                self.page.wait_for(f"{BUTTON_JS}('Open settings file')?.disabled === false", "the open request")
+        self.page.screenshot("8_settings_page")
+        self.assertEqual(offered, 6, "every settings-backed page offers the settings file")
+        self.assertEqual(int(self.send("opens").split()[-1]) - opens_before, offered)
+        self.page.evaluate("location.hash = '#home'")
+        self.page.wait_for("document.querySelector('.card__title')?.textContent === 'Recording'", "Home again")
+        self.assertEqual(self.page.evaluate("window.__ceErrors"), [], "no script error on any page")
 
     def test_9_the_page_says_when_capture_engine_closed_it(self) -> None:
         self.send("stop")

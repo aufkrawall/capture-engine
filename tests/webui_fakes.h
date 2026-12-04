@@ -173,6 +173,10 @@ public:
         last_launch.assign(command);
         return launch_result;
     }
+    CommandResult OpenSettingsFile() override {
+        ++settings_file_opens;
+        return open_settings_result;
+    }
 
     StatusSnapshot status;
     TargetSnapshot target;
@@ -185,7 +189,9 @@ public:
     CommandResult overlay_result{CommandOutcome::Accepted, 15, ""};
     CommandResult benchmark_result{CommandOutcome::Accepted, 16, ""};
     CommandResult launch_result{CommandOutcome::Accepted, 17, ""};
+    CommandResult open_settings_result{CommandOutcome::Accepted, 0, ""};
     std::string last_launch;
+    int settings_file_opens = 0;
 
 private:
     CommandResult Record(const CommandResult& result, RecordingMode mode) {

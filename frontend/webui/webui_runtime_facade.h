@@ -102,6 +102,9 @@ public:
     virtual CommandResult ToggleOverlay() = 0;
     virtual CommandResult ToggleBenchmark() = 0;
     virtual CommandResult LaunchTarget(std::string_view command) = 0;
+    // Opens the settings file in the user's editor, the tray's "Open config" (the pages whose editor is not built yet
+    // offer it). A fixed path the app already owns, opened as the desktop user, never a path the page names.
+    virtual CommandResult OpenSettingsFile() = 0;
 };
 
 // The string names the JSON uses, in one place so routes and tests cannot drift.

@@ -354,6 +354,8 @@ RouteOutcome WebUiRouter::HandleCommands(const HttpRequest& request, std::string
             return RouteOutcome::Handled;
         }
         result = runtime_.LaunchTarget(command);
+    } else if (name == "config/open") {
+        result = runtime_.OpenSettingsFile();
     } else {
         WriteError(out, 404, "unknown_command", "That action does not exist.");
         return RouteOutcome::Handled;

@@ -9,6 +9,8 @@
 
 #include <chrono>
 #include <memory>
+#include <string>
+#include <utility>
 
 namespace ce::frontend::webui {
 namespace {
@@ -63,7 +65,8 @@ CommandResult FromAdmission(ce_status_t status, ce_request_t request) {
 // ABI answers a stale handle with CE_E_INVALID_ARGUMENT instead of touching freed memory.
 class CapiRuntimeFacade final : public RuntimeFacade {
 public:
-    explicit CapiRuntimeFacade(ce_runtime_t* runtime) : runtime_(runtime) {}
+    CapiRuntimeFacade(ce_runtime_t* runtime, std::wstring settings_file)
+        : runtime_(runtime), settings_file_(std::move(settings_file)) {}
 
     bool GetStatus(StatusSnapshot& out) override {
         if (!runtime_)
@@ -155,6 +158,24 @@ public:
         return FromAdmission(status, request);
     }
 
+    CommandResult OpenSettingsFile() override {
+        // The tray's "Open config": a path this instance owns, opened through the desktop shell as the person at the
+        // desktop (OpenForDesktopUser), so an elevated tray never starts the editor with its own token.
+        CommandResult result;
+        if (settings_file_.empty()) {
+            result.message = "The settings file is not known to this window.";
+            return result;
+        }
+        const OpenResult opened = OpenForDesktopUser(settings_file_);
+        if (!opened.opened) {
+            result.outcome = CommandOutcome::Rejected;
+            result.message = "The settings file could not be opened.";
+            return result;
+        }
+        result.outcome = CommandOutcome::Accepted;
+        return result;
+    }
+
 private:
     // The platform setup asks Windows (service manager, driver store, Run key and task scheduler), which is too slow
     // for a 4 Hz status sample: it is read at most every five seconds and the last answer is reused in between.
@@ -197,13 +218,14 @@ private:
     }
 
     ce_runtime_t* runtime_ = nullptr;
+    std::wstring settings_file_;
     ce_setup_status_t setup_{};
     bool setup_known_ = false;
     int64_t setup_read_ms_ = -1;
 };
 
-std::unique_ptr<RuntimeFacade> MakeCapiRuntimeFacade(ce_runtime_t* runtime) {
-    return std::make_unique<CapiRuntimeFacade>(runtime);
+std::unique_ptr<RuntimeFacade> MakeCapiRuntimeFacade(ce_runtime_t* runtime, std::wstring settings_file) {
+    return std::make_unique<CapiRuntimeFacade>(runtime, std::move(settings_file));
 }
 
 }  // namespace ce::frontend::webui

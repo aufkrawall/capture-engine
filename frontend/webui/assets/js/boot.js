@@ -17,16 +17,29 @@
 
     const dom = ce.dom;
 
+    // Pages this build does not have yet say so and what to use instead (llm-wiki/webui-plan.md section 13: the
+    // settings editor is Slice 1B, games 1C, the overlay preview 1D, the library 2, benchmarks 3). `settingsFile`
+    // offers the settings file, which is where those settings live until their page exists.
+    const SETTINGS_LATER = 'These settings cannot be changed here yet. Until they can, they are in CaptureEngine\'s ' +
+        'settings file, and most changes apply as soon as it is saved.';
     const PAGES = [
         { id: 'home', label: 'Home', icon: 'home' },
-        { id: 'games', label: 'Games', icon: 'games' },
-        { id: 'recording', label: 'Recording', icon: 'recording' },
-        { id: 'audio', label: 'Audio', icon: 'audio' },
-        { id: 'overlay', label: 'Overlay', icon: 'overlay' },
-        { id: 'enhancements', label: 'Enhancements', icon: 'enhancements' },
-        { id: 'library', label: 'Library', icon: 'library' },
-        { id: 'benchmarks', label: 'Benchmarks', icon: 'benchmarks' },
-        { id: 'settings', label: 'Settings', icon: 'settings' }
+        { id: 'games', label: 'Games', icon: 'games', settingsFile: true,
+          later: 'Game profiles cannot be edited here yet. Until they can, they are in CaptureEngine\'s ' +
+              'settings file.' },
+        { id: 'recording', label: 'Recording', icon: 'recording', settingsFile: true, later: SETTINGS_LATER },
+        { id: 'audio', label: 'Audio', icon: 'audio', settingsFile: true, later: SETTINGS_LATER },
+        { id: 'overlay', label: 'Overlay', icon: 'overlay', settingsFile: true, later: SETTINGS_LATER },
+        { id: 'enhancements', label: 'Enhancements', icon: 'enhancements', settingsFile: true,
+          later: SETTINGS_LATER },
+        { id: 'library', label: 'Library', icon: 'library',
+          later: 'Recordings, replays and screenshots are not listed here yet. They are in your output folder.' },
+        { id: 'benchmarks', label: 'Benchmarks', icon: 'benchmarks',
+          later: 'Benchmark results cannot be compared here yet. Each run writes its own report next to your ' +
+              'recordings.' },
+        { id: 'settings', label: 'Settings', icon: 'settings', settingsFile: true,
+          later: 'Theme and sidebar are at the bottom of the sidebar. Hotkeys, startup and backups cannot be ' +
+              'changed here yet; they are in CaptureEngine\'s settings file.' }
     ];
 
     const THEME_ORDER = ['system', 'dark', 'light'];
@@ -208,11 +221,25 @@
     }
 
     function placeholder(page) {
+        const body = [dom.el('p', { class: 'empty', text: page.later || 'This page is not built yet.' })];
+        if (page.settingsFile) {
+            const open = dom.el('button', {
+                class: 'button button--primary',
+                attrs: { type: 'button' },
+                text: 'Open settings file'
+            });
+            open.addEventListener('click', function () {
+                open.disabled = true;
+                ce.api.command('config/open', {}).then(function (result) {
+                    open.disabled = false;
+                    if (!result.ok) toast(result.message, 'error');
+                });
+            });
+            body.push(dom.el('div', { class: 'card__actions' }, [open]));
+        }
         const card = dom.el('article', { class: 'card' }, [
             dom.el('header', { class: 'card__head' }, [dom.el('h2', { class: 'card__title', text: page.label })]),
-            dom.el('div', { class: 'card__body' }, [
-                dom.el('p', { class: 'empty', text: 'Not available in this build' })
-            ])
+            dom.el('div', { class: 'card__body' }, body)
         ]);
         return dom.el('div', { class: 'page' }, [card]);
     }

@@ -360,6 +360,7 @@ int FrontendMain(HINSTANCE hInstance) {
     {
         ce::frontend::webui::WebUiControllerOptions webUiOptions;
         webUiOptions.runtime = runtime.raw();
+        webUiOptions.settings_file = settingsFile;
         const char* version = ce_version_string();
         webUiOptions.app_version = version ? version : "";
         // The web UI speaks 0 = info, 1 = warning, 2 = error; the runtime log numbers them 3, 2 and 1. Passing the
