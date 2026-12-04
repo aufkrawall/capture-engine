@@ -12,8 +12,8 @@
 // The cadence plan one Apply() call paces on, plus the render grid the Reflex
 // hand-off needs. `plan` carries the resolved targets only; the policy objects
 // that produced them never leave this function.
-inline ce::fps_limiter_detail::ApplyPacingPlan FpsLimiter::ResolveApplyPacingPlan(
-    const ce::fps_limiter_detail::ApplyFrame& frame) {
+inline fps_limiter_detail::ApplyPacingPlan FpsLimiter::ResolveApplyPacingPlan(
+    const fps_limiter_detail::ApplyFrame& frame) {
     // =====================================================================
     // FG-aware target adjustment and the output-group cadence grid.
     // When FG is active, the output frame rate is fgMultiplier x base rate.
@@ -24,7 +24,7 @@ inline ce::fps_limiter_detail::ApplyPacingPlan FpsLimiter::ResolveApplyPacingPla
     // Non-boundary call sites keep the floored base-frame target and legacy
     // dedup semantics.
     // =====================================================================
-    ce::fps_limiter_detail::ApplyPacingPlan plan;
+    fps_limiter_detail::ApplyPacingPlan plan;
     const bool scaleForFrameGeneration = ce::fps_limiter_policy::ShouldScaleTargetForFrameGeneration(
         frame.usingCaptureSync, frame.injectVideoCaptureRequested, frame.injectFinalOutputAvailable);
     plan.effectiveTargetFps = ce::fps_limiter_policy::ResolveFrameGenerationBaseTarget(
@@ -49,8 +49,8 @@ inline ce::fps_limiter_detail::ApplyPacingPlan FpsLimiter::ResolveApplyPacingPla
 // Classifies this callback into the output group its configuration implies.
 // `interposerOutputIndex` is the interposer ordinal this callback opened, left
 // at 0 for every other site; the caller takes the interposer step on it.
-inline ce::fps_limiter_detail::ApplyPhaseOutcome FpsLimiter::AdmitApplyOutputGroup(
-    const ce::fps_limiter_detail::ApplyFrame& frame, const ce::fps_limiter_detail::ApplyPacingPlan& plan,
+inline fps_limiter_detail::ApplyPhaseOutcome FpsLimiter::AdmitApplyOutputGroup(
+    const fps_limiter_detail::ApplyFrame& frame, const fps_limiter_detail::ApplyPacingPlan& plan,
     uint32_t& interposerOutputIndex) {
     // Admission epoch: any change of the configuration that shapes the output
     // groups (limiter activity, capture source, FG state, multiplier, cadence
@@ -96,12 +96,12 @@ inline ce::fps_limiter_detail::ApplyPhaseOutcome FpsLimiter::AdmitApplyOutputGro
                 ce::fps_limiter_policy::OutputGroupAdmission::Decision::kPassGeneratedSlot) {
                 generatedSlotPassCount_.fetch_add(1, std::memory_order_relaxed);
                 lastActualWaitUs_ = 0;
-                return ce::fps_limiter_detail::ApplyPhaseOutcome::kFinished;
+                return fps_limiter_detail::ApplyPhaseOutcome::kFinished;
             }
             pacedGroupCount_.fetch_add(1, std::memory_order_relaxed);
         }
     }
-    return ce::fps_limiter_detail::ApplyPhaseOutcome::kContinue;
+    return fps_limiter_detail::ApplyPhaseOutcome::kContinue;
 }
 
 // Discards the pending output-group ordinal the classification above handed
@@ -119,7 +119,7 @@ inline void FpsLimiter::ResetOutputGroupAdmission() {
 // whether this callback owns a cadence slot at all. False is the non-strict
 // try_lock failure, which is a return from Apply(); on true `lock` is held and
 // stays held for the rest of Apply().
-inline bool FpsLimiter::AcquireApplyCadenceGate(const ce::fps_limiter_detail::ApplyFrame& frame,
+inline bool FpsLimiter::AcquireApplyCadenceGate(const fps_limiter_detail::ApplyFrame& frame,
                                                 std::unique_lock<std::mutex>& lock, bool& strictGrid,
                                                 bool& useDuplicateWindow) {
     // Strict grid pacing: every paced present must be gated by the cadence
@@ -162,8 +162,8 @@ inline bool FpsLimiter::AcquireApplyCadenceGate(const ce::fps_limiter_detail::Ap
 // The inactive duplicate window: only a site that can deliver a second entry
 // for one frame reaches it, and only while the limiter is not already pacing.
 // The comparison uses the single clock read PrepareApplyFrame took.
-inline ce::fps_limiter_detail::ApplyPhaseOutcome FpsLimiter::ApplyDuplicatePresentSkip(
-    const ce::fps_limiter_detail::ApplyFrame& frame, bool useDuplicateWindow) {
+inline fps_limiter_detail::ApplyPhaseOutcome FpsLimiter::ApplyDuplicatePresentSkip(
+    const fps_limiter_detail::ApplyFrame& frame, bool useDuplicateWindow) {
     // Dedup guard: DXVK fires Present+PresentEx per render frame. The second call
     // arrives within ~1ms. Skip if called within 2ms of the previous return.
     // BUT: when the FPS limiter is active and ALLOW_TEARING disables vsync,
@@ -175,10 +175,10 @@ inline ce::fps_limiter_detail::ApplyPhaseOutcome FpsLimiter::ApplyDuplicatePrese
         if (lastApplyReturnQpc != 0 && (frame.nowQpc - lastApplyReturnQpc) < kDedupTicks) {
             applyDedupCount_++;
             lastActualWaitUs_ = 0;
-            return ce::fps_limiter_detail::ApplyPhaseOutcome::kFinished;
+            return fps_limiter_detail::ApplyPhaseOutcome::kFinished;
         }
     }
-    return ce::fps_limiter_detail::ApplyPhaseOutcome::kContinue;
+    return fps_limiter_detail::ApplyPhaseOutcome::kContinue;
 }
 
 // The periodic native-API recheck: games may load Reflex dynamically, so it is

@@ -8,7 +8,7 @@
 
 #include "hook/pacing/fps_limiter_policy.h"
 
-namespace ce::fps_limiter_detail {
+namespace fps_limiter_detail {
 
 // What a phase tells the coordinator: carry on with the next phase, or end this
 // Apply() the way the inline code the phase was extracted from returned.
@@ -22,7 +22,7 @@ enum class ApplyPhaseOutcome {
 // target selection arrives as the scalars it produced, never as the policy
 // object, so no phase can rewrite a decision another phase already reads.
 struct ApplyFrame {
-    ce::fps_limiter_policy::PresentSite site = ce::fps_limiter_policy::PresentSite::kDuplicateProne;
+    ::ce::fps_limiter_policy::PresentSite site = ::ce::fps_limiter_policy::PresentSite::kDuplicateProne;
     bool allowPostPresentReflexCadence = false;
     bool finalOutputBoundary = false;
     bool interposerOutput = false;
@@ -37,7 +37,7 @@ struct ApplyFrame {
     uint32_t captureSyncMode = 0;
     uint32_t generalMode = 0;
     bool externalNativeCallbacks = false;
-    ce::fg_runtime::RuntimeMode fgRuntimeMode = ce::fg_runtime::RuntimeMode::kOff;
+    ::ce::fg_runtime::RuntimeMode fgRuntimeMode = ::ce::fg_runtime::RuntimeMode::kOff;
     bool fgRuntimeSignaledActive = false;
     int fgRuntimeSignaledMultiplier = 1;
     bool externalNativeGameActive = false;
@@ -83,4 +83,4 @@ struct ApplyModePlan {
     bool externalNativeAvailable = false;
 };
 
-}  // namespace ce::fps_limiter_detail
+}  // namespace fps_limiter_detail

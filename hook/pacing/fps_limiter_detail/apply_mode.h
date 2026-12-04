@@ -13,8 +13,8 @@
 // availability check that demotes a native mode this system cannot serve, and
 // the manual-limiter flag the Reflex limiter reads. Everything the later phases
 // need leaves here as plain data in the returned plan.
-inline ce::fps_limiter_detail::ApplyModePlan FpsLimiter::ResolveApplyLimiterMode(
-    const ce::fps_limiter_detail::ApplyFrame& frame) {
+inline fps_limiter_detail::ApplyModePlan FpsLimiter::ResolveApplyLimiterMode(
+    const fps_limiter_detail::ApplyFrame& frame) {
     // =====================================================================
     // Resolve effective limiter mode (auto fallback chain)
     // =====================================================================
@@ -59,7 +59,7 @@ inline ce::fps_limiter_detail::ApplyModePlan FpsLimiter::ResolveApplyLimiterMode
     const bool explicitReflexMode = frame.configuredMode == LimiterModeValues::kNative;
     g_ReflexLimiter.SetManualLimiterConfiguredOrActive(frame.limiterActive && explicitReflexMode);
 
-    ce::fps_limiter_detail::ApplyModePlan mode;
+    fps_limiter_detail::ApplyModePlan mode;
     mode.effectiveMode = effectiveMode;
     mode.explicitReflexMode = explicitReflexMode;
     mode.externalNativeAvailable = externalNativeAvailable;
@@ -69,9 +69,9 @@ inline ce::fps_limiter_detail::ApplyModePlan FpsLimiter::ResolveApplyLimiterMode
 // What a mode or target change invalidates, and the one line that reports it:
 // the cadence, admission, local stats and Reflex-pending state are dropped so a
 // hot config reload applies on the next frame instead of riding stale state.
-inline void FpsLimiter::NoteApplyModeTransition(const ce::fps_limiter_detail::ApplyFrame& frame,
-                                                const ce::fps_limiter_detail::ApplyPacingPlan& plan,
-                                                const ce::fps_limiter_detail::ApplyModePlan& mode) {
+inline void FpsLimiter::NoteApplyModeTransition(const fps_limiter_detail::ApplyFrame& frame,
+                                                const fps_limiter_detail::ApplyPacingPlan& plan,
+                                                const fps_limiter_detail::ApplyModePlan& mode) {
     // Log mode transitions - always log on first activation to confirm mode
     if (!loggedActive_ || lastTargetFps_ != plan.effectiveTargetFps || lastUsedCaptureSync_ != frame.usingCaptureSync ||
         lastEffectiveMode_ != mode.effectiveMode || lastFGActive_ != frame.fgActive ||
@@ -155,9 +155,9 @@ inline void FpsLimiter::NoteApplyModeTransition(const ce::fps_limiter_detail::Ap
 // Leaves pacing to an API-native backend when the resolved mode selects one.
 // kFinished is the return the inline code made once the backend accepted the
 // target; the clear-on-failure path falls through with kContinue.
-inline ce::fps_limiter_detail::ApplyPhaseOutcome FpsLimiter::TryHandOffToExternalNativePacing(
-    const ce::fps_limiter_detail::ApplyPacingPlan& plan,
-    const ce::fps_limiter_detail::ApplyModePlan& mode) {
+inline fps_limiter_detail::ApplyPhaseOutcome FpsLimiter::TryHandOffToExternalNativePacing(
+    const fps_limiter_detail::ApplyPacingPlan& plan,
+    const fps_limiter_detail::ApplyModePlan& mode) {
     // =====================================================================
     // Native (Reflex) mode: delegate pacing to the driver's pipeline
     // =====================================================================
@@ -177,7 +177,7 @@ inline ce::fps_limiter_detail::ApplyPhaseOutcome FpsLimiter::TryHandOffToExterna
                 externalNativeLoggedSuccess_ = true;
             }
             lastApplyReturnQpc = ReadClock();
-            return ce::fps_limiter_detail::ApplyPhaseOutcome::kFinished;
+            return fps_limiter_detail::ApplyPhaseOutcome::kFinished;
         }
         // Do not leave an older persistent driver interval active while the
         // rational-timer path takes over after a native retarget failure.
@@ -188,5 +188,5 @@ inline ce::fps_limiter_detail::ApplyPhaseOutcome FpsLimiter::TryHandOffToExterna
         externalNativeTargetFps_ = 0;
         externalNativeLoggedSuccess_ = false;
     }
-    return ce::fps_limiter_detail::ApplyPhaseOutcome::kContinue;
+    return fps_limiter_detail::ApplyPhaseOutcome::kContinue;
 }

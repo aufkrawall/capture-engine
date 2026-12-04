@@ -13,8 +13,8 @@
 
 // kFinished is the return the inline code made inside the duplicate window;
 // kContinue means the coordinator simply returns after this phase.
-inline ce::fps_limiter_detail::ApplyPhaseOutcome FpsLimiter::RunApplyTimerCadence(
-    const ce::fps_limiter_detail::ApplyFrame& frame, const ce::fps_limiter_detail::ApplyPacingPlan& plan,
+inline fps_limiter_detail::ApplyPhaseOutcome FpsLimiter::RunApplyTimerCadence(
+    const fps_limiter_detail::ApplyFrame& frame, const fps_limiter_detail::ApplyPacingPlan& plan,
     uint32_t effectiveMode, bool strictGrid, bool useDuplicateWindow,
     class ReleaseForecastScope& releaseForecastScope) {
     // The values the timer phase below still reads, under the names it reads
@@ -93,7 +93,7 @@ inline ce::fps_limiter_detail::ApplyPhaseOutcome FpsLimiter::RunApplyTimerCadenc
                     static_cast<unsigned>(frame.site), usingCaptureSync ? "capture" : "general", targetFps,
                     effectiveTargetFps, sinceReturnUs, activeDedupUs, applyActiveDedupCount_, applyDedupCount_);
             }
-            return ce::fps_limiter_detail::ApplyPhaseOutcome::kFinished;
+            return fps_limiter_detail::ApplyPhaseOutcome::kFinished;
         }
     }
 
@@ -151,5 +151,5 @@ inline ce::fps_limiter_detail::ApplyPhaseOutcome FpsLimiter::RunApplyTimerCadenc
     // (e.g. DXVK Present+PresentEx) are deduped on the next call.
     nowQpc.QuadPart = ReadClock();
     lastApplyReturnQpc = nowQpc.QuadPart;
-    return ce::fps_limiter_detail::ApplyPhaseOutcome::kContinue;
+    return fps_limiter_detail::ApplyPhaseOutcome::kContinue;
 }

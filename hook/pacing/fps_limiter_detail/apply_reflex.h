@@ -13,9 +13,9 @@
 // Each early return here is the return the inline code made, so kFinished means
 // the coordinator returns now and kContinue means this frame reaches the timer
 // path below.
-inline ce::fps_limiter_detail::ApplyPhaseOutcome FpsLimiter::RunApplyReflexPhase(
-    const ce::fps_limiter_detail::ApplyFrame& frame, const ce::fps_limiter_detail::ApplyPacingPlan& plan,
-    const ce::fps_limiter_detail::ApplyModePlan& mode) {
+inline fps_limiter_detail::ApplyPhaseOutcome FpsLimiter::RunApplyReflexPhase(
+    const fps_limiter_detail::ApplyFrame& frame, const fps_limiter_detail::ApplyPacingPlan& plan,
+    const fps_limiter_detail::ApplyModePlan& mode) {
     if (mode.effectiveMode == LimiterModeValues::kNative && g_ReflexLimiter.IsAvailable()) {
         // Lazy init: provide device from HookContext if not yet set.
         // Direct3D 12 only. Its device is published where the device is created
@@ -101,9 +101,9 @@ inline ce::fps_limiter_detail::ApplyPhaseOutcome FpsLimiter::RunApplyReflexPhase
             LARGE_INTEGER retQpc;
             retQpc.QuadPart = ReadClock();
             lastApplyReturnQpc = retQpc.QuadPart;
-            return ce::fps_limiter_detail::ApplyPhaseOutcome::kFinished;
+            return fps_limiter_detail::ApplyPhaseOutcome::kFinished;
         } else if (TryHandleReflexNativeWarmup(reflexDecision.useGameSleepWarmup, reflexPushOk, sleepProgress)) {
-            return ce::fps_limiter_detail::ApplyPhaseOutcome::kFinished;
+            return fps_limiter_detail::ApplyPhaseOutcome::kFinished;
         } else {
             g_ReflexLimiter.DisableHybridPacing();
             const bool ceOwnedSleepCandidate = reflexDecision.useExplicitLocalCadence;
@@ -139,7 +139,7 @@ inline ce::fps_limiter_detail::ApplyPhaseOutcome FpsLimiter::RunApplyReflexPhase
                         reflexPostPresentArmedLogged_ = true;
                     }
                     lastApplyReturnQpc = ReadClock();
-                    return ce::fps_limiter_detail::ApplyPhaseOutcome::kFinished;
+                    return fps_limiter_detail::ApplyPhaseOutcome::kFinished;
                 }
                 const auto cadence = RunLocalCadence(plan.cadenceTargetFps, plan.cadenceScale, frame.usingCaptureSync);
                 if (frame.interposerOutput) {
@@ -147,7 +147,7 @@ inline ce::fps_limiter_detail::ApplyPhaseOutcome FpsLimiter::RunApplyReflexPhase
                     // this worker needs all the output slots of its group.
                     NoteInterposerGroupCadence(cadence, frame.fgMultiplier);
                     lastActualWaitUs_ = cadence.actualWaitUs;
-                    return ce::fps_limiter_detail::ApplyPhaseOutcome::kFinished;
+                    return fps_limiter_detail::ApplyPhaseOutcome::kFinished;
                 }
 
                 LARGE_INTEGER sleepStart;
@@ -185,7 +185,7 @@ inline ce::fps_limiter_detail::ApplyPhaseOutcome FpsLimiter::RunApplyReflexPhase
                         plan.effectiveTargetFps, ceOwnedSleepOk ? 1 : 0);
                 }
                 lastApplyReturnQpc = ReadClock();
-                return ce::fps_limiter_detail::ApplyPhaseOutcome::kFinished;
+                return fps_limiter_detail::ApplyPhaseOutcome::kFinished;
             }
 
             PauseReflexNativeSleep(sleepProgress, reflexSleepGraceMs, gameSleepRecent);
@@ -237,5 +237,5 @@ inline ce::fps_limiter_detail::ApplyPhaseOutcome FpsLimiter::RunApplyReflexPhase
     } else if (!mode.explicitReflexMode) {
         g_ReflexLimiter.SetManualLimiterConfiguredOrActive(false);
     }
-    return ce::fps_limiter_detail::ApplyPhaseOutcome::kContinue;
+    return fps_limiter_detail::ApplyPhaseOutcome::kContinue;
 }

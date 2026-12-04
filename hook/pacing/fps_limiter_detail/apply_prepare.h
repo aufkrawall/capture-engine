@@ -13,7 +13,7 @@
 // snapshot and the call site's target selection, all as plain data in `frame`.
 // False means there is no shared memory to read, which is a return from Apply().
 inline bool FpsLimiter::PrepareApplyFrame(ce::fps_limiter_policy::PresentSite site, bool allowPostPresentReflexCadence,
-                                          ce::fps_limiter_detail::ApplyFrame& frame) {
+                                          fps_limiter_detail::ApplyFrame& frame) {
     frame.site = site;
     frame.allowPostPresentReflexCadence = allowPostPresentReflexCadence;
     // Only a site that observes every final presented output may own
@@ -123,8 +123,8 @@ inline bool FpsLimiter::PrepareApplyFrame(ce::fps_limiter_policy::PresentSite si
 // The inactive path: from here down, nothing paces, so every piece of state an
 // earlier active Apply() left behind is released and the transition is logged
 // once. Returns kFinished, which is the return the inline code made.
-inline ce::fps_limiter_detail::ApplyPhaseOutcome FpsLimiter::ApplyInactivePhase(
-    const ce::fps_limiter_detail::ApplyFrame& frame) {
+inline fps_limiter_detail::ApplyPhaseOutcome FpsLimiter::ApplyInactivePhase(
+    const fps_limiter_detail::ApplyFrame& frame) {
     if (!frame.limiterActive) {
         // The cadence lock serializes this cleanup against a concurrent owner
         // that may still be inside its final wait; the branch is rare (config
@@ -185,7 +185,7 @@ inline ce::fps_limiter_detail::ApplyPhaseOutcome FpsLimiter::ApplyInactivePhase(
             loggedInactive_ = true;
         }
         loggedActive_ = false;
-        return ce::fps_limiter_detail::ApplyPhaseOutcome::kFinished;
+        return fps_limiter_detail::ApplyPhaseOutcome::kFinished;
     }
-    return ce::fps_limiter_detail::ApplyPhaseOutcome::kContinue;
+    return fps_limiter_detail::ApplyPhaseOutcome::kContinue;
 }

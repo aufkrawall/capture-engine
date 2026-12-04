@@ -462,31 +462,31 @@ private:
     // apply_admission.h, apply_mode.h, apply_reflex.h, apply_timer_cadence.h);
     // the values they hand over are apply_phases.h.
     bool PrepareApplyFrame(ce::fps_limiter_policy::PresentSite site, bool allowPostPresentReflexCadence,
-                           ce::fps_limiter_detail::ApplyFrame& frame);
-    ce::fps_limiter_detail::ApplyPhaseOutcome ApplyInactivePhase(const ce::fps_limiter_detail::ApplyFrame& frame);
-    ce::fps_limiter_detail::ApplyPacingPlan ResolveApplyPacingPlan(const ce::fps_limiter_detail::ApplyFrame& frame);
-    ce::fps_limiter_detail::ApplyPhaseOutcome AdmitApplyOutputGroup(
-        const ce::fps_limiter_detail::ApplyFrame& frame, const ce::fps_limiter_detail::ApplyPacingPlan& plan,
+                           fps_limiter_detail::ApplyFrame& frame);
+    fps_limiter_detail::ApplyPhaseOutcome ApplyInactivePhase(const fps_limiter_detail::ApplyFrame& frame);
+    fps_limiter_detail::ApplyPacingPlan ResolveApplyPacingPlan(const fps_limiter_detail::ApplyFrame& frame);
+    fps_limiter_detail::ApplyPhaseOutcome AdmitApplyOutputGroup(
+        const fps_limiter_detail::ApplyFrame& frame, const fps_limiter_detail::ApplyPacingPlan& plan,
         uint32_t& interposerOutputIndex);
-    bool AcquireApplyCadenceGate(const ce::fps_limiter_detail::ApplyFrame& frame,
+    bool AcquireApplyCadenceGate(const fps_limiter_detail::ApplyFrame& frame,
                                  std::unique_lock<std::mutex>& lock, bool& strictGrid, bool& useDuplicateWindow);
-    ce::fps_limiter_detail::ApplyPhaseOutcome ApplyDuplicatePresentSkip(
-        const ce::fps_limiter_detail::ApplyFrame& frame, bool useDuplicateWindow);
+    fps_limiter_detail::ApplyPhaseOutcome ApplyDuplicatePresentSkip(
+        const fps_limiter_detail::ApplyFrame& frame, bool useDuplicateWindow);
     void RecheckNativePacingApis();
-    ce::fps_limiter_detail::ApplyModePlan ResolveApplyLimiterMode(const ce::fps_limiter_detail::ApplyFrame& frame);
-    void NoteApplyModeTransition(const ce::fps_limiter_detail::ApplyFrame& frame,
-                                 const ce::fps_limiter_detail::ApplyPacingPlan& plan,
-                                 const ce::fps_limiter_detail::ApplyModePlan& mode);
-    ce::fps_limiter_detail::ApplyPhaseOutcome TryHandOffToExternalNativePacing(
-        const ce::fps_limiter_detail::ApplyPacingPlan& plan,
-        const ce::fps_limiter_detail::ApplyModePlan& mode);
-    ce::fps_limiter_detail::ApplyPhaseOutcome RunApplyReflexPhase(
-        const ce::fps_limiter_detail::ApplyFrame& frame, const ce::fps_limiter_detail::ApplyPacingPlan& plan,
-        const ce::fps_limiter_detail::ApplyModePlan& mode);
+    fps_limiter_detail::ApplyModePlan ResolveApplyLimiterMode(const fps_limiter_detail::ApplyFrame& frame);
+    void NoteApplyModeTransition(const fps_limiter_detail::ApplyFrame& frame,
+                                 const fps_limiter_detail::ApplyPacingPlan& plan,
+                                 const fps_limiter_detail::ApplyModePlan& mode);
+    fps_limiter_detail::ApplyPhaseOutcome TryHandOffToExternalNativePacing(
+        const fps_limiter_detail::ApplyPacingPlan& plan,
+        const fps_limiter_detail::ApplyModePlan& mode);
+    fps_limiter_detail::ApplyPhaseOutcome RunApplyReflexPhase(
+        const fps_limiter_detail::ApplyFrame& frame, const fps_limiter_detail::ApplyPacingPlan& plan,
+        const fps_limiter_detail::ApplyModePlan& mode);
     // The timer phase, which settles the forecast scope Apply() opened on entry.
     class ReleaseForecastScope;
-    ce::fps_limiter_detail::ApplyPhaseOutcome RunApplyTimerCadence(
-        const ce::fps_limiter_detail::ApplyFrame& frame, const ce::fps_limiter_detail::ApplyPacingPlan& plan,
+    fps_limiter_detail::ApplyPhaseOutcome RunApplyTimerCadence(
+        const fps_limiter_detail::ApplyFrame& frame, const fps_limiter_detail::ApplyPacingPlan& plan,
         uint32_t effectiveMode, bool strictGrid, bool useDuplicateWindow,
         class ReleaseForecastScope& releaseForecastScope);
     void RecordTimerOvershoot(int64_t overshootUs);

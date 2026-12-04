@@ -19,11 +19,11 @@ inline void FpsLimiter::Apply(bool allowPostPresentReflexCadence, ce::fps_limite
 
     // The per-call configuration snapshot and the inactive path; see
     // fps_limiter_detail/apply_prepare.h.
-    ce::fps_limiter_detail::ApplyFrame frame;
+    fps_limiter_detail::ApplyFrame frame;
     if (!PrepareApplyFrame(site, allowPostPresentReflexCadence, frame)) {
         return;
     }
-    if (ApplyInactivePhase(frame) == ce::fps_limiter_detail::ApplyPhaseOutcome::kFinished) {
+    if (ApplyInactivePhase(frame) == fps_limiter_detail::ApplyPhaseOutcome::kFinished) {
         return;
     }
     loggedInactive_ = false;  // Reset so transitions back to inactive are logged
@@ -33,7 +33,7 @@ inline void FpsLimiter::Apply(bool allowPostPresentReflexCadence, ce::fps_limite
     const auto plan = ResolveApplyPacingPlan(frame);
     uint32_t interposerOutputIndex = 0;
     if (AdmitApplyOutputGroup(frame, plan, interposerOutputIndex) ==
-        ce::fps_limiter_detail::ApplyPhaseOutcome::kFinished) {
+        fps_limiter_detail::ApplyPhaseOutcome::kFinished) {
         return;
     }
     if (interposerOutputIndex > 0) {
@@ -50,22 +50,22 @@ inline void FpsLimiter::Apply(bool allowPostPresentReflexCadence, ce::fps_limite
         return;
     }
     if (ApplyDuplicatePresentSkip(frame, useDuplicateWindow) ==
-        ce::fps_limiter_detail::ApplyPhaseOutcome::kFinished) {
+        fps_limiter_detail::ApplyPhaseOutcome::kFinished) {
         return;
     }
     RecheckNativePacingApis();
 
     // The limiter mode this call resolves to, its transition line and the
     // API-native hand-off; see fps_limiter_detail/apply_mode.h.
-    const ce::fps_limiter_detail::ApplyModePlan mode = ResolveApplyLimiterMode(frame);
+    const fps_limiter_detail::ApplyModePlan mode = ResolveApplyLimiterMode(frame);
     NoteApplyModeTransition(frame, plan, mode);
     if (TryHandOffToExternalNativePacing(plan, mode) ==
-        ce::fps_limiter_detail::ApplyPhaseOutcome::kFinished) {
+        fps_limiter_detail::ApplyPhaseOutcome::kFinished) {
         return;
     }
 
     // The Reflex phase and its own fallbacks; see fps_limiter_detail/apply_reflex.h.
-    if (RunApplyReflexPhase(frame, plan, mode) == ce::fps_limiter_detail::ApplyPhaseOutcome::kFinished) {
+    if (RunApplyReflexPhase(frame, plan, mode) == fps_limiter_detail::ApplyPhaseOutcome::kFinished) {
         return;
     }
 
