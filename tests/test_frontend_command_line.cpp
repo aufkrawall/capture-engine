@@ -421,4 +421,82 @@ TEST(FrontendCommandLineTest, ConfigPathSurvivesTheCommandLineTokenizer) {
     EXPECT_TRUE(options.autoRecordRequested);
 }
 
+// ---- web UI launch matrix (llm-wiki/webui-plan.md 4.1) ----------------------------------------------------
+
+TEST(FrontendCommandLineTest, WebUiLaunchMatrix) {
+    struct Row {
+        const wchar_t* arguments;
+        bool ui;
+        bool silent;
+        bool autostart;
+        bool opensUi;
+        bool allowsWake;
+    };
+    const Row rows[] = {
+        // Each new token on its own: --ui is the only one that opens the UI.
+        {L"--ui", true, false, false, true, true},
+        {L"--silent", false, true, false, false, true},
+        {L"--autostart", false, false, true, false, true},
+        // Everything behind --launch belongs to the game, tokens included.
+        {L"--launch game.exe --ui", false, false, false, false, false},
+        {L"--launch game.exe --silent", false, false, false, false, false},
+        {L"--launch game.exe --autostart", false, false, false, false, false},
+        // All three at once: they are all recognised, --silent and --autostart still win over --ui.
+        {L"--ui --silent --autostart", true, true, true, false, true},
+        // The exclusion rows: never wake, never auto-open.
+        {L"--launch game.exe", false, false, false, false, false},
+        {L"--auto-record=1000,2000", false, false, false, false, false},
+        {L"--config=a.ini", false, false, false, false, false},
+        {L"--list-monitors", false, false, false, false, false},
+        {L"--license", false, false, false, false, false},
+        {L"--ce-foo", false, false, false, false, false},
+        {L"--mode=x", false, false, false, false, false},
+        {L"--restart-from-pid=5", false, false, false, false, false},
+    };
+    for (const Row& row : rows) {
+        const std::wstring line = std::wstring(L"ce.exe ") + row.arguments;
+        SCOPED_TRACE(Narrow(line));
+        const FrontendOptions options = ParseCommandLine(line);
+        EXPECT_EQ(options.uiToken, row.ui);
+        EXPECT_EQ(options.silentToken, row.silent);
+        EXPECT_EQ(options.autostartToken, row.autostart);
+        EXPECT_EQ(options.OpensUiOnLaunch(), row.opensUi);
+        EXPECT_EQ(options.AllowsWake(), row.allowsWake);
+    }
+}
+
+TEST(FrontendCommandLineTest, WebUiTokensAreExactCaseInsensitiveAndOnlyBeforeLaunch) {
+    FrontendOptions options = ParseCommandLine(L"ce.exe --UI");
+    EXPECT_TRUE(options.uiToken) << "the token comparison is not case-sensitive";
+    EXPECT_TRUE(options.OpensUiOnLaunch());
+    EXPECT_TRUE(ParseCommandLine(L"ce.exe --Silent").silentToken);
+    EXPECT_TRUE(ParseCommandLine(L"ce.exe --AUTOSTART").autostartToken);
+    // A token with a value or a longer word is not the token.
+    EXPECT_FALSE(ParseCommandLine(L"ce.exe --ui=1").uiToken);
+    EXPECT_FALSE(ParseCommandLine(L"ce.exe --uix").uiToken);
+    EXPECT_FALSE(ParseCommandLine(L"ce.exe --silentx").silentToken);
+    EXPECT_FALSE(ParseCommandLine(L"ce.exe --autostart=1").autostartToken);
+    EXPECT_FALSE(ParseCommandLine(L"--ui").uiToken) << "argv[0] is the program, never a flag";
+    // --ui before --launch counts but still never opens a UI over the game's own launch.
+    options = ParseCommandLine(L"ce.exe --ui --launch game.exe");
+    EXPECT_TRUE(options.uiToken);
+    EXPECT_FALSE(options.OpensUiOnLaunch());
+    EXPECT_FALSE(ParseCommandLine(L"ce.exe --launch=game.exe --ui").uiToken);
+    EXPECT_FALSE(ParseCommandLine(L"ce.exe --launcher x --ui").uiToken)
+        << "ReadLaunch reads --launcher as --launch followed by 'er x', so the tail starts there too";
+}
+
+TEST(FrontendCommandLineTest, WebUiWakeExclusionsAlsoCoverFlagsWithoutAValue) {
+    EXPECT_FALSE(ParseCommandLine(L"ce.exe --launch").AllowsWake()) << "the bare flag still takes the game path";
+    EXPECT_FALSE(ParseCommandLine(L"ce.exe --auto-record=1000").AllowsWake())
+        << "no comma means no feature, but the line is still an auto-record launch";
+    EXPECT_FALSE(ParseCommandLine(L"ce.exe --config").AllowsWake()) << "a bare --config is the invalid config path";
+    EXPECT_FALSE(ParseCommandLine(L"ce.exe --restart-from-pid=").AllowsWake()) << "no digits, still a restart";
+    EXPECT_FALSE(ParseCommandLine(L"ce.exe --restart-from-pid=0").AllowsWake());
+    EXPECT_FALSE(ParseCommandLine(L"ce.exe --license-please").AllowsWake())
+        << "the substring reading of --license counts as well";
+    EXPECT_TRUE(ParseCommandLine(L"ce.exe --ui").AllowsWake());
+    EXPECT_TRUE(ParseCommandLine(L"ce.exe").AllowsWake());
+}
+
 }  // namespace

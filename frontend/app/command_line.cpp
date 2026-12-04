@@ -19,6 +19,11 @@ constexpr std::wstring_view kLicenseFlag = L"--license";
 constexpr std::wstring_view kListMonitorsFlag = L"--list-monitors";
 constexpr std::wstring_view kRestartFlag = L"--restart-from-pid=";
 constexpr std::wstring_view kConfigPrefix = L"--config=";
+constexpr std::wstring_view kUiFlag = L"--ui";
+constexpr std::wstring_view kSilentFlag = L"--silent";
+constexpr std::wstring_view kAutostartFlag = L"--autostart";
+constexpr std::wstring_view kHelperPrefix = L"--ce-";
+constexpr std::wstring_view kModePrefix = L"--mode=";
 
 std::string Utf8FromWide(std::wstring_view text) {
     if (text.empty())
@@ -52,13 +57,34 @@ bool TryParseUnsigned(std::wstring_view text, uint32_t& value) {
     return true;
 }
 
-bool HasToken(const std::vector<std::wstring>& argv, std::wstring_view expected) {
+bool HasToken(const std::vector<std::wstring>& argv, size_t limit, std::wstring_view expected) {
     const std::wstring wanted(expected);
-    for (size_t index = 1; index < argv.size(); ++index) {
+    for (size_t index = 1; index < limit && index < argv.size(); ++index) {
         if (_wcsicmp(argv[index].c_str(), wanted.c_str()) == 0)
             return true;
     }
     return false;
+}
+
+bool HasTokenPrefix(const std::vector<std::wstring>& argv, std::wstring_view prefix) {
+    const std::wstring wanted(prefix);
+    for (size_t index = 1; index < argv.size(); ++index) {
+        if (argv[index].size() >= wanted.size() &&
+            _wcsnicmp(argv[index].c_str(), wanted.c_str(), wanted.size()) == 0)
+            return true;
+    }
+    return false;
+}
+
+// ReadLaunch hands the rest of the raw text behind "--launch" to the game, so an opt-in token behind the tail belongs
+// to the game. The tail starts at the first token that contains "--launch" (a substring search, so "--launcher" starts
+// it too, exactly as ReadLaunch reads it); only the tokens before that one are the app's own.
+size_t AppTokenLimit(const std::vector<std::wstring>& argv) {
+    for (size_t index = 1; index < argv.size(); ++index) {
+        if (std::wstring_view(argv[index]).find(kLaunchFlag) != std::wstring_view::npos)
+            return index;
+    }
+    return argv.size();
 }
 
 // common/platform ReadConfigurationArgument, rule for rule: a --launch token ends the search (the
@@ -90,6 +116,7 @@ void ReadAutoRecord(std::wstring_view arguments, FrontendOptions& options) {
     const size_t position = arguments.find(kAutoRecordFlag);
     if (position == std::wstring_view::npos)
         return;
+    options.autoRecordFlagSeen = true;
     std::wstring_view params = arguments.substr(position + kAutoRecordFlag.size());
     const size_t tokenEnd = params.find_first_of(L" \t");
     if (tokenEnd != std::wstring_view::npos)
@@ -112,6 +139,7 @@ void ReadLaunch(std::wstring_view arguments, FrontendOptions& options) {
     const size_t position = arguments.find(kLaunchFlag);
     if (position == std::wstring_view::npos)
         return;
+    options.launchFlagSeen = true;
     size_t valueStart = position + kLaunchFlag.size();
     while (valueStart < arguments.size() && (arguments[valueStart] == L'=' || arguments[valueStart] == L' '))
         ++valueStart;
@@ -123,6 +151,7 @@ void ReadRestartPid(std::wstring_view fullCommandLine, FrontendOptions& options)
     const size_t position = fullCommandLine.find(kRestartFlag);
     if (position == std::wstring_view::npos)
         return;
+    options.restartFlagSeen = true;
     const size_t begin = position + kRestartFlag.size();
     size_t end = begin;
     while (end < fullCommandLine.size() && fullCommandLine[end] >= L'0' && fullCommandLine[end] <= L'9')
@@ -150,8 +179,13 @@ std::wstring_view ArgumentsAfterProgramName(std::wstring_view fullCommandLine) {
 FrontendOptions ParseCommandLine(const std::vector<std::wstring>& argv, std::wstring_view arguments,
                                  std::wstring_view fullCommandLine) {
     FrontendOptions options;
-    options.listMonitors = HasToken(argv, kListMonitorsFlag);
-    options.licenseToken = HasToken(argv, kLicenseFlag);
+    options.listMonitors = HasToken(argv, argv.size(), kListMonitorsFlag);
+    options.licenseToken = HasToken(argv, argv.size(), kLicenseFlag);
+    const size_t appTokens = AppTokenLimit(argv);
+    options.uiToken = HasToken(argv, appTokens, kUiFlag);
+    options.silentToken = HasToken(argv, appTokens, kSilentFlag);
+    options.autostartToken = HasToken(argv, appTokens, kAutostartFlag);
+    options.helperFlagSeen = HasTokenPrefix(argv, kHelperPrefix) || HasTokenPrefix(argv, kModePrefix);
     options.showLicense = arguments.find(kLicenseFlag) != std::wstring_view::npos;
     ReadAutoRecord(arguments, options);
     ReadLaunch(arguments, options);
