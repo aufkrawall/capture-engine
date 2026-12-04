@@ -434,7 +434,7 @@ lines, stable prefixes; never log tokens, cookies, CSRF values, stream keys or f
   remove_section, preview pixel hash vs. the hook's renderer on the same draw list).
 - **Fuzz:** `fuzz_webui_http.cpp`, `fuzz_webui_json.cpp`, `fuzz_webui_agent_protocol.cpp`,
   `fuzz_game_manifests.cpp`, each with `tests/fuzz/corpus/<name>/` and registered in `FUZZ_TARGET_CORPUS`
-  (`tools/build/build_packaging.py:557`) *(verified)*.
+  (`tools/build/build_fuzz.py`, moved out of `build_packaging.py` on 2026-12-04).
 - **Asset lint (always runs):** `tools/tests/test_webui_assets.py`: forbidden APIs (invariant 6), no
   inline handlers, no external URLs, every `textContent` sink, JS/CSS ≤ 800 lines. Register in
   `tools/python_tool_self_tests.py` (list at lines 33-53) *(verified)*; extend `FILE_SIZE_*` in

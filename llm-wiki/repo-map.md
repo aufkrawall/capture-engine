@@ -144,7 +144,7 @@ launcher's `captureengine/injection/injection.h`).
 | `build_testapps.py`, `build_vulkan_layer.py`, `build_elevation_service.py`, `build_installer.py` | per-target builds |
 | `build_project.py` | `compile_project`: common, hook DLL, mediaengine, captureengine + runtime + frontend |
 | `build_project_finalize.py` | FG SDK, test apps, Vulkan layer, licenses, PE hardening, packaging |
-| `build_corresponding_source.py`, `build_packaging.py` | LGPL corresponding source, 7z/installer staging, fuzz build |
+| `build_corresponding_source.py`, `build_packaging.py`, `build_fuzz.py` | LGPL corresponding source, 7z/installer staging, the fuzz stage |
 | `build_cli.py` | CLI dispatch and top-level orchestration |
 
 Other tooling:

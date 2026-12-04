@@ -8,7 +8,8 @@ Primary sources:
 - `tests/test_ipc_message_validation.cpp`
 - `tests/test_config_fuzz.cpp`
 - `tests/test_hardware_sensor_plugin.cpp`
-- `tools/build/build_packaging.py` (`run_fuzz_targets`, `FUZZ_TARGET_CORPUS`)
+- `tools/build/build_fuzz.py` (`run_fuzz_targets`, `FUZZ_TARGET_CORPUS`, `FUZZ_TARGET_EXTRA_SOURCES`; split out of
+  `build_packaging.py` on 2026-12-04)
 
 ## Summary
 
