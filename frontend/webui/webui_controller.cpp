@@ -17,11 +17,12 @@ WebUiController::~WebUiController() {
 }
 
 bool WebUiController::EnsureStarted(std::string& error) {
-    if (server_ && server_->running())
+    if (server_ && server_->accepting_links())
         return true;
     if (server_) {
-        // The idle timer stopped it (llm-wiki/webui.md 5.5). A click must start a fresh session, not mint a token for
-        // a listener that is gone; the next Start gets a new port, new secrets and an empty hub.
+        // The idle timer ended that session (llm-wiki/webui.md 5.5), or is ending it right now: Stop joins its loop.
+        // A click must start a fresh session, not mint a token for a listener that is gone; the next Start gets a new
+        // port, new secrets and an empty hub.
         Stop();
     }
     if (!options_.runtime) {
@@ -52,15 +53,23 @@ bool WebUiController::EnsureStarted(std::string& error) {
 }
 
 bool WebUiController::OpenPage(std::string& url, std::string& error) {
-    if (!EnsureStarted(error))
-        return false;
-    const std::string token = server_->IssueBootstrapToken(WebUiNowMs());
-    if (token.empty()) {
-        error = "a page link could not be created";
-        return false;
+    // The idle timer may end the session between EnsureStarted and the token. The server then refuses the link
+    // rather than issuing one for a closing listener, and the second round starts a new session.
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        if (!EnsureStarted(error))
+            return false;
+        const std::string token = server_->IssueBootstrapToken(WebUiNowMs());
+        if (!token.empty()) {
+            url = server_->BootstrapUrl(token);
+            return true;
+        }
+        if (server_->accepting_links()) {
+            error = "a page link could not be created";
+            return false;
+        }
     }
-    url = server_->BootstrapUrl(token);
-    return true;
+    error = "the page server closed while the link was being created";
+    return false;
 }
 
 void WebUiController::Stop() {
@@ -83,7 +92,7 @@ void WebUiController::PublishToast(std::string text, bool error) {
     writer.Key("kind");
     writer.String(error ? "error" : "info");
     writer.EndObject();
-    server_->PublishEvent(SseEvent{"toast", writer.complete() ? writer.str() : std::string("{}")}, WebUiNowMs());
+    server_->PublishEvent(SseEvent{"toast", writer.complete() ? writer.str() : std::string("{}")});
 }
 
 }  // namespace ce::frontend::webui

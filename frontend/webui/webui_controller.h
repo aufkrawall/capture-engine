@@ -42,7 +42,8 @@ public:
     void Stop();
     bool running() const { return server_ != nullptr && server_->running(); }
 
-    // Shows a short message in an open page. A no-op when nothing is connected.
+    // Shows a short message in an open page. A no-op when nothing is connected. Like OpenPage and Stop it belongs to
+    // the tray thread, which owns `server_`; the server queues the event for its own loop thread.
     void PublishToast(std::string text, bool error);
     WebUiServer* server() { return server_.get(); }
     const AssetBundle& assets() const { return assets_; }

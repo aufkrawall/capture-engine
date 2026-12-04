@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -347,7 +348,7 @@ TEST(WebUiServer, TheEventStreamUpgradesAndDeliversCoalescedStatus) {
     EXPECT_EQ(fixture.server->phase(), WebUiPhase::Active);
     // The first status frame arrives with the upgrade, coalesced to one per 250 ms.
     EXPECT_NE(response.find("event: status"), std::string::npos) << response;
-    fixture.server->PublishEvent(SseEvent{"toast", "{\"text\":\"hi\"}"}, 1100);
+    fixture.server->PublishEvent(SseEvent{"toast", "{\"text\":\"hi\"}"});
     fixture.server->RunOnce(1500, 0);
     const std::string after = fixture.transport.Output(socket);
     EXPECT_NE(after.find("event: toast"), std::string::npos) << after;
@@ -366,6 +367,69 @@ TEST(WebUiServer, AnIdleServerClosesItselfAfterAMinute) {
     bool logged = false;
     for (const std::string& line : fixture.log) {
         if (line.find("[WebUI] idle shutdown") != std::string::npos)
+            logged = true;
+    }
+    EXPECT_TRUE(logged);
+}
+
+// The idle timer ends the session under the lock the tray's link takes: from then on no link is issued for the
+// closing listener, which is what tells the controller to start a new session instead of opening a dead page.
+TEST(WebUiServer, ALinkIsRefusedOnceTheIdleTimerClosedTheSession) {
+    Fixture fixture;
+    ASSERT_TRUE(fixture.started) << fixture.errors;
+    fixture.server->RunOnce(1000, 0);
+    EXPECT_TRUE(fixture.server->accepting_links());
+    fixture.server->RunOnce(61000, 0);
+    ASSERT_FALSE(fixture.server->running());
+    EXPECT_FALSE(fixture.server->accepting_links());
+    EXPECT_TRUE(fixture.server->IssueBootstrapToken(61001).empty());
+}
+
+// Other threads only queue and wake: the hub, the connections and the transport stay the loop thread's own, and the
+// event reaches the page on the loop's next tick.
+TEST(WebUiServer, ALinkOrAnEventFromAnotherThreadOnlyQueuesAndWakesTheLoop) {
+    Fixture fixture;
+    ASSERT_TRUE(fixture.started) << fixture.errors;
+    const size_t initial_wakes = fixture.transport.wakes;
+    const std::string token = fixture.server->IssueBootstrapToken(0);
+    EXPECT_EQ(fixture.transport.wakes, initial_wakes + 1) << "a new link cancels the idle deadline the loop sleeps on";
+    const std::string cookie = SessionCookie(Exchange(
+        fixture, 0,
+        "GET " + fixture.prefix() + "/auth?token=" + token + " HTTP/1.1" + CRLF + "Host: " + fixture.host() + CRLF + CRLF));
+    const auto socket = fixture.transport.Connect();
+    fixture.transport.Deliver(socket, fixture.Request("GET", "/events", "Cookie: ce_sid=" + cookie + CRLF));
+    fixture.server->RunOnce(1000, 0);
+    const size_t wakes_before = fixture.transport.wakes;
+    std::thread publisher([&] { fixture.server->PublishEvent(SseEvent{"toast", "{\"text\":\"saved\"}"}); });
+    publisher.join();
+    EXPECT_EQ(fixture.transport.wakes, wakes_before + 1);
+    EXPECT_EQ(fixture.transport.Output(socket).find("event: toast"), std::string::npos)
+        << "nothing is written off the loop thread";
+    fixture.server->RunOnce(1100, 0);
+    EXPECT_NE(fixture.transport.Output(socket).find("event: toast"), std::string::npos);
+}
+
+// A burst that outruns one tick keeps the newest events and says how many went missing.
+TEST(WebUiServer, ABurstOfQueuedEventsKeepsTheNewest) {
+    Fixture fixture;
+    ASSERT_TRUE(fixture.started) << fixture.errors;
+    const std::string token = fixture.server->IssueBootstrapToken(0);
+    const std::string cookie = SessionCookie(Exchange(
+        fixture, 0,
+        "GET " + fixture.prefix() + "/auth?token=" + token + " HTTP/1.1" + CRLF + "Host: " + fixture.host() + CRLF + CRLF));
+    const auto socket = fixture.transport.Connect();
+    fixture.transport.Deliver(socket, fixture.Request("GET", "/events", "Cookie: ce_sid=" + cookie + CRLF));
+    fixture.server->RunOnce(1000, 0);
+    for (int index = 0; index < 300; ++index)
+        fixture.server->PublishEvent(SseEvent{"toast", "{\"n\":" + std::to_string(index) + "}"});
+    fixture.server->RunOnce(1100, 0);
+    const std::string output = fixture.transport.Output(socket);
+    EXPECT_EQ(output.find("{\"n\":43}"), std::string::npos) << "the 44 oldest of 300 do not fit the 256-event queue";
+    EXPECT_NE(output.find("{\"n\":44}"), std::string::npos);
+    EXPECT_NE(output.find("{\"n\":299}"), std::string::npos);
+    bool logged = false;
+    for (const std::string& line : fixture.log) {
+        if (line.find("[WebUI.SSE] event queue full: 44 events dropped") != std::string::npos)
             logged = true;
     }
     EXPECT_TRUE(logged);

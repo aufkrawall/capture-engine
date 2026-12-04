@@ -14,9 +14,11 @@
 
 #include <atomic>
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -70,18 +72,23 @@ public:
     const std::string& session_prefix() const { return secrets_.session_prefix; }
     const std::string& csrf_token() const { return secrets_.csrf_token; }
 
-    // A single-use bootstrap token and the URL the tray opens. The empty token means the random source failed;
-    // the tray then reports that the page cannot be opened instead of opening a link that cannot work.
+    // A single-use bootstrap token and the URL the tray opens; callable from any thread. The empty token means the
+    // random source failed or this session has closed (`accepting_links()` tells which): the caller then starts a
+    // new session or reports that the page cannot be opened, instead of opening a link that cannot work.
     std::string IssueBootstrapToken(int64_t now_ms);
     std::string BootstrapUrl(std::string_view token) const;
+    // False once the idle timer, a listener failure or Stop() ended this session. The loop decides that under the
+    // lock IssueBootstrapToken takes, so a link is never issued for a listener that is closing.
+    bool accepting_links() const;
 
     // One poll iteration at `now_ms`, for the tests: the transport may wait up to `poll_timeout_ms`, but never past
     // the server's next deadline (status sample, header deadline, token expiry, idle shutdown). The loop thread runs
     // the same iteration with a long bound and the real clock re-read after the wait.
     void RunOnce(int64_t now_ms, int poll_timeout_ms);
     WebUiPhase phase() const { return idle_.phase(); }
-    // Publishes an event to every page; the server coalesces `status` itself.
-    void PublishEvent(const SseEvent& event, int64_t now_ms);
+    // Publishes an event to every page; callable from any thread. The event is queued and the loop is woken, so the
+    // hub, the connections and the transport stay the loop thread's own. A closed session drops it.
+    void PublishEvent(SseEvent event);
     const SseHub::Statistics& sse_statistics() const { return sse_.statistics(); }
 
 private:
@@ -103,6 +110,9 @@ private:
     void PublishStatusIfDue(int64_t now_ms);
     void ExpireHeaderDeadlines(int64_t now_ms);
     void ResetHub();
+    void Broadcast(const SseEvent& event, int64_t now_ms);
+    void DeliverQueuedEvents(int64_t now_ms);
+    void StopAccepting();
     void ObserveReadable(const std::vector<WebUiSocket>& readable, int64_t now_ms);
     void AcceptConnections(int64_t now_ms);
     void ReadConnection(Connection& connection, int64_t now_ms);
@@ -137,6 +147,13 @@ private:
     int64_t last_status_publish_ms_ = 0;
     uint64_t requests_served_ = 0;
     uint64_t peak_clients_ = 0;
+    // The only state other threads touch, besides the token table's own lock: whether links and events are still
+    // taken, and the events waiting for the loop.
+    mutable std::mutex lifecycle_mutex_;
+    bool accepting_ = false;
+    std::deque<SseEvent> inbox_;
+    uint64_t events_dropped_ = 0;
+    uint64_t events_dropped_logged_ = 0;  // loop thread only
     // Written from the tray thread (Stop) and read from the loop thread, so neither is a plain bool.
     std::atomic<bool> running_{false};
     std::atomic<bool> stop_requested_{false};

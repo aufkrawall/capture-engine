@@ -27,6 +27,9 @@ constexpr int kMaxPollWaitMs = 60000;
 constexpr int kMaxDiscardReadsPerTick = 8;
 // The server's own connection cap, whatever the configuration asks for (invariant 5.3).
 constexpr size_t kConnectionCeiling = 32;
+// Events other threads published that the loop has not delivered yet. The loop drains them on every tick, so this
+// only bounds a burst that outruns one tick.
+constexpr size_t kMaxQueuedEvents = 256;
 
 int64_t SteadyNowMs() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
@@ -105,8 +108,24 @@ bool WebUiServer::Start(std::string& error) {
     stop_requested_ = false;
     ResetHub();
     idle_ = IdleStateMachine(config_.idle_timeout_ms);
+    {
+        std::lock_guard<std::mutex> lock(lifecycle_mutex_);
+        accepting_ = true;
+        inbox_.clear();
+    }
     Log(0, "[WebUI] listening on 127.0.0.1:" + std::to_string(port_));
     return true;
+}
+
+bool WebUiServer::accepting_links() const {
+    std::lock_guard<std::mutex> lock(lifecycle_mutex_);
+    return accepting_;
+}
+
+void WebUiServer::StopAccepting() {
+    std::lock_guard<std::mutex> lock(lifecycle_mutex_);
+    accepting_ = false;
+    inbox_.clear();
 }
 
 void WebUiServer::RunLoop() {
@@ -123,6 +142,7 @@ void WebUiServer::RunLoop() {
 void WebUiServer::Stop() {
     if (!running_ && !thread_)
         return;
+    StopAccepting();
     stop_requested_ = true;
     // The loop may be asleep until its next deadline (up to a minute): the wake ends that wait now.
     transport_.Wake();
@@ -143,13 +163,58 @@ void WebUiServer::Stop() {
 }
 
 std::string WebUiServer::IssueBootstrapToken(int64_t now_ms) {
-    const std::string token = tokens_.Issue(random_, now_ms);
+    std::string token;
+    bool closed = false;
+    {
+        // The loop decides to close under this same lock, so a link is either issued before that check (and keeps
+        // the server alive) or refused after it. Never a link to a listener that is about to close.
+        std::lock_guard<std::mutex> lock(lifecycle_mutex_);
+        closed = !accepting_;
+        if (!closed)
+            token = tokens_.Issue(random_, now_ms);
+    }
+    if (closed) {
+        Log(0, "[WebUI.Auth] no token: this session has closed");
+        return token;
+    }
     if (token.empty()) {
         Log(2, "[WebUI.Auth] could not generate a bootstrap token");
         return token;
     }
     Log(0, "[WebUI.Auth] token issued");
+    // The loop may sleep until an idle deadline that this link just cancelled; let it recompute.
+    transport_.Wake();
     return token;
+}
+
+void WebUiServer::PublishEvent(SseEvent event) {
+    {
+        std::lock_guard<std::mutex> lock(lifecycle_mutex_);
+        if (!accepting_)
+            return;
+        if (inbox_.size() >= kMaxQueuedEvents) {
+            inbox_.pop_front();  // the oldest goes: a page that missed it reloads its state on the next status frame
+            ++events_dropped_;
+        }
+        inbox_.push_back(std::move(event));
+    }
+    transport_.Wake();
+}
+
+void WebUiServer::DeliverQueuedEvents(int64_t now_ms) {
+    std::deque<SseEvent> events;
+    uint64_t dropped = 0;
+    {
+        std::lock_guard<std::mutex> lock(lifecycle_mutex_);
+        events.swap(inbox_);
+        dropped = events_dropped_;
+    }
+    if (dropped != events_dropped_logged_) {
+        Log(1, "[WebUI.SSE] event queue full: " + std::to_string(dropped) + " events dropped in total");
+        events_dropped_logged_ = dropped;
+    }
+    for (const SseEvent& event : events)
+        Broadcast(event, now_ms);
 }
 
 std::string WebUiServer::BootstrapUrl(std::string_view token) const {
@@ -172,9 +237,17 @@ void WebUiServer::Tick(int64_t now_ms, int max_wait_ms, bool reread_clock) {
         return;
     if (started_ms_ == 0)
         started_ms_ = now_ms;
-    tokens_.PruneExpired(now_ms);
-    const WebUiPhase phase = idle_.Observe(IdleStateMachine::Observation{now_ms, tokens_.HasPending(now_ms),
-                                                                        sse_.client_count()});
+    WebUiPhase phase = WebUiPhase::Active;
+    {
+        // The same lock IssueBootstrapToken takes: see there.
+        std::lock_guard<std::mutex> lock(lifecycle_mutex_);
+        tokens_.PruneExpired(now_ms);
+        phase = idle_.Observe(IdleStateMachine::Observation{now_ms, tokens_.HasPending(now_ms), sse_.client_count()});
+        if (phase == WebUiPhase::Closed) {
+            accepting_ = false;
+            inbox_.clear();
+        }
+    }
     if (phase == WebUiPhase::Closed) {
         Shutdown(now_ms, "idle");
         return;
@@ -186,6 +259,7 @@ void WebUiServer::Tick(int64_t now_ms, int max_wait_ms, bool reread_clock) {
     WebUiPollReady ready;
     if (!transport_.Poll(static_cast<int>(wait), BuildPollInterest(), ready)) {
         Log(2, "[WebUI] the listener failed; closing the server");
+        StopAccepting();
         Shutdown(now_ms, "listener-failure");
         return;
     }
@@ -193,6 +267,7 @@ void WebUiServer::Tick(int64_t now_ms, int max_wait_ms, bool reread_clock) {
     // began would start its header deadline up to a minute early.
     if (reread_clock)
         now_ms = SteadyNowMs();
+    DeliverQueuedEvents(now_ms);
     ObserveReadable(ready.readable, now_ms);
     FlushWrites();
     sse_.Tick(now_ms);
@@ -241,7 +316,7 @@ void WebUiServer::PublishStatusIfDue(int64_t now_ms) {
     if (sse_.client_count() == 0 || now_ms - last_status_publish_ms_ < SseHub::kStatusIntervalMs)
         return;
     last_status_publish_ms_ = now_ms;
-    PublishEvent(SseEvent{"status", router_.BuildStatusJson(now_ms)}, now_ms);
+    Broadcast(SseEvent{"status", router_.BuildStatusJson(now_ms)}, now_ms);
 }
 
 void WebUiServer::ExpireHeaderDeadlines(int64_t now_ms) {
@@ -530,7 +605,7 @@ void WebUiServer::UpgradeToEventStream(Connection& connection, int64_t now_ms) {
     // The first status frame goes out immediately so the page paints without waiting for a change: a new client has
     // sent nothing yet, so the hub's 250 ms window does not hold it back. The sample restarts the 4 Hz grid.
     last_status_publish_ms_ = now_ms;
-    PublishEvent(SseEvent{"status", router_.BuildStatusJson(now_ms)}, now_ms);
+    Broadcast(SseEvent{"status", router_.BuildStatusJson(now_ms)}, now_ms);
 }
 
 void WebUiServer::ResetHub() {
@@ -600,7 +675,7 @@ void WebUiServer::SendResponse(Connection& connection, const HttpResponse& respo
     connection.out.append(SerializeHttpResponse(response));
 }
 
-void WebUiServer::PublishEvent(const SseEvent& event, int64_t now_ms) {
+void WebUiServer::Broadcast(const SseEvent& event, int64_t now_ms) {
     if (sse_.client_count() == 0)
         return;
     sse_.Publish(event, now_ms);
