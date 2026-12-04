@@ -679,15 +679,23 @@ TEST(WebuiJsonWrite, WritesRawJsonVerbatim) {
     writer.RawJson("{\"x\": 1}");
     writer.Key("list");
     writer.BeginArray();
-    writer.RawJson("1, 2");
+    // RawJson takes exactly one value, so a list is built from one call per element rather than from a fragment.
+    writer.RawJson("1");
+    writer.RawJson("2");
     writer.EndArray();
     writer.EndObject();
-    ASSERT_TRUE(writer.ok());
-    EXPECT_EQ(writer.str(), "{\"nested\":{\"x\": 1},\"list\":[1, 2]}");
+    ASSERT_TRUE(writer.complete());
+    EXPECT_EQ(writer.str(), "{\"nested\":{\"x\": 1},\"list\":[1,2]}");
 
     JsonWriter empty;
     empty.RawJson("");
     EXPECT_FALSE(empty.ok());
+    // A fragment or a second value is refused instead of producing a document the reader cannot parse.
+    JsonWriter fragment;
+    fragment.BeginObject();
+    fragment.Key("x");
+    fragment.RawJson("1,");
+    EXPECT_FALSE(fragment.ok());
 }
 
 TEST(WebuiJsonWrite, ProducedDocumentsParseBack) {

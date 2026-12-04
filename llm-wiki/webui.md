@@ -39,7 +39,8 @@ preference, which is not a user-path action in the sense of invariant 4.
 | `frontend/webui/webui_controller.cpp` | the frontend's entry point: start on demand, open the page, publish a toast, stop |
 | `frontend/webui/assets/**` | `index.html`, `styles/*.css`, `js/*.js`, icons |
 | `tools/build/pack_webui_assets.py` | content-hashed bundle writer (`--write`, `--check`) |
-| `tools/tests/test_webui_assets.py` | asset lint, registered as a Python self-test |
+| `tools/tests/test_webui_assets.py` | asset lint, registered as a Python self-test: forbidden APIs, no external origin, every reference resolving inside the bundle, and every computed attribute name guarded |
+| `tests/fuzz/fuzz_webui_json.cpp`, `tests/fuzz/fuzz_webui_http.cpp` | the two fuzz harnesses the slice promised, with corpora in `tests/fuzz/corpus/webui_json` and `webui_http` and their frontend units in `FUZZ_TARGET_EXTRA_SOURCES` |
 | `frontend/app/log_change_gate.h` | log-on-change with counted repeats (the frontend cannot include `common/`) |
 | `frontend/app/instance_wake.{h,cpp}` | the wake message a second launch posts |
 | `frontend/tray/tray.cpp` | the receiver: `CaptureEngine_OpenUi`, `ChangeWindowMessageFilterEx`, left click and the default menu item |
@@ -72,12 +73,14 @@ preference, which is not a user-path action in the sense of invariant 4.
 | no arguments, not running | start; after `CE_RUNTIME_READY` open the page when `[UI] open_on_launch` is not `false` (default `true`) |
 | no arguments (or `--ui`), already running | post `CaptureEngine_OpenUi` before the elevation bootstrap and exit 0 |
 | `--ui` | as above, and opens even when `open_on_launch=false` |
-| `--autostart`, `--silent` | start silently, never open |
+| `--autostart`, `--silent` | start silently, never open; an instance already running is only *detected* (`WakeIntent::Quiet`), never asked for the page |
 | `--restart-from-pid=` | never wakes |
-| `--launch`, `--auto-record=`, `--config=`, `--list-monitors`, `--license`, `--ce-*`, `--mode=` | never wakes, keep today's behaviour |
+| `--launch`, `--auto-record=`, `--config=`, `--list-monitors`, `--license`, `--ce-*`, `--mode=` | never wakes and never auto-opens, keep today's behaviour |
 
 `--ui`, `--silent` and `--autostart` count only before `--launch`, because everything behind it belongs to the
-game. `tests/test_frontend_command_line.cpp` pins each row and each token inside a `--launch` tail.
+game. `tests/test_frontend_command_line.cpp` pins each row and each token inside a `--launch` tail. The wake is a
+posted message debounced to one per 500 ms in the tray, ignored while the tray is shutting down, and reported as
+`source: wake` so the log distinguishes it from a click.
 
 ## Handshake and request gate
 
@@ -91,7 +94,9 @@ game. `tests/test_frontend_command_line.cpp` pins each row and each token inside
    complete the headers.
 
 The prefix matters because cookies ignore the port: two CaptureEngine instances would otherwise overwrite each
-other's cookie.
+other's cookie. API answers carry the same CSP and `nosniff` as everything else plus `Cache-Control: no-store`,
+because they carry the CSRF token and live state. The query string is parsed raw and each pair is decoded exactly
+once, so an escaped `&` or `+` inside a token is data, not a separator.
 
 ## Event stream
 
@@ -128,6 +133,7 @@ Tokens, cookies, CSRF values and full links with a token never reach a log line.
   different `Host` than the bound one - a proxy or a manually edited URL.
 - **The page closes after a minute.** That is the idle timer: no tab was connected. Clicking the tray icon issues
   a fresh token.
+- **A second double click opens two tabs.** It should not: the tray debounces the wake to one request per 500 ms.
 - **A second double click starts a second runtime.** The wake is a posted message; `[WebUI] the running instance
   did not answer the wake` means the message was filtered (UIPI on an elevated tray) or the window class was not
   found.
