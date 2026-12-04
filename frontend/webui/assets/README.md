@@ -57,7 +57,9 @@ Every payload is defined by a route or an event of the local server, all relativ
   `droppedFrames`, `repeatedFrames`, `replayFillPermille`, `path`), `output` (`folder`, `freeBytes`),
   `finalizing`, `revision`, `target` (`pid`, `process`, `profile`, `graphicsApi`, `frameGeneration`,
   `frameGenerationFactor`, `fps`, `injected`, `overlayVisible`, `benchmarkActive`) and `health` (`id`, `ok`,
-  `label`). The named `status` event repeats the same object, so `js/home.js` renders both through one function.
+  `label`). Every reading (`elapsedMs` through `replayFillPermille`, `freeBytes`) is `null` when the runtime did
+  not measure it, and the page shows an em dash for it. The named `status` event repeats the same object, so
+  `js/home.js` renders both through one function.
 - `POST api/v1/commands/...` answers `{"request": <n>}`; a refusal is
   `{"error": "<code>", "message": "<sentence>"}` with a non-2xx status, and that sentence is what the banner and
   the toasts show.

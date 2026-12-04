@@ -10,6 +10,7 @@
 // on the server's worker threads, never on a capture, encode or hook thread.
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -20,16 +21,18 @@ namespace ce::frontend::webui {
 enum class RecordingState { Idle, Starting, Live, Stopping };
 enum class RecordingMode { None, Video, ReplayBuffer, Audio };
 
+// Every reading is optional: an absent one is a value the runtime did not measure (no recording, or a runtime that
+// does not report it), and the status document sends it as null so the page shows an em dash instead of a zero.
 struct RecordingSnapshot {
     RecordingState state = RecordingState::Idle;
     RecordingMode mode = RecordingMode::None;
-    int64_t elapsed_us = 0;
-    uint64_t bytes = 0;
-    uint32_t bitrate_kbps = 0;
-    uint32_t dropped_frames = 0;
-    uint32_t repeated_frames = 0;
-    uint32_t replay_fill_permille = 0;  // 0..1000
-    std::string path;                   // last or current output file, leaf name used by the UI
+    std::optional<int64_t> elapsed_ms;
+    std::optional<uint64_t> bytes;
+    std::optional<uint32_t> bitrate_kbps;
+    std::optional<uint32_t> dropped_frames;
+    std::optional<uint32_t> repeated_frames;
+    std::optional<uint32_t> replay_fill_permille;  // 0..1000
+    std::string path;                              // last or current output file, leaf name used by the UI
 };
 
 struct TargetSnapshot {
@@ -63,11 +66,8 @@ struct StatusSnapshot {
     RecordingSnapshot recording;
     bool has_target = false;
     TargetSnapshot target;
-    uint64_t output_free_bytes = 0;
+    std::optional<uint64_t> output_free_bytes;  // the output folder's volume; absent = not known
     std::string output_folder;
-    // False while the shipped status struct carries no per-recording telemetry (bytes, bitrate, dropped frames,
-    // replay fill): the page then shows an em dash instead of formatting a zero nobody measured.
-    bool telemetry_available = false;
     // The Home page's setup list, read from the same status call as everything above so the two cannot disagree.
     std::vector<HealthEntry> health;
 };

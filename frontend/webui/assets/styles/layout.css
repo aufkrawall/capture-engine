@@ -142,14 +142,19 @@ a.nav-item {
 
 /* Content column */
 
+/* Named areas, not positional rows: the banner host is `display: none` while empty, and an element that does not
+   render takes no row, so positional placement moved the top bar, the content and the footer up by one and gave the
+   footer the stretching row (a one-line footer filling the bottom third of the window). */
 .main {
     display: grid;
     grid-template-rows: auto auto minmax(0, 1fr) auto;
+    grid-template-areas: "banner" "topbar" "content" "footer";
     min-width: 0;
     height: 100%;
 }
 
 .topbar {
+    grid-area: topbar;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -166,6 +171,7 @@ a.nav-item {
 }
 
 .content {
+    grid-area: content;
     min-width: 0;
     padding: var(--space-5) var(--gutter) var(--space-8);
     overflow: auto;
@@ -173,6 +179,7 @@ a.nav-item {
 }
 
 .footer {
+    grid-area: footer;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -214,6 +221,7 @@ a.nav-item {
 /* Overlays that live outside the grid */
 
 .banner-host {
+    grid-area: banner;
     display: grid;
     gap: var(--space-2);
     padding: var(--space-3) var(--gutter) 0;

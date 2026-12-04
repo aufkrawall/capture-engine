@@ -62,6 +62,7 @@ FRONTEND_TEST_SOURCES = (
     "frontend/app/setup_model.cpp",
     "frontend/webui/webui_asset_bundle.cpp",
     "frontend/webui/webui_auth.cpp",
+    "frontend/webui/webui_auth_random.cpp",
     "frontend/webui/webui_http_parse.cpp",
     "frontend/webui/webui_http_response.cpp",
     "frontend/webui/webui_idle.cpp",

@@ -228,8 +228,15 @@ TEST(WebUiServer, StatusSessionAndAssetsAreServed) {
     EXPECT_NE(response.find("\"state\":\"live\""), std::string::npos) << response;
     EXPECT_NE(response.find("\"mode\":\"replay_buffer\""), std::string::npos) << response;
     EXPECT_NE(response.find("\"target\":null"), std::string::npos);
-    // The shipped status struct has no per-recording telemetry, and the document says so.
-    EXPECT_NE(response.find("\"telemetry\":false"), std::string::npos);
+    // A reading the runtime did not report is null, not 0: a zero would show a recording that is not running.
+    EXPECT_NE(response.find("\"bytes\":null"), std::string::npos) << response;
+    EXPECT_NE(response.find("\"freeBytes\":null"), std::string::npos) << response;
+    EXPECT_EQ(response.find("\"bytes\":0"), std::string::npos) << response;
+    fixture.runtime.status.recording.bytes = 1234;
+    fixture.runtime.status.output_free_bytes = 0;  // a full disk is a measured zero
+    response = Exchange(fixture, 23, fixture.Request("GET", "/api/v1/status", auth));
+    EXPECT_NE(response.find("\"bytes\":1234"), std::string::npos) << response;
+    EXPECT_NE(response.find("\"freeBytes\":0"), std::string::npos) << response;
 
     // An unknown path is a 404 page, and an unsafe asset name never resolves.
     response = Exchange(fixture, 24, fixture.Request("GET", "/does-not-exist", auth));

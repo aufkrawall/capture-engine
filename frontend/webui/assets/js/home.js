@@ -130,7 +130,8 @@
         const size = stat('File size');
         const bitrate = stat('Bitrate');
         const free = stat('Output free space');
-        const frames = stat('Dropped / repeated frames');
+        // Short enough for one line in a stat column: a two-line label pushed its value below the others.
+        const frames = stat('Dropped / repeated');
 
         const startStop = dom.el('button', {
             class: 'button button--primary',
@@ -157,6 +158,13 @@
             }
         }, [fill]);
 
+        // Only while the replay buffer runs: a fill level of a buffer that does not exist is noise.
+        const meterRow = dom.el('div', { class: 'meter-row', hidden: true }, [
+            dom.el('span', { class: 'stat__label', text: 'Replay buffer' }),
+            meter,
+            meterValue
+        ]);
+
         const hint = dom.el('p', { class: 'card__hint', hidden: true });
         const head = dom.el('header', { class: 'card__head' }, [
             dom.el('h2', { class: 'card__title', text: 'Recording' }),
@@ -167,11 +175,7 @@
                 state.root, recording.root, mode.root, elapsed.root, size.root, bitrate.root, free.root,
                 frames.root
             ]),
-            dom.el('div', { class: 'meter-row' }, [
-                dom.el('span', { class: 'stat__label', text: 'Replay buffer' }),
-                meter,
-                meterValue
-            ])
+            meterRow
         ]);
 
         return {
@@ -188,6 +192,7 @@
             saveReplay: saveReplay,
             fill: fill,
             meter: meter,
+            meterRow: meterRow,
             meterValue: meterValue,
             hint: hint
         };
@@ -203,16 +208,15 @@
         hero.state.set(pick(RUNTIME_LABELS, status ? status.state : null));
         hero.recording.set(pick(RECORDING_LABELS, recording.state));
         hero.mode.set(pick(MODE_LABELS, recording.mode));
-        // The shipped status struct carries no per-recording telemetry yet, and the server says so with
-        // `telemetry`. Formatting a zero nobody measured would show a recording that is not running; the em dash
-        // (what these formatters already answer for null) says "no reading" until the runtime reports one.
-        const measured = Boolean(status && status.telemetry);
-        hero.elapsed.set(measured ? fmt.duration(recording.elapsedMs) : null);
-        hero.size.set(measured ? fmt.bytes(recording.bytes) : null);
-        hero.bitrate.set(measured ? fmt.bitrate(recording.bitrateKbps) : null);
-        hero.frames.set(measured ? fmt.framePair(recording.droppedFrames, recording.repeatedFrames) : null);
+        // A reading the runtime did not measure arrives as null, and these formatters answer null with an em dash:
+        // formatting a zero nobody measured would show a recording that is not running.
+        hero.elapsed.set(fmt.duration(recording.elapsedMs));
+        hero.size.set(fmt.bytes(recording.bytes));
+        hero.bitrate.set(fmt.bitrate(recording.bitrateKbps));
+        hero.frames.set(fmt.framePair(recording.droppedFrames, recording.repeatedFrames));
         hero.free.set(fmt.bytes(output.freeBytes));
 
+        dom.show(hero.meterRow, recording.mode === 'replay_buffer');
         hero.fill.style.setProperty('--fill', (fill * 100).toFixed(1) + '%');
         hero.meter.setAttribute('aria-valuenow', String(Math.round(fill * 100)));
         dom.set(hero.meterValue, fmt.percent(recording.replayFillPermille));

@@ -4,6 +4,8 @@
 
 #include "frontend/webui/webui_json.h"
 
+#include <algorithm>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -26,6 +28,16 @@ RecordingMode ParseMode(std::string_view text) {
     if (text == "audio")
         return RecordingMode::Audio;
     return RecordingMode::None;
+}
+
+// A reading as a number, or null when the runtime did not measure it.
+template <class T>
+void WriteOptional(JsonWriter& writer, std::string_view key, const std::optional<T>& value) {
+    writer.Key(key);
+    if (value)
+        writer.Unsigned(static_cast<uint64_t>(*value));
+    else
+        writer.Null();
 }
 
 }  // namespace
@@ -59,34 +71,30 @@ std::string WebUiRouter::BuildStatusJson(int64_t now_ms) const {
     writer.String(RecordingStateName(status.recording.state));
     writer.Key("mode");
     writer.String(RecordingModeName(status.recording.mode));
-    writer.Key("elapsedMs");
-    writer.Unsigned(static_cast<uint64_t>(status.recording.elapsed_us < 0 ? 0 : status.recording.elapsed_us / 1000));
-    writer.Key("bytes");
-    writer.Unsigned(status.recording.bytes);
-    writer.Key("bitrateKbps");
-    writer.Unsigned(status.recording.bitrate_kbps);
-    writer.Key("droppedFrames");
-    writer.Unsigned(status.recording.dropped_frames);
-    writer.Key("repeatedFrames");
-    writer.Unsigned(status.recording.repeated_frames);
-    writer.Key("replayFillPermille");
-    writer.Unsigned(status.recording.replay_fill_permille);
+    // A reading the runtime did not measure is null, never 0: a zero would show a recording that is not running.
+    const RecordingSnapshot& recording = status.recording;
+    std::optional<uint64_t> elapsed_ms;
+    if (recording.elapsed_ms)
+        elapsed_ms = static_cast<uint64_t>((std::max)(int64_t{0}, *recording.elapsed_ms));
+    WriteOptional(writer, "elapsedMs", elapsed_ms);
+    WriteOptional(writer, "bytes", recording.bytes);
+    WriteOptional(writer, "bitrateKbps", recording.bitrate_kbps);
+    WriteOptional(writer, "droppedFrames", recording.dropped_frames);
+    WriteOptional(writer, "repeatedFrames", recording.repeated_frames);
+    WriteOptional(writer, "replayFillPermille", recording.replay_fill_permille);
     writer.Key("path");
-    writer.String(status.recording.path);
+    writer.String(recording.path);
     writer.EndObject();
     writer.Key("output");
     writer.BeginObject();
     writer.Key("folder");
     writer.String(status.output_folder);
-    writer.Key("freeBytes");
-    writer.Unsigned(status.output_free_bytes);
+    WriteOptional(writer, "freeBytes", status.output_free_bytes);
     writer.EndObject();
     writer.Key("finalizing");
     writer.Unsigned(status.finalizing_count);
     writer.Key("revision");
     writer.Unsigned(status.settings_revision);
-    writer.Key("telemetry");
-    writer.Bool(status.telemetry_available);
     writer.Key("target");
     TargetSnapshot target;
     if (have_runtime && runtime_.GetTarget(target)) {
