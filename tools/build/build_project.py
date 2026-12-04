@@ -674,6 +674,8 @@ def compile_project(
                 "-lpsapi",
                 "-lwinmm",
                 "-lavrt",
+                # The app hosts the loopback web UI on its own server thread (frontend/webui/webui_transport_win.cpp).
+                "-lws2_32",
                 "-lruntimeobject",
                 "-lole32",
                 "-loleaut32",

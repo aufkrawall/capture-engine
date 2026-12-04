@@ -10,7 +10,9 @@
 namespace ce::frontend::webui {
 
 bool LoadAssetBundleFromResource(AssetBundle& bundle, std::string& error) {
-    HRSRC resource = FindResourceW(nullptr, MAKEINTRESOURCEW(IDR_WEBUI_BUNDLE), RT_RCDATA);
+    // RT_RCDATA is the integer 10; mingw spells the macro narrow, and FindResourceW wants the wide form.
+    const LPCWSTR resource_type = MAKEINTRESOURCEW(10);
+    HRSRC resource = FindResourceW(nullptr, MAKEINTRESOURCEW(IDR_WEBUI_BUNDLE), resource_type);
     if (!resource) {
         error = "the web UI bundle is missing from this build";
         return false;
