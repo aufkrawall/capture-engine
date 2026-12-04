@@ -93,25 +93,52 @@ TEST(WebUiSse, FormatsEventsWithDataFields) {
 
 TEST(WebUiSse, StatusIsCoalescedToFourPerSecond) {
     RecordingHub recording;
-    ASSERT_TRUE(recording.hub.AddClient(7));
+    ASSERT_TRUE(recording.hub.AddClient(7, 0));
+    // The first frame paints the page and is never held back.
     recording.hub.Publish(SseEvent{"status", "{\"n\":1}"}, 0);
-    recording.hub.Publish(SseEvent{"status", "{\"n\":2}"}, 100);
-    recording.hub.Tick(249);
-    EXPECT_TRUE(recording.frames.empty());
-    recording.hub.Tick(250);
+    recording.hub.Tick(0);
     ASSERT_EQ(recording.frames.size(), 1u);
-    EXPECT_EQ(recording.frames[0].second, "event: status\ndata: {\"n\":2}\n\n");
+    // Two samples inside the next 250 ms become one frame carrying the latest.
+    recording.hub.Publish(SseEvent{"status", "{\"n\":2}"}, 100);
+    recording.hub.Publish(SseEvent{"status", "{\"n\":3}"}, 200);
+    recording.hub.Tick(249);
+    EXPECT_EQ(recording.frames.size(), 1u);
+    recording.hub.Tick(250);
+    ASSERT_EQ(recording.frames.size(), 2u);
+    EXPECT_EQ(recording.frames[1].second, "event: status\ndata: {\"n\":3}\n\n");
     // Nothing new: no further frame arrives just because time passed.
     recording.hub.Tick(600);
-    EXPECT_EQ(recording.frames.size(), 1u);
-    recording.hub.Publish(SseEvent{"status", "{\"n\":3}"}, 700);
-    recording.hub.Tick(1000);
     EXPECT_EQ(recording.frames.size(), 2u);
+    recording.hub.Publish(SseEvent{"status", "{\"n\":4}"}, 700);
+    recording.hub.Tick(1000);
+    EXPECT_EQ(recording.frames.size(), 3u);
+}
+
+// The server samples status at 4 Hz whether or not anything changed; a page that already shows the document gets
+// nothing, and a page that joins later still gets the current one.
+TEST(WebUiSse, AnUnchangedStatusIsNotSentAgain) {
+    RecordingHub recording;
+    ASSERT_TRUE(recording.hub.AddClient(7, 1000000));
+    recording.hub.Publish(SseEvent{"status", "{\"n\":1}"}, 1000000);
+    recording.hub.Tick(1000000);
+    ASSERT_EQ(recording.frames.size(), 1u) << "a new stream gets its first frame and no ping";
+    recording.hub.Publish(SseEvent{"status", "{\"n\":1}"}, 1000250);
+    recording.hub.Tick(1000250);
+    EXPECT_EQ(recording.frames.size(), 1u);
+    EXPECT_EQ(recording.hub.statistics().status_unchanged, 1u);
+    recording.hub.Publish(SseEvent{"status", "{\"n\":2}"}, 1000300);
+    recording.hub.Tick(1000300);
+    ASSERT_EQ(recording.frames.size(), 2u) << "an unchanged sample does not use up the window";
+    ASSERT_TRUE(recording.hub.AddClient(8, 1000400));
+    recording.hub.Publish(SseEvent{"status", "{\"n\":2}"}, 1000600);
+    recording.hub.Tick(1000600);
+    ASSERT_EQ(recording.frames.size(), 3u);
+    EXPECT_EQ(recording.frames[2].first, 8u);
 }
 
 TEST(WebUiSse, NonStatusEventsGoOutImmediately) {
     RecordingHub recording;
-    ASSERT_TRUE(recording.hub.AddClient(1));
+    ASSERT_TRUE(recording.hub.AddClient(1, 0));
     recording.hub.Publish(SseEvent{"toast", "{\"text\":\"hi\"}"}, 0);
     ASSERT_EQ(recording.frames.size(), 1u);
     EXPECT_EQ(recording.frames[0].second, "event: toast\ndata: {\"text\":\"hi\"}\n\n");
@@ -119,8 +146,8 @@ TEST(WebUiSse, NonStatusEventsGoOutImmediately) {
 
 TEST(WebUiSse, AFailedSendDropsTheClient) {
     RecordingHub recording;
-    ASSERT_TRUE(recording.hub.AddClient(1));
-    ASSERT_TRUE(recording.hub.AddClient(2));
+    ASSERT_TRUE(recording.hub.AddClient(1, 0));
+    ASSERT_TRUE(recording.hub.AddClient(2, 0));
     EXPECT_EQ(recording.hub.client_count(), 2u);
     recording.failing.push_back(1);
     recording.hub.Publish(SseEvent{"toast", "{}"}, 0);
@@ -130,7 +157,7 @@ TEST(WebUiSse, AFailedSendDropsTheClient) {
 
 TEST(WebUiSse, PingKeepsAQuietStreamOpen) {
     RecordingHub recording;
-    ASSERT_TRUE(recording.hub.AddClient(3));
+    ASSERT_TRUE(recording.hub.AddClient(3, 0));
     // A fresh stream is not pinged: the page's first status frame is its liveness signal.
     recording.hub.Tick(0);
     EXPECT_TRUE(recording.frames.empty());
@@ -145,7 +172,7 @@ TEST(WebUiSse, PingKeepsAQuietStreamOpen) {
 
 TEST(WebUiSse, RemovingAClientStopsItsFrames) {
     RecordingHub recording;
-    ASSERT_TRUE(recording.hub.AddClient(1));
+    ASSERT_TRUE(recording.hub.AddClient(1, 0));
     recording.hub.RemoveClient(1);
     EXPECT_EQ(recording.hub.client_count(), 0u);
     recording.hub.Publish(SseEvent{"toast", "{}"}, 0);

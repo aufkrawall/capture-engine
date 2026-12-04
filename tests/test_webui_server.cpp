@@ -372,6 +372,33 @@ TEST(WebUiServer, AnIdleServerClosesItselfAfterAMinute) {
     EXPECT_TRUE(logged);
 }
 
+// The status is sampled on the 250 ms grid, but a page only receives a document that differs from what it shows.
+TEST(WebUiServer, AStatusSampleThatChangedNothingIsNotSent) {
+    Fixture fixture;
+    ASSERT_TRUE(fixture.started) << fixture.errors;
+    const std::string token = fixture.server->IssueBootstrapToken(0);
+    const std::string cookie = SessionCookie(Exchange(
+        fixture, 0,
+        "GET " + fixture.prefix() + "/auth?token=" + token + " HTTP/1.1" + CRLF + "Host: " + fixture.host() + CRLF + CRLF));
+    const auto socket = fixture.transport.Connect();
+    fixture.transport.Deliver(socket, fixture.Request("GET", "/events", "Cookie: ce_sid=" + cookie + CRLF));
+    auto frames = [&] {
+        const std::string output = fixture.transport.Output(socket);
+        size_t count = 0;
+        for (size_t at = output.find("event: status"); at != std::string::npos; at = output.find("event: status", at + 1))
+            ++count;
+        return count;
+    };
+    fixture.server->RunOnce(1000, 0);
+    ASSERT_EQ(frames(), 1u);
+    fixture.server->RunOnce(1250, 0);
+    fixture.server->RunOnce(1500, 0);
+    EXPECT_EQ(frames(), 1u) << "two samples of an idle engine reached the page";
+    fixture.runtime.status.recording.state = ce::frontend::webui::RecordingState::Live;
+    fixture.server->RunOnce(1750, 0);
+    EXPECT_EQ(frames(), 2u);
+}
+
 // The idle timer ends the session under the lock the tray's link takes: from then on no link is issued for the
 // closing listener, which is what tells the controller to start a new session instead of opening a dead page.
 TEST(WebUiServer, ALinkIsRefusedOnceTheIdleTimerClosedTheSession) {

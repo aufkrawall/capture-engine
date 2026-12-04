@@ -161,7 +161,6 @@ public:
         out = target;
         return true;
     }
-    std::vector<HealthEntry> GetHealth() override { return health; }
 
     CommandResult StartRecording(RecordingMode mode) override { return Record(start_mode_result, mode); }
     CommandResult StopRecording() override { return Record(stop_result, RecordingMode::None); }
@@ -179,7 +178,6 @@ public:
     TargetSnapshot target;
     bool has_target = false;
     bool alive = true;
-    std::vector<HealthEntry> health;
     CommandResult start_mode_result{CommandOutcome::Accepted, 11, ""};
     CommandResult stop_result{CommandOutcome::Accepted, 12, ""};
     CommandResult save_replay_result{CommandOutcome::Accepted, 13, ""};

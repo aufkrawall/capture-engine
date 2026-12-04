@@ -82,6 +82,10 @@ public:
         // The per-recording telemetry of the API 2.3 plan (elapsed, bytes, bitrate, dropped frames, replay fill,
         // output free space) is not part of the shipped status struct yet; the page shows an em dash for it
         // rather than a fabricated zero, so the fields stay at 0 and the JSON marks the source as unknown.
+        const bool media = (info.helpers_ready & CE_HELPER_MEDIA) != 0;
+        out.health.clear();
+        out.health.push_back(
+            HealthEntry{"media", media, media ? "Capture services ready" : "Capture services starting"});
         return true;
     }
 
@@ -90,19 +94,6 @@ public:
         // exactly what a false result means.
         (void)out;
         return false;
-    }
-
-    std::vector<HealthEntry> GetHealth() override {
-        std::vector<HealthEntry> health;
-        if (!runtime_)
-            return health;
-        ce_status_info_t info{};
-        info.struct_size = sizeof(info);
-        if (ce_runtime_get_status(runtime_, &info) != CE_OK)
-            return health;
-        const bool media = (info.helpers_ready & CE_HELPER_MEDIA) != 0;
-        health.push_back(HealthEntry{"media", media, media ? "Capture services ready" : "Capture services starting"});
-        return health;
     }
 
     CommandResult StartRecording(RecordingMode mode) override {

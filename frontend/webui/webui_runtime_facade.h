@@ -45,6 +45,13 @@ struct TargetSnapshot {
     bool benchmark_active = false;
 };
 
+// One health entry for the Home page's setup list. `ok` false is shown with the amber dot.
+struct HealthEntry {
+    std::string id;
+    bool ok = true;
+    std::string label;
+};
+
 struct StatusSnapshot {
     int32_t runtime_state = 0;
     int32_t recording_state = 0;
@@ -61,13 +68,8 @@ struct StatusSnapshot {
     // False while the shipped status struct carries no per-recording telemetry (bytes, bitrate, dropped frames,
     // replay fill): the page then shows an em dash instead of formatting a zero nobody measured.
     bool telemetry_available = false;
-};
-
-// One health entry for the Home page's setup list. `ok` false is shown with the amber dot.
-struct HealthEntry {
-    std::string id;
-    bool ok = true;
-    std::string label;
+    // The Home page's setup list, read from the same status call as everything above so the two cannot disagree.
+    std::vector<HealthEntry> health;
 };
 
 enum class CommandOutcome {
@@ -86,13 +88,11 @@ class RuntimeFacade {
 public:
     virtual ~RuntimeFacade() = default;
 
-    // Reads the current state. A false result means the runtime handle is gone: the server then reports
-    // "stopped" and closes the page.
+    // Reads the current state, health entries included, in one runtime call. A false result means the runtime handle
+    // is gone: the server then reports "stopped".
     virtual bool GetStatus(StatusSnapshot& out) = 0;
     // The hooked target, or false when nothing is hooked (CE_E_NOT_FOUND).
     virtual bool GetTarget(TargetSnapshot& out) = 0;
-    // Entries for the Home page's setup list; may be empty.
-    virtual std::vector<HealthEntry> GetHealth() = 0;
 
     virtual CommandResult StartRecording(RecordingMode mode) = 0;
     virtual CommandResult StopRecording() = 0;

@@ -36,8 +36,9 @@ std::string SseHub::FormatPing() {
     return ": ping\n\n";
 }
 
-bool SseHub::AddClient(uint64_t client) {
+bool SseHub::AddClient(uint64_t client, int64_t now_ms) {
     Client state;
+    state.last_ping_ms = now_ms;  // the stream's first frames are its liveness signal; the ping counts from here
     coalesced_[client] = std::move(state);
     return true;
 }
@@ -79,15 +80,26 @@ void SseHub::Tick(int64_t now_ms) {
     std::vector<uint64_t> dropped;
     for (auto& entry : coalesced_) {
         Client& state = entry.second;
-        if (!state.pending_status.empty() && now_ms - state.last_status_ms >= kStatusIntervalMs) {
-            if (!SendTo(entry.first, FormatEvent("status", state.pending_status))) {
-                dropped.push_back(entry.first);
-                continue;
+        const bool window_open = !state.status_sent || now_ms - state.last_status_ms >= kStatusIntervalMs;
+        if (!state.pending_status.empty() && window_open) {
+            if (state.status_sent && state.pending_status == state.sent_status) {
+                // The page already shows this document: nothing to parse or repaint, and the window stays open so
+                // the next change goes out at once.
+                state.pending_status.clear();
+                ++statistics_.status_unchanged;
+            } else {
+                if (!SendTo(entry.first, FormatEvent("status", state.pending_status))) {
+                    dropped.push_back(entry.first);
+                    continue;
+                }
+                state.sent_status = std::move(state.pending_status);
+                state.pending_status.clear();
+                state.last_status_ms = now_ms;
+                state.status_sent = true;
             }
-            state.pending_status.clear();
-            state.last_status_ms = now_ms;
         }
-        // A ping is only needed when nothing else went out for 15 s; the stream's first frames carry the page.
+        // Every 15 s whatever else went out: the ping is cheap, and a stream that only carries unchanged status
+        // samples sends nothing else at all.
         if (now_ms - state.last_ping_ms >= kPingIntervalMs) {
             if (!SendTo(entry.first, FormatPing())) {
                 dropped.push_back(entry.first);

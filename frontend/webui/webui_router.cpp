@@ -117,8 +117,7 @@ std::string WebUiRouter::BuildStatusJson(int64_t now_ms) const {
     }
     writer.Key("health");
     writer.BeginArray();
-    const std::vector<HealthEntry> health = have_runtime ? runtime_.GetHealth() : std::vector<HealthEntry>{};
-    for (const HealthEntry& entry : health) {
+    for (const HealthEntry& entry : status.health) {
         writer.BeginObject();
         writer.Key("id");
         writer.String(entry.id);

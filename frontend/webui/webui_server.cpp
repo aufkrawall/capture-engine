@@ -598,7 +598,7 @@ void WebUiServer::UpgradeToEventStream(Connection& connection, int64_t now_ms) {
     connection.sent = 0;
     connection.stream = true;
     connection.closing = false;
-    if (!sse_.AddClient(connection.socket))
+    if (!sse_.AddClient(connection.socket, now_ms))
         return;
     peak_clients_ = (std::max)(peak_clients_, static_cast<uint64_t>(sse_.client_count()));
     Log(0, "[WebUI.SSE] client connected (" + std::to_string(sse_.client_count()) + " now)");
