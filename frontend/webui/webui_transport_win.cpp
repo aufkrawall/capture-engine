@@ -114,12 +114,14 @@ public:
         poll_fds.reserve(clients_.size() + 1);
         WSAPOLLFD listener_entry{};
         listener_entry.fd = listener_;
-        listener_entry.events = POLLRDNORM | POLLERR;
+        // WSAPoll answers WSAEINVAL for an input mask it does not accept: POLLERR/POLLHUP belong in revents,
+        // and a readable socket covers a peer that sent data and one that closed (recv then answers 0).
+        listener_entry.events = POLLRDNORM;
         poll_fds.push_back(listener_entry);
         for (WebUiSocket socket : clients_) {
             WSAPOLLFD entry{};
             entry.fd = static_cast<SOCKET>(socket);
-            entry.events = POLLRDNORM | POLLERR | POLLHUP;
+            entry.events = POLLRDNORM;
             poll_fds.push_back(entry);
         }
         const int ready = WSAPoll(poll_fds.data(), static_cast<ULONG>(poll_fds.size()), timeout_ms);
@@ -127,7 +129,7 @@ public:
             return false;
         if (ready == 0)
             return true;
-        if ((poll_fds[0].revents & (POLLRDNORM | POLLERR | POLLHUP)) != 0)
+        if ((poll_fds[0].revents & POLLRDNORM) != 0)
             readable.push_back(kWebUiListenerSocket);
         for (size_t index = 1; index < poll_fds.size(); ++index) {
             if (poll_fds[index].revents != 0)

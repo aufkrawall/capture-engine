@@ -72,6 +72,7 @@ FRONTEND_TEST_SOURCES = (
     "frontend/webui/webui_runtime_names.cpp",
     "frontend/webui/webui_server.cpp",
     "frontend/webui/webui_sse.cpp",
+    "frontend/webui/webui_transport_win.cpp",
 )
 
 # Media-role units the unit tests drive through their own interface (no capture or desktop needed).

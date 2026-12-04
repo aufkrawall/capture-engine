@@ -350,8 +350,15 @@ int FrontendMain(HINSTANCE hInstance) {
         webUiOptions.runtime = runtime.raw();
         const char* version = ce_version_string();
         webUiOptions.app_version = version ? version : "";
+        // The web UI speaks 0 = info, 1 = warning, 2 = error; the runtime log numbers them 3, 2 and 1. Passing the
+        // value straight through dropped every info line (level 0 is not a CE_LOG_* value at all).
         webUiOptions.log = [](int32_t level, const std::string& line) {
-            FrontendLogSink().Write(static_cast<cengine::LogLevel>(level), line);
+            cengine::LogLevel mapped = cengine::LogLevel::Info;
+            if (level >= 2)
+                mapped = cengine::LogLevel::Error;
+            else if (level == 1)
+                mapped = cengine::LogLevel::Warning;
+            FrontendLogSink().Write(mapped, line);
         };
         webUi = std::make_unique<ce::frontend::webui::WebUiController>(std::move(webUiOptions));
     }
