@@ -81,8 +81,6 @@ struct ApplyModePlan {
     uint32_t effectiveMode = 0;
     bool explicitReflexMode = false;
     bool externalNativeAvailable = false;
-    bool d3dReflexAvail = false;
-    bool nativeGamePacingActive = false;
 };
 
 }  // namespace ce::fps_limiter_detail

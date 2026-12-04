@@ -15,7 +15,7 @@
 // kContinue means the coordinator simply returns after this phase.
 inline ce::fps_limiter_detail::ApplyPhaseOutcome FpsLimiter::RunApplyTimerCadence(
     const ce::fps_limiter_detail::ApplyFrame& frame, const ce::fps_limiter_detail::ApplyPacingPlan& plan,
-    uint32_t effectiveMode, bool explicitReflexMode, bool strictGrid, bool useDuplicateWindow,
+    uint32_t effectiveMode, bool strictGrid, bool useDuplicateWindow,
     class ReleaseForecastScope& releaseForecastScope) {
     // The values the timer phase below still reads, under the names it reads
     // them; fps_limiter_detail/apply_phases.h carries the data.

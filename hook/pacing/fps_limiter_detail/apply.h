@@ -59,7 +59,7 @@ inline void FpsLimiter::Apply(bool allowPostPresentReflexCadence, ce::fps_limite
     // API-native hand-off; see fps_limiter_detail/apply_mode.h.
     const ce::fps_limiter_detail::ApplyModePlan mode = ResolveApplyLimiterMode(frame);
     NoteApplyModeTransition(frame, plan, mode);
-    if (TryHandOffToExternalNativePacing(frame, plan, mode) ==
+    if (TryHandOffToExternalNativePacing(plan, mode) ==
         ce::fps_limiter_detail::ApplyPhaseOutcome::kFinished) {
         return;
     }
@@ -70,6 +70,6 @@ inline void FpsLimiter::Apply(bool allowPostPresentReflexCadence, ce::fps_limite
     }
 
     // The timer phase and the release it settles; see fps_limiter_detail/apply_timer_cadence.h.
-    RunApplyTimerCadence(frame, plan, mode.effectiveMode, mode.explicitReflexMode, strictGrid,
+    RunApplyTimerCadence(frame, plan, mode.effectiveMode, strictGrid,
                          useDuplicateWindow, releaseForecastScope);
 }

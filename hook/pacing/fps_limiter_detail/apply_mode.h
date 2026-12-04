@@ -63,8 +63,6 @@ inline ce::fps_limiter_detail::ApplyModePlan FpsLimiter::ResolveApplyLimiterMode
     mode.effectiveMode = effectiveMode;
     mode.explicitReflexMode = explicitReflexMode;
     mode.externalNativeAvailable = externalNativeAvailable;
-    mode.d3dReflexAvail = d3dReflexAvail;
-    mode.nativeGamePacingActive = nativeGamePacingActive;
     return mode;
 }
 
@@ -158,7 +156,7 @@ inline void FpsLimiter::NoteApplyModeTransition(const ce::fps_limiter_detail::Ap
 // kFinished is the return the inline code made once the backend accepted the
 // target; the clear-on-failure path falls through with kContinue.
 inline ce::fps_limiter_detail::ApplyPhaseOutcome FpsLimiter::TryHandOffToExternalNativePacing(
-    const ce::fps_limiter_detail::ApplyFrame& frame, const ce::fps_limiter_detail::ApplyPacingPlan& plan,
+    const ce::fps_limiter_detail::ApplyPacingPlan& plan,
     const ce::fps_limiter_detail::ApplyModePlan& mode) {
     // =====================================================================
     // Native (Reflex) mode: delegate pacing to the driver's pipeline

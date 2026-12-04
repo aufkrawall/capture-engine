@@ -478,7 +478,7 @@ private:
                                  const ce::fps_limiter_detail::ApplyPacingPlan& plan,
                                  const ce::fps_limiter_detail::ApplyModePlan& mode);
     ce::fps_limiter_detail::ApplyPhaseOutcome TryHandOffToExternalNativePacing(
-        const ce::fps_limiter_detail::ApplyFrame& frame, const ce::fps_limiter_detail::ApplyPacingPlan& plan,
+        const ce::fps_limiter_detail::ApplyPacingPlan& plan,
         const ce::fps_limiter_detail::ApplyModePlan& mode);
     ce::fps_limiter_detail::ApplyPhaseOutcome RunApplyReflexPhase(
         const ce::fps_limiter_detail::ApplyFrame& frame, const ce::fps_limiter_detail::ApplyPacingPlan& plan,
@@ -487,7 +487,7 @@ private:
     class ReleaseForecastScope;
     ce::fps_limiter_detail::ApplyPhaseOutcome RunApplyTimerCadence(
         const ce::fps_limiter_detail::ApplyFrame& frame, const ce::fps_limiter_detail::ApplyPacingPlan& plan,
-        uint32_t effectiveMode, bool explicitReflexMode, bool strictGrid, bool useDuplicateWindow,
+        uint32_t effectiveMode, bool strictGrid, bool useDuplicateWindow,
         class ReleaseForecastScope& releaseForecastScope);
     void RecordTimerOvershoot(int64_t overshootUs);
     // Runs and disarms this thread's armed submission; its CPU time in microseconds, or -1 if none.
