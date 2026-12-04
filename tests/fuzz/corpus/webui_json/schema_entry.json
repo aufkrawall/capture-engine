@@ -1,0 +1,1 @@
+{"section":"Overlay","key":"position","type":"enum","default":"TopLeft","values":["TopLeft","TopRight"],"flags":["profile","live"],"depends_on":{"key":"Overlay.enabled","values":["true"]}}

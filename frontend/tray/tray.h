@@ -17,6 +17,8 @@ public:
         // Opens the CaptureEngine window: the left click on the icon and the default menu item both call it.
         // Without it both fall back to onOpenConfig, which is all the two-argument constructor provides.
         std::function<void()> onOpenUi;
+        // Another process asked for the window by posting the wake message. Without it the tray calls onOpenUi.
+        std::function<void()> onWake;
         std::function<void()> onOpenConfig;
         // The Replay Buffer items: start/stop the buffer, and save the buffered tail as a clip.
         std::function<void()> onToggleReplay;
@@ -62,6 +64,7 @@ private:
     UINT taskbarCreatedMessage = 0;
     // RegisterWindowMessageW(L"CaptureEngine_OpenUi"): a second launch posts this to open the page (invariant 4.3).
     UINT wakeMessage = 0;
+    ULONGLONG lastWakeMs = 0;  // two launches a moment apart must not open two tabs
     Callbacks callbacks;
 
     HICON hIconIdle = nullptr;

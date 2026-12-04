@@ -87,6 +87,30 @@ int HexValue(char character) {
     return -1;
 }
 
+// A '%' that is not followed by two hex digits. The query is not decoded here, so its escapes are checked without
+// building a string.
+bool HasBadPercentEscape(std::string_view text) {
+    for (size_t index = 0; index < text.size(); ++index) {
+        if (text[index] != '%')
+            continue;
+        if (index + 2 >= text.size())
+            return true;
+        if (HexValue(text[index + 1]) < 0 || HexValue(text[index + 2]) < 0)
+            return true;
+        index += 2;
+    }
+    return false;
+}
+
+// "%00": a NUL is never a legitimate part of a target, and the decoder would otherwise hand one to a route.
+bool HasEncodedNul(std::string_view text) {
+    for (size_t index = 0; index + 2 < text.size(); ++index) {
+        if (text[index] == '%' && text[index + 1] == '0' && text[index + 2] == '0')
+            return true;
+    }
+    return false;
+}
+
 bool HasControl(std::string_view text) {
     for (const char character : text) {
         if (IsControl(character)) {
@@ -323,10 +347,18 @@ HttpParseOutcome ParseHttpRequest(std::string_view buffer, const HttpLimits& lim
         raw_path = without_fragment.substr(0, question);
         raw_query = without_fragment.substr(question + 1);
     }
-    if (!PercentDecode(raw_path, request.path) || !PercentDecode(raw_query, request.query)) {
+    if (!PercentDecode(raw_path, request.path)) {
         return RejectedOutcome(HttpParseError::BadPercentEscape, kStatusBadRequest, available);
     }
-    // A decoded control character (NUL included) is never a real path or query byte and would poison logs.
+    // The query is kept raw: ParseQuery splits it on '&' first and decodes each pair once, because decoding the
+    // whole query here would turn an escaped '&' or '+' inside a value into a separator or a space. Its escapes are
+    // still validated here, since a malformed target is a malformed request wherever the '%' sits.
+    if (HasBadPercentEscape(raw_query) || HasEncodedNul(raw_query)) {
+        return RejectedOutcome(HttpParseError::BadPercentEscape, kStatusBadRequest, available);
+    }
+    request.query.assign(raw_query);
+    // A decoded control character (NUL included) is never a real path byte, and a raw one is never a real query
+    // byte; either would poison a log line. ParseQuery drops a pair that decodes to a control character.
     if (HasControl(request.path) || HasControl(request.query)) {
         return RejectedOutcome(HttpParseError::TargetInvalid, kStatusBadRequest, available);
     }
@@ -344,7 +376,8 @@ HttpParseOutcome ParseHttpRequest(std::string_view buffer, const HttpLimits& lim
 
     bool has_content_length = false;
     size_t declared_length = 0;
-    const HttpHeader* last_connection = nullptr;
+    bool connection_close = false;
+    bool connection_keep_alive = false;
     for (const HttpHeader& header : request.headers) {
         if (EqualsIgnoreCase(header.name, "content-length")) {
             // More than one, agreeing or not, is refused: the framing must be unambiguous.
@@ -353,7 +386,11 @@ HttpParseOutcome ParseHttpRequest(std::string_view buffer, const HttpLimits& lim
             }
             has_content_length = true;
         } else if (EqualsIgnoreCase(header.name, "connection")) {
-            last_connection = &header;  // duplicates: the last one wins
+            // Duplicates are a union, not a replacement: a request that asks to close and to keep alive both
+            // asks to close (RFC 9110 7.6.1), and taking the last value would report the wrong persistence.
+            const ConnectionPreferences preferences = ParseConnectionPreferences(header.value);
+            connection_close = connection_close || preferences.close;
+            connection_keep_alive = connection_keep_alive || preferences.keep_alive;
         }
     }
     const bool body_expected = request.method == "POST" || request.method == "PUT";
@@ -368,13 +405,10 @@ HttpParseOutcome ParseHttpRequest(std::string_view buffer, const HttpLimits& lim
     }
 
     request.keep_alive = request.version == "HTTP/1.1";
-    if (last_connection != nullptr) {
-        const ConnectionPreferences preferences = ParseConnectionPreferences(last_connection->value);
-        if (preferences.close) {
-            request.keep_alive = false;
-        } else if (preferences.keep_alive) {
-            request.keep_alive = true;
-        }
+    if (connection_close) {
+        request.keep_alive = false;
+    } else if (connection_keep_alive) {
+        request.keep_alive = true;
     }
     if (declared_length > 0) {
         request.body.assign(buffer.substr(header_end, declared_length));
@@ -475,8 +509,12 @@ std::vector<std::pair<std::string, std::string>> ParseQuery(std::string_view que
         }
         std::string key;
         std::string value;
-        // A pair this side cannot decode is dropped instead of being guessed at.
+        // A pair this side cannot decode is dropped instead of being guessed at, and so is one that decodes to a
+        // control byte: the parser only rejected the raw ones.
         if (!PercentDecode(raw_key, key, true) || !PercentDecode(raw_value, value, true)) {
+            continue;
+        }
+        if (HasControl(key) || HasControl(value)) {
             continue;
         }
         bool duplicate = false;

@@ -563,6 +563,16 @@ FUZZ_TARGET_CORPUS = {
     "fuzz_startup_imports.cpp": "startup_imports",
     "fuzz_pe_file_exports.cpp": "pe_file_exports",
     "fuzz_settings_edit.cpp": "settings_edit",
+    # The web UI's two parsers: the JSON reader (request bodies, prefs, agent frames) and the HTTP request parser.
+    "fuzz_webui_json.cpp": "webui_json",
+    "fuzz_webui_http.cpp": "webui_http",
+}
+
+# A harness that targets a frontend unit links that unit itself: the common/ tree it gets by default is the
+# runtime's, and the web UI's parsers are deliberately not part of it (llm-wiki/webui.md, invariant 1).
+FUZZ_TARGET_EXTRA_SOURCES = {
+    "fuzz_webui_json": ("frontend/webui/webui_json_read.cpp", "frontend/webui/webui_json_write.cpp"),
+    "fuzz_webui_http": ("frontend/webui/webui_http_parse.cpp", "frontend/webui/webui_http_response.cpp"),
 }
 
 # libFuzzer instrumentation must be requested manually: the clang driver rejects
@@ -652,6 +662,16 @@ def run_fuzz_targets(env, max_total_time: int) -> None:
         compile_tasks.append((base_cflags, src, obj))
         harness_objs[src] = obj
 
+    # The frontend units a harness names are compiled from the same source the product build uses.
+    extra_objs_by_harness = {}
+    for name, sources in FUZZ_TARGET_EXTRA_SOURCES.items():
+        objs = []
+        for rel_path in sources:
+            obj = os.path.join(obj_dir, os.path.splitext(rel_path)[0] + ".fuzz.o").replace("\\", "/")
+            compile_tasks.append((base_cflags, os.path.join(PROJECT_ROOT, rel_path), obj))
+            objs.append(obj)
+        extra_objs_by_harness[name] = objs
+
     # ParseBridgeMessage is intentionally owned by the controller-side plugin
     # implementation rather than the common/ tree linked into every product.
     sensor_plugin_obj = os.path.join(obj_dir, "captureengine", "sensor_plugin.fuzz.o").replace("\\", "/")
@@ -694,6 +714,7 @@ def run_fuzz_targets(env, max_total_time: int) -> None:
         name = os.path.splitext(os.path.basename(src))[0]
         exe = os.path.join(out_dir, name + ".exe")
         support_objs = [sensor_plugin_obj] if name == "fuzz_hardware_sensor_protocol" else []
+        support_objs = support_objs + extra_objs_by_harness.get(name, [])
         run_command(
             [clang_exe, obj] + support_objs + common_objs + [fuzzer_archive] + fuzz_ldflags + ["-o", exe], env=env
         )

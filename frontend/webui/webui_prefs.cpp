@@ -44,6 +44,10 @@ bool IsKnownPageId(std::string_view page) {
 
 bool ParseUiPreferences(std::string_view json, UiPreferences& out, bool& valid) {
     out = UiPreferences{};
+    return MergeUiPreferences(json, out, valid);
+}
+
+bool MergeUiPreferences(std::string_view json, UiPreferences& out, bool& valid) {
     valid = true;
     JsonValue root;
     const JsonParseResult parsed = ParseJson(json, root, JsonLimits{});
@@ -74,7 +78,7 @@ std::string SerializeUiPreferences(const UiPreferences& prefs) {
     writer.Key("lastPage");
     writer.String(prefs.last_page);
     writer.EndObject();
-    return writer.ok() ? writer.str() : std::string("{\"theme\":\"system\",\"sidebar\":\"auto\",\"lastPage\":\"home\"}");
+    return writer.complete() ? writer.str() : std::string("{\"theme\":\"system\",\"sidebar\":\"auto\",\"lastPage\":\"home\"}");
 }
 
 }  // namespace ce::frontend::webui

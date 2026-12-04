@@ -401,19 +401,17 @@ void JsonWriter::Null() {
 }
 
 void JsonWriter::RawJson(std::string_view json) {
-    if (!ok_) {
+    if (!ok_)
         return;
-    }
-    // A value that writes nothing would leave the open frame one element short, so it is misuse like any other.
-    if (json.empty()) {
+    // Verbatim is not the same as unchecked: the text has to be one complete JSON value, or the document this
+    // writer promised would be unreadable by the reader on the other side.
+    JsonValue parsed;
+    if (!ParseJson(json, parsed, JsonLimits{}).ok()) {
         Latch();
         return;
     }
     BeforeValue();
-    if (!ok_) {
-        return;
-    }
-    buffer_.append(json.data(), json.size());
+    buffer_.append(json);
     AfterValue();
 }
 

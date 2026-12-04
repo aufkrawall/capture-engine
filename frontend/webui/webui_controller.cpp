@@ -78,7 +78,7 @@ void WebUiController::PublishToast(std::string text, bool error) {
     writer.Key("kind");
     writer.String(error ? "error" : "info");
     writer.EndObject();
-    server_->PublishEvent(SseEvent{"toast", writer.ok() ? writer.str() : std::string("{}")}, WebUiNowMs());
+    server_->PublishEvent(SseEvent{"toast", writer.complete() ? writer.str() : std::string("{}")}, WebUiNowMs());
 }
 
 }  // namespace ce::frontend::webui

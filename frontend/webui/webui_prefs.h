@@ -25,6 +25,10 @@ struct UiPreferences {
 // Reads a prefs document. Unknown fields are ignored, an unsupported value falls back to the default and
 // `valid` is set to false so the caller can log it. False means the document itself was not an object.
 bool ParseUiPreferences(std::string_view json, UiPreferences& out, bool& valid);
+
+// Applies a document that may carry only the fields the page changed: an absent field keeps what `inout` already
+// holds, so two tabs cannot wipe each other's choice and a single-key PUT does not reset the rest.
+bool MergeUiPreferences(std::string_view json, UiPreferences& inout, bool& valid);
 std::string SerializeUiPreferences(const UiPreferences& prefs);
 
 // True for the page ids the navigation knows. The server refuses to store anything else.

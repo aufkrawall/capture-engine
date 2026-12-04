@@ -79,10 +79,15 @@
         ]
     };
 
+    // An attribute name that starts with "on" is an inline event handler.
+    const ON_ATTRIBUTE = /^on/i;
+
     function shape(descriptor) {
         const node = document.createElementNS(SVG_NS, descriptor.tag);
         Object.keys(descriptor).forEach(function (name) {
             if (name === 'tag') return;
+            // Attribute names here come from a literal descriptor, and an on* name is refused anyway.
+            if (ON_ATTRIBUTE.test(name)) return;
             node.setAttribute(name, String(descriptor[name]));
         });
         return node;

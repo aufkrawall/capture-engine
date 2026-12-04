@@ -20,7 +20,7 @@ bool PostWakeMessageWin32(HWND window, UINT message) {
     return PostMessageW(window, message, 0, 0) != FALSE;
 }
 
-WakeResult TryWakeRunningFrontend(const WakeNames& names, const WakeSeams& seams) noexcept {
+WakeResult TryWakeRunningFrontend(const WakeNames& names, const WakeSeams& seams, WakeIntent intent) noexcept {
     if (!seams.register_message || !seams.find_window || !seams.allow_message || !seams.post_message)
         return WakeResult::Failed;
     try {
@@ -30,6 +30,8 @@ WakeResult TryWakeRunningFrontend(const WakeNames& names, const WakeSeams& seams
         const HWND window = seams.find_window(names.windowClass);
         if (window == nullptr)
             return WakeResult::NotRunning;
+        if (intent == WakeIntent::Quiet)
+            return WakeResult::Woken;  // "it is running": exit without a runtime and without opening anything
         (void)seams.allow_message(window, message);
         return seams.post_message(window, message) ? WakeResult::Woken : WakeResult::Failed;
     } catch (...) {

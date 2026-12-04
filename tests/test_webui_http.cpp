@@ -112,7 +112,14 @@ TEST(WebUiHttpParse, SplitsAndDecodesPathAndQuery) {
     const webui::HttpRequest request = ParseComplete("GET /a%20b/c%2Fd?q=1&r=%41 HTTP/1.1\r\n\r\n");
     EXPECT_EQ(request.target, "/a%20b/c%2Fd?q=1&r=%41");
     EXPECT_EQ(request.path, "/a b/c/d");
-    EXPECT_EQ(request.query, "q=1&r=A");
+    // The query stays raw so an escaped '&' or '+' inside a value is not a separator; ParseQuery decodes a pair.
+    EXPECT_EQ(request.query, "q=1&r=%41");
+    const auto pairs = webui::ParseQuery(request.query);
+    ASSERT_EQ(pairs.size(), 2u);
+    EXPECT_EQ(pairs[0].first, "q");
+    EXPECT_EQ(pairs[0].second, "1");
+    EXPECT_EQ(pairs[1].first, "r");
+    EXPECT_EQ(pairs[1].second, "A");
 }
 
 TEST(WebUiHttpParse, DropsFragmentAndKeepsEarlierQuestionMark) {
@@ -404,7 +411,8 @@ TEST(WebUiHttpParse, RejectsNonHexPercentEscape) {
 
 TEST(WebUiHttpParse, RejectsPercentEncodedNul) {
     ExpectRejected("GET /a%00b HTTP/1.1\r\n\r\n", webui::HttpParseError::TargetInvalid, 400);
-    ExpectRejected("GET /a?b=%00 HTTP/1.1\r\n\r\n", webui::HttpParseError::TargetInvalid, 400);
+    // The query is not decoded here, so its NUL is caught as an escape instead of a control byte.
+    ExpectRejected("GET /a?b=%00 HTTP/1.1\r\n\r\n", webui::HttpParseError::BadPercentEscape, 400);
 }
 
 // ---- connection persistence ----------------------------------------------------------------------
@@ -421,10 +429,12 @@ TEST(WebUiHttpParse, Http11CloseHeaderCloses) {
     EXPECT_FALSE(ParseComplete("GET / HTTP/1.1\r\nConnection: Close\r\n\r\n").keep_alive);
 }
 
-TEST(WebUiHttpParse, DuplicateConnectionHeaderLastWins) {
+TEST(WebUiHttpParse, DuplicateConnectionHeadersAreAUnionAndCloseWins) {
+    // RFC 9110 7.6.1: the tokens are a union, so a request that asks to close anywhere is a close; keeping only the
+    // last header would report persistence the client asked to end.
     const webui::HttpRequest keep_alive_last =
         ParseComplete("GET / HTTP/1.1\r\nConnection: close\r\nConnection: keep-alive\r\n\r\n");
-    EXPECT_TRUE(keep_alive_last.keep_alive);
+    EXPECT_FALSE(keep_alive_last.keep_alive);
     const webui::HttpRequest close_last =
         ParseComplete("GET / HTTP/1.1\r\nConnection: keep-alive\r\nConnection: close\r\n\r\n");
     EXPECT_FALSE(close_last.keep_alive);

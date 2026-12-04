@@ -345,9 +345,18 @@ LRESULT CALLBACK TrayIcon::WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARA
         pThis->RestoreAfterTaskbarCreated();
         return 0;
     } else if (pThis && pThis->wakeMessage != 0 && message == pThis->wakeMessage) {
-        // Another process asked for the window: same action as a left click, and debounced by Windows itself
-        // because a posted message is only handled once per GetMessage.
-        pThis->OpenUi();
+        // Another process asked for the window. A launch during shutdown is ignored: the runtime is already gone and
+        // a page for it would only fail to load. Two launches a moment apart are one request (llm-wiki/webui.md 4.3).
+        if (pThis->shuttingDown)
+            return 0;
+        const ULONGLONG now = GetTickCount64();
+        if (now - pThis->lastWakeMs < 500)
+            return 0;
+        pThis->lastWakeMs = now;
+        if (pThis->callbacks.onWake)
+            pThis->callbacks.onWake();
+        else
+            pThis->OpenUi();
         return 0;
     } else if (message == WM_INITMENUPOPUP) {
         HWND hMenuWnd = FindWindowW(L"#32768", nullptr);

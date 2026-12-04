@@ -196,7 +196,13 @@ bool ReadUiSetting(ce_runtime_t* runtime, const char* key, bool fallback) {
     std::string text(value);
     for (char& character : text)
         character = static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
-    return text == "true" || text == "1" || text == "yes" || text == "on";
+    // The same spellings common/config/config_load_internal.h accepts, and an unknown one keeps the default there
+    // too: guessing "false" would make the app disagree with its own settings UI about the same file.
+    if (text == "true" || text == "1" || text == "yes" || text == "on")
+        return true;
+    if (text == "false" || text == "0" || text == "no" || text == "off")
+        return false;
+    return fallback;
 }
 
 }  // namespace
@@ -208,7 +214,11 @@ bool TryWakeRunningFrontendFromLaunch() {
     const ce::frontend::FrontendOptions cli = ce::frontend::ParseCommandLine(GetCommandLineW());
     if (!cli.AllowsWake())
         return false;
-    const ce::frontend::WakeResult result = ce::frontend::TryWakeRunningFrontend();
+    // --silent and --autostart say "run quietly", so they ask whether an instance is running but never request the
+    // page: waking one to open a tab would contradict the token the user (or a Run entry) passed.
+    const ce::frontend::WakeIntent intent = (cli.silentToken || cli.autostartToken) ? ce::frontend::WakeIntent::Quiet
+                                                                                  : ce::frontend::WakeIntent::Open;
+    const ce::frontend::WakeResult result = ce::frontend::TryWakeRunningFrontend({}, {}, intent);
     if (result == ce::frontend::WakeResult::Woken) {
         FrontendLogSink().Write(cengine::LogLevel::Info, "[WebUI] open requested (source: wake)");
         return true;
@@ -285,6 +295,8 @@ int FrontendMain(HINSTANCE hInstance) {
             (void)runtime.requestShutdown();
     };
     trayCallbacks.onOpenUi = [&]() { openWebUi("tray"); };
+    // A second launch posts the wake message; the source is named so the log says where the page came from.
+    trayCallbacks.onWake = [&]() { openWebUi("wake"); };
     trayCallbacks.onOpenConfig = [&]() {
         const ce::frontend::OpenResult opened = ce::frontend::OpenForDesktopUser(settingsFile);
         frontendLog.Write(opened.opened ? cengine::LogLevel::Info : cengine::LogLevel::Warning,
@@ -405,12 +417,15 @@ int FrontendMain(HINSTANCE hInstance) {
                         // ordinary launch follows [UI] open_on_launch unless it was silent (invariant 4.1).
                         runtimeReady = true;
                         const bool silentLaunch = cli.silentToken || cli.autostartToken;
-                        bool shouldOpen = openUiWhenReady || cli.OpensUiOnLaunch();
-                        if (!shouldOpen && !silentLaunch)
-                            shouldOpen = ReadUiSetting(runtime.raw(), "open_on_launch", true);
-                        if (shouldOpen && !silentLaunch) {
-                            openWebUi(openUiWhenReady ? lastOpenSource.c_str() : "launch");
+                        // An explicit click is always answered, even on a silent start: the user asked for it.
+                        if (openUiWhenReady) {
+                            openWebUi(lastOpenSource.c_str());
                             openUiWhenReady = false;
+                        } else if (!silentLaunch && (cli.OpensUiOnLaunch() || cli.AllowsWake())) {
+                            // An ordinary launch follows [UI] open_on_launch; --launch, --auto-record=, --config= and
+                            // the other excluded rows never do, because their line has its own job to do.
+                            if (cli.OpensUiOnLaunch() || ReadUiSetting(runtime.raw(), "open_on_launch", true))
+                                openWebUi("launch");
                         }
                     } else if (state == CE_RUNTIME_STOPPED || state == CE_RUNTIME_FAILED) {
                         runtimeReady = false;

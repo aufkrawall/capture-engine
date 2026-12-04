@@ -407,6 +407,14 @@ void WebUiServer::HandleGated(Connection& connection, const HttpRequest& request
         case RouteOutcome::Handled:
             break;
     }
+    // Every API answer is a per-session document that carries the CSRF token or live state: no store, and the
+    // same CSP/nosniff every other answer carries. Asset answers set their own cache rule and are left alone.
+    if (relative.path.rfind("/api/", 0) == 0 && response.GetHeader("Cache-Control").empty())
+        ApplySecurityHeaders(response, true, false);
+    // A HEAD answer is the GET headers without the body (RFC 9110 9.3.2): drop it here, where Content-Length has
+    // already been decided from it.
+    if (request.method == "HEAD")
+        response.head_only = true;
     SendResponse(connection, response);
     connection.closing = true;
 }

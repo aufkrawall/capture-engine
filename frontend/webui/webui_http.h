@@ -38,7 +38,7 @@ struct HttpRequest {
     std::string method;   // upper-case as received; the gate rejects unknown ones
     std::string target;   // the raw request target, exactly as received
     std::string path;     // `target` up to '?' or '#', percent-decoded, always starting with '/'
-    std::string query;    // text after '?', up to a '#', percent-decoded as a whole (no form decoding)
+    std::string query;    // raw text after '?', up to a '#'; ParseQuery decodes each pair exactly once
     std::string version;  // "HTTP/1.0" or "HTTP/1.1"
     std::vector<HttpHeader> headers;
     std::string body;

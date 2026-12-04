@@ -42,12 +42,14 @@
     const GRAPHICS_LABELS = Object.freeze({
         d3d8: 'Direct3D 8',
         d3d9: 'Direct3D 9',
+        d3d10: 'Direct3D 10',
         d3d11: 'Direct3D 11',
         d3d12: 'Direct3D 12',
         vulkan: 'Vulkan',
         opengl: 'OpenGL',
         ddraw: 'DirectDraw',
-        none: 'Unknown'
+        none: 'None',
+        unknown: 'Unknown'
     });
 
     const FRAME_GENERATION_LABELS = Object.freeze({

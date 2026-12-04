@@ -23,6 +23,10 @@ struct WakeNames {
     std::wstring messageName = L"CaptureEngine_OpenUi";
 };
 
+// What the launching process wants: Open asks the running instance for the page, Quiet only asks whether it is
+// there (a --silent or --autostart start must never raise a browser tab on an instance that is already running).
+enum class WakeIntent { Open, Quiet };
+
 enum class WakeResult {
     Woken,       // the message was posted and the running instance opens the UI
     NotRunning,  // no window of that class exists, so the caller starts the app itself
@@ -51,7 +55,10 @@ struct WakeSeams {
 };
 
 // Registers `names.messageName`, finds `names.windowClass`, allows the message through UIPI and posts it. Never throws:
-// every failure is a result value. The receiver's 500 ms debounce belongs to the tray, not here.
-WakeResult TryWakeRunningFrontend(const WakeNames& names = {}, const WakeSeams& seams = {}) noexcept;
+// every failure is a result value. `WakeIntent::Quiet` stops after the lookup: Woken then means "it is running", so
+// the caller exits without a second runtime and without opening anything. The receiver's 500 ms debounce belongs to
+// the tray, not here.
+WakeResult TryWakeRunningFrontend(const WakeNames& names = {}, const WakeSeams& seams = {},
+                                  WakeIntent intent = WakeIntent::Open) noexcept;
 
 }  // namespace ce::frontend

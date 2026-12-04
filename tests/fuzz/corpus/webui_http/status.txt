@@ -1,0 +1,5 @@
+GET /s/0123456789abcdef01234567/api/v1/status HTTP/1.1
+Host: 127.0.0.1:41234
+Cookie: ce_sid=abc
+Connection: close
+

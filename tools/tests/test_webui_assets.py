@@ -33,6 +33,9 @@ FORBIDDEN = {
     "javascript:": "no javascript: URL",
 }
 INLINE_HANDLER = re.compile(r"<[^>]*\son[a-z]+\s*=", re.IGNORECASE)
+# An attribute set through the DOM API must be named by a literal: `setAttribute('on' + 'click', ...)` is the same
+# inline handler spelled to slip past a text scan, so a computed name is refused outright.
+COMPUTED_ATTRIBUTE = re.compile(r"setAttribute\s*\(\s*[^'\"\s)]", re.IGNORECASE)
 EXTERNAL_URL = re.compile(r"""(?:src|href)\s*=\s*["']?(?:https?:)?//""", re.IGNORECASE)
 CSS_EXTERNAL = re.compile(r"url\(\s*['\"]?(?:https?:)?//", re.IGNORECASE)
 SCRIPT_TAG = re.compile(r"<script\b([^>]*)>", re.IGNORECASE)
@@ -50,6 +53,27 @@ def asset_files() -> list[str]:
         for name in sorted(files):
             collected.append(os.path.join(current, name))
     return sorted(collected)
+
+
+def parse_bundle(blob: bytes) -> dict:
+    """Name -> (content type, bytes), mirroring frontend/webui/webui_asset_bundle.cpp."""
+    import struct
+
+    assert blob[:6] == b"CEWA1\n", "the bundle magic is wrong"
+    offset = 6
+    (count,) = struct.unpack_from("<I", blob, offset)
+    offset += 4
+    entries: dict = {}
+    for _ in range(count):
+        fields = []
+        for _field in range(4):
+            (length,) = struct.unpack_from("<I", blob, offset)
+            offset += 4
+            fields.append(blob[offset : offset + length])
+            offset += length
+        name, kind, _etag, data = fields
+        entries[name.decode("utf-8")] = (kind.decode("utf-8"), data)
+    return entries
 
 
 def read(path: str) -> str:
@@ -83,6 +107,36 @@ class WebUiAssetTest(unittest.TestCase):
             if not path.endswith(".html"):
                 continue
             self.assertIsNone(INLINE_HANDLER.search(read(path)), f"{relative(path)}: inline event handler")
+
+    def test_attributes_are_set_from_literals(self) -> None:
+        for path in self.files:
+            if not path.endswith(".js"):
+                continue
+            text = read(path)
+            if COMPUTED_ATTRIBUTE.search(text):
+                # A computed name is allowed only where the file refuses an on* name at run time.
+                self.assertIn("ON_ATTRIBUTE", text,
+                              f"{relative(path)}: setAttribute with a computed name needs an on* name guard")
+
+    def test_every_reference_resolves_inside_the_bundle(self) -> None:
+        # The bundle only carries content-hashed names, so a reference the packer missed (a script naming the
+        # worker in a string, say) would 404 in the browser while every other test stayed green.
+        sys.path.insert(0, os.path.join(ROOT, "tools", "build"))
+        try:
+            import pack_webui_assets
+        finally:
+            sys.path.pop(0)
+        blob, _manifest = pack_webui_assets.build_bundle(ROOT)
+        entries = parse_bundle(blob)
+        names = set(entries)
+        for name, (_kind, data) in entries.items():
+            if not name.endswith((".js", ".html")):
+                continue
+            text = data.decode("utf-8", errors="replace")
+            for reference in QUOTED_ASSET.findall(text) + REFERENCE.findall(text):
+                if reference.startswith(("#", "data:", "blob:", "/")) or "://" in reference:
+                    continue  # a fragment or an inline resource, not a bundle entry
+                self.assertIn(reference, names, f"{name} references {reference}, which the bundle does not carry")
 
     def test_no_external_origins(self) -> None:
         for path in self.files:

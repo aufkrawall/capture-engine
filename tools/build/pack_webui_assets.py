@@ -49,6 +49,9 @@ CONTENT_TYPES = {
 # ``href="styles/x.css"`` and ``src="js/y.js"``: the only two forms the shell uses, deliberately, because a
 # general URL rewrite is a bug factory and the assets are ours.
 REFERENCE = re.compile(r'(?P<attr>\b(?:href|src)=")(?P<path>[A-Za-z0-9._/-]+\.(?:css|js|svg|png|ico))(?=")')
+# A script naming another asset in a string literal (``const WORKER_PATH = 'js/sse_worker.js'``), which has to be
+# rewritten too: the bundle only carries the content-hashed name, so an unrewritten path is a 404 in the browser.
+QUOTED_ASSET = re.compile(r"""(?P<quote>['"])(?P<path>[A-Za-z0-9._/-]+\.(?:css|js|svg|png|ico))(?P=quote)""")
 
 
 def project_root() -> str:
@@ -93,15 +96,41 @@ def build_bundle(root: str) -> tuple[bytes, list[tuple[str, str, str, int]]]:
 
     hashed: dict[str, str] = {name: hashed_name(name, data) for name, data in contents.items()}
 
-    index = contents.get("index.html")
-    if index is not None:
-        def rewrite(match: re.Match[str]) -> str:
-            target = match.group("path")
+    def rewrite_references(text: str, owner: str, pattern: re.Pattern[str], group: str) -> str:
+        def replace(match: re.Match[str]) -> str:
+            target = match.group(group)
+            if target in hashed.values():
+                return match.group(0)  # already rewritten by an earlier pass of this run
             replacement = hashed.get(target)
             if replacement is None:
-                raise ValueError(f"index.html references {target}, which is not part of the bundle")
-            return match.group("attr") + replacement
-        contents["index.html"] = REFERENCE.sub(rewrite, index.decode("utf-8")).encode("utf-8")
+                # A reference to a file the bundle does not carry would be a 404 in the browser, so the packer
+                # refuses to build one instead of shipping it.
+                raise ValueError(f"{owner} references {target}, which is not part of the bundle")
+            return match.group(0).replace(target, replacement)
+
+        return pattern.sub(replace, text)
+
+    # A script may name another script in a string (api.js hands the worker path to SharedWorker), so the quoted
+    # form is rewritten as well. The referenced file is a leaf, so rewriting it moves no other name; the loop runs
+    # until the names stop moving, so a future chain of references cannot leave a stale hash behind.
+    for _ in range(4):
+        changed = False
+        for name in sorted(contents):
+            if not name.endswith(".js"):
+                continue
+            text = contents[name].decode("utf-8")
+            updated = rewrite_references(text, name, QUOTED_ASSET, "path")
+            if updated != text:
+                contents[name] = updated.encode("utf-8")
+                hashed[name] = hashed_name(name, contents[name])
+                changed = True
+        if not changed:
+            break
+
+    index = contents.get("index.html")
+    if index is not None:
+        rewritten = rewrite_references(index.decode("utf-8"), "index.html", REFERENCE, "path")
+        contents["index.html"] = rewritten.encode("utf-8")
         hashed["index.html"] = "index.html"
 
     entries: list[tuple[str, str, str, bytes]] = []

@@ -15,6 +15,8 @@
     'use strict';
 
     const DASH = '\u2014';
+// An attribute name that starts with "on" is an inline event handler.
+const ON_ATTRIBUTE = /^on/i;
 
     // Builds one element. `options` accepts `class`, `text`, `attrs` (attribute name to value, where `true`
     // and `''` both mean an empty attribute), `hidden`, and `on` (event name to handler).
@@ -26,6 +28,9 @@
         if (spec.hidden) node.hidden = true;
         if (spec.attrs) {
             Object.keys(spec.attrs).forEach(function (name) {
+                // The one place an attribute name is not written out literally, so the one place it is checked:
+                // an on* name would be an inline handler, whatever the value.
+                if (ON_ATTRIBUTE.test(name)) return;
                 const value = spec.attrs[name];
                 if (value === false || value === null || value === undefined) return;
                 node.setAttribute(name, value === true ? '' : String(value));

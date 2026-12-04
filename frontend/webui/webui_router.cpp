@@ -14,7 +14,7 @@ namespace {
 void WriteJson(HttpResponse& out, const JsonWriter& writer) {
     // The caller owns `status`: an error document must keep the status it was written for.
     out.SetHeader("Content-Type", "application/json; charset=utf-8");
-    out.body = writer.ok() ? writer.str() : std::string("{\"error\":\"internal\",\"message\":\"The server could not "
+    out.body = writer.complete() ? writer.str() : std::string("{\"error\":\"internal\",\"message\":\"The server could not "
                                                         "build the answer.\"}");
 }
 
@@ -128,7 +128,7 @@ std::string WebUiRouter::BuildStatusJson(int64_t now_ms) const {
     }
     writer.EndArray();
     writer.EndObject();
-    return writer.ok() ? writer.str() : std::string("{\"state\":\"failed\"}");
+    return writer.complete() ? writer.str() : std::string("{\"state\":\"failed\"}");
 }
 
 std::string WebUiRouter::BuildTargetJson(int64_t now_ms) const {
@@ -164,7 +164,7 @@ std::string WebUiRouter::BuildTargetJson(int64_t now_ms) const {
         writer.Null();
     }
     writer.EndObject();
-    return writer.ok() ? writer.str() : std::string("{\"target\":null}");
+    return writer.complete() ? writer.str() : std::string("{\"target\":null}");
 }
 
 void WebUiRouter::ServeAsset(std::string_view path, bool immutable, HttpResponse& out) const {
@@ -271,9 +271,13 @@ RouteOutcome WebUiRouter::HandlePreferences(const HttpRequest& request, HttpResp
         WriteError(out, 405, "method_not_allowed", "This address only answers GET and PUT.");
         return RouteOutcome::Handled;
     }
+    // Merge, do not replace: the page sends only the keys it changed, and a second tab must not wipe the first
+    // tab's sidebar or page just because it toggled the theme.
     UiPreferences prefs;
+    if (!preferences_.Load(prefs))
+        prefs = UiPreferences{};
     bool valid = true;
-    if (!ParseUiPreferences(request.body, prefs, valid)) {
+    if (!MergeUiPreferences(request.body, prefs, valid)) {
         WriteError(out, 400, "invalid_prefs", "Those settings could not be read.");
         return RouteOutcome::Handled;
     }

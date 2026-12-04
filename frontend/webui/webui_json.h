@@ -110,10 +110,14 @@ public:
     void Double(double value);  // non-finite values are written as null
     void Bool(bool value);
     void Null();
-    // Copies raw text verbatim, for a nested document this writer did not produce.
+    // Copies raw text, for a nested document this writer did not produce. It must parse as exactly one JSON
+    // value, so a caller cannot smuggle a broken document past the writer's own guarantees.
     void RawJson(std::string_view json);
 
     bool ok() const { return ok_; }
+    // True only when the document is finished: every Begin has an End. A caller must gate on this before it
+    // sends `str()` anywhere, because an unclosed container is the one mistake the latch cannot see.
+    bool complete() const { return ok_ && stack_.empty() && root_written_; }
     bool in_object() const { return !stack_.empty() && stack_.back().slot == Slot::Object; }
     size_t depth() const { return stack_.size(); }
     const std::string& str() const { return buffer_; }
