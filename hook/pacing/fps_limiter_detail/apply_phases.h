@@ -73,4 +73,16 @@ struct ApplyPacingPlan {
     int renderCadenceScale = 1;
 };
 
+// The limiter mode one Apply() call resolved: the AUTO chain's decision, whether
+// the user asked for Reflex by name, and whether an API-native backend can serve
+// that mode here. Scalars only, like the two above, so no phase can rewrite a
+// decision another phase already reads.
+struct ApplyModePlan {
+    uint32_t effectiveMode = 0;
+    bool explicitReflexMode = false;
+    bool externalNativeAvailable = false;
+    bool d3dReflexAvail = false;
+    bool nativeGamePacingActive = false;
+};
+
 }  // namespace ce::fps_limiter_detail

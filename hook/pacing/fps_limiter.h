@@ -228,14 +228,9 @@ public:
     // callback owns a fresh cadence slot. Used when the pacing boundary itself
     // moves (Vulkan moves limiter work between vkQueuePresentKHR and
     // vkAcquireNextImageKHR when async present is detected) and on IPC/session
-    // resets; configuration-driven transitions reset inside Apply().
-    void ResetOutputGroupAdmission() {
-        std::lock_guard<std::mutex> admissionLock(admissionMutex_);
-        if (groupAdmission_.Reset()) {
-            groupAdmissionResetCount_.fetch_add(1, std::memory_order_relaxed);
-        }
-        interposerGroups_.Reset();
-    }
+    // resets; configuration-driven transitions reset inside Apply(). Defined in
+    // fps_limiter_detail/apply_admission.h, which owns the same state.
+    void ResetOutputGroupAdmission();
     // Returns true when the limiter is actively pacing frames (capture_sync or general).
     // Used by Present hooks to disable vsync (SyncInterval=0) so that the limiter
     // has full control over frame pacing — vsync's vblank wait absorbs our delay otherwise.
@@ -466,7 +461,8 @@ public:
 private:
     // The phases of Apply() are ordered in fps_limiter_detail/apply.h and each
     // phase's state lives in its own apply_*.h (apply_prepare.h,
-    // apply_admission.h); the values they hand over are apply_phases.h.
+    // apply_admission.h, apply_mode.h, apply_reflex.h); the values they hand
+    // over are apply_phases.h.
     bool PrepareApplyFrame(ce::fps_limiter_policy::PresentSite site, bool allowPostPresentReflexCadence,
                            ce::fps_limiter_detail::ApplyFrame& frame);
     ce::fps_limiter_detail::ApplyPhaseOutcome ApplyInactivePhase(const ce::fps_limiter_detail::ApplyFrame& frame);
@@ -479,6 +475,16 @@ private:
     ce::fps_limiter_detail::ApplyPhaseOutcome ApplyDuplicatePresentSkip(
         const ce::fps_limiter_detail::ApplyFrame& frame, bool useDuplicateWindow);
     void RecheckNativePacingApis();
+    ce::fps_limiter_detail::ApplyModePlan ResolveApplyLimiterMode(const ce::fps_limiter_detail::ApplyFrame& frame);
+    void NoteApplyModeTransition(const ce::fps_limiter_detail::ApplyFrame& frame,
+                                 const ce::fps_limiter_detail::ApplyPacingPlan& plan,
+                                 const ce::fps_limiter_detail::ApplyModePlan& mode);
+    ce::fps_limiter_detail::ApplyPhaseOutcome TryHandOffToExternalNativePacing(
+        const ce::fps_limiter_detail::ApplyFrame& frame, const ce::fps_limiter_detail::ApplyPacingPlan& plan,
+        const ce::fps_limiter_detail::ApplyModePlan& mode);
+    ce::fps_limiter_detail::ApplyPhaseOutcome RunApplyReflexPhase(
+        const ce::fps_limiter_detail::ApplyFrame& frame, const ce::fps_limiter_detail::ApplyPacingPlan& plan,
+        const ce::fps_limiter_detail::ApplyModePlan& mode);
     void RecordTimerOvershoot(int64_t overshootUs);
     // Runs and disarms this thread's armed submission; its CPU time in microseconds, or -1 if none.
     int64_t RunPreWaitSubmission();
@@ -778,6 +784,8 @@ inline thread_local bool t_FpsLimiterPassedApplyPending = false;
 #include "hook/pacing/fps_limiter_detail/reflex_warmup.h"
 #include "hook/pacing/fps_limiter_detail/apply_prepare.h"
 #include "hook/pacing/fps_limiter_detail/apply_admission.h"
+#include "hook/pacing/fps_limiter_detail/apply_mode.h"
+#include "hook/pacing/fps_limiter_detail/apply_reflex.h"
 #include "hook/pacing/fps_limiter_detail/apply.h"
 #include "hook/pacing/fps_limiter_detail/lifecycle.h"
 

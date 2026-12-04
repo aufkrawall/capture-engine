@@ -104,6 +104,16 @@ inline ce::fps_limiter_detail::ApplyPhaseOutcome FpsLimiter::AdmitApplyOutputGro
     return ce::fps_limiter_detail::ApplyPhaseOutcome::kContinue;
 }
 
+// Discards the pending output-group ordinal the classification above handed
+// out, outside Apply(); the class body documents when the boundary moves.
+inline void FpsLimiter::ResetOutputGroupAdmission() {
+    std::lock_guard<std::mutex> admissionLock(admissionMutex_);
+    if (groupAdmission_.Reset()) {
+        groupAdmissionResetCount_.fetch_add(1, std::memory_order_relaxed);
+    }
+    interposerGroups_.Reset();
+}
+
 // Takes the cadence lock the way this site's contract requires - blocking when
 // the grid has to serialize every entry, non-blocking otherwise - and reports
 // whether this callback owns a cadence slot at all. False is the non-strict
