@@ -12,6 +12,7 @@
 // The clock, the transport and the random source are injected. That is what makes the idle shutdown, the
 // header deadline, every gate rejection and the event coalescing unit testable without a socket or a sleep.
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -126,9 +127,10 @@ private:
     int64_t last_status_publish_ms_ = 0;
     uint64_t requests_served_ = 0;
     uint64_t peak_clients_ = 0;
-    uint64_t next_client_id_ = 1;
-    bool running_ = false;
-    bool stop_requested_ = false;
+    // Written from the tray thread (Stop) and read from the loop thread, so neither is a plain bool.
+    std::atomic<uint64_t> next_client_id_{1};
+    std::atomic<bool> running_{false};
+    std::atomic<bool> stop_requested_{false};
     std::unique_ptr<class WebUiServerThread> thread_;
 };
 

@@ -90,7 +90,8 @@ std::string BootstrapTokens::Issue(const RandomBytes& random, int64_t now_ms) {
         return {};
     const std::string token = ToHex(bytes, sizeof(bytes));
     std::fill(std::begin(bytes), std::end(bytes), uint8_t{0});
-    PruneExpired(now_ms);
+    std::lock_guard<std::mutex> lock(mutex_);
+    PruneExpiredLocked(now_ms);
     while (entries_.size() >= max_pending_)
         entries_.erase(entries_.begin());
     entries_.push_back(Entry{token, now_ms});
@@ -100,8 +101,9 @@ std::string BootstrapTokens::Issue(const RandomBytes& random, int64_t now_ms) {
 BootstrapTokens::ConsumeResult BootstrapTokens::Consume(std::string_view token, int64_t now_ms) {
     if (token.empty())
         return ConsumeResult::Unknown;
-    // No PruneExpired() first: an expired token must answer Expired (the page says "this link has expired"),
-    // which is more useful than the Unknown a prune would leave behind. PruneExpired belongs to the poll tick.
+    // No prune first: an expired token must answer Expired (the page says "this link has expired"), which is more
+    // useful than the Unknown a prune would leave behind. PruneExpiredLocked belongs to the poll tick.
+    std::lock_guard<std::mutex> lock(mutex_);
     for (auto it = entries_.begin(); it != entries_.end(); ++it) {
         if (!ConstantTimeEquals(it->token, token))
             continue;
@@ -117,6 +119,7 @@ BootstrapTokens::ConsumeResult BootstrapTokens::Consume(std::string_view token, 
 }
 
 bool BootstrapTokens::HasPending(int64_t now_ms) const {
+    std::lock_guard<std::mutex> lock(mutex_);
     for (const Entry& entry : entries_) {
         const int64_t age = now_ms - entry.issued_ms;
         if (age >= 0 && age <= ttl_ms_)
@@ -125,7 +128,18 @@ bool BootstrapTokens::HasPending(int64_t now_ms) const {
     return false;
 }
 
+size_t BootstrapTokens::pending() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return entries_.size();
+}
+
 void BootstrapTokens::PruneExpired(int64_t now_ms) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    PruneExpiredLocked(now_ms);
+}
+
+// The caller already holds mutex_: Issue and PruneExpired both need the same sweep.
+void BootstrapTokens::PruneExpiredLocked(int64_t now_ms) {
     entries_.erase(std::remove_if(entries_.begin(), entries_.end(),
                                   [&](const Entry& entry) {
                                       const int64_t age = now_ms - entry.issued_ms;

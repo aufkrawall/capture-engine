@@ -83,6 +83,9 @@ struct Fixture {
     bool started = false;
 };
 
+// The line terminator as a value, so a test string can stay readable.
+const std::string CRLF = "\r\n";
+
 std::string Exchange(Fixture& fixture, int64_t now_ms, const std::string& request) {
     const auto socket = fixture.transport.Connect();
     fixture.transport.Deliver(socket, request);
@@ -294,6 +297,55 @@ TEST(WebUiServer, ARequestForAnotherSessionPrefixIsNotFound) {
         Exchange(fixture, 10, "GET /s/000000000000000000000000/api/v1/status HTTP/1.1\r\nHost: " + fixture.host() +
                                   "\r\n\r\n");
     EXPECT_NE(response.find("404"), std::string::npos) << response;
+}
+
+TEST(WebUiServer, ASocketThatNeverSendsIsReclaimedByTheHeaderDeadline) {
+    Fixture fixture;
+    ASSERT_TRUE(fixture.started) << fixture.errors;
+    fixture.server->IssueBootstrapToken(0);
+    // Connected and silent: the poll never reports such a socket, so only the deadline can free its slot.
+    const auto socket = fixture.transport.Connect();
+    fixture.server->RunOnce(0, 0);
+    EXPECT_TRUE(fixture.transport.IsOpen(socket));
+    fixture.server->RunOnce(5000, 0);
+    EXPECT_TRUE(fixture.transport.IsOpen(socket));
+    fixture.server->RunOnce(10001, 0);
+    EXPECT_FALSE(fixture.transport.IsOpen(socket));
+    EXPECT_NE(fixture.transport.Output(socket).find("408"), std::string::npos);
+}
+
+TEST(WebUiServer, AFailedSendDropsTheConnection) {
+    Fixture fixture;
+    ASSERT_TRUE(fixture.started) << fixture.errors;
+    const auto socket = fixture.transport.Connect();
+    fixture.transport.failing_sockets.insert(socket);
+    fixture.transport.Deliver(socket, "GET " + fixture.prefix() + "/api/v1/status HTTP/1.1" + CRLF + "Host: " +
+                                          fixture.host() + CRLF + CRLF);
+    fixture.server->RunOnce(10, 0);
+    EXPECT_FALSE(fixture.transport.IsOpen(socket));
+}
+
+TEST(WebUiServer, ARestartedServerDoesNotKeepTheOldHubClients) {
+    Fixture fixture;
+    ASSERT_TRUE(fixture.started) << fixture.errors;
+    const std::string token = fixture.server->IssueBootstrapToken(0);
+    const std::string cookie = SessionCookie(Exchange(
+        fixture, 0,
+        "GET " + fixture.prefix() + "/auth?token=" + token + " HTTP/1.1" + CRLF + "Host: " + fixture.host() + CRLF + CRLF));
+    ASSERT_FALSE(cookie.empty());
+    const auto socket = fixture.transport.Connect();
+    fixture.transport.Deliver(socket, fixture.Request("GET", "/events", "Cookie: ce_sid=" + cookie + CRLF));
+    fixture.server->RunOnce(1000, 0);
+    ASSERT_EQ(fixture.server->sse_statistics().clients_dropped, 0u);
+    fixture.server->Stop();
+    EXPECT_FALSE(fixture.server->running());
+    // The explicit stop ends the session without waiting for the idle timer, so the phase is no longer Active.
+    EXPECT_NE(fixture.server->phase(), WebUiPhase::Active);
+    std::string error;
+    EXPECT_TRUE(fixture.server->Start(error)) << error;
+    fixture.server->RunOnce(2000, 0);
+    // A fresh session has no clients, so the idle rule counts down instead of believing in the old tab.
+    EXPECT_EQ(fixture.server->phase(), WebUiPhase::IdleCountdown);
 }
 
 TEST(WebUiServer, AMalformedRequestIsRejectedWithItsStatus) {

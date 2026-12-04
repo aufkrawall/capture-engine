@@ -11,6 +11,7 @@
 
 #include <cstdint>
 #include <map>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -70,6 +71,10 @@ public:
         auto it = peers.find(socket);
         if (it == peers.end())
             return -1;
+        if (failing_sockets.count(socket) != 0)
+            return -1;  // the peer is gone: the server must drop the connection
+        if (blocked_sockets.count(socket) != 0)
+            return 0;  // the peer stopped reading
         it->second.out.append(data, length);
         return static_cast<int>(length);
     }
@@ -107,6 +112,8 @@ public:
     uint16_t bound_port = 41234;
     bool listening = false;
     std::map<WebUiSocket, std::string> finished;
+    std::set<WebUiSocket> failing_sockets;
+    std::set<WebUiSocket> blocked_sockets;
 
 private:
     struct Peer {

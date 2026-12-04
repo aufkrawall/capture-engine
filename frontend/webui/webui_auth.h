@@ -19,6 +19,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -70,7 +71,7 @@ public:
 
     // True while at least one unexpired, unconsumed token exists: the idle timer stays disarmed.
     bool HasPending(int64_t now_ms) const;
-    size_t pending() const { return entries_.size(); }
+    size_t pending() const;
     // Drops expired entries; call once per poll tick so `pending()` stays truthful.
     void PruneExpired(int64_t now_ms);
 
@@ -79,9 +80,15 @@ private:
         std::string token;
         int64_t issued_ms = 0;
     };
+    // The sweep both Issue and PruneExpired need; the caller holds mutex_.
+    void PruneExpiredLocked(int64_t now_ms);
+
     size_t max_pending_;
     int64_t ttl_ms_;
-    std::vector<Entry> entries_;  // oldest first
+    // The tray issues a token on its own thread while the server loop prunes, tests and consumes on its own: the
+    // table is the one place both touch, so it carries its own lock rather than assuming a caller order.
+    mutable std::mutex mutex_;
+    std::vector<Entry> entries_;  // oldest first, guarded by mutex_
 };
 
 // Cookie helpers. `ParseCookieValue` accepts the RFC 6265 `a=b; c=d` form and returns the value of `name`.

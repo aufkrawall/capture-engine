@@ -18,6 +18,9 @@ namespace {
 // reject anything that is not a request long before this.
 constexpr size_t kReadChunk = 8192;
 constexpr size_t kMaxBufferedBytes = 192 * 1024;
+// What a client that stopped reading may leave queued before it is dropped. A status frame is well under 2 KiB
+// and four go out per second, so this holds minutes of frames for a slow reader and nothing for a dead one.
+constexpr size_t kMaxPendingOutBytes = 256 * 1024;
 
 int64_t SteadyNowMs() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
@@ -94,14 +97,20 @@ bool WebUiServer::Start(std::string& error) {
     port_ = port;
     running_ = true;
     stop_requested_ = false;
+    sse_ = ::ce::frontend::webui::SseHub();
     idle_ = IdleStateMachine(config_.idle_timeout_ms);
     Log(0, "[WebUI] listening on 127.0.0.1:" + std::to_string(port_));
     return true;
 }
 
 void WebUiServer::RunLoop() {
-    if (!running_ || thread_)
+    if (!running_)
         return;
+    if (thread_) {
+        thread_->join();  // a finished loop thread is replaced, not reused
+        thread_.reset();
+    }
+    stop_requested_ = false;
     thread_ = std::make_unique<WebUiServerThread>(std::thread(&WebUiServer::LoopThread, this));
 }
 
@@ -116,6 +125,8 @@ void WebUiServer::Stop() {
     for (auto& entry : connections_)
         transport_.Close(entry.first);
     connections_.clear();
+    // Sockets are closed here rather than through CloseConnection, so the hub is cleared as a whole.
+    sse_ = ::ce::frontend::webui::SseHub();
     transport_.StopListening();
     if (running_) {
         Log(0, "[WebUI] server stopped");
@@ -174,12 +185,15 @@ void WebUiServer::RunOnce(int64_t now_ms, int poll_timeout_ms) {
         last_status_publish_ms_ = now_ms;
         PublishEvent(SseEvent{"status", router_.BuildStatusJson(now_ms)}, now_ms);
     }
-    // A request that never completes its headers is answered and dropped, so a half-open socket cannot hold
-    // a slot forever.
+    // A connection that never completed a request is answered and dropped, so a socket that is opened and then
+    // left silent cannot hold one of the 32 slots: the poll only reports a socket with bytes, so a socket that
+    // never sends one is never read and only this deadline can reclaim it.
     std::vector<WebUiSocket> expired;
     for (const auto& entry : connections_) {
         const Connection& connection = entry.second;
-        if (!connection.stream && !connection.in.empty() && now_ms - connection.accepted_ms > config_.header_deadline_ms)
+        if (connection.stream || connection.closing)
+            continue;
+        if (now_ms - connection.accepted_ms > config_.header_deadline_ms)
             expired.push_back(entry.first);
     }
     for (WebUiSocket socket : expired) {
@@ -191,6 +205,9 @@ void WebUiServer::RunOnce(int64_t now_ms, int poll_timeout_ms) {
         response.close_after = true;
         SendResponse(*connection, response);
         connection->closing = true;
+        // Nothing more is expected on this socket, and keeping the half request would answer it again on the
+        // next tick if the flush could not complete.
+        connection->in.clear();
     }
     FlushWrites();
 }
@@ -413,6 +430,8 @@ void WebUiServer::UpgradeToEventStream(Connection& connection, int64_t now_ms) {
         Connection* target = FindConnection(static_cast<WebUiSocket>(client));
         if (!target)
             return false;
+        if (target->out.size() - target->sent + bytes.size() > kMaxPendingOutBytes)
+            return false;  // the tab stopped reading: drop it instead of buffering for it forever
         target->out.append(bytes);
         return true;
     });
@@ -431,11 +450,16 @@ void WebUiServer::FlushWrites() {
     std::vector<WebUiSocket> finished;
     for (auto& entry : connections_) {
         Connection& connection = entry.second;
+        bool failed = false;
         while (connection.sent < connection.out.size()) {
             const int written = transport_.Send(connection.socket, connection.out.data() + connection.sent,
                                                 connection.out.size() - connection.sent);
-            if (written <= 0)
+            if (written < 0) {
+                failed = true;  // the transport closed it: the connection and its hub entry go with it
                 break;
+            }
+            if (written == 0)
+                break;  // would block; the next tick retries
             connection.sent += static_cast<size_t>(written);
         }
         if (connection.sent >= connection.out.size()) {
@@ -444,6 +468,11 @@ void WebUiServer::FlushWrites() {
             if (connection.closing)
                 finished.push_back(entry.first);
         }
+        // A page that stopped reading must not let the 4 Hz status stream grow without bound.
+        if (!failed && connection.out.size() - connection.sent > kMaxPendingOutBytes)
+            failed = true;
+        if (failed)
+            finished.push_back(entry.first);
     }
     for (WebUiSocket socket : finished)
         CloseConnection(socket);
@@ -500,6 +529,9 @@ void WebUiServer::Shutdown(int64_t now_ms) {
     for (auto& entry : connections_)
         transport_.Close(entry.first);
     connections_.clear();
+    // The hub holds socket numbers that winsock may hand out again; a restarted server must not write a page's
+    // frames to a stranger, and the idle rule must not stay Active because of a client that no longer exists.
+    sse_ = ::ce::frontend::webui::SseHub();
     transport_.StopListening();
     running_ = false;
     stop_requested_ = true;
