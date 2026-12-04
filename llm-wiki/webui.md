@@ -1,8 +1,8 @@
 # Web UI (loopback page)
 
 Status: in progress. Slice 1A of `llm-wiki/webui-plan.md` is being built in commit order; the sections below
-describe what exists in the tree and mark what does not. Last verified: 2026-12-04 against the sources named
-here; every anchor was re-checked while writing this page.
+describe what exists in the tree and mark what does not. Last verified: 2026-12-04 (after the review fixes
+`fix(webui): sleep until the next deadline ...` and the four around it) against the sources named here.
 
 ## What it is
 
@@ -30,9 +30,9 @@ preference, which is not a user-path action in the sense of invariant 4.
 | `frontend/webui/webui_auth.cpp` | per-launch secrets, single-use bootstrap tokens (300 s, four pending), constant-time compare, cookie build/parse |
 | `frontend/webui/webui_request_gate.cpp` | socket-free Host / Origin / cookie / CSRF decision with one stable reason per path |
 | `frontend/webui/webui_idle.cpp` | PendingAuth → Active → IdleCountdown → Closed over an injected clock |
-| `frontend/webui/webui_sse.cpp` | status coalescing to 4 Hz, 15 s ping, drop on a failed send |
-| `frontend/webui/webui_server.cpp` | poll loop, 32-connection cap, 10 s header deadline, bootstrap route, gate wiring, SSE upgrade, idle shutdown |
-| `frontend/webui/webui_transport_win.cpp` | the only winsock user: non-blocking listener on 127.0.0.1 with `SO_EXCLUSIVEADDRUSE`, ephemeral port |
+| `frontend/webui/webui_sse.cpp` | status coalescing to 4 Hz, unchanged documents not resent, 15 s ping, drop on a failed send |
+| `frontend/webui/webui_server.cpp` | deadline-driven poll loop, the cross-thread surface (link, event, stop), 32-connection cap, 10 s header deadline, bootstrap route, gate wiring, SSE upgrade, idle shutdown |
+| `frontend/webui/webui_transport_win.cpp` | the only winsock user: non-blocking listener on 127.0.0.1 with `SO_EXCLUSIVEADDRUSE`, ephemeral port, the wake socket, read/write/accept interest per poll |
 | `frontend/webui/webui_router.cpp` | `/api/v1/session`, `status`, `target`, `prefs`, `commands/*`, the index document and asset lookup |
 | `frontend/webui/webui_asset_bundle.cpp`, `webui_assets_rcdata.cpp` | bundle format and the RCDATA reader |
 | `frontend/webui/webui_prefs.cpp`, `webui_prefs_file.cpp` | the three view preferences and their atomic file write |
@@ -85,9 +85,11 @@ posted message debounced to one per 500 ms in the tray, ignored while the tray i
 ## Handshake and request gate
 
 1. Tray: `OpenForDesktopUser("http://127.0.0.1:<port>/s/<prefix>/auth?token=<t>")`.
-2. `GET /s/<prefix>/auth`: Host check, constant-time token match, unused, at most 300 s old. Success consumes the
-   token, answers `302` to `/s/<prefix>/` and sets `ce_sid` scoped to `Path=/s/<prefix>/`. Failure answers `410`
-   with a self-contained page ("This link has expired. Click the CaptureEngine tray icon to open it again.").
+2. `GET /s/<prefix>/auth`: the request gate with only the cookie lifted (`GateConfig::require_cookie = false`: Host
+   and Origin as below, a refused attempt leaves the token unused), constant-time token match, unused, at most 300 s
+   old. Success consumes the token, answers `302` to `/s/<prefix>/` and sets `ce_sid` scoped to `Path=/s/<prefix>/`.
+   Failure answers `410` with a self-contained page ("This link has expired. Click the CaptureEngine tray icon to
+   open it again.").
 3. Every other route requires `Host == 127.0.0.1:<port>` verbatim, `Origin` (if present) `==
    http://127.0.0.1:<port>`, the path-scoped cookie, and `X-CE-CSRF` on `POST`/`PUT`/`DELETE`. Limits: request
    line 8 KiB, headers 16 KiB over 64 lines, body 64 KiB, no `Transfer-Encoding`, 32 connections, 10 s to
@@ -100,24 +102,49 @@ once, so an escaped `&` or `+` inside a token is data, not a separator.
 
 ## Event stream
 
-`GET /s/<prefix>/events` upgrades to `text/event-stream`. Events: `status` (coalesced to 4 Hz, always the same
-document as `GET /api/v1/status`), `toast`, `recording`, `settings`, `agent`, `hotkey`. `js/sse_worker.js`
-multiplexes one `EventSource` per tab group through a `SharedWorker` with a `BroadcastChannel` fallback. A ping
-(`: ping`) keeps a quiet stream alive every 15 s and its failure drops the client.
+`GET /s/<prefix>/events` (GET only; any other method is `405`, so it cannot hold a slot and count as a tab)
+upgrades to `text/event-stream`. Events: `status` (sampled on a 250 ms grid while a stream is open, always the same
+document as `GET /api/v1/status`, and sent to a client only when it differs from the one that client has), `toast`,
+`recording`, `settings`, `agent`, `hotkey`. `js/sse_worker.js` multiplexes one `EventSource` per tab group through
+a `SharedWorker` with a `BroadcastChannel` fallback. A ping (`: ping`) keeps a quiet stream alive every 15 s
+(counted from the stream's start) and its failure drops the client.
+
+A stream error makes `js/api.js` probe `api/v1/session` once: a refused request or `403/404/410` means the session's
+server is gone (a session is never served again on a port it closed), so the page closes its stream, sends the
+worker `{t:'stop'}` for every tab and shows "CaptureEngine closed this page. Click the tray icon to open it again."
+A `200` leaves the browser's own retry running. Without the probe, `EventSource` retries a refused port forever.
+
+## Server loop and threads
+
+One loop thread (below normal priority) owns the hub, the connections and the transport. Each tick observes the idle
+rule, then waits in `WSAPoll` until the next deadline: the 250 ms status sample while a stream is open, a silent
+connection's header deadline, the earliest pending token's expiry, or the idle close (`NextDeadlineDelayMs`, capped
+at 60 s). It serves what arrived with the clock re-read after the wait. The poll watches the listener only while a
+slot is free (a pending connection would otherwise end every wait while the server refuses it) and asks for
+writability only on sockets with queued output. A closing connection or a stream is never parsed again; its input
+is drained so the close stays graceful.
+
+Other threads touch exactly three members: `IssueBootstrapToken`, `PublishEvent` and `Stop` (plus
+`accepting_links()`). The first two take `lifecycle_mutex_` and then call `WebUiTransport::Wake()` (a UDP socket on
+loopback connected to itself); `PublishEvent` only queues (256 events, oldest dropped and counted), the loop delivers.
+`Stop` wakes and joins.
 
 ## Idle shutdown
 
 `IdleStateMachine`: a pending bootstrap token or a connected stream disarm the timer; with neither, 60 s later the
-server closes its listener, joins its thread and frees its state. The log line carries uptime, request count and
-peak clients.
+server closes its listener, joins its thread and frees its state. The close is decided under the lock
+`IssueBootstrapToken` takes, so a link is either issued first (and keeps the session) or refused; the controller then
+`Stop()`s the finished session and starts a new one (`WebUiController::OpenPage`, two rounds). Before this, a click
+at the moment of the idle close opened a link to a dead port. The log line carries uptime, request count and peak
+clients.
 
 ## Diagnostics
 
 | Prefix | Lines |
 | --- | --- |
-| `[WebUI]` | listen (port), open requested (tray/wake/launch), idle shutdown (uptime, requests, peak clients) |
-| `[WebUI.Auth]` | token issued/consumed/expired, rejections by reason (first and every 100th) |
-| `[WebUI.SSE]` | client connected/disconnected with counts |
+| `[WebUI]` | listen (port), open requested (tray/wake/launch), `idle shutdown` / `listener-failure shutdown` (uptime, requests, peak clients) |
+| `[WebUI.Auth]` | token issued/consumed/expired, `no token: this session has closed` (the controller restarts), rejections by reason (first and every 100th) |
+| `[WebUI.SSE]` | client connected/disconnected with counts, `event queue full: N events dropped in total` |
 | `[WebUI.Agent]` | Slice 1C: start, connect, nonce or image mismatch, exit code, restart, op failures |
 | `[Hotkey]` | Slice 1C: capture begin/end/timeout |
 
@@ -133,6 +160,10 @@ Tokens, cookies, CSRF values and full links with a token never reach a log line.
   different `Host` than the bound one - a proxy or a manually edited URL.
 - **The page closes after a minute.** That is the idle timer: no tab was connected. Clicking the tray icon issues
   a fresh token.
+- **An open tab says "CaptureEngine closed this page".** Its session probe was refused or not recognised: the tray
+  exited or restarted. A tab that stays on "Reconnecting" has a server that still answers `api/v1/session`.
+- **A refused launch.** An elevated tray answers `501` with "Launching from an elevated CaptureEngine is not available
+  yet." until the desktop-user agent exists (invariant 3); the router passes the facade's sentence through.
 - **A second double click opens two tabs.** It should not: the tray debounces the wake to one request per 500 ms.
 - **A second double click starts a second runtime.** The wake is a posted message; `[WebUI] the running instance
   did not answer the wake` means the message was filtered (UIPI on an elevated tray) or the window class was not
@@ -140,8 +171,16 @@ Tokens, cookies, CSRF values and full links with a token never reach a log line.
 
 ## Not implemented yet
 
-Slice 1A items 8, 9 (partially) and 11-12 of the plan, and slices 1B, 1C, 1D, 2 and 3: the API 2.3 telemetry and
+Slice 1A items 8, 9 (partially) and 11 of the plan, and slices 1B, 1C, 1D, 2 and 3: the API 2.3 telemetry and
 target structs (`ce_status_info_t` extension, `ce_target_info_t`, `ce_runtime_get_target`), the settings schema
 and layout, the desktop-user agent, hotkey capture, device enumeration, the overlay preview, the library and the
 benchmarks page. The status JSON already carries the fields those need and reports what the shipped status struct
 exposes; the page renders an em dash where a value has no source yet instead of inventing a zero.
+
+Item 11 (`webui_fixture_server.exe` + the CDP browser E2E) is the page's only missing test layer: the JS has no
+automated test. The session probe in `js/api.js` was checked once with a throwaway Node harness that stubs `fetch`
+and `EventSource` (refused, `403` and live-server cases); the E2E should take that over.
+
+Not built from the plan on purpose or not yet: the two worker threads for blocking runtime calls (every facade call
+is a status snapshot or a C API admission that answers with a request id, so routes run on the loop thread), gzip in the bundle (loopback only), and
+HTTP keep-alive (one request per connection; the page's traffic is one stream plus a few fetches).

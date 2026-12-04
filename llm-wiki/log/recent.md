@@ -1,5 +1,23 @@
 # llm-wiki Log
 
+### 2026-12-04 - Web UI Slice 1A built, then reviewed and fixed
+
+- Built in commit order c2ff7533..b5014c5e (see `webui.md`): wake + launch matrix, `[UI]` keys, HTTP/JSON parsers with
+  fuzz harnesses, auth/gate, server, assets, Home page, tray wiring. b5014c5e was committed after the last gate.
+- Review findings, each fixed with a regression test: (1) `/auth` skipped the Host/Origin gate the plan promised
+  (rebinding page could trade a leaked link for a cookie); (2) the router dropped an `Unavailable` command's reason,
+  so the elevated-launch refusal never reached the page; (3) `/events` upgraded HEAD/POST too; (4) fixed 200 ms poll
+  sampled status against the pre-wait time: 2.5 Hz, not 4 Hz, and five wakeups a second while idle; (5) with 32
+  connections the listener stayed in the poll set and the loop spun a core; (6) blocked writes waited for the next
+  timeout; (7) a closing connection parsed and answered a second request behind `Connection: close`; (8) the idle
+  close and the tray's link raced (dead link on a click at the 60 s mark); (9) `PublishEvent`/`PublishToast` wrote the
+  loop's state from the caller's thread; (10) identical status documents went out 4x a second; (11) a hub client was
+  pinged at once (ping counted from 0); (12) a tab left open after the tray exited said "Reconnecting" forever.
+- Design now: deadline-driven `WSAPoll` with a self-connected UDP wake socket, accept/write interest per tick, one
+  lifecycle lock for link-vs-close plus a bounded event inbox; page probes `api/v1/session` on a stream error.
+- Verified: `WebUi*` unit tests (incl. real-socket transport tests for wake and interest), asset lint, Node harness
+  for `api.js` (not committed: no JS test infrastructure; plan item 11's E2E should cover it). No browser run.
+
 ### 2026-12-03 - CE's overlay on the clean pre-third-party copy for Vulkan, D3D9, D3D8 and OpenGL
 
 - Request: with `capture_include_third_party_overlays=false` keep CE's overlay in the recording/screenshot on every API,

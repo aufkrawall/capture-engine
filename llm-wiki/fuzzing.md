@@ -27,6 +27,8 @@ so the validators stay covered without a fuzz run.
 | Runtime configuration option | `tests/fuzz/fuzz_runtime_config_argument.cpp` | `ReadConfigurationArgument()`, process-loopback selector validation and the length-delimited worker selection-policy decoder; no filesystem access or process launch | `tests/fuzz/corpus/runtime_config_argument/` |
 | Startup imports | `tests/fuzz/fuzz_startup_imports.cpp` | Bounded startup import inspection | `tests/fuzz/corpus/startup_imports/` |
 | PE file exports / interposer imports | `tests/fuzz/fuzz_pe_file_exports.cpp` | `ce::pe_file_exports::ParseExportNames` and `IATHook::detail::ForEachImportOf` (Streamline takeover coverage gate) | `tests/fuzz/corpus/pe_file_exports/` |
+| Web UI JSON | `tests/fuzz/fuzz_webui_json.cpp` | the bounded reader and writer in `frontend/webui/webui_json_*.cpp` (frontend units listed in `FUZZ_TARGET_EXTRA_SOURCES`, see `webui.md`) | `tests/fuzz/corpus/webui_json/` |
+| Web UI HTTP | `tests/fuzz/fuzz_webui_http.cpp` | `ParseHttpRequest`, `ParseQuery` and the serializer in `frontend/webui/webui_http_*.cpp` | `tests/fuzz/corpus/webui_http/` |
 
 ## Running
 

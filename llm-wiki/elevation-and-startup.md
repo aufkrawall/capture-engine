@@ -27,6 +27,14 @@ administrator requests on the next launch, and Windows autostart.
   consumption, desktop monitor queries, correlation and shared-ring publication.
 - tools/build/build_elevation_service.py: separate target without media/FFmpeg linkage.
 
+## Second launch (wake)
+
+`WinMain` calls `TryWakeRunningFrontendFromLaunch()` before `ce::startup::Bootstrap()`: an ordinary second launch
+(no arguments or `--ui`) posts `CaptureEngine_OpenUi` to the running `CaptureEngineTray` window and exits 0, so an
+elevated tray is never re-prompted for; the tray allows the message through UIPI with `ChangeWindowMessageFilterEx`.
+`--autostart`/`--silent` only detect a running instance, and `--restart-from-pid=`, `--launch`, `--config=`,
+`--auto-record=`, `--ce-*` and `--mode=` never wake. The full launch matrix lives in `webui.md`.
+
 ## Installer role
 
 `captureengine.exe --ce-installer-setup --owner-sid=... --owner-admin=0|1 --prefs=0-7 --service=install|remove|keep

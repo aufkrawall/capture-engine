@@ -1,6 +1,7 @@
 # CaptureEngine Web UI: Implementation Plan (v3)
 
-Status: proposal, nothing implemented. Written 2026-12-04; supersedes the two earlier pasted drafts.
+Status: Slice 1A mostly implemented (2026-12-04); what exists, and what of 1A is still open, is in `webui.md`.
+Written 2026-12-04; supersedes the two earlier pasted drafts.
 Facts tagged *(verified)* were checked against the tree on 2026-12-04. The code stays the source of
 truth: re-check every anchor before editing it, and stop (§14) when one no longer holds.
 
