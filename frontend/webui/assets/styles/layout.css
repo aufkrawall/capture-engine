@@ -1,0 +1,259 @@
+/* SPDX-License-Identifier: MIT
+   Copyright (c) 2026 aufkrawall
+*/
+
+/* Shell geometry: the sidebar, the scrolling content column and the page grid.
+   Breakpoints (llm-wiki/webui-plan.md section 9): 220px sidebar from 1280px up, a 56px icon rail between 960
+   and 1279px, and a 56px rail with a narrower gutter below 960px. A stored sidebar preference of `full` or
+   `rail` pins the width in either direction; `auto` follows the breakpoints. The rail is expressed through
+   custom properties rather than a duplicated rail block, so one declaration per property decides how a rail
+   item looks and a media query and an attribute can never disagree about it. */
+
+:root {
+    --sidebar-width: 56px;
+    --gutter: var(--space-4);
+    --content-max: 1120px;
+    --rail-justify: center;
+    --nav-padding: 0;
+    --nav-label-display: none;
+    --brand-text-display: none;
+}
+
+@media (min-width: 960px) {
+    :root {
+        --gutter: var(--space-6);
+    }
+}
+
+@media (min-width: 1280px) {
+    :root {
+        --sidebar-width: 220px;
+        --gutter: var(--space-8);
+        --rail-justify: flex-start;
+        --nav-padding: 0 var(--space-3);
+        --nav-label-display: inline;
+        --brand-text-display: inline;
+    }
+}
+
+/* A pinned preference beats the breakpoint: both selectors outrank the bare `:root` above. */
+:root[data-sidebar="full"] {
+    --sidebar-width: 220px;
+    --rail-justify: flex-start;
+    --nav-padding: 0 var(--space-3);
+    --nav-label-display: inline;
+    --brand-text-display: inline;
+}
+
+:root[data-sidebar="rail"] {
+    --sidebar-width: 56px;
+    --rail-justify: center;
+    --nav-padding: 0;
+    --nav-label-display: none;
+    --brand-text-display: none;
+}
+
+.app {
+    display: grid;
+    grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
+    height: 100vh;
+    height: 100dvh;
+}
+
+/* Sidebar */
+
+.sidebar {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    min-width: 0;
+    padding: var(--space-2) var(--space-2) var(--space-3);
+    border-right: 1px solid var(--border);
+    overflow: hidden;
+}
+
+.sidebar__brand {
+    display: flex;
+    align-items: center;
+    justify-content: var(--rail-justify);
+    gap: var(--space-2);
+    height: 34px;
+    padding: var(--nav-padding);
+    margin-bottom: var(--space-2);
+    color: var(--text);
+    font-size: var(--text-body-large);
+    font-weight: var(--weight-semibold);
+    white-space: nowrap;
+}
+
+.brand__text {
+    display: var(--brand-text-display);
+}
+
+.sidebar__foot {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    margin-top: auto;
+}
+
+/* One item shape for navigation links and sidebar buttons. */
+
+.nav-item {
+    display: flex;
+    align-items: center;
+    justify-content: var(--rail-justify);
+    gap: var(--space-3);
+    width: 100%;
+    height: 32px;
+    padding: var(--nav-padding);
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text-muted);
+    font-size: var(--text-body);
+    font-weight: var(--weight-regular);
+    text-align: left;
+    white-space: nowrap;
+    transition: background var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
+}
+
+a.nav-item {
+    text-decoration: none;
+}
+
+.nav-item:hover {
+    background: var(--elevated);
+    color: var(--text);
+    text-decoration: none;
+}
+
+.nav-item[aria-current="page"] {
+    background: var(--accent-soft);
+    color: var(--text);
+    font-weight: var(--weight-medium);
+}
+
+.nav__label {
+    display: var(--nav-label-display);
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* Content column */
+
+.main {
+    display: grid;
+    grid-template-rows: auto auto minmax(0, 1fr) auto;
+    min-width: 0;
+    height: 100%;
+}
+
+.topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-4);
+    padding: var(--space-3) var(--gutter);
+    border-bottom: 1px solid var(--border);
+}
+
+.topbar__title {
+    font-size: var(--text-h1);
+    font-weight: var(--weight-semibold);
+    line-height: var(--leading-tight);
+    letter-spacing: -0.01em;
+}
+
+.content {
+    min-width: 0;
+    padding: var(--space-5) var(--gutter) var(--space-8);
+    overflow: auto;
+    scroll-padding-top: var(--space-5);
+}
+
+.footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-4);
+    padding: var(--space-2) var(--gutter);
+    border-top: 1px solid var(--border);
+    color: var(--text-muted);
+    font-size: var(--text-meta);
+}
+
+.footer__status {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
+}
+
+/* Page grid. The hero card owns a full row; the two cards below it share a row from 960px up. */
+
+.page {
+    display: grid;
+    gap: var(--space-4);
+    width: 100%;
+    max-width: var(--content-max);
+    margin: 0 auto;
+}
+
+.page__pair {
+    display: grid;
+    gap: var(--space-4);
+}
+
+@media (min-width: 960px) {
+    .page__pair {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    }
+}
+
+/* Overlays that live outside the grid */
+
+.banner-host {
+    display: grid;
+    gap: var(--space-2);
+    padding: var(--space-3) var(--gutter) 0;
+}
+
+.banner-host:empty {
+    display: none;
+}
+
+.toasts {
+    position: fixed;
+    right: var(--space-4);
+    bottom: var(--space-4);
+    z-index: 20;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    max-width: min(360px, calc(100vw - 2 * var(--space-4)));
+}
+
+/* Keyboard entry point and the no-script fallback */
+
+.skip-link {
+    position: absolute;
+    top: calc(-1 * var(--space-10));
+    left: var(--space-2);
+    z-index: 30;
+    padding: var(--space-2) var(--space-3);
+    border-radius: var(--radius-sm);
+    background: var(--elevated);
+    color: var(--text);
+    text-decoration: none;
+    transition: top var(--motion-fast) var(--ease-out);
+}
+
+.skip-link:focus-visible {
+    top: var(--space-2);
+}
+
+.noscript {
+    padding: var(--space-6) var(--gutter);
+    color: var(--text);
+}

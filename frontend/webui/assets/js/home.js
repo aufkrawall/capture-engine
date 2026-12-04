@@ -1,0 +1,468 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 aufkrawall
+
+// The Home page.
+//
+// Payload shapes come from the routes: GET api/v1/status carries `state`, `recording`, `output`, `finalizing`,
+// `target` and `health`, and the named `status` event repeats the same object, so one renderer serves the first
+// paint and every later update. Nothing here invents a field: a value the payload does not carry renders as an
+// em dash, and an absent `target` renders the muted "No game hooked" state.
+//
+// Every string that reaches the DOM goes through textContent (see js/dom.js), so a process name or a server
+// message can never become markup. Units are always shown: "kb/s", "Mb/s", "fps", "B" through "TB", "mm:ss".
+
+(function (ce) {
+    'use strict';
+
+    const dom = ce.dom;
+    const fmt = ce.format;
+
+    const RUNTIME_LABELS = Object.freeze({
+        starting: 'Starting',
+        ready: 'Ready',
+        stopping: 'Stopping',
+        stopped: 'Stopped',
+        failed: 'Failed'
+    });
+
+    const RECORDING_LABELS = Object.freeze({
+        idle: 'Idle',
+        starting: 'Starting',
+        live: 'Live',
+        stopping: 'Stopping'
+    });
+
+    const MODE_LABELS = Object.freeze({
+        none: 'No recording',
+        video: 'Video',
+        replay_buffer: 'Replay buffer',
+        audio: 'Audio only'
+    });
+
+    const GRAPHICS_LABELS = Object.freeze({
+        d3d8: 'Direct3D 8',
+        d3d9: 'Direct3D 9',
+        d3d11: 'Direct3D 11',
+        d3d12: 'Direct3D 12',
+        vulkan: 'Vulkan',
+        opengl: 'OpenGL',
+        ddraw: 'DirectDraw',
+        none: 'Unknown'
+    });
+
+    const FRAME_GENERATION_LABELS = Object.freeze({
+        none: 'Off',
+        dlss: 'DLSS frame generation',
+        fsr: 'FSR frame generation',
+        xefg: 'Xe frame generation',
+        smooth_motion: 'Smooth motion'
+    });
+
+    const TARGET_FIELDS = [
+        ['process', 'Process'],
+        ['profile', 'Profile'],
+        ['graphics', 'Graphics API'],
+        ['frameGeneration', 'Frame generation'],
+        ['factor', 'Frame multiplier'],
+        ['fps', 'Frame rate'],
+        ['overlay', 'Overlay'],
+        ['benchmark', 'Benchmark']
+    ];
+
+    // Helpers -----------------------------------------------------------------------------------------------
+
+    function pick(map, value) {
+        if (typeof value !== 'string') return fmt.DASH;
+        return Object.prototype.hasOwnProperty.call(map, value) ? map[value] : fmt.DASH;
+    }
+
+    function flag(value) {
+        if (value === true) return 'On';
+        if (value === false) return 'Off';
+        return fmt.DASH;
+    }
+
+    function stat(label) {
+        const value = dom.el('span', { class: 'stat__value', text: fmt.DASH });
+        const root = dom.el('div', { class: 'stat' }, [
+            dom.el('span', { class: 'stat__label', text: label }),
+            value
+        ]);
+        return {
+            root: root,
+            set: function (next) {
+                dom.set(value, next);
+            }
+        };
+    }
+
+    function row(label) {
+        const value = dom.el('dd', { class: 'rows__value', text: fmt.DASH });
+        const root = dom.el('div', { class: 'rows__row' }, [
+            dom.el('dt', { class: 'rows__label', text: label }),
+            value
+        ]);
+        return {
+            root: root,
+            set: function (next) {
+                dom.set(value, next);
+            }
+        };
+    }
+
+    function notify(message, kind) {
+        if (ce.shell && typeof ce.shell.toast === 'function') ce.shell.toast(message, kind || 'info');
+    }
+
+    function report(message) {
+        if (ce.shell && typeof ce.shell.banner === 'function') ce.shell.banner(message);
+    }
+
+    // Hero card: runtime state, recording readouts, the replay meter and the two recording commands.
+
+    function buildHero() {
+        const state = stat('State');
+        const recording = stat('Recording');
+        const mode = stat('Mode');
+        const elapsed = stat('Elapsed');
+        const size = stat('File size');
+        const bitrate = stat('Bitrate');
+        const free = stat('Output free space');
+        const frames = stat('Dropped / repeated frames');
+
+        const startStop = dom.el('button', {
+            class: 'button button--primary',
+            attrs: { type: 'button' },
+            text: 'Start recording'
+        });
+        const saveReplay = dom.el('button', {
+            class: 'button',
+            attrs: { type: 'button' },
+            text: 'Save replay',
+            hidden: true
+        });
+
+        const fill = dom.el('div', { class: 'meter__fill' });
+        const meterValue = dom.el('span', { class: 'meter__value', text: fmt.DASH });
+        const meter = dom.el('div', {
+            class: 'meter meter--replay',
+            attrs: {
+                role: 'progressbar',
+                'aria-label': 'Replay buffer fill',
+                'aria-valuemin': '0',
+                'aria-valuemax': '100',
+                'aria-valuenow': '0'
+            }
+        }, [fill]);
+
+        const hint = dom.el('p', { class: 'card__hint', hidden: true });
+        const head = dom.el('header', { class: 'card__head' }, [
+            dom.el('h2', { class: 'card__title', text: 'Recording' }),
+            dom.el('div', { class: 'card__actions' }, [startStop, saveReplay])
+        ]);
+        const body = dom.el('div', { class: 'card__body' }, [
+            dom.el('div', { class: 'stats' }, [
+                state.root, recording.root, mode.root, elapsed.root, size.root, bitrate.root, free.root,
+                frames.root
+            ]),
+            dom.el('div', { class: 'meter-row' }, [
+                dom.el('span', { class: 'stat__label', text: 'Replay buffer' }),
+                meter,
+                meterValue
+            ])
+        ]);
+
+        return {
+            root: dom.el('article', { class: 'card' }, [head, body, hint]),
+            state: state,
+            recording: recording,
+            mode: mode,
+            elapsed: elapsed,
+            size: size,
+            bitrate: bitrate,
+            free: free,
+            frames: frames,
+            startStop: startStop,
+            saveReplay: saveReplay,
+            fill: fill,
+            meter: meter,
+            meterValue: meterValue,
+            hint: hint
+        };
+    }
+
+    function renderHero(hero, status, busy) {
+        const recording = status && status.recording ? status.recording : {};
+        const output = status && status.output ? status.output : {};
+        const finalizing = status && Number.isFinite(status.finalizing) ? status.finalizing : 0;
+        const running = recording.state === 'live' || recording.state === 'starting';
+        const fill = fmt.ratio(recording.replayFillPermille);
+
+        hero.state.set(pick(RUNTIME_LABELS, status ? status.state : null));
+        hero.recording.set(pick(RECORDING_LABELS, recording.state));
+        hero.mode.set(pick(MODE_LABELS, recording.mode));
+        hero.elapsed.set(fmt.duration(recording.elapsedMs));
+        hero.size.set(fmt.bytes(recording.bytes));
+        hero.bitrate.set(fmt.bitrate(recording.bitrateKbps));
+        hero.free.set(fmt.bytes(output.freeBytes));
+        hero.frames.set(fmt.framePair(recording.droppedFrames, recording.repeatedFrames));
+
+        hero.fill.style.setProperty('--fill', (fill * 100).toFixed(1) + '%');
+        hero.meter.setAttribute('aria-valuenow', String(Math.round(fill * 100)));
+        dom.set(hero.meterValue, fmt.percent(recording.replayFillPermille));
+
+        hero.startStop.textContent = running ? 'Stop recording' : 'Start recording';
+        hero.startStop.disabled = busy || !status || finalizing > 0;
+        dom.show(hero.saveReplay, recording.mode === 'replay_buffer');
+        hero.saveReplay.disabled = busy || finalizing > 0;
+        dom.show(hero.hint, finalizing > 0);
+        hero.hint.textContent = finalizing > 0 ? 'Finishing the file' : '';
+    }
+
+    // Hooked game card: every field of the status payload's `target`, or the muted empty state.
+
+    function buildTarget() {
+        const rows = {};
+        TARGET_FIELDS.forEach(function (entry) {
+            rows[entry[0]] = row(entry[1]);
+        });
+        const list = dom.el('dl', { class: 'rows', hidden: true }, TARGET_FIELDS.map(function (entry) {
+            return rows[entry[0]].root;
+        }));
+        const empty = dom.el('p', { class: 'empty', text: 'No game hooked' });
+
+        const injectedBadge = dom.el('span', { class: 'badge badge--info', hidden: true }, [
+            ce.icons.create('shield'),
+            dom.el('span', { text: 'Injected' })
+        ]);
+        const safeBadge = dom.el('span', { class: 'badge badge--safe', hidden: true }, [
+            ce.icons.create('check'),
+            dom.el('span', { text: 'Safe' })
+        ]);
+
+        const head = dom.el('header', { class: 'card__head' }, [
+            dom.el('h2', { class: 'card__title', text: 'Hooked game' }),
+            dom.el('div', { class: 'card__actions' }, [injectedBadge, safeBadge])
+        ]);
+        const body = dom.el('div', { class: 'card__body' }, [empty, list]);
+
+        return {
+            root: dom.el('article', { class: 'card' }, [head, body]),
+            rows: rows,
+            list: list,
+            empty: empty,
+            injectedBadge: injectedBadge,
+            safeBadge: safeBadge
+        };
+    }
+
+    function renderTarget(card, status) {
+        const target = status && status.target ? status.target : null;
+        const present = target !== null;
+        dom.show(card.empty, !present);
+        dom.show(card.list, present);
+        dom.show(card.injectedBadge, present && target.injected === true);
+        dom.show(card.safeBadge, present && target.injected !== true);
+
+        if (!present) {
+            TARGET_FIELDS.forEach(function (entry) {
+                card.rows[entry[0]].set(fmt.DASH);
+            });
+            return;
+        }
+        card.rows.process.set(fmt.text(target.process));
+        card.rows.profile.set(fmt.text(target.profile));
+        card.rows.graphics.set(pick(GRAPHICS_LABELS, target.graphicsApi));
+        card.rows.frameGeneration.set(pick(FRAME_GENERATION_LABELS, target.frameGeneration));
+        card.rows.factor.set(multiplier(target.frameGenerationFactor));
+        card.rows.fps.set(fmt.fps(target.fps));
+        card.rows.overlay.set(flag(target.overlayVisible));
+        card.rows.benchmark.set(flag(target.benchmarkActive));
+    }
+
+    function multiplier(value) {
+        if (!Number.isFinite(value) || value <= 0) return fmt.DASH;
+        return String(Math.round(value * 10) / 10) + 'x';
+    }
+
+    // Quick launch: one input and one button, disabled while the input is empty.
+
+    function buildLaunch() {
+        const input = dom.el('input', {
+            class: 'input',
+            attrs: {
+                type: 'text',
+                id: 'launch-command',
+                placeholder: 'Path or command line',
+                autocomplete: 'off',
+                spellcheck: 'false'
+            }
+        });
+        const button = dom.el('button', {
+            class: 'button button--primary',
+            attrs: { type: 'submit' },
+            text: 'Launch'
+        });
+        button.disabled = true;
+        const hint = dom.el('p', { class: 'field__hint' });
+        const form = dom.el('form', { class: 'field' }, [
+            dom.el('label', { class: 'field__label', attrs: { for: 'launch-command' }, text: 'Game or launcher' }),
+            dom.el('div', { class: 'field__row' }, [input, button]),
+            hint
+        ]);
+        const head = dom.el('header', { class: 'card__head' }, [
+            dom.el('h2', { class: 'card__title', text: 'Quick launch' })
+        ]);
+        return {
+            root: dom.el('article', { class: 'card' }, [head, dom.el('div', { class: 'card__body' }, [form])]),
+            form: form,
+            input: input,
+            button: button,
+            hint: hint
+        };
+    }
+
+    // Setup health: one row per payload entry, a green check or an amber dot.
+
+    function buildHealth() {
+        const list = dom.el('ul', { class: 'health' });
+        const empty = dom.el('p', { class: 'empty', text: 'No checks reported' });
+        const head = dom.el('header', { class: 'card__head' }, [
+            dom.el('h2', { class: 'card__title', text: 'Setup health' })
+        ]);
+        return {
+            root: dom.el('article', { class: 'card' }, [head, dom.el('div', { class: 'card__body' }, [empty, list])]),
+            list: list,
+            empty: empty
+        };
+    }
+
+    function renderHealth(card, status) {
+        const entries = status && Array.isArray(status.health) ? status.health : [];
+        dom.clear(card.list);
+        dom.show(card.empty, entries.length === 0);
+        dom.show(card.list, entries.length > 0);
+        entries.forEach(function (entry) {
+            const ok = entry && entry.ok === true;
+            let mark;
+            if (ok) {
+                mark = ce.icons.create('check');
+                mark.classList.add('health__check');
+            } else {
+                mark = dom.el('span', { class: 'dot dot--amber' });
+            }
+            const label = entry && typeof entry.label === 'string' && entry.label !== '' ? entry.label : fmt.DASH;
+            card.list.appendChild(dom.el('li', { class: 'health__item' }, [
+                mark,
+                dom.el('span', { class: 'health__label', text: label })
+            ]));
+        });
+    }
+
+    // Mount -------------------------------------------------------------------------------------------------
+
+    function mount(host) {
+        const hero = buildHero();
+        const target = buildTarget();
+        const launch = buildLaunch();
+        const health = buildHealth();
+
+        const page = dom.el('div', { class: 'page' }, [
+            hero.root,
+            dom.el('div', { class: 'page__pair' }, [target.root, launch.root]),
+            health.root
+        ]);
+        dom.append(host, [page]);
+
+        let status = null;
+        let busy = false;
+        let launching = false;
+
+        function refresh() {
+            renderHero(hero, status, busy);
+            renderTarget(target, status);
+            renderHealth(health, status);
+        }
+
+        function load() {
+            ce.api.status().then(function (result) {
+                if (result.ok) {
+                    status = result.data || null;
+                    refresh();
+                    return;
+                }
+                if (result.status >= 400) report(result.message);
+            });
+        }
+
+        function runCommand(name, body) {
+            busy = true;
+            refresh();
+            ce.api.command(name, body).then(function (result) {
+                busy = false;
+                if (!result.ok) notify(result.message, 'error');
+                refresh();
+            });
+        }
+
+        hero.startStop.addEventListener('click', function () {
+            const recording = status && status.recording ? status.recording : {};
+            const running = recording.state === 'live' || recording.state === 'starting';
+            runCommand(running ? 'recording/stop' : 'recording/start', running ? {} : { mode: 'video' });
+        });
+
+        hero.saveReplay.addEventListener('click', function () {
+            runCommand('replay/save', {});
+        });
+
+        launch.input.addEventListener('input', function () {
+            launch.button.disabled = launching || launch.input.value.trim() === '';
+        });
+
+        launch.form.addEventListener('submit', function (event) {
+            event.preventDefault();
+            const commandLine = launch.input.value.trim();
+            if (commandLine === '' || launching) return;
+            launching = true;
+            launch.button.disabled = true;
+            launch.hint.textContent = '';
+            launch.hint.removeAttribute('data-tone');
+            ce.api.command('target/launch', { command: commandLine }).then(function (result) {
+                launching = false;
+                if (result.ok) {
+                    launch.input.value = '';
+                    launch.button.disabled = true;
+                    return;
+                }
+                launch.hint.setAttribute('data-tone', 'error');
+                dom.set(launch.hint, result.message);
+                launch.button.disabled = launch.input.value.trim() === '';
+            });
+        });
+
+        const offStatus = ce.api.on('status', function (payload) {
+            status = payload || null;
+            refresh();
+        });
+
+        // The event stream reconnects on its own; a fresh snapshot closes whatever it missed while it was down.
+        const offConnection = ce.api.on('connection', function (state) {
+            if (state === 'live') load();
+        });
+
+        refresh();
+        load();
+
+        return {
+            destroy: function () {
+                offStatus();
+                offConnection();
+                dom.clear(page);
+            }
+        };
+    }
+
+    ce.home = {
+        mount: mount
+    };
+}(window.ce = window.ce || {}));

@@ -1,0 +1,181 @@
+/* SPDX-License-Identifier: MIT
+   Copyright (c) 2026 aufkrawall
+*/
+
+/* Design tokens (llm-wiki/webui-plan.md section 9) plus the base element styles built on them.
+   A theme is only a token set: `:root, :root[data-theme="dark"]` and `:root[data-theme="light"]` define the
+   same names, so no rule outside this file has to know which theme is active. The attribute-less `:root`
+   carries the dark values, so the very first frame - painted before boot.js has read the stored preference -
+   is the documented dark canvas instead of an unstyled white page. */
+
+:root {
+    /* Type. Segoe UI Variable first, then the platform stack; nothing is ever loaded from the network. */
+    --font-sans: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, -apple-system,
+        "Helvetica Neue", Arial, sans-serif;
+    /* Telemetry reads as a column of digits; the stack is shared, the intent is not. */
+    --font-numeric: var(--font-sans);
+    --text-meta: 12px;
+    --text-body: 13px;
+    --text-body-large: 14px;
+    --text-h2: 20px;
+    --text-h1: 24px;
+    --weight-regular: 400;
+    --weight-medium: 500;
+    --weight-semibold: 600;
+    --leading-tight: 1.25;
+    --leading-body: 1.5;
+
+    /* Spacing: one 4px grid, used for every margin, padding and gap in the shell. */
+    --space-1: 4px;
+    --space-2: 8px;
+    --space-3: 12px;
+    --space-4: 16px;
+    --space-5: 20px;
+    --space-6: 24px;
+    --space-8: 32px;
+    --space-10: 40px;
+
+    /* Radii: two values, 6px for controls and 10px for cards and dialogs. */
+    --radius-sm: 6px;
+    --radius-lg: 10px;
+
+    /* Motion: short and decelerating, zeroed under prefers-reduced-motion at the end of this file. */
+    --motion-fast: 120ms;
+    --motion-base: 160ms;
+    --ease-out: cubic-bezier(0.2, 0, 0, 1);
+}
+
+:root,
+:root[data-theme="dark"] {
+    color-scheme: dark;
+    --canvas: #0C0E12;
+    --card: #13161C;
+    --elevated: #1B1F28;
+    --border: #262C38;
+    --text: #EDF0F5;
+    --text-muted: #8D96A5;
+    --accent-fill: #2563EB;
+    --accent-fill-hover: #1D4ED8;
+    --accent-contrast: #FFFFFF;
+    --accent-text: #60A5FA;
+    --accent-soft: rgb(37 99 235 / 0.18);
+    --status-red: #E5484D;
+    --status-red-soft: rgb(229 72 77 / 0.16);
+    --status-amber: #E5A00D;
+    --status-green: #30A46C;
+    --status-green-soft: rgb(48 164 108 / 0.16);
+    --status-sky: #38BDF8;
+    --status-sky-soft: rgb(56 189 248 / 0.16);
+    --shadow-card: 0 1px 2px rgb(0 0 0 / 0.42), 0 10px 28px rgb(0 0 0 / 0.26);
+    --scrim: rgb(4 6 9 / 0.68);
+}
+
+:root[data-theme="light"] {
+    color-scheme: light;
+    --canvas: #F6F7F9;
+    --card: #FFFFFF;
+    --elevated: #EFF2F6;
+    --border: #D8DFE9;
+    --text: #111827;
+    --text-muted: #475569;
+    --accent-fill: #2563EB;
+    --accent-fill-hover: #1D4ED8;
+    --accent-contrast: #FFFFFF;
+    --accent-text: #1D4ED8;
+    --accent-soft: rgb(37 99 235 / 0.12);
+    --status-red: #DC2626;
+    --status-red-soft: rgb(220 38 38 / 0.12);
+    --status-amber: #B45309;
+    --status-green: #047857;
+    --status-green-soft: rgb(4 120 87 / 0.12);
+    --status-sky: #0369A1;
+    --status-sky-soft: rgb(3 105 161 / 0.12);
+    --shadow-card: 0 1px 2px rgb(16 24 40 / 0.06), 0 10px 28px rgb(16 24 40 / 0.08);
+    --scrim: rgb(17 24 39 / 0.32);
+}
+
+/* Base element styles. Everything below is expressed in tokens so a theme switch never needs a rule change. */
+
+*,
+*::before,
+*::after {
+    box-sizing: border-box;
+}
+
+html {
+    height: 100%;
+}
+
+body {
+    margin: 0;
+    min-height: 100%;
+    background: var(--canvas);
+    color: var(--text);
+    font-family: var(--font-sans);
+    font-size: var(--text-body);
+    font-weight: var(--weight-regular);
+    line-height: var(--leading-body);
+    -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+h3,
+p,
+dl,
+dd,
+dt,
+ul,
+ol,
+figure {
+    margin: 0;
+}
+
+ul,
+ol {
+    padding: 0;
+    list-style: none;
+}
+
+button,
+input,
+select,
+textarea {
+    font: inherit;
+    color: inherit;
+}
+
+button {
+    cursor: pointer;
+}
+
+a {
+    color: var(--accent-text);
+    text-decoration: none;
+}
+
+a:hover {
+    text-decoration: underline;
+}
+
+/* One focus treatment for every control: a 2px accent ring, 2px away from the edge. */
+:focus-visible {
+    outline: 2px solid var(--accent-text);
+    outline-offset: 2px;
+}
+
+:focus:not(:focus-visible) {
+    outline: none;
+}
+
+/* `hidden` must win over any layout rule below, including `display: flex` on our own components. */
+[hidden] {
+    display: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    :root {
+        --motion-fast: 0ms;
+        --motion-base: 0ms;
+    }
+}

@@ -1,0 +1,439 @@
+/* SPDX-License-Identifier: MIT
+   Copyright (c) 2026 aufkrawall
+*/
+
+/* Building blocks: cards, telemetry rows, controls, badges, status dots, banners, toasts and the command
+   palette. Everything reads tokens from tokens.css and geometry from layout.css, so no colour or spacing
+   literal appears below this header. */
+
+/* Icons. js/icons.js emits 16px, 1.5px, currentColor SVGs; this file only places them. */
+
+.icon {
+    display: block;
+    flex: none;
+    width: 16px;
+    height: 16px;
+}
+
+/* Cards */
+
+.card {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--card);
+    box-shadow: var(--shadow-card);
+}
+
+.card__head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding: var(--space-3) var(--space-4);
+    border-bottom: 1px solid var(--border);
+}
+
+.card__title {
+    font-size: var(--text-h2);
+    font-weight: var(--weight-semibold);
+    line-height: var(--leading-tight);
+}
+
+.card__actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+}
+
+.card__body {
+    display: grid;
+    gap: var(--space-3);
+    padding: var(--space-4);
+}
+
+.card__hint {
+    padding: 0 var(--space-4) var(--space-3);
+    color: var(--text-muted);
+    font-size: var(--text-meta);
+}
+
+/* Telemetry grid: label above value, values aligned on the digits. */
+
+.stats {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+    gap: var(--space-3) var(--space-4);
+}
+
+.stat {
+    display: grid;
+    gap: var(--space-1);
+    min-width: 0;
+}
+
+.stat__label {
+    color: var(--text-muted);
+    font-size: var(--text-meta);
+}
+
+.stat__value {
+    overflow: hidden;
+    color: var(--text);
+    font-family: var(--font-numeric);
+    font-size: var(--text-body-large);
+    font-variant-numeric: tabular-nums;
+    line-height: var(--leading-tight);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* Definition rows, for the hooked game's properties. */
+
+.rows {
+    display: grid;
+    gap: var(--space-2);
+}
+
+.rows__row {
+    display: grid;
+    grid-template-columns: minmax(88px, 34%) minmax(0, 1fr);
+    gap: var(--space-3);
+    align-items: baseline;
+}
+
+.rows__label {
+    color: var(--text-muted);
+    font-size: var(--text-meta);
+}
+
+.rows__value {
+    overflow: hidden;
+    font-variant-numeric: tabular-nums;
+    text-overflow: ellipsis;
+}
+
+/* A thin bar for the replay buffer fill. The value arrives as the `--fill` custom property, set through
+   element.style by home.js; the geometry stays here. */
+
+.meter-row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: var(--space-3);
+    align-items: center;
+}
+
+.meter {
+    position: relative;
+    height: 8px;
+    border-radius: var(--radius-sm);
+    background: var(--elevated);
+    overflow: hidden;
+}
+
+.meter__fill {
+    width: var(--fill, 0%);
+    height: 100%;
+    border-radius: inherit;
+    background: var(--accent-fill);
+    transition: width var(--motion-base) var(--ease-out);
+}
+
+.meter--replay .meter__fill {
+    background: var(--status-sky);
+}
+
+.meter__value {
+    color: var(--text-muted);
+    font-family: var(--font-numeric);
+    font-size: var(--text-meta);
+    font-variant-numeric: tabular-nums;
+}
+
+/* Buttons: primary is the accent fill with white text, the default is a quiet elevated control. */
+
+.button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-2);
+    height: 32px;
+    padding: 0 var(--space-3);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--elevated);
+    color: var(--text);
+    font-size: var(--text-body);
+    font-weight: var(--weight-medium);
+    white-space: nowrap;
+    transition: background var(--motion-fast) var(--ease-out), border-color var(--motion-fast) var(--ease-out),
+        color var(--motion-fast) var(--ease-out);
+}
+
+.button:hover:not(:disabled) {
+    border-color: var(--accent-text);
+    color: var(--text);
+}
+
+.button:disabled {
+    cursor: default;
+    opacity: 0.5;
+}
+
+.button--primary {
+    border-color: transparent;
+    background: var(--accent-fill);
+    color: var(--accent-contrast);
+}
+
+.button--primary:hover:not(:disabled) {
+    border-color: transparent;
+    background: var(--accent-fill-hover);
+    color: var(--accent-contrast);
+}
+
+.button--quiet {
+    border-color: transparent;
+    background: transparent;
+    color: var(--text-muted);
+}
+
+.button--quiet:hover:not(:disabled) {
+    border-color: transparent;
+    background: var(--elevated);
+    color: var(--text);
+}
+
+/* Text input and the labelled field around it. */
+
+.field {
+    display: grid;
+    gap: var(--space-2);
+}
+
+.field__label {
+    color: var(--text-muted);
+    font-size: var(--text-meta);
+}
+
+.field__row {
+    display: flex;
+    gap: var(--space-2);
+}
+
+.field__hint {
+    min-height: 1em;
+    color: var(--text-muted);
+    font-size: var(--text-meta);
+}
+
+.field__hint[data-tone="error"] {
+    color: var(--status-red);
+}
+
+.input {
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 32px;
+    padding: 0 var(--space-3);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--elevated);
+    color: var(--text);
+    font-size: var(--text-body);
+}
+
+.input::placeholder {
+    color: var(--text-muted);
+}
+
+/* Badges and status dots */
+
+.badge {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    height: 22px;
+    padding: 0 var(--space-2);
+    border-radius: var(--radius-sm);
+    font-size: var(--text-meta);
+    font-weight: var(--weight-medium);
+    white-space: nowrap;
+}
+
+.badge--info {
+    background: var(--status-sky-soft);
+    color: var(--status-sky);
+}
+
+.badge--safe {
+    background: var(--status-green-soft);
+    color: var(--status-green);
+}
+
+.dot {
+    display: inline-block;
+    flex: none;
+    width: 8px;
+    height: 8px;
+    border-radius: var(--radius-sm);
+    background: var(--text-muted);
+}
+
+.dot--green {
+    background: var(--status-green);
+}
+
+.dot--amber {
+    background: var(--status-amber);
+}
+
+.dot--red {
+    background: var(--status-red);
+}
+
+/* Setup health list */
+
+.health {
+    display: grid;
+    gap: var(--space-2);
+}
+
+.health__item {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
+}
+
+.health__check {
+    color: var(--status-green);
+}
+
+.health__label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* Muted empty state used by every card that has nothing to show yet. */
+
+.empty {
+    color: var(--text-muted);
+    font-size: var(--text-body-large);
+}
+
+/* Banner for a refused request, pushed into layout.css's banner host. */
+
+.banner {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
+    border: 1px solid var(--status-red);
+    border-radius: var(--radius-sm);
+    background: var(--status-red-soft);
+    color: var(--text);
+    font-size: var(--text-body);
+}
+
+.banner__text {
+    min-width: 0;
+    padding-top: var(--space-1);
+}
+
+/* Toasts: the only element that enters and leaves on its own. */
+
+.toast {
+    padding: var(--space-2) var(--space-3);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--card);
+    box-shadow: var(--shadow-card);
+    color: var(--text);
+    font-size: var(--text-body);
+    animation: toast-in var(--motion-base) var(--ease-out);
+}
+
+.toast--error {
+    border-color: var(--status-red);
+    background: var(--card);
+    color: var(--text);
+}
+
+@keyframes toast-in {
+    from {
+        opacity: 0;
+        transform: translateY(var(--space-1));
+    }
+
+    to {
+        opacity: 1;
+        transform: none;
+    }
+}
+
+/* Command palette, a modal <dialog> so focus handling and Escape come from the platform. */
+
+.palette {
+    width: min(520px, calc(100vw - 2 * var(--space-6)));
+    padding: 0;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--card);
+    color: var(--text);
+    box-shadow: var(--shadow-card);
+}
+
+.palette::backdrop {
+    background: var(--scrim);
+}
+
+.palette__input {
+    width: 100%;
+    height: 40px;
+    padding: 0 var(--space-4);
+    border: 0;
+    border-bottom: 1px solid var(--border);
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+    background: transparent;
+    color: var(--text);
+    font-size: var(--text-body-large);
+}
+
+.palette__input::placeholder {
+    color: var(--text-muted);
+}
+
+.palette__list {
+    display: grid;
+    gap: var(--space-1);
+    max-height: 320px;
+    padding: var(--space-2);
+    overflow: auto;
+}
+
+.palette__item {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    height: 32px;
+    padding: 0 var(--space-3);
+    border-radius: var(--radius-sm);
+    color: var(--text-muted);
+    cursor: pointer;
+}
+
+.palette__item[aria-selected="true"] {
+    background: var(--accent-soft);
+    color: var(--text);
+}
+
+.palette__empty {
+    padding: var(--space-3);
+    color: var(--text-muted);
+    font-size: var(--text-meta);
+}

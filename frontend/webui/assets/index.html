@@ -1,0 +1,58 @@
+<!--
+SPDX-License-Identifier: MIT
+Copyright (c) 2026 aufkrawall
+-->
+
+<!-- The shell served from /s/<session-prefix>/.
+     Everything here is static markup with no inline <style> and no inline <script>, so the page renders under
+     `default-src 'self'` without an exception. Stylesheet and script URLs are relative on purpose: a build step
+     content-hashes them later, and an absolute /path would escape the session-prefixed directory.
+     The navigation, the cards and the footer state are built by js/boot.js and js/home.js; the empty
+     containers below are the mount points. -->
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>CaptureEngine</title>
+<link rel="stylesheet" href="styles/tokens.css">
+<link rel="stylesheet" href="styles/layout.css">
+<link rel="stylesheet" href="styles/components.css">
+</head>
+<body>
+<a class="skip-link" href="#content">Skip to content</a>
+<div class="app">
+    <aside class="sidebar">
+        <div class="sidebar__brand">
+            <span class="brand__text">CaptureEngine</span>
+        </div>
+        <nav class="nav" id="nav" aria-label="Pages"></nav>
+        <div class="sidebar__foot" id="sidebar-foot"></div>
+    </aside>
+    <div class="main">
+        <div class="banner-host" id="banner-host"></div>
+        <header class="topbar">
+            <h1 class="topbar__title" id="page-title">Home</h1>
+        </header>
+        <main class="content" id="content" tabindex="-1"></main>
+        <footer class="footer">
+            <span class="footer__status" id="connection" aria-live="polite">
+                <span class="dot dot--amber" id="connection-dot" aria-hidden="true"></span>
+                <span id="connection-text">Connecting</span>
+            </span>
+        </footer>
+    </div>
+</div>
+<div class="toasts" id="toasts" aria-live="polite"></div>
+<noscript>
+    <p class="noscript">This page needs JavaScript. Enable it for this site, then reload.</p>
+</noscript>
+<script defer src="js/dom.js"></script>
+<script defer src="js/icons.js"></script>
+<script defer src="js/api.js"></script>
+<script defer src="js/home.js"></script>
+<script defer src="js/boot.js"></script>
+</body>
+</html>
