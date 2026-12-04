@@ -5,7 +5,9 @@
 #include "frontend/webui/webui_runtime_facade_capi.h"
 
 #include "frontend/app/desktop_user_open.h"
+#include "frontend/webui/webui_health.h"
 
+#include <chrono>
 #include <memory>
 
 namespace ce::frontend::webui {
@@ -79,13 +81,11 @@ public:
         out.settings_revision = info.settings_revision;
         out.recording.state = MapRecordingState(info.recording_state);
         out.recording.mode = MapRecordingMode(info.recording_mode);
-        // The per-recording telemetry of the API 2.3 plan (elapsed, bytes, bitrate, dropped frames, replay fill,
-        // output free space) is not part of the shipped status struct yet; the page shows an em dash for it
-        // rather than a fabricated zero, so the fields stay at 0 and the JSON marks the source as unknown.
-        const bool media = (info.helpers_ready & CE_HELPER_MEDIA) != 0;
-        out.health.clear();
-        out.health.push_back(
-            HealthEntry{"media", media, media ? "Capture services ready" : "Capture services starting"});
+        HealthFacts facts;
+        facts.helpers_ready = info.helpers_ready;
+        facts.runtime_ready = info.runtime_state == CE_RUNTIME_READY;
+        ReadSetup(facts);
+        out.health = DescribeHealth(facts);
         return true;
     }
 
@@ -156,6 +156,32 @@ public:
     }
 
 private:
+    // The platform setup asks Windows (service manager, driver store, Run key and task scheduler), which is too slow
+    // for a 4 Hz status sample: it is read at most every five seconds and the last answer is reused in between.
+    void ReadSetup(HealthFacts& facts) {
+        const int64_t now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                   std::chrono::steady_clock::now().time_since_epoch())
+                                   .count();
+        if (setup_read_ms_ < 0 || now_ms - setup_read_ms_ >= kSetupRefreshMs) {
+            setup_read_ms_ = now_ms;
+            ce_setup_status_t setup{};
+            setup.struct_size = sizeof(setup);
+            setup_known_ = ce_setup_get_status(runtime_, &setup) == CE_OK;
+            if (setup_known_)
+                setup_ = setup;
+        }
+        facts.setup_known = setup_known_;
+        if (!setup_known_)
+            return;
+        facts.sensor_driver_installed = setup_.sensor_driver_installed != 0;
+        facts.sensor_driver_offer = setup_.sensor_driver_offer != 0;
+        facts.elevation_service_state = setup_.elevation_service_state;
+        facts.elevation_service_preferred = setup_.elevation_service_preferred != 0;
+        facts.client_autostart = setup_.client_autostart != 0;
+    }
+
+    static constexpr int64_t kSetupRefreshMs = 5000;
+
     static int32_t ToApiMode(RecordingMode mode) {
         switch (mode) {
             case RecordingMode::Video:
@@ -171,6 +197,9 @@ private:
     }
 
     ce_runtime_t* runtime_ = nullptr;
+    ce_setup_status_t setup_{};
+    bool setup_known_ = false;
+    int64_t setup_read_ms_ = -1;
 };
 
 std::unique_ptr<RuntimeFacade> MakeCapiRuntimeFacade(ce_runtime_t* runtime) {
