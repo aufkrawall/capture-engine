@@ -21,6 +21,7 @@
 #include "present_release_forecast.h"
 #include "reflex_limiter.h"
 #include "runtime_input_site_policy.h"
+#include "hook/pacing/fps_limiter_detail/apply_phases.h"
 
 // Optional API-native pacing supplied by a presentation backend that cannot
 // use the D3D NvAPI device contract (currently Vulkan). The callback owns its
@@ -320,24 +321,7 @@ public:
     // edge the frame's GPU work is known to have finished before the present,
     // which is the only state in which this measures the irreducible flip
     // latency rather than a frame CE released too late.
-    void ObservePresentToDisplay(int64_t presentToDisplayUs) {
-        if (presentToDisplayUs < 0) {
-            return;
-        }
-        std::lock_guard<std::mutex> lock(presentToDisplayMutex_);
-        presentToDisplayUs_[presentToDisplayCursor_] = presentToDisplayUs;
-        presentToDisplayCursor_ = (presentToDisplayCursor_ + 1) % presentToDisplayUs_.size();
-        if (presentToDisplaySampleCount_ < presentToDisplayUs_.size()) {
-            ++presentToDisplaySampleCount_;
-        }
-        if (frontLoadedPlacementActive_.load(std::memory_order_acquire)) {
-            return;
-        }
-        if (!presentToDisplayFloorSeeded_ || presentToDisplayUs < presentToDisplayFloorUs_) {
-            presentToDisplayFloorUs_ = presentToDisplayUs;
-            presentToDisplayFloorSeeded_ = true;
-        }
-    }
+    void ObservePresentToDisplay(int64_t presentToDisplayUs);
 
     // State the CPU half of the frame directly, the way ObservePresentToDisplay
     // states the GPU half.
@@ -477,23 +461,25 @@ public:
         size_t workSamples = 0;
     };
 
-    FrontLoadedPacingState GetFrontLoadedPacingState() const {
-        std::lock_guard<std::mutex> lock(cadenceMutex_);
-        FrontLoadedPacingState state;
-        state.armed = timerPostPresentPending_;
-        state.budgetUs = frameWorkBudgetUs_;
-        state.workCeilingUs = observedFrameWorkCeilingUs_;
-        state.intervalUs = cadenceIntervalUs_;
-        state.lastReleaseWaitUs = lastFrontLoadedReleaseWaitUs_;
-        state.headroomUs = frontLoadHeadroomUs_;
-        state.gpuHeadroomUs = frontLoadGpuHeadroomUs_;
-        state.releases = frontLoadedReleaseCount_;
-        state.overruns = frontLoadOverrunCount_;
-        state.workSamples = frameWorkSampleCount_;
-        return state;
-    }
+    FrontLoadedPacingState GetFrontLoadedPacingState() const;
 
 private:
+    // The phases of Apply() are ordered in fps_limiter_detail/apply.h and each
+    // phase's state lives in its own apply_*.h (apply_prepare.h,
+    // apply_admission.h); the values they hand over are apply_phases.h.
+    bool PrepareApplyFrame(ce::fps_limiter_policy::PresentSite site, bool allowPostPresentReflexCadence,
+                           ce::fps_limiter_detail::ApplyFrame& frame);
+    ce::fps_limiter_detail::ApplyPhaseOutcome ApplyInactivePhase(const ce::fps_limiter_detail::ApplyFrame& frame);
+    ce::fps_limiter_detail::ApplyPacingPlan ResolveApplyPacingPlan(const ce::fps_limiter_detail::ApplyFrame& frame);
+    ce::fps_limiter_detail::ApplyPhaseOutcome AdmitApplyOutputGroup(
+        const ce::fps_limiter_detail::ApplyFrame& frame, const ce::fps_limiter_detail::ApplyPacingPlan& plan,
+        uint32_t& interposerOutputIndex);
+    bool AcquireApplyCadenceGate(const ce::fps_limiter_detail::ApplyFrame& frame,
+                                 std::unique_lock<std::mutex>& lock, bool& strictGrid, bool& useDuplicateWindow);
+    ce::fps_limiter_detail::ApplyPhaseOutcome ApplyDuplicatePresentSkip(
+        const ce::fps_limiter_detail::ApplyFrame& frame, const ce::fps_limiter_detail::ApplyPacingPlan& plan,
+        bool useDuplicateWindow);
+    void RecheckNativePacingApis();
     void RecordTimerOvershoot(int64_t overshootUs);
     // Runs and disarms this thread's armed submission; its CPU time in microseconds, or -1 if none.
     int64_t RunPreWaitSubmission();
@@ -791,6 +777,8 @@ inline thread_local bool t_FpsLimiterPassedApplyPending = false;
 #include "hook/pacing/fps_limiter_detail/interposer_output.h"
 #include "hook/pacing/fps_limiter_detail/runtime_input.h"
 #include "hook/pacing/fps_limiter_detail/reflex_warmup.h"
+#include "hook/pacing/fps_limiter_detail/apply_prepare.h"
+#include "hook/pacing/fps_limiter_detail/apply_admission.h"
 #include "hook/pacing/fps_limiter_detail/apply.h"
 #include "hook/pacing/fps_limiter_detail/lifecycle.h"
 

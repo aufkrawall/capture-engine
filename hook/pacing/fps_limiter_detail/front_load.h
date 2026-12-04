@@ -130,6 +130,25 @@ inline void FpsLimiter::NoteFrontLoadedLateness(int64_t lateUs) {
     }
 }
 
+inline void FpsLimiter::ObservePresentToDisplay(int64_t presentToDisplayUs) {
+    if (presentToDisplayUs < 0) {
+        return;
+    }
+    std::lock_guard<std::mutex> lock(presentToDisplayMutex_);
+    presentToDisplayUs_[presentToDisplayCursor_] = presentToDisplayUs;
+    presentToDisplayCursor_ = (presentToDisplayCursor_ + 1) % presentToDisplayUs_.size();
+    if (presentToDisplaySampleCount_ < presentToDisplayUs_.size()) {
+        ++presentToDisplaySampleCount_;
+    }
+    if (frontLoadedPlacementActive_.load(std::memory_order_acquire)) {
+        return;
+    }
+    if (!presentToDisplayFloorSeeded_ || presentToDisplayUs < presentToDisplayFloorUs_) {
+        presentToDisplayFloorUs_ = presentToDisplayUs;
+        presentToDisplayFloorSeeded_ = true;
+    }
+}
+
 inline FpsLimiter::PresentToDisplaySnapshot FpsLimiter::SnapshotPresentToDisplay() const {
     PresentToDisplaySnapshot snapshot;
     std::array<int64_t, 64> samples{};
@@ -291,4 +310,20 @@ inline void FpsLimiter::ResetFrontLoadedPacingState() {
         presentToDisplayFloorUs_ = -1;
         presentToDisplayFloorSeeded_ = false;
     }
+}
+
+inline FpsLimiter::FrontLoadedPacingState FpsLimiter::GetFrontLoadedPacingState() const {
+    std::lock_guard<std::mutex> lock(cadenceMutex_);
+    FrontLoadedPacingState state;
+    state.armed = timerPostPresentPending_;
+    state.budgetUs = frameWorkBudgetUs_;
+    state.workCeilingUs = observedFrameWorkCeilingUs_;
+    state.intervalUs = cadenceIntervalUs_;
+    state.lastReleaseWaitUs = lastFrontLoadedReleaseWaitUs_;
+    state.headroomUs = frontLoadHeadroomUs_;
+    state.gpuHeadroomUs = frontLoadGpuHeadroomUs_;
+    state.releases = frontLoadedReleaseCount_;
+    state.overruns = frontLoadOverrunCount_;
+    state.workSamples = frameWorkSampleCount_;
+    return state;
 }

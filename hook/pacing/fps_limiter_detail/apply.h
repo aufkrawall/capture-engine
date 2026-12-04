@@ -9,322 +9,74 @@
 inline void FpsLimiter::Apply(bool allowPostPresentReflexCadence, ce::fps_limiter_policy::PresentSite site) {
     // Settles the pre-limiter capture's stamp claim on every path; see fps_limiter_detail/release_forecast.h.
     ReleaseForecastScope releaseForecastScope(*this);
-    // Only a site that observes every final presented output may own
-    // multiplier-sized output-group admission and the output-domain cadence
-    // grid; see ce::fps_limiter_policy::PresentSite.
-    const bool finalOutputBoundary = site == ce::fps_limiter_policy::PresentSite::kFinalOutputBoundary;
-    const bool interposerOutput = site == ce::fps_limiter_policy::PresentSite::kInterposerOutputPresent;
     if (PassBecauseRuntimeInputOwnsPacing(site, allowPostPresentReflexCadence)) {
         return;
     }
     if (allowPostPresentReflexCadence) {
         postPresentOwnerThreadId_.store(GetCurrentThreadId(), std::memory_order_release);
     }
-    SharedMemoryLayout* shm = nullptr;
-    if (dbgShm) {
-        shm = dbgShm;
-    } else if (ipc) {
-        shm = ipc->GetSharedMem();
-    }
 
-    if (!shm) {
-        g_ReflexLimiter.SetManualLimiterConfiguredOrActive(false);
-        applyTraceCount_++;
-        if (applyTraceCount_ <= 3)
-            TraceLog("Apply: no shm ipc=%p", (void*)ipc);
+    // The per-call configuration snapshot and the inactive path; see
+    // fps_limiter_detail/apply_prepare.h.
+    ce::fps_limiter_detail::ApplyFrame frame;
+    if (!PrepareApplyFrame(site, allowPostPresentReflexCadence, frame)) {
         return;
     }
-
-    if (qpcFrequency == 0) {
-        LARGE_INTEGER freq;
-        QueryPerformanceFrequency(&freq);
-        qpcFrequency = freq.QuadPart;
-    }
+    // The values the mode, Reflex and timer phases below still read, under the
+    // names they read them; fps_limiter_detail/apply_phases.h carries the data.
     LARGE_INTEGER nowQpc;
-    nowQpc.QuadPart = ReadClock();
-
-    bool captureRequested = shm->runtimeState.captureRequested.load(std::memory_order_acquire);
-    bool captureSyncEnabled = shm->fpsLimiter.GetCaptureSyncEnabled();
-    int captureSyncMultiplier = shm->fpsLimiter.GetCaptureSyncMultiplier();
-    bool generalEnabled = shm->fpsLimiter.GetGeneralEnabled();
-    int generalFps = shm->fpsLimiter.GetGeneralFps();
-    int captureFps = shm->fpsLimiter.GetCaptureFps();
-    bool useVFR = shm->fpsLimiter.GetUseVFR();
-    uint32_t captureSyncMode = shm->fpsLimiter.GetCaptureSyncLimiterMode();
-    uint32_t generalMode = shm->fpsLimiter.GetGeneralLimiterMode();
-
-    const bool externalNativeCallbacks =
-        allowPostPresentReflexCadence && nativePacingBackend_.context && nativePacingBackend_.isAvailable &&
-        nativePacingBackend_.setTargetFps && nativePacingBackend_.sleep;
-
-
-    // One detection snapshot drives constraint arbitration, multiplier math,
-    // and the driver interval so they cannot disagree about the FG runtime.
-    const ce::fg_runtime::RuntimeMode fgRuntimeMode = g_FGCompat.GetRuntimeMode();
-    const bool fgRuntimeSignaledActive = ce::fg_runtime::IsRuntimeFGActive(fgRuntimeMode);
-    int fgRuntimeSignaledMultiplier = fgRuntimeSignaledActive ? g_FGCompat.GetFGMultiplier() : 1;
-    if (fgRuntimeSignaledActive && fgRuntimeSignaledMultiplier < 2)
-        fgRuntimeSignaledMultiplier = 2;
-    if (fgRuntimeSignaledMultiplier > 4)
-        fgRuntimeSignaledMultiplier = 4;
-    // The external backend's activity query may take its own synchronization
-    // lock. It is needed for AUTO mode and as DLSS-FG production evidence,
-    // but basic/manual D3D paths should not pay for it on every Present.
-    const bool autoNativePacingMayBeSelected =
-        (captureRequested && captureSyncEnabled && captureFps > 0 && !useVFR &&
-         captureSyncMode == LimiterModeValues::kAuto) ||
-        (generalEnabled && generalFps > 0 && generalMode == LimiterModeValues::kAuto);
-    const bool externalNativeGameActivityQuery =
-        nativePacingBackend_.context && nativePacingBackend_.isGameActive &&
-        ((fgRuntimeSignaledActive && fgRuntimeMode == ce::fg_runtime::RuntimeMode::kDLSSFG) ||
-         autoNativePacingMayBeSelected);
-    const bool externalNativeGameActive =
-        externalNativeGameActivityQuery &&
-        nativePacingBackend_.isGameActive(nativePacingBackend_.context);
-    const bool recentD3DGameSleep =
-        g_ReflexLimiter.IsGameActivated() && g_ReflexLimiter.HasRecentGameSleep(500);
-    const bool dlssgGenerationIdle = fgRuntimeSignaledActive &&
-                                     fgRuntimeMode == ce::fg_runtime::RuntimeMode::kDLSSFG &&
-                                     g_FGCompat.IsDLSSGGenerationIdle();
-    const bool fgActive = ce::fps_limiter_policy::IsFrameGenerationProducingForPacing(
-        fgRuntimeMode, fgRuntimeSignaledActive, recentD3DGameSleep, externalNativeGameActive, dlssgGenerationIdle);
-    const int fgMultiplier = fgActive ? fgRuntimeSignaledMultiplier : 1;
-    const char* fgPacingProof = !fgRuntimeSignaledActive            ? "inactive"
-                                : fgRuntimeMode != ce::fg_runtime::RuntimeMode::kDLSSFG
-                                    ? "runtime"
-                                : dlssgGenerationIdle ? "dlss-g-idle"
-                                : recentD3DGameSleep ? "d3d-sleep"
-                                : externalNativeGameActive ? "api-native-sleep"
-                                                           : "pending";
-
-    const bool injectVideoCaptureRequested = shm->runtimeState.IsInjectVideoCaptureRequested();
-    const bool injectFinalOutputAvailable = ResolveInjectFinalOutputForSite(site);
-    const auto targetSelection = ce::fps_limiter_policy::ResolveLimiterTargetSelection(
-        captureRequested, captureSyncEnabled, captureFps, captureSyncMultiplier, useVFR,
-        generalEnabled, generalFps, fgActive, fgMultiplier, injectVideoCaptureRequested,
-        injectFinalOutputAvailable, displayVblankCeilingFps_.load(std::memory_order_acquire));
-    const bool limiterActive = targetSelection.IsActive();
-    const int targetFps = targetSelection.targetFps;
-    const bool usingCaptureSync = targetSelection.UsesCaptureSync();
-    // The ceiling is a bound, not a configured limiter, so it carries no mode
-    // of its own: AUTO hands it to the driver's own frame-generation-aware
-    // interval where one is active and falls back to CE's cadence otherwise.
-    const uint32_t configuredMode = ce::limiter_mode_policy::ResolveConfiguredLimiterMode(
-        usingCaptureSync, targetSelection.UsesDisplayVblankCeiling(), captureSyncMode, generalMode);
-    const char* constraintName = usingCaptureSync                              ? "capture"
-                                 : targetSelection.UsesDisplayVblankCeiling() ? "vblank-ceiling"
-                                                                              : "general";
-
-    if (!limiterActive) {
-        // The cadence lock serializes this cleanup against a concurrent owner
-        // that may still be inside its final wait; the branch is rare (config
-        // transitions) and every reset in it is idempotent.
-        std::lock_guard<std::mutex> cadenceLock(cadenceMutex_);
-        isActivelyLimiting_.store(false, std::memory_order_relaxed);
-        g_ReflexLimiter.SetManualLimiterConfiguredOrActive(false);
-        lastActualWaitUs_ = 0;
-        loggedNativeFallback_ = false;
-        ResetFrontLoadedPacingState();
-        ResetReflexNativePacingState();
-        // Release timer resolution if we had it set
-        {
-            std::lock_guard<std::mutex> lock(timerStateMutex_);
-            if (timerResolutionSet) {
-                if (s_TimerResolutionRefCount.fetch_sub(1, std::memory_order_acq_rel) == 1) {
-                    timeEndPeriod(1);
-                }
-                timerResolutionSet = false;
-            }
-        }
-        // Reset local limiter state when inactive. The output-group ordinal
-        // resets too so re-activation cannot inherit a partial group.
-        {
-            std::lock_guard<std::mutex> admissionLock(admissionMutex_);
-            if (groupAdmission_.Reset()) {
-                groupAdmissionResetCount_.fetch_add(1, std::memory_order_relaxed);
-            }
-            interposerGroups_.Reset();
-        }
-        interposerSchedule_.Clear();
-        if (localTargetTime_ != 0) {
-            localTargetTime_ = 0;
-            localIntervalFps_ = 0;
-            localIntervalRemainder_ = 0;
-            localFrameCount_ = 0;
-            localStatsIntervalStart_ = 0;
-            localStatsFrameCount_ = 0;
-            localStatsWaitedFrames_ = 0;
-            localStatsLateFrames_ = 0;
-            localStatsResetFrames_ = 0;
-            localStatsSkippedGridSlots_ = 0;
-            localStatsLateUsSum_ = 0;
-            localStatsMaxLateUs_ = 0;
-            localStatsPreWaitSubmits_ = 0;
-            localStatsPreWaitSubmitUsMax_ = 0;
-            smartWaitWindow_ = {};
-        }
-        if (!loggedInactive_) {
-            TraceLog("Apply: INACTIVE capReq=%d capSync=%d genEn=%d genFps=%d capFps=%d vfr=%d",
-                     captureRequested ? 1 : 0, captureSyncEnabled ? 1 : 0, generalEnabled ? 1 : 0, generalFps,
-                     captureFps, useVFR ? 1 : 0);
-            HookLog(
-                "FPS Limiter: Inactive (general_enabled=%d, generalFps=%d, "
-                "captureSync=%d, captureRequested=%d, useVFR=%d)",
-                generalEnabled ? 1 : 0, generalFps, captureSyncEnabled ? 1 : 0, captureRequested ? 1 : 0,
-                useVFR ? 1 : 0);
-            loggedInactive_ = true;
-        }
-        loggedActive_ = false;
+    nowQpc.QuadPart = frame.nowQpc;
+    const bool interposerOutput = frame.interposerOutput;
+    const bool captureRequested = frame.captureRequested;
+    const bool externalNativeCallbacks = frame.externalNativeCallbacks;
+    const ce::fg_runtime::RuntimeMode fgRuntimeMode = frame.fgRuntimeMode;
+    const bool fgRuntimeSignaledActive = frame.fgRuntimeSignaledActive;
+    const int fgRuntimeSignaledMultiplier = frame.fgRuntimeSignaledMultiplier;
+    const bool externalNativeGameActive = frame.externalNativeGameActive;
+    const bool dlssgGenerationIdle = frame.dlssgGenerationIdle;
+    const bool fgActive = frame.fgActive;
+    const int fgMultiplier = frame.fgMultiplier;
+    const char* fgPacingProof = frame.fgPacingProof;
+    const int targetFps = frame.targetFps;
+    const bool usingCaptureSync = frame.usingCaptureSync;
+    const uint32_t configuredMode = frame.configuredMode;
+    const char* constraintName = frame.constraintName;
+    if (ApplyInactivePhase(frame) == ce::fps_limiter_detail::ApplyPhaseOutcome::kFinished) {
         return;
     }
     loggedInactive_ = false;  // Reset so transitions back to inactive are logged
 
-    // =====================================================================
-    // FG-aware target adjustment and the output-group cadence grid.
-    // When FG is active, the output frame rate is fgMultiplier x base rate.
-    // Real final-boundary call sites pace whole output groups on an exact
-    // rational grid: interval = QPC_frequency * cadenceScale / configured
-    // output target. A 130 fps cap with 3x FG therefore paces 43.333... groups
-    // per second without drift instead of flooring to 43 (129 output fps).
-    // Non-boundary call sites keep the floored base-frame target and legacy
-    // dedup semantics.
-    // =====================================================================
-    const bool scaleForFrameGeneration = ce::fps_limiter_policy::ShouldScaleTargetForFrameGeneration(
-        usingCaptureSync, injectVideoCaptureRequested, injectFinalOutputAvailable);
-    int effectiveTargetFps = ce::fps_limiter_policy::ResolveFrameGenerationBaseTarget(
-        targetFps, fgActive, fgMultiplier, scaleForFrameGeneration);
-    const auto cadencePlan = ce::fps_limiter_policy::ResolveLocalCadencePlan(
-        targetFps, effectiveTargetFps, fgActive, fgMultiplier, scaleForFrameGeneration, site);
-    const int cadenceScale = cadencePlan.presentCadenceScale;
-    const int cadenceTargetFps = cadencePlan.presentCadenceTargetFps;
-    int presentTargetFps = cadencePlan.presentTargetFps;
-    // A driver-owned low-latency interval that already accounts for NVIDIA's
-    // generated frames takes the OUTPUT rate, never the FG-divided base target
-    // CE's own cadence paces on - see ResolveNativeDriverPacingTargetFps().
-    const int nativeDriverTargetFps = ce::fps_limiter_policy::ResolveNativeDriverPacingTargetFps(
-        targetFps, effectiveTargetFps, fgActive, fgMultiplier, scaleForFrameGeneration,
-        ce::fps_limiter_policy::DriverLowLatencyIntervalCoversGeneratedFrames(fgRuntimeMode));
-
-    // Admission epoch: any change of the configuration that shapes the output
-    // groups (limiter activity, capture source, FG state, multiplier, cadence
-    // grid) re-bases the ordinal BEFORE the next classification. That way the
-    // first callback of a new configuration owns a clean cadence slot, and a
-    // reset can never discard the group the current callback just opened.
-    const uint32_t admissionKey = (limiterActive ? 1u : 0u) | (usingCaptureSync ? 2u : 0u) |
-                                  (fgActive ? 4u : 0u) | (finalOutputBoundary ? 8u : 0u) |
-                                  (static_cast<uint32_t>(fgMultiplier & 0x7) << 4) |
-                                  (static_cast<uint32_t>(std::clamp(cadenceTargetFps, 0, 0xFFFF)) << 7) |
-                                  (static_cast<uint32_t>(std::clamp(cadenceScale, 0, 0x7)) << 23);
+    // The cadence plan this call paces on and the output group it classifies
+    // into; see fps_limiter_detail/apply_admission.h.
+    const auto plan = ResolveApplyPacingPlan(frame);
+    int effectiveTargetFps = plan.effectiveTargetFps;
+    const int cadenceScale = plan.cadenceScale;
+    const int cadenceTargetFps = plan.cadenceTargetFps;
+    int presentTargetFps = plan.presentTargetFps;
+    const int nativeDriverTargetFps = plan.nativeDriverTargetFps;
     uint32_t interposerOutputIndex = 0;
-    {
-        std::lock_guard<std::mutex> admissionLock(admissionMutex_);
-        if (admissionKey != lastAdmissionKey_) {
-            lastAdmissionKey_ = admissionKey;
-            if (groupAdmission_.Reset()) {
-                groupAdmissionResetCount_.fetch_add(1, std::memory_order_relaxed);
-            }
-            interposerGroups_.Reset();
-        }
-        if (interposerOutput) {
-            boundaryCallbackCount_.fetch_add(1, std::memory_order_relaxed);
-            interposerOutputIndex = interposerGroups_.Next(
-                GetCurrentThreadId(),
-                ce::fps_limiter_policy::ResolveOutputGroupAdmissionMultiplier(fgActive, fgMultiplier));
-            (interposerOutputIndex > 0 ? generatedSlotPassCount_ : pacedGroupCount_)
-                .fetch_add(1, std::memory_order_relaxed);
-        }
-        // Real final-boundary call sites classify every callback into a
-        // multiplier-sized output group BEFORE any locking: exactly one
-        // callback per group owns a cadence slot, the remaining FG
-        // multiplier-1 callbacks are the generated outputs of that already
-        // admitted group and pass without their own wait. Classification is a
-        // pure ordinal under a short admission mutex (never held across a
-        // wait), never a time window, so a next real group arriving inside the
-        // legacy dedup window cannot be confused with generated spillover -
-        // the escape that let Portal RTX admit whole unpaced groups and run
-        // ~146 fps against a 130 cap.
-        if (finalOutputBoundary) {
-            boundaryCallbackCount_.fetch_add(1, std::memory_order_relaxed);
-            if (groupAdmission_.Classify(ce::fps_limiter_policy::ResolveOutputGroupAdmissionMultiplier(
-                    fgActive, fgMultiplier)) ==
-                ce::fps_limiter_policy::OutputGroupAdmission::Decision::kPassGeneratedSlot) {
-                generatedSlotPassCount_.fetch_add(1, std::memory_order_relaxed);
-                lastActualWaitUs_ = 0;
-                return;
-            }
-            pacedGroupCount_.fetch_add(1, std::memory_order_relaxed);
-        }
+    if (AdmitApplyOutputGroup(frame, plan, interposerOutputIndex) ==
+        ce::fps_limiter_detail::ApplyPhaseOutcome::kFinished) {
+        return;
     }
     if (interposerOutputIndex > 0) {
         SpaceInterposerOutput(interposerOutputIndex);
         return;
     }
 
-    // Strict grid pacing: every paced present must be gated by the cadence
-    // grid, even when another present thread is currently inside the cadence.
-    // Blocking on the cadence lock serializes concurrent present streams so
-    // each group owner gets its own grid slot (one present per target
-    // interval), instead of letting the later present skip the wait and reach
-    // the swapchain unpaced. The legacy try-lock path keeps its non-blocking
-    // behavior for call sites whose second call is a duplicate of the same
-    // frame (DXVK Present+PresentEx). A swapchain acquire is never such a
-    // call site - one acquire is one frame - so it takes the strict path.
-    const bool strictGrid = ce::fps_limiter_policy::ShouldGateEveryApplyOnCadenceGrid(site, fgActive);
-    const bool useDuplicateWindow = ce::fps_limiter_policy::ShouldUseDuplicatePresentWindow(site, fgActive);
+    bool strictGrid = false;
+    bool useDuplicateWindow = false;
+    // Held for the rest of Apply(): the cadence this call waits on stays owned
+    // until it returns. See AcquireApplyCadenceGate().
     std::unique_lock<std::mutex> cadenceLock(cadenceMutex_, std::defer_lock);
-    if (strictGrid) {
-        LARGE_INTEGER lockStart, lockEnd, lockFreq;
-        lockStart.QuadPart = ReadClock();
-        cadenceLock.lock();
-        lockEnd.QuadPart = ReadClock();
-        QueryPerformanceFrequency(&lockFreq);
-        const int64_t lockWaitUs = ((lockEnd.QuadPart - lockStart.QuadPart) * 1000000) / lockFreq.QuadPart;
-        if (lockWaitUs > 500) {
-            ++strictGridContendedWaits_;
-            if (strictGridContendedWaits_ <= 3 || (strictGridContendedWaits_ % 600) == 0) {
-                TraceLog("Apply: STRICT grid serialized concurrent present lockWaitUs=%lld count=%u", lockWaitUs,
-                         strictGridContendedWaits_);
-                HookLog("FPS Limiter: strict grid serialized a concurrent present (lockWaitUs=%lld, count=%u)",
-                        lockWaitUs, strictGridContendedWaits_);
-            }
-        }
-    } else if (!cadenceLock.try_lock()) {
-        concurrentApplySkips_.fetch_add(1, std::memory_order_relaxed);
+    if (!AcquireApplyCadenceGate(frame, cadenceLock, strictGrid, useDuplicateWindow)) {
         return;
     }
-    if (interposerOutput) {
-        interposerSchedule_.Clear(GetCurrentThreadId());  // this group's slots exist only if the timer path below arms them
+    if (ApplyDuplicatePresentSkip(frame, plan, useDuplicateWindow) ==
+        ce::fps_limiter_detail::ApplyPhaseOutcome::kFinished) {
+        return;
     }
-
-    // Dedup guard: DXVK fires Present+PresentEx per render frame. The second call
-    // arrives within ~1ms. Skip if called within 2ms of the previous return.
-    // BUT: when the FPS limiter is active and ALLOW_TEARING disables vsync,
-    // frames arrive very fast (1-2ms) and dedup would skip legitimate frames.
-    // Only apply dedup when the limiter is NOT active. Neither dedup path is
-    // reachable from a swapchain acquire: see ShouldUseDuplicatePresentWindow.
-    if (!isActivelyLimiting_.load(std::memory_order_relaxed) && useDuplicateWindow) {
-        const int64_t kDedupTicks = qpcFrequency / 500;  // 2ms
-        if (lastApplyReturnQpc != 0 && (nowQpc.QuadPart - lastApplyReturnQpc) < kDedupTicks) {
-            applyDedupCount_++;
-            lastActualWaitUs_ = 0;
-            return;
-        }
-    }
-
-    // Periodically check for native low-latency APIs (Reflex).
-    // Games may load these dynamically (e.g., user enables Reflex in settings).
-    // Re-check every ~250ms (15 frames at 60fps) to catch late-loaded APIs
-    // and in-game Reflex toggles faster.
-    nativeApiRecheckCounter_++;
-    if (nativeApiRecheckCounter_ >= 15) {
-        nativeApiRecheckCounter_ = 0;
-        bool reflexWasAvailable = g_ReflexLimiter.IsAvailable();
-        g_ReflexLimiter.Init();
-        bool reflexNowAvailable = g_ReflexLimiter.IsAvailable();
-        if (!reflexWasAvailable && reflexNowAvailable) {
-            HookLogImportant("FPS Limiter: Reflex became available (nvapi64.dll loaded late)");
-        }
-    }
+    RecheckNativePacingApis();
 
     // =====================================================================
     // Resolve effective limiter mode (auto fallback chain)
@@ -341,7 +93,7 @@ inline void FpsLimiter::Apply(bool allowPostPresentReflexCadence, ce::fps_limite
         // One line per auto decision and constraint (capture/general/ceiling
         // each resolve their own auto), and again on every first activation.
         const uint32_t autoDecision = effectiveMode | (static_cast<uint32_t>(usingCaptureSync ? 1 : 0) << 8) |
-                                      (static_cast<uint32_t>(targetSelection.UsesDisplayVblankCeiling() ? 1 : 0) << 9);
+                                      (static_cast<uint32_t>(frame.usesDisplayVblankCeiling ? 1 : 0) << 9);
         if (autoDecision != lastLoggedAutoDecision_ || !loggedActive_) {
             lastLoggedAutoDecision_ = autoDecision;
             HookLog("FPS Limiter [AUTO]: sync=%s reflex=%s(%s) fg=%s -> selected=%s (%s)", constraintName,
@@ -368,7 +120,7 @@ inline void FpsLimiter::Apply(bool allowPostPresentReflexCadence, ce::fps_limite
     }
 
     const bool explicitReflexMode = configuredMode == LimiterModeValues::kNative;
-    g_ReflexLimiter.SetManualLimiterConfiguredOrActive(limiterActive && explicitReflexMode);
+    g_ReflexLimiter.SetManualLimiterConfiguredOrActive(frame.limiterActive && explicitReflexMode);
 
     // Log mode transitions - always log on first activation to confirm mode
     if (!loggedActive_ || lastTargetFps_ != effectiveTargetFps || lastUsedCaptureSync_ != usingCaptureSync ||
@@ -377,9 +129,9 @@ inline void FpsLimiter::Apply(bool allowPostPresentReflexCadence, ce::fps_limite
         lastFGRuntimeSignaledMultiplier_ != fgRuntimeSignaledMultiplier ||
         lastCadenceTargetFps_ != cadenceTargetFps || lastCadenceScale_ != cadenceScale ||
         lastNativeDriverTargetFps_ != nativeDriverTargetFps ||
-        lastCaptureOutputEquivalentFps_ != targetSelection.captureOutputEquivalentFps ||
-        lastGeneralConstraintFps_ != targetSelection.generalTargetFps ||
-        lastCaptureSourceFinalOutput_ != targetSelection.captureSourceIsFinalOutput) {
+        lastCaptureOutputEquivalentFps_ != frame.captureOutputEquivalentFps ||
+        lastGeneralConstraintFps_ != frame.generalTargetFps ||
+        lastCaptureSourceFinalOutput_ != frame.captureSourceIsFinalOutput) {
         // Reset pacing cadence immediately when FPS or mode changes so hot
         // config reloads apply on the next frame instead of riding stale state.
         // The output-group ordinal was already re-based by the admission epoch
@@ -421,8 +173,8 @@ inline void FpsLimiter::Apply(bool allowPostPresentReflexCadence, ce::fps_limite
                   constraintName, modeStr, targetFps, effectiveTargetFps, cadenceTargetFps,
                   cadenceScale, fgActive ? 1 : 0, fgMultiplier, fgRuntimeSignaledActive ? 1 : 0,
                   fgRuntimeSignaledMultiplier, fgPacingProof, nativeDriverTargetFps,
-                  targetSelection.captureOutputEquivalentFps, targetSelection.generalTargetFps,
-                  targetSelection.captureSourceIsFinalOutput ? "final" : "base", static_cast<unsigned>(site));
+                  frame.captureOutputEquivalentFps, frame.generalTargetFps,
+                  frame.captureSourceIsFinalOutput ? "final" : "base", static_cast<unsigned>(site));
         HookLog(
             "FPS Limiter: Active (sync=%s, limiter=%s, target=%d, effective=%d, group=%d/%d, fg=%d/%dx, "
             "fgSignal=%d/%dx, fgProof=%s, driver=%d, capReq=%d, constraints=capture:%d/output general:%d "
@@ -430,9 +182,9 @@ inline void FpsLimiter::Apply(bool allowPostPresentReflexCadence, ce::fps_limite
             constraintName, modeStr, targetFps, effectiveTargetFps, cadenceTargetFps,
             cadenceScale, fgActive ? 1 : 0, fgMultiplier, fgRuntimeSignaledActive ? 1 : 0,
             fgRuntimeSignaledMultiplier, fgPacingProof, nativeDriverTargetFps, captureRequested ? 1 : 0,
-            targetSelection.captureOutputEquivalentFps, targetSelection.generalTargetFps,
-            targetSelection.displayCeilingTargetFps,
-            targetSelection.captureSourceIsFinalOutput ? "final" : "base", static_cast<unsigned>(site), availNote);
+            frame.captureOutputEquivalentFps, frame.generalTargetFps,
+            frame.displayCeilingTargetFps,
+            frame.captureSourceIsFinalOutput ? "final" : "base", static_cast<unsigned>(site), availNote);
         loggedActive_ = true;
         lastTargetFps_ = effectiveTargetFps;
         lastUsedCaptureSync_ = usingCaptureSync;
@@ -444,9 +196,9 @@ inline void FpsLimiter::Apply(bool allowPostPresentReflexCadence, ce::fps_limite
         lastCadenceTargetFps_ = cadenceTargetFps;
         lastCadenceScale_ = cadenceScale;
         lastNativeDriverTargetFps_ = nativeDriverTargetFps;
-        lastCaptureOutputEquivalentFps_ = targetSelection.captureOutputEquivalentFps;
-        lastGeneralConstraintFps_ = targetSelection.generalTargetFps;
-        lastCaptureSourceFinalOutput_ = targetSelection.captureSourceIsFinalOutput;
+        lastCaptureOutputEquivalentFps_ = frame.captureOutputEquivalentFps;
+        lastGeneralConstraintFps_ = frame.generalTargetFps;
+        lastCaptureSourceFinalOutput_ = frame.captureSourceIsFinalOutput;
     }
 
     // =====================================================================
