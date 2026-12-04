@@ -431,6 +431,14 @@ struct HardwareSensorsConfig {
     std::string gpuVoltage = "auto";
 };
 
+// [UI] The CaptureEngine window: the local page the tray icon opens. The ini keys are open_on_launch,
+// show_config_keys and first_run_done; the frontend reads them after the runtime reported ready.
+struct UiConfig {
+    bool openOnLaunch = true;     // A normal launch opens the window once ready; a silent launch never opens it
+    bool showConfigKeys = false;  // Name the config.ini section and key of every setting in the window
+    bool firstRunDone = false;    // The one-time first-run page was already shown
+};
+
 struct AppConfig {
     // General
     bool debugLogging = true;  // Legacy compatibility view: true when logLevel >= Debug
@@ -515,6 +523,9 @@ struct AppConfig {
 
     // Pseudo-overlay (for WGC capture, no injection)
     PseudoOverlayConfig pseudoOverlay{};
+
+    // [UI] The desktop app's own window; a capture role only carries the values.
+    UiConfig ui{};
 
     // Hotkeys
     struct HotkeyConfig {

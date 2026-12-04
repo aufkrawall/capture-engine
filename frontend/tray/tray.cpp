@@ -129,6 +129,17 @@ void TrayIcon::RefreshIconAndTooltip() {
     Shell_NotifyIconA(NIM_MODIFY, &nid);
 }
 
+// Left click and the menu's default item mean the window now; config.ini stays behind the item that always had
+// it. A frontend that provides only onOpenConfig (the two-argument constructor) keeps the old click.
+void TrayIcon::OpenUi() {
+    if (callbacks.onOpenUi) {
+        callbacks.onOpenUi();
+        return;
+    }
+    if (callbacks.onOpenConfig)
+        callbacks.onOpenConfig();
+}
+
 void TrayIcon::ShowContextMenu() {
     if (shuttingDown || !hWnd)
         return;
@@ -218,7 +229,11 @@ void TrayIcon::ShowContextMenu() {
     constexpr UINT kIdAutostart = 1007;
     constexpr UINT kIdToggleReplay = 1008;
     constexpr UINT kIdSaveReplay = 1009;
+    constexpr UINT kIdOpenUi = 1010;
 
+    // The window first, as the default item: MF_DEFAULT is the append-time spelling of the MFS_DEFAULT state,
+    // which draws the item bold. The ini stays reachable below for the users who edit it.
+    AppendMenuW(hMenu, MF_STRING | MF_DEFAULT, kIdOpenUi, L"Open CaptureEngine");
     AppendMenuW(hMenu, MF_STRING, kIdOpenConfig, L"Open config");
     // A regular recording owns the endpoints: the buffer cannot start until it ends, so the item is grayed instead of
     // silently failing (the runtime refuses a replay toggle while a recording is live).
@@ -281,7 +296,9 @@ void TrayIcon::ShowContextMenu() {
     SetWindowLongPtr(hWnd, GWL_EXSTYLE, originalExStyle);
     PostMessage(hWnd, WM_NULL, 0, 0);
 
-    if (cmd == kIdOpenConfig) {
+    if (cmd == kIdOpenUi) {
+        OpenUi();
+    } else if (cmd == kIdOpenConfig) {
         if (callbacks.onOpenConfig)
             callbacks.onOpenConfig();
     } else if (cmd == kIdToggleReplay) {
@@ -330,8 +347,8 @@ LRESULT CALLBACK TrayIcon::WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARA
             return 0;
         }
         if (lParam == WM_LBUTTONUP) {
-            if (pThis && pThis->callbacks.onOpenConfig)
-                pThis->callbacks.onOpenConfig();
+            if (pThis)
+                pThis->OpenUi();
         } else if (lParam == WM_RBUTTONUP || lParam == WM_CONTEXTMENU) {
             if (pThis)
                 pThis->ShowContextMenu();

@@ -1122,6 +1122,18 @@ custom_dll_paths=
 ; Read when the runtime starts.
 isolated_helpers=auto
 
+[UI]
+; The CaptureEngine window: the local page the tray icon opens. These settings
+; are read when the app starts.
+; true (default): a normal launch opens the window as soon as CaptureEngine is
+; ready. A silent start (start with Windows, --silent) never opens it.
+;open_on_launch=true
+; true also lists the config.ini section and key of every setting in the
+; window, for users who prefer to edit the file.
+;show_config_keys=false
+; Set to true once the first-run page has been shown, so it does not return.
+;first_run_done=false
+
 [Performance]
 ; CaptureEngine process priority: idle, below_normal, normal, above_normal, high,
 ; or realtime. Avoid realtime for normal use because it can make Windows less

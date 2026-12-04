@@ -14,6 +14,9 @@ class TrayIcon {
 public:
     struct Callbacks {
         std::function<void()> onQuit;
+        // Opens the CaptureEngine window: the left click on the icon and the default menu item both call it.
+        // Without it both fall back to onOpenConfig, which is all the two-argument constructor provides.
+        std::function<void()> onOpenUi;
         std::function<void()> onOpenConfig;
         // The Replay Buffer items: start/stop the buffer, and save the buffered tail as a clip.
         std::function<void()> onToggleReplay;
@@ -78,5 +81,6 @@ private:
     void Log(int32_t level, const char* format, ...) const __attribute__((format(printf, 3, 4)));
     void RefreshIconAndTooltip();
     void UpdateBlinkState();
+    void OpenUi();
     void ShowContextMenu();
 };

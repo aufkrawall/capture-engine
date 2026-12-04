@@ -69,6 +69,16 @@ void LoadReplayBufferSettings(ConfigReader& reader, AppConfig& config) {
     config.video.replayBuffer = replay;
 }
 
+// [UI] is the desktop app's own window, not a capture role: whether a normal launch opens it, whether it
+// names the config key of every setting, and whether the first-run page still has to be shown. The keys are
+// optional and keep their documented defaults (config.h) when absent; a silent launch never opens the window,
+// whatever open_on_launch says.
+void LoadUiSettings(ConfigReader& reader, AppConfig& config) {
+    config.ui.openOnLaunch = reader.GetBool("UI", "open_on_launch", true);
+    config.ui.showConfigKeys = reader.GetBool("UI", "show_config_keys", false);
+    config.ui.firstRunDone = reader.GetBool("UI", "first_run_done", false);
+}
+
 }  // namespace
 
 void LoadDesktopOverlayAndHotkeys(ConfigReader& reader, AppConfig& config, bool pseudoProcessListSet) {
@@ -158,4 +168,7 @@ void LoadDesktopOverlayAndHotkeys(ConfigReader& reader, AppConfig& config, bool 
 
     // [ReplayBuffer] has no loader unit of its own, like [Benchmark] and [Screenshot] above.
     LoadReplayBufferSettings(reader, config);
+
+    // [UI] is global app settings like the block above, so it is read last as well.
+    LoadUiSettings(reader, config);
 }
