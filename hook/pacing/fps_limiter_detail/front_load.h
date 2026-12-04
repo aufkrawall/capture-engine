@@ -87,6 +87,10 @@ inline void FpsLimiter::NoteFrameWorkForFrontLoadedRelease(int64_t nowQpcTicks, 
     timerPostPresentPending_ = false;
 }
 
+inline void FpsLimiter::SetObservedFrameWorkOverrideUs(int64_t workUs) {
+    frameWorkOverrideUs_.store(workUs > 0 ? workUs : 0, std::memory_order_relaxed);
+}
+
 // Hand the next deadline to ApplyPostPresent so the game is released just in
 // time to build the frame that deadline presents, instead of finishing it
 // immediately and ageing in the present hook.

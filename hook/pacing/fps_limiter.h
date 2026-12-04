@@ -331,9 +331,7 @@ public:
     //
     // Zero, the default, keeps the measured path, so nothing in a shipping run
     // reaches the override at all.
-    void SetObservedFrameWorkOverrideUs(int64_t workUs) {
-        frameWorkOverrideUs_.store(workUs > 0 ? workUs : 0, std::memory_order_relaxed);
-    }
+    void SetObservedFrameWorkOverrideUs(int64_t workUs);
 
     // The time base every pacing decision reads, and the wait that reaches a
     // deadline on it. Unset - always, outside the tests - it is
@@ -461,8 +459,8 @@ public:
 private:
     // The phases of Apply() are ordered in fps_limiter_detail/apply.h and each
     // phase's state lives in its own apply_*.h (apply_prepare.h,
-    // apply_admission.h, apply_mode.h, apply_reflex.h); the values they hand
-    // over are apply_phases.h.
+    // apply_admission.h, apply_mode.h, apply_reflex.h, apply_timer_cadence.h);
+    // the values they hand over are apply_phases.h.
     bool PrepareApplyFrame(ce::fps_limiter_policy::PresentSite site, bool allowPostPresentReflexCadence,
                            ce::fps_limiter_detail::ApplyFrame& frame);
     ce::fps_limiter_detail::ApplyPhaseOutcome ApplyInactivePhase(const ce::fps_limiter_detail::ApplyFrame& frame);
@@ -485,6 +483,12 @@ private:
     ce::fps_limiter_detail::ApplyPhaseOutcome RunApplyReflexPhase(
         const ce::fps_limiter_detail::ApplyFrame& frame, const ce::fps_limiter_detail::ApplyPacingPlan& plan,
         const ce::fps_limiter_detail::ApplyModePlan& mode);
+    // The timer phase, which settles the forecast scope Apply() opened on entry.
+    class ReleaseForecastScope;
+    ce::fps_limiter_detail::ApplyPhaseOutcome RunApplyTimerCadence(
+        const ce::fps_limiter_detail::ApplyFrame& frame, const ce::fps_limiter_detail::ApplyPacingPlan& plan,
+        uint32_t effectiveMode, bool explicitReflexMode, bool strictGrid, bool useDuplicateWindow,
+        class ReleaseForecastScope& releaseForecastScope);
     void RecordTimerOvershoot(int64_t overshootUs);
     // Runs and disarms this thread's armed submission; its CPU time in microseconds, or -1 if none.
     int64_t RunPreWaitSubmission();
@@ -756,7 +760,6 @@ private:
     bool loggedMissingGpuEvidence_ = false;
     std::atomic<uint32_t> concurrentApplySkips_{0};
     // Pre-limiter capture stamping (fps_limiter_detail/release_forecast.h).
-    class ReleaseForecastScope;
     ce::present_release_forecast::Forecaster releaseForecast_;
     std::atomic<uint32_t> releaseForecastSourceChanges_{0};
     static inline std::atomic<int> s_TimerResolutionRefCount{0};
@@ -786,6 +789,7 @@ inline thread_local bool t_FpsLimiterPassedApplyPending = false;
 #include "hook/pacing/fps_limiter_detail/apply_admission.h"
 #include "hook/pacing/fps_limiter_detail/apply_mode.h"
 #include "hook/pacing/fps_limiter_detail/apply_reflex.h"
+#include "hook/pacing/fps_limiter_detail/apply_timer_cadence.h"
 #include "hook/pacing/fps_limiter_detail/apply.h"
 #include "hook/pacing/fps_limiter_detail/lifecycle.h"
 
