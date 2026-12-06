@@ -177,6 +177,7 @@ private:
         const std::string& name, const std::vector<WhitelistEntry>& exclusions, bool logSelection = true);
 
     // Check if a process is still running
+    static ce::process_loopback::ProcessLivenessStatus ProbeProcessLiveness(DWORD pid, DWORD* outOpenError = nullptr);
     static bool IsProcessRunning(DWORD pid);
 
     // Audio client and capture interfaces

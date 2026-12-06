@@ -80,6 +80,7 @@ void AppAudioCapture::CaptureLoop() {
     // transient OpenProcess hiccup cannot permanently kill an otherwise-live capture.
     int processMissingStreak = 0;
     constexpr int kProcessMissingStreakToExit = 3;
+    bool loggedAccessDeniedLivenessFallback = false;
 
     // Tear down the dead client and re-activate in place. Honors backoff so a stream
     // that cannot be recovered (or an app that is legitimately paused) is not hammered.
@@ -175,17 +176,28 @@ void AppAudioCapture::CaptureLoop() {
         if (!drainingAfterStop && nowTick - lastProcessCheckTick >= 500) {
             lastProcessCheckTick = nowTick;
             const DWORD activePid = targetPID.load(std::memory_order_acquire);
-            if (!IsProcessRunning(activePid)) {
+            DWORD openErr = ERROR_SUCCESS;
+            const auto liveness = ProbeProcessLiveness(activePid, &openErr);
+            if (liveness == ce::process_loopback::ProcessLivenessStatus::Exited) {
                 if (++processMissingStreak >= kProcessMissingStreakToExit) {
-                    DLL_Log("[AppAudioCapture] Target process %lu exited (missed %d consecutive checks)", activePid,
-                            processMissingStreak);
+                    DLL_Log("[AppAudioCapture] Target process %lu exited (missed %d consecutive checks, openErr=%lu)",
+                            activePid, processMissingStreak, static_cast<unsigned long>(openErr));
                     targetPID.store(0, std::memory_order_release);
                     break;
                 }
-                DLL_Log("[AppAudioCapture] Target process %lu not found on check %d/%d - deferring exit", activePid,
-                        processMissingStreak, kProcessMissingStreakToExit);
+                DLL_Log("[AppAudioCapture] Target process %lu not found on check %d/%d (openErr=%lu) - deferring exit",
+                        activePid, processMissingStreak, kProcessMissingStreakToExit,
+                        static_cast<unsigned long>(openErr));
             } else {
                 processMissingStreak = 0;
+                if (liveness == ce::process_loopback::ProcessLivenessStatus::AliveAccessDeniedFallback &&
+                    !loggedAccessDeniedLivenessFallback) {
+                    loggedAccessDeniedLivenessFallback = true;
+                    DLL_Log(
+                        "[AppAudioCapture] OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION) denied for PID %lu "
+                        "(err=%lu); confirmed alive via process snapshot",
+                        activePid, static_cast<unsigned long>(openErr));
+                }
             }
         }
 

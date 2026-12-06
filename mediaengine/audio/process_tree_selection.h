@@ -270,4 +270,35 @@ inline bool ShouldRecycleCaptureForSessionCreation(const std::vector<ProcessTree
            (!activationQualified || !activationHadObservedTargetSession);
 }
 
+enum class ProcessLivenessStatus : uint8_t {
+    Alive = 0,
+    AliveAccessDeniedFallback,
+    Exited,
+};
+
+constexpr uint32_t kWinErrorAccessDenied = 5u;
+
+// OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION) fails with ERROR_ACCESS_DENIED when the
+// target runs elevated, under another user/sandbox DACL, or as a protected process, even
+// though Toolhelp32 and WASAPI process loopback can observe and capture it. Treating access
+// denial as process exit recycles the disposable worker every second while the process keeps
+// running. Confirm active presence (cntThreads > 0) in the Toolhelp32 snapshot instead.
+inline ProcessLivenessStatus EvaluateProcessLivenessProbe(uint32_t pid, bool openSucceeded,
+                                                          bool exitCodeStillActive, uint32_t openError,
+                                                          bool snapshotSucceeded, bool foundActiveInSnapshot) {
+    if (pid == 0) {
+        return ProcessLivenessStatus::Exited;
+    }
+    if (openSucceeded) {
+        return exitCodeStillActive ? ProcessLivenessStatus::Alive : ProcessLivenessStatus::Exited;
+    }
+    if (openError != kWinErrorAccessDenied) {
+        return ProcessLivenessStatus::Exited;
+    }
+    if (!snapshotSucceeded) {
+        return ProcessLivenessStatus::AliveAccessDeniedFallback;
+    }
+    return foundActiveInSnapshot ? ProcessLivenessStatus::AliveAccessDeniedFallback : ProcessLivenessStatus::Exited;
+}
+
 }  // namespace ce::process_loopback

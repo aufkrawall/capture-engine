@@ -231,3 +231,22 @@ TEST(ProcessTreeSelectionTest, RecyclesForNewTargetSessionWhenActivationWasUnqua
     EXPECT_FALSE(policy::ShouldRecycleCaptureForSessionCreation(processes, false, false, 500, 501, 8, 7));
     EXPECT_FALSE(policy::ShouldRecycleCaptureForSessionCreation(processes, false, false, 500, 600, 7, 8));
 }
+
+TEST(ProcessTreeSelectionTest, ProcessLivenessProbeHandlesAccessDeniedViaActiveSnapshotFallback) {
+    using Status = policy::ProcessLivenessStatus;
+
+    EXPECT_EQ(policy::EvaluateProcessLivenessProbe(0, true, true, 0, true, true), Status::Exited);
+    EXPECT_EQ(policy::EvaluateProcessLivenessProbe(4136, true, true, 0, false, false), Status::Alive);
+    EXPECT_EQ(policy::EvaluateProcessLivenessProbe(4136, true, false, 0, false, false), Status::Exited);
+    // ERROR_INVALID_PARAMETER (87): process does not exist.
+    EXPECT_EQ(policy::EvaluateProcessLivenessProbe(4136, false, false, 87u, true, true), Status::Exited);
+    // ERROR_ACCESS_DENIED (5): elevated/restricted target confirmed active in Toolhelp32 snapshot.
+    EXPECT_EQ(policy::EvaluateProcessLivenessProbe(4136, false, false, policy::kWinErrorAccessDenied, true, true),
+              Status::AliveAccessDeniedFallback);
+    // ERROR_ACCESS_DENIED (5) but absent or zero-thread zombie in snapshot: genuinely exited.
+    EXPECT_EQ(policy::EvaluateProcessLivenessProbe(4136, false, false, policy::kWinErrorAccessDenied, true, false),
+              Status::Exited);
+    // ERROR_ACCESS_DENIED (5) with snapshot failure: fail open so a transient snapshot error cannot kill capture.
+    EXPECT_EQ(policy::EvaluateProcessLivenessProbe(4136, false, false, policy::kWinErrorAccessDenied, false, false),
+              Status::AliveAccessDeniedFallback);
+}

@@ -272,15 +272,51 @@ ce::process_loopback::ProcessNameSelection AppAudioCapture::FindProcessByName(co
     return selection;
 }
 
-bool AppAudioCapture::IsProcessRunning(DWORD pid) {
-    HANDLE hProcess = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
-    if (!hProcess) {
-        return false;
+ce::process_loopback::ProcessLivenessStatus AppAudioCapture::ProbeProcessLiveness(DWORD pid, DWORD* outOpenError) {
+    if (outOpenError) {
+        *outOpenError = ERROR_SUCCESS;
+    }
+    if (pid == 0) {
+        return ce::process_loopback::ProcessLivenessStatus::Exited;
     }
 
-    DWORD exitCode = 0;
-    BOOL result = GetExitCodeProcess(hProcess, &exitCode);
-    CloseHandle(hProcess);
+    HANDLE hProcess = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (hProcess) {
+        DWORD exitCode = 0;
+        const BOOL result = GetExitCodeProcess(hProcess, &exitCode);
+        CloseHandle(hProcess);
+        return ce::process_loopback::EvaluateProcessLivenessProbe(
+            pid, true, result && exitCode == STILL_ACTIVE, ERROR_SUCCESS, false, false);
+    }
 
-    return result && exitCode == STILL_ACTIVE;
+    const DWORD openErr = GetLastError();
+    if (outOpenError) {
+        *outOpenError = openErr;
+    }
+    if (openErr != ERROR_ACCESS_DENIED) {
+        return ce::process_loopback::EvaluateProcessLivenessProbe(pid, false, false, openErr, false, false);
+    }
+
+    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snapshot == INVALID_HANDLE_VALUE) {
+        return ce::process_loopback::EvaluateProcessLivenessProbe(pid, false, false, openErr, false, false);
+    }
+
+    bool foundActive = false;
+    PROCESSENTRY32W entry = {};
+    entry.dwSize = sizeof(entry);
+    if (Process32FirstW(snapshot, &entry)) {
+        do {
+            if (entry.th32ProcessID == pid) {
+                foundActive = entry.cntThreads > 0;
+                break;
+            }
+        } while (Process32NextW(snapshot, &entry));
+    }
+    CloseHandle(snapshot);
+    return ce::process_loopback::EvaluateProcessLivenessProbe(pid, false, false, openErr, true, foundActive);
+}
+
+bool AppAudioCapture::IsProcessRunning(DWORD pid) {
+    return ProbeProcessLiveness(pid) != ce::process_loopback::ProcessLivenessStatus::Exited;
 }
