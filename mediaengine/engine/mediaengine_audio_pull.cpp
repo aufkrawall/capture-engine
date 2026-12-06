@@ -303,9 +303,19 @@ bool MediaEngine::PullTrackBootstrap(AudioPullState& s, int track, const std::ve
                         srcIdx, track, primedSampleCount);
                 }
 
+                const bool appRouteEnded =
+                    isAppAudioSource && src.appCaptureRouteEnded &&
+                    src.appCaptureRouteEnded->load(std::memory_order_acquire);
+                const bool epochResetPending =
+                    src.epochResetRequested && src.epochResetAcknowledged &&
+                    ce::audio::IsAudioSourceEpochResetPending(
+                        src.epochResetRequested->load(std::memory_order_acquire),
+                        src.epochResetAcknowledged->load(std::memory_order_acquire));
+                const bool sourceEpochClosed = appRouteEnded || epochResetPending;
                 trackAllPrimed =
                     trackAllPrimed && ce::audio::IsSourceStartupPrimed(src.isPrimed, src.timelineValid,
-                                                                       isAppAudioSource, src.sawSyncPendingPackets);
+                                                                       isAppAudioSource, src.sawSyncPendingPackets,
+                                                                       sourceEpochClosed);
                 trackMaxObservedLateStartMs = std::max(trackMaxObservedLateStartMs, src.observedLateStartMs);
             }
 
@@ -332,9 +342,29 @@ bool MediaEngine::PullTrackBootstrap(AudioPullState& s, int track, const std::ve
             trackReadyForBootstrap = true;
             requiredBootstrapSamples =
                 ce::audio::ComputeRequiredBootstrapRealSamples(targetSamples, kMinBootstrapRealSamples);
+            constexpr int64_t kMaxCfrBootstrapWaitSamples =
+                (ce::audio::kMaxCfrBootstrapWaitMs * SAMPLE_RATE) / 1000;
+            size_t blockerSrcIdx = std::numeric_limits<size_t>::max();
+            bool blockerTimelineValid = false;
+            bool blockerPrimed = false;
+            bool blockerSyncPending = false;
+            bool blockerEnded = false;
+            bool blockerEpochPending = false;
+            size_t blockerRealBuf = 0;
+            size_t blockerTimelineBuf = 0;
+            bool stalledBootstrapReleased = false;
             for (size_t srcIdx : srcIndices) {
                 auto& src = audioSources[srcIdx];
                 isAppAudioSource = (src.sourceType == AudioConfig::AppAudio);
+                const bool appRouteEnded =
+                    isAppAudioSource && src.appCaptureRouteEnded &&
+                    src.appCaptureRouteEnded->load(std::memory_order_acquire);
+                const bool epochResetPending =
+                    src.epochResetRequested && src.epochResetAcknowledged &&
+                    ce::audio::IsAudioSourceEpochResetPending(
+                        src.epochResetRequested->load(std::memory_order_acquire),
+                        src.epochResetAcknowledged->load(std::memory_order_acquire));
+                const bool sourceEpochClosed = appRouteEnded || epochResetPending;
                 bufferedRealSamples = ce::audio::ComputeBufferedRealAudioSamples(
                     src.postResampleBuffer.size() / CHANNELS, src.startupSyntheticPostSamples);
                 if (src.ringBuffer) {
@@ -343,15 +373,38 @@ bool MediaEngine::PullTrackBootstrap(AudioPullState& s, int track, const std::ve
                 }
                 srcReady = ce::audio::IsSourceBootstrapReady(
                     src.bootstrapComplete, src.timelineValid, src.isPrimed, isAppAudioSource, bufferedRealSamples,
-                    requiredBootstrapSamples, src.sawSyncPendingPackets);
+                    requiredBootstrapSamples, src.sawSyncPendingPackets, sourceEpochClosed);
                 optionalUnstarted = ce::audio::IsOptionalUnstartedAppAudioSource(
-                    isAppAudioSource, src.timelineValid, src.sawSyncPendingPackets);
+                    isAppAudioSource, src.timelineValid, src.sawSyncPendingPackets, src.bootstrapComplete);
                 packetlessSilenceReady = ce::audio::ShouldBootstrapPacketlessSourceAsSilence(
                     isCfrRecording, src.timelineValid, bufferedRealSamples, targetSamples, requiredBootstrapSamples);
                 bufferedTimelineSamples = GetBufferedTimelineSamples(src);
                 srcTimelineReady = ce::audio::IsSourceBootstrapTimelineReady(
                     src.bootstrapComplete, optionalUnstarted, srcReady, packetlessSilenceReady, bufferedTimelineSamples,
-                    targetSamples);
+                    targetSamples, sourceEpochClosed);
+                if (!srcTimelineReady && !trackBootstrapComplete[track] &&
+                    ce::audio::ShouldReleaseStalledBootstrapSource(isCfrRecording, src.bootstrapComplete,
+                                                                   targetSamples, kMaxCfrBootstrapWaitSamples)) {
+                    srcTimelineReady = true;
+                    stalledBootstrapReleased = true;
+                    DLL_Log(
+                        "[PullAudio] WARNING: Track %d releasing stalled bootstrap source src=%zu process=%s "
+                        "tl=%d primed=%d syncPending=%d realBuf=%zu tlBuf=%zu target=%lldms samples=%lld; "
+                        "settling without trimming buffered audio",
+                        track, srcIdx, src.config.processName.empty() ? "<none>" : src.config.processName.c_str(),
+                        src.timelineValid ? 1 : 0, src.isPrimed ? 1 : 0, src.sawSyncPendingPackets ? 1 : 0,
+                        bufferedRealSamples, bufferedTimelineSamples, trackAudioTargetMs, targetSamples);
+                }
+                if (!srcTimelineReady && blockerSrcIdx == std::numeric_limits<size_t>::max()) {
+                    blockerSrcIdx = srcIdx;
+                    blockerTimelineValid = src.timelineValid;
+                    blockerPrimed = src.isPrimed;
+                    blockerSyncPending = src.sawSyncPendingPackets;
+                    blockerEnded = appRouteEnded;
+                    blockerEpochPending = epochResetPending;
+                    blockerRealBuf = bufferedRealSamples;
+                    blockerTimelineBuf = bufferedTimelineSamples;
+                }
                 trackReadyForBootstrap = trackReadyForBootstrap && srcTimelineReady;
             }
 
@@ -360,8 +413,18 @@ bool MediaEngine::PullTrackBootstrap(AudioPullState& s, int track, const std::ve
                 if (!trackReadyForBootstrap && !forcedBootstrap) {
                     int& waitLogCounter = trackBootstrapWaitLogCounters[track];
                     if (waitLogCounter++ % 120 == 0) {
-                        DLL_Log("[PullAudio] Track %d bootstrap pending - target=%lldms samples=%lld", track,
-                                trackAudioTargetMs, targetSamples);
+                        const char* blockerProcess =
+                            blockerSrcIdx < audioSources.size() && !audioSources[blockerSrcIdx].config.processName.empty()
+                                ? audioSources[blockerSrcIdx].config.processName.c_str()
+                                : "<none>";
+                        DLL_Log(
+                            "[PullAudio] Track %d bootstrap pending - target=%lldms samples=%lld "
+                            "blockerSrc=%zu process=%s tl=%d primed=%d syncPending=%d ended=%d epochPending=%d "
+                            "realBuf=%zu tlBuf=%zu req=%zu",
+                            track, trackAudioTargetMs, targetSamples, blockerSrcIdx, blockerProcess,
+                            blockerTimelineValid ? 1 : 0, blockerPrimed ? 1 : 0, blockerSyncPending ? 1 : 0,
+                            blockerEnded ? 1 : 0, blockerEpochPending ? 1 : 0, blockerRealBuf, blockerTimelineBuf,
+                            requiredBootstrapSamples);
                     }
                     return false;
                 }
@@ -380,11 +443,11 @@ bool MediaEngine::PullTrackBootstrap(AudioPullState& s, int track, const std::ve
                 trackFirstPullAfterBootstrap[track] = true;
                 trackBootstrapWaitLogCounters[track] = 0;
                 DLL_Log(
-                    "[PullAudio] Track %d bootstrap complete - target=%lldms samples=%lld forced=%d trimmed=%llu "
-                    "protected=%llu lookahead=%lldms",
+                    "[PullAudio] Track %d bootstrap complete - target=%lldms samples=%lld forced=%d stalledRelease=%d "
+                    "trimmed=%llu protected=%llu lookahead=%lldms",
                     track, trackAudioTargetMs, targetSamples, forcedBootstrap ? 1 : 0,
-                    (unsigned long long)bootstrapTrimmed, (unsigned long long)bootstrapProtected,
-                    trackAudioPullLatencyMs);
+                    stalledBootstrapReleased ? 1 : 0, (unsigned long long)bootstrapTrimmed,
+                    (unsigned long long)bootstrapProtected, trackAudioPullLatencyMs);
             }
 
             firstSrcIdx = srcIndices[0];
@@ -497,13 +560,22 @@ bool MediaEngine::PullTrackGapAndBuffer(AudioPullState& s, int track, const std:
                 auto& src = audioSources[srcIdx];
                 isAppAudioSource = (src.sourceType == AudioConfig::AppAudio);
                 optionalUnstarted = ce::audio::IsOptionalUnstartedAppAudioSource(
-                    isAppAudioSource, src.timelineValid, src.sawSyncPendingPackets);
+                    isAppAudioSource, src.timelineValid, src.sawSyncPendingPackets, src.bootstrapComplete);
                 appCaptureRouteEnded =
-                    src.appCaptureRouteEnded && src.appCaptureRouteEnded->load(std::memory_order_acquire);
+                    isAppAudioSource && src.appCaptureRouteEnded &&
+                    src.appCaptureRouteEnded->load(std::memory_order_acquire);
+                const bool epochResetPending =
+                    src.epochResetRequested && src.epochResetAcknowledged &&
+                    ce::audio::IsAudioSourceEpochResetPending(
+                        src.epochResetRequested->load(std::memory_order_acquire),
+                        src.epochResetAcknowledged->load(std::memory_order_acquire));
+                const bool sourceEpochClosed = appCaptureRouteEnded || epochResetPending;
                 inactiveStartedAppSourceMaySilence =
                     ce::audio::ShouldTreatInactiveStartedAppCaptureAsSilence(
                         isCfrRecording, isAppAudioSource, src.timelineValid || src.sawSyncPendingPackets,
-                        !appCaptureRouteEnded);
+                        !appCaptureRouteEnded) ||
+                    ce::audio::ShouldTreatClosedEpochSourceAsSilence(
+                        isCfrRecording, epochResetPending, src.timelineValid || src.sawSyncPendingPackets);
                 sparseStartedSourceCanSilence = ce::audio::ShouldTreatSparseStartedSourceAsSilence(
                     isCfrRecording, src.timelineValid, src.bootstrapComplete, optionalUnstarted, finalStopDrain);
                 bufferedTimelineSamples = GetBufferedTimelineSamples(src);
@@ -540,7 +612,7 @@ bool MediaEngine::PullTrackGapAndBuffer(AudioPullState& s, int track, const std:
                     sourceIngestIdleMs <= ce::audio::kAudioIngestLiveSourceWindowMs;
                 if (!trackLargeBacklogDrain && !inactiveStartedAppSourceMaySilence && !finalStopDrain &&
                     ce::audio::ShouldHoldCfrAudioPullForLateLiveSource(
-                        isCfrRecording, forceDrain, src.timelineValid, src.bootstrapComplete, !appCaptureRouteEnded,
+                        isCfrRecording, forceDrain, src.timelineValid, src.bootstrapComplete, !sourceEpochClosed,
                         sourceRecentlyDeliveredRealPackets, samplesToEncode, bufferedTimelineSamples,
                         audioIngestReservoirExtraMs)) {
                     const int64_t shortfallSamples =

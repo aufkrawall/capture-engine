@@ -24,6 +24,34 @@ inline bool ShouldTreatInactiveStartedAppCaptureAsSilence(bool isCfrRecording, b
     return isCfrRecording && isAppAudioSource && sourceHasStarted && !captureActive;
 }
 
+// A source whose current capture epoch is closed (ordered EOS or a pending two-owner epoch reset)
+// cannot receive any more samples until the pull side drains its remaining tail. Deferring or
+// holding the pull on it would stall the track or deadlock the epoch-reset acknowledgement.
+inline bool ShouldTreatClosedEpochSourceAsSilence(bool isCfrRecording, bool sourceEpochClosed,
+                                                  bool sourceHasStarted) {
+    return isCfrRecording && sourceEpochClosed && sourceHasStarted;
+}
+
+inline bool ShouldSourceParticipateInSharedStartupRebase(bool sawSyncPendingPackets, bool hasEncoder,
+                                                         bool hasCapture, bool isMicrophone,
+                                                         bool sourceEpochClosed) {
+    return sawSyncPendingPackets && hasEncoder && hasCapture && !isMicrophone && !sourceEpochClosed;
+}
+
+constexpr int64_t kSharedStartupRebaseMaxWaitMs = 250;
+
+inline bool ShouldBypassAbsentSharedStartupRebaseParticipants(bool finalStopDrain, size_t readyParticipants,
+                                                              size_t totalParticipants, int64_t elapsedSinceStartMs,
+                                                              int64_t maxWaitMs = kSharedStartupRebaseMaxWaitMs) {
+    if (readyParticipants >= totalParticipants) {
+        return false;
+    }
+    if (finalStopDrain) {
+        return true;
+    }
+    return readyParticipants > 0 && maxWaitMs > 0 && elapsedSinceStartMs >= maxWaitMs;
+}
+
 inline bool ShouldBootstrapPacketlessSourceAsSilence(bool isCfrRecording, bool sourceTimelineValid,
                                                      size_t bufferedRealSamples, int64_t targetTimelineSamples,
                                                      size_t requiredRealSamples) {

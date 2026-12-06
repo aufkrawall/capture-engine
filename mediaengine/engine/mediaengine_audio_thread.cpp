@@ -66,12 +66,18 @@ MediaEngine::FinalSourceCatchupStatus MediaEngine::GetFinalCfrSourceCatchupStatu
 
                 const bool isAppAudioSource = (src.sourceType == AudioConfig::AppAudio);
                 const bool optionalUnstarted = ce::audio::IsOptionalUnstartedAppAudioSource(
-                    isAppAudioSource, src.timelineValid, src.sawSyncPendingPackets);
-                const bool appCaptureRouteEnded =
-                    src.appCaptureRouteEnded && src.appCaptureRouteEnded->load(std::memory_order_acquire);
+                    isAppAudioSource, src.timelineValid, src.sawSyncPendingPackets, src.bootstrapComplete);
+                const bool appCaptureRouteEnded = isAppAudioSource && src.appCaptureRouteEnded &&
+                                                  src.appCaptureRouteEnded->load(std::memory_order_acquire);
+                const bool epochResetPending =
+                    src.epochResetRequested && src.epochResetAcknowledged &&
+                    ce::audio::IsAudioSourceEpochResetPending(src.epochResetRequested->load(std::memory_order_acquire),
+                                                              src.epochResetAcknowledged->load(std::memory_order_acquire));
                 const bool inactiveStartedAppSourceMaySilence =
                     ce::audio::ShouldTreatInactiveStartedAppCaptureAsSilence(
-                        true, isAppAudioSource, src.timelineValid || src.sawSyncPendingPackets, !appCaptureRouteEnded);
+                        true, isAppAudioSource, src.timelineValid || src.sawSyncPendingPackets, !appCaptureRouteEnded) ||
+                    ce::audio::ShouldTreatClosedEpochSourceAsSilence(true, epochResetPending,
+                                                                     src.timelineValid || src.sawSyncPendingPackets);
                 const bool sparseStartedSourceCanSilence = ce::audio::ShouldTreatSparseStartedSourceAsSilence(
                     true, src.timelineValid, src.bootstrapComplete, optionalUnstarted, true);
                 const bool strictSource = src.sourceType != AudioConfig::Microphone;

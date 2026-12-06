@@ -458,9 +458,14 @@ inline bool ShouldRememberPreStartPacketForAppBootstrap(bool isAppAudioSource, b
     return packetTimestampMs < (recordingStartQpcMs - std::max<int64_t>(0, preStartToleranceMs));
 }
 
+inline bool IsAudioSourceEpochResetPending(uint64_t requestedEpoch, uint64_t acknowledgedEpoch) {
+    return requestedEpoch != 0 && requestedEpoch != acknowledgedEpoch;
+}
+
 inline bool IsOptionalUnstartedAppAudioSource(bool isAppAudioSource, bool sourceTimelineValid,
-                                              bool sawPreStartPackets = false) {
-    return isAppAudioSource && !sourceTimelineValid && !sawPreStartPackets;
+                                              bool sawPreStartPackets = false,
+                                              bool sourceBootstrapComplete = false) {
+    return isAppAudioSource && !sourceTimelineValid && (!sawPreStartPackets || sourceBootstrapComplete);
 }
 
 inline bool IsExpectedSourceTimelineSilence(bool isAppAudioSource, bool appCaptureRouteEnded,
@@ -469,15 +474,15 @@ inline bool IsExpectedSourceTimelineSilence(bool isAppAudioSource, bool appCaptu
 }
 
 inline bool IsSourceStartupPrimed(bool sourceIsPrimed, bool sourceTimelineValid, bool isAppAudioSource,
-                                  bool sawPreStartPackets = false) {
-    return sourceIsPrimed ||
+                                  bool sawPreStartPackets = false, bool sourceEpochClosed = false) {
+    return sourceIsPrimed || sourceEpochClosed ||
            IsOptionalUnstartedAppAudioSource(isAppAudioSource, sourceTimelineValid, sawPreStartPackets);
 }
 
 inline bool IsSourceBootstrapReady(bool sourceBootstrapComplete, bool sourceTimelineValid, bool sourceIsPrimed,
                                    bool isAppAudioSource, size_t bufferedRealSamples, size_t requiredRealSamples,
-                                   bool sawPreStartPackets = false) {
-    if (sourceBootstrapComplete) {
+                                   bool sawPreStartPackets = false, bool sourceEpochClosed = false) {
+    if (sourceBootstrapComplete || sourceEpochClosed) {
         return true;
     }
 
@@ -494,19 +499,33 @@ inline bool IsSourceBootstrapReady(bool sourceBootstrapComplete, bool sourceTime
 
 inline bool IsSourceBootstrapTimelineReady(bool sourceBootstrapComplete, bool optionalUnstartedSource, bool sourceReady,
                                            bool packetlessSilenceReady, size_t bufferedTimelineSamples,
-                                           int64_t targetTimelineSamples) {
+                                           int64_t targetTimelineSamples, bool sourceEpochClosed = false) {
     if (!sourceReady && !packetlessSilenceReady) {
         return false;
     }
 
-    // Already-established and genuinely packetless/optional sources have no additional
-    // timeline evidence to wait for. A started source with buffered audio must cover the
-    // first requested range so bootstrap cannot manufacture a short silence notch.
-    if (sourceBootstrapComplete || optionalUnstartedSource || packetlessSilenceReady || targetTimelineSamples <= 0) {
+    // Already-established, genuinely packetless/optional, and epoch-closed sources have no
+    // additional current-epoch samples coming. Waiting for them to cover targetTimelineSamples
+    // would deadlock bootstrap (and, under a pending epoch reset, prevent draining the tail
+    // required to acknowledge the next epoch). A live started source with buffered audio must
+    // cover the first requested range so bootstrap cannot manufacture a short silence notch.
+    if (sourceBootstrapComplete || optionalUnstartedSource || packetlessSilenceReady || sourceEpochClosed ||
+        targetTimelineSamples <= 0) {
         return true;
     }
 
     return bufferedTimelineSamples >= static_cast<size_t>(targetTimelineSamples);
+}
+
+// Maximum CFR target lead that track bootstrap may wait for a live source that saw pre-start
+// packets or a short startup burst and then stopped delivering before covering the first pull.
+// Settling after this bound preserves all buffered audio on every source without trimming.
+constexpr int64_t kMaxCfrBootstrapWaitMs = 500;
+
+inline bool ShouldReleaseStalledBootstrapSource(bool isCfrRecording, bool sourceBootstrapComplete,
+                                                int64_t targetTimelineSamples, int64_t maxBootstrapWaitSamples) {
+    return isCfrRecording && !sourceBootstrapComplete && maxBootstrapWaitSamples > 0 &&
+           targetTimelineSamples >= maxBootstrapWaitSamples;
 }
 
 inline size_t ComputeRequiredBootstrapRealSamples(int64_t targetTimelineSamples, size_t minimumRealSamples) {

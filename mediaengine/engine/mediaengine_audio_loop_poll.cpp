@@ -7,10 +7,17 @@ bool MediaEngine::SourceParticipatesInSharedStartupRebase(size_t srcIdx) const {
     const auto& src = audioSources[srcIdx];
     const bool hasPhysicalOrRoutedCapture =
         src.capture || src.appCapture || src.captureFanoutOwnerIndex < audioSources.size();
-    if (!src.sawSyncPendingPackets || !src.sharedEncoderPtr || !hasPhysicalOrRoutedCapture) {
-        return false;
-    }
-    return src.sourceType != AudioConfig::Microphone;
+    const bool appRouteEnded =
+        src.sourceType == AudioConfig::AppAudio && src.appCaptureRouteEnded &&
+        src.appCaptureRouteEnded->load(std::memory_order_acquire);
+    const bool epochResetPending =
+        src.epochResetRequested && src.epochResetAcknowledged &&
+        ce::audio::IsAudioSourceEpochResetPending(
+            src.epochResetRequested->load(std::memory_order_acquire),
+            src.epochResetAcknowledged->load(std::memory_order_acquire));
+    return ce::audio::ShouldSourceParticipateInSharedStartupRebase(
+        src.sawSyncPendingPackets, src.sharedEncoderPtr != nullptr, hasPhysicalOrRoutedCapture,
+        src.sourceType == AudioConfig::Microphone, appRouteEnded || epochResetPending);
 }
 
 bool MediaEngine::TrySelectSharedStartupRebase(AudioLoopState& s, bool finalStopDrain) {
@@ -40,12 +47,30 @@ bool MediaEngine::TrySelectSharedStartupRebase(AudioLoopState& s, bool finalStop
         s.sharedStartupRebaseOffsetSamples = 0;
         return true;
     }
-    if (readyParticipants < participants && !finalStopDrain) {
+    int64_t elapsedSinceStartMs = 0;
+    const int64_t startQpc100ns = recordingStartSystemQpc100ns.load(std::memory_order_acquire);
+    if (startQpc100ns > 0 && qpcFreq > 0) {
+        LARGE_INTEGER nowQpcLI = {};
+        if (QueryPerformanceCounter(&nowQpcLI) && nowQpcLI.QuadPart >= 0) {
+            const uint64_t nowQpc100ns =
+                ce::audio::RawQpcToHundredNanoseconds(static_cast<uint64_t>(nowQpcLI.QuadPart),
+                                                      static_cast<uint64_t>(qpcFreq));
+            if (nowQpc100ns > static_cast<uint64_t>(startQpc100ns)) {
+                elapsedSinceStartMs = static_cast<int64_t>(
+                    ce::audio::HundredNanosecondsToMilliseconds(nowQpc100ns - static_cast<uint64_t>(startQpc100ns)));
+            }
+        }
+    }
+    const bool bypassAbsent = ce::audio::ShouldBypassAbsentSharedStartupRebaseParticipants(
+        finalStopDrain, readyParticipants, participants, elapsedSinceStartMs);
+    if (readyParticipants < participants && !bypassAbsent) {
         return false;
     }
     if (readyParticipants < participants) {
-        DLL_Log("[AudioLoop] Final stop bypassing absent shared-startup participants: ready=%zu total=%zu",
-                readyParticipants, participants);
+        DLL_Log(
+            "[AudioLoop] %s bypassing absent shared-startup participants: ready=%zu total=%zu elapsedMs=%lld",
+            finalStopDrain ? "Final stop" : "Startup rebase wait limit", readyParticipants, participants,
+            static_cast<long long>(elapsedSinceStartMs));
     }
     if (earliestPacketStartSamples == std::numeric_limits<int64_t>::max()) {
         s.sharedStartupRebaseOffsetSamples = 0;
@@ -253,6 +278,9 @@ bool MediaEngine::AudioLoopPollSource(AudioLoopState& s, size_t srcIdx) {
                     src.ringBuffer ? src.ringBuffer->GetAvailable() /
                                          static_cast<size_t>(std::clamp(src.mixChannels, 1, 8))
                                    : 0);
+                if (s.sharedStartupRebaseOffsetSamples < 0) {
+                    TrySelectSharedStartupRebase(s, audioStopDrainRequested.load(std::memory_order_acquire));
+                }
                 return false;
             }
             gotAnyPacket = true;
@@ -282,6 +310,9 @@ bool MediaEngine::AudioLoopPollSource(AudioLoopState& s, size_t srcIdx) {
                 src.ringBuffer
                     ? src.ringBuffer->GetAvailable() / static_cast<size_t>(std::clamp(src.mixChannels, 1, 8))
                     : 0);
+            if (s.sharedStartupRebaseOffsetSamples < 0) {
+                TrySelectSharedStartupRebase(s, audioStopDrainRequested.load(std::memory_order_acquire));
+            }
             return false;
         }
 

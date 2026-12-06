@@ -721,3 +721,17 @@ TEST(AudioCaptureSourceTest, IngestStarvationAttributionReceivesTheExportedCurso
     EXPECT_NE(helpers.find("src.timelineStarvationDropSamples += static_cast<uint64_t>(split.overrunSamples);"),
               std::string::npos);
 }
+
+TEST(AudioCaptureSourceTest, ClosedEpochAndStalledSourcesCannotDeadlockTrackBootstrapOrStartupRebase) {
+    const std::string pull = ReadSource("mediaengine_audio_pull.cpp");
+    const std::string poll = ReadSource("mediaengine_audio_loop_poll.cpp");
+    ASSERT_FALSE(pull.empty());
+    ASSERT_FALSE(poll.empty());
+
+    EXPECT_NE(pull.find("ce::audio::IsAudioSourceEpochResetPending("), std::string::npos);
+    EXPECT_NE(pull.find("ce::audio::ShouldReleaseStalledBootstrapSource("), std::string::npos);
+    EXPECT_NE(pull.find("ce::audio::ShouldTreatClosedEpochSourceAsSilence("), std::string::npos);
+    EXPECT_NE(pull.find("blockerSrc=%zu"), std::string::npos);
+    EXPECT_NE(poll.find("ce::audio::ShouldSourceParticipateInSharedStartupRebase("), std::string::npos);
+    EXPECT_NE(poll.find("ce::audio::ShouldBypassAbsentSharedStartupRebaseParticipants("), std::string::npos);
+}

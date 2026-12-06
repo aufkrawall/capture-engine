@@ -70,13 +70,20 @@ bool MediaEngine::PullTrackEncodeSources(AudioPullState& s, int track, const std
                     src.appAudioBacklogTargetSamples = 0;
                 }
                 optionalUnstarted = ce::audio::IsOptionalUnstartedAppAudioSource(
-                    isAppAudioSource, src.timelineValid, src.sawSyncPendingPackets);
+                    isAppAudioSource, src.timelineValid, src.sawSyncPendingPackets, src.bootstrapComplete);
                 appCaptureRouteEnded = isAppAudioSource && src.appCaptureRouteEnded &&
                                                   src.appCaptureRouteEnded->load(std::memory_order_acquire);
+                const bool epochResetPending =
+                    src.epochResetRequested && src.epochResetAcknowledged &&
+                    ce::audio::IsAudioSourceEpochResetPending(
+                        src.epochResetRequested->load(std::memory_order_acquire),
+                        src.epochResetAcknowledged->load(std::memory_order_acquire));
                 inactiveStartedAppSourceMaySilence =
                     ce::audio::ShouldTreatInactiveStartedAppCaptureAsSilence(
                         isCfrRecording, isAppAudioSource, src.timelineValid || src.sawSyncPendingPackets,
-                        !appCaptureRouteEnded);
+                        !appCaptureRouteEnded) ||
+                    ce::audio::ShouldTreatClosedEpochSourceAsSilence(
+                        isCfrRecording, epochResetPending, src.timelineValid || src.sawSyncPendingPackets);
                 sparseStartedSourceCanSilence = ce::audio::ShouldTreatSparseStartedSourceAsSilence(
                     isCfrRecording, src.timelineValid, src.bootstrapComplete, optionalUnstarted, finalStopDrain);
                 sparseStartedSourceMaySilence =
