@@ -7,6 +7,7 @@
 #include "frontend/agent/agent_link.h"
 #include "frontend/app/desktop_user_open.h"
 #include "frontend/webui/webui_health.h"
+#include "frontend/webui/webui_hotkey_api.h"
 #include "frontend/webui/webui_json.h"
 #include "frontend/webui/webui_launch.h"
 #include "frontend/webui/webui_settings_api.h"
@@ -21,6 +22,11 @@
 
 namespace ce::frontend::webui {
 namespace {
+
+// The route's bound and the ABI's are one number: webui_hotkey_routes.cpp refuses a wait over hotkey_api::kMaxTimeoutMs
+// before the C API is asked, so a drift between the two would publish a limit that neither of them enforces.
+static_assert(hotkey_api::kMaxTimeoutMs == CE_HOTKEY_CAPTURE_TIMEOUT_MAX_MS,
+              "the hotkey capture route and the ABI share one longest wait");
 
 // The tray's own integrity, asked per launch (webui_launch.h): elevation does not change while the process runs, but
 // the answer is this process's current token rather than a value captured at construction.
@@ -664,6 +670,63 @@ public:
             image.message = text ? text : "";
         }
         return image;
+    }
+
+    HotkeyCaptureResult BeginHotkeyCapture(uint32_t timeout_ms) override {
+        HotkeyCaptureResult result;
+        if (!runtime_)
+            return result;
+        ce_request_t request = 0;
+        const ce_status_t status = ce_hotkey_capture_begin(runtime_, timeout_ms, &request);
+        if (status == CE_OK) {
+            result.outcome = HotkeyCaptureOutcome::Started;
+            result.request = request;
+            // What the runtime will wait, not what was asked: 0 selected CE_HOTKEY_CAPTURE_TIMEOUT_DEFAULT_MS, and the
+            // page's countdown has to be that number rather than the zero it sent.
+            result.timeout_ms = timeout_ms == 0 ? CE_HOTKEY_CAPTURE_TIMEOUT_DEFAULT_MS : timeout_ms;
+            return result;
+        }
+        result.message = ce_status_string(status);
+        switch (status) {
+            case CE_E_BUSY:
+                // The ABI's own busy answer, kept apart from every other refusal so the page can show these words
+                // instead of one the route made up.
+                result.outcome = HotkeyCaptureOutcome::Busy;
+                break;
+            case CE_E_UNSUPPORTED:
+                result.outcome = HotkeyCaptureOutcome::Unsupported;
+                break;
+            default:
+                result.outcome = HotkeyCaptureOutcome::Unavailable;
+                break;
+        }
+        return result;
+    }
+
+    HotkeyCaptureResult CancelHotkeyCapture() override {
+        HotkeyCaptureResult result;
+        if (!runtime_)
+            return result;
+        const ce_status_t status = ce_hotkey_capture_cancel(runtime_);
+        if (status == CE_OK) {
+            result.outcome = HotkeyCaptureOutcome::Canceled;
+            return result;
+        }
+        // "Nothing was armed" is the answer a cancel gives rather than a failure of it: the ABI spells it
+        // CE_E_INVALID_STATE, and a page that asks about a capture it did not see end needs that answer to be a 200.
+        result.message = ce_status_string(status);
+        switch (status) {
+            case CE_E_INVALID_STATE:
+                result.outcome = HotkeyCaptureOutcome::NotRunning;
+                break;
+            case CE_E_UNSUPPORTED:
+                result.outcome = HotkeyCaptureOutcome::Unsupported;
+                break;
+            default:
+                result.outcome = HotkeyCaptureOutcome::Unavailable;
+                break;
+        }
+        return result;
     }
 
 private:

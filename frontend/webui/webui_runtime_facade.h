@@ -191,6 +191,26 @@ struct PreviewImage {
     std::string message;
 };
 
+// What the runtime answered for one hotkey capture request (ce_hotkey_capture_begin / ce_hotkey_capture_cancel, API
+// 2.3). The ABI's own answers are kept apart instead of folding into one refusal, because the page says a different
+// thing for each: "a capture already runs" is someone else's, "nothing was running" is nothing at all, and "this
+// runtime cannot watch the keyboard" is a fact about the build.
+enum class HotkeyCaptureOutcome {
+    Started,      // the capture is armed; `request` completes when it ends and the chord arrives as a `hotkey` event
+    Canceled,     // a capture was armed and is disarmed now; it records nothing
+    Busy,         // a capture already runs (CE_E_BUSY); `message` is the runtime's own sentence
+    NotRunning,   // nothing was armed to cancel (CE_E_INVALID_STATE)
+    Unsupported,  // this runtime's keyboard hook is not installed, so it can never see a chord (CE_E_UNSUPPORTED)
+    Unavailable,  // the runtime answered nothing for another reason; `message` says why
+};
+
+struct HotkeyCaptureResult {
+    HotkeyCaptureOutcome outcome = HotkeyCaptureOutcome::Unavailable;
+    uint64_t request = 0;   // Started only: the ce_request_t the begin was given
+    uint32_t timeout_ms = 0;  // Started only: how long the runtime waits before it ends the capture itself
+    std::string message;      // the runtime's own sentence where it has one (Busy, Unsupported, Unavailable)
+};
+
 class RuntimeFacade {
 public:
     virtual ~RuntimeFacade() = default;
@@ -272,6 +292,17 @@ public:
     // by the implementation rather than allocated twice - once as the adapter's buffer and once as the route's repacked
     // body - which is what makes the published ceiling of 64 MiB a fact instead of an assumption about the hardware.
     virtual PreviewImage RenderCameraPreview(std::string_view device, uint32_t width, uint32_t height) = 0;
+
+    // Records the next chord a person presses for a hotkey row (ce_hotkey_capture_begin, webui_hotkey_api.h). While the
+    // capture runs the runtime's own keyboard hook consumes every key press, so the chord cannot reach the page, the
+    // browser or a configured hotkey; the answer carries the runtime's request and the wait it chose, and the chord
+    // arrives afterwards as the runtime's `hotkey` event. `timeout_ms` 0 asks for the runtime's default. This inherits
+    // the ABI's own rule: a capture the runtime already runs answers Busy and this one never arms, so two pages cannot
+    // both record a chord by asking twice.
+    virtual HotkeyCaptureResult BeginHotkeyCapture(uint32_t timeout_ms) = 0;
+    // Disarms the running capture (ce_hotkey_capture_cancel). A capture that is not running answers NotRunning rather
+    // than an error: an idle row asks, and "there was nothing to stop" is the answer it needs.
+    virtual HotkeyCaptureResult CancelHotkeyCapture() = 0;
 };
 
 // The edge both the request and the answer are held to (camera_api::kMaxEdge names the request's own bound and asserts

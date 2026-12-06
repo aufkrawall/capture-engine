@@ -365,6 +365,36 @@
     text-align: center;
 }
 
+/* A hotkey row's capture: the stored combination, the button that records the next one, and the row's one sentence
+   (the countdown while a capture runs, or what a refusal answered). The row is a column so the sentence can wrap under
+   the two controls instead of pushing them apart. */
+.hotkey__field {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+}
+
+.hotkey__record {
+    flex: none;
+    font-size: var(--text-meta);
+}
+
+.hotkey__state {
+    flex: 1 1 100%;
+    margin: 0;
+    color: var(--text-muted);
+    font-size: var(--text-meta);
+    text-align: right;
+}
+
+/* Armed is a state a person has to notice from across the room: the input carries the accent while the runtime
+   consumes every key. */
+.hotkey__field--armed .hotkey {
+    border-color: var(--accent-text);
+    color: var(--accent-text);
+}
+
 .list {
     display: grid;
     flex: 1 1 auto;

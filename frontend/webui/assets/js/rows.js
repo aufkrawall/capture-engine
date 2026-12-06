@@ -23,39 +23,6 @@
     const WIDGETS = ['segmented', 'toggle', 'select', 'number', 'text', 'path', 'hotkey', 'list', 'matrix', 'ladder'];
 
     const TRUE_WORDS = ['true', '1', 'yes', 'on'];
-    const MODIFIER_NAMES = {
-        Control: 'CTRL',
-        Ctrl: 'CTRL',
-        Alt: 'ALT',
-        Shift: 'SHIFT',
-        Meta: 'WIN',
-        OS: 'WIN'
-    };
-    // The spelling the settings file parses for a key a keyboard does not name in one character
-    // (common/config/config.cpp, ParseHotkey).
-    const KEY_SPELLINGS = {
-        '-': 'MINUS',
-        '=': 'EQUALS',
-        ' ': 'SPACE',
-        Space: 'SPACE',
-        PageUp: 'PAGEUP',
-        PageDown: 'PAGEDOWN',
-        Home: 'HOME',
-        End: 'END',
-        Insert: 'INSERT',
-        Delete: 'DELETE',
-        Backspace: 'BACKSPACE',
-        Enter: 'ENTER',
-        Tab: 'TAB',
-        Escape: 'ESC',
-        ArrowUp: 'UP',
-        ArrowDown: 'DOWN',
-        ArrowLeft: 'LEFT',
-        ArrowRight: 'RIGHT',
-        PrintScreen: 'PRINTSCREEN',
-        ScrollLock: 'SCROLLLOCK',
-        Pause: 'PAUSE'
-    };
     // How a stored combination reads in the field.
     const DISPLAY_WORDS = {
         CTRL: 'Ctrl',
@@ -113,26 +80,6 @@
             const upper = part.trim().toUpperCase();
             return DISPLAY_WORDS[upper] || part.trim();
         }).join(' + ');
-    }
-
-    // The combination a keydown describes, in the spelling the settings file parses, or '' while only modifiers are
-    // held down.
-    function hotkeyFromEvent(event) {
-        const parts = [];
-        if (event.ctrlKey) parts.push('CTRL');
-        if (event.altKey) parts.push('ALT');
-        if (event.shiftKey) parts.push('SHIFT');
-        if (event.metaKey) parts.push('WIN');
-        const key = typeof event.key === 'string' ? event.key : '';
-        if (MODIFIER_NAMES[key] !== undefined) return '';
-        let name = '';
-        if (/^F([1-9]|1[0-9]|2[0-4])$/.test(key)) name = key;
-        else if (/^[0-9]$/.test(key)) name = key;
-        else if (/^[a-z]$/i.test(key)) name = key.toUpperCase();
-        else name = KEY_SPELLINGS[key] || '';
-        if (name === '') return '';
-        parts.push(name);
-        return parts.join('+');
     }
 
     function listItems(text) {
@@ -436,41 +383,12 @@
         };
     }
 
-    // A hotkey field: press the combination, and Backspace clears it. Hand-typed combinations are refused, because
-    // a misspelled one is exactly the value that would silently never register.
+    // A hotkey field: the button beside it records the combination through the runtime's own capture (js/hotkey_capture.js,
+    // frontend/webui/webui_hotkey_api.h). The browser never records it: a keydown cannot see a Win combination or
+    // PrintScreen, the browser keeps some keys for itself, and its names are not the ones the settings file parses, which
+    // is why this widget only shows the stored text and asks the runtime for a new one.
     function buildHotkey(row, options) {
-        const id = uniqueId('setting');
-        const input = dom.el('input', {
-            class: 'input hotkey',
-            attrs: {
-                type: 'text',
-                id: id,
-                readonly: true,
-                autocomplete: 'off',
-                spellcheck: 'false',
-                placeholder: 'Press a combination'
-            }
-        });
-        input.addEventListener('keydown', function (event) {
-            event.preventDefault();
-            if (event.key === 'Backspace' || event.key === 'Delete') {
-                options.onChange('');
-                return;
-            }
-            const combination = hotkeyFromEvent(event);
-            if (combination !== '') options.onChange(combination);
-        });
-        return {
-            node: input,
-            id: id,
-            set: function (text, state) {
-                input.value = describeHotkey(String(text));
-                input.disabled = state.disabled === true;
-            },
-            focus: function () {
-                input.focus();
-            }
-        };
+        return ce.hotkeyCapture.createControl(row, { onChange: options.onChange });
     }
 
     // A list is chips, one per entry: a comma-separated list in the file, a removable chip on the page.
@@ -735,6 +653,11 @@
             update: update,
             focus: function () {
                 control.focus();
+            },
+            // A widget that holds state of its own (a hotkey capture waiting for a combination) releases it here, so a
+            // row that is rebuilt cannot leave a listener or a countdown behind.
+            destroy: function () {
+                if (typeof control.destroy === 'function') control.destroy();
             }
         };
     }
@@ -746,7 +669,6 @@
         // switcher (the overlay preview's sample and backdrop). It takes the shape of a row: value_labels and an entry.
         choiceGroup: optionGroup,
         validate: validate,
-        describeHotkey: describeHotkey,
-        hotkeyFromEvent: hotkeyFromEvent
+        describeHotkey: describeHotkey
     };
 }(window.ce = window.ce || {}));

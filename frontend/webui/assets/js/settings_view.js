@@ -187,6 +187,9 @@
         // Home and End go to the ends, and moving the focus selects the tab, so the strip is usable with the keyboard
         // alone (Enter and Space activate the focused tab too, as every button does).
         function onStripKeydown(event) {
+            // A hotkey capture is a row of this strip's page, and the runtime swallows the keys it records: one that
+            // still arrives belongs to the combination, not to the section tabs.
+            if (ce.hotkeyCapture && ce.hotkeyCapture.active()) return;
             const ids = state.page.tabs.map(function (tab) {
                 return tab.id;
             });

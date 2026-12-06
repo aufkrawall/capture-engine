@@ -244,6 +244,19 @@ public:
         return camera_image;
     }
 
+    // The hotkey capture the route arms (webui_hotkey_api.h): a test sets the answer the runtime would give - started
+    // with its request and wait, busy, unsupported - and the wait the route forwarded is kept, so the parse is what a
+    // route test checks rather than a real hook.
+    HotkeyCaptureResult BeginHotkeyCapture(uint32_t timeout_ms) override {
+        ++capture_begins;
+        last_capture_timeout = timeout_ms;
+        return begin_capture_result;
+    }
+    HotkeyCaptureResult CancelHotkeyCapture() override {
+        ++capture_cancels;
+        return cancel_capture_result;
+    }
+
     StatusSnapshot status;
     TargetSnapshot target;
     bool has_target = false;
@@ -284,6 +297,11 @@ public:
     uint32_t last_camera_width = 0;
     uint32_t last_camera_height = 0;
     int camera_previews = 0;
+    HotkeyCaptureResult begin_capture_result{HotkeyCaptureOutcome::Started, 21, 5000, ""};
+    HotkeyCaptureResult cancel_capture_result{HotkeyCaptureOutcome::Canceled, 0, 0, ""};
+    uint32_t last_capture_timeout = 0;
+    int capture_begins = 0;
+    int capture_cancels = 0;
 
 private:
     CommandResult Record(const CommandResult& result, RecordingMode mode) {

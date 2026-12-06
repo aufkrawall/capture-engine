@@ -109,6 +109,9 @@
             update: update,
             destroy: function () {
                 release();
+                controls.forEach(function (control) {
+                    control.destroy();
+                });
                 controls.clear();
                 definitions.clear();
             }

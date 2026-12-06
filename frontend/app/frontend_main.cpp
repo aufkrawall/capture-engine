@@ -468,6 +468,15 @@ int FrontendMain(HINSTANCE hInstance) {
                     }
                     break;
                 }
+                case CE_EVENT_HOTKEY_CAPTURED: {
+                    // The chord the Settings page's capture recorded, in the text [Hotkeys] reads back ("" when the
+                    // capture was canceled or timed out). The runtime's own `[Hotkey] capture ended` line already says
+                    // what was recorded, and the page that asked for the capture writes the text into its row's draft.
+                    const char* combo = raw->data.hotkey_captured.combo;
+                    if (webUi)
+                        webUi->PublishHotkeyCaptured(combo ? combo : "");
+                    break;
+                }
                 case CE_EVENT_COMMAND_COMPLETED:
                     (void)setup.Completed(runtime, event.request(), event.status().code(), raw->message);
                     autoRecord.OnCommandCompleted(event.request(), event.status().code());

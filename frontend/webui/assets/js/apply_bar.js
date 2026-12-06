@@ -184,6 +184,9 @@
         keep.addEventListener('click', runKeep);
 
         function onKeydown(event) {
+            // A hotkey capture owns the keyboard while it runs: Ctrl+S is a combination somebody may be recording, and
+            // an apply in the middle of one would send the draft the chord has not reached yet.
+            if (ce.hotkeyCapture && ce.hotkeyCapture.active()) return;
             const key = typeof event.key === 'string' ? event.key.toLowerCase() : '';
             if (key !== 's' || !(event.ctrlKey || event.metaKey)) return;
             event.preventDefault();

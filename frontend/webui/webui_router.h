@@ -16,6 +16,7 @@
 
 #include "frontend/webui/webui_asset_bundle.h"
 #include "frontend/webui/webui_camera_routes.h"
+#include "frontend/webui/webui_hotkey_routes.h"
 #include "frontend/webui/webui_http.h"
 #include "frontend/webui/webui_overlay_routes.h"
 #include "frontend/webui/webui_prefs.h"
@@ -70,6 +71,8 @@ private:
     WebUiOverlayRoutes overlay_;
     // The /api/v1/camera/preview route (webui_camera_api.h): the frame the Face camera tab paints.
     WebUiCameraRoutes camera_;
+    // The two /api/v1/hotkey/capture routes (webui_hotkey_api.h): the runtime's own capture behind a hotkey row.
+    WebUiHotkeyRoutes hotkey_;
 };
 
 }  // namespace ce::frontend::webui
