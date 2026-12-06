@@ -1,5 +1,13 @@
 # llm-wiki Log
 
+### 2026-12-06 - App-audio track silent until final 30 s: closed-epoch bootstrap deadlock + `ERROR_ACCESS_DENIED` worker churn
+
+- Session `20261206_123813` (`0.1.7592`, WGC CFR 120 fps): Track 1 (`FortniteClient-Win64-Shipping.exe` `src=6` co-mixed with `Brave.exe` `src=7` and 20 idle profiles) was silent until the last ~30 s in both `r0003` (`forti_20261206T180711997Z_p7440_s2.mkv`, 819.5 s) and `r0005` (806.5 s).
+- Two root causes fixed in separate commits (`81ec8685`, `baa80b14`):
+  1. `src=7` (`Brave.exe`) hit ordered `EndOfStream` after `708`/`818` post-start samples (`< 1200` priming threshold) and requested a generation-2 epoch reset before Track 1 bootstrapped; `PullTrackBootstrap` waited forever for more samples from the closed epoch while `AudioLoopPollSource` waited for Pull to drain those samples and ack epoch 2, freezing `src=6` at `encodedCursor=0` until stop-time `forceDrain` trimmed ~13 min (`37.95M` / `37.37M` samples). Fixed across `IsSourceStartupPrimed`, `IsSourceBootstrapReady`, `IsSourceBootstrapTimelineReady`, `ShouldTreatClosedEpochSourceAsSilence`, `ShouldReleaseStalledBootstrapSource` (500 ms CFR bound without trimming), `ShouldSourceParticipateInSharedStartupRebase`, and `ShouldBypassAbsentSharedStartupRebaseParticipants` (250 ms bound), plus blocker diagnostics on `[PullAudio] Track N bootstrap pending`.
+  2. `AppAudioCapture::IsProcessRunning` returned `false` when `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)` failed with `ERROR_ACCESS_DENIED` on restricted/elevated `Brave.exe` PID `4136`, falsely declaring exit after 1 s and recycling the worker ~1x/s (`771` times in `r0006`). Fixed via `EvaluateProcessLivenessProbe` / `ProbeProcessLiveness` falling back to `CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)` (`cntThreads > 0`) on `ERROR_ACCESS_DENIED`.
+- Regression tests added in `tests/test_audio_bootstrap_liveness.cpp`, `tests/test_audio_capture_source.cpp`, and `tests/test_process_tree_selection.cpp`. Not compiled or run yet (user noted recompile currently unavailable); owed gate is `python build.py --incremental --run-tests --skip-updates --concise`.
+
 ### 2026-12-06 - Web UI 1C item 3, second half: the tray starts the desktop-user agent
 
 - Until this unit no production code constructed `AgentHost`, so every agent op answered `Unavailable` and the
