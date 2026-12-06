@@ -6,7 +6,7 @@ How to find code:
 - Every product module is `<module>/<subsystem>/`. Basenames are unique per module, so
   `git ls-files '*/<name>'` or a basename grep always finds a unit; tests use
   `ce::test_source::FindSource(module, name)` for the same reason.
-- Includes are repo-root-relative (`#include "hook/overlay/custom_overlay.h"`); same-directory
+- Includes are repo-root-relative (`#include "common/overlay/custom_overlay.h"`); same-directory
   includes stay bare. Every compile gets `-I<repo>`; there are no per-directory include paths.
 - A file named `<stem>.cpp` with `<stem>_internal.h` and `<stem>_*.cpp` siblings is one logical unit
   split by size; source-policy tests read it whole (`tests/source_fragment_reader.h`).
@@ -41,7 +41,7 @@ How to find code:
 | `ffx/` | FidelityFX API hooks (FSR FG): create/configure observation, context adoption, cached-pointer router |
 | `ngx/` | NVNGX/DLSS hooks, DRS overrides (`dlss_fg_*`), OTA refusal, DLSS indicator, RTX Remix, RR hand-off |
 | `fg/` | FG detection and the FG session state machine (`fg_session_state*`) |
-| `overlay/` | custom overlay renderers per backend (`custom_overlay_*`), overlay adapter, layout and graph policy, font, `overlay_compat` (third-party module identity), shader bytecode |
+| `overlay/` | custom overlay renderers per backend (`custom_overlay_*`), overlay adapter, graph and FG-metric policy, `overlay_compat` (third-party module identity), shader bytecode, cached renderer |
 | `pacing/` | FPS limiter (`fps_limiter*`, `fps_limiter_detail/`), Reflex limiter, pacing trace/health |
 | `metrics/` | system and GPU metrics, PC latency (`system_latency_*`), perf logger, benchmark, hook CPU cost |
 | `overrides/` | sampler/LOD/mip overrides, vsync and graphics-config resolution, UE5 console layout/registry/redirect headers (the CVar policy itself is `common/graphics/ue5_cvar_override_policy.h`) |
@@ -110,7 +110,7 @@ launcher's `captureengine/injection/injection.h`).
 | `capture/` | capture pipeline policy (`capture_policy/`, CFR grid, frame queue/timing, inject frame source/lease, retarget, reserved output, screen-grab privacy) |
 | `crash/` | crash handler, dump writer, first-chance records, symbol store, WER adoption |
 | `logging/` | `Log*` service logging with thread-bound sinks (`ce::log::Sink`/`SinkScope`, DR-40), `log_meter.h` (cadence gates), log privacy |
-| `overlay/` | inject-overlay and pseudo-overlay policies, recording indicator, hotkey matcher |
+| `overlay/` | inject-overlay and pseudo-overlay policies, recording indicator, hotkey matcher, the seams the overlay renderer asks its host for (`overlay_renderer_seams.h`: log sink, process-alive query; installed by the hook's `DllMain` and by the Vulkan layer), and the API-agnostic overlay renderer core (`custom_overlay`: vertex/index builders and draw list, `custom_font` atlas, `overlay_cpu_raster`, `overlay_panel*` layout and drawing) |
 | `graphics/` | mip/sharpen policy, Vulkan layer registration and target list, and policy headers shared by the hook and the host: NGX OTA (`ngx_ota_policy.h`), UE5 CVar override (`ue5_cvar_override_policy.h`), FG cost-probe bits (`fg_cost_probe_mask.h`) |
 | `platform/` | paths, process identity, background window heartbeat (`window_heartbeat`), restricted child process, secure DLL loading, threading/RAII/ring-buffer primitives, build identity, byte-pattern scanner (hook-only), display-timing ETW provider plumbing shared with the elevation service (`display_timing_etw.h`) |
 | `setup/` | startup and installer-setup argument policy |

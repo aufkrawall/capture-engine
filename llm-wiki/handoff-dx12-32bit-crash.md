@@ -128,8 +128,8 @@ crash), `20260608_163139` (observer-only: no freeze), `20260608_170854` (clean G
 - 64-bit DX12 remains on the normal textured text path unless a separate 64-bit issue proves otherwise.
 
 ## Source Anchors
-- `hook/overlay/custom_font.{h,cpp}`: glyph span extraction.
-- `hook/overlay/custom_overlay.{h,cpp}`: solid text geometry path and `PreferSolidTextGeometry`.
+- `common/overlay/custom_font.{h,cpp}`: glyph span extraction.
+- `common/overlay/custom_overlay.{h,cpp}`: solid text geometry path and `PreferSolidTextGeometry`.
 - `hook/overlay/custom_overlay_dx12.{h,cpp}`: x86 solid text preference and font SRV upload skip.
 - `hook/d3d12/dx12_overlay_policy.h`: x86 backend/text policy helpers.
 - `hook/d3d12/dx12_hook_main.cpp`: v13 policy marker and removed focus-transition offscreen branch.

@@ -238,7 +238,7 @@ TEST(RecordingStartFeedbackSourceTest, InjectOverlayContainsExactPendingLabelsAn
     const std::string startingLabels = ReadSource("common/overlay/recording_indicator_policy.h");
     EXPECT_NE(startingLabels.find("STARTING RECORDING..."), std::string::npos);
     EXPECT_NE(startingLabels.find("STARTING AUDIO..."), std::string::npos);
-    const std::string panelReservation = ReadSource("hook/overlay/overlay_panel.cpp");
+    const std::string panelReservation = ReadSource("common/overlay/overlay_panel.cpp");
     EXPECT_NE(panelReservation.find("STARTING RECORDING..."), std::string::npos);
     EXPECT_NE(panelReservation.find("STARTING AUDIO..."), std::string::npos);
     EXPECT_NE(pseudo.find("uiThread_ = std::thread([this]() { ThreadMain(); })"), std::string::npos);

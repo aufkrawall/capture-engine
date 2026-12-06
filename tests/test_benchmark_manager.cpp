@@ -1,8 +1,12 @@
 #include <gtest/gtest.h>
 #include <filesystem>
 #include <fstream>
+#include <limits>
+#include <string>
+#include <string_view>
 #include <vector>
 
+#include "frontend/webui/webui_json.h"
 #include "hook/metrics/benchmark_html_report.h"
 #include "hook/metrics/benchmark_manager.h"
 
@@ -158,6 +162,187 @@ TEST(BenchmarkHtmlReportTest, GeneratesSelfContainedInteractiveReport) {
     file.close();
     std::error_code ec;
     std::filesystem::remove_all(tempDir, ec);
+}
+
+namespace {
+
+using ce::frontend::webui::JsonKind;
+using ce::frontend::webui::JsonLimits;
+using ce::frontend::webui::JsonParseErrorMessage;
+using ce::frontend::webui::JsonParseResult;
+using ce::frontend::webui::JsonValue;
+using ce::frontend::webui::ParseJson;
+
+// The element the report promises to carry the run's identity in.
+constexpr std::string_view kMetaOpenTag = "<script type=\"application/json\" id=\"ce-benchmark-meta\">";
+
+// Renders one report into a scratch folder under the temp directory and returns the document. The
+// folder is removed again, so a failing assertion leaves no report in the user's benchmark output.
+std::string RenderBenchmarkReport(const BenchmarkResults& results) {
+    const std::filesystem::path tempDir = std::filesystem::temp_directory_path() / "ce_test_benchmark_meta";
+    std::filesystem::create_directories(tempDir);
+    const std::string htmlPath = SaveBenchmarkHtmlReport(results, tempDir.string());
+
+    std::string content;
+    if (!htmlPath.empty()) {
+        std::ifstream file(htmlPath);
+        if (file.is_open()) {
+            content.assign((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+        }
+    }
+
+    std::error_code ec;
+    std::filesystem::remove_all(tempDir, ec);
+    return content;
+}
+
+// The header's own text: everything between the opening tag and the first `</script>` after it. A
+// value that ended the element early would shorten this and fail the parse below, which is exactly
+// the break-out the escaping exists to prevent.
+std::string_view ExtractMetaBlock(const std::string& content) {
+    const size_t start = content.find(kMetaOpenTag);
+    if (start == std::string::npos) {
+        return {};
+    }
+    const size_t bodyStart = start + kMetaOpenTag.size();
+    const size_t bodyEnd = content.find("</script>", bodyStart);
+    if (bodyEnd == std::string::npos) {
+        return {};
+    }
+    return std::string_view(content).substr(bodyStart, bodyEnd - bodyStart);
+}
+
+size_t CountOccurrences(const std::string& haystack, std::string_view needle) {
+    size_t count = 0;
+    for (size_t at = haystack.find(needle); at != std::string::npos; at = haystack.find(needle, at + 1)) {
+        ++count;
+    }
+    return count;
+}
+
+}  // namespace
+
+TEST(BenchmarkHtmlReportTest, MetaHeaderCarriesTheRunIdentityAsJson) {
+    BenchmarkResults results;
+    results.profileName = "TestGame";
+    results.graphicsApi = "DX12";
+    results.frameGenerationKind = "DLSS_FG";
+    results.frameGenerationFactor = 3;
+    results.frameWidth = 2560;
+    results.frameHeight = 1440;
+    results.timestampStr = "2026-09-04 12:00:00";
+    results.durationSeconds = 10.0f;
+    results.totalFrames = 600;
+    results.presentationStats.avgFps = 60.0f;
+    results.presentationStats.maxFps = 62.0f;
+    results.presentationStats.minFps = 45.0f;
+
+    const std::string content = RenderBenchmarkReport(results);
+    ASSERT_FALSE(content.empty());
+
+    const std::string_view meta = ExtractMetaBlock(content);
+    ASSERT_FALSE(meta.empty()) << "the report has no ce-benchmark-meta block";
+
+    JsonValue parsed;
+    const JsonParseResult parsedResult = ParseJson(meta, parsed, JsonLimits{});
+    ASSERT_TRUE(parsedResult.ok()) << "meta block is not JSON: " << JsonParseErrorMessage(parsedResult.error)
+                                   << " at offset " << parsedResult.offset;
+    ASSERT_EQ(parsed.kind, JsonKind::Object);
+    EXPECT_EQ(parsed.members.size(), 5u);
+
+    std::string graphicsApi;
+    ASSERT_TRUE(parsed.GetString("graphicsApi", graphicsApi));
+    EXPECT_EQ(graphicsApi, "DX12");
+
+    const JsonValue* frameGeneration = parsed.Member("frameGeneration");
+    ASSERT_NE(frameGeneration, nullptr);
+    std::string frameGenerationKind;
+    int64_t frameGenerationFactor = 0;
+    ASSERT_TRUE(frameGeneration->GetString("kind", frameGenerationKind));
+    EXPECT_EQ(frameGenerationKind, "DLSS_FG");
+    ASSERT_TRUE(frameGeneration->GetInt("factor", frameGenerationFactor));
+    EXPECT_EQ(frameGenerationFactor, 3);
+
+    const JsonValue* resolution = parsed.Member("resolution");
+    ASSERT_NE(resolution, nullptr);
+    int64_t width = 0;
+    int64_t height = 0;
+    ASSERT_TRUE(resolution->GetInt("width", width));
+    ASSERT_TRUE(resolution->GetInt("height", height));
+    EXPECT_EQ(width, 2560);
+    EXPECT_EQ(height, 1440);
+
+    std::string productVersion;
+    ASSERT_TRUE(parsed.GetString("productVersion", productVersion));
+    EXPECT_FALSE(productVersion.empty());
+
+    std::string profile;
+    ASSERT_TRUE(parsed.GetString("profile", profile));
+    EXPECT_EQ(profile, "TestGame");
+}
+
+TEST(BenchmarkHtmlReportTest, MetaHeaderEscapesValuesThatCouldEndItsElement) {
+    // A profile name is user text. It may carry markup, an entity start or a quote, and none of them
+    // may reach the document as markup or end the JSON string early.
+    const std::string hostileProfile = "Evil </script><script>alert(\"x\")&amp;</script>";
+    BenchmarkResults results;
+    results.profileName = hostileProfile;
+    results.graphicsApi = "DX<12>&";
+    results.presentationStats.avgFps = 60.0f;
+
+    const std::string content = RenderBenchmarkReport(results);
+    ASSERT_FALSE(content.empty());
+
+    // Only the header and the data script may close an element: an escaped value cannot add a third.
+    EXPECT_EQ(CountOccurrences(content, "</script>"), 2u);
+
+    const std::string_view meta = ExtractMetaBlock(content);
+    ASSERT_FALSE(meta.empty());
+
+    JsonValue parsed;
+    const JsonParseResult parsedResult = ParseJson(meta, parsed, JsonLimits{});
+    ASSERT_TRUE(parsedResult.ok()) << "meta block is not JSON: " << JsonParseErrorMessage(parsedResult.error)
+                                   << " at offset " << parsedResult.offset;
+
+    // Escaped means decodable, not dropped: a reader gets the profile name the run was recorded under.
+    std::string profile;
+    ASSERT_TRUE(parsed.GetString("profile", profile));
+    EXPECT_EQ(profile, hostileProfile);
+
+    std::string graphicsApi;
+    ASSERT_TRUE(parsed.GetString("graphicsApi", graphicsApi));
+    EXPECT_EQ(graphicsApi, "DX<12>&");
+}
+
+TEST(BenchmarkHtmlReportTest, NonFiniteStatsAreWrittenAsNull) {
+    const float notANumber = std::numeric_limits<float>::quiet_NaN();
+    const float positiveInfinity = std::numeric_limits<float>::infinity();
+    const float negativeInfinity = -std::numeric_limits<float>::infinity();
+
+    BenchmarkResults results;
+    results.profileName = "TestGame";
+    results.presentationStats.avgFps = notANumber;
+    results.presentationStats.avgFrameTimeMs = positiveInfinity;
+    results.presentationStats.onePercentLowFps = notANumber;
+    results.presentationStats.zeroPointOnePercentLowFps = negativeInfinity;
+    results.presentationStats.maxFps = positiveInfinity;
+    results.presentationStats.minFps = negativeInfinity;
+    results.displayStats = results.presentationStats;
+
+    const std::string content = RenderBenchmarkReport(results);
+    ASSERT_FALSE(content.empty());
+
+    // Not one bare `nan` or `inf` token anywhere. The report's own script would refuse the document
+    // and an extractor would read a token that is not a number, so neither may ever be printed.
+    EXPECT_EQ(content.find("nan"), std::string::npos);
+    EXPECT_EQ(content.find("inf"), std::string::npos);
+
+    // The values are still there, as the null a consumer already has to handle for a never-sampled
+    // metric, in both stats groups.
+    EXPECT_EQ(CountOccurrences(content, "avg: null"), 2u);
+    EXPECT_EQ(CountOccurrences(content, "max: null"), 2u);
+    EXPECT_EQ(CountOccurrences(content, "min: null"), 2u);
+    EXPECT_EQ(CountOccurrences(content, "onePct: null"), 2u);
 }
 
 TEST(BenchmarkManagerTest, StateTransitionsFollowHotkeyCycle) {

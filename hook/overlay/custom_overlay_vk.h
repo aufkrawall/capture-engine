@@ -11,7 +11,7 @@
 
 #include <atomic>
 #include <cstdint>
-#include "custom_overlay.h"
+#include "common/overlay/custom_overlay.h"
 #include "upload_slot_geometry.h"
 
 // Vulkan headers - use dynamic loading with Win32 platform support

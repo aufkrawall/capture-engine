@@ -7,7 +7,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstring>
-#include "hook/runtime/hook_common.h"
+#include "common/overlay/overlay_renderer_seams.h"
 #include "overlay_font_policy.h"
 
 namespace CustomOverlay {
@@ -25,10 +25,10 @@ uint32_t ApplyCoverageAlpha(uint32_t color, uint8_t coverage) {
 Renderer::Renderer() {}
 
 Renderer::~Renderer() {
-#ifndef VK_LAYER_CE_OVERLAY
-    if (IsProcessTerminating())
+    // An exiting process has usually released the device already, and releasing its objects again
+    // from here is what crashed in nvwgf2umx. Only the host can know that, so ask it.
+    if (!ce::overlay_renderer_seams::ProcessAlive())
         return;
-#endif
     Shutdown();
 }
 
@@ -50,17 +50,19 @@ bool Renderer::Initialize(RendererBackend* backendPtr, float scale, const FontRe
     const bool faceRequested = font.face && font.face[0];
     bool fontReady = faceRequested && fontAtlas.Initialize(font.face, basePixels, scale, font.weight);
     if (faceRequested && !fontReady)
-        HookLogImportant("[Overlay] Font '%s' is not installed; using the default", font.face);
+        ce::overlay_renderer_seams::LogLine("[Overlay] Font '%s' is not installed; using the default", font.face);
     for (const char* face : overlay_font::kDefaultFaces) {
         fontReady = fontReady || fontAtlas.Initialize(face, basePixels, scale, font.weight);
     }
     // Nothing the chain names exists (a system without Windows' fonts): whatever GDI substitutes beats no text.
     if (!fontReady && !fontAtlas.Initialize("Arial", basePixels, scale, font.weight, true))
         return false;
-    HookLogImportant("[Overlay] Font: face='%s' weight=%d pixels=%d/%d/%d atlas=%dx%d", fontAtlas.GetFaceName().c_str(),
-                     fontAtlas.GetWeight(), fontAtlas.GetMetrics(TextSize::Base).pixelSize,
-                     fontAtlas.GetMetrics(TextSize::Small).pixelSize, fontAtlas.GetMetrics(TextSize::Hero).pixelSize,
-                     fontAtlas.GetTextureWidth(), fontAtlas.GetTextureHeight());
+    ce::overlay_renderer_seams::LogLine("[Overlay] Font: face='%s' weight=%d pixels=%d/%d/%d atlas=%dx%d",
+                                        fontAtlas.GetFaceName().c_str(), fontAtlas.GetWeight(),
+                                        fontAtlas.GetMetrics(TextSize::Base).pixelSize,
+                                        fontAtlas.GetMetrics(TextSize::Small).pixelSize,
+                                        fontAtlas.GetMetrics(TextSize::Hero).pixelSize, fontAtlas.GetTextureWidth(),
+                                        fontAtlas.GetTextureHeight());
 
     // Initialize backend with font texture
     if (!backend->Initialize(fontAtlas.GetTextureWidth(), fontAtlas.GetTextureHeight(), fontAtlas.GetTextureData())) {
@@ -211,8 +213,9 @@ void Renderer::AddQuad(float x, float y, float w, float h, float u0, float v0, f
         static std::atomic<int> s_overflowLogCount{0};
         const int logN = s_overflowLogCount.fetch_add(1, std::memory_order_relaxed);
         if (logN < 4 || (logN % 200) == 0) {
-            HookLogImportant("Overlay renderer: skipped quad because 16-bit vertex indices would overflow (verts=%zu)",
-                             vertices.size());
+            ce::overlay_renderer_seams::LogLine(
+                "Overlay renderer: skipped quad because 16-bit vertex indices would overflow (verts=%zu)",
+                vertices.size());
         }
         return;
     }

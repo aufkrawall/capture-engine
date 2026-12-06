@@ -1,0 +1,406 @@
+# The desktop-user agent
+
+The desktop-user agent is the second process the frontend starts: it performs every user-path action a page asks for -
+reading a file, listing a folder, renaming, recycling, revealing, picking a folder, launching a program, scanning the
+machine for installed games - as the person at the desktop rather than as the tray, which may be elevated. It is
+documented here; `llm-wiki/webui.md` carries the server, the pages and their settings.
+
+## The desktop-user agent (slice 1C, skeleton)
+
+Status: the process, the protocol, the pipe, the lifetime rules, the dispatcher, the six file operations, the two
+discovery operations and the `launch` body exist, and the tray starts the process itself with the first page session
+(see "Lifetime" below). `thumbnail`, `probe_media` and `media_segment` still answer "not implemented in this build".
+The launch route asks the seam (see "The launch operation" below), so an elevated launch now performs a real launch
+through an agent that exists by then; an ordinary tray never reaches the seam, because it launches through the
+runtime itself. That answer is reachable for every op: a
+reply that is not Ok carries its one sentence and no fields (`kFailedReplyShape`), so a failure is a frame both ends
+can always encode. Before that rule held, the agent built a reply with no fields for `open_for_read`, `list_folder`,
+`recycle`, `launch`, `thumbnail`, `probe_media`, `media_segment` and `discover_games`, whose Ok replies promise one to
+six fields - `recycle` and `launch` one each, `probe_media` five, `discover_games` six; the shape check refused to
+encode it, the session ended as a protocol error and the page showed
+"the desktop-user agent stopped answering" instead of the sentence.
+
+Why the process exists: the tray may run elevated, and a read, a rename, a folder picker, a thumbnail, a media
+probe or a launch performed with an elevated token is an administrator's action, not the desk user's (invariant 3).
+`captureengine.exe --ce-webui-agent` is the same image started as the desktop user, dispatched in
+`captureengine/app/main_entry.cpp` beside the `--ce-service-*` checks and before the wake and the elevation
+bootstrap, so nothing of the app runs in it.
+
+Frame, byte for byte (little endian, one implementation for both ends in `frontend/agent/agent_protocol.cpp`):
+
+```
+frame    := u32 payload_bytes | payload              <= 4 MiB, refused rather than truncated
+payload  := u32 request_id | u16 op | u16 status | u16 field_count | u16 string_count
+            | i64 field[field_count] | string[string_count]
+string   := u32 byte_length | byte utf8[...]         no terminator, no interior NUL
+```
+
+There is no JSON: each op's table entry (`FindAgentOpSpec`) fixes its field and string counts in each direction and
+one per-string bound, and the decoder checks a claimed length against the bytes that actually arrived and against
+that bound before it copies anything, so a length on the wire can never size an allocation. Refusals are named:
+`frame_too_large`, `truncated`, `unknown_op`, `request_status`, `field_count`, `string_count`, `string_too_long`,
+`string_too_short`, `bad_utf8`, `trailing_bytes`. A refusal whose header was readable is answered and the frame is
+consumed, so a hostile frame cannot jam the pipe. The answer is a frame of its own: status `refused` and the codec
+error's name as its one string, and it encodes for every op because the shape it is checked against does not depend
+on the op. A session therefore ends on a frame the reader cannot delimit - a length prefix over 4 MiB, a payload
+shorter than the envelope it must contain, or a buffer that would grow past one frame - and on one more frame
+after that: the hello verdict. A refused frame, an unknown op and a request that claims an outcome are each
+answered and left behind, but a hello verdict whose status is not Ok means the tray refused this process - the
+nonce, the client process or its image did not check out - and it ends the session as `HandshakeRefused` with
+exit code 4 instead of being answered.
+
+Ops: `hello` (the handshake), then `open_for_read`, `list_folder`, `rename`, `recycle`, `reveal`, `pick_folder`,
+`launch`, `thumbnail`, `probe_media`, `media_segment`, `discover_games` and `find_game_executable`; the six file
+operations have bodies (`agent_file_ops.cpp`), `launch` has one (`agent_launch.cpp`), `discover_games` and
+`find_game_executable` have theirs in `agent_discovery_ops.cpp`, and `thumbnail`, `probe_media` and `media_segment`
+do not yet. Status 0 is success, and that reply carries exactly what its op's row promises; any other status carries
+one string, the sentence the page shows, and no fields at all, which is what lets an op whose success needs five of
+them still say why it failed.
+`not_implemented_in_this_build` is deliberately distinct from `refused` so the page can say "could not read this
+file" instead of guessing. Each op has its own pending sentence in the table, a `static_assert` refuses to build
+while an op code lacks a row, and a test drives every op through a session and pins that the sentences differ, so a
+missing body cannot read as a generic failure or as a dead process.
+
+Pipe, created by the tray before it starts the agent: `\\.\pipe\CE_WebUiAgent_<random>`, one instance
+(`FILE_FLAG_FIRST_PIPE_INSTANCE`), `PIPE_REJECT_REMOTE_CLIENTS`, and a protected DACL (`D:P`) whose only ACEs are the
+tray user's SID and - when it differs, which is the elevated-with-alternate-credentials case - the SID of the account
+that owns the shell window. An elevated tray whose desktop user cannot be named refuses to start an agent at all
+rather than start one with its own token. Admission order: the constant-time nonce comparison first, then
+`GetNamedPipeClientProcessId`, then `QueryFullProcessImageName` against this executable (ordinal, case-insensitive);
+any mismatch answers a refusal and closes the pipe.
+
+Lifetime: the agent is spawned suspended, put in a kill-on-close job with a `JOB_OBJECT_LIMIT_PROCESS_MEMORY` commit
+limit of 1 GiB, then resumed, so a tray crash takes the agent with it and a runaway agent cannot eat the machine.
+The agent also exits when the process named by `--parent` ends; an elevated tray's pid cannot be opened from
+medium integrity, so that rule does not fire there and the job plus the broken pipe are what end the process. A
+crash is logged with its exit code, and a restart is attempted at most once per 10 s
+(`AgentHost::RestartLocked`, armed only by an explicit `Start`).
+
+When the tray starts it: `frontend/webui/webui_agent_session.{h,cpp}` owns the session's one agent, and
+`WebUiController::EnsureStarted` builds it - `AgentHostOptions::roots` are `ResolveAgentRoots`'s answer over the folders
+`ce_settings_get_resolved_paths` gives (output, replay, screenshot, benchmark, session log; an empty folder dropped, a
+folder named twice once, and `config_path` is not one of them), `executable`, `parent_pid`, `nonce_hex` and every
+timeout stay `AgentHost`'s own defaults, and `log` is the frontend's sink. The start is the first page session, not the
+tray's launch: a tray that runs silently and never opens a page spawns no agent, `EnsureStarted` returns early while the
+session still accepts links so a second click does not start a second process, and a click after an idle close stops
+the finished session (agent included) before the next one starts - so one click builds at most one host. That click
+waits for it, on the tray thread: the handshake may spend `AgentHostOptions::connect_timeout_ms` (5 s), and a click that
+first had to stop a finished session pays its agent's `exit_wait_ms` (2 s) too, so the click is bounded by about 7 s and
+the page it would report on does not exist yet. The start is deliberately not moved behind the listener: the facade
+takes the link once, when it is built, and every route hands that pointer straight to `LaunchTarget`, so a link that
+could appear later would be a second "ask the session per call" rule shared by the tray thread and the route threads -
+and the failure a page needs is already answered where the page asks for it, as the launch route's own sentence.
+A session that closes between `EnsureStarted` and the bootstrap token is answered, not retried: the retry would stop the
+session it just lost and build a second host and agent for one click, and a listener that is closing cannot issue the
+link anyway, so the next click is what starts the new session. The started host - or, when `Start` refused, a
+`NoAgentLink` carrying that reason - is handed to `MakeCapiRuntimeFacade`'s third argument, which is the link the
+launch route asks. The session ends it in one place, `AgentSession::Stop`, which releases the link and so runs
+`AgentHost`'s destructor: the pipe closes, the agent exits 0, a stubborn instance is terminated with its job. Two
+callers reach it - `WebUiController::Stop`, which stops the server first so nothing answers a page while the agent
+goes, and the server itself through `WebUiServerConfig::on_session_end`, which fires once when the idle timer or a
+listener failure ended the session on the loop thread, so a closed page does not leave a process behind. Neither path
+lets the facade keep the `AgentLink` pointer (`LaunchOptions::agent`) past the link it names: `Stop` releases the facade
+ahead of the agent for the same reason the start builds the agent first, and the server's hook calls
+`RuntimeFacade::SetAgentLink(nullptr)` before it stops the agent, so a closed page leaves a facade that answers an
+elevated launch unavailable rather than one holding a pointer to a session that has ended. The product's seam is
+`WebUiControllerOptions::agent_factory` (an `AgentSession::Spawn`), empty in the shipped build, and it has no row of its
+own: the controller is not in the test compile set, because its `EnsureStarted` needs a live runtime handle, the RCDATA
+bundle and a winsock listener. What the rows cover is the unit the controller runs - `tests/test_webui_agent_session.cpp`
+builds an `AgentSession` over a fake `Spawn` directly, so no test starts a process - plus `ResolveAgentRoots`, which is
+a free function of that unit precisely because the roots are a security decision: an empty folder dropped, an exact
+duplicate kept once, `config_path` never a root, and a refused `ce_settings_get_resolved_paths` yielding no roots.
+
+Tests: `tests/test_webui_agent_protocol.cpp` (the envelope byte for byte, a field array and two strings byte for
+byte, a reply literal this build did not write, a round trip of every op in both directions, the refusal of every
+op, the 4 MiB refusal, an unknown op, every string bound, UTF-8 and trailing bytes),
+`tests/test_webui_agent_server.cpp` (the handshake, the pending sentence for every op in the table, an unknown op
+that does not end the session, and the parent-exit rule over an in-memory channel with an injected probe) and
+`tests/test_webui_agent_host.cpp` (the pipe name, the DACL text, the admission order, the job limits, the restart
+window, and a real pipe that refuses a second instance and whose kernel DACL holds exactly the ACE asked for).
+`tests/test_webui_agent_launch.cpp` covers the launch body, the tray's launch decision and the launch route, and
+`tests/test_webui_agent_session.cpp` covers the session's one agent: nothing spawned before the first need, one spawn
+however often it is asked, the stop (and that a stopped or refused session keeps answering instead of restarting), a
+refused start's sentence reaching the launch route with its own words, the server's idle close ending the agent from
+the loop thread, that a tray-thread `Stop()` does not use that hook, and the roots filter (`ResolveAgentRoots` over an
+injected read: an empty folder, an exact duplicate, a refused read, `config_path`). No test
+starts a process or sleeps. `tests/fuzz/fuzz_webui_agent_protocol.cpp` fuzzes the codec with its corpus in
+`tests/fuzz/corpus/webui_agent_protocol/`.
+
+### The file operations and their path confinement
+
+`agent_paths.h` is the one place where a path that arrived on the wire becomes a target. It is never the text that an
+operation acts on: the agent opens it as the desktop user, asks the kernel which path that handle names
+(`GetFinalPathNameByHandleW`, `FILE_NAME_NORMALIZED`), and admits the answer only when it is inside one of the roots.
+There are two outcomes - admitted with the canonical path and the open handle, or refused with a named rule and a
+sentence - because a clamped path and a path that resolves somewhere else are the two failures this module removes.
+
+The rules, and why each is where it is:
+
+- `"."` and `".."` are refused on the text, before any file system call; a request that climbs out of its folder is an
+  attack, not a typo.
+- A trailing dot or space is refused rather than trimmed, and so are `CON`/`NUL`/`COM1` and a colon past the drive
+  letter. Windows rewrites all of those before it resolves them, so the same text names a different object: trimming
+  would make two requests name one file. `/` and a repeated or trailing separator are the opposite case and are
+  normalized, because they name the same object; a UNC path and a `\?\` device prefix are refused by their form.
+- The final element must not be a reparse point, whichever way it points, because a link is a different object from the
+  file the page named and can be repointed after a check. A junction *above* the final element is resolved by the
+  kernel, which is exactly why the answer is taken from the handle: the roots are then compared with the path the
+  kernel reported, not with the caller's spelling.
+- The roots are canonicalized through their own handles when the agent starts and compared case-insensitively on a
+  separator boundary, so `C:\out-evil` is not under `C:\out`. They are the folders `ce_settings_get_resolved_paths`
+  answers, which only the tray can read: the tray puts them on the agent's launch line as repeated `--root=` values,
+  and the agent re-canonicalizes each one, drops the ones it cannot resolve and logs that. Each value is quoted for
+  `CommandLineToArgvW` with any run of trailing backslashes doubled, because one backslash before the closing quote
+  would escape it and turn a whole drive - `D:\` - into `D:` plus a stray quote that the agent drops. A folder the
+  settings leave empty is no root, and with no root every request is refused with `no_roots`.
+
+`open_for_read` is where the desk user's token shows: the agent opens the file and answers with the *value* of its
+handle in its own process (field 0), never with bytes and never with a name the tray would have to reopen, and the
+tray calls `DuplicateHandle(agent_process, value, own_process)` because it created the agent and holds
+`PROCESS_DUP_HANDLE`. The value is meaningful only inside the agent, no op accepts one as input, and the tray answers
+one request at a time under its own lock, so only the caller whose request produced the reply can duplicate it; the
+value never reaches the page. The agent leases at most four handles, oldest first, so a page cannot park handles in a
+process whose job caps its commit at 1 GiB. Every open shares read, write and delete: a preview must never stop the
+person from editing or deleting their own file.
+
+`list_folder` enumerates, sorts and then pages, so two listings of one folder agree on what a cursor means: field 0 is
+the next cursor (`0` = done), field 1 the entry count, field 2 whether more follow, string 0 the canonical folder and
+then one entry per string as `name|size|D` or `name|size|F`. One string per entry and `|`, which Windows forbids in a
+name, is what keeps the record unambiguous without a parser. A page is 1..15 entries, because the reply has one
+`kMaxStrings` bound and can never promise more than it can encode. An entry whose name cannot be written as UTF-8, or
+one that would carry the record's own `|`, is left out of the page while the cursor still moves past it: one
+unrepresentable name must not hide the rest of the folder, and field 1 is the records actually carried.
+
+`rename` admits both ends: the old path like any other, the new one through its folder and one plain leaf, so the
+destination cannot be a spelling a junction redirects later. Both the rules and that split run on one normalized copy
+of the wire text, never on the wire's own separators, because a `/` left in the leaf would be a separator the admitted
+folder was never checked for while Win32 and the move accept it. The move runs without `MOVEFILE_COPY_ALLOWED`, so a
+move across volumes is refused with its code instead of becoming an unbounded copy. `recycle` and `reveal` hand the
+canonical path to the injected shell step - `IFileOperation` with `FOFX_RECYCLEONDELETE` and `FOF_ALLOWUNDO` for the
+Recycle Bin's undo record, `SHOpenFolderAndSelectItems` for the Explorer window - and `pick_folder` runs
+`IFileOpenDialog` in `FOS_PICKFOLDERS` mode on the agent's own single-threaded apartment, shown with no owner window
+because the tray may be another process at another integrity level. Its *start* folder is admitted like any path; the
+*folder it returns* is canonicalized but deliberately not root-confined, since the roots come from the settings and
+this op exists to change them.
+
+Tests: `tests/test_webui_agent_paths.cpp` is the acceptance table - a `..` escape, a junction that points outside and
+one that points inside, a path that only shares a root's text prefix, a trailing dot and a trailing space (with the
+assertion that Windows really does resolve the stripped name, so the rule is load-bearing), a UNC path, both device
+prefixes in both separator spellings, a reserved device name, an alternate data stream, a component longer than a name
+can be, a differently cased spelling of a root and of a file, a mixed-separator rename destination whose folder is a
+junction, a missing file with its Win32 code, an empty root list and a root that is a link, a file or a network path.
+`tests/test_webui_agent_file_ops.cpp` drives the six bodies over the same kind of temporary tree with the shell steps
+injected, and every reply is checked against the codec, so a body that built a frame its own table refuses cannot
+pass; one row proves an entry the page cannot describe is left out while the rest of the page arrives.
+`tests/test_webui_agent_host.cpp` reads a quoted `--root=` value back with `CommandLineToArgvW`, so the launch line is
+checked against the parser the agent uses. None of these tests sleeps or starts a process.
+
+Not done in this unit, deliberately: no body for `thumbnail`, `probe_media` or `media_segment`. The launch body and
+its route are the section below; the two discovery bodies are the section after that, and no route reaches them yet.
+
+### The launch operation (slice 1C item 5)
+
+`frontend/agent/agent_launch.{h,cpp}` is the `launch` body, and `agent_main.cpp` installs it beside the six file
+operations. Field 0 stays 0 - a program, the only value this build performs, so a `steam://` URI sent as some other
+flag is refused rather than silently started as a program - and string 0 is the program's command line: the program
+token and then its arguments, which travel verbatim because a profile's `launch=` line carries its own switches and
+dropping them would start a different game than the page asked for. `SplitLaunchCommandLine` is the whole of the
+parsing: a quoted program (what makes a path with a space one argument), an unquoted program up to the first space,
+and the rest untouched; an empty line, an unterminated quote and an empty quote pair name no program and are refused
+before the file system is asked anything.
+
+A profile whose `launch=` is a URI (`steam://rungameid/730`) is therefore **not** started by this build - the op
+starts programs, and the URI form (plan section 8: `ShellExecuteExW` behind its own flag value and its own scheme
+admission) is the next value of field 0, not a reinterpretation of 0. Nothing else regresses: a URI never started
+through `ce_target_launch` either, whose parser names an executable and hands it to `CreateProcessW`.
+
+It starts the program as this process's own user. That is invariant 3's whole point rather than an implementation
+detail: the agent refused an elevated token when it started (`agent_main.cpp`), so a process created here has the
+desk user's rights, and there is no token duplication, no borrowed shell token and no elevation prompt anywhere in
+the body. A program that needs administrator rights fails with Windows' own code instead of being started elevated.
+`CreateProcessW` is called with `bInheritHandles` FALSE, so the agent's pipe and every other handle it holds stay out
+of the game, and both process handles are closed as soon as the identifier is known: the agent does not own the game,
+never waits for it, and exiting does not end it.
+
+**Admission is by shape, not against the roots**, and that is a deliberate difference from the file operations. A
+launch starts the program the person configured - a profile's `launch=` line, or the executable its own section names
+- and not a file the page invents, so the folders that confine a read, a rename, a recycle or a thumbnail (the output,
+replay, screenshot, benchmark and session-log roots) would refuse every installed game: a game lives under `C:\Games`
+or a launcher's library, never in one of those. What remains is what keeps the op honest, all of it in
+`ResolveLaunchTarget` (`agent_paths.h`): an absolute drive path, no UNC or `\\?\` spelling, no `.`/`..` component, no
+name Windows would rewrite, no reparse point as the final element, and a file that exists. The launch starts the
+canonical path admission answered, never the caller's spelling - and the kernel resolves that path once more inside
+`CreateProcessW`, so a file replaced, or a junction created at an ancestor name, between admission and that call is
+what runs; the body compares the created process's image with the admitted path and logs the difference instead of
+claiming there is none. A folder in place of a program answers the same sentence every file op uses for it. Should a
+later unit want to confine launches as well, it belongs here and not in the route.
+
+The job the agent runs in carries `JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK` (`AgentJobLimits` in `agent_host.h`). A job
+is inherited by its children, so without that flag a launched game would be a member of the agent's job: killed with
+the tray by `KILL_ON_JOB_CLOSE`, and bounded by the same 1 GiB `PROCESS_MEMORY` cap the agent itself carries. Silent
+breakaway is a property of the job, so the launch body needs no per-start flag and a launch cannot fail because a job
+above it forbids leaving; the cost is that every child the agent starts stays out of the job, so a future helper that
+must not outlive the tray needs its own end rule (a broken pipe, an explicit kill).
+
+Logging is one line per decision in the agent's own shape: `op launch refused: <reason> (Win32 <n>)`, folded to one
+line per op and reason per minute by the same `ChangeGate` the file operations use, and `launched pid <n>` once per
+launch, written the moment the process exists and before the reply is put together - a program that runs is never
+answered with a refusal, so the line cannot wait for anything that may fail. A created process whose image is not the
+admitted path - the kernel resolves that path once more in `CreateProcessW`, so a file replaced or a junction created
+at an ancestor name changes what runs - adds one line naming that pid; the launch is not refused for it. Neither line
+carries a path: a program's path is the person's own folder layout, and the caller already knows what it asked for.
+
+Tests: `tests/test_webui_agent_launch.cpp` drives the body over a temporary folder with the process creation injected.
+It never starts a program and never sleeps. Rows: the admitted program started with its own arguments and the pid in
+the reply, a quoted path with a space, a program outside every root still started (the shape-only decision), an
+unknown flag, the four spellings that name no program, the five path rules (relative, UNC, device prefix, `..`,
+reserved name), a missing file with its Win32 code, a folder, a junction as the final element, a refused start, a
+created image that is not the admitted path (one line, the pid still answered, and no line when the two spellings
+differ only by case), a started program whose canonical name cannot be written as UTF-8 (reached through its 8.3
+spelling, so the pid is logged and the reply carries no path), a start step that says nothing, a build without a start
+step, a request without its arguments, the command-line split as a table (including the leading blanks a
+`launch= C:\Games\game.exe` line carries), and the install that is what makes the op implemented. Every reply is
+checked against the codec.
+
+### The launch route and who performs it
+
+`frontend/webui/webui_launch.{h,cpp}` owns the one decision the route used to take inline: an ordinary tray is already
+the person at the desktop, so it calls the runtime's own launch (`ce_target_launch`, which starts the game suspended
+and hooks it before a single instruction runs); an elevated tray must not start a user-writable program with its own
+token, so it asks the agent, and `CapiRuntimeFacade::LaunchTarget` is the only caller. That decision is a required
+constructor argument of `LaunchOptions` and an enum rather than a bool, so a caller cannot leave it out and be read as
+"not elevated"; an empty probe is answered as unavailable and starts nothing. The command line travels to the agent
+exactly as the request body carried it: the route reads `command` from the POST and hands it on, so the page - not the
+server - decides what is launched, normally by sending the profile's `launch` text from the settings snapshot
+(`profiles[].launch`). Nothing on this side re-derives that text, checks it against the snapshot, validates it as a
+path or logs it, because a launch line can carry a token. A body that names no command reaches the route as an empty
+one and answers the route's existing `400 invalid_command` sentence ("Enter a program or a link to launch.") rather
+than a second, launch-specific wording.
+
+The agent's answer becomes the route's: status Ok is `200` with `{"request":0,"pid":N,"path":"<canonical program>"}`
+(the pid and the path are the reply's field 0 and string 0, and `"request"` is 0 because another process's launch is
+not a `ce_request_t`); that path is absent when the agent could not write the started name as UTF-8, because the
+Launch row's one string may be empty and a refusal would deny a program that is already running; a refusal is `409`
+with the agent's sentence; a build without the body (`NotImplementedInThisBuild`) and a tray with no agent
+(`Unavailable`) are both `501`, each carrying its own sentence - the op's "not implemented in this build" line, and the
+seam's "not running" one. Without an agent the elevated branch does not fall back to this process's own token: it
+answers "The desktop-user agent is not running." and starts nothing. That last branch is the seam's, not the product's:
+since the session starts the agent itself, the controller's `MakeCapiRuntimeFacade` call always passes a link - the
+started host, or the `NoAgentLink` that carries a refused start's reason - so "no agent at all" is the parameter's own
+default (`agent == nullptr`), which `tests/test_webui_agent_launch.cpp` builds to pin the sentence and no product caller
+uses. A page that needs the agent in the shipped build reads either the launch answer or "could not be started" plus the
+reason.
+
+Tests, same file: an ordinary tray launches through the runtime and never wakes the agent, an elevated tray sends one
+request with flags 0 and the command line unchanged and answers the pid and the canonical path, the agent's refusal
+sentence reaches the page, no agent is unavailable with the seam's sentence, an agent without a body for the op is
+unavailable (a bare `FakeAgent`, so the `NotImplementedInThisBuild` mapping is what the row drives), a `NoAgentLink`
+keeps its own `Unavailable`, a missing integrity probe is unavailable and starts nothing, and an empty command never
+builds a frame the Launch row cannot carry. Three rows drive the real route over the in-memory transport and the fake
+runtime: `200` with `"pid"` and `"path"`, `409` with the agent's words, `501` with the seam's, and `400` for a request
+with no command.
+
+The tray now starts that agent itself (see "When the tray starts it" above): `MakeCapiRuntimeFacade` is called with
+the session's link, so the elevated branch performs a real launch end to end - the request goes down the pipe, the
+agent starts the program as the desk user, and the pid and canonical path travel back as the route's `200`.
+"Could not be started" answers appear only for a session whose start refused, and then the page reads that reason. An
+ordinary tray still never reaches the agent. No body yet for `thumbnail`, `probe_media` or `media_segment`, which
+answer `not_implemented_in_this_build`; `discover_games` has a body, but no route asks it.
+
+## The installed-game scan (slice 1C, item 7)
+
+The scan turns a machine into candidates: one per game it can name an executable for, with a display name, the
+absolute executable and the process selector a profile's `process=` line would take. It is `DiscoveryCache` over
+`RunDiscoveryScan` in `frontend/agent/discovery_scan.{h,cpp}`, and it is called from the agent process: reading a
+game folder is the desk user's action, not an elevated tray's, and a folder one of the readers cannot read must never
+be able to slow the process that owns the overlay.
+
+What it reads, one reader per launcher (`discovery_sources.cpp`, `discovery_sources_registry.cpp`): Steam's
+`steamapps/libraryfolders.vdf` for the library roots and one `appmanifest_*.acf` per installed app, Epic's
+`*.item` files under `<ProgramData>/Epic/EpicGamesLauncher/Data/Manifests`, the registry keys Ubisoft Connect
+(`InstallDir`), EA/Origin (`Install Dir`) and GOG (`path`, `gameName`, `exe`) write, the Appx package repository the
+shell reads for Xbox packages whose `MicrosoftGame.config` names a game, and Battle.net's
+`<ProgramData>/Battle.net/Agent/product.db`. Every manifest goes through the parsers of item 6 and the same 2 MiB
+cap, so a document a store would not write is refused there rather than half-read.
+
+The executable is chosen by `ChooseGameExecutable` (`discovery_exe.cpp`) with the plan's order: the name the
+launcher's own manifest carried, then `*-Win64-Shipping.exe`, then `*_x64.exe` under a `Support64` folder, then the
+largest file that carries a PE signature. The walk stops three directory levels below the install folder, refuses
+`unins*`, `*redist*`, `crash*` and `dxsetup*` (and does not descend into a folder with one of those names), and never
+follows a reparse point: the Win32 listing reports the attribute and the access refuses a link even as the first
+folder. The same walk records the first anti-cheat marker it meets, from a fixed table of vendor file and folder
+names (`discovery_markers.cpp`), and that marker produces a `Safe` suggestion - a profile that never loads
+CaptureEngine into the game - with a reason that names the file and says the component is installed, not that the
+game uses it. A game without a marker gets no suggestion at all, which is not a claim that it is unprotected.
+
+The whole pass stays inside `DiscoveryBudget` (`discovery_budget.{h,cpp}`): 512 files read, 1024 directories listed,
+32768 directory entries visited, three levels of depth and 5000 ms of wall clock, checked at every read, listing and
+entry. A cancel and the agent's parent-exit probe are the same checked point through `DiscoveryScanOptions::
+stop_requested`, and `LimitReason` names which one ended the pass, so the summary line says "stopped: file budget"
+or "stopped: stopped" rather than reporting a truncated machine as an empty one.
+
+A record that does not parse, a key that is not there and a library that has moved are counted skips with a fixed
+reason (`SkipReason`), never an end to the scan; the per-launcher line is
+`[WebUI.Discovery] steam: found 3, skipped 2 (1 metadata refused, 1 no executable), 12 ms`, one per launcher plus a
+summary that carries the counters and the stop reason. The cache answers a redrawn page from its last result and only
+`Refresh(true)` - the page's own rescan - walks again, and a stopped pass is cached too so a redraw cannot restart it
+by itself.
+
+Tests: `tests/test_discovery_exe.cpp` (every ranking rule, the depth limit, a real junction inside the tree and at
+the install folder, the refused names, the entry budget and the stop probe),
+`tests/test_discovery_scan.cpp` (one synthetic tree per launcher, a refused manifest that leaves the rest of the scan
+intact, the report lines byte for byte, the budget, the deadline, a cancel, the 2 MiB cap and the cache with its
+rescan) and `tests/test_discovery_markers.cpp` (the table, the case-insensitive exact match, and the sentence's two
+limits). The machine they run against is `tests/discovery_test_access.h`: a scrub directory the fake access maps
+`C:\...` into, and a scripted registry, so no test writes a real key and the file side - sizes, reparse points, the
+cap - is the production reader's own behaviour.
+
+### The wire: `discover_games` and `find_game_executable`
+
+`discover_games` (row 11, revised in place) pages the cache: request {3,3} is field 0 = cursor, field 1 = page size
+(1..8), field 2 = flags (bit 0 = walk the machine now, 0 = answer the cached scan) and no strings at all - the machine
+is the one the agent already runs on, and a caller that could name a root could make the agent read any folder it
+wanted. Reply {6,6}: field 0 = the next cursor (0 = done), field 1 = the entries this page carries, field 2 = 1 when
+more follow, field 3 = the `LimitReason` code that ended the pass (0..5), field 4 = how many entries are listable in
+total and field 5 = the scan generation (`DiscoveryCache::scans()`, 0 = no scan is cached: this process has never
+scanned, or a settings change dropped the result the count belongs to). Strings come in pairs: `strings[2i]` is the
+record `exe|selector|launcher|safety|marker` and `strings[2i+1]` is the display name verbatim. The name is the second
+string rather than a sixth part because it is free text a store wrote and may hold the record's own `|`; a reader
+splits the record on `|` and keeps the first five parts, and a record with fewer than five is dropped and counted.
+
+A page is a slice of one list, and the list is derived from the cached result: deduped by executable with an ordinal
+case-insensitive compare - the scan appends in launcher order, so the first record is the lowest launcher's - and sorted
+by display name and then by executable, both ordinal and without case. The derivation is memoized with the generation it
+came from, so a cursor indexes one array and two pages of one scan are two slices of it. A generation the memo was not
+built from restarts the page at 0, which is the only case in which a cursor is not honoured and which the reply says
+through its own cursor; a cursor past the end answers an empty page with `more` = 0, like `list_folder`. An entry the
+wire cannot carry - an executable that is not text, a display name that is not UTF-8, holds an interior NUL or is
+longer than the per-string bound, or a record that is not UTF-8 or over that bound - is left out while the cursor
+moves past it, is not counted in the total and costs one counted line that says the wire could not carry it, because a
+reply the codec refuses is worse than a page with one game fewer. No page is shortened to fit a frame: two strings per
+game at that bound is far inside `kMaxPayloadBytes`, so the string count is what fixes a page, and that arithmetic is a
+`static_assert` beside `kMaxGamePageEntries`.
+
+`find_game_executable` (row 12, appended) is the ranking of one folder: request {1,1} is field 0 = flags (0 only),
+string 0 = the folder; reply {2,2} is field 0 = the `ExeRule` code, field 1 = the `SafetySuggestion`, and four strings -
+the executable, the selector a profile's `process=` line takes, the marker's name and the advice sentence, both empty
+when the walk met no marker. A folder no rule can name an executable in is a `Refused` reply carrying the ranking's own
+reason ("the install folder holds no executable", "the install folder could not be listed"), which is the sentence the
+page shows. The walk spends a budget of its own, taken through `DiscoveryLimiter::Fresh()` over the limiter the agent
+passes in: a page that asks about a hundred folders spends a hundred short budgets rather than the scan's, and the cancel
+and parent-exit rule travel with each of them. The folder is not root-confined on purpose - like `pick_folder`, this op
+exists to describe something the person just chose - and what bounds it is the walk itself: three levels, no reparse
+point followed, the refused names, and the counters.
+
+Tests: `tests/test_webui_agent_discovery_ops.cpp` drives both bodies over `tests/discovery_test_access.h` - page 1 of 2
+with the record byte for byte, a display name holding `|` arriving whole, an entry that cannot travel left out while the
+cursor moves past it with one counted line saying so, flags 0 after a rescan not scanning again (`scans()` stays 1), a
+rescan whose set of games changed restarting the page at 0 for a cursor from the previous scan, an invalidated cache
+answering a page whose list, total and reason all describe the same empty state, a budget-stopped pass reporting its
+code and staying cached, an empty cache answering generation 0 and total 0, the dedupe and the order, and
+`find_game_executable` over a `*-Win64-Shipping.exe` folder, a marker folder, a missing folder, a junction and an
+uninstaller-only folder - and every reply is re-encoded and decoded again through the codec.
+`tests/test_webui_agent_protocol.cpp` pins a full eight-entry/sixteen-string reply and refuses the ninth, and
+`tests/fuzz/corpus/webui_agent_protocol/discover_games_reply.bin` is a seed of that shape. Nothing was built, run or
+linted here; the owed gate is `python build.py --incremental --run-tests --skip-updates --concise` with these suites.
+

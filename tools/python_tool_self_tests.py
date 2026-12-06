@@ -110,6 +110,14 @@ def run_tool_self_tests(
 ) -> List[ToolSelfTestResult]:
     commands = [item for item in _commands(project_root, python_executable) if item[0] not in exclude]
     child_env = dict(os.environ if env is None else env)
+    # A nested sandbox - this repository's own shell sandbox, or a CI container - has Chromium's GPU process
+    # killed with STATUS_ACCESS_DENIED, and the browser then aborts before it writes its DevTools port, so the
+    # webui_e2e tests could never pass there. That suite loads only the fixture's own loopback page, so inside a
+    # sandbox it may start the browser without its own sandbox; outside one the default posture stays. The
+    # question is asked of the environment the child actually receives, not of ours: a caller that passes an
+    # explicit environment gets exactly that environment.
+    if child_env.get("RR_SANDBOXED") == "1":
+        child_env.setdefault("CE_WEBUI_BROWSER_NO_SANDBOX", "1")
 
     def run_one(item: tuple[str, List[str]]) -> ToolSelfTestResult:
         name, command = item

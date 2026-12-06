@@ -1,0 +1,752 @@
+/* SPDX-License-Identifier: MIT
+   Copyright (c) 2026 aufkrawall
+*/
+
+/* The settings pages: the section tabs, the cards of rows, the nine widgets, the scope switcher and the apply bar
+   (the web UI plan, sections 9.5, 9.6 and 10).
+
+   Every colour, radius, duration and space below is a token from tokens.css, so a theme switch and the reduced-motion
+   rule both reach this file without a second declaration. Status colours keep one meaning each and always sit next
+   to words: red is a refusal or a problem, green is a good state, sky is information, and amber belongs to injection
+   alone, which is why nothing here uses it. An unsaved change is the accent, never a status colour. */
+
+/* Section tabs */
+
+.tabs {
+    display: flex;
+    gap: var(--space-1);
+    padding: 0 var(--gutter);
+    border-bottom: 1px solid var(--border);
+    overflow-x: auto;
+    scrollbar-width: thin;
+}
+
+.tabs__tab {
+    flex: none;
+    height: 34px;
+    padding: 0 var(--space-3);
+    border: 0;
+    border-bottom: 2px solid transparent;
+    background: transparent;
+    color: var(--text-muted);
+    font-size: var(--text-body);
+    font-weight: var(--weight-medium);
+    white-space: nowrap;
+    transition: color var(--motion-fast) var(--ease-out), border-color var(--motion-fast) var(--ease-out);
+}
+
+.tabs__tab:hover {
+    color: var(--text);
+}
+
+.tabs__tab[aria-selected="true"] {
+    border-bottom-color: var(--accent-text);
+    color: var(--text);
+}
+
+/* Page grid: the scope switcher above the cards, both on the content width. */
+
+.settings {
+    display: grid;
+    gap: var(--space-4);
+    width: 100%;
+    max-width: var(--content-max);
+    margin: 0 auto;
+}
+
+.settings__notice {
+    padding: var(--space-2) var(--space-3);
+    border: 1px solid var(--status-red);
+    border-radius: var(--radius-sm);
+    background: var(--status-red-soft);
+    color: var(--text);
+    font-size: var(--text-body);
+}
+
+.scopebar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2) var(--space-3);
+    width: 100%;
+    max-width: var(--content-max);
+    margin: 0 auto var(--space-4);
+    padding: var(--space-2) var(--space-3);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--card);
+}
+
+.scopebar__label {
+    color: var(--text-muted);
+    font-size: var(--text-meta);
+}
+
+.scopebar__select {
+    min-width: 160px;
+}
+
+.scopebar__hint {
+    flex: 1 1 240px;
+    color: var(--text-muted);
+    font-size: var(--text-meta);
+}
+
+/* One row: words on the left, the control on the right, the row's state underneath. */
+
+.setting {
+    display: grid;
+    gap: var(--space-2);
+    padding: var(--space-3) 0;
+    border-bottom: 1px solid var(--border);
+}
+
+.card__body > .setting:last-child,
+.expert .card__body > .setting:last-child {
+    border-bottom: 0;
+    padding-bottom: 0;
+}
+
+.card__body > .setting:first-child,
+.expert .card__body > .setting:first-child {
+    padding-top: 0;
+}
+
+.setting__head {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-2);
+    align-items: start;
+}
+
+@media (min-width: 960px) {
+    .setting__head {
+        grid-template-columns: minmax(0, 1fr) minmax(168px, 320px);
+        gap: var(--space-4);
+    }
+}
+
+.setting__words {
+    display: grid;
+    gap: var(--space-1);
+    min-width: 0;
+}
+
+.setting__label {
+    color: var(--text);
+    font-size: var(--text-body);
+    font-weight: var(--weight-medium);
+}
+
+.setting__help {
+    max-width: 72ch;
+    color: var(--text-muted);
+    font-size: var(--text-meta);
+    line-height: var(--leading-body);
+}
+
+.setting__control {
+    display: flex;
+    justify-content: flex-start;
+    min-width: 0;
+}
+
+@media (min-width: 960px) {
+    .setting__control {
+        justify-content: flex-end;
+    }
+}
+
+.setting__meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    font-size: var(--text-meta);
+}
+
+.setting__origin {
+    color: var(--text-muted);
+}
+
+.setting__reset {
+    height: 24px;
+    padding: 0 var(--space-2);
+    font-size: var(--text-meta);
+}
+
+.setting__note {
+    color: var(--status-red);
+    font-size: var(--text-meta);
+}
+
+/* An inherited value is readable but clearly not this scope's: editing a profile shows what the global value is. */
+.setting--inherited .setting__control,
+.setting--inherited .setting__label {
+    opacity: 0.76;
+}
+
+/* An override, and a change that is not applied yet, are the accent: modified is not a status. */
+.setting--overridden .setting__origin,
+.setting--dirty .setting__origin {
+    color: var(--accent-text);
+}
+
+.setting--dirty .setting__label {
+    color: var(--accent-text);
+}
+
+.card--dirty {
+    border-color: var(--accent-text);
+}
+
+/* Controls: segmented, switch, select, number with a unit, path, hotkey, chips, matrix. */
+
+.segmented {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 2px;
+    max-width: 100%;
+    padding: 2px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--elevated);
+}
+
+.segmented__option {
+    height: 26px;
+    padding: 0 var(--space-2);
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--text-muted);
+    font-size: var(--text-meta);
+    font-weight: var(--weight-medium);
+    white-space: nowrap;
+    transition: background var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
+}
+
+.segmented__option:hover:not(:disabled) {
+    color: var(--text);
+}
+
+.segmented__option[aria-checked="true"] {
+    background: var(--card);
+    box-shadow: var(--shadow-card);
+    color: var(--text);
+}
+
+.segmented__option:disabled {
+    cursor: default;
+    opacity: 0.5;
+}
+
+.switch {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    cursor: pointer;
+}
+
+/* The input stays in the tab order and carries the label; the track is only what it looks like. */
+.switch__input {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+    pointer-events: none;
+}
+
+.switch__track {
+    position: relative;
+    display: block;
+    width: 34px;
+    height: 20px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--elevated);
+    transition: background var(--motion-fast) var(--ease-out), border-color var(--motion-fast) var(--ease-out);
+}
+
+.switch__track::after {
+    content: "";
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: var(--text-muted);
+    transition: transform var(--motion-fast) var(--ease-out), background var(--motion-fast) var(--ease-out);
+}
+
+.switch__input:checked + .switch__track {
+    border-color: var(--accent-fill);
+    background: var(--accent-fill);
+}
+
+.switch__input:checked + .switch__track::after {
+    background: var(--accent-contrast);
+    transform: translateX(14px);
+}
+
+.switch__input:focus-visible + .switch__track {
+    outline: 2px solid var(--accent-text);
+    outline-offset: 2px;
+}
+
+.switch__word {
+    color: var(--text-muted);
+    font-size: var(--text-meta);
+    font-variant-numeric: tabular-nums;
+}
+
+.select {
+    max-width: 100%;
+    height: 32px;
+    padding: 0 var(--space-2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--elevated);
+    color: var(--text);
+    font-size: var(--text-body);
+}
+
+.number {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+}
+
+.number__input {
+    width: 104px;
+    text-align: right;
+    font-family: var(--font-numeric);
+    font-variant-numeric: tabular-nums;
+}
+
+.number__unit {
+    min-width: 2ch;
+    color: var(--text-muted);
+    font-size: var(--text-meta);
+}
+
+.path {
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
+    color: var(--text-muted);
+}
+
+.path__input {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-variant-numeric: tabular-nums;
+}
+
+.path__clear {
+    height: 32px;
+    flex: none;
+    font-size: var(--text-meta);
+}
+
+.path__value {
+    overflow-wrap: anywhere;
+    color: var(--text);
+    font-size: var(--text-meta);
+    font-variant-numeric: tabular-nums;
+}
+
+.hotkey {
+    width: 168px;
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+}
+
+.list {
+    display: grid;
+    flex: 1 1 auto;
+    gap: var(--space-2);
+    min-width: 0;
+}
+
+.chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1);
+}
+
+.chip {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    max-width: 100%;
+    height: 24px;
+    padding: 0 2px 0 var(--space-2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--elevated);
+    font-size: var(--text-meta);
+}
+
+.chip__text {
+    overflow: hidden;
+    max-width: 28ch;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.chip__remove {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--text-muted);
+}
+
+.chip__remove:hover {
+    background: var(--card);
+    color: var(--text);
+}
+
+.chips__empty {
+    color: var(--text-muted);
+    font-size: var(--text-meta);
+}
+
+.chips__input {
+    width: 100%;
+}
+
+.matrix__frame {
+    display: grid;
+    flex: 1 1 auto;
+    gap: var(--space-2);
+    min-width: 0;
+}
+
+.matrix {
+    display: grid;
+    gap: var(--space-1);
+}
+
+.matrix__row {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+    gap: var(--space-1);
+    align-items: center;
+}
+
+.matrix__cell {
+    width: 100%;
+    text-align: right;
+    font-family: var(--font-numeric);
+    font-variant-numeric: tabular-nums;
+}
+
+.matrix__remove {
+    font-size: var(--text-meta);
+}
+
+.matrix__add {
+    justify-self: start;
+    font-size: var(--text-meta);
+}
+
+/* Expert settings: a disclosure per card, with the number of changed rows in it. */
+
+.expert {
+    border-top: 1px solid var(--border);
+}
+
+.expert__summary {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-3) var(--space-4);
+    color: var(--text-muted);
+    font-size: var(--text-body);
+    cursor: pointer;
+}
+
+.expert__summary:hover {
+    color: var(--text);
+}
+
+.expert__title {
+    font-weight: var(--weight-medium);
+}
+
+.expert__count {
+    color: var(--accent-text);
+    font-size: var(--text-meta);
+    font-variant-numeric: tabular-nums;
+}
+
+/* The apply bar: sticky by being its own row of the shell grid, so it is never scrolled away. */
+
+.applybar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2) var(--space-4);
+    padding: var(--space-2) var(--gutter);
+    border-top: 1px solid var(--border);
+    background: var(--card);
+}
+
+.applybar--dirty {
+    border-top-color: var(--accent-text);
+}
+
+.applybar__words {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+}
+
+.applybar__summary {
+    color: var(--text);
+    font-size: var(--text-body);
+    font-variant-numeric: tabular-nums;
+}
+
+.applybar--dirty .applybar__summary {
+    color: var(--accent-text);
+    font-weight: var(--weight-medium);
+}
+
+.applybar__loose {
+    color: var(--status-red);
+    font-size: var(--text-meta);
+}
+
+.applybar__actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+}
+
+.applybar__conflict {
+    display: flex;
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2) var(--space-3);
+    padding: var(--space-2) var(--space-3);
+    border: 1px solid var(--status-sky);
+    border-radius: var(--radius-sm);
+    background: var(--status-sky-soft);
+}
+
+.applybar__conflict-text {
+    flex: 1 1 320px;
+    color: var(--text);
+    font-size: var(--text-body);
+}
+
+.applybar__conflict-actions {
+    display: flex;
+    gap: var(--space-2);
+}
+
+/* The review popover: what applying would change, in the page's own words. */
+
+.diff {
+    width: min(560px, calc(100vw - 2 * var(--space-6)));
+    padding: 0;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--card);
+    color: var(--text);
+    box-shadow: var(--shadow-card);
+}
+
+.diff::backdrop {
+    background: var(--scrim);
+}
+
+.diff__head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding: var(--space-3) var(--space-4);
+    border-bottom: 1px solid var(--border);
+}
+
+.diff__body {
+    display: grid;
+    gap: var(--space-2);
+    max-height: 60vh;
+    padding: var(--space-4);
+    overflow: auto;
+}
+
+.diff__line {
+    display: grid;
+    gap: 2px;
+}
+
+.diff__key {
+    color: var(--text);
+    font-weight: var(--weight-medium);
+}
+
+.diff__text {
+    color: var(--text-muted);
+    font-size: var(--text-meta);
+    font-variant-numeric: tabular-nums;
+}
+
+/* Command palette additions: the group heading of a section and the hint that tells two rows apart. */
+
+.palette__group {
+    padding: var(--space-2) var(--space-3) var(--space-1);
+    color: var(--text-muted);
+    font-size: var(--text-meta);
+}
+
+.palette__item {
+    height: auto;
+    min-height: 32px;
+    padding: var(--space-1) var(--space-3);
+}
+
+.palette__label {
+    overflow: hidden;
+    flex: 1 1 auto;
+    color: var(--text);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.palette__hint {
+    flex: none;
+    color: var(--text-muted);
+    font-size: var(--text-meta);
+}
+
+.palette__status {
+    padding: var(--space-2) var(--space-4);
+    border-top: 1px solid var(--border);
+    color: var(--text-muted);
+    font-size: var(--text-meta);
+}
+
+/* A card that the shell fills in (theme and sidebar, the settings file). */
+
+.card__stack {
+    display: grid;
+    gap: var(--space-3);
+}
+
+/* Export and import (the backup card). Two halves in one card: the document that leaves the page, and the one that
+   comes back. The preview list is the only place a settings value appears here, and a secret never reaches it. */
+
+.backup {
+    display: grid;
+    gap: var(--space-6);
+}
+
+.backup__section {
+    display: grid;
+    gap: var(--space-3);
+}
+
+.backup__heading {
+    margin: 0;
+    color: var(--text);
+    font-size: var(--text-body);
+    font-weight: var(--weight-semibold);
+}
+
+/* A switch with words instead of a value: the rows' own switch styling, one label further along. */
+
+.switch__text {
+    color: var(--text);
+    font-size: var(--text-body);
+}
+
+.backup__input {
+    width: 100%;
+    height: auto;
+    min-height: 96px;
+    padding: var(--space-2) var(--space-3);
+    font-family: var(--font-numeric);
+    font-size: var(--text-meta);
+    resize: vertical;
+}
+
+/* The box a document can be dropped on. The textarea keeps the focus and the label; this only says that a drop is
+   accepted, in the border a person can see before they let go. */
+
+.backup__drop {
+    padding: var(--space-3);
+    border: 1px dashed var(--border);
+    border-radius: var(--radius-sm);
+    transition: border-color var(--motion-fast) var(--ease-out);
+}
+
+.backup__drop--over {
+    border-color: var(--accent-text);
+}
+
+.backup__preview {
+    display: grid;
+    gap: var(--space-3);
+    padding-top: var(--space-3);
+    border-top: 1px solid var(--border);
+}
+
+.backup__summary {
+    color: var(--text);
+    font-size: var(--text-body);
+}
+
+.backup__notes {
+    display: grid;
+    gap: var(--space-2);
+}
+
+.backup__list {
+    display: grid;
+    gap: var(--space-3);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.backup__entry {
+    display: grid;
+    gap: var(--space-1);
+}
+
+.backup__entry-label {
+    color: var(--text);
+    font-size: var(--text-body);
+}
+
+.backup__entry-change {
+    color: var(--text-muted);
+    font-size: var(--text-meta);
+}
+
+.backup__problem {
+    color: var(--status-red);
+    font-size: var(--text-meta);
+}
+
+.backup__warning {
+    color: var(--text-muted);
+    font-size: var(--text-meta);
+}

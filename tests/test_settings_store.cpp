@@ -299,6 +299,35 @@ TEST_F(SettingsStoreTest, MissingSectionIsCreatedAtTheEnd) {
     EXPECT_EQ(store->Value("Audio", "volume"), "50");
 }
 
+// What the Games page's "Add game" does (the web UI plan, section 13 slice 1C item 8): a profile is a section the file
+// does not have yet, so the commit appends it and every byte the file already held stays as it was. Both of its keys
+// are the profile's, and the loader makes a profile of the section the commit wrote - a page starts that game from the
+// `launch` line, so the store has to hand back the command's own quoting.
+TEST_F(SettingsStoreTest, CommitCreatesAMissingProfileSectionAndItsKeysReadBack) {
+    const std::string before = "; my settings\r\n[Video]\r\nfps=60\r\n";
+    auto store = Open(before);
+
+    const CommitResult result = store->Commit({Set("Profile.Fresh", "process", "game.exe"),
+                                               Set("Profile.Fresh", "launch", "\"C:\\Games\\game.exe\" -novid")},
+                                              store->Revision());
+    ASSERT_EQ(result.status, CommitStatus::Committed);
+    const std::string appended =
+        "\r\n[Profile.Fresh]\r\nprocess=game.exe\r\nlaunch=\"C:\\Games\\game.exe\" -novid\r\n";
+    EXPECT_EQ(ReadAll(path_), before + appended) << "the appended section is the only change";
+
+    EXPECT_EQ(store->Value("Profile.Fresh", "process"), "game.exe");
+    EXPECT_EQ(store->Value("Profile.Fresh", "launch"), "\"C:\\Games\\game.exe\" -novid");
+    bool section_listed = false;
+    for (const ce::config_text::IniStoredValue& value : store->StoredValues())
+        section_listed = section_listed || (value.section == "Profile.Fresh" && value.key == "launch");
+    EXPECT_TRUE(section_listed) << "the new section is enumerated as the file spells it";
+
+    const std::vector<ApplicationProfile>& profiles = store->Current()->applicationProfiles;
+    ASSERT_EQ(profiles.size(), 1u) << "the selector makes the new section a profile";
+    EXPECT_EQ(profiles.front().Name(), "Fresh");
+    EXPECT_EQ(profiles.front().launchCommand, "\"C:\\Games\\game.exe\" -novid");
+}
+
 TEST_F(SettingsStoreTest, MultiLineListKeysAreNeverEditedLineWise) {
     const std::string text = "[Injection]\r\nwhitelist=(\r\n  game.exe\r\n)\r\n";
     auto store = Open(text);

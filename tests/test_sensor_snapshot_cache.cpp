@@ -2,7 +2,7 @@
 
 #include "captureengine/sensors/sensor_snapshot_cache.h"
 #include "elevationservice/service_internal.h"
-#include "hook/overlay/overlay_layout_policy.h"
+#include "common/overlay/overlay_layout_policy.h"
 
 using namespace ce::hardware_sensors;
 

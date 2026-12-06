@@ -77,7 +77,7 @@ namespace {
 #include "hook/runtime/graphics_hook.h"
 #include "hook/ddraw/lod_helper.h"
 #include "hook/streamline/streamline_hook.h"
-#include "hook/overlay/custom_overlay.h"
+#include "common/overlay/custom_overlay.h"
 #include "dx12_dred.h"
 #include "dx12_overlay_policy.h"
 #include "hook/ffx/ffx_api_parsing.h"

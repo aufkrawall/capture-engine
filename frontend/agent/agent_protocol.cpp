@@ -1,0 +1,609 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 aufkrawall
+#include "frontend/agent/agent_protocol.h"
+
+#include <utility>
+
+namespace ce::frontend::agent {
+namespace {
+
+// The shapes below are the whole protocol's semantics. Fields are signed 64-bit values whose meaning is fixed
+// here and nowhere else; strings are UTF-8 and carry a path, a name, a nonce or a sentence.
+//
+// Nine of these ops have bodies in this build: open_for_read, list_folder, rename, recycle, reveal and pick_folder in
+// frontend/agent/agent_file_ops.cpp, launch in frontend/agent/agent_launch.cpp, and discover_games and
+// find_game_executable in frontend/agent/agent_discovery_ops.cpp. The rest declare their request and reply shape so a
+// handler can be added without changing a byte on the wire, and answer NotImplementedInThisBuild until then.
+constexpr AgentOpSpec kOpTable[] = {
+    // Hello: the agent's first frame. One string, the per-launch nonce as lower-case hex. The tray's reply carries
+    // either status Ok and nothing, or a refusal and its sentence.
+    {AgentOp::Hello,
+     "hello",
+     {0, 0, 1, 1, 1, kMaxNonceHexBytes},
+     {0, 0, 0, 1, 0, kMaxSentenceBytes},
+     "The desktop-user agent handshake is not implemented in this build."},
+    // OpenForRead: field 0 = open flags (0 for now), string 0 = the path. Reply: field 0 = the value of the file
+    // handle in the agent's own process, which the tray duplicates out of it so no byte ever crosses the pipe, field 1
+    // = last write time in Unix milliseconds, string 0 = the canonical path that was opened, string 1 = its content
+    // type.
+    {AgentOp::OpenForRead,
+     "open_for_read",
+     {1, 1, 1, 1, 1, kMaxPathBytes},
+     {2, 2, 1, 2, 0, kMaxPathBytes},
+     "Opening a file as the desktop user is not implemented in this build."},
+    // ListFolder: field 0 = page cursor, field 1 = entries per page, string 0 = the folder. Reply: field 0 = the next
+    // cursor (0 = done), field 1 = the number of entries, field 2 = 1 when more pages follow, string 0 = the canonical
+    // folder, then one entry per string as "name|size|D" for a folder or "name|size|F" for a file - one string per
+    // entry and one delimiter Windows forbids in a name is what keeps the record unambiguous without a parser.
+    {AgentOp::ListFolder,
+     "list_folder",
+     {2, 2, 1, 1, 1, kMaxPathBytes},
+     {3, 3, 1, kMaxStrings, 1, kMaxPathBytes},
+     "Listing a folder as the desktop user is not implemented in this build."},
+    // Rename: strings 0 and 1 = the old and the new path. Reply: string 0 = the new path.
+    {AgentOp::Rename,
+     "rename",
+     {0, 0, 2, 2, 1, kMaxPathBytes},
+     {0, 0, 1, 1, 1, kMaxPathBytes},
+     "Renaming a file as the desktop user is not implemented in this build."},
+    // Recycle: string 0 = the path. Reply: field 0 = the bytes the item occupied, string 0 = the path.
+    {AgentOp::Recycle,
+     "recycle",
+     {0, 0, 1, 1, 1, kMaxPathBytes},
+     {1, 1, 1, 1, 1, kMaxPathBytes},
+     "Moving a file to the recycle bin as the desktop user is not implemented in this build."},
+    // Reveal: string 0 = the path. Reply: string 0 = the path that Explorer selected.
+    {AgentOp::Reveal,
+     "reveal",
+     {0, 0, 1, 1, 1, kMaxPathBytes},
+     {0, 0, 1, 1, 1, kMaxPathBytes},
+     "Showing a file in Explorer as the desktop user is not implemented in this build."},
+    // PickFolder: field 0 = picker flags, string 0 = the folder to start in. Reply: string 0 = the chosen folder,
+    // empty when the person cancelled - which is why this reply's one string may be empty.
+    {AgentOp::PickFolder,
+     "pick_folder",
+     {1, 1, 1, 1, 1, kMaxPathBytes},
+     {0, 0, 1, 1, 0, kMaxPathBytes},
+     "Choosing a folder as the desktop user is not implemented in this build."},
+    // Launch: field 0 = launch flags (0 = a program, the only value this build performs), string 0 = its command line:
+    // the program followed by its arguments, which travel verbatim because a profile's launch line carries its own
+    // switches. Reply: field 0 = the started process id, string 0 = the canonical path that was started, empty when
+    // that name cannot be written as UTF-8 - the process is running by then, so the identifier is the answer and a
+    // refusal would deny a launch that happened.
+    {AgentOp::Launch,
+     "launch",
+     {1, 1, 1, 1, 1, kMaxPathBytes},
+     {1, 1, 1, 1, 0, kMaxPathBytes},
+     "Starting a program as the desktop user is not implemented in this build."},
+    // Thumbnail: fields 0..2 = width, height and the last write time the page knows, string 0 = the path. Reply:
+    // fields 0..2 = width, height and the thumbnail's byte count, string 0 = the path, string 1 = its image type.
+    {AgentOp::Thumbnail,
+     "thumbnail",
+     {3, 3, 1, 1, 1, kMaxPathBytes},
+     {3, 3, 1, 2, 1, kMaxPathBytes},
+     "Building a thumbnail as the desktop user is not implemented in this build."},
+    // ProbeMedia: string 0 = the path. Reply: field 0 = duration in milliseconds, fields 1..2 = width and height,
+    // fields 3..4 = 1 when the file has a video or an audio stream, string 0 = the path, string 1 = the container.
+    {AgentOp::ProbeMedia,
+     "probe_media",
+     {0, 0, 1, 1, 1, kMaxPathBytes},
+     {5, 5, 1, 2, 1, kMaxPathBytes},
+     "Reading media information as the desktop user is not implemented in this build."},
+    // MediaSegment: fields 0..3 = start, end, segment index and segment count, string 0 = the path. Reply: field 0
+    // = the segment's byte count, field 1 = 1 when the segment is sealed, strings 0 and 1 = the source and the
+    // segment's own path.
+    {AgentOp::MediaSegment,
+     "media_segment",
+     {4, 4, 1, 1, 1, kMaxPathBytes},
+     {2, 2, 1, 2, 1, kMaxPathBytes},
+     "Reading a media segment as the desktop user is not implemented in this build."},
+    // DiscoverGames: field 0 = page cursor, field 1 = entries per page (1..kMaxGamePageEntries), field 2 = flags (bit 0
+    // = walk the machine now, 0 = answer the cached scan); no strings at all, because the machine to scan is the one
+    // the agent already runs on and a caller that could name a root could make the agent read any folder it liked.
+    // Reply: field 0 = the next cursor (0 = done), field 1 = the entries this page carries, field 2 = 1 when more
+    // follow, field 3 = the LimitReason code that ended the pass (0..5), field 4 = how many entries are listable in
+    // total, field 5 = the generation of the scan this page was built from: 0 when no scan is cached - this process
+    // has not scanned, or the cache was invalidated - otherwise DiscoveryCache::scans(). A caller that sees a
+    // generation it did not expect starts again at cursor 0 rather than trusting the entries beside it.
+    //
+    // Each entry is two strings: "exe|selector|launcher|safety|marker" and then its display name verbatim. The name is
+    // the second string rather than a sixth part of the record because it is free text a store wrote and may hold the
+    // record's own "|"; the five parts before it cannot, since a path, a file name and the two codes never do.
+    {AgentOp::DiscoverGames,
+     "discover_games",
+     {3, 3, 0, 0, 0, 0},
+     {6, 6, 0, kMaxStrings, 0, kMaxGameRecordBytes},
+     "Finding installed games as the desktop user is not implemented in this build."},
+    // FindGameExecutable: field 0 = flags (0 for now), string 0 = the folder to rank. Reply: field 0 = the ExeRule
+    // code that chose the executable, field 1 = the SafetySuggestion the walk's marker supports, string 0 = the
+    // executable, string 1 = the selector a profile's `process=` line takes, string 2 = the marker's name and string 3
+    // = the advice sentence, both empty when the walk met no marker. A folder no rule can name an executable in is
+    // answered with a refusal carrying the ranking's own reason, which is the sentence the page shows.
+    {AgentOp::FindGameExecutable,
+     "find_game_executable",
+     {1, 1, 1, 1, 1, kMaxPathBytes},
+     {2, 2, 4, 4, 0, kMaxPathBytes},
+     "Choosing a game's executable as the desktop user is not implemented in this build."},
+};
+
+constexpr size_t kOpTableSize = sizeof(kOpTable) / sizeof(kOpTable[0]);
+
+// The table covers every op code the enum names, in order, with a name and a pending sentence each. The count
+// catches a value appended without a row and the position check catches one slipped in without renumbering, so a
+// new op cannot exist before its row does - which is what keeps "every op has an answer" true by compilation
+// rather than by review. Together with kFailedReplyShape, which is the same for every op, this is why a refusal or
+// a pending sentence can never be a frame this build is unable to encode.
+constexpr bool OpTableCoversEveryOp() {
+    if (kOpTableSize != static_cast<size_t>(AgentOp::FindGameExecutable) + 1)
+        return false;
+    for (size_t index = 0; index < kOpTableSize; ++index) {
+        if (static_cast<size_t>(kOpTable[index].op) != index)
+            return false;
+        if (kOpTable[index].name == nullptr || kOpTable[index].pending_sentence == nullptr)
+            return false;
+    }
+    return true;
+}
+static_assert(OpTableCoversEveryOp(), "every AgentOp value has a table row with a name and a pending sentence");
+
+uint16_t ReadU16(const char* bytes) {
+    const auto* p = reinterpret_cast<const unsigned char*>(bytes);
+    return static_cast<uint16_t>(p[0] | (static_cast<uint16_t>(p[1]) << 8));
+}
+
+uint32_t ReadU32(const char* bytes) {
+    const auto* p = reinterpret_cast<const unsigned char*>(bytes);
+    return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) | (static_cast<uint32_t>(p[2]) << 16) |
+           (static_cast<uint32_t>(p[3]) << 24);
+}
+
+int64_t ReadI64(const char* bytes) {
+    uint64_t value = 0;
+    const auto* p = reinterpret_cast<const unsigned char*>(bytes);
+    for (int index = 7; index >= 0; --index)
+        value = (value << 8) | p[index];
+    return static_cast<int64_t>(value);
+}
+
+void WriteU16(std::string& out, uint16_t value) {
+    out.push_back(static_cast<char>(value & 0xFF));
+    out.push_back(static_cast<char>((value >> 8) & 0xFF));
+}
+
+void WriteU32(std::string& out, uint32_t value) {
+    for (int shift = 0; shift < 32; shift += 8)
+        out.push_back(static_cast<char>((value >> shift) & 0xFF));
+}
+
+void WriteI64(std::string& out, int64_t value) {
+    for (int shift = 0; shift < 64; shift += 8)
+        out.push_back(static_cast<char>((static_cast<uint64_t>(value) >> shift) & 0xFF));
+}
+
+// A string that does not fit its op's bound is refused rather than truncated, and so is one that carries a NUL:
+// every string here becomes a path or a sentence, and a path with an interior NUL means two different things to
+// two different layers.
+bool StringFits(const AgentShape& shape, size_t length) {
+    return length >= shape.min_string_bytes && length <= shape.max_string_bytes;
+}
+
+bool IsUtf8(std::string_view text) {
+    size_t index = 0;
+    while (index < text.size()) {
+        const auto lead = static_cast<unsigned char>(text[index]);
+        if (lead == 0)
+            return false;
+        if (lead < 0x80) {
+            ++index;
+            continue;
+        }
+        int continuation = 0;
+        uint32_t code = 0;
+        uint32_t minimum = 0;
+        if ((lead & 0xE0) == 0xC0) {
+            continuation = 1;
+            code = lead & 0x1Fu;
+            minimum = 0x80u;
+        } else if ((lead & 0xF0) == 0xE0) {
+            continuation = 2;
+            code = lead & 0x0Fu;
+            minimum = 0x800u;
+        } else if ((lead & 0xF8) == 0xF0) {
+            continuation = 3;
+            code = lead & 0x07u;
+            minimum = 0x10000u;
+        } else {
+            return false;  // a continuation byte where a lead byte belongs, or an impossible lead
+        }
+        for (int offset = 1; offset <= continuation; ++offset) {
+            if (index + static_cast<size_t>(offset) >= text.size())
+                return false;
+            const auto follow = static_cast<unsigned char>(text[index + static_cast<size_t>(offset)]);
+            if ((follow & 0xC0) != 0x80)
+                return false;
+            code = (code << 6) | (follow & 0x3Fu);
+        }
+        if (code < minimum || code > 0x10FFFFu)
+            return false;  // overlong form, or past the last code point
+        if (code >= 0xD800u && code <= 0xDFFFu)
+            return false;  // a surrogate is not a character
+        index += static_cast<size_t>(continuation) + 1;
+    }
+    return true;
+}
+
+// The sentence a refusal carries when its caller passed nothing, or passed bytes that are not UTF-8: a failed reply
+// is a frame this build must always be able to encode, since ending the session is what the sentence exists to avoid.
+constexpr char kPlainRefusalSentence[] = "This action could not be completed.";
+
+// Cuts a sentence to the frame's bound without splitting a character. A cut inside a multi-byte sequence would be
+// invalid UTF-8, the frame would then fail its own shape check, and the refusal would never leave this process -
+// which is the one thing a refusal must not do, since the other end is waiting for it.
+std::string_view TruncateSentence(std::string_view text) {
+    if (text.size() <= kMaxSentenceBytes)
+        return text;
+    size_t length = kMaxSentenceBytes;
+    while (length > 0 && (static_cast<unsigned char>(text[length]) & 0xC0) == 0x80)
+        --length;
+    return text.substr(0, length);
+}
+
+}  // namespace
+
+const char* AgentStatusName(AgentStatus status) {
+    switch (status) {
+        case AgentStatus::Ok:
+            return "ok";
+        case AgentStatus::NotImplementedInThisBuild:
+            return "not_implemented_in_this_build";
+        case AgentStatus::Refused:
+            return "refused";
+        case AgentStatus::Unavailable:
+            return "unavailable";
+        case AgentStatus::Internal:
+            return "internal";
+    }
+    return "unknown";
+}
+
+const char* AgentCodecErrorName(AgentCodecError error) {
+    switch (error) {
+        case AgentCodecError::None:
+            return "none";
+        case AgentCodecError::FrameTooLarge:
+            return "frame_too_large";
+        case AgentCodecError::Truncated:
+            return "truncated";
+        case AgentCodecError::UnknownOp:
+            return "unknown_op";
+        case AgentCodecError::RequestStatus:
+            return "request_status";
+        case AgentCodecError::FieldCount:
+            return "field_count";
+        case AgentCodecError::StringCount:
+            return "string_count";
+        case AgentCodecError::StringTooLong:
+            return "string_too_long";
+        case AgentCodecError::StringTooShort:
+            return "string_too_short";
+        case AgentCodecError::BadUtf8:
+            return "bad_utf8";
+        case AgentCodecError::TrailingBytes:
+            return "trailing_bytes";
+    }
+    return "unknown";
+}
+
+const char* AgentExitCodeName(int code) {
+    switch (static_cast<AgentExitCode>(code)) {
+        case AgentExitCode::Ok:
+            return "ok";
+        case AgentExitCode::ArgumentError:
+            return "argument error";
+        case AgentExitCode::PipeUnavailable:
+            return "pipe unavailable";
+        case AgentExitCode::HandshakeRefused:
+            return "handshake refused";
+        case AgentExitCode::ProtocolError:
+            return "protocol error";
+        case AgentExitCode::ParentExited:
+            return "parent exited";
+        case AgentExitCode::Elevated:
+            return "started elevated";
+    }
+    return "unknown";
+}
+
+const AgentOpSpec* FindAgentOpSpec(uint16_t op) {
+    for (size_t index = 0; index < kOpTableSize; ++index) {
+        if (static_cast<uint16_t>(kOpTable[index].op) == op)
+            return &kOpTable[index];
+    }
+    return nullptr;
+}
+
+const AgentOpSpec* FindAgentOpSpec(AgentOp op) {
+    return FindAgentOpSpec(static_cast<uint16_t>(op));
+}
+
+const char* AgentOpName(uint16_t op) {
+    const AgentOpSpec* spec = FindAgentOpSpec(op);
+    return spec ? spec->name : "unknown";
+}
+
+const AgentShape& AgentShapeFor(const AgentOpSpec& spec, AgentDirection direction) {
+    return direction == AgentDirection::Request ? spec.request : spec.response;
+}
+
+AgentFrameHeader HeaderOf(const AgentFrame& frame) {
+    return HeaderOf(frame.request_id, static_cast<uint16_t>(frame.op), static_cast<uint16_t>(frame.status));
+}
+
+AgentFrameHeader HeaderOf(uint32_t request_id, uint16_t op, uint16_t status) {
+    AgentFrameHeader header;
+    header.request_id = request_id;
+    header.op = op;
+    header.status = status;
+    return header;
+}
+
+bool ValidateAgentFrameShape(const AgentFrame& frame, AgentDirection direction, AgentCodecError& error) {
+    error = AgentCodecError::None;
+    const AgentOpSpec* spec = FindAgentOpSpec(frame.op);
+    if (!spec) {
+        error = AgentCodecError::UnknownOp;
+        return false;
+    }
+    const AgentShape& shape = AgentShapeFor(*spec, direction);
+    // A request is a question and can never claim an outcome.
+    if (direction == AgentDirection::Request && frame.status != AgentStatus::Ok) {
+        error = AgentCodecError::RequestStatus;
+        return false;
+    }
+    // The status, and not the op alone, decides what a reply has to contain: an Ok reply must carry the values its
+    // op promises, and a reply that is not Ok carries its one sentence and no fields. Checking the op's own row for
+    // every reply is what made the refusal of an op with a fielded reply shape unencodable - the agent built a
+    // reply with no fields, open_for_read's reply row demanded two, and the session ended instead of the page
+    // reading the sentence. One constant for every failed reply means no op, now or later, can have a refusal this
+    // build cannot send or read.
+    const bool failed_reply =
+        direction == AgentDirection::Response && !AgentStatusIsOk(static_cast<uint16_t>(frame.status));
+    const AgentShape& required = failed_reply ? kFailedReplyShape : shape;
+    if (frame.fields.size() < required.min_fields || frame.fields.size() > required.max_fields) {
+        error = AgentCodecError::FieldCount;
+        return false;
+    }
+    if (frame.strings.size() < required.min_strings || frame.strings.size() > required.max_strings) {
+        error = AgentCodecError::StringCount;
+        return false;
+    }
+    size_t payload_bytes = kFrameHeaderBytes + frame.fields.size() * kFieldBytes;
+    for (const std::string& text : frame.strings) {
+        if (text.size() > required.max_string_bytes) {
+            error = AgentCodecError::StringTooLong;
+            return false;
+        }
+        if (!StringFits(required, text.size())) {
+            error = AgentCodecError::StringTooShort;
+            return false;
+        }
+        if (!IsUtf8(text)) {
+            error = AgentCodecError::BadUtf8;
+            return false;
+        }
+        payload_bytes += 4 + text.size();
+    }
+    if (payload_bytes > kMaxPayloadBytes) {
+        error = AgentCodecError::FrameTooLarge;
+        return false;
+    }
+    return true;
+}
+
+bool EncodeAgentFrame(const AgentFrame& frame, AgentDirection direction, std::string& out, AgentCodecError& error) {
+    out.clear();
+    if (!ValidateAgentFrameShape(frame, direction, error))
+        return false;
+    const size_t payload_bytes =
+        kFrameHeaderBytes + frame.fields.size() * kFieldBytes +
+        [&frame] {
+            size_t total = 0;
+            for (const std::string& text : frame.strings)
+                total += 4 + text.size();
+            return total;
+        }();
+    out.reserve(kFramePrefixBytes + payload_bytes);
+    WriteU32(out, static_cast<uint32_t>(payload_bytes));
+    WriteU32(out, frame.request_id);
+    WriteU16(out, static_cast<uint16_t>(frame.op));
+    WriteU16(out, static_cast<uint16_t>(frame.status));
+    WriteU16(out, static_cast<uint16_t>(frame.fields.size()));
+    WriteU16(out, static_cast<uint16_t>(frame.strings.size()));
+    for (int64_t field : frame.fields)
+        WriteI64(out, field);
+    for (const std::string& text : frame.strings) {
+        WriteU32(out, static_cast<uint32_t>(text.size()));
+        out.append(text);
+    }
+    return true;
+}
+
+AgentFrame MakeAgentRefusal(const AgentFrameHeader& header, AgentStatus status, std::string_view message) {
+    AgentFrame reply;
+    reply.request_id = header.request_id;
+    // An op the table does not carry cannot be named as a frame op; the hello envelope is the one every build
+    // understands, and the status plus the sentence are what the caller reads anyway.
+    const AgentOpSpec* spec = FindAgentOpSpec(header.op);
+    reply.op = spec ? spec->op : AgentOp::Hello;
+    reply.status = status;
+    // The sentence is the whole frame, so it is made to fit that shape here rather than left to the caller: cut on a
+    // character boundary, and replaced by the generic line when the caller passed nothing or bytes that cannot be
+    // UTF-8. A refusal that failed its own shape check would end the session it exists to keep alive.
+    const std::string_view sentence = TruncateSentence(message);
+    if (sentence.empty() || !IsUtf8(sentence))
+        reply.strings.emplace_back(kPlainRefusalSentence);
+    else
+        reply.strings.emplace_back(sentence.data(), sentence.size());
+    return reply;
+}
+
+AgentFrame MakeAgentPendingReply(const AgentFrame& request) {
+    const AgentOpSpec* spec = FindAgentOpSpec(request.op);
+    const char* sentence = spec ? spec->pending_sentence : "This action is not implemented in this build.";
+    return MakeAgentRefusal(HeaderOf(request), AgentStatus::NotImplementedInThisBuild, sentence);
+}
+
+AgentFrame MakeAgentRequest(AgentOp op, uint32_t request_id) {
+    AgentFrame frame;
+    frame.request_id = request_id;
+    frame.op = op;
+    frame.status = AgentStatus::Ok;
+    return frame;
+}
+
+void AgentFrameReader::Consume(size_t bytes) {
+    consumed_ += bytes;
+    if (consumed_ == buffer_.size()) {
+        buffer_.clear();
+        consumed_ = 0;
+        return;
+    }
+    // Compact once the consumed prefix is the bulk of the buffer, so a session that reads many small frames does
+    // not keep growing one string.
+    if (consumed_ >= 64 * 1024 && consumed_ * 2 >= buffer_.size()) {
+        buffer_.erase(0, consumed_);
+        consumed_ = 0;
+    }
+}
+
+bool AgentFrameReader::Append(std::string_view bytes, AgentCodecError& error) {
+    error = AgentCodecError::None;
+    if (failed_) {
+        error = error_;
+        return false;
+    }
+    buffer_.append(bytes.data(), bytes.size());
+    const size_t available = buffer_.size() - consumed_;
+    if (available >= kFramePrefixBytes) {
+        const uint32_t claimed = ReadU32(buffer_.data() + consumed_);
+        if (claimed > kMaxPayloadBytes) {
+            // Refused, not truncated: the reader never waits for a frame it would have to buffer in full.
+            failed_ = true;
+            error_ = AgentCodecError::FrameTooLarge;
+            error = error_;
+            return false;
+        }
+    }
+    if (available > kMaxPayloadBytes + kFramePrefixBytes) {
+        failed_ = true;
+        error_ = AgentCodecError::FrameTooLarge;
+        error = error_;
+        return false;
+    }
+    return true;
+}
+
+AgentDecodeResult AgentFrameReader::Next(AgentFrame& frame, AgentDirection direction) {
+    AgentDecodeResult result;
+    if (failed_) {
+        result.outcome = AgentDecodeOutcome::Fatal;
+        result.error = error_;
+        return result;
+    }
+    const size_t available = buffer_.size() - consumed_;
+    if (available < kFramePrefixBytes)
+        return result;
+    const char* base = buffer_.data() + consumed_;
+    const uint32_t payload_bytes = ReadU32(base);
+    if (payload_bytes > kMaxPayloadBytes) {
+        failed_ = true;
+        error_ = AgentCodecError::FrameTooLarge;
+        result.outcome = AgentDecodeOutcome::Fatal;
+        result.error = error_;
+        return result;
+    }
+    if (payload_bytes < kFrameHeaderBytes) {
+        // A payload shorter than the envelope it must contain cannot be answered: there are no counts to read.
+        failed_ = true;
+        error_ = AgentCodecError::Truncated;
+        result.outcome = AgentDecodeOutcome::Fatal;
+        result.error = error_;
+        return result;
+    }
+    if (available < kFramePrefixBytes + payload_bytes)
+        return result;  // MoreNeeded: the frame is still arriving
+
+    const char* payload = base + kFramePrefixBytes;
+    const uint32_t request_id = ReadU32(payload);
+    const uint16_t op = ReadU16(payload + 4);
+    const uint16_t status = ReadU16(payload + 6);
+    const uint16_t field_count = ReadU16(payload + 8);
+    const uint16_t string_count = ReadU16(payload + 10);
+    result.header = HeaderOf(request_id, op, status);
+
+    // Every refusal from here on is answerable, so the caller can report it and keep the session: the frame's own
+    // bytes are consumed either way, which is what stops a refused frame from jamming the pipe.
+    const auto refuse = [&](AgentCodecError error) {
+        Consume(kFramePrefixBytes + payload_bytes);
+        result.outcome = AgentDecodeOutcome::Refused;
+        result.error = error;
+        return result;
+    };
+    const AgentOpSpec* spec = FindAgentOpSpec(op);
+    if (!spec)
+        return refuse(AgentCodecError::UnknownOp);
+    // The same status-keyed choice ValidateAgentFrameShape() makes, taken here before a single string byte is
+    // copied: a reply that is not Ok is checked against the failed-reply shape only, so a bound that suits an Ok
+    // reply's data can never refuse the sentence that explains its absence.
+    const AgentShape& shape = direction == AgentDirection::Response && !AgentStatusIsOk(status)
+                                  ? kFailedReplyShape
+                                  : AgentShapeFor(*spec, direction);
+    if (field_count > kMaxFields || string_count > kMaxStrings)
+        return refuse(field_count > kMaxFields ? AgentCodecError::FieldCount : AgentCodecError::StringCount);
+
+    const char* cursor = payload + kFrameHeaderBytes;
+    size_t remaining = payload_bytes - kFrameHeaderBytes;
+    if (remaining < static_cast<size_t>(field_count) * kFieldBytes)
+        return refuse(AgentCodecError::Truncated);
+    AgentFrame decoded;
+    decoded.request_id = request_id;
+    decoded.op = spec->op;
+    decoded.status = static_cast<AgentStatus>(status);
+    decoded.fields.reserve(field_count);
+    for (uint16_t index = 0; index < field_count; ++index)
+        decoded.fields.push_back(ReadI64(cursor + index * kFieldBytes));
+    cursor += static_cast<size_t>(field_count) * kFieldBytes;
+    remaining -= static_cast<size_t>(field_count) * kFieldBytes;
+
+    decoded.strings.reserve(string_count);
+    for (uint16_t index = 0; index < string_count; ++index) {
+        if (remaining < 4)
+            return refuse(AgentCodecError::Truncated);
+        const uint32_t length = ReadU32(cursor);
+        remaining -= 4;
+        cursor += 4;
+        // The claimed length is checked against the bytes that actually arrived and against the op's bound before
+        // a single byte of it is copied, so no frame can make this allocation grow on a promise.
+        if (length > remaining)
+            return refuse(AgentCodecError::Truncated);
+        if (!StringFits(shape, length))
+            return refuse(length > shape.max_string_bytes ? AgentCodecError::StringTooLong
+                                                          : AgentCodecError::StringTooShort);
+        decoded.strings.emplace_back(cursor, length);
+        cursor += length;
+        remaining -= length;
+    }
+    if (remaining != 0)
+        return refuse(AgentCodecError::TrailingBytes);
+
+    AgentCodecError shape_error = AgentCodecError::None;
+    if (!ValidateAgentFrameShape(decoded, direction, shape_error))
+        return refuse(shape_error);
+
+    frame = std::move(decoded);
+    Consume(kFramePrefixBytes + payload_bytes);
+    result.outcome = AgentDecodeOutcome::Frame;
+    return result;
+}
+
+}  // namespace ce::frontend::agent

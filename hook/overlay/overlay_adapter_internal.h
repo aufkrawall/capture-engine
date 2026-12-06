@@ -6,9 +6,9 @@
 
 #include "common/capture/output_completion_notification.h"
 
-#include "custom_font.h"
+#include "common/overlay/custom_font.h"
 
-#include "custom_overlay.h"
+#include "common/overlay/custom_overlay.h"
 
 #include "hook/fg/fg_detection.h"
 
@@ -16,9 +16,9 @@
 
 #include "hook/runtime/hook_common.h"
 
-#include "overlay_layout_policy.h"
+#include "common/overlay/overlay_layout_policy.h"
 
-#include "overlay_panel_draw.h"
+#include "common/overlay/overlay_panel_draw.h"
 
 #include "hook/metrics/perf_logger.h"
 
@@ -46,7 +46,7 @@
 
 // The CPU raster backend is API-agnostic, so both the hook DLL and the Vulkan layer
 // build carry it; the DirectDraw composite needs it in either context.
-#include "custom_overlay_cpu_raster_backend.h"
+#include "common/overlay/custom_overlay_cpu_raster_backend.h"
 
 #include <algorithm>
 

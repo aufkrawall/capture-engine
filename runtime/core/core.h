@@ -8,6 +8,7 @@
 // pull events (llm-wiki/library/03, 04 "runtime/core"). Every member is safe to call from any thread.
 
 #include "include/cengine/cengine_draft.h"
+#include "runtime/core/overlay_preview.h"
 #include "runtime/core/settings_reader.h"
 #include "runtime/settings/settings_store.h"
 
@@ -15,9 +16,11 @@
 
 #include "runtime/platform/setup_actions.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 enum class RecordingStartIntent : uint8_t;
@@ -51,6 +54,9 @@ enum class CommandKind : uint8_t {
     LaunchTarget,
     CommitSettings,       // applies `edits` made against `baseRevision` (validated by the store, then fanned out)
     Setup,  // platform setup action (ce_setup_request); completes when the action finished, not when it started
+    // Records the next chord the user presses (ce_hotkey_capture_begin). The capture is armed at admission, so a
+    // second begin is refused there; this command completes when the capture ends, and its COMBO follows.
+    HotkeyCaptureBegin,
 };
 
 struct Command {
@@ -60,6 +66,7 @@ struct Command {
     std::vector<ce::runtime::SettingsEdit> edits;  // CommitSettings only
     uint64_t baseRevision = 0;                     // CommitSettings only: the revision the edits were made against
     int32_t setupAction = 0;       // Setup: CE_SETUP_* action code
+    uint32_t timeoutMs = 0;        // HotkeyCaptureBegin only: ce_hotkey_capture_begin's timeout (0 = default)
 };
 
 // Admission of a command: CE_OK with a request id (exactly one COMMAND_COMPLETED follows), or the reason it
@@ -75,6 +82,18 @@ inline constexpr uint32_t kRecordingFailureGeneric = 1;
 // A recording-integrity failure: automation such as an auto-record script must not start again.
 inline constexpr uint32_t kRecordingFailureIntegrity = 2;
 
+// The API 2.3 recording telemetry as the runtime measures it. 0 means "not measured": no recording is live, or no
+// part of the tree publishes that reading yet (llm-wiki/webui.md, item 8).
+struct RecordingReadings {
+    int64_t elapsedUs = 0;  // since the recording went live
+    uint64_t bytes = 0;     // written to the active output file
+    uint32_t bitrateKbps = 0;
+    uint32_t framesDropped = 0;
+    uint32_t framesRepeated = 0;
+    uint32_t replayFillPermille = 0;  // 0..1000 of the configured replay length
+    uint64_t outputFreeBytes = 0;     // the output folder's volume; 0 = not known
+};
+
 // One coherent publication of the engine's state.
 struct StatusSnapshot {
     int32_t runtimeState = CE_RUNTIME_STARTING;
@@ -84,8 +103,38 @@ struct StatusSnapshot {
     uint32_t helpersReady = 0;
     uint32_t finalizingCount = 0;
     uint64_t settingsRevision = 0;
+    RecordingReadings recording;
     uint64_t publication = 0;  // increases with every publication
 };
+
+// How many recently hooked targets the runtime keeps for ce_runtime_get_recent_targets.
+inline constexpr uint32_t kRecentTargetCapacity = 32;
+
+// The width of a target's name fields. Wider than the 256 bytes ce_target_info_t reserves for them: the snapshot
+// keeps the name the process identity reports, and the narrower cut a client's own field needs is applied when the C
+// ABI copies into the caller's struct.
+inline constexpr size_t kTargetNameLength = 512;
+
+// The API 2.3 target (ce_target_info_t) as plain data. pid 0 means nothing is hooked. A field the runtime cannot
+// learn from an existing publication stays at its documented "not reported" value rather than being invented.
+// Trivially copyable on purpose: every copy of it is taken under EngineShared::mutex, where a std::string copy could
+// allocate while the engine thread waits for that lock to publish the next status.
+struct TargetSnapshot {
+    uint32_t pid = 0;
+    char processName[kTargetNameLength] = {};  // UTF-8 leaf name; empty = unknown
+    char profileName[kTargetNameLength] = {};  // UTF-8; empty = the global profile
+    int32_t graphicsApi = CE_GRAPHICS_API_NONE;
+    int32_t fgKind = CE_FG_NONE;
+    uint32_t fgFactor = 1;
+    uint32_t fpsMilli = 0;
+    bool injected = false;
+    bool overlayVisible = false;
+    bool benchmarkActive = false;
+};
+
+// One entry of the recent-target ring, as the C ABI copies it into the caller's array. `index` counts up from the
+// newest entry; `context` is the reader's own pointer, which keeps a read allocation-free.
+using RecentTargetVisitor = void (*)(uint32_t index, const TargetSnapshot& target, void* context);
 
 class Runtime {
 public:
@@ -98,7 +147,17 @@ public:
     Runtime& operator=(const Runtime&) = delete;
 
     Admission Submit(Command command);
+    // Ends a running hotkey capture on the calling thread and answers whether one was running: a settings page needs
+    // that answer synchronously, which a queued command could not give it. The end is published for the engine thread
+    // to report, so the begin's completion still follows rather than this call.
+    bool CancelHotkeyCapture();
     StatusSnapshot Status() const;
+    // The process currently hooked: false when nothing is hooked, which the C ABI answers with CE_E_NOT_FOUND.
+    bool Target(TargetSnapshot& out) const;
+    // The recently hooked processes, newest first: `visit` sees at most `capacity` entries (null with capacity 0, a
+    // count query) and `total` always receives the ring's size. The entries are handed over under the runtime's lock
+    // instead of being copied out, so a read neither allocates nor puts the ring on the reader's stack.
+    void VisitRecentTargets(RecentTargetVisitor visit, void* context, uint32_t capacity, uint32_t* total) const;
     // The platform setup status, read from the setup backend on the calling thread. False when there is no backend.
     bool SetupState(ce::runtime::SetupStatus& out) const;
     EventQueue& Events();
@@ -116,5 +175,17 @@ private:
     explicit Runtime(std::unique_ptr<Impl> impl);
     std::unique_ptr<Impl> impl_;
 };
+
+// ---- Settings introspection (the API 2.3 JSON writers) ---------------------------------
+// runtime/api may include this header but not common/config, so the documents the ce_settings_* writers publish
+// are produced here. Each returns false when the document cannot be built (a runtime without a settings store).
+// ce_settings_describe needs no runtime: the schema is static and identical for every process.
+bool DescribeSettingsSchemaJson(std::string& out);
+bool SnapshotSettingsJson(const SettingsReader& settings, std::string& out);
+// Reads `ini` without touching the settings and reports what importing it would change, diagnostics included.
+bool ParseSettingsImportJson(const SettingsReader& settings, std::string_view ini, std::string& out);
+// The settings file plus the folders the settings resolve to, in the order of ce_resolved_paths_t. A folder the
+// settings leave unset stays empty. False when there is no store.
+bool SettingsResolvedPaths(const SettingsReader& settings, std::vector<std::string>& out);
 
 }  // namespace ce::engine

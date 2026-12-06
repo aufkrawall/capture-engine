@@ -22,6 +22,7 @@ struct EventDraft {
     ce_status_t status = CE_OK;
     std::string_view message;                 // UTF-8 diagnostic; empty = none
     std::string_view outputPath;              // CE_EVENT_RECORDING_FINALIZED / _RECOVERED only
+    std::string_view combo;                   // CE_EVENT_HOTKEY_CAPTURED only ("" = canceled or timed out)
     std::span<const std::string_view> paths;  // CE_EVENT_SCREENSHOT only
     EventPayload payload{};
 };
@@ -130,6 +131,19 @@ inline EventDraft HotkeyEvent(int32_t action) {
     EventDraft draft;
     draft.type = CE_EVENT_HOTKEY;
     draft.payload.hotkey.action = action;
+    return draft;
+}
+
+// The recorded chord of a hotkey capture, as the config text the [Hotkeys] parser accepts. Empty means the capture
+// recorded nothing: it was canceled or it timed out.
+inline EventDraft HotkeyCapturedEvent(ce_request_t request, ce_status_t status, std::string_view combo,
+                                      std::string_view message = {}) {
+    EventDraft draft;
+    draft.type = CE_EVENT_HOTKEY_CAPTURED;
+    draft.request = request;
+    draft.status = status;
+    draft.message = message;
+    draft.combo = combo;
     return draft;
 }
 

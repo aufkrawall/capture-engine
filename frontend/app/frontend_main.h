@@ -27,3 +27,10 @@ bool TryWakeRunningFrontendFromLaunch();
 // initializes nothing of the runtime's own; the runtime it creates owns settings, logging and the session claim
 // (llm-wiki/library/05).
 int FrontendMain(HINSTANCE hInstance);
+
+// The desktop-user agent (llm-wiki/webui.md, slice 1C, invariant 3): the process that does every user-path action
+// for the page - reads, writes, folder picks, thumbnails, media parsing, launches - with the desktop user's own
+// token, because the tray may run elevated. WinMain dispatches here on the exact token --ce-webui-agent, beside the
+// --ce-service-* checks and before the wake or the elevation bootstrap, so nothing of the app runs in this
+// process. The return value is the process's exit code (ce::frontend::agent::AgentExitCode).
+int RunWebUiAgent();

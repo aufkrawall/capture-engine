@@ -162,6 +162,15 @@ public:
         return true;
     }
 
+    // The runtime events the app's event loop would hand over (webui_events.h). A test pushes them where the loop
+    // would and the server drains them on its own tick, exactly as the production facade does.
+    void QueueRuntimeEvent(RuntimeEvent event) override { runtime_events.push_back(std::move(event)); }
+    void DrainRuntimeEvents(std::vector<RuntimeEvent>& out) override {
+        for (RuntimeEvent& event : runtime_events)
+            out.push_back(std::move(event));
+        runtime_events.clear();
+    }
+
     CommandResult StartRecording(RecordingMode mode) override { return Record(start_mode_result, mode); }
     CommandResult StopRecording() override { return Record(stop_result, RecordingMode::None); }
     CommandResult ToggleRecording(RecordingMode mode) override { return Record(start_mode_result, mode); }
@@ -173,15 +182,74 @@ public:
         last_launch.assign(command);
         return launch_result;
     }
+    // This fake never launches through the agent: it records the call and answers what the test scripts, so the link
+    // is not part of its state. Present so the interface is complete.
+    void SetAgentLink(ce::frontend::agent::AgentLink*) override {}
     CommandResult OpenSettingsFile() override {
         ++settings_file_opens;
         return open_settings_result;
+    }
+
+    // The settings routes read these answers; a test sets the document it wants the runtime to have written (the
+    // shapes belong to webui_settings_api.h) and the facade's translation is not part of what a route test covers.
+    SettingsDocument DescribeSettings() override { return describe_settings; }
+    SettingsDocument SnapshotSettings() override {
+        ++snapshot_reads;
+        return snapshot_settings;
+    }
+    SettingsDocument ParseSettingsImport(std::string_view ini) override {
+        last_import_text.assign(ini);
+        ++import_reads;
+        return import_settings;
+    }
+    bool ResolveSettingsPaths(SettingsPaths& out) override {
+        if (!paths_known)
+            return false;
+        out = settings_paths;
+        return true;
+    }
+    SettingsApplyResult ApplySettings(const SettingsChange& change) override {
+        last_change = change;
+        ++applies;
+        return apply_result;
+    }
+
+    // The preview the route asks for: a test sets the image it wants rendered, and the arguments the route handed
+    // over are kept so a test can check the sample, the canvas and the draft it forwarded.
+    PreviewImage RenderOverlayPreview(uint32_t sample, uint32_t width, uint32_t height,
+                                      const std::vector<SettingEdit>& draft) override {
+        ++preview_renders;
+        last_preview_sample = sample;
+        last_preview_width = width;
+        last_preview_height = height;
+        last_preview_draft = draft;
+        return preview_image;
+    }
+
+    // The camera list the route resolves the row's text against: a test sets the rows the runtime would report, and the
+    // number of reads is kept so a test can prove the route reads it once per named device and never for the configured
+    // camera.
+    std::vector<CameraEntry> EnumerateCameras() override {
+        ++camera_enumerations;
+        return cameras;
+    }
+
+    // The camera frame the route asks for: a test sets the image (or the refusal) it wants answered, and the device and
+    // the two requested edges the route forwarded are kept, so a test can check the parse rather than the pixels.
+    PreviewImage RenderCameraPreview(std::string_view device, uint32_t width, uint32_t height) override {
+        ++camera_previews;
+        last_camera_device.assign(device);
+        last_camera_width = width;
+        last_camera_height = height;
+        return camera_image;
     }
 
     StatusSnapshot status;
     TargetSnapshot target;
     bool has_target = false;
     bool alive = true;
+    // What the app's event loop queued for the page, in the order it queued it (webui_events.h).
+    std::vector<RuntimeEvent> runtime_events;
     CommandResult start_mode_result{CommandOutcome::Accepted, 11, ""};
     CommandResult stop_result{CommandOutcome::Accepted, 12, ""};
     CommandResult save_replay_result{CommandOutcome::Accepted, 13, ""};
@@ -192,6 +260,30 @@ public:
     CommandResult open_settings_result{CommandOutcome::Accepted, 0, ""};
     std::string last_launch;
     int settings_file_opens = 0;
+    SettingsDocument describe_settings;
+    SettingsDocument snapshot_settings;
+    SettingsDocument import_settings;
+    SettingsPaths settings_paths;
+    bool paths_known = false;
+    SettingsApplyResult apply_result;
+    SettingsChange last_change;
+    std::string last_import_text;  // the document a draft preview handed to the runtime
+    int snapshot_reads = 0;
+    int import_reads = 0;
+    int applies = 0;
+    PreviewImage preview_image;
+    uint32_t last_preview_sample = 0;
+    uint32_t last_preview_width = 0;
+    uint32_t last_preview_height = 0;
+    std::vector<SettingEdit> last_preview_draft;
+    int preview_renders = 0;
+    PreviewImage camera_image;
+    std::vector<CameraEntry> cameras;
+    int camera_enumerations = 0;
+    std::string last_camera_device;
+    uint32_t last_camera_width = 0;
+    uint32_t last_camera_height = 0;
+    int camera_previews = 0;
 
 private:
     CommandResult Record(const CommandResult& result, RecordingMode mode) {

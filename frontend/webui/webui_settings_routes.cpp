@@ -1,0 +1,656 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 aufkrawall
+// The settings routes of webui_settings_api.h (see webui_settings_routes.h for what they own).
+#include "frontend/webui/webui_settings_routes.h"
+
+#include "frontend/webui/webui_ini_names.h"
+#include "frontend/webui/webui_json.h"
+#include "frontend/webui/webui_router.h"
+#include "frontend/webui/webui_settings_api.h"
+
+#include <algorithm>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace ce::frontend::webui {
+namespace {
+
+// The six paths as the router hands them over: relative to the session prefix and without the leading '/'.
+constexpr std::string_view kSchemaPath = settings_api::kSchemaPath.substr(1);
+constexpr std::string_view kSnapshotPath = settings_api::kSnapshotPath.substr(1);
+constexpr std::string_view kDraftPath = settings_api::kDraftPath.substr(1);
+constexpr std::string_view kApplyPath = settings_api::kApplyPath.substr(1);
+constexpr std::string_view kImportPreviewPath = settings_api::kImportPreviewPath.substr(1);
+constexpr std::string_view kPathsPath = settings_api::kPathsPath.substr(1);
+
+enum class SettingsRoute { None, Schema, Snapshot, Draft, Apply, ImportPreview, Paths };
+
+SettingsRoute RouteFor(std::string_view path) {
+    if (path == kSchemaPath)
+        return SettingsRoute::Schema;
+    if (path == kSnapshotPath)
+        return SettingsRoute::Snapshot;
+    if (path == kDraftPath)
+        return SettingsRoute::Draft;
+    if (path == kApplyPath)
+        return SettingsRoute::Apply;
+    if (path == kImportPreviewPath)
+        return SettingsRoute::ImportPreview;
+    if (path == kPathsPath)
+        return SettingsRoute::Paths;
+    return SettingsRoute::None;
+}
+
+bool IsReadMethod(std::string_view method) {
+    return method == "GET" || method == "HEAD";
+}
+
+// The document rebuild below matches a stored address against the section headers the file spells, byte for byte: that
+// is text a snapshot already holds, not a name a caller brought, so the trimmed and case-insensitive comparison of
+// webui_ini_names.h is not the one to use.
+bool StartsWith(std::string_view text, std::string_view prefix) {
+    return text.size() >= prefix.size() && text.substr(0, prefix.size()) == prefix;
+}
+
+void WriteAnswer(HttpResponse& out, const JsonWriter& writer) {
+    if (!writer.complete()) {
+        WebUiRouter::WriteError(out, 500, "internal", "The server could not build the answer.");
+        return;
+    }
+    out.status = 200;
+    out.SetHeader("Content-Type", "application/json; charset=utf-8");
+    out.body = writer.str();
+}
+
+// What a runtime without a settings store answers: the uniform refusal with the contract's status.
+void WriteUnavailable(HttpResponse& out) {
+    WebUiRouter::WriteError(out, 503, "unavailable", "This runtime has no settings store.");
+}
+
+void WriteDocument(HttpResponse& out, const SettingsDocument& document) {
+    // The runtime wrote the document for the page: it is answered byte for byte, never re-encoded, so a value the
+    // settings file holds cannot be escaped twice or not at all.
+    if (document.json.empty()) {
+        WriteUnavailable(out);
+        return;
+    }
+    out.status = 200;
+    out.SetHeader("Content-Type", "application/json; charset=utf-8");
+    out.body = document.json;
+}
+
+void WriteDiagnostics(JsonWriter& writer, const std::vector<SettingsDiagnostic>& diagnostics) {
+    writer.BeginArray();
+    for (const SettingsDiagnostic& diagnostic : diagnostics) {
+        writer.BeginObject();
+        writer.Key("severity");
+        writer.String(diagnostic.error ? "error" : "warning");
+        writer.Key("key");
+        writer.String(diagnostic.key);
+        writer.Key("message");
+        writer.String(diagnostic.message);
+        writer.EndObject();
+    }
+    writer.EndArray();
+}
+
+// The contract's 422 answer: the diagnostics that refused the change, on the rows they belong to.
+void WriteRefusal(HttpResponse& out, const std::vector<SettingsDiagnostic>& diagnostics) {
+    JsonWriter writer(diagnostics.size() * 128 + 32);
+    writer.BeginObject();
+    writer.Key("diagnostics");
+    WriteDiagnostics(writer, diagnostics);
+    writer.EndObject();
+    if (!writer.complete()) {
+        WebUiRouter::WriteError(out, 500, "internal", "The server could not build the answer.");
+        return;
+    }
+    out.status = 422;
+    out.SetHeader("Content-Type", "application/json; charset=utf-8");
+    out.body = writer.str();
+}
+
+bool HasError(const std::vector<SettingsDiagnostic>& diagnostics) {
+    return std::any_of(diagnostics.begin(), diagnostics.end(),
+                       [](const SettingsDiagnostic& diagnostic) { return diagnostic.error; });
+}
+
+// The bounded JSON body of one settings request, or a written refusal.
+bool ReadRequestJson(const HttpRequest& request, size_t limit, JsonValue& out, HttpResponse& response) {
+    if (request.body.size() > limit) {
+        WebUiRouter::WriteError(response, 413, "body_too_large", "That request is larger than this address accepts.");
+        return false;
+    }
+    JsonLimits limits;
+    limits.max_bytes = limit;
+    if (!ParseJson(request.body, out, limits).ok()) {
+        WebUiRouter::WriteError(response, 400, "invalid_body", "The request body was not valid JSON.");
+        return false;
+    }
+    return true;
+}
+
+// One change set of the contract's shape: {"base_revision":N,"profile":"global","values":{...},"removed":[...]}.
+// A draft has no base revision (nothing is written); an apply requires it.
+bool ReadChange(const JsonValue& body, bool require_base_revision, SettingsChange& out, HttpResponse& response) {
+    std::string profile = std::string(settings_api::kGlobalProfile);
+    if (const JsonValue* member = body.Member("profile")) {
+        if (member->kind != JsonKind::String) {
+            WebUiRouter::WriteError(response, 400, "invalid_body", "\"profile\" must be a profile name.");
+            return false;
+        }
+        if (!member->text.empty())
+            profile = member->text;
+    }
+    out.profile = profile;
+    if (require_base_revision) {
+        int64_t revision = 0;
+        if (!body.GetInt("base_revision", revision) || revision < 0) {
+            WebUiRouter::WriteError(response, 400, "invalid_body",
+                                    "Say which settings revision the change was made against.");
+            return false;
+        }
+        out.base_revision = static_cast<uint64_t>(revision);
+    }
+    if (const JsonValue* values = body.Member("values")) {
+        if (values->kind != JsonKind::Object) {
+            WebUiRouter::WriteError(response, 400, "invalid_body", "\"values\" must be an object.");
+            return false;
+        }
+        for (const auto& member : values->members) {
+            if (member.second.kind != JsonKind::String) {
+                WebUiRouter::WriteError(response, 400, "invalid_body", "Every setting value must be text.");
+                return false;
+            }
+            out.values.push_back(SettingEdit{member.first, member.second.text});
+        }
+    }
+    if (const JsonValue* removed = body.Member("removed")) {
+        if (removed->kind != JsonKind::Array) {
+            WebUiRouter::WriteError(response, 400, "invalid_body", "\"removed\" must be a list of keys.");
+            return false;
+        }
+        for (const JsonValue& item : removed->items) {
+            if (item.kind != JsonKind::String) {
+                WebUiRouter::WriteError(response, 400, "invalid_body", "Every removed key must be text.");
+                return false;
+            }
+            out.removed.push_back(item.text);
+        }
+    }
+    return true;
+}
+
+// What the draft and the apply need from a snapshot document: the stored text per address, and the profile names, so
+// a change set can be layered over the document it edits and a profile name can be checked against what exists.
+struct SnapshotView {
+    std::vector<SettingEdit> values;
+    std::vector<std::string> profiles;
+};
+
+bool ReadSnapshotView(const std::string& json, SnapshotView& out) {
+    JsonLimits limits;
+    limits.max_bytes = json.size() + 1;
+    limits.max_depth = 8;
+    limits.max_values = 1u << 20;  // one value per stored key; the byte cap bounds it
+    JsonValue document;
+    if (!ParseJson(json, document, limits).ok())
+        return false;
+    const JsonValue* values = document.Member("values");
+    if (!values || values->kind != JsonKind::Object)
+        return false;
+    for (const auto& member : values->members) {
+        if (member.second.kind == JsonKind::String)
+            out.values.push_back(SettingEdit{member.first, member.second.text});
+    }
+    if (const JsonValue* profiles = document.Member("profiles")) {
+        if (profiles->kind == JsonKind::Array) {
+            for (const JsonValue& item : profiles->items) {
+                std::string name;
+                if (item.GetString("name", name))
+                    out.profiles.push_back(name);
+            }
+        }
+    }
+    return true;
+}
+
+// A diagnostic of the route's own layer: it names the row it is about and says what to change.
+SettingsDiagnostic Refuse(std::string key, std::string message) {
+    SettingsDiagnostic diagnostic;
+    diagnostic.error = true;
+    diagnostic.key = std::move(key);
+    diagnostic.message = std::move(message);
+    return diagnostic;
+}
+
+// One name as long as the settings API accepts one: a longer name is refused here, on the row it belongs to and with
+// the limit named, because the API would refuse the queued edit and the page would have no row to fix.
+void CheckNameLength(std::vector<SettingsDiagnostic>& out, const std::string& address, std::string_view name) {
+    if (name.size() <= settings_api::kMaxNameBytes)
+        return;
+    out.push_back(Refuse(address, "This name is longer than config.ini allows (" +
+                                      std::to_string(settings_api::kMaxNameBytes) + " bytes at most)."));
+}
+
+// Checks a change set against the profile the page named and the addresses config.ini can hold, and normalizes a
+// "global" spelling in any case to the one the runtime addresses. Both callers answer 422 with what it collected.
+void CheckChange(SettingsChange& change, const SnapshotView& view, std::vector<SettingsDiagnostic>& out) {
+    const bool global = ini_names::NamesEqual(change.profile, settings_api::kGlobalProfile);
+    if (global)
+        change.profile = std::string(settings_api::kGlobalProfile);
+    if (!global && !ini_names::ContainsName(view.profiles, change.profile))
+        out.push_back(Refuse("", "There is no profile called \"" + change.profile + "\"."));
+    // A profile's entries live in its own "Profile.<name>" section, which is the section name every address of the set
+    // is written to, so one name covers the whole set.
+    const std::string profile_section = ini_names::ProfileSectionName(change.profile);
+    const auto check_address = [&out, global, &profile_section](const std::string& address) {
+        if (ini_names::NameStartsWith(address, ini_names::kProfileSectionPrefix)) {
+            out.push_back(Refuse(address, "This key belongs to a profile; name that profile in the request."));
+            return;
+        }
+        if (!global) {
+            // A profile's entries are the keys of its own section: "process" or a qualified "Section.key" override.
+            CheckNameLength(out, address, profile_section);
+            if (!ini_names::IsWritableName(address)) {
+                out.push_back(Refuse(address, "This is not a key config.ini can hold."));
+                return;
+            }
+            CheckNameLength(out, address, address);
+            return;
+        }
+        const size_t dot = address.find('.');
+        if (dot == std::string::npos || dot == 0 || dot + 1 >= address.size()) {
+            out.push_back(Refuse(address, "A setting is addressed as Section.key."));
+            return;
+        }
+        CheckNameLength(out, address, address.substr(0, dot));
+        CheckNameLength(out, address, address.substr(dot + 1));
+        if (!ini_names::IsWritableName(address.substr(0, dot)) || !ini_names::IsWritableName(address.substr(dot + 1)))
+            out.push_back(Refuse(address, "This is not a key config.ini can hold."));
+    };
+    for (const SettingEdit& value : change.values) {
+        check_address(value.key);
+        if (value.value.size() > settings_api::kMaxValueBytes)
+            out.push_back(Refuse(value.key, "This value is longer than config.ini allows (" +
+                                                std::to_string(settings_api::kMaxValueBytes) + " bytes at most)."));
+        else if (!ini_names::IsWritableValue(value.value))
+            out.push_back(Refuse(value.key, "A value is one line of text."));
+    }
+    for (const std::string& address : change.removed)
+        check_address(address);
+}
+
+// Where a stored "Section.key" address came from. A profile section's keys may themselves carry a section
+// ("Profile.hots.Video.encoder"), so the known profile sections decide those addresses first; every other address
+// splits at its first dot, because a section name has no dot.
+bool SplitStoredAddress(std::string_view address, const std::vector<std::string>& profile_sections,
+                        std::string& section, std::string& key) {
+    std::string_view matched;
+    for (const std::string& candidate : profile_sections) {
+        if (candidate.size() <= matched.size() || !StartsWith(address, candidate) ||
+            address.size() <= candidate.size() || address[candidate.size()] != '.') {
+            continue;
+        }
+        matched = candidate;
+    }
+    if (!matched.empty()) {
+        section = std::string(matched);
+        key = std::string(address.substr(matched.size() + 1));
+        return !key.empty();
+    }
+    const size_t dot = address.find('.');
+    if (dot == std::string_view::npos || dot == 0 || dot + 1 >= address.size())
+        return false;
+    section = std::string(address.substr(0, dot));
+    key = std::string(address.substr(dot + 1));
+    return true;
+}
+
+// One section of a document being rebuilt, in the order the file holds it.
+struct SectionLines {
+    std::string section;
+    std::vector<SettingEdit> lines;
+};
+
+// The INI document a change set would write: the stored values, with the change set layered over them. This is what
+// the runtime's own loader validates for the draft preview, so the preview sees the same document a commit would.
+class DocumentBuilder {
+public:
+    explicit DocumentBuilder(const std::vector<std::string>& profile_sections) : profile_sections_(profile_sections) {}
+
+    void Seed(const std::vector<SettingEdit>& stored) {
+        for (const SettingEdit& value : stored) {
+            std::string section;
+            std::string key;
+            if (SplitStoredAddress(value.key, profile_sections_, section, key))
+                Set(section, key, value.value);
+        }
+    }
+
+    void Set(const std::string& section, const std::string& key, const std::string& value) {
+        std::vector<SettingEdit>& lines = LinesOf(section);
+        for (SettingEdit& line : lines) {
+            if (line.key == key) {
+                line.value = value;
+                return;
+            }
+        }
+        lines.push_back(SettingEdit{key, value});
+    }
+
+    void Remove(const std::string& section, const std::string& key) {
+        std::vector<SettingEdit>& lines = LinesOf(section);
+        lines.erase(std::remove_if(lines.begin(), lines.end(),
+                                   [&key](const SettingEdit& line) { return line.key == key; }),
+                    lines.end());
+    }
+
+    std::string Text() const {
+        std::string text;
+        for (const SectionLines& section : sections_) {
+            if (section.lines.empty())
+                continue;
+            text += '[';
+            text += section.section;
+            text += "]\r\n";
+            for (const SettingEdit& line : section.lines) {
+                text += line.key;
+                text.push_back('=');
+                text += line.value;
+                text += "\r\n";
+            }
+        }
+        return text;
+    }
+
+private:
+    std::vector<SettingEdit>& LinesOf(const std::string& section) {
+        for (SectionLines& existing : sections_) {
+            if (existing.section == section)
+                return existing.lines;
+        }
+        sections_.push_back(SectionLines{section, {}});
+        return sections_.back().lines;
+    }
+
+    std::vector<std::string> profile_sections_;
+    std::vector<SectionLines> sections_;
+};
+
+// The "Profile.<name>" sections a snapshot's profiles name, so a stored address can be split at the right dot.
+std::vector<std::string> ProfileSections(const SnapshotView& view) {
+    std::vector<std::string> sections;
+    for (const std::string& profile : view.profiles)
+        sections.push_back(ini_names::ProfileSectionName(profile));
+    // Longest first: a profile name may contain a dot, and the longest match is the one the file holds.
+    std::sort(sections.begin(), sections.end(),
+              [](const std::string& left, const std::string& right) { return left.size() > right.size(); });
+    return sections;
+}
+
+// Layers a change set over the stored document. The addresses are already checked, so this cannot fail.
+std::string BuildDocumentText(const SnapshotView& view, const SettingsChange& change) {
+    const std::vector<std::string> profile_sections = ProfileSections(view);
+    DocumentBuilder builder(profile_sections);
+    builder.Seed(view.values);
+    const bool global = ini_names::NamesEqual(change.profile, settings_api::kGlobalProfile);
+    const std::string profile_section = ini_names::ProfileSectionName(change.profile);
+    const auto place = [&](const std::string& address, const std::string* value) {
+        std::string section = profile_section;
+        std::string key = address;
+        if (global) {
+            const size_t dot = address.find('.');
+            section.assign(address.substr(0, dot));
+            key.assign(address.substr(dot + 1));
+        }
+        if (value)
+            builder.Set(section, key, *value);
+        else
+            builder.Remove(section, key);
+    };
+    for (const SettingEdit& item : change.values)
+        place(item.key, &item.value);
+    for (const std::string& address : change.removed)
+        place(address, nullptr);
+    return builder.Text();
+}
+
+}  // namespace
+
+WebUiSettingsRoutes::WebUiSettingsRoutes(RuntimeFacade& runtime) : runtime_(runtime) {}
+
+bool WebUiSettingsRoutes::Handle(const HttpRequest& request, std::string_view path, HttpResponse& out) {
+    if (!path.empty() && path.front() == '/')
+        path.remove_prefix(1);
+    const SettingsRoute route = RouteFor(path);
+    if (route == SettingsRoute::None)
+        return false;
+    const bool read_only = route == SettingsRoute::Schema || route == SettingsRoute::Snapshot ||
+                           route == SettingsRoute::Paths;
+    if (read_only && !IsReadMethod(request.method)) {
+        WebUiRouter::WriteError(out, 405, "method_not_allowed", "This address only answers GET.");
+        return true;
+    }
+    if (!read_only && request.method != "POST") {
+        WebUiRouter::WriteError(out, 405, "method_not_allowed", "This address only accepts POST.");
+        return true;
+    }
+    switch (route) {
+        case SettingsRoute::Schema:
+            HandleSchema(request, out);
+            break;
+        case SettingsRoute::Snapshot:
+            HandleSnapshot(request, out);
+            break;
+        case SettingsRoute::Draft:
+            HandleDraft(request, out);
+            break;
+        case SettingsRoute::Apply:
+            HandleApply(request, out);
+            break;
+        case SettingsRoute::ImportPreview:
+            HandleImportPreview(request, out);
+            break;
+        case SettingsRoute::Paths:
+            HandlePaths(request, out);
+            break;
+        case SettingsRoute::None:
+            return false;
+    }
+    return true;
+}
+
+void WebUiSettingsRoutes::HandleSchema(const HttpRequest& request, HttpResponse& out) {
+    (void)request;
+    const SettingsDocument document = runtime_.DescribeSettings();
+    if (!document.available) {
+        WriteUnavailable(out);
+        return;
+    }
+    // The schema array is the runtime's document; the revision beside it is what the page compares its snapshot with.
+    JsonWriter writer(document.json.size() + 64);
+    writer.BeginObject();
+    writer.Key("revision");
+    writer.Unsigned(document.revision);
+    writer.Key("schema");
+    writer.RawJson(document.json);
+    writer.EndObject();
+    WriteAnswer(out, writer);
+}
+
+void WebUiSettingsRoutes::HandleSnapshot(const HttpRequest& request, HttpResponse& out) {
+    (void)request;
+    const SettingsDocument document = runtime_.SnapshotSettings();
+    if (!document.available) {
+        WriteUnavailable(out);
+        return;
+    }
+    WriteDocument(out, document);
+}
+
+void WebUiSettingsRoutes::HandleImportPreview(const HttpRequest& request, HttpResponse& out) {
+    JsonValue body;
+    if (!ReadRequestJson(request, settings_api::kMaxImportBodyBytes, body, out))
+        return;
+    std::string format;
+    std::string text;
+    if (!body.GetString("format", format) || !body.GetString("text", text)) {
+        WebUiRouter::WriteError(out, 400, "invalid_body", "Send {\"format\":\"ini\",\"text\":\"<document>\"}.");
+        return;
+    }
+    if (!ini_names::NamesEqual(format, "ini")) {
+        // The page converts JSON itself; cengine.dll has no JSON parser and does not import one.
+        WebUiRouter::WriteError(out, 400, "unsupported_format", "Only INI documents can be imported here.");
+        return;
+    }
+    const SettingsDocument document = runtime_.ParseSettingsImport(text);
+    if (!document.available) {
+        WriteUnavailable(out);
+        return;
+    }
+    // A preview answers 200 even when the document has errors: showing them is the point.
+    WriteDocument(out, document);
+}
+
+void WebUiSettingsRoutes::HandleDraft(const HttpRequest& request, HttpResponse& out) {
+    JsonValue body;
+    if (!ReadRequestJson(request, settings_api::kMaxEditBodyBytes, body, out))
+        return;
+    SettingsChange change;
+    if (!ReadChange(body, /*require_base_revision=*/false, change, out))
+        return;
+    const SettingsDocument snapshot = runtime_.SnapshotSettings();
+    if (!snapshot.available) {
+        WriteUnavailable(out);
+        return;
+    }
+    SnapshotView view;
+    if (!ReadSnapshotView(snapshot.json, view)) {
+        WebUiRouter::WriteError(out, 500, "internal", "The stored settings could not be read.");
+        return;
+    }
+    std::vector<SettingsDiagnostic> diagnostics;
+    CheckChange(change, view, diagnostics);
+    if (!diagnostics.empty()) {
+        WriteRefusal(out, diagnostics);
+        return;
+    }
+    // Validated by the runtime's own loader over the document the change would write; nothing is stored, so this is
+    // the only place a draft verdict can come from.
+    const SettingsDocument preview = runtime_.ParseSettingsImport(BuildDocumentText(view, change));
+    if (!preview.available) {
+        WriteUnavailable(out);
+        return;
+    }
+    if (HasError(preview.diagnostics)) {
+        WriteRefusal(out, preview.diagnostics);
+        return;
+    }
+    JsonWriter writer(32);
+    writer.BeginObject();
+    writer.Key("ok");
+    writer.Bool(true);
+    writer.EndObject();
+    WriteAnswer(out, writer);
+}
+
+void WebUiSettingsRoutes::HandleApply(const HttpRequest& request, HttpResponse& out) {
+    JsonValue body;
+    if (!ReadRequestJson(request, settings_api::kMaxEditBodyBytes, body, out))
+        return;
+    SettingsChange change;
+    if (!ReadChange(body, /*require_base_revision=*/true, change, out))
+        return;
+    if (change.values.empty() && change.removed.empty()) {
+        WebUiRouter::WriteError(out, 400, "invalid_body", "The change set is empty.");
+        return;
+    }
+    const SettingsDocument snapshot = runtime_.SnapshotSettings();
+    if (!snapshot.available) {
+        WriteUnavailable(out);
+        return;
+    }
+    SnapshotView view;
+    if (!ReadSnapshotView(snapshot.json, view)) {
+        WebUiRouter::WriteError(out, 500, "internal", "The stored settings could not be read.");
+        return;
+    }
+    std::vector<SettingsDiagnostic> diagnostics;
+    CheckChange(change, view, diagnostics);
+    if (!diagnostics.empty()) {
+        WriteRefusal(out, diagnostics);
+        return;
+    }
+    const SettingsApplyResult result = runtime_.ApplySettings(change);
+    switch (result.outcome) {
+        case SettingsApplyOutcome::Applied: {
+            JsonWriter writer(96);
+            writer.BeginObject();
+            writer.Key("revision");
+            writer.Unsigned(result.revision);
+            writer.Key("request");
+            writer.Unsigned(result.request);
+            writer.EndObject();
+            WriteAnswer(out, writer);
+            return;
+        }
+        case SettingsApplyOutcome::Conflict: {
+            // The uniform refusal plus where the settings are now, so the page can reload and retry once.
+            JsonWriter writer(160);
+            writer.BeginObject();
+            writer.Key("error");
+            writer.String("conflict");
+            writer.Key("message");
+            writer.String("The settings changed while this page was open. Reload and apply again.");
+            writer.Key("revision");
+            writer.Unsigned(result.revision);
+            writer.EndObject();
+            if (!writer.complete()) {
+                WebUiRouter::WriteError(out, 500, "internal", "The server could not build the answer.");
+                return;
+            }
+            out.status = 409;
+            out.SetHeader("Content-Type", "application/json; charset=utf-8");
+            out.body = writer.str();
+            return;
+        }
+        case SettingsApplyOutcome::Refused:
+            WriteRefusal(out, result.diagnostics);
+            return;
+        case SettingsApplyOutcome::Unavailable:
+            WebUiRouter::WriteError(out, 503, "unavailable",
+                                    result.message.empty() ? "The settings are not available right now."
+                                                           : result.message);
+            return;
+    }
+}
+
+void WebUiSettingsRoutes::HandlePaths(const HttpRequest& request, HttpResponse& out) {
+    (void)request;
+    SettingsPaths paths;
+    if (!runtime_.ResolveSettingsPaths(paths)) {
+        WriteUnavailable(out);
+        return;
+    }
+    JsonWriter writer(1024);
+    writer.BeginObject();
+    writer.Key("config_path");
+    writer.String(paths.config_path);
+    writer.Key("output_dir");
+    writer.String(paths.output_dir);
+    writer.Key("replay_dir");
+    writer.String(paths.replay_dir);
+    writer.Key("screenshot_dir");
+    writer.String(paths.screenshot_dir);
+    writer.Key("benchmark_dir");
+    writer.String(paths.benchmark_dir);
+    writer.Key("session_log_dir");
+    writer.String(paths.session_log_dir);
+    writer.EndObject();
+    WriteAnswer(out, writer);
+}
+
+}  // namespace ce::frontend::webui

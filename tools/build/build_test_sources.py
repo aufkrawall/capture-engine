@@ -23,11 +23,14 @@ TESTS_ONLY_RUNTIME_SOURCES = (
     "recording_owner.cpp", "engine.cpp", "engine_lifecycle.cpp", "engine_recovery.cpp", "runtime.cpp",
     "store_settings_source.cpp",
     "settings_reader.cpp",
+    "settings_introspection.cpp",
     "host_children.cpp", "role_thread_runs.cpp", "process_residue.cpp", "helper_transport.cpp", "hotkey_input_hook.cpp",
-    "global_hotkeys.cpp", "inject_control.cpp", "screenshotter.cpp", "launch_command.cpp",
+    "global_hotkeys.cpp", "device_enumeration.cpp", "inject_control.cpp", "screenshotter.cpp", "launch_command.cpp",
     "target_launcher.cpp", "desktop_overlay.cpp", "settings_store.cpp", "setup_actions.cpp",
     "session_claim.cpp", "diagnostics_session.cpp",
     "engine_setup.cpp",
+    "engine_telemetry.cpp",
+    "engine_capture.cpp",
 )
 
 # libcengine foundations (llm-wiki/library, M4): the runtime event queue and the C ABI shim's entry
@@ -35,6 +38,8 @@ TESTS_ONLY_RUNTIME_SOURCES = (
 # product build. Tests and these sources share one image, hence CE_STATIC_LIBRARY (no dllimport).
 RUNTIME_FOUNDATION_TEST_SOURCES = (
     "runtime/core/event_queue.cpp",
+    "runtime/core/overlay_preview.cpp",
+    "runtime/core/overlay_preview_config.cpp",
     "runtime/api/api_status.cpp",
     "runtime/api/api_version.cpp",
     "runtime/api/handle_registry.cpp",
@@ -43,6 +48,12 @@ RUNTIME_FOUNDATION_TEST_SOURCES = (
     "runtime/api/runtime_package.cpp",
     "runtime/api/runtime_lifecycle.cpp",
     "runtime/api/runtime_status.cpp",
+    "runtime/api/runtime_target.cpp",
+    "runtime/api/runtime_hotkey_capture.cpp",
+    "runtime/api/runtime_devices.cpp",
+    "runtime/api/runtime_preview.cpp",
+    "runtime/api/device_lists.cpp",
+    "runtime/api/settings_introspect.cpp",
     "runtime/api/runtime_commands.cpp",
     "runtime/api/runtime_events.cpp",
     "runtime/api/runtime_log.cpp",
@@ -54,27 +65,78 @@ RUNTIME_FOUNDATION_TEST_SOURCES = (
 # ce_* function and no common/ code, so unit_tests.exe links them as they are. The web UI's own units follow
 # the same rule: the HTTP parser, the JSON reader/writer, the secrets, the request gate, the event hub, the idle
 # machine, the asset lookup and the route table are all socket-free and clock-injected (llm-wiki/webui.md).
+# The production RuntimeFacade is the exception: webui_runtime_facade_capi.cpp calls the C API, which unit_tests.exe
+# already links as one image (CE_STATIC_LIBRARY), together with the desktop-user open it calls; the apply answer a
+# page reads is therefore tested over a ready runtime (test_cengine_api_settings.cpp), not only over a fake facade.
 FRONTEND_TEST_SOURCES = (
+    "frontend/agent/agent_host.cpp",
+    "frontend/agent/agent_paths.cpp",
+    "frontend/agent/agent_discovery_ops.cpp",
+    "frontend/agent/agent_file_ops.cpp",
+    # The launch body: the process creation is injected, so unit_tests.exe links it and never starts a program.
+    "frontend/agent/agent_launch.cpp",
+    "frontend/agent/agent_protocol.cpp",
+    "frontend/agent/agent_server.cpp",
+    # The game-manifest parsers the discovery agent calls: bytes in, plain data out, no file system and no process, so
+    # unit_tests.exe links them exactly as the product does (plan slice 1C item 6).
+    "frontend/agent/discovery_vdf.cpp",
+    "frontend/agent/discovery_epic.cpp",
+    "frontend/agent/discovery_xml.cpp",
+    "frontend/agent/discovery_battlenet.cpp",
+    # The discovery scan: the budget, the access seam with its Win32 implementation, the marker table, the executable
+    # ranking and the seven launcher readers (plan slice 1C, item 7). The scan itself reads only the injected access, so
+    # unit_tests.exe links it over a synthetic machine with no real registry and no real game.
+    "frontend/agent/discovery_access_win32.cpp",
+    "frontend/agent/discovery_budget.cpp",
+    "frontend/agent/discovery_exe.cpp",
+    "frontend/agent/discovery_markers.cpp",
+    "frontend/agent/discovery_scan.cpp",
+    "frontend/agent/discovery_sources.cpp",
+    "frontend/agent/discovery_sources_registry.cpp",
     "frontend/app/auto_record.cpp",
     "frontend/app/command_line.cpp",
+    "frontend/app/desktop_user_open.cpp",
     "frontend/app/instance_wake.cpp",
     "frontend/app/runtime_notice.cpp",
     "frontend/app/setup_model.cpp",
+    # The session's one desktop-user agent: a start-once and stop rule over an injected factory, so the lifetime rows
+    # start no process, and the roots the agent may act on (ResolveAgentRoots over an injected read of the runtime's
+    # folders, so the empty filter, the dedupe and the config_path exclusion have rows of their own). The server's own
+    # session end (the idle timer) reaches the same teardown through the hook the rows below drive over the in-memory
+    # transport (plan slice 1C item 3, "Start"/"Lifetime"/"Path confinement").
+    "frontend/webui/webui_agent_session.cpp",
     "frontend/webui/webui_asset_bundle.cpp",
     "frontend/webui/webui_auth.cpp",
     "frontend/webui/webui_auth_random.cpp",
+    "frontend/webui/webui_camera_routes.cpp",
+    # The page's event set (plan 5.6): the payload of each event and the plain-data translation the app's loop hands
+    # over. Pure JSON and strings, so the payloads are golden-tested without a runtime or a socket.
+    "frontend/webui/webui_events.cpp",
     "frontend/webui/webui_health.cpp",
     "frontend/webui/webui_http_parse.cpp",
     "frontend/webui/webui_http_response.cpp",
     "frontend/webui/webui_idle.cpp",
+    # The INI-name rules the settings routes and the Games page share: the name comparison, the writable name and
+    # value, and the profile name a page makes out of typed text (plan slice 1C item 8). Pure, no socket and no clock.
+    "frontend/webui/webui_ini_names.cpp",
     "frontend/webui/webui_json_read.cpp",
     "frontend/webui/webui_json_write.cpp",
+    # Who performs a launch (this process or the desktop-user agent), with both sides injected so the route test needs
+    # no runtime and no process.
+    "frontend/webui/webui_launch.cpp",
+    "frontend/webui/webui_layout.cpp",
+    "frontend/webui/webui_overlay_routes.cpp",
     "frontend/webui/webui_prefs.cpp",
     "frontend/webui/webui_prefs_file.cpp",
     "frontend/webui/webui_request_gate.cpp",
     "frontend/webui/webui_router.cpp",
+    "frontend/webui/webui_runtime_facade_capi.cpp",
     "frontend/webui/webui_runtime_names.cpp",
     "frontend/webui/webui_server.cpp",
+    # The server's event publishing (plan 5.6), split out of webui_server.cpp at the file-size ceiling: one drain of
+    # the events the app's loop hands over, and the settings revision the status sample announces.
+    "frontend/webui/webui_server_events.cpp",
+    "frontend/webui/webui_settings_routes.cpp",
     "frontend/webui/webui_sse.cpp",
     "frontend/webui/webui_transport_win.cpp",
 )

@@ -84,6 +84,17 @@ struct BenchmarkResults {
     float durationSeconds = 0.0f;
     uint64_t totalFrames = 0;
 
+    // Run identity for the report's machine-readable header. It describes the conditions the
+    // run was measured under, not the frames inside it, so it is filled once when the run is
+    // published. The defaults are the values of a run nobody described: no API published, no
+    // generated frames, no resolution seen. A report must stay readable when a caller only
+    // fills the measurements, as the report tests do.
+    std::string graphicsApi = "Unknown";
+    std::string frameGenerationKind = "None";
+    uint32_t frameGenerationFactor = 1;
+    uint32_t frameWidth = 0;
+    uint32_t frameHeight = 0;
+
     BenchmarkStats presentationStats;
     BenchmarkStats displayStats;
 
@@ -114,8 +125,12 @@ public:
     void Init(const BenchmarkConfig& config, const std::string& profileName);
     void UpdateConfig(const BenchmarkConfig& config, const std::string& profileName);
 
+    // presentedWidth/presentedHeight: the extent the presenter drew into this frame. Only the
+    // presenter knows it and the report needs it, so it travels with the frame instead of being
+    // read back out of capture state that a run without recording never fills.
     void OnFrame(int64_t currentQpcUs, float presentationFrameTimeMs, float displayFrameTimeMs,
-                 const SystemMetrics& sysMetrics, SharedMemoryLayout* sharedMem);
+                 const SystemMetrics& sysMetrics, SharedMemoryLayout* sharedMem, uint32_t presentedWidth = 0,
+                 uint32_t presentedHeight = 0);
 
     void Toggle();
 
@@ -156,6 +171,11 @@ private:
     int64_t m_recordingStartQpcUs = 0;
     int64_t m_lastFrameQpcUs = 0;
     int64_t m_lastRunningStatsUpdateQpcUs = 0;
+
+    // Last extent seen while this run recorded. Cleared with the run so a resize during the
+    // next one never inherits this one's size.
+    uint32_t m_lastPresentedWidth = 0;
+    uint32_t m_lastPresentedHeight = 0;
 
     BenchmarkStats m_runningPresStats;
     BenchmarkStats m_runningDispStats;

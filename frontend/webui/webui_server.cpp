@@ -85,6 +85,7 @@ WebUiServer::WebUiServer(WebUiTransport& transport, RuntimeFacade& runtime, Pref
       random_(std::move(random)),
       log_(std::move(log)),
       assets_(assets),
+      runtime_(runtime),
       router_(runtime, assets_, preferences),
       tokens_(kMaxPendingBootstrapTokens, kBootstrapTokenTtlMs),
       idle_(config_.idle_timeout_ms) {}
@@ -108,6 +109,10 @@ bool WebUiServer::Start(std::string& error) {
     stop_requested_ = false;
     ResetHub();
     idle_ = IdleStateMachine(config_.idle_timeout_ms);
+    // A fresh session announces changes from now on; the revision it starts at is not news to a page that has just
+    // loaded the snapshot.
+    settings_revision_ = 0;
+    settings_revision_known_ = false;
     {
         std::lock_guard<std::mutex> lock(lifecycle_mutex_);
         accepting_ = true;
@@ -271,6 +276,7 @@ void WebUiServer::Tick(int64_t now_ms, int max_wait_ms, bool reread_clock) {
     if (reread_clock)
         now_ms = SteadyNowMs();
     DeliverQueuedEvents(now_ms);
+    DeliverRuntimeEvents(now_ms);
     ObserveReadable(ready.readable, now_ms);
     FlushWrites();
     sse_.Tick(now_ms);
@@ -320,7 +326,12 @@ void WebUiServer::PublishStatusIfDue(int64_t now_ms) {
     if (sse_.client_count() == 0 || now_ms - last_status_publish_ms_ < SseHub::kStatusIntervalMs)
         return;
     last_status_publish_ms_ = now_ms;
-    Broadcast(SseEvent{"status", router_.BuildStatusJson(now_ms)}, now_ms);
+    // The revision this sample carries is the one the `settings` event announces, so the two documents cannot name
+    // different revisions and the event costs no second runtime call.
+    std::optional<uint64_t> revision;
+    Broadcast(SseEvent{event_names::kStatus, router_.BuildStatusJson(now_ms, &revision)}, now_ms);
+    if (revision)
+        PublishSettingsRevision(*revision, now_ms);
 }
 
 void WebUiServer::ExpireHeaderDeadlines(int64_t now_ms) {
@@ -609,7 +620,10 @@ void WebUiServer::UpgradeToEventStream(Connection& connection, int64_t now_ms) {
     // The first status frame goes out immediately so the page paints without waiting for a change: a new client has
     // sent nothing yet, so the hub's 250 ms window does not hold it back. The sample restarts the 4 Hz grid.
     last_status_publish_ms_ = now_ms;
-    Broadcast(SseEvent{"status", router_.BuildStatusJson(now_ms)}, now_ms);
+    std::optional<uint64_t> revision;
+    Broadcast(SseEvent{event_names::kStatus, router_.BuildStatusJson(now_ms, &revision)}, now_ms);
+    if (revision)
+        PublishSettingsRevision(*revision, now_ms);
 }
 
 void WebUiServer::ResetHub() {
@@ -763,6 +777,11 @@ void WebUiServer::Shutdown(int64_t now_ms, const char* reason) {
     transport_.StopListening();
     running_ = false;
     stop_requested_ = true;
+    // The listener is closed and no request can be answered any more: what this session owned ends here, on this
+    // thread, so an idle close tears the agent down exactly as the tray's own Stop does. Nothing of the server may run
+    // in it - the callback is the caller's, and it runs after every connection is closed.
+    if (config_.on_session_end)
+        config_.on_session_end();
 }
 
 }  // namespace ce::frontend::webui

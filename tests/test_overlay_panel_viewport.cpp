@@ -3,9 +3,9 @@
 #include <cstring>
 #include <string>
 
-#include "hook/overlay/custom_overlay_cpu_raster_backend.h"
-#include "hook/overlay/overlay_layout_policy.h"
-#include "hook/overlay/overlay_panel_draw.h"
+#include "common/overlay/custom_overlay_cpu_raster_backend.h"
+#include "common/overlay/overlay_layout_policy.h"
+#include "common/overlay/overlay_panel_draw.h"
 
 namespace {
 

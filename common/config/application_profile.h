@@ -129,6 +129,11 @@ inline std::string ApplicationProfileNameFromSection(std::string_view section, u
 struct ApplicationProfile {
     std::string section;  // Active-code-page lookup name; Name() returns UTF-8.
     WhitelistEntry target;
+    // The command line this profile's `launch=` line names, or empty when it names none. The command belongs to the
+    // profile itself, like its name and its target, so it has no global counterpart a profile could override: it is
+    // read from this one section, never inherited, and it is not a schema key a page offers as an override. A
+    // user-editable command is data, not a path: nothing here validates, expands or runs it.
+    std::string launchCommand;
     std::string captureMonitor = "auto";
     ApplicationVideoCapture videoCapture = ApplicationVideoCapture::kNone;
     ApplicationVideoCapture resolvedVideoCapture = ApplicationVideoCapture::kNone;

@@ -18,7 +18,7 @@
 (function (ce) {
     'use strict';
 
-    const EVENT_NAMES = ['status', 'toast', 'settings', 'agent', 'recording'];
+    const EVENT_NAMES = ['status', 'toast', 'settings', 'agent', 'recording', 'replay', 'screenshot', 'hotkey'];
     const CONNECTION_STATES = ['connecting', 'live', 'reconnecting', 'closed'];
     const WORKER_PATH = 'js/sse_worker.js';
     const WORKER_NAME = 'ce-webui-events';
@@ -133,9 +133,44 @@
             const message = payload && typeof payload.message === 'string'
                 ? payload.message
                 : refusalMessage(response.status);
-            return { ok: false, status: response.status, code: code, message: message };
+            // The refusal keeps its document: a 422 carries the diagnostics and a 409 the revision that moved, and
+            // neither can be rebuilt from the sentence.
+            return { ok: false, status: response.status, code: code, message: message, data: payload };
         }
         return { ok: true, status: response.status, data: payload };
+    }
+
+    // A binary answer, kept apart from `request` because a JSON read of an image would throw the picture away. The
+    // head is handed over untouched, so the caller reads what its own contract put there (the overlay preview names
+    // its canvas in X-CE-Width and X-CE-Height), and the body arrives as bytes. A refused answer is the same JSON
+    // document every route sends, so the shell can still show the sentence.
+    async function bytes(path) {
+        let response;
+        try {
+            response = await fetch(path, { credentials: 'same-origin', cache: 'no-store' });
+        } catch (error) {
+            return {
+                ok: false,
+                status: 0,
+                code: 'offline',
+                message: 'CaptureEngine is not answering. It may have been closed.'
+            };
+        }
+        if (!response.ok) {
+            const payload = await readJson(response);
+            const code = payload && typeof payload.error === 'string' ? payload.error : 'status_' + response.status;
+            const message = payload && typeof payload.message === 'string'
+                ? payload.message
+                : refusalMessage(response.status);
+            return { ok: false, status: response.status, code: code, message: message };
+        }
+        let buffer = null;
+        try {
+            buffer = await response.arrayBuffer();
+        } catch (error) {
+            return { ok: false, status: response.status, code: 'read_failed', message: refusalMessage(response.status) };
+        }
+        return { ok: true, status: response.status, headers: response.headers, buffer: buffer };
     }
 
     // Routes -------------------------------------------------------------------------------------------------
@@ -172,6 +207,13 @@
     async function command(name, body) {
         await ensureSession();
         return request('POST', 'api/v1/commands/' + name, body || {});
+    }
+
+    // Any other route the page owns, named by the caller (the settings editor names the paths of
+    // frontend/webui/webui_settings_api.h). CSRF and the error document stay in one place, as above.
+    async function send(method, path, body) {
+        if (method !== 'GET') await ensureSession();
+        return request(method, path, body);
     }
 
     // Event transport ---------------------------------------------------------------------------------------
@@ -367,6 +409,8 @@
         status: status,
         prefs: prefs,
         putPrefs: putPrefs,
-        command: command
+        command: command,
+        send: send,
+        bytes: bytes
     };
 }(window.ce = window.ce || {}));

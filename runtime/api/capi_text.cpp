@@ -6,6 +6,7 @@
 
 #include <windows.h>
 
+#include <cstring>
 #include <limits>
 #include <utility>
 
@@ -33,6 +34,20 @@ std::string_view TruncateUtf8(std::string_view text, size_t maxBytes) {
     while (cut > 0 && (static_cast<unsigned char>(text[cut]) & 0xC0) == 0x80)
         --cut;
     return text.substr(0, cut);
+}
+
+bool CopyWholeField(const std::string& text, char* field, size_t size) {
+    if (text.size() + 1 > size)
+        return false;
+    std::memcpy(field, text.data(), text.size());
+    field[text.size()] = '\0';
+    return true;
+}
+
+void CopyCutField(const std::string& text, char* field, size_t size) {
+    const std::string_view kept = TruncateUtf8(text, size - 1);
+    std::memcpy(field, kept.data(), kept.size());
+    field[kept.size()] = '\0';
 }
 
 std::string SanitizeLogText(std::string_view text) {

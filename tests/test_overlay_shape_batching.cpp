@@ -5,7 +5,7 @@
 #include <cstdio>
 #include <vector>
 
-#include "hook/overlay/custom_overlay.h"
+#include "common/overlay/custom_overlay.h"
 
 // Text and solid shapes used to alternate commands, so an overlay frame took four draw calls and a
 // texture and stage setup for each switch, all on the game's thread (Borderlands 2, session

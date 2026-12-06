@@ -1,5 +1,6 @@
 #include "main_internal.h"
 
+#include "common/overlay/overlay_renderer_seams.h"
 #include "hook/streamline/streamline_interposer_takeover.h"
 #include "hook/streamline/streamline_ota_preferences.h"
 #include "common/platform/path_utils.h"
@@ -7,6 +8,15 @@
 #include "hook/ngx/ngx_ota_runtime.h"
 #include "hook/overrides/published_graphics_config.h"
 #include "main_startup_launcher.h"
+
+namespace {
+
+// The renderer's line is data, never a format: a font face name can itself contain a '%'.
+void OverlaySeamLogSink(const char* line) {
+  HookLogImportant("%s", line);
+}
+
+}  // namespace
 
 extern "C" BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD ul_reason_for_call,
                                LPVOID lpReserved) {
@@ -17,6 +27,14 @@ extern "C" BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD ul_reason_for_call,
 
     g_hModule = hinstDLL;
     DisableThreadLibraryCalls(hinstDLL);
+
+    // The overlay renderer keeps no reference to this hook: it asks these two seams instead of
+    // calling HookLogImportant() and IsProcessTerminating() itself, so that hook/overlay/ can move
+    // to common/ without dragging the hook behind it. Installing here is what keeps the overlay's
+    // behaviour exactly what it was - the same direct log records and the same shutdown answer.
+    // Before any overlay exists, so every renderer path finds them set.
+    ce::overlay_renderer_seams::InstallLogSink(&OverlaySeamLogSink);
+    ce::overlay_renderer_seams::InstallProcessAliveQuery(&IsProcessTerminating);
 
     // CRASH FIX: Register an atexit handler that sets g_ProcessTerminating = true.
     // atexit runs LIFO, so a handler registered here (after global constructors)

@@ -28,6 +28,12 @@
 namespace ce::config_text {
 
 bool HasUtf8Bom(std::string_view bytes);
+// The text of a buffer that starts with a UTF-16 BOM - FF FE (little-endian) or FE FF (big-endian), the two the
+// profile API detects - with the BOM excluded. False, and `text` untouched, when the buffer carries no BOM: the profile
+// API reads such a file as active-code-page text, and so does the caller. A reader that took a UTF-16 buffer for ANSI
+// text would see the BOM and a NUL after every character, so no header would match and every value would answer its
+// default.
+bool DecodeUtf16Bom(std::string_view bytes, std::wstring* text);
 bool ContainsNonAscii(std::string_view bytes);
 // Strict UTF-8: rejects overlong forms, surrogates, code points above U+10FFFF
 // and truncated sequences.

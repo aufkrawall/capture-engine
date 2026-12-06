@@ -23,11 +23,11 @@ Primary sources:
 - `common/ipc/display_timing_shared.h`
 - `common/ipc/shared_defs.h`
 - `common/overlay/recording_indicator_policy.h`
-- `hook/overlay/custom_overlay.{h,cpp}`
+- `common/overlay/custom_overlay.{h,cpp}`
 - `hook/overlay/custom_overlay_dx12.{h,cpp}`
 - `hook/overlay/custom_overlay_dx12_render.cpp`
 - `hook/d3d12/dx12_overlay_policy/upload_slot_guard.h`
-- `hook/overlay/custom_font.cpp`
+- `common/overlay/custom_font.cpp`
 - `hook/overlay/overlay_adapter.{h,cpp}`
 - `hook/d3d12/dx12_hook_types.h`
 - `hook/d3d12/dx12_hook_types_impl.cpp`
@@ -49,15 +49,15 @@ Primary sources:
 - `hook/vulkan_layer/vulkan_loader_data.h`
 - `hook/vulkan_layer/shaders/overlay_{solid,textured}.frag`
 - `hook/metrics/system_metrics.{h,cpp}`
-- `hook/overlay/overlay_layout_policy.h`
-- `hook/overlay/overlay_panel{,_internal,_draw}.h`, `overlay_panel{,_layouts,_strip,_draw}.cpp`, `overlay_font_policy.h`
+- `common/overlay/overlay_layout_policy.h`
+- `common/overlay/overlay_panel{,_internal,_draw}.h`, `overlay_panel{,_layouts,_strip,_draw}.cpp`, `overlay_font_policy.h`
 - `hook/overlay/legacy_overlay_cache.h`
 - `hook/overlay/custom_overlay_dx{8,9,10}.{h,cpp}`
 - `hook/overlay/custom_overlay_gl.{h,cpp}`
 - `hook/d3d8/dx8_hook.cpp, hook/d3d9/dx9_hook.cpp, hook/ddraw/ddraw_hook.cpp, hook/opengl/opengl_hook.cpp`
 - `hook/ddraw/ddraw_present_policy.h`
 - `hook/ddraw/custom_overlay_d3d7.{h,cpp}`
-- `hook/overlay/overlay_cpu_raster.{h,cpp}`
+- `common/overlay/overlay_cpu_raster.{h,cpp}`
 - `hook/ddraw/ddraw_native_overlay_damage.h`
 - `hook/ddraw/ddraw_hook_overlay_composite.cpp`
 - `hook/ddraw/ddraw_hook_overlay_route.cpp`

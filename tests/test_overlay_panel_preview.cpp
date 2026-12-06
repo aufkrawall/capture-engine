@@ -7,10 +7,10 @@
 #include <string>
 #include <vector>
 
-#include "hook/overlay/custom_overlay_cpu_raster_backend.h"
-#include "hook/overlay/overlay_cpu_raster.h"
-#include "hook/overlay/overlay_layout_policy.h"
-#include "hook/overlay/overlay_panel_draw.h"
+#include "common/overlay/custom_overlay_cpu_raster_backend.h"
+#include "common/overlay/overlay_cpu_raster.h"
+#include "common/overlay/overlay_layout_policy.h"
+#include "common/overlay/overlay_panel_draw.h"
 
 // Draws the panels through the real renderer, atlas and CPU rasterizer, so a layout change can be looked at
 // and its pixels trusted without starting a game. Set CE_OVERLAY_PREVIEW_DIR to write BMP files there, one

@@ -283,7 +283,7 @@ CLANG_STRICT_FP_FLAGS = ["-ffp-model=strict"]
 
 # --- Source tree layout ---
 # Product modules are <module>/<subsystem>/*.cpp; llm-wiki/repo-map.md describes the subsystems.
-# Includes are written repo-root-relative ("hook/overlay/custom_overlay.h"), so every compile
+# Includes are written repo-root-relative ("common/overlay/custom_overlay.h"), so every compile
 # gets -I<PROJECT_ROOT> instead of one include directory per source directory.
 
 

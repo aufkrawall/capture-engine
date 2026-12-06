@@ -42,6 +42,21 @@ namespace {
     return path + "\\captureengine\\config.ini.template";
 }
 
+// Two holders can block the next open, and neither answers to our sharing mode: a
+// real-time scanner that has just seen the file (ERROR_SHARING_VIOLATION,
+// ERROR_ACCESS_DENIED, ERROR_LOCK_VIOLATION), and a section object on the file - the
+// scanner's scan, or the ANSI profile API's own cache, which the loader still reaches
+// where no UTF-8 document could be built - which fails the open with
+// ERROR_USER_MAPPED_FILE. Both end on their own, so wait them out instead of failing the
+// case that happened to run then.
+[[maybe_unused]] constexpr int kWriteOpenAttempts = 40;
+[[maybe_unused]] constexpr DWORD kWriteOpenRetryDelayMs = 25;
+
+// A failed write is reported here rather than asserted: a fatal assertion inside
+// a helper only returns from the helper, so the test would go on and assert
+// against whatever content the previous case left behind. That is how one
+// transient open failure used to surface as two unrelated ConfigTest failures,
+// naming a test whose own code was correct.
 [[maybe_unused]] void WriteTextFile(const std::string& path, const std::string& content) {
     // Share read/write/delete rather than demanding exclusivity. These files are
     // written into the build tree, where a real-time scanner routinely holds a
@@ -50,14 +65,37 @@ namespace {
     // happened to run at that moment. Two consecutive `--verify` runs on
     // 2026-08-31 failed on two different ConfigTest cases this way. Nothing here
     // needs exclusive access: the name already carries the process id.
-    HANDLE file = CreateFileA(path.c_str(), GENERIC_WRITE,
-                              FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, CREATE_ALWAYS,
-                              FILE_ATTRIBUTE_NORMAL, nullptr);
-    ASSERT_NE(file, INVALID_HANDLE_VALUE);
+    HANDLE file = INVALID_HANDLE_VALUE;
+    DWORD openError = ERROR_SUCCESS;
+    int attempts = 0;
+    while (attempts < kWriteOpenAttempts) {
+        ++attempts;
+        file = CreateFileA(path.c_str(), GENERIC_WRITE,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, CREATE_ALWAYS,
+                           FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file != INVALID_HANDLE_VALUE) {
+            break;
+        }
+        openError = GetLastError();
+        if (openError != ERROR_SHARING_VIOLATION && openError != ERROR_ACCESS_DENIED &&
+            openError != ERROR_LOCK_VIOLATION && openError != ERROR_USER_MAPPED_FILE) {
+            break;
+        }
+        Sleep(kWriteOpenRetryDelayMs);
+    }
+    if (file == INVALID_HANDLE_VALUE) {
+        ADD_FAILURE() << "could not open " << path << " for writing after " << attempts << " attempts (Win32 error "
+                      << openError << "); every later assertion in this test reads stale content";
+        return;
+    }
     DWORD written = 0;
-    ASSERT_TRUE(WriteFile(file, content.data(), static_cast<DWORD>(content.size()), &written, nullptr));
+    const BOOL wrote = WriteFile(file, content.data(), static_cast<DWORD>(content.size()), &written, nullptr);
+    const DWORD writeError = wrote != FALSE ? ERROR_SUCCESS : GetLastError();
     CloseHandle(file);
-    ASSERT_EQ(written, content.size());
+    if (wrote == FALSE || written != static_cast<DWORD>(content.size())) {
+        ADD_FAILURE() << "wrote " << written << " of " << content.size() << " bytes to " << path
+                      << " (Win32 error " << writeError << "); every later assertion in this test reads stale content";
+    }
 }
 
 [[maybe_unused]] std::string ReadTextFile(const std::string& path) {

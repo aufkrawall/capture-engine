@@ -9,7 +9,9 @@
 #include "runtime/core/helper_health.h"
 #include "runtime/core/recording_owner.h"
 #include "runtime/core/runtime_internal.h"
+#include "runtime/core/runtime_telemetry.h"
 #include "runtime/desktop/global_hotkeys.h"
+#include "runtime/desktop/hotkey_input_hook.h"
 #include "runtime/inject/inject_control.h"
 #include "runtime/platform/main_vulkan_residency.h"
 #include "runtime/platform/setup_actions.h"
@@ -97,11 +99,18 @@ private:
     void PollReplaySave(bool resync);
     // Platform setup (engine_setup.cpp): the admitted command starts its action; its completion waits here.
     void StartSetup(PendingCommand& pending);
+    // Hotkey capture (engine_capture.cpp): the admitted begin waits for its chord, which the keyboard hook publishes.
+    void StartHotkeyCapture(PendingCommand& pending);
+    void CollectHotkeyCapture();
+    void ReportHotkeyCapture(const HotkeyCaptureEvent& captured);
+    // The runtime is going away: a capture whose begin was accepted still gets its two events.
+    void StopHotkeyCapture();
     void PublishSensorSettings();
     void CollectSetup();
     void ShutdownSetup();
     void FinishSetup(unsigned long win32Result);
     void PublishRecordingState();
+    // The one status publication, including the API 2.3 readings and the hooked target (engine_telemetry.cpp).
     void PublishStatus();
     uint32_t HelpersReady() const;
     // Finished recordings and helper transitions (engine.cpp).
@@ -126,6 +135,7 @@ private:
 
     std::unique_ptr<ce::runtime::HostChildren> children_;
     std::unique_ptr<RecordingOwner> recording_;
+    std::unique_ptr<TelemetrySource> telemetry_;  // the API 2.3 readings and the hooked target; null reports none
     std::unique_ptr<ChildrenInjectLink> injectLink_;
     std::unique_ptr<ce::runtime::InjectControl> inject_;
     std::unique_ptr<GlobalHotkeys> hotkeys_;
@@ -168,6 +178,16 @@ private:
     };
     std::unique_ptr<ce::runtime::SetupActions> setupActions_;  // null without a setup backend
     std::optional<SetupPending> setupPending_;
+
+    // The hotkey capture that runs: the request to complete and the two events it owes, both with their memory
+    // already reserved. Present from the tick that runs the begin until the hook publishes the capture's end; the
+    // capture is armed at admission, so its end can already be waiting when this appears.
+    struct CapturePending {
+        uint64_t request = 0;
+        EventQueue::Reservation completion;
+        EventQueue::Reservation chord;
+    };
+    std::optional<CapturePending> capturePending_;
 
     // The recording recovery's worker (11, part 3). `results` is written by the worker before it sets `done`.
     struct RecoveryRun {

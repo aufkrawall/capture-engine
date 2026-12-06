@@ -64,6 +64,20 @@ public:
     uint64_t Revision() const;
     // The stored text of a key (UTF-8, quotes removed as the loader does), not the default. Nullopt when absent.
     std::optional<std::string> Value(std::string_view section, std::string_view key) const;
+    // Every key the published file stores, in file order, with the text Value would answer. The enumeration lives in
+    // common/config (IniStoredValues), so a document and a lookup cannot disagree about what the file holds.
+    std::vector<ce::config_text::IniStoredValue> StoredValues() const;
+    // One read of the published settings for an answer that must describe one state: the settings, the file's keys and
+    // the revision come from one locked read, so a commit landing between them cannot produce a document that mixes
+    // two revisions. `config` is never null: the store publishes one at construction.
+    struct Published {
+        std::shared_ptr<const AppConfig> config;
+        std::vector<ce::config_text::IniStoredValue> stored;
+        uint64_t revision = 0;
+    };
+    Published ReadPublished() const;
+    // The settings file this store manages, as UTF-8.
+    std::string Path() const;
 
     // Checks the file for external edits. True when a new snapshot was published. A stable external edit that
     // validates with errors is refused: the published snapshot stays, and TakeRejection reports it.
@@ -73,9 +87,15 @@ public:
     // The refusal of the last external edit Poll refused, once: nullopt when there is none to report.
     std::optional<std::string> TakeRejection();
 
+    // True when the loader reads a key as a multi-line list (process_list, whitelist, ...): its entries are the lines
+    // after the key, not one value, so Commit refuses every edit that touches one.
+    static bool IsListKey(std::string_view key);
     // Pure, any thread: the production loader in diagnostic mode over the candidate, with a process name that
     // matches no profile. An error is an entry with kError severity; every rejected value is one.
     static ConfigDiagnostics Validate(const ce::config_text::IniDocument& candidate);
+    // The same load, keeping what it resolved: an import preview reports the pasted document's profiles and their
+    // injection route, which only the loader knows.
+    static ConfigDiagnostics Validate(const ce::config_text::IniDocument& candidate, AppConfig& out);
 
     // Applies the edits to the file's text and validates the result. Conflict when the revision moved since
     // `baseRevision` or the file is no longer the text this store published. Invalid (file unchanged) for an

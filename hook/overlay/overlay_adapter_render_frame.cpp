@@ -142,8 +142,12 @@ void OverlayAdapter::RenderOverlay(int viewportWidth, int viewportHeight, GraphO
     if (benchmark.NeedsFrame(sharedMem->benchmark.toggleSeq.load(std::memory_order_acquire))) {
         // An idle benchmark needs no per-output sensor mutex, snapshot, or
         // configuration string copies. A new toggle still wakes it immediately.
-        benchmark.OnFrame(currentQpcUs, presFrameTimeMs, dispFrameTimeMs,
-                          SystemMetricsCollector::Get().GetMetrics(), sharedMem);
+        // The viewport is the extent this frame was presented at. The benchmark never sees the
+        // swapchain, so this is where the resolution its report states comes from; a zero extent
+        // leaves the last known one standing rather than overwriting it with nothing.
+        benchmark.OnFrame(currentQpcUs, presFrameTimeMs, dispFrameTimeMs, SystemMetricsCollector::Get().GetMetrics(),
+                          sharedMem, viewportWidth > 0 ? static_cast<uint32_t>(viewportWidth) : 0u,
+                          viewportHeight > 0 ? static_cast<uint32_t>(viewportHeight) : 0u);
     }
     const bool benchmarkActive = benchmark.IsActiveOrShowingResults();
 

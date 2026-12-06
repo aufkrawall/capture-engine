@@ -10,6 +10,7 @@
 #include "runtime/api/capi_text.h"
 #include "runtime/api/handle_registry.h"
 #include "runtime/api/runtime_handle.h"
+#include "runtime/api/settings_edit.h"
 #include "runtime/core/core.h"
 
 #include <cstring>
@@ -19,21 +20,8 @@
 #include <utility>
 #include <vector>
 
-// What ce_settings_begin hands out. Owned by the client until ce_settings_discard or a successful ce_settings_commit.
-// Like every handle of the ABI it is used by one thread at a time.
-struct ce_settings_edit {
-    ce_runtime* runtime = nullptr;  // resolved on every use (a destroyed runtime is refused)
-    uint64_t baseRevision = 0;      // the settings revision the edit was begun against
-    std::vector<ce::runtime::SettingsEdit> edits;
-    ConfigDiagnostics diagnostics;  // of the last commit attempt; replaced by each attempt
-};
-
 namespace ce::capi {
 namespace {
-
-// A section or key names one line of config.ini; a value is one line of text. Longer text is refused, not truncated.
-constexpr size_t kMaxSettingNameBytes = 256;
-constexpr size_t kMaxSettingValueBytes = 4096;
 
 int32_t DiagnosticSeverity(ConfigDiagnosticSeverity severity) {
     return severity == ConfigDiagnosticSeverity::kError ? CE_DIAG_ERROR : CE_DIAG_WARNING;
@@ -177,3 +165,18 @@ void ce_settings_discard(ce_settings_edit_t* edit) {
 }
 
 }  // extern "C"
+
+namespace ce::capi {
+
+std::vector<ce::runtime::SettingsEdit> PendingSectionEdits(const ce_settings_edit& edit, std::string_view section) {
+    std::vector<ce::runtime::SettingsEdit> pending;
+    for (const ce::runtime::SettingsEdit& item : edit.edits) {
+        // The section names a client writes compare the way a config lookup compares them, so "overlay" and
+        // " Overlay " are the same section here as they are in config.ini.
+        if (ce::config_text::IniNamesEqual(item.section, section))
+            pending.push_back(item);
+    }
+    return pending;
+}
+
+}  // namespace ce::capi

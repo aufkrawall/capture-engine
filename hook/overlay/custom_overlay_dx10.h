@@ -14,7 +14,7 @@
 
 #include <d3d10.h>
 #include <wrl/client.h>
-#include "custom_overlay.h"
+#include "common/overlay/custom_overlay.h"
 #include "legacy_overlay_cache.h"
 
 namespace CustomOverlay {

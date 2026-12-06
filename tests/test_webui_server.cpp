@@ -244,6 +244,21 @@ TEST(WebUiServer, StatusSessionAndAssetsAreServed) {
     response = Exchange(fixture, 25, fixture.Request("GET", "/../webui_router.cpp", auth));
     EXPECT_NE(response.find("404"), std::string::npos) << response;
 
+    // The overlay preview is an API answer like any other: no store, and the runtime's canvas in two headers. The
+    // pixels are binary, so the test looks at the head of the answer only.
+    fixture.runtime.preview_image.available = true;
+    fixture.runtime.preview_image.width = 2;
+    fixture.runtime.preview_image.height = 1;
+    fixture.runtime.preview_image.stride = 16;
+    fixture.runtime.preview_image.pixels.assign(16, 7);
+    response = Exchange(fixture, 25, fixture.Request("GET", "/api/v1/overlay/preview?sample=0&width=64", auth));
+    EXPECT_NE(response.find("200 OK"), std::string::npos) << response;
+    EXPECT_NE(response.find("Cache-Control: no-store"), std::string::npos) << "an API answer is never cached";
+    EXPECT_NE(response.find("X-CE-Width: 2"), std::string::npos) << response;
+    EXPECT_NE(response.find("X-CE-Height: 1"), std::string::npos) << response;
+    EXPECT_NE(response.find("Content-Type: application/octet-stream"), std::string::npos) << response;
+    EXPECT_NE(response.find("Content-Length: 8"), std::string::npos) << "two pixels, no padding";
+
     // A command without a body still reaches the runtime with its mode.
     response = Exchange(fixture, 26, "POST " + fixture.prefix() + "/api/v1/commands/recording/start HTTP/1.1\r\nHost: " +
                                          fixture.host() + "\r\n" + auth + "X-CE-CSRF: " +
@@ -286,12 +301,12 @@ TEST(WebUiServer, AnUnparsableRecordingModeIsRefusedByToggleToo) {
     EXPECT_EQ(fixture.runtime.last_mode, RecordingMode::None) << "a bogus mode must not start a video recording";
 }
 
-// The facade's reason reaches the page: an elevated tray's launch refusal must not read "not in this build".
+// The facade's reason reaches the page: a launch that needs the desktop-user agent must not read "not in this build".
 TEST(WebUiServer, AnUnavailableCommandKeepsTheFacadesReason) {
     Fixture fixture;
     ASSERT_TRUE(fixture.started) << fixture.errors;
     fixture.runtime.launch_result = {ce::frontend::webui::CommandOutcome::Unavailable, 0,
-                                     "Launching from an elevated CaptureEngine is not available yet."};
+                                     "The desktop-user agent is not running."};
     const std::string token = fixture.server->IssueBootstrapToken(0);
     const std::string cookie = SessionCookie(Exchange(
         fixture, 0,
@@ -303,7 +318,7 @@ TEST(WebUiServer, AnUnavailableCommandKeepsTheFacadesReason) {
                                   fixture.server->csrf_token() + CRLF + "Content-Length: " +
                                   std::to_string(body.size()) + CRLF + CRLF + body);
     EXPECT_NE(response.find("501"), std::string::npos) << response;
-    EXPECT_NE(response.find("elevated CaptureEngine"), std::string::npos) << response;
+    EXPECT_NE(response.find("desktop-user agent is not running"), std::string::npos) << response;
     EXPECT_EQ(fixture.runtime.last_launch, "game.exe");
 }
 

@@ -12,8 +12,29 @@ std::optional<std::string> SettingsReader::Value(std::string_view section, std::
     return store_->Value(section, key);
 }
 
+std::vector<ce::config_text::IniStoredValue> SettingsReader::StoredValues() const {
+    if (!store_)
+        return {};
+    return store_->StoredValues();
+}
+
+std::string SettingsReader::Path() const {
+    return store_ ? store_->Path() : std::string();
+}
+
+std::shared_ptr<const AppConfig> SettingsReader::Current() const {
+    return store_ ? store_->Current() : nullptr;
+}
+
 uint64_t SettingsReader::Revision() const {
     return store_ ? store_->Revision() : 0;
+}
+
+ce::runtime::SettingsStore::Published SettingsReader::ReadPublished() const {
+    if (!store_) {
+        return ce::runtime::SettingsStore::Published{};
+    }
+    return store_->ReadPublished();
 }
 
 ce::runtime::CommitResult SettingsReader::Check(const std::vector<ce::runtime::SettingsEdit>& edits,

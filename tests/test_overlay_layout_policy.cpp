@@ -3,7 +3,7 @@
 #include <gtest/gtest.h>
 
 #include "common/overlay/recording_indicator_policy.h"
-#include "hook/overlay/overlay_layout_policy.h"
+#include "common/overlay/overlay_layout_policy.h"
 
 TEST(OverlayLayoutPolicyTest, FrameGenerationRowsAppearAndDisappearAtomicallyAcrossTransitions) {
     ce::overlay_layout::RowInputs input = {};

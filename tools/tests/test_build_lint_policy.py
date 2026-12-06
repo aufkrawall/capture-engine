@@ -33,8 +33,8 @@ class ChangedSourceLintScopeTest(unittest.TestCase):
         self.assertEqual(kept, [sources[0], sources[2]])
 
     def test_changed_source_filter_accepts_native_separators(self) -> None:
-        sources = [os.path.join(build.PROJECT_ROOT, "hook", "overlay", "custom_overlay.cpp")]
-        native = "hook" + os.sep + "overlay" + os.sep + "custom_overlay.cpp"
+        sources = [os.path.join(build.PROJECT_ROOT, "common", "overlay", "custom_overlay.cpp")]
+        native = "common" + os.sep + "overlay" + os.sep + "custom_overlay.cpp"
         self.assertEqual(
             build.filter_sources_by_relative_paths(sources, {native}, build.PROJECT_ROOT), sources
         )

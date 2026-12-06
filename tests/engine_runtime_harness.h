@@ -159,6 +159,10 @@ struct Harness {
     HANDLE captureGate = nullptr;  // when set, the screenshot capture waits for it
     // The recording recovery the engine runs at READY and after a failed recording; null: none (11, part 3).
     std::function<std::vector<RecoveredRecordingInfo>(const volatile long* cancel)> recover;
+    // The low-level keyboard hook is installed as far as the runtime is concerned: its capture begins are admitted, and
+    // the key events a test feeds to the hook are the ones it would have seen. False states a runtime that cannot
+    // record a hotkey, which no unit test can produce by installing a desktop-wide hook.
+    bool hotkeyHookActive = true;
 
     // The runtime watches its settings file, as the application's does, unless a test says otherwise.
     std::unique_ptr<Runtime> Start(uint32_t features = CE_FEATURE_WATCH_SETTINGS) {
@@ -180,6 +184,7 @@ struct Harness {
             return ce::runtime::ScreenshotCapture{true, {"C:\\shots\\a.png", "C:\\shots\\a.avif"}};
         };
         parts.recoverRecordings = recover;
+        parts.hotkeyHookActive = [this]() { return hotkeyHookActive; };
         ce_status_t status = CE_E_INTERNAL;
         std::unique_ptr<Runtime> runtime = RuntimeFactory::Assemble(std::move(parts), &status);
         EXPECT_EQ(status, CE_OK);

@@ -38,7 +38,7 @@ CE_ABI_ASSERT(CE_FEATURE_ISOLATED_HELPERS == (1u << 4), "CE_FEATURE_ISOLATED_HEL
 CE_ABI_ASSERT(CE_FEATURE_PROCESS_TUNING == (1u << 5), "CE_FEATURE_PROCESS_TUNING value");
 CE_ABI_ASSERT(CE_FEATURE_SELF_ROLE_HOST == (1u << 6), "CE_FEATURE_SELF_ROLE_HOST value");
 
-CE_ABI_TYPE(ce_status_info_t, 40, 8);
+CE_ABI_TYPE(ce_status_info_t, 80, 8);
 CE_ABI_FIELD(ce_status_info_t, struct_size, 0, 4);
 CE_ABI_FIELD(ce_status_info_t, runtime_state, 4, 4);
 CE_ABI_FIELD(ce_status_info_t, recording_state, 8, 4);
@@ -47,6 +47,36 @@ CE_ABI_FIELD(ce_status_info_t, recording_id, 16, 8);
 CE_ABI_FIELD(ce_status_info_t, helpers_ready, 24, 4);
 CE_ABI_FIELD(ce_status_info_t, finalizing_count, 28, 4);
 CE_ABI_FIELD(ce_status_info_t, settings_revision, 32, 8);
+// API 2.3 telemetry: appended, so a 2.2 client's extent (40) still ends at settings_revision.
+CE_ABI_FIELD(ce_status_info_t, recording_elapsed_us, 40, 8);
+CE_ABI_FIELD(ce_status_info_t, recording_bytes, 48, 8);
+CE_ABI_FIELD(ce_status_info_t, recording_bitrate_kbps, 56, 4);
+CE_ABI_FIELD(ce_status_info_t, video_frames_dropped, 60, 4);
+CE_ABI_FIELD(ce_status_info_t, video_frames_repeated, 64, 4);
+CE_ABI_FIELD(ce_status_info_t, replay_fill_permille, 68, 4);
+CE_ABI_FIELD(ce_status_info_t, output_free_bytes, 72, 8);
+
+CE_ABI_TYPE(ce_target_info_t, 548, 4);
+CE_ABI_FIELD(ce_target_info_t, struct_size, 0, 4);
+CE_ABI_FIELD(ce_target_info_t, pid, 4, 4);
+CE_ABI_FIELD(ce_target_info_t, process_name, 8, 256);
+CE_ABI_FIELD(ce_target_info_t, profile_name, 264, 256);
+CE_ABI_FIELD(ce_target_info_t, graphics_api, 520, 4);
+CE_ABI_FIELD(ce_target_info_t, fg_kind, 524, 4);
+CE_ABI_FIELD(ce_target_info_t, fg_factor, 528, 4);
+CE_ABI_FIELD(ce_target_info_t, fps_milli, 532, 4);
+CE_ABI_FIELD(ce_target_info_t, injected, 536, 4);
+CE_ABI_FIELD(ce_target_info_t, overlay_visible, 540, 4);
+CE_ABI_FIELD(ce_target_info_t, benchmark_active, 544, 4);
+
+CE_ABI_TYPE(ce_resolved_paths_t, 6148, 4);
+CE_ABI_FIELD(ce_resolved_paths_t, struct_size, 0, 4);
+CE_ABI_FIELD(ce_resolved_paths_t, config_path, 4, 1024);
+CE_ABI_FIELD(ce_resolved_paths_t, output_dir, 1028, 1024);
+CE_ABI_FIELD(ce_resolved_paths_t, replay_dir, 2052, 1024);
+CE_ABI_FIELD(ce_resolved_paths_t, screenshot_dir, 3076, 1024);
+CE_ABI_FIELD(ce_resolved_paths_t, benchmark_dir, 4100, 1024);
+CE_ABI_FIELD(ce_resolved_paths_t, session_log_dir, 5124, 1024);
 
 CE_ABI_TYPE(ce_event_t, 112, 8);
 CE_ABI_FIELD(ce_event_t, struct_size, 0, 4);
@@ -72,6 +102,7 @@ CE_ABI_FIELD(ce_event_t, data.settings.source, 56, 4);
 CE_ABI_FIELD(ce_event_t, data.helper.helper, 48, 4);
 CE_ABI_FIELD(ce_event_t, data.helper.state, 52, 4);
 CE_ABI_FIELD(ce_event_t, data.hotkey.action, 48, 4);
+CE_ABI_FIELD(ce_event_t, data.hotkey_captured.combo, 48, 8);
 CE_ABI_FIELD(ce_event_t, data.dropped.count, 48, 8);
 CE_ABI_FIELD(ce_event_t, data.reserved, 48, 64);
 
@@ -99,6 +130,33 @@ CE_ABI_FIELD(ce_monitor_info_t, top, 388, 4);
 CE_ABI_FIELD(ce_monitor_info_t, right, 392, 4);
 CE_ABI_FIELD(ce_monitor_info_t, bottom, 396, 4);
 CE_ABI_FIELD(ce_monitor_info_t, primary, 400, 4);
+
+CE_ABI_TYPE(ce_audio_endpoint_info_t, 392, 4);
+CE_ABI_FIELD(ce_audio_endpoint_info_t, id, 0, 256);
+CE_ABI_FIELD(ce_audio_endpoint_info_t, name, 256, 128);
+CE_ABI_FIELD(ce_audio_endpoint_info_t, kind, 384, 4);
+CE_ABI_FIELD(ce_audio_endpoint_info_t, is_default, 388, 4);
+
+CE_ABI_TYPE(ce_camera_info_t, 388, 4);
+CE_ABI_FIELD(ce_camera_info_t, id, 0, 256);
+CE_ABI_FIELD(ce_camera_info_t, name, 256, 128);
+CE_ABI_FIELD(ce_camera_info_t, is_default, 384, 4);
+
+CE_ABI_TYPE(ce_encoder_info_t, 204, 4);
+CE_ABI_FIELD(ce_encoder_info_t, id, 0, 64);
+CE_ABI_FIELD(ce_encoder_info_t, name, 64, 128);
+CE_ABI_FIELD(ce_encoder_info_t, codec, 192, 4);
+CE_ABI_FIELD(ce_encoder_info_t, hardware, 196, 4);
+CE_ABI_FIELD(ce_encoder_info_t, available, 200, 4);
+
+CE_ABI_TYPE(ce_image_t, 40, 8);
+CE_ABI_FIELD(ce_image_t, struct_size, 0, 4);
+CE_ABI_FIELD(ce_image_t, width, 4, 4);
+CE_ABI_FIELD(ce_image_t, height, 8, 4);
+CE_ABI_FIELD(ce_image_t, stride, 12, 4);
+CE_ABI_FIELD(ce_image_t, pixels, 16, 8);
+CE_ABI_FIELD(ce_image_t, capacity, 24, 8);
+CE_ABI_FIELD(ce_image_t, needed, 32, 8);
 
 #undef CE_ABI_FIELD
 #undef CE_ABI_TYPE

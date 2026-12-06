@@ -455,6 +455,12 @@
             refresh();
         });
 
+        // A recording event is the timer's own news: the 4 Hz sample would otherwise start or stop the clock up to a
+        // quarter second late. Re-reading the snapshot keeps every readout on one document instead of a half state.
+        const offRecording = ce.api.on('recording', function () {
+            load();
+        });
+
         // The event stream reconnects on its own; a fresh snapshot closes whatever it missed while it was down.
         const offConnection = ce.api.on('connection', function (state) {
             if (state === 'live') load();
@@ -466,6 +472,7 @@
         return {
             destroy: function () {
                 offStatus();
+                offRecording();
                 offConnection();
                 dom.clear(page);
             }

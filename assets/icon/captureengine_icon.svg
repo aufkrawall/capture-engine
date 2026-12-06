@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  The one master drawing of CaptureEngine's icon. assets/icon/generate_icons.py rasterizes it into the committed
+  captureengine/icon_*.ico files, so the shape, its colours and every size come from here and nowhere else.
+
+  The base is the neutral slate viewfinder. Each runtime state adds exactly one indicator, tagged data-state:
+
+    (base)                  idle            a free viewfinder frame
+    data-state="recording"  recording       a red dot in the frame
+    data-state="replay"     Replay Buffer   a steel-blue ring, the dot's counterpart
+    data-state="shutdown"   shutting down   a hollow warm frame, dimmed
+
+  The indicators carry display="none" so that opening this file in a viewer shows the idle icon instead of four
+  indicators stacked on top of each other; the generator draws a state's element regardless of that attribute.
+
+  Every colour is a mid-tone on purpose. The tray gives the icon no theme input at runtime, so this one drawing has
+  to read on the Windows 11 light taskbar (#F3F3F3) and on the dark one (#1F1F1F) alike: each one clears the 3:1
+  WCAG non-text minimum against both. A lighter or a more saturated tone loses the light taskbar, a darker one the
+  dark taskbar, and the four tones stay far enough apart that no state reads as another. The generator refuses a
+  master that breaks either rule.
+
+  Geometry is on a 64-unit grid. The frame's outer edge is at 4..60, which is exactly the 1 px transparent margin
+  at 16 px that keeps the shape off the neighbouring taskbar glyphs, and no stroke is thinner than 6 units
+  (1.5 px at 16 px). The generator refuses a master that leaves either bound.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 64 64">
+  <!-- The viewfinder: a rounded slate frame, 2 px thick at 16 px where it is read most often. -->
+  <rect x="8" y="8" width="48" height="48" rx="10" fill="none" stroke="#6F7A88" stroke-width="8" />
+
+  <!-- Recording: a red dot. All three indicators share the same 26-unit footprint, so the states read as one
+       family and none of them shifts the eye when the icon changes. -->
+  <circle cx="32" cy="32" r="13" data-state="recording" display="none" fill="#E5484D" />
+
+  <!-- Replay Buffer: a steel-blue ring around the same empty middle the idle viewfinder shows. -->
+  <circle cx="32" cy="32" r="10" data-state="replay" display="none" fill="none" stroke="#2A80B8" stroke-width="6" />
+
+  <!-- Shutting down: a hollow frame in dimmed warm metal, the shape of the icon running out. -->
+  <rect x="22" y="22" width="20" height="20" rx="3" data-state="shutdown" display="none" fill="none"
+        stroke="#A8734A" stroke-width="6" />
+</svg>

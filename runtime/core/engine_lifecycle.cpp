@@ -6,6 +6,7 @@
 #include "common/logging/logging.h"
 #include "runtime/core/block_timer.h"
 #include "runtime/core/service_policy.h"
+#include "runtime/desktop/hotkey_input_hook.h"
 
 #include <cstdio>
 
@@ -256,6 +257,12 @@ void Engine::Shutdown() {
         heartbeat_->Stop();
     if (hotkeys_)
         hotkeys_->Stop();
+    // A capture ends with the hook that recorded it: its begin was accepted, so both of its events are still owed. The
+    // hook's stop above keeps an end it already published, so a chord recorded a moment ago is still reported as that
+    // chord and only a capture that was still running turns into a cancel. This runs after the hook thread is joined,
+    // so no key can publish an end while it is being taken.
+    StopHotkeyCapture();
+    SetHotkeyCaptureWake(nullptr);
     if (desktop_)
         desktop_->Stop();
     if (children_) {
@@ -305,6 +312,9 @@ void Engine::FailPendingCommands(ce_status_t status, const char* message) {
                                          ScreenshotEvent(command.request, status, {}, message));
         shared_.events->PushReserved(std::move(command.completion),
                                      CommandCompletedEvent(command.request, status, message));
+        // A capture that never ran recorded nothing, and its chord is reported like a canceled one: empty.
+        if (command.chord)
+            shared_.events->PushReserved(std::move(command.chord), HotkeyCapturedEvent(command.request, status, {}));
     }
 }
 

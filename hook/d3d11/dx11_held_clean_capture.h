@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-#include "hook/overlay/custom_overlay.h"
+#include "common/overlay/custom_overlay.h"
 
 // CE's own overlay on a D3D11/D3D10 capture taken before a third-party overlay drew.
 //

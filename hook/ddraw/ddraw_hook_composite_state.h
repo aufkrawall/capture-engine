@@ -19,7 +19,7 @@
 #include <unordered_map>
 
 #include "ddraw_hook_internal.h"
-#include "hook/overlay/overlay_cpu_raster.h"
+#include "common/overlay/overlay_cpu_raster.h"
 
 // Eight entries cover the configured maximum six-image DirectDraw flip chain
 // with room for alternate blit targets; the least recently used entry is

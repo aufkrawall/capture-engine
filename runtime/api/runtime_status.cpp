@@ -3,6 +3,7 @@
 // ce_runtime_get_status: a cheap snapshot, copied into the caller's struct_size (llm-wiki/library/03 "Status").
 #include "include/cengine/cengine.h"
 
+#include "runtime/api/capi_extent.h"
 #include "runtime/api/runtime_handle.h"
 
 #include <cstddef>
@@ -13,16 +14,6 @@ namespace {
 // The smallest extent that carries the runtime state: struct_size itself and runtime_state.
 constexpr uint32_t kMinimumStatusExtent =
     static_cast<uint32_t>(offsetof(ce_status_info_t, runtime_state) + sizeof(int32_t));
-
-// Stores `value` into `field` only when the caller's extent covers the whole field. The extent is the caller's
-// struct_size, which is never written here.
-template <class S, class T, class V>
-void StoreWithin(S* out, uint32_t extent, T S::*field, V value) {
-    const unsigned char* base = reinterpret_cast<const unsigned char*>(out);
-    const size_t offset = static_cast<size_t>(reinterpret_cast<const unsigned char*>(&(out->*field)) - base);
-    if (offset + sizeof(T) <= extent)
-        out->*field = static_cast<T>(value);
-}
 
 // The smallest setup status extent that carries a field: struct_size plus the first state field.
 constexpr uint32_t kMinimumSetupStatusExtent =
@@ -47,6 +38,16 @@ extern "C" ce_status_t ce_runtime_get_status(const ce_runtime_t* runtime, ce_sta
         ce::capi::StoreWithin(out, extent, &ce_status_info_t::helpers_ready, snapshot.helpersReady);
         ce::capi::StoreWithin(out, extent, &ce_status_info_t::finalizing_count, snapshot.finalizingCount);
         ce::capi::StoreWithin(out, extent, &ce_status_info_t::settings_revision, snapshot.settingsRevision);
+        // The API 2.3 readings: a client whose struct ends at settings_revision (a 2.2 extent, 40 bytes) never
+        // receives them, which is what the extent rule above guarantees field by field.
+        ce::capi::StoreWithin(out, extent, &ce_status_info_t::recording_elapsed_us, snapshot.recording.elapsedUs);
+        ce::capi::StoreWithin(out, extent, &ce_status_info_t::recording_bytes, snapshot.recording.bytes);
+        ce::capi::StoreWithin(out, extent, &ce_status_info_t::recording_bitrate_kbps, snapshot.recording.bitrateKbps);
+        ce::capi::StoreWithin(out, extent, &ce_status_info_t::video_frames_dropped, snapshot.recording.framesDropped);
+        ce::capi::StoreWithin(out, extent, &ce_status_info_t::video_frames_repeated, snapshot.recording.framesRepeated);
+        ce::capi::StoreWithin(out, extent, &ce_status_info_t::replay_fill_permille,
+                              snapshot.recording.replayFillPermille);
+        ce::capi::StoreWithin(out, extent, &ce_status_info_t::output_free_bytes, snapshot.recording.outputFreeBytes);
         return CE_OK;
     });
 }

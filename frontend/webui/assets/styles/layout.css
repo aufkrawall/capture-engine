@@ -144,11 +144,12 @@ a.nav-item {
 
 /* Named areas, not positional rows: the banner host is `display: none` while empty, and an element that does not
    render takes no row, so positional placement moved the top bar, the content and the footer up by one and gave the
-   footer the stretching row (a one-line footer filling the bottom third of the window). */
+   footer the stretching row (a one-line footer filling the bottom third of the window). The section tabs and the
+   apply bar are the two rows a settings page adds; both collapse to nothing on a page that has neither. */
 .main {
     display: grid;
-    grid-template-rows: auto auto minmax(0, 1fr) auto;
-    grid-template-areas: "banner" "topbar" "content" "footer";
+    grid-template-rows: auto auto auto minmax(0, 1fr) auto auto;
+    grid-template-areas: "banner" "topbar" "tabs" "content" "apply" "footer";
     min-width: 0;
     height: 100%;
 }
@@ -168,6 +169,21 @@ a.nav-item {
     font-weight: var(--weight-semibold);
     line-height: var(--leading-tight);
     letter-spacing: -0.01em;
+}
+
+.tabs-host {
+    grid-area: tabs;
+    min-width: 0;
+}
+
+.tabs-host:empty,
+.apply-host:empty {
+    display: none;
+}
+
+.apply-host {
+    grid-area: apply;
+    min-width: 0;
 }
 
 .content {

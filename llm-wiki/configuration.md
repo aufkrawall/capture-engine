@@ -1,17 +1,37 @@
 # Configuration
 
-Last cross-checked: 2026-10-26 (profile bare-key fan-out warning; missing config.ini runs on the embedded template)
+Last cross-checked: 2026-12-05 (the settings schema and its flags, the families the schema spells as a pattern, the
+API 2.3 introspection buffer contract and document shapes, and the [UI] keys)
 
 Primary sources:
 - `captureengine/config.ini.template`
 - `captureengine/captureengine.rc`
 - `common/config/config_resource.h`
 - `common/config/config.{h,cpp}`
+- `common/config/config_defaults.h`
+- `common/config/config_schema.h`
+- `common/config/config_schema_entries.h`
+- `common/config/config_schema_internal.h`
+- `common/config/config_schema.cpp`
+- `common/config/config_schema_{capture,output,overlay,tweaks,audio,app}.cpp`
+- `common/config/config_json.{h,cpp}`
 - `common/config/config_load_core.cpp`
 - `common/config/config_load_ue5.cpp`
 - `common/config/config_load_overlay.cpp`
 - `common/config/config_load_face_camera.cpp`
+- `common/config/config_load_misc.cpp`
+- `common/config/config_load_audio.cpp`
+- `common/config/config_load_streaming.cpp`
 - `common/config/face_camera_config.h`
+- `include/cengine/cengine.h` (the settings and settings-introspection blocks)
+- `runtime/api/settings_introspect.cpp`
+- `runtime/core/settings_introspection.cpp`
+- `frontend/webui/webui_settings_api.h`
+- `frontend/webui/webui_ini_names.{h,cpp}`
+- `frontend/webui/assets/layout/settings_layout.json`
+- `frontend/app/frontend_main.cpp`
+- `frontend/app/command_line.h`
+- `common/logging/log_privacy.h`
 - `captureengine/injection/inject_config.cpp`
 - `captureengine/injection/inject_config_publication.cpp`
 - `common/platform/monitor_selection.{h,cpp}`
@@ -23,6 +43,10 @@ Primary sources:
 - `tests/test_config_ue5.cpp`
 - `tests/test_config_override.cpp`
 - `tests/test_config_hardware_sensors.cpp`
+- `tests/test_config_ui_section.cpp`
+- `tests/test_config_schema_completeness.cpp`
+- `tests/test_config_schema_values.h`
+- `tests/test_webui_settings_layout.cpp`
 - `tests/test_monitor_selection.cpp`
 - `testapp/run_tests.py`
 
@@ -86,21 +110,257 @@ An existing `config.ini` is never merged or replaced automatically. Active value
 - Fresh configs group capture selection in `[Capture]`, ordinary WGC behavior in `[WGC]` (including `wgc_same_device_capture`; it lives here, not in `[Diagnostics]`), file locations/container in `[Output]`, scaling in `[VideoScaling]`, UE engine overrides in `[UE5]`, NVIDIA runtime overrides in `[DLSS]`, audio timing in `[AudioSync]`, optional LibreHardwareMonitor overlay telemetry in `[HardwareSensors]`, in-game benchmark settings in `[Benchmark]` (start delay, duration, output directory, with hotkey under `[Hotkeys] benchmark=CTRL+7`), logging in `[Logging]`, and troubleshooting switches in `[Diagnostics]`.
 - `[DesktopOverlay]` is the canonical name for the non-injected screen-corner window. `[Overlay]` remains the injected overlay. Any `[DesktopOverlay]` setting can be qualified inside a process-backed application profile, for example `DesktopOverlay.mode=1`.
 - `[WindowHeartbeat] enabled=false` is an independent controller-side presentation-stall recovery. Process-backed profiles accept `WindowHeartbeat.enabled=true|false`; the global value supplies their default. Only this qualified profile key is read, so a legacy bare `enabled` cannot turn it on accidentally. While an enabled process has a background window, its DXGI Present calls are watched in the elevation service's display trace or a dedicated CE-owned trace session (`CE_PresentProgress_<pid>`, when running with administrator rights); a call open longer than `TdrDelay` gets a 1 px move-and-back, then a 1 px resize-and-back of the window. Title-only profiles are excluded. No injection route is added. See [window-heartbeat.md](window-heartbeat.md) for selection, lifecycle, diagnostics and limitations.
-- `[Audio]` contains shared encoding defaults. `[SystemAudio]` and `[SystemAudio.N]` describe render-output sources; `[Microphone]` / `[Microphone.N]` describe inputs. New per-application audio belongs in the application's `[Profile.*]` section beside its video/injection route and setting overrides. `[AppAudio.N]` remains readable for existing configs.
+- `[Audio]` is the legacy section spelling of the single default render source (`[SystemAudio]`), and its values also supply the encoding defaults the numbered sources and profile-local audio inherit. `[SystemAudio]` and `[SystemAudio.N]` describe render-output sources; `[Microphone]` / `[Microphone.N]` describe inputs. New per-application audio belongs in the application's `[Profile.*]` section beside its video/injection route and setting overrides. `[AppAudio.N]` remains readable for existing configs.
 - Existing locations remain aliases: `[General]`, `[Scaling]`, `[Screenshot]`, `[pseudo-overlay]`, `[Audio]` source keys, `[Audio.N]`, DLSS keys in `[Graphics]`, and `copy_queue_priority` in `[Performance]`. The new location wins when both are present, including an intentionally empty canonical value.
 - Canonical profiles are named `[Profile.<label>]` sections with no fixed numeric limit; `[Profile.1]` remains valid. `process` selects by complete executable name or Windows image-path suffix, case-insensitively. A selector containing `/` or `\` matches a complete-component suffix (`Modded\game.exe` matches `D:\Games\Modded\game.exe` but not `NotModded\game.exe`); a full drive path matches only that installation. Longer path selectors win over shorter paths and name-only selectors, while name-only remains the fallback. A drive-letter path may be unquoted; quote it when combining it with `process:window:match` syntax. Selector and process identity text is UTF-8/UTF-16 end to end, not active-code-page text. `window_title` can refine the chosen window or stand alone for WGC/DXGI routing. `window_match=exact|contains|contains_or_class` controls only the title match; the last form also checks the window class. Injection and app audio require a process selector.
 - `video_capture=inherit|inject|wgc|dxgi_dup|none` chooses the application's video source and determines normal DLL behavior. `inject` implies full injection for video, the injected overlay, and graphics overrides; it needs no second setting. WGC, DXGI Duplication, and `none` do not normally inject. `inherit` follows `[Capture] capture_method`; global `auto` normally resolves to injected capture. The older `global` and `default` values remain aliases for `inherit`.
 - `dll_injection` is optional and only overrides that normal relationship. `always` also injects for WGC, DXGI Duplication, or a profile with no video so the injected overlay and graphics overrides remain available. `never` blocks injection; if the resolved video source is inject, the profile fails closed to no video route. `when_needed` remains accepted as an explicit spelling of the default source-driven behavior, but fresh examples omit it. A new profile that omits `video_capture` contributes no video target even with `dll_injection=always`; this keeps overlay-only profiles independent from video routing.
+- A profile's `launch=` is the command that starts that game. The loader itself never starts a process; the web UI does, with the command the page sends: `POST /api/v1/commands/target/launch` takes that text as its `command` and performs it through the runtime when the tray is the user and, when the tray is elevated, hands it to the desktop-user agent instead. That agent exists whenever a page session does: `frontend/webui/webui_controller.cpp` starts it with the first page (`frontend/webui/webui_agent_session.{h,cpp}`, the roots from `ce_settings_get_resolved_paths`) and stops it with the session, so an elevated launch performs a real launch as the desk user and answers the pid and the canonical program. A session whose agent refused to start answers `501` with that reason, and a tray that never opened a page has no agent to ask (llm-wiki/webui.md, "The launch route and who performs it"). The line is still data here: the loader validates, expands and launches nothing. The settings snapshot does read it - it publishes the text as that profile's `launch` field (`frontend/webui/webui_settings_api.h`), so a settings page can show and edit it, and that published text is what the page normally sends back as the launch route's command. Reading a setting is where the loader stops, so the snapshot is provenance for the command, never a check on it. It is a property of the profile itself, like `process`: there is no global launch command, so it is read from that one section (`ReadVerbatimIniValueUtf8`, which answers the line text without the quote step below), never inherited, and declared in the schema's `[Profile.*]` family with `kGlobalOnly` - no `profile` flag, so no page offers it as an override. An absent line, an empty value, a value of blanks and a value of one empty quote pair (`launch=""`, the spelling a writer uses to clear a string) all mean "no command", and none of them is a diagnostic: keeping that pair would make a cleared line a command of two quote characters, which a launch refuses with `ERROR_INVALID_PARAMETER`, so the verbatim read answers an empty pair as the empty text while a pair with text between it keeps its quotes. The text is data: nothing validates it as a path, expands it or starts it, and it is never logged because a command line can carry a token. Quotes are where this key diverges from every other one. The ordinary read removes a pair of quotes that encloses the whole value, and its test is only whether the first and last character are the same quote: `launch="C:\Games\game.exe"` would lose the pair, and `launch="C:\Games\game.exe" -novid` would keep it by accident of its last character. A command line needs the pair, because that is what makes a quoted path one argument, so the launch line is read verbatim and keeps every quote the file spells: the first form reads back as `"C:\Games\game.exe"` where `window_title="My Game"` in the same section reads back as `My Game`. The verbatim read answers the file's own text in every encoding a `config.ini` is saved in: a UTF-16 file's BOM is detected the way the profile API detects it (`DecodeUtf16Bom`) instead of decoding its code units as active-code-page bytes, so a UTF-16 config keeps its launch line as it keeps every other key. Tests: `tests/test_config_profile_launch.cpp` (loader) and `tests/test_capi_settings_introspect.cpp` (the snapshot field).
 - The older `injection_mode=capture|overlay|none` and `injection=normal|inject|overlay|none` spellings remain compatibility inputs with their exact historical behavior. `dll_injection` wins when both schemas are present. Legacy injection settings can still imply the inherited video route when `video_capture` is absent; legacy `[App.*]` sections still imply capture injection.
 - Fresh configs no longer contain `[Injection] whitelist`, `overlay_whitelist`, or `wgc_window_detection`. The loader still reads them for compatibility and converts profile routes into the same internal runtime lists. A canonical profile removes legacy entries for the same process/window before its route is added, including a `none` route. Overlapping profiles are diagnosed and the later profile wins; a canonical profile wins over an overlapping legacy `[App.*]` section.
 - The profile reference explains the source-driven default before the optional DLL override. Three commented examples cover DXGI Duplication plus DesktopOverlay/app audio with an optional `never` safety lock, injected video without a redundant DLL setting, and DXGI Duplication with `always` for the injected overlay/graphics overrides. They use distinct executable names and do not create active default profiles.
+
+## The settings schema (2026-12-05)
+
+`common/config/config_schema.h` is the one semantic description of every key the loader reads: one `SchemaEntry` per
+`(section, key)` with the storage type, the text `config.ini` holds when the key is absent, an optional numeric window,
+the closed set of values an enum accepts, the legacy spellings the loader still reads, the key a row only applies
+under, and the flags a consumer owes. Six area builders fill it - `config_schema_{capture,output,overlay,tweaks,audio,
+app}.cpp`, one area per file so no unit reaches the 800-line ceiling - and `config_schema.cpp` merges them: sort by
+`(section, key)` compared the way a loader compares names (case-insensitively, one ASCII byte at a time), then drop a
+repeated pair. That duplicate is why the drift suite counts declarations before the merge: after it, one of the two
+descriptions would silently never apply. `FindSchemaEntry` answers one lookup, `IsSchemaSectionPattern` answers "is this
+a family" (below), and `DescribeSchemaJson` is the single writer behind `ce_settings_describe`, so the C API and the
+tests that exercise its buffer contract read one rendering.
+
+The eight types are `bool`, `int`, `float_text`, `string`, `enum`, `path`, `hotkey` and `list`. `values` is reserved for
+a vocabulary the product closes - one the config layer validates, or one it documents exhaustively (the container
+names, the rate-control modes); an encoder name, an option list, an arbitrary `WxH` resolution or a vendor-SDK knob
+whose accepted values move with the driver stays `string` and offers no choices. Every `default_text` is the text
+`config_defaults.h` holds and the loaders normalize to, and a key whose default is derived from another key or from its
+own section number carries none (`[SystemAudio.N] track`, a profile's `audio_track`).
+
+What the schema deliberately does not say is wording, grouping, order or widgets. Placement is
+`frontend/webui/assets/layout/settings_layout.json` - the pages, their rows and a `hidden` array with a reason per
+unplaced key - so a page tweak never touches `cengine.dll` and `ce_settings_describe` never becomes a layout contract.
+The two halves meet in `tests/test_webui_settings_layout.cpp`, described in [webui.md](webui.md).
+
+### The loader stays authoritative
+
+The schema describes; the loader decides. A key exists because some load path reads it, and the value an absent key
+resolves to is what that path produces, so the schema is never the place to correct behaviour: the fix is the loader or
+the expectation. Two failures follow, and they are different problems:
+
+- a key a load reads that the schema does not describe is a setting no page can render and no export can validate. It
+  is invisible rather than wrong, which is why finding it takes a generated document and not a review of the schema.
+- a schema entry no load path reads is a promise to nobody: the page would draw a row whose value nothing consults.
+
+`MergeAndSort` enforces neither direction beyond dropping a duplicate; the contract lives in
+`tests/test_config_schema_completeness.cpp`, which compares the schema against real loads
+(`LoadConfigFromDocument` plus the whole loaded `AppConfig`, rendered by `tests/test_config_schema_values.h`) instead of
+against a second list of key names. A second list would only have to agree with itself.
+
+### What the drift suite asserts
+
+Five requirements, realised as nine cases in two fixtures (`ConfigSchemaCompleteness`, `ConfigSchemaData`). Each failure
+names a drift, not a test.
+
+1. Completeness in both directions (`ConfigSchemaCompleteness`). `EveryKeyALoadLooksAtIsInTheSchema` loads the shipped
+   template twice - as it ships and with every commented example uncommented - for three process contexts (`""`,
+   `game.exe`, `My Game`) and requires every `(section, key)` pair the load noted to resolve to an entry, plus more
+   than 150 noted pairs so a load that stopped reading cannot pass as coverage. `EveryEntryIsReadBySomeLoadPath`
+   generates the document from the schema itself: every key, every alias in the section the loader reads that alias
+   from, the enabling key of each gated group, and one profile per `[Profile.*]` key, because several of them answer
+   only when a sibling is absent (`dll_injection` before `injection_mode` before `injection`). Every entry has to be
+   noted. A failure is a key one side knows and the other does not.
+2. `EveryDefaultIsWhatAnAbsentKeyResolvesTo` loads two documents that differ only by one line writing the entry's own
+   default back, and requires the loaded configuration and the diagnostics to stay identical. A failure means a page
+   that writes the default back changes behaviour, or that the documented default is reported as a problem: either way
+   the row lies about the file.
+3. The entry's own data (`ConfigSchemaData`). `NoKeyIsDeclaredTwice` counts declarations before the merge.
+   `DefaultsFitTheirTypeAndBounds` requires a non-empty name on both halves, an enum default that is one of its values,
+   values only on an enum, numeric bounds that are numbers in order, and a numeric default inside them.
+   `BoundsAgreeWithTheLoader` loads each bounded key at its minimum, at its maximum and one whole step outside each,
+   and requires the bound itself to resolve as written and the value outside to end where an absent key ends or at the
+   declared bound itself; a bound no reader can observe has to be listed in `kUnprobeableBounds` with its reason, and
+   that table is cross-checked (the key must exist, carry a bound and have no reader) so it cannot silence a new one.
+   `DependenciesNameAnExistingKey` requires `depends_on` to name a declared key with at least one value.
+4. `TheShippedTemplateAgreesWithTheSchema` walks the shipped template, active and commented key lines alike, and
+   requires every pair to be known and every active value to equal the schema default - unless the pair is listed in
+   `kFreshProfileChoices` with the reason a user reads on a fresh install (17 entries: the Videos and Documents output
+   folders, 125 Mbps with 200 Mbps peaks, limited range, 1080p downscale with the best filter, the CTRL+9/CTRL+8/CTRL+0/
+   CTRL+Minus binds, the 20 px warning-only desktop indicator, and 60 fps with a doubled capture-sync multiplier). A
+   profile example is exempt, because it demonstrates use and never states a default.
+5. `EveryValueReaderNamesASchemaKey` requires each value reader of `tests/test_config_schema_values.h` to name a
+   declared key, so a reader for a key that moved cannot quietly stop comparing anything.
+
+The suite also refuses to pass on an empty schema: at least 300 defaults, 300 value readers, 40 numeric bounds, 250
+template lines and 150 active template values have to be compared. Two consequences are worth knowing before touching
+either side. A numeric bound is where the loader stops accepting the value, so the two cannot drift apart without the
+test naming which one moved. And a deliberate fresh-profile divergence has to be recorded in `kFreshProfileChoices`
+knowingly; changing the template alone fails the check, which is the point - the parser fallback and the fresh-install
+profile may differ, but only on purpose.
+
+State at 2026-12-05, so the next reader is not surprised by red output: five cases fail and are recorded in the merge
+commit `5da36107` instead of being papered over. Three are in this suite - item 1 fails in both directions (legacy
+`[General]` aliases the schema does not declare; the reverse direction counts an alias as unread) and
+`[Injection] startup_creator_hosts` states a default an absent key does not resolve to - and two are in the
+introspection suite (the per-profile snapshot and the import preview's warning severity). Each is drift to fix;
+loosening an assertion to reach green would remove the only thing that keeps the two halves equal.
+
+### The flags
+
+Six bits, and each names what a consumer owes rather than what the loader does. `ce_settings_describe` publishes them as
+the strings a page reads.
+
+- `profile` (`kProfileOverridable`, the builders' default) - the loader honours an override in `[Profile.<name>]`,
+  written as `Section.key` or as the bare key. One flagged key takes the qualified form only: the loader reads
+  `[WindowHeartbeat] enabled` inside a profile as `WindowHeartbeat.enabled` (`common/config/config_load.cpp`), so a
+  bare `enabled=` there changes the heartbeat not at all - the flag says the key may be overridden in a profile, not
+  that both spellings reach it. `kGlobalOnly` (0) marks the exceptions: the line-oriented compatibility lists, whose
+  entries are lines of their own, and the `[Profile.*]` family's own keys, which have no global counterpart.
+  `ce_settings_snapshot` carries in a profile's `effective` map only what that profile itself overrides, so a key
+  absent from it is one the global answer applies to.
+- `anticheat` (`kAntiCheatSensitive`) - the key changes what is hooked or injected, so a consumer warns before it
+  applies one. Today: the `[Injection]` compatibility lists, the `[ThirdParty]` DLL paths and custom list, the `[DLSS]`
+  runtime path overrides with `streamline_upgrade`, and in a profile the `process` selector, `dll_injection`,
+  `injection_mode`, `injection` and `video_capture`.
+- `secret` (`kSecret`) - never exported and never logged. Today `[Streaming] url`, `server` and `stream_key`: `url`
+  holds the key whenever a file states the ingest destination in full, `server` is a private endpoint, and joined they
+  are the credential. What honours it today is the log path, not the schema: the loader writes
+  `[LiveStream] ... endpoint=<redacted>`, and every libav* message is filtered through
+  `ce::privacy::RedactStreamEndpointsForLog`, which keeps scheme and host and replaces everything from the first path
+  separator. What does not exist yet is an export: `ce_settings_snapshot` returns the stored text as the file holds it,
+  and the settings page indexes `flags` per row without acting on them. An export, a diff report or a log line added
+  later has to consult this bit before it writes a secret out.
+- `live` (`kAppliesLive`) - a reload applies it to something that keeps running: the overlay, the desktop indicator, the
+  limiter, the graphics/DLSS/UE5 publication, the sensor service, logging.
+- `app_restart` (`kRequiresAppRestart`) - read when the tray process starts again: `[UI] open_on_launch`,
+  `[Runtime] isolated_helpers`.
+- `game_restart` (`kRequiresGameRestart`) - read by the next hooked process: the `[ThirdParty]` DLL paths and custom
+  list, and the `[DLSS]` runtime path overrides with `streamline_upgrade`.
+- A key with neither timing bit takes effect at its next use - the next recording, the next capture start - which is
+  also why most keys carry neither.
+
+### The families a page cannot name
+
+Four section families are expanded by the loader, and the schema names the family once instead of every member:
+`[Profile.<name>]` (with the legacy `[App.<name>]`), `[SystemAudio.N]` (with the legacy `[Audio.N]`), `[Microphone.N]`
+and the compatibility `[AppAudio.N]`. The family is spelled with an asterisk in place of the member
+(`"SystemAudio.*"`, `"Profile.*"`), and `IsSchemaSectionPattern` is the one place that says which spellings are a
+family. It answers true for both shapes one has: the name the schema declares, and a real member section. A named
+family takes the file's own label, so `[Profile.hots]` and the legacy `[App.hots]` are members; a numbered one takes
+digits only, so `[SystemAudio.3]`, `[Microphone.1]`, the legacy `[Audio.2]` and the compatibility `[AppAudio.7]` are.
+`[Profile]` alone, `SystemAudioX.1` and `Microphone.foo` are none of them.
+
+A family is not a key a page can name. The number is the file's and the loader expands it itself - 1 through 8 for the
+three numbered families (`kMaxAudioSections`), while named profiles are not capped - so a member's default is derived
+rather than stated (`[SystemAudio.N] track` is N+10, `[Microphone.N]` N+20, `[AppAudio.N]` N+2, and a profile's
+`audio_track` follows its position), and no single text would be true for the family. The layout cannot place a member
+either: its key grammar is one dot (`IsSettingsKey` in `frontend/webui/webui_layout.cpp`),
+`tests/test_webui_settings_layout.cpp` skips exactly the sections `IsSchemaSectionPattern` names, and the base
+section carries the rows - the Audio page's `sources` tab edits `[SystemAudio]` and `[Microphone]`, while a numbered
+source stays something a person writes in `config.ini`. Its keys still reach the page through the snapshot's `values`,
+under the spelling the file uses, and a diagnostic about one is reported against that spelling.
+
+`[Audio]` is the legacy section spelling of the single `[SystemAudio]` source, key for key: each of those nine entries
+carries the alias `Audio.<key>` (`Audio.enabled`, `Audio.codec`, `Audio.capture_latency_ms`, ...), and the canonical
+spelling wins when both are present. `[Audio.N]` is the same setting's legacy spelling for the numbered sources: the
+loader pairs the two sections in every `GetStrCompat` call and `IsSchemaSectionPattern` answers true for both spellings
+of the family, so the schema declares one family rather than two. Both stay readable because existing files hold them.
+A fresh file carries an active `[Audio]` and an active `[SystemAudio]`: `[Audio]` holds the shared encoding defaults
+(`codec`, `bitrate`, `sample_rate`, `bit_depth`, `downmix`) that every numbered source and every profile-local source
+inherits, `[SystemAudio]` holds only `enabled`, `device` and `track`, and the note under it says the numbered
+sections' encoding settings come from `[Audio]`. No `[Audio.N]` is written: a fresh numbered source is
+`[SystemAudio.N]`.
+
+## The settings introspection API (API 2.3, 2026-12-05)
+
+Five writers in `include/cengine/cengine.h` (API 2.3), implemented by `runtime/api/settings_introspect.cpp` over
+`runtime/core/settings_introspection.cpp`. They exist so a client can render and diff the settings without a second
+parser and without reading the file itself. `ce_settings_describe` needs no runtime; `ce_settings_snapshot` and
+`ce_settings_parse_import` need a live one, `ce_settings_get_resolved_paths` reads it, and
+`ce_settings_remove_section` resolves the runtime its open edit belongs to. A destroyed handle answers
+`CE_E_INVALID_ARGUMENT` instead of being read.
+
+- One buffer contract, implemented by one function (`WriteJsonDocument`): a NULL `json` only queries `*needed` and
+  answers `CE_OK`; a buffer smaller than the document writes nothing and answers `CE_E_BUFFER_TOO_SMALL`; `*needed` is
+  set whenever it is non-NULL and counts the terminating NUL. A caller therefore asks once for the size and once for
+  the document, and a document that grew in between answers with a new size instead of a truncated body. It is the same
+  contract `ce_settings_get` documents.
+- `ce_settings_describe` writes the schema array: `{"section","key","type","default"}` plus whichever of `min`, `max`,
+  `values`, `aliases`, `flags` and `depends_on` apply. `type` is one of the eight names above, `flags` are the six
+  names above, and `default` is the text `config.ini` holds.
+- `ce_settings_snapshot` reads one published state, so the profiles, the keys and the revision of one document belong to
+  one revision. `values` holds what the file stores, addressed as `"Section.key"`; `profiles` holds what the loader
+  resolved per `[Profile.*]` (`selectors`, `injection` as `safe|injected`, the section's qualified `overrides`, and
+  `launch`: the command the profile's own `launch=` line names, the empty text when it names none, or the line's stored
+  text when the loader made no profile of the section). `effective` has one map per scope, and `origin` always
+  names the layer the text came from:
+  - `effective.global` carries every key the schema knows with `origin` `default` (the file stores nothing, the text is
+    the schema's) or `global` (the file stores it); a stored key the schema does not declare is carried too, as
+    `global`.
+  - A profile's map is that profile's own answer, never the file resolved for it: it carries the section's own
+    qualified overrides as `origin` `profile`, and nothing else - no global text and no seeded defaults. Layering the
+    global value there would repeat an answer that lives in `effective.global` once and would make the document grow
+    with profiles times file size.
+  - A key absent from a profile's map is one that profile does not resolve itself, and there the global answer applies:
+    the entry `effective.global` gives for that key, with its own origin. `frontend/webui/assets/js/store.js` is the
+    consumer: it reads the current scope's map for a row's value and origin and, for a key that map does not carry,
+    treats the row as inherited rather than owned by the scope (`inherited`). `rows.js` labels such a row from
+    `inheritedFrom`, which reports `global` only for an `origin` of `global` inside that scope's map.
+  - A key absent from `values` is not in the file and takes its default; that absence is the answer too.
+- `ce_settings_parse_import` takes INI and writes the same document with the pasted text in `values` plus
+  `diagnostics`. It validates through the production loader with the promotion a commit applies, so a preview never
+  promises a write the commit would refuse, and it writes nothing.
+- `ce_settings_remove_section` works on an open edit instead, and refuses a section that holds a multi-line list key
+  (`CE_E_SETTINGS`, the diagnostic naming that key), because the list's continuation lines are not one value and a
+  queued removal could never commit.
+- `ce_settings_get_resolved_paths` returns the settings file and the folders the settings resolve to in a
+  `struct_size`-prefixed struct, filling a field only when the caller's extent covers it and cutting text on a UTF-8
+  boundary when it does not fit (a `struct_size` that does not even reach `config_path` is `CE_E_INVALID_ARGUMENT`).
+  A folder the settings leave empty stays `""` and the runtime then uses its own default; `replay_dir` inherits
+  `output_dir` when empty, and `session_log_dir` is `<the config.ini folder>\logs`.
+
+`cengine.dll` contains no JSON parser: these writers write, the import preview alone reads, and it reads INI. The HTTP
+side - paths, bodies, body and name limits, the `revision` the schema and snapshot routes report, the `409 conflict` an
+apply answers for a stale base revision - is `frontend/webui/webui_settings_api.h`, the one header the routes and the
+page agree on. The page half is [webui.md](webui.md).
+
+## The [UI] keys (2026-12-05)
+
+`[UI] open_on_launch`, `show_config_keys` and `first_run_done` are the desktop window's own settings, loaded into
+`UiConfig` (`common/config/config.h`, `common/config/config_load_misc.cpp`). The section is optional and all three keys
+are declared to the unknown-key pass, so a shipped `[UI]` line never warns; a value the loader cannot read falls back to
+that key's default and warns with the value and the accepted spellings (`tests/test_config_ui_section.cpp`).
+
+- `open_on_launch` (default true, `profile|app_restart`) is read through the settings API after the runtime reports
+  READY and never from the file. The frontend must not grow an INI reader of its own: the runtime already owns the
+  file, its encoding and its defaults, so `frontend/app/frontend_main.cpp` asks
+  `ce_settings_get(runtime, "UI", "open_on_launch", ...)`, takes `CE_E_NOT_FOUND` as "keep the caller's default"
+  (true), logs `[WebUI] Could not read UI.open_on_launch; using the default` for any other failure, and accepts exactly
+  the boolean spellings the loader accepts, so an unrecognised value keeps the default in both. Deciding after READY
+  also keeps it off the startup path: no second copy of the file, no second parse, and no way for the app and its own
+  settings page to disagree about one line. `--ui` opens the page whatever the key says; `--silent` and `--autostart`
+  never do; a line with a job of its own (`--launch`, `--auto-record=`, `--config=`, a helper token, `--list-monitors`,
+  `--license`, `--restart-from-pid=`) never opens it either (`frontend/app/command_line.h`).
+- `show_config_keys` (default false) is what the template promises as "true also lists the config.ini section and key
+  of every setting in the window". It is placed on the Settings page's appearance tab as an expert toggle ("Show
+  settings file names") and reaches `AppConfig`, but no view reads it yet, so the page shows the layout's own words and
+  the promise is a setting nobody has implemented - not a broken one.
+- `first_run_done` (default false) is a marker CaptureEngine writes itself once the one-time first-run page has been
+  shown, which is exactly why it is one of the layout's `hidden` keys. The first-run wizard writes it through the
+  settings API, for the global settings, when it is finished or skipped ([webui.md](webui.md)); a row for it would ask a
+  person to set a marker by hand.
+- `open_on_launch` also carries `profile`, because a `[Profile.*]` section may write it; the window reads the global
+  key, because it decides once, before any game is known.
 
 ## Important user-facing semantics
 
 - `capture_method` selects the global video acquisition policy, not whether a process is injected. A profile can therefore request WGC/DXGI video with `dll_injection=always` for the injected overlay and graphics overrides; hook-side video publication stays disabled while the screen-grab backend is active.
 - `[Capture] monitor=auto|primary|window|cursor|id:<stable-id>` selects the physical display for monitor-scope WGC/DXGI capture. `auto` resolves the known target window first, then an eligible foreground window, then the Windows primary display. `window` requires a matched target window; `cursor` is resolved once when recording starts. `CaptureEngine.exe --list-monitors` prints copyable DisplayConfig-backed IDs. A profile may use bare `monitor=` or `Capture.monitor=`. Explicit selectors fail closed if unavailable and never redirect capture to another display; DXGI may still fall back to WGC for the same resolved monitor. One recording has one monitor source; arbitrary multi-monitor compositing is not implemented.
 - `[Capture] black_when_no_fullscreen_focus=false` is an opt-in, best-effort WGC/DXGI privacy mask and supports `Capture.black_when_no_fullscreen_focus=true` in a profile. Window capture reveals only when that exact root window is foreground and fullscreen-like; monitor capture reveals only when the foreground fullscreen-like window occupies the selected monitor. Missing, changing, or ambiguous state produces opaque black, including cursor and overlays. Audio capture, timestamps, CFR/VFR scheduling, synchronization, and finalization continue. Windows can briefly misreport focus or bounds, so this is not a guaranteed privacy/redaction boundary and can mask or reveal incorrectly. The check uses documented passive window-state APIs and does not inspect or interact with the captured process. For anti-cheat-sensitive use, the profile must still select WGC/DXGI and set `dll_injection=never`; the mask itself does not make an injected profile safe or claim universal anti-cheat approval.
-- Use qualified keys such as `Video.encoder` or `Graphics.vsync_mode` in `[Profile.*]`. Profile-local app audio uses the unambiguous `audio_enabled`, `audio_track`, `audio_codec`, `audio_bitrate`, `audio_sample_rate`, `audio_bit_depth`, `audio_downmix`, and `audio_capture_latency_ms` keys. Named profiles and their app-audio sources are not capped at eight. A numeric profile with `audio_enabled` still shadows the same-numbered legacy `[AppAudio.N]`.
+- Use qualified keys such as `Video.encoder` or `Graphics.vsync_mode` in `[Profile.*]`. Profile-local app audio uses the unambiguous `audio_enabled`, `audio_track`, `audio_codec`, `audio_bitrate`, `audio_sample_rate`, `audio_bit_depth`, `audio_downmix`, and `audio_capture_latency_ms` keys. Named profiles and the profile-local audio sources they carry are not capped at eight; the legacy numbered families are (`[SystemAudio.N]`, `[Microphone.N]` and `[AppAudio.N]` stop at 8, `kMaxAudioSections`). A numeric profile with `audio_enabled` still shadows the same-numbered legacy `[AppAudio.N]`.
 - Profile override resolution (`ConfigReader::GetStr`, `config_load_internal.h`): `Section.key` first, then the bare `key`, then the global value. A bare key therefore answers for every section that reads that name; kept for old configs (2026-10-26 decision: compatibility over rejecting them). About 250 keys are unique, so bare and qualified are equivalent there; about 23 template keys are shared (`enabled` x9, `preset`/`qp`/`lookahead` x3, `fps`, `bitrate`, `device`, `track`, `display_gamma`, `hdr_paper_white`, ...), and the loader also counts numbered sections: a bare `enabled=true` reaches 32 sections (streaming, face camera, microphone, every `[SystemAudio.N]`/`[Microphone.N]`/`[AppAudio.N]`). `ReportBareOverrideFanOut` (`config_load.cpp`) reports each bare key that answered more than one section once per load with a matched profile: one ChangeGate-limited `Config: [Profile.X] N bare key(s) change several sections: ...` warning plus one `kNotice` diagnostic per key; a key that `Section.key` already took for one section only counts the sections it still reached. Tests: `tests/test_config_profile_bare_keys.cpp`; the uncommented template examples must raise none (`test_config_unknown_keys.cpp`).
 - Overlap left as is: the profile field `audio_capture_latency_ms` (per-app audio) is also the bare spelling of `[AudioSync] audio_capture_latency_ms`, so in that game's recordings the profile value becomes the shared render-endpoint latency (and a positive one skips autodetect). That matches the one-latency-per-endpoint model in `AudioConfig` (`config.h`); not changed without A/V evidence.
 - The fresh profile example block also shows per-application `ThirdParty.reshade_dll_path` / `ThirdParty.optiscaler_dll_path` / `ThirdParty.specialk_dll_path` / `ThirdParty.custom_dll_paths` overrides, handled by the same `ConfigReader::GetStr` override fallback. An empty profile value inherits the global `[ThirdParty]` path; `ThirdParty.custom_dll_paths=off` clears a global custom DLL list for that profile. List reading preserves quotes from section entries and trims whitespace only, so a single quoted comma-containing path stays one item (global, alias and profile regressions, 2026-10-12).
@@ -254,7 +514,7 @@ An existing `config.ini` is never merged or replaced automatically. Active value
 
 - Windows INI lookup is case-insensitive. The manual compatibility parser also accepts either case for `[Injection]`, `[DesktopOverlay]`, and legacy `[pseudo-overlay]`; multiline key spellings and semicolon comments should still follow the old syntax when maintaining an existing file.
 - Resource parity is proven in the native config suite. Any new build path that links `common/config/config.cpp` and can create a config must also provide the resource or explicitly establish that creation is not its responsibility.
-- Config annotations are a broad surface and can drift as behavior changes. When changing capture, audio, graphics, overlay, output, or performance behavior, check this page and the authoritative template rather than updating parser comments alone.
+- Config annotations are a broad surface and can drift as behavior changes. When changing capture, audio, graphics, overlay, output, or performance behavior, check this page, the authoritative template and the schema entry - the schema's default and bounds are what the settings page offers - and run the drift suite above rather than updating parser comments alone.
 - Title-only profiles can route WGC/DXGI video, but arbitrary per-app setting overrides (including `DesktopOverlay.*`) require `process`, matching the general profile override contract.
 
 ## Verification

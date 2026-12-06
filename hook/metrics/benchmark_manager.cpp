@@ -9,9 +9,35 @@
 #include <sstream>
 
 #include "benchmark_html_report.h"
+#include "hook/fg/fg_detection.h"
 #include "hook/runtime/hook_common.h"
 #include "common/logging/logging.h"
 #include "perf_logger.h"
+
+#ifndef VK_LAYER_CE_OVERLAY
+// The Vulkan layer has no HookContext, so it must not see this header at all; the layer's own
+// answer to "which API is this" is the build. Same reason hook_common.h guards g_pSharedMem.
+#include "hook/runtime/hook_context.h"
+#endif
+
+namespace {
+
+// Which API the benchmarked process presents through. Only the D3D hooks publish one on the
+// context, and an API nobody published is reported as unknown rather than guessed: a wrong API
+// in a report outlives the run it describes and sends an extractor looking at the wrong backend.
+std::string CurrentGraphicsApiName() {
+#ifdef VK_LAYER_CE_OVERLAY
+    return "Vulkan";
+#else
+    const ce::HookContext* context = ce::GetHookContext();
+    if (context && context->activeAPI != ce::ActiveGraphicsAPI::None) {
+        return ce::GraphicsAPIName(context->activeAPI);
+    }
+    return "Unknown";
+#endif
+}
+
+}  // namespace
 
 BenchmarkManager::BenchmarkManager() {
     wchar_t exePath[MAX_PATH] = {};
@@ -95,6 +121,8 @@ void BenchmarkManager::StartRecording() {
     m_runningPresStats = {};
     m_runningDispStats = {};
     m_lastRunningStatsUpdateQpcUs = 0;
+    m_lastPresentedWidth = 0;
+    m_lastPresentedHeight = 0;
     HookLogImportant("[Benchmark] Recording started (duration=%u s)", m_config.durationSeconds);
 }
 
@@ -155,6 +183,21 @@ void BenchmarkManager::StopRecordingAndPublish() {
         m_results.ramTotalGb = m_records.back().ramTotalGb;
         m_results.vramTotalGb = m_records.back().vramTotalGb;
     }
+
+    // Run identity for the report's machine-readable header. The frame generation figures come
+    // from the process's own detector, which the Vulkan layer maintains as well, so a report says
+    // the same thing whichever presenter produced it.
+    m_results.graphicsApi = CurrentGraphicsApiName();
+    const FGCompatibility::FGType frameGenerationType = g_FGCompat.GetActiveFGType();
+    m_results.frameGenerationKind = g_FGCompat.GetFGTypeName(frameGenerationType);
+    const int frameGenerationMultiplier = g_FGCompat.GetFGMultiplier();
+    // A multiplier below two means nothing was generated during this run, whatever a runtime has
+    // configured: a factor of one is what the timestamps say, and the report must not claim
+    // generated frames the run never contained.
+    const bool generating = frameGenerationMultiplier >= 2;
+    m_results.frameGenerationFactor = generating ? static_cast<uint32_t>(frameGenerationMultiplier) : 1u;
+    m_results.frameWidth = m_lastPresentedWidth;
+    m_results.frameHeight = m_lastPresentedHeight;
 
     m_results.records = std::move(m_records);
 
@@ -236,7 +279,8 @@ BenchmarkStats BenchmarkManager::GetRunningStats(bool displayCadence) const {
 }
 
 void BenchmarkManager::OnFrame(int64_t currentQpcUs, float presentationFrameTimeMs, float displayFrameTimeMs,
-                              const SystemMetrics& sysMetrics, SharedMemoryLayout* sharedMem) {
+                              const SystemMetrics& sysMetrics, SharedMemoryLayout* sharedMem, uint32_t presentedWidth,
+                              uint32_t presentedHeight) {
     std::lock_guard<std::mutex> lock(m_mutex);
 
     // Synchronize toggle trigger from shared memory
@@ -282,6 +326,14 @@ void BenchmarkManager::OnFrame(int64_t currentQpcUs, float presentationFrameTime
 
     if (m_state != BenchmarkState::Recording) {
         return;
+    }
+
+    // The presented extent describes the run, not a frame, so one value is kept rather than a
+    // column the report would have to summarise. A presenter that cannot state it leaves the
+    // previous one standing; a run that never saw one reports nothing instead of a guess.
+    if (presentedWidth > 0 && presentedHeight > 0) {
+        m_lastPresentedWidth = presentedWidth;
+        m_lastPresentedHeight = presentedHeight;
     }
 
     // Benchmark frame recording

@@ -17,6 +17,11 @@ FUZZ_TARGET_CORPUS = {
     # The web UI's two parsers: the JSON reader (request bodies, prefs, agent frames) and the HTTP request parser.
     "fuzz_webui_json.cpp": "webui_json",
     "fuzz_webui_http.cpp": "webui_http",
+    # The desktop-user agent's frame codec: the bytes the tray and the agent exchange over their pipe.
+    "fuzz_webui_agent_protocol.cpp": "webui_agent_protocol",
+    # The game-manifest parsers the discovery agent calls: Steam's VDF, Epic's .item JSON, the launcher XML subset and
+    # Battle.net's product.db. One corpus, because the harness drives all four with the same bytes.
+    "fuzz_game_manifests.cpp": "game_manifests",
 }
 
 # A harness that targets a frontend unit links that unit itself: the common/ tree it gets by default is the
@@ -24,6 +29,16 @@ FUZZ_TARGET_CORPUS = {
 FUZZ_TARGET_EXTRA_SOURCES = {
     "fuzz_webui_json": ("frontend/webui/webui_json_read.cpp", "frontend/webui/webui_json_write.cpp"),
     "fuzz_webui_http": ("frontend/webui/webui_http_parse.cpp", "frontend/webui/webui_http_response.cpp"),
+    # The codec is one translation unit with no Win32 dependency, so the harness links exactly it and nothing else.
+    "fuzz_webui_agent_protocol": ("frontend/agent/agent_protocol.cpp",),
+    # The Epic manifest reader reuses the web UI's JSON reader, so that source comes along with the four parsers.
+    "fuzz_game_manifests": (
+        "frontend/agent/discovery_vdf.cpp",
+        "frontend/agent/discovery_epic.cpp",
+        "frontend/agent/discovery_xml.cpp",
+        "frontend/agent/discovery_battlenet.cpp",
+        "frontend/webui/webui_json_read.cpp",
+    ),
 }
 
 # libFuzzer instrumentation must be requested manually: the clang driver rejects

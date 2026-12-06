@@ -15,8 +15,11 @@ safe are enforced here, on the files themselves, on every gate:
 
 from __future__ import annotations
 
+import json
 import os
 import re
+import shutil
+import subprocess
 import sys
 import unittest
 
@@ -83,6 +86,259 @@ def read(path: str) -> str:
 
 def relative(path: str) -> str:
     return os.path.relpath(path, ASSETS).replace("\\", "/")
+
+
+NODE = shutil.which("node")
+
+# The rules the export and import modules enforce, run rather than read. They are plain browser scripts, so the harness
+# builds the page environment they expect (window, a stump of the API, the schema and the snapshot the runtime would
+# answer with), loads them under node and asserts what comes out: a profile's secret never reaches a document, a profile
+# is written into its own section, an INI value survives the reader the runtime imports with, a profile scope shows the
+# value it inherits, and discarding a preview takes back exactly what the import wrote. readValue mirrors ParseLine and
+# LookupIniValueWide in common/config/config_ini_reader.cpp. Skipped when node is not on PATH.
+BACKUP_HARNESS = r"""
+const fs = require('node:fs');
+const vm = require('node:vm');
+const path = require('node:path');
+
+const SCHEMA = {
+    revision: 5,
+    schema: [
+        { section: 'Video', key: 'fps', type: 'int', default: '30', flags: ['profile'] },
+        { section: 'Video', key: 'encoder', type: 'enum', default: 'h264', values: ['h264', 'av1'], flags: ['profile'] },
+        { section: 'Video', key: 'crf', type: 'int', default: '18', flags: ['profile'] },
+        { section: 'Streaming', key: 'stream_key', type: 'string', default: '', flags: ['profile', 'secret'] },
+        { section: 'Profile.*', key: 'process', type: 'string', default: '', flags: ['global_only'] }
+    ]
+};
+
+const SNAPSHOT = {
+    revision: 5,
+    values: {
+        'Video.fps': '120',
+        'Profile.hots.process': 'game.exe',
+        'Profile.hots.Video.encoder': 'av1',
+        'Profile.hots.Streaming.stream_key': 'sk-live-1234'
+    },
+    profiles: [{ name: 'hots', selectors: ['game.exe'], launch: '', injection: 'safe',
+                 overrides: { 'Video.encoder': 'av1', 'Streaming.stream_key': 'sk-live-1234' } }],
+    effective: {
+        global: {
+            'Video.fps': { value: '120', origin: 'global' },
+            'Video.encoder': { value: 'h264', origin: 'default' },
+            'Video.crf': { value: '18', origin: 'default' },
+            'Streaming.stream_key': { value: '', origin: 'default' }
+        },
+        hots: {
+            'Video.fps': { value: '30', origin: 'default' },
+            'Video.encoder': { value: 'av1', origin: 'profile' },
+            'Video.crf': { value: '18', origin: 'default' },
+            'Streaming.stream_key': { value: 'sk-live-1234', origin: 'profile' }
+        }
+    }
+};
+
+function fail(message) {
+    throw new Error(message);
+}
+
+function equal(actual, expected, what) {
+    if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+        fail(what + ': expected ' + JSON.stringify(expected) + ', got ' + JSON.stringify(actual));
+    }
+}
+
+function ok(value, what) {
+    if (!value) fail(what + ': expected a truthy value, got ' + String(value));
+}
+
+function page(options) {
+    const settings = options || {};
+    const answers = {
+        layout: { ok: true, data: { pages: [] } },
+        schema: settings.schemaFails ? { ok: false, status: 503, message: 'unavailable' } : { ok: true, data: SCHEMA },
+        snapshot: { ok: true, data: SNAPSHOT },
+        paths: { ok: true, data: { ini: 'C:/captureengine/config.ini' } },
+        preview: { ok: true, data: { revision: 5, values: {}, diagnostics: [] } },
+        apply: { ok: true, data: { revision: 6 } }
+    };
+    const requests = [];
+    function answerOf(route) {
+        if (route === 'layout/settings_layout.json') return answers.layout;
+        if (route === 'api/v1/settings/schema') return answers.schema;
+        if (route === 'api/v1/settings/snapshot') return answers.snapshot;
+        if (route === 'api/v1/settings/paths') return answers.paths;
+        if (route === 'api/v1/settings/import_preview') return answers.preview;
+        if (route === 'api/v1/settings/apply') return answers.apply;
+        return { ok: true, data: {} };
+    }
+    const sandbox = {
+        document: {},
+        navigator: {},
+        console: console,
+        URL: URL,
+        window: null,
+        setTimeout: function () { return 0; },
+        clearTimeout: function () {}
+    };
+    sandbox.window = sandbox;
+    const context = vm.createContext(sandbox);
+    vm.runInContext(fs.readFileSync(path.join(ASSETS, 'js/store.js'), 'utf8'), context, { filename: 'store.js' });
+    context.ce.api = {
+        send: function (method, route, body) {
+            if (route === 'api/v1/settings/apply') requests.push(body);
+            return Promise.resolve(answerOf(route));
+        }
+    };
+    vm.runInContext(fs.readFileSync(path.join(ASSETS, 'js/backup_documents.js'), 'utf8'), context,
+                    { filename: 'backup_documents.js' });
+    return { store: context.ce.store, docs: context.ce.backupDocuments, answers: answers, requests: requests };
+}
+
+// The blank trim and the quote strip of the reader the import route uses, for one value.
+const TAB = String.fromCharCode(9);
+
+function trimBlanks(text) {
+    let begin = 0;
+    let end = text.length;
+    while (begin < end && (text[begin] === ' ' || text[begin] === TAB)) begin += 1;
+    while (end > begin && (text[end - 1] === ' ' || text[end - 1] === TAB)) end -= 1;
+    return text.slice(begin, end);
+}
+
+function readValue(text) {
+    const trimmed = trimBlanks(text);
+    const outer = trimmed.charAt(0);
+    if (trimmed.length >= 2 && (outer === '"' || outer === "'") && trimmed.charAt(trimmed.length - 1) === outer) {
+        return trimmed.slice(1, -1);
+    }
+    return trimmed;
+}
+
+function iniLine(text, key) {
+    const found = text.split(String.fromCharCode(10)).filter(function (line) {
+        return line.indexOf(key + '=') === 0;
+    });
+    return found.length === 1 ? found[0].slice(key.length + 1) : null;
+}
+
+const ASSETS = EMPTY;
+const NL = String.fromCharCode(10);
+const BACKSLASH = String.fromCharCode(92);
+
+async function main() {
+    const one = page({});
+    await one.store.load();
+    equal(one.store.schemaLoaded(), true, 'the schema arrives');
+    equal(one.docs.isSecret('Streaming.stream_key'), true, 'a global secret key is secret');
+    equal(one.docs.isSecret('Profile.hots.Streaming.stream_key'), true, 'a profile override of a secret key is secret');
+    equal(one.docs.isSecret('Profile.hots.process'), false, 'a key of the profile itself is not secret');
+    equal(one.docs.isSecret('Video.fps'), false, 'an ordinary key is not secret');
+
+    const quietJson = one.docs.build('json', false, new Date());
+    ok(quietJson.text.indexOf('sk-live-1234') < 0, 'JSON without secrets holds no secret value');
+    ok(quietJson.text.indexOf('stream_key') < 0, 'JSON without secrets names no secret key');
+    const quietIni = one.docs.build('ini', false, new Date());
+    ok(quietIni.text.indexOf('sk-live-1234') < 0, 'INI without secrets holds no secret value');
+
+    const loudIni = one.docs.build('ini', true, new Date());
+    ok(loudIni.text.indexOf('sk-live-1234') >= 0, 'INI with secrets holds the value');
+    ok(loudIni.text.indexOf('[Profile.hots]') >= 0, 'a profile is written into its own section');
+    equal(iniLine(loudIni.text, 'fps'), '120', 'a global key stays in its own section');
+    equal(iniLine(loudIni.text, 'Video.encoder'), 'av1', 'an override keeps its qualified address');
+    equal(iniLine(loudIni.text, 'process'), 'game.exe', 'a key of the profile itself keeps its bare address');
+
+    equal(one.docs.profileSections('[Profile.hots]' + NL + 'Video.encoder=av1'), ['hots'], 'a profile section names it');
+    equal(one.docs.profileSections('[profile.hots]' + NL + 'Video.encoder=av1'), ['hots'], 'the header is read without case');
+    equal(one.docs.profileSections('[Profile]' + NL + 'hots.Video.encoder=av1'), ['hots'], 'the old header names it in its keys');
+    equal(one.docs.profileSections('[Video]' + NL + 'fps=120'), [], 'a global section is not a profile');
+    equal(one.docs.profileSections(loudIni.text), ['hots'], 'the guard refuses what this page writes');
+    const converted = one.docs.documentText(JSON.stringify({ values: { 'Profile.hots.Video.encoder': 'av1' } }));
+    equal(one.docs.profileSections(converted.text), ['hots'], 'a JSON document with a profile is caught after conversion');
+
+    const values = ['plain', ' padded ', '"D:' + BACKSLASH + 'captures"', "'quoted'", '"', 'a"b', '  "both"  ', '',
+                    'tail ' + TAB];
+    values.forEach(function (value) {
+        const written = one.docs.documentText(JSON.stringify({ values: { 'Video.encoder': value } }));
+        const line = iniLine(written.text, 'encoder');
+        ok(line !== null, 'the value is written as one line: ' + JSON.stringify(value));
+        equal(readValue(line), value, 'the reader returns the value it was given: ' + JSON.stringify(value));
+    });
+
+    const scoped = page({});
+    await scoped.store.load();
+    scoped.store.setScope('hots');
+    equal(scoped.store.value('Video.fps'), '120', 'a profile reads the global value it does not name');
+    equal(scoped.store.origin('Video.fps'), 'global', 'and says where that value comes from');
+    equal(scoped.store.inheritedFrom('Video.fps'), 'global', 'which is the wording the row shows');
+    equal(scoped.store.value('Video.encoder'), 'av1', 'an override of its own wins');
+    equal(scoped.store.origin('Video.encoder'), 'profile', 'and belongs to the profile');
+    equal(scoped.store.value('Video.crf'), '18', 'a key neither scope holds shows the default');
+    equal(scoped.store.origin('Video.crf'), 'default', 'and says so');
+    scoped.store.setScope('global');
+    equal(scoped.store.value('Video.fps'), '120', 'the global scope still reads its own value');
+    equal(scoped.store.inherited('Video.fps'), false, 'nothing is inherited in the global scope');
+
+    const blind = page({ schemaFails: true });
+    await blind.store.load();
+    equal(blind.store.schemaLoaded(), false, 'a schema that did not arrive is not loaded');
+    equal(blind.docs.isSecret('Video.fps'), true, 'no value is called non-secret without the schema');
+    equal(blind.docs.secretKeys().length, 4, 'every stored key counts as secret until the schema arrives');
+    ok(blind.store.loadMessage() !== '', 'the page says why it cannot classify');
+    const blindDocument = blind.docs.build('json', false, new Date());
+    equal(blindDocument.count, 0, 'a document written without the schema holds nothing');
+    ok(blindDocument.text.indexOf('120') < 0, 'and carries no stored value');
+
+    const flow = page({});
+    await flow.store.load();
+    flow.store.set('Video.encoder', 'h264');
+    flow.answers.preview = { ok: true, data: { revision: 5, values: { 'Video.fps': '60' }, diagnostics: [] } };
+    flow.answers.apply = { ok: false, status: 422, data: { diagnostics: [
+        { severity: 'error', key: 'Video.fps', message: 'The value is out of range.' },
+        { severity: 'warning', key: '', message: 'The recording will restart.' },
+        { severity: 'warning', key: 'Video.fps', message: 'Frames are capped.' }
+    ] } };
+    equal((await flow.store.previewImport('[Video]' + NL + 'fps=60')).ok, true, 'the document is previewed');
+    const refused = await flow.store.applyImport();
+    equal(refused.refused, true, 'the commit is refused');
+    equal(refused.count, 1, 'one setting was refused');
+    equal(refused.warnings, 2, 'the warnings are counted apart from it');
+    equal(flow.store.dirtyCount(), 2, 'the refused value stays in the draft');
+    flow.store.discardImport();
+    equal(flow.store.dirtyCount(), 1, 'the discard takes back the imported entry only');
+    equal(flow.store.value('Video.encoder'), 'h264', 'the edit made before the import survives it');
+    equal(flow.store.diff()[0].key, 'Video.encoder', 'and is the only unsaved entry left');
+
+    const clash = page({});
+    await clash.store.load();
+    clash.answers.preview = { ok: true, data: { revision: 5, values: { 'Video.fps': '60' }, diagnostics: [] } };
+    clash.answers.apply = { ok: false, status: 409, data: { revision: 9 } };
+    await clash.store.previewImport('[Video]' + NL + 'fps=60');
+    equal((await clash.store.applyImport()).conflict, true, 'a 409 is the question the apply bar asks');
+    equal(clash.store.conflict().revision, 9, 'the revision the runtime reported is kept');
+    clash.answers.apply = { ok: true, data: { revision: 10 } };
+    equal((await clash.store.applyImport()).ok, true, 'the next press applies');
+    equal(clash.requests[clash.requests.length - 1].base_revision, 9,
+          'over the revision the runtime reported rather than the stale one');
+
+    console.log('all checks passed');
+}
+
+main().then(null, function (error) {
+    console.log('check failed: ' + (error && error.message ? error.message : String(error)));
+    process.exitCode = 1;
+});
+"""
+
+
+class BackupDocumentBehaviourTest(unittest.TestCase):
+    def test_backup_modules_enforce_their_rules(self) -> None:
+        if NODE is None:
+            self.skipTest("node is not on PATH, so the browser modules cannot be run here")
+        script = BACKUP_HARNESS.replace("const ASSETS = EMPTY;", "const ASSETS = " + json.dumps(ASSETS) + ";")
+        result = subprocess.run([NODE, "-e", script], capture_output=True, text=True, timeout=180)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("all checks passed", result.stdout)
 
 
 class WebUiAssetTest(unittest.TestCase):

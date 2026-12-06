@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- EA's installerdata.xml, as the installer writes it: a numeric reference in the name and CDATA for the paths. -->
+<DiPManifest version="3" locale="en_US">
+	<game>
+		<id>194908</id>
+		<name>Mass Effect&#8482; Legendary Edition</name>
+		<installDirectory><![CDATA[D:\Games\Mass Effect Legendary Edition\]]></installDirectory>
+		<launcher>MassEffectLauncher.exe</launcher>
+		<description><![CDATA[Space opera &amp; shooting]]></description>
+	</game>
+	<contentIDs>
+		<contentID>194908</contentID>
+		<contentID>194909</contentID>
+	</contentIDs>
+</DiPManifest>

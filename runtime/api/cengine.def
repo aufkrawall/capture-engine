@@ -12,6 +12,8 @@ EXPORTS
     ce_runtime_shutdown
     ce_runtime_destroy
     ce_runtime_get_status
+    ce_runtime_get_target
+    ce_runtime_get_recent_targets
     ce_recording_start
     ce_recording_stop
     ce_recording_toggle
@@ -20,6 +22,8 @@ EXPORTS
     ce_benchmark_toggle
     ce_screenshot_take
     ce_target_launch
+    ce_hotkey_capture_begin
+    ce_hotkey_capture_cancel
     ce_runtime_next_event
     ce_runtime_release_event
     ce_runtime_event_handle
@@ -31,7 +35,17 @@ EXPORTS
     ce_settings_diagnostic_count
     ce_settings_get_diagnostic
     ce_settings_discard
+    ce_settings_describe
+    ce_settings_snapshot
+    ce_settings_remove_section
+    ce_settings_parse_import
+    ce_settings_get_resolved_paths
     ce_setup_request
     ce_setup_get_status
     ce_enumerate_monitors
+    ce_enumerate_audio_endpoints
+    ce_enumerate_cameras
+    ce_enumerate_encoders
+    ce_overlay_render_preview
+    ce_camera_preview_frame
     ce_role_host_main

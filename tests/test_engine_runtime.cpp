@@ -4,6 +4,7 @@
 #include <gtest/gtest.h>
 
 #include "engine_runtime_harness.h"
+#include "runtime/desktop/hotkey_input_hook.h"
 
 namespace {
 using namespace engine_runtime_test;
@@ -464,5 +465,151 @@ TEST(EngineRuntimeTest, ARecordingStillFinalizingIsCountedInTheStatusUntilShutdo
     runtime->RequestShutdown();
     ASSERT_TRUE(runtime->WaitStopped(kWaitMs));
     EXPECT_EQ(runtime->Status().finalizingCount, 1u);
+}
+
+// The hotkey capture of API 2.3, end to end: the command is armed at admission, the chord arrives from the keyboard
+// hook (driven here through the hook's own seam, because no hook is installed in a unit test), and the engine reports
+// the completion and then the chord. Both events are the two the API promises, and the chord text is the loader's.
+TEST(EngineRuntimeTest, AHotkeyCaptureCompletesWithTheChordTheHookRecorded) {
+    Harness harness;
+    auto runtime = harness.Start();
+    ASSERT_NE(runtime, nullptr);
+    ASSERT_TRUE(WaitFor(*runtime, [](const ce_event_t& e) { return IsRuntimeState(e, CE_RUNTIME_READY); }));
+
+    HotkeyModifierState modifiers;
+    modifiers.ctrl = true;
+    modifiers.shift = true;
+    Command begin;
+    begin.kind = CommandKind::HotkeyCaptureBegin;
+    const Admission admission = runtime->Submit(begin);
+    ASSERT_EQ(admission.status, CE_OK);
+    EXPECT_EQ(runtime->Submit(begin).status, CE_E_BUSY) << "one capture at a time";
+
+    // The keyboard hook observes the chord and publishes it; nothing is formatted there.
+    const HotkeyCaptureKey key =
+        ObserveHotkeyCaptureKey(HotkeyKeyAction::KeyDown, VK_F10, modifiers, GetTickCount64(), false);
+    ASSERT_TRUE(key.consume);
+
+    const auto completed = WaitFor(*runtime, [&](const ce_event_t& e) {
+        return e.type == CE_EVENT_COMMAND_COMPLETED && e.request == admission.request;
+    });
+    ASSERT_TRUE(completed);
+    EXPECT_EQ(completed->status, CE_OK);
+
+    std::string combo;
+    const auto captured = WaitFor(*runtime, [&](const ce_event_t& e) {
+        if (e.type != CE_EVENT_HOTKEY_CAPTURED || e.request != admission.request)
+            return false;
+        combo = e.data.hotkey_captured.combo ? e.data.hotkey_captured.combo : "<null>";
+        return true;
+    });
+    ASSERT_TRUE(captured);
+    EXPECT_EQ(combo, "CTRL+SHIFT+F10");
+    EXPECT_EQ(captured->status, CE_OK);
+
+    // The end was taken, so the next capture is admitted again; it is still running when the runtime stops, and its
+    // begin is owed both events like any other.
+    const Admission second = runtime->Submit(begin);
+    EXPECT_EQ(second.status, CE_OK);
+    EXPECT_EQ(runtime->Submit(begin).status, CE_E_BUSY);
+    runtime->RequestShutdown();
+    ASSERT_TRUE(runtime->WaitStopped(kWaitMs));
+    EXPECT_FALSE(IsHotkeyCaptureArmed());
+}
+
+// A cancel ends the capture with the empty chord the API documents, and its answer says whether one ran.
+TEST(EngineRuntimeTest, AHotkeyCaptureCanceledOrTimedOutReportsAnEmptyChord) {
+    Harness harness;
+    auto runtime = harness.Start();
+    ASSERT_NE(runtime, nullptr);
+    ASSERT_TRUE(WaitFor(*runtime, [](const ce_event_t& e) { return IsRuntimeState(e, CE_RUNTIME_READY); }));
+
+    EXPECT_FALSE(IsHotkeyCaptureArmed());
+    EXPECT_FALSE(CancelHotkeyCapture()) << "nothing was armed";
+
+    Command begin;
+    begin.kind = CommandKind::HotkeyCaptureBegin;
+    const Admission canceled = runtime->Submit(begin);
+    ASSERT_EQ(canceled.status, CE_OK);
+    EXPECT_TRUE(CancelHotkeyCapture());
+    const auto completion = WaitFor(*runtime, [&](const ce_event_t& e) {
+        return e.type == CE_EVENT_COMMAND_COMPLETED && e.request == canceled.request;
+    });
+    ASSERT_TRUE(completion);
+    EXPECT_EQ(completion->status, CE_E_CANCELED);
+    std::string combo = "unread";
+    ASSERT_TRUE(WaitFor(*runtime, [&](const ce_event_t& e) {
+        if (e.type != CE_EVENT_HOTKEY_CAPTURED || e.request != canceled.request)
+            return false;
+        combo = e.data.hotkey_captured.combo ? e.data.hotkey_captured.combo : "<null>";
+        return true;
+    }));
+    EXPECT_EQ(combo, "");
+
+    // A capture nobody ends falls to its deadline; the engine wakes for it rather than waiting for a key.
+    begin.timeoutMs = 1;
+    const Admission timedOut = runtime->Submit(begin);
+    ASSERT_EQ(timedOut.status, CE_OK);
+    const auto expired = WaitFor(*runtime, [&](const ce_event_t& e) {
+        return e.type == CE_EVENT_COMMAND_COMPLETED && e.request == timedOut.request;
+    });
+    ASSERT_TRUE(expired);
+    EXPECT_EQ(expired->status, CE_E_TIMEOUT);
+    combo = "unread";
+    ASSERT_TRUE(WaitFor(*runtime, [&](const ce_event_t& e) {
+        if (e.type != CE_EVENT_HOTKEY_CAPTURED || e.request != timedOut.request)
+            return false;
+        combo = e.data.hotkey_captured.combo ? e.data.hotkey_captured.combo : "<null>";
+        return true;
+    }));
+    EXPECT_EQ(combo, "");
+
+    runtime->RequestShutdown();
+    ASSERT_TRUE(runtime->WaitStopped(kWaitMs));
+}
+
+// A capture still running when the runtime stops is owed both events, so a client waiting for its hotkey field
+// never hangs on a shutdown.
+TEST(EngineRuntimeTest, AHotkeyCaptureRunningAtShutdownStillReportsBothEvents) {
+    Harness harness;
+    auto runtime = harness.Start();
+    ASSERT_NE(runtime, nullptr);
+    ASSERT_TRUE(WaitFor(*runtime, [](const ce_event_t& e) { return IsRuntimeState(e, CE_RUNTIME_READY); }));
+    Command begin;
+    begin.kind = CommandKind::HotkeyCaptureBegin;
+    const Admission admission = runtime->Submit(begin);
+    ASSERT_EQ(admission.status, CE_OK);
+    runtime->RequestShutdown();
+    std::vector<SeenEvent> seen;
+    ASSERT_TRUE(WaitFor(*runtime, [](const ce_event_t& e) { return IsRuntimeState(e, CE_RUNTIME_STOPPED); }, &seen));
+    bool completed = false;
+    bool captured = false;
+    for (const SeenEvent& event : seen) {
+        if (event.request != admission.request)
+            continue;
+        completed = completed || event.type == CE_EVENT_COMMAND_COMPLETED;
+        captured = captured || event.type == CE_EVENT_HOTKEY_CAPTURED;
+    }
+    EXPECT_TRUE(completed);
+    EXPECT_TRUE(captured);
+    EXPECT_FALSE(IsHotkeyCaptureArmed());
+}
+
+// A runtime whose low-level keyboard hook never installed cannot record a key: the begin is refused instead of arming a
+// capture that nothing could ever finish.
+TEST(EngineRuntimeTest, AHotkeyCaptureIsRefusedWithoutAKeyboardHook) {
+    Harness harness;
+    harness.hotkeyHookActive = false;
+    auto runtime = harness.Start();
+    ASSERT_NE(runtime, nullptr);
+    ASSERT_TRUE(WaitFor(*runtime, [](const ce_event_t& e) { return IsRuntimeState(e, CE_RUNTIME_READY); }));
+    Command begin;
+    begin.kind = CommandKind::HotkeyCaptureBegin;
+    const Admission refused = runtime->Submit(begin);
+    EXPECT_EQ(refused.status, CE_E_UNSUPPORTED);
+    EXPECT_EQ(refused.request, 0u) << "a refused begin hands out no request";
+    EXPECT_FALSE(IsHotkeyCaptureArmed());
+    runtime->RequestShutdown();
+    ASSERT_TRUE(runtime->WaitStopped(kWaitMs));
 }
 }  // namespace

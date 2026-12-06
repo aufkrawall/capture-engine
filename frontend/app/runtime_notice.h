@@ -3,8 +3,9 @@
 #pragma once
 
 // The one wording of the runtime events the app tells the user about: a saved or failed replay clip and a repaired
-// recording. The tray shows it as a balloon and the web page as a toast (the web UI plan, section 5.6), so both
-// say the same thing and neither builds its own text. Only the file's leaf name is shown, never its folder.
+// recording. The tray shows it as a balloon and writes it to the log. An open page words the same two facts from the
+// structured events it receives (`replay`, `recording`: frontend/webui/webui_events.h), so a page is told each of them
+// once and this text stays the tray's own. Only the file's leaf name is shown, never its folder.
 
 #include <optional>
 #include <string>

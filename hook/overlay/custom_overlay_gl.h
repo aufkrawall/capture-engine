@@ -10,7 +10,7 @@
 
 #include <GL/gl.h>
 #include <windows.h>
-#include "custom_overlay.h"
+#include "common/overlay/custom_overlay.h"
 #include "hook/opengl/gl_overlay_state_policy.h"
 #include "legacy_overlay_cache.h"
 

@@ -25,6 +25,7 @@
 
 #include "frontend/app/log_change_gate.h"
 #include "frontend/webui/webui_auth.h"
+#include "frontend/webui/webui_events.h"
 #include "frontend/webui/webui_http.h"
 #include "frontend/webui/webui_idle.h"
 #include "frontend/webui/webui_prefs.h"
@@ -47,6 +48,11 @@ struct WebUiServerConfig {
     int64_t header_deadline_ms = 10000;
     int64_t idle_timeout_ms = IdleStateMachine::kDefaultIdleTimeoutMs;
     HttpLimits http_limits{};
+    // Called on the loop thread when the server ends this session itself - the idle timer, or a listener failure - so
+    // what the session owns ends from the same place that stopped answering. The controller's session uses it to stop
+    // the desktop-user agent (webui_agent_session.h); a `Stop()` from the tray thread does not call it, because that
+    // caller performs the same teardown itself in the order it chose.
+    std::function<void()> on_session_end;
 };
 
 class WebUiServer {
@@ -110,6 +116,10 @@ private:
     WebUiPollInterest BuildPollInterest() const;
     size_t MaxConnections() const;
     void PublishStatusIfDue(int64_t now_ms);
+    // Publishes what the app's event loop queued for the page, and the `settings` event a revision change means
+    // (webui_events.h). Both are one pass over what is already there: the loop never waits for a runtime event.
+    void DeliverRuntimeEvents(int64_t now_ms);
+    void PublishSettingsRevision(uint64_t revision, int64_t now_ms);
     void ExpireHeaderDeadlines(int64_t now_ms);
     void ResetHub();
     void Broadcast(const SseEvent& event, int64_t now_ms);
@@ -139,6 +149,9 @@ private:
     RandomBytes random_;
     WebUiLogSink log_;
     const AssetBundle& assets_;
+    // The same facade the router holds: the server drains the events a page acts on from its queue
+    // (webui_events.h) on its own thread.
+    RuntimeFacade& runtime_;
     WebUiRouter router_;
     BootstrapTokens tokens_;
     SseHub sse_;
@@ -154,6 +167,10 @@ private:
     uint16_t port_ = 0;
     int64_t started_ms_ = 0;
     int64_t last_status_publish_ms_ = 0;
+    // The settings revision the pages were last told about, from the status snapshot the 4 Hz sample reads anyway: a
+    // change becomes the `settings` event, and the first sample only records where the session started.
+    uint64_t settings_revision_ = 0;
+    bool settings_revision_known_ = false;
     uint64_t requests_served_ = 0;
     uint64_t peak_clients_ = 0;
     // The only state other threads touch, besides the token table's own lock: whether links and events are still

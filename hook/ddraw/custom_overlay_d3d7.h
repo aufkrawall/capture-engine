@@ -21,7 +21,7 @@
 #include <cstdint>
 #include <vector>
 
-#include "hook/overlay/custom_overlay.h"
+#include "common/overlay/custom_overlay.h"
 
 namespace CustomOverlay {
 

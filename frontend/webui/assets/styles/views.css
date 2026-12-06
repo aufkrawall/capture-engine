@@ -1,0 +1,437 @@
+/* SPDX-License-Identifier: MIT
+   Copyright (c) 2026 aufkrawall
+*/
+
+/* The page views that sit beside or inside the settings cards (the web UI plan, section 9.5): the Overlay page's
+   preview pane with its two-column layout, the Face camera tab's frame, the DLSS preset grid, the Unreal Engine 5
+   ladder, the third-party load order, and the first-run wizard that stands over the whole shell once.
+
+   Every colour, space, radius and duration is a token from tokens.css, so a theme switch reaches all of it and the
+   reduced-motion rule - which zeroes --motion-fast and --motion-base - leaves the pane and the lists still. Nothing in
+   this file animates on its own: the preview is a picture that appears where it is, and no state is conveyed by
+   motion alone. */
+
+/* Two columns for a tab that has a pane beside its cards (the Overlay page, and the Face camera tab). Below the
+   breakpoint the same document is one column with the pane after the rows, which is why the cards come first in the
+   markup. */
+
+.settings__split {
+    display: grid;
+    gap: var(--space-4);
+    align-items: start;
+}
+
+.settings__column {
+    display: grid;
+    gap: var(--space-4);
+    min-width: 0;
+}
+
+/* The pane keeps its place while the rows beside it scroll, so the effect of a row stays in view while it is edited. */
+@media (min-width: 1180px) {
+    .settings__split {
+        grid-template-columns: minmax(0, 1fr) 360px;
+    }
+
+    .settings__column--pane {
+        position: sticky;
+        top: 0;
+    }
+}
+
+/* The preview pane --------------------------------------------------------- */
+
+.preview {
+    display: grid;
+    gap: var(--space-3);
+}
+
+.preview__controls {
+    display: grid;
+    gap: var(--space-2);
+}
+
+.preview__control {
+    display: grid;
+    gap: var(--space-1);
+    min-width: 0;
+}
+
+.preview__legend {
+    color: var(--text-muted);
+    font-size: var(--text-meta);
+}
+
+/* The frame is the backdrop, and it keeps the picture's shape before the first answer arrives so the pane does not
+   jump while it loads. The overlay is transparent wherever it paints nothing, which is what makes the choice matter. */
+
+.preview__frame {
+    position: relative;
+    display: grid;
+    place-items: center;
+    aspect-ratio: 16 / 9;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background-color: var(--canvas);
+}
+
+.preview__frame[data-backdrop="bright"] {
+    background-color: var(--preview-bright);
+}
+
+.preview__frame[data-backdrop="checker"] {
+    background-color: var(--card);
+    background-image:
+        linear-gradient(45deg, var(--border) 25%, transparent 25%, transparent 75%, var(--border) 75%),
+        linear-gradient(45deg, var(--border) 25%, transparent 25%, transparent 75%, var(--border) 75%);
+    background-position: 0 0, 8px 8px;
+    background-size: 16px 16px;
+}
+
+/* A screenshot the user chose covers the frame the way a game would: the whole backdrop, cropped, no letterbox. */
+.preview__backdrop {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+/* The canvas keeps the shape of the answer - the runtime clamps its own canvas - so a narrow pane letterboxes rather
+   than stretches the overlay out of proportion. */
+.preview__canvas {
+    position: relative;
+    display: block;
+    width: 100%;
+    height: auto;
+}
+
+.preview__status {
+    color: var(--status-red);
+    font-size: var(--text-meta);
+}
+
+.preview__file {
+    max-width: 100%;
+}
+
+/* The Face camera tab's picture -------------------------------------------- */
+
+/* A camera frame is opaque and its shape is the device's, so this frame has the pane's border and none of the pane's
+   16:9 backdrop: the canvas is the picture and this frame is only its edge. */
+
+.camera {
+    display: grid;
+    gap: var(--space-3);
+}
+
+.camera__frame {
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background-color: var(--canvas);
+}
+
+.camera__canvas {
+    display: block;
+    width: 100%;
+    height: auto;
+}
+
+/* The camera's name and the refresh control are one line above the picture, so a frame is attributed to a device and a
+   fresh one can be asked for without touching a row. */
+
+.camera__head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+}
+
+/* The device text is a settings value and may be long, so it wraps instead of pushing the button out of the pane. */
+.camera__device {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    color: var(--text-muted);
+    font-size: var(--text-meta);
+}
+
+/* A camera's states are not errors: a recording that owns the device and a camera that is not connected are both
+   explained in the same muted line the name above uses. */
+.camera__status {
+    color: var(--text-muted);
+    font-size: var(--text-meta);
+}
+
+/* The DLSS preset grid ----------------------------------------------------- */
+
+.preset-matrix {
+    display: grid;
+    gap: var(--space-2) var(--space-4);
+    grid-template-columns: minmax(0, 1fr);
+}
+
+@media (min-width: 960px) {
+    .preset-matrix {
+        grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    }
+}
+
+/* A cell is the ordinary row, stacked rather than split: a grid cell is far narrower than a page, and words beside a
+   control would leave the control too small to read. The specificity of these two selectors is what overrides the
+   two-column row rule in settings.css at the wide breakpoint. */
+.preset-matrix .setting {
+    padding: var(--space-2) 0;
+    border-bottom: 0;
+}
+
+.preset-matrix .setting__head {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-1);
+}
+
+.preset-matrix .setting__control {
+    justify-content: flex-start;
+}
+
+/* The Unreal Engine 5 ladder ---------------------------------------------- */
+
+/* An ordered list, so the browser numbers the levels: each one keeps everything the level below it sets, and that
+   order is the setting. The list restores the numbering tokens.css removes from every list. */
+.ladder {
+    display: grid;
+    gap: var(--space-1);
+    padding-left: var(--space-5);
+    list-style: decimal;
+}
+
+.ladder__step {
+    min-width: 0;
+}
+
+.ladder__rung {
+    width: 100%;
+    min-height: 32px;
+    padding: 0 var(--space-3);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--card);
+    color: var(--text);
+    font-size: var(--text-body);
+    text-align: left;
+    transition: border-color var(--motion-fast) var(--ease-out), background-color var(--motion-fast) var(--ease-out);
+}
+
+.ladder__rung:hover:not(:disabled) {
+    border-color: var(--accent-text);
+}
+
+.ladder__rung[aria-checked="true"] {
+    border-color: var(--accent-text);
+    background: var(--accent-soft);
+}
+
+/* The third-party load order --------------------------------------------- */
+
+.load-order__frame {
+    display: grid;
+    gap: var(--space-3);
+}
+
+/* The order the entries are loaded in is the setting, so the list is numbered rather than bulleted. */
+.load-order {
+    display: grid;
+    gap: var(--space-2);
+    padding-left: var(--space-5);
+    list-style: decimal;
+}
+
+.load-order__step {
+    min-width: 0;
+    padding-left: var(--space-1);
+}
+
+.load-order__step::marker {
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+}
+
+.load-order__step .setting:last-child {
+    border-bottom: 0;
+    padding-bottom: 0;
+}
+
+/* The first-run wizard ---------------------------------------------------- */
+
+/* A modal <dialog>, so the focus trap, the inert page behind it and Escape come from the platform rather than from
+   this file. It is the widest thing the page ever shows: the four steps read as one short page each. */
+
+.wizard {
+    width: min(560px, calc(100vw - 2 * var(--space-6)));
+    padding: 0;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--card);
+    color: var(--text);
+    box-shadow: var(--shadow-card);
+}
+
+.wizard::backdrop {
+    background: var(--scrim);
+}
+
+.wizard__head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding: var(--space-5) var(--space-5) 0;
+}
+
+.wizard__brand {
+    color: var(--text-muted);
+    font-size: var(--text-meta);
+    font-weight: var(--weight-medium);
+}
+
+.wizard__step {
+    color: var(--text-muted);
+    font-size: var(--text-meta);
+    font-variant-numeric: tabular-nums;
+}
+
+/* The steps scroll, the words above and the buttons below do not: a long list of hotkeys must never push Done out of
+   the window. The scroll container keeps the focus ring of the step it holds. */
+
+.wizard__steps {
+    max-height: min(60vh, 480px);
+    padding: var(--space-4) var(--space-5);
+    overflow: auto;
+}
+
+.wizard__body {
+    display: grid;
+    gap: var(--space-4);
+}
+
+.wizard__words {
+    display: grid;
+    gap: var(--space-2);
+}
+
+.wizard__title {
+    font-size: var(--text-h2);
+    font-weight: var(--weight-semibold);
+    line-height: var(--leading-tight);
+}
+
+.wizard__intro {
+    color: var(--text-muted);
+    font-size: var(--text-body-large);
+}
+
+/* One line per hotkey: what it does on the left, the combination the settings hold on the right. The combination is
+   a column of digits and words, so it carries the numeric variant the rest of the telemetry uses. */
+
+.wizard__keys {
+    display: grid;
+    gap: var(--space-1);
+}
+
+.wizard__key {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--space-4);
+    padding: var(--space-2) 0;
+    border-bottom: 1px solid var(--border);
+}
+
+.wizard__key:last-child {
+    border-bottom: 0;
+}
+
+.wizard__key-label {
+    min-width: 0;
+}
+
+.wizard__key-value {
+    color: var(--text-muted);
+    font-family: var(--font-numeric);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+/* The two platform extras: a mark, a title, what it is for and the state the runtime reports. The mark is a green
+   check or an amber dot, and it never stands alone - the state line beside it says the same thing in words. */
+
+.wizard__setup {
+    display: grid;
+    gap: var(--space-4);
+}
+
+.wizard__setup-item {
+    display: grid;
+    gap: var(--space-1);
+    padding-bottom: var(--space-3);
+    border-bottom: 1px solid var(--border);
+}
+
+.wizard__setup-item:last-child {
+    padding-bottom: 0;
+    border-bottom: 0;
+}
+
+.wizard__setup-head {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
+}
+
+.wizard__setup-mark {
+    display: inline-flex;
+    width: 16px;
+    height: 16px;
+    align-items: center;
+    justify-content: center;
+}
+
+.wizard__setup-title {
+    font-weight: var(--weight-medium);
+}
+
+.wizard__setup-what {
+    color: var(--text-muted);
+}
+
+.wizard__setup-state {
+    font-size: var(--text-meta);
+}
+
+.wizard__status {
+    color: var(--status-amber);
+    font-size: var(--text-meta);
+}
+
+.wizard__note {
+    color: var(--text-muted);
+    font-size: var(--text-meta);
+}
+
+.wizard__foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding: var(--space-3) var(--space-5);
+    border-top: 1px solid var(--border);
+}
+
+.wizard__actions {
+    display: flex;
+    gap: var(--space-2);
+}

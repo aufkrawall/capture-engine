@@ -25,8 +25,18 @@ public:
 
     // The stored text of a key (UTF-8, not its default); nullopt when the key is absent.
     std::optional<std::string> Value(std::string_view section, std::string_view key) const;
+    // Every key the published file stores, in file order (SettingsStore::StoredValues). Empty without a store.
+    std::vector<ce::config_text::IniStoredValue> StoredValues() const;
+    // The settings file this runtime reads, as UTF-8. Empty without a store.
+    std::string Path() const;
+    // The published settings as the loader resolved them: what an introspection document reports and only the
+    // loader knows, such as an application profile's injection route. Null without a store.
+    std::shared_ptr<const AppConfig> Current() const;
     // The revision of the published settings; 0 without a store.
     uint64_t Revision() const;
+    // One read of the published settings (SettingsStore::ReadPublished): the parts come from one locked read, so an
+    // answer built from them describes a state that existed. Empty values and a zero revision without a store.
+    ce::runtime::SettingsStore::Published ReadPublished() const;
     // What a commit of these edits against `baseRevision` would return now, without writing. IoError without a store.
     ce::runtime::CommitResult Check(const std::vector<ce::runtime::SettingsEdit>& edits, uint64_t baseRevision) const;
 

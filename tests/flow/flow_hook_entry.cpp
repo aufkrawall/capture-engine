@@ -5,6 +5,7 @@
 // log directory, and the host's never-activated window stands in for the foreground window.
 
 #include "common/logging/log_meter.h"
+#include "common/overlay/overlay_renderer_seams.h"
 #include "hook/d3d12/dx12_hook.h"
 #include "hook/d3d12/dx12_hook_internal.h"
 #include "hook/d3d12/dx12_hook_ecl_forward.h"
@@ -99,6 +100,12 @@ bool LoadedFromScenarioFolder(const UNICODE_STRING* fullName) {
     return true;
 }
 
+// The overlay renderer logs through a seam instead of calling the hook itself; its line is data,
+// never a format, because a font face name can contain a '%'.
+void OverlaySeamLogSink(const char* line) {
+    HookLogImportant("%s", line);
+}
+
 // Runs under the loader lock: folds the base name to ASCII on the stack, no allocation and no loader calls.
 VOID CALLBACK RecordForeignOverlayLoad(ULONG reason, PCLDR_DLL_NOTIFICATION_DATA data, PVOID /*context*/) {
     if (reason != LDR_DLL_NOTIFICATION_REASON_LOADED || !data || !data->BaseDllName || !data->BaseDllName->Buffer)
@@ -157,6 +164,11 @@ extern "C" __declspec(dllexport) bool CEFlow_Init(const char* configPath, Shared
     if (!hostMemory)
         return false;
     InitializeHookLifecycleControl();
+    // This entry replaces main_dllmain.cpp, so it installs what that DllMain installs for the
+    // product: the overlay renderer's log sink and its answer to "is the process exiting" stay the
+    // same ones a scenario had before the seams existed.
+    ce::overlay_renderer_seams::InstallLogSink(&OverlaySeamLogSink);
+    ce::overlay_renderer_seams::InstallProcessAliveQuery(&IsProcessTerminating);
     InstallLowLevelLoaderHook("early flow bootstrap");
     InstallStartupCreationHook();
     EnsureLocalConfigAllocated();

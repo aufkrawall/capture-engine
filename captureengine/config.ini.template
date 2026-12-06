@@ -1234,6 +1234,13 @@ display_stall_trace=false
 ;window_title=My Game
 ;window_match=contains
 ;
+; The command that starts this game. The line belongs to this profile alone:
+; there is no global launch command it could override. It is kept as written,
+; quotes included, and nothing starts a process from it today; when something
+; does, it reads one command line and never a shell, so quote a path with
+; spaces, and only the path when arguments follow it.
+;launch="C:\Games\My Game\game.exe" -novid
+;
 ; Choose the video source for this application:
 ; inherit = use capture_method from [Capture]. With capture_method=auto, this
 ;           normally uses injected capture.

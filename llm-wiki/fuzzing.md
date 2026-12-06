@@ -1,6 +1,6 @@
 # Fuzzing
 
-Last verified: 2026-10-19 (settings-edit target added; other targets 2026-10-12)
+Last verified: 2026-12-05 (game-manifest target added; other targets 2026-10-12)
 
 Primary sources:
 - `tests/fuzz/*.cpp`
@@ -13,7 +13,7 @@ Primary sources:
 
 ## Summary
 
-Eight libFuzzer harnesses cover the project's untrusted-input parsers. They are built
+Eleven libFuzzer harnesses cover the project's untrusted-input parsers. They are built
 and executed by `build.py --run-fuzz`; they are **not** part of the ordinary unit
 gate. A permanent regression floor for the same code lives in the normal test suite
 so the validators stay covered without a fuzz run.
@@ -30,6 +30,11 @@ so the validators stay covered without a fuzz run.
 | PE file exports / interposer imports | `tests/fuzz/fuzz_pe_file_exports.cpp` | `ce::pe_file_exports::ParseExportNames` and `IATHook::detail::ForEachImportOf` (Streamline takeover coverage gate) | `tests/fuzz/corpus/pe_file_exports/` |
 | Web UI JSON | `tests/fuzz/fuzz_webui_json.cpp` | the bounded reader and writer in `frontend/webui/webui_json_*.cpp` (frontend units listed in `FUZZ_TARGET_EXTRA_SOURCES`, see `webui.md`) | `tests/fuzz/corpus/webui_json/` |
 | Web UI HTTP | `tests/fuzz/fuzz_webui_http.cpp` | `ParseHttpRequest`, `ParseQuery` and the serializer in `frontend/webui/webui_http_*.cpp` | `tests/fuzz/corpus/webui_http/` |
+<<<<<<< HEAD
+| Desktop-user agent protocol | `tests/fuzz/fuzz_webui_agent_protocol.cpp` | `AgentFrameReader` and `EncodeAgentFrame` in `frontend/agent/agent_protocol.cpp`: the length prefix, the counts, the per-op string bounds and the UTF-8 rule, plus the canonical-encoding and pending-reply properties | `tests/fuzz/corpus/webui_agent_protocol/` |
+=======
+| Game manifests | `tests/fuzz/fuzz_game_manifests.cpp` | `DiscoverSteamVdf`, `DiscoverEpicItem`, `DiscoverXml` and `DiscoverBattleNetProducts` in `frontend/agent/discovery_*.cpp`: bytes in, plain data out, no file system access or process (golden and hostile fixtures in `tests/fixtures/manifests/`) | `tests/fuzz/corpus/game_manifests/` |
+>>>>>>> game-manifest-parsers
 
 ## Running
 

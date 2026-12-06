@@ -10,13 +10,17 @@
 // the page itself, "/api/v1/..." is the API, "/events" is the stream and anything else is an asset.
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 
 #include "frontend/webui/webui_asset_bundle.h"
+#include "frontend/webui/webui_camera_routes.h"
 #include "frontend/webui/webui_http.h"
+#include "frontend/webui/webui_overlay_routes.h"
 #include "frontend/webui/webui_prefs.h"
 #include "frontend/webui/webui_runtime_facade.h"
+#include "frontend/webui/webui_settings_routes.h"
 
 namespace ce::frontend::webui {
 
@@ -42,7 +46,9 @@ public:
 
     // The status document, shared by GET /api/v1/status and the `status` event so the page cannot see two
     // different shapes. A gone runtime produces the "stopped" document rather than an error.
-    std::string BuildStatusJson(int64_t now_ms) const;
+    // `settings_revision` receives the revision the document carries, or nothing when the runtime did not answer: the
+    // server announces a change as the `settings` event from this same reading, so the two cannot disagree.
+    std::string BuildStatusJson(int64_t now_ms, std::optional<uint64_t>* settings_revision = nullptr) const;
     std::string BuildTargetJson(int64_t now_ms) const;
 
     // Writes the uniform error document {"error":"<code>","message":"<sentence>"}.
@@ -58,6 +64,12 @@ private:
     RuntimeFacade& runtime_;
     const AssetBundle& assets_;
     PreferencesStore& preferences_;
+    // The /api/v1/settings/* routes (webui_settings_api.h), which own their paths end to end.
+    WebUiSettingsRoutes settings_;
+    // The /api/v1/overlay/preview route (webui_overlay_api.h): the pixels the Overlay page paints.
+    WebUiOverlayRoutes overlay_;
+    // The /api/v1/camera/preview route (webui_camera_api.h): the frame the Face camera tab paints.
+    WebUiCameraRoutes camera_;
 };
 
 }  // namespace ce::frontend::webui

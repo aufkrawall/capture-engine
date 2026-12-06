@@ -1,0 +1,37 @@
+// The library list Steam writes to steamapps/libraryfolders.vdf, with the comment header a user may have added.
+"libraryfolders"
+{
+	"0"
+	{
+		"path"		"C:\\Program Files (x86)\\Steam"
+		"label"		""
+		"contentid"		"8740000000000000000"
+		"totalsize"		"0"
+		"update_clean_bytes_tally"		"0"
+		"time_last_update_corrupts"		"0"
+		"apps"
+		{
+			"228980"		"1630000000"
+			"730"		"54000000"
+		}
+	}
+	"1"
+	{
+		"path"		"D:\\SteamLibrary"
+		"label"		""
+		"contentid"		"1234567890123456789"
+		"totalsize"		"0"
+		"apps"
+		{
+			"228980"		"1630000000"
+		}
+	}
+	"2"
+	{
+		"path"		"E:\\Steam Library"
+		"label"		""
+		"apps"
+		{
+		}
+	}
+}

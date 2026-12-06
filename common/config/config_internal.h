@@ -316,6 +316,16 @@ inline std::string ReadLiteralIniValueUtf8(const ConfigSource& source, const std
     return Trim(source.ReadValueUtf8(section.c_str(), key, fallback), " \t\r\n");
 }
 
+inline std::string ReadVerbatimIniValueUtf8(const ConfigSource& source, const std::string& section, const char* key,
+                                            const char* fallback) {
+    // A command line is the one value whose quotes are its own grammar: `"C:\Program Files\game.exe" --fullscreen`
+    // is a quoted path and its arguments, and `"C:\Program Files\game.exe"` alone is that path as one argument. Every
+    // other read removes a pair of quotes that encloses the whole value - the file's way of saying "one string" -
+    // which for a command line would merge the path with what follows it. This read answers the line's own text, and
+    // only the key that holds a command line uses it.
+    return source.ReadValueUtf8Verbatim(section.c_str(), key, fallback);
+}
+
 inline bool TargetsOverlap(const WhitelistEntry& lhs, const WhitelistEntry& rhs) {
     if (lhs.HasProcess() && rhs.HasProcess()) {
         if (ce::config::SelectorEqualsInsensitive(std::wstring_view(ce::utf8::ToWide(lhs.pattern)),

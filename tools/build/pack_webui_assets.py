@@ -47,11 +47,13 @@ CONTENT_TYPES = {
 }
 
 # ``href="styles/x.css"`` and ``src="js/y.js"``: the only two forms the shell uses, deliberately, because a
-# general URL rewrite is a bug factory and the assets are ours.
-REFERENCE = re.compile(r'(?P<attr>\b(?:href|src)=")(?P<path>[A-Za-z0-9._/-]+\.(?:css|js|svg|png|ico))(?=")')
+# general URL rewrite is a bug factory and the assets are ours. ``json`` is the settings layout (llm-wiki/webui.md,
+# slice 1B): a data document the editor fetches by name and the server validates, which is content-hashed like every
+# other asset and therefore has to have its references rewritten with it.
+REFERENCE = re.compile(r'(?P<attr>\b(?:href|src)=")(?P<path>[A-Za-z0-9._/-]+\.(?:css|js|json|svg|png|ico))(?=")')
 # A script naming another asset in a string literal (``const WORKER_PATH = 'js/sse_worker.js'``), which has to be
 # rewritten too: the bundle only carries the content-hashed name, so an unrewritten path is a 404 in the browser.
-QUOTED_ASSET = re.compile(r"""(?P<quote>['"])(?P<path>[A-Za-z0-9._/-]+\.(?:css|js|svg|png|ico))(?P=quote)""")
+QUOTED_ASSET = re.compile(r"""(?P<quote>['"])(?P<path>[A-Za-z0-9._/-]+\.(?:css|js|json|svg|png|ico))(?P=quote)""")
 
 
 def project_root() -> str:

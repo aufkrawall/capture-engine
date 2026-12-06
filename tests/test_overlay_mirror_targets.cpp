@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-#include "hook/overlay/custom_overlay.h"
+#include "common/overlay/custom_overlay.h"
 
 // RendererBackend::SetMirrorRenderTargets names a held clean copy in each API's own handle type. A Vulkan
 // non-dispatchable handle is 64 bits wide in a 32-bit process too, so the set must carry 64 bits on every

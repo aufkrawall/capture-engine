@@ -1,5 +1,260 @@
 # llm-wiki Log
 
+### 2026-12-06 - Web UI 1C item 3, second half: the tray starts the desktop-user agent
+
+- Until this unit no production code constructed `AgentHost`, so every agent op answered `Unavailable` and the
+  elevated launch answered the seam's sentence. `frontend/webui/webui_agent_session.{h,cpp}` is now the session's one
+  agent: `EnsureLink()` starts through an injected factory at most once per session object and hands every later caller
+  the same link, a refused start becomes a `NoAgentLink` carrying `"The desktop-user agent could not be started."` plus
+  `AgentHost::Start`'s own reason, and `Stop()` releases the link - which is `AgentHost`'s destructor, so the pipe
+  closes, the agent exits 0 and its job takes a stubborn instance. `Stop()` is idempotent and final: a route that asks
+  after it gets the seam's default sentence, never a new process.
+- `WebUiController::EnsureStarted` builds the host there: `AgentHostOptions::roots` are the non-empty folders
+  `ce_settings_get_resolved_paths` answers (output, replay, screenshot, benchmark, session log; a repeated folder
+  travels once; `config_path` is not a root), everything else stays `AgentHost`'s default, and the started link (or the
+  refusal) becomes `MakeCapiRuntimeFacade`'s third argument. The first need is the first page session, not the tray's
+  start: a tray that never opens a page never spawns an agent, and the early return while `accepting_links()` means a
+  second click does not start a second host. `WebUiController::Stop` stops the server first, then releases the facade
+  over the runtime handle, then the agent, so no loop thread reaches the agent while it goes and the link pointer the
+  facade holds does not outlive the link it was handed; the idle path needed a second caller, so
+  `WebUiServerConfig::on_session_end` fires
+  once from `WebUiServer::Shutdown` on the loop thread and the controller wires it to the same `AgentSession::Stop`.
+- `WebUiControllerOptions::agent_factory` (an `AgentSession::Spawn`) is the product's seam and has no row of its own:
+  the controller is not in the test compile set. `tests/test_webui_agent_session.cpp` builds the same `AgentSession`
+  over a fake factory and covers: nothing spawned before the first need, one spawn however often asked,
+  the stop (and that a stopped or refused session keeps answering), a refused start's sentence reaching the launch
+  route with its own words instead of the generic one, the server's idle close ending the agent, a tray-thread
+  `Stop()` not using the hook, and the roots filter (`ResolveAgentRoots` over an injected read of the runtime's
+  folders: an empty folder dropped, an exact duplicate once, a refused read yielding no roots, `config_path` excluded).
+  The controller class itself is not constructed in any test: its `EnsureStarted` needs a
+  live runtime handle, the RCDATA bundle and a winsock listener.
+- `frontend/webui/webui_agent_session.cpp` joined `FRONTEND_TEST_SOURCES` (it calls no `ce_*` function and no
+  `common/` code). Docs: `webui.md` (agent status, the new "When the tray starts it", the idle section, the launch
+  route's "Not done", the diagnostics bullet, the handoff) and `configuration.md` `launch=` no longer say the tray
+  starts nothing.
+- Nothing was built, run or linted; the owed gate is `python build.py --incremental --run-tests --skip-updates
+  --concise`.
+- Still missing in 1C: `thumbnail`, `probe_media` and `media_segment` have no body; no route asks `discover_games` or
+  `find_game_executable`; the Games page, Add game, the first-run wizard, 2 (Library) and 3 (Benchmarks) do not exist.
+### 2026-12-06 - Web UI 5.6 event set: the review's findings, fixed with rows over a real `ce_event_t`
+
+- The branch's twelve payload goldens each built their own `RuntimeEvent`, so nothing pinned the ABI adapter:
+  `LeafName` could have returned the whole path - which prints the user's output folder in every replay, recording and
+  screenshot notice - and `CE_EVENT_RECORDING_RECOVERED` could have read the wrong union member, with every row and the
+  browser suite green. `tests/test_webui_events.cpp` has a "the ABI adapter" section now that runs `FromRuntimeEvent`
+  over a bare `ce_event_t` (a plain struct, so no runtime): one row per ABI code asserting the kind, the union member's
+  fields, `status` -> `ok`, the diagnostic and the `NULL` message, a `C:\Users\x\Videos\clip.mp4` -> `clip.mp4` row
+  reused across the three file events and the screenshot's `paths`, a failed screenshot that names no path (nothing is
+  dereferenced) and the refusal of an event a page does not act on.
+- `WebUiController::PublishToast` had no caller in the product - the tray words its notices through
+  `frontend/app/runtime_notice` and queues the runtime event instead - so it is gone, with the `webui_json.h` include it
+  alone needed. `webui.md`'s `toast` row now says plainly that nothing in the product publishes one and that the fixture
+  server and `tests/test_webui_server.cpp` are what keep the channel covered, through `WebUiServer::PublishEvent`.
+- `frontend/webui/webui_router.h` reached `<optional>` only through `webui_runtime_facade.h`; it includes it itself now.
+- Nothing was built, run or linted; the owed gate is `python build.py --incremental --run-tests --skip-updates
+  --concise`.
+
+### 2026-12-06 - Web UI 1C item 7, second half: the discovery ops on the wire
+
+- `frontend/agent/agent_discovery_ops.{h,cpp}` are the two bodies the agent was missing there, over the scan the
+  previous unit built. `discover_games` (row 11, revised in place) pages the cache: request {3,3} = cursor, page size
+  1..8, flags (bit 0 walks the machine, 0 answers the cache) and no strings - a caller that could name a root could
+  make the agent read any folder it liked. Reply {6,6} = next cursor, entries, more, `LimitReason` code, total
+  listable, generation (`DiscoveryCache::scans()`, 0 = never scanned), and two strings per entry:
+  `exe|selector|launcher|safety|marker` plus the display name verbatim. The name is its own string because it is free
+  text and may hold the record's own `|`; the five parts before it cannot.
+- Paging is a slice of one memoized list: deduped by executable ordinal-without-case (the scan appends in launcher
+  order, so the first record is the lowest launcher's) and sorted by display name then executable. A generation the
+  memo was not built from restarts the page at 0 - the only case a cursor is not honoured - and a cursor past the end
+  answers an empty page with `more` = 0, like `list_folder`. An entry whose display name cannot travel (not UTF-8, an
+  interior NUL, or over the record bound) is left out while the cursor moves past it, excluded from the total, and
+  costs one counted `[WebUI.Discovery] page: N left out (the display name cannot be sent)` line per
+  derivation. A page that would overflow the frame is shortened and says `more`.
+- `find_game_executable` (row 12, appended, so nothing was renumbered) is the ranking of one folder: request {1,1} =
+  flags (0 only), folder; reply {2,2} = `ExeRule` code, `SafetySuggestion`, and four strings - executable, selector,
+  marker name, advice sentence. A folder no rule can name an executable in answers `Refused` with the ranking's own
+  reason. The walk takes a budget of its own through the new `DiscoveryLimiter::Fresh()`, so a page asking about a
+  hundred folders spends a hundred short budgets rather than the scan's, with the same cancel/parent-exit rule.
+- `DiscoverGames`'s old row carried one root string and one path per string; it could not carry a display name or a
+  selector, which is why this unit revised it rather than adding a third op for the same scan. `DiscoveredGame` gained
+  `safety_marker` so the record's fifth part is the name the walk met rather than prose parsed out of the sentence.
+- Tests: `tests/test_webui_agent_discovery_ops.cpp` (the pages, the record byte for byte, a name with `|`, the dropped
+  entry, flags 0 not scanning again, a budget-stopped pass cached, an empty cache answering generation 0, dedupe and
+  order, and the five `find_game_executable` folders), plus a full eight-entry/sixteen-string reply and its refusal at
+  nine in `tests/test_webui_agent_protocol.cpp`, `AllOps()` and `ops.size()` at 13, and
+  `tests/fuzz/corpus/webui_agent_protocol/discover_games_reply.bin`. Every reply is re-checked against the codec.
+  Nothing was built, run or linted; the owed gate is `python build.py --incremental --run-tests --skip-updates
+  --concise`.
+- Still missing: no route asks either op, and the Games page and Add game do not exist yet, so a page cannot reach
+  discovery until the tray side lands.
+
+### 2026-12-06 - Web UI 1C item 8 (first slice): the INI-name rules as one unit, and the profile a page can create
+
+- `frontend/webui/webui_ini_names.{h,cpp}` is the one home of the rules that were private helpers of the settings
+  routes: `NamesEqual`/`NameStartsWith`/`ContainsName` (the loader's comparison - blanks around a name dropped,
+  `CompareStringOrdinal` ignoreCase over UTF-16, the `IniNamesEqual` of `common/config/config_ini_reader.cpp` written
+  out because a frontend unit includes no `common/` header), `IsWritableName`/`IsWritableValue`, the `Profile.` prefix
+  and `ProfileSectionName`, plus `kMaxProfileNameBytes` = 248 (the settings API's 256-byte name bound minus the
+  prefix, so a whole `[Profile.<name>]` header fits).
+- What the routes never had, and the Games page's "Add game" needs, is the rule that turns typed text into a name:
+  `ProfileNameFromText` keeps only the bytes a section header can hold (`=` `[` `]` `;` and control bytes go, UTF-8
+  continuation bytes stay), collapses a run of blanks into one, trims both ends, cuts to the bound without ending half
+  a sequence or on a blank, and answers `Profile` when nothing is left. `UniqueProfileName` appends ` 2`, ` 3`, ... up
+  to `existing.size() + 2` - at most `existing.size()` numbers can be taken, so the search always ends - and shortens
+  the base so the candidate keeps the bound. `tests/test_webui_ini_names.cpp` pins each rule, the UTF-8 cut included.
+- `webui_settings_routes.cpp` calls all of it and no longer touches a Windows header; the route keeps what is only
+  its own: the diagnostic layer (`CheckNameLength`, `Refuse`), the contract's request shapes and the document rebuild
+  (`SplitStoredAddress`, `DocumentBuilder`, the byte-exact `StartsWith` for stored addresses). The bodies moved
+  unchanged, so the route's answers are the same ones and its test file is untouched.
+- The store already had the capability behind Add game, proven now:
+  `tests/test_settings_store.cpp` `CommitCreatesAMissingProfileSectionAndItsKeysReadBack` commits
+  `Profile.Fresh.process` and `Profile.Fresh.launch` on a config.ini without that section, gets the section appended
+  after a blank separator, every other byte unchanged, both keys read back, and the loader's profile carrying the
+  command's own quoting.
+- Not in this slice: no route creates a profile yet (nothing in the tree calls `UniqueProfileName`), so no new log
+  line and no page. The naming rules are declarations with tests until the Games page's Add game route asks them.
+
+
+### 2026-12-05 - Web UI 1C item 7: the installed-game scan over the four parsers
+
+- The scan is `frontend/agent/discovery_scan.{h,cpp}`: seven readers (`discovery_sources.cpp` for Steam, Epic,
+  Battle.net and Xbox; `discovery_sources_registry.cpp` for Ubisoft, EA and GOG) hand back a display name, a folder
+  and the executable their own metadata names, and `ChooseGameExecutable` (`discovery_exe.cpp`) picks the file with
+  the plan's order - manifest name, `*-Win64-Shipping.exe`, `*_x64.exe` under `Support64`, largest PE. Every manifest
+  goes through the item 6 parsers and the same 2 MiB cap.
+- `discovery_budget.{h,cpp}` is the bound the whole pass stays inside: 512 files, 1024 directories, 32768 entries,
+  depth 3 below an install folder and 5000 ms, plus the cancel/parent-exit probe. The bound is checked before every
+  read, listing and entry, and `LimitReason` names which one ended the pass so the summary line can say it.
+- The executable walk never follows a reparse point - the Win32 listing reports the attribute and
+  `Win32DiscoveryAccess::ListDirectory` refuses a link as the first folder as well - and it does not descend into
+  `unins*`, `*redist*`, `crash*` or `dxsetup*` folders. `tests/test_discovery_exe.cpp` builds real junctions to pin
+  both.
+- `discovery_markers.{h,cpp}` is the named list: vendor file and folder names only (Easy Anti-Cheat, BattlEye,
+  nProtect GameGuard, PunkBuster, XIGNCODE3), matched exactly and without case, never as a substring. A match yields
+  `Safe` - `video_capture=wgc`/`dxgi_dup` with `dll_injection=never` - and a reason naming the file, with the
+  sentence's own limit written into it ("the component is installed, not that the game uses it"). A game without a
+  marker gets no suggestion, which is not a claim that it is unprotected.
+- Lines: `[WebUI.Discovery] steam: found 3, skipped 2 (1 metadata refused, 1 no executable), 12 ms`, one per
+  launcher, plus a summary with the counters and the stop reason. `discovery_scan.h` also gained a section in
+  `llm-wiki/webui.md` and a `[WebUI.Discovery]` row in its diagnostics table.
+- The cache is `DiscoveryCache`: `Refresh(false)` answers the last result, `Refresh(true)` - the page's rescan -
+  walks again, and a stopped pass is cached so a redraw cannot restart it by itself.
+- Tests: `tests/test_discovery_exe.cpp`, `tests/test_discovery_scan.cpp`, `tests/test_discovery_markers.cpp`, over
+  `tests/discovery_test_access.h`, which maps `C:\...` into a scrub directory and scripts the registry, so no test
+  writes a real key.
+- Not in this unit: no `discover_games` body. Its row carries one root string and one path per string, which cannot
+  carry a display name and a selector; widening it and wiring the route is the unit after this one. Nothing was
+  built, run or linted; the owed gate is `python build.py --incremental --run-tests --skip-updates --concise`.
+
+### 2026-12-05 - Slice 1D item 3: the overlay preview paints, and a draft is a list of pending values
+
+- `ce_overlay_render_preview` no longer answers `CE_E_UNSUPPORTED`. It resolves the runtime's published settings
+  (`SettingsReader::Current()`) and hands `AppConfig::overlay` to `runtime/core/overlay_preview.cpp`, which writes the
+  `ce_image_t` the header documents: the canvas is the game extent clamped per edge to `kOverlayPreviewMaxEdge` (4096,
+  so the worst case is 64 MiB of caller buffer), `stride` is width * 4 rounded up to 16, and a NULL `pixels` answers
+  `needed` before an atlas exists or a pixel is drawn.
+- The renderer builds its own `CustomOverlay::Renderer`, font atlas and `CpuRasterBackend` per call (caller thread,
+  nothing shared), paints `overlay_panel`'s scene through `overlay_panel::DrawScene` and `DrawFrameTimeGraph`, rasterizes
+  with `overlay_cpu_raster::Rasterize`, and un-premultiplies into straight-alpha BGRA - `ce_image_t` promises straight
+  alpha while the raster blends premultiplied. It installs none of `overlay_renderer_seams`: a preview is not the hook.
+- Why `runtime/core`: `runtime/api` may include `runtime/core/core.h` and nothing else of `runtime/core`
+  (`tools/module_boundaries.json`), so `core.h` now includes the light `runtime/core/overlay_preview.h`. The paint seam
+  that needs `common/overlay` (`runtime/core/overlay_preview_paint.h`) is included by the renderer and the tests only.
+- The draft: `runtime/api/settings_edit.h` declares `PendingSectionEdits(edit, section)`, which copies the open edit's
+  own entries for one section (matched with `IniNamesEqual`, so case and blanks do not matter). The renderer only ever
+  sees those copies, so a preview cannot alias or mutate an edit. `runtime/core/overlay_preview_config.cpp` applies each
+  `[Overlay]` key with a mirror of `config_load_overlay.cpp` (loader defaults, bounds, the "auto" spellings, the palette
+  parser, `ConfigReader::GetStr`'s trim), and a key the edit removes resolves to the loader's default, which is what the
+  commit would publish. `tests/test_overlay_preview.cpp` (`ThePreviewResolvesAValueTheWayTheLoaderDoes`) holds both
+  paths against each other, so a loader change this mirror does not follow fails there.
+- The samples: `common/overlay/overlay_preview_samples.{h,cpp}` hold the normal, frame-generation and encoder-overload
+  states as fixed `panel::Inputs` plus a literal 182-point frame-time series each (`kGraphPoints` is the hook's 180 slots
+  plus one guard sample per edge). No clock, no sensor, no randomness: two previews of the same settings paint identical
+  pixels, which is what the hash tests pin.
+- The overlay settings are global (`[Overlay]`); per-profile overrides exist for `[DesktopOverlay]` alone, so a preview
+  of the injected overlay reads `AppConfig::overlay` as the loader produced it.
+
+- Not verified in that unit: nothing was built, run or linted (the work unit forbade it). The owed gate is
+  `python build.py --incremental --run-tests --skip-updates --concise`, along with the first run of
+  `tests/test_overlay_preview.cpp`; `runtime/core/overlay_preview.cpp` and `runtime/core/overlay_preview_config.cpp` were
+  added to `RUNTIME_FOUNDATION_TEST_SOURCES` for it.
+
+### 2026-12-05 - The overlay core asks its host instead of importing the hook
+
+- `CustomOverlay::Renderer` reached into `hook/runtime/hook_common.h` for `HookLogImportant` (three call sites: the
+  font fallback notice, the atlas summary and the rate-limited 16-bit-index overflow line) and for
+  `IsProcessTerminating` (`~Renderer` skipped `Shutdown` while the process was exiting). That one include is what kept
+  the renderer - and with it `custom_font`, the layout/font policies, `overlay_panel*` and `overlay_cpu_raster` - from
+  being usable outside the hook, and it blocked the move to `common/overlay/`.
+- `common/overlay/overlay_renderer_seams.h` is the replacement: `InstallLogSink`/`LogLine` (printf-formatted, one
+  formatted line to the sink) and `InstallProcessAliveQuery`/`ProcessAlive`. The defaults are the contract that lets a
+  renderer run anywhere: no sink means the line is dropped before it is formatted, no query means the process counts as
+  alive, so nothing is logged, nothing crashes and teardown still releases the backend.
+- Owner: the interface lives in `common/`, not `hook/overlay/`, because the hook installs the real sink and its own
+  shutdown flag while the runtime will install its own for the settings preview; `common/` and `runtime/` never include
+  `hook/`. `hook/runtime/main_dllmain.cpp` installs `HookLogImportant("%s", line)` and `IsProcessTerminating` in its
+  `DllMain`; the line is passed as data because a font face name can contain a `%`. The Vulkan layer links no hook core,
+  so its `DllMain` installs `LayerLog("[Important] %s", line)`, the prefix `layer_bridge.cpp`'s `HookLogImportant` gave
+  those lines; the flow DLL replaces `main_dllmain.cpp`, so `CEFlow_Init` installs the same pair.
+- The `VK_LAYER_CE_OVERLAY` guard around that check is gone: the seam is always defined, and the layer's default
+  (alive) is what the guard compiled to. Gate for the next unit's move: the only include in the move set that resolves
+  outside `hook/overlay/` is the new seam header, and no other hook symbol appears in those fourteen files
+  (`tests/test_overlay_renderer_seams.cpp` pins the sink's text, the quiet default, the long line and the query).
+### 2026-12-05 - Web UI 1C item 5, the launch command half that needs no agent
+
+- A `[Profile.<name>]` section may now name `launch=`, the command that starts that game. It is a property of the
+  profile like its selector, not an override of a global setting: `config_load.cpp` reads it once per profile section
+  (the literal UTF-8 read, so the command keeps its own quoting), `ApplicationProfile::launchCommand` carries it, and
+  the schema declares it in the `[Profile.*]` family with `kGlobalOnly` so no page offers it as an inheritable key.
+- An absent line, an empty value and a value of blanks all mean "no command", and none is a diagnostic. The text is
+  data: nothing validates it as a path, expands it, logs it (a command can carry a token) or starts it; launching is
+  the agent unit's job.
+- `ce_settings_snapshot` reports it as `profiles[].launch` - the resolved profile's command, or the section's stored
+  text when the loader made no profile of it, or `""` when the section names none. Nothing else changed in the wire
+  contract: the field was already promised and stayed empty before.
+- No page shows a profile property yet (the Games page is still an honest empty state), so no layout row was added;
+  `llm-wiki/webui.md` records that the snapshot carries the command until that page lands.
+- Tests: `tests/test_config_profile_launch.cpp` (the loader, the three no-command spellings, quotes and arguments, and
+  the profile-only shape) plus a snapshot test in `tests/test_capi_settings_introspect.cpp`. No build, test or lint run
+  was made in this unit; every check so far is by reading.
+
+### 2026-12-05 - Web UI 1B item 7: the settings export and import
+
+- The `import_preview` route had no caller since the route layer landed. It has one now: the "Backup and logs" tab's
+  "Export and import" card, `js/backup.js` over `js/backup_documents.js`. Export builds a JSON or INI document from
+  the snapshot in the page (Blob + object URL), and a schema key flagged `secret` is excluded from either format
+  unless the switch - off at every mount, naming what it would write - is turned on. Import converts a pasted JSON
+  document to the INI text the route takes, previews it, lists every changing key with its diagnostics, and writes
+  only on confirmation through the editor's own apply with the preview's revision.
+- The layout document gained the third page-built card source, `"source": "backup"`; `webui_layout.cpp` is what
+  enumerates the accepted sources, so the parser and the page cannot disagree about it.
+- `tests/test_webui_settings_layout.cpp` lost the one place that said the page speaks five settings paths: it now
+  holds the header's six against the store's six, exactly as its own comment asked for when the screen landed.
+- No build, test or lint run has been made; the asset lint (`tools/tests/test_webui_assets.py`) and
+  `pack_webui_assets.py --write` ran, and two throwaway Node harnesses exercised the document writers and the
+  preview/apply contract (secret exclusion in both formats, JSON-to-INI conversion, profile refusal, the revision the
+  apply names, the 409 path).
+
+### 2026-12-05 - The last five red tests: the schema's aliases were never real
+
+- `WithAliases`/`WithDependsOn` kept their list in a function-local `static` inside a variadic template, so every call
+  passing the same argument types shared the array of whichever call ran first: only `General.capture_method`
+  resolved, and the schema's whole alias table was effectively empty. `entry_detail::RegisterTextList`
+  (`common/config/config_schema.cpp`) now keeps one block per call in a deque that never moves, which is the only way
+  the pointer a `SchemaEntry` keeps stays valid for the life of the process.
+- The reverse coverage direction compared `Wide(Lower(name))` against a tracker that stores upper-case folded names,
+  so it reported all ~370 entries unread. It folds through `CanonicalConfigName` now and counts a family member or a
+  legacy section spelling of the entry's own location; `tests/test_config_schema_completeness.cpp` 1a also accepts the
+  profile spellings the loader really reads (`Audio.1.enabled`, `Overlay.observer_only`).
+- `[Injection] startup_creator_hosts` resolves to `auto` when it is absent - the `AppConfig` member's own initializer,
+  which the line-oriented pass only overwrites when the key is present - so `kStartupCreatorHosts` replaces the empty
+  `kInjectionList` the schema used to claim.
+- Settings documents (`runtime/core/settings_introspection.cpp`): a profile's `effective` map carries only the keys
+  that profile overrides, because the loader layers an override over the *global* value and not over the schema
+  default; and the import preview names every line of a section nothing reads instead of only the section, capped like
+  the diagnostics sink. Durable rule: a value the document shows for a profile must be one a process of that profile
+  can observe.
+
 ### 2026-12-04 - The FPS limiter's Apply is a coordinator over phase headers
 
 - `hook/pacing/fps_limiter_detail/apply.h` was 823 lines (one `FpsLimiter::Apply` definition, 9-823), over the
@@ -144,85 +399,3 @@
   imported usage are unproven, no Vulkan flow harness), D3D9/D3D8/OpenGL (capture sinks are not render targets: a GPU
   mirror needs a snapshot surface, i.e. one extra copy per recorded frame), DirectDraw (CPU route). No hardware run of any
   of the above yet; D3D11 has no end-to-end automated test (flow host is D3D12-only).
-
-### 2026-12-02 - Debug-tool paths come from the AppData discovery manifest, not the wiki
-
-- `llm-wiki/debug-tools.md` carried machine paths that had drifted away from the install: Windows SDK
-  debuggers under `Program Files` while the SDK resolves them under `Program Files (x86)`; MSVC
-  `14.44.35207` while `14.51.36231` (Oct-9 manifest) and `14.52.37025` (Dec-1 manifest) came and went;
-  Sysinternals under `%LOCALAPPDATA%\Microsoft\WinGet\Packages`, which does not exist on this machine;
-  and `build/msys64/clang64/bin/ffmpeg.exe`/`ffprobe.exe`, which the pinned MSYS2 tree no longer ships
-  (it has `clang++.exe`, `llvm-objdump.exe`, `llvm-strings.exe`, `llvm-readobj.exe`).
-- The page now resolves every tool from `%LOCALAPPDATA%\LLMDebugTools\debug-tool-manifest.json`
-  (`debug-tool-availability.md` and `debug-tool-warnings.txt` beside it, overrides from the uncommitted
-  `tool-paths.env`, written by `tools/discover-debug-tools.ps1`), documents the regeneration and lookup
-  commands, and requires checking `generated_at`/`project_root`/`tool_paths_env` before trusting an
-  entry - the file in AppData had been generated for the `llm-prompt-templates` checkout. The tool
-  table keeps purposes only; `regression-testing-and-logging.md` and `refactor-contracts.md` no longer
-  pass the removed msys64 `ffprobe.exe` and point at the manifest.
-- Regenerated in the user's shell (`pwsh -NoProfile -File .\tools\discover-debug-tools.ps1
-  -ToolPathsEnv .\tool-paths.env`, 2026-12-02 11:51): `project_root` is this checkout,
-  `tool_paths_env` its (absent, tolerated) `tool-paths.env`, zero warnings, and all 28 modeled tools
-  resolve - SDK debuggers x64/x86/arm64, MSVC `14.52.37025`, Sysinternals and ffmpeg/ffprobe 8.1.2
-  from `%LOCALAPPDATA%\SecurityAuditTools\bin`. `debug-tool-warnings.txt` is absent because the
-  helper pipes an empty collection into `Set-Content` then, so the page now says the file only
-  appears when an override fails.
-- Deleted the two stale generated copies this exposed: `build/debug-tools/` and
-  `build/verification/audio-audit-tools/` held 2026-10-09 manifests naming MSVC `14.51.36231` (gone) and
-  were read by nothing - only `llm-wiki/debug-tools.md` mentioned them. Generated manifests stay in
-  `%LOCALAPPDATA%\LLMDebugTools`; `multi-audio-capture.md` also stops pointing at that directory for
-  the audit ffmpeg, which never lived there (the manifest named the security-audit build).
-- Verified: the documented lookup snippet resolves `cdb.exe` and its architecture rows from the real
-  AppData manifest, `tools/tests/test_debug_tool_discovery.ps1` passes, and every repository-relative
-  path the page keeps exists. The helper stops on `WinDbgX.exe` under a write-sandboxed agent (the App
-  Execution Alias is access-denied to `Test-Path` there but resolves normally in an ordinary shell), so
-  the page says to read the manifest fields directly then and report the reduced coverage.
-
-### 2026-12-02 - D3D12 clean capture now carries CE's own overlay (capture_include_overlay)
-
-- Retest of e8d4720b on 0.1.7574 (session `20261202_092925`, Strange Brigade DX12 + RTSS + Steam,
-  `capture_include_third_party_overlays=false`): recording smooth (Publish frame 1 -> 1345 in 10.5 s, 1262 CFR frames,
-  RTSS excluded) but CE's own overlay was missing too. The hook said why: `capture_include_overlay is not applied to
-  this recording ... recorded from the clean pre-third-party copy without CE's overlay` - a documented precedence
-  (the clean copy precedes CE's overlay pass because CE presents below the foreign chain), not a regression.
-- Fix: the clean copy is held instead of published (`SharedCaptureD3D12::Handoff::kHeld`: copy executed, fence value
-  reserved in `m_FenceValues`, no Signal, no current frame); the same Present's normal overlay pass repeats its draws
-  onto it via `RendererBackend::SetMirrorRenderTarget` (DescFree x64 and Texture2D x86 backends; same list, upload
-  slot and pipelines), then `SubmitOverlayDraw` -> `DX12_ReleaseHeldCapture` signals on the copy's queue and writes
-  the ring. ProcessFrame exit releases a copy no pass drew onto (reason logged); `CaptureFrame` refuses while held.
-  Cost: two barriers, one RTV bind and the overlay's draw calls again per recorded frame; no extra full-frame copy.
-- Rejected: drawing CE's overlay onto the back buffer at the pre-point (puts RTSS/Steam above CE, against the
-  0.1.5960 draw-order requirement), a second full RenderOverlay into the capture list (second layout pass plus an
-  upload slot guarded by another fence), a private full-frame copy (extra 4K copy per frame).
-- Verified: `FlowThirdPartyCapture.CEsOwnOverlayStaysInEveryFrameRecordedWithout{TheOsd,AD3D11On12Osd}` record 0/24
-  frames with CE's overlay with the hold disabled, 24/24 with it, OSD in none (640x400 frame: CE's overlay spans about
-  180x130 px and covered the whole 256x160 default).
-- VALIDATED on hardware (0.1.7575, session `20261202_104440`, user: "seems to work now"): recording 2
-  (`captureThirdPartyOverlays=0`, `captureOverlay=1`) logged `CE's overlay drawn onto the clean pre-third-party copy`
-  once, no `recorded without CE's overlay`, `Held clean capture dropped` or `capture refused` lines; Publish advanced
-  ~140 frames/s (1047 -> 2289 in 9 s), 1107 CFR frames, finalization healthy. Recording 1 ran with the exclusion off.
-- Open: screenshots (`screenshot_include_overlay`) and D3D11/D3D9/Vulkan still let the exclusion win over CE's
-  overlay; the shared rule is `ShouldHoldCleanFrameForOwnOverlay` (common/overlay/third_party_capture_policy.h).
-
-### 2026-12-02 - D3D12 capture exclusion froze recordings: DXGI's present list taken for Steam's
-
-- Strange Brigade DX12 + RTSS (D3D11On12 OSD) + Steam, `capture_include_third_party_overlays=false`, 0.1.7572
-  (session `20261202_084223`): no crash, but the hook published 2 frames in the 20 s before a focus loss (`Publish
-  frame=1` 08:42:52, `frame=2` 08:43:07) and ~10 in the whole recording; the encoder waited 15 s for its CFR start
-  frame and the video repeated one frame. `Pacing capture skip` logged once per frame (~140/s); no contention counters.
-- Cause (regression from 563a4228, never released): `tracks command list 0CB562F0 created by gameoverlayrenderer64.dll
-  through a system translation layer` at 08:42:36.380, 4 ms after `CreateSwapChain: CALLED` - DXGI's own present list,
-  created inside Steam's CreateSwapChain hook. DXGI submits it inside every Present, after ProcessFrame reset the frame
-  state; the pre-route fired there (gameFrameSubmitted is true because that submission itself is counted), cadence-
-  skipped 0.1 ms after the Present site's gate charge, and marked the *next* frame captured, so neither site copied it.
-  The rare success (frame 1) came when that submission ran >1.8 ms after the charge.
-- Fix: only a system translation layer (`d3d11on12.dll`, `d3d9on12.dll`) attributes a dispatched creation
-  (`IsTranslationLayerModulePath`, `SelectTranslatedRequesterFrame`, `ClassifyDispatchedCreation`); DXGI/D3D12 runtime
-  lists stay the system's and are logged as `leaves command list ... to the system`. Harness: the game's swap chain
-  can now be created through a stand-in (`GameOptions::createSwapchainThrough`); the RTSS stand-in also patches the
-  Present entry and draws an OSD natively or through D3D11On12 (`CEFakeOverlay_InstallOsdPresent`).
-  `FlowThirdPartyCapture.*` reproduced it before the fix (1 of 24 frames, `tracked()==1`) and passes after it.
-- Rejected: refusing submissions "inside CE's Present" via `IsRecursivePresent`'s scope - it is released before
-  `ExecutePresentCore`, so it never covers DXGI's present-time submission (probe: frames still 1/24).
-- Open: hardware retest; the pre-route still charges the Present site's cadence gate before its copy succeeds
-  (DX11 charges only on success) - a failed pre-overlay copy drops that frame instead of falling back.

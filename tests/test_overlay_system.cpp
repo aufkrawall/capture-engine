@@ -14,10 +14,10 @@
 #include <sstream>
 #include <string>
 #include <vector>
-#include "hook/overlay/custom_font.h"
-#include "hook/overlay/custom_overlay.h"
+#include "common/overlay/custom_font.h"
+#include "common/overlay/custom_overlay.h"
 #include "hook/overlay/legacy_overlay_cache.h"
-#include "hook/overlay/overlay_layout_policy.h"
+#include "common/overlay/overlay_layout_policy.h"
 #include "common/overlay/recording_indicator_policy.h"
 #include "source_fragment_reader.h"
 

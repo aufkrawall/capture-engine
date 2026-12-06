@@ -1,0 +1,20 @@
+"AppState"
+{
+	"appid"		"228980"
+	"Universe"		"1"
+	"name"		"Steamworks Common Redistributables"
+	"StateFlags"		"4"
+	"installdir"		"Steamworks Shared"
+	"LastUpdated"		"1630000000"
+	"SizeOnDisk"		"123456789"
+	"StagingPath"		"C:\\Program Files (x86)\\Steam\\steamapps\\common\\Steamworks Shared\\"
+	"buildid"		"7654321"
+	"InstalledDepots"
+	{
+		"228981"
+		{
+			"manifest"		"1234567890123456"
+			"size"		"4096"
+		}
+	}
+}

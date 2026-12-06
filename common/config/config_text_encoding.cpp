@@ -19,6 +19,29 @@ bool HasUtf8Bom(std::string_view bytes) {
            static_cast<unsigned char>(bytes[1]) == 0xBB && static_cast<unsigned char>(bytes[2]) == 0xBF;
 }
 
+bool DecodeUtf16Bom(std::string_view bytes, std::wstring* text) {
+    if (!text || bytes.size() < 2) {
+        return false;
+    }
+    // The two BOMs kernel32's profile functions detect: FF FE reads the code units little-endian, FE FF big-endian.
+    // Any other file is not UTF-16 to them, so it is not UTF-16 here either.
+    const unsigned char first = static_cast<unsigned char>(bytes[0]);
+    const unsigned char second = static_cast<unsigned char>(bytes[1]);
+    const bool littleEndian = first == 0xFF && second == 0xFE;
+    if (!littleEndian && !(first == 0xFE && second == 0xFF)) {
+        return false;
+    }
+    text->clear();
+    text->reserve((bytes.size() - 2) / 2);
+    // A trailing byte that has no partner is not a code unit; the file is truncated there.
+    for (size_t index = 2; index + 1 < bytes.size(); index += 2) {
+        const unsigned char low = static_cast<unsigned char>(bytes[index]);
+        const unsigned char high = static_cast<unsigned char>(bytes[index + 1]);
+        text->push_back(static_cast<wchar_t>(littleEndian ? (low | (high << 8)) : (high | (low << 8))));
+    }
+    return true;
+}
+
 bool ContainsNonAscii(std::string_view bytes) {
     for (const char ch : bytes) {
         if (static_cast<unsigned char>(ch) >= 0x80) {

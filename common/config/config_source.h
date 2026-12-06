@@ -40,6 +40,10 @@ public:
     // UTF-8 value form for process selectors and other Unicode identity text.
     // All other config strings remain in the active code page for compatibility.
     std::string ReadValueUtf8(const char* section, const char* key, const char* defaultValue) const;
+    // ReadValueUtf8 with the answer kept verbatim: no matching pair of outer quotes is removed
+    // (LookupIniValueWideVerbatim). Only a key whose text is a command line uses it; every other key keeps the read
+    // above, and the two differ in that one step.
+    std::string ReadValueUtf8Verbatim(const char* section, const char* key, const char* defaultValue) const;
     // Every section header in file order, in the active code page.
     std::vector<std::string> SectionNames() const;
     // GetPrivateProfileSection: the first matching section's lines ("key=value", quotes kept).
@@ -61,9 +65,17 @@ public:
 private:
     ConfigSource() = default;
 
+    // The document a verbatim read answers from: this source's own document, the cached UTF-8 parse of the file, or -
+    // for a file that is neither UTF-8 nor plain ASCII - the same text decoded from the encoding its BOM names: UTF-16
+    // when it carries one, the active code page otherwise. Both are what the profile API reads, so the command line is
+    // the file's own text in every encoding a config.ini is saved in. Null when the file's bytes cannot be read.
+    const ce::config_text::IniDocument* VerbatimDocument() const;
+
     std::string path_;
     const ce::config_text::IniDocument* document_ = nullptr;
     mutable std::shared_ptr<const ce::config_text::IniDocument> utf8OrAsciiDocument_;
     mutable bool utf8OrAsciiDocumentAttempted_ = false;
+    mutable std::shared_ptr<const ce::config_text::IniDocument> fallbackDocument_;
+    mutable bool fallbackDocumentAttempted_ = false;
     ConfigLookupTracker* tracker_ = nullptr;
 };

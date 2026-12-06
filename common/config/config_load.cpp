@@ -91,9 +91,15 @@ static bool AddApplicationProfile(const ConfigSource& source, const std::string&
         return false;
     }
 
+    // The command a page starts this profile's game with. The text is never logged - a command can carry a token -
+    // and never checked as a path or expanded: the launch job decides what a command means, not the loader. The
+    // verbatim read keeps the command's own quoting and its UTF-8 spelling: a launch line is the one key whose quote
+    // pair is part of the value, because a command line starts with a quoted path and the pair is what makes the path
+    // one argument. Every other key keeps the read that strips it.
     ApplicationProfile profile;
     profile.section = section;
     profile.target = std::move(target);
+    profile.launchCommand = ReadVerbatimIniValueUtf8(source, section, "launch", "");
     profile.legacy = legacyProfile;
     if (legacyProfile) {
         profile.legacyInjectionSyntax = true;
@@ -261,9 +267,12 @@ void LoadConfigFromSource(const ConfigSource& untracked, AppConfig& config, cons
     // a plain load does not pay for.
     ConfigLookupTracker tracker;
     const bool trackUnknownKeys = diagnostics && diagnostics->trackUnknownKeys;
+    // A caller that asks for the notes gets the same record the unknown-key pass would build; the load itself
+    // does not depend on either.
+    ConfigLookupTracker& notes = diagnostics && diagnostics->noted ? *diagnostics->noted : tracker;
     ConfigSource source = untracked;
-    if (trackUnknownKeys) {
-        source.TrackWith(&tracker);
+    if (trackUnknownKeys || (diagnostics && diagnostics->noted)) {
+        source.TrackWith(&notes);
     }
 
     // Determine process name for overrides
@@ -346,7 +355,7 @@ void LoadConfigFromSource(const ConfigSource& untracked, AppConfig& config, cons
     reader.ReportBareOverrideFanOut();
 
     if (trackUnknownKeys) {
-        ReportUnknownConfigKeys(source, tracker, config);
+        ReportUnknownConfigKeys(source, notes, config);
     }
 }
 

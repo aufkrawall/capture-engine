@@ -472,6 +472,37 @@ public:
         return value;
     }
 
+    // The published file's stored keys, from the one enumeration the introspection documents use too.
+    std::vector<ce::config_text::IniStoredValue> StoredValues() const {
+        std::shared_ptr<const IniDocument> document;
+        {
+            std::lock_guard<std::mutex> lock(publishMutex_);
+            document = document_;
+        }
+        return ce::config_text::IniStoredValues(*document);
+    }
+
+    // The published settings in one locked read (SettingsStore::ReadPublished): the three members come from one
+    // snapshot, and the key enumeration then runs outside the lock on that immutable document.
+    SettingsStore::Published ReadPublished() const {
+        std::shared_ptr<const AppConfig> config;
+        std::shared_ptr<const IniDocument> document;
+        uint64_t revision = 0;
+        {
+            std::lock_guard<std::mutex> lock(publishMutex_);
+            config = config_;
+            document = document_;
+            revision = revision_;
+        }
+        SettingsStore::Published published;
+        published.config = std::move(config);
+        published.stored = ce::config_text::IniStoredValues(*document);
+        published.revision = revision;
+        return published;
+    }
+
+    std::string Path() const { return ce::config_text::WideToCodePage(files_.Path(), CP_UTF8); }
+
     bool Poll() {
         std::lock_guard<std::mutex> lock(writeMutex_);
         files_.ReportCreationFailure();
@@ -681,6 +712,18 @@ std::optional<std::string> SettingsStore::Value(std::string_view section, std::s
     return impl_->Value(section, key);
 }
 
+std::vector<ce::config_text::IniStoredValue> SettingsStore::StoredValues() const {
+    return impl_->StoredValues();
+}
+
+SettingsStore::Published SettingsStore::ReadPublished() const {
+    return impl_->ReadPublished();
+}
+
+std::string SettingsStore::Path() const {
+    return impl_->Path();
+}
+
 bool SettingsStore::Poll() {
     return impl_->Poll();
 }
@@ -693,9 +736,17 @@ std::optional<std::string> SettingsStore::TakeRejection() {
     return impl_->TakeRejection();
 }
 
+bool SettingsStore::IsListKey(std::string_view key) {
+    return IsMultiLineListKey(key);
+}
+
 ConfigDiagnostics SettingsStore::Validate(const IniDocument& candidate) {
     AppConfig scratch;
     return LoadValidated(candidate, scratch);
+}
+
+ConfigDiagnostics SettingsStore::Validate(const IniDocument& candidate, AppConfig& out) {
+    return LoadValidated(candidate, out);
 }
 
 CommitResult SettingsStore::Commit(const std::vector<SettingsEdit>& edits, uint64_t baseRevision) {

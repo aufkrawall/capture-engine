@@ -1,0 +1,187 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 aufkrawall
+#pragma once
+
+// The tray side of the desktop-user agent (llm-wiki/webui.md, slice 1C, invariant 3).
+//
+// This file owns the half of the protocol that the tray process performs: it creates the pipe, starts the agent
+// as the person at the desktop, proves that the process at the other end is the one it started, and answers the
+// routes through AgentLink. It lives in frontend/agent/ rather than frontend/webui/ because it is one end of one
+// protocol: the frame layout, the op table and both ends of the conversation stay in one directory, and the web
+// UI only sees the AgentLink seam. A file in frontend/webui/ that spawns and supervises a process would also sit
+// next to the loopback HTTP code, where the two different trust domains would read as one.
+//
+// Three things make the agent safe to talk to, and each is a rule here rather than a comment somewhere else:
+//   - the pipe exists once (FILE_FLAG_FIRST_PIPE_INSTANCE) and carries no remote clients;
+//   - its DACL names exactly two accounts - the tray user and the desktop user - and nobody else, so a process of
+//     another user cannot even open it;
+//   - a connection is accepted only when the hello frame repeats the per-launch nonce and the connected client is
+//     the image this process started, read back through GetNamedPipeClientProcessId rather than trusted.
+//
+// The agent runs in a kill-on-close job with a 1 GiB commit limit. The job is the guarantee that a tray crash
+// does not leave an agent behind: the OS closes the job handle and kills whatever is inside it. A restart after a
+// crash is throttled, because a crash loop must not become a process-launch loop.
+
+#include <windows.h>
+
+#include <cstdint>
+#include <functional>
+#include <mutex>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "frontend/agent/agent_link.h"
+#include "frontend/agent/agent_protocol.h"
+#include "frontend/app/log_change_gate.h"
+#include "frontend/webui/webui_auth.h"
+
+namespace ce::frontend::agent {
+
+// The pipe's name is \\.\pipe\CE_WebUiAgent_<random>: a fresh rendezvous per agent instance, so a stale name can
+// never be reached by a later one. False when the suffix is not 1..64 hex characters.
+bool BuildAgentPipeName(std::string_view random_hex, std::wstring& name);
+
+// `value` as one quoted element of the agent's launch line, written the way CommandLineToArgvW reads it back: the whole
+// value in quotes, and any run of backslashes directly before the closing quote doubled, since one backslash there
+// would escape that quote. A root of "D:\" therefore travels as "D:\\" and arrives as D:\ rather than as D:" - the
+// off-by-one-quote that silently left the agent with one root fewer. A path cannot contain a double quote, so no other
+// escape is needed. Exposed so the launch line is tested against the parser the agent itself uses.
+std::wstring QuoteAgentLaunchArgument(std::wstring_view value);
+
+// The DACL text of the agent pipe: a protected DACL granting generic access to the tray user and, when the desktop
+// user is a different account, to that account as well. False when either SID is not shaped like one, because this
+// text is parsed as SDDL and a SID carrying a parenthesis would rewrite the whole DACL.
+bool BuildAgentPipeSddl(std::string_view tray_sid, std::string_view desktop_sid, std::wstring& sddl);
+
+// The two accounts the pipe grants. `desktop_sid` is empty when there is no desktop shell to ask, which is the
+// case that makes an elevated tray refuse to start an agent at all: the agent would run elevated, and an elevated
+// agent is exactly what invariant 3 exists to prevent.
+void ResolveAgentUserSids(std::wstring& tray_sid, std::wstring& desktop_sid);
+
+// Creates the one instance of `name` with the security descriptor `sddl` describes. False and `error` (with the
+// raw Win32 code) when that name already has an instance, when the DACL cannot be applied, or when the pipe
+// cannot be created.
+HANDLE CreateAgentPipe(const std::wstring& name, const std::wstring& sddl, std::string& error);
+
+// Everything the admission decision may look at. It is a plain struct so the rule is one testable function rather
+// than a sequence of Win32 calls whose order nobody can re-derive.
+struct AgentAdmissionInput {
+    std::string expected_nonce_hex;
+    std::string received_nonce_hex;
+    uint32_t expected_process_id = 0;  // 0 = this tray did not record the pid it started
+    uint32_t client_process_id = 0;    // GetNamedPipeClientProcessId, 0 = unknown
+    std::wstring expected_image;       // this executable, which is also the agent's image
+    std::wstring client_image;         // the connecting process's image, empty = could not be read
+};
+
+enum class AgentAdmission {
+    Accepted,
+    NonceMismatch,
+    NoClientProcess,  // the pipe could not name its client at all
+    ProcessMismatch,  // a different process than the one this tray started
+    ImageMismatch,    // a different image, or one whose path could not be read
+};
+
+const char* AgentAdmissionName(AgentAdmission admission);
+// The nonce first, then the process, then its image: a wrong nonce is the cheapest and the most meaningful
+// refusal, and the later checks are only worth their syscalls once the nonce matched.
+AgentAdmission DecideAgentAdmission(const AgentAdmissionInput& input);
+
+// The limits the agent's job carries. KILL_ON_JOB_CLOSE is the tray-crash guarantee and the 1 GiB PROCESS_MEMORY cap
+// bounds a runaway agent that the page can ask to read a file of any size. SILENT_BREAKAWAY_OK is what keeps a
+// program the agent starts out of that job: a job is inherited by its children, so without it a launched game would
+// be killed with the tray and could never allocate past the same gigabyte. It is a property of the job, so the
+// launch body needs no per-start flag, and silent rather than opt-in breakaway means a launch cannot fail because a
+// job above this one forbids leaving. The cost is that every child the agent starts stays out of the job, so a future
+// helper that must not outlive the tray has to be ended by its own rule (a broken pipe, an explicit kill) instead of
+// by this job - which is why the flag is here, named, rather than inside SpawnAgent where nobody would find it.
+JOBOBJECT_EXTENDED_LIMIT_INFORMATION AgentJobLimits();
+
+// At most one agent start per `min_interval_ms`, measured on the injected clock. A crash loop of a process that
+// starts and dies in a millisecond would otherwise be an unbounded launch loop.
+class AgentRestartPolicy {
+public:
+    explicit AgentRestartPolicy(int64_t min_interval_ms = 10000) : min_interval_ms_(min_interval_ms) {}
+    bool MayRestart(int64_t now_ms) const {
+        return last_restart_ms_ < 0 || now_ms - last_restart_ms_ >= min_interval_ms_;
+    }
+    void NoteRestart(int64_t now_ms) { last_restart_ms_ = now_ms; }
+    int64_t last_restart_ms() const { return last_restart_ms_; }
+
+private:
+    int64_t min_interval_ms_;
+    int64_t last_restart_ms_ = -1;
+};
+
+struct AgentHostOptions {
+    std::wstring executable;    // "" = this process's own image, which is the shipped case
+    uint32_t parent_pid = 0;    // 0 = this process, which is what --parent names
+    std::string nonce_hex;      // "" = generate 16 random bytes per start
+    // The folders the settings resolve to (ce_settings_get_resolved_paths), as UTF-8. Only this process has the
+    // runtime that answers them, and only the agent opens the files, so they travel on the launch line: the agent
+    // confines every path it is given to exactly these. Empty means the agent admits no path at all and says so for
+    // every request, which is the honest answer for a tray with no settings store.
+    std::vector<std::string> roots;
+    int64_t call_timeout_ms = 5000;
+    int64_t connect_timeout_ms = 5000;
+    int64_t exit_wait_ms = 2000;
+    int64_t restart_min_interval_ms = 10000;
+    std::function<int64_t()> now_ms;                             // injected clock
+    ::ce::frontend::webui::RandomBytes random;                   // injected randomness
+    std::function<void(int32_t, const std::string&)> log;        // 0 info, 1 warning, 2 error
+};
+
+class AgentHost final : public AgentLink {
+public:
+    explicit AgentHost(AgentHostOptions options);
+    ~AgentHost() override;
+    AgentHost(const AgentHost&) = delete;
+    AgentHost& operator=(const AgentHost&) = delete;
+
+    // Creates the pipe, starts the agent and completes the handshake. False and `error` when any step refused;
+    // the agent is then not running and every Call answers Unavailable.
+    bool Start(std::string& error);
+    void Stop();
+    bool running() const;
+
+    // One request and one reply, from the web UI's own server threads only. A dead agent is reported as
+    // Unavailable and a missing body as NotImplementedInThisBuild; this never fails silently and never throws.
+    AgentFrame Call(const AgentFrame& request) override;
+
+private:
+    int64_t now_ms() const;
+    void Log(int32_t level, const std::string& line) const;
+    std::string NextNonceHex();
+    // Start's body: the caller already holds mutex_, because Call's restart path shares it.
+    bool StartLocked(std::string& error);
+    bool SpawnAgent(const std::wstring& command_line, std::string& error);
+    bool ConnectAndAdmit(std::string& error);
+    // Logs the exit code of an instance that has ended and releases its handles, so the next Start begins clean.
+    void ReapLocked();
+    // Applies the restart throttle and starts a fresh instance; `now_ms` is the caller's one clock reading.
+    bool RestartLocked(int64_t now_ms);
+    void TeardownLocked();
+    bool WriteFrameLocked(const std::string& bytes, int64_t deadline_ms, std::string& error);
+    bool ReadFrameLocked(AgentDirection direction, AgentFrame& frame, int64_t deadline_ms, std::string& error);
+    bool OverlappedIoLocked(bool writing, char* buffer, size_t capacity, size_t& done, int64_t deadline_ms,
+                            std::string& error);
+
+    AgentHostOptions options_;
+    mutable std::mutex mutex_;  // the seam is called from several web UI server threads
+    HANDLE pipe_ = nullptr;
+    HANDLE process_ = nullptr;
+    HANDLE job_ = nullptr;
+    HANDLE io_event_ = nullptr;
+    std::string nonce_hex_;
+    std::wstring pipe_name_;
+    uint32_t process_id_ = 0;
+    uint64_t call_count_ = 0;
+    // A restart replaces an agent this tray started. Without an explicit Start there is nothing to replace, so a
+    // Call on a host nobody started answers Unavailable instead of launching a process behind the tray's back.
+    bool started_once_ = false;
+    AgentRestartPolicy restart_;
+    ::ce::frontend::ChangeGate failure_gate_{60000};
+};
+
+}  // namespace ce::frontend::agent

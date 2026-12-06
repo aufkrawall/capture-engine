@@ -15,6 +15,14 @@
 #include <string_view>
 #include <vector>
 
+#include "frontend/webui/webui_events.h"
+
+namespace ce::frontend::agent {
+// The desktop-user agent's session link, named by SetAgentLink below. Forward-declared so the facade header does not pull
+// the agent's protocol in for a pointer it never dereferences.
+class AgentLink;
+}  // namespace ce::frontend::agent
+
 namespace ce::frontend::webui {
 
 // Mirrors CE_RECORDING_* / CE_MODE_* as a small closed set so the JSON keeps stable string names.
@@ -62,6 +70,9 @@ struct StatusSnapshot {
     uint64_t recording_id = 0;
     uint32_t helpers_ready = 0;
     uint32_t finalizing_count = 0;
+    // The revision the settings store holds. It rides this reading on purpose: the server announces a change as the
+    // `settings` event from the same snapshot the status document carries, so the two cannot disagree and the event
+    // costs no runtime call of its own.
     uint64_t settings_revision = 0;
     RecordingSnapshot recording;
     bool has_target = false;
@@ -82,6 +93,102 @@ struct CommandResult {
     CommandOutcome outcome = CommandOutcome::Unavailable;
     uint64_t request = 0;
     std::string message;
+    // A launch this process performed itself completes through `request`; one the desktop-user agent performed
+    // completes here, because another process's identifier is not a ce_request_t. `path` is the canonical program the
+    // agent started, and both are 0/empty for every other command.
+    uint32_t process_id = 0;
+    std::string path;
+};
+
+// ---- Settings (webui_settings_api.h) -----------------------------------------------------
+// One entry of a settings change set: the "Section.key" address the page edits and the text it wants stored.
+struct SettingEdit {
+    std::string key;
+    std::string value;
+};
+
+// One diagnostic of a refused change, shown on the row `key` names or in the apply bar when it names none.
+struct SettingsDiagnostic {
+    bool error = true;
+    std::string key;
+    std::string message;
+};
+
+// What the runtime answered for one settings document: `json` holds the document the C API wrote (the schema array,
+// or the snapshot/import object) and `revision` the settings revision the answer belongs to. `available` false means
+// the runtime has no settings store at all, which the routes report as 503.
+struct SettingsDocument {
+    bool available = false;
+    uint64_t revision = 0;  // filled where the answer needs it beside `json` (the schema); a snapshot carries its own
+    std::string json;
+    // The diagnostics the document itself carries (the import preview's), read out of it so a caller can decide
+    // between an accepted preview and a refused change without parsing JSON of its own.
+    std::vector<SettingsDiagnostic> diagnostics;
+};
+
+// The settings file plus the folders the settings resolve to (ce_resolved_paths_t). A folder the settings leave
+// empty stays empty; the runtime then uses its own default.
+struct SettingsPaths {
+    std::string config_path;
+    std::string output_dir;
+    std::string replay_dir;
+    std::string screenshot_dir;
+    std::string benchmark_dir;
+    std::string session_log_dir;
+};
+
+// One change set the page posts: the profile it addresses ("global" for the file's own sections), the keys to set and
+// the keys to remove. A draft carries no base revision, an apply does.
+struct SettingsChange {
+    uint64_t base_revision = 0;
+    std::string profile;  // empty or "global" = the global sections
+    std::vector<SettingEdit> values;
+    std::vector<std::string> removed;
+};
+
+enum class SettingsApplyOutcome {
+    Applied,      // queued; `request` completes with the runtime's answer and `revision` is what the store holds now
+    Conflict,     // the settings moved away from base_revision; `revision` is where they are now
+    Refused,      // the runtime refused the change; `diagnostics` say why and nothing was written
+    Unavailable,  // this runtime has no settings store (or no room for the edit)
+};
+
+struct SettingsApplyResult {
+    SettingsApplyOutcome outcome = SettingsApplyOutcome::Unavailable;
+    uint64_t revision = 0;
+    uint64_t request = 0;
+    std::vector<SettingsDiagnostic> diagnostics;
+    std::string message;
+};
+
+// Why a preview answered no picture. The overlay pane reports one state - nothing rendered - while a camera frame has
+// three the page must tell apart, because the sentence and the thing to do differ: name another camera, wait for the
+// recording to give the device back, or accept that this runtime has no preview at all.
+enum class PreviewRefusal {
+    None,           // nothing rendered for another reason; `message` says what
+    UnknownDevice,  // no camera by that name (CE_E_NOT_FOUND)
+    Busy,           // the capture path owns the camera (CE_E_BUSY)
+    Unsupported,    // this runtime has no camera preview at all (CE_E_UNSUPPORTED)
+};
+
+// One camera the runtime can see, as ce_enumerate_cameras reports it: `id` is the value ce_camera_preview_frame takes
+// (the camera's symbolic link) and `name` the Windows friendly name the FaceCamera.device row's help invites.
+struct CameraEntry {
+    std::string id;
+    std::string name;
+};
+
+// One rendered preview (ce_overlay_render_preview or ce_camera_preview_frame) as pixels. `pixels` holds `stride *
+// height` bytes of straight-alpha BGRA with rows top down, which is the ABI's own buffer: the route repacks the aligned
+// rows on its way out, so the page never sees a stride.
+struct PreviewImage {
+    bool available = false;  // false: this runtime rendered nothing, and `message` says why
+    PreviewRefusal refusal = PreviewRefusal::None;
+    uint32_t width = 0;
+    uint32_t height = 0;
+    uint32_t stride = 0;
+    std::vector<uint8_t> pixels;
+    std::string message;
 };
 
 class RuntimeFacade {
@@ -94,6 +201,16 @@ public:
     // The hooked target, or false when nothing is hooked (CE_E_NOT_FOUND).
     virtual bool GetTarget(TargetSnapshot& out) = 0;
 
+    // ---- Runtime events (webui_events.h) -----------------------------------------------------
+    // The events a page acts on, as plain data. The C API's event queue has one consumer - the app's event loop
+    // (frontend/app/frontend_main.cpp) - and a second thread taking from it would split the events between the two, so
+    // the loop hands each event it already consumed to QueueRuntimeEvent and the server drains the queue on its own
+    // loop thread instead. Neither side ever waits: QueueRuntimeEvent only appends (the oldest event goes when the
+    // queue is full, which costs a page one notice, never its state - the 4 Hz status frame carries that) and
+    // DrainRuntimeEvents takes what is queued and returns.
+    virtual void QueueRuntimeEvent(RuntimeEvent event) = 0;
+    virtual void DrainRuntimeEvents(std::vector<RuntimeEvent>& out) = 0;
+
     virtual CommandResult StartRecording(RecordingMode mode) = 0;
     virtual CommandResult StopRecording() = 0;
     virtual CommandResult ToggleRecording(RecordingMode mode) = 0;
@@ -102,10 +219,64 @@ public:
     virtual CommandResult ToggleOverlay() = 0;
     virtual CommandResult ToggleBenchmark() = 0;
     virtual CommandResult LaunchTarget(std::string_view command) = 0;
+    // Drops or replaces the link \`LaunchTarget\` hands an elevated launch to. The controller calls it with null from the
+    // server's session-end hook, before it stops the agent, so no facade holds a pointer to a link that no longer exists:
+    // the same order \`WebUiController::Stop\` takes, and the reason it takes it. A null link makes every elevated launch
+    // answer unavailable rather than dereference nothing.
+    virtual void SetAgentLink(agent::AgentLink* link) = 0;
     // Opens the settings file in the user's editor, the tray's "Open config" (the pages whose editor is not built yet
     // offer it). A fixed path the app already owns, opened as the desktop user, never a path the page names.
     virtual CommandResult OpenSettingsFile() = 0;
+
+    // The schema the runtime publishes (ce_settings_describe) with the revision it belongs to. The schema needs no
+    // settings store, so this answers even for a runtime without one (revision 0).
+    virtual SettingsDocument DescribeSettings() = 0;
+    // The stored settings and what they resolve to (ce_settings_snapshot).
+    virtual SettingsDocument SnapshotSettings() = 0;
+    // What importing `ini` would change (ce_settings_parse_import); the settings are untouched either way.
+    virtual SettingsDocument ParseSettingsImport(std::string_view ini) = 0;
+    // The settings file and the folders the settings resolve to (ce_settings_get_resolved_paths); false when this
+    // runtime has no settings store.
+    virtual bool ResolveSettingsPaths(SettingsPaths& out) = 0;
+    // Applies one change set through the runtime's own edit path (ce_settings_begin/set/commit), so the commit is
+    // validated exactly as an API client's is. `base_revision` is compared first: a page that edited a stale document
+    // is told to reload instead of silently overwriting a change it never saw.
+    virtual SettingsApplyResult ApplySettings(const SettingsChange& change) = 0;
+
+    // Renders one overlay preview sample over a `width` x `height` game canvas (ce_overlay_render_preview, the Overlay
+    // page's pane). `draft` holds the open edit's pending values as "Section.key" addresses, which stand in for the
+    // saved ones so the pane can show a change before it is applied; only the [Overlay] section is read, because that
+    // is what the renderer draws. Nothing here is a capture, an encoder or a hook: the preview is the overlay's CPU
+    // raster path on the caller's thread, and a runtime without a settings store answers `available` false.
+    virtual PreviewImage RenderOverlayPreview(uint32_t sample, uint32_t width, uint32_t height,
+                                              const std::vector<SettingEdit>& draft) = 0;
+
+    // The cameras the runtime can see (ce_enumerate_cameras), so the route can resolve the FaceCamera.device row's
+    // text - the friendly name Windows lists or the id - to the id the ABI takes. An empty answer means there is no
+    // list to resolve against: no camera is connected, or this runtime cannot enumerate them. The route then passes the
+    // row's text on as an id, so the frame call is still the one that decides and a runtime whose enumeration is
+    // missing cannot make a connected camera unreachable.
+    virtual std::vector<CameraEntry> EnumerateCameras() = 0;
+
+    // One frame from a capture device (ce_camera_preview_frame, the Recording page's Face camera tab). `device` is the
+    // id from ce_enumerate_cameras the route resolved the row's text to: "" is the camera the settings name, which is
+    // what the route sends for the row's absent, empty or "default" value, and anything else is the id of the row the
+    // row's text matched - the row's Windows name and its id both arrive here as that one id. `width` and `height` are
+    // the canvas the page would like, which the ABI has no argument for - the runtime answers the frame the device
+    // produces, and the answer's own geometry is what the route publishes. Nothing is written, no edit is opened and no
+    // setting is read: a frame is a read of a device.
+    // A device that a recording or the replay buffer owns answers `refusal` Busy instead of a picture, because two
+    // clients on one device is what the capture path forbids; a runtime without the capability answers Unsupported.
+    // The largest frame this build carries for a camera preview, on the request and on the answer alike: the runtime
+    // decides the answer's geometry (the ABI has no size argument), so a device that reports a bigger picture is refused
+    // by the implementation rather than allocated twice - once as the adapter's buffer and once as the route's repacked
+    // body - which is what makes the published ceiling of 64 MiB a fact instead of an assumption about the hardware.
+    virtual PreviewImage RenderCameraPreview(std::string_view device, uint32_t width, uint32_t height) = 0;
 };
+
+// The edge both the request and the answer are held to (camera_api::kMaxEdge names the request's own bound and asserts
+// this value, so the two cannot drift).
+inline constexpr uint32_t kMaxCameraPreviewEdge = 4096;
 
 // The string names the JSON uses, in one place so routes and tests cannot drift.
 const char* RecordingStateName(RecordingState state);

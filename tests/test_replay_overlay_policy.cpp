@@ -10,8 +10,8 @@
 #include "common/overlay/pseudo_overlay_completion.h"
 #include "common/overlay/pseudo_overlay_visibility.h"
 #include "common/overlay/recording_indicator_policy.h"
-#include "hook/overlay/overlay_layout_policy.h"
-#include "hook/overlay/overlay_panel.h"
+#include "common/overlay/overlay_layout_policy.h"
+#include "common/overlay/overlay_panel.h"
 
 namespace ri = ce::recording_indicator;
 namespace oc = ce::output_completion;

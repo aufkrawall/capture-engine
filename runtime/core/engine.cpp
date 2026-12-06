@@ -6,6 +6,7 @@
 #include "common/ipc/shared_defs.h"
 #include "common/logging/logging.h"
 #include "runtime/core/service_policy.h"
+#include "runtime/desktop/hotkey_input_hook.h"
 
 #include <objbase.h>
 
@@ -164,6 +165,9 @@ void Engine::Run() {
     comInitialized_ = SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE));
     MSG msg{};
     PeekMessageW(&msg, nullptr, WM_USER, WM_USER, PM_NOREMOVE);  // the queue hotkeys and the hook post to
+    // A capture the keyboard hook ends signals this loop, so its chord is reported in the next iteration instead of
+    // at the loop's own wake-up.
+    SetHotkeyCaptureWake(shared_.wake);
 
     const AppConfig& config = parts_.settings->Current();
     settingsRevision_ = parts_.settings->Revision();
@@ -190,6 +194,10 @@ void Engine::Run() {
         recording_ = std::make_unique<RecordingOwner>(*children_, observer, *parts_.settings, clock_);
         injectLink_ = std::make_unique<ChildrenInjectLink>(*children_);
         inject_ = std::make_unique<ce::runtime::InjectControl>(*injectLink_);
+        // The API 2.3 telemetry and the hooked target: production maps the inject helper's published capture state,
+        // a test injects a scripted source, and no source leaves the readings at their "not measured" values.
+        if (parts_.makeTelemetry)
+            telemetry_ = parts_.makeTelemetry();
         if ((options_.features & CE_FEATURE_DESKTOP_OVERLAY) && parts_.makeDesktop)
             desktop_ = parts_.makeDesktop();
         if (desktop_)
@@ -243,9 +251,14 @@ void Engine::Loop() {
     uint64_t iteration = 0;
     while (!ShutdownRequested()) {
         // Without CE_FEATURE_WATCH_SETTINGS the file is not polled, so its check schedule does not wake the loop.
-        const DWORD waitMs = (std::min)(2000u, (options_.features & CE_FEATURE_WATCH_SETTINGS) != 0
+        DWORD waitMs = (std::min)(2000u, (options_.features & CE_FEATURE_WATCH_SETTINGS) != 0
                                                    ? parts_.settings->WaitMs()
                                                    : 2000u);
+        if (IsHotkeyCaptureArmed()) {
+            // A capture ends at its deadline even when no key arrives, so the loop never sleeps past it. A capture
+            // that ends on a keystroke signals its own wake event, which the wait below returns on.
+            waitMs = (std::min)(waitMs, static_cast<DWORD>(HotkeyCaptureRemainingMs(GetTickCount64())));
+        }
         if (waitMs > 0)
             MsgWaitForMultipleObjectsEx(1, &shared_.wake, waitMs, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
         if (ShutdownRequested())
@@ -375,6 +388,11 @@ void Engine::ExecutePendingCommands() {
             StartSetup(pending);
             continue;
         }
+        if (pending.command.kind == CommandKind::HotkeyCaptureBegin) {
+            // The capture runs on the keyboard hook; its two events are published when it ends.
+            StartHotkeyCapture(pending);
+            continue;
+        }
         std::string message;
         ce::runtime::ScreenshotOutcome shot;
         std::optional<AppConfig> replaced;  // a settings commit's previous snapshot: fanned out after its completion
@@ -438,6 +456,10 @@ ce_status_t Engine::Execute(const Command& command, std::string& message, ce::ru
         case CommandKind::Setup:
             // Setup completes in StartSetup / CollectSetup, never through this path.
             message = "setup command reached the immediate path";
+            return CE_E_INTERNAL;
+        case CommandKind::HotkeyCaptureBegin:
+            // A capture completes when its chord arrives, never through this path.
+            message = "hotkey capture reached the immediate path";
             return CE_E_INTERNAL;
     }
     return CE_E_INVALID_ARGUMENT;
@@ -547,6 +569,7 @@ void Engine::ServiceOnce(int64_t& healthUs, int64_t& configUs) {
     ReportHelpers();
     if (hotkeys_)
         hotkeys_->ReportDiagnostics();
+    CollectHotkeyCapture();
     const AppConfig& config = parts_.settings->Current();
     // The recording judges child health on the sample the HELPER step just announced, never on a later read: a
     // child that dies after the tick's first sample and is failed and retired here (no longer wanted by the next
@@ -610,26 +633,6 @@ uint32_t Engine::HelpersReady() const {
     if (children_->Running(HostChild::Sensors))
         bits |= CE_HELPER_SENSORS;
     return bits;
-}
-
-void Engine::PublishStatus() {
-    if (!children_)
-        return;
-    const uint32_t helpers = HelpersReady();
-    const uint32_t finalizing = children_->FinalizingCount();
-    std::lock_guard<std::mutex> lock(shared_.mutex);
-    StatusSnapshot& status = shared_.status;
-    if (status.recordingState == publishedRecordingState_ && status.recordingMode == publishedRecordingMode_ &&
-        status.recordingId == publishedRecordingId_ && status.helpersReady == helpers &&
-        status.settingsRevision == settingsRevision_ && status.finalizingCount == finalizing)
-        return;
-    status.recordingState = publishedRecordingState_;
-    status.recordingMode = publishedRecordingMode_;
-    status.recordingId = publishedRecordingId_;
-    status.helpersReady = helpers;
-    status.settingsRevision = settingsRevision_;
-    status.finalizingCount = finalizing;
-    ++status.publication;
 }
 
 // One slot per requested recording, taken at the request: a finalization that arrives later already has its event

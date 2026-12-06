@@ -165,8 +165,13 @@ std::string SerializeIni(const IniDocument& document) {
     return text;
 }
 
-bool LookupIniValueWide(const IniDocument& document, std::wstring_view section, std::wstring_view key,
-                        unsigned valueCodePage, std::string* value, bool* lossy) {
+namespace {
+
+// The value lookup, with the one step its two callers disagree about: whether a matching pair of quotes around the
+// whole value is the value's punctuation or part of it. Everything else - the first section of the name, its first
+// matching key, the blanks the parser trims - is the same answer either way.
+bool LookupValueWide(const IniDocument& document, std::wstring_view section, std::wstring_view key,
+                     unsigned valueCodePage, std::string* value, bool* lossy, bool stripOuterQuotes) {
     if (lossy) {
         *lossy = false;
     }
@@ -180,9 +185,16 @@ bool LookupIniValueWide(const IniDocument& document, std::wstring_view section, 
             continue;
         }
         std::wstring_view result = line.value;
-        if (result.size() >= 2 && (result.front() == L'"' || result.front() == L'\'') &&
-            result.back() == result.front()) {
+        const bool oneQuotePair = result.size() >= 2 && (result.front() == L'"' || result.front() == L'\'') &&
+                                  result.back() == result.front();
+        if (oneQuotePair && stripOuterQuotes) {
             result = result.substr(1, result.size() - 2);
+        } else if (oneQuotePair && result.size() == 2) {
+            // A pair with nothing between it spells the empty value in the read that keeps quotes, exactly as it does
+            // in the read that strips them: `key=""` is how a writer clears a value, and it is the only shape where
+            // keeping the pair would turn "nothing" into something. That something is a command line of two quote
+            // characters, which no launcher accepts, so the verbatim read answers it as the empty text.
+            result = std::wstring_view{};
         }
         if (value) {
             *value = WideToCodePage(result, valueCodePage, lossy);
@@ -192,10 +204,73 @@ bool LookupIniValueWide(const IniDocument& document, std::wstring_view section, 
     return false;
 }
 
+}  // namespace
+
+bool LookupIniValueWide(const IniDocument& document, std::wstring_view section, std::wstring_view key,
+                        unsigned valueCodePage, std::string* value, bool* lossy) {
+    return LookupValueWide(document, section, key, valueCodePage, value, lossy, true);
+}
+
+bool LookupIniValueWideVerbatim(const IniDocument& document, std::wstring_view section, std::wstring_view key,
+                                unsigned valueCodePage, std::string* value, bool* lossy) {
+    return LookupValueWide(document, section, key, valueCodePage, value, lossy, false);
+}
+
 bool LookupIniValue(const IniDocument& document, std::string_view section, std::string_view key, unsigned codePage,
                     std::string* value, bool* lossy) {
     return LookupIniValueWide(document, CodePageToWide(section, codePage), CodePageToWide(key, codePage), codePage,
                               value, lossy);
+}
+
+bool IniNamesEqual(std::string_view left, std::string_view right) {
+    const std::wstring leftWide = CodePageToWide(left, CP_UTF8);
+    const std::wstring rightWide = CodePageToWide(right, CP_UTF8);
+    return NamesEqual(TrimBlanks(leftWide), TrimBlanks(rightWide));
+}
+
+bool IniNameStartsWith(std::string_view name, std::string_view prefix) {
+    const std::wstring nameWide = CodePageToWide(name, CP_UTF8);
+    const std::wstring prefixWide = CodePageToWide(prefix, CP_UTF8);
+    const std::wstring_view trimmedName = TrimBlanks(nameWide);
+    const std::wstring_view trimmedPrefix = TrimBlanks(prefixWide);
+    if (trimmedName.size() < trimmedPrefix.size()) {
+        return false;
+    }
+    return NamesEqual(trimmedName.substr(0, trimmedPrefix.size()), trimmedPrefix);
+}
+
+std::vector<IniStoredValue> IniStoredValues(const IniDocument& document) {
+    const auto listed = [](const std::vector<std::wstring>& names, std::wstring_view name) {
+        for (const std::wstring& seen : names) {
+            if (NamesEqual(seen, name)) {
+                return true;
+            }
+        }
+        return false;
+    };
+    std::vector<IniStoredValue> stored;
+    std::vector<std::wstring> sections;
+    for (const IniSection& section : document.sections) {
+        if (listed(sections, section.name)) {
+            continue;
+        }
+        sections.push_back(section.name);
+        std::vector<std::wstring> keys;
+        for (const IniLine& line : section.lines) {
+            if (!line.hasEquals || listed(keys, line.key)) {
+                continue;
+            }
+            keys.push_back(line.key);
+            // The lookup is the authority on the text, so a quote pair is stripped exactly as a read strips it.
+            std::string value;
+            if (!LookupIniValueWide(document, section.name, line.key, CP_UTF8, &value)) {
+                continue;
+            }
+            stored.push_back(IniStoredValue{WideToCodePage(section.name, CP_UTF8),
+                                            WideToCodePage(line.key, CP_UTF8), std::move(value)});
+        }
+    }
+    return stored;
 }
 
 std::vector<std::string> IniSectionNames(const IniDocument& document, unsigned codePage) {

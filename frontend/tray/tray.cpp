@@ -81,6 +81,8 @@ void TrayIcon::InitIcon() {
         (HICON)LoadImageA(hInstance, MAKEINTRESOURCEA(IDI_ICON_IDLE), IMAGE_ICON, 0, 0, LR_DEFAULTSIZE | LR_SHARED);
     hIconRecording = (HICON)LoadImageA(hInstance, MAKEINTRESOURCEA(IDI_ICON_RECORDING), IMAGE_ICON, 0, 0,
                                        LR_DEFAULTSIZE | LR_SHARED);
+    hIconReplay =
+        (HICON)LoadImageA(hInstance, MAKEINTRESOURCEA(IDI_ICON_REPLAY), IMAGE_ICON, 0, 0, LR_DEFAULTSIZE | LR_SHARED);
     hIconShutdown =
         (HICON)LoadImageA(hInstance, MAKEINTRESOURCEA(IDI_ICON_SHUTDOWN), IMAGE_ICON, 0, 0, LR_DEFAULTSIZE | LR_SHARED);
 
@@ -90,7 +92,7 @@ void TrayIcon::InitIcon() {
     nid.uID = 1;
     nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
     nid.uCallbackMessage = WM_TRAYICON;
-    nid.hIcon = hIconIdle ? hIconIdle : LoadIcon(NULL, IDI_APPLICATION);
+    nid.hIcon = IconForState(CurrentIconState());
     strcpy_s(nid.szTip, "Capture Engine");
     iconInitialized = true;
 
@@ -124,18 +126,60 @@ void TrayIcon::SetReplayBufferState(bool active) {
     RefreshIconAndTooltip();
 }
 
-// The recording indicator owns the icon; the tooltip names the Replay Buffer while it buffers without a recording.
+// One selection answers both questions: the state decides the icon and the tooltip text, so the tray can never
+// show the recording drawing next to the buffer's name. Called from the setters, which run on the tray's own
+// thread, and never from a capture callback.
 void TrayIcon::RefreshIconAndTooltip() {
-    nid.hIcon = (recordingActive && hIconRecording) ? hIconRecording : hIconIdle;
-    if (!nid.hIcon)
-        nid.hIcon = LoadIcon(NULL, IDI_APPLICATION);
-    if (recordingActive)
-        strcpy_s(nid.szTip, "Capture Engine (Recording...)");
-    else if (replayBufferActive)
-        strcpy_s(nid.szTip, "Capture Engine (Replay Buffer)");
-    else
-        strcpy_s(nid.szTip, "Capture Engine");
+    const ce::frontend::TrayIconState state = CurrentIconState();
+    nid.hIcon = IconForState(state);
+    switch (state) {
+        case ce::frontend::TrayIconState::Recording:
+            strcpy_s(nid.szTip, "Capture Engine (Recording...)");
+            break;
+        case ce::frontend::TrayIconState::ReplayBuffer:
+            strcpy_s(nid.szTip, "Capture Engine (Replay Buffer)");
+            break;
+        case ce::frontend::TrayIconState::ShuttingDown:
+            strcpy_s(nid.szTip, "Capture Engine (Shutting down...)");
+            break;
+        case ce::frontend::TrayIconState::Idle:
+        default:
+            strcpy_s(nid.szTip, "Capture Engine");
+            break;
+    }
     Shell_NotifyIconA(NIM_MODIFY, &nid);
+}
+
+ce::frontend::TrayIconState TrayIcon::CurrentIconState() const {
+    // Assigned by name: three adjacent bools in one braced list would silently swap the recording and buffer flags
+    // if TrayIconInputs ever reordered them.
+    ce::frontend::TrayIconInputs inputs;
+    inputs.recording = recordingActive;
+    inputs.replayBuffer = replayBufferActive;
+    inputs.shuttingDown = shuttingDown;
+    return ce::frontend::SelectTrayIconState(inputs);
+}
+
+// An icon the resource file could not supply falls back to the system icon rather than to another state's drawing,
+// which would claim something about the runtime that is not true.
+HICON TrayIcon::IconForState(ce::frontend::TrayIconState state) const {
+    HICON icon = nullptr;
+    switch (state) {
+        case ce::frontend::TrayIconState::ReplayBuffer:
+            icon = hIconReplay;
+            break;
+        case ce::frontend::TrayIconState::Recording:
+            icon = hIconRecording;
+            break;
+        case ce::frontend::TrayIconState::ShuttingDown:
+            icon = hIconShutdown;
+            break;
+        case ce::frontend::TrayIconState::Idle:
+        default:
+            icon = hIconIdle;
+            break;
+    }
+    return icon ? icon : LoadIcon(NULL, IDI_APPLICATION);
 }
 
 // Left click and the menu's default item mean the window now; config.ini stays behind the item that always had
@@ -410,12 +454,10 @@ void TrayIcon::StartShutdownAnimation() {
     shuttingDown = true;
     blinkState = false;
 
-    // Set initial shutdown icon and tooltip
-    if (hIconShutdown) {
-        nid.hIcon = hIconShutdown;
-        strcpy_s(nid.szTip, "Capture Engine (Shutting down...)");
-        Shell_NotifyIconA(NIM_MODIFY, &nid);
-    }
+    // Shutting down is part of the selection, so one refresh paints its icon and tooltip and the timer below blinks
+    // from here. A shutdown that starts while the engine is still reporting a recording keeps this icon, because
+    // the selection puts the shutdown above everything else.
+    RefreshIconAndTooltip();
 
     // Start timer for blinking (every 500ms)
     if (hWnd) {
@@ -429,13 +471,9 @@ void TrayIcon::UpdateBlinkState() {
 
     blinkState = !blinkState;
 
-    if (blinkState) {
-        // Icon visible (red)
-        nid.hIcon = hIconShutdown ? hIconShutdown : hIconIdle;
-    } else {
-        // Icon "hidden" (transparent/blank)
-        nid.hIcon = NULL;
-    }
+    // The blink alternates between the shutdown drawing and nothing, and which drawing that is comes from the one
+    // selection: a state update arriving mid-animation cannot leave another state's icon standing.
+    nid.hIcon = blinkState ? IconForState(CurrentIconState()) : nullptr;
 
     strcpy_s(nid.szTip, "Capture Engine (Shutting down...)");
     Shell_NotifyIconA(NIM_MODIFY, &nid);

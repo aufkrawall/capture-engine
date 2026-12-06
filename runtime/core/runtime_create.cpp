@@ -12,6 +12,7 @@
 #include "common/platform/package_module.h"
 #include "common/platform/runtime_package_paths.h"
 #include "runtime/core/helper_transport.h"
+#include "runtime/core/runtime_telemetry.h"
 #include "runtime/core/service_policy.h"
 #include "runtime/core/store_settings_source.h"
 #include "runtime/desktop/desktop_overlay.h"
@@ -130,6 +131,9 @@ std::unique_ptr<Runtime> Runtime::Create(const RuntimeOptions& options, ce_statu
         return std::make_unique<ce::runtime::TargetLauncher>(snapshot, packageDir);
     };
     parts.clock = SystemClock();
+    // The API 2.3 readings and the hooked target come from the inject helper's published capture state and the
+    // output volume (runtime_telemetry.h); a test assembles a runtime with its own scripted source instead.
+    parts.makeTelemetry = &MakeInjectTelemetrySource;
     parts.vulkanResidency = true;
     parts.heartbeat = true;
     parts.makePresentFeed = &ce::present_progress::MakeTraceFeed;

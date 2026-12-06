@@ -11,12 +11,27 @@
 //   telemetry on|off                           whether elapsed/bytes/bitrate/frames/replay fill/free space are known
 //   target on|off                              a hooked game, or none
 //   toast <text>                               a toast event, as the tray's notices send it
+//   screenshot <file>                          a taken screenshot, as the runtime's own event reports it
+//   firstrun on|off                            the [UI] first_run_done marker the first-run wizard writes, and "OK
+//                                              firstrun true|false" with what the fixture holds afterwards
+//   refuse on|off                              whether every apply is refused with one diagnostic, the way a runtime
+//                                              that will not write answers; default off
+//   settings on|off                            whether the runtime answers its settings routes at all; off is the
+//                                              session a closed page has, which the page can only report as a failed load
 //   opens                                      "OK opens <n>": how often the page asked to open the settings file
+//   preview                                    "OK preview <renders> <sample> <entries> <draft>": what the Overlay
+//                                              page's preview pane asked the route for, the draft as "key=text" pairs
+//                                              joined by ',' (or "-" for a request that carried none)
+//   camera                                     "OK camera <renders> <width> <height> <device>": what the Recording
+//                                              page's Face camera tab asked the camera route for, so a test can count
+//                                              the requests a settled pane makes and read what it named
 //   token                                      a fresh bootstrap link
 //   stop                                       closes the server the way CaptureEngine's exit does
 // End of input ends the test.
 #include "frontend/webui/webui_server.h"
 
+#include "common/config/config_defaults.h"
+#include "frontend/webui/webui_json.h"
 #include "include/cengine/cengine.h"
 #include "tests/webui_fakes.h"
 
@@ -33,17 +48,30 @@
 #include <optional>
 #include <sstream>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace {
 
 using ce::frontend::webui::AssetBundle;
+using ce::frontend::webui::CameraEntry;
 using ce::frontend::webui::CommandOutcome;
 using ce::frontend::webui::CommandResult;
 using ce::frontend::webui::HealthEntry;
 using ce::frontend::webui::MemoryPreferencesStore;
+using ce::frontend::webui::PreviewImage;
 using ce::frontend::webui::RecordingMode;
 using ce::frontend::webui::RecordingState;
+using ce::frontend::webui::RuntimeEvent;
+using ce::frontend::webui::RuntimeEventKind;
 using ce::frontend::webui::RuntimeFacade;
+using ce::frontend::webui::SettingEdit;
+using ce::frontend::webui::SettingsApplyOutcome;
+using ce::frontend::webui::SettingsApplyResult;
+using ce::frontend::webui::SettingsChange;
+using ce::frontend::webui::SettingsDiagnostic;
+using ce::frontend::webui::SettingsDocument;
+using ce::frontend::webui::SettingsPaths;
 using ce::frontend::webui::StatusSnapshot;
 using ce::frontend::webui::SystemRandomBytes;
 using ce::frontend::webui::TargetSnapshot;
@@ -57,7 +85,10 @@ public:
     ScriptedRuntime() {
         status_.runtime_state = CE_RUNTIME_READY;
         status_.output_folder = "Videos";
-        status_.health = {HealthEntry{"capture", true, "Capture ready"}};
+        // The first-run wizard's platform step reads the elevation service and the CPU sensor driver out of this
+        // list: one is reported as running, the other is absent, and the step has to say both.
+        status_.health = {HealthEntry{"capture", true, "Capture ready"},
+                          HealthEntry{"elevation_service", true, "Elevation service running"}};
     }
 
     bool GetStatus(StatusSnapshot& out) override {
@@ -93,15 +124,233 @@ public:
         last_launch_.assign(command);
         return CommandResult{CommandOutcome::Accepted, ++request_, ""};
     }
+    // The fixture never launches through an agent: it records the command and answers accepted, so the link is not part of
+    // its state. Present so the interface is complete.
+    void SetAgentLink(ce::frontend::agent::AgentLink*) override {}
 
     CommandResult OpenSettingsFile() override {
         std::lock_guard<std::mutex> lock(mutex_);
         ++settings_file_opens_;
         return CommandResult{CommandOutcome::Accepted, 0, ""};
     }
+
+    // The settings the pages edit. The fixture describes one [Overlay] key and stores two, which is the pair the
+    // browser test's draft assertions rest on: `Overlay.enabled` has a schema default the pane can send for a reset
+    // key, and `Overlay.show_fps` has none, so a reset of that one has nothing to send and must be left out. It also
+    // stores the camera the Face camera tab's preview pane names its device from: a pane with no device asks for no
+    // picture, which is a state a page must survive rather than the one this fixture is here to paint. The camera's
+    // schema default is the real one (`default`, common/config/config_defaults.h), so a row reset sends the word the
+    // capture path stores rather than an empty string the schema never publishes.
+    //
+    // `UI.first_run_done` is the first-run wizard's marker (llm-wiki/webui.md). The fixture seeds it as written, so no
+    // other browser step meets the wizard; the `firstrun` command takes the line out again, and a page's apply records
+    // it, which is how the wizard's steps tell "Done wrote the key" from "the dialog was only closed".
+    SettingsDocument DescribeSettings() override {
+        std::lock_guard<std::mutex> lock(mutex_);
+        SettingsDocument document;
+        // `settings off` is the session a closed page has: no schema either, so a key the page never read has no
+        // declared default to fall back to and reads as unknown.
+        if (!settings_available_)
+            return document;
+        document.available = true;
+        document.revision = revision_;
+        document.json = R"([{"section":"Overlay","key":"enabled","type":"bool","default":"true","values":[],)"
+                         R"("flags":[]},{"section":"FaceCamera","key":"device","type":"string","default":"default",)"
+                         R"("flags":[]},{"section":"UI","key":"first_run_done","type":"bool","default":"false",)"
+                         R"("values":[],"flags":[]}])";
+        return document;
+    }
+    SettingsDocument SnapshotSettings() override {
+        std::lock_guard<std::mutex> lock(mutex_);
+        SettingsDocument document;
+        // `settings off` is the session a closed page has: the runtime answers nothing, so the page cannot tell an
+        // absent marker from one it could not read - which is the difference the wizard's gate is made of.
+        if (!settings_available_)
+            return document;
+        document.available = true;
+        document.revision = revision_;
+        // A first run has no marker line at all, which is what `firstrun off` means: the key is absent from `values` and
+        // `effective` carries the schema's default instead, so the page reads "not written" rather than a "false" nobody
+        // wrote - and the editor's own reset, not an empty value, is what takes a refused marker back out of the draft.
+        const std::string stored_marker = first_run_done_ ? R"(,"UI.first_run_done":"true")" : "";
+        const std::string marker_reading =
+            first_run_done_ ? R"("UI.first_run_done":{"value":"true","origin":"global"})"
+                            : R"("UI.first_run_done":{"value":"false","origin":"default"})";
+        // The encoder and two hotkeys are what the wizard's first three steps read: the encoder holds the value the
+        // settings resolve to, and one hotkey is the settings file's own way of spelling a chord, so the overview step
+        // proves it shows the words a keyboard uses. `FaceCamera.device` is what the preview pane names its picture from:
+        // a pane with no device asks for no frame, so the fixture names one rather than testing the empty state.
+        document.json = std::string(R"({"revision":)") + std::to_string(revision_) + R"(,)" +
+                        R"("values":{"Overlay.enabled":"false","Overlay.show_fps":"false",)" +
+                        R"("Video.encoder":"auto","Hotkeys.start_stop":"F9","Hotkeys.save_replay":"CTRL+5",)" +
+                        R"("FaceCamera.device":"TestCamera")" + stored_marker + R"(},)" +
+                        R"("profiles":[],"effective":{"global":{)" +
+                        R"("Overlay.enabled":{"value":"false","origin":"global"},)" +
+                        R"("Overlay.show_fps":{"value":"false","origin":"global"},)" +
+                        R"("Video.encoder":{"value":"auto","origin":"default"},)" +
+                        R"("Hotkeys.start_stop":{"value":"F9","origin":"default"},)" +
+                        R"("Hotkeys.save_replay":{"value":"CTRL+5","origin":"default"},)" +
+                        R"("FaceCamera.device":{"value":"TestCamera","origin":"global"},)" + marker_reading + R"(}}})";
+        return document;
+    }
+    SettingsDocument ParseSettingsImport(std::string_view ini) override {
+        (void)ini;
+        return SettingsDocument{};
+    }
+    bool ResolveSettingsPaths(SettingsPaths& out) override {
+        (void)out;
+        return false;
+    }
+    // Only the marker is recorded: it is the one key a browser step proves reached the settings, and a scripted
+    // runtime that silently kept a typed path would be answering a question no step asks.
+    SettingsApplyResult ApplySettings(const SettingsChange& change) override {
+        std::lock_guard<std::mutex> lock(mutex_);
+        SettingsApplyResult result;
+        // `refuse on` is a runtime that will not write: one diagnostic about the marker, nothing changed, so a browser
+        // step can see what a refused Done leaves behind - and what the person is told about it.
+        if (refuse_apply_) {
+            result.outcome = SettingsApplyOutcome::Refused;
+            result.revision = revision_;
+            result.diagnostics.push_back(
+                SettingsDiagnostic{true, "UI.first_run_done", "The settings file is read-only right now."});
+            return result;
+        }
+        if (change.base_revision != revision_) {
+            result.outcome = SettingsApplyOutcome::Conflict;
+            result.revision = revision_;
+            return result;
+        }
+        for (const SettingEdit& edit : change.values) {
+            if (edit.key == "UI.first_run_done")
+                first_run_done_ = edit.value == "true" || edit.value == "1";
+        }
+        ++revision_;
+        result.outcome = SettingsApplyOutcome::Applied;
+        result.revision = revision_;
+        result.request = ++request_;
+        return result;
+    }
+    // The pixels the Overlay page paints, as a fixed 64 x 36 canvas whose colour names the sample: the browser test
+    // proves the BGRA byte order and that a sample switch re-renders without a screenshot diff. Nothing here reads a
+    // clock, so two runs paint the same bytes.
+    PreviewImage RenderOverlayPreview(uint32_t sample, uint32_t width, uint32_t height,
+                                      const std::vector<SettingEdit>& draft) override {
+        (void)width;
+        (void)height;
+        std::lock_guard<std::mutex> lock(mutex_);
+        ++preview_renders_;
+        preview_sample_ = sample;
+        preview_draft_entries_ = static_cast<int>(draft.size());
+        // The draft as the page sent it: the browser test compares these pairs with what a reset key should carry,
+        // which is the whole point of the fixture recording them.
+        preview_draft_.clear();
+        for (const SettingEdit& item : draft) {
+            if (!preview_draft_.empty())
+                preview_draft_ += ",";
+            preview_draft_ += item.key + "=" + item.value;
+        }
+        if (preview_draft_.empty())
+            preview_draft_ = "-";
+        PreviewImage image;
+        image.available = true;
+        image.width = 64;
+        image.height = 36;
+        image.stride = (image.width * 4u + 15u) & ~15u;
+        image.pixels.assign(static_cast<size_t>(image.stride) * image.height, 0);
+        // Straight-alpha BGRA, one colour per sample, so a page that forgot to swap red and blue reads a different
+        // pixel than the test expects.
+        uint8_t blue = 20;
+        uint8_t green = 40;
+        uint8_t red = 200;
+        if (sample == 1) {
+            blue = 200;
+            green = 40;
+            red = 20;
+        } else if (sample >= 2) {
+            blue = 20;
+            green = 200;
+            red = 40;
+        }
+        for (uint32_t y = 0; y < image.height; ++y) {
+            uint8_t* row = image.pixels.data() + static_cast<size_t>(image.stride) * y;
+            for (uint32_t x = 0; x < image.width; ++x) {
+                row[x * 4 + 0] = blue;
+                row[x * 4 + 1] = green;
+                row[x * 4 + 2] = red;
+                row[x * 4 + 3] = 255;
+            }
+        }
+        return image;
+    }
+
+    // The fixture names no camera, so the route passes the pane's text on as an id, which is the fallback
+    // webui_camera_api.h documents for a runtime whose enumeration answers nothing. That keeps the browser test's
+    // assertion about the exact text the pane sent (`TestCamera`, then `cam-two`) as it was, and the frame below
+    // answers whichever device is asked for, so a name never has to be resolved for the picture to arrive.
+    std::vector<CameraEntry> EnumerateCameras() override { return {}; }
+
+    // The frame the Face camera tab paints, as a fixed 48 x 40 picture: a canvas that is neither the size the pane asks
+    // for nor a shape the pane's own request would produce, so the browser test proves the page sizes itself from the
+    // answer's headers. One colour names the byte order: read without the BGRA swap it is blue, with it a warm orange.
+    PreviewImage RenderCameraPreview(std::string_view device, uint32_t width, uint32_t height) override {
+        std::lock_guard<std::mutex> lock(mutex_);
+        ++camera_previews_;
+        camera_device_.assign(device);
+        camera_width_ = width;
+        camera_height_ = height;
+        PreviewImage image;
+        image.available = true;
+        image.width = 48;
+        image.height = 40;
+        image.stride = (image.width * 4u + 15u) & ~15u;
+        image.pixels.assign(static_cast<size_t>(image.stride) * image.height, 0);
+        for (uint32_t y = 0; y < image.height; ++y) {
+            uint8_t* row = image.pixels.data() + static_cast<size_t>(image.stride) * y;
+            for (uint32_t x = 0; x < image.width; ++x) {
+                row[x * 4 + 0] = 10;   // blue
+                row[x * 4 + 1] = 90;   // green
+                row[x * 4 + 2] = 180;  // red
+                row[x * 4 + 3] = 255;
+            }
+        }
+        return image;
+    }
     int settings_file_opens() {
         std::lock_guard<std::mutex> lock(mutex_);
         return settings_file_opens_;
+    }
+    // The first-run marker as the fixture holds it: false is a first run, so the key is not in the file at all and the
+    // page reads the schema's default - which is the state the loader's own default describes.
+    void SetFirstRunDone(bool done) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        first_run_done_ = done;
+    }
+    bool FirstRunDone() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return first_run_done_;
+    }
+    // The two switches a browser step throws to see the states a live install cannot be asked for on demand: a runtime
+    // that refuses every apply, and one whose settings routes answer nothing (a session that has closed).
+    void SetRefuseApply(bool refuse) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        refuse_apply_ = refuse;
+    }
+    void SetSettingsAvailable(bool available) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        settings_available_ = available;
+    }
+    // What the page asked the preview route for, as the fixture's stdin `preview` command reports it.
+    std::string preview_report() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return std::to_string(preview_renders_) + " " + std::to_string(preview_sample_) + " " +
+               std::to_string(preview_draft_entries_) + " " + preview_draft_;
+    }
+    // What the page asked the camera route for: `<renders> <width> <height> <device>`. The device is one word in this
+    // fixture, which is what keeps the report line's word count stable for the test that reads it.
+    std::string camera_report() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return std::to_string(camera_previews_) + " " + std::to_string(camera_width_) + " " +
+               std::to_string(camera_height_) + " " + (camera_device_.empty() ? std::string("-") : camera_device_);
     }
 
     CommandResult SetRecording(RecordingState state, RecordingMode mode) {
@@ -140,6 +389,29 @@ public:
         }
     }
 
+    // A screenshot the runtime took: the event the app's own loop would hand over, so the browser test drives the whole
+    // path - queue, drain on the server's thread, the `screenshot` event and the page's toast.
+    void TakeScreenshotEvent(const std::string& file) {
+        RuntimeEvent event;
+        event.kind = RuntimeEventKind::Screenshot;
+        event.ok = true;
+        event.file = file;
+        event.file_count = 1;
+        QueueRuntimeEvent(std::move(event));
+    }
+
+    // The two event members of the facade: the fixture pushes, the server drains (webui_events.h).
+    void QueueRuntimeEvent(RuntimeEvent event) override {
+        std::lock_guard<std::mutex> lock(mutex_);
+        events_.push_back(std::move(event));
+    }
+    void DrainRuntimeEvents(std::vector<RuntimeEvent>& out) override {
+        std::lock_guard<std::mutex> lock(mutex_);
+        for (RuntimeEvent& event : events_)
+            out.push_back(std::move(event));
+        events_.clear();
+    }
+
 private:
     static CommandResult Accepted() { return CommandResult{CommandOutcome::Accepted, 1, ""}; }
 
@@ -148,10 +420,23 @@ private:
     TargetSnapshot target_;
     bool has_target_ = false;
     bool telemetry_ = false;
+    bool first_run_done_ = true;  // seeded as written, so only the `firstrun off` step meets the first-run wizard
+    bool refuse_apply_ = false;
+    bool settings_available_ = true;
+    uint64_t revision_ = 3;
     int settings_file_opens_ = 0;
     int64_t live_since_ms_ = 0;
     uint64_t request_ = 100;
     std::string last_launch_;
+    int preview_renders_ = 0;
+    uint32_t preview_sample_ = 0;
+    int preview_draft_entries_ = 0;
+    std::string preview_draft_ = "-";
+    int camera_previews_ = 0;
+    uint32_t camera_width_ = 0;
+    uint32_t camera_height_ = 0;
+    std::string camera_device_;
+    std::vector<RuntimeEvent> events_;
 };
 
 // unit_tests.exe lives in <repository>/tests; the committed bundle is the one the product embeds.
@@ -216,8 +501,41 @@ TEST(WebUiFixtureServer, Serve) {
             for (char c : text)
                 escaped += (c == '"' || c == '\\') ? std::string("\\") + c : std::string(1, c);
             server.PublishEvent(ce::frontend::webui::SseEvent{"toast", "{\"text\":\"" + escaped + "\",\"kind\":\"info\"}"});
+        } else if (command == "screenshot") {
+            // The runtime's event, not a ready-made document: the server drains it on its loop thread and publishes
+            // the `screenshot` event, which is the path the browser test pins.
+            runtime.TakeScreenshotEvent(first.empty() ? std::string("shot-01.png") : first);
         } else if (command == "opens") {
             Say("OK opens " + std::to_string(runtime.settings_file_opens()));
+            continue;
+        } else if (command == "firstrun") {
+            // The wizard's marker: `off` puts it back to absent, and the answer says what the fixture holds now, so a
+            // step can tell the page's own apply from a dialog that was only closed.
+            if (first == "on")
+                runtime.SetFirstRunDone(true);
+            else if (first == "off")
+                runtime.SetFirstRunDone(false);
+            Say(std::string("OK firstrun ") + (runtime.FirstRunDone() ? "true" : "false"));
+            continue;
+        } else if (command == "refuse") {
+            // A runtime that will not write, so a step can watch what a refused Done leaves in the draft.
+            runtime.SetRefuseApply(first == "on");
+            Say(std::string("OK refuse ") + (first == "on" ? "on" : "off"));
+            continue;
+        } else if (command == "settings") {
+            // Every settings route answering nothing, which is what a session that has closed looks like to the page.
+            runtime.SetSettingsAvailable(first == "on");
+            Say(std::string("OK settings ") + (first == "on" ? "on" : "off"));
+            continue;
+        } else if (command == "preview") {
+            // "<renders> <last sample> <entries> <draft>": what the Overlay page asked the route for, and the draft it
+            // sent, so a test can tell an omitted reset key from the stored text.
+            Say("OK preview " + runtime.preview_report());
+            continue;
+        } else if (command == "camera") {
+            // "<renders> <width> <height> <device>": what the Face camera tab asked the camera route for, so a test can
+            // count the requests a settled page makes and read the device and the two edges it named.
+            Say("OK camera " + runtime.camera_report());
             continue;
         } else if (command == "token") {
             Say("READY url=" + server.BootstrapUrl(server.IssueBootstrapToken(WebUiNowMs())));
@@ -231,6 +549,34 @@ TEST(WebUiFixtureServer, Serve) {
         Say("OK " + command);
     }
     server.Stop();
+}
+
+// The fixture's schema is the shape a page reads, so its camera row has to publish the word the product publishes: the
+// route treats exactly that word as "the camera the settings name", and a browser step that reset the row would
+// otherwise pass against a default no schema has.
+TEST(WebUiFixtureServer, TheCameraRowPublishesTheSchemasDefault) {
+    ScriptedRuntime runtime;
+    const SettingsDocument schema = runtime.DescribeSettings();
+    ASSERT_TRUE(schema.available);
+    ce::frontend::webui::JsonValue document;
+    const ce::frontend::webui::JsonParseResult parsed =
+        ce::frontend::webui::ParseJson(schema.json, document, ce::frontend::webui::JsonLimits{});
+    ASSERT_TRUE(parsed.ok()) << "the fixture's schema is not JSON: error " << static_cast<int>(parsed.error);
+    ASSERT_EQ(document.kind, ce::frontend::webui::JsonKind::Array);
+    std::string published;
+    bool found = false;
+    for (const ce::frontend::webui::JsonValue& entry : document.items) {
+        std::string section;
+        std::string key;
+        if (!entry.GetString("section", section) || !entry.GetString("key", key))
+            continue;
+        if (section != "FaceCamera" || key != "device")
+            continue;
+        found = entry.GetString("default", published);
+    }
+    ASSERT_TRUE(found) << "the fixture describes no FaceCamera.device row";
+    EXPECT_EQ(published, ce::config::defaults::kFaceCameraDevice)
+        << "the fixture publishes a camera default the schema does not, so a reset would send a word nothing reads";
 }
 
 }  // namespace

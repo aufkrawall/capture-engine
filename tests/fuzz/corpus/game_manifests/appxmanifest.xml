@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+         xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+         IgnorableNamespaces="uap">
+  <!-- The package identity and the application the agent has to start. -->
+  <Identity Name="Microsoft.SolitairCollection" Publisher="CN=Microsoft Corporation" Version="1.0.0.0" ProcessorArchitecture="x64" />
+  <Properties>
+    <DisplayName>Solitair Collection</DisplayName>
+    <PublisherDisplayName>Microsoft Corporation</PublisherDisplayName>
+  </Properties>
+  <Applications>
+    <Application Id="App" Executable="Solitair.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements DisplayName="Solitair" Description="Play Solitair &amp; Spider" Square150x150Logo="Assets\Square150.png" />
+    </Application>
+  </Applications>
+</Package>

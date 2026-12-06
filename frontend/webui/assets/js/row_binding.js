@@ -1,0 +1,123 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 aufkrawall
+
+// The live half of a settings row: the widget from js/rows.js, and the state it shows.
+//
+// A row is built once from the layout and then kept in step with the store: the value the scope resolves, what it
+// inherits from the global settings or the default, whether the change is unsaved, what the runtime refused on it, and
+// whether it applies at all (the schema's depends_on). The cards the layout lists and the cards a page module builds
+// show exactly those things, so the binding lives here instead of once in the settings view and again in every page
+// module.
+//
+// One mount is one store subscription and one set of controls, released by `destroy`, so a tab that renders again does
+// not leave a listener behind. `update()` may be called by hand after a change the store does not announce (a schema
+// that arrived late, a card rebuilt for another reason).
+
+(function (ce) {
+    'use strict';
+
+    function fold(text) {
+        return typeof text === 'string' ? text.toLowerCase() : '';
+    }
+
+    // A row that only applies while another setting has one of a few values is hidden until it has one, instead of
+    // offering a setting that would do nothing.
+    function applies(key) {
+        const entry = ce.store.entry(key);
+        if (!entry || !entry.depends_on) return true;
+        const gate = entry.depends_on;
+        const values = Array.isArray(gate.values) ? gate.values.map(fold) : [];
+        if (values.length === 0) return true;
+        return values.indexOf(fold(ce.store.value(gate.key))) >= 0;
+    }
+
+    // What one row shows: the value, where it comes from, whether it is unsaved, and every sentence about it. The
+    // row's own check runs first, because a value the control can see is wrong is reported before the runtime's.
+    function stateOf(row) {
+        const entry = ce.store.entry(row.key);
+        const value = ce.store.value(row.key);
+        const messages = ce.store.diagnosticsFor(row.key).slice();
+        const local = ce.rows.validate(row.widget, value, entry);
+        if (local !== '') messages.unshift(local);
+        const where = ce.store.origin(row.key);
+        return {
+            value: value,
+            inherited: ce.store.inherited(row.key),
+            inheritedFrom: ce.store.inheritedFrom(row.key),
+            overridden: ce.store.overridden(row.key),
+            dirty: where === 'draft' || where === 'removed',
+            canReset: ce.store.canReset(row.key),
+            diagnostics: messages
+        };
+    }
+
+    function fallbackRow(key) {
+        return { key: key, widget: 'text', label: key, help: '', unit: '', value_labels: {}, expert: false };
+    }
+
+    function mount(rows) {
+        const controls = new Map();
+        const definitions = new Map();
+        const nodes = [];
+
+        (rows || []).forEach(function (row) {
+            const control = ce.rows.create(row, {
+                entry: ce.store.entry(row.key),
+                onChange: function (text) {
+                    ce.store.set(row.key, text);
+                },
+                onReset: function () {
+                    ce.store.reset(row.key);
+                }
+            });
+            controls.set(row.key, control);
+            definitions.set(row.key, row);
+            nodes.push(control.node);
+        });
+
+        function update() {
+            controls.forEach(function (control, key) {
+                control.update(stateOf(definitions.get(key) || fallbackRow(key)));
+                control.node.hidden = !applies(key);
+            });
+        }
+
+        // The kinds the row can show: a new value, a new scope, a reload, an apply, and what the runtime answered.
+        const release = ce.store.subscribe(function (kind) {
+            if (kind === 'edit' || kind === 'diagnostics' || kind === 'conflict' || kind === 'scope' ||
+                kind === 'reload' || kind === 'apply' || kind === 'import') {
+                update();
+            }
+        });
+
+        update();
+
+        return {
+            nodes: nodes,
+            nodeFor: function (key) {
+                const control = controls.get(key);
+                return control ? control.node : null;
+            },
+            focus: function (key) {
+                const control = controls.get(key);
+                if (!control) return;
+                const section = control.node.closest('details');
+                if (section) section.open = true;
+                control.node.scrollIntoView({ block: 'center' });
+                control.focus();
+            },
+            update: update,
+            destroy: function () {
+                release();
+                controls.clear();
+                definitions.clear();
+            }
+        };
+    }
+
+    ce.rowBinding = {
+        applies: applies,
+        stateOf: stateOf,
+        mount: mount
+    };
+}(window.ce = window.ce || {}));

@@ -12,7 +12,7 @@
 #include <wrl/client.h>
 #include <atomic>
 #include <vector>
-#include "custom_overlay.h"
+#include "common/overlay/custom_overlay.h"
 #include "upload_slot_geometry.h"
 #include "hook/d3d12/dx12_overlay_policy/upload_slot_guard.h"
 #include "hook/d3d12/dx12_overlay_policy/inline_upload_slots.h"

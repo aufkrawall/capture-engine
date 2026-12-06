@@ -15,7 +15,7 @@
 #include <string>
 #include <vector>
 
-#include "hook/overlay/overlay_font_policy.h"
+#include "common/overlay/overlay_font_policy.h"
 #include "tests/flow/flow_api.h"
 
 namespace ce::flow {

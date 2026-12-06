@@ -55,12 +55,21 @@ void WebUiRouter::WriteError(HttpResponse& out, int status, std::string_view cod
 }
 
 WebUiRouter::WebUiRouter(RuntimeFacade& runtime, const AssetBundle& assets, PreferencesStore& preferences)
-    : runtime_(runtime), assets_(assets), preferences_(preferences) {}
+    : runtime_(runtime), assets_(assets), preferences_(preferences), settings_(runtime), overlay_(runtime),
+      camera_(runtime) {}
 
-std::string WebUiRouter::BuildStatusJson(int64_t now_ms) const {
+std::string WebUiRouter::BuildStatusJson(int64_t now_ms, std::optional<uint64_t>* settings_revision) const {
     (void)now_ms;
     StatusSnapshot status;
     const bool have_runtime = runtime_.GetStatus(status);
+    // The revision is reported only when the runtime answered: a gone runtime's zero is not a revision a page should
+    // compare against, and the server treats "nothing" as no news.
+    if (settings_revision) {
+        if (have_runtime)
+            *settings_revision = status.settings_revision;
+        else
+            *settings_revision = std::nullopt;
+    }
     JsonWriter writer(2048);
     writer.BeginObject();
     writer.Key("state");
@@ -269,6 +278,12 @@ RouteOutcome WebUiRouter::HandleApi(const HttpRequest& request, std::string_view
         }
         return HandleCommands(request, path.substr(kCommandsPrefix.size()), out);
     }
+    if (settings_.Handle(request, path, out))
+        return RouteOutcome::Handled;
+    if (overlay_.Handle(request, path, out))
+        return RouteOutcome::Handled;
+    if (camera_.Handle(request, path, out))
+        return RouteOutcome::Handled;
     WriteError(out, 404, "not_found", "This address does not exist.");
     return RouteOutcome::Handled;
 }
@@ -366,6 +381,16 @@ RouteOutcome WebUiRouter::HandleCommands(const HttpRequest& request, std::string
             writer.BeginObject();
             writer.Key("request");
             writer.Unsigned(result.request);
+            // A launch the desktop-user agent performed completes in another process, so it has no ce_request_t and
+            // carries the started program instead (webui_launch.h). Every other command's answer is unchanged.
+            if (result.process_id != 0) {
+                writer.Key("pid");
+                writer.Unsigned(result.process_id);
+            }
+            if (!result.path.empty()) {
+                writer.Key("path");
+                writer.String(result.path);
+            }
             writer.EndObject();
             WriteJson(out, writer);
             break;
@@ -375,7 +400,8 @@ RouteOutcome WebUiRouter::HandleCommands(const HttpRequest& request, std::string
                        result.message.empty() ? "CaptureEngine cannot do that right now." : result.message);
             break;
         case CommandOutcome::Unavailable:
-            // The facade knows why (an elevated launch, an action this build lacks); the page shows that sentence.
+            // The facade knows why (a launch that needs the desktop-user agent, an action this build lacks); the page
+            // shows that sentence.
             WriteError(out, 501, "unavailable",
                        result.message.empty() ? "This action is not available in this build." : result.message);
             break;

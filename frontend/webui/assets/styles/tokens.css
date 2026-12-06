@@ -68,6 +68,9 @@
     --status-sky-soft: rgb(56 189 248 / 0.16);
     --shadow-card: 0 1px 2px rgb(0 0 0 / 0.42), 0 10px 28px rgb(0 0 0 / 0.26);
     --scrim: rgb(4 6 9 / 0.68);
+    /* The "bright scene" the Overlay page's preview can be painted over. It stands for a game's daylight frame rather
+       than for a surface of the page, so both themes name the same value. */
+    --preview-bright: #EFF3F9;
 }
 
 :root[data-theme="light"] {
@@ -92,6 +95,7 @@
     --status-sky-soft: rgb(3 105 161 / 0.12);
     --shadow-card: 0 1px 2px rgb(16 24 40 / 0.06), 0 10px 28px rgb(16 24 40 / 0.08);
     --scrim: rgb(17 24 39 / 0.32);
+    --preview-bright: #EFF3F9;
 }
 
 /* Base element styles. Everything below is expressed in tokens so a theme switch never needs a rule change. */

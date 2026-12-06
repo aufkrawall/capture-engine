@@ -9,7 +9,7 @@
 #include "captureengine/sensors/sensor_bridge_host.h"
 #include "captureengine/sensors/sensor_plugin.h"
 #include "captureengine/sensors/sensor_selection_policy.h"
-#include "hook/overlay/overlay_layout_policy.h"
+#include "common/overlay/overlay_layout_policy.h"
 
 namespace {
 

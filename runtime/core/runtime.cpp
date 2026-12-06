@@ -4,6 +4,7 @@
 #include "common/platform/thread_label.h"
 
 #include "common/logging/logging.h"
+#include "runtime/desktop/hotkey_input_hook.h"
 
 namespace ce::engine {
 namespace {
@@ -47,6 +48,8 @@ Runtime::Impl::Impl(RuntimeParts parts, std::unique_ptr<EventQueue> events, ce_s
     : settings(parts.store), session_(std::move(parts.session)) {
     shared.events = std::move(events);
     setup = parts.setup;
+    // Read before the parts travel to the engine thread: admission asks it on the client's own thread.
+    hotkeyHookActive = std::move(parts.hotkeyHookActive);
     shared.wake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     shared.stopped = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     if (!shared.wake || !shared.stopped) {
@@ -141,10 +144,44 @@ Admission Runtime::Impl::Submit(Command command) {
             return admission;
         }
     }
+    if (command.kind == CommandKind::HotkeyCaptureBegin) {
+        // A capture means something only while this runtime's keyboard hook can observe a key: without it, nothing
+        // would swallow the chord and nothing could record one, so the begin is refused here instead of arming a
+        // capture that could only reach its timeout. CE_E_UNSUPPORTED is what a client shows as "this runtime cannot
+        // record a hotkey". The capture's chord gets its event memory now, so the event it publishes when the capture
+        // ends cannot be refused later. One capture at a time is decided here as well: this is the caller's own
+        // thread, which is where ce_hotkey_capture_begin has to answer CE_E_BUSY. The capture is armed before the
+        // request is handed out, so a chord pressed while the command is still queued is already observed.
+        if (!hotkeyHookActive || !hotkeyHookActive()) {
+            admission.status = CE_E_UNSUPPORTED;
+            return admission;
+        }
+        pending.chord = shared.events->Reserve(kHotkeyComboTextCapacity, 0);
+        if (!pending.chord) {
+            admission.status = CE_E_NO_MEMORY;
+            return admission;
+        }
+        if (!BeginHotkeyCapture(command.timeoutMs, GetTickCount64())) {
+            admission.status = CE_E_BUSY;
+            return admission;
+        }
+    }
     pending.request = ++shared.nextRequest;
+    const bool capture = command.kind == CommandKind::HotkeyCaptureBegin;
     pending.command = std::move(command);
     admission.request = pending.request;
-    shared.commands.push_back(std::move(pending));
+    try {
+        shared.commands.push_back(std::move(pending));
+    } catch (...) {
+        // The hook was already armed for this begin: it must not keep swallowing keys for a request nothing can
+        // report, so the capture ends here and its end is dropped with the failed command.
+        if (capture) {
+            ::CancelHotkeyCapture();
+            HotkeyCaptureEvent discarded;
+            TakeHotkeyCaptureEnd(discarded);
+        }
+        throw;
+    }
     SetEvent(shared.wake);
     return admission;
 }
@@ -152,6 +189,20 @@ Admission Runtime::Impl::Submit(Command command) {
 StatusSnapshot Runtime::Impl::Status() const {
     std::lock_guard<std::mutex> lock(shared.mutex);
     return shared.status;
+}
+
+bool Runtime::Impl::Target(TargetSnapshot& out) const {
+    std::lock_guard<std::mutex> lock(shared.mutex);
+    if (shared.target.pid == 0)
+        return false;
+    out = shared.target;
+    return true;
+}
+
+void Runtime::Impl::VisitRecentTargets(RecentTargetVisitor visit, void* context, uint32_t capacity,
+                                       uint32_t* total) const {
+    std::lock_guard<std::mutex> lock(shared.mutex);
+    shared.recentTargets.Visit(visit, context, capacity, total);
 }
 
 void Runtime::Impl::RequestShutdown() {
@@ -178,6 +229,8 @@ std::unique_ptr<Runtime> RuntimeFactory::Assemble(RuntimeParts parts, ce_status_
         *status = CE_OK;
     if (!parts.clock.nowMs || !parts.clock.nowUs)
         parts.clock = SystemClock();
+    if (!parts.hotkeyHookActive)
+        parts.hotkeyHookActive = []() { return IsHotkeyInputHookActive(); };
     ce_status_t queueStatus = CE_OK;
     std::unique_ptr<EventQueue> events = EventQueue::Create(EventQueue::Options{}, &queueStatus);
     if (!events) {
@@ -202,8 +255,22 @@ Admission Runtime::Submit(Command command) {
     return impl_->Submit(std::move(command));
 }
 
+// The capture belongs to the keyboard hook, which lives in runtime/desktop/; the public runtime header is what the C ABI
+// layer may include, so the call is forwarded here rather than reached from runtime/api/.
+bool Runtime::CancelHotkeyCapture() {
+    return ::CancelHotkeyCapture();
+}
+
 StatusSnapshot Runtime::Status() const {
     return impl_->Status();
+}
+
+bool Runtime::Target(TargetSnapshot& out) const {
+    return impl_->Target(out);
+}
+
+void Runtime::VisitRecentTargets(RecentTargetVisitor visit, void* context, uint32_t capacity, uint32_t* total) const {
+    impl_->VisitRecentTargets(visit, context, capacity, total);
 }
 
 bool Runtime::SetupState(ce::runtime::SetupStatus& out) const {

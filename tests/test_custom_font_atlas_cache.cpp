@@ -4,12 +4,12 @@
 #include <cstring>
 #include <vector>
 
-#include "hook/overlay/custom_font.h"
-#include "hook/overlay/overlay_font_policy.h"
+#include "common/overlay/custom_font.h"
+#include "common/overlay/overlay_font_policy.h"
 
 // Compiled into the test binary directly: the unit tests link common/ and mediaengine/, not the hook DLL.
 // NOLINTNEXTLINE(bugprone-suspicious-include) - deliberate, see above
-#include "hook/overlay/custom_font.cpp"
+#include "common/overlay/custom_font.cpp"
 
 // GTA session 20260925_225006: at FSR FG start CE built two overlay renderers on AMD's presenter thread, each
 // re-rasterizing the same GDI font atlas (~4 ms). The finished atlas is now shared by (font, size, scale).

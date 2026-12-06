@@ -5,8 +5,8 @@
 #include <string>
 #include <vector>
 
-#include "hook/overlay/overlay_layout_policy.h"
-#include "hook/overlay/overlay_panel.h"
+#include "common/overlay/overlay_layout_policy.h"
+#include "common/overlay/overlay_panel.h"
 
 // The overlay's layouts, driven through their interface with a font whose metrics are known. What they
 // must do for a reader: show every value, keep it in one place while it changes, and never collide.

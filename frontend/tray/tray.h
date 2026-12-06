@@ -5,6 +5,7 @@
 #include <functional>
 #include <string>
 #include "frontend/tray/tray_resources.h"
+#include "frontend/tray/tray_icon_state.h"
 #include "frontend/app/setup_model.h"
 
 #define WM_TRAYICON (WM_USER + 1)
@@ -38,8 +39,8 @@ public:
     void Run();     // Blocking message loop
 
     void SetRecordingState(bool recording);
-    // Whether a Replay Buffer is running (buffering without a regular recording). Names the state in the tooltip and
-    // checks the menu item; the "Save Replay" item is grayed while no buffer is active.
+    // Whether a Replay Buffer is running (buffering without a regular recording). It names the state in the icon and
+    // the tooltip and checks the menu item; the "Save Replay" item is grayed while no buffer is active.
     void SetReplayBufferState(bool active);
 
     // A balloon notification from the tray icon (UTF-8 title and text). Ignored before the icon exists and while
@@ -69,6 +70,7 @@ private:
 
     HICON hIconIdle = nullptr;
     HICON hIconRecording = nullptr;
+    HICON hIconReplay = nullptr;
     HICON hIconShutdown = nullptr;
 
     bool shuttingDown = false;
@@ -84,6 +86,10 @@ private:
     void InitIcon();
     void RestoreAfterTaskbarCreated();
     void Log(int32_t level, const char* format, ...) const __attribute__((format(printf, 3, 4)));
+    // The state the tray is in right now, and the icon it stands for: one selection (tray_icon_state.h) feeds the
+    // icon, the tooltip and the blink, so they cannot disagree.
+    ce::frontend::TrayIconState CurrentIconState() const;
+    HICON IconForState(ce::frontend::TrayIconState state) const;
     void RefreshIconAndTooltip();
     void UpdateBlinkState();
     void OpenUi();

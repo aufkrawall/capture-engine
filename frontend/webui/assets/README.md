@@ -20,6 +20,13 @@ and `src` here is relative.
   grid, the breakpoints (220px from 1280px up, 56px rail below) and the 1120px content width.
 - `styles/components.css` - cards, telemetry stats, definition rows, buttons, inputs, badges, status dots, the
   replay meter, the health list, the empty state, the banner, the toast and the command palette.
+- `styles/settings.css` - the section tabs, the scope switcher, the settings rows and the widget styles they use
+  (nine of the ten; the ladder is in `views.css`), the expert disclosures, the apply bar, the review popover and the
+  palette's group and hint lines.
+- `styles/views.css` - the views beside and inside those cards: the Overlay page's two-column tab and its sticky
+  preview pane (frame, backdrops, status line), the DLSS preset grid, the Unreal Engine 5 ladder and the
+  third-party load order. Its colours come from `tokens.css`; the px literals that remain are the pane's width, the
+  two column breakpoints, the checker's cell, the 1px borders, the 180px grid floor and the 32px rung height.
 - `js/dom.js` - the only place nodes are created (`ce.dom.el`/`append`/`clear`/`set`) and every readout
   formatter (`ce.format`), which answers an em dash for anything absent.
 - `js/icons.js` - inline SVG icon set, 16px, 1.5px stroke, `currentColor`, built with `createElementNS`;
@@ -30,6 +37,32 @@ and `src` here is relative.
   republished on a `BroadcastChannel`. Inert if it is ever loaded as a page script.
 - `js/home.js` - the Home page: recording hero, hooked game, quick launch, setup health.
   `ce.home.mount(host)` returns `{ destroy }`.
+- `js/store.js` - the editor's state: the layout document, the schema, the snapshot, the draft of one scope, the
+  deferred live preview, the diagnostics of a refusal and the apply. `ce.store`.
+- `js/rows.js` - the ten row widgets (segmented, toggle, select, number with a unit, text, path, hotkey, list,
+  matrix, ladder) and their wording rules. `ce.rows.create` returns `{ node, update, focus }`.
+- `js/row_binding.js` - one live row: the widget from `js/rows.js` plus the state it shows (the value the scope
+  resolves, what it inherits, whether it is unsaved, what the runtime refused, whether `depends_on` applies), so a
+  card this file renders and a card a page module builds behave the same. `ce.rowBinding.mount`.
+- `js/card_sources.js` - the registry of view card sources a layout may name: `overlay_preview` for the pane, and
+  the two that lay their own rows out, `dlss_matrix` and `third_party_list`. A view module registers a factory here
+  and the settings view asks, so a new view card adds a module rather than a branch. The three older sources,
+  `prefs`, `file` and `backup`, are branches of `js/settings_view.js` and are not in this registry; `prefs` renders
+  the shell's own card. `ce.cards`.
+- `js/settings_view.js` - the settings pages: a layout page, its section tabs, the scope switcher, the cards, the
+  expert disclosures with their changed count and the diagnostics on their rows. `ce.settingsView.mount`.
+- `js/overlay_preview.js` - the Overlay page's sticky preview pane: the two switchers, the debounced request that
+  carries the scope's pending `[Overlay]` values as a `draft`, the BGRA-to-RGBA swap before `putImageData`, and the
+  three CSS backdrops plus one screenshot the browser reads from the user's own file.
+- `js/enhancements_views.js` - the two Enhancements views: the DLSS presets as one grid per family and the
+  third-party tools as one numbered load list, both over the rows the layout names and neither knowing a key.
+- `js/apply_bar.js` - the sticky apply bar, `Ctrl+S`, the review popover of what applying would change, and the
+  409 banner that asks whether to reload or to keep the page's edits. `ce.applyBar`.
+- `js/palette.js` - the `Ctrl+K` command palette and the source registry every page registers into.
+  `ce.palette`.
+- `layout/settings_layout.json` - where every settings key appears: pages, tabs, cards and rows, plus the keys the
+  pages deliberately do not show. `frontend/webui/webui_layout.h` validates it for the server and
+  `tests/test_webui_settings_layout.cpp` checks it against the settings schema.
 - `js/boot.js` - theme before first paint, sidebar, navigation, page mounting, the connection footer, toasts,
   banners and the `Ctrl+K` command palette; `ce.shell`.
 - `README.md` - this page.
@@ -66,6 +99,24 @@ Every payload is defined by a route or an event of the local server, all relativ
 - `GET`/`PUT api/v1/prefs` carries `theme`, `sidebar` and `lastPage`. `PUT` sends only the keys that changed.
 - `events` is an `EventSource` with the named events `status`, `toast`, `settings`, `agent` and `recording`.
   `js/api.js` and `js/sse_worker.js` both list those names; keep the two lists identical.
+
+## The settings layout
+
+`layout/settings_layout.json` is one document with two halves: the pages, tabs, cards and rows a person sees, and a
+`hidden` array naming the keys the pages deliberately do not show, with the reason. A row names its key
+(`Overlay.position`), its tier (`basic` or `expert`, the latter behind the card's disclosure), its widget and its
+own words; `value_labels` maps a stored value to the friendly text a select or segmented control shows, and `unit`
+is the suffix a number row displays. A card may instead carry `source`: `prefs` is the theme and sidebar card the
+shell builds (they are page preferences, not settings-file keys), `file` is the settings-file card, `backup` is the
+export and import card, and `overlay_preview` is the Overlay page's pane, which names no key either. The other two,
+`dlss_matrix` and `third_party_list`, name the rows they present and lay them out as a grid and as a numbered load
+list; the Unreal Engine 5 ladder needs no source, because it is the `ladder` widget on one row. Those three view
+sources are registered in `js/card_sources.js`; `prefs`, `file` and `backup` are built by `js/settings_view.js`
+itself. `frontend/webui/webui_layout.h` refuses a document that names any other source.
+
+The document is content-hashed like every other asset, so `js/store.js` names it by its authored path and
+`tools/build/pack_webui_assets.py` rewrites that string to the hashed name; `LoadSettingsLayout` on the server
+matches the name's stem, so neither side knows the hash.
 
 ## Event transport
 

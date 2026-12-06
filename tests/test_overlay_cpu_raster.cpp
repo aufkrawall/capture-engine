@@ -13,7 +13,7 @@
 #include <vector>
 
 #include "hook/ddraw/ddraw_present_policy.h"
-#include "hook/overlay/overlay_cpu_raster.h"
+#include "common/overlay/overlay_cpu_raster.h"
 
 namespace raster = ce::overlay_cpu_raster;
 namespace policy = ce::ddraw_present_policy;

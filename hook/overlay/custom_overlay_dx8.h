@@ -7,7 +7,7 @@
 
 #pragma once
 
-#include "custom_overlay.h"
+#include "common/overlay/custom_overlay.h"
 #include "legacy_overlay_cache.h"
 
 struct IDirect3DDevice8;

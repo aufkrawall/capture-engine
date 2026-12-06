@@ -23,6 +23,16 @@ ce_status_t ReadClientText(const char* text, size_t maxBytes, std::string& out);
 // The longest prefix of `text` that is at most `maxBytes` long and ends on a character boundary.
 std::string_view TruncateUtf8(std::string_view text, size_t maxBytes);
 
+// Copies `text` into a fixed char field of `size` bytes and terminates it: false when it does not fit, so a caller can
+// skip the item instead of returning an id that was cut. This is the one implementation of the whole-or-skip rule
+// every C ABI item that carries an id fills its fields with (runtime/api/monitor_list.cpp and
+// runtime/api/device_lists.cpp are its callers).
+bool CopyWholeField(const std::string& text, char* field, size_t size);
+
+// The longest prefix that fits, cut at a character boundary: a field of `size` bytes holds size-1 bytes of text and
+// the terminator, and a character the cut would split is dropped rather than half-written.
+void CopyCutField(const std::string& text, char* field, size_t size);
+
 // Control characters, tab, CR and LF included, become spaces: one log call stays one line.
 std::string SanitizeLogText(std::string_view text);
 

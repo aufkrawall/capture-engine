@@ -43,6 +43,12 @@ public:
     // True when `key` is "<Section>.<key>" or "<key>" of a pair a global (non-profile) section reads.
     bool KnowsAsProfileOverride(const std::wstring& key) const;
 
+    // What the load looked at, for a caller that enumerates the settings rather than one document key
+    // (tests/test_config_schema_completeness.cpp holds the schema to it). Names are canonical, the folded
+    // form Knows compares in. Read-only: the tracker stays the loader's own record.
+    const std::set<std::pair<std::wstring, std::wstring>>& NotedPairs() const { return pairs_; }
+    const std::set<std::wstring>& NotedSections() const { return sections_; }
+
 private:
     std::set<std::pair<std::wstring, std::wstring>> pairs_;  // canonical section, canonical key
     std::set<std::wstring> sections_;

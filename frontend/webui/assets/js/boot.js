@@ -1,13 +1,18 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 aufkrawall
 
-// The shell: theme, sidebar, navigation, placeholders, page mounting, the connection footer, toasts, banners
-// and the command palette.
+// The shell: theme, sidebar, navigation, the page and its sections, the connection footer, toasts, banners and the
+// command palette.
 //
 // Ordering matters and is the reason this file starts with the theme rather than with the DOM: the stored
 // preference lives on the server, so boot resolves the OS theme synchronously, paints the shell from it, and
 // only then reads GET api/v1/prefs and corrects theme, sidebar width and the last page. A user who runs the
 // default "system" preference therefore never sees a wrong theme, and the shell is never painted unstyled.
+//
+// A page is either built by a module (`ce.home` for Home, `ce.settingsView` for the five settings pages the layout
+// covers) or it keeps an honest empty state: the plan's Games, Library and Benchmarks pages arrive with later
+// slices, and saying so beats a row of controls that do nothing. The page's sections are tabs of its own, so the
+// address of a page is "#recording/replay" and a reload lands on the same tab.
 //
 // A refused request is not an exception here: every 4xx becomes a banner carrying the server's sentence, and
 // the shell keeps working from what it already has.
@@ -17,30 +22,29 @@
 
     const dom = ce.dom;
 
-    // Pages this build does not have yet say so and what to use instead (the web UI plan, section 13: the
-    // settings editor is Slice 1B, games 1C, the overlay preview 1D, the library 2, benchmarks 3). `settingsFile`
-    // offers the settings file, which is where those settings live until their page exists.
-    const SETTINGS_LATER = 'These settings cannot be changed here yet. Until they can, they are in CaptureEngine\'s ' +
-        'settings file, and most changes apply as soon as it is saved.';
+    // Pages this build does not have yet say so and what to use instead (the web UI plan, section 13: games 1C, the
+    // overlay preview 1D, the library 2, benchmarks 3). `settingsFile` offers the settings file, which is where
+    // those settings live until their page exists.
     const PAGES = [
         { id: 'home', label: 'Home', icon: 'home' },
         { id: 'games', label: 'Games', icon: 'games', settingsFile: true,
           later: 'Game profiles cannot be edited here yet. Until they can, they are in CaptureEngine\'s ' +
               'settings file.' },
-        { id: 'recording', label: 'Recording', icon: 'recording', settingsFile: true, later: SETTINGS_LATER },
-        { id: 'audio', label: 'Audio', icon: 'audio', settingsFile: true, later: SETTINGS_LATER },
-        { id: 'overlay', label: 'Overlay', icon: 'overlay', settingsFile: true, later: SETTINGS_LATER },
-        { id: 'enhancements', label: 'Enhancements', icon: 'enhancements', settingsFile: true,
-          later: SETTINGS_LATER },
+        { id: 'recording', label: 'Recording', icon: 'recording' },
+        { id: 'audio', label: 'Audio', icon: 'audio' },
+        { id: 'overlay', label: 'Overlay', icon: 'overlay' },
+        { id: 'enhancements', label: 'Enhancements', icon: 'enhancements' },
         { id: 'library', label: 'Library', icon: 'library',
           later: 'Recordings, replays and screenshots are not listed here yet. They are in your output folder.' },
         { id: 'benchmarks', label: 'Benchmarks', icon: 'benchmarks',
           later: 'Benchmark results cannot be compared here yet. Each run writes its own report next to your ' +
               'recordings.' },
-        { id: 'settings', label: 'Settings', icon: 'settings', settingsFile: true,
-          later: 'Theme and sidebar are at the bottom of the sidebar. Hotkeys, startup and backups cannot be ' +
-              'changed here yet; they are in CaptureEngine\'s settings file.' }
+        { id: 'settings', label: 'Settings', icon: 'settings' }
     ];
+
+    // The five pages the settings layout covers. They are settings pages whether or not the document loaded: a page
+    // whose layout failed has the reason to show, and "this page is not built yet" would hide it.
+    const SETTINGS_PAGES = ['recording', 'audio', 'overlay', 'enhancements', 'settings'];
 
     const THEME_ORDER = ['system', 'dark', 'light'];
     const THEME_LABELS = { system: 'System', dark: 'Dark', light: 'Light' };
@@ -63,10 +67,11 @@
     const controls = {};
     let prefs = Object.assign({}, DEFAULT_PREFS);
     let links = new Map();
-    let palette = null;
     let mounted = null;
     let currentPage = 'home';
     let bannerNode = null;
+    // The last chord the runtime captured, held for the hotkey capture unit (webui_events.h, the `hotkey` event).
+    let lastHotkey = '';
 
     // Theme and sidebar -------------------------------------------------------------------------------------
 
@@ -106,8 +111,10 @@
     function cacheElements() {
         els.nav = document.getElementById('nav');
         els.foot = document.getElementById('sidebar-foot');
+        els.tabs = document.getElementById('page-tabs');
         els.content = document.getElementById('content');
         els.title = document.getElementById('page-title');
+        els.apply = document.getElementById('apply-host');
         els.connectionText = document.getElementById('connection-text');
         els.connectionDot = document.getElementById('connection-dot');
         els.toasts = document.getElementById('toasts');
@@ -132,6 +139,31 @@
         }, TOAST_MS);
     }
 
+    // The page's wording for the events it words itself (`replay`, `screenshot`, `recording`: webui_events.h). A
+    // payload the page cannot read becomes no sentence at all rather than "undefined".
+    function payloadOf(payload) {
+        return payload && typeof payload === 'object' ? payload : {};
+    }
+
+    function fileLine(subject, payload) {
+        const data = payloadOf(payload);
+        const file = typeof data.file === 'string' ? data.file : '';
+        return file === '' ? subject : subject + ': ' + file;
+    }
+
+    function fileFailed(subject, payload) {
+        const data = payloadOf(payload);
+        const reason = typeof data.message === 'string' && data.message !== '' ? data.message : 'it did not finish';
+        return subject + ' failed: ' + reason;
+    }
+
+    function screenshotLine(payload) {
+        const data = payloadOf(payload);
+        const count = typeof data.count === 'number' ? data.count : 0;
+        if (count > 1) return count + ' screenshots saved';
+        return fileLine('Screenshot saved', payload);
+    }
+
     function banner(message) {
         if (typeof message !== 'string' || message === '' || !els.bannerHost) return;
         if (bannerNode) {
@@ -145,7 +177,7 @@
         ]);
         bannerNode = dom.el('div', { class: 'banner', attrs: { role: 'alert' } }, [text, dismiss]);
         dismiss.addEventListener('click', function () {
-            bannerNode.remove();
+            if (bannerNode) bannerNode.remove();
             bannerNode = null;
         });
         els.bannerHost.appendChild(bannerNode);
@@ -191,16 +223,65 @@
         els.foot.appendChild(controls.sidebar.button);
     }
 
-    function cycleTheme() {
-        const next = THEME_ORDER[(THEME_ORDER.indexOf(prefs.theme) + 1) % THEME_ORDER.length];
+    function pickTheme(next) {
+        if (!THEME_LABELS[next]) return;
         applyTheme(next);
         savePrefs({ theme: next });
     }
 
-    function cycleSidebar() {
-        const next = SIDEBAR_ORDER[(SIDEBAR_ORDER.indexOf(prefs.sidebar) + 1) % SIDEBAR_ORDER.length];
+    function pickSidebar(next) {
+        if (!SIDEBAR_LABELS[next]) return;
         applySidebar(next);
         savePrefs({ sidebar: next });
+    }
+
+    function cycleTheme() {
+        const next = THEME_ORDER[(THEME_ORDER.indexOf(prefs.theme) + 1) % THEME_ORDER.length];
+        pickTheme(next);
+    }
+
+    function cycleSidebar() {
+        const next = SIDEBAR_ORDER[(SIDEBAR_ORDER.indexOf(prefs.sidebar) + 1) % SIDEBAR_ORDER.length];
+        pickSidebar(next);
+    }
+
+    // The two view preferences as rows of the Appearance page. They are the page's own settings, not keys of the
+    // settings file, so the shell builds them here and the layout only says where the card goes.
+    function segmentedField(label, help, values, labels, current, onPick) {
+        const group = dom.el('div', { class: 'segmented', attrs: { role: 'radiogroup', 'aria-label': label } });
+        const buttons = values.map(function (value) {
+            const button = dom.el('button', {
+                class: 'segmented__option',
+                attrs: { type: 'button', role: 'radio', 'aria-checked': current === value ? 'true' : 'false' },
+                text: labels[value]
+            });
+            button.addEventListener('click', function () {
+                buttons.forEach(function (item) {
+                    item.setAttribute('aria-checked', item === button ? 'true' : 'false');
+                });
+                onPick(value);
+            });
+            group.appendChild(button);
+            return button;
+        });
+        return dom.el('div', { class: 'setting' }, [
+            dom.el('div', { class: 'setting__head' }, [
+                dom.el('div', { class: 'setting__words' }, [
+                    dom.el('span', { class: 'setting__label', text: label }),
+                    dom.el('p', { class: 'setting__help', text: help })
+                ]),
+                dom.el('div', { class: 'setting__control' }, [group])
+            ])
+        ]);
+    }
+
+    function prefsCard() {
+        return dom.el('div', { class: 'card__stack' }, [
+            segmentedField('Theme', 'System follows the Windows setting.', THEME_ORDER, THEME_LABELS, prefs.theme,
+                pickTheme),
+            segmentedField('Sidebar', 'Auto follows the width of the window.', SIDEBAR_ORDER, SIDEBAR_LABELS,
+                prefs.sidebar, pickSidebar)
+        ]);
     }
 
     // Pages -------------------------------------------------------------------------------------------------
@@ -218,6 +299,25 @@
             if (id === currentPage) link.setAttribute('aria-current', 'page');
             else link.removeAttribute('aria-current');
         });
+    }
+
+    // "#recording/replay": the page, then the section of it the layout names.
+    function readRoute() {
+        const raw = typeof location.hash === 'string' ? location.hash.replace(/^#/, '') : '';
+        const parts = raw.split('/');
+        return { page: findPage(parts[0]) ? parts[0] : '', tab: parts.length > 1 ? parts[1] : '' };
+    }
+
+    function writeRoute(pageId, tabId) {
+        const hash = '#' + pageId + (tabId ? '/' + tabId : '');
+        if (location.hash === hash) return;
+        // replaceState, not location.hash: switching a section is not a new document, and a hash change would
+        // remount the page under the pointer.
+        if (window.history && typeof window.history.replaceState === 'function') {
+            window.history.replaceState(null, '', hash);
+        } else {
+            location.hash = hash;
+        }
     }
 
     function placeholder(page) {
@@ -244,17 +344,35 @@
         return dom.el('div', { class: 'page' }, [card]);
     }
 
-    function mountPage(id, focus) {
+    // A settings page is one the plan places settings on, not one the layout happens to list: an empty or broken
+    // layout is exactly the case where the page has to speak, so the view mounts and reports what went wrong.
+    function settingsPage(id) {
+        if (SETTINGS_PAGES.indexOf(id) < 0) return false;
+        return Boolean(ce.settingsView) && typeof ce.settingsView.mount === 'function';
+    }
+
+    function mountPage(id, focus, tab) {
         const page = findPage(id) || findPage('home');
         if (mounted && typeof mounted.destroy === 'function') mounted.destroy();
         mounted = null;
         currentPage = page.id;
         dom.clear(els.content);
+        if (els.tabs) dom.clear(els.tabs);
+        if (els.apply) dom.clear(els.apply);
         els.title.textContent = page.label;
         document.title = page.label + ' - CaptureEngine';
         markCurrent();
         if (page.id === 'home' && ce.home && typeof ce.home.mount === 'function') {
             mounted = ce.home.mount(els.content) || null;
+        } else if (settingsPage(page.id)) {
+            mounted = ce.settingsView.mount(els.content, {
+                page: page.id,
+                tab: tab || '',
+                tabHost: els.tabs,
+                onTab: function (pageId, tabId) {
+                    writeRoute(pageId, tabId);
+                }
+            });
         } else {
             els.content.appendChild(placeholder(page));
         }
@@ -266,8 +384,9 @@
     function navigate(id) {
         const page = findPage(id);
         if (!page) return;
-        if (location.hash === '#' + page.id) {
-            mountPage(page.id, true);
+        const route = readRoute();
+        if (route.page === page.id) {
+            mountPage(page.id, true, route.tab);
             return;
         }
         location.hash = '#' + page.id;
@@ -275,122 +394,58 @@
 
     // Command palette ---------------------------------------------------------------------------------------
 
-    function buildPalette() {
-        const input = dom.el('input', {
-            class: 'input palette__input',
-            attrs: {
-                type: 'text',
-                placeholder: 'Jump to a page',
-                'aria-label': 'Jump to a page',
-                autocomplete: 'off',
-                spellcheck: 'false'
-            }
+    function palettePages() {
+        return PAGES.map(function (page) {
+            return {
+                id: 'page:' + page.id,
+                label: page.label,
+                hint: 'Page',
+                icon: page.icon,
+                group: 'Pages',
+                run: function () {
+                    navigate(page.id);
+                }
+            };
         });
-        const list = dom.el('ul', { class: 'palette__list', attrs: { role: 'listbox', 'aria-label': 'Pages' } });
-        const dialog = dom.el('dialog', { class: 'palette', attrs: { 'aria-label': 'Command palette' } },
-            [input, list]);
-        document.body.appendChild(dialog);
-
-        const state = { results: [], active: 0 };
-
-        // A browser without <dialog> support gets the attribute fallback rather than a TypeError.
-        function openDialog() {
-            input.value = '';
-            state.active = 0;
-            paint();
-            if (typeof dialog.showModal === 'function') dialog.showModal();
-            else dialog.setAttribute('open', '');
-            input.focus();
-        }
-
-        function closeDialog() {
-            if (typeof dialog.close === 'function') dialog.close();
-            else dialog.removeAttribute('open');
-        }
-
-        function choose(index) {
-            const page = state.results[index];
-            if (!page) return;
-            closeDialog();
-            navigate(page.id);
-        }
-
-        function paint() {
-            dom.clear(list);
-            const query = input.value.trim().toLowerCase();
-            state.results = PAGES.filter(function (page) {
-                return query === '' || page.label.toLowerCase().indexOf(query) >= 0;
-            });
-            if (state.results.length === 0) {
-                state.active = 0;
-                list.appendChild(dom.el('li', { class: 'palette__empty', text: 'No page matches' }));
-                return;
-            }
-            state.active = Math.min(state.active, state.results.length - 1);
-            state.results.forEach(function (page, index) {
-                const item = dom.el('li', {
-                    class: 'palette__item',
-                    attrs: {
-                        role: 'option',
-                        'aria-selected': index === state.active ? 'true' : 'false',
-                        id: 'palette-option-' + page.id
-                    },
-                    on: {
-                        click: function () {
-                            choose(index);
-                        }
-                    }
-                }, [ce.icons.create(page.icon), dom.el('span', { text: page.label })]);
-                list.appendChild(item);
-            });
-            const active = list.children[state.active];
-            if (active) input.setAttribute('aria-activedescendant', active.id);
-        }
-
-        function move(step) {
-            if (state.results.length === 0) return;
-            state.active = (state.active + step + state.results.length) % state.results.length;
-            paint();
-        }
-
-        input.addEventListener('input', function () {
-            state.active = 0;
-            paint();
-        });
-
-        input.addEventListener('keydown', function (event) {
-            if (event.key === 'ArrowDown') {
-                event.preventDefault();
-                move(1);
-            } else if (event.key === 'ArrowUp') {
-                event.preventDefault();
-                move(-1);
-            } else if (event.key === 'Enter') {
-                event.preventDefault();
-                choose(state.active);
-            }
-        });
-
-        dialog.addEventListener('close', function () {
-            input.removeAttribute('aria-activedescendant');
-        });
-
-        return {
-            open: openDialog,
-            close: closeDialog,
-            isOpen: function () {
-                return dialog.open === true || dialog.hasAttribute('open');
-            }
-        };
     }
 
-    function togglePalette() {
-        if (!palette) return;
-        if (palette.isOpen()) {
-            palette.close();
-            return;
-        }
-        palette.open();
+    function paletteActions() {
+        return [
+            {
+                id: 'action:theme',
+                label: 'Switch the theme',
+                hint: 'Now: ' + THEME_LABELS[prefs.theme],
+                icon: 'contrast',
+                group: 'Actions',
+                run: cycleTheme
+            },
+            {
+                id: 'action:sidebar',
+                label: 'Change the sidebar width',
+                hint: 'Now: ' + SIDEBAR_LABELS[prefs.sidebar],
+                icon: 'sidebar',
+                group: 'Actions',
+                run: cycleSidebar
+            },
+            {
+                id: 'action:settings-file',
+                label: 'Open the settings file',
+                hint: 'Every setting, as a file',
+                icon: 'settings',
+                group: 'Actions',
+                run: function () {
+                    ce.api.command('config/open', {}).then(function (result) {
+                        if (!result.ok) toast(result.message, 'error');
+                    });
+                }
+            }
+        ];
+    }
+
+    function startPalette() {
+        ce.palette.create();
+        ce.palette.register('pages', palettePages);
+        ce.palette.register('actions', paletteActions);
     }
 
     // Preferences -------------------------------------------------------------------------------------------
@@ -426,6 +481,44 @@
             const text = payload && typeof payload.text === 'string' ? payload.text : '';
             toast(text, payload && payload.kind === 'error' ? 'error' : 'info');
         });
+        // A saved clip or a taken screenshot is the page's own news: the tray words its balloon itself, the page words
+        // its toast from the event, so one fact is one notification (webui_events.h documents both payloads).
+        ce.api.on('replay', function (payload) {
+            const failed = payloadOf(payload).ok === false;
+            toast(failed ? fileFailed('Replay save', payload) : fileLine('Replay saved', payload),
+                  failed ? 'error' : 'info');
+        });
+        ce.api.on('screenshot', function (payload) {
+            const failed = payloadOf(payload).ok === false;
+            toast(failed ? fileFailed('Screenshot', payload) : screenshotLine(payload), failed ? 'error' : 'info');
+        });
+        // A recording that ends is worth a toast; started and stopped only say what the 4 Hz status frame carries, and
+        // the Home page re-reads its snapshot from those (home.js owns the timer).
+        ce.api.on('recording', function (payload) {
+            const data = payloadOf(payload);
+            const phase = typeof data.phase === 'string' ? data.phase : '';
+            if (phase === 'finalized') toast(fileLine('Recording saved', payload), 'info');
+            else if (phase === 'recovered') toast(fileLine('Recovered an interrupted recording', payload), 'info');
+            else if (phase === 'failed') toast(fileFailed('Recording', payload), 'error');
+        });
+        // A settings revision the page did not write means someone else saved: the editor reloads so it cannot
+        // apply over a revision it never saw. The revision the payload carries tells the two apart - this tab's own
+        // apply already moved the store to it - so a save of its own does not drop a draft nobody discarded.
+        ce.api.on('settings', function (payload) {
+            const revision = payload && typeof payload.revision === 'number' ? payload.revision : null;
+            const known = ce.store && typeof ce.store.revision === 'function' ? ce.store.revision() : null;
+            if (revision !== null && revision === known) return;
+            // Any scope, not only the visible one: a reload drops every draft, so it waits until none holds work.
+            if (currentPage !== 'home' && settingsPage(currentPage) && !ce.store.anyDirty()) {
+                ce.store.reload();
+            }
+        });
+        // The hotkey capture unit is its own step: until it lands the shell only remembers the last chord the runtime
+        // captured, so a settings page can read it (ce.shell.hotkey()) without the shell pretending to show it. ""
+        // is a capture that was canceled or timed out.
+        ce.api.on('hotkey', function (payload) {
+            lastHotkey = payload && typeof payload.combo === 'string' ? payload.combo : '';
+        });
         ce.api.connect();
     }
 
@@ -434,12 +527,12 @@
             const key = typeof event.key === 'string' ? event.key.toLowerCase() : '';
             if (key === 'k' && (event.ctrlKey || event.metaKey)) {
                 event.preventDefault();
-                togglePalette();
+                ce.palette.toggle();
             }
         });
         window.addEventListener('hashchange', function () {
-            const page = findPage(location.hash.slice(1));
-            mountPage(page ? page.id : 'home', true);
+            const route = readRoute();
+            mountPage(route.page || 'home', true, route.tab);
         });
         document.addEventListener('visibilitychange', function () {
             if (document.hidden) return;
@@ -455,24 +548,37 @@
             navigate: navigate,
             page: function () {
                 return currentPage;
-            }
+            },
+            // The last captured chord, for the hotkey rows a later unit adds; "" is a canceled or timed-out capture.
+            hotkey: function () {
+                return lastHotkey;
+            },
+            prefsCard: prefsCard
         };
         applyTheme('system');
         applySidebar('auto');
         renderConnection('connecting');
         watchSystemTheme();
-        palette = buildPalette();
+        startPalette();
         bindKeyboard();
 
-        loadPrefs().then(function (loaded) {
+        const prefsLoaded = loadPrefs().then(function (loaded) {
             prefs = loaded;
             applyTheme(prefs.theme);
             applySidebar(prefs.sidebar);
             buildNav();
             buildSideControls();
-            const fromHash = findPage(location.hash.slice(1));
-            mountPage(fromHash ? fromHash.id : prefs.lastPage);
+        });
+        const settingsLoaded = ce.store && typeof ce.store.load === 'function'
+            ? ce.store.load()
+            : Promise.resolve(false);
+        Promise.all([prefsLoaded, settingsLoaded]).then(function () {
+            const route = readRoute();
+            mountPage(route.page || prefs.lastPage, false, route.tab);
             startEvents();
+            // The first-run wizard sits over the page that just opened, and only while the settings say the setup has
+            // not been done: js/wizard.js decides from [UI] first_run_done in the snapshot.
+            if (ce.wizard && typeof ce.wizard.openIfNeeded === 'function') ce.wizard.openIfNeeded();
         }).catch(function () {
             banner('The page could not be prepared. Open it again from the tray icon.');
         });

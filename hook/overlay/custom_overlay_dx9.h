@@ -12,7 +12,7 @@
 #pragma once
 
 #include <d3d9.h>
-#include "custom_overlay.h"
+#include "common/overlay/custom_overlay.h"
 #include "legacy_overlay_cache.h"
 
 namespace CustomOverlay {

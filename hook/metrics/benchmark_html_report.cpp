@@ -8,9 +8,11 @@
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
+#include <ostream>
 #include <sstream>
 
 #include "common/ipc/shared_defs.h"
+#include "common/platform/build_identity.h"
 #include "hook/runtime/hook_common.h"
 
 namespace {
@@ -26,6 +28,62 @@ std::string SanitizeFilename(const std::string& name) {
         }
     }
     return clean.empty() ? "Benchmark" : clean;
+}
+
+// A number as the report's own script has to read it. JSON has neither NaN nor infinity, so one
+// bare `nan` makes a browser refuse the whole document and hands an extractor a token it cannot
+// parse; a value that was never measured becomes `null`, which every consumer already has to
+// handle. The stream keeps its own flags and precision, so a run of finite values writes exactly
+// the bytes it always wrote.
+struct JsonNumber {
+    double value;
+};
+
+std::ostream& operator<<(std::ostream& out, const JsonNumber& number) {
+    if (!std::isfinite(number.value)) {
+        return out << "null";
+    }
+    return out << number.value;
+}
+
+// A value for the `<script type="application/json">` block. The HTML parser ends an element at
+// the first `</script` in its text and treats `&` as the start of a character reference, so the
+// characters that could do either are written as JSON escapes instead: `\u003c` decodes back to
+// `<` for every consumer while never appearing in the document as markup. A quote or a
+// backslash would end the JSON string, and control characters are not allowed raw in one.
+std::string EscapeJsonForHtml(const std::string& value) {
+    std::string escaped;
+    escaped.reserve(value.size());
+    for (char c : value) {
+        switch (c) {
+            case '"':
+                escaped += "\\\"";
+                break;
+            case '\\':
+                escaped += "\\\\";
+                break;
+            case '<':
+                escaped += "\\u003c";
+                break;
+            case '>':
+                escaped += "\\u003e";
+                break;
+            case '&':
+                escaped += "\\u0026";
+                break;
+            default:
+                if (static_cast<unsigned char>(c) < 0x20) {
+                    std::ostringstream unicode;
+                    unicode << "\\u" << std::hex << std::setw(4) << std::setfill('0')
+                            << static_cast<unsigned>(static_cast<unsigned char>(c));
+                    escaped += unicode.str();
+                } else {
+                    escaped.push_back(c);
+                }
+                break;
+        }
+    }
+    return escaped;
 }
 
 std::filesystem::path ResolveBenchmarksDirectory(const std::string& configuredOutputDir) {
@@ -324,7 +382,39 @@ tr:hover { background: rgba(255,255,255,0.02); }
   </div>
   <div class="footer">CaptureEngine • High Performance Capture & Diagnostics Suite</div>
 </div>
+)HTML";
 
+    // The machine-readable header states what the run was, so an extractor never has to read it
+    // back out of the page's badges. It is a JSON element of its own: the report's script neither
+    // sees nor parses it, and every value in it is escaped for that element.
+    out << R"HTML(
+<script type="application/json" id="ce-benchmark-meta">
+{
+  "graphicsApi": ")HTML"
+        << EscapeJsonForHtml(results.graphicsApi) << R"HTML(",
+  "frameGeneration": {
+    "kind": ")HTML"
+        << EscapeJsonForHtml(results.frameGenerationKind) << R"HTML(",
+    "factor": )HTML"
+        << results.frameGenerationFactor << R"HTML(
+  },
+  "resolution": {
+    "width": )HTML"
+        << results.frameWidth << R"HTML(,
+    "height": )HTML"
+        << results.frameHeight << R"HTML(
+  },
+  "productVersion": ")HTML"
+        << EscapeJsonForHtml(GetCaptureVersion()) << R"HTML(",
+  "profile": ")HTML"
+        << EscapeJsonForHtml(results.profileName) << R"HTML("
+}
+</script>
+)HTML";
+
+    // The data script keeps its position and its `const DATA` name: reports written before this
+    // header existed are already read by an extractor that looks for exactly that.
+    out << R"HTML(
 <script>
 const DATA = {
   times: [)HTML" << jsonTimes.str() << R"HTML(],
@@ -348,20 +438,20 @@ const DATA = {
   gpuVoltage: [)HTML" << jsonGpuVoltage.str() << R"HTML(],
   stats: {
     pres: {
-      avg: )HTML" << results.presentationStats.avgFps << R"HTML(,
-      avgMs: )HTML" << results.presentationStats.avgFrameTimeMs << R"HTML(,
-      onePct: )HTML" << results.presentationStats.onePercentLowFps << R"HTML(,
-      zeroOnePct: )HTML" << results.presentationStats.zeroPointOnePercentLowFps << R"HTML(,
-      max: )HTML" << results.presentationStats.maxFps << R"HTML(,
-      min: )HTML" << results.presentationStats.minFps << R"HTML(
+      avg: )HTML" << JsonNumber{results.presentationStats.avgFps} << R"HTML(,
+      avgMs: )HTML" << JsonNumber{results.presentationStats.avgFrameTimeMs} << R"HTML(,
+      onePct: )HTML" << JsonNumber{results.presentationStats.onePercentLowFps} << R"HTML(,
+      zeroOnePct: )HTML" << JsonNumber{results.presentationStats.zeroPointOnePercentLowFps} << R"HTML(,
+      max: )HTML" << JsonNumber{results.presentationStats.maxFps} << R"HTML(,
+      min: )HTML" << JsonNumber{results.presentationStats.minFps} << R"HTML(
     },
     disp: {
-      avg: )HTML" << results.displayStats.avgFps << R"HTML(,
-      avgMs: )HTML" << results.displayStats.avgFrameTimeMs << R"HTML(,
-      onePct: )HTML" << results.displayStats.onePercentLowFps << R"HTML(,
-      zeroOnePct: )HTML" << results.displayStats.zeroPointOnePercentLowFps << R"HTML(,
-      max: )HTML" << results.displayStats.maxFps << R"HTML(,
-      min: )HTML" << results.displayStats.minFps << R"HTML(
+      avg: )HTML" << JsonNumber{results.displayStats.avgFps} << R"HTML(,
+      avgMs: )HTML" << JsonNumber{results.displayStats.avgFrameTimeMs} << R"HTML(,
+      onePct: )HTML" << JsonNumber{results.displayStats.onePercentLowFps} << R"HTML(,
+      zeroOnePct: )HTML" << JsonNumber{results.displayStats.zeroPointOnePercentLowFps} << R"HTML(,
+      max: )HTML" << JsonNumber{results.displayStats.maxFps} << R"HTML(,
+      min: )HTML" << JsonNumber{results.displayStats.minFps} << R"HTML(
     }
   }
 };

@@ -27,6 +27,13 @@
 //     given name is the only one searched, and its first matching key wins;
 //   - a looked-up value enclosed in a matching pair of '"' or '\'' loses the
 //     pair (a one-character value is left alone); a section listing keeps it.
+//     That test compares the value's first and last character, so it is about
+//     the shape of the value and not about what the pair means: a whole-value
+//     quoted path loses its quotes, a quoted path followed by arguments keeps
+//     them. LookupIniValueWideVerbatim is the same lookup without the step, for
+//     the one key whose text is a command line - except for an empty pair,
+//     which reads as the empty text in that lookup too: a cleared value must
+//     not become a two-character one.
 // One deliberate difference: a UTF-8 BOM is skipped. The real API treats it as
 // part of the first line, so the first section of a BOM-carrying config.ini
 // silently vanished.
@@ -86,6 +93,35 @@ bool LookupIniValue(const IniDocument& document, std::string_view section, std::
 // value (for example active-code-page section names with a UTF-8 process path).
 bool LookupIniValueWide(const IniDocument& document, std::wstring_view section, std::wstring_view key,
                         unsigned valueCodePage, std::string* value, bool* lossy = nullptr);
+// The same lookup with the text kept verbatim: no matching pair of outer quotes is removed. One key uses it, the
+// `launch=` line of a profile, because a command line routinely starts with a quoted path - and a value that is
+// nothing but that quoted path would otherwise lose the quotes that make the path one argument, while a quoted path
+// followed by arguments keeps them only by accident of its last character. Everything else about the answer is the
+// value lookup's, including one exception to keeping quotes: an empty pair (`""` or `''`) reads as the empty text, so a
+// cleared `launch=` names no command instead of a command of two quote characters.
+bool LookupIniValueWideVerbatim(const IniDocument& document, std::wstring_view section, std::wstring_view key,
+                                unsigned valueCodePage, std::string* value, bool* lossy = nullptr);
+
+// The comparison a section or key lookup uses, for a caller that compares two names without a document: the blanks
+// around a name are not part of it, and two names are equal when CompareStringOrdinal with ignoreCase says so -
+// ordinal over the whole UTF-16 range, not an ASCII fold. Both arguments are UTF-8, so a name a document holds and a
+// name a caller brought compare the same way.
+bool IniNamesEqual(std::string_view left, std::string_view right);
+// The same comparison over the beginning of `name`: true when the trimmed name starts with the trimmed prefix. This
+// is the test an [Profile.<name>] header needs, where a family of names is told apart by a prefix.
+bool IniNameStartsWith(std::string_view name, std::string_view prefix);
+
+// One stored key of a document: the section as its header spells it, the key, and the text a lookup answers
+// (a matching quote pair removed).
+struct IniStoredValue {
+    std::string section;
+    std::string key;
+    std::string value;
+};
+
+// Every key a document stores, in file order: the first section of a name and the first key in it, which is
+// what a lookup reads, so a repeated section or key is listed once. Text is UTF-8.
+std::vector<IniStoredValue> IniStoredValues(const IniDocument& document);
 
 // GetPrivateProfileSectionNames: every section header in file order.
 std::vector<std::string> IniSectionNames(const IniDocument& document, unsigned codePage);

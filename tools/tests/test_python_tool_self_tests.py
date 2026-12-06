@@ -95,5 +95,37 @@ class ToolSelfTestLaunchTest(unittest.TestCase):
         self.assertIn(str(error), result.details)
 
 
+class SandboxBrowserFlagTest(unittest.TestCase):
+    """The browser suite needs its own sandbox off inside a nested sandbox, and nothing else may gain anything.
+
+    This is the pin the harness was missing: the injection is two lines, and without a test a later edit can drop
+    it or ask our own environment again - which is what turned a one-line fix into three review cycles.
+    """
+
+    def child_environment(self, ambient: dict[str, str], passed: dict[str, str] | None) -> dict[str, str]:
+        commands = [("webui_e2e", ["python", "webui_e2e"])]
+        process = MagicMock()
+        process.__enter__.return_value = process
+        process.returncode = 0
+        process.communicate.return_value = ("", "")
+        with patch.object(os, "environ", ambient), patch.object(
+            python_tool_self_tests, "_commands", return_value=commands
+        ), patch.object(subprocess, "Popen", return_value=process) as launch:
+            python_tool_self_tests.run_tool_self_tests(project_root="fixture", env=passed, jobs=1)
+        return dict(launch.call_args.kwargs["env"])
+
+    def test_a_sandboxed_run_gives_the_browser_the_flag(self) -> None:
+        child = self.child_environment({"RR_SANDBOXED": "1"}, None)
+        self.assertEqual(child.get("CE_WEBUI_BROWSER_NO_SANDBOX"), "1")
+
+    def test_an_ordinary_run_gains_nothing(self) -> None:
+        child = self.child_environment({"PATH": "/bin"}, None)
+        self.assertNotIn("CE_WEBUI_BROWSER_NO_SANDBOX", child)
+
+    def test_an_explicit_environment_is_left_alone_even_in_a_sandbox(self) -> None:
+        child = self.child_environment({"RR_SANDBOXED": "1"}, {"EMPTY": ""})
+        self.assertEqual(child, {"EMPTY": ""})
+
+
 if __name__ == "__main__":
     unittest.main()

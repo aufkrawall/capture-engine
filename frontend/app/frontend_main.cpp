@@ -392,6 +392,11 @@ int FrontendMain(HINSTANCE hInstance) {
             if (!runtime.nextEvent(std::chrono::milliseconds(0), event))
                 break;
             const ce_event_t* raw = event.raw();
+            // The page acts on some of the same events (llm-wiki/webui.md, "Event stream"). This loop is the C API's
+            // one event consumer, so the offer happens here: the controller keeps the ones a page acts on, as plain
+            // data, for the server's own thread.
+            if (webUi)
+                webUi->PublishRuntimeEvent(*raw);
             switch (event.type()) {
                 case CE_EVENT_RUNTIME_STATE: {
                     const int32_t state = raw->data.runtime.state;
@@ -453,14 +458,13 @@ int FrontendMain(HINSTANCE hInstance) {
                 }
                 case CE_EVENT_REPLAY_SAVED:
                 case CE_EVENT_RECORDING_RECOVERED: {
-                    // A saved or failed clip, a repaired recording: one wording for the log, the tray balloon and an
-                    // open page's toast (frontend/app/runtime_notice.h). A page without a session ignores it.
+                    // A saved or failed clip, a repaired recording: one wording for the log and the tray balloon
+                    // (frontend/app/runtime_notice.h). The open page words its own toast from the structured event it
+                    // was just handed (`replay`, `recording`), so one fact is one notification, not two.
                     if (const auto notice = ce::frontend::DescribeRuntimeNotice(*raw)) {
                         frontendLog.Write(notice->error ? cengine::LogLevel::Warning : cengine::LogLevel::Info,
                                           "[Controller] " + notice->text);
                         tray->ShowNotification("CaptureEngine", notice->text.c_str());
-                        if (webUi)
-                            webUi->PublishToast(notice->text, notice->error);
                     }
                     break;
                 }

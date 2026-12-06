@@ -17,6 +17,7 @@
 #include "common/logging/direct_log_file_sink.h"
 #include "common/logging/log_privacy.h"
 #include "common/logging/log_record.h"
+#include "common/overlay/overlay_renderer_seams.h"
 #include "common/graphics/vulkan_layer_target_list.h"
 #include "layer_participation.h"
 
@@ -161,12 +162,26 @@ static bool IsExecutableFunctionPointer(const void* ptr) {
     return (mbi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)) != 0;
 }
 
+namespace {
+
+// The overlay renderer logs through a seam instead of calling the hook, which this layer does not
+// link. "[Important]" is the prefix layer_bridge.cpp's HookLogImportant() gave those lines, so the
+// layer's log keeps reading as it did.
+void LayerOverlaySeamLogSink(const char* line) {
+    LayerLog("[Important] %s", line);
+}
+
+}  // namespace
+
 BOOL WINAPI DllMain(HINSTANCE hInst, DWORD reason, LPVOID reserved) {
     if (reason == DLL_PROCESS_ATTACH) {
         DisableThreadLibraryCalls(hInst);
         // Not pinned here: a process the layer declines at negotiation must get
         // the module unloaded again. Negotiation pins it once it participates.
         LayerEarlyLog("DLL_PROCESS_ATTACH - Layer DLL loaded");
+        // A single function pointer store under the loader lock: no allocation and no call into
+        // the renderer, which only reaches the sink once an overlay exists and draws.
+        ce::overlay_renderer_seams::InstallLogSink(&LayerOverlaySeamLogSink);
     } else if (reason == DLL_PROCESS_DETACH) {
         // Never call IPC, logging, Vulkan, or C++ cleanup while the loader lock is
         // held. Cooperative host deactivation is performed by the lifecycle

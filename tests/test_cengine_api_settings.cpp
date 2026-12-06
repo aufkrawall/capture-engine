@@ -7,6 +7,8 @@
 #include "include/cengine/cengine.h"
 
 #include "engine_test_fakes.h"
+#include "frontend/webui/webui_runtime_facade.h"
+#include "frontend/webui/webui_runtime_facade_capi.h"
 #include "runtime/api/capi_testing.h"
 #include "runtime/api/runtime_desc.h"
 #include "runtime/core/runtime_internal.h"
@@ -28,6 +30,14 @@
 
 namespace {
 using namespace ce::engine;
+using ce::frontend::webui::MakeCapiRuntimeFacade;
+using ce::frontend::webui::PreviewImage;
+using ce::frontend::webui::PreviewRefusal;
+using ce::frontend::webui::RuntimeFacade;
+using ce::frontend::webui::SettingEdit;
+using ce::frontend::webui::SettingsApplyOutcome;
+using ce::frontend::webui::SettingsApplyResult;
+using ce::frontend::webui::SettingsChange;
 using engine_test::ChildrenScript;
 using engine_test::FakeChildren;
 using engine_test::kWaitMs;
@@ -248,6 +258,161 @@ TEST_F(CengineApiSettingsTest, ACommittedEditCompletesThenAnnouncesTheChange) {
     EXPECT_EQ(changed.value().revision, base + 1);
     EXPECT_EQ(Get(rt, "Video", "fps"), "90");
     EXPECT_NE(ReadConfig().find("fps=90"), std::string::npos) << "the edit is written to config.ini";
+}
+
+// The invariant the web UI's apply answer reads back: an edit that leaves the file's text unchanged is admitted, writes
+// and publishes nothing, and the revision a page holds still commits. That is why the answer may carry the base.
+TEST_F(CengineApiSettingsTest, AnEditThatChangesNothingKeepsTheRevisionAndTheFile) {
+    ce_runtime_t* rt = CreateReady();
+    ASSERT_NE(rt, nullptr);
+    const uint64_t base = store_->Revision();
+    ce_settings_edit_t* edit = Begin(rt);
+    ASSERT_NE(edit, nullptr);
+    // Removing a key the file does not store is how a page resets a key that already holds its default.
+    EXPECT_EQ(ce_settings_set(edit, "Video", "position", nullptr), CE_OK);
+
+    ce_request_t request = 0;
+    ASSERT_EQ(ce_settings_commit(edit, &request), CE_OK) << "a reset of an already-default key is a success";
+    const auto completed = WaitFor(rt, [&](const ce_event_t& e) { return IsCompletion(e, request); });
+    ASSERT_TRUE(completed);
+    if (!completed)
+        return;
+    EXPECT_EQ(completed.value().status, CE_OK);
+    EXPECT_EQ(store_->Revision(), base) << "nothing was written, so no revision was published";
+    EXPECT_EQ(ReadConfig(), "[Video]\r\nfps=60\r\n") << "the file is untouched";
+
+    // The base the page kept is not a conflict: the next edit commits on it.
+    ce_settings_edit_t* next = Begin(rt);
+    ASSERT_NE(next, nullptr);
+    EXPECT_EQ(ce_settings_set(next, "Video", "fps", "90"), CE_OK);
+    ce_request_t second = 0;
+    ASSERT_EQ(ce_settings_commit(next, &second), CE_OK);
+    const auto committed = WaitFor(rt, [&](const ce_event_t& e) { return IsCompletion(e, second); });
+    ASSERT_TRUE(committed);
+    if (!committed)
+        return;
+    EXPECT_EQ(committed.value().status, CE_OK);
+    EXPECT_NE(ReadConfig().find("fps=90"), std::string::npos);
+}
+
+// The production facade's apply answer (frontend/webui/webui_runtime_facade_capi.cpp): a change set that publishes
+// nothing is answered with the revision the store still holds, never with base_revision + 1. A page told base + 1
+// would send it as its next base and be refused with a conflict nobody caused.
+TEST_F(CengineApiSettingsTest, TheFacadeAnswersTheRevisionTheStoreHoldsAfterAnApplyThatPublishesNothing) {
+    ce_runtime_t* rt = CreateReady();
+    ASSERT_NE(rt, nullptr);
+    const std::unique_ptr<RuntimeFacade> facade = MakeCapiRuntimeFacade(rt, std::wstring());
+    ASSERT_NE(facade, nullptr);
+    const uint64_t base = store_->Revision();
+
+    SettingsChange change;
+    change.base_revision = base;
+    change.removed = {"Video.position"};  // the fixture's file stores no such key, so the commit writes nothing
+    const SettingsApplyResult applied = facade->ApplySettings(change);
+
+    ASSERT_EQ(applied.outcome, SettingsApplyOutcome::Applied);
+    ASSERT_NE(applied.request, 0u);
+    EXPECT_EQ(applied.revision, base) << "nothing was published, so the store is still at the page's base";
+    EXPECT_EQ(applied.revision, store_->Revision()) << "the answer carries the revision the store holds";
+
+    // The commit is admitted and completes: the store keeps its revision and the file keeps its text.
+    const auto completed = WaitFor(rt, [&](const ce_event_t& e) { return IsCompletion(e, applied.request); });
+    ASSERT_TRUE(completed);
+    if (!completed)
+        return;
+    EXPECT_EQ(completed.value().status, CE_OK);
+    EXPECT_EQ(store_->Revision(), base);
+    EXPECT_EQ(ReadConfig(), "[Video]\r\nfps=60\r\n");
+}
+
+// The production preview seam (frontend/webui/webui_runtime_facade_capi.cpp, RenderOverlayPreview), the only caller of
+// OpenOverlayDraft. Three things have to hold at once: the pixels show the page's draft rather than the saved settings,
+// the buffer is the size the runtime's own two-call answer reports, and nothing of the draft persists - the edit is
+// discarded, not committed. A discarded edit can only be observed as the absence of a write (the C API exposes no
+// count of open edits, and `ce_settings_edit_t` is a client-side list), so the persistence assertions below are the
+// ones a commit would trip: the store's revision, the file's text and a later apply on the same base.
+TEST_F(CengineApiSettingsTest, ThePreviewPaintsTheDraftAndKeepsNothingOfIt) {
+    ce_runtime_t* rt = CreateReady();
+    ASSERT_NE(rt, nullptr);
+    const std::unique_ptr<RuntimeFacade> facade = MakeCapiRuntimeFacade(rt, std::wstring());
+    ASSERT_NE(facade, nullptr);
+    const uint64_t base = store_->Revision();
+    const std::string file = ReadConfig();
+
+    // 641 pixels is not a whole number of 16-byte rows, so a caller that sized its own buffer as width * 4 per row
+    // would be short of the answer and the renderer would refuse it. The NULL buffer is the measurement the ABI's
+    // contract promises: it reports what it needs and renders nothing.
+    ce_image_t query{};
+    query.struct_size = sizeof(query);
+    ASSERT_EQ(ce_overlay_render_preview(rt, nullptr, CE_OVERLAY_SAMPLE_NORMAL, 641, 361, &query), CE_OK);
+    ASSERT_GT(query.needed, 0u);
+    ASSERT_NE(query.stride, 641u * 4u) << "the canvas has padded rows, so only the answer knows the stride";
+
+    const auto any_byte = [](const PreviewImage& image) {
+        return std::any_of(image.pixels.begin(), image.pixels.end(), [](auto byte) { return byte != 0; });
+    };
+
+    // The saved settings without a draft: the overlay paints its panel.
+    const PreviewImage saved = facade->RenderOverlayPreview(CE_OVERLAY_SAMPLE_NORMAL, 641, 361, {});
+    ASSERT_TRUE(saved.available) << saved.message;
+    EXPECT_EQ(saved.width, query.width);
+    EXPECT_EQ(saved.height, query.height);
+    EXPECT_EQ(saved.stride, query.stride);
+    EXPECT_EQ(saved.pixels.size(), query.needed) << "the capacity is the one the first call asked for, not a guess";
+    EXPECT_EQ(saved.pixels.size(), static_cast<size_t>(saved.stride) * saved.height);
+    EXPECT_TRUE(any_byte(saved)) << "the saved settings paint the panel";
+
+    // The same canvas with the page's draft: the renderer reads the pending value instead of the saved one, and an
+    // overlay the draft switches off paints nothing at all.
+    const std::vector<SettingEdit> draft = {{"Overlay.enabled", "false"}};
+    const PreviewImage drafted = facade->RenderOverlayPreview(CE_OVERLAY_SAMPLE_NORMAL, 641, 361, draft);
+    ASSERT_TRUE(drafted.available) << drafted.message;
+    EXPECT_FALSE(any_byte(drafted)) << "the draft, not the saved settings, is what the renderer read";
+
+    // Nothing of the preview persists: the draft reached no setting, the file is the text it was, and the store's
+    // revision did not move, so the edit was discarded rather than committed.
+    EXPECT_EQ(Get(rt, "Overlay", "enabled"), "") << "a preview writes nothing";
+    EXPECT_EQ(ReadConfig(), file);
+    EXPECT_EQ(store_->Revision(), base);
+    // The saved settings still paint, because the drafted state was the preview's own - and an apply on the base the
+    // page held is admitted, which a preview that had written anything would have turned into a conflict.
+    const PreviewImage again = facade->RenderOverlayPreview(CE_OVERLAY_SAMPLE_NORMAL, 641, 361, {});
+    EXPECT_TRUE(any_byte(again)) << "the preview left the drafted state behind";
+    SettingsChange change;
+    change.base_revision = base;
+    change.values = {SettingEdit{"Video.fps", "90"}};
+    const SettingsApplyResult applied = facade->ApplySettings(change);
+    ASSERT_EQ(applied.outcome, SettingsApplyOutcome::Applied);
+    ASSERT_NE(applied.request, 0u);
+    const auto completed = WaitFor(rt, [&](const ce_event_t& e) { return IsCompletion(e, applied.request); });
+    ASSERT_TRUE(completed);
+    if (!completed)
+        return;
+    EXPECT_EQ(completed.value().status, CE_OK);
+}
+
+// The production camera seam (frontend/webui/webui_runtime_facade_capi.cpp, RenderCameraPreview) over a ready runtime.
+// The device unit behind ce_camera_preview_frame has not landed, so the ABI answers CE_E_UNSUPPORTED for every device
+// and the adapter names that state instead of inventing a frame or claiming the camera is busy. The route test covers
+// the frame path and the two other answers over the fake; a slice that lands the device unit changes this test's
+// expectation together with the call's body, which is the point of pinning it here.
+TEST_F(CengineApiSettingsTest, TheCameraPreviewNamesTheStateTheRuntimeIsIn) {
+    ce_runtime_t* rt = CreateReady();
+    ASSERT_NE(rt, nullptr);
+    const std::unique_ptr<RuntimeFacade> facade = MakeCapiRuntimeFacade(rt, std::wstring());
+    ASSERT_NE(facade, nullptr);
+    const uint64_t base = store_->Revision();
+    const std::string file = ReadConfig();
+
+    const PreviewImage frame = facade->RenderCameraPreview("cam-1", 640, 360);
+    EXPECT_FALSE(frame.available);
+    EXPECT_EQ(frame.refusal, PreviewRefusal::Unsupported) << "a camera the runtime has no preview for is not busy";
+    EXPECT_EQ(frame.width, 0u);
+    EXPECT_EQ(frame.height, 0u);
+    EXPECT_TRUE(frame.pixels.empty());
+    // A frame is a read of a device: no edit was opened and no setting was touched on the way.
+    EXPECT_EQ(store_->Revision(), base);
+    EXPECT_EQ(ReadConfig(), file);
 }
 
 TEST_F(CengineApiSettingsTest, AnInvalidEditReportsDiagnosticsAndStaysOpenUntilFixed) {

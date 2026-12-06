@@ -65,6 +65,9 @@ void Measure(const EventDraft& draft, size_t& textBytes, uint32_t& pathCount) {
          draft.type == CE_EVENT_REPLAY_SAVED) &&
         !draft.outputPath.empty())
         textBytes += draft.outputPath.size() + 1;
+    // A capture's combo is always a string in the event, "" included, so it always needs its NUL.
+    if (draft.type == CE_EVENT_HOTKEY_CAPTURED)
+        textBytes += draft.combo.size() + 1;
     if (draft.type == CE_EVENT_SCREENSHOT) {
         for (const std::string_view& path : draft.paths) {
             if (pathCount == kMaxPathSlots)
@@ -266,6 +269,11 @@ EventQueue::Record* EventQueue::FillRecord(Record* record, const EventDraft& dra
         }
         event.data.screenshot.paths = placed ? record->Paths() : nullptr;
         event.data.screenshot.path_count = placed;
+    } else if (draft.type == CE_EVENT_HOTKEY_CAPTURED) {
+        // Always a string, never null: "" is how the event says the capture recorded nothing. The
+        // literal is a safe answer when the record cannot hold this capture's text.
+        event.data.hotkey_captured.combo =
+            draft.combo.size() + 1 <= room ? AppendText(cursor, room, draft.combo) : "";
     }
     if (!draft.message.empty() && room > 1) {
         const size_t length = Utf8PrefixLength(draft.message, room - 1);

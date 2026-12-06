@@ -1,0 +1,12 @@
+{
+	"FormatVersion": 0,
+	"bIsIncompleteInstall": false,
+	"AppName": "Fortnite",
+	"AppCategories": ["public", "games"],
+	"DisplayName": "Fortnite",
+	"InstallLocation": "C:\\Program Files\\Epic Games\\Fortnite",
+	"LaunchExecutable": "FortniteGame\\Binaries\\Win64\\FortniteLauncher.exe",
+	"ManifestLocation": "C:\\ProgramData\\Epic\\EpicGamesLauncher\\Data\\Manifests\\Fortnite.item",
+	"bIsApplication": true,
+	"PrerequisiteIds": []
+}

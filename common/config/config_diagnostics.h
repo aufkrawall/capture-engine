@@ -19,6 +19,8 @@
 #include <utility>
 #include <vector>
 
+class ConfigLookupTracker;
+
 enum class ConfigDiagnosticSeverity : uint8_t {
     kWarning = 1,  // values mirror CE_DIAG_WARNING / CE_DIAG_ERROR of the planned settings API
     kError = 2,    // never produced by the loader itself; a caller may promote a kind (for example kInvalidValue)
@@ -52,6 +54,11 @@ struct ConfigDiagnostics {
     // when a sink is given; a caller that only wants the value warnings turns it off to skip the pass.
     // Without a sink nothing is tracked.
     bool trackUnknownKeys = true;
+
+    // A caller that enumerates the settings rather than one document can ask for the same record the unknown-key
+    // pass works from: every pair and section this load looked at (ConfigLookupTracker). It changes nothing about
+    // the load; the report is produced from it either way.
+    ConfigLookupTracker* noted = nullptr;
 
     void Add(ConfigDiagnostic diagnostic) {
         if (entries.size() >= kMaxEntries) {
