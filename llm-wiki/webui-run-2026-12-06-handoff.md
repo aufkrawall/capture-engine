@@ -74,6 +74,46 @@ Both items this page listed were finished the same day, on the consolidated `mai
 
 ## What remains
 
-The plan's pages that no unit has built yet: the Games page with Add game (which needs the two discovery ops wired
-through `AgentLink`), the rest of Library (slice 2's `media_segment`, `Range`, `thumbnail` and the page), and
-Benchmarks (slice 3's extractor and page). Nothing is lost: those are unstarted, not damaged.
+Of the plan's pages, three are now built: Games with Add game, the Library's two serve paths (`Range` 206 and the
+agent's `media_segment`), and Benchmarks with its report extractor. Still open:
+
+- **Library slice 2 item 5**, the page itself: the grid, the filters, the lightbox with the track switcher, rename,
+  recycle and open-externally. Its item 4 (the `thumbnail` op and its 256 MiB LRU cache) is the last unit in flight.
+- **Track choice and mixing in `media_segment`.** The op keeps its four-field record, so the page can play the copy
+  the runtime made and cannot yet pick an audio track or mix them; both wiki pages say so.
+- **The hotkey capture's browser step**, lost when the e2e file conflicted during the port. The control is pinned by
+  the route rows and the row source, not by a browser run.
+- **Two Games rows**: the generation-restart branch in the listing, and four add refusals (413 body, over-long path,
+  a non-writable value, a negative revision).
+- **`frontend/webui/webui_runtime_facade_capi.cpp` is 878 lines**, recorded in `tools/file_size_baseline.json`. It is
+  the last file over the ceiling that is not the DXGI-shared split, and the split is owed.
+
+## The lint sweep, 2026-12-07
+
+`--lint` had not run in any gate for weeks, and it was red for two independent reasons. Both are settled, and the
+numbers are worth recording because they say what the tree actually was:
+
+- **clang-tidy 3186 -> 155 warnings.** The 3186 were not 3186 problems: a header included by 275 translation units
+  reported each of its nine sites 275 times, and LLVM 22 had switched on four bugprone checks that fired on the COM
+  and D3D idioms throughout `hook/`. Fixing those nine sites in `hook/pacing/reflex_limiter_detail/translation_wrapper.h`
+  removed 2475 of the count; the four remaining families (missing format attributes on the shared log helpers,
+  analyzer null findings whose guard is a bool argument to another header's policy predicate, `unchecked-optional-access`
+  under an earlier `ASSERT_*`, and throwing static initialisers) are named in the baseline with their reasons.
+- **The baseline now records the analyzer's version** (`clang_tidy_version`) and the scope it was measured over, and a
+  run on a different analyzer says so before the regression list. That missing fact is what made a toolchain bump look
+  like 2 700 new defects.
+- **File size:** the CDP split brought `tools/tests/test_webui_e2e.py` back under the ceiling; the facade file above is
+  the remaining recorded debt.
+
+Four lessons from it, all expensive to relearn:
+
+1. `python build.py --no-build --format` rewrites line endings across the whole checkout (~1 941 files). It is not a
+   formatting command in this tree; never run it.
+2. A worker's lint recipe that strips the path with `sed 's/^.*captureproject[\/]//'` is wrong inside
+   `.t3/worktrees`, where the checkout sits under a uuid; it silently reports zero sites for every directory.
+3. **Source-shape tests pin dead code.** Two rows (`test_inject_capture_source_part2.cpp` and
+   `test_graphics_api_reporting_source.cpp`) were asserting the existence of a detour whose installer an automated
+   dead-code sweep had removed in October. Deleting the dead code is what turned them red, and the honest fix was to
+   pin the evidence that still runs, not to restore the corpse.
+4. Deletions and cast changes need a compiled product before they are believed. Two of the four units could not run a
+   build in their sessions; both needed fixes the first real gate found.
