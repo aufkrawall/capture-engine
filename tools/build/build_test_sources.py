@@ -117,6 +117,9 @@ FRONTEND_TEST_SOURCES = (
     # over. Pure JSON and strings, so the payloads are golden-tested without a runtime or a socket.
     "frontend/webui/webui_events.cpp",
     "frontend/webui/webui_health.cpp",
+    # The hotkey capture routes (plan slice 1C item 8): two requests over the facade and the sentences each refusal
+    # answers, tested without a socket.
+    "frontend/webui/webui_hotkey_routes.cpp",
     "frontend/webui/webui_http_parse.cpp",
     "frontend/webui/webui_http_response.cpp",
     "frontend/webui/webui_idle.cpp",

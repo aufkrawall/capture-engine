@@ -58,6 +58,8 @@ using ce::frontend::webui::CameraEntry;
 using ce::frontend::webui::CommandOutcome;
 using ce::frontend::webui::CommandResult;
 using ce::frontend::webui::HealthEntry;
+using ce::frontend::webui::HotkeyCaptureOutcome;
+using ce::frontend::webui::HotkeyCaptureResult;
 using ce::frontend::webui::MemoryPreferencesStore;
 using ce::frontend::webui::PreviewImage;
 using ce::frontend::webui::RecordingMode;
@@ -436,7 +438,37 @@ private:
     uint32_t camera_width_ = 0;
     uint32_t camera_height_ = 0;
     std::string camera_device_;
+    // The hotkey capture seam: one capture at a time, the runtime's own busy sentence, and a cancel that says whether
+    // one was running. The fixture names no chord - the browser step drives the row with a scripted event elsewhere -
+    // so this answers the two routes and nothing more.
+    HotkeyCaptureResult BeginHotkeyCapture(uint32_t timeout_ms) override {
+        std::lock_guard<std::mutex> lock(mutex_);
+        HotkeyCaptureResult result;
+        if (capture_running_) {
+            result.outcome = HotkeyCaptureOutcome::Busy;
+            result.message = ce_status_string(CE_E_BUSY);
+            return result;
+        }
+        capture_running_ = true;
+        result.outcome = HotkeyCaptureOutcome::Started;
+        result.request = ++request_;
+        result.timeout_ms = timeout_ms == 0 ? CE_HOTKEY_CAPTURE_TIMEOUT_DEFAULT_MS : timeout_ms;
+        return result;
+    }
+    HotkeyCaptureResult CancelHotkeyCapture() override {
+        std::lock_guard<std::mutex> lock(mutex_);
+        HotkeyCaptureResult result;
+        if (!capture_running_) {
+            result.outcome = HotkeyCaptureOutcome::NotRunning;
+            return result;
+        }
+        capture_running_ = false;
+        result.outcome = HotkeyCaptureOutcome::Canceled;
+        return result;
+    }
+
     std::vector<RuntimeEvent> events_;
+    bool capture_running_ = false;
 };
 
 // unit_tests.exe lives in <repository>/tests; the committed bundle is the one the product embeds.
