@@ -8,8 +8,10 @@ documented here; `llm-wiki/webui.md` carries the server, the pages and their set
 ## The desktop-user agent (slice 1C, skeleton)
 
 Status: the process, the protocol, the pipe, the lifetime rules, the dispatcher, the six file operations, the two
-discovery operations and the `launch` body exist, and the tray starts the process itself with the first page session
-(see "Lifetime" below). `thumbnail`, `probe_media` and `media_segment` still answer "not implemented in this build".
+discovery operations, the `launch` body and the `media_segment` body exist, and the tray starts the process itself with
+the first page session (see "Lifetime" below). `thumbnail` still answers "not implemented in this build", and
+`probe_media` has a body in `frontend/agent/agent_probe_media.cpp` that `agent_main.cpp` does not install yet, so it
+answers the same.
 The launch route asks the seam (see "The launch operation" below), so an elevated launch now performs a real launch
 through an agent that exists by then; an ordinary tray never reaches the seam, because it launches through the
 runtime itself. That answer is reachable for every op: a
@@ -52,8 +54,9 @@ exit code 4 instead of being answered.
 Ops: `hello` (the handshake), then `open_for_read`, `list_folder`, `rename`, `recycle`, `reveal`, `pick_folder`,
 `launch`, `thumbnail`, `probe_media`, `media_segment`, `discover_games` and `find_game_executable`; the six file
 operations have bodies (`agent_file_ops.cpp`), `launch` has one (`agent_launch.cpp`), `discover_games` and
-`find_game_executable` have theirs in `agent_discovery_ops.cpp`, and `thumbnail`, `probe_media` and `media_segment`
-do not yet. Status 0 is success, and that reply carries exactly what its op's row promises; any other status carries
+`find_game_executable` have theirs in `agent_discovery_ops.cpp`, `media_segment` has one
+(`agent_media_segment.cpp`, "The media segment operation" below), and `thumbnail` and `probe_media` do not:
+`probe_media`'s body exists but this build does not install it. Status 0 is success, and that reply carries exactly what its op's row promises; any other status carries
 one string, the sentence the page shows, and no fields at all, which is what lets an op whose success needs five of
 them still say why it failed.
 `not_implemented_in_this_build` is deliberately distinct from `refused` so the page can say "could not read this
@@ -195,9 +198,10 @@ pass; one row proves an entry the page cannot describe is left out while the res
 `tests/test_webui_agent_host.cpp` reads a quoted `--root=` value back with `CommandLineToArgvW`, so the launch line is
 checked against the parser the agent uses. None of these tests sleeps or starts a process.
 
-Not done in this unit, deliberately: no body for `thumbnail`, `probe_media` or `media_segment`. The launch body and
-its route are the section below; the two discovery bodies are the section after that, and the Games page's routes are
-what ask them.
+Not done in this unit, deliberately: no body for `thumbnail` or `probe_media` (the latter has one in
+`agent_probe_media.cpp` that `agent_main.cpp` does not install yet). The launch body and its route are the section
+below; `media_segment` is the section after it, and the two discovery bodies and the Games page's routes are what
+follow.
 
 ### The launch operation (slice 1C item 5)
 
@@ -305,9 +309,65 @@ The tray now starts that agent itself (see "When the tray starts it" above): `Ma
 the session's link, so the elevated branch performs a real launch end to end - the request goes down the pipe, the
 agent starts the program as the desk user, and the pid and canonical path travel back as the route's `200`.
 "Could not be started" answers appear only for a session whose start refused, and then the page reads that reason. An
-ordinary tray still never reaches the agent. No body yet for `thumbnail`, `probe_media` or `media_segment`, which
-answer `not_implemented_in_this_build`; `discover_games` and `find_game_executable` are what the Games page asks, and
+ordinary tray still never reaches the agent. No body yet for `thumbnail` and `probe_media`, which - together with a
+build that compiles `media_segment` out - answer `not_implemented_in_this_build`; `discover_games` and
+`find_game_executable` are what the Games page asks, `media_segment` is what the Library page's player will ask, and
 `pick_folder` is the one op of the six file operations that a page (rather than a future row) calls.
+
+### The media segment operation (slice 2 item 2)
+
+`frontend/agent/agent_media_segment.{h,cpp}` is the `media_segment` body, and `agent_main.cpp` installs it beside the
+six file operations, the two discovery bodies and `launch`. It exists because the Library page has to play a recording
+the browser cannot demux on its own: a container no `MediaSource` implementation accepts is re-muxed into the
+fragmented MP4 (`ftyp`/`moov`, then `moof`/`mdat`) an MSE player appends.
+
+The row, unchanged from the table: fields 0..3 are the range's start and end in milliseconds, the segment index and the
+segment count; string 0 is the path. The reply is field 0 = the segment's byte count, field 1 = 1 when the segment
+reached its slice's end, string 0 = the source's canonical path and string 1 = the segment file's own path. Nothing
+about it is a new wire byte, and it repeats the `open_for_read` handover: the agent writes the piece into its own cache
+and answers that path, so no byte of media crosses the pipe.
+
+Index 0 is the init segment: the movie box and no packet at all (`empty_moov` and `default_base_moof`, and no trailer,
+because an `mfra` appended to the init bytes would land in a `SourceBuffer` that already carries the movie). Indices
+1..count are the media segments, and index i covers the i-th equal slice of `[start, end)`: `start + (i-1) *
+(end-start) / count` to `start + i * (end-start) / count`. Each one is built with `frag_keyframe`, so every keyframe
+opens a new fragment, and each one begins at the keyframe at or before its slice's start (`av_seek_frame` with
+`AVSEEK_FLAG_BACKWARD`): a segment that began mid-GOP could not be decoded on its own. A media segment's bytes are what
+the muxer wrote after the header, so the init prefix appears once, in index 0. Timestamps stay the source's own, which
+is what lets a player seek by asking for the index whose slice holds the time it wants. Video and the container's first
+audio stream are copied - no decoder is opened and no frame is encoded - so a segment costs the same on every machine.
+A count, an index or a range this body cannot honour is refused with the number in the sentence (1..32 segments, index
+0..count, a range that ends after it starts, at most 600000 milliseconds per slice). The path is admitted exactly as
+the file operations and the probe admit theirs (`agent_paths.h`), so no path rule is duplicated here and a folder, a
+link or a path outside the roots is the same refusal it is everywhere else.
+
+Refusals, each one sentence and a stable log reason: `shape` (fewer than four fields or no path), `count`, `index`,
+`range`, `span`, the path rules' own names, `encode`, `cache` (no folder to write segments into), `open` (the demuxer
+could not read the container, with FFmpeg's code in the line and not in the sentence), `streams` (no video and no
+audio), `seek` (a container with no index to seek with - a Matroska whose trailer never landed, for instance), `mux`,
+`empty` (the recording ends before the range) and `too_large` (a slice past `kMaxSegmentBytes` = 32 MiB, whose answer
+is to split the range into more segments). None of them names a path: the log keeps one gated line per reason and
+minute, and `QuietAvLog` puts FFmpeg's own level back after every call, because several demuxers print the file they
+could not read.
+
+The cache is `%LOCALAPPDATA%\CaptureEngine\webui_cache\segments` (the plan's thumbnail cache takes the same tree),
+made on first use, or a folder an option names - which is how a test writes under `%TEMP%`. A file is named from the
+request itself (FNV-1a over the canonical path and the four numbers), so asking twice for one segment rewrites the same
+file rather than leaving a second copy behind, and the next write sweeps files older than an hour (at most 256 of them
+per sweep). It is a handing-over place, not a library.
+
+A build compiled without FFmpeg (`CE_WEBUI_MEDIA_SEGMENT=0`, which a build with no FFmpeg to link would set) still
+compiles this unit: the path is admitted and the op answers `not_implemented_in_this_build` with its own sentence,
+which is the plan's stated fallback - the page opens the recording in the person's own player instead of an empty one.
+
+Not in this body, deliberately: choosing an audio track, mixing every track, and converting ALAC or PCM to AAC. The
+row has four fields and none of them names a track, and adding one would be a wire change rather than an implementation
+detail; the plan's "chosen audio track, or a CPU mix" therefore waits for a row revision, and this build copies the
+container's first audio stream. `tests/test_webui_agent_media_segment.cpp` drives the body over synthetic media the
+muxers write into `%TEMP%`: the init segment's `ftyp`/`moov` and no `moof`, a media segment that starts at a `moof` box
+and does not repeat the init, the sealed flag, the refusal past the recording's end, the path rules, every bound, an
+unreadable container, the same request finding the same file, the cache folder made on first use, the sweep of an
+expired file, the folded refusals, and every Ok reply checked against the codec.
 
 ## The installed-game scan (slice 1C, item 7)
 

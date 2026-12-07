@@ -19,6 +19,7 @@
 #include "frontend/webui/webui_games_routes.h"
 #include "frontend/webui/webui_hotkey_routes.h"
 #include "frontend/webui/webui_http.h"
+#include "frontend/webui/webui_media_routes.h"
 #include "frontend/webui/webui_overlay_routes.h"
 #include "frontend/webui/webui_prefs.h"
 #include "frontend/webui/webui_runtime_facade.h"
@@ -81,6 +82,9 @@ private:
     // The four /api/v1/games routes (webui_games_api.h): the installed-game scan, the rescan, the folder choice and the
     // profile an add writes through the settings editor's own path.
     WebUiGamesRoutes games_;
+    // The two /api/v1/library serve paths (webui_media_api.h): one byte range of a native MP4/MOV the agent opened, and
+    // one fragmented-MP4 segment the agent's media_segment op wrote.
+    WebUiMediaRoutes media_;
 };
 
 }  // namespace ce::frontend::webui

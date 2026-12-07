@@ -1,0 +1,602 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 aufkrawall
+// The media_segment body of the desktop-user agent (see agent_media_segment.h for what it owes and why).
+#include "frontend/agent/agent_media_segment.h"
+
+#include <windows.h>
+
+#if CE_WEBUI_MEDIA_SEGMENT
+// The FFmpeg headers this build ships carry no `extern "C"` guard of their own (the mediaengine units wrap them the
+// same way), so without this the body would reference mangled C++ names the import libraries do not export.
+extern "C" {
+#include <libavformat/avformat.h>
+#include <libavutil/dict.h>
+#include <libavutil/log.h>
+#include <libavutil/mathematics.h>
+}
+#endif
+
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace ce::frontend::agent {
+namespace {
+
+constexpr std::wstring_view kCacheLeaf = L"CaptureEngine\\webui_cache\\segments";
+// One sweep deletes at most this many expired files, so the first segment after a long pause is not a directory walk
+// of everything the cache ever held.
+constexpr size_t kMaxSweptFiles = 256;
+
+// An Ok reply's fields and strings, and a refusal's sentence, are the only things this body answers with.
+bool HasArguments(const AgentFrame& request, size_t fields, size_t strings) {
+    return request.fields.size() >= fields && request.strings.size() >= strings;
+}
+
+// The range one request names, in the terms the wire uses.
+struct SegmentBounds {
+    int64_t start_ms = 0;
+    int64_t end_ms = 0;
+    int64_t index = 0;
+    int64_t count = 0;
+};
+
+#if CE_WEBUI_MEDIA_SEGMENT
+
+// The file a request writes, named by the request itself: the same range and index find the same file, so a page that
+// asks twice rewrites nothing new and the tray reads what the reply names.
+std::wstring SegmentFileName(std::string_view canonical, const SegmentBounds& bounds) {
+    uint64_t hash = 1469598103934665603ull;  // FNV-1a, 64-bit
+    const auto mix = [&hash](std::string_view text) {
+        for (const char byte : text) {
+            hash ^= static_cast<unsigned char>(byte);
+            hash *= 1099511628211ull;
+        }
+    };
+    mix(canonical);
+    const std::string numbers = std::to_string(bounds.start_ms) + "," + std::to_string(bounds.end_ms) + "," +
+                                std::to_string(bounds.index) + "," + std::to_string(bounds.count);
+    mix(numbers);
+    std::string name;
+    name.reserve(20);
+    for (int shift = 60; shift >= 0; shift -= 4) {
+        const unsigned digit = static_cast<unsigned>((hash >> shift) & 0xF);
+        name.push_back(static_cast<char>(digit < 10 ? '0' + digit : 'a' + (digit - 10)));
+    }
+    return std::wstring(name.begin(), name.end()) + L".m4s";
+}
+
+bool WriteSegmentFile(const std::wstring& path, std::string_view bytes) {
+    const HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS,
+                                    FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE)
+        return false;
+    size_t written = 0;
+    bool ok = true;
+    while (written < bytes.size()) {
+        DWORD step = 0;
+        const DWORD want = static_cast<DWORD>(bytes.size() - written);
+        if (WriteFile(file, bytes.data() + written, want, &step, nullptr) == FALSE || step == 0) {
+            ok = false;
+            break;
+        }
+        written += step;
+    }
+    CloseHandle(file);
+    if (!ok)
+        DeleteFileW(path.c_str());
+    return ok;
+}
+
+// Deletes the cache files a previous session left behind. The comparison is against the wall clock, because a file's
+// last write is an absolute time and the refusal gate's clock is a monotonic count.
+void SweepCache(const std::wstring& folder) {
+    FILETIME now = {};
+    GetSystemTimeAsFileTime(&now);
+    ULARGE_INTEGER current = {};
+    current.LowPart = now.dwLowDateTime;
+    current.HighPart = now.dwHighDateTime;
+    constexpr uint64_t kFileTimePerMs = 10000;  // 100 ns ticks
+    const uint64_t lifetime = static_cast<uint64_t>(kSegmentCacheLifetimeMs) * kFileTimePerMs;
+    WIN32_FIND_DATAW found = {};
+    const std::wstring pattern = folder + L"\\*.m4s";
+    const HANDLE search = FindFirstFileW(pattern.c_str(), &found);
+    if (search == INVALID_HANDLE_VALUE)
+        return;
+    size_t deleted = 0;
+    do {
+        if (deleted >= kMaxSweptFiles)
+            break;
+        if ((found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0)
+            continue;
+        ULARGE_INTEGER stamp = {};
+        stamp.LowPart = found.ftLastWriteTime.dwLowDateTime;
+        stamp.HighPart = found.ftLastWriteTime.dwHighDateTime;
+        if (stamp.QuadPart == 0 || current.QuadPart < stamp.QuadPart + lifetime)
+            continue;
+        const std::wstring path = folder + L"\\" + found.cFileName;
+        if (DeleteFileW(path.c_str()) != FALSE)
+            ++deleted;
+    } while (FindNextFileW(search, &found) != FALSE);
+    FindClose(search);
+}
+
+// The slice index 1..count covers, in milliseconds: the count equal parts of [start, end), so two builds of the page
+// that ask for the same index ask for the same piece of media.
+void SliceOf(const SegmentBounds& bounds, int64_t index, int64_t& begin_ms, int64_t& end_ms) {
+    const int64_t span = bounds.end_ms - bounds.start_ms;
+    begin_ms = bounds.start_ms + span * (index - 1) / bounds.count;
+    end_ms = bounds.start_ms + span * index / bounds.count;
+    if (end_ms <= begin_ms)
+        end_ms = begin_ms + 1;  // a range shorter than its own count still names one millisecond per slice
+}
+
+// FFmpeg writes its diagnostics to stderr, and several demuxers name the file they could not read. This process logs
+// through its own DebuggerLog lines and none of them may carry a path, so the level is quieted for one call and put
+// back afterwards. The agent has one session running on one thread, so borrowing the global for a call is safe.
+class QuietAvLog {
+public:
+    QuietAvLog() : previous_(av_log_get_level()) {
+        av_log_set_level(AV_LOG_QUIET);
+    }
+    ~QuietAvLog() {
+        av_log_set_level(previous_);
+    }
+    QuietAvLog(const QuietAvLog&) = delete;
+    QuietAvLog& operator=(const QuietAvLog&) = delete;
+
+private:
+    int previous_ = 0;
+};
+
+struct InputCloser {
+    void operator()(AVFormatContext* context) const {
+        if (context != nullptr)
+            avformat_close_input(&context);
+    }
+};
+struct OutputCloser {
+    void operator()(AVFormatContext* context) const {
+        if (context != nullptr)
+            avformat_free_context(context);
+    }
+};
+struct PacketCloser {
+    void operator()(AVPacket* packet) const {
+        if (packet != nullptr)
+            av_packet_free(&packet);
+    }
+};
+using Input = std::unique_ptr<AVFormatContext, InputCloser>;
+using Output = std::unique_ptr<AVFormatContext, OutputCloser>;
+using Packet = std::unique_ptr<AVPacket, PacketCloser>;
+
+// The write side of the output context: the muxer writes into this buffer and the segment's bytes are what it holds,
+// so nothing touches the disk until the whole piece is built and its size is known.
+struct MemorySink {
+    std::vector<uint8_t> data;
+    int64_t position = 0;
+};
+
+int SinkWrite(void* opaque, const uint8_t* buffer, int size) {
+    auto* sink = static_cast<MemorySink*>(opaque);
+    if (size <= 0 || sink->position < 0)
+        return 0;
+    const size_t end = static_cast<size_t>(sink->position) + static_cast<size_t>(size);
+    if (sink->data.size() < end)
+        sink->data.resize(end, 0);
+    std::memcpy(sink->data.data() + static_cast<size_t>(sink->position), buffer, static_cast<size_t>(size));
+    sink->position = static_cast<int64_t>(end);
+    return size;
+}
+
+// The fragmented muxer patches its own boxes (the `mfro` at the end of a trailer names the fragments' offsets), so a
+// seekable buffer is what it expects even though every write goes forward.
+int64_t SinkSeek(void* opaque, int64_t offset, int whence) {
+    auto* sink = static_cast<MemorySink*>(opaque);
+    if ((whence & AVSEEK_SIZE) != 0)
+        return static_cast<int64_t>(sink->data.size());
+    int64_t target = 0;
+    switch (whence & ~AVSEEK_FORCE) {
+        case SEEK_SET:
+            target = offset;
+            break;
+        case SEEK_CUR:
+            target = sink->position + offset;
+            break;
+        case SEEK_END:
+            target = static_cast<int64_t>(sink->data.size()) + offset;
+            break;
+        default:
+            return -1;
+    }
+    if (target < 0)
+        return -1;
+    sink->position = target;
+    return target;
+}
+
+// The AVIOContext's own struct is freed here; its buffer belongs to the vector the caller owns, and with
+// AVFMT_FLAG_CUSTOM_IO set the output context never closes it.
+struct IoOwner {
+    AVIOContext* context = nullptr;
+    ~IoOwner() {
+        if (context != nullptr)
+            avio_context_free(&context);
+    }
+};
+
+enum class BuildOutcome {
+    Ok,
+    OpenFailed,   // the demuxer could not read the container
+    NoStreams,    // no video and no audio this build copies
+    SeekFailed,   // the container has no index to seek with
+    WriteFailed,  // the muxer, the encoder copy or the sink refused
+    Empty,        // the slice holds no packet: the recording ends before it
+    TooLarge      // the piece is longer than kMaxSegmentBytes
+};
+
+struct BuiltSegment {
+    BuildOutcome outcome = BuildOutcome::Ok;
+    std::string bytes;
+    bool sealed = false;
+    int code = 0;  // the FFmpeg error behind a failure, 0 for the reasons that are not a library answer
+};
+
+// One range of one recording, re-muxed into the fragmented MP4 a Media Source player appends. Index 0 produces the init
+// segment and no media at all; indices 1..count produce the slice, from the keyframe at or before its start.
+BuiltSegment BuildSegment(const std::wstring& path, const SegmentBounds& bounds) {
+    BuiltSegment built;
+    std::string utf8;
+    if (!WideToUtf8(path, utf8)) {
+        built.outcome = BuildOutcome::OpenFailed;
+        return built;
+    }
+    QuietAvLog quiet;
+    AVFormatContext* raw_input = nullptr;
+    const int opened = avformat_open_input(&raw_input, utf8.c_str(), nullptr, nullptr);
+    if (opened < 0 || raw_input == nullptr) {
+        built.outcome = BuildOutcome::OpenFailed;
+        built.code = opened;
+        return built;
+    }
+    Input input(raw_input);
+    if (avformat_find_stream_info(input.get(), nullptr) < 0) {
+        built.outcome = BuildOutcome::NoStreams;
+        return built;
+    }
+    int video_index = -1;
+    int audio_index = -1;
+    for (unsigned index = 0; index < input->nb_streams; ++index) {
+        const AVCodecParameters* parameters = input->streams[index]->codecpar;
+        if (parameters == nullptr)
+            continue;
+        if (video_index < 0 && parameters->codec_type == AVMEDIA_TYPE_VIDEO)
+            video_index = static_cast<int>(index);
+        if (audio_index < 0 && parameters->codec_type == AVMEDIA_TYPE_AUDIO)
+            audio_index = static_cast<int>(index);
+    }
+    if (video_index < 0 && audio_index < 0) {
+        built.outcome = BuildOutcome::NoStreams;
+        return built;
+    }
+    AVFormatContext* raw_output = nullptr;
+    if (avformat_alloc_output_context2(&raw_output, nullptr, "mp4", nullptr) < 0 || raw_output == nullptr) {
+        built.outcome = BuildOutcome::WriteFailed;
+        return built;
+    }
+    Output output(raw_output);
+    MemorySink sink;
+    std::vector<uint8_t> io_buffer(64 * 1024);
+    IoOwner io;
+    io.context = avio_alloc_context(io_buffer.data(), static_cast<int>(io_buffer.size()), 1, &sink, nullptr, SinkWrite,
+                                    SinkSeek);
+    if (io.context == nullptr) {
+        built.outcome = BuildOutcome::WriteFailed;
+        return built;
+    }
+    output->pb = io.context;
+    output->flags |= AVFMT_FLAG_CUSTOM_IO;
+
+    // The tracks the segment carries: the container's first video stream and its first audio stream, in that order.
+    struct Copy {
+        int input = -1;
+        int output = -1;
+    };
+    std::vector<Copy> copies;
+    for (const int source_index : {video_index, audio_index}) {
+        if (source_index < 0)
+            continue;
+        const AVStream* source = input->streams[source_index];
+        AVStream* target = avformat_new_stream(output.get(), nullptr);
+        if (target == nullptr || avcodec_parameters_copy(target->codecpar, source->codecpar) < 0) {
+            built.outcome = BuildOutcome::WriteFailed;
+            return built;
+        }
+        // A copied stream's tag describes the demuxer that read it; the muxer picks its own for the container it
+        // writes.
+        target->codecpar->codec_tag = 0;
+        target->time_base = source->time_base;
+        copies.push_back({source_index, target->index});
+    }
+
+    const bool init_only = bounds.index == 0;
+    AVDictionary* options = nullptr;
+    // empty_moov writes the movie box in the header, so the first bytes are the init segment a player appends first;
+    // frag_keyframe cuts a new fragment at every keyframe, which is what makes one media segment decodable on its own.
+    av_dict_set(&options, "movflags",
+                init_only ? "empty_moov+default_base_moof" : "empty_moov+default_base_moof+frag_keyframe", 0);
+    const int header = avformat_write_header(output.get(), &options);
+    av_dict_free(&options);
+    if (header < 0) {
+        built.outcome = BuildOutcome::WriteFailed;
+        built.code = header;
+        return built;
+    }
+    const size_t init_bytes = sink.data.size();
+    if (init_only) {
+        built.bytes.assign(reinterpret_cast<const char*>(sink.data.data()), init_bytes);
+        // No trailer: it would append a random-access index to the init bytes, and a player appends those to a
+        // SourceBuffer that already carries the movie.
+        if (built.bytes.empty())
+            built.outcome = BuildOutcome::Empty;
+        return built;
+    }
+
+    int64_t slice_begin_ms = 0;
+    int64_t slice_end_ms = 0;
+    SliceOf(bounds, bounds.index, slice_begin_ms, slice_end_ms);
+    // The container's own span, when it carries one: a slice that begins at or past it has no packet to copy, and the
+    // answer has to say so rather than seek to the last keyframe and send the media before the range.
+    const int64_t duration_ms = input->duration > 0 ? input->duration / (AV_TIME_BASE / 1000) : 0;
+    if (duration_ms > 0 && slice_begin_ms >= duration_ms) {
+        built.outcome = BuildOutcome::Empty;
+        return built;
+    }
+    constexpr AVRational kMicroseconds = {1, 1000000};
+    const int seek_index = video_index >= 0 ? video_index : audio_index;
+    const AVStream* seek_stream = input->streams[seek_index];
+    const int64_t seek_target = av_rescale_q(slice_begin_ms * 1000, kMicroseconds, seek_stream->time_base);
+    // Backwards to the keyframe at or before the slice: a segment that began mid-GOP could not be decoded on its own,
+    // and the player reaches the slice it asked for by the timestamps the packets carry.
+    const int sought = av_seek_frame(input.get(), seek_index, seek_target, AVSEEK_FLAG_BACKWARD);
+    if (sought < 0) {
+        built.outcome = BuildOutcome::SeekFailed;
+        built.code = sought;
+        return built;
+    }
+    Packet packet(av_packet_alloc());
+    if (!packet) {
+        built.outcome = BuildOutcome::WriteFailed;
+        return built;
+    }
+    bool keyframe_seen = video_index < 0;  // an audio-only file has no keyframe to wait for
+    bool reached_end = false;
+    int failure = 0;
+    while (av_read_frame(input.get(), packet.get()) >= 0) {
+        int mapped = -1;
+        for (const Copy& copy : copies)
+            mapped = copy.input == packet->stream_index ? copy.output : mapped;
+        if (mapped < 0) {
+            av_packet_unref(packet.get());
+            continue;
+        }
+        const AVStream* source = input->streams[packet->stream_index];
+        const int64_t stamp = packet->pts != AV_NOPTS_VALUE ? packet->pts : packet->dts;
+        const int64_t limit = av_rescale_q(slice_end_ms * 1000, kMicroseconds, source->time_base);
+        if (stamp != AV_NOPTS_VALUE && stamp >= limit) {
+            reached_end = true;
+            av_packet_unref(packet.get());
+            break;
+        }
+        if (!keyframe_seen) {
+            // The seek lands on a keyframe for a container that carries an index; a codec's own leading packets are
+            // dropped until the first one so a segment never starts with frames nothing can decode.
+            if ((packet->flags & AV_PKT_FLAG_KEY) == 0) {
+                av_packet_unref(packet.get());
+                continue;
+            }
+            keyframe_seen = true;
+        }
+        av_packet_rescale_ts(packet.get(), source->time_base, output->streams[mapped]->time_base);
+        packet->stream_index = mapped;
+        // Takes ownership of the packet's payload and blanks it, so the packet is not unreferenced here.
+        failure = av_interleaved_write_frame(output.get(), packet.get());
+        if (failure < 0)
+            break;
+    }
+    if (failure < 0) {
+        built.outcome = BuildOutcome::WriteFailed;
+        built.code = failure;
+        return built;
+    }
+    const int trailer = av_write_trailer(output.get());
+    if (trailer < 0) {
+        built.outcome = BuildOutcome::WriteFailed;
+        built.code = trailer;
+        return built;
+    }
+    built.bytes.assign(sink.data.begin() + static_cast<std::ptrdiff_t>(init_bytes), sink.data.end());
+    if (built.bytes.empty()) {
+        built.outcome = BuildOutcome::Empty;
+        return built;
+    }
+    if (built.bytes.size() > kMaxSegmentBytes) {
+        built.outcome = BuildOutcome::TooLarge;
+        return built;
+    }
+    // Sealed means "there was more media at or past this slice's end, or the slice reaches the recording's own end": a
+    // player that reads 0 knows the next index has nothing to send.
+    built.sealed = reached_end || (duration_ms > 0 && slice_end_ms >= duration_ms);
+    return built;
+}
+
+#endif  // CE_WEBUI_MEDIA_SEGMENT
+
+}  // namespace
+
+AgentMediaSegment::AgentMediaSegment(AgentMediaSegmentOptions options) : options_(std::move(options)) {}
+
+void AgentMediaSegment::Install(AgentService& service) {
+    // One handler, and installing it is what changes this op's answer from the table's "not implemented in this build".
+    service.SetHandler(AgentOp::MediaSegment, [this](const AgentFrame& request) { return MediaSegment(request); });
+}
+
+int64_t AgentMediaSegment::NowMs() const {
+    if (options_.now_ms)
+        return options_.now_ms();
+    return static_cast<int64_t>(GetTickCount64());
+}
+
+void AgentMediaSegment::LogRefusal(const AgentFrame& request, const char* reason, int64_t code) {
+    if (!options_.log)
+        return;
+    const std::string op = AgentOpName(static_cast<uint16_t>(request.op));
+    std::string value(reason);
+    if (code != 0)
+        value += " (" + std::to_string(code) + ")";
+    const auto verdict = refusal_gate_.Observe(op + "/" + reason, value, NowMs());
+    if (!verdict)
+        return;
+    options_.log(1, "op " + op + " refused: " + value + ::ce::frontend::SuppressedNote(verdict.suppressed));
+}
+
+AgentFrame AgentMediaSegment::Reply(const AgentFrame& request, std::vector<int64_t> fields,
+                                    std::vector<std::string> strings) const {
+    AgentFrame reply;
+    reply.request_id = request.request_id;
+    reply.op = request.op;
+    reply.status = AgentStatus::Ok;
+    reply.fields = std::move(fields);
+    reply.strings = std::move(strings);
+    return reply;
+}
+
+AgentFrame AgentMediaSegment::Refuse(const AgentFrame& request, const AgentPathAnswer& answer) {
+    std::string sentence = AgentPathRefusalSentence(answer.refusal);
+    if (answer.win32 != 0)
+        sentence += " (Win32 " + std::to_string(answer.win32) + ")";
+    LogRefusal(request, AgentPathRefusalName(answer.refusal), static_cast<int64_t>(answer.win32));
+    return MakeAgentRefusal(HeaderOf(request), AgentStatus::Refused, sentence);
+}
+
+AgentFrame AgentMediaSegment::Refuse(const AgentFrame& request, const char* reason, const std::string& sentence,
+                                     int64_t code) {
+    LogRefusal(request, reason, code);
+    return MakeAgentRefusal(HeaderOf(request), AgentStatus::Refused, sentence);
+}
+
+const std::wstring& AgentMediaSegment::CacheDir() {
+    if (cache_dir_resolved_)
+        return cache_dir_;
+    cache_dir_resolved_ = true;
+    if (!options_.cache_dir.empty()) {
+        cache_dir_ = options_.cache_dir;
+    } else {
+        // The product's own folder, read once: %LOCALAPPDATA% is the person's own per-user tree, which is where a cache
+        // that outlives one recording belongs (the plan's thumbnail cache takes the same path).
+        std::wstring base(MAX_PATH, L'\0');
+        const DWORD length = GetEnvironmentVariableW(L"LOCALAPPDATA", base.data(), static_cast<DWORD>(base.size()));
+        if (length == 0 || length >= base.size())
+            return cache_dir_;
+        base.resize(length);
+        cache_dir_ = base + L"\\" + std::wstring(kCacheLeaf);
+    }
+    // The folder and its parents, inwards out: %LOCALAPPDATA%\CaptureEngine may already exist (the thumbnail cache
+    // shares it) and the two folders under it are this body's own. Creating them here is what makes the answer "the
+    // folder is there" rather than a write failing after the media was already re-muxed.
+    std::vector<std::wstring> missing;
+    std::wstring step = cache_dir_;
+    while (!step.empty()) {
+        if (CreateDirectoryW(step.c_str(), nullptr) == FALSE) {
+            const DWORD error = GetLastError();
+            if (error != ERROR_PATH_NOT_FOUND && error != ERROR_FILE_NOT_FOUND)
+                break;                // it exists, or was refused: the attributes below are the answer either way
+            missing.push_back(step);  // Windows cannot create a child before its parent
+        }
+        const size_t slash = step.rfind(L'\\');
+        if (slash == std::wstring::npos || slash < 3)
+            break;
+        step.resize(slash);
+    }
+    for (auto it = missing.rbegin(); it != missing.rend(); ++it)
+        CreateDirectoryW(it->c_str(), nullptr);
+    const DWORD attributes = GetFileAttributesW(cache_dir_.c_str());
+    if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_DIRECTORY) == 0)
+        cache_dir_.clear();
+    return cache_dir_;
+}
+
+AgentFrame AgentMediaSegment::MediaSegment(const AgentFrame& request) {
+    if (!HasArguments(request, 4, 1))
+        return Refuse(request, "shape", "The request did not carry the range, the segment and the path this needs.");
+    SegmentBounds bounds;
+    bounds.start_ms = request.fields[0];
+    bounds.end_ms = request.fields[1];
+    bounds.index = request.fields[2];
+    bounds.count = request.fields[3];
+    if (bounds.count < 1 || bounds.count > kMaxSegmentCount)
+        return Refuse(request, "count",
+                      "A range is split into 1 to " + std::to_string(kMaxSegmentCount) + " segments.");
+    if (bounds.index < 0 || bounds.index > bounds.count)
+        return Refuse(request, "index", "Index 0 is the init segment and 1 to count are the media segments.");
+    if (bounds.start_ms < 0 || bounds.end_ms <= bounds.start_ms)
+        return Refuse(request, "range", "The range has to end after it starts, in milliseconds.");
+    if (bounds.end_ms - bounds.start_ms > bounds.count * kMaxSegmentSpanMs)
+        return Refuse(request, "span",
+                      "One segment covers at most " + std::to_string(kMaxSegmentSpanMs) +
+                          " milliseconds, so split the range into more segments.");
+    AgentPathAnswer answer = AdmitExistingPath(options_.roots, request.strings[0], AgentPathKind::File);
+    if (!answer.ok())
+        return Refuse(request, answer);
+    std::string canonical;
+    if (!WideToUtf8(answer.canonical, canonical))
+        return Refuse(request, "encode", "The recording could not be described to the page.");
+#if CE_WEBUI_MEDIA_SEGMENT
+    const std::wstring& cache = CacheDir();
+    if (cache.empty())
+        return Refuse(request, "cache", "The folder media segments are written to could not be found.");
+    const BuiltSegment built = BuildSegment(answer.canonical, bounds);
+    switch (built.outcome) {
+        case BuildOutcome::Ok:
+            break;
+        case BuildOutcome::OpenFailed:
+            return Refuse(request, "open", "That recording's container could not be read.", built.code);
+        case BuildOutcome::NoStreams:
+            return Refuse(request, "streams", "That recording carries no picture and no sound this build can read.");
+        case BuildOutcome::SeekFailed:
+            return Refuse(request, "seek", "That recording has no index to seek with, so a part of it cannot be sent.",
+                          built.code);
+        case BuildOutcome::WriteFailed:
+            return Refuse(request, "mux", "The segment could not be built from that recording.", built.code);
+        case BuildOutcome::Empty:
+            return Refuse(request, "empty", "The recording ends before that range, so there is nothing to send.");
+        case BuildOutcome::TooLarge:
+            return Refuse(request, "too_large",
+                          "One segment carries at most " + std::to_string(kMaxSegmentBytes) +
+                              " bytes, so split the range into more segments.");
+    }
+    SweepCache(cache);
+    const std::wstring file = cache + L"\\" + SegmentFileName(canonical, bounds);
+    if (!WriteSegmentFile(file, built.bytes))
+        return Refuse(request, "write", "The segment could not be written to the cache.");
+    std::string file_utf8;
+    if (!WideToUtf8(file, file_utf8))
+        return Refuse(request, "encode", "The segment's own path could not be described to the page.");
+    return Reply(request, {static_cast<int64_t>(built.bytes.size()), built.sealed ? 1 : 0},
+                 {std::move(canonical), std::move(file_utf8)});
+#else
+    (void)canonical;
+    // The path was admitted, so the answer is about this build and not about the file: the page falls back to opening
+    // the recording in the person's own player.
+    return MakeAgentRefusal(HeaderOf(request), AgentStatus::NotImplementedInThisBuild,
+                            "This build has no media segmenter, so open the recording in your own video player.");
+#endif
+}
+
+}  // namespace ce::frontend::agent

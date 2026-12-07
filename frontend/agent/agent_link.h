@@ -12,6 +12,8 @@
 //
 // Nothing here starts, connects or waits: the interface is a call, and the tray decides who answers it.
 
+#include <windows.h>
+
 #include <functional>
 #include <map>
 #include <string>
@@ -33,6 +35,17 @@ public:
     // the sentence the page shows. An implementation that cannot reach the other side answers; it never throws
     // and never returns an empty frame.
     virtual AgentFrame Call(const AgentFrame& request) = 0;
+
+    // The file an open_for_read reply named, duplicated into this process (agent_file_ops.h, "How the opened file
+    // crosses the pipe"): the tray created the agent, so it holds PROCESS_DUP_HANDLE, and from then on it reads the
+    // file through its own handle with the desktop user's own access. An invalid handle means this link hands no
+    // file over - no agent is running, or a double scripts no files - and the caller must refuse rather than open
+    // the path itself with the tray's token, which in an elevated session would read something the desk user could
+    // not. The value is only meaningful for the reply that carried it and for the agent instance that wrote it.
+    virtual HANDLE DuplicateFileHandle(int64_t value) {
+        (void)value;
+        return nullptr;
+    }
 };
 
 // The answer when no agent process is running. A page that reads a status of Unavailable knows the feature is

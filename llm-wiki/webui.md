@@ -1,8 +1,8 @@
 # Web UI (loopback page)
 
-Status: in progress. Slices 1A and 1B of the web UI plan (kept outside the repository) are built; the sections below
-describe what exists in the tree and mark what does not. Last verified: 2026-12-04 (after the schema, the settings API
-and the settings editor merged) against the sources named here.
+Status: in progress. Slices 1A and 1B of the web UI plan (kept outside the repository) are built, as are slice 1C and
+slice 2's serve paths; the sections below describe what exists in the tree and mark what does not. Last verified:
+2026-12-07 (after the Library page's range and segment routes merged) against the sources named here.
 
 ## What it is
 
@@ -19,8 +19,9 @@ Browser tab --HTTP/1.1 + SSE, 127.0.0.1:<ephemeral>--> captureengine.exe (tray p
 
 The agent row exists (see "The desktop-user agent" below): the process, the frame codec, the pipe, the lifetime rules,
 the dispatcher and nine op bodies are in the tree, and three of them - `discover_games`, `find_game_executable` and
-`pick_folder` - are what the Games page asks for. `thumbnail`, `probe_media` and `media_segment` still answer
-`not_implemented_in_this_build`, so no route asks those. The only file the UI touches without the agent is
+`pick_folder` - are what the Games page asks for, and `media_segment` is what the Library page's player will ask (see
+"The Library page's serve paths" below); `thumbnail` still answers `not_implemented_in_this_build`, and so does
+`probe_media`, whose body exists in `frontend/agent/agent_probe_media.cpp` but which the agent does not install. The only file the UI touches without the agent is
 `%LOCALAPPDATA%\CaptureEngine\webui_prefs.json`, written by the server process itself for a user-facing view preference,
 which is not a user-path action in the sense of invariant 4.
 
@@ -43,6 +44,8 @@ which is not a user-path action in the sense of invariant 4.
 | `frontend/webui/webui_settings_routes.cpp` | the six settings routes of `webui_settings_api.h` (schema, snapshot, draft, apply, import preview, paths), every address checked against the rules of `webui_ini_names`, tested without a socket |
 | `frontend/webui/webui_games_api.h` | the Games page's wire contract: `GET api/v1/games` (the cached installed-game scan with the settings' profiles), `POST .../rescan` (the one request that walks), `POST .../choose` (the agent's folder picker, then the ranking), `POST .../add` (one profile through the settings editor's own apply), the document each answers and one status per agent answer |
 | `frontend/webui/webui_games_routes.{h,cpp}`, `webui_games_add.cpp`, `webui_games_internal.h` | the four Games routes over the facade and the session's `AgentLink`: the dispatch, the cache-only listing and the rescan in the first unit, the folder choice and the add in the second, and the agent-answer mapping, the profile view and the selector join both share in the internal header. No runtime call on a listing beyond the settings snapshot, no walk on a read, no second way to the settings file |
+| `frontend/webui/webui_media_api.h` | the Library page's wire contract: `GET api/v1/library/media?path=` (one bounded byte range of a native MP4/MOV, always a 206) and `GET api/v1/library/segment?path=&start=&end=&index=&count=` (one fragment the agent's `media_segment` wrote), the `Range` grammar accepted, the six statuses each address answers and the bounds (`kMaxRangeBytes` 8 MiB per range, `kMaxSegmentBytes` 32 MiB per segment, 1..32 segments, ten minutes per slice) |
+| `frontend/webui/webui_media_routes.{h,cpp}` | the two serve paths over the session's `AgentLink`: the `Range` parser and its 416, the `open_for_read` call whose handle the tray duplicates (never a `CreateFileW` on a path a query named), the `Content-Range`/`Accept-Ranges`/`Content-Length` answer, the `media_segment` call and the bounded read of the file it wrote, and one status per agent answer. `[WebUI.Media]` lines: none - a serve path logs nothing, and the agent's own refusals are the record |
 | `frontend/webui/assets/js/games.js` | the Games page module: the profile list (selectors, the command it starts, the runtime's injection decision, how many settings it overrides), the installed-game list with the scan's own posture sentence, the Add game form, and the two profile actions (launch through `commands/target/launch`, edit through the settings editor's scope) |
 | `frontend/webui/webui_overlay_routes.cpp` | the one overlay route of `webui_overlay_api.h`: `GET /api/v1/overlay/preview?sample=N` answers the runtime's straight-alpha BGRA canvas with `X-CE-Width`/`X-CE-Height`, repacked to `width * 4` rows so a page never sees a stride. It is the one route that is not a snapshot: it rasterizes the overlay on the loop thread, one font atlas and one canvas per request. `width`/`height` default to 1280x720 and are accepted up to 4096 per edge, so the largest legal request - `?sample=0&width=4096&height=4096` - holds three 64 MiB allocations at once: the renderer's own canvas, the facade's pixel buffer and the route's repacked body. The Overlay page's pane asks for 960x540 (about 2 MiB) and coalesces to one request per 120 ms. The draft travels in the query string, so the 8 KiB request line bounds it and the route needs no limit of its own |
 | `frontend/webui/webui_camera_routes.cpp` | the one camera route of `webui_camera_api.h`: `GET /api/v1/camera/preview?device=<name|id>[&width][&height]` answers one frame of the camera the Face camera tab names, as the same straight-alpha BGRA body, the same `width * 4` repacked rows and the same `X-CE-Width`/`X-CE-Height` headers as the overlay route, with one status per C API answer: 404 for a camera that is not connected, 409 while a recording or the replay buffer owns it, 503 when the runtime has no camera preview at all, and 400 for an edge outside the contract or a device longer than the ABI's 255-byte id. The device is optional: an absent, empty or `default` one (`default` is the row's schema default) is the camera the settings name and reaches the ABI as `""`, so a fresh install asks for its configured camera and no camera list is read for it; any other text is resolved against `ce_enumerate_cameras` - the row's Windows friendly name or its symbolic id, matched case-insensitively, exactly as `mediaengine/video/face_camera_capture.cpp` matches both for a recording - and the `id` of the row it matches is what `ce_camera_preview_frame` receives. Text that matches no row travels on as an id, so the runtime answers it and the 404 sentence ("No camera with that name is connected") is true of a text nothing answered to. `width`/`height` are what the page would like (defaults 1280x720, 16..4096): the ABI takes no size, so the answer's headers are the size the pane must use. Nothing persists: no settings edit is opened for a frame |
@@ -87,7 +90,11 @@ which is not a user-path action in the sense of invariant 4.
 3. **No privilege escalation.** Reads, writes, deletes, thumbnails, media parsing and launches of user-chosen
    paths belong in the desktop-user agent (Slice 1C), and every route that offers one asks it: the launch route hands an
    elevated tray's command to it, and the Games page's listing, rescan and folder choice are its `discover_games`,
-   `find_game_executable` and `pick_folder`. A route reads the session's link per call (`RuntimeFacade::Agent()`) and
+   `find_game_executable` and `pick_folder`. The Library page's two serve paths are the same rule in its hardest form:
+   `api/v1/library/media` asks `open_for_read` and reads the handle the tray duplicates out of the agent's process, so
+   the bytes are the desktop user's own read even when the tray is elevated, and `api/v1/library/segment` asks
+   `media_segment` and reads the file the agent wrote - neither address ever opens a path a query named with the tray's
+   token. A route reads the session's link per call (`RuntimeFacade::Agent()`) and
    never keeps it, so the pointer the session drops at its end cannot be reached again. The prefs file is written by the
    server itself.
 4. **No video encoding.** The UI path never invokes an encoder.
@@ -119,7 +126,11 @@ which is not a user-path action in the sense of invariant 4.
    process while the loop thread waits for one answer. The exception worth naming is `POST /api/v1/games/choose`: it opens
    the agent's folder dialog and therefore blocks the loop thread for as long as a person takes to answer, so no other
    request and no status frame is served meanwhile. That is a modal action a person starts and ends, it changes no
-   setting, starts nothing and occupies no capture, encode or hook thread; it is documented here rather than hidden.
+   setting, starts nothing and occupies no capture, encode or hook thread; it is documented here rather than hidden. The
+   two Library serve paths are a read of a file rather than a snapshot: one range is one `ReadFile` of at most 8 MiB from
+   a handle the tray already holds, and one segment costs one pipe round trip whose real work - a stream copy of one
+   slice - happens in the agent, followed by one bounded read (at most 32 MiB) of the file it wrote. Neither starts a
+   capture, an encoder or a hook, and neither walks a folder.
 
 ## Launch matrix
 
@@ -237,7 +248,7 @@ agent has grown past what one page can carry, and the sections below are the ser
 | `[WebUI]` | listen (port), open requested (tray/wake/launch), `idle shutdown` / `listener-failure shutdown` (uptime, requests, peak clients), `prefs read|write failed (<step>, error <Win32>)` once per distinct cause and `prefs ... works again (+N unchanged)` (a missing file is the first run and silent) |
 | `[WebUI.Auth]` | token issued/consumed/expired, `no token: this session has closed` (the controller restarts), `rejected: <reason> (N total)` first per reason and then at most once a minute (ChangeGate heartbeat), plus a final line at the close for what no line carried |
 | `[WebUI.SSE]` | client connected/disconnected with counts, `dropped a client that stopped reading`, `event queue full: N events dropped in total`, `settings revision <a> -> <b> (announced, <n> connected)` when the status sample showed a revision the pages had not been told about, and while a page is connected `last 60 s: N status frames, M unchanged samples skipped, E events, P pings, D clients dropped; C connected` (the remainder `at close`) |
-| `[WebUI.Agent]` | tray side: `started pid <n> on <pipe>`, `refused a connection: <reason> (client pid <n>)`, `the agent exited with code <n> (<name>)`, `restarting the agent failed: <why>`, and per op `<op>/<status>` when a reply is not Ok and `op <op> failed: <why>` when the call itself broke, each folded to one line per op and status and re-logged at most once a minute with `(+N unchanged)` (ChangeGate). The agent's own lines go to the debugger (`[WebUI.Agent]`, `[WebUI.Agent:warn]`, `[WebUI.Agent:error]`) because that process has no runtime log |
+| `[WebUI.Agent]` | tray side: `started pid <n> on <pipe>`, `refused a connection: <reason> (client pid <n>)`, `the agent exited with code <n> (<name>)`, `restarting the agent failed: <why>`, and per op `<op>/<status>` when a reply is not Ok and `op <op> failed: <why>` when the call itself broke, each folded to one line per op and status and re-logged at most once a minute with `(+N unchanged)` (ChangeGate). The agent's own lines go to the debugger (`[WebUI.Agent]`, `[WebUI.Agent:warn]`, `[WebUI.Agent:error]`) because that process has no runtime log; `op media_segment refused: <reason>` (with FFmpeg's or Win32's code) is one of them, folded the same way |
 | `[WebUI.Discovery]` | `scan: N games from M launchers in T ms (F files, D directories, E entries)`, one line per launcher `steam: found 3, skipped 2 (1 metadata refused, 1 no executable), 12 ms` with `, stopped` on a launcher a bound cut short, and `, stopped: <reason>` on the summary (`stopped`, `time budget`, `file budget`, `directory budget`, `entry budget`), plus `page: N left out (a name or a record the wire cannot carry)` once per derivation a page was built from. The lines carry counts and reasons, never a path, and go through the agent's own log sink |
 | `[WebUI.Games]` | the Games page's own decisions, on the server's sink: `rescan: N games, generation G` (one line per press), `added a profile (N settings)` (one line per add), `choose: cancelled` / `choose: no executable in the chosen folder` / `choose: a folder was ranked` (one per press), and `refused: <reason>` for every refusal, folded to one line per reason and minute with `(+N unchanged)`. No line carries a path, a profile name or a game name - the person already knows what they picked |
 | `[Hotkey]` | Slice 1C: capture begin/end/timeout |
@@ -534,6 +545,59 @@ asked for on demand: `refuse on|off` answers every apply with one diagnostic, an
 route at all. The browser steps use them for the two corrections above: a refused Done or Skip leaves no unsaved change,
 names no settings-file key in the review, and still tells the person why; and a marker nobody could read opens nothing.
 
+## The Library page's serve paths (slice 2, part 1)
+
+The Library page itself is not built. What exists is the half a page needs before it can paint anything: two addresses
+that hand out media. `frontend/webui/webui_media_api.h` is their whole contract and `webui_media_routes.{h,cpp}` is the
+code; `frontend/agent/agent_media_segment.{h,cpp}` is the op the second one asks, documented in
+`llm-wiki/webui-agent.md`.
+
+`GET /api/v1/library/media?path=` serves one bounded byte range of an MP4 or a MOV - the containers a browser demuxes on
+its own, which is why the page plays those directly. It asks the agent for `open_for_read` and reads the *duplicated
+handle*, so an elevated tray reads what the person at the desk could read and nothing more; the file's length comes from
+the handle (`GetFileSizeEx`), never from the wire. The answer is always a 206: a request with no `Range` header asks for
+`bytes=0-`, so a multi-gigabyte recording is served in pieces a browser asks for one at a time rather than in one body
+this server would have to hold. A range wider than `kMaxRangeBytes` (8 MiB) is answered with its first 8 MiB and a
+`Content-Range` that says so. A range outside the file, a second range, another unit or a last byte before the first is a
+416 carrying `Content-Range: bytes */<size>` and a sentence naming the length; a container the address does not play is a
+415; an open the agent refused is a 404 with the route's own sentence and no path in it; no agent is a 503; a file that
+changed under the range is a 500 and never an answer whose `Content-Range` promises bytes the body does not carry.
+
+`GET /api/v1/library/segment?path=&start=&end=&index=&count=` streams one piece of `media_segment`: index 0 is the
+fragmented MP4 init segment and 1..count are the media segments of `[start, end)`. The route reads its own bounds first
+(1..32 segments, 10 minutes per slice, a range that ends after it starts) and answers a 400 that names the number it got
+wrong; then it asks the agent, reads the file the reply names - checking that the file's length is the length the reply
+promised and no more than `kMaxSegmentBytes` - and answers `video/mp4` with `X-CE-Segment-Index` and
+`X-CE-Segment-Sealed`, the op's own "this slice reached its end" flag. The agent's answers keep their own statuses: 422
+with its sentence for a refusal, 501 with its sentence for a build that has no segmenter (which is also what a build
+without FFmpeg answers), 502 when it failed or answered a frame this build cannot read, and 503 when no agent runs.
+
+Both are reads: no settings edit is opened, no capture or encoder is touched, and the request gate's per-session cookie
+is the whole of what admits them (CSRF is asked only of a mutating method). Neither logs a line; a refusal that needs a
+record is the agent's own.
+
+Where to look when a recording will not play:
+
+- **The player says the format is not supported.** `webui_media_api.h` serves `video/mp4` and `video/quicktime` only,
+  and it decides the container from the type `open_for_read` answered, not from the file's name: a Matroska file named
+  `.mp4` is a 415 here (its type is `video/x-matroska`). Those files are the segment route's: their bytes are re-muxed
+  into fragmented MP4 there.
+- **A range answers 416.** The sentence names the file's length and the answer carries `Content-Range: bytes */<size>`,
+  so the page can correct itself. A 416 for a request the page believes correct usually means the file changed under it
+  (a recording still being written) or that its last byte was computed from a stale length.
+- **A segment answers 501.** The agent has no segmenter in this build: either `CE_WEBUI_MEDIA_SEGMENT=0` (a tree
+  assembled without FFmpeg) or the op is not installed, which `grep "media_segment.Install" frontend/agent/agent_main.cpp`
+  answers. The page's fallback is "Open in your video player", not an empty window.
+- **A segment answers 422 with the agent's sentence.** The agent refused the range or the path: "The path is not inside
+  one of the folders the settings name." is the recordings folder not being a root (the roots travel on the agent's
+  launch line, so a settings change takes effect with the next agent start), and a sentence about the recording ending
+  before the range means the page asked past the file's own duration.
+- **A segment answers 502.** Either the agent failed (its own debugger line names the step) or its file was not the
+  length it promised, which is two builds disagreeing and not something a person can fix from the page.
+- **The range answers 404 and no path appears in the sentence.** That is deliberate: the agent's refusal facts are
+  about a file the person picked, and a route's answer must not turn a desktop file name into page text. The agent's own
+  gated line (`op open_for_read refused: <reason>`) is where the reason is.
+
 ## Not implemented yet (handoff, 2026-12-06)
 
 Slices 1A, 1B, 1C's agent, the Games page and 1D exist: Home, the Games, Recording, Audio, Overlay, Enhancements and
@@ -567,8 +631,10 @@ Item 8's Recording half is the Face camera pane: `GET /api/v1/camera/preview` re
 `FaceCamera.device` row names, and `RenderCameraPreview` is its adapter. Every device answers `CE_E_UNSUPPORTED` today,
 because the unit behind `ce_camera_preview_frame` has not landed, so the pane shows "This version cannot show a camera
 picture yet." under the code `camera_unsupported`; the busy and not-found arms are pinned over the fake facade, and the
-real state in `tests/test_cengine_api_settings.cpp`. Also not started: 2 (Library) and 3 (Benchmarks); the tray icons are
-done.
+real state in `tests/test_cengine_api_settings.cpp`. Slice 2 (Library) is half done: the two serve paths described above
+exist and are tested, the `media_segment` op has a body, and the page that would use
+them - the grid, the filters, the lightbox, the transport - is not written. Also not started: 3 (Benchmarks); the tray
+icons are done.
 
 Open inside 1B: the browser end-to-end steps. They run: `tools/tests/test_webui_e2e.py` drives a Chromium-family browser
 over CDP against the fixture server in `unit_tests.exe`, so a failing step fails the gate. Inside a nested sandbox, where

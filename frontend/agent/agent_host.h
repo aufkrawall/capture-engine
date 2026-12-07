@@ -149,6 +149,11 @@ public:
     // Unavailable and a missing body as NotImplementedInThisBuild; this never fails silently and never throws.
     AgentFrame Call(const AgentFrame& request) override;
 
+    // The file handle an open_for_read reply named, duplicated out of the agent this host started, or null when
+    // there is no live agent or the kernel refused. The duplicate is the tray's own handle: same file, same rights,
+    // and the agent may close its copy at any time after the reply.
+    HANDLE DuplicateFileHandle(int64_t value) override;
+
 private:
     int64_t now_ms() const;
     void Log(int32_t level, const std::string& line) const;

@@ -30,6 +30,7 @@
 #include "frontend/agent/agent_discovery_ops.h"
 #include "frontend/agent/agent_file_ops.h"
 #include "frontend/agent/agent_launch.h"
+#include "frontend/agent/agent_media_segment.h"
 #include "frontend/agent/agent_protocol.h"
 #include "frontend/agent/agent_server.h"
 #include "frontend/app/desktop_user_open.h"
@@ -47,6 +48,8 @@ using ce::frontend::agent::AgentFileOpsOptions;
 using ce::frontend::agent::AgentLaunch;
 using ce::frontend::agent::AgentLaunchDefaults;
 using ce::frontend::agent::AgentLaunchOptions;
+using ce::frontend::agent::AgentMediaSegment;
+using ce::frontend::agent::AgentMediaSegmentOptions;
 using ce::frontend::agent::AgentOp;
 using ce::frontend::agent::AgentPathRefusalName;
 using ce::frontend::agent::AgentRootArgument;
@@ -347,6 +350,15 @@ int RunWebUiAgent() {
     if (roots.empty())
         DebuggerLog(1, "no --root was admitted: every path the page asks for will be refused");
 
+    // The media segmenter (plan slice 2 item 2) re-muxes a time range into the fragmented MP4 the Library page's
+    // player appends. It admits the same folders the file operations do, copied into its own options before the move
+    // below, and writes its segments into the product's own cache under %LOCALAPPDATA%, never into a recording's folder.
+    // Declared before the service for the same reason every body is: its handler captures it.
+    AgentMediaSegmentOptions media_segment_options;
+    media_segment_options.roots = roots;  // a copy: the file operations take their own by value, next
+    media_segment_options.log = DebuggerLog;
+    AgentMediaSegment media_segment(std::move(media_segment_options));
+
     // The file operations own the handles they lease to the tray and the service holds six bodies that capture this
     // object, so they are declared before the service: the service is then destroyed first and no handler can outlive
     // the body it calls.
@@ -386,6 +398,7 @@ int RunWebUiAgent() {
     file_ops.Install(service);
     discovery_ops.Install(service);
     launch.Install(service);
+    media_segment.Install(service);
 
     AgentSessionOptions options;
     options.nonce_hex = arguments.nonce;

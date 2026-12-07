@@ -269,14 +269,14 @@ public:
     ce::frontend::agent::AgentLink* agent = nullptr;
     // What the app's event loop queued for the page, in the order it queued it (webui_events.h).
     std::vector<RuntimeEvent> runtime_events;
-    CommandResult start_mode_result{CommandOutcome::Accepted, 11, ""};
-    CommandResult stop_result{CommandOutcome::Accepted, 12, ""};
-    CommandResult save_replay_result{CommandOutcome::Accepted, 13, ""};
-    CommandResult screenshot_result{CommandOutcome::Accepted, 14, ""};
-    CommandResult overlay_result{CommandOutcome::Accepted, 15, ""};
-    CommandResult benchmark_result{CommandOutcome::Accepted, 16, ""};
-    CommandResult launch_result{CommandOutcome::Accepted, 17, ""};
-    CommandResult open_settings_result{CommandOutcome::Accepted, 0, ""};
+    CommandResult start_mode_result{CommandOutcome::Accepted, 11, "", 0, ""};
+    CommandResult stop_result{CommandOutcome::Accepted, 12, "", 0, ""};
+    CommandResult save_replay_result{CommandOutcome::Accepted, 13, "", 0, ""};
+    CommandResult screenshot_result{CommandOutcome::Accepted, 14, "", 0, ""};
+    CommandResult overlay_result{CommandOutcome::Accepted, 15, "", 0, ""};
+    CommandResult benchmark_result{CommandOutcome::Accepted, 16, "", 0, ""};
+    CommandResult launch_result{CommandOutcome::Accepted, 17, "", 0, ""};
+    CommandResult open_settings_result{CommandOutcome::Accepted, 0, "", 0, ""};
     std::string last_launch;
     int settings_file_opens = 0;
     SettingsDocument describe_settings;
