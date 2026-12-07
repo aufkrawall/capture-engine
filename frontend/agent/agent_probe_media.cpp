@@ -4,8 +4,12 @@
 
 #include <windows.h>
 
+// The FFmpeg headers this build ships carry no `extern "C"` guard of their own (the mediaengine units wrap them the
+// same way), so without this the probe would reference mangled C++ names the import libraries do not export.
+extern "C" {
 #include <libavformat/avformat.h>
 #include <libavutil/log.h>
+}
 
 #include <cstddef>
 #include <cstring>
@@ -166,13 +170,13 @@ int64_t AgentProbeMedia::NowMs() const {
     return static_cast<int64_t>(GetTickCount64());
 }
 
-void AgentProbeMedia::LogRefusal(const AgentFrame& request, const char* reason, int demuxer_error) {
+void AgentProbeMedia::LogRefusal(const AgentFrame& request, const char* reason, int code, bool from_win32) {
     if (!options_.log)
         return;
     const std::string op = AgentOpName(static_cast<uint16_t>(request.op));
     std::string value(reason);
-    if (demuxer_error != 0)
-        value += " (av " + std::to_string(demuxer_error) + ")";
+    if (code != 0)
+        value += from_win32 ? " (Win32 " + std::to_string(code) + ")" : " (av " + std::to_string(code) + ")";
     // The gate is measured on the clock it is handed: without one the elapsed time would always be zero and a refused
     // op would log once per reason for the whole session instead of once per reason and minute.
     const auto verdict = refusal_gate_.Observe(op + "/" + reason, value, NowMs());
@@ -185,7 +189,7 @@ AgentFrame AgentProbeMedia::Refuse(const AgentFrame& request, const AgentPathAns
     std::string sentence = AgentPathRefusalSentence(answer.refusal);
     if (answer.win32 != 0)
         sentence += " (Win32 " + std::to_string(answer.win32) + ")";
-    LogRefusal(request, AgentPathRefusalName(answer.refusal), 0);
+    LogRefusal(request, AgentPathRefusalName(answer.refusal), answer.win32, true);
     return MakeAgentRefusal(HeaderOf(request), AgentStatus::Refused, sentence);
 }
 
@@ -229,6 +233,11 @@ AgentFrame AgentProbeMedia::ProbeMedia(const AgentFrame& request) {
             return Refuse(request, "not_media", "This file is not a media file this build can read.", opened);
         }
 
+        // A muxer that never wrote a segment duration leaves the format context without one; the streams still carry
+        // their own, and reading them once is what turns "no duration" into the real span. A file whose header is
+        // readable but whose streams cannot be, answers 0 rather than being refused.
+        if (demuxer->duration == AV_NOPTS_VALUE)
+            (void)avformat_find_stream_info(demuxer.get(), nullptr);
         const int64_t duration_us = demuxer->duration == AV_NOPTS_VALUE ? 0 : demuxer->duration;
         const int64_t duration_ms = duration_us > 0 ? duration_us / (AV_TIME_BASE / 1000) : 0;
         int64_t width = 0;

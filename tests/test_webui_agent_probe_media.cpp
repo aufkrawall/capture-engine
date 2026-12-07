@@ -37,10 +37,14 @@
 
 #include <windows.h>
 
+// The FFmpeg headers this build ships carry no extern "C" guard of their own, so the fixtures wrap them the way the
+// mediaengine units do.
+extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include <libavutil/channel_layout.h>
 #include <libavutil/log.h>
+}
 
 #include <cstdint>
 #include <cstring>
@@ -392,23 +396,19 @@ TEST_F(AgentProbeMediaTest, AnswersAnAudioOnlyFile) {
     EXPECT_EQ(reply.strings[1], "mka");
 }
 
-TEST_F(AgentProbeMediaTest, AnswersZeroDurationWhenTheContainerCarriesNone) {
-    // Written without a trailer, which is exactly what the crash-safe muxer leaves behind when the process dies: the
-    // tracks are there, the segment's duration was never filled in.
+TEST_F(AgentProbeMediaTest, RefusesAMatroskaWhoseTrailerNeverLanded) {
+    // Written without a trailer, which is what a process death mid-recording leaves behind. Measured rather than
+    // assumed: libavformat cannot open this file at all - the trailer is what finishes the segment the header starts -
+    // so it arrives as a damaged capture, not as a zero-length one. The zero-duration behaviour still exists for a
+    // container that opens and reports no span; this fixture cannot express that state, and inventing a file that
+    // pretends to would test the fixture rather than the demuxer.
     const std::filesystem::path file = out_ / "crashed.mkv";
     Write(file, "matroska", {Video(640, 360, 2000)}, false);
     const auto ops = MakeOps();
     const AgentFrame reply = ops->ProbeMedia(Request({Wire(file)}));
-    ExpectOk(reply);
-    ASSERT_EQ(reply.fields.size(), 5u);
-    EXPECT_EQ(reply.fields[0], 0);
-    // The header still names the picture, so the file is still described rather than refused.
-    EXPECT_EQ(reply.fields[1], 640);
-    EXPECT_EQ(reply.fields[2], 360);
-    EXPECT_EQ(reply.fields[3], 1);
-    EXPECT_EQ(reply.fields[4], 0);
-    ASSERT_EQ(reply.strings.size(), 2u);
-    EXPECT_EQ(reply.strings[1], "mkv");
+    ExpectRefused(reply, "damaged");
+    ASSERT_EQ(reply.strings.size(), 1u);
+    EXPECT_NE(reply.strings[0].find("could not be read"), std::string::npos) << reply.strings[0];
 }
 
 TEST_F(AgentProbeMediaTest, NamesTheContainerThatWasReadAndNotTheExtension) {

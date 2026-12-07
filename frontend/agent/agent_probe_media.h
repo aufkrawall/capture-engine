@@ -103,7 +103,9 @@ private:
     AgentFrame Refuse(const AgentFrame& request, const char* reason, std::string sentence, int demuxer_error = 0);
     // The one line a refused op writes, folded to one per op and reason so a page asking in a loop cannot flood the
     // log. `reason` is the stable name, never the path.
-    void LogRefusal(const AgentFrame& request, const char* reason, int demuxer_error);
+    // One gated line per refusal. The code is labelled with where it came from: Windows for a path the admission
+    // refused, FFmpeg for a demuxer answer, so a reader can tell ERROR_FILE_NOT_FOUND from an AVERROR.
+    void LogRefusal(const AgentFrame& request, const char* reason, int code, bool from_win32 = false);
     int64_t NowMs() const;
 
     AgentProbeMediaOptions options_;
