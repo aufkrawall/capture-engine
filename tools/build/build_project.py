@@ -694,6 +694,10 @@ def compile_project(
                 ffmpeg_import_library(ffmpeg_lib_dir, "avformat"),
                 ffmpeg_import_library(ffmpeg_lib_dir, "avcodec"),
                 ffmpeg_import_library(ffmpeg_lib_dir, "avutil"),
+                # swscale for the desktop-user agent's thumbnail op: one decoded keyframe is converted from its own pixel
+                # format to the BGRA the picture encoder takes (frontend/agent/agent_thumbnail_image.cpp), and it is the
+                # only scaler this build has - FFmpeg is built without libavfilter.
+                ffmpeg_import_library(ffmpeg_lib_dir, "swscale"),
             ]
         )
         if not IS_LINUX:

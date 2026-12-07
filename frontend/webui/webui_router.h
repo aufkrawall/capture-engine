@@ -25,6 +25,7 @@
 #include "frontend/webui/webui_prefs.h"
 #include "frontend/webui/webui_runtime_facade.h"
 #include "frontend/webui/webui_settings_routes.h"
+#include "frontend/webui/webui_thumbnail_routes.h"
 
 namespace ce::frontend::webui {
 
@@ -89,6 +90,9 @@ private:
     // The two /api/v1/benchmarks serve paths (webui_benchmarks_api.h): the reports the settings' benchmarks folder holds,
     // and one report's bytes.
     WebUiBenchmarksRoutes benchmarks_;
+    // The one /api/v1/library/thumbnail route (webui_thumbnail_api.h): the picture a Library tile shows, served out of
+    // the desktop-user agent's cache after the agent built it.
+    WebUiThumbnailRoutes thumbnail_;
 };
 
 }  // namespace ce::frontend::webui

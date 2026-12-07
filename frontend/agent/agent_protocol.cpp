@@ -75,8 +75,10 @@ constexpr AgentOpSpec kOpTable[] = {
      {1, 1, 1, 1, 1, kMaxPathBytes},
      {1, 1, 1, 1, 0, kMaxPathBytes},
      "Starting a program as the desktop user is not implemented in this build."},
-    // Thumbnail: fields 0..2 = width, height and the last write time the page knows, string 0 = the path. Reply:
-    // fields 0..2 = width, height and the thumbnail's byte count, string 0 = the path, string 1 = its image type.
+    // Thumbnail: fields 0..2 = the box's width and height and the last write time the page's listing knows (0 for "not
+    // known"), string 0 = the path. Reply: fields 0..2 = the picture's own width and height and its size on disk,
+    // string 0 = the path of the picture in the agent's cache - never the recording's, so the tray reads a file this
+    // agent wrote - and string 1 = its image type (`png` or `jpeg`), which is the Content-Type the route serves it with.
     {AgentOp::Thumbnail,
      "thumbnail",
      {3, 3, 1, 1, 1, kMaxPathBytes},

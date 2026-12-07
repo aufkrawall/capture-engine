@@ -18,10 +18,12 @@ Browser tab --HTTP/1.1 + SSE, 127.0.0.1:<ephemeral>--> captureengine.exe (tray p
 ```
 
 The agent row exists (see "The desktop-user agent" below): the process, the frame codec, the pipe, the lifetime rules,
-the dispatcher and nine op bodies are in the tree, and three of them - `discover_games`, `find_game_executable` and
-`pick_folder` - are what the Games page asks for, and `media_segment` is what the Library page's player will ask (see
-"The Library page's serve paths" below); `thumbnail` still answers `not_implemented_in_this_build`, and so does
-`probe_media`, whose body exists in `frontend/agent/agent_probe_media.cpp` but which the agent does not install. The only file the UI touches without the agent is
+the dispatcher and twelve op bodies are in the tree, and every op it advertises answers: `discover_games`,
+`find_game_executable`, `pick_folder` and `launch` are what the Games page asks for; `media_segment` and
+`open_for_read` are what the Library's serve paths ask for; `list_folder` and `open_for_read` are what the Benchmarks
+page asks for; and `thumbnail` is what the Library's picture route asks for. `rename`, `recycle`, `reveal` and
+`probe_media` are installed with no route yet - the first three wait for the Library page, which is slice 2 item 5, and
+`probe_media` has a body and answers, but nothing asks it. The only file the UI touches without the agent is
 `%LOCALAPPDATA%\CaptureEngine\webui_prefs.json`, written by the server process itself for a user-facing view preference,
 which is not a user-path action in the sense of invariant 4.
 
@@ -52,6 +54,7 @@ which is not a user-path action in the sense of invariant 4.
 | `frontend/webui/assets/js/benchmarks.js` | The Benchmarks page module: the report table with each report's own header, two to four picked runs, the KPI table with every run's change against the baseline, one chart per run over one time axis and one crosshair, the mode switch, the exports and the link to the original file |
 | `frontend/webui/assets/js/games.js` | the Games page module: the profile list (selectors, the command it starts, the runtime's injection decision, how many settings it overrides), the installed-game list with the scan's own posture sentence, the Add game form, and the two profile actions (launch through `commands/target/launch`, edit through the settings editor's scope) |
 | `frontend/webui/webui_overlay_routes.cpp` | the one overlay route of `webui_overlay_api.h`: `GET /api/v1/overlay/preview?sample=N` answers the runtime's straight-alpha BGRA canvas with `X-CE-Width`/`X-CE-Height`, repacked to `width * 4` rows so a page never sees a stride. It is the one route that is not a snapshot: it rasterizes the overlay on the loop thread, one font atlas and one canvas per request. `width`/`height` default to 1280x720 and are accepted up to 4096 per edge, so the largest legal request - `?sample=0&width=4096&height=4096` - holds three 64 MiB allocations at once: the renderer's own canvas, the facade's pixel buffer and the route's repacked body. The Overlay page's pane asks for 960x540 (about 2 MiB) and coalesces to one request per 120 ms. The draft travels in the query string, so the 8 KiB request line bounds it and the route needs no limit of its own |
+| `frontend/webui/webui_thumbnail_routes.{h,cpp}`, `webui_thumbnail_api.h` | the Library tile's one route of the contract in the header: `GET /api/v1/library/thumbnail?path=&width=&height=&mtime=`. It asks the agent's `thumbnail` op once, proves the file the reply names resolves inside this process's own cache folder before it opens anything, and answers the bytes with `image/png` or `image/jpeg`, the picture's own size in `X-CE-Width`/`X-CE-Height` and `Cache-Control: private, max-age=60`. One status per agent answer: 404 for a refusal about the file, 502 for the agent's own failure or an answer this build cannot serve, 501 when the build has no body, 503 with no agent, 400 for a request it cannot read. The cache folder is a constructor argument (empty = the default), so its rows point at a temporary directory instead of the account's own |
 | `frontend/webui/webui_camera_routes.cpp` | the one camera route of `webui_camera_api.h`: `GET /api/v1/camera/preview?device=<name|id>[&width][&height]` answers one frame of the camera the Face camera tab names, as the same straight-alpha BGRA body, the same `width * 4` repacked rows and the same `X-CE-Width`/`X-CE-Height` headers as the overlay route, with one status per C API answer: 404 for a camera that is not connected, 409 while a recording or the replay buffer owns it, 503 when the runtime has no camera preview at all, and 400 for an edge outside the contract or a device longer than the ABI's 255-byte id. The device is optional: an absent, empty or `default` one (`default` is the row's schema default) is the camera the settings name and reaches the ABI as `""`, so a fresh install asks for its configured camera and no camera list is read for it; any other text is resolved against `ce_enumerate_cameras` - the row's Windows friendly name or its symbolic id, matched case-insensitively, exactly as `mediaengine/video/face_camera_capture.cpp` matches both for a recording - and the `id` of the row it matches is what `ce_camera_preview_frame` receives. Text that matches no row travels on as an id, so the runtime answers it and the 404 sentence ("No camera with that name is connected") is true of a text nothing answered to. `width`/`height` are what the page would like (defaults 1280x720, 16..4096): the ABI takes no size, so the answer's headers are the size the pane must use. Nothing persists: no settings edit is opened for a frame |
 | `frontend/webui/webui_runtime_facade_capi.cpp` | the production facade: status and target readings as optionals, the settings documents and the apply answer, the overlay preview - which opens the page's draft as an open C API edit (`ce_settings_begin`/`ce_settings_set`), passes it to `ce_overlay_render_preview`, sizes the buffer from that call's NULL-buffer answer and discards the edit, so a preview never writes a setting - and the camera frame, the same two-call buffer query over `ce_camera_preview_frame`, whose answer is checked against the capacity it filled before it becomes a picture. Behind the frame sits the `ce_enumerate_cameras` read (the same two-call count-then-fill contract) that the route resolves the Camera row's text against. It links into `unit_tests.exe` so the apply answer, the preview and the camera's state mapping are tested over a ready runtime |
 | `frontend/webui/webui_layout.cpp` | the settings layout loader: bounded JSON through `webui_json`, a refused unknown widget or duplicate key, and a bundle asset found by its content-hashed stem |
@@ -123,8 +126,16 @@ which is not a user-path action in the sense of invariant 4.
    refused above it, and so is a frame a device reports wider or taller than it, before the adapter allocates
    anything - so the 64 MiB figure is a ceiling this build enforces rather than one it hopes the hardware meets;
    the pane asks 640x360 and makes one request per settled Camera row or Refresh press,
-   never on a timer. The two Games requests that are not a settings read are the third kind, and their cost is a pipe
-   round trip rather than a capture: `GET /api/v1/games` asks the agent for the scan it already cached (one page per
+   never on a timer. The Library's picture request is the third kind, and its cost is a pipe round trip plus one small
+   file read rather than a capture: `GET /api/v1/library/thumbnail` asks the agent for one picture, and the answer is a
+   cache entry that process already wrote - 96, 160, 320 or 640 pixels wide, at most 2 MiB - which this process then
+   opens, proves is inside its own cache folder and sends. A hit reads one small file in another process; a miss
+   decodes one keyframe or asks the shell, and both happen inside the agent, inside its own bounds (240 packets, one
+   box, one file under the media probe's size ceiling), so the loop thread waits for one bounded answer and nothing in
+   this process rasterizes, encodes or touches the recording. A page asks once per tile and appends `v=<mtime>` to the
+   address when it wants a fresh picture after a re-record, which is what the one-minute cache rule is short enough
+   for. The two Games requests that are not a settings read are the fourth kind, and their cost is a pipe round trip
+   rather than a capture: `GET /api/v1/games` asks the agent for the scan it already cached (one page per
    eight games, so a library of two hundred costs twenty-five small frames and no file system access at all - a read never
    walks), and `POST /api/v1/games/rescan` is the one request that does walk, inside the agent and inside its own budget
    (512 files, 1024 directories, 32768 entries, three levels, 5000 ms), so the worst case is bounded work in another
@@ -294,9 +305,9 @@ Tokens, cookies, CSRF values and full links with a token never reach a log line.
   not be started" is a session whose agent refused to start: grep `[WebUI.Agent] the agent did not start, this session
   has none` for the reason, which the page is showing too. A launch with no command at all is still the route's own
   `400` "Enter a program or a link to launch.".
-- **An op says "not implemented in this build".** That is the intended answer for the four user-path ops that still
-  have no body (`thumbnail`, `probe_media`, `media_segment`, `discover_games`): the process, the pipe and the protocol
-  exist, the body does not. The sentence is the one the op's own row in the table carries (`FindAgentOpSpec`), so it
+- **An op says "not implemented in this build".** Every op in the table has a body in this build, so the answer now
+  means a build that compiled one out (`media_segment` and `thumbnail` sit behind their own units) rather than a missing
+  implementation. The sentence is the one the op's own row in the table carries (`FindAgentOpSpec`), so it
   names what the missing body would have done and no op shares another's words. The tray logs
   `[WebUI.Agent] <op>/<status>` for a reply that is not Ok - grep `launch/not_implemented_in_this_build` - and the
   agent's own `op <op>: <status>` line goes to the debugger under `[WebUI.Agent]`.
@@ -512,6 +523,72 @@ mounts `ce.games` and no longer carries the placeholder sentence. `tools/tests/t
 a browser over the fixture's scripted agent: the two scripted games and their postures, Choose a folder filling the form,
 Add game reaching the fixture with exactly that change set, and the toast naming the profile that was written.
 
+## Library thumbnails (slice 2, item 4)
+
+The Library grid is the next page, and the picture it draws per tile is the first thing it needs. `webui_thumbnail_api.h`
+is the contract, `frontend/webui/webui_thumbnail_routes.{h,cpp}` is the route, and the picture itself is made by the
+desktop-user agent (`llm-wiki/webui-agent.md`, "The thumbnail operation and its cache"): this process never reads a
+recording, which is what invariant 3 asks of a tray that may be elevated.
+
+`GET /api/v1/library/thumbnail?path=<absolute path>&width=<pixels>&height=<pixels>&mtime=<milliseconds>` answers one
+picture. `path` is the recording as the listing carried it; the route does not resolve it - the agent admits it exactly
+as it admits every other path, and a path outside the folders the settings name is its refusal, answered as `404
+not_found` with the agent's own sentence (a file that is gone, a link, a folder and a file neither Windows nor this build
+can picture all read the same way, because every one of them is about the file rather than about the request). `width` is
+the column's width (default 320, accepted up to 4096): the agent clamps it to the four widths a tile is drawn at - 96,
+160, 320, 640 - so one recording costs at most four files however many pixels a page asks for, and the answer's own size
+travels back in `X-CE-Width`/`X-CE-Height` rather than being assumed. `height` is the box's height (0 = a square box of
+the width), and the picture keeps its own aspect inside it, so a 16:9 frame in a square box answers 320x180. `mtime` is
+the last write time the listing knows: a hint the agent compares with the file and never an input, so a page cannot make
+an answer stale by sending an old one - the cache key is the file's own identity, size and time.
+
+The answer is the picture's bytes with `Content-Type: image/png` or `image/jpeg` (the agent's own type, `png` for a shell
+thumbnail that may be transparent and `jpeg` for a decoded frame), `Cache-Control: private, max-age=60` and the security
+headers every answer carries (`nosniff` in particular: a picture is never sniffed into something else). The cache rule is
+the one place this route departs from the API's `no-store`: the address names a file rather than a version, so a minute is
+the window a redraw may reuse, and a page that wants exactness after a re-record appends its own `v=<mtime>`. A route that
+sets its own `Cache-Control` is one the server leaves alone (`webui_server.cpp`), so the route applies the rest of the
+header set itself.
+
+Where the bytes come from: the agent's cache, `%LOCALAPPDATA%\CaptureEngine\webui_cache\thumbs` of the
+desktop user, capped at 256 MiB and keyed by (volume serial, file index, size, write time, box).
+The reply's string 0 is the path the
+agent wrote, and the route proves it before it opens anything: the file is opened, asked for its own final path through
+the handle, and accepted only when that path is inside *this* process's cache folder (canonicalized through
+`AgentRoots::Add`, so the comparison is the admission's own rule and a link planted in the folder cannot name another
+file), only when it is not a folder, and only when its size on disk is the byte count the reply claims and is at most 2
+MiB (`kMaxPictureBytes`, the agent's own storage bound, asserted against it where the contract is written). A reply that
+fails any of those is `502 agent_failed` with a sentence about the answer - the file is not sent, and no byte of it is
+read. The tray and the agent run as the same person, so both compute one folder; a tray running as another account
+(over-the-shoulder elevation) computes another one and refuses to serve a picture from a folder it does not own, which is
+that same 502 rather than a read it should not make.
+
+The statuses, and what each means for the page:
+
+| Answer | Meaning |
+| --- | --- |
+| `200` + picture | the tile's image; `X-CE-Width`/`X-CE-Height` are its real size |
+| `404 not_found` | the agent refused: not one of the folders, a link, a folder, gone, or no picture could be made |
+| `400 invalid_request` | no `path`, a `path` over the bound, a number that is not one, a width or height above 4096 |
+| `405 method_not_allowed` | anything but GET or HEAD |
+| `501 agent_not_implemented` | this build has no `thumbnail` body |
+| `502 agent_failed` | the agent's own failure (a cache folder it could not create, a picture it could not write), or an answer this build cannot serve |
+| `503 agent_unavailable` | no desktop-user agent is running in this session |
+
+`GET /api/v1/library/thumbnail` is another request whose cost is a pipe round trip in another process (invariant 7 lists
+it with the Games ones): a cache hit is one small file read there, a miss is one keyframe decode or one shell call inside
+the agent's own bounds. Nothing in this process rasterizes, encodes or touches the recording.
+
+Tests: `tests/test_webui_thumbnail_routes.cpp` drives the route over the fake facade and a scripted `AgentLink`, with the
+cache folder injected as the test's temporary directory (so no row writes into the account's own `%LOCALAPPDATA%`). It
+pins the served picture byte for byte with its type, its geometry headers, its cache rule and `nosniff`; the `jpeg` arm;
+the exact request the agent receives (three fields and one string, the page's own numbers unclamped); the agent's refusal
+as `404` with its own sentence; a picture outside the cache folder refused without a byte being sent; a reply whose byte
+count disagrees with the file refused; a type, a size and a field count this build cannot read; the six `400` rows (no
+path, an empty path, a width that is not a number, 0, over the bound, a negative or unreadable `mtime`) with the assertion
+that none of them reached the agent; `405`; `503` with no agent; `501` for an op without a body; `502` for the agent's own
+failure; and the router's own dispatch, so the address is this route rather than the router's `404 not found`.
+
 ## The first-run wizard (slice 1C, item 8)
 
 `js/wizard.js` is a page module, not a layout page and not a card source: it opens a modal `<dialog>` over whatever page
@@ -671,60 +748,36 @@ its `+4.0` change, a chart per run, the mode switch and the original-file link. 
 no bare token reaches the document.
 
 
-## Not implemented yet (handoff, 2026-12-06)
+## State of the plan (2026-12-08)
 
-Slices 1A, 1B, 1C's agent, the Games page and 1D exist: Home, the Games, Recording, Audio, Overlay, Enhancements and
-Settings pages as real editors or lists over the runtime's schema, the overlay core moved out of `hook/`, and its preview
-served by `GET /api/v1/overlay/preview` and painted beside the rows from the values a user has edited but not applied.
+Slices 1A, 1B, 1C and 1D exist, and so do slice 2's serve paths and all of slice 3: Home and the settings pages as real
+editors over the runtime's schema, the Games page with Add game, the overlay preview painted beside the rows from values
+a user has edited but not applied, the Face camera pane, the Library's two serve paths and its thumbnail route, and the
+Benchmarks page with its report library, comparison and charts. `llm-wiki/webui-run-2026-12-06-handoff.md` records how
+the run landed and what is still owed.
 
-1C is the desktop-user agent. Nine of its ops have bodies: `open_for_read` (the tray duplicates the handle, so the read is
-the desk user's), `list_folder`, `rename`, `recycle`, `reveal` and `pick_folder` - admitted against the roots the tray
-passes on the launch line, each refusal one sentence - plus `launch` (admitted by shape, see "The launch operation"),
-`discover_games` and `find_game_executable`. `thumbnail`, `probe_media` and `media_segment` still answer
-`not_implemented_in_this_build`. The agent starts with the first page session and ends with it ("When the tray starts
-it"), so an elevated tray performs a launch end to end.
+The agent installs twelve ops and every one answers: the six file operations, `launch`, the two discovery ops,
+`probe_media`, `media_segment` and `thumbnail`. `rename`, `recycle`, `reveal` and `probe_media` have no route yet; the
+first three wait for the Library page.
 
-Four routes ask the seam: `POST /api/v1/commands/target/launch`, through `webui_launch.{h,cpp}`, with the resolved
-profile command and the tray's own integrity deciding whether the runtime or the agent performs it; and the Games page's
-`GET /api/v1/games`, `POST /api/v1/games/rescan` and `POST /api/v1/games/choose`, through `webui_games_routes.{h,cpp}`
-and `webui_games_add.cpp`. The tray starts the agent - `webui_agent_session.{h,cpp}` over `AgentHost`, with the roots from
-`ce_settings_get_resolved_paths`, started with the first page session and stopped with it (plan section 8, "Start" and
-"Lifetime"; see "When the tray starts it" above) - so an elevated launch reaches a real agent end to end, and a session
-whose start refused answers `501` (the launch) or a `no_agent` listing with that reason instead of the seam's "not
-running".
+Still not written: **the Library page itself** (slice 2 item 5 - the grid, the filters, the lightbox and its transport,
+rename, recycle and open externally), and `media_segment`'s track choice or mix, which needs a row revision. Two Games
+rows are missing (the listing's generation-restart branch and four add refusals), and the hotkey capture is pinned by its
+route rows and its row source rather than by a browser step.
 
-Game discovery is built and tested inside the agent - the launcher sources, the ranking, the marker table and the bounded
-walk (512 files, 1024 directories, 32768 entries, depth 3, 5000 ms) - and the Games page reads it: the listing, the rescan
-and Add game, with the profile written through the settings editor's own apply (`## The Games page` above). What the page
-does not offer: the plan's "Recently detected" and "Running windows" sources (nothing records a recently launched game
-yet, and a running-window list needs a window enumeration the agent does not have), and profile deletion, which stays a
-settings-file edit.
+The browser suite drives Chromium over CDP against the fixture server in `unit_tests.exe`, so a failing step fails the
+gate; inside a nested sandbox the browser aborts before its DevTools port appears, and the build's self-test registration
+sets `CE_WEBUI_BROWSER_NO_SANDBOX=1` when `RR_SANDBOXED=1` so it starts without its own sandbox. That is safe because the
+page under test is our own loopback document.
 
-Item 8's Recording half is the Face camera pane: `GET /api/v1/camera/preview` reads one frame of the camera the
-`FaceCamera.device` row names, and `RenderCameraPreview` is its adapter. Every device answers `CE_E_UNSUPPORTED` today,
-because the unit behind `ce_camera_preview_frame` has not landed, so the pane shows "This version cannot show a camera
-picture yet." under the code `camera_unsupported`; the busy and not-found arms are pinned over the fake facade, and the
-real state in `tests/test_cengine_api_settings.cpp`. Slice 2 (Library) is half done: the two serve paths described above
-exist and are tested, the `media_segment` op has a body, and the page that would use
-them - the grid, the filters, the lightbox, the transport - is not written. Slice 3 (Benchmarks) is built end to end -
-the report's meta element and its `null` statistics, the two serve paths, the page with its comparison and charts, the
-browser step - and is documented above; the tray icons are done.
+Also open inside 1B: a `path` row is a text field, because a folder picker belongs in the desktop-user agent (invariant
+3) and `pick_folder`'s one route is the Games page's, not a row's; 21 schema keys sit in the layout's `hidden` array with
+a reason each and work from the settings file.
 
-Open inside 1B: the browser end-to-end steps. They run: `tools/tests/test_webui_e2e.py` drives a Chromium-family browser
-over CDP against the fixture server in `unit_tests.exe`, so a failing step fails the gate. Inside a nested sandbox, where
-Chromium's GPU process is killed and the browser aborts before its DevTools port appears, `CE_WEBUI_BROWSER_NO_SANDBOX=1`
-starts it without its own sandbox - safe because the page under test is our own loopback document - and the build's
-self-test registration sets that variable when `RR_SANDBOXED=1`. Eighteen steps pass, the Games one included. What the
-editor does not offer yet: a `path` row is a text field, because a folder picker belongs in the desktop-user agent
-(invariant 3) and `pick_folder`'s one route is the Games page's, not a row's; 21 schema keys sit in the layout's `hidden`
-array with a reason each and work from the settings file.
+Not built on purpose: worker threads for blocking runtime calls (a facade call is a snapshot or an admission, so routes
+run on the loop thread; the overlay preview is the one call doing real work there, see invariant 7), gzip in the bundle,
+HTTP keep-alive, a build step that regenerates the bundle, and the `FILE_SIZE_*` ratchet for assets.
 
-Item 8 landed as `runtime/core/engine_telemetry.cpp` plus `runtime/api/runtime_target.cpp`; `recording_bytes`,
-`recording_bitrate_kbps` and `benchmark_active` stay 0 because nothing publishes them. Item 9 reports the live target.
-
-Not built on purpose: the worker threads for blocking runtime calls (a facade call is a snapshot or an admission, so
-routes run on the loop thread; the overlay preview is the one call doing real work there, see invariant 7), gzip in the
-bundle, HTTP keep-alive, a build step that regenerates the bundle, and the `FILE_SIZE_*` ratchet for assets.
 
 ## Slice 1A against the plan (audit 2026-12-04)
 

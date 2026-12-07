@@ -8,10 +8,9 @@ documented here; `llm-wiki/webui.md` carries the server, the pages and their set
 ## The desktop-user agent (slice 1C, skeleton)
 
 Status: the process, the protocol, the pipe, the lifetime rules, the dispatcher, the six file operations, the two
-discovery operations, the `launch` body and the `media_segment` body exist, and the tray starts the process itself with
-the first page session (see "Lifetime" below). `thumbnail` still answers "not implemented in this build", and
-`probe_media` has a body in `frontend/agent/agent_probe_media.cpp` that `agent_main.cpp` does not install yet, so it
-answers the same.
+discovery operations, the `launch` body, the `media_segment` body and the `thumbnail` body all exist, and the tray
+starts the process itself with the first page session (see "Lifetime" below). Every op the dispatcher advertises
+answers, `probe_media` included: its body is in `frontend/agent/agent_probe_media.cpp` and `agent_main.cpp` installs it.
 The launch route asks the seam (see "The launch operation" below), so an elevated launch now performs a real launch
 through an agent that exists by then; an ordinary tray never reaches the seam, because it launches through the
 runtime itself. That answer is reachable for every op: a
@@ -55,8 +54,9 @@ Ops: `hello` (the handshake), then `open_for_read`, `list_folder`, `rename`, `re
 `launch`, `thumbnail`, `probe_media`, `media_segment`, `discover_games` and `find_game_executable`; the six file
 operations have bodies (`agent_file_ops.cpp`), `launch` has one (`agent_launch.cpp`), `discover_games` and
 `find_game_executable` have theirs in `agent_discovery_ops.cpp`, `media_segment` has one
-(`agent_media_segment.cpp`, "The media segment operation" below), and `thumbnail` and `probe_media` do not:
-`probe_media`'s body exists but this build does not install it. Status 0 is success, and that reply carries exactly what its op's row promises; any other status carries
+(`agent_media_segment.cpp`, "The media segment operation" below), `thumbnail` has one in `agent_thumbnail*.cpp` (the
+section at the end of this page), and `probe_media` has one in `agent_probe_media.cpp`. Status 0 is success, and that
+reply carries exactly what its op's row promises; any other status carries
 one string, the sentence the page shows, and no fields at all, which is what lets an op whose success needs five of
 them still say why it failed.
 `not_implemented_in_this_build` is deliberately distinct from `refused` so the page can say "could not read this
@@ -198,10 +198,9 @@ pass; one row proves an entry the page cannot describe is left out while the res
 `tests/test_webui_agent_host.cpp` reads a quoted `--root=` value back with `CommandLineToArgvW`, so the launch line is
 checked against the parser the agent uses. None of these tests sleeps or starts a process.
 
-Not done in this unit, deliberately: no body for `thumbnail` or `probe_media` (the latter has one in
-`agent_probe_media.cpp` that `agent_main.cpp` does not install yet). The launch body and its route are the section
-below; `media_segment` is the section after it, and the two discovery bodies and the Games page's routes are what
-follow.
+Nothing in this area is left out: `probe_media`, `media_segment` and `thumbnail` all have bodies in this build. The
+launch body and its route are the section below; `media_segment` is the section after it, and the two discovery bodies
+and the Games page's routes are what follow.
 
 ### The launch operation (slice 1C item 5)
 
@@ -309,10 +308,11 @@ The tray now starts that agent itself (see "When the tray starts it" above): `Ma
 the session's link, so the elevated branch performs a real launch end to end - the request goes down the pipe, the
 agent starts the program as the desk user, and the pid and canonical path travel back as the route's `200`.
 "Could not be started" answers appear only for a session whose start refused, and then the page reads that reason. An
-ordinary tray still never reaches the agent. No body yet for `thumbnail` and `probe_media`, which - together with a
-build that compiles `media_segment` out - answer `not_implemented_in_this_build`; `discover_games` and
-`find_game_executable` are what the Games page asks, `media_segment` is what the Library page's player will ask, and
-`pick_folder` is the one op of the six file operations that a page (rather than a future row) calls.
+ordinary tray still never reaches the agent. Every op has a body now, including `thumbnail` and `probe_media`; what no
+page reaches yet is `rename`, `recycle` and `reveal`, which wait for the Library page, and `probe_media`, which answers
+an op nothing asks. `discover_games` and `find_game_executable` are what the Games page asks, `media_segment` is what
+the Library's serve paths ask, `thumbnail` is what its picture route asks, and `pick_folder` is the one op of the six
+file operations that a page (rather than a future row) calls.
 
 ### The media segment operation (slice 2 item 2)
 
@@ -497,3 +497,79 @@ carries the marker's name, so the tray rebuilds the sentence from the same table
 used (`frontend/agent/discovery_markers.h`), which keeps one wording for one fact. The cost worth knowing is the folder
 dialog: the route waits for it on the server's loop thread, so the page (and every other page of that session) is served
 nothing until the person answers - `llm-wiki/webui.md`, invariant 7.
+
+## The thumbnail operation and its cache (slice 2, item 4)
+
+`frontend/agent/agent_thumbnail.{h,cpp}` is the `thumbnail` body, `agent_thumbnail_image.{h,cpp}` the three producers
+that make a picture, and `agent_thumbnail_cache.{h,cpp}` the folder they write into. `agent_main.cpp` installs the body
+beside the file operations, with `AgentThumbnailDefaults(roots)` - the roots are *copied* for it, because the file
+operations take the same folders and both objects keep their admission for the whole session.
+
+Wire: the row was already in the table and its shape did not change - request {3,3} is field 0 = the box's width, field
+1 = the box's height and field 2 = the last write time the page's listing knows (0 = not known), with string 0 = the
+path. Reply {3,3} is field 0 = the picture's own width, field 1 = its height and field 2 = its size on disk, with
+string 0 = **the picture's path inside the agent's cache** - never the recording's - and string 1 = its type, `png` or
+`jpeg`, which is the `Content-Type` the tray serves it with. The tray reads the file at that path instead of receiving
+bytes across the pipe: a picture is up to 2 MiB and a frame's strings are bounded by `kMaxPathBytes`, so the only shape
+that carries a picture is one that names it. What makes that safe is on the tray's side, not the agent's
+(`webui_thumbnail_routes.cpp`): the path must resolve, through the handle it was opened from, to a file inside the
+tray's own cache folder, and its size must be the count the reply claims.
+
+The picture: `IShellItemImageFactory::GetImage` with `SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK | SIIGBF_RESIZETOFIT`
+first, because that is what Explorer shows; a file whose type has no thumbnail provider answers nothing rather than its
+icon, and an icon is exactly what a Library tile must not show as if it were a frame. `SIIGBF_THUMBNAILONLY` is the
+flag that enforces it. When the shell has none, `DecodeKeyframe` opens the container, takes the best video stream,
+seeks to the keyframe at or before one second (`AVSEEK_FLAG_BACKWARD`, and the start of the file for a clip under two
+seconds or one whose index was cut away), reads at most `kMaxDecodePackets` (240) packets for its first frame, converts
+it with swscale to BGRA and scales it to the box. The picture is then written by `EncodeImage` through WIC - the only
+PNG and JPEG encoder this build links, since FFmpeg is configured with `--disable-encoders` and no picture encoder -
+straight into the cache file, so a picture is never copied twice on its way in. PNG for the shell's picture (it may be
+transparent) and JPEG for the decoded frame (opaque, and a tenth of the bytes); `build_project.py` links `swscale` into
+the app for the conversion and `windowscodecs` was already there.
+
+Bounds, because a page can ask this op once per tile: the width is clamped to the four widths a tile is drawn at
+(`kThumbnailWidths`: 96, 160, 320, 640 - the largest one that does not exceed the request, and the smallest for a
+request below the set), a height of 0 or less means a square box the width's own size, a height above twice the width
+is clamped to it, a picture is at most `kMaxThumbnailEdge` (4096) pixels on an edge, a source frame at most
+`kMaxSourceEdge` (16384), and the file must be under the same `kMaxProbeBytes` the media probe refuses on, so a path
+naming a disk image is refused before a demuxer meets it. The path itself is admitted by `agent_paths.h` exactly as the
+six file operations admit theirs - resolved as the desktop user, refused when it is a link or outside the roots, a
+folder refused as a folder - and this body adds no path rule of its own.
+
+The cache is `%LOCALAPPDATA%\CaptureEngine\webui_cache\thumbs` of the account the agent runs as (`SHGetKnownFolderPath`
+of `FOLDERID_LocalAppData`, with `%LOCALAPPDATA%` as a second attempt), capped at `kThumbnailCacheBytes` = 256 MiB. The
+key is the file's own identity and nothing the page said: the volume serial and file index from
+`GetFileInformationByHandle` on the admitted handle, the size, the write time in Unix milliseconds and the box, written
+out in the name as `<serial>_<index>_<size>_<mtime>_<w>x<h>.<ext>` so an entry says what it describes and cannot
+collide with another. A re-recorded clip is therefore a different entry, never a stale picture. The order is
+least-recently-used: a hit writes the entry's own last write time, and the sweep removes the oldest first until the
+total fits - at most `kMaxThumbnailSweepEntries` (8192) entries per pass, half the cap when a pass met more, and the
+file the current answer names is never the one removed. A deletion that fails is counted and skipped, and a sweep
+writes one line naming the counts and no paths.
+
+What a failure answers, and with which status - the tray maps these two apart, so the difference is load-bearing:
+
+- `Refused` (the tray's 404): `shape` (fewer than three fields or no path), `size` (a negative width), `too_large` (over
+  the probe's bound), `no_picture` (the shell has no thumbnail and the file has no frame this build decodes - both
+  reasons are logged, so a report says which), `identity` (the handle would not report its identity), and every one of
+  `agent_paths.h`'s rules.
+- `Internal` (the tray's 502): `cache` (the folder could not be named, created or turned out to be a link - a cache that
+  cannot be created is a refusal this body words, not an exception) and `encode` (the picture could not be written, or
+  a path could not be described to the page).
+
+A cache hit answers without the shell and without the decoder, and its size comes from the picture's own header
+(`ReadImageSize`: PNG's IHDR or the first JPEG frame header, read from at most 64 KiB), so a cached file that was deleted
+is rebuilt and one that was overwritten with something that is not a picture is rebuilt too - the cache is derived data
+and the answer is the picture, never an entry's survival. The page's field 2 is a hint and never an input: the key uses
+the file's own time, and a disagreement is one gated `op thumbnail: the page's write time is stale` line.
+
+Tests: `tests/test_webui_agent_thumbnail.cpp` drives the body over injected producers and a cache folder the test owns -
+the shell's picture and a second request answered from the cache, the keyframe fallback with its `jpeg` type, both
+producers silent (a refusal), the box clamp (1000 -> 640x1000, 50 -> 96x96, 0 -> square), a re-recorded file rebuilt,
+the next session finding the previous one's entry, a cache folder that cannot be created (an `Internal` with a sentence), a
+deleted entry rebuilt, an entry overwritten with text rebuilt, a cap of one picture evicting the older one while the
+answer's own file survives, the shared path admission, the shape check, the log contract (no path in any line, one
+gated line per reason per minute) - and two rows over the product's own code: the WIC encoder's PNG and JPEG read back
+through `ReadImageSize`, and `DecodeKeyframe` over a Matroska file carrying one JPEG frame built by that encoder (32x18
+from a 64x36 frame, and 64x36 for a box that is larger than the source). `tests/test_webui_thumbnail_routes.cpp`
+covers the tray's half; see `llm-wiki/webui.md`, "Library thumbnails".

@@ -261,6 +261,16 @@ public:
         return cancel_capture_result;
     }
 
+    // The fake's accepted answer for `request`. Spelled field by field rather than as a braced list, because a list
+    // like this one silently omits every member a later CommandResult adds - which is exactly the finding the clang-tidy
+    // ratchet counted once per translation unit that includes this header.
+    static CommandResult Accepted(uint64_t request) {
+        CommandResult result;
+        result.outcome = CommandOutcome::Accepted;
+        result.request = request;
+        return result;
+    }
+
     StatusSnapshot status;
     TargetSnapshot target;
     bool has_target = false;
@@ -269,14 +279,14 @@ public:
     ce::frontend::agent::AgentLink* agent = nullptr;
     // What the app's event loop queued for the page, in the order it queued it (webui_events.h).
     std::vector<RuntimeEvent> runtime_events;
-    CommandResult start_mode_result{CommandOutcome::Accepted, 11, "", 0, ""};
-    CommandResult stop_result{CommandOutcome::Accepted, 12, "", 0, ""};
-    CommandResult save_replay_result{CommandOutcome::Accepted, 13, "", 0, ""};
-    CommandResult screenshot_result{CommandOutcome::Accepted, 14, "", 0, ""};
-    CommandResult overlay_result{CommandOutcome::Accepted, 15, "", 0, ""};
-    CommandResult benchmark_result{CommandOutcome::Accepted, 16, "", 0, ""};
-    CommandResult launch_result{CommandOutcome::Accepted, 17, "", 0, ""};
-    CommandResult open_settings_result{CommandOutcome::Accepted, 0, "", 0, ""};
+    CommandResult start_mode_result = Accepted(11);
+    CommandResult stop_result = Accepted(12);
+    CommandResult save_replay_result = Accepted(13);
+    CommandResult screenshot_result = Accepted(14);
+    CommandResult overlay_result = Accepted(15);
+    CommandResult benchmark_result = Accepted(16);
+    CommandResult launch_result = Accepted(17);
+    CommandResult open_settings_result = Accepted(0);
     std::string last_launch;
     int settings_file_opens = 0;
     SettingsDocument describe_settings;

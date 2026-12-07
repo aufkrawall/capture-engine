@@ -33,6 +33,7 @@
 #include "frontend/agent/agent_media_segment.h"
 #include "frontend/agent/agent_protocol.h"
 #include "frontend/agent/agent_server.h"
+#include "frontend/agent/agent_thumbnail.h"
 #include "frontend/app/desktop_user_open.h"
 #include "frontend/webui/webui_auth.h"
 
@@ -55,6 +56,9 @@ using ce::frontend::agent::AgentPathRefusalName;
 using ce::frontend::agent::AgentRootArgument;
 using ce::frontend::agent::AgentRoots;
 using ce::frontend::agent::AgentSession;
+using ce::frontend::agent::AgentThumbnail;
+using ce::frontend::agent::AgentThumbnailDefaults;
+using ce::frontend::agent::AgentThumbnailOptions;
 using ce::frontend::agent::AgentSessionEnd;
 using ce::frontend::agent::AgentSessionEndName;
 using ce::frontend::agent::AgentSessionOptions;
@@ -362,7 +366,9 @@ int RunWebUiAgent() {
     // The file operations own the handles they lease to the tray and the service holds six bodies that capture this
     // object, so they are declared before the service: the service is then destroyed first and no handler can outlive
     // the body it calls.
-    AgentFileOpsOptions file_ops_options = AgentFileOpsDefaults(std::move(roots));
+    // The roots are copied rather than moved: the thumbnail body reads the same folders, and both objects have to keep
+    // the admission they were given for the whole session.
+    AgentFileOpsOptions file_ops_options = AgentFileOpsDefaults(roots);
     file_ops_options.log = DebuggerLog;
     AgentFileOps file_ops(std::move(file_ops_options));
 
@@ -394,8 +400,16 @@ int RunWebUiAgent() {
     launch_options.log = DebuggerLog;
     AgentLaunch launch(std::move(launch_options));
 
+    // The thumbnail body owns the picture cache under this account's own %LOCALAPPDATA%, keyed by each file's identity
+    // and capped at 256 MiB (agent_thumbnail_cache.h). It is declared here, beside the other bodies and before the
+    // service, for the same reason: the handler captures it.
+    AgentThumbnailOptions thumbnail_options = AgentThumbnailDefaults(roots);
+    thumbnail_options.log = DebuggerLog;
+    AgentThumbnail thumbnails(std::move(thumbnail_options));
+
     ce::frontend::agent::AgentService service;
     file_ops.Install(service);
+    thumbnails.Install(service);
     discovery_ops.Install(service);
     launch.Install(service);
     media_segment.Install(service);
