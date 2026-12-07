@@ -149,7 +149,7 @@ void ArmBeginSceneHook(IDirect3DDevice8* device) {
         return;
 
     void** vtable = *reinterpret_cast<void***>(device);
-    if (!vtable || !IsSlotReadable(&vtable[kBeginSceneVTableSlot]))
+    if (!vtable || !IsSlotReadable(static_cast<const void*>(&vtable[kBeginSceneVTableSlot])))
         return;
     void* previous = vtable[kBeginSceneVTableSlot];
     const VTableHook::Status status =

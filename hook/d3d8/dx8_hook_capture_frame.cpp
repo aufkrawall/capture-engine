@@ -53,7 +53,6 @@ void DX8Capture::CaptureFrame(IDirect3DDevice8* device,  bool useFrontBuffer,  b
         }
         LARGE_INTEGER qpc;
         ce::hook_clock::QueryCounter(&qpc);
-        int64_t us = (qpc.QuadPart * 1000000) / qpcFreq;
 
         // A held clean copy that is gone (resize, Reset) is not replaced by the back buffer: a third-party
         // overlay has drawn into that by now.

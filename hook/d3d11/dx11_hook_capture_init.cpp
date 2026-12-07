@@ -112,9 +112,6 @@ bool DX11Capture::CreateSystemD3D11DeviceForLUID(int32_t luidLowPart,  int32_t l
         // Redirect system d3d11.dll's dxgi.dll IAT to system dxgi.dll
         RedirectModuleImports(hD3D11, "dxgi.dll", hDXGI);
 
-        typedef HRESULT(WINAPI * PFN_D3D11_CREATE_DEVICE)(IDXGIAdapter*, D3D_DRIVER_TYPE, HMODULE, UINT,
-                                                          const D3D_FEATURE_LEVEL*, UINT, UINT, ID3D11Device**,
-                                                          D3D_FEATURE_LEVEL*, ID3D11DeviceContext**);
         PFN_D3D11_CREATE_DEVICE pD3D11CreateDevice =
             (PFN_D3D11_CREATE_DEVICE)GetProcAddress(hD3D11, "D3D11CreateDevice");
         if (!pD3D11CreateDevice) {
@@ -434,7 +431,6 @@ void DX11Capture::Init(ID3D11Device* device,  IDXGISwapChain* swapChain) {
             // original system D3D11 NT handles normally.
             if (isDXVKMode) {
                 ID3D11Device1* dxvkDevice1 = nullptr;
-                D3D11InternalIdentityProbeScope identityProbeScope;
                 if (SUCCEEDED(cachedDevice->QueryInterface(IID_PPV_ARGS(&dxvkDevice1)))) {
                     for (int i = 0; i < CAPTURE_TEXTURE_COUNT && success; i++) {
                         HANDLE ntHandle = sharedTextureHandles[i].load();

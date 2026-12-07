@@ -172,6 +172,7 @@ SnapshotLease LeaseSnapshot(IDirect3DDevice9* device) {
 }
 
 bool EnsureSnapshotSurface(IDirect3DDevice9* device, IDirect3DSurface9* backBuffer) {
+    // NOLINTNEXTLINE(bugprone-invalid-enum-default-initialization) - zero-initialized placeholder; GetDesc fills it
     D3DSURFACE_DESC desc = {};
     if (FAILED(backBuffer->GetDesc(&desc)) || !IsSnapshotGeometrySupported(desc.Width, desc.Height))
         return false;

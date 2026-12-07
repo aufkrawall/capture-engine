@@ -87,9 +87,6 @@ bool DX8Capture::CreateD3D11Device() {
             return false;
         }
 
-        typedef HRESULT(WINAPI * PFN_D3D11_CREATE_DEVICE)(IDXGIAdapter*, D3D_DRIVER_TYPE, HMODULE, UINT,
-                                                          const D3D_FEATURE_LEVEL*, UINT, UINT, ID3D11Device**,
-                                                          D3D_FEATURE_LEVEL*, ID3D11DeviceContext**);
         PFN_D3D11_CREATE_DEVICE pD3D11CreateDevice =
             (PFN_D3D11_CREATE_DEVICE)GetProcAddress(hD3D11, "D3D11CreateDevice");
         if (!pD3D11CreateDevice) {

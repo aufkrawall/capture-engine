@@ -40,7 +40,8 @@ bool VulkanBackend::CreatePipeline(VkRenderPass renderPass) {
 
     // Create shader modules
     HookLog("VulkanBackend::CreatePipeline - Creating vertex shader module...");
-    VkShaderModuleCreateInfo vertShaderInfo = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+    VkShaderModuleCreateInfo vertShaderInfo{};
+    vertShaderInfo.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
     vertShaderInfo.codeSize = sizeof(g_VertexShaderSpv);
     vertShaderInfo.pCode = g_VertexShaderSpv;
 
@@ -54,7 +55,8 @@ bool VulkanBackend::CreatePipeline(VkRenderPass renderPass) {
 
     HookLog("VulkanBackend::CreatePipeline - Creating fragment shader module...");
     VkShaderModule fragShaderModule = VK_NULL_HANDLE;
-    VkShaderModuleCreateInfo fragShaderInfo = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+    VkShaderModuleCreateInfo fragShaderInfo{};
+    fragShaderInfo.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
     fragShaderInfo.codeSize = sizeof(g_FragmentShaderSpv);
     fragShaderInfo.pCode = g_FragmentShaderSpv;
 
@@ -70,7 +72,8 @@ bool VulkanBackend::CreatePipeline(VkRenderPass renderPass) {
         "VulkanBackend::CreatePipeline - Creating solid fragment shader "
         "module...");
     VkShaderModule fragShaderSolidModule = VK_NULL_HANDLE;
-    VkShaderModuleCreateInfo fragSolidInfo = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+    VkShaderModuleCreateInfo fragSolidInfo{};
+    fragSolidInfo.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
     fragSolidInfo.codeSize = sizeof(g_FragmentShaderSolidSpv);
     fragSolidInfo.pCode = g_FragmentShaderSolidSpv;
 
@@ -325,7 +328,8 @@ bool VulkanBackend::CreateBuffers() {
     for (int i = 0; i < kFramePoolSize; i++) {
         // Vertex buffer (1MB)
         vertexBufferSize[i] = 1024 * 1024;
-        VkBufferCreateInfo vbInfo = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+        VkBufferCreateInfo vbInfo{};
+        vbInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
         vbInfo.size = vertexBufferSize[i];
         vbInfo.usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
         vbInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
@@ -346,7 +350,8 @@ bool VulkanBackend::CreateBuffers() {
             return false;
         }
 
-        VkMemoryAllocateInfo vbAllocInfo = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+        VkMemoryAllocateInfo vbAllocInfo{};
+        vbAllocInfo.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
         vbAllocInfo.allocationSize = vbMemReqs.size;
         vbAllocInfo.memoryTypeIndex = vbMemType;
 
@@ -361,7 +366,8 @@ bool VulkanBackend::CreateBuffers() {
 
         // Index buffer (256KB)
         indexBufferSize[i] = 256 * 1024;
-        VkBufferCreateInfo ibInfo = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+        VkBufferCreateInfo ibInfo{};
+        ibInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
         ibInfo.size = indexBufferSize[i];
         ibInfo.usage = VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
         ibInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
@@ -382,7 +388,8 @@ bool VulkanBackend::CreateBuffers() {
             return false;
         }
 
-        VkMemoryAllocateInfo ibAllocInfo = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+        VkMemoryAllocateInfo ibAllocInfo{};
+        ibAllocInfo.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
         ibAllocInfo.allocationSize = ibMemReqs.size;
         ibAllocInfo.memoryTypeIndex = ibMemType;
 
@@ -409,7 +416,8 @@ bool VulkanBackend::CreateFontTexture(int width, int height, const uint8_t* data
 
     // Create image
     // NOLINTNEXTLINE(bugprone-invalid-enum-default-initialization) - zero-initialized placeholder; enum fields are assigned before use
-    VkImageCreateInfo imageInfo = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+    VkImageCreateInfo imageInfo{};
+    imageInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
     imageInfo.imageType = VK_IMAGE_TYPE_2D;
     imageInfo.extent.width = width;
     imageInfo.extent.height = height;
@@ -439,7 +447,8 @@ bool VulkanBackend::CreateFontTexture(int width, int height, const uint8_t* data
         return false;
     }
 
-    VkMemoryAllocateInfo allocInfo = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+    VkMemoryAllocateInfo allocInfo{};
+    allocInfo.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
     allocInfo.allocationSize = memReqs.size;
     allocInfo.memoryTypeIndex = memType;
 
@@ -456,7 +465,8 @@ bool VulkanBackend::CreateFontTexture(int width, int height, const uint8_t* data
     VkDeviceMemory stagingMemory = VK_NULL_HANDLE;
     VkDeviceSize imageSize = static_cast<VkDeviceSize>(width) * height;
 
-    VkBufferCreateInfo stagingInfo = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+    VkBufferCreateInfo stagingInfo{};
+    stagingInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
     stagingInfo.size = imageSize;
     stagingInfo.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
     stagingInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
@@ -472,7 +482,8 @@ bool VulkanBackend::CreateFontTexture(int width, int height, const uint8_t* data
 
     uint32_t stagingMemType = FindMemoryType(
         stagingMemReqs.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-    VkMemoryAllocateInfo stagingAllocInfo = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+    VkMemoryAllocateInfo stagingAllocInfo{};
+    stagingAllocInfo.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
     stagingAllocInfo.allocationSize = stagingMemReqs.size;
     stagingAllocInfo.memoryTypeIndex = stagingMemType;
 
@@ -502,7 +513,8 @@ bool VulkanBackend::CreateFontTexture(int width, int height, const uint8_t* data
 
     // Create command buffer for upload
     VkCommandPool cmdPool = VK_NULL_HANDLE;
-    VkCommandPoolCreateInfo poolInfo = {VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+    VkCommandPoolCreateInfo poolInfo{};
+    poolInfo.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
     poolInfo.queueFamilyIndex = queueFamilyIndex;
     poolInfo.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
 
@@ -515,19 +527,22 @@ bool VulkanBackend::CreateFontTexture(int width, int height, const uint8_t* data
     }
 
     VkCommandBuffer cmd = VK_NULL_HANDLE;
-    VkCommandBufferAllocateInfo cmdAllocInfo = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+    VkCommandBufferAllocateInfo cmdAllocInfo{};
+    cmdAllocInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
     cmdAllocInfo.commandPool = cmdPool;
     cmdAllocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
     cmdAllocInfo.commandBufferCount = 1;
 
     disp->fp_vkAllocateCommandBuffers(device, &cmdAllocInfo, &cmd);
 
-    VkCommandBufferBeginInfo beginInfo = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    VkCommandBufferBeginInfo beginInfo{};
+    beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
     beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     disp->fp_vkBeginCommandBuffer(cmd, &beginInfo);
 
     // Transition image to transfer dst
-    VkImageMemoryBarrier barrier = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+    VkImageMemoryBarrier barrier{};
+    barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
     barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
     barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
     barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
@@ -570,7 +585,8 @@ bool VulkanBackend::CreateFontTexture(int width, int height, const uint8_t* data
     disp->fp_vkEndCommandBuffer(cmd);
 
     // Submit and wait
-    VkSubmitInfo submitInfo = {VK_STRUCTURE_TYPE_SUBMIT_INFO};
+    VkSubmitInfo submitInfo{};
+    submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
     submitInfo.commandBufferCount = 1;
     submitInfo.pCommandBuffers = &cmd;
 
@@ -584,7 +600,8 @@ bool VulkanBackend::CreateFontTexture(int width, int height, const uint8_t* data
     disp->fp_vkFreeMemory(device, stagingMemory, nullptr);
 
     // Create image view
-    VkImageViewCreateInfo viewInfo = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+    VkImageViewCreateInfo viewInfo{};
+    viewInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
     viewInfo.image = fontImage;
     viewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
     viewInfo.format = VK_FORMAT_R8_UNORM;
@@ -601,7 +618,8 @@ bool VulkanBackend::CreateFontTexture(int width, int height, const uint8_t* data
     }
 
     // Create sampler
-    VkSamplerCreateInfo samplerInfo = {VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+    VkSamplerCreateInfo samplerInfo{};
+    samplerInfo.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
     samplerInfo.magFilter = VK_FILTER_LINEAR;
     samplerInfo.minFilter = VK_FILTER_LINEAR;
     samplerInfo.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
@@ -629,7 +647,8 @@ bool VulkanBackend::CreateFontTexture(int width, int height, const uint8_t* data
     descPoolSize.type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     descPoolSize.descriptorCount = 1;
 
-    VkDescriptorPoolCreateInfo descPoolInfo = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+    VkDescriptorPoolCreateInfo descPoolInfo{};
+    descPoolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
     descPoolInfo.poolSizeCount = 1;
     descPoolInfo.pPoolSizes = &descPoolSize;
     descPoolInfo.maxSets = 1;
@@ -641,7 +660,8 @@ bool VulkanBackend::CreateFontTexture(int width, int height, const uint8_t* data
     }
 
     // Allocate descriptor set
-    VkDescriptorSetAllocateInfo setAllocInfo = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+    VkDescriptorSetAllocateInfo setAllocInfo{};
+    setAllocInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
     setAllocInfo.descriptorPool = descriptorPool;
     setAllocInfo.descriptorSetCount = 1;
     setAllocInfo.pSetLayouts = &descriptorSetLayout;
@@ -658,7 +678,8 @@ bool VulkanBackend::CreateFontTexture(int width, int height, const uint8_t* data
     descImageInfo.imageView = fontImageView;
     descImageInfo.sampler = sampler;
 
-    VkWriteDescriptorSet descriptorWrite = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+    VkWriteDescriptorSet descriptorWrite{};
+    descriptorWrite.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
     descriptorWrite.dstSet = descriptorSet;
     descriptorWrite.dstBinding = 1;  // Matches layout binding=1
     descriptorWrite.dstArrayElement = 0;

@@ -124,11 +124,6 @@ State Reduce(const State& state, const Input& input) {
     const ce::fg_session::FGSessionSnapshot sessionSnapshot = ce::fg_session::CaptureFGSessionSnapshot();
     const ce::fg_session::FGActionPlan actionPlan = ce::fg_session::BuildFGActionPlan(sessionSnapshot);
 
-    const bool runtimeChanged = input.runtimeMode != state.previousRuntimeMode;
-    const bool fgChanged = input.effectiveFGActive != state.previousFGActive;
-    const bool previousWasFG = ce::fg_runtime::IsRuntimeFGActive(state.previousRuntimeMode);
-    const bool currentIsFG = ce::fg_runtime::IsRuntimeFGActive(input.runtimeMode);
-
     snapshot.observedMode = ToObservedRuntimeModeFromSession(sessionSnapshot.effectiveRuntimeMode);
     snapshot.ownership = ResolveOwnership(input);
     snapshot.renderMode = ResolveRenderMode(input);

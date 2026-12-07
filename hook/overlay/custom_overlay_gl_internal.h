@@ -6,7 +6,10 @@
 
 #include "hook/runtime/hook_common.h"
 
+// Only the MSVC ABI acts on a link pragma; every other target reports it as an unknown pragma.
+#if defined(_MSC_VER)
 #pragma comment(lib, "opengl32.lib")
+#endif
 
 #ifndef GL_VERSION_3_0
 typedef ptrdiff_t GLsizeiptr;

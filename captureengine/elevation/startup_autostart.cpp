@@ -84,23 +84,26 @@ HRESULT MakeDefinition(ITaskService* service, const AutostartTarget& target, ITa
     Text directory(std::filesystem::path(target.executable).parent_path().wstring());
     Text arguments(target.arguments);
     Text duration(L"PT0S");
-    if (FAILED(result = definition->get_Principal(principal.Put())) || FAILED(result = principal->put_UserId(owner)) ||
-        FAILED(result = principal->put_LogonType(TASK_LOGON_INTERACTIVE_TOKEN)) ||
-        FAILED(result = principal->put_RunLevel(TASK_RUNLEVEL_HIGHEST)) ||
-        FAILED(result = definition->get_Triggers(triggers.Put())) ||
-        FAILED(result = triggers->Create(TASK_TRIGGER_LOGON, trigger.Put())) ||
-        FAILED(result = trigger->QueryInterface(IID_ILogonTrigger, reinterpret_cast<void**>(logon.Put()))) ||
-        FAILED(result = logon->put_UserId(owner)) || FAILED(result = definition->get_Actions(actions.Put())) ||
-        FAILED(result = actions->Create(TASK_ACTION_EXEC, action.Put())) ||
-        FAILED(result = action->QueryInterface(IID_IExecAction, reinterpret_cast<void**>(exec.Put()))) ||
-        FAILED(result = exec->put_Path(executable)) || FAILED(result = exec->put_Arguments(arguments)) ||
-        FAILED(result = exec->put_WorkingDirectory(directory)) ||
-        FAILED(result = definition->get_Settings(settings.Put())) ||
-        FAILED(result = settings->put_DisallowStartIfOnBatteries(VARIANT_FALSE)) ||
-        FAILED(result = settings->put_StopIfGoingOnBatteries(VARIANT_FALSE)) ||
-        FAILED(result = settings->put_ExecutionTimeLimit(duration)) ||
-        FAILED(result = settings->put_StartWhenAvailable(VARIANT_TRUE)) ||
-        FAILED(result = settings->put_MultipleInstances(TASK_INSTANCES_IGNORE_NEW)))
+    // The step's outcome is stored after the call, not inside the condition: an assignment inside an
+    // 'if' condition reads like a comparison bug (bugprone-assignment-in-if-condition rejects it), and
+    // routing it through a call keeps the chain's left-to-right evaluation and short circuit intact.
+    const auto failed = [&result](HRESULT outcome) { return FAILED(result = outcome); };
+    if (failed(definition->get_Principal(principal.Put())) || failed(principal->put_UserId(owner)) ||
+        failed(principal->put_LogonType(TASK_LOGON_INTERACTIVE_TOKEN)) ||
+        failed(principal->put_RunLevel(TASK_RUNLEVEL_HIGHEST)) ||
+        failed(definition->get_Triggers(triggers.Put())) ||
+        failed(triggers->Create(TASK_TRIGGER_LOGON, trigger.Put())) ||
+        failed(trigger->QueryInterface(IID_ILogonTrigger, reinterpret_cast<void**>(logon.Put()))) ||
+        failed(logon->put_UserId(owner)) || failed(definition->get_Actions(actions.Put())) ||
+        failed(actions->Create(TASK_ACTION_EXEC, action.Put())) ||
+        failed(action->QueryInterface(IID_IExecAction, reinterpret_cast<void**>(exec.Put()))) ||
+        failed(exec->put_Path(executable)) || failed(exec->put_Arguments(arguments)) ||
+        failed(exec->put_WorkingDirectory(directory)) || failed(definition->get_Settings(settings.Put())) ||
+        failed(settings->put_DisallowStartIfOnBatteries(VARIANT_FALSE)) ||
+        failed(settings->put_StopIfGoingOnBatteries(VARIANT_FALSE)) ||
+        failed(settings->put_ExecutionTimeLimit(duration)) ||
+        failed(settings->put_StartWhenAvailable(VARIANT_TRUE)) ||
+        failed(settings->put_MultipleInstances(TASK_INSTANCES_IGNORE_NEW)))
         return result;
     *output = definition.value;
     definition.value = nullptr;

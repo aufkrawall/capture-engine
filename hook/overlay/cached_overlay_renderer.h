@@ -116,7 +116,7 @@ public:
     ~CachedOverlayRenderer();
 
     // Initialization
-    bool Initialize(ID3D12Device* device, ID3D12CommandQueue* queue, uint32_t bufferCount);
+    bool Initialize(ID3D12Device* d3d12Device, ID3D12CommandQueue* queue, uint32_t bufferCount);
     void Shutdown();
 
     // Main render entry - called EVERY Present (both real and interpolated

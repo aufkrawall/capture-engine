@@ -348,14 +348,10 @@ TEST(InjectLifecycleSourceTest, DormantMutationSensitiveCallsForwardBeforeApplyi
     ASSERT_NE(dx11Override, std::string::npos);
     EXPECT_LT(dx11Dormant, dx11Override);
 
-    const size_t dx9Create = dx9.find("DetourCreateDeviceEx(");
-    const size_t dx9Dormant = dx9.find("HookIsShuttingDown()", dx9Create);
-    const size_t dx9Override = dx9.find("GetActiveGraphicsConfig()", dx9Create);
-    ASSERT_NE(dx9Create, std::string::npos);
-    ASSERT_NE(dx9Dormant, std::string::npos);
-    ASSERT_NE(dx9Override, std::string::npos);
-    EXPECT_LT(dx9Dormant, dx9Override);
-
+    // DX9's CreateDeviceEx detour used to be the third entry point here. Its installer went away in 200d34dd and the
+    // detour itself was dead code until it was deleted with the lint sweep; there is no dormant-forwarding property
+    // left to pin for that entry point, and a test that searched for a function nothing installs would test nothing.
+    // The DX11 resize and both Vulkan acquires below are still installed and still pinned.
     const size_t acquire = vulkan.find("VKAPI_ATTR VkResult VKAPI_CALL Capture_vkAcquireNextImageKHR(");
     const size_t acquireDormant = vulkan.find("!g_LayerState.whitelisted.load", acquire);
     const size_t acquireTracking = vulkan.find("BeginAcquireBoundary(", acquire);

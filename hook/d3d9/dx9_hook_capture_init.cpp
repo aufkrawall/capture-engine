@@ -32,8 +32,8 @@ bool DX9Capture::CreateD3D11Device() {
         }
 
         IDXGIFactory1* factory = nullptr;
-        HRESULT hr = pCreateDXGIFactory1(IID_PPV_ARGS(&factory));
-        if (FAILED(hr)) {
+        HRESULT factoryHr = pCreateDXGIFactory1(IID_PPV_ARGS(&factory));
+        if (FAILED(factoryHr)) {
             EarlyLog("DX9: Failed to create DXGI factory");
             return false;
         }
@@ -62,8 +62,8 @@ bool DX9Capture::CreateD3D11Device() {
                 d3d9Module ? reinterpret_cast<Direct3DCreate9Ex_t>(GetProcAddress(d3d9Module, "Direct3DCreate9Ex"))
                            : nullptr;
             if (!directSharedFactoryEx && create9Ex) {
-                const HRESULT factoryHr = create9Ex(D3D_SDK_VERSION, &directSharedFactoryEx);
-                if (FAILED(factoryHr)) {
+                const HRESULT create9ExHr = create9Ex(D3D_SDK_VERSION, &directSharedFactoryEx);
+                if (FAILED(create9ExHr)) {
                     directSharedFactoryEx = nullptr;
                     HookLogImportant(
                         "DX9: Private D3D9Ex helper factory unavailable for adapter mapping "
@@ -132,9 +132,6 @@ bool DX9Capture::CreateD3D11Device() {
         // than DXVK's dxgi (which may be loaded first under the bare name "dxgi.dll").
         RedirectModuleImports(hD3D11, "dxgi.dll", hDXGI);
 
-        typedef HRESULT(WINAPI * PFN_D3D11_CREATE_DEVICE)(IDXGIAdapter*, D3D_DRIVER_TYPE, HMODULE, UINT,
-                                                          const D3D_FEATURE_LEVEL*, UINT, UINT, ID3D11Device**,
-                                                          D3D_FEATURE_LEVEL*, ID3D11DeviceContext**);
         PFN_D3D11_CREATE_DEVICE pD3D11CreateDevice =
             (PFN_D3D11_CREATE_DEVICE)GetProcAddress(hD3D11, "D3D11CreateDevice");
         if (!pD3D11CreateDevice) {
@@ -146,12 +143,12 @@ bool DX9Capture::CreateD3D11Device() {
         D3D_FEATURE_LEVEL featureLevels[] = {D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0};
         D3D_FEATURE_LEVEL featureLevel;
 
-        hr = pD3D11CreateDevice(adapter, D3D_DRIVER_TYPE_UNKNOWN, NULL, 0, featureLevels, 3, D3D11_SDK_VERSION,
-                                &d3d11Device, &featureLevel, &d3d11Context);
+        factoryHr = pD3D11CreateDevice(adapter, D3D_DRIVER_TYPE_UNKNOWN, NULL, 0, featureLevels, 3, D3D11_SDK_VERSION,
+                                       &d3d11Device, &featureLevel, &d3d11Context);
         adapter->Release();
 
-        if (FAILED(hr)) {
-            EarlyLog("DX9: Failed to create D3D11 device (hr=0x%08x)", hr);
+        if (FAILED(factoryHr)) {
+            EarlyLog("DX9: Failed to create D3D11 device (hr=0x%08x)", factoryHr);
             return false;
         }
 

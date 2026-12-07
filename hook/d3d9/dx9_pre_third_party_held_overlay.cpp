@@ -54,6 +54,7 @@ bool CaptureScreenshotFromSurface(IDirect3DDevice9* device, SharedMemoryLayout* 
         return false;
 
     bool queued = false;
+    // NOLINTNEXTLINE(bugprone-invalid-enum-default-initialization) - zero-initialized placeholder; GetDesc fills it
     D3DSURFACE_DESC sourceDesc = {};
     if (SUCCEEDED(source->GetDesc(&sourceDesc))) {
         IDirect3DSurface9* staging = nullptr;

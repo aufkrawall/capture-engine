@@ -456,7 +456,8 @@ bool VulkanBackend::CreateDescriptorSetLayout() {
     samplerBinding.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
     samplerBinding.pImmutableSamplers = nullptr;
 
-    VkDescriptorSetLayoutCreateInfo layoutInfo = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+    VkDescriptorSetLayoutCreateInfo layoutInfo{};
+    layoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
     layoutInfo.bindingCount = 1;
     layoutInfo.pBindings = &samplerBinding;
 
@@ -482,7 +483,8 @@ bool VulkanBackend::CreatePipelineLayout() {
     pushConstantRange.offset = 0;
     pushConstantRange.size = 16;  // 4 floats = 16 bytes
 
-    VkPipelineLayoutCreateInfo layoutInfo = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+    VkPipelineLayoutCreateInfo layoutInfo{};
+    layoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
     layoutInfo.setLayoutCount = 1;
     layoutInfo.pSetLayouts = &descriptorSetLayout;
     layoutInfo.pushConstantRangeCount = 1;
@@ -663,7 +665,8 @@ void VulkanBackend::Render(const std::vector<DrawVertex>& vertices, const std::v
     }
     for (uint32_t i = 0; i < mirrorTargets.count; ++i) {
         disp->fp_vkCmdEndRenderPass(currentCmdBuffer);
-        VkRenderPassBeginInfo mirrorBegin = {VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+        VkRenderPassBeginInfo mirrorBegin{};
+        mirrorBegin.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
         mirrorBegin.renderPass = mirrorRenderPass;
         mirrorBegin.framebuffer = mirrorTargets.HandleAt<VkFramebuffer>(i);
         mirrorBegin.renderArea.extent = currentExtent;

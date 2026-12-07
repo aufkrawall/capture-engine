@@ -81,18 +81,18 @@ CachedOverlayRenderer::~CachedOverlayRenderer() {
     Shutdown();
 }
 
-bool CachedOverlayRenderer::Initialize(ID3D12Device* device, ID3D12CommandQueue* queue, uint32_t bufferCount) {
-    if (!device || !queue || bufferCount == 0) {
+bool CachedOverlayRenderer::Initialize(ID3D12Device* d3d12Device, ID3D12CommandQueue* queue, uint32_t bufferCount) {
+    if (!d3d12Device || !queue || bufferCount == 0) {
         return false;
     }
 
-    this->device = device;
+    this->device = d3d12Device;
     this->commandQueue = queue;
-    device->AddRef();
+    d3d12Device->AddRef();
     queue->AddRef();
 
     // Create fence for synchronization
-    HRESULT hr = device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence));
+    HRESULT hr = d3d12Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence));
     if (FAILED(hr)) {
         return false;
     }
@@ -108,7 +108,7 @@ bool CachedOverlayRenderer::Initialize(ID3D12Device* device, ID3D12CommandQueue*
     }
 
     // Initialize frame time graph GPU buffer
-    frameTimeGraph.InitGpuBuffer(device);
+    frameTimeGraph.InitGpuBuffer(d3d12Device);
 
     // Create SRV heap for ImGui
     D3D12_DESCRIPTOR_HEAP_DESC srvHeapDesc = {};
@@ -116,12 +116,12 @@ bool CachedOverlayRenderer::Initialize(ID3D12Device* device, ID3D12CommandQueue*
     srvHeapDesc.NumDescriptors = 64;
     srvHeapDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
 
-    hr = device->CreateDescriptorHeap(&srvHeapDesc, IID_PPV_ARGS(&srvHeap));
+    hr = d3d12Device->CreateDescriptorHeap(&srvHeapDesc, IID_PPV_ARGS(&srvHeap));
     if (FAILED(hr)) {
         return false;
     }
 
-    srvDescriptorSize = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+    srvDescriptorSize = d3d12Device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
 
     numBackBuffers = bufferCount;
 

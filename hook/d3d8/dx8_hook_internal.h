@@ -8,7 +8,7 @@ struct D3D8SamplerVTableRecord;
 
 class DX8StateHookBypassScope;
 
-struct DX8Capture;
+class DX8Capture;
 
 #include "dx8_hook.h"
 

@@ -163,9 +163,9 @@ struct PresentTiming;
 typedef HRESULT(STDMETHODCALLTYPE* CreateDevice_t)(IDirect3D9*, UINT, D3DDEVTYPE, HWND, DWORD, D3DPRESENT_PARAMETERS*,
                                                    IDirect3DDevice9**);
 
-// Hook: IDirect3D9Ex::CreateDeviceEx (VTable Index 20)
-typedef HRESULT(STDMETHODCALLTYPE* CreateDeviceEx_t)(IDirect3D9Ex*, UINT, D3DDEVTYPE, HWND, DWORD,
-                                                     D3DPRESENT_PARAMETERS*, D3DDISPLAYMODEEX*, IDirect3DDevice9Ex**);
+// IDirect3D9Ex::CreateDeviceEx (vtable index 20) is deliberately not hooked. Its detour outlived its installer when
+// 200d34dd removed it, and the dead detour is gone too; a CreateDeviceEx_t typedef with no detour to type would only
+// invite someone to install one without the dormant-forwarding rule this file's other hooks keep.
 
 // Hook: Direct3DCreate9 (Export)
 typedef IDirect3D9*(WINAPI* Direct3DCreate9_t)(UINT SDKVersion);

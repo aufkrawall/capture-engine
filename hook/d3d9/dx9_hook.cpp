@@ -157,7 +157,8 @@ static bool GetD3D9PresentAddresses(void** ppPresent, void** ppPresentEx, void**
     if (!d3d9)
         return false;
 
-    WNDCLASSEXA wc = {sizeof(wc)};
+    WNDCLASSEXA wc{};
+    wc.cbSize = sizeof(wc);
     wc.style = CS_CLASSDC;
     wc.lpfnWndProc = DefWindowProcA;
     wc.hInstance = GetModuleHandle(nullptr);
@@ -431,7 +432,7 @@ static bool InstallD3D9InlineHooks() {
     // if GetD3D9PresentAddresses triggers a hook that calls back here
 
     // Use EarlyLog for diagnostics (writes to hook_debug.log when enabled)
-    auto LogDirect = [](const char* fmt, ...) {
+    auto LogDirect = [](const char* fmt, ...) __attribute__((format(printf, 2, 3))) {
         va_list args;
         va_start(args, fmt);
         char buf[1024];
@@ -544,7 +545,7 @@ static bool InstallD3D9InlineHooks() {
 }
 
 void DX9Hook::Init() {
-    auto LogDirect = [](const char* fmt, ...) {
+    auto LogDirect = [](const char* fmt, ...) __attribute__((format(printf, 2, 3))) {
         va_list args;
         va_start(args, fmt);
         char buf[1024];
@@ -682,7 +683,7 @@ void DX9Hook::Init() {
         // This is needed for "early" injection where the game hasn't created its device yet
 
         // 1. Create a specific window class for our dummy window
-        WNDCLASSEXA wc = {0};
+        WNDCLASSEXA wc{};
         wc.cbSize = sizeof(wc);
         wc.style = CS_CLASSDC;
         wc.lpfnWndProc = DefWindowProcA;
@@ -699,14 +700,13 @@ void DX9Hook::Init() {
             // Try Direct3DCreate9Ex first
             if (pD3DCreate9Ex) {
                 LogDirect("Trying Direct3DCreate9Ex...");
-                typedef HRESULT(WINAPI * Direct3DCreate9Ex_t)(UINT, IDirect3D9Ex**);
                 Direct3DCreate9Ex_t create9Ex = (Direct3DCreate9Ex_t)pD3DCreate9Ex;
                 IDirect3D9Ex* d3d9ex = nullptr;
 
                 if (SUCCEEDED(create9Ex(D3D_SDK_VERSION, &d3d9ex))) {
                     LogDirect("Direct3DCreate9Ex succeeded, creating device...");
                     // NOLINTNEXTLINE(bugprone-invalid-enum-default-initialization) - zero-initialized placeholder; enum fields are assigned before use
-                    D3DPRESENT_PARAMETERS pp = {0};
+                    D3DPRESENT_PARAMETERS pp = {};
                     pp.Windowed = TRUE;
                     pp.SwapEffect = D3DSWAPEFFECT_DISCARD;
                     pp.hDeviceWindow = hWnd;
@@ -728,14 +728,13 @@ void DX9Hook::Init() {
             // internally)
             if ((!dx9_hook_oPresent || !dx9_hook_oReset) && pD3DCreate9) {
                 LogDirect("Trying Direct3DCreate9 fallback...");
-                typedef IDirect3D9*(WINAPI * Direct3DCreate9_t)(UINT);
                 Direct3DCreate9_t create9 = (Direct3DCreate9_t)pD3DCreate9;
                 IDirect3D9* d3d9 = create9(D3D_SDK_VERSION);
 
                 if (d3d9) {
                     LogDirect("Direct3DCreate9 succeeded, creating device...");
                     // NOLINTNEXTLINE(bugprone-invalid-enum-default-initialization) - zero-initialized placeholder; enum fields are assigned before use
-                    D3DPRESENT_PARAMETERS pp = {0};
+                    D3DPRESENT_PARAMETERS pp = {};
                     pp.Windowed = TRUE;
                     pp.SwapEffect = D3DSWAPEFFECT_DISCARD;
                     pp.hDeviceWindow = hWnd;

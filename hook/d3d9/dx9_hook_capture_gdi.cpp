@@ -69,10 +69,10 @@ bool DX9Capture::SetupGDIInterop(IDirect3DDevice9* device) {
         // Double-buffering eliminates GPU pipeline stalls: we StretchRect to one RT
         // while GetDC reads from the other (written last frame, already complete).
         for (int i = 0; i < 2; i++) {
-            HRESULT hr = device->CreateRenderTarget(width, height, d3d9Format, D3DMULTISAMPLE_NONE, 0, TRUE,
-                                                    &gdiCopySurfaces[i], nullptr);
-            if (FAILED(hr)) {
-                HookLogImportant("DX9: GDI interop: CreateRenderTarget[%d] failed (0x%08x)", i, (unsigned)hr);
+            HRESULT createHr = device->CreateRenderTarget(width, height, d3d9Format, D3DMULTISAMPLE_NONE, 0, TRUE,
+                                                          &gdiCopySurfaces[i], nullptr);
+            if (FAILED(createHr)) {
+                HookLogImportant("DX9: GDI interop: CreateRenderTarget[%d] failed (0x%08x)", i, (unsigned)createHr);
                 for (int j = 0; j < i; j++) {
                     gdiCopySurfaces[j]->Release();
                     gdiCopySurfaces[j] = nullptr;
@@ -80,9 +80,9 @@ bool DX9Capture::SetupGDIInterop(IDirect3DDevice9* device) {
                 return false;
             }
             HDC testDC = nullptr;
-            hr = gdiCopySurfaces[i]->GetDC(&testDC);
-            if (FAILED(hr) || !testDC) {
-                HookLogImportant("DX9: GDI interop: GetDC on RT[%d] failed (0x%08x)", i, (unsigned)hr);
+            createHr = gdiCopySurfaces[i]->GetDC(&testDC);
+            if (FAILED(createHr) || !testDC) {
+                HookLogImportant("DX9: GDI interop: GetDC on RT[%d] failed (0x%08x)", i, (unsigned)createHr);
                 for (int j = 0; j <= i; j++) {
                     gdiCopySurfaces[j]->Release();
                     gdiCopySurfaces[j] = nullptr;
@@ -104,9 +104,9 @@ bool DX9Capture::SetupGDIInterop(IDirect3DDevice9* device) {
         gdiDesc.BindFlags = D3D11_BIND_RENDER_TARGET;
         gdiDesc.MiscFlags = D3D11_RESOURCE_MISC_GDI_COMPATIBLE;
 
-        HRESULT hr = d3d11Device->CreateTexture2D(&gdiDesc, nullptr, &gdiTexture);
-        if (FAILED(hr)) {
-            HookLogImportant("DX9: GDI interop: D3D11 CreateTexture2D failed (0x%08x)", (unsigned)hr);
+        HRESULT textureHr = d3d11Device->CreateTexture2D(&gdiDesc, nullptr, &gdiTexture);
+        if (FAILED(textureHr)) {
+            HookLogImportant("DX9: GDI interop: D3D11 CreateTexture2D failed (0x%08x)", (unsigned)textureHr);
             for (int i = 0; i < 2; i++) {
                 gdiCopySurfaces[i]->Release();
                 gdiCopySurfaces[i] = nullptr;
@@ -114,9 +114,9 @@ bool DX9Capture::SetupGDIInterop(IDirect3DDevice9* device) {
             return false;
         }
 
-        hr = gdiTexture->QueryInterface(__uuidof(IDXGISurface1), (void**)&gdiSurface);
-        if (FAILED(hr)) {
-            HookLogImportant("DX9: GDI interop: IDXGISurface1 QI failed (0x%08x)", (unsigned)hr);
+        textureHr = gdiTexture->QueryInterface(__uuidof(IDXGISurface1), (void**)&gdiSurface);
+        if (FAILED(textureHr)) {
+            HookLogImportant("DX9: GDI interop: IDXGISurface1 QI failed (0x%08x)", (unsigned)textureHr);
             gdiTexture->Release();
             gdiTexture = nullptr;
             for (int i = 0; i < 2; i++) {
@@ -142,11 +142,11 @@ void DX9Capture::CompleteGDIInteropCapture(IDirect3DSurface9* srcSurface,  int64
 
         // Get GDI DC from D3D9 render target (source - written in a previous frame)
         HDC srcDC = nullptr;
-        HRESULT hr = srcSurface->GetDC(&srcDC);
-        if (FAILED(hr) || !srcDC) {
+        HRESULT getDcHr = srcSurface->GetDC(&srcDC);
+        if (FAILED(getDcHr) || !srcDC) {
             static bool logged = false;
             if (!logged) {
-                HookLogImportant("DX9: GDI: GetDC(D3D9) failed 0x%08x", (unsigned)hr);
+                HookLogImportant("DX9: GDI: GetDC(D3D9) failed 0x%08x", (unsigned)getDcHr);
                 logged = true;
             }
             return;
@@ -166,14 +166,14 @@ void DX9Capture::CompleteGDIInteropCapture(IDirect3DSurface9* srcSurface,  int64
 
         // Get GDI DC from D3D11 texture (destination, discard previous)
         HDC dstDC = nullptr;
-        hr = dstSurface->GetDC(TRUE, &dstDC);
-        if (FAILED(hr) || !dstDC) {
+        getDcHr = dstSurface->GetDC(TRUE, &dstDC);
+        if (FAILED(getDcHr) || !dstDC) {
             srcSurface->ReleaseDC(srcDC);  // Release on correct surface
             static bool logged = false;
 
             if (!logged) {
                 HookLogImportant("DX9: GDI: GetDC(D3D11%s) failed 0x%08x", gdiDirectSharedRing ? " shared-ring" : "",
-                                 (unsigned)hr);
+                                 (unsigned)getDcHr);
                 logged = true;
             }
             return;

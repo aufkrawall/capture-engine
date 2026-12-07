@@ -82,7 +82,7 @@ const void* ForeignEndSceneDrawer(const void* originalEndScene) {
         const auto slotPointer = reinterpret_cast<const void*>(slot);
         if (slot != 0 && IsReadable(slotPointer, sizeof(void*))) {
             void* indirect = nullptr;
-            memcpy(&indirect, slotPointer, sizeof(indirect));
+            memcpy(static_cast<void*>(&indirect), slotPointer, sizeof(indirect));
             target = reinterpret_cast<uintptr_t>(indirect);
         }
     }

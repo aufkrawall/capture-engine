@@ -62,6 +62,9 @@ SharedCaptureD3D12::~SharedCaptureD3D12() {
                 m_Held->queue.Detach();
                 m_Held->texture.Detach();
                 m_Held->rtvHeap.Detach();
+                // Each reference was detached above, so the wrapper is abandoned instead of destroyed. The
+                // discarded return value is the point: this exit path runs no destructor.
+                // NOLINTNEXTLINE(bugprone-unused-return-value)
                 (void)m_Held.release();
             }
         }

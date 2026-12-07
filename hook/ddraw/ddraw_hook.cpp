@@ -2,8 +2,6 @@
 
 #include "ddraw_hook_present_overrides.h"
 
-static int64_t g_LastSleepUs = 0;
-
 static HHOOK g_DDrawBootstrapHook = nullptr;
 
 static DWORD g_DDrawBootstrapThreadId = 0;
