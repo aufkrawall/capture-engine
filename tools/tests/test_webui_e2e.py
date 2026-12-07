@@ -10,9 +10,11 @@ a live event stream, unmeasured values shown as an em dash instead of zero, tele
 reports them, Start/Stop recording through the API, a theme that survives a reload, a toast, a runtime screenshot event
 arriving as a toast of its own, the sidebar rail on a narrow window, the Overlay page's preview pane, the draft a reset
 overlay key sends the route (a schema default, or nothing), the command palette focusing a row inside a card a page
-module built, the first-run wizard (its four steps, the marker it writes through the settings, the two ways of closing it
+module built, the first-run wizard (its four steps, the marker it writes through the settings, the two ways of
+closing it
 that write nothing or write it too, the draft a refused Done leaves empty, and the marker nobody could read, which opens
-nothing), the Games page (its two scripted games, their postures, Choose a folder filling the Add game form and the change
+nothing), the Games page (its two scripted games, their postures, Choose a folder filling the Add game form
+and the change
 set the add writes), and the closed page after CaptureEngine stops. Security behaviour is covered by the C++ tests.
 CE_WEBUI_E2E_SCREENSHOTS=<folder> saves a PNG at each step for a human look.
 CE_WEBUI_BROWSER_NO_SANDBOX=1 starts the browser without its own sandbox, which a nested sandbox needs:
@@ -51,8 +53,10 @@ ERROR_COLLECTOR_JS = """window.__ceErrors = [];
 addEventListener('error', e => window.__ceErrors.push(String(e.message)));
 addEventListener('unhandledrejection', e => window.__ceErrors.push(String(e.reason)));"""
 # The page ids of the navigation that are still placeholders, and the sentence each starts with. Recording, Audio,
-# Overlay, Enhancements and Settings left this table when 1B gave them real cards, and Games left it when slice 1C item 8
-# gave it the installed-game scan and Add game; the library and the benchmarks are the pages that still name their missing
+# Overlay, Enhancements and Settings left this table when 1B gave them real cards, and Games left it when
+# slice 1C item 8
+# gave it the installed-game scan and Add game; the library and the benchmarks are the pages that still name
+# their missing
 # feature (boot.js PAGES).
 UNBUILT_PAGES = {
     "library": "Recordings, replays and screenshots are not listed here yet.",
@@ -583,7 +587,8 @@ class WebUiInTheBrowser(unittest.TestCase):
         self.page.wait_for("document.getElementById('connection-text')?.textContent === 'Live'", "a live stream")
 
     def test_8c_a_refused_marker_leaves_no_unsaved_change(self) -> None:
-        # The marker is the wizard's only write, and a refusal writes nothing - so the draft must not keep it. A leftover
+        # The marker is the wizard's only write, and a refusal writes nothing - so the draft must not keep it. A
+        # leftover
         # would show an INI address in "Review changes" (no row is placed for the key, so the popover names the key
         # itself) and would hold boot.js's anyDirty() guard up, which is what stops a settings page from following
         # another tab's save. The fixture refuses every apply while `refuse on` holds.
@@ -600,8 +605,11 @@ class WebUiInTheBrowser(unittest.TestCase):
         failure = self.page.wait_for(
             "(() => { const t = document.querySelector('.toast--error'); return t ? t.textContent : ''; })()",
             "the refusal toast")
-        self.assertEqual(failure, "CaptureEngine did not save the setup marker. The settings file is read-only "
-                                 "right now.", "the refusal names what failed and why")
+        self.assertEqual(
+            failure,
+            "CaptureEngine did not save the setup marker. The settings file is read-only right now.",
+            "the refusal names what failed and why",
+        )
         # The write was the wizard's own, so it goes back out: no unsaved change is left, the whole global draft that a
         # later apply would send carries no marker, and the value on screen is still the one the file holds.
         self.assertEqual(self.page.evaluate("ce.store.dirtyKeys().join(',')"), "",
@@ -625,7 +633,8 @@ class WebUiInTheBrowser(unittest.TestCase):
         self.page.wait_for("document.querySelector('.card__title')?.textContent === 'Recording'", "Home again")
 
     def test_8d_an_unknown_marker_does_not_open_the_wizard(self) -> None:
-        # A marker nobody could read is not an absent one. `ready()` is true even when the reads failed (store.js sets it
+        # A marker nobody could read is not an absent one. `ready()` is true even when the reads failed (store.js
+        # sets it
         # after the attempt) and the marker then reads "" - the page of a session that has closed, where a reload would
         # put "Set up CaptureEngine" over the closed-page state with a Done that can only fail. The store's own load
         # failure is the second fact the gate asks, and `settings off` is how the fixture answers nothing at all.
@@ -673,7 +682,8 @@ class WebUiInTheBrowser(unittest.TestCase):
                          "the scan's list, in the order the route answers it")
         self.assertIn("C:\\Games\\Scripted Game\\game.exe", rows[0]["meta"], "the program the scan named")
         self.assertIn("Matches: game.exe", rows[0]["meta"], "the selector a profile would take")
-        # The posture sentence is the scan's own: the route rebuilds it from the marker table the agent used, so the page
+        # The posture sentence is the scan's own: the route rebuilds it from the marker table the agent used, so
+        # the page
         # shows the vendor's file and what the suggestion means rather than a word the page made up.
         self.assertIn("Easy Anti-Cheat", rows[0]["sentence"], "the anti-cheat posture of the marked game")
         self.assertEqual(rows[1]["sentence"], "The scan found no anti-cheat marker in this game's folder.",
@@ -697,7 +707,8 @@ class WebUiInTheBrowser(unittest.TestCase):
         # carried: the selector, the quoted program and the conservative capture route when the ranking suggested one.
         self.click("Add game")
         self.page.wait_for(
-            "[...document.querySelectorAll('.toast')].some(t => t.textContent === 'Added the profile \"Scripted Game\".')",
+            "[...document.querySelectorAll('.toast')].some(t => "
+            "t.textContent === 'Added the profile \"Scripted Game\".')",
             "the added toast")
         self.page.screenshot("8e_games_added")
         self.assertEqual(

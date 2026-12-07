@@ -105,7 +105,8 @@ const SCHEMA = {
     revision: 5,
     schema: [
         { section: 'Video', key: 'fps', type: 'int', default: '30', flags: ['profile'] },
-        { section: 'Video', key: 'encoder', type: 'enum', default: 'h264', values: ['h264', 'av1'], flags: ['profile'] },
+        { section: 'Video', key: 'encoder', type: 'enum', default: 'h264', values: ['h264', 'av1'],
+          flags: ['profile'] },
         { section: 'Video', key: 'crf', type: 'int', default: '18', flags: ['profile'] },
         { section: 'Streaming', key: 'stream_key', type: 'string', default: '', flags: ['profile', 'secret'] },
         { section: 'Profile.*', key: 'process', type: 'string', default: '', flags: ['global_only'] }
@@ -248,13 +249,17 @@ async function main() {
     equal(iniLine(loudIni.text, 'Video.encoder'), 'av1', 'an override keeps its qualified address');
     equal(iniLine(loudIni.text, 'process'), 'game.exe', 'a key of the profile itself keeps its bare address');
 
-    equal(one.docs.profileSections('[Profile.hots]' + NL + 'Video.encoder=av1'), ['hots'], 'a profile section names it');
-    equal(one.docs.profileSections('[profile.hots]' + NL + 'Video.encoder=av1'), ['hots'], 'the header is read without case');
-    equal(one.docs.profileSections('[Profile]' + NL + 'hots.Video.encoder=av1'), ['hots'], 'the old header names it in its keys');
+    equal(one.docs.profileSections('[Profile.hots]' + NL + 'Video.encoder=av1'), ['hots'],
+          'a profile section names it');
+    equal(one.docs.profileSections('[profile.hots]' + NL + 'Video.encoder=av1'), ['hots'],
+          'the header is read without case');
+    equal(one.docs.profileSections('[Profile]' + NL + 'hots.Video.encoder=av1'), ['hots'],
+          'the old header names it in its keys');
     equal(one.docs.profileSections('[Video]' + NL + 'fps=120'), [], 'a global section is not a profile');
     equal(one.docs.profileSections(loudIni.text), ['hots'], 'the guard refuses what this page writes');
     const converted = one.docs.documentText(JSON.stringify({ values: { 'Profile.hots.Video.encoder': 'av1' } }));
-    equal(one.docs.profileSections(converted.text), ['hots'], 'a JSON document with a profile is caught after conversion');
+    equal(one.docs.profileSections(converted.text), ['hots'],
+          'a JSON document with a profile is caught after conversion');
 
     const values = ['plain', ' padded ', '"D:' + BACKSLASH + 'captures"', "'quoted'", '"', 'a"b', '  "both"  ', '',
                     'tail ' + TAB];

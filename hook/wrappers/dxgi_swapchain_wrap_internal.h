@@ -84,31 +84,36 @@ extern bool DX12_ReleaseCaptureForSwapChainResize(IDXGISwapChain* swapChain, cha
 
 extern bool DX12_IsRuntimeOwnedSwapchainActiveForFrameGeneration();
 
+// These DX12 exports are defined in the hook DLL. Inside it they are definitions, so their
+// declarations must not import them: dllimport there is ignored by the compiler and then makes the
+// linker import a symbol the same binary defines (LNK4217). Every consumer outside the DLL keeps the
+// import it needs.
 #ifdef BUILDING_CAPTURE_HOOK
-extern "C" void DX12_SetCommandQueue(ID3D12CommandQueue* pQueue);
+#define CE_DX12_HOOK_API
 #else
-extern "C" __declspec(dllimport) void DX12_SetCommandQueue(ID3D12CommandQueue* pQueue);
+#define CE_DX12_HOOK_API __declspec(dllimport)
 #endif
 
-extern "C" __declspec(dllimport) void DX12_WaitForOverlayCompletion(ID3D12CommandQueue* pQueue);
+extern "C" CE_DX12_HOOK_API void DX12_SetCommandQueue(ID3D12CommandQueue* pQueue);
 
-extern "C" __declspec(dllimport) bool DX12_FlushDeferredSignalWithInfo(
+extern "C" CE_DX12_HOOK_API void DX12_WaitForOverlayCompletion(ID3D12CommandQueue* pQueue);
+
+extern "C" CE_DX12_HOOK_API bool DX12_FlushDeferredSignalWithInfo(
     ce::dx12_overlay_policy::D3D12DeferredOverlaySignalFlushInfo* outInfo);
 
-extern "C" __declspec(dllimport) bool DX12_WaitForFocusLossOverlayFenceAfterPresent(
+extern "C" CE_DX12_HOOK_API bool DX12_WaitForFocusLossOverlayFenceAfterPresent(
     const ce::dx12_overlay_policy::D3D12FocusLossOverlayFenceWaitContext* context,
     const ce::dx12_overlay_policy::D3D12DeferredOverlaySignalFlushInfo* flushInfo);
 
-extern "C" __declspec(dllimport) void DX12_SetWrappedPresentFocusLossContext(const char* presentName, int callCount,
-                                                                             UINT syncInterval, UINT presentFlags);
+extern "C" CE_DX12_HOOK_API void DX12_SetWrappedPresentFocusLossContext(const char* presentName, int callCount,
+                                                                        UINT syncInterval, UINT presentFlags);
 
-extern "C" __declspec(dllimport) void DX12_ClearWrappedPresentFocusLossContext();
+extern "C" CE_DX12_HOOK_API void DX12_ClearWrappedPresentFocusLossContext();
 
-extern "C" __declspec(dllimport) void DX12_NoteWrappedD3D12PresentResult(const char* presentName, int callCount,
-                                                                         UINT syncInterval, UINT presentFlags,
-                                                                         HRESULT presentHr, BOOL isFullscreen,
-                                                                         BOOL isIconic, BOOL hasZeroSize,
-                                                                         HWND gameWindow);
+extern "C" CE_DX12_HOOK_API void DX12_NoteWrappedD3D12PresentResult(const char* presentName, int callCount,
+                                                                    UINT syncInterval, UINT presentFlags,
+                                                                    HRESULT presentHr, BOOL isFullscreen, BOOL isIconic,
+                                                                    BOOL hasZeroSize, HWND gameWindow);
 
 // CPU prerender limit for D3D10/11 (implemented in dx11_hook_prerender.cpp)
 extern void ApplyPrerenderLimit(IDXGISwapChain* pSwapChain, float limit, bool d3d10Swapchain);

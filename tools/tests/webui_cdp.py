@@ -2,7 +2,8 @@
 
 `tools/tests/test_webui_e2e.py` uses these four pieces and nothing else: the browser lookup, the poll-until-ready helper
 and one CDP tab over a minimal RFC 6455 client. They live here because the steps that use them filled the test module to
-past the 800-line ceiling the tree keeps (tools/build/build_tests.py, FILE_SIZE_LIMIT); nothing in this module knows about
+past the 800-line ceiling the tree keeps (tools/build/build_tests.py, FILE_SIZE_LIMIT); nothing in this module
+knows about
 CaptureEngine, and it is not a self-test of its own.
 
 Every wait is on an observable state of the page or the file system - a DOM predicate, the DevTools port file - never on
@@ -146,7 +147,8 @@ class Page:
     def evaluate(self, expression: str) -> Any:
         result = self.call("Runtime.evaluate", expression=expression, returnByValue=True, awaitPromise=True)
         if "exceptionDetails" in result:
-            # The exception's own description, because "Uncaught" alone names neither the value nor the line a step died on.
+            # The exception's own description, because "Uncaught" alone names neither the value nor the line a
+            # step died on.
             details = result["exceptionDetails"]
             description = (details.get("exception") or {}).get("description") or details.get("text")
             raise AssertionError(f"{expression}: {description}")

@@ -279,6 +279,25 @@ TEST(ReflexTranslationWrapperPolicyTest, ATableCopiedOutOfImageMemoryFallsBackTo
     VirtualFree(table, 0, MEM_RELEASE);
 }
 
+// The read every native answer rests on, pinned on its own: slot 0 is the entry, a table that is not
+// there has no entry, and an address that cannot be read is refused instead of read. A cast that
+// measured the table's own address rather than its first slot goes red here, and so does a check that
+// ran after the read instead of before it.
+TEST(ReflexTranslationWrapperPolicyTest, FirstTableEntryReadsSlotZeroAndRefusesWhatItCannotRead) {
+    void* const slots[] = {ForeignCodeAddress(), reinterpret_cast<void*>(static_cast<uintptr_t>(0x5a5a5a5a))};
+    ASSERT_NE(slots[0], nullptr) << "the harness needs a second, real module to point at";
+    EXPECT_EQ(ce::reflex_translation_wrapper::FirstTableEntry(slots), slots[0])
+        << "the entry is the table's own first slot";
+    EXPECT_NE(ce::reflex_translation_wrapper::FirstTableEntry(slots), slots[1]) << "and never the slot beside it";
+
+    EXPECT_EQ(ce::reflex_translation_wrapper::FirstTableEntry(nullptr), nullptr)
+        << "a table that is not there has no first entry";
+    EXPECT_EQ(
+        ce::reflex_translation_wrapper::FirstTableEntry(reinterpret_cast<void* const*>(static_cast<uintptr_t>(0x1))),
+        nullptr)
+        << "an unreadable table is refused, not read";
+}
+
 // The Vulkan layer answers the same question from the engine name it reads at
 // vkCreateInstance: every D3D->Vulkan translation layer it knows, and nothing else.
 TEST(ReflexTranslationWrapperPolicyTest, TranslationEngineNameDecidesTheVulkanPath) {

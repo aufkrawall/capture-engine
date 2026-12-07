@@ -22,7 +22,6 @@ std::mutex g_creatorMutex;
 char g_creatorPath[MAX_PATH] = {};
 std::atomic<bool> g_creatorPending{false};
 std::atomic<HMODULE> g_preferredImage{nullptr};
-std::atomic<uintptr_t> g_preferredImageEnd{0};
 
 bool IsLiveImage(HMODULE module) {
     HMODULE owner = nullptr;

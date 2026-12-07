@@ -250,8 +250,10 @@ inline bool TryReadComVtable(IUnknown* device, void* const** vtable) {
     }
 
     void* const* table = nullptr;
-    std::memcpy(&table, device, sizeof(table));
-    if (!table || !IsReadableRange(table, sizeof(void*))) {
+    // The casts below are type-level only: memcpy still reads the object's own first word as
+    // bytes, so the class is never copied as a class and the address it is given is unchanged.
+    std::memcpy(static_cast<void*>(&table), static_cast<const void*>(device), sizeof(table));
+    if (!table || !IsReadableRange(static_cast<const void*>(table), sizeof(void*))) {
         return false;
     }
     *vtable = table;
@@ -260,11 +262,11 @@ inline bool TryReadComVtable(IUnknown* device, void* const** vtable) {
 
 // The first entry of a readable table, null when it cannot be read or is empty.
 inline const void* FirstTableEntry(void* const* vtable) {
-    if (!vtable || !IsReadableRange(vtable, sizeof(void*))) {
+    if (!vtable || !IsReadableRange(static_cast<const void*>(vtable), sizeof(void*))) {
         return nullptr;
     }
     void* entry = nullptr;
-    std::memcpy(&entry, vtable, sizeof(entry));
+    std::memcpy(static_cast<void*>(&entry), static_cast<const void*>(vtable), sizeof(entry));
     return entry;
 }
 
@@ -310,7 +312,7 @@ inline bool TryGetImplementationModulePath(IUnknown* device, char* path, size_t 
     // CE's own detour, since InstallD3D11IdentityQueryHook runs on every device this process hooks -
     // and CE's DLL is not a d3d11.dll, so every implementation behind it would answer "native",
     // which is the one answer that must never be reached by accident.
-    HMODULE module = ModuleOfAddress(vtable);
+    HMODULE module = ModuleOfAddress(static_cast<const void*>(vtable));
     if (!module) {
         // A table that is not image memory - another tool copied it into its own heap - has no image
         // to be named by, so its first entry is the only evidence left. An entry in this module is
