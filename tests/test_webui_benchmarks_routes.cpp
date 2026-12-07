@@ -231,8 +231,8 @@ protected:
         return response;
     }
 
-    HttpResponse Get(std::string path, std::string query = {}) {
-        return Exchange(Request("GET", std::move(path), std::move(query)));
+    HttpResponse Get(std::string_view path, std::string query = {}) {
+        return Exchange(Request("GET", path, std::move(query)));
     }
 
     std::filesystem::path base_;
