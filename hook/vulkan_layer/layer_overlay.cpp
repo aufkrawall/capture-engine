@@ -168,7 +168,8 @@ bool RecreateOverlayCommandResources(OverlayState& state, DeviceDispatch* disp, 
         state.commandPool = VK_NULL_HANDLE;
     }
 
-    VkCommandPoolCreateInfo cpInfo = {VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+    VkCommandPoolCreateInfo cpInfo = {};
+    cpInfo.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
     cpInfo.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
     cpInfo.queueFamilyIndex = queueFamilyIndex;
 
@@ -177,7 +178,8 @@ bool RecreateOverlayCommandResources(OverlayState& state, DeviceDispatch* disp, 
         return false;
     }
 
-    VkCommandBufferAllocateInfo cbInfo = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+    VkCommandBufferAllocateInfo cbInfo = {};
+    cbInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
     cbInfo.commandPool = state.commandPool;
     cbInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
     cbInfo.commandBufferCount = static_cast<uint32_t>(state.commandBuffers.size());
@@ -315,8 +317,10 @@ void InitializeOverlay(VkDevice device, VkSwapchainKHR swapchain, VkFormat forma
     bool hasLuid = false;
 
     if (instDisp && instDisp->fp_vkGetPhysicalDeviceProperties2) {
-        VkPhysicalDeviceIDProperties idProps = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES};
-        VkPhysicalDeviceProperties2 props2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+        VkPhysicalDeviceIDProperties idProps = {};
+        idProps.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES;
+        VkPhysicalDeviceProperties2 props2 = {};
+        props2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
         props2.pNext = &idProps;
         instDisp->fp_vkGetPhysicalDeviceProperties2(disp->physicalDevice, &props2);
 
@@ -398,7 +402,8 @@ void InitializeOverlay(VkDevice device, VkSwapchainKHR swapchain, VkFormat forma
     dependencies[1].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
     dependencies[1].dstAccessMask = 0;
 
-    VkRenderPassCreateInfo rpInfo = {VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
+    VkRenderPassCreateInfo rpInfo = {};
+    rpInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
     rpInfo.attachmentCount = 1;
     rpInfo.pAttachments = &attachment;
     rpInfo.subpassCount = 1;
@@ -438,14 +443,16 @@ void InitializeOverlay(VkDevice device, VkSwapchainKHR swapchain, VkFormat forma
     state.submissionRingMayGrow = true;
 
     for (uint32_t i = 0; i < imageCount; i++) {
-        VkImageViewCreateInfo ivInfo = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        VkImageViewCreateInfo ivInfo = {};
+        ivInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
         ivInfo.image = images[i];
         ivInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
         ivInfo.format = format;
         ivInfo.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
         disp->fp_vkCreateImageView(device, &ivInfo, nullptr, &state.imageViews[i]);
 
-        VkFramebufferCreateInfo fbInfo = {VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
+        VkFramebufferCreateInfo fbInfo = {};
+        fbInfo.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
         fbInfo.renderPass = state.renderPass;
         fbInfo.attachmentCount = 1;
         fbInfo.pAttachments = &state.imageViews[i];
@@ -456,11 +463,13 @@ void InitializeOverlay(VkDevice device, VkSwapchainKHR swapchain, VkFormat forma
     }
 
     for (uint32_t i = 0; i < slotCount; i++) {
-        VkFenceCreateInfo fenceInfo = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+        VkFenceCreateInfo fenceInfo = {};
+        fenceInfo.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
         fenceInfo.flags = VK_FENCE_CREATE_SIGNALED_BIT;
         disp->fp_vkCreateFence(device, &fenceInfo, nullptr, &state.fences[i]);
 
-        VkSemaphoreCreateInfo semInfo = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+        VkSemaphoreCreateInfo semInfo = {};
+        semInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
         disp->fp_vkCreateSemaphore(device, &semInfo, nullptr, &state.semaphores[i]);
     }
 
@@ -475,7 +484,8 @@ void InitializeOverlay(VkDevice device, VkSwapchainKHR swapchain, VkFormat forma
         VkPhysicalDeviceProperties props = {};
         instDisp->fp_vkGetPhysicalDeviceProperties(disp->physicalDevice, &props);
         if (props.limits.timestampPeriod > 0.0f) {
-            VkQueryPoolCreateInfo queryInfo = {VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+            VkQueryPoolCreateInfo queryInfo = {};
+            queryInfo.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
             queryInfo.queryType = VK_QUERY_TYPE_TIMESTAMP;
             queryInfo.queryCount = slotCount * 2;
             if (disp->fp_vkCreateQueryPool(device, &queryInfo, nullptr, &state.timestampPool) == VK_SUCCESS) {

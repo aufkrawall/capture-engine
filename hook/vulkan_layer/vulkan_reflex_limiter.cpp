@@ -22,7 +22,8 @@ bool VulkanReflexLimiter::QueryLatencyReport(VkDevice device, ce::system_latency
     for (auto& timing : timings)
         timing.sType = VK_STRUCTURE_TYPE_LATENCY_TIMINGS_FRAME_REPORT_NV;
 
-    VkGetLatencyMarkerInfoNV markerInfo{VK_STRUCTURE_TYPE_GET_LATENCY_MARKER_INFO_NV};
+    VkGetLatencyMarkerInfoNV markerInfo = {};
+    markerInfo.sType = VK_STRUCTURE_TYPE_GET_LATENCY_MARKER_INFO_NV;
     markerInfo.timingCount = static_cast<uint32_t>(timings.size());
     markerInfo.pTimings = timings.data();
     getLatencyTimings(device_, modernSwapchain_, &markerInfo);

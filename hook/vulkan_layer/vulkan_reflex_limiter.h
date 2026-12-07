@@ -340,7 +340,8 @@ public:
         const int sleepStatus = sleep_(AsHandle(device_), signalValue);
         VkResult waitResult = VK_ERROR_INITIALIZATION_FAILED;
         if (sleepStatus == kNvApiOk) {
-            VkSemaphoreWaitInfo waitInfo{VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO};
+            VkSemaphoreWaitInfo waitInfo = {};
+            waitInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO;
             waitInfo.semaphoreCount = 1;
             waitInfo.pSemaphores = &semaphore_;
             waitInfo.pValues = &signalValue;

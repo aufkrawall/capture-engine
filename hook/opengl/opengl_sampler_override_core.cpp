@@ -116,8 +116,6 @@ void EnsureCapabilities(ProcResolver resolver) {
     LoadCoreQueries();
     const char* version = g_getString ? reinterpret_cast<const char*>(g_getString(GL_VERSION)) : nullptr;
     if (version) {
-        int major = 1;
-        int minor = 1;
         char* end = nullptr;
         const long majorLong = std::strtol(version, &end, 10);
         if (end != version && *end == '.') {

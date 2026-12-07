@@ -138,14 +138,16 @@ void DestroyHolder(Holder& holder, DeviceDispatch* disp) {
 }
 
 bool AddSlot(Holder& holder, DeviceDispatch* disp) {
-    VkCommandBufferAllocateInfo allocateInfo = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+    VkCommandBufferAllocateInfo allocateInfo = {};
+    allocateInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
     allocateInfo.commandPool = holder.commandPool;
     allocateInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
     allocateInfo.commandBufferCount = 1;
     Slot slot;
     if (disp->fp_vkAllocateCommandBuffers(holder.device, &allocateInfo, &slot.commandBuffer) != VK_SUCCESS)
         return false;
-    VkFenceCreateInfo fenceInfo = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+    VkFenceCreateInfo fenceInfo = {};
+    fenceInfo.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
     if (disp->fp_vkCreateFence(holder.device, &fenceInfo, nullptr, &slot.fence) != VK_SUCCESS) {
         disp->fp_vkFreeCommandBuffers(holder.device, holder.commandPool, 1, &slot.commandBuffer);
         return false;
@@ -156,7 +158,9 @@ bool AddSlot(Holder& holder, DeviceDispatch* disp) {
 
 bool CreateHolder(Holder& holder, DeviceDispatch* disp, uint32_t imageCount) {
     const VkDevice device = holder.device;
-    VkImageCreateInfo imageInfo = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+    // NOLINTNEXTLINE(bugprone-invalid-enum-default-initialization) - Vulkan structs require zero initialization before their enum fields are assigned
+    VkImageCreateInfo imageInfo = {};
+    imageInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
     imageInfo.imageType = VK_IMAGE_TYPE_2D;
     imageInfo.format = holder.format;
     imageInfo.extent = {holder.extent.width, holder.extent.height, 1};
@@ -175,7 +179,8 @@ bool CreateHolder(Holder& holder, DeviceDispatch* disp, uint32_t imageCount) {
     const uint32_t memoryType = FindDeviceLocalMemoryType(disp, requirements.memoryTypeBits);
     if (memoryType == UINT32_MAX)
         return false;
-    VkMemoryAllocateInfo allocation = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+    VkMemoryAllocateInfo allocation = {};
+    allocation.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
     allocation.allocationSize = requirements.size;
     allocation.memoryTypeIndex = memoryType;
     if (disp->fp_vkAllocateMemory(device, &allocation, nullptr, &holder.memory) != VK_SUCCESS)
@@ -183,7 +188,8 @@ bool CreateHolder(Holder& holder, DeviceDispatch* disp, uint32_t imageCount) {
     if (disp->fp_vkBindImageMemory(device, holder.image, holder.memory, 0) != VK_SUCCESS)
         return false;
 
-    VkImageViewCreateInfo viewInfo = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+    VkImageViewCreateInfo viewInfo = {};
+    viewInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
     viewInfo.image = holder.image;
     viewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
     viewInfo.format = holder.format;
@@ -221,7 +227,8 @@ bool CreateHolder(Holder& holder, DeviceDispatch* disp, uint32_t imageCount) {
     dependencies[1].dstStageMask = VK_PIPELINE_STAGE_TRANSFER_BIT;
     dependencies[1].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
     dependencies[1].dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
-    VkRenderPassCreateInfo renderPassInfo = {VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
+    VkRenderPassCreateInfo renderPassInfo = {};
+    renderPassInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
     renderPassInfo.attachmentCount = 1;
     renderPassInfo.pAttachments = &attachment;
     renderPassInfo.subpassCount = 1;
@@ -231,7 +238,8 @@ bool CreateHolder(Holder& holder, DeviceDispatch* disp, uint32_t imageCount) {
     if (disp->fp_vkCreateRenderPass(device, &renderPassInfo, nullptr, &holder.renderPass) != VK_SUCCESS)
         return false;
 
-    VkFramebufferCreateInfo framebufferInfo = {VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
+    VkFramebufferCreateInfo framebufferInfo = {};
+    framebufferInfo.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
     framebufferInfo.renderPass = holder.renderPass;
     framebufferInfo.attachmentCount = 1;
     framebufferInfo.pAttachments = &holder.view;
@@ -241,7 +249,8 @@ bool CreateHolder(Holder& holder, DeviceDispatch* disp, uint32_t imageCount) {
     if (disp->fp_vkCreateFramebuffer(device, &framebufferInfo, nullptr, &holder.framebuffer) != VK_SUCCESS)
         return false;
 
-    VkCommandPoolCreateInfo poolInfo = {VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+    VkCommandPoolCreateInfo poolInfo = {};
+    poolInfo.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
     poolInfo.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
     poolInfo.queueFamilyIndex = holder.queueFamilyIndex;
     if (disp->fp_vkCreateCommandPool(device, &poolInfo, nullptr, &holder.commandPool) != VK_SUCCESS)
@@ -251,7 +260,8 @@ bool CreateHolder(Holder& holder, DeviceDispatch* disp, uint32_t imageCount) {
             return false;
     }
     holder.imageSemaphores.assign(imageCount, VK_NULL_HANDLE);
-    VkSemaphoreCreateInfo semaphoreInfo = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+    VkSemaphoreCreateInfo semaphoreInfo = {};
+    semaphoreInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
     for (VkSemaphore& semaphore : holder.imageSemaphores) {
         if (disp->fp_vkCreateSemaphore(device, &semaphoreInfo, nullptr, &semaphore) != VK_SUCCESS)
             return false;
@@ -324,7 +334,8 @@ int AcquireSlotLocked(Holder& holder, DeviceDispatch* disp) {
 bool RecordCopy(DeviceDispatch* disp, VkCommandBuffer cmd, VkImage source, const Holder& holder) {
     if (disp->fp_vkResetCommandBuffer(cmd, 0) != VK_SUCCESS)
         return false;
-    VkCommandBufferBeginInfo beginInfo = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    VkCommandBufferBeginInfo beginInfo = {};
+    beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
     beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     if (disp->fp_vkBeginCommandBuffer(cmd, &beginInfo) != VK_SUCCESS)
         return false;
@@ -443,7 +454,8 @@ bool Hold(SwapchainData& sd, VkQueue queue, uint32_t imageIndex, const VkSemapho
     for (uint32_t i = 0; i < stageCount; ++i)
         waitStages[i] = VK_PIPELINE_STAGE_TRANSFER_BIT;
     VkSemaphore signal = holder->imageSemaphores[imageIndex];
-    VkSubmitInfo submit = {VK_STRUCTURE_TYPE_SUBMIT_INFO};
+    VkSubmitInfo submit = {};
+    submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
     submit.waitSemaphoreCount = stageCount;
     submit.pWaitSemaphores = stageCount ? waits : nullptr;
     submit.pWaitDstStageMask = stageCount ? waitStages : nullptr;

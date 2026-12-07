@@ -399,7 +399,7 @@ PROC InterceptProcAddress(const char* name, PROC original, ProcResolver resolver
         /* NOLINTNEXTLINE(bugprone-macro-parentheses) - type is a template argument */ \
         storage = reinterpret_cast<type>(original); \
         /* NOLINTNEXTLINE(bugprone-macro-parentheses) - PROC is a type name */ \
-        return reinterpret_cast<PROC>(&detour);     \
+        return reinterpret_cast<PROC>(reinterpret_cast<void (*)()>(&detour)); \
     }
 
     INTERCEPT("glTexParameteri", g_texParameteri, TexParameteriFn, DetourTexParameteri)

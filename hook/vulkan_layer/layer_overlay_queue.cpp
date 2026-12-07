@@ -149,7 +149,8 @@ bool BuildOverlayQueueReservation(InstanceDispatch* instanceDispatch, VkPhysical
                                         createInfo.queueCreateInfoCount > 0
                                             ? createInfo.pQueueCreateInfos[0].queueCount
                                             : 0));
-        VkDeviceQueueCreateInfo added = {VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
+        VkDeviceQueueCreateInfo added = {};
+        added.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
         added.queueFamilyIndex = family;
         added.queueCount = 1;
         added.pQueuePriorities = widenedPriorities.data();

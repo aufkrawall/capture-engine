@@ -2,7 +2,7 @@
 
 struct GLPrerenderState;
 
-struct OpenGLCapture;
+class OpenGLCapture;
 
 #include "opengl_hook.h"
 

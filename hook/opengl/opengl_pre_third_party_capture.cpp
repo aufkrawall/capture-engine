@@ -272,11 +272,9 @@ void RunSwapSiteWork(HDC hdc, SharedMemoryLayout* sharedMemory, const OverlayCon
     // The video consumer runs at most once per frame: the swap site keeps its
     // ordering, and a pre-overlay copy this frame suppresses it entirely.
     const bool videoRunsHere = isRecording && ShouldRunSwapCapture(presentSite, opengl_hook_g_LegacyContext);
-    if (!isRecording) {
+    if (!isRecording || (videoRunsHere && !captureIncludeOverlay)) {
         // Releases the capture resources of a stopped recording, where the status
         // quo did it (before CE's overlay).
-        doCapture();
-    } else if (videoRunsHere && !captureIncludeOverlay) {
         doCapture();
     }
     if (runScreenshot && screenshotBeforeOverlay)

@@ -88,7 +88,8 @@ bool SelectImportedWin32MemoryType(DeviceDispatch* disp,  VkDevice device,
     if (!disp || !disp->fp_vkGetMemoryWin32HandlePropertiesKHR || !handle || !layer_capture_memoryTypeIndex)
         return false;
 
-    VkMemoryWin32HandlePropertiesKHR handleProperties = {VK_STRUCTURE_TYPE_MEMORY_WIN32_HANDLE_PROPERTIES_KHR};
+    VkMemoryWin32HandlePropertiesKHR handleProperties = {};
+    handleProperties.sType = VK_STRUCTURE_TYPE_MEMORY_WIN32_HANDLE_PROPERTIES_KHR;
     const VkResult propertiesResult =
         disp->fp_vkGetMemoryWin32HandlePropertiesKHR(device, handleType, handle, &handleProperties);
     if (propertiesResult != VK_SUCCESS) {
@@ -160,8 +161,10 @@ bool GetLUIDFromPhysicalDevice(VkPhysicalDevice physDev,  LUID* outLuid) {
     if (!instDisp || !instDisp->fp_vkGetPhysicalDeviceProperties2)
         return false;
 
-    VkPhysicalDeviceIDProperties idProps = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES};
-    VkPhysicalDeviceProperties2 props2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+    VkPhysicalDeviceIDProperties idProps = {};
+    idProps.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES;
+    VkPhysicalDeviceProperties2 props2 = {};
+    props2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
     props2.pNext = &idProps;
 
     instDisp->fp_vkGetPhysicalDeviceProperties2(physDev, &props2);
@@ -243,11 +246,14 @@ bool ImportEncoderKmtTextures(VkDevice device,  DeviceDispatch* disp,  uint64_t 
     };
 
     for (int i = 0; i < ENCODER_TEXTURE_SLOT_COUNT; i++) {
-        VkExternalMemoryImageCreateInfo extInfo = {VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO};
+        VkExternalMemoryImageCreateInfo extInfo = {};
+        extInfo.sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO;
         extInfo.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D11_TEXTURE_KMT_BIT;
 
         // NOLINTNEXTLINE(bugprone-invalid-enum-default-initialization) - zero-initialized placeholder; enum fields are assigned before use
-        VkImageCreateInfo imgInfo = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, &extInfo};
+        VkImageCreateInfo imgInfo = {};
+        imgInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+        imgInfo.pNext = &extInfo;
         imgInfo.imageType = VK_IMAGE_TYPE_2D;
         imgInfo.format = (VkFormat)vkFormat;
         imgInfo.extent = {width, height, 1};
@@ -270,15 +276,19 @@ bool ImportEncoderKmtTextures(VkDevice device,  DeviceDispatch* disp,  uint64_t 
         disp->fp_vkGetImageMemoryRequirements(device, newEntry.vkImages[i], &memReq);
 
         // NOLINTNEXTLINE(bugprone-invalid-enum-default-initialization) - zero-initialized placeholder; enum fields are assigned before use
-        VkImportMemoryWin32HandleInfoKHR importInfo = {VK_STRUCTURE_TYPE_IMPORT_MEMORY_WIN32_HANDLE_INFO_KHR};
+        VkImportMemoryWin32HandleInfoKHR importInfo = {};
+        importInfo.sType = VK_STRUCTURE_TYPE_IMPORT_MEMORY_WIN32_HANDLE_INFO_KHR;
         importInfo.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D11_TEXTURE_KMT_BIT;
         importInfo.handle = outKmtHandles[i];
 
-        VkMemoryDedicatedAllocateInfo dedicatedInfo = {VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO};
+        VkMemoryDedicatedAllocateInfo dedicatedInfo = {};
+        dedicatedInfo.sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO;
         dedicatedInfo.image = newEntry.vkImages[i];
         importInfo.pNext = &dedicatedInfo;
 
-        VkMemoryAllocateInfo allocInfo = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, &importInfo};
+        VkMemoryAllocateInfo allocInfo = {};
+        allocInfo.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+        allocInfo.pNext = &importInfo;
         allocInfo.allocationSize = memReq.size;
 
         VkPhysicalDeviceMemoryProperties memProps;

@@ -60,7 +60,8 @@ bool GrowSubmissionRing(OverlayState& state, DeviceDispatch* disp) {
         return false;
     }
 
-    VkCommandBufferAllocateInfo cbInfo = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+    VkCommandBufferAllocateInfo cbInfo = {};
+    cbInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
     cbInfo.commandPool = state.commandPool;
     cbInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
     cbInfo.commandBufferCount = 1;
@@ -68,7 +69,8 @@ bool GrowSubmissionRing(OverlayState& state, DeviceDispatch* disp) {
     if (disp->fp_vkAllocateCommandBuffers(state.device, &cbInfo, &command) != VK_SUCCESS)
         return false;
 
-    VkFenceCreateInfo fenceInfo = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+    VkFenceCreateInfo fenceInfo = {};
+    fenceInfo.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
     fenceInfo.flags = VK_FENCE_CREATE_SIGNALED_BIT;
     VkFence fence = VK_NULL_HANDLE;
     if (disp->fp_vkCreateFence(state.device, &fenceInfo, nullptr, &fence) != VK_SUCCESS) {
@@ -76,7 +78,8 @@ bool GrowSubmissionRing(OverlayState& state, DeviceDispatch* disp) {
         return false;
     }
 
-    VkSemaphoreCreateInfo semInfo = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+    VkSemaphoreCreateInfo semInfo = {};
+    semInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
     VkSemaphore semaphore = VK_NULL_HANDLE;
     if (disp->fp_vkCreateSemaphore(state.device, &semInfo, nullptr, &semaphore) != VK_SUCCESS) {
         disp->fp_vkDestroyFence(state.device, fence, nullptr);
@@ -441,7 +444,8 @@ bool RenderOverlay(VkDevice device, VkQueue queue, uint32_t imageIndex, const Vk
     VkCommandBuffer cmd = state.commandBuffers[submissionSlot];
     disp->fp_vkResetCommandBuffer(cmd, 0);
 
-    VkCommandBufferBeginInfo beginInfo = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    VkCommandBufferBeginInfo beginInfo = {};
+    beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
     beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
 
     if (disp->fp_vkBeginCommandBuffer(cmd, &beginInfo) != VK_SUCCESS)
@@ -464,7 +468,8 @@ bool RenderOverlay(VkDevice device, VkQueue queue, uint32_t imageIndex, const Vk
     // pass had already handed back in PRESENT_SRC_KHR.
 
     // Begin render pass
-    VkRenderPassBeginInfo rpBeginInfo = {VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+    VkRenderPassBeginInfo rpBeginInfo = {};
+    rpBeginInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
     rpBeginInfo.renderPass = state.renderPass;
     rpBeginInfo.framebuffer = state.framebuffers[imageIndex];
     rpBeginInfo.renderArea.extent = state.extent;
@@ -523,7 +528,8 @@ bool RenderOverlay(VkDevice device, VkQueue queue, uint32_t imageIndex, const Vk
 
     // Submit
     ce::present_stage_cost::EnterStage(ce::present_stage_cost::Stage::kOverlaySubmit);
-    VkSubmitInfo submitInfo = {VK_STRUCTURE_TYPE_SUBMIT_INFO};
+    VkSubmitInfo submitInfo = {};
+    submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
     submitInfo.commandBufferCount = 1;
     submitInfo.pCommandBuffers = &cmd;
 

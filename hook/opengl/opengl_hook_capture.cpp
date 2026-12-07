@@ -153,7 +153,6 @@ static bool LoadGLFunctions() {
     if (!gl)
         return false;
 
-    typedef PROC(WINAPI * wglGetProcAddress_t)(LPCSTR);
     wglGetProcAddress_t wglGetProcAddress_ptr = (wglGetProcAddress_t)GetProcAddress(gl, "wglGetProcAddress");
     if (!wglGetProcAddress_ptr)
         return false;
@@ -220,7 +219,6 @@ static void LoadOpenGLExtensions() {
         return;
 
     // Use oWglGetProcAddress if available, otherwise assume standard loading
-    typedef PROC(WINAPI * wglGetProcAddress_t)(LPCSTR);
     wglGetProcAddress_t wglGetProcAddress_ptr = nullptr;
     if (opengl_hook_oWglGetProcAddress)
         wglGetProcAddress_ptr = (wglGetProcAddress_t)opengl_hook_oWglGetProcAddress;
@@ -249,9 +247,6 @@ static void DetectGPU(HDC hdc) {
     if (!hD3D11)
         return;
 
-    typedef HRESULT(WINAPI * PFN_D3D11_CREATE_DEVICE)(IDXGIAdapter*, D3D_DRIVER_TYPE, HMODULE, UINT,
-                                                      const D3D_FEATURE_LEVEL*, UINT, UINT, ID3D11Device**,
-                                                      D3D_FEATURE_LEVEL*, ID3D11DeviceContext**);
     PFN_D3D11_CREATE_DEVICE pD3D11CreateDevice = (PFN_D3D11_CREATE_DEVICE)GetProcAddress(hD3D11, "D3D11CreateDevice");
     if (!pD3D11CreateDevice)
         return;
@@ -657,21 +652,21 @@ PROC WINAPI DetourWglGetProcAddress(LPCSTR lpszProc) {
         PROC proc = opengl_hook_oWglGetProcAddress(lpszProc);
         if (proc)
             opengl_hook_oWglSwapIntervalEXT = (wglSwapIntervalEXT_t)proc;
-        return (PROC)DetourWglSwapIntervalEXT;
+        return reinterpret_cast<PROC>(reinterpret_cast<void (*)()>(&DetourWglSwapIntervalEXT));
     }
 
     if (strcmp(lpszProc, "glRenderbufferStorageMultisample") == 0) {
         PROC proc = opengl_hook_oWglGetProcAddress(lpszProc);
         if (proc)
             opengl_hook_pglRenderbufferStorageMultisample = (glRenderbufferStorageMultisample_t)proc;
-        return (PROC)DetourGlRenderbufferStorageMultisample;
+        return reinterpret_cast<PROC>(reinterpret_cast<void (*)()>(&DetourGlRenderbufferStorageMultisample));
     }
 
     if (strcmp(lpszProc, "glTexImage2DMultisample") == 0) {
         PROC proc = opengl_hook_oWglGetProcAddress(lpszProc);
         if (proc)
             opengl_hook_pglTexImage2DMultisample = (glTexImage2DMultisample_t)proc;
-        return (PROC)DetourGlTexImage2DMultisample;
+        return reinterpret_cast<PROC>(reinterpret_cast<void (*)()>(&DetourGlTexImage2DMultisample));
     }
 
     // A framebuffer bind is how an overlay that renders through its own FBO

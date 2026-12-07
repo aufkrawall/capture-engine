@@ -65,7 +65,8 @@ bool CreateOffscreenRenderPass(OverlayState& state, DeviceDispatch* disp) {
     dependencies[1].dstStageMask = VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;
     dependencies[1].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
 
-    VkRenderPassCreateInfo info = {VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
+    VkRenderPassCreateInfo info = {};
+    info.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
     info.attachmentCount = 1;
     info.pAttachments = &attachment;
     info.subpassCount = 1;
@@ -88,7 +89,8 @@ bool AppendOffscreenTarget(OverlayState& state, DeviceDispatch* disp, uint32_t g
     const size_t i = state.offscreenImages.size() - 1;
     {
         // NOLINTNEXTLINE(bugprone-invalid-enum-default-initialization) - Vulkan structs require zero initialization before their enum fields are assigned
-        VkImageCreateInfo imageInfo = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+        VkImageCreateInfo imageInfo = {};
+        imageInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
         imageInfo.imageType = VK_IMAGE_TYPE_2D;
         imageInfo.format = state.format;
         imageInfo.extent = {state.extent.width, state.extent.height, 1};
@@ -108,7 +110,8 @@ bool AppendOffscreenTarget(OverlayState& state, DeviceDispatch* disp, uint32_t g
         const uint32_t memoryType = FindDeviceLocalMemoryType(state, requirements.memoryTypeBits);
         if (memoryType == UINT32_MAX)
             return false;
-        VkMemoryAllocateInfo allocation = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+        VkMemoryAllocateInfo allocation = {};
+        allocation.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
         allocation.allocationSize = requirements.size;
         allocation.memoryTypeIndex = memoryType;
         if (disp->fp_vkAllocateMemory(state.device, &allocation, nullptr, &state.offscreenMemory[i]) != VK_SUCCESS ||
@@ -119,7 +122,8 @@ bool AppendOffscreenTarget(OverlayState& state, DeviceDispatch* disp, uint32_t g
         state.offscreenMemoryBytes += requirements.size;
         state.offscreenSlotBytes = requirements.size;
 
-        VkImageViewCreateInfo viewInfo = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        VkImageViewCreateInfo viewInfo = {};
+        viewInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
         viewInfo.image = state.offscreenImages[i];
         viewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
         viewInfo.format = state.format;
@@ -127,7 +131,8 @@ bool AppendOffscreenTarget(OverlayState& state, DeviceDispatch* disp, uint32_t g
         if (disp->fp_vkCreateImageView(state.device, &viewInfo, nullptr, &state.offscreenImageViews[i]) != VK_SUCCESS)
             return false;
 
-        VkFramebufferCreateInfo framebufferInfo = {VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
+        VkFramebufferCreateInfo framebufferInfo = {};
+        framebufferInfo.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
         framebufferInfo.renderPass = state.offscreenRenderPass;
         framebufferInfo.attachmentCount = 1;
         framebufferInfo.pAttachments = &state.offscreenImageViews[i];
@@ -139,7 +144,8 @@ bool AppendOffscreenTarget(OverlayState& state, DeviceDispatch* disp, uint32_t g
             return false;
         }
 
-        VkSemaphoreCreateInfo semaphoreInfo = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+        VkSemaphoreCreateInfo semaphoreInfo = {};
+        semaphoreInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
         if (disp->fp_vkCreateSemaphore(state.device, &semaphoreInfo, nullptr,
                                        &state.offscreenReadySemaphores[i]) != VK_SUCCESS) {
             return false;
@@ -183,7 +189,8 @@ bool CreateComputePipeline(OverlayState& state, DeviceDispatch* disp) {
     bindings[1].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     bindings[1].descriptorCount = 1;
     bindings[1].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-    VkDescriptorSetLayoutCreateInfo descriptorLayout = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+    VkDescriptorSetLayoutCreateInfo descriptorLayout = {};
+    descriptorLayout.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
     descriptorLayout.bindingCount = 2;
     descriptorLayout.pBindings = bindings;
     if (disp->fp_vkCreateDescriptorSetLayout(state.device, &descriptorLayout, nullptr,
@@ -194,7 +201,8 @@ bool CreateComputePipeline(OverlayState& state, DeviceDispatch* disp) {
     VkPushConstantRange pushRange = {};
     pushRange.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
     pushRange.size = sizeof(int32_t) * 4;
-    VkPipelineLayoutCreateInfo pipelineLayout = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+    VkPipelineLayoutCreateInfo pipelineLayout = {};
+    pipelineLayout.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
     pipelineLayout.setLayoutCount = 1;
     pipelineLayout.pSetLayouts = &state.computeDescriptorSetLayout;
     pipelineLayout.pushConstantRangeCount = 1;
@@ -204,19 +212,22 @@ bool CreateComputePipeline(OverlayState& state, DeviceDispatch* disp) {
         return false;
     }
 
-    VkShaderModuleCreateInfo shaderInfo = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+    VkShaderModuleCreateInfo shaderInfo = {};
+    shaderInfo.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
     shaderInfo.codeSize = sizeof(g_ComputeCompositeShaderSpv);
     shaderInfo.pCode = g_ComputeCompositeShaderSpv;
     VkShaderModule shader = VK_NULL_HANDLE;
     if (disp->fp_vkCreateShaderModule(state.device, &shaderInfo, nullptr, &shader) != VK_SUCCESS)
         return false;
     // NOLINTNEXTLINE(bugprone-invalid-enum-default-initialization) - Vulkan structs require zero initialization before their enum fields are assigned
-    VkPipelineShaderStageCreateInfo stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
+    VkPipelineShaderStageCreateInfo stage = {};
+    stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
     stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
     stage.module = shader;
     stage.pName = "main";
     // NOLINTNEXTLINE(bugprone-invalid-enum-default-initialization) - Vulkan structs require zero initialization before their enum fields are assigned
-    VkComputePipelineCreateInfo pipelineInfo = {VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+    VkComputePipelineCreateInfo pipelineInfo = {};
+    pipelineInfo.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
     pipelineInfo.stage = stage;
     pipelineInfo.layout = state.computePipelineLayout;
     const VkResult result = disp->fp_vkCreateComputePipelines(state.device, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr,
@@ -226,7 +237,8 @@ bool CreateComputePipeline(OverlayState& state, DeviceDispatch* disp) {
 }
 
 bool CreateComputeSampler(OverlayState& state, DeviceDispatch* disp) {
-    VkSamplerCreateInfo samplerInfo = {VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+    VkSamplerCreateInfo samplerInfo = {};
+    samplerInfo.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
     samplerInfo.magFilter = VK_FILTER_NEAREST;
     samplerInfo.minFilter = VK_FILTER_NEAREST;
     samplerInfo.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
@@ -251,7 +263,8 @@ bool AppendComputeDescriptorSetsForSlot(OverlayState& state, DeviceDispatch* dis
     }
     VkDescriptorPoolSize sizes[2] = {{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, imageCount},
                                      {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, imageCount}};
-    VkDescriptorPoolCreateInfo poolInfo = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+    VkDescriptorPoolCreateInfo poolInfo = {};
+    poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
     poolInfo.maxSets = imageCount;
     poolInfo.poolSizeCount = 2;
     poolInfo.pPoolSizes = sizes;
@@ -261,7 +274,8 @@ bool AppendComputeDescriptorSetsForSlot(OverlayState& state, DeviceDispatch* dis
 
     std::vector<VkDescriptorSetLayout> layouts(imageCount, state.computeDescriptorSetLayout);
     std::vector<VkDescriptorSet> sets(imageCount, VK_NULL_HANDLE);
-    VkDescriptorSetAllocateInfo allocation = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+    VkDescriptorSetAllocateInfo allocation = {};
+    allocation.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
     allocation.descriptorPool = pool;
     allocation.descriptorSetCount = imageCount;
     allocation.pSetLayouts = layouts.data();
@@ -305,7 +319,8 @@ bool AppendComputeCommandBuffersForSlot(OverlayState& state, DeviceDispatch* dis
     if (imageCount == 0 || state.computeCommandPool == VK_NULL_HANDLE)
         return false;
     std::vector<VkCommandBuffer> commands(imageCount, VK_NULL_HANDLE);
-    VkCommandBufferAllocateInfo commandInfo = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+    VkCommandBufferAllocateInfo commandInfo = {};
+    commandInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
     commandInfo.commandPool = state.computeCommandPool;
     commandInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
     commandInfo.commandBufferCount = imageCount;
@@ -318,7 +333,8 @@ bool AppendComputeCommandBuffersForSlot(OverlayState& state, DeviceDispatch* dis
 }
 
 bool CreateComputeCommandPool(OverlayState& state, DeviceDispatch* disp, uint32_t computeFamily) {
-    VkCommandPoolCreateInfo poolInfo = {VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+    VkCommandPoolCreateInfo poolInfo = {};
+    poolInfo.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
     poolInfo.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
     poolInfo.queueFamilyIndex = computeFamily;
     return disp->fp_vkCreateCommandPool(state.device, &poolInfo, nullptr, &state.computeCommandPool) == VK_SUCCESS;
@@ -394,7 +410,8 @@ void RecordSwapchainLayoutBarrier(DeviceDispatch* disp, VkCommandBuffer command,
                                   VkImageLayout newLayout, VkPipelineStageFlags sourceStage,
                                   VkPipelineStageFlags destinationStage, VkAccessFlags sourceAccess,
                                   VkAccessFlags destinationAccess) {
-    VkImageMemoryBarrier barrier = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+    VkImageMemoryBarrier barrier = {};
+    barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
     barrier.oldLayout = oldLayout;
     barrier.newLayout = newLayout;
     barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
@@ -546,7 +563,8 @@ bool RenderComputePresentOverlay(OverlayState& state, DeviceDispatch* disp, cons
 
     VkCommandBuffer graphicsCommand = state.commandBuffers[submissionSlot];
     disp->fp_vkResetCommandBuffer(graphicsCommand, 0);
-    VkCommandBufferBeginInfo begin = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    VkCommandBufferBeginInfo begin = {};
+    begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
     begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     if (disp->fp_vkBeginCommandBuffer(graphicsCommand, &begin) != VK_SUCCESS)
         return false;
@@ -562,7 +580,8 @@ bool RenderComputePresentOverlay(OverlayState& state, DeviceDispatch* disp, cons
                                      submissionSlot * 2);
     }
 
-    VkRenderPassBeginInfo renderPass = {VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+    VkRenderPassBeginInfo renderPass = {};
+    renderPass.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
     renderPass.renderPass = state.offscreenRenderPass;
     renderPass.framebuffer = state.offscreenFramebuffers[submissionSlot];
     renderPass.renderArea.extent = state.extent;
@@ -601,7 +620,8 @@ bool RenderComputePresentOverlay(OverlayState& state, DeviceDispatch* disp, cons
         state.computeCommandRecorded[resourceIndex] = 0;
         if (disp->fp_vkResetCommandBuffer(computeCommand, 0) != VK_SUCCESS)
             return false;
-        VkCommandBufferBeginInfo computeBegin = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+        VkCommandBufferBeginInfo computeBegin = {};
+        computeBegin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
         if (disp->fp_vkBeginCommandBuffer(computeCommand, &computeBegin) != VK_SUCCESS)
             return false;
         // The acquire transition has to be ordered *after* the semaphore wait,
@@ -639,7 +659,8 @@ bool RenderComputePresentOverlay(OverlayState& state, DeviceDispatch* disp, cons
     }
 
     ce::present_stage_cost::EnterStage(ce::present_stage_cost::Stage::kOverlaySubmit);
-    VkSubmitInfo graphicsSubmit = {VK_STRUCTURE_TYPE_SUBMIT_INFO};
+    VkSubmitInfo graphicsSubmit = {};
+    graphicsSubmit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
     graphicsSubmit.commandBufferCount = 1;
     graphicsSubmit.pCommandBuffers = &graphicsCommand;
     graphicsSubmit.signalSemaphoreCount = 1;
@@ -676,7 +697,8 @@ bool RenderComputePresentOverlay(OverlayState& state, DeviceDispatch* disp, cons
     }
     waits[waitSemaphoreCount] = state.offscreenReadySemaphores[submissionSlot];
     waitStages[waitSemaphoreCount] = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
-    VkSubmitInfo computeSubmit = {VK_STRUCTURE_TYPE_SUBMIT_INFO};
+    VkSubmitInfo computeSubmit = {};
+    computeSubmit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
     computeSubmit.waitSemaphoreCount = static_cast<uint32_t>(waits.size());
     computeSubmit.pWaitSemaphores = waits.data();
     computeSubmit.pWaitDstStageMask = waitStages.data();

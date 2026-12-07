@@ -163,12 +163,15 @@ bool CreateSharedTextures(D3D11InteropDevice* interopDev,  VkDevice vkDev,  Devi
         VkResult importError = VK_SUCCESS;
         const char* importStage = "none";
         for (uint32_t i = 0; i < kTextureCount; i++) {
-            VkExternalMemoryImageCreateInfo extInfo = {VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO};
+            VkExternalMemoryImageCreateInfo extInfo = {};
+            extInfo.sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO;
             extInfo.handleTypes = useNtIpcHandles ? VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D11_TEXTURE_BIT
                                                   : VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D11_TEXTURE_KMT_BIT;
 
             // NOLINTNEXTLINE(bugprone-invalid-enum-default-initialization) - zero-initialized placeholder; enum fields are assigned before use
-            VkImageCreateInfo imgInfo = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, &extInfo};
+            VkImageCreateInfo imgInfo = {};
+            imgInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+            imgInfo.pNext = &extInfo;
             imgInfo.imageType = VK_IMAGE_TYPE_2D;
             imgInfo.format = (VkFormat)vkFormat;
             imgInfo.extent = {width, height, 1};
@@ -192,15 +195,19 @@ bool CreateSharedTextures(D3D11InteropDevice* interopDev,  VkDevice vkDev,  Devi
             disp->fp_vkGetImageMemoryRequirements(vkDev, entry.vkImages[i], &memReq);
 
             // NOLINTNEXTLINE(bugprone-invalid-enum-default-initialization) - zero-initialized placeholder; enum fields are assigned before use
-            VkImportMemoryWin32HandleInfoKHR importInfo = {VK_STRUCTURE_TYPE_IMPORT_MEMORY_WIN32_HANDLE_INFO_KHR};
+            VkImportMemoryWin32HandleInfoKHR importInfo = {};
+            importInfo.sType = VK_STRUCTURE_TYPE_IMPORT_MEMORY_WIN32_HANDLE_INFO_KHR;
             importInfo.handleType = useNtIpcHandles ? VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D11_TEXTURE_BIT
                                                     : VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D11_TEXTURE_KMT_BIT;
             importInfo.handle = vkImportHandles[i];
-            VkMemoryDedicatedAllocateInfo dedicatedInfo = {VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO};
+            VkMemoryDedicatedAllocateInfo dedicatedInfo = {};
+            dedicatedInfo.sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO;
             dedicatedInfo.image = entry.vkImages[i];
             importInfo.pNext = &dedicatedInfo;
 
-            VkMemoryAllocateInfo allocInfo = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, &importInfo};
+            VkMemoryAllocateInfo allocInfo = {};
+            allocInfo.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+            allocInfo.pNext = &importInfo;
             allocInfo.allocationSize = memReq.size;
 
             VkPhysicalDeviceMemoryProperties memProps;
@@ -418,11 +425,14 @@ bool CreateVulkanNativeSharedTextures(VkDevice vkDev,  DeviceDispatch* disp,  Vk
 
     bool failed = false;
     for (uint32_t i = 0; i < kTextureCount; i++) {
-        VkExternalMemoryImageCreateInfo extInfo = {VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO};
+        VkExternalMemoryImageCreateInfo extInfo = {};
+        extInfo.sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO;
         extInfo.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D11_TEXTURE_BIT;
 
         // NOLINTNEXTLINE(bugprone-invalid-enum-default-initialization) - zero-initialized placeholder; enum fields are assigned before use
-        VkImageCreateInfo imgInfo = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, &extInfo};
+        VkImageCreateInfo imgInfo = {};
+        imgInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+        imgInfo.pNext = &extInfo;
         imgInfo.imageType = VK_IMAGE_TYPE_2D;
         imgInfo.format = (VkFormat)vkFormat;
         imgInfo.extent = {width, height, 1};
@@ -445,20 +455,25 @@ bool CreateVulkanNativeSharedTextures(VkDevice vkDev,  DeviceDispatch* disp,  Vk
         disp->fp_vkGetImageMemoryRequirements(vkDev, entry.vkImages[i], &memReq);
 
         // NT handle export requires VkExportMemoryWin32HandleInfoKHR with security attributes
-        VkExportMemoryWin32HandleInfoKHR exportWin32MemInfo = {VK_STRUCTURE_TYPE_EXPORT_MEMORY_WIN32_HANDLE_INFO_KHR};
+        VkExportMemoryWin32HandleInfoKHR exportWin32MemInfo = {};
+        exportWin32MemInfo.sType = VK_STRUCTURE_TYPE_EXPORT_MEMORY_WIN32_HANDLE_INFO_KHR;
         exportWin32MemInfo.pAttributes = &secAttr;
         exportWin32MemInfo.dwAccess = DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE;
         exportWin32MemInfo.name = nullptr;
 
-        VkExportMemoryAllocateInfo exportAllocInfo = {VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO};
+        VkExportMemoryAllocateInfo exportAllocInfo = {};
+        exportAllocInfo.sType = VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO;
         exportAllocInfo.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D11_TEXTURE_BIT;
         exportAllocInfo.pNext = &exportWin32MemInfo;
 
-        VkMemoryDedicatedAllocateInfo dedicatedInfo = {VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO};
+        VkMemoryDedicatedAllocateInfo dedicatedInfo = {};
+        dedicatedInfo.sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO;
         dedicatedInfo.pNext = &exportAllocInfo;
         dedicatedInfo.image = entry.vkImages[i];
 
-        VkMemoryAllocateInfo allocInfo = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, &dedicatedInfo};
+        VkMemoryAllocateInfo allocInfo = {};
+        allocInfo.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+        allocInfo.pNext = &dedicatedInfo;
         allocInfo.allocationSize = memReq.size;
 
         uint32_t memType = 0xFFFFFFFF;
@@ -500,7 +515,8 @@ bool CreateVulkanNativeSharedTextures(VkDevice vkDev,  DeviceDispatch* disp,  Vk
         }
 
         // NOLINTNEXTLINE(bugprone-invalid-enum-default-initialization) - zero-initialized placeholder; enum fields are assigned before use
-        VkMemoryGetWin32HandleInfoKHR getHandleInfo = {VK_STRUCTURE_TYPE_MEMORY_GET_WIN32_HANDLE_INFO_KHR};
+        VkMemoryGetWin32HandleInfoKHR getHandleInfo = {};
+        getHandleInfo.sType = VK_STRUCTURE_TYPE_MEMORY_GET_WIN32_HANDLE_INFO_KHR;
         getHandleInfo.memory = entry.vkMemories[i];
         getHandleInfo.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D11_TEXTURE_BIT;
 

@@ -314,7 +314,7 @@ PROC InterceptProcAddress(const char* name, PROC original, ce::opengl_sampler_ov
         /* NOLINTNEXTLINE(bugprone-macro-parentheses) - type is a template argument */ \
         storage = reinterpret_cast<type>(original); \
         /* NOLINTNEXTLINE(bugprone-macro-parentheses) - PROC is a type name */ \
-        return reinterpret_cast<PROC>(&detour);     \
+        return reinterpret_cast<PROC>(reinterpret_cast<void (*)()>(&detour)); \
     }
 
     INTERCEPT("glTexImage1D", g_texImage1D, TexImage1DFn, DetourTexImage1D)
