@@ -2,11 +2,8 @@
 // Copyright (c) 2026 aufkrawall
 #include "frontend/webui/webui_controller.h"
 
-<<<<<<< HEAD
-#include "frontend/webui/webui_events.h"
-=======
 #include "frontend/agent/agent_host.h"
->>>>>>> agent-host-lifetime
+#include "frontend/webui/webui_events.h"
 #include "frontend/webui/webui_prefs_file.h"
 #include "frontend/webui/webui_runtime_facade_capi.h"
 
