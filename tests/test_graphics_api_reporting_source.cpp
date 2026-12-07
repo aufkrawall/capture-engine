@@ -43,10 +43,16 @@ TEST(GraphicsApiReportingSourceTest, DirectDrawHooksAllFactoryGenerationsAndExcl
 TEST(GraphicsApiReportingSourceTest, D3D9CreationEvidenceKeepsClassicAndExDevicesSeparate) {
     const std::string source = ReadGraphicsApiSource("hook/d3d9/dx9_hook.cpp");
     ASSERT_FALSE(source.empty());
+    // A classic device is reported as DX9 the moment its detour returns it, and a device CE created for itself is
+    // never reported as the game's.
     EXPECT_NE(source.find("RegisterD3D9DeviceIdentity(*ppReturnedDeviceInterface, false"), std::string::npos);
-    EXPECT_NE(source.find("RegisterD3D9DeviceIdentity(*ppReturnedDeviceInterface, true"), std::string::npos);
     EXPECT_NE(source.find("IsDX9InternalHelperDevice(device)"), std::string::npos);
+    // An Ex device is not reported at creation. Its CreateDeviceEx detour lost its installer in 200d34dd, an automated
+    // dead-code sweep, and the detour itself stayed behind as unreferenced text until it was deleted; this row kept
+    // passing on that text for months. Ex-ness therefore comes from the device's own interface, which answers the same
+    // for a device CE met by any route - so that probe, not a creation-time registration, is what has to stay.
     EXPECT_NE(source.find("late-device-interface-probe"), std::string::npos);
+    EXPECT_NE(source.find("QueryInterface(IID_PPV_ARGS(&deviceEx))"), std::string::npos);
 }
 
 TEST(GraphicsApiReportingSourceTest, D3D10AndD3D11UseCreationAndExternalInterfaceEvidence) {
