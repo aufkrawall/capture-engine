@@ -7,8 +7,8 @@ Copyright (c) 2026 aufkrawall
      Everything here is static markup with no inline <style> and no inline <script>, so the page renders under
      `default-src 'self'` without an exception. Stylesheet and script URLs are relative on purpose: a build step
      content-hashes them later, and an absolute /path would escape the session-prefixed directory.
-     The navigation, the section tabs, the cards and the footer state are built by js/boot.js, js/home.js and
-     js/settings_view.js; the empty containers below are the mount points. The layout document is declared as an
+     The navigation, the section tabs, the cards and the footer state are built by js/boot.js, js/home.js, js/games.js
+     and js/settings_view.js; the empty containers below are the mount points. The layout document is declared as an
      alternate representation because it is a data document the editor fetches, not a stylesheet: the declaration is
      what keeps the asset list (tools/tests/test_webui_assets.py) and the packed bundle honest about it. -->
 
@@ -72,6 +72,7 @@ Copyright (c) 2026 aufkrawall
 <script defer src="js/overlay_preview.js"></script>
 <script defer src="js/camera_preview.js"></script>
 <script defer src="js/settings_view.js"></script>
+<script defer src="js/games.js"></script>
 <script defer src="js/home.js"></script>
 <script defer src="js/wizard.js"></script>
 <script defer src="js/boot.js"></script>

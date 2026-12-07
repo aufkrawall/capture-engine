@@ -1,9 +1,9 @@
 """The web UI in a real browser (the web UI plan, section 12 "Browser E2E", Slice 1A item 11).
 
 Drives a Chromium-family browser found on this machine (Chrome, Brave or Edge; CE_WEBUI_BROWSER overrides) in headless
-mode with a throwaway profile, over the DevTools protocol through a minimal RFC 6455 client, against the fixture
-server in unit_tests.exe (tests/test_webui_fixture_server.cpp: the real server, transport and committed bundle over a
-scripted runtime). Waits only on DOM state. With no browser or no unit_tests.exe the tests are skipped with the reason.
+mode with a throwaway profile, over the DevTools protocol through `tools/tests/webui_cdp.py`, against the fixture server
+in unit_tests.exe (tests/test_webui_fixture_server.cpp: the real server, transport and committed bundle over a scripted
+runtime). Waits only on DOM state. With no browser or no unit_tests.exe the tests are skipped with the reason.
 
 What it pins: the shell's geometry (top bar on top, footer at the bottom, content beside the sidebar, the page centred),
 a live event stream, unmeasured values shown as an em dash instead of zero, telemetry and a hooked game once the runtime
@@ -12,7 +12,8 @@ arriving as a toast of its own, the sidebar rail on a narrow window, the Overlay
 overlay key sends the route (a schema default, or nothing), the command palette focusing a row inside a card a page
 module built, the first-run wizard (its four steps, the marker it writes through the settings, the two ways of closing it
 that write nothing or write it too, the draft a refused Done leaves empty, and the marker nobody could read, which opens
-nothing), and the closed page after CaptureEngine stops. Security behaviour is covered by the C++ tests.
+nothing), the Games page (its two scripted games, their postures, Choose a folder filling the Add game form and the change
+set the add writes), and the closed page after CaptureEngine stops. Security behaviour is covered by the C++ tests.
 CE_WEBUI_E2E_SCREENSHOTS=<folder> saves a PNG at each step for a human look.
 CE_WEBUI_BROWSER_NO_SANDBOX=1 starts the browser without its own sandbox, which a nested sandbox needs:
 Chromium's GPU process is killed there and the browser aborts before its DevTools port appears.
@@ -21,167 +22,24 @@ tools/python_tool_self_tests.py sets it when the child environment carries RR_SA
 
 from __future__ import annotations
 
-import base64
 import json
 import os
 import shutil
-import socket
-import struct
 import subprocess
 import tempfile
-import time
 import unittest
-import urllib.parse
 import urllib.request
 from typing import Any, Dict, List, Optional
+
+try:  # the self-test runner imports this module as `tools.tests.test_webui_e2e`
+    from tools.tests.webui_cdp import Page, STEP_TIMEOUT_S, find_browser, wait_until
+except ModuleNotFoundError:  # a direct run puts this file's own directory on sys.path instead
+    from webui_cdp import Page, STEP_TIMEOUT_S, find_browser, wait_until  # type: ignore[no-redef]
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 UNIT_TESTS = os.path.join(ROOT, "tests", "unit_tests.exe")
 DASH = "—"
 CLOSED_MESSAGE = "CaptureEngine closed this page. Click the tray icon to open it again."
-STEP_TIMEOUT_S = 15.0
-
-
-def find_browser() -> Optional[str]:
-    override = os.environ.get("CE_WEBUI_BROWSER")
-    if override:
-        return override if os.path.isfile(override) else None
-    roots = [os.environ.get(name, "") for name in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA")]
-    relative = [
-        ("Google", "Chrome", "Application", "chrome.exe"),
-        ("BraveSoftware", "Brave-Browser", "Application", "brave.exe"),
-        ("Microsoft", "Edge", "Application", "msedge.exe"),
-    ]
-    for parts in relative:
-        for root in roots:
-            candidate = os.path.join(root, *parts) if root else ""
-            if candidate and os.path.isfile(candidate):
-                return candidate
-    return None
-
-
-def wait_until(predicate, timeout_s: float, what: str):
-    """Polls a readiness condition (a file, a DOM state) until it holds; never a fixed delay."""
-    deadline = time.monotonic() + timeout_s
-    while True:
-        value = predicate()
-        if value:
-            return value
-        if time.monotonic() > deadline:
-            raise AssertionError(f"timed out after {timeout_s:.0f} s waiting for {what}")
-        time.sleep(0.05)
-
-
-class WebSocket:
-    """Just enough RFC 6455 for one DevTools connection: text frames, masking, continuation, ping."""
-
-    def __init__(self, url: str) -> None:
-        parsed = urllib.parse.urlparse(url)
-        if parsed.port is None:
-            raise ConnectionError(f"no port in the DevTools address {url}")
-        self.sock = socket.create_connection((parsed.hostname, parsed.port), timeout=STEP_TIMEOUT_S)
-        key = base64.b64encode(os.urandom(16)).decode("ascii")
-        request = (f"GET {parsed.path} HTTP/1.1\r\nHost: {parsed.hostname}:{parsed.port}\r\nUpgrade: websocket\r\n"
-                   f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n")
-        self.sock.sendall(request.encode("ascii"))
-        head = b""
-        while b"\r\n\r\n" not in head:
-            chunk = self.sock.recv(4096)
-            if not chunk:
-                raise ConnectionError("the browser closed the DevTools handshake")
-            head += chunk
-        if b" 101 " not in head.split(b"\r\n", 1)[0]:
-            raise ConnectionError(head.split(b"\r\n", 1)[0].decode("latin-1"))
-        self.buffer = head.split(b"\r\n\r\n", 1)[1]
-
-    def _read(self, count: int) -> bytes:
-        while len(self.buffer) < count:
-            chunk = self.sock.recv(65536)
-            if not chunk:
-                raise ConnectionError("the DevTools connection closed")
-            self.buffer += chunk
-        data, self.buffer = self.buffer[:count], self.buffer[count:]
-        return data
-
-    def _send_frame(self, opcode: int, payload: bytes) -> None:
-        header = bytes([0x80 | opcode])
-        length = len(payload)
-        if length < 126:
-            header += bytes([0x80 | length])
-        elif length < 65536:
-            header += bytes([0x80 | 126]) + struct.pack(">H", length)
-        else:
-            header += bytes([0x80 | 127]) + struct.pack(">Q", length)
-        mask = os.urandom(4)
-        self.sock.sendall(header + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(payload)))
-
-    def send(self, text: str) -> None:
-        self._send_frame(0x1, text.encode("utf-8"))
-
-    def receive(self) -> str:
-        message = b""
-        while True:
-            first, second = self._read(2)
-            opcode = first & 0x0F
-            length = second & 0x7F
-            if length == 126:
-                length = struct.unpack(">H", self._read(2))[0]
-            elif length == 127:
-                length = struct.unpack(">Q", self._read(8))[0]
-            payload = self._read(length)
-            if opcode == 0x9:
-                self._send_frame(0xA, payload)
-                continue
-            if opcode == 0x8:
-                raise ConnectionError("the browser closed the DevTools connection")
-            message += payload
-            if first & 0x80:
-                return message.decode("utf-8")
-
-    def close(self) -> None:
-        try:
-            self.sock.close()
-        except OSError:
-            pass
-
-
-class Page:
-    """One browser tab over CDP."""
-
-    def __init__(self, ws_url: str) -> None:
-        self.ws = WebSocket(ws_url)
-        self.next_id = 0
-
-    def call(self, method: str, **params: Any) -> Dict[str, Any]:
-        self.next_id += 1
-        self.ws.send(json.dumps({"id": self.next_id, "method": method, "params": params}))
-        while True:
-            reply = json.loads(self.ws.receive())
-            if reply.get("id") == self.next_id:
-                if "error" in reply:
-                    raise AssertionError(f"{method}: {reply['error']}")
-                return reply.get("result", {})
-
-    def evaluate(self, expression: str) -> Any:
-        result = self.call("Runtime.evaluate", expression=expression, returnByValue=True, awaitPromise=True)
-        if "exceptionDetails" in result:
-            raise AssertionError(f"{expression}: {result['exceptionDetails'].get('text')}")
-        return result.get("result", {}).get("value")
-
-    def wait_for(self, expression: str, what: str) -> Any:
-        return wait_until(lambda: self.evaluate(expression), STEP_TIMEOUT_S, what)
-
-    def resize(self, width: int, height: int) -> None:
-        self.call("Emulation.setDeviceMetricsOverride", width=width, height=height, deviceScaleFactor=1, mobile=False)
-
-    def screenshot(self, name: str) -> None:
-        folder = os.environ.get("CE_WEBUI_E2E_SCREENSHOTS")
-        if not folder:
-            return
-        os.makedirs(folder, exist_ok=True)
-        data = self.call("Page.captureScreenshot", format="png")["data"]
-        with open(os.path.join(folder, name + ".png"), "wb") as handle:
-            handle.write(base64.b64decode(data))
 
 
 # The texts the Home page shows for one stat, looked up by its label.
@@ -193,10 +51,10 @@ ERROR_COLLECTOR_JS = """window.__ceErrors = [];
 addEventListener('error', e => window.__ceErrors.push(String(e.message)));
 addEventListener('unhandledrejection', e => window.__ceErrors.push(String(e.reason)));"""
 # The page ids of the navigation that are still placeholders, and the sentence each starts with. Recording, Audio,
-# Overlay, Enhancements and Settings left this table when 1B gave them real cards; games, the library and the
-# benchmarks are the pages that still name their missing feature (boot.js PAGES).
+# Overlay, Enhancements and Settings left this table when 1B gave them real cards, and Games left it when slice 1C item 8
+# gave it the installed-game scan and Add game; the library and the benchmarks are the pages that still name their missing
+# feature (boot.js PAGES).
 UNBUILT_PAGES = {
-    "games": "Game profiles cannot be edited here yet.",
     "library": "Recordings, replays and screenshots are not listed here yet.",
     "benchmarks": "Benchmark results cannot be compared here yet.",
 }
@@ -615,20 +473,17 @@ class WebUiInTheBrowser(unittest.TestCase):
 
     def test_8_every_placeholder_page_says_what_is_not_built(self) -> None:
         opens_before = int(self.send("opens").split()[-1])
-        offered = 0
         for page_id, sentence in UNBUILT_PAGES.items():
             self.page.evaluate(f"location.hash = {json.dumps('#' + page_id)}")
             self.page.wait_for(
                 f"document.querySelector('.content .empty')?.textContent.startsWith({json.dumps(sentence)})",
                 f"the {page_id} page")
-            if self.page.evaluate(f"Boolean({BUTTON_JS}('Open settings file'))"):
-                self.click("Open settings file")
-                offered += 1
-                self.page.wait_for(f"{BUTTON_JS}('Open settings file')?.disabled === false", "the open request")
+            # A placeholder offers no action of its own: the settings file is the palette's and Settings' own offer.
+            self.assertFalse(self.page.evaluate(f"Boolean({BUTTON_JS}('Open settings file'))"),
+                             f"the {page_id} placeholder offers the settings file")
         self.page.screenshot("8_benchmarks_placeholder")
-        # Of the three placeholders only games names a settings file, so only it offers the button.
-        self.assertEqual(offered, 1, "the placeholder that names a settings file offers it")
-        self.assertEqual(int(self.send("opens").split()[-1]) - opens_before, offered)
+        self.assertEqual(int(self.send("opens").split()[-1]) - opens_before, 0,
+                         "no placeholder opened the settings file")
         self.page.evaluate("location.hash = '#home'")
         self.page.wait_for("document.querySelector('.card__title')?.textContent === 'Recording'", "Home again")
         self.assertEqual(self.page.evaluate("window.__ceErrors"), [], "no script error on any page")
@@ -795,6 +650,66 @@ class WebUiInTheBrowser(unittest.TestCase):
         self.page.wait_for("document.querySelector('.wizard') === null", "the closed wizard")
         self.assertEqual(self.send("firstrun"), "OK firstrun false", "closing without Done wrote nothing")
         self.page.wait_for("document.getElementById('connection-text')?.textContent === 'Live'", "a live stream")
+
+    def test_8e_the_games_page_lists_the_scan_and_adds_a_profile(self) -> None:
+        # The fixture's scripted agent answers the installed-game scan, the folder picker and the ranking, so the whole
+        # Games page - including Add game, whose real folder dialog cannot be driven from a browser - is reachable here.
+        self.page.evaluate("location.hash = '#games'")
+        self.page.wait_for("document.querySelectorAll('.games__row').length === 2", "the two installed games")
+        self.page.screenshot("8e_games")
+        rows = self.page.evaluate("""(() => {
+            const rows = [];
+            for (const row of document.querySelectorAll('.games__row')) {
+                rows.push({
+                    name: row.querySelector('.games__name').textContent,
+                    meta: [...row.querySelectorAll('.games__meta')].map(item => item.textContent).join('|'),
+                    sentence: (row.querySelector('.games__sentence') || {}).textContent || '',
+                    action: row.querySelector('.games__actions button').textContent
+                });
+            }
+            return rows;
+        })()""")
+        self.assertEqual([row["name"] for row in rows], ["Scripted Game", "Other Game"],
+                         "the scan's list, in the order the route answers it")
+        self.assertIn("C:\\Games\\Scripted Game\\game.exe", rows[0]["meta"], "the program the scan named")
+        self.assertIn("Matches: game.exe", rows[0]["meta"], "the selector a profile would take")
+        # The posture sentence is the scan's own: the route rebuilds it from the marker table the agent used, so the page
+        # shows the vendor's file and what the suggestion means rather than a word the page made up.
+        self.assertIn("Easy Anti-Cheat", rows[0]["sentence"], "the anti-cheat posture of the marked game")
+        self.assertEqual(rows[1]["sentence"], "The scan found no anti-cheat marker in this game's folder.",
+                         "a game without a marker says exactly that")
+        self.assertEqual([row["action"] for row in rows], ["Add", "Add"], "neither game has a profile yet")
+
+        # Add game: the picker answers a folder and the ranking names its program, so the form shows the program, the
+        # suggested name and the posture before anybody commits.
+        self.click("Choose a folder")
+        self.page.wait_for("document.getElementById('game-program').value !== ''", "the ranked program")
+        self.assertEqual(self.page.evaluate("document.getElementById('game-program').value"),
+                         "C:\\Games\\Scripted Game\\game.exe", "the executable the ranking named")
+        self.assertEqual(self.page.evaluate("document.getElementById('game-name').value"), "Scripted Game",
+                         "the profile name the route suggested")
+        self.assertEqual(self.page.evaluate("document.querySelector('.games__folder').textContent"),
+                         "Folder: C:\\Games\\Scripted Game", "the folder the person chose")
+        self.assertIn("Easy Anti-Cheat", self.page.evaluate("document.querySelector('.games__posture').textContent"),
+                      "the posture the ranking reported")
+
+        # The commit is one apply through the settings editor's own write path, and the fixture reports exactly what it
+        # carried: the selector, the quoted program and the conservative capture route when the ranking suggested one.
+        self.click("Add game")
+        self.page.wait_for(
+            "[...document.querySelectorAll('.toast')].some(t => t.textContent === 'Added the profile \"Scripted Game\".')",
+            "the added toast")
+        self.page.screenshot("8e_games_added")
+        self.assertEqual(
+            self.send("change"),
+            'OK change Scripted Game 4 process=game.exe;launch="C:\\Games\\Scripted Game\\game.exe";'
+            "video_capture=wgc;dll_injection=never",
+            "the change set Add game wrote")
+        # Nothing was left in the editor's draft: the add is its own apply, not an unsaved change of the page.
+        self.assertEqual(self.page.evaluate("ce.store.anyDirty()"), False, "the add left an unsaved change behind")
+        self.assertEqual(self.page.evaluate("window.__ceErrors"), [], "no script error on the Games page")
+        self.page.evaluate("location.hash = '#home'")
+        self.page.wait_for("document.querySelector('.card__title')?.textContent === 'Recording'", "Home again")
 
     def test_9_the_page_says_when_capture_engine_closed_it(self) -> None:
         self.send("stop")

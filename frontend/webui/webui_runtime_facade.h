@@ -244,6 +244,11 @@ public:
     // the same order \`WebUiController::Stop\` takes, and the reason it takes it. A null link makes every elevated launch
     // answer unavailable rather than dereference nothing.
     virtual void SetAgentLink(agent::AgentLink* link) = 0;
+    // The same link, read by the routes that ask the agent for a user-path answer of their own (the installed-game scan
+    // and the folder picker behind the Games page, webui_games_routes.h). Read per call and never kept, for the reason
+    // above: a route that cached it would hold a link the session has already dropped. Null means no agent is running,
+    // which is the answer the page shows rather than a second piece of state to keep in step.
+    virtual agent::AgentLink* Agent() = 0;
     // Opens the settings file in the user's editor, the tray's "Open config" (the pages whose editor is not built yet
     // offer it). A fixed path the app already owns, opened as the desktop user, never a path the page names.
     virtual CommandResult OpenSettingsFile() = 0;

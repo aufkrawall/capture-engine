@@ -1,0 +1,215 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 aufkrawall
+#pragma once
+
+// The vocabulary the Games routes share between their two translation units: webui_games_routes.cpp owns the dispatch, the
+// installed-game scan and the listing document, webui_games_add.cpp owns the folder choice and the add. Nothing here is
+// part of the wire contract - webui_games_api.h is - and nothing outside this directory includes this header.
+//
+// Two pieces are here rather than in one of the two units because both answer with them:
+//
+//   - `AgentAnswer`/`AnswerOf`: what one agent frame means for this module. It is the launch route's mapping
+//     (webui_launch.cpp) applied to the two discovery ops, so "no agent", "not implemented in this build" and "the agent
+//     refused, with its own sentence" are the same three things on both sides of the page.
+//   - `ProfileView`/`ReadProfiles`/`ProfileFor`: the settings snapshot's profiles and the join that says which profile
+//     names a game's process. The rule is common/config/process_selector.h's, written out because a frontend unit includes
+//     no common/ header (as webui_ini_names.h writes the loader's name comparison out), and the fold is ASCII - so a
+//     non-ASCII selector matches only its own spelling, the one case the loader's UTF-16 comparison also decides and this
+//     one does not.
+
+#include <cstddef>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "frontend/agent/agent_protocol.h"
+#include "frontend/webui/webui_games_api.h"
+#include "frontend/webui/webui_http.h"
+#include "frontend/webui/webui_json.h"
+#include "frontend/webui/webui_router.h"
+#include "frontend/webui/webui_runtime_facade.h"
+
+namespace ce::frontend::webui::games_detail {
+
+// What one answer from the agent means for this module: the payload, no agent process, an op this build has no body for,
+// a refusal (which carries the agent's own sentence), or a frame this build cannot read.
+enum class AgentAnswer { Ok, NoAgent, NotImplemented, Failed, Unreadable };
+
+struct AgentResult {
+    AgentAnswer answer = AgentAnswer::Unreadable;
+    std::string sentence;
+};
+
+inline AgentAnswer AnswerOf(const agent::AgentFrame& reply, std::string& sentence) {
+    if (agent::AgentStatusIsOk(static_cast<uint16_t>(reply.status)))
+        return AgentAnswer::Ok;
+    // A reply that is not Ok carries exactly one string, the sentence the page shows (kFailedReplyShape), so the agent's
+    // own words travel and this module invents none of them.
+    sentence = reply.strings.empty() ? std::string("The desktop-user agent did not say why.") : reply.strings[0];
+    switch (reply.status) {
+        case agent::AgentStatus::Unavailable:
+            return AgentAnswer::NoAgent;
+        case agent::AgentStatus::NotImplementedInThisBuild:
+            return AgentAnswer::NotImplemented;
+        case agent::AgentStatus::Refused:
+        case agent::AgentStatus::Internal:
+            return AgentAnswer::Failed;
+        case agent::AgentStatus::Ok:
+            return AgentAnswer::Ok;
+    }
+    return AgentAnswer::Failed;
+}
+
+// The agent's answer as this module's refusal: one sentence and the status that says what kind of answer it is.
+inline void WriteAgentFailure(HttpResponse& out, AgentAnswer answer, const std::string& sentence) {
+    switch (answer) {
+        case AgentAnswer::NoAgent:
+            WebUiRouter::WriteError(out, 503, games_api::kAgentUnavailableCode, sentence);
+            return;
+        case AgentAnswer::NotImplemented:
+            WebUiRouter::WriteError(out, 501, games_api::kAgentNotImplementedCode, sentence);
+            return;
+        case AgentAnswer::Failed:
+            WebUiRouter::WriteError(out, 503, games_api::kAgentFailedCode, sentence);
+            return;
+        case AgentAnswer::Unreadable:
+            WebUiRouter::WriteError(out, 503, games_api::kAgentFailedCode,
+                                    "The desktop-user agent answered something this build cannot read.");
+            return;
+        case AgentAnswer::Ok:
+            return;  // never reached: a failure is what this arm is asked about
+    }
+}
+
+inline void WriteAnswer(HttpResponse& out, const JsonWriter& writer) {
+    if (!writer.complete()) {
+        WebUiRouter::WriteError(out, 500, "internal", "The server could not build the answer.");
+        return;
+    }
+    out.status = 200;
+    out.SetHeader("Content-Type", "application/json; charset=utf-8");
+    out.body = writer.str();
+}
+
+// ---- text -------------------------------------------------------------------------------------------------
+
+inline char FoldAscii(char value) {
+    return value >= 'A' && value <= 'Z' ? static_cast<char>(value - 'A' + 'a') : value;
+}
+
+inline char FoldSeparator(char value) {
+    return value == '/' ? '\\' : FoldAscii(value);
+}
+
+inline bool Separator(char value) {
+    return value == '\\' || value == '/';
+}
+
+inline bool EqualIgnoringCase(std::string_view left, std::string_view right) {
+    if (left.size() != right.size())
+        return false;
+    for (size_t index = 0; index < left.size(); ++index) {
+        if (FoldAscii(left[index]) != FoldAscii(right[index]))
+            return false;
+    }
+    return true;
+}
+
+// The text after the last separator: a file name for a program path, the folder's own name for a folder. Windows forbids
+// both separators inside a name and UTF-8 never puts either inside a multi-byte sequence, so this is exactly what
+// splitting the wide path would answer.
+inline std::string LastComponent(std::string_view path) {
+    const size_t separator = path.find_last_of("\\/");
+    return std::string(separator == std::string_view::npos ? path : path.substr(separator + 1));
+}
+
+// True when `selector` names the executable at `executable`: a selector without a separator is a file name, and one with a
+// separator is a path suffix that has to end on a component boundary, so "game\app.exe" does not name "notgame\app.exe"
+// and the whole path names exactly itself.
+inline bool SelectorNamesExecutable(std::string_view selector, std::string_view executable) {
+    if (selector.empty() || executable.empty())
+        return false;
+    if (selector.find_first_of("\\/") == std::string_view::npos)
+        return EqualIgnoringCase(selector, LastComponent(executable));
+    if (selector.size() > executable.size())
+        return false;
+    const size_t offset = executable.size() - selector.size();
+    if (offset > 0 && !Separator(executable[offset - 1]))
+        return false;
+    for (size_t index = 0; index < selector.size(); ++index) {
+        if (FoldSeparator(selector[index]) != FoldSeparator(executable[offset + index]))
+            return false;
+    }
+    return true;
+}
+
+// ---- the settings' profiles --------------------------------------------------------------------------------
+
+// One [Profile.<name>] entry of the settings snapshot, as the page shows it: what the profile selects with, the command
+// it starts, the runtime's own injection decision and how many settings it overrides itself.
+struct ProfileEntry {
+    std::string name;
+    std::string launch;
+    std::string injection;
+    std::vector<std::string> selectors;
+    size_t overrides = 0;
+};
+
+struct ProfileView {
+    bool available = false;
+    std::vector<ProfileEntry> profiles;
+};
+
+// The snapshot's profile list, or `available` false when this runtime has no settings store (or answered a document this
+// build cannot read): the games are still listed then, and the page says profiles cannot be read.
+inline bool ReadProfiles(RuntimeFacade& runtime, ProfileView& out) {
+    out = ProfileView{};
+    const SettingsDocument document = runtime.SnapshotSettings();
+    if (!document.available)
+        return false;
+    JsonLimits limits;
+    limits.max_bytes = document.json.size() + 1;
+    limits.max_depth = 8;
+    limits.max_values = 1u << 20;
+    JsonValue root;
+    if (!ParseJson(document.json, root, limits).ok() || root.kind != JsonKind::Object)
+        return false;
+    const JsonValue* profiles = root.Member("profiles");
+    if (!profiles || profiles->kind != JsonKind::Array)
+        return false;
+    for (const JsonValue& item : profiles->items) {
+        if (item.kind != JsonKind::Object)
+            continue;
+        ProfileEntry entry;
+        if (!item.GetString("name", entry.name) || entry.name.empty())
+            continue;
+        item.GetString("launch", entry.launch);
+        item.GetString("injection", entry.injection);
+        if (const JsonValue* selectors = item.Member("selectors")) {
+            for (const JsonValue& value : selectors->items) {
+                if (value.kind == JsonKind::String && !value.text.empty())
+                    entry.selectors.push_back(value.text);
+            }
+        }
+        if (const JsonValue* overrides = item.Member("overrides"))
+            entry.overrides = overrides->members.size();
+        out.profiles.push_back(std::move(entry));
+    }
+    out.available = true;
+    return true;
+}
+
+// The profile a game belongs to, by the runtime's own selector rule, or null. Two profiles naming one process is a file
+// the loader also has to choose in, so the first in the file's order is the one a page shows.
+inline const ProfileEntry* ProfileFor(const ProfileView& view, std::string_view executable) {
+    for (const ProfileEntry& profile : view.profiles) {
+        for (const std::string& selector : profile.selectors) {
+            if (SelectorNamesExecutable(selector, executable))
+                return &profile;
+        }
+    }
+    return nullptr;
+}
+
+}  // namespace ce::frontend::webui::games_detail

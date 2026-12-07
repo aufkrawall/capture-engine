@@ -196,7 +196,8 @@ pass; one row proves an entry the page cannot describe is left out while the res
 checked against the parser the agent uses. None of these tests sleeps or starts a process.
 
 Not done in this unit, deliberately: no body for `thumbnail`, `probe_media` or `media_segment`. The launch body and
-its route are the section below; the two discovery bodies are the section after that, and no route reaches them yet.
+its route are the section below; the two discovery bodies are the section after that, and the Games page's routes are
+what ask them.
 
 ### The launch operation (slice 1C item 5)
 
@@ -305,7 +306,8 @@ the session's link, so the elevated branch performs a real launch end to end - t
 agent starts the program as the desk user, and the pid and canonical path travel back as the route's `200`.
 "Could not be started" answers appear only for a session whose start refused, and then the page reads that reason. An
 ordinary tray still never reaches the agent. No body yet for `thumbnail`, `probe_media` or `media_segment`, which
-answer `not_implemented_in_this_build`; `discover_games` has a body, but no route asks it.
+answer `not_implemented_in_this_build`; `discover_games` and `find_game_executable` are what the Games page asks, and
+`pick_folder` is the one op of the six file operations that a page (rather than a future row) calls.
 
 ## The installed-game scan (slice 1C, item 7)
 
@@ -401,6 +403,34 @@ code and staying cached, an empty cache answering generation 0 and total 0, the 
 `find_game_executable` over a `*-Win64-Shipping.exe` folder, a marker folder, a missing folder, a junction and an
 uninstaller-only folder - and every reply is re-encoded and decoded again through the codec.
 `tests/test_webui_agent_protocol.cpp` pins a full eight-entry/sixteen-string reply and refuses the ninth, and
-`tests/fuzz/corpus/webui_agent_protocol/discover_games_reply.bin` is a seed of that shape. Nothing was built, run or
-linted here; the owed gate is `python build.py --incremental --run-tests --skip-updates --concise` with these suites.
+`tests/fuzz/corpus/webui_agent_protocol/discover_games_reply.bin` is a seed of that shape.
 
+### What the Games page asks, and when
+
+The tray side of those two bodies is `frontend/webui/webui_games_routes.{h,cpp}` and `webui_games_add.cpp`: the page's
+four routes of `webui_games_api.h`, and the only traffic the agent sees besides the launch. Three of them ask it:
+
+- `GET /api/v1/games` asks `discover_games` for the cached scan - cursor 0, page size `kMaxGamePageEntries` (8, which is
+  what the frame's string bound allows) and **flags 0** on every page - and follows the cursor until the reply says no
+  more, so a library of two hundred games is twenty-five round trips and no file system access at all. A generation that
+  changed under the cursor (another request rescanned) makes the route drop what it collected and start the newer list at
+  its first page, one request later. One document carries at most 512 games (`games_api::kMaxGames`) and the route asks
+  at most `kMaxPages` pages; past that the document says `truncated` instead of pretending it has the whole machine.
+  Nothing in the reply is trusted: a page of the wrong shape, or a cursor that does not advance, is the route's own
+  sentence under `agent_failed` rather than a loop.
+- `POST /api/v1/games/rescan` asks the same op with **flags 1** on its first request and 0 on the pages after it, so the
+  machine is walked exactly once per press and the pages of that walk come from the cache it filled.
+- `POST /api/v1/games/choose` runs `pick_folder` with the first non-empty folder of `ce_settings_get_resolved_paths` as
+  its start folder - a start folder is admitted against the agent's roots, so a page cannot point the dialog anywhere by
+  asking - and then `find_game_executable` on the folder the person chose. An empty answer from the picker is the op's
+  documented "cancelled" and the route answers it as such; the ranking's refusal ("the install folder holds no
+  executable") is an answer about the folder the person picked, shown beside it, not an error.
+
+The link is `RuntimeFacade::Agent()`, read per call and never kept: the session drops it when it ends, and a null one is
+answered with the seam's own `NoAgentLink` sentence, so a session whose agent refused to start shows that reason on the
+page instead of a second copy of it. No op, field or string was added for this page - it consumes the rows exactly as
+the two wire sections above describe - and one thing it does *not* ask the agent for: the posture sentence. The record
+carries the marker's name, so the tray rebuilds the sentence from the same table and the same `SuggestSafety` the agent
+used (`frontend/agent/discovery_markers.h`), which keeps one wording for one fact. The cost worth knowing is the folder
+dialog: the route waits for it on the server's loop thread, so the page (and every other page of that session) is served
+nothing until the person answers - `llm-wiki/webui.md`, invariant 7.

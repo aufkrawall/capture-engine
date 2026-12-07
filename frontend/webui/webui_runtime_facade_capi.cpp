@@ -371,6 +371,8 @@ public:
         return ::ce::frontend::webui::LaunchTarget(launch_, command);
     }
     void SetAgentLink(agent::AgentLink* link) override { launch_.agent = link; }
+    // The one place the link is kept, so the routes that ask the agent themselves read the same pointer a launch does.
+    agent::AgentLink* Agent() override { return launch_.agent; }
 
     CommandResult OpenSettingsFile() override {
         // The tray's "Open config": a path this instance owns, opened through the desktop shell as the person at the

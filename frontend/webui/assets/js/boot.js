@@ -9,8 +9,8 @@
 // only then reads GET api/v1/prefs and corrects theme, sidebar width and the last page. A user who runs the
 // default "system" preference therefore never sees a wrong theme, and the shell is never painted unstyled.
 //
-// A page is either built by a module (`ce.home` for Home, `ce.settingsView` for the five settings pages the layout
-// covers) or it keeps an honest empty state: the plan's Games, Library and Benchmarks pages arrive with later
+// A page is either built by a module (`ce.home` for Home, `ce.games` for Games, `ce.settingsView` for the five settings
+// pages the layout covers) or it keeps an honest empty state: the plan's Library and Benchmarks pages arrive with later
 // slices, and saying so beats a row of controls that do nothing. The page's sections are tabs of its own, so the
 // address of a page is "#recording/replay" and a reload lands on the same tab.
 //
@@ -22,14 +22,11 @@
 
     const dom = ce.dom;
 
-    // Pages this build does not have yet say so and what to use instead (the web UI plan, section 13: games 1C, the
-    // overlay preview 1D, the library 2, benchmarks 3). `settingsFile` offers the settings file, which is where
-    // those settings live until their page exists.
+    // Pages this build does not have yet say so and what to use instead (the web UI plan, section 13: the library 2,
+    // benchmarks 3). Every other page is a module, and the shell says nothing about it.
     const PAGES = [
         { id: 'home', label: 'Home', icon: 'home' },
-        { id: 'games', label: 'Games', icon: 'games', settingsFile: true,
-          later: 'Game profiles cannot be edited here yet. Until they can, they are in CaptureEngine\'s ' +
-              'settings file.' },
+        { id: 'games', label: 'Games', icon: 'games' },
         { id: 'recording', label: 'Recording', icon: 'recording' },
         { id: 'audio', label: 'Audio', icon: 'audio' },
         { id: 'overlay', label: 'Overlay', icon: 'overlay' },
@@ -322,21 +319,6 @@
 
     function placeholder(page) {
         const body = [dom.el('p', { class: 'empty', text: page.later || 'This page is not built yet.' })];
-        if (page.settingsFile) {
-            const open = dom.el('button', {
-                class: 'button button--primary',
-                attrs: { type: 'button' },
-                text: 'Open settings file'
-            });
-            open.addEventListener('click', function () {
-                open.disabled = true;
-                ce.api.command('config/open', {}).then(function (result) {
-                    open.disabled = false;
-                    if (!result.ok) toast(result.message, 'error');
-                });
-            });
-            body.push(dom.el('div', { class: 'card__actions' }, [open]));
-        }
         const card = dom.el('article', { class: 'card' }, [
             dom.el('header', { class: 'card__head' }, [dom.el('h2', { class: 'card__title', text: page.label })]),
             dom.el('div', { class: 'card__body' }, body)
@@ -364,6 +346,8 @@
         markCurrent();
         if (page.id === 'home' && ce.home && typeof ce.home.mount === 'function') {
             mounted = ce.home.mount(els.content) || null;
+        } else if (page.id === 'games' && ce.games && typeof ce.games.mount === 'function') {
+            mounted = ce.games.mount(els.content) || null;
         } else if (settingsPage(page.id)) {
             mounted = ce.settingsView.mount(els.content, {
                 page: page.id,

@@ -54,9 +54,10 @@ void WebUiRouter::WriteError(HttpResponse& out, int status, std::string_view cod
     WriteJson(out, writer);
 }
 
-WebUiRouter::WebUiRouter(RuntimeFacade& runtime, const AssetBundle& assets, PreferencesStore& preferences)
+WebUiRouter::WebUiRouter(RuntimeFacade& runtime, const AssetBundle& assets, PreferencesStore& preferences,
+                         WebUiGamesRoutes::LogSink log)
     : runtime_(runtime), assets_(assets), preferences_(preferences), settings_(runtime), overlay_(runtime),
-      camera_(runtime), hotkey_(runtime) {}
+      camera_(runtime), hotkey_(runtime), games_(runtime, std::move(log)) {}
 
 std::string WebUiRouter::BuildStatusJson(int64_t now_ms, std::optional<uint64_t>* settings_revision) const {
     (void)now_ms;
@@ -285,6 +286,8 @@ RouteOutcome WebUiRouter::HandleApi(const HttpRequest& request, std::string_view
     if (camera_.Handle(request, path, out))
         return RouteOutcome::Handled;
     if (hotkey_.Handle(request, path, out))
+        return RouteOutcome::Handled;
+    if (games_.Handle(request, path, out))
         return RouteOutcome::Handled;
     WriteError(out, 404, "not_found", "This address does not exist.");
     return RouteOutcome::Handled;

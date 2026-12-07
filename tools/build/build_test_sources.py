@@ -116,6 +116,11 @@ FRONTEND_TEST_SOURCES = (
     # The page's event set (plan 5.6): the payload of each event and the plain-data translation the app's loop hands
     # over. Pure JSON and strings, so the payloads are golden-tested without a runtime or a socket.
     "frontend/webui/webui_events.cpp",
+    # The Games page's four routes (plan slice 1C item 8): the cached scan and its rescan, the folder choice that previews
+    # an add and the add that writes one profile through the facade's own apply. Over a fake facade and a fake AgentLink,
+    # so no process starts and no folder is read.
+    "frontend/webui/webui_games_add.cpp",
+    "frontend/webui/webui_games_routes.cpp",
     "frontend/webui/webui_health.cpp",
     # The hotkey capture routes (plan slice 1C item 8): two requests over the facade and the sentences each refusal
     # answers, tested without a socket.

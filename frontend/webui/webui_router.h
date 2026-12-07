@@ -16,6 +16,7 @@
 
 #include "frontend/webui/webui_asset_bundle.h"
 #include "frontend/webui/webui_camera_routes.h"
+#include "frontend/webui/webui_games_routes.h"
 #include "frontend/webui/webui_hotkey_routes.h"
 #include "frontend/webui/webui_http.h"
 #include "frontend/webui/webui_overlay_routes.h"
@@ -41,7 +42,11 @@ enum class RouteOutcome {
 
 class WebUiRouter {
 public:
-    WebUiRouter(RuntimeFacade& runtime, const AssetBundle& assets, PreferencesStore& preferences);
+    // `log` is the frontend's sink for the lines a route writes itself - the Games page's rescan, its add and its folded
+    // refusals - so a decision is logged where it is taken; the server passes its own sink and a test that does not read
+    // lines passes nothing.
+    WebUiRouter(RuntimeFacade& runtime, const AssetBundle& assets, PreferencesStore& preferences,
+                WebUiGamesRoutes::LogSink log = {});
 
     RouteOutcome Handle(const HttpRequest& request, const RouteContext& context, HttpResponse& out);
 
@@ -73,6 +78,9 @@ private:
     WebUiCameraRoutes camera_;
     // The two /api/v1/hotkey/capture routes (webui_hotkey_api.h): the runtime's own capture behind a hotkey row.
     WebUiHotkeyRoutes hotkey_;
+    // The four /api/v1/games routes (webui_games_api.h): the installed-game scan, the rescan, the folder choice and the
+    // profile an add writes through the settings editor's own path.
+    WebUiGamesRoutes games_;
 };
 
 }  // namespace ce::frontend::webui

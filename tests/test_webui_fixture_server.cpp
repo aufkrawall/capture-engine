@@ -25,12 +25,16 @@
 //   camera                                     "OK camera <renders> <width> <height> <device>": what the Recording
 //                                              page's Face camera tab asked the camera route for, so a test can count
 //                                              the requests a settled pane makes and read what it named
+//   change                                     "OK change <profile> <count> <key>=<value>;...": the change set the last
+//                                              apply carried, which is how a step pins what Add game wrote
 //   token                                      a fresh bootstrap link
 //   stop                                       closes the server the way CaptureEngine's exit does
 // End of input ends the test.
 #include "frontend/webui/webui_server.h"
 
 #include "common/config/config_defaults.h"
+#include "frontend/agent/agent_link.h"
+#include "frontend/agent/discovery_markers.h"
 #include "frontend/webui/webui_json.h"
 #include "include/cengine/cengine.h"
 #include "tests/webui_fakes.h"
@@ -85,6 +89,7 @@ using ce::frontend::webui::WebUiServer;
 class ScriptedRuntime final : public RuntimeFacade {
 public:
     ScriptedRuntime() {
+        ScriptGames();
         status_.runtime_state = CE_RUNTIME_READY;
         status_.output_folder = "Videos";
         // The first-run wizard's platform step reads the elevation service and the CPU sensor driver out of this
@@ -126,9 +131,11 @@ public:
         last_launch_.assign(command);
         return CommandResult{CommandOutcome::Accepted, ++request_, ""};
     }
-    // The fixture never launches through an agent: it records the command and answers accepted, so the link is not part of
-    // its state. Present so the interface is complete.
+    // The launch route records the command; the Games routes read the agent itself below.
     void SetAgentLink(ce::frontend::agent::AgentLink*) override {}
+    // The one desktop-user agent the fixture runs: a FakeAgent with the two discovery ops and the folder picker scripted, so
+    // a browser step drives the whole Games page without a dialog, a real game or a walked folder.
+    ce::frontend::agent::AgentLink* Agent() override { return &agent_; }
 
     CommandResult OpenSettingsFile() override {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -199,9 +206,12 @@ public:
         (void)ini;
         return SettingsDocument{};
     }
+    // The folders the settings resolve. The Games page's folder picker starts in the first of them - a start folder has to
+    // be one the agent admits against its roots - so a fixture without them could not open the dialog at all.
     bool ResolveSettingsPaths(SettingsPaths& out) override {
-        (void)out;
-        return false;
+        std::lock_guard<std::mutex> lock(mutex_);
+        out = paths_;
+        return true;
     }
     // Only the marker is recorded: it is the one key a browser step proves reached the settings, and a scripted
     // runtime that silently kept a typed path would be answering a question no step asks.
@@ -222,6 +232,12 @@ public:
             result.revision = revision_;
             return result;
         }
+        // What the change set carried, before anything is kept: the Games page's add is the one caller a browser step
+        // reads this for, and a refused apply still says what it tried to write.
+        last_change_profile_ = change.profile;
+        last_change_entries_.clear();
+        for (const SettingEdit& edit : change.values)
+            last_change_entries_.push_back(edit.key + "=" + edit.value);
         for (const SettingEdit& edit : change.values) {
             if (edit.key == "UI.first_run_done")
                 first_run_done_ = edit.value == "true" || edit.value == "1";
@@ -347,6 +363,19 @@ public:
         return std::to_string(preview_renders_) + " " + std::to_string(preview_sample_) + " " +
                std::to_string(preview_draft_entries_) + " " + preview_draft_;
     }
+    // The last change set an apply carried: `<profile> <count> <key>=<value>;...`, the one document a browser step reads
+    // to pin exactly what Add game wrote. No `;` ever appears in the scripted values, so the pairs stay unambiguous.
+    std::string change_report() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        std::string report = last_change_profile_ + " " + std::to_string(last_change_entries_.size()) + " ";
+        for (size_t index = 0; index < last_change_entries_.size(); ++index) {
+            if (index != 0)
+                report += ";";
+            report += last_change_entries_[index];
+        }
+        return report;
+    }
+
     // What the page asked the camera route for: `<renders> <width> <height> <device>`. The device is one word in this
     // fixture, which is what keeps the report line's word count stable for the test that reads it.
     std::string camera_report() {
@@ -389,6 +418,48 @@ public:
             target_.injected = true;
             target_.overlay_visible = true;
         }
+    }
+
+    // The scripted desktop-user agent: what the installed-game scan answers, the folder the picker returns and the
+    // executable the ranking names in it. Two games are what the Games page lists, one of them carrying an anti-cheat
+    // marker so the page has a posture to show, and the picked folder is one of them so Add game's preview and its change
+    // set describe the same game. Nothing here reads a folder or starts a process: the two bodies' answers are written out,
+    // which is what makes the whole Add game flow reachable from a browser.
+    void ScriptGames() {
+        agent_.Answer(ce::frontend::agent::AgentOp::DiscoverGames, [](const ce::frontend::agent::AgentFrame& request) {
+            ce::frontend::agent::AgentFrame reply;
+            reply.status = ce::frontend::agent::AgentStatus::Ok;
+            const int64_t cursor = request.fields.empty() ? 0 : request.fields[0];
+            if (cursor != 0) {
+                // One page: the second request ends the list, as the agent's cache answers a cursor past it.
+                reply.fields = {0, 0, 0, 0, 2, 1};
+                return reply;
+            }
+            reply.fields = {0, 2, 0, 0, 2, 1};
+            reply.strings = {"C:\\Games\\Scripted Game\\game.exe|game.exe|steam|safe|EasyAntiCheat.exe", "Scripted Game",
+                             "C:\\Games\\Other Game\\other.exe|other.exe|gog|none|", "Other Game"};
+            return reply;
+        });
+        agent_.Answer(ce::frontend::agent::AgentOp::PickFolder, [](const ce::frontend::agent::AgentFrame& request) {
+            (void)request;
+            ce::frontend::agent::AgentFrame reply;
+            reply.status = ce::frontend::agent::AgentStatus::Ok;
+            reply.strings = {"C:\\Games\\Scripted Game"};
+            return reply;
+        });
+        agent_.Answer(ce::frontend::agent::AgentOp::FindGameExecutable,
+                      [](const ce::frontend::agent::AgentFrame& request) {
+                          (void)request;
+                          ce::frontend::agent::AgentFrame reply;
+                          reply.status = ce::frontend::agent::AgentStatus::Ok;
+                          // Rule 1 = the launcher's manifest named it; safety 1 = the walk met a marker, which is what
+                          // makes Add game write the conservative capture route.
+                          reply.fields = {1, static_cast<int64_t>(ce::frontend::agent::SafetySuggestion::Safe)};
+                          reply.strings = {"C:\\Games\\Scripted Game\\game.exe", "game.exe", "EasyAntiCheat.exe",
+                                           "EasyAntiCheat.exe is Easy Anti-Cheat's own file in this game's folder, so a "
+                                           "profile that never loads CaptureEngine into the game is suggested."};
+                          return reply;
+                      });
     }
 
     // A screenshot the runtime took: the event the app's own loop would hand over, so the browser test drives the whole
@@ -438,6 +509,19 @@ private:
     uint32_t camera_width_ = 0;
     uint32_t camera_height_ = 0;
     std::string camera_device_;
+    // The last change set an apply carried, for the `change` command (the browser test's Games step).
+    std::string last_change_profile_;
+    std::vector<std::string> last_change_entries_;
+    // The folders a picker may start in, and the scripted agent: two games, a picked folder and the executable the ranking
+    // names in it.
+    SettingsPaths paths_ = [] {
+        SettingsPaths paths;
+        paths.output_dir = "C:\\Users\\Public\\Videos";
+        paths.replay_dir = "C:\\Users\\Public\\Videos";
+        paths.screenshot_dir = "C:\\Users\\Public\\Pictures";
+        return paths;
+    }();
+    ce::frontend::agent::FakeAgent agent_;
     // The hotkey capture seam: one capture at a time, the runtime's own busy sentence, and a cancel that says whether
     // one was running. The fixture names no chord - the browser step drives the row with a scripted event elsewhere -
     // so this answers the two routes and nothing more.
@@ -568,6 +652,11 @@ TEST(WebUiFixtureServer, Serve) {
             // "<renders> <width> <height> <device>": what the Face camera tab asked the camera route for, so a test can
             // count the requests a settled page makes and read the device and the two edges it named.
             Say("OK camera " + runtime.camera_report());
+            continue;
+        } else if (command == "change") {
+            // The change set the last apply carried, so a step pins exactly what Add game wrote - and a refused apply says
+            // what it tried to write.
+            Say("OK change " + runtime.change_report());
             continue;
         } else if (command == "token") {
             Say("READY url=" + server.BootstrapUrl(server.IssueBootstrapToken(WebUiNowMs())));

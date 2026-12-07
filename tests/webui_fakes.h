@@ -18,6 +18,7 @@
 #include <utility>
 #include <vector>
 
+#include "frontend/agent/agent_link.h"
 #include "frontend/webui/webui_runtime_facade.h"
 #include "frontend/webui/webui_transport.h"
 
@@ -182,9 +183,12 @@ public:
         last_launch.assign(command);
         return launch_result;
     }
-    // This fake never launches through the agent: it records the call and answers what the test scripts, so the link
-    // is not part of its state. Present so the interface is complete.
-    void SetAgentLink(ce::frontend::agent::AgentLink*) override {}
+    // This fake never launches through the agent: it records the call and answers what the test scripts. Setting the link
+    // here is what makes `Agent()` answer, which is the seam the Games routes ask for their own two discovery ops.
+    void SetAgentLink(ce::frontend::agent::AgentLink* link) override { agent = link; }
+    // The session's one agent as a route reads it. A test sets `agent` to a scripted `agent::FakeAgent`; the default null is
+    // "no agent is running", which is what a runtime without one says.
+    ce::frontend::agent::AgentLink* Agent() override { return agent; }
     CommandResult OpenSettingsFile() override {
         ++settings_file_opens;
         return open_settings_result;
@@ -261,6 +265,8 @@ public:
     TargetSnapshot target;
     bool has_target = false;
     bool alive = true;
+    // The desktop-user agent the Games routes ask, or null for "no agent is running" (tests/webui_fakes.h).
+    ce::frontend::agent::AgentLink* agent = nullptr;
     // What the app's event loop queued for the page, in the order it queued it (webui_events.h).
     std::vector<RuntimeEvent> runtime_events;
     CommandResult start_mode_result{CommandOutcome::Accepted, 11, ""};

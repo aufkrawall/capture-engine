@@ -17,11 +17,12 @@ Browser tab --HTTP/1.1 + SSE, 127.0.0.1:<ephemeral>--> captureengine.exe (tray p
                                                                                           (desktop user, medium IL)
 ```
 
-The agent row exists as the skeleton of Slice 1C (see "The desktop-user agent" below): the process, the frame
-codec, the pipe, the lifetime rules and the dispatcher are in the tree, and every user-path op still answers
-`not_implemented_in_this_build`, so no route asks it for anything yet. Until an op gets its body, the only file the
-UI touches is `%LOCALAPPDATA%\CaptureEngine\webui_prefs.json`, written by the server process itself for a
-user-facing view preference, which is not a user-path action in the sense of invariant 4.
+The agent row exists (see "The desktop-user agent" below): the process, the frame codec, the pipe, the lifetime rules,
+the dispatcher and nine op bodies are in the tree, and three of them - `discover_games`, `find_game_executable` and
+`pick_folder` - are what the Games page asks for. `thumbnail`, `probe_media` and `media_segment` still answer
+`not_implemented_in_this_build`, so no route asks those. The only file the UI touches without the agent is
+`%LOCALAPPDATA%\CaptureEngine\webui_prefs.json`, written by the server process itself for a user-facing view preference,
+which is not a user-path action in the sense of invariant 4.
 
 ## Sources
 
@@ -40,6 +41,9 @@ user-facing view preference, which is not a user-path action in the sense of inv
 | `frontend/webui/webui_router.cpp` | `/api/v1/session`, `status`, `target`, `prefs`, `commands/*`, the six settings paths, the index document and asset lookup |
 | `frontend/webui/webui_ini_names.{h,cpp}` | the INI-name rules the settings routes and the Games page share: `NamesEqual`/`NameStartsWith`/`ContainsName` (the loader's trimmed, case-insensitive ordinal comparison, written out because a frontend unit includes no `common/` header), `IsWritableName`/`IsWritableValue`, and the profile name a page makes out of typed text - `ProfileNameFromText` keeps only the bytes a section header can hold, collapses blanks, trims and cuts to `kMaxProfileNameBytes` = 248 without ending half a UTF-8 sequence, and `UniqueProfileName` appends ` 2`, ` 3`, ... to the first number no existing name equals. Pure; `tests/test_webui_ini_names.cpp` pins every rule |
 | `frontend/webui/webui_settings_routes.cpp` | the six settings routes of `webui_settings_api.h` (schema, snapshot, draft, apply, import preview, paths), every address checked against the rules of `webui_ini_names`, tested without a socket |
+| `frontend/webui/webui_games_api.h` | the Games page's wire contract: `GET api/v1/games` (the cached installed-game scan with the settings' profiles), `POST .../rescan` (the one request that walks), `POST .../choose` (the agent's folder picker, then the ranking), `POST .../add` (one profile through the settings editor's own apply), the document each answers and one status per agent answer |
+| `frontend/webui/webui_games_routes.{h,cpp}`, `webui_games_add.cpp`, `webui_games_internal.h` | the four Games routes over the facade and the session's `AgentLink`: the dispatch, the cache-only listing and the rescan in the first unit, the folder choice and the add in the second, and the agent-answer mapping, the profile view and the selector join both share in the internal header. No runtime call on a listing beyond the settings snapshot, no walk on a read, no second way to the settings file |
+| `frontend/webui/assets/js/games.js` | the Games page module: the profile list (selectors, the command it starts, the runtime's injection decision, how many settings it overrides), the installed-game list with the scan's own posture sentence, the Add game form, and the two profile actions (launch through `commands/target/launch`, edit through the settings editor's scope) |
 | `frontend/webui/webui_overlay_routes.cpp` | the one overlay route of `webui_overlay_api.h`: `GET /api/v1/overlay/preview?sample=N` answers the runtime's straight-alpha BGRA canvas with `X-CE-Width`/`X-CE-Height`, repacked to `width * 4` rows so a page never sees a stride. It is the one route that is not a snapshot: it rasterizes the overlay on the loop thread, one font atlas and one canvas per request. `width`/`height` default to 1280x720 and are accepted up to 4096 per edge, so the largest legal request - `?sample=0&width=4096&height=4096` - holds three 64 MiB allocations at once: the renderer's own canvas, the facade's pixel buffer and the route's repacked body. The Overlay page's pane asks for 960x540 (about 2 MiB) and coalesces to one request per 120 ms. The draft travels in the query string, so the 8 KiB request line bounds it and the route needs no limit of its own |
 | `frontend/webui/webui_camera_routes.cpp` | the one camera route of `webui_camera_api.h`: `GET /api/v1/camera/preview?device=<name|id>[&width][&height]` answers one frame of the camera the Face camera tab names, as the same straight-alpha BGRA body, the same `width * 4` repacked rows and the same `X-CE-Width`/`X-CE-Height` headers as the overlay route, with one status per C API answer: 404 for a camera that is not connected, 409 while a recording or the replay buffer owns it, 503 when the runtime has no camera preview at all, and 400 for an edge outside the contract or a device longer than the ABI's 255-byte id. The device is optional: an absent, empty or `default` one (`default` is the row's schema default) is the camera the settings name and reaches the ABI as `""`, so a fresh install asks for its configured camera and no camera list is read for it; any other text is resolved against `ce_enumerate_cameras` - the row's Windows friendly name or its symbolic id, matched case-insensitively, exactly as `mediaengine/video/face_camera_capture.cpp` matches both for a recording - and the `id` of the row it matches is what `ce_camera_preview_frame` receives. Text that matches no row travels on as an id, so the runtime answers it and the 404 sentence ("No camera with that name is connected") is true of a text nothing answered to. `width`/`height` are what the page would like (defaults 1280x720, 16..4096): the ABI takes no size, so the answer's headers are the size the pane must use. Nothing persists: no settings edit is opened for a frame |
 | `frontend/webui/webui_runtime_facade_capi.cpp` | the production facade: status and target readings as optionals, the settings documents and the apply answer, the overlay preview - which opens the page's draft as an open C API edit (`ce_settings_begin`/`ce_settings_set`), passes it to `ce_overlay_render_preview`, sizes the buffer from that call's NULL-buffer answer and discards the edit, so a preview never writes a setting - and the camera frame, the same two-call buffer query over `ce_camera_preview_frame`, whose answer is checked against the capacity it filled before it becomes a picture. Behind the frame sits the `ce_enumerate_cameras` read (the same two-call count-then-fill contract) that the route resolves the Camera row's text against. It links into `unit_tests.exe` so the apply answer, the preview and the camera's state mapping are tested over a ready runtime |
@@ -81,8 +85,11 @@ user-facing view preference, which is not a user-path action in the sense of inv
    every route is unit tested against an in-memory fake and the production adapter
    (`webui_runtime_facade_capi.cpp`) is a thin translation.
 3. **No privilege escalation.** Reads, writes, deletes, thumbnails, media parsing and launches of user-chosen
-   paths belong in the desktop-user agent (Slice 1C). Until it exists, no such action is offered: the page can
-   only issue the runtime's own commands. The prefs file is written by the server itself.
+   paths belong in the desktop-user agent (Slice 1C), and every route that offers one asks it: the launch route hands an
+   elevated tray's command to it, and the Games page's listing, rescan and folder choice are its `discover_games`,
+   `find_game_executable` and `pick_folder`. A route reads the session's link per call (`RuntimeFacade::Agent()`) and
+   never keeps it, so the pointer the session drops at its end cannot be reached again. The prefs file is written by the
+   server itself.
 4. **No video encoding.** The UI path never invokes an encoder.
 5. **XSS.** DOM text only through `textContent`; `innerHTML`, `outerHTML`, `insertAdjacentHTML`,
    `document.write`, `eval`, `new Function`, inline handlers and `javascript:` URLs are forbidden and linted by
@@ -90,7 +97,7 @@ user-facing view preference, which is not a user-path action in the sense of inv
    orphan assets.
 6. **Autostart compatibility.** `--autostart` keeps its exact spelling and never opens the page.
 7. **No capture impact.** Server threads run below normal priority, SSE status is coalesced to 4 Hz, and every
-   route but two is a snapshot read or a non-blocking command. The first exception is `GET
+   route but the ones named below is a snapshot read or a non-blocking command. The first exception is `GET
    /api/v1/overlay/preview`, which rasterizes the overlay on the loop thread: it is a read (nothing is written,
    no encoder or hook is touched) but it is work, so it costs one font atlas and one canvas-sized raster per
    request and delays other requests that arrive meanwhile. Its bounds are the route's own: at most 4096 pixels
@@ -104,7 +111,15 @@ user-facing view preference, which is not a user-path action in the sense of inv
    refused above it, and so is a frame a device reports wider or taller than it, before the adapter allocates
    anything - so the 64 MiB figure is a ceiling this build enforces rather than one it hopes the hardware meets;
    the pane asks 640x360 and makes one request per settled Camera row or Refresh press,
-   never on a timer.
+   never on a timer. The two Games requests that are not a settings read are the third kind, and their cost is a pipe
+   round trip rather than a capture: `GET /api/v1/games` asks the agent for the scan it already cached (one page per
+   eight games, so a library of two hundred costs twenty-five small frames and no file system access at all - a read never
+   walks), and `POST /api/v1/games/rescan` is the one request that does walk, inside the agent and inside its own budget
+   (512 files, 1024 directories, 32768 entries, three levels, 5000 ms), so the worst case is bounded work in another
+   process while the loop thread waits for one answer. The exception worth naming is `POST /api/v1/games/choose`: it opens
+   the agent's folder dialog and therefore blocks the loop thread for as long as a person takes to answer, so no other
+   request and no status frame is served meanwhile. That is a modal action a person starts and ends, it changes no
+   setting, starts nothing and occupies no capture, encode or hook thread; it is documented here rather than hidden.
 
 ## Launch matrix
 
@@ -161,7 +176,7 @@ The eight events of plan 5.6, and the payload of each, are `frontend/webui/webui
 | `screenshot` | `{"ok":bool,"file":"shot.png","count":N,"message":".."}` - a taken or failed screenshot, `count` being the files one capture wrote |
 | `hotkey` | `{"combo":"CTRL+SHIFT+F10"}` - the runtime's config text for the captured chord, `""` when the capture was canceled or timed out. The page holds it (`ce.shell.hotkey()`) for the capture unit; no row shows it yet |
 | `toast` | `{"text":"..","kind":"info\|error"}` - a sentence for the page. **Nothing in the product publishes one today**: the controller's own `PublishToast` had no caller and was removed, and the tray's saved/failed replay and repaired recording travel as `replay` and `recording`, which the page words itself, so one fact is one notification. The name stays in `webui_events.h` and in the page's list because the browser fixture (`toast <text>` in `tests/test_webui_fixture_server.cpp`) and `tests/test_webui_server.cpp` publish through `WebUiServer::PublishEvent`, which is what keeps the channel covered |
-| `agent` | reserved, and no publisher: `AgentHost` exposes `running()` and the error of a refused `Start`, not a state a page could show, and no route asks the seam yet. The name is in `webui_events.h` and in the page's list so the two cannot drift; nothing sends it |
+| `agent` | reserved, and no publisher: `AgentHost` exposes `running()` and the error of a refused `Start`, not a state a page could show. Three routes now ask the seam (the launch route and the Games page's scan and folder picker) and every one of them answers in the document it asked for, so a state a page has to keep in step is still not what this channel is for. The name is in `webui_events.h` and in the page's list so the two cannot drift; nothing sends it |
 
 `recording`, `replay`, `screenshot` and `hotkey` come from the runtime's events. The C API's event queue has one
 consumer - the app's event loop, `frontend/app/frontend_main.cpp` - so that loop offers every event it takes to
@@ -224,6 +239,7 @@ agent has grown past what one page can carry, and the sections below are the ser
 | `[WebUI.SSE]` | client connected/disconnected with counts, `dropped a client that stopped reading`, `event queue full: N events dropped in total`, `settings revision <a> -> <b> (announced, <n> connected)` when the status sample showed a revision the pages had not been told about, and while a page is connected `last 60 s: N status frames, M unchanged samples skipped, E events, P pings, D clients dropped; C connected` (the remainder `at close`) |
 | `[WebUI.Agent]` | tray side: `started pid <n> on <pipe>`, `refused a connection: <reason> (client pid <n>)`, `the agent exited with code <n> (<name>)`, `restarting the agent failed: <why>`, and per op `<op>/<status>` when a reply is not Ok and `op <op> failed: <why>` when the call itself broke, each folded to one line per op and status and re-logged at most once a minute with `(+N unchanged)` (ChangeGate). The agent's own lines go to the debugger (`[WebUI.Agent]`, `[WebUI.Agent:warn]`, `[WebUI.Agent:error]`) because that process has no runtime log |
 | `[WebUI.Discovery]` | `scan: N games from M launchers in T ms (F files, D directories, E entries)`, one line per launcher `steam: found 3, skipped 2 (1 metadata refused, 1 no executable), 12 ms` with `, stopped` on a launcher a bound cut short, and `, stopped: <reason>` on the summary (`stopped`, `time budget`, `file budget`, `directory budget`, `entry budget`), plus `page: N left out (a name or a record the wire cannot carry)` once per derivation a page was built from. The lines carry counts and reasons, never a path, and go through the agent's own log sink |
+| `[WebUI.Games]` | the Games page's own decisions, on the server's sink: `rescan: N games, generation G` (one line per press), `added a profile (N settings)` (one line per add), `choose: cancelled` / `choose: no executable in the chosen folder` / `choose: a folder was ranked` (one per press), and `refused: <reason>` for every refusal, folded to one line per reason and minute with `(+N unchanged)`. No line carries a path, a profile name or a game name - the person already knows what they picked |
 | `[Hotkey]` | Slice 1C: capture begin/end/timeout |
 
 Tokens, cookies, CSRF values and full links with a token never reach a log line.
@@ -284,22 +300,39 @@ Tokens, cookies, CSRF values and full links with a token never reach a log line.
   have their own words: "A recording is using the camera" (409) while a recording or the replay buffer holds the
   device, and "No camera with that name is connected" (404) for a Camera row whose name or id matches no camera in
   the runtime's list.
+- **The Games page lists no game.** Read the sentence above the list: "Installed games have not been looked for yet." is
+  a session that never scanned (press Find installed games), "Looking for installed games stopped early (...)" is a pass
+  the scan's own budget ended - the list is what it found before stopping, and pressing again tries again - and "The
+  desktop-user agent is not running." is a session whose agent refused to start (grep `[WebUI.Agent]`), with the profile
+  list still readable and the form still adding a game by its program path. A page with no sentence and no game is a
+  machine whose stores name no game: the scan's `[WebUI.Discovery]` lines say what each launcher skipped and why.
+- **Add game says a profile already names the game.** The route joins the scan to the snapshot by the runtime's selector
+  rule, so a game that is set up is not added twice; the sentence names that profile. Deleting a profile is still a
+  settings-file edit, because the editor has no "remove profile" action.
+- **Add game answers 409.** The settings moved under the page (another tab, the file, an API client). The page reloads
+  the list and says so; press Add game again. The revision it sends is the editor's own, so this is the question the
+  settings editor asks.
+- **Choose a folder leaves the page waiting.** That request opens the agent's folder dialog, and the server's loop thread
+  serves nothing else until the person picks a folder or closes the dialog: the footer's status stands still, no status
+  frame is sent meanwhile, and the `EventSource` reconnects on its own if the wait outlasts the browser's patience.
+  Nothing is captured differently - the route touches no capture, encode or hook thread.
+- **A posture sentence names INI keys.** That is the scan's own wording (`SuggestSafety` in
+  `frontend/agent/discovery_markers.cpp`) naming the two settings it suggests; the page shows the scan's words rather
+  than restating them, and the INI-key rule of the copy style does not apply to a sentence another unit wrote.
 
 ## The settings pages (slice 1B, page half)
 
-Home and the five settings pages work; Games, Library and Benchmarks keep an honest empty state and, where their
-settings live in the settings file, an "Open settings file" button (`config/open`, the tray's "Open config" through
-`OpenForDesktopUser`).
+Home, the five settings pages and Games work; Library and Benchmarks keep an honest empty state.
 
-No page shows a profile property today: the scope selector names the profiles the snapshot reports, and every row a
-page edits is an overridable key. A profile's own keys (`process`, `window_title`, `window_match`, `launch`) therefore
-reach a person through the settings file until the Games page exists; the snapshot already carries them, `launch` as
-each profile's command line (`profiles[].launch`), so that page needs no new endpoint. The profile that "Add game"
-creates is named by `ini_names::UniqueProfileName` (`frontend/webui/webui_ini_names.h`): what a person typed is
-filtered to the bytes a section header can hold, its blanks collapse and trim, and the first number no existing
-profile name equals is appended. The section itself needs no new store capability - one commit appends
-`[Profile.<name>]` with its `process` and `launch` keys and leaves every other byte of the file as it was
-(`tests/test_settings_store.cpp`, `CommitCreatesAMissingProfileSectionAndItsKeysReadBack`).
+The Games page is the one page that shows a profile property (`## The Games page` below): the scope selector still names
+the profiles the snapshot reports and every row a settings page edits is an overridable key, while a profile's own keys
+(`process`, `window_title`, `window_match`, `launch`) reach a person through the Games page's profile list. The snapshot
+already carried them (`profiles[]`: name, selectors, `launch`, `injection`, overrides), so that page needed no new store
+endpoint - and the profile "Add game" creates is named by `ini_names::UniqueProfileName`
+(`frontend/webui/webui_ini_names.h`): what a person typed is filtered to the bytes a section header can hold, its blanks
+collapse and trim, and the first number no existing profile name equals is appended. The section itself needed no new
+store capability - one commit appends `[Profile.<name>]` with its `process` and `launch` keys and leaves every other byte
+of the file as it was (`tests/test_settings_store.cpp`, `CommitCreatesAMissingProfileSectionAndItsKeysReadBack`).
 
 - `frontend/webui/assets/layout/settings_layout.json` is the placement half of the settings UI: pages -> tabs ->
   cards -> rows, plus a `hidden` array naming the keys the pages deliberately do not show and why. A row carries the
@@ -389,6 +422,62 @@ profile name equals is appended. The section itself needs no new store capabilit
   pins the two panes as layout cards: the Overlay page's `overlay_preview` and the Face camera tab's `camera_preview`
   name no row, and the tab that carries a pane keeps every card it had.
 
+## The Games page (slice 1C, item 8)
+
+`js/games.js` is the page module `js/boot.js` mounts for Games (the placeholder it used to show is gone), and
+`webui_games_api.h` is the contract it speaks: four paths, one document shape and one status per agent answer. The page
+has two lists and one form:
+
+- **Game profiles** - what the settings hold, in the file's order: the profile's name, the selectors it matches with, the
+  command its `launch=` line names, the runtime's own injection decision (`safe` = nothing is loaded into the game,
+  `injected` = CaptureEngine's DLL loads in) and how many settings it overrides itself. A profile with no selector says
+  so. Every row carries two actions: **Launch** posts that profile's own `launch` text to `commands/target/launch` (the
+  route that already decides whether the runtime or the agent starts it) and is disabled when the line is empty, and
+  **Edit** switches the settings editor's scope to the profile and opens the Recording page, where the scope switcher
+  edits its overrides. No row is editable here: the plan's Games row has no settings on this page.
+- **Installed games** - the cached scan: the display name, the launcher, the executable, the selector a profile's
+  `process=` line would take, the anti-cheat posture and the sentence the scan words for the marker it met. A game the
+  walk found no marker in says exactly that, which is not a claim that the game is unprotected (`discovery_markers.h`).
+  A game a profile already names shows that profile's name instead of an Add button, because the route joins the scan to
+  the snapshot by the runtime's own selector rule (written out in `webui_games_internal.h`, ASCII fold): two profiles
+  naming one process show the first, and a path-shaped selector matches on a component boundary.
+- **Add a game** - the program, the profile name and the ways to fill them. **Choose a folder** asks the agent for its
+  folder picker and ranks the folder it answers (`find_game_executable`), so the form ends up holding the program the
+  ranking chose, the profile name the route suggested and the posture the ranking reported - before anybody commits.
+  The commit is **Add game**, one `POST api/v1/games/add` carrying the revision the settings editor holds. A row of the
+  installed list fills the same form, so the preview and the commit are one step for both ways of starting.
+- The four empty states are each a sentence the route writes: nothing has been looked for yet (`never_scanned`), a pass
+  the scan's own budget stopped (`stopped`, and the sentence names it), the agent not running (`no_agent`, with the form
+  still adding a game by its program path), and a runtime without a settings store (`profilesAvailable` false, while the
+  games still list).
+
+What an add writes, and why exactly that: `[Profile.<name>]` with `process` = the executable's own file name (the form
+the loader matches a target by), `launch` = the executable as one quoted program, and - when the preview carried the
+scan's `safe` suggestion - `video_capture=wgc` and `dll_injection=never`, the conservative route the marker table
+documents. The name is `ini_names::UniqueProfileName` over the profiles that exist, so a taken name becomes "name 2"
+instead of a refusal, and the answer carries the name that was written. The change set goes to
+`RuntimeFacade::ApplySettings`, which is the runtime's own `ce_settings_begin/set/commit` - the editor's write path - so
+no new code can write the settings file, the commit validates the change as an API client's does, and an add over a file
+that moved is the editor's own 409. A game a profile already names is refused with that profile's name rather than added
+twice, and a program path carrying a quotation mark is refused before the request, because the `launch` line quotes it.
+
+The state this page keeps is the editor's: after an add it reloads the settings store when the editor holds no draft (the
+revision moved, so a later apply must not answer a conflict nobody caused), and a `settings` event re-reads the list
+because a profile may have appeared or gone in another tab. The listing never walks: a page load asks for the scan the
+agent already cached, so a redraw of a stopped pass answers the stopped result instead of starting it again
+(`discovery_scan.h`).
+
+Tests: `tests/test_webui_games_routes.cpp` pins the document (the six game fields, the posture sentence, the join, the
+profile fields), that a listing asks for the cache with flags 0 and never walks, that a rescan carries the walk flag on
+its first request only, the four states with their sentences, the agent's three answers (no agent, not implemented,
+refused) with their statuses and the session's own reason, the choice's cancel / no-executable / success answers, the
+exact change set an add writes (two settings without the suggestion, four with it), the refusal rows, the taken name, the
+already-added game, the conflict, the method table and the router wiring - plus two assumptions the page rests on: no
+anti-cheat marker name is in both halves of the table, and the shipped `index.html` loads `js/games.js` while `js/boot.js`
+mounts `ce.games` and no longer carries the placeholder sentence. `tools/tests/test_webui_e2e.py` drives the whole flow in
+a browser over the fixture's scripted agent: the two scripted games and their postures, Choose a folder filling the form,
+Add game reaching the fixture with exactly that change set, and the toast naming the profile that was written.
+
 ## The first-run wizard (slice 1C, item 8)
 
 `js/wizard.js` is a page module, not a layout page and not a card source: it opens a modal `<dialog>` over whatever page
@@ -445,28 +534,32 @@ names no settings-file key in the review, and still tells the person why; and a 
 
 ## Not implemented yet (handoff, 2026-12-06)
 
-Slices 1A, 1B and 1D exist: Home, the Recording, Audio, Overlay, Enhancements and Settings pages as real editors over the
-runtime's schema, the overlay core moved out of `hook/`, and its preview served by `GET /api/v1/overlay/preview` and
-painted beside the rows from the values a user has edited but not applied.
+Slices 1A, 1B, 1C's agent, the Games page and 1D exist: Home, the Games, Recording, Audio, Overlay, Enhancements and
+Settings pages as real editors or lists over the runtime's schema, the overlay core moved out of `hook/`, and its preview
+served by `GET /api/v1/overlay/preview` and painted beside the rows from the values a user has edited but not applied.
 
 1C is the desktop-user agent. Nine of its ops have bodies: `open_for_read` (the tray duplicates the handle, so the read is
 the desk user's), `list_folder`, `rename`, `recycle`, `reveal` and `pick_folder` - admitted against the roots the tray
 passes on the launch line, each refusal one sentence - plus `launch` (admitted by shape, see "The launch operation"),
 `discover_games` and `find_game_executable`. `thumbnail`, `probe_media` and `media_segment` still answer
 `not_implemented_in_this_build`. The agent starts with the first page session and ends with it ("When the tray starts
-it"), so an elevated tray performs a launch end to end; no route asks the two discovery bodies yet.
+it"), so an elevated tray performs a launch end to end.
 
-One route asks the seam: `POST /api/v1/commands/target/launch`, through `webui_launch.{h,cpp}`, with the resolved
-profile command and the tray's own integrity deciding whether the runtime or the agent performs it. The tray starts the
-agent now - `webui_agent_session.{h,cpp}` over `AgentHost`, with the roots from `ce_settings_get_resolved_paths`,
-started with the first page session and stopped with it (plan section 8, "Start" and "Lifetime"; see "When the tray starts
-it" above) - so an elevated launch reaches a real agent end to end, and a session whose start refused answers `501` with
-that reason instead of the seam's "not running".
+Four routes ask the seam: `POST /api/v1/commands/target/launch`, through `webui_launch.{h,cpp}`, with the resolved
+profile command and the tray's own integrity deciding whether the runtime or the agent performs it; and the Games page's
+`GET /api/v1/games`, `POST /api/v1/games/rescan` and `POST /api/v1/games/choose`, through `webui_games_routes.{h,cpp}`
+and `webui_games_add.cpp`. The tray starts the agent - `webui_agent_session.{h,cpp}` over `AgentHost`, with the roots from
+`ce_settings_get_resolved_paths`, started with the first page session and stopped with it (plan section 8, "Start" and
+"Lifetime"; see "When the tray starts it" above) - so an elevated launch reaches a real agent end to end, and a session
+whose start refused answers `501` (the launch) or a `no_agent` listing with that reason instead of the seam's "not
+running".
 
 Game discovery is built and tested inside the agent - the launcher sources, the ranking, the marker table and the bounded
-walk (512 files, 1024 directories, 32768 entries, depth 3, 5000 ms) - and the two ops that hand it out. Nothing in the tray
-calls them yet: `discover_games` and `find_game_executable` have their bodies and an agent to run them, but no route asks
-either, and the Games page and Add game are still missing.
+walk (512 files, 1024 directories, 32768 entries, depth 3, 5000 ms) - and the Games page reads it: the listing, the rescan
+and Add game, with the profile written through the settings editor's own apply (`## The Games page` above). What the page
+does not offer: the plan's "Recently detected" and "Running windows" sources (nothing records a recently launched game
+yet, and a running-window list needs a window enumeration the agent does not have), and profile deletion, which stays a
+settings-file edit.
 
 Item 8's Recording half is the Face camera pane: `GET /api/v1/camera/preview` reads one frame of the camera the
 `FaceCamera.device` row names, and `RenderCameraPreview` is its adapter. Every device answers `CE_E_UNSUPPORTED` today,
@@ -479,10 +572,10 @@ Open inside 1B: the browser end-to-end steps. They run: `tools/tests/test_webui_
 over CDP against the fixture server in `unit_tests.exe`, so a failing step fails the gate. Inside a nested sandbox, where
 Chromium's GPU process is killed and the browser aborts before its DevTools port appears, `CE_WEBUI_BROWSER_NO_SANDBOX=1`
 starts it without its own sandbox - safe because the page under test is our own loopback document - and the build's
-self-test registration sets that variable when `RR_SANDBOXED=1`. Sixteen steps pass. `llm-wiki/configuration.md` is
-written. What the editor does not offer yet: a `path` row is a text field, because a folder picker belongs in the
-desktop-user agent (invariant 3) and `pick_folder` has no route; 21 schema keys sit in the layout's `hidden` array with a
-reason each and work from the settings file.
+self-test registration sets that variable when `RR_SANDBOXED=1`. Eighteen steps pass, the Games one included. What the
+editor does not offer yet: a `path` row is a text field, because a folder picker belongs in the desktop-user agent
+(invariant 3) and `pick_folder`'s one route is the Games page's, not a row's; 21 schema keys sit in the layout's `hidden`
+array with a reason each and work from the settings file.
 
 Item 8 landed as `runtime/core/engine_telemetry.cpp` plus `runtime/api/runtime_target.cpp`; `recording_bytes`,
 `recording_bitrate_kbps` and `benchmark_active` stay 0 because nothing publishes them. Item 9 reports the live target.
