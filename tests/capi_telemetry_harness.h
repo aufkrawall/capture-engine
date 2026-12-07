@@ -106,7 +106,8 @@ inline void SetTargetName(char (&field)[kTargetNameLength], const std::string& t
 
 // A target sample with defaults a test overrides field by field. injected stays 0 unless a test sets it: the script
 // carries what the test wrote, and only the production source knows that a published target is an injected one.
-inline TargetSnapshot MakeTarget(uint32_t pid, std::string processName, std::string profileName = std::string()) {
+inline TargetSnapshot MakeTarget(uint32_t pid, const std::string& processName,
+                                 const std::string& profileName = std::string()) {
     TargetSnapshot target;
     target.pid = pid;
     SetTargetName(target.processName, processName);

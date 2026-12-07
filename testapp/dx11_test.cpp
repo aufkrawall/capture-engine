@@ -21,9 +21,11 @@
 
 #include "testapp_common.h"
 
+#if defined(_MSC_VER)
 #pragma comment(lib, "d3d11.lib")
 #pragma comment(lib, "dxgi.lib")
 #pragma comment(lib, "shcore.lib")
+#endif
 
 using Microsoft::WRL::ComPtr;
 

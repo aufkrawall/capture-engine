@@ -43,7 +43,7 @@ void LogWorkerFailure(const char* message) noexcept {
     }
 }
 
-void ServeClient(Handle pipe, std::wstring owner, TraceManager& traces) {
+void ServeClient(Handle pipe, const std::wstring& owner, TraceManager& traces) {
     Handle controller;
     std::unique_ptr<ce::hardware_sensors::LibreHardwareMonitorPlugin> sensors;
     // One lease of each kind per connection; a dropped client releases both.

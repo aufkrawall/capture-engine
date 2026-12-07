@@ -14,10 +14,12 @@
 
 #include "testapp_common.h"
 
+#if defined(_MSC_VER)
 #pragma comment(lib, "opengl32.lib")
 #pragma comment(lib, "glu32.lib")
 #pragma comment(lib, "gdi32.lib")
 #pragma comment(lib, "user32.lib")
+#endif
 
 static int g_WindowWidth = 800;
 static int g_WindowHeight = 600;
@@ -189,7 +191,7 @@ int main(int argc, char* argv[]) {
             forceLegacy = true;
     }
 
-    WNDCLASS wc = {0};
+    WNDCLASS wc = {};
     wc.style = CS_OWNDC;
     wc.lpfnWndProc = WndProc;
     wc.hInstance = GetModuleHandle(nullptr);
@@ -262,7 +264,7 @@ int main(int argc, char* argv[]) {
         wglSwapIntervalEXT(g_VSync);
     }
 
-    MSG msg = {0};
+    MSG msg = {};
     while (g_Running) {
         while (PeekMessage(&msg, nullptr, 0, 0, PM_REMOVE)) {
             TranslateMessage(&msg);

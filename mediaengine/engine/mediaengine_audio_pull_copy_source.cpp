@@ -11,7 +11,6 @@ bool MediaEngine::CopySourcePostResampleSamples(AudioPullState& s, int track, si
     auto& realCopiedSamples = s.realCopiedSamples;
     constexpr int SAMPLE_RATE = AudioPullState::SAMPLE_RATE;
         auto& src = audioSources[srcIdx];
-        auto& trackCursorSamples = trackTimelineSamples[track];
                 srcData =std::vector<float> (totalFloats, 0.0f);
                 available = src.postResampleBuffer.size();
                 toCopy = std::min(available, totalFloats);

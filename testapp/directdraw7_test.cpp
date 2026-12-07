@@ -166,22 +166,6 @@ static uint32_t PackColor(const DDPIXELFORMAT& pixelFormat, uint8_t red, uint8_t
            PackChannel(pixelFormat.dwBBitMask, blue);
 }
 
-static void StorePixel(uint8_t* dest, int bytesPerPixel, uint32_t packedColor) {
-    switch (bytesPerPixel) {
-        case 2:
-            *reinterpret_cast<uint16_t*>(dest) = static_cast<uint16_t>(packedColor);
-            break;
-        case 3:
-            dest[0] = static_cast<uint8_t>(packedColor & 0xFF);
-            dest[1] = static_cast<uint8_t>((packedColor >> 8) & 0xFF);
-            dest[2] = static_cast<uint8_t>((packedColor >> 16) & 0xFF);
-            break;
-        default:
-            *reinterpret_cast<uint32_t*>(dest) = packedColor;
-            break;
-    }
-}
-
 static bool ColorFillSurfaceRect(IDirectDrawSurface7* surface, const DDSURFACEDESC2& desc, const RECT& rect,
                                  uint32_t packedColor) {
     if (!surface) {

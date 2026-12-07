@@ -52,11 +52,6 @@ static void SafeRelease(T*& ptr) {
     }
 }
 
-static bool LogInitFailure(const char* step, HRESULT hr) {
-    std::fprintf(stderr, "DX8 init failed at %s (hr=0x%08lX)\n", step, static_cast<unsigned long>(hr));
-    return false;
-}
-
 static bool EnableGdiFallback(const char* reason, HRESULT hr) {
     if (!g_UseGdiFallback) {
         std::fprintf(stderr, "DX8: using GDI fallback after %s (hr=0x%08lX)\n", reason, static_cast<unsigned long>(hr));

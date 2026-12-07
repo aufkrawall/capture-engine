@@ -64,7 +64,8 @@ public:
         D3D12_PLACED_SUBRESOURCE_FOOTPRINT layout{};
         UINT64 bytes = 0;
         device->GetCopyableFootprints(&desc, 0, 1, 0, &layout, nullptr, nullptr, &bytes);
-        D3D12_HEAP_PROPERTIES heap{D3D12_HEAP_TYPE_READBACK};
+        D3D12_HEAP_PROPERTIES heap{D3D12_HEAP_TYPE_READBACK, D3D12_CPU_PAGE_PROPERTY_UNKNOWN,
+                                   D3D12_MEMORY_POOL_UNKNOWN, 0, 0};
         D3D12_RESOURCE_DESC buffer{};
         buffer.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
         buffer.Width = bytes;

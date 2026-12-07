@@ -529,18 +529,18 @@ private:
 
 }  // namespace
 
-const XmlNode* XmlNode::Child(std::string_view name) const {
+const XmlNode* XmlNode::Child(std::string_view wanted) const {
     for (const XmlNode& child : children) {
-        if (child.name == name) {
+        if (child.name == wanted) {
             return &child;
         }
     }
     return nullptr;
 }
 
-const std::string* XmlNode::Attribute(std::string_view name) const {
+const std::string* XmlNode::Attribute(std::string_view wanted) const {
     for (const XmlAttribute& attribute : attributes) {
-        if (attribute.name == name) {
+        if (attribute.name == wanted) {
             return &attribute.value;
         }
     }

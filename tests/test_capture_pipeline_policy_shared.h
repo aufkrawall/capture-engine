@@ -111,8 +111,9 @@ struct PlayoutStats {
     int64_t minRealizedDelay = INT64_MAX;
     int dropDupSameTickViolations = 0;  // a tick must never both stale-drop AND hold (churn signature)
 };
-PlayoutStats RunNearestPlayout(int ticks, int64_t interval, int64_t contentDelay, int deliveryBatchTicks,
-                               int64_t startupFill, bool liveRecoveryLatched = false, bool uniformCadence = true) {
+[[maybe_unused]] PlayoutStats RunNearestPlayout(int ticks, int64_t interval, int64_t contentDelay,
+                                                int deliveryBatchTicks, int64_t startupFill,
+                                                bool liveRecoveryLatched = false, bool uniformCadence = true) {
     PlayoutStats s;
     std::deque<int64_t> buffer;  // frame source timestamps, oldest first
     const int64_t leadTol = policy::GetWgcActiveDelayResidualToleranceQpc(interval);
@@ -182,8 +183,9 @@ PlayoutStats RunNearestPlayout(int ticks, int64_t interval, int64_t contentDelay
     return s;
 }
 
-PlayoutStats RunNearestPlayoutResample(int ticks, int64_t outputInterval, int64_t sourceInterval, int64_t contentDelay,
-                                       int deliveryBatchTicks, int64_t startupFill) {
+[[maybe_unused]] PlayoutStats RunNearestPlayoutResample(int ticks, int64_t outputInterval, int64_t sourceInterval,
+                                                        int64_t contentDelay, int deliveryBatchTicks,
+                                                        int64_t startupFill) {
     PlayoutStats s;
     std::deque<int64_t> buffer;
     const int64_t leadTol = policy::GetWgcActiveDelayResidualToleranceQpc(outputInterval);
@@ -242,7 +244,7 @@ PlayoutStats RunNearestPlayoutResample(int ticks, int64_t outputInterval, int64_
     return s;
 }
 
-PlayoutStats RunInjectTargetPlayout(int ticks, int64_t outputInterval, int64_t initialSourceInterval,
+[[maybe_unused]] PlayoutStats RunInjectTargetPlayout(int ticks, int64_t outputInterval, int64_t initialSourceInterval,
                                     int64_t contentDelay, bool varySourceRate = false) {
     PlayoutStats s;
     constexpr size_t kFenceTailFrames = 1;
@@ -314,7 +316,7 @@ PlayoutStats RunInjectTargetPlayout(int ticks, int64_t outputInterval, int64_t i
     return s;
 }
 
-PlayoutStats RunCaptureSyncPhaseBoundaryPlayout(int ticks, bool enablePhaseLock) {
+[[maybe_unused]] PlayoutStats RunCaptureSyncPhaseBoundaryPlayout(int ticks, bool enablePhaseLock) {
     PlayoutStats s;
     constexpr int64_t outputInterval = 100;
     constexpr int64_t contentDelay = 400;
@@ -394,7 +396,7 @@ struct GridDebtCatchupStats {
     int64_t maxContentLead = INT64_MIN;
     uint32_t finalShortfallTicks = 0;
 };
-GridDebtCatchupStats RunGridDebtCatchupPlayout(int wallLoops, int64_t interval, int64_t contentDelay,
+[[maybe_unused]] GridDebtCatchupStats RunGridDebtCatchupPlayout(int wallLoops, int64_t interval, int64_t contentDelay,
                                                uint32_t initialShortfallTicks, int reservoirFrames) {
     GridDebtCatchupStats s;
     const int64_t leadTol = policy::GetWgcActiveDelayResidualToleranceQpc(interval);

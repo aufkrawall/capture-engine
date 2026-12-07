@@ -30,7 +30,6 @@ constexpr wchar_t kLibrary32Name[] = L"VK_LAYER_CE_overlay_x86.dll";
 constexpr wchar_t kLayer32Name[] = L"VK_LAYER_CE_overlay_x86";
 constexpr wchar_t kGate64Name[] = L"VK_LAYER_CE_gate.dll";
 constexpr wchar_t kGate32Name[] = L"VK_LAYER_CE_gate_x86.dll";
-constexpr const wchar_t* kLegacyManifestName = ce::vulkan_layer_identity::kLegacyManifestFileName;
 constexpr const wchar_t* kStagingSubdirectory = ce::vulkan_layer_identity::kStagingSubdirectory;
 
 std::wstring ToLower(std::wstring value) {

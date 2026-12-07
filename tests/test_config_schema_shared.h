@@ -39,7 +39,7 @@ inline std::string Lower(std::string value) {
     return value;
 }
 
-inline std::string Trimmed(std::string value) {
+inline std::string Trimmed(const std::string& value) {
     const size_t first = value.find_first_not_of(" \t\r\n");
     if (first == std::string::npos)
         return {};

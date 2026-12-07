@@ -1,7 +1,9 @@
 #pragma once
 
 #define WIN32_LEAN_AND_MEAN
+#ifndef WINVER
 #define WINVER 0x0A00
+#endif
 #define _WIN32_WINNT 0x0A00
 #include <audioclient.h>
 #include <avrt.h>

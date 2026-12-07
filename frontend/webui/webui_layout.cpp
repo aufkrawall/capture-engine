@@ -458,9 +458,9 @@ bool ParseLayoutWidget(std::string_view name, LayoutWidget& out) {
 }
 
 std::string_view LayoutRow::LabelFor(std::string_view value) const {
-    for (const auto& label : value_labels) {
-        if (label.first == value)
-            return label.second;
+    for (const auto& entry : value_labels) {
+        if (entry.first == value)
+            return entry.second;
     }
     return value;
 }

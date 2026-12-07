@@ -26,7 +26,9 @@
 
 #include "testapp_common.h"
 
+#if defined(_MSC_VER)
 #pragma comment(lib, "shcore.lib")
+#endif
 
 // Configurable settings (set from config file or command line)
 static int g_WindowWidth = 3840;

@@ -129,7 +129,7 @@ public:
     CommandResult LaunchTarget(std::string_view command) override {
         std::lock_guard<std::mutex> lock(mutex_);
         last_launch_.assign(command);
-        return CommandResult{CommandOutcome::Accepted, ++request_, ""};
+        return CommandResult{CommandOutcome::Accepted, ++request_, "", 0, ""};
     }
     // The launch route records the command; the Games routes read the agent itself below.
     void SetAgentLink(ce::frontend::agent::AgentLink*) override {}
@@ -140,7 +140,7 @@ public:
     CommandResult OpenSettingsFile() override {
         std::lock_guard<std::mutex> lock(mutex_);
         ++settings_file_opens_;
-        return CommandResult{CommandOutcome::Accepted, 0, ""};
+        return CommandResult{CommandOutcome::Accepted, 0, "", 0, ""};
     }
 
     // The settings the pages edit. The fixture describes one [Overlay] key and stores two, which is the pair the
@@ -391,7 +391,7 @@ public:
         status_.recording_state = state == RecordingState::Live ? CE_RECORDING_LIVE : CE_RECORDING_IDLE;
         if (state == RecordingState::Live)
             live_since_ms_ = WebUiNowMs();
-        return CommandResult{CommandOutcome::Accepted, ++request_, ""};
+        return CommandResult{CommandOutcome::Accepted, ++request_, "", 0, ""};
     }
     void SetTelemetry(bool on) {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -486,7 +486,7 @@ public:
     }
 
 private:
-    static CommandResult Accepted() { return CommandResult{CommandOutcome::Accepted, 1, ""}; }
+    static CommandResult Accepted() { return CommandResult{CommandOutcome::Accepted, 1, "", 0, ""}; }
 
     std::mutex mutex_;
     StatusSnapshot status_;

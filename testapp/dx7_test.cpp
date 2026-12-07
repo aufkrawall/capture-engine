@@ -17,8 +17,10 @@
 
 #include "testapp_common.h"
 
+#if defined(_MSC_VER)
 #pragma comment(lib, "ddraw.lib")
 #pragma comment(lib, "dxguid.lib")
+#endif
 
 static int g_WindowWidth = 1280;
 static int g_WindowHeight = 720;

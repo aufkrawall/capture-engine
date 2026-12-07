@@ -21,8 +21,8 @@ inline void TagPresentQueue(IDXGIObject* chain, ID3D12CommandQueue* queue) {
 // AddRef'd, or null for a chain no fake runtime tagged.
 inline ID3D12CommandQueue* TaggedPresentQueue(IDXGIObject* chain) {
     IUnknown* tagged = nullptr;
-    UINT size = sizeof(tagged);
-    if (!chain || FAILED(chain->GetPrivateData(kPresentQueueTag, &size, &tagged)) || !tagged)
+    UINT size = sizeof(IUnknown*);
+    if (!chain || FAILED(chain->GetPrivateData(kPresentQueueTag, &size, static_cast<void*>(&tagged))) || !tagged)
         return nullptr;
     ID3D12CommandQueue* queue = nullptr;
     tagged->QueryInterface(IID_PPV_ARGS(&queue));

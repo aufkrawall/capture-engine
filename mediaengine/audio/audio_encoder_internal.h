@@ -44,7 +44,7 @@ int ResolveAudioBitDepth(const AudioConfig& config, int fallback) {
     return fallback;
 }
 
-uint32_t DefaultChannelMask(int channels) {
+[[maybe_unused]] uint32_t DefaultChannelMask(int channels) {
     switch (channels) {
         case 1:
             return SPEAKER_FRONT_CENTER;
@@ -94,7 +94,7 @@ CodecConfigList<T> GetCodecConfigs(const AVCodec* codec, AVCodecConfig config, c
     return result;
 }
 
-bool CodecSupportsSampleFormat(const AVCodec* codec, AVSampleFormat fmt) {
+[[maybe_unused]] bool CodecSupportsSampleFormat(const AVCodec* codec, AVSampleFormat fmt) {
     const auto formats = GetCodecConfigs<AVSampleFormat>(codec, AV_CODEC_CONFIG_SAMPLE_FORMAT, "sample formats");
     if (!formats.values) {
         return true;
@@ -111,7 +111,7 @@ bool CodecSupportsSampleFormat(const AVCodec* codec, AVSampleFormat fmt) {
 // or the requested layout is in its supported list. Some lossless codecs accept
 // only a fixed set of layouts: ALAC supports 7.1(wide) but NOT plain 7.1, so a
 // 7.1 (side) endpoint fed verbatim makes avcodec_open2 fail with EINVAL.
-bool CodecSupportsChannelLayout(const AVCodec* codec, const AVChannelLayout* layout) {
+[[maybe_unused]] bool CodecSupportsChannelLayout(const AVCodec* codec, const AVChannelLayout* layout) {
     const auto layouts = GetCodecConfigs<AVChannelLayout>(codec, AV_CODEC_CONFIG_CHANNEL_LAYOUT, "channel layouts");
     if (!layouts.values || !layout) {
         return true;  // No restriction advertised by the codec.
@@ -130,7 +130,7 @@ bool CodecSupportsChannelLayout(const AVCodec* codec, const AVChannelLayout* lay
 // change, e.g. 7.1 stored in ALAC's 7.1-wide slots), else stereo, else the
 // codec's first supported layout. Returns false if the codec lists no layout at
 // all (caller keeps the requested layout and lets avcodec_open2 decide).
-bool PickSupportedChannelLayout(const AVCodec* codec, int desiredChannels, AVChannelLayout* out) {
+[[maybe_unused]] bool PickSupportedChannelLayout(const AVCodec* codec, int desiredChannels, AVChannelLayout* out) {
     const auto layouts = GetCodecConfigs<AVChannelLayout>(codec, AV_CODEC_CONFIG_CHANNEL_LAYOUT, "channel layouts");
     if (!layouts.values || !out) {
         return false;
@@ -166,7 +166,7 @@ struct AudioCodecPolicy {
     bool scaleLossyBitrate = false;
 };
 
-AudioCodecPolicy ResolveCodecPolicy(const AudioConfig& config) {
+[[maybe_unused]] AudioCodecPolicy ResolveCodecPolicy(const AudioConfig& config) {
     AudioCodecPolicy policy;
     policy.requestedName = config.codec.empty() ? "aac" : config.codec;
     policy.encoderName = policy.requestedName;
@@ -198,7 +198,7 @@ AudioCodecPolicy ResolveCodecPolicy(const AudioConfig& config) {
     return policy;
 }
 
-int ScaleLossyBitrateKbps(int configuredKbps, int channels) {
+[[maybe_unused]] int ScaleLossyBitrateKbps(int configuredKbps, int channels) {
     if (configuredKbps <= 0) {
         return configuredKbps;
     }

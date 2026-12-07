@@ -29,12 +29,14 @@
 #define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
 #endif
 
+#if defined(_MSC_VER)
 #pragma comment(lib, "avrt.lib")
 #pragma comment(lib, "d3d12.lib")
 #pragma comment(lib, "dxgi.lib")
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "shcore.lib")
 #pragma comment(lib, "uuid.lib")
+#endif
 
 using Microsoft::WRL::ComPtr;
 

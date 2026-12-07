@@ -17,7 +17,11 @@ TEST(HostChildrenTest, ASupervisorWithoutHelpersCannotDispatchOrDiscoverAnUnowne
     EXPECT_EQ(children.PublishRecordingIntent(RecordingStartIntent::Video).status, ce::ipc::ControlStatus::Unavailable);
     EXPECT_EQ(children.PublishNotification(OverlayNotificationType::None, 0).status,
               ce::ipc::ControlStatus::Unavailable);
-    ce::ipc::RecordingHealthObservation health{true, true, 77, 5};
+    ce::ipc::RecordingHealthObservation health;
+    health.live = true;
+    health.audioOnly = true;
+    health.liveSince = 77;
+    health.failure = 5;
     EXPECT_EQ(children.ReadRecordingHealth(health).status, ce::ipc::ControlStatus::Unavailable);
     EXPECT_FALSE(health.live);
     EXPECT_EQ(health.failure, 0u);

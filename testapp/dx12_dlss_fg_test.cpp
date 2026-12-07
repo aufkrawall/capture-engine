@@ -35,10 +35,12 @@
 #include "dx12_fg_resources.h"
 #include "testapp_common.h"
 
+#if defined(_MSC_VER)
 #pragma comment(lib, "d3d12.lib")
 #pragma comment(lib, "dxgi.lib")
 #pragma comment(lib, "d3dcompiler.lib")
 #pragma comment(lib, "shcore.lib")
+#endif
 
 using Microsoft::WRL::ComPtr;
 

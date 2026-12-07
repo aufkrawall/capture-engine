@@ -13,7 +13,9 @@
 
 #include "testapp_common.h"
 
+#if defined(_MSC_VER)
 #pragma comment(lib, "d3d9.lib")
+#endif
 
 static int g_WindowWidth = 1280;
 static int g_WindowHeight = 720;

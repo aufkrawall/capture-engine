@@ -209,7 +209,6 @@ private:
     double maxCompensationPercent_ = 1.0;
 
     // Per-instance log counters (avoid static race conditions)
-    int largeSkipCounter_ = 0;
     int limitLogCounter_ = 0;
     bool targetSaturated_ = false;
 

@@ -306,7 +306,7 @@ TEST(WebUiServer, AnUnavailableCommandKeepsTheFacadesReason) {
     Fixture fixture;
     ASSERT_TRUE(fixture.started) << fixture.errors;
     fixture.runtime.launch_result = {ce::frontend::webui::CommandOutcome::Unavailable, 0,
-                                     "The desktop-user agent is not running."};
+                                     "The desktop-user agent is not running.", 0, ""};
     const std::string token = fixture.server->IssueBootstrapToken(0);
     const std::string cookie = SessionCookie(Exchange(
         fixture, 0,

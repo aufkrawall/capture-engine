@@ -16,9 +16,11 @@
 
 #include "testapp_common.h"
 
+#if defined(_MSC_VER)
 #pragma comment(lib, "opengl32.lib")
 #pragma comment(lib, "gdi32.lib")
 #pragma comment(lib, "user32.lib")
+#endif
 
 #ifndef WGL_CONTEXT_MAJOR_VERSION_ARB
 #define WGL_CONTEXT_MAJOR_VERSION_ARB 0x2091
@@ -103,6 +105,7 @@ static bool SetupPixelFormat(HDC hDC) {
         8,
         0,
         PFD_MAIN_PLANE,
+        0,
         0,
         0,
         0,

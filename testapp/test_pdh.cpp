@@ -7,7 +7,9 @@
 #include <thread>
 #include <vector>
 
+#if defined(_MSC_VER)
 #pragma comment(lib, "pdh.lib")
+#endif
 
 void MonitorGpu(const char* pattern) {
     PDH_HQUERY query;

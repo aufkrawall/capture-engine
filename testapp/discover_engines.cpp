@@ -6,7 +6,9 @@
 #include <string>
 #include <vector>
 
+#if defined(_MSC_VER)
 #pragma comment(lib, "pdh.lib")
+#endif
 
 void PrintBruteForce(const char* filter) {
     PDH_HQUERY query;

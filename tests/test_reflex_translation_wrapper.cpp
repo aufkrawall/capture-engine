@@ -472,7 +472,8 @@ TEST(ReflexTranslationWrapperVulkanTest, EngineNameDecidesTheVulkanNativePath) {
     ResetNvApiVulkanRecorder();
 
     // The application's own calls, as dxvk-nvapi makes them.
-    VkLatencySleepModeInfoNV gameMode{VK_STRUCTURE_TYPE_LATENCY_SLEEP_MODE_INFO_NV};
+    VkLatencySleepModeInfoNV gameMode{};
+    gameMode.sType = VK_STRUCTURE_TYPE_LATENCY_SLEEP_MODE_INFO_NV;
     gameMode.lowLatencyMode = VK_TRUE;
     VkLatencySleepInfoNV sleepInfo{};
     sleepInfo.sType = VK_STRUCTURE_TYPE_LATENCY_SLEEP_INFO_NV;
@@ -563,13 +564,15 @@ TEST(ReflexTranslationWrapperVulkanTest, TranslationEngineNameKeepsTheGameOwnedL
     limiter.SetDevice(FakeVkDevice(), &dispatch);
 
     // The application's own calls, as dxvk-nvapi makes them.
-    VkLatencySleepModeInfoNV gameMode{VK_STRUCTURE_TYPE_LATENCY_SLEEP_MODE_INFO_NV};
+    VkLatencySleepModeInfoNV gameMode{};
+    gameMode.sType = VK_STRUCTURE_TYPE_LATENCY_SLEEP_MODE_INFO_NV;
     gameMode.lowLatencyMode = VK_TRUE;
     gameMode.minimumIntervalUs = 0;
     ASSERT_EQ(limiter.InterceptSetSleepMode(FakeVkDevice(), FakeSwapchain(), &gameMode, &RecordingSetLatencySleepMode),
               VK_SUCCESS);
     ASSERT_EQ(g_setLatencySleepModeCalls, 1) << "the game's own mode reaches the driver";
-    VkLatencySleepInfoNV sleepInfo{VK_STRUCTURE_TYPE_LATENCY_SLEEP_INFO_NV};
+    VkLatencySleepInfoNV sleepInfo{};
+    sleepInfo.sType = VK_STRUCTURE_TYPE_LATENCY_SLEEP_INFO_NV;
     ASSERT_EQ(limiter.InterceptSleep(FakeVkDevice(), FakeSwapchain(), &sleepInfo, &RecordingLatencySleep), VK_SUCCESS);
 
     EXPECT_TRUE(limiter.IsAvailable()) << "the game-owned VK_NV_low_latency2 consumer is real";
@@ -622,9 +625,11 @@ TEST(ReflexTranslationWrapperVulkanTest, ADestroyedSwapchainIsNeverRestoredThrou
     g_setLatencySleepModeCalls = 0;
     g_latencySleepModeInfo = {};
 
-    VkLatencySleepModeInfoNV gameMode{VK_STRUCTURE_TYPE_LATENCY_SLEEP_MODE_INFO_NV};
+    VkLatencySleepModeInfoNV gameMode{};
+    gameMode.sType = VK_STRUCTURE_TYPE_LATENCY_SLEEP_MODE_INFO_NV;
     gameMode.lowLatencyMode = VK_TRUE;
-    VkLatencySleepInfoNV sleepInfo{VK_STRUCTURE_TYPE_LATENCY_SLEEP_INFO_NV};
+    VkLatencySleepInfoNV sleepInfo{};
+    sleepInfo.sType = VK_STRUCTURE_TYPE_LATENCY_SLEEP_INFO_NV;
     const VkSwapchainKHR otherSwapchain = reinterpret_cast<VkSwapchainKHR>(0x9abc);
 
     VulkanReflexLimiter limiter;
