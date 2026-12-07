@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>CaptureEngine Benchmark - OldRun</title>
+</head>
+<body>
+<div class="container">
+  <div class="header">
+    <div class="header-title">
+      <h1>OldRun Benchmark Report</h1>
+      <p>Recorded on 2026-11-20 18:30:00 - 3.0 s - 3 frames</p>
+    </div>
+  </div>
+  <div class="footer">CaptureEngine</div>
+</div>
+<script>
+const DATA = {
+  times: [0.000,0.016,0.032],
+  presFps: [72.0,71.5,72.5],
+  dispFps: [71.0,70.5,71.5],
+  presMs: [13.89,13.99,13.79],
+  dispMs: [14.08,14.18,13.98],
+  cpu: [30.0,31.0,32.0],
+  cpuMax: [55.0,56.0,57.0],
+  gpu: [88.0,89.0,90.0],
+  ram: [7.50,7.52,7.54],
+  vram: [3.80,3.82,3.84],
+  cpuTemp: [50.0,51.0,52.0],
+  gpuTemp: [60.0,61.0,62.0],
+  cpuPower: [60.0,61.0,62.0],
+  gpuPower: [170.0,171.0,172.0],
+  gpuFan: [1100,1110,1120],
+  cpuClock: [4700,4710,4720],
+  gpuClock: [1800,1810,1820],
+  gpuMemClock: [9400,9410,9420],
+  gpuVoltage: [0.890,0.895,0.900],
+  stats: {
+    pres: {
+      avg: 72.0,
+      avgMs: 13.89,
+      onePct: 71.5,
+      zeroOnePct: 71.5,
+      max: 72.5,
+      min: 71.5
+    },
+    disp: {
+      avg: 71.0,
+      avgMs: 14.08,
+      onePct: 70.5,
+      zeroOnePct: 70.5,
+      max: 71.5,
+      min: 70.5
+    }
+  }
+};
+
+let currentMode = 'pres';
+</script>
+</body>
+</html>

@@ -4,7 +4,8 @@
 
 /* The page views that sit beside or inside the settings cards (the web UI plan, section 9.5): the Overlay page's
    preview pane with its two-column layout, the Face camera tab's frame, the DLSS preset grid, the Unreal Engine 5
-   ladder, the third-party load order, and the first-run wizard that stands over the whole shell once.
+   ladder, the third-party load order, the first-run wizard that stands over the whole shell once, the Games page's two
+   lists, and the Benchmarks page's tables and charts.
 
    Every colour, space, radius and duration is a token from tokens.css, so a theme switch reaches all of it and the
    reduced-motion rule - which zeroes --motion-fast and --motion-base - leaves the pane and the lists still. Nothing in
@@ -506,5 +507,222 @@
 .games__actions {
     display: flex;
     flex: 0 0 auto;
+    gap: var(--space-2);
+}
+
+/* The Benchmarks page ----------------------------------------------------- */
+
+/* Two tables and one set of charts. The report table is the page's index: a run is picked there, read once, and stays
+   read, which is why a picked row is marked rather than the whole row rebuilt. Both tables are numeric, so their digits
+   line up on the tabular figures and a column of runs reads down as a comparison. */
+
+.benchmarks__status {
+    color: var(--text-muted);
+    font-size: var(--text-meta);
+    overflow-wrap: anywhere;
+}
+
+.benchmarks__table,
+.benchmarks__kpi {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: var(--text-body);
+}
+
+.benchmarks__table th,
+.benchmarks__table td,
+.benchmarks__kpi th,
+.benchmarks__kpi td {
+    padding: var(--space-2) var(--space-3);
+    border-bottom: 1px solid var(--border);
+    text-align: left;
+    vertical-align: top;
+}
+
+.benchmarks__table thead th,
+.benchmarks__kpi thead th {
+    color: var(--text-muted);
+    font-size: var(--text-meta);
+    font-weight: var(--weight-medium);
+}
+
+.benchmarks__table tbody tr:last-child td,
+.benchmarks__kpi tbody tr:last-child td,
+.benchmarks__kpi tbody tr:last-child th {
+    border-bottom: 0;
+}
+
+.benchmarks__row input {
+    margin: var(--space-1) 0 0;
+}
+
+.benchmarks__words {
+    display: grid;
+    gap: var(--space-1);
+    min-width: 0;
+}
+
+.benchmarks__run {
+    font-weight: var(--weight-semibold);
+    overflow-wrap: anywhere;
+}
+
+/* The report's own header, one muted line: the API, frame generation, the resolution, the version and the profile. */
+.benchmarks__facts {
+    color: var(--text-muted);
+    font-size: var(--text-meta);
+    overflow-wrap: anywhere;
+}
+
+.benchmarks__row-note {
+    color: var(--status-red);
+    font-size: var(--text-meta);
+    overflow-wrap: anywhere;
+}
+
+.benchmarks__when,
+.benchmarks__size {
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
+.benchmarks__open {
+    white-space: nowrap;
+}
+
+/* The mode switch is the report's own two readings: the frame a game presents, or the display's cadence. */
+.benchmarks__modes {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+}
+
+.benchmarks__mode {
+    min-height: 30px;
+    padding: 0 var(--space-3);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--card);
+    color: var(--text-muted);
+    font-size: var(--text-body);
+    transition: border-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
+}
+
+.benchmarks__mode:hover {
+    border-color: var(--accent-text);
+}
+
+.benchmarks__mode[aria-pressed="true"] {
+    border-color: var(--accent-text);
+    background: var(--accent-soft);
+    color: var(--text);
+}
+
+.benchmarks__hint {
+    color: var(--text-muted);
+    font-size: var(--text-meta);
+}
+
+.benchmarks__kpi th[scope="row"] {
+    font-weight: var(--weight-medium);
+}
+
+.benchmarks__kpi-value {
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+/* A change is a second line in the run's own cell: the difference and the percentage of the baseline, in the colour of
+   what it means for that statistic - a frame rate that grew is better, a frame time that grew is worse. */
+.benchmarks__delta {
+    display: block;
+    font-size: var(--text-meta);
+    color: var(--text-muted);
+}
+
+.benchmarks__delta[data-tone="better"] {
+    color: var(--status-green);
+}
+
+.benchmarks__delta[data-tone="worse"] {
+    color: var(--status-red);
+}
+
+.benchmarks__chart-host {
+    display: grid;
+    gap: var(--space-3);
+}
+
+.benchmarks__charts {
+    display: grid;
+    gap: var(--space-3);
+}
+
+.benchmarks__figure {
+    display: grid;
+    gap: var(--space-1);
+    min-width: 0;
+}
+
+.benchmarks__chart {
+    display: block;
+    width: 100%;
+    height: 150px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--canvas);
+}
+
+.benchmarks__caption {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    color: var(--text-muted);
+    font-size: var(--text-meta);
+}
+
+/* The swatch is the colour the run's curve is drawn in, so a table column and a chart line are the same sight. */
+.benchmarks__swatch {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    flex: 0 0 auto;
+    border-radius: 2px;
+    background: var(--text-muted);
+}
+
+.benchmarks__swatch[data-colour="0"] {
+    background: var(--accent-text);
+}
+
+.benchmarks__swatch[data-colour="1"] {
+    background: var(--status-green);
+}
+
+.benchmarks__swatch[data-colour="2"] {
+    background: var(--status-amber);
+}
+
+.benchmarks__swatch[data-colour="3"] {
+    background: var(--status-sky);
+}
+
+.benchmarks__readout {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1) var(--space-4);
+    color: var(--text-muted);
+    font-size: var(--text-meta);
+    font-variant-numeric: tabular-nums;
+}
+
+.benchmarks__readout-hint {
+    color: var(--text-muted);
+}
+
+.benchmarks__readout-run {
+    display: inline-flex;
+    align-items: center;
     gap: var(--space-2);
 }

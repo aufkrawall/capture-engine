@@ -37,6 +37,7 @@
 #include "frontend/agent/discovery_markers.h"
 #include "frontend/webui/webui_json.h"
 #include "include/cengine/cengine.h"
+#include "tests/webui_benchmarks_fixture.h"
 #include "tests/webui_fakes.h"
 
 #include <gtest/gtest.h>
@@ -90,6 +91,9 @@ class ScriptedRuntime final : public RuntimeFacade {
 public:
     ScriptedRuntime() {
         ScriptGames();
+        // The Benchmarks page's folder and the agent answers over it: two reports and a note that is not one, in this
+        // process's own temp folder (tests/webui_benchmarks_fixture.h).
+        paths_.benchmark_dir = ce::test_webui_benchmarks::PrepareFixtureFolder(agent_.scripted);
         status_.runtime_state = CE_RUNTIME_READY;
         status_.output_folder = "Videos";
         // The first-run wizard's platform step reads the elevation service and the CPU sensor driver out of this
@@ -97,6 +101,7 @@ public:
         status_.health = {HealthEntry{"capture", true, "Capture ready"},
                           HealthEntry{"elevation_service", true, "Elevation service running"}};
     }
+    ~ScriptedRuntime() override { ce::test_webui_benchmarks::RemoveFixtureFolder(); }
 
     bool GetStatus(StatusSnapshot& out) override {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -521,7 +526,7 @@ private:
         paths.screenshot_dir = "C:\\Users\\Public\\Pictures";
         return paths;
     }();
-    ce::frontend::agent::FakeAgent agent_;
+    ce::test_webui_benchmarks::FixtureAgent agent_;
     // The hotkey capture seam: one capture at a time, the runtime's own busy sentence, and a cancel that says whether
     // one was running. The fixture names no chord - the browser step drives the row with a scripted event elsewhere -
     // so this answers the two routes and nothing more.

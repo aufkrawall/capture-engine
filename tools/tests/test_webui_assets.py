@@ -11,6 +11,10 @@ safe are enforced here, on the files themselves, on every gate:
 * every asset stays under the 800-line ceiling the C++ tree uses;
 * the committed bundle matches the assets, so the executable cannot ship a page that no longer matches its
   sources (``tools/build/pack_webui_assets.py --check``).
+
+The two behaviour harnesses at the end run the plain browser modules the rules are about - the backup documents and the
+benchmark report format - under node over the documents they are meant to read, including the fixtures in
+``tests/fixtures/benchmarks``.
 """
 
 from __future__ import annotations
@@ -341,6 +345,136 @@ class BackupDocumentBehaviourTest(unittest.TestCase):
         if NODE is None:
             self.skipTest("node is not on PATH, so the browser modules cannot be run here")
         script = BACKUP_HARNESS.replace("const ASSETS = EMPTY;", "const ASSETS = " + json.dumps(ASSETS) + ";")
+        result = subprocess.run([NODE, "-e", script], capture_output=True, text=True, timeout=180)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("all checks passed", result.stdout)
+
+
+# The benchmark report the Benchmarks page reads, run rather than read: js/benchmarks_report.js is a plain browser
+# script with no DOM in it, so this harness loads it under node and parses the three documents in
+# tests/fixtures/benchmarks - one current report with the meta element, one written before that element existed, and one
+# whose statistics are the bare `nan` and `inf` the old writer printed. The third is the case that breaks JSON.parse, so
+# the extractor's whole reason to exist is pinned there.
+BENCHMARK_HARNESS = r"""
+const fs = require('node:fs');
+const vm = require('node:vm');
+const path = require('node:path');
+
+const ASSETS = EMPTY;
+const FIXTURES = EMPTY;
+
+function fail(message) {
+    throw new Error(message);
+}
+
+function equal(actual, expected, what) {
+    if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+        fail(what + ': expected ' + JSON.stringify(expected) + ', got ' + JSON.stringify(actual));
+    }
+}
+
+function ok(value, what) {
+    if (!value) fail(what + ': expected a truthy value, got ' + String(value));
+}
+
+const FIXTURE_FILES = ['current.html', 'legacy.html', 'nan.html'];
+
+function fixture(name) {
+    return fs.readFileSync(path.join(FIXTURES, name), 'utf8');
+}
+
+function load() {
+    const sandbox = { console: console, window: null };
+    sandbox.window = sandbox;
+    const context = vm.createContext(sandbox);
+    vm.runInContext(fs.readFileSync(path.join(ASSETS, 'js', 'benchmarks_report.js'), 'utf8'), context,
+                    { filename: 'benchmarks_report.js' });
+    return context.ce.benchmarksReport;
+}
+
+function main() {
+    const report = load();
+
+    // One current report: the meta element, a null statistic, and the series behind the chart.
+    const current = report.parse(fixture('current.html'));
+    ok(current.ok, 'the current report parses');
+    equal(current.legacy, false, 'the current report carries its meta element');
+    equal(current.meta.graphicsApi, 'DX12', 'the API the run was recorded with');
+    equal(current.meta.resolution.width, 2560, 'the resolution width');
+    equal(current.meta.frameGeneration.factor, 3, 'the frame generation factor');
+    equal(current.meta.profile, 'TestGame', 'the profile');
+    equal(report.statsFor(current, 'pres').onePct, null, 'a statistic nobody measured is null, not zero');
+    equal(report.statsFor(current, 'pres').avg, 60.875, 'the average');
+    equal(report.seriesFor(current, 'pres').fps.length, 4, 'the four frames of the run');
+    equal(report.metaFields(current).map(function (field) { return field.text; }),
+          ['DX12', 'DLSS_FG x3', '2560x1440', '1.2.3', 'TestGame'], 'the header in the order a person reads it');
+
+    // One report written before the meta element: the const DATA literal, with its bare keys.
+    const legacy = report.parse(fixture('legacy.html'));
+    ok(legacy.ok, 'the old report parses through its literal');
+    equal(legacy.legacy, true, 'it carries no meta element');
+    equal(report.statsFor(legacy, 'pres').avg, 72, 'the average of the literal');
+    equal(report.seriesFor(legacy, 'disp').fps[2], 71.5, 'a series of the literal');
+    equal(report.labelOf(legacy, 'OldRun_2026-11-20_18-30-00.html'), 'OldRun', 'the name without its stamp');
+    equal(report.recordedOf('OldRun_2026-11-20_18-30-00.html'), '2026-11-20 18:30:00', 'the stamp as a time');
+
+    // The report with a NaN statistic: the tokens JSON has no value for become null, in the statistics and in the
+    // series, so neither the extractor nor a page ever meets a bare nan.
+    const nanText = fixture('nan.html');
+    ok(nanText.indexOf('nan') >= 0, 'the fixture really carries a bare nan');
+    const nan = report.parse(nanText);
+    ok(nan.ok, 'the report with a NaN statistic parses');
+    equal(nan.legacy, true, 'it predates the meta element');
+    const nanStats = report.statsFor(nan, 'pres');
+    equal(nanStats.avg, null, 'nan is null');
+    equal(nanStats.avgMs, null, 'inf is null');
+    equal(nanStats.onePct, null, '-inf is null');
+    equal(nanStats.zeroOnePct, null, '-nan is null');
+    equal(nanStats.max, null, 'and so is a maximum that is infinity');
+    equal(report.statsFor(nan, 'disp').avg, 59.5, 'the other mode is still read');
+    equal(report.seriesFor(nan, 'pres').fps[1], null, 'a NaN frame is null, not zero');
+    equal(report.literalToJson('{ a: 1, banana: 2, information: 3 }'), '{ "a": 1, "banana": 2, "information": 3 }',
+          'only a whole nan or inf token becomes null');
+
+    // What is not a report at all is said so, rather than read as an empty one.
+    equal(report.parse('<html><body>nothing here</body></html>').ok, false, 'neither block is not a report');
+    equal(report.parse('').ok, false, 'nothing is not a report');
+
+    // The exports: the same runs as a CSV row each and as one JSON document.
+    const runA = { name: 'a.html', label: 'A', recorded: '2026-12-01 10:00:00', report: current };
+    const runB = { name: 'b.html', label: 'B', recorded: '2026-12-02 11:00:00', report: legacy };
+    const csv = report.toCsv([runA, runB], 'pres');
+    const rows = csv.split('\r\n');
+    ok(csv.indexOf('\r\n') > 0, 'CSV rows end in CRLF');
+    ok(rows[0].indexOf('Average (fps)') > 0, 'the header names the statistics it carries');
+    equal(rows[1].split(',')[0], 'A', 'one row per run');
+    ok(rows[1].indexOf('60.875') > 0, 'a measured statistic is the number the report holds');
+    ok(rows[1].indexOf(',,') > 0, 'a statistic nobody measured is an empty cell, not a zero');
+    ok(rows[2].indexOf('72') > 0, 'the old report exports its own average');
+    const exported = JSON.parse(report.toJson([runA, runB], 'pres', '2026-12-03T00:00:00Z'));
+    equal(exported.format, 'ce-benchmark-export/1', 'the export names its format');
+    equal(exported.runs.length, 2, 'one entry per run');
+    equal(exported.runs[1].legacy, true, 'the old report says so');
+    equal(exported.runs[0].stats.onePct, null, 'a null statistic stays null in the export');
+    equal(exported.runs[0].series.fps.length, 4, 'the series travel with the export');
+    equal(report.deltaOf(60, 64).abs, 4, 'the change between two runs');
+    equal(report.deltaOf(0, 60), null, 'no percentage of a zero baseline');
+
+    console.log('all checks passed');
+}
+
+main();
+"""
+
+
+class BenchmarkReportBehaviourTest(unittest.TestCase):
+    def test_the_report_extractor_reads_every_report_shape(self) -> None:
+        if NODE is None:
+            self.skipTest("node is not on PATH, so the browser modules cannot be run here")
+        script = BENCHMARK_HARNESS.replace("const ASSETS = EMPTY;", "const ASSETS = " + json.dumps(ASSETS) + ";")
+        script = script.replace("const FIXTURES = EMPTY;",
+                                "const FIXTURES = " + json.dumps(os.path.join(ROOT, "tests", "fixtures", "benchmarks"))
+                                + ";")
         result = subprocess.run([NODE, "-e", script], capture_output=True, text=True, timeout=180)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("all checks passed", result.stdout)

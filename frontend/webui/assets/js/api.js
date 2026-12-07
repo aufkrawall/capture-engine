@@ -173,6 +173,37 @@
         return { ok: true, status: response.status, headers: response.headers, buffer: buffer };
     }
 
+    // A text answer, for a document the page reads rather than draws: a benchmark report is served as plain text
+    // (webui_benchmarks_api.h), and a report of a few megabytes is a string here, not a JSON document.
+    async function text(path) {
+        let response;
+        try {
+            response = await fetch(path, { credentials: 'same-origin', cache: 'no-store' });
+        } catch (error) {
+            return {
+                ok: false,
+                status: 0,
+                code: 'offline',
+                message: 'CaptureEngine is not answering. It may have been closed.'
+            };
+        }
+        if (!response.ok) {
+            const payload = await readJson(response);
+            const code = payload && typeof payload.error === 'string' ? payload.error : 'status_' + response.status;
+            const message = payload && typeof payload.message === 'string'
+                ? payload.message
+                : refusalMessage(response.status);
+            return { ok: false, status: response.status, code: code, message: message };
+        }
+        let body = '';
+        try {
+            body = await response.text();
+        } catch (error) {
+            return { ok: false, status: response.status, code: 'read_failed', message: refusalMessage(response.status) };
+        }
+        return { ok: true, status: response.status, body: body };
+    }
+
     // Routes -------------------------------------------------------------------------------------------------
 
     async function session() {
@@ -411,6 +442,7 @@
         putPrefs: putPrefs,
         command: command,
         send: send,
-        bytes: bytes
+        bytes: bytes,
+        text: text
     };
 }(window.ce = window.ce || {}));

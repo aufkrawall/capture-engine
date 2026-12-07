@@ -15,6 +15,7 @@
 #include <string_view>
 
 #include "frontend/webui/webui_asset_bundle.h"
+#include "frontend/webui/webui_benchmarks_routes.h"
 #include "frontend/webui/webui_camera_routes.h"
 #include "frontend/webui/webui_games_routes.h"
 #include "frontend/webui/webui_hotkey_routes.h"
@@ -85,6 +86,9 @@ private:
     // The two /api/v1/library serve paths (webui_media_api.h): one byte range of a native MP4/MOV the agent opened, and
     // one fragmented-MP4 segment the agent's media_segment op wrote.
     WebUiMediaRoutes media_;
+    // The two /api/v1/benchmarks serve paths (webui_benchmarks_api.h): the reports the settings' benchmarks folder holds,
+    // and one report's bytes.
+    WebUiBenchmarksRoutes benchmarks_;
 };
 
 }  // namespace ce::frontend::webui

@@ -56,11 +56,9 @@ addEventListener('unhandledrejection', e => window.__ceErrors.push(String(e.reas
 # Overlay, Enhancements and Settings left this table when 1B gave them real cards, and Games left it when
 # slice 1C item 8
 # gave it the installed-game scan and Add game; the library and the benchmarks are the pages that still name
-# their missing
-# feature (boot.js PAGES).
+# feature (boot.js PAGES). Benchmarks left the table when slice 3 gave it the report library and the comparison.
 UNBUILT_PAGES = {
     "library": "Recordings, replays and screenshots are not listed here yet.",
-    "benchmarks": "Benchmark results cannot be compared here yet.",
 }
 BUTTON_JS = "(text => [...document.querySelectorAll('button')].find(b => b.textContent === text))"
 # The first-run wizard's own buttons, scoped to the dialog: the page behind a modal dialog is inert, so a button of the
@@ -86,6 +84,11 @@ CAMERA_PIXEL_JS = """(() => {
   const data = canvas.getContext('2d').getImageData(0, 0, 1, 1).data;
   return [canvas.width, canvas.height, data[0], data[1], data[2], data[3]].join(',');
 })()"""
+# The Benchmarks page's KPI table, one "|"-joined row per statistic: the label, then a cell per picked run. A cell holds
+# the value and, for a run after the baseline, the change on a second line.
+BENCHMARK_KPI_JS = """(() => [...document.querySelectorAll('.benchmarks__kpi tbody tr')].map(row =>
+  [...row.querySelectorAll('th, td')].map(cell => cell.textContent).join('|')))()"""
+BENCHMARK_MODE_JS = "(text => [...document.querySelectorAll('.benchmarks__mode')].find(b => b.textContent === text))"
 GEOMETRY_JS = """(() => {
   const box = s => { const r = document.querySelector(s).getBoundingClientRect();
     return {left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height}; };
@@ -485,7 +488,7 @@ class WebUiInTheBrowser(unittest.TestCase):
             # A placeholder offers no action of its own: the settings file is the palette's and Settings' own offer.
             self.assertFalse(self.page.evaluate(f"Boolean({BUTTON_JS}('Open settings file'))"),
                              f"the {page_id} placeholder offers the settings file")
-        self.page.screenshot("8_benchmarks_placeholder")
+        self.page.screenshot("8_library_placeholder")
         self.assertEqual(int(self.send("opens").split()[-1]) - opens_before, 0,
                          "no placeholder opened the settings file")
         self.page.evaluate("location.hash = '#home'")
@@ -721,6 +724,63 @@ class WebUiInTheBrowser(unittest.TestCase):
         self.assertEqual(self.page.evaluate("window.__ceErrors"), [], "no script error on the Games page")
         self.page.evaluate("location.hash = '#home'")
         self.page.wait_for("document.querySelector('.card__title')?.textContent === 'Recording'", "Home again")
+
+    def test_8f_the_benchmarks_page_compares_two_runs(self) -> None:
+        # The fixture writes two reports into a temporary folder it names in the settings - one with the meta element,
+        # one written before it existed - and a note that is not a report, which the route leaves out. The page sorts
+        # newest first, so the older run, the baseline here, is the second row.
+        self.page.evaluate("location.hash = '#benchmarks'")
+        self.page.wait_for("document.querySelectorAll('.benchmarks__row').length === 2", "the two benchmark reports")
+        self.assertEqual(
+            self.page.evaluate(
+                "[...document.querySelectorAll('.benchmarks__row .benchmarks__run')].map(n => n.textContent)"),
+            ["Benchmark_B", "Benchmark_A"], "the newest report first, and no note among them")
+
+        # The baseline: the older, current report, whose header the page reads out of its meta element.
+        self.page.evaluate("document.querySelectorAll('.benchmarks__row input')[1].click()")
+        self.page.wait_for("document.querySelectorAll('.benchmarks__row')[1].textContent.indexOf('DX12') >= 0",
+                           "the current report's header")
+        facts = self.page.evaluate("document.querySelectorAll('.benchmarks__row')[1].textContent")
+        self.assertIn("DLSS_FG x3", facts, "the frame generation the report was recorded with")
+        self.assertIn("2560x1440", facts, "the resolution the report was recorded at")
+
+        # The run beside it: a report written before the meta element existed, read through the `const DATA` fallback.
+        self.page.evaluate("document.querySelectorAll('.benchmarks__row input')[0].click()")
+        self.page.wait_for("document.querySelectorAll('.benchmarks__kpi tbody tr').length === 6", "the KPI table")
+        self.assertIn("Recorded before reports carried their details.",
+                      self.page.evaluate("document.querySelectorAll('.benchmarks__row')[0].textContent"))
+        rows = self.page.evaluate(BENCHMARK_KPI_JS)
+        self.assertTrue(rows[0].startswith("Average|"), rows[0])
+        self.assertIn("60.5 fps", rows[0], "the baseline's average")
+        self.assertIn("64.5 fps", rows[0], "the second run's average, from its legacy literal")
+        self.assertIn("+4.0", rows[0], "the change to the baseline, and +6.6% of it")
+        self.assertIn("+6.6%", rows[0], "the same change as a percentage")
+        self.assertTrue(rows[2].startswith("1% low|" + DASH), rows[2])
+        self.page.screenshot("8f_benchmarks_compare")
+
+        # One chart per picked run, each a canvas the page sized itself.
+        canvases = self.page.evaluate(
+            "[...document.querySelectorAll('.benchmarks__chart')].map(c => c.width + 'x' + c.height)")
+        self.assertEqual(len(canvases), 2, "one chart per picked run")
+        for size in canvases:
+            self.assertGreater(min(int(part) for part in size.split("x")), 100, "a chart drawn at its card's size")
+
+        # The mode switch is the report's own second reading: the display's cadence instead of the presented frame.
+        self.page.evaluate(BENCHMARK_MODE_JS + "('Display cadence').click()")
+        self.page.wait_for("document.querySelector('.benchmarks__kpi tbody tr')"
+                           ".textContent.indexOf('59.5 fps') >= 0", "the display cadence statistics")
+        self.assertIn("63.5 fps", self.page.evaluate(BENCHMARK_KPI_JS)[0], "the second run in the same mode")
+
+        # The original file is the page's own link, named by the file's name and never by a path.
+        links = self.page.evaluate("[...document.querySelectorAll('.benchmarks__open')]"
+                                   ".map(a => a.getAttribute('download') + '|' + a.href)")
+        self.assertIn("Benchmark_A_2026-12-01_10-00-00.html|", links[1], "the file is saved under its own name")
+        self.assertIn("api/v1/benchmarks/report?name=Benchmark_A_2026-12-01_10-00-00.html", links[1])
+        exports = self.page.evaluate("[...document.querySelectorAll('.benchmarks .card__actions .button')]"
+                                     ".map(b => b.textContent + ':' + b.disabled)")
+        self.assertIn("Export CSV:false", exports, "the export is offered once a run is read")
+        self.assertIn("Export JSON:false", exports, "both formats are offered")
+        self.assertEqual(self.page.evaluate("window.__ceErrors"), [], "no script error on the Benchmarks page")
 
     def test_9_the_page_says_when_capture_engine_closed_it(self) -> None:
         self.send("stop")

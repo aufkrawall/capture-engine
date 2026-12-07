@@ -345,6 +345,30 @@ TEST(BenchmarkHtmlReportTest, NonFiniteStatsAreWrittenAsNull) {
     EXPECT_EQ(CountOccurrences(content, "onePct: null"), 2u);
 }
 
+TEST(BenchmarkHtmlReportTest, NonFiniteFrameColumnsAreWrittenAsNull) {
+    // The per-frame columns are part of the same data document as the statistics: one unmeasured sensor reading in one
+    // frame makes a browser refuse the whole report, so a frame's NaN and infinity are the null a never-measured value
+    // already is - and a measured value beside them keeps its own digits.
+    BenchmarkResults results;
+    results.profileName = "TestGame";
+    BenchmarkFrameRecord record = {};
+    record.timeSeconds = 0.016f;
+    record.presentationFps = std::numeric_limits<float>::quiet_NaN();
+    record.displayFps = std::numeric_limits<float>::infinity();
+    record.presentationFrameTimeMs = 16.6f;
+    record.cpuUsage = -std::numeric_limits<float>::infinity();
+    results.records.push_back(record);
+
+    const std::string content = RenderBenchmarkReport(results);
+    ASSERT_FALSE(content.empty());
+    EXPECT_EQ(content.find("nan"), std::string::npos);
+    EXPECT_EQ(content.find("inf"), std::string::npos);
+    EXPECT_NE(content.find("presFps: [null]"), std::string::npos);
+    EXPECT_NE(content.find("dispFps: [null]"), std::string::npos);
+    EXPECT_NE(content.find("cpu: [null]"), std::string::npos);
+    EXPECT_NE(content.find("presMs: [16.60]"), std::string::npos);
+}
+
 TEST(BenchmarkManagerTest, StateTransitionsFollowHotkeyCycle) {
     BenchmarkManager& mgr = BenchmarkManager::Get();
     BenchmarkConfig cfg;

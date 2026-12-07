@@ -1,8 +1,8 @@
 # Web UI (loopback page)
 
-Status: in progress. Slices 1A and 1B of the web UI plan (kept outside the repository) are built, as are slice 1C and
-slice 2's serve paths; the sections below describe what exists in the tree and mark what does not. Last verified:
-2026-12-07 (after the Library page's range and segment routes merged) against the sources named here.
+Status: in progress. Slices 1A and 1B of the web UI plan (kept outside the repository) are built, as are slice 1C,
+slice 2's serve paths and slice 3 (the Benchmarks page); the sections below describe what exists in the tree and mark
+what does not. Last verified: 2026-12-07 (after the Benchmarks page merged) against the sources named here.
 
 ## What it is
 
@@ -46,6 +46,10 @@ which is not a user-path action in the sense of invariant 4.
 | `frontend/webui/webui_games_routes.{h,cpp}`, `webui_games_add.cpp`, `webui_games_internal.h` | the four Games routes over the facade and the session's `AgentLink`: the dispatch, the cache-only listing and the rescan in the first unit, the folder choice and the add in the second, and the agent-answer mapping, the profile view and the selector join both share in the internal header. No runtime call on a listing beyond the settings snapshot, no walk on a read, no second way to the settings file |
 | `frontend/webui/webui_media_api.h` | the Library page's wire contract: `GET api/v1/library/media?path=` (one bounded byte range of a native MP4/MOV, always a 206) and `GET api/v1/library/segment?path=&start=&end=&index=&count=` (one fragment the agent's `media_segment` wrote), the `Range` grammar accepted, the six statuses each address answers and the bounds (`kMaxRangeBytes` 8 MiB per range, `kMaxSegmentBytes` 32 MiB per segment, 1..32 segments, ten minutes per slice) |
 | `frontend/webui/webui_media_routes.{h,cpp}` | the two serve paths over the session's `AgentLink`: the `Range` parser and its 416, the `open_for_read` call whose handle the tray duplicates (never a `CreateFileW` on a path a query named), the `Content-Range`/`Accept-Ranges`/`Content-Length` answer, the `media_segment` call and the bounded read of the file it wrote, and one status per agent answer. `[WebUI.Media]` lines: none - a serve path logs nothing, and the agent's own refusals are the record |
+| `frontend/webui/webui_benchmarks_api.h` | The Benchmarks page's wire contract: `GET api/v1/benchmarks` (the report files of the settings' benchmarks folder) and `GET api/v1/benchmarks/report?name=` (one report's bytes as `text/plain`), the name grammar the second address refuses by, and the bounds: 8 MiB per report, 128 reports per document, nine pages of the agent's own fifteen entries. A report is asked for by its file name, never by a path, so the listing hands out no folder and neither address can be pointed at one |
+| `frontend/webui/webui_benchmarks_routes.{h,cpp}` | The two paths over the session's `AgentLink`: the listing paged out of `list_folder` (the reports a page keeps, the note and the folder an `.html` name must not be), and the read over the handle `open_for_read` leased, whose length comes from the handle and never from the wire. No `CreateFileW` on a path a query named, one status per agent answer, and no log line of its own |
+| `frontend/webui/assets/js/benchmarks_report.js` | The report format as data: the `ce-benchmark-meta` element a current report carries, the `const DATA` literal an older one carries (bare keys quoted, `nan`/`inf` tokens read as null), the run model - statistics and series of one mode - and the CSV and JSON exports. Pure, no DOM and no `eval`, which is what lets the asset test run it under node |
+| `frontend/webui/assets/js/benchmarks.js` | The Benchmarks page module: the report table with each report's own header, two to four picked runs, the KPI table with every run's change against the baseline, one chart per run over one time axis and one crosshair, the mode switch, the exports and the link to the original file |
 | `frontend/webui/assets/js/games.js` | the Games page module: the profile list (selectors, the command it starts, the runtime's injection decision, how many settings it overrides), the installed-game list with the scan's own posture sentence, the Add game form, and the two profile actions (launch through `commands/target/launch`, edit through the settings editor's scope) |
 | `frontend/webui/webui_overlay_routes.cpp` | the one overlay route of `webui_overlay_api.h`: `GET /api/v1/overlay/preview?sample=N` answers the runtime's straight-alpha BGRA canvas with `X-CE-Width`/`X-CE-Height`, repacked to `width * 4` rows so a page never sees a stride. It is the one route that is not a snapshot: it rasterizes the overlay on the loop thread, one font atlas and one canvas per request. `width`/`height` default to 1280x720 and are accepted up to 4096 per edge, so the largest legal request - `?sample=0&width=4096&height=4096` - holds three 64 MiB allocations at once: the renderer's own canvas, the facade's pixel buffer and the route's repacked body. The Overlay page's pane asks for 960x540 (about 2 MiB) and coalesces to one request per 120 ms. The draft travels in the query string, so the 8 KiB request line bounds it and the route needs no limit of its own |
 | `frontend/webui/webui_camera_routes.cpp` | the one camera route of `webui_camera_api.h`: `GET /api/v1/camera/preview?device=<name|id>[&width][&height]` answers one frame of the camera the Face camera tab names, as the same straight-alpha BGRA body, the same `width * 4` repacked rows and the same `X-CE-Width`/`X-CE-Height` headers as the overlay route, with one status per C API answer: 404 for a camera that is not connected, 409 while a recording or the replay buffer owns it, 503 when the runtime has no camera preview at all, and 400 for an edge outside the contract or a device longer than the ABI's 255-byte id. The device is optional: an absent, empty or `default` one (`default` is the row's schema default) is the camera the settings name and reaches the ABI as `""`, so a fresh install asks for its configured camera and no camera list is read for it; any other text is resolved against `ce_enumerate_cameras` - the row's Windows friendly name or its symbolic id, matched case-insensitively, exactly as `mediaengine/video/face_camera_capture.cpp` matches both for a recording - and the `id` of the row it matches is what `ce_camera_preview_frame` receives. Text that matches no row travels on as an id, so the runtime answers it and the 404 sentence ("No camera with that name is connected") is true of a text nothing answered to. `width`/`height` are what the page would like (defaults 1280x720, 16..4096): the ABI takes no size, so the answer's headers are the size the pane must use. Nothing persists: no settings edit is opened for a frame |
@@ -94,7 +98,8 @@ which is not a user-path action in the sense of invariant 4.
    `api/v1/library/media` asks `open_for_read` and reads the handle the tray duplicates out of the agent's process, so
    the bytes are the desktop user's own read even when the tray is elevated, and `api/v1/library/segment` asks
    `media_segment` and reads the file the agent wrote - neither address ever opens a path a query named with the tray's
-   token. A route reads the session's link per call (`RuntimeFacade::Agent()`) and
+   token. The Benchmarks page's two serve paths are the same rule: `api/v1/benchmarks` asks `list_folder` for the folder
+   the settings resolved and `api/v1/benchmarks/report` asks `open_for_read` for one name inside it. A route reads the session's link per call (`RuntimeFacade::Agent()`) and
    never keeps it, so the pointer the session drops at its end cannot be reached again. The prefs file is written by the
    server itself.
 4. **No video encoding.** The UI path never invokes an encoder.
@@ -130,7 +135,10 @@ which is not a user-path action in the sense of invariant 4.
    two Library serve paths are a read of a file rather than a snapshot: one range is one `ReadFile` of at most 8 MiB from
    a handle the tray already holds, and one segment costs one pipe round trip whose real work - a stream copy of one
    slice - happens in the agent, followed by one bounded read (at most 32 MiB) of the file it wrote. Neither starts a
-   capture, an encoder or a hook, and neither walks a folder.
+   capture, an encoder or a hook, and neither walks a folder. The Benchmarks page's listing is one folder enumeration in
+   the agent, paged at its own fifteen entries and at most nine pages of it, and one report read is one `ReadFile` of at
+   most 8 MiB from a handle the agent leased; a page reads a report when a person picks it, not when the page opens, so a
+   folder of twenty reports costs the requests of the runs on screen.
 
 ## Launch matrix
 
@@ -304,6 +312,19 @@ Tokens, cookies, CSRF values and full links with a token never reach a log line.
 - **A second double click starts a second runtime.** The wake is a posted message; `[WebUI] the running instance
   did not answer the wake` means the message was filtered (UIPI on an elevated tray) or the window class was not
   found.
+- **The Benchmarks page lists nothing.** Read the sentence above the table: "No benchmark reports yet" is a folder
+  with no `.html` file in it (the reports are the ones the benchmark hotkey wrote, in the folder `[Benchmarks]
+  output_dir` names or next to the executable), "Your benchmarks folder could not be read." is the agent's own refusal
+  (its `op list_folder refused: <reason>` debugger line names the rule - usually a folder the settings changed after the
+  session started, since the agent's roots travel on its launch line), and "CaptureEngine does not know where your
+  benchmark reports are." is a runtime that answered no settings paths. A listing that says only the first reports of
+  the folder are shown is a folder over 128 reports.
+- **A benchmark report says it cannot be read.** The row is a file the extractor met no `const DATA` literal in: a
+  report this build did not write, or one whose data block was edited. Its bytes are still served, so the link beside
+  the name opens the file itself.
+- **A chart is empty for a run whose numbers are there.** Those statistics were written by a version that measured
+  nothing (`null`), and the chart draws a gap rather than a zero - the KPI table beside it shows which ones with an em
+  dash.
 - **The camera pane says "This version cannot show a camera picture yet."** That is the runtime's answer for every
   device: `ce_camera_preview_frame` (`runtime/api/runtime_preview.cpp`) validates its arguments and answers
   `CE_E_UNSUPPORTED` until the device unit behind it lands. The route turns that into 503 with the
@@ -333,7 +354,7 @@ Tokens, cookies, CSRF values and full links with a token never reach a log line.
 
 ## The settings pages (slice 1B, page half)
 
-Home, the five settings pages and Games work; Library and Benchmarks keep an honest empty state.
+Home, the five settings pages, Games and Benchmarks work; the Library keeps an honest empty state.
 
 The Games page is the one page that shows a profile property (`## The Games page` below): the scope selector still names
 the profiles the snapshot reports and every row a settings page edits is an overridable key, while a profile's own keys
@@ -598,6 +619,58 @@ Where to look when a recording will not play:
   about a file the person picked, and a route's answer must not turn a desktop file name into page text. The agent's own
   gated line (`op open_for_read refused: <reason>`) is where the reason is.
 
+## The Benchmarks page (slice 3)
+
+`js/benchmarks.js` is the page module `js/boot.js` mounts for Benchmarks (the placeholder it used to show is gone), and
+`webui_benchmarks_api.h` is the contract it speaks. A benchmark run writes one standalone HTML report next to the
+recordings (`hook/metrics/benchmark_html_report.cpp`), and this page turns a folder of them into a comparison:
+
+- **The listing** - `GET api/v1/benchmarks` - is the report files of the folder `SettingsPaths::benchmark_dir` names,
+  paged out of the agent's `list_folder` at its own fifteen entries and at most nine pages, so a document carries 128
+  reports and a folder past that answers `truncated` instead of reading for longer. A record is kept when it is a file
+  whose name ends in `.html` without case (`UPPER.HTML` is a report, `notes.txt` is not, and a folder named
+  `folder.html` is not either). `available:false` is a runtime that answered no settings paths. The document names the
+  folder's own name for the page's sentence and never the path.
+- **One report** - `GET api/v1/benchmarks/report?name=` - is one report's bytes, served as `text/plain; charset=utf-8`
+  and never as markup: a report holds a game's name and a person's profile text, and this server never serves
+  user-written HTML from its own origin (invariant 5). The route's own rules decide the name: a separator, `.` or `..`,
+  a trailing dot or space (the spellings Windows rewrites before it resolves them) is a 400, a name that is not a
+  `.html` report is a 415, a name over the agent's 1024 bytes is refused before the agent is asked, and a report over
+  8 MiB is a 413 whose sentence names its size. The path the agent is asked about is the settings' folder and that one
+  name, so nothing from the query beyond the name reaches it.
+- **The extractor** is `js/benchmarks_report.js`, a pure module: it finds the
+  `<script type="application/json" id="ce-benchmark-meta">` element (the API, frame generation, resolution, product
+  version and profile a current report carries) and the `const DATA = { ... }` literal every report carries, braces
+  balanced and strings skipped. The literal is not JSON - an older report predates the meta element and its keys are
+  bare JavaScript - so the module quotes those keys itself and reads the `nan`, `inf`, `infinity` and `-nan` tokens a run
+  that never measured a statistic used to print as `null`, then calls `JSON.parse`. Nothing is evaluated: no `eval`, no
+  `new Function`. A document with neither block is `{ok:false}`, which is what the row says instead of pretending.
+- **The page** keeps a report read once per selection, up to four: the first picked run is the baseline, every other
+  run's KPI cell carries its change against that baseline (and a percentage of it, left out when the baseline is zero),
+  and the frame time is the one row where a bigger number is worse. One canvas per picked run shares one time axis and
+  one crosshair, so hovering any chart marks the same second on all of them; a value the report did not measure is a gap
+  in the curve, never a drop to zero. The mode switch is the report's own two readings (the frame a game presents and
+  `msBetweenDisplayChange`), and the exports are built in the page from what was read - a CSV row per run for the mode on
+  screen, or one `ce-benchmark-export/1` JSON document with the statistics and the series - so nothing is written back.
+  **Open original** is a `download` link to the report address: the person gets the file byte for byte and opens it from
+  their own disk, which is the only way a report is ever rendered as the page it is.
+
+Tests: `tests/test_webui_benchmarks_routes.cpp` pins the listing's records and its paging (a folder that ends, a cursor
+that does not move, the 128-report bound), that the request carries the settings' folder and the agent's page size, the
+four agent answers with their own words, a frame whose count its strings do not keep, the exact bytes of a report (CRLF,
+a closing script tag and a non-ASCII sequence included) with `text/plain`, every name rule, the size bound with its
+sentence and the router wiring, plus the two assumptions the page rests on: it asks for the paths the contract declares
+and the shell loads it instead of the placeholder. `tools/tests/test_webui_assets.py` runs the extractor under node over
+three fixtures in `tests/fixtures/benchmarks` - a current report, one written before the meta element, and one whose
+statistics are bare `nan`/`inf`, which is the case that breaks `JSON.parse` - and checks the header, the null statistics,
+the series, the token rule (only a whole `nan`/`inf` token becomes null) and both exports. `tools/tests/test_webui_e2e.py`
+drives the page in a browser over the fixture server, which writes two reports and a note into its own temporary folder:
+the two rows and their order, the current report's header, the legacy one's fallback sentence, the KPI table's values and
+its `+4.0` change, a chart per run, the mode switch and the original-file link. The report writer's own rule is
+`tests/test_benchmark_manager.cpp`'s: a non-finite statistic and a non-finite per-frame value both come out as `null`, and
+no bare token reaches the document.
+
+
 ## Not implemented yet (handoff, 2026-12-06)
 
 Slices 1A, 1B, 1C's agent, the Games page and 1D exist: Home, the Games, Recording, Audio, Overlay, Enhancements and
@@ -633,8 +706,9 @@ because the unit behind `ce_camera_preview_frame` has not landed, so the pane sh
 picture yet." under the code `camera_unsupported`; the busy and not-found arms are pinned over the fake facade, and the
 real state in `tests/test_cengine_api_settings.cpp`. Slice 2 (Library) is half done: the two serve paths described above
 exist and are tested, the `media_segment` op has a body, and the page that would use
-them - the grid, the filters, the lightbox, the transport - is not written. Also not started: 3 (Benchmarks); the tray
-icons are done.
+them - the grid, the filters, the lightbox, the transport - is not written. Slice 3 (Benchmarks) is built end to end -
+the report's meta element and its `null` statistics, the two serve paths, the page with its comparison and charts, the
+browser step - and is documented above; the tray icons are done.
 
 Open inside 1B: the browser end-to-end steps. They run: `tools/tests/test_webui_e2e.py` drives a Chromium-family browser
 over CDP against the fixture server in `unit_tests.exe`, so a failing step fails the gate. Inside a nested sandbox, where

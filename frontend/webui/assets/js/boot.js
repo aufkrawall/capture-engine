@@ -9,9 +9,9 @@
 // only then reads GET api/v1/prefs and corrects theme, sidebar width and the last page. A user who runs the
 // default "system" preference therefore never sees a wrong theme, and the shell is never painted unstyled.
 //
-// A page is either built by a module (`ce.home` for Home, `ce.games` for Games, `ce.settingsView` for the five settings
-// pages the layout covers) or it keeps an honest empty state: the plan's Library and Benchmarks pages arrive with later
-// slices, and saying so beats a row of controls that do nothing. The page's sections are tabs of its own, so the
+// A page is either built by a module (`ce.home` for Home, `ce.games` for Games, `ce.benchmarks` for Benchmarks,
+// `ce.settingsView` for the five settings pages the layout covers) or it keeps an honest empty state: the plan's Library
+// page arrives with a later slice, and saying so beats a row of controls that do nothing. The page's sections are tabs of its own, so the
 // address of a page is "#recording/replay" and a reload lands on the same tab.
 //
 // A refused request is not an exception here: every 4xx becomes a banner carrying the server's sentence, and
@@ -22,8 +22,8 @@
 
     const dom = ce.dom;
 
-    // Pages this build does not have yet say so and what to use instead (the web UI plan, section 13: the library 2,
-    // benchmarks 3). Every other page is a module, and the shell says nothing about it.
+    // Pages this build does not have yet say so and what to use instead (the web UI plan, section 13: the library 2).
+    // Every other page is a module, and the shell says nothing about it.
     const PAGES = [
         { id: 'home', label: 'Home', icon: 'home' },
         { id: 'games', label: 'Games', icon: 'games' },
@@ -33,9 +33,7 @@
         { id: 'enhancements', label: 'Enhancements', icon: 'enhancements' },
         { id: 'library', label: 'Library', icon: 'library',
           later: 'Recordings, replays and screenshots are not listed here yet. They are in your output folder.' },
-        { id: 'benchmarks', label: 'Benchmarks', icon: 'benchmarks',
-          later: 'Benchmark results cannot be compared here yet. Each run writes its own report next to your ' +
-              'recordings.' },
+        { id: 'benchmarks', label: 'Benchmarks', icon: 'benchmarks' },
         { id: 'settings', label: 'Settings', icon: 'settings' }
     ];
 
@@ -348,6 +346,8 @@
             mounted = ce.home.mount(els.content) || null;
         } else if (page.id === 'games' && ce.games && typeof ce.games.mount === 'function') {
             mounted = ce.games.mount(els.content) || null;
+        } else if (page.id === 'benchmarks' && ce.benchmarks && typeof ce.benchmarks.mount === 'function') {
+            mounted = ce.benchmarks.mount(els.content) || null;
         } else if (settingsPage(page.id)) {
             mounted = ce.settingsView.mount(els.content, {
                 page: page.id,

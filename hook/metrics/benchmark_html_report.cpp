@@ -34,7 +34,9 @@ std::string SanitizeFilename(const std::string& name) {
 // bare `nan` makes a browser refuse the whole document and hands an extractor a token it cannot
 // parse; a value that was never measured becomes `null`, which every consumer already has to
 // handle. The stream keeps its own flags and precision, so a run of finite values writes exactly
-// the bytes it always wrote.
+// the bytes it always wrote. Every double of the data document goes through it - the per-frame
+// columns and the statistics - because one unmeasured sensor reading in one frame is enough to
+// break the report in a browser just as a NaN average is.
 struct JsonNumber {
     double value;
 };
@@ -175,27 +177,27 @@ std::string SaveBenchmarkHtmlReport(const BenchmarkResults& results, const std::
         const auto& r = results.records[i];
         const char* sep = (i == 0) ? "" : ",";
 
-        jsonTimes << sep << std::fixed << std::setprecision(3) << r.timeSeconds;
-        jsonPresFps << sep << std::fixed << std::setprecision(1) << r.presentationFps;
-        jsonDispFps << sep << std::fixed << std::setprecision(1) << r.displayFps;
-        jsonPresMs << sep << std::fixed << std::setprecision(2) << r.presentationFrameTimeMs;
-        jsonDispMs << sep << std::fixed << std::setprecision(2) << r.displayFrameTimeMs;
+        jsonTimes << sep << std::fixed << std::setprecision(3) << JsonNumber{r.timeSeconds};
+        jsonPresFps << sep << std::fixed << std::setprecision(1) << JsonNumber{r.presentationFps};
+        jsonDispFps << sep << std::fixed << std::setprecision(1) << JsonNumber{r.displayFps};
+        jsonPresMs << sep << std::fixed << std::setprecision(2) << JsonNumber{r.presentationFrameTimeMs};
+        jsonDispMs << sep << std::fixed << std::setprecision(2) << JsonNumber{r.displayFrameTimeMs};
 
-        jsonCpu << sep << std::fixed << std::setprecision(1) << r.cpuUsage;
-        jsonCpuMax << sep << std::fixed << std::setprecision(1) << r.cpuMaxCoreUsage;
-        jsonGpu << sep << std::fixed << std::setprecision(1) << r.gpuUsage;
-        jsonRam << sep << std::fixed << std::setprecision(2) << r.ramUsedGb;
-        jsonVram << sep << std::fixed << std::setprecision(2) << r.vramUsedGb;
+        jsonCpu << sep << std::fixed << std::setprecision(1) << JsonNumber{r.cpuUsage};
+        jsonCpuMax << sep << std::fixed << std::setprecision(1) << JsonNumber{r.cpuMaxCoreUsage};
+        jsonGpu << sep << std::fixed << std::setprecision(1) << JsonNumber{r.gpuUsage};
+        jsonRam << sep << std::fixed << std::setprecision(2) << JsonNumber{r.ramUsedGb};
+        jsonVram << sep << std::fixed << std::setprecision(2) << JsonNumber{r.vramUsedGb};
 
-        jsonCpuTemp << sep << std::fixed << std::setprecision(1) << r.cpuTempC;
-        jsonGpuTemp << sep << std::fixed << std::setprecision(1) << r.gpuTempC;
-        jsonCpuPower << sep << std::fixed << std::setprecision(1) << r.cpuPowerW;
-        jsonGpuPower << sep << std::fixed << std::setprecision(1) << r.gpuPowerW;
-        jsonGpuFan << sep << std::fixed << std::setprecision(0) << r.gpuFanRpm;
-        jsonCpuClock << sep << std::fixed << std::setprecision(0) << r.cpuClockMhz;
-        jsonGpuClock << sep << std::fixed << std::setprecision(0) << r.gpuClockMhz;
-        jsonGpuMemClock << sep << std::fixed << std::setprecision(0) << r.gpuMemClockMhz;
-        jsonGpuVoltage << sep << std::fixed << std::setprecision(3) << r.gpuVoltageV;
+        jsonCpuTemp << sep << std::fixed << std::setprecision(1) << JsonNumber{r.cpuTempC};
+        jsonGpuTemp << sep << std::fixed << std::setprecision(1) << JsonNumber{r.gpuTempC};
+        jsonCpuPower << sep << std::fixed << std::setprecision(1) << JsonNumber{r.cpuPowerW};
+        jsonGpuPower << sep << std::fixed << std::setprecision(1) << JsonNumber{r.gpuPowerW};
+        jsonGpuFan << sep << std::fixed << std::setprecision(0) << JsonNumber{r.gpuFanRpm};
+        jsonCpuClock << sep << std::fixed << std::setprecision(0) << JsonNumber{r.cpuClockMhz};
+        jsonGpuClock << sep << std::fixed << std::setprecision(0) << JsonNumber{r.gpuClockMhz};
+        jsonGpuMemClock << sep << std::fixed << std::setprecision(0) << JsonNumber{r.gpuMemClockMhz};
+        jsonGpuVoltage << sep << std::fixed << std::setprecision(3) << JsonNumber{r.gpuVoltageV};
     }
 
     out << R"HTML(<!DOCTYPE html>
