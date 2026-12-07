@@ -126,7 +126,7 @@ inline std::string FamilySection(std::string_view section) {
 }
 
 inline std::string CanonicalSection(std::string_view section) {
-    const std::string family = FamilySection(section);
+    std::string family = FamilySection(section);
     if (family != section)
         return family;
     // [Audio] is the legacy section of the single [SystemAudio] source.
@@ -279,7 +279,7 @@ inline bool TryNumber(const std::string& raw, double* out) {
 // The text two spellings of one value compare as: a boolean folds its synonyms, a number compares as a number, and
 // everything else ignores case and surrounding blanks.
 inline std::string NormalizedText(const SchemaEntry& entry, const std::string& value) {
-    const std::string lowered = Lower(Trimmed(value));
+    std::string lowered = Lower(Trimmed(value));
     switch (entry.type) {
         case SchemaType::kBool:
             if (lowered == "true" || lowered == "1" || lowered == "yes" || lowered == "on")

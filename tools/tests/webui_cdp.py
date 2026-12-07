@@ -22,6 +22,7 @@ from typing import Any, Dict, Optional
 
 STEP_TIMEOUT_S = 15.0
 
+
 def find_browser() -> Optional[str]:
     override = os.environ.get("CE_WEBUI_BROWSER")
     if override:

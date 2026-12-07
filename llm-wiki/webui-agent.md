@@ -414,8 +414,11 @@ four routes of `webui_games_api.h`, and the only traffic the agent sees besides 
   what the frame's string bound allows) and **flags 0** on every page - and follows the cursor until the reply says no
   more, so a library of two hundred games is twenty-five round trips and no file system access at all. A generation that
   changed under the cursor (another request rescanned) makes the route drop what it collected and start the newer list at
-  its first page, one request later. One document carries at most 512 games (`games_api::kMaxGames`) and the route asks
-  at most `kMaxPages` pages; past that the document says `truncated` instead of pretending it has the whole machine.
+  its first page, one request later. One document carries at most 512 games (`games_api::kMaxGames`), and when the list
+  is longer than that the document says `truncated` rather than pretending it has the whole machine - exactly 512 is
+  not longer, so a machine with 512 games is told nothing was left out. The route asks at most `kMaxPages` pages, which
+  covers such a list at the frame's page size; a reply that needed more is the route's own `agent_failed` sentence,
+  never a silent cut.
   Nothing in the reply is trusted: a page of the wrong shape, or a cursor that does not advance, is the route's own
   sentence under `agent_failed` rather than a loop.
 - `POST /api/v1/games/rescan` asks the same op with **flags 1** on its first request and 0 on the pages after it, so the

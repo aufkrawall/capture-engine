@@ -142,8 +142,8 @@ struct ScanView {
     std::vector<GameEntry> games;
 };
 
-// Why a scan stopped early, as the stable token webui_games_api.h documents. The switch is over the agent's own enum, so
-// a reason added there fails to compile here instead of reaching a page as "unknown".
+// Why a scan stopped early, as the stable token webui_games_api.h documents. The switch is over the agent's own enum,
+// so a reason added there fails to compile here instead of reaching a page as "unknown".
 const char* StopCode(int64_t reason) {
     switch (static_cast<agent::LimitReason>(reason)) {
         case agent::LimitReason::None:
@@ -188,8 +188,8 @@ void DescribeScan(const ScanView& scan, std::string& state, std::string& sentenc
         sentence = "No installed game was found.";
 }
 
-// One page request: the cursor of the page this module holds, the page size the frame's string bound allows, and the walk
-// flag - which only a rescan sets.
+// One page request: the cursor of the page this module holds, the page size the frame's string bound allows, and the
+// walk flag - which only a rescan sets.
 agent::AgentFrame PageRequest(int64_t cursor, bool walk) {
     agent::AgentFrame request = agent::MakeAgentRequest(agent::AgentOp::DiscoverGames, 0);
     request.fields.push_back(cursor);
@@ -222,9 +222,9 @@ AgentResult ReadScan(const PageCall& call, bool walk, ScanView& view) {
             return result;
         }
         if (page.begin != cursor) {
-            // Not the page this cursor asked for: the scan it belonged to is gone, and the agent answered from the top of
-            // a newer list. What was collected belongs to the older one, so it goes and the newer starts at its first
-            // page (the walk, if this call asked for one, has already happened).
+            // Not the page this cursor asked for: the scan it belonged to is gone, and the agent answered from the top
+            // of a newer list. What was collected belongs to the older one, so it goes and the newer starts at its
+            // first page (the walk, if this call asked for one, has already happened).
             if (cursor == 0) {
                 // The first page of a list always starts at 0, so a mismatch here is a wire this build cannot read.
                 result.answer = AgentAnswer::Unreadable;
@@ -239,23 +239,30 @@ AgentResult ReadScan(const PageCall& call, bool walk, ScanView& view) {
             continue;
         }
         if (cursor == 0) {
-            // The first page of the list this document describes: the generation, the total and the reason the pass ended
-            // with are its own, and every later page of it repeats them.
+            // The first page of the list this document describes: the generation, the total and the reason the pass
+            // ended with are its own, and every later page of it repeats them.
             view.generation = page.generation;
             view.total = page.total;
             view.stop = page.stop;
         }
-        for (size_t index = 0; index < page.strings.size(); index += 2) {
+        bool capReached = false;
+        size_t recordsLeft = 0;
+        for (size_t index = 0; index + 1 < page.strings.size(); index += 2) {
             GameEntry entry;
             if (!ReadGame(page.strings[index], page.strings[index + 1], entry))
                 continue;  // a record this build cannot read is left out, as the agent's own reader leaves one out
             view.games.push_back(std::move(entry));
             if (view.games.size() >= games_api::kMaxGames) {
-                view.truncated = true;
+                capReached = true;
+                recordsLeft = page.strings.size() - (index + 2);
                 break;
             }
         }
-        if (view.truncated) {
+        if (capReached) {
+            // The document holds kMaxGames, so it is truncated only when the list really is longer: this page carried
+            // more records, or the agent said another page follows. A machine with exactly kMaxGames games is not told
+            // that anything was left out.
+            view.truncated = recordsLeft > 0 || page.more;
             result.answer = AgentAnswer::Ok;
             return result;
         }
@@ -382,8 +389,8 @@ bool WebUiGamesRoutes::Handle(const HttpRequest& request, std::string_view path,
     if (!list && !rescan && !choose && !add)
         return false;
     if (list) {
-        // A read, and the only method that could be made to compute a document for a request with no body. HEAD is served
-        // like GET and the serializer drops the body, as the camera route does.
+        // A read, and the only method that could be made to compute a document for a request with no body. HEAD is
+        // served like GET and the serializer drops the body, as the camera route does.
         if (request.method != "GET" && request.method != "HEAD") {
             WebUiRouter::WriteError(out, 405, "method_not_allowed", "This address only answers GET.");
             return true;
@@ -421,8 +428,8 @@ void WebUiGamesRoutes::HandleScan(bool walk, HttpResponse& out) {
                 LogRefusal("scan/no_agent");
                 return;
             }
-            // The listing still answers: the profiles are the settings' own, and a page that can edit them is worth more
-            // than an error page because no agent is running.
+            // The listing still answers: the profiles are the settings' own, and a page that can edit them is worth
+            // more than an error page because no agent is running.
             view.agent_missing = true;
             view.agent_sentence = result.sentence;
             view.games.clear();
@@ -431,9 +438,9 @@ void WebUiGamesRoutes::HandleScan(bool walk, HttpResponse& out) {
         case AgentAnswer::Failed:
         case AgentAnswer::Unreadable:
             WriteAgentFailure(out, result.answer, result.sentence);
-            LogRefusal(result.answer == AgentAnswer::NotImplemented   ? "scan/not_implemented"
-                       : result.answer == AgentAnswer::Unreadable ? "scan/unreadable"
-                                                                  : "scan/failed");
+            LogRefusal(result.answer == AgentAnswer::NotImplemented ? "scan/not_implemented"
+                       : result.answer == AgentAnswer::Unreadable   ? "scan/unreadable"
+                                                                    : "scan/failed");
             return;
     }
     // The join a page reads as "this game is set up": a profile whose selector names this game's process. The route
@@ -447,7 +454,7 @@ void WebUiGamesRoutes::HandleScan(bool walk, HttpResponse& out) {
     if (walk) {
         // A press, so one line: counts and a generation, never a path or a game's name.
         LogLine(0, "[WebUI.Games] rescan: " + std::to_string(view.games.size()) + " games, generation " +
-                        std::to_string(view.generation));
+                       std::to_string(view.generation));
     }
 }
 

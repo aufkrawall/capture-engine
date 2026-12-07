@@ -48,7 +48,7 @@ bool BufferState::SnapshotForSave(std::unique_ptr<ReplaySnapshot>& outSnapshot) 
             DLL_Log("[ReplayBuffer] ERROR: snapshot stream metadata could not be cloned");
             return false;
         }
-        state.streams.push_back(std::move(copy));
+        state.streams.push_back(copy);
     }
     state.videoStreamIndex = videoStreamIndex;
     state.clipStartUs = gops[firstIndex].videoStartUs;

@@ -275,6 +275,25 @@ def clang_tidy_scope_gap(
     return sorted(unit for unit in missing if os.path.exists(os.path.join(PROJECT_ROOT, unit.replace("/", os.sep))))
 
 
+def clang_tidy_tool_version() -> str:
+    """The analyzer's own version, so a toolchain bump shows up as itself.
+
+    A clang-tidy upgrade can add checks or change a check's mind, which moves counts
+    for reasons that have nothing to do with the diff under review. Recording the
+    version puts that in one line of the baseline diff and one note ahead of the
+    regression list, instead of thousands of unexplained "new" findings.
+    """
+    exe = os.path.join(MSYS2_DIR, "clang64", "bin", "clang-tidy.exe")
+    if IS_LINUX:
+        exe = shutil.which("clang-tidy") or exe
+    try:
+        output = subprocess.check_output([exe, "--version"], text=True, stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    match = re.search(r"LLVM version (\S+)", output)
+    return match.group(1) if match else ""
+
+
 def load_clang_tidy_baseline() -> Optional[Dict[str, Any]]:
     """Read the accepted per-check counts plus the lint scope they were measured over.
 
@@ -294,7 +313,7 @@ def load_clang_tidy_baseline() -> Optional[Dict[str, Any]]:
             units = recorded_scope.get("translation_units")
             if isinstance(units, list) and units:
                 scope = {"entries": len(set(units)), "translation_units": sorted({str(unit) for unit in units})}
-        return {"checks": checks, "scope": scope}
+        return {"checks": checks, "scope": scope, "version": str(data.get("clang_tidy_version") or "")}
     except (OSError, ValueError, TypeError, AttributeError) as error:
         log(f"ERROR: Unreadable clang-tidy baseline {CLANG_TIDY_BASELINE_PATH}: {error}")
         sys.exit(2)
@@ -309,6 +328,8 @@ def write_clang_tidy_baseline(check_counts: Mapping[str, int], scope: Optional[M
             "Regenerate deliberately with: python build.py --lint --update-lint-baseline",
             "Lower counts are folded in automatically; the ratchet only tightens.",
             "",
+            "'clang_tidy_version' is the analyzer that measured them: a different",
+            "version explains counts that move without a code change, and the run says so.",
             "'scope' records the translation units these counts were measured over.",
             "A run whose compilation database covers fewer of them (for example the",
             "tests-only database a --tests-only build leaves behind) lints a subset,",
@@ -326,6 +347,9 @@ def write_clang_tidy_baseline(check_counts: Mapping[str, int], scope: Optional[M
         "checks": dict(sorted(check_counts.items())),
         "total": sum(check_counts.values()),
     }
+    version = clang_tidy_tool_version()
+    if version:
+        payload["clang_tidy_version"] = version
     if scope and scope.get("translation_units"):
         units = sorted({str(unit) for unit in scope["translation_units"]})
         payload["scope"] = {"entries": len(units), "translation_units": units}
@@ -359,6 +383,16 @@ def evaluate_clang_tidy_baseline(
     baseline_record = load_clang_tidy_baseline()
     baseline = baseline_record["checks"] if baseline_record else None
     baseline_scope = baseline_record["scope"] if baseline_record else None
+
+    recorded_version = (baseline_record or {}).get("version", "")
+    current_version = clang_tidy_tool_version()
+    if current_version:
+        lint_details["clang_tidy_version"] = current_version
+    if baseline is not None and recorded_version and current_version and recorded_version != current_version:
+        lint_details["clang_tidy_version_changed"] = f"{recorded_version} -> {current_version}"
+        log(f"NOTE: clang-tidy changed since these counts were recorded ({recorded_version} -> {current_version}).")
+        log("  A new analyzer can add checks or change a check's mind, so counts move without a code change.")
+        log("  Read the diff, then regenerate deliberately: --lint --update-lint-baseline.")
 
     scope_gap = clang_tidy_scope_gap(baseline_scope, current_scope)
     scope_reduced = bool(scope_gap)

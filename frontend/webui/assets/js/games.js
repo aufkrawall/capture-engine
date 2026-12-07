@@ -355,6 +355,11 @@
         };
         program.addEventListener('input', function () {
             card.submit.disabled = program.value.trim() === '';
+            // The suggestion belongs to the executable the preview was taken of, so editing the program drops it: a
+            // `safe` the scan met no marker for is not this game's, and keeping it would write a profile that never
+            // loads CaptureEngine. The sentence said the same about the same executable, so it goes with it.
+            card.safety = 'none';
+            card.posture.textContent = '';
             hint.textContent = '';
         });
         name.addEventListener('input', function () {
@@ -397,7 +402,7 @@
             if (busy) return;
             busy = true;
             card.choose.disabled = true;
-            card.hint.textContent = 'Choosing a folder…';
+            card.hint.textContent = 'Choosing a folder\u2026';
             ce.api.send('POST', ROUTES.choose, {}).then(function (result) {
                 busy = false;
                 card.choose.disabled = false;
@@ -428,7 +433,7 @@
             if (executable === '') return;
             busy = true;
             card.submit.disabled = true;
-            card.hint.textContent = 'Adding the profile…';
+            card.hint.textContent = 'Adding the profile\u2026';
             // The base revision is the editor's: the add is an apply, so a settings file that moved under this page answers
             // the same 409 the editor asks about.
             const base = ce.store && typeof ce.store.revision === 'function' ? ce.store.revision() : 0;
@@ -513,7 +518,7 @@
             busy = true;
             button.disabled = true;
             installed.sentence.hidden = false;
-            installed.sentence.textContent = 'Looking for installed games…';
+            installed.sentence.textContent = 'Looking for installed games\u2026';
             ce.api.send('POST', ROUTES.rescan, {}).then(function (result) {
                 busy = false;
                 button.disabled = false;

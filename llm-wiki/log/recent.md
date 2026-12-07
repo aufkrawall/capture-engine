@@ -51,7 +51,7 @@
   screenshot notice - and `CE_EVENT_RECORDING_RECOVERED` could have read the wrong union member, with every row and the
   browser suite green. `tests/test_webui_events.cpp` has a "the ABI adapter" section now that runs `FromRuntimeEvent`
   over a bare `ce_event_t` (a plain struct, so no runtime): one row per ABI code asserting the kind, the union member's
-  fields, `status` -> `ok`, the diagnostic and the `NULL` message, a `C:\Users\x\Videos\clip.mp4` -> `clip.mp4` row
+  fields, `status` -> `ok`, the diagnostic and the `NULL` message, a `C:\Users\TestUser\Videos\clip.mp4` -> `clip.mp4` row
   reused across the three file events and the screenshot's `paths`, a failed screenshot that names no path (nothing is
   dereferenced) and the refusal of an event a page does not act on.
 - `WebUiController::PublishToast` had no caller in the product - the tray words its notices through

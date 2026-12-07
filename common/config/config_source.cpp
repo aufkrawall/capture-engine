@@ -69,7 +69,7 @@ std::string ConfigSource::ReadValueUtf8Verbatim(const char* section, const char*
     Note(section, key);
     const std::wstring wideSection = ce::config_text::CodePageToWide(section ? section : "", GetACP());
     const std::wstring wideKey = ce::config_text::CodePageToWide(key ? key : "", GetACP());
-    const std::string fallback = defaultValue ? std::string(defaultValue) : std::string{};
+    std::string fallback = defaultValue ? std::string(defaultValue) : std::string{};
     const ce::config_text::IniDocument* document = VerbatimDocument();
     std::string value;
     if (document && ce::config_text::LookupIniValueWideVerbatim(*document, wideSection, wideKey, CP_UTF8, &value)) {

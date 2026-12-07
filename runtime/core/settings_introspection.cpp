@@ -4,7 +4,8 @@
 //
 // One document shape serves both the snapshot and the import preview:
 //   {"revision":N,"values":{"Section.key":"stored text"},
-//    "profiles":[{"name":"..","selectors":[".."],"launch":"..","injection":"safe|injected","overrides":{..}}],
+//    "profiles":[{"name":"..","selectors":[".."],"process":"..","window_title":"..","launch":"..",
+//                 "injection":"safe|injected","overrides":{..}}],
 //    "effective":{"global":{"Section.key":{"value":"..","origin":"default|global|profile"}}, "<profile>":{..}}}
 // The import preview adds "diagnostics". Everything a document says about the file comes from the settings store:
 // its keys and text (SettingsStore::StoredValues), its revision, and the settings the production loader resolved
@@ -114,6 +115,11 @@ struct ProfileView {
     std::string section;                                         // the header as the file spells it
     std::vector<std::pair<std::string, std::string>> overrides;  // "Section.key" -> text
     std::vector<std::string> selectors;
+    // The same two strings `selectors` holds, kept apart. Only `process` decides which profile a program is set up
+    // under (the loader's FindApplicationProfileForProcessIdentity); a window title is not a file name, and a page
+    // that treated one as the other would name the wrong profile for a game whose title reads like an executable.
+    std::string process;
+    std::string window_title;
     std::string launch;  // the command the section's `launch=` line holds, empty when it holds none
     bool injected = false;
 };
@@ -156,28 +162,30 @@ bool ProfileInjects(const ApplicationProfile* profile) {
 }
 
 // The selectors a profile matches with, in the order the loader combines them: the process name or path, then the
-// window title. A section the loader made no profile of reports the text its own lines hold, so the page still shows
-// what the file says.
-std::vector<std::string> ProfileSelectors(const ApplicationProfile* resolved,
-                                          const std::vector<StoredSetting>& stored, std::string_view section) {
-    std::vector<std::string> selectors;
+// window title. `selectors` is what a page lists; `process` and `window_title` keep the same two strings apart,
+// because only the first decides which profile a program is set up under. A section the loader made no profile of
+// reports the text its own lines hold, so the page still shows what the file says.
+void FillProfileSelectors(const ApplicationProfile* resolved, const std::vector<StoredSetting>& stored,
+                          std::string_view section, ProfileView& profile) {
     if (resolved) {
-        if (!resolved->target.pattern.empty())
-            selectors.push_back(resolved->target.pattern);
-        if (!resolved->target.windowName.empty())
-            selectors.push_back(resolved->target.windowName);
-        return selectors;
+        profile.process = resolved->target.pattern;
+        profile.window_title = resolved->target.windowName;
+    } else {
+        for (const StoredSetting& line : stored) {
+            if (!ce::config_text::IniNamesEqual(line.section, section))
+                continue;
+            // The key names compare the way the lookup compares them, like the section above: the store lists a key as
+            // the file spells it, and a file may spell one Process= or Window_Title= and still select a target.
+            if (ce::config_text::IniNamesEqual(line.key, "process"))
+                profile.process = line.value;
+            else if (ce::config_text::IniNamesEqual(line.key, "window_title"))
+                profile.window_title = line.value;
+        }
     }
-    for (const StoredSetting& line : stored) {
-        if (!ce::config_text::IniNamesEqual(line.section, section))
-            continue;
-        // The key names compare the way the lookup compares them, like the section above: the store lists a key as
-        // the file spells it, and a file may spell one Process= or Window_Title= and still select a target.
-        if (ce::config_text::IniNamesEqual(line.key, "process") ||
-            ce::config_text::IniNamesEqual(line.key, "window_title"))
-            selectors.push_back(line.value);
-    }
-    return selectors;
+    if (!profile.process.empty())
+        profile.selectors.push_back(profile.process);
+    if (!profile.window_title.empty())
+        profile.selectors.push_back(profile.window_title);
 }
 
 // The command the section's own `launch=` line holds, or empty when it holds none. The loader resolves it, because it
@@ -189,8 +197,7 @@ std::string ProfileLaunch(const ApplicationProfile* resolved, const std::vector<
     if (resolved)
         return resolved->launchCommand;
     for (const StoredSetting& line : stored) {
-        if (ce::config_text::IniNamesEqual(line.section, section) &&
-            ce::config_text::IniNamesEqual(line.key, "launch"))
+        if (ce::config_text::IniNamesEqual(line.section, section) && ce::config_text::IniNamesEqual(line.key, "launch"))
             return line.value;
     }
     return {};
@@ -208,7 +215,7 @@ void CollectSections(const SettingsView& view, std::vector<StoredSetting>& globa
             return ce::config_text::IniNamesEqual(profile.name, name);
         });
         if (found == profiles.end()) {
-            profiles.push_back(ProfileView{name, line.section, {}, {}, {}, false});
+            profiles.push_back(ProfileView{name, line.section, {}, {}, {}, {}, {}, false});
             found = profiles.end() - 1;
         }
         // A key that carries a section ("Video.encoder") is an override of that setting; a bare key ("process") is a
@@ -220,7 +227,7 @@ void CollectSections(const SettingsView& view, std::vector<StoredSetting>& globa
         // The section, not the name: only the section the loader made a profile of describes this entry.
         const ApplicationProfile* resolved = FindResolvedProfile(view.config, profile.section);
         profile.injected = ProfileInjects(resolved);
-        profile.selectors = ProfileSelectors(resolved, view.stored, profile.section);
+        FillProfileSelectors(resolved, view.stored, profile.section, profile);
         profile.launch = ProfileLaunch(resolved, view.stored, profile.section);
     }
 }
@@ -251,7 +258,14 @@ void AppendProfiles(std::string& out, const std::vector<ProfileView>& profiles) 
                 out.push_back(',');
             ce::config::AppendJsonString(out, profile.selectors[selector]);
         }
-        out += "],\"launch\":";
+        out += "],\"process\":";
+        // The selector that decides which profile a program is set up under, kept apart from the window title that
+        // `selectors` also lists: a page that compared a title against a file name would name the wrong profile. Empty
+        // when the section selects nothing by process.
+        ce::config::AppendJsonString(out, profile.process);
+        out += ",\"window_title\":";
+        ce::config::AppendJsonString(out, profile.window_title);
+        out += ",\"launch\":";
         // The command the file names for this profile, and the empty text when it names none. The loader reads it as
         // data and starts nothing, so this document is the only place the command reaches a page until the Games page
         // can launch a game; `injection` beside it is the loader's own decision, not the file's text.

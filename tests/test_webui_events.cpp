@@ -82,24 +82,28 @@ struct Fixture {
             errors = error;
         WebUiServerConfig config;
         config.app_version = "1.2.3";
-        server = std::make_unique<WebUiServer>(transport, runtime, preferences, assets, FixedRandom(),
-                                               [this](int32_t, const std::string& line) { log.push_back(line); },
-                                               config);
+        server = std::make_unique<WebUiServer>(
+            transport, runtime, preferences, assets, FixedRandom(),
+            [this](int32_t, const std::string& line) { log.push_back(line); }, config);
         std::string start_error;
         started = server->Start(start_error);
         if (!started)
             errors += start_error;
     }
 
-    std::string prefix() const { return "/s/" + server->session_prefix(); }
-    std::string host() const { return "127.0.0.1:" + std::to_string(transport.bound_port); }
+    std::string prefix() const {
+        return "/s/" + server->session_prefix();
+    }
+    std::string host() const {
+        return "127.0.0.1:" + std::to_string(transport.bound_port);
+    }
 
     // The cookie the bootstrap redirect set, for the stream request that follows.
     std::string Cookie(int64_t now_ms) {
         const std::string token = server->IssueBootstrapToken(now_ms);
         const auto socket = transport.Connect();
-        transport.Deliver(socket, "GET " + prefix() + "/auth?token=" + token + " HTTP/1.1\r\nHost: " + host() +
-                                      "\r\n\r\n");
+        transport.Deliver(socket,
+                          "GET " + prefix() + "/auth?token=" + token + " HTTP/1.1\r\nHost: " + host() + "\r\n\r\n");
         server->RunOnce(now_ms, 0);
         const std::string response = transport.Output(socket);
         const std::string marker = "Set-Cookie: ce_sid=";
@@ -114,8 +118,8 @@ struct Fixture {
     // An upgraded event stream at `now_ms`: the socket whose output carries its frames.
     WebUiSocket OpenStream(const std::string& cookie, int64_t now_ms) {
         const auto socket = transport.Connect();
-        transport.Deliver(socket, "GET " + prefix() + "/events HTTP/1.1\r\nHost: " + host() + "\r\nCookie: ce_sid=" +
-                                      cookie + "\r\n\r\n");
+        transport.Deliver(socket, "GET " + prefix() + "/events HTTP/1.1\r\nHost: " + host() +
+                                      "\r\nCookie: ce_sid=" + cookie + "\r\n\r\n");
         server->RunOnce(now_ms, 0);
         return socket;
     }
@@ -132,14 +136,16 @@ TEST(WebUiEvents, ARecordingTransitionCarriesTheStatusDocumentsOwnNames) {
     event.recording_id = 7;
     ASSERT_TRUE(DescribeRuntimeEvent(event, frame));
     EXPECT_EQ(frame.name, "recording");
-    EXPECT_EQ(frame.data, "{\"phase\":\"started\",\"state\":\"live\",\"mode\":\"video\",\"recordingId\":7,"
-                          "\"file\":\"\",\"message\":\"\"}");
+    EXPECT_EQ(frame.data,
+              "{\"phase\":\"started\",\"state\":\"live\",\"mode\":\"video\",\"recordingId\":7,"
+              "\"file\":\"\",\"message\":\"\"}");
     // Idle and stopping are the same end of the recording, and a replay buffer is its own mode.
     event.state = "idle";
     event.mode = "replay_buffer";
     ASSERT_TRUE(DescribeRuntimeEvent(event, frame));
-    EXPECT_EQ(frame.data, "{\"phase\":\"stopped\",\"state\":\"idle\",\"mode\":\"replay_buffer\",\"recordingId\":7,"
-                          "\"file\":\"\",\"message\":\"\"}");
+    EXPECT_EQ(frame.data,
+              "{\"phase\":\"stopped\",\"state\":\"idle\",\"mode\":\"replay_buffer\",\"recordingId\":7,"
+              "\"file\":\"\",\"message\":\"\"}");
 }
 
 TEST(WebUiEvents, AFinishedRecordingNamesItsFile) {
@@ -150,27 +156,31 @@ TEST(WebUiEvents, AFinishedRecordingNamesItsFile) {
     event.file = "recording-01.mp4";
     ASSERT_TRUE(DescribeRuntimeEvent(event, frame));
     EXPECT_EQ(frame.name, "recording");
-    EXPECT_EQ(frame.data, "{\"phase\":\"finalized\",\"recordingId\":12,\"file\":\"recording-01.mp4\","
-                          "\"message\":\"\"}");
+    EXPECT_EQ(frame.data,
+              "{\"phase\":\"finalized\",\"recordingId\":12,\"file\":\"recording-01.mp4\","
+              "\"message\":\"\"}");
     // A finalization the runtime reports as failed says why, and the page shows that sentence as an error.
     event.ok = false;
     event.message = "the disk is full";
     ASSERT_TRUE(DescribeRuntimeEvent(event, frame));
-    EXPECT_EQ(frame.data, "{\"phase\":\"failed\",\"recordingId\":12,\"file\":\"recording-01.mp4\","
-                          "\"message\":\"the disk is full\"}");
+    EXPECT_EQ(frame.data,
+              "{\"phase\":\"failed\",\"recordingId\":12,\"file\":\"recording-01.mp4\","
+              "\"message\":\"the disk is full\"}");
     // A repaired recording is its own phase: the tray words its balloon differently, and so does the page.
     event.kind = RuntimeEventKind::RecordingRecovered;
     event.ok = true;
     event.message.clear();
     ASSERT_TRUE(DescribeRuntimeEvent(event, frame));
-    EXPECT_EQ(frame.data, "{\"phase\":\"recovered\",\"recordingId\":12,\"file\":\"recording-01.mp4\","
-                          "\"message\":\"\"}");
+    EXPECT_EQ(frame.data,
+              "{\"phase\":\"recovered\",\"recordingId\":12,\"file\":\"recording-01.mp4\","
+              "\"message\":\"\"}");
     // A repair that itself failed is a failure, not a recovery.
     event.ok = false;
     event.message = "the file is not a recording";
     ASSERT_TRUE(DescribeRuntimeEvent(event, frame));
-    EXPECT_EQ(frame.data, "{\"phase\":\"failed\",\"recordingId\":12,\"file\":\"recording-01.mp4\","
-                          "\"message\":\"the file is not a recording\"}");
+    EXPECT_EQ(frame.data,
+              "{\"phase\":\"failed\",\"recordingId\":12,\"file\":\"recording-01.mp4\","
+              "\"message\":\"the file is not a recording\"}");
 }
 
 TEST(WebUiEvents, AReplaySaysWhetherItWasSaved) {
@@ -185,15 +195,17 @@ TEST(WebUiEvents, AReplaySaysWhetherItWasSaved) {
     // A saved clip may carry a hint (a degraded save says what was lost), which the page keeps visible.
     event.message = "the last second was lost";
     ASSERT_TRUE(DescribeRuntimeEvent(event, frame));
-    EXPECT_EQ(frame.data, "{\"ok\":true,\"recordingId\":5,\"file\":\"clip.mp4\","
-                          "\"message\":\"the last second was lost\"}");
+    EXPECT_EQ(frame.data,
+              "{\"ok\":true,\"recordingId\":5,\"file\":\"clip.mp4\","
+              "\"message\":\"the last second was lost\"}");
     event.ok = false;
     event.file.clear();
     event.recording_id = 0;
     event.message = "the output folder is not writable";
     ASSERT_TRUE(DescribeRuntimeEvent(event, frame));
-    EXPECT_EQ(frame.data, "{\"ok\":false,\"recordingId\":0,\"file\":\"\","
-                          "\"message\":\"the output folder is not writable\"}");
+    EXPECT_EQ(frame.data,
+              "{\"ok\":false,\"recordingId\":0,\"file\":\"\","
+              "\"message\":\"the output folder is not writable\"}");
 }
 
 TEST(WebUiEvents, AScreenshotCountsTheFilesOneCaptureWrote) {
@@ -246,7 +258,7 @@ TEST(WebUiEvents, ADiagnosticIsEscaped) {
 
 // A path the runtime reports and the leaf name the page must be told instead: the folder is the user's own business
 // (webui_events.h, frontend/app/runtime_notice.cpp words the tray's balloon on the same rule).
-constexpr char kOutputPath[] = "C:\\Users\\x\\Videos\\clip.mp4";
+constexpr char kOutputPath[] = "C:\\Users\\TestUser\\Videos\\clip.mp4";
 constexpr char kOutputLeaf[] = "clip.mp4";
 
 TEST(WebUiEvents, TheAdapterTurnsARecordingStateIntoTheStatusDocumentsOwnNames) {
@@ -270,8 +282,9 @@ TEST(WebUiEvents, TheAdapterTurnsARecordingStateIntoTheStatusDocumentsOwnNames) 
     SseEvent frame;
     ASSERT_TRUE(DescribeRuntimeEvent(event, frame));
     EXPECT_EQ(frame.name, "recording");
-    EXPECT_EQ(frame.data, "{\"phase\":\"started\",\"state\":\"live\",\"mode\":\"replay_buffer\",\"recordingId\":9,"
-                          "\"file\":\"\",\"message\":\"\"}");
+    EXPECT_EQ(frame.data,
+              "{\"phase\":\"started\",\"state\":\"live\",\"mode\":\"replay_buffer\",\"recordingId\":9,"
+              "\"file\":\"\",\"message\":\"\"}");
 }
 
 TEST(WebUiEvents, TheAdapterReadsTheRecordingIntegrityFailureTheAppLoopAlsoReads) {
@@ -363,16 +376,18 @@ TEST(WebUiEvents, TheAdapterReadsAFailureFromTheEventStatus) {
     EXPECT_EQ(event.file, kOutputLeaf);
     EXPECT_EQ(event.message, "the disk is full");
     ASSERT_TRUE(DescribeRuntimeEvent(event, frame));
-    EXPECT_EQ(frame.data, "{\"phase\":\"failed\",\"recordingId\":12,\"file\":\"clip.mp4\","
-                          "\"message\":\"the disk is full\"}");
+    EXPECT_EQ(frame.data,
+              "{\"phase\":\"failed\",\"recordingId\":12,\"file\":\"clip.mp4\","
+              "\"message\":\"the disk is full\"}");
 
     raw.type = CE_EVENT_RECORDING_RECOVERED;
     ASSERT_TRUE(FromRuntimeEvent(raw, event));
     EXPECT_EQ(event.kind, RuntimeEventKind::RecordingRecovered);
     EXPECT_FALSE(event.ok) << "a repair that itself failed is a failure, not a recovery";
     ASSERT_TRUE(DescribeRuntimeEvent(event, frame));
-    EXPECT_EQ(frame.data, "{\"phase\":\"failed\",\"recordingId\":12,\"file\":\"clip.mp4\","
-                          "\"message\":\"the disk is full\"}");
+    EXPECT_EQ(frame.data,
+              "{\"phase\":\"failed\",\"recordingId\":12,\"file\":\"clip.mp4\","
+              "\"message\":\"the disk is full\"}");
 
     raw.type = CE_EVENT_REPLAY_SAVED;
     ASSERT_TRUE(FromRuntimeEvent(raw, event));
@@ -489,12 +504,14 @@ TEST(WebUiEvents, EachQueuedEventIsPublishedOnce) {
     EXPECT_EQ(CountOf(output, "event: replay\n"), 1u) << output;
     EXPECT_EQ(CountOf(output, "event: screenshot\n"), 1u) << output;
     EXPECT_EQ(CountOf(output, "event: hotkey\n"), 1u) << output;
-    EXPECT_EQ(CountOf(output, "data: {\"phase\":\"started\",\"state\":\"live\",\"mode\":\"video\",\"recordingId\":7,"
-                               "\"file\":\"\",\"message\":\"\"}\n"),
+    EXPECT_EQ(CountOf(output,
+                      "data: {\"phase\":\"started\",\"state\":\"live\",\"mode\":\"video\",\"recordingId\":7,"
+                      "\"file\":\"\",\"message\":\"\"}\n"),
               1u)
         << output;
-    EXPECT_EQ(CountOf(output, "data: {\"phase\":\"finalized\",\"recordingId\":7,\"file\":\"recording-01.mp4\","
-                               "\"message\":\"\"}\n"),
+    EXPECT_EQ(CountOf(output,
+                      "data: {\"phase\":\"finalized\",\"recordingId\":7,\"file\":\"recording-01.mp4\","
+                      "\"message\":\"\"}\n"),
               1u)
         << output;
     EXPECT_EQ(CountOf(output, "data: {\"ok\":true,\"recordingId\":0,\"file\":\"clip.mp4\",\"message\":\"\"}\n"), 1u)

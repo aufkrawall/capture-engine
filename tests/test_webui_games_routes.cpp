@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 aufkrawall
-// The Games page's four routes (frontend/webui/webui_games_routes.cpp, webui_games_add.cpp, webui_games_api.h): the
-// document they answer, the cache-only listing, the rescan that walks once, the folder choice's three answers, the add's
-// change set and every refusal. No socket, no clock, no runtime and no process: the in-memory facade answers the settings
-// and the scripted AgentLink answers the three agent ops. The last tests prove the router serves the paths and that the
-// shipped page carries the module the shell mounts.
+// The Games page's listing and its folder choice: the document the routes answer, the cache-only read, the
+// rescan that walks once, and the picker's three answers. The fixture lives in tests/webui_games_test.h, and
+// the add's own rows are in tests/test_webui_games_add.cpp.
 #include "frontend/webui/webui_games_routes.h"
 
 #include "frontend/agent/agent_link.h"
@@ -27,194 +25,9 @@
 
 #include "source_fragment_reader.h"
 
-namespace {
+#include "tests/webui_games_test.h"
 
-using ce::frontend::agent::AgentFrame;
-using ce::frontend::agent::AgentOp;
-using ce::frontend::agent::AgentStatus;
-using ce::frontend::agent::FakeAgent;
-using ce::frontend::agent::NoAgentLink;
-using ce::frontend::webui::AssetBundle;
-using ce::frontend::webui::HttpRequest;
-using ce::frontend::webui::HttpResponse;
-using ce::frontend::webui::JsonKind;
-using ce::frontend::webui::JsonLimits;
-using ce::frontend::webui::JsonValue;
-using ce::frontend::webui::MemoryPreferencesStore;
-using ce::frontend::webui::ParseJson;
-using ce::frontend::webui::RouteContext;
-using ce::frontend::webui::RouteOutcome;
-using ce::frontend::webui::SettingsApplyOutcome;
-using ce::frontend::webui::SettingsChange;
-using ce::frontend::webui::SettingsDiagnostic;
-using ce::frontend::webui::WebUiGamesRoutes;
-using ce::frontend::webui::WebUiRouter;
-using ce::frontend::webui::testing::FakeRuntime;
-using ce::frontend::webui::testing::PackBundleForTest;
-
-namespace games_api = ce::frontend::webui::games_api;
-
-constexpr const char* kWireHeaderPath = "frontend/webui/webui_games_api.h";
-constexpr const char* kPagePath = "frontend/webui/assets/js/games.js";
-constexpr const char* kShellPath = "frontend/webui/assets/js/boot.js";
-constexpr const char* kIndexPath = "frontend/webui/assets/index.html";
-
-std::string ReadRepositoryFile(const char* relative) {
-    return ce::test_source::ReadFile(std::filesystem::current_path() / relative);
-}
-
-HttpRequest RequestAt(std::string method, std::string path) {
-    HttpRequest request;
-    request.method = std::move(method);
-    request.path = std::move(path);
-    request.target = request.path;
-    request.version = "HTTP/1.1";
-    return request;
-}
-
-HttpRequest Request(std::string method, std::string_view path) {
-    return RequestAt(std::move(method), std::string(path));
-}
-
-std::string Escaped(std::string_view text) {
-    std::string out;
-    for (const char character : text) {
-        if (character == '"' || character == '\\')
-            out.push_back('\\');
-        out.push_back(character);
-    }
-    return out;
-}
-
-// One profile entry of the snapshot, in the shape webui_settings_api.h documents: a name, its selectors, the command it
-// starts, the runtime's own injection decision and how many settings it overrides.
-std::string ProfileJson(std::string_view name, std::string_view selector, std::string_view launch,
-                        std::string_view injection, int overrides) {
-    std::string json = "{\"name\":\"" + Escaped(name) + "\",\"selectors\":[";
-    if (!selector.empty())
-        json += "\"" + Escaped(selector) + "\"";
-    json += "],\"launch\":\"" + Escaped(launch) + "\",\"injection\":\"" + std::string(injection) + "\",\"overrides\":{";
-    for (int index = 0; index < overrides; ++index) {
-        if (index != 0)
-            json += ',';
-        json += "\"Video.override" + std::to_string(index) + "\":\"1\"";
-    }
-    json += "}}";
-    return json;
-}
-
-std::string SnapshotWith(const std::vector<std::string>& profiles) {
-    std::string json = "{\"revision\":7,\"values\":{},\"profiles\":[";
-    for (size_t index = 0; index < profiles.size(); ++index) {
-        if (index != 0)
-            json += ',';
-        json += profiles[index];
-    }
-    json += "],\"effective\":{\"global\":{}}}";
-    return json;
-}
-
-// One game as the agent's discover_games record carries it: "exe|selector|launcher|safety|marker".
-std::string Record(std::string_view executable, std::string_view selector, std::string_view launcher,
-                   std::string_view safety, std::string_view marker) {
-    return std::string(executable) + "|" + std::string(selector) + "|" + std::string(launcher) + "|" +
-           std::string(safety) + "|" + std::string(marker);
-}
-
-// The six fields of one page: next cursor, entries, more, stop reason, total, generation.
-AgentFrame Page(std::vector<int64_t> fields, std::vector<std::string> strings) {
-    AgentFrame reply;
-    reply.status = AgentStatus::Ok;
-    reply.fields = std::move(fields);
-    reply.strings = std::move(strings);
-    return reply;
-}
-
-// Two games, one page: the answer a scan of two titles gives.
-AgentFrame TwoGames() {
-    return Page({0, 2, 0, 0, 2, 3},
-                {Record("C:\\Games\\Half-Life 2\\hl2.exe", "hl2.exe", "steam", "safe", "EasyAntiCheat.exe"), "Half-Life 2",
-                 Record("C:\\Games\\Other\\other.exe", "other.exe", "gog", "none", ""), "Other"});
-}
-
-std::string Text(const JsonValue& document, std::string_view key) {
-    std::string text;
-    return document.GetString(key, text) ? text : std::string();
-}
-
-int64_t Number(const JsonValue& document, std::string_view key) {
-    int64_t value = -1;
-    return document.GetInt(key, value) ? value : -1;
-}
-
-bool Flag(const JsonValue& document, std::string_view key) {
-    bool value = false;
-    return document.GetBool(key, value) && value;
-}
-
-std::string ErrorCode(const HttpResponse& response) {
-    JsonValue document;
-    if (!ParseJson(response.body, document, JsonLimits{}).ok())
-        return {};
-    return Text(document, "error");
-}
-
-std::string ErrorMessage(const HttpResponse& response) {
-    JsonValue document;
-    if (!ParseJson(response.body, document, JsonLimits{}).ok())
-        return {};
-    return Text(document, "message");
-}
-
-std::string HeaderOf(const HttpResponse& response, const char* name) {
-    return std::string(response.GetHeader(name));
-}
-
-struct Fixture {
-    FakeRuntime runtime;
-    FakeAgent agent;
-    std::vector<std::string> lines;
-
-    WebUiGamesRoutes routes{runtime, [this](int32_t, const std::string& line) { lines.push_back(line); }};
-
-    Fixture() { runtime.agent = &agent; }
-
-    // The settings the snapshot answers: the profiles a test scripts, in the file's order.
-    void WithProfiles(const std::vector<std::string>& profiles) {
-        runtime.snapshot_settings.available = true;
-        runtime.snapshot_settings.json = SnapshotWith(profiles);
-    }
-
-    // The folders the settings resolve. The output folder is one of the agent's roots, which is what a picker's start
-    // folder has to be.
-    void WithPaths(std::string_view output = "D:\\Recordings", std::string_view screenshots = "") {
-        runtime.paths_known = true;
-        runtime.settings_paths.output_dir = std::string(output);
-        runtime.settings_paths.screenshot_dir = std::string(screenshots);
-    }
-
-    void Applied(uint64_t revision = 8) {
-        runtime.apply_result.outcome = SettingsApplyOutcome::Applied;
-        runtime.apply_result.revision = revision;
-        runtime.apply_result.request = 77;
-    }
-
-    HttpResponse Exchange(const HttpRequest& request) {
-        HttpResponse response;
-        EXPECT_TRUE(routes.Handle(request, request.path, response));
-        return response;
-    }
-
-    HttpResponse Get(std::string_view path) { return Exchange(Request("GET", path)); }
-
-    HttpResponse Post(std::string_view path, std::string body = std::string()) {
-        HttpRequest request = RequestAt("POST", std::string(path));
-        request.body = std::move(body);
-        return Exchange(request);
-    }
-
-    size_t Calls(AgentOp op) const { return agent.call_count(op); }
-};
+using namespace ce::frontend::webui::games_test;
 
 // ---- the listing ---------------------------------------------------------------------------------------------
 
@@ -256,8 +69,8 @@ TEST(WebUiGamesRoutes, TheListingCarriesTheScansGamesAndTheProfiles) {
     EXPECT_EQ(Text(first, "launcher"), "steam");
     EXPECT_EQ(Text(first, "safety"), std::string(games_api::kSafeSuggestion));
     EXPECT_EQ(Text(first, "marker"), "EasyAntiCheat.exe");
-    // The posture sentence is the scan's own wording (discovery_markers.cpp), rebuilt from the table rather than written a
-    // second time for this page.
+    // The posture sentence is the scan's own wording (discovery_markers.cpp), rebuilt from the table rather than
+    // written a second time for this page.
     EXPECT_NE(Text(first, "sentence").find("Easy Anti-Cheat's own file"), std::string::npos) << Text(first, "sentence");
     EXPECT_EQ(Text(first, "profile"), "Half-Life 2") << "the profile whose selector names this game";
     // The second game has no marker and no profile: no suggestion is not a claim that the game is unprotected.
@@ -404,7 +217,8 @@ TEST(WebUiGamesRoutes, TheRescanWalksOnceAndAnswersTheSameDocument) {
     ASSERT_NE(games, nullptr);
     EXPECT_EQ(games->items.size(), 2u);
     ASSERT_EQ(fixture.lines.size(), 1u) << "a rescan is one press and one line";
-    EXPECT_NE(fixture.lines[0].find("[WebUI.Games] rescan: 2 games, generation 5"), std::string::npos) << fixture.lines[0];
+    EXPECT_NE(fixture.lines[0].find("[WebUI.Games] rescan: 2 games, generation 5"), std::string::npos)
+        << fixture.lines[0];
     // The line names counts and a generation, never a game or a path.
     EXPECT_EQ(fixture.lines[0].find("C:"), std::string::npos) << fixture.lines[0];
 
@@ -455,6 +269,81 @@ TEST(WebUiGamesRoutes, AReplyThisBuildCannotReadIsTheRoutessOwnSentence) {
     EXPECT_EQ(response.status, 503);
     EXPECT_EQ(ErrorCode(response), games_api::kAgentFailedCode);
     EXPECT_NE(ErrorMessage(response).find("cannot read"), std::string::npos) << ErrorMessage(response);
+}
+
+TEST(WebUiGamesRoutes, APathSelectorOutranksAFileNameWhateverTheFilesOrder) {
+    Fixture fixture;
+    // The loader picks the most specific selector, not the first one: with a bare file name listed first, a game under
+    // Modded\ is still the Modded profile's.
+    fixture.WithProfiles({ProfileJson("Generic", "game.exe", "\"C:\\Games\\Generic\\game.exe\"", "safe", 0),
+                          ProfileJson("Modded", "Modded\\game.exe", "\"C:\\Games\\Modded\\game.exe\"", "safe", 0)});
+    fixture.agent.Succeed(AgentOp::DiscoverGames, {0, 1, 0, 0, 1, 1},
+                          {Record("E:\\Games\\Modded\\game.exe", "game.exe", "steam", "none", ""), "Modded Game"});
+
+    const HttpResponse response = fixture.Get(games_api::kListPath);
+    ASSERT_EQ(response.status, 200);
+    EXPECT_EQ(ProfileOfGame(response, 0), "Modded")
+        << "a path selector outranks a bare file name, which is what the loader does";
+}
+
+TEST(WebUiGamesRoutes, TwoEquallySpecificSelectorsGiveTheLaterProfile) {
+    Fixture fixture;
+    // Equal specificity is the loader's other half: the later profile in the file wins, so the page must not show the
+    // first one it meets.
+    fixture.WithProfiles({ProfileJson("First", "game.exe", "\"C:\\Games\\First\\game.exe\"", "safe", 0),
+                          ProfileJson("Second", "game.exe", "\"C:\\Games\\Second\\game.exe\"", "safe", 0)});
+    fixture.agent.Succeed(AgentOp::DiscoverGames, {0, 1, 0, 0, 1, 1},
+                          {Record("C:\\Games\\Anywhere\\game.exe", "game.exe", "steam", "none", ""), "Some Game"});
+
+    const HttpResponse response = fixture.Get(games_api::kListPath);
+    ASSERT_EQ(response.status, 200);
+    EXPECT_EQ(ProfileOfGame(response, 0), "Second") << "on equal specificity the later profile is the one that applies";
+}
+
+TEST(WebUiGamesRoutes, AWindowTitleNeverClaimsAGame) {
+    Fixture fixture;
+    // A title that reads exactly like a file name: the snapshot keeps the two selectors apart, and the loader decides a
+    // process's identity from its image name and path alone, so this profile names no game.
+    fixture.WithProfiles({TitleOnlyProfileJson("Titled", "game.exe", "\"C:\\Games\\Titled\\game.exe\"", "safe", 0)});
+    fixture.agent.Succeed(AgentOp::DiscoverGames, {0, 1, 0, 0, 1, 1},
+                          {Record("C:\\Games\\Anywhere\\game.exe", "game.exe", "steam", "none", ""), "Some Game"});
+
+    const HttpResponse response = fixture.Get(games_api::kListPath);
+    ASSERT_EQ(response.status, 200);
+    EXPECT_EQ(ProfileOfGame(response, 0), "<none>")
+        << "a window title is not a process selector, even when it spells one";
+}
+
+TEST(WebUiGamesRoutes, AListOfExactlyTheCapIsNotTruncated) {
+    Fixture fixture;
+    fixture.WithProfiles({});
+    fixture.agent.Answer(AgentOp::DiscoverGames,
+                         [](const AgentFrame& request) { return GamesPage(games_api::kMaxGames, request); });
+
+    const HttpResponse response = fixture.Get(games_api::kListPath);
+    ASSERT_EQ(response.status, 200);
+    JsonValue document;
+    ASSERT_TRUE(ParseJson(response.body, document, LimitsFor(response.body)).ok()) << response.body;
+    const JsonValue* games = document.Member("games");
+    ASSERT_NE(games, nullptr);
+    EXPECT_EQ(games->items.size(), games_api::kMaxGames) << "the document holds every game there is";
+    EXPECT_FALSE(Flag(document, "truncated")) << "exactly the cap leaves nothing out, so the page must not say it did";
+}
+
+TEST(WebUiGamesRoutes, AListPastTheCapSaysItIsTruncated) {
+    Fixture fixture;
+    fixture.WithProfiles({});
+    fixture.agent.Answer(AgentOp::DiscoverGames,
+                         [](const AgentFrame& request) { return GamesPage(games_api::kMaxGames + 1, request); });
+
+    const HttpResponse response = fixture.Get(games_api::kListPath);
+    ASSERT_EQ(response.status, 200);
+    JsonValue document;
+    ASSERT_TRUE(ParseJson(response.body, document, LimitsFor(response.body)).ok()) << response.body;
+    const JsonValue* games = document.Member("games");
+    ASSERT_NE(games, nullptr);
+    EXPECT_EQ(games->items.size(), games_api::kMaxGames);
+    EXPECT_TRUE(Flag(document, "truncated")) << "the one game past the cap is what makes the document short";
 }
 
 // ---- the folder choice --------------------------------------------------------------------------------------
@@ -552,240 +441,3 @@ TEST(WebUiGamesRoutes, AChoicePreviewSuggestsTheNameAndTheLaunchLine) {
     ASSERT_EQ(fixture.lines.size(), 1u);
     EXPECT_NE(fixture.lines[0].find("choose: a folder was ranked"), std::string::npos) << fixture.lines[0];
 }
-
-// ---- the add -------------------------------------------------------------------------------------------------
-
-TEST(WebUiGamesRoutes, TheAddWritesTheChangeSetAndNothingElse) {
-    Fixture fixture;
-    fixture.WithProfiles({});
-    fixture.Applied(8);
-
-    const HttpResponse response = fixture.Post(
-        games_api::kAddPath,
-        "{\"base_revision\":7,\"name\":\"Scripted Game\",\"executable\":\"C:\\\\Games\\\\Scripted Game\\\\game.exe\","
-        "\"safety\":\"safe\"}");
-    ASSERT_EQ(response.status, 200);
-    JsonValue document;
-    ASSERT_TRUE(ParseJson(response.body, document, JsonLimits{}).ok()) << response.body;
-    EXPECT_EQ(Text(document, "name"), "Scripted Game");
-    EXPECT_EQ(Number(document, "revision"), 8);
-    EXPECT_EQ(Number(document, "request"), 77);
-
-    EXPECT_EQ(fixture.runtime.applies, 1);
-    const SettingsChange& change = fixture.runtime.last_change;
-    EXPECT_EQ(change.profile, "Scripted Game");
-    EXPECT_EQ(change.base_revision, 7u);
-    ASSERT_EQ(change.values.size(), 4u) << "process, launch and the conservative capture route";
-    EXPECT_EQ(change.values[0].key, "process");
-    EXPECT_EQ(change.values[0].value, "game.exe") << "the selector a profile matches its game by";
-    EXPECT_EQ(change.values[1].key, "launch");
-    EXPECT_EQ(change.values[1].value, "\"C:\\Games\\Scripted Game\\game.exe\"");
-    EXPECT_EQ(change.values[2].key, "video_capture");
-    EXPECT_EQ(change.values[2].value, "wgc");
-    EXPECT_EQ(change.values[3].key, "dll_injection");
-    EXPECT_EQ(change.values[3].value, "never");
-    EXPECT_TRUE(change.removed.empty()) << "an add removes nothing";
-    ASSERT_EQ(fixture.lines.size(), 1u);
-    EXPECT_NE(fixture.lines[0].find("added a profile (4 settings)"), std::string::npos) << fixture.lines[0];
-    EXPECT_EQ(fixture.lines[0].find("Scripted Game"), std::string::npos) << "no log line carries a profile's name";
-}
-
-TEST(WebUiGamesRoutes, TheAddWithoutASuggestionWritesOnlyTheSelectorAndTheCommand) {
-    Fixture fixture;
-    fixture.WithProfiles({});
-    fixture.Applied();
-    fixture.Post(games_api::kAddPath,
-                 "{\"base_revision\":7,\"name\":\"Typed\",\"executable\":\"C:\\\\Games\\\\Typed\\\\typed.exe\","
-                 "\"safety\":\"none\"}");
-    ASSERT_EQ(fixture.runtime.applies, 1);
-    ASSERT_EQ(fixture.runtime.last_change.values.size(), 2u);
-    EXPECT_EQ(fixture.runtime.last_change.values[0].key, "process");
-    EXPECT_EQ(fixture.runtime.last_change.values[1].key, "launch");
-}
-
-TEST(WebUiGamesRoutes, TheAddMakesTheNameUnique) {
-    Fixture fixture;
-    fixture.WithProfiles({ProfileJson("Typed", "a.exe", "", "safe", 0)});
-    fixture.Applied();
-    const HttpResponse response = fixture.Post(
-        games_api::kAddPath, "{\"base_revision\":7,\"name\":\"Typed\",\"executable\":\"C:\\\\Games\\\\B\\\\typed.exe\"}");
-    JsonValue document;
-    ASSERT_TRUE(ParseJson(response.body, document, JsonLimits{}).ok()) << response.body;
-    EXPECT_EQ(Text(document, "name"), "Typed 2") << "a taken name gets a number instead of a refusal";
-    EXPECT_EQ(fixture.runtime.last_change.profile, "Typed 2");
-}
-
-TEST(WebUiGamesRoutes, ARefusedAddSaysWhyAndWritesNothing) {
-    Fixture fixture;
-    fixture.WithProfiles({});
-    fixture.runtime.apply_result.outcome = SettingsApplyOutcome::Refused;
-    fixture.runtime.apply_result.diagnostics.push_back(
-        SettingsDiagnostic{true, "process", "The value of process is not a file name this build accepts."});
-
-    const HttpResponse response = fixture.Post(
-        games_api::kAddPath, "{\"base_revision\":7,\"name\":\"Typed\",\"executable\":\"C:\\\\Games\\\\Typed\\\\typed.exe\"}");
-    EXPECT_EQ(response.status, 422);
-    EXPECT_EQ(ErrorCode(response), games_api::kRefusedCode);
-    EXPECT_EQ(ErrorMessage(response), "The value of process is not a file name this build accepts.");
-    JsonValue document;
-    ASSERT_TRUE(ParseJson(response.body, document, JsonLimits{}).ok()) << response.body;
-    EXPECT_EQ(Number(document, "revision"), -1) << "a refusal carries no revision to apply against";
-    ASSERT_EQ(fixture.lines.size(), 1u);
-    EXPECT_NE(fixture.lines[0].find("refused: add/refused"), std::string::npos) << fixture.lines[0];
-}
-
-TEST(WebUiGamesRoutes, AnAddOverAMovedFileIsTheEditorsConflict) {
-    Fixture fixture;
-    fixture.WithProfiles({});
-    fixture.runtime.apply_result.outcome = SettingsApplyOutcome::Conflict;
-    fixture.runtime.apply_result.revision = 9;
-
-    const HttpResponse response = fixture.Post(
-        games_api::kAddPath, "{\"base_revision\":7,\"name\":\"Typed\",\"executable\":\"C:\\\\Games\\\\Typed\\\\typed.exe\"}");
-    EXPECT_EQ(response.status, 409);
-    EXPECT_EQ(ErrorCode(response), games_api::kConflictCode);
-    JsonValue document;
-    ASSERT_TRUE(ParseJson(response.body, document, JsonLimits{}).ok()) << response.body;
-    EXPECT_EQ(Number(document, "revision"), 9);
-    EXPECT_NE(Text(document, "message").find("Reload"), std::string::npos) << Text(document, "message");
-}
-
-TEST(WebUiGamesRoutes, AGameThatAlreadyHasAProfileIsNotAddedAgain) {
-    Fixture fixture;
-    fixture.WithProfiles({ProfileJson("Half-Life 2", "C:\\Games\\HL2\\hl2.exe", "", "safe", 0)});
-    const HttpResponse response = fixture.Post(
-        games_api::kAddPath, "{\"base_revision\":7,\"name\":\"Again\",\"executable\":\"C:\\\\Games\\\\HL2\\\\hl2.exe\"}");
-    EXPECT_EQ(response.status, 409);
-    EXPECT_EQ(ErrorCode(response), games_api::kAlreadyAddedCode);
-    EXPECT_NE(ErrorMessage(response).find("Half-Life 2"), std::string::npos) << ErrorMessage(response);
-    EXPECT_EQ(fixture.runtime.applies, 0) << "nothing is written for a game that is already set up";
-}
-
-TEST(WebUiGamesRoutes, TheAddRefusesABodyItCannotWrite) {
-    Fixture fixture;
-    fixture.WithProfiles({});
-    struct Row {
-        const char* body;
-        const char* message;
-    };
-    const Row rows[] = {
-        {"", "Send {"},
-        {"[]", "Send {"},
-        {"{\"name\":\"x\",\"executable\":\"C:\\\\g.exe\"}", "Say which settings revision"},
-        {"{\"base_revision\":7,\"executable\":\"\"}", "Enter the game's program"},
-        {"{\"base_revision\":7,\"executable\":\"a\\\"b.exe\"}", "quotation mark"},
-        {"{\"base_revision\":7,\"executable\":\"C:\\\\Games\\\\\"}", "program file, not its folder"},
-        {"{\"base_revision\":7,\"name\":5,\"executable\":\"C:\\\\g.exe\"}", "\"name\" must be a profile name"},
-        {"{\"base_revision\":7,\"executable\":\"C:\\\\g.exe\",\"safety\":\"maybe\"}", "\"safety\" is"},
-    };
-    for (const Row& row : rows) {
-        const HttpResponse response = fixture.Post(games_api::kAddPath, row.body);
-        EXPECT_EQ(response.status, 400) << row.body;
-        EXPECT_EQ(ErrorCode(response), games_api::kInvalidBodyCode) << row.body;
-        EXPECT_NE(ErrorMessage(response).find(row.message), std::string::npos)
-            << row.body << " -> " << ErrorMessage(response);
-    }
-    EXPECT_EQ(fixture.runtime.applies, 0) << "a body this route cannot read is never written";
-}
-
-// ---- the envelope --------------------------------------------------------------------------------------------
-
-TEST(WebUiGamesRoutes, EveryAddressAnswersOnlyItsOwnMethod) {
-    Fixture fixture;
-    fixture.WithProfiles({});
-    fixture.agent.Succeed(AgentOp::DiscoverGames, {0, 0, 0, 0, 0, 0}, {});
-    EXPECT_EQ(fixture.Post(games_api::kListPath).status, 405);
-    EXPECT_EQ(ErrorCode(fixture.Post(games_api::kListPath)), "method_not_allowed");
-    EXPECT_EQ(fixture.Get(games_api::kRescanPath).status, 405);
-    EXPECT_EQ(fixture.Get(games_api::kChoosePath).status, 405);
-    EXPECT_EQ(fixture.Get(games_api::kAddPath).status, 405);
-    // A HEAD reads the listing like a GET and the serializer drops the body, as the camera route does.
-    EXPECT_EQ(fixture.Exchange(Request("HEAD", games_api::kListPath)).status, 200);
-    EXPECT_EQ(fixture.Calls(AgentOp::DiscoverGames), 1u) << "only the HEAD read the scan";
-}
-
-TEST(WebUiGamesRoutes, AnAddressBesideThePageIsNotOurs) {
-    Fixture fixture;
-    HttpResponse response;
-    EXPECT_FALSE(fixture.routes.Handle(Request("GET", "api/v1/gamess"), "api/v1/gamess", response));
-    EXPECT_FALSE(fixture.routes.Handle(Request("GET", "api/v1/games/near"), "api/v1/games/near", response));
-    EXPECT_FALSE(fixture.routes.Handle(Request("GET", "api/v1/camera/preview"), "api/v1/camera/preview", response));
-}
-
-TEST(WebUiGamesRoutes, TheRouterServesTheGamesPaths) {
-    FakeRuntime runtime;
-    FakeAgent agent;
-    runtime.agent = &agent;
-    agent.Succeed(AgentOp::DiscoverGames, {0, 0, 0, 0, 0, 0}, {});
-    MemoryPreferencesStore preferences;
-    AssetBundle assets;
-    std::string error;
-    ASSERT_TRUE(assets.Parse(PackBundleForTest({{"index.html", "<html></html>"}}), error)) << error;
-    WebUiRouter router(runtime, assets, preferences);
-    RouteContext context;
-    context.api_version = "2.3";
-
-    HttpResponse served;
-    EXPECT_EQ(router.Handle(Request("GET", games_api::kListPath), context, served), RouteOutcome::Handled);
-    EXPECT_EQ(served.status, 200);
-    HttpResponse unknown;
-    EXPECT_EQ(router.Handle(Request("GET", "/api/v1/gamesx"), context, unknown), RouteOutcome::Handled);
-    EXPECT_EQ(unknown.status, 404);
-}
-
-// ---- the assumptions the page rests on ------------------------------------------------------------------------
-
-TEST(WebUiGamesRoutes, NoMarkerNameIsInBothHalvesOfTheTable) {
-    // The posture sentence asks the table without knowing whether the walk met a file or a folder (the wire's record
-    // carries only the name), so a name in both halves would make the sentence depend on the order the two asks happen in.
-    size_t count = 0;
-    const ce::frontend::agent::AntiCheatMarker* markers = ce::frontend::agent::AntiCheatMarkers(count);
-    ASSERT_GT(count, 0u);
-    for (size_t left = 0; left < count; ++left) {
-        for (size_t right = 0; right < count; ++right) {
-            if (left == right || markers[left].directory == markers[right].directory)
-                continue;
-            EXPECT_NE(std::wstring(markers[left].name), std::wstring(markers[right].name))
-                << "one name is both a file and a folder entry";
-        }
-    }
-}
-
-TEST(WebUiGamesRoutes, ThePageModuleNamesEveryPathTheContractDeclares) {
-    const std::string header = ReadRepositoryFile(kWireHeaderPath);
-    ASSERT_FALSE(header.empty()) << "the wire header is missing at " << kWireHeaderPath;
-    const std::string page = ReadRepositoryFile(kPagePath);
-    ASSERT_FALSE(page.empty()) << "the Games page is missing at " << kPagePath;
-    const char* names[] = {"kListPath", "kRescanPath", "kChoosePath", "kAddPath"};
-    for (const char* name : names) {
-        const std::string declaration = std::string(name) + " = \"";
-        const size_t start = header.find(declaration);
-        ASSERT_NE(start, std::string::npos) << "the contract does not declare " << name;
-        const size_t value_begin = start + declaration.size();
-        const size_t value_end = header.find('"', value_begin);
-        ASSERT_NE(value_end, std::string::npos);
-        std::string path = header.substr(value_begin, value_end - value_begin);
-        ASSERT_FALSE(path.empty());
-        if (path.front() == '/')
-            path.erase(0, 1);
-        EXPECT_NE(page.find(path), std::string::npos) << "the page does not ask for " << path;
-    }
-    // The page is a page module the shell mounts, not a card source and not a placeholder.
-    EXPECT_NE(page.find("ce.games = {"), std::string::npos) << "the module exports nothing the shell can mount";
-    EXPECT_NE(page.find("mount: mount"), std::string::npos) << "the module has no mount";
-    EXPECT_NE(page.find("textContent"), std::string::npos)
-        << "every string on the page goes through the one text sink (js/dom.js)";
-}
-
-TEST(WebUiGamesRoutes, TheShellMountsTheGamesPageInsteadOfItsPlaceholder) {
-    const std::string shell = ReadRepositoryFile(kShellPath);
-    ASSERT_FALSE(shell.empty()) << "the shell is missing at " << kShellPath;
-    EXPECT_NE(shell.find("ce.games"), std::string::npos) << "boot.js mounts no Games page";
-    EXPECT_EQ(shell.find("Game profiles cannot be edited here yet"), std::string::npos)
-        << "the placeholder sentence is still in the shell";
-    const std::string index = ReadRepositoryFile(kIndexPath);
-    ASSERT_FALSE(index.empty()) << "the index document is missing at " << kIndexPath;
-    EXPECT_NE(index.find("js/games.js"), std::string::npos) << "the page module is never loaded";
-}
-
-}  // namespace

@@ -15,7 +15,8 @@
 //       "sentence":"<one sentence, or empty when there is nothing to say>",
 //       "stop":"none|stop_requested|time_budget|file_budget|directory_budget|entry_budget",
 //       "generation":N, "total":N, "truncated":false, "profilesAvailable":true,
-//       "profiles":[{"name":"...","selectors":["..."],"launch":"...","injection":"safe|injected","overrides":N}],
+//       "profiles":[{"name":"...","selectors":["..."],"process":"...","window_title":"...",
+//                    "launch":"...","injection":"safe|injected","overrides":N}],
 //       "games":[{"name":"...","executable":"...","selector":"...","launcher":"steam","safety":"none|safe",
 //                 "marker":"...","sentence":"...","profile":"<name>"|null}]}
 //
@@ -38,9 +39,9 @@
 //      Nothing else in the API starts a scan, so a page cannot make the machine walk by redrawing.
 //
 //  POST /api/v1/games/choose
-//      The Add game flow's first half, with no body: the desktop-user agent shows its folder picker, the route ranks the
-//      folder's executable with the same rules the scan uses (find_game_executable), and the answer is the preview the
-//      page shows before a person commits.
+//      The Add game flow's first half, with no body: the desktop-user agent shows its folder picker, the route ranks
+//      the folder's executable with the same rules the scan uses (find_game_executable), and the answer is the preview
+//      the page shows before a person commits.
 //      -> 200 {"cancelled":true}                                    the person closed the picker
 //      -> 200 {"cancelled":false,"found":true,"folder":"...","executable":"...","selector":"...","name":"...",
 //              "launch":"\"<the executable, quoted>\"","safety":"none|safe","marker":"...","sentence":"..."}
@@ -112,9 +113,9 @@ inline constexpr size_t kMaxPages = kMaxGames + 16;
 inline constexpr size_t kMaxBodyBytes = 64 * 1024;
 inline constexpr size_t kMaxValueBytes = settings_api::kMaxValueBytes;
 
-// The stable names the page reads (`launcher`, `safety`, `stop`) and the codes it branches on. The safety values are the
-// agent's own words for SafetySuggestion (discovery_markers.h); "none" is a game the walk met no marker for, which is
-// not a claim that it is unprotected.
+// The stable names the page reads (`launcher`, `safety`, `stop`) and the codes it branches on. The safety values are
+// the agent's own words for SafetySuggestion (discovery_markers.h); "none" is a game the walk met no marker for, which
+// is not a claim that it is unprotected.
 inline constexpr std::string_view kNoSuggestion = "none";
 inline constexpr std::string_view kSafeSuggestion = "safe";
 

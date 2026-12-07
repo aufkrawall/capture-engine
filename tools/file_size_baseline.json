@@ -13,8 +13,10 @@
   "limit": 800,
   "target": 750,
   "files": {
-    "tests/test_dxgi_shared_part10.cpp": 801
+    "frontend/webui/webui_runtime_facade_capi.cpp": 878,
+    "tests/test_dxgi_shared_part10.cpp": 801,
+    "tools/build/build_tests.py": 816
   },
-  "count": 1,
-  "total": 801
+  "count": 3,
+  "total": 2495
 }

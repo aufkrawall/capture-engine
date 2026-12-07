@@ -139,7 +139,7 @@ private:
 // the volume root that MeasurableVolumeRoot reads out of this path, so a runtime that never records creates nothing
 // on a user's disk.
 std::filesystem::path OutputDirectory(const std::string& configuredDirectory) {
-    const std::filesystem::path packageDirectory = ce::capture_output::GetPackageDirectory();
+    std::filesystem::path packageDirectory = ce::capture_output::GetPackageDirectory();
     if (configuredDirectory.empty())
         return packageDirectory;
     std::filesystem::path directory(configuredDirectory);
@@ -200,7 +200,7 @@ std::filesystem::path MeasurableVolumeRoot(const std::filesystem::path& director
     // separator pair decides here, so a forward-slash UNC root is recognised as the network path it is.
     if (text.size() >= 2 && IsPathSeparator(text[0]) && IsPathSeparator(text[1]))
         return {};  // a UNC root only answers over SMB, so it is never measured here
-    const std::filesystem::path root = directory.root_path();
+    std::filesystem::path root = directory.root_path();
     // A root without its separator (a bare drive letter, a relative folder) names no volume to ask about.
     if (root.empty() || root.root_directory().empty())
         return {};

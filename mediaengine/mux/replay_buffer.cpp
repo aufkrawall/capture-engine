@@ -254,18 +254,18 @@ bool BufferState::PushPacket(const AVPacket* packet) {
     if (descriptor.video) {
         if (buffered.keyframe) {
             CloseActiveGop();
-            StartGop(std::move(buffered));
+            StartGop(buffered);
         } else if (gops.empty()) {
             // Nothing before the first keyframe anchors a decodable clip: dropped cleanly.
             ReleasePacket(buffered);
             return true;
         } else {
-            AppendToActiveGop(std::move(buffered));
+            AppendToActiveGop(buffered);
         }
     } else if (gops.empty()) {
-        StageAudio(std::move(buffered));
+        StageAudio(buffered);
     } else {
-        AppendToActiveGop(std::move(buffered));
+        AppendToActiveGop(buffered);
     }
 
     EvictForWindow();
@@ -275,7 +275,7 @@ bool BufferState::PushPacket(const AVPacket* packet) {
     return true;
 }
 
-void BufferState::StartGop(BufferedPacket&& keyframe) {
+void BufferState::StartGop(BufferedPacket keyframe) {
     BufferedGop gop;
     gop.gopId = nextGopId++;
     gop.videoStartUs = keyframe.startUs;
@@ -287,10 +287,10 @@ void BufferState::StartGop(BufferedPacket&& keyframe) {
         // Audio that overlapped the very first keyframe joins its GOP, so the clip does not open into silence.
         DrainStagedAudio();
     }
-    AppendToActiveGop(std::move(keyframe));
+    AppendToActiveGop(keyframe);
 }
 
-void BufferState::AppendToActiveGop(BufferedPacket&& packet) {
+void BufferState::AppendToActiveGop(BufferedPacket packet) {
     BufferedGop& gop = gops.back();
     ramBytes += packet.bytes;
     gop.bytes += packet.bytes;
@@ -304,13 +304,13 @@ void BufferState::AppendToActiveGop(BufferedPacket&& packet) {
     } else if (gop.audioEndUs == AV_NOPTS_VALUE || packet.endUs > gop.audioEndUs) {
         gop.audioEndUs = packet.endUs;
     }
-    gop.packets.push_back(std::move(packet));
+    gop.packets.push_back(packet);
 }
 
-void BufferState::StageAudio(BufferedPacket&& packet) {
+void BufferState::StageAudio(BufferedPacket packet) {
     ramBytes += packet.bytes;
     ++packetCount;
-    stagedAudio.push_back(std::move(packet));
+    stagedAudio.push_back(packet);
     TrimStagedAudio();
 }
 
@@ -337,7 +337,7 @@ void BufferState::DrainStagedAudio() {
         primingKeep[static_cast<size_t>(staged.streamIndex)] = index;
     }
     for (size_t index = 0; !stagedAudio.empty(); ++index) {
-        BufferedPacket staged = std::move(stagedAudio.front());
+        BufferedPacket staged = stagedAudio.front();
         stagedAudio.pop_front();
         const bool carriesPriming = staged.streamIndex >= 0 &&
                                     static_cast<size_t>(staged.streamIndex) < primingKeep.size() &&
@@ -351,7 +351,7 @@ void BufferState::DrainStagedAudio() {
             ReleasePacket(staged);
             continue;
         }
-        AppendToActiveGop(std::move(staged));
+        AppendToActiveGop(staged);
     }
 }
 

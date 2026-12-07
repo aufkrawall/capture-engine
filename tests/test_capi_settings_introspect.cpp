@@ -159,8 +159,8 @@ std::string Utf8Path(const std::filesystem::path& path) {
     const std::wstring wide = path.wstring();
     if (wide.empty())
         return {};
-    const int length = WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()), nullptr, 0, nullptr,
-                                           nullptr);
+    const int length =
+        WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()), nullptr, 0, nullptr, nullptr);
     if (length <= 0)
         return {};
     std::string utf8(static_cast<size_t>(length), '\0');
@@ -184,8 +184,12 @@ public:
     }
     TempConfigDirectory(const TempConfigDirectory&) = delete;
     TempConfigDirectory& operator=(const TempConfigDirectory&) = delete;
-    std::filesystem::path config() const { return path_ / "config.ini"; }
-    std::filesystem::path path() const { return path_; }
+    std::filesystem::path config() const {
+        return path_ / "config.ini";
+    }
+    std::filesystem::path path() const {
+        return path_;
+    }
 
 private:
     std::filesystem::path path_;
@@ -319,6 +323,14 @@ TEST_F(CapiSettingsIntrospectTest, TheSnapshotReportsEachProfileAndWhereAValueCo
     ASSERT_NE(hots, nullptr);
     EXPECT_EQ(ProfileSummary(*hots), "safe HeroesOfTheStorm_x64.exe")
         << "dxgi_dup does not inject, and the loader decided that, not this document";
+    // The selector that decides which profile a program is set up under is published apart from the window title, so a
+    // page does not have to guess which of the two it is reading (`webui_games_internal.h` reads `process`).
+    std::string process;
+    ASSERT_TRUE(hots->GetString("process", process));
+    EXPECT_EQ(process, "HeroesOfTheStorm_x64.exe");
+    std::string window_title;
+    ASSERT_TRUE(hots->GetString("window_title", window_title));
+    EXPECT_EQ(window_title, "");
     const JsonValue* injected = ProfileOf(document, "Injected");
     ASSERT_NE(injected, nullptr);
     EXPECT_EQ(ProfileSummary(*injected), "injected InjectedGame.exe") << "video_capture=inject routes through the DLL";
@@ -559,7 +571,7 @@ TEST_F(CapiSettingsIntrospectTest, AnEmptyReplayFolderInheritsTheVideoOutputFold
     paths.struct_size = sizeof(paths);
     ASSERT_EQ(ce_settings_get_resolved_paths(rt, &paths), CE_OK);
     EXPECT_EQ(std::string(paths.replay_dir), "D:\\Out") << "the replay buffer's own documentation says an empty"
-                                                         " folder inherits [Output] output_dir";
+                                                           " folder inherits [Output] output_dir";
     EXPECT_EQ(std::string(paths.screenshot_dir), "") << "an unset folder stays empty: the runtime has its own default";
     EXPECT_EQ(std::string(paths.benchmark_dir), "");
 }
@@ -582,7 +594,9 @@ TEST_F(CapiSettingsIntrospectTest, TheResolvedPathsFollowTheCallersExtent) {
 
 TEST(SettingsJsonEscaping, QuotesBackslashesAndControlCharactersSurviveTheRoundTrip) {
     // 0x01 and 0x1F are two control characters; the split keeps each hex escape unambiguous.
-    const std::string text = "a\"b\\c\td\ne\r\x01" "f\x1F";
+    const std::string text =
+        "a\"b\\c\td\ne\r\x01"
+        "f\x1F";
     std::string json;
     settings_text::AppendJsonString(json, text);
     const JsonValue document = ParseDocument("{\"v\":" + json + "}");

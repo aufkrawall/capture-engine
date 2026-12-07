@@ -136,7 +136,7 @@ std::string ProfileNameFromText(std::string_view text) {
 std::string UniqueProfileName(std::string_view desired, const std::vector<std::string>& existing) {
     // The base is this unit's own rule, never the caller's raw text, so every candidate below is a name a section can
     // hold even when the page hands over what a person typed.
-    const std::string base = ProfileNameFromText(desired);
+    std::string base = ProfileNameFromText(desired);
     if (!ContainsName(existing, base))
         return base;
     // At most `existing.size()` numbers can be taken, so one of the next `existing.size() + 1` is free.

@@ -105,6 +105,7 @@ TEST(WebUiAuth, BootstrapTokenFromTheFutureIsNotAccepted) {
 TEST(WebUiAuth, OnlyFourTokensStayPending) {
     BootstrapTokens tokens(4, 300000);
     std::vector<std::string> issued;
+    issued.reserve(6);
     for (uint8_t index = 0; index < 6; ++index)
         issued.push_back(tokens.Issue(CountingSource(index), 0));
     EXPECT_EQ(tokens.pending(), 4u);

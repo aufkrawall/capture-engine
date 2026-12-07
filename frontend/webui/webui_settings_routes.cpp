@@ -383,6 +383,7 @@ private:
 // The "Profile.<name>" sections a snapshot's profiles name, so a stored address can be split at the right dot.
 std::vector<std::string> ProfileSections(const SnapshotView& view) {
     std::vector<std::string> sections;
+    sections.reserve(view.profiles.size());
     for (const std::string& profile : view.profiles)
         sections.push_back(ini_names::ProfileSectionName(profile));
     // Longest first: a profile name may contain a dot, and the longest match is the one the file holds.

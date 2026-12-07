@@ -439,17 +439,19 @@ has two lists and one form:
   `process=` line would take, the anti-cheat posture and the sentence the scan words for the marker it met. A game the
   walk found no marker in says exactly that, which is not a claim that the game is unprotected (`discovery_markers.h`).
   A game a profile already names shows that profile's name instead of an Add button, because the route joins the scan to
-  the snapshot by the runtime's own selector rule (written out in `webui_games_internal.h`, ASCII fold): two profiles
-  naming one process show the first, and a path-shaped selector matches on a component boundary.
+  the snapshot by the rule the loader applies (written out in `webui_games_internal.h`, ASCII fold): the most specific
+  `process=` selector wins, a path outranks a bare file name, and between two equally specific ones the later profile in
+  the file wins. The window title is left out of that comparison, because the loader decides a process's identity from
+  its image name and path alone - a title is never what a game is set up under.
 - **Add a game** - the program, the profile name and the ways to fill them. **Choose a folder** asks the agent for its
   folder picker and ranks the folder it answers (`find_game_executable`), so the form ends up holding the program the
   ranking chose, the profile name the route suggested and the posture the ranking reported - before anybody commits.
   The commit is **Add game**, one `POST api/v1/games/add` carrying the revision the settings editor holds. A row of the
   installed list fills the same form, so the preview and the commit are one step for both ways of starting.
-- The four empty states are each a sentence the route writes: nothing has been looked for yet (`never_scanned`), a pass
-  the scan's own budget stopped (`stopped`, and the sentence names it), the agent not running (`no_agent`, with the form
-  still adding a game by its program path), and a runtime without a settings store (`profilesAvailable` false, while the
-  games still list).
+- The four empty states: three are a sentence the route writes - nothing has been looked for yet (`never_scanned`), a
+  pass the scan's own budget stopped (`stopped`, and the sentence names it), the agent not running (`no_agent`, with the
+  form still adding a game by its program path) - and the fourth is the page's own, a runtime without a settings store
+  (`profilesAvailable` false), which says so while the games still list.
 
 What an add writes, and why exactly that: `[Profile.<name>]` with `process` = the executable's own file name (the form
 the loader matches a target by), `launch` = the executable as one quoted program, and - when the preview carried the

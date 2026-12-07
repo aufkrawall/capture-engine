@@ -387,9 +387,9 @@ struct BufferState {
 
     bool MakeBuffered(const AVPacket& packet, const StreamDescriptor& descriptor, BufferedPacket* out) const;
     void ClearBuffered();  // drops every buffered packet but stays configured (clearAfterSave)
-    void StartGop(BufferedPacket&& keyframe);
-    void AppendToActiveGop(BufferedPacket&& packet);
-    void StageAudio(BufferedPacket&& packet);
+    void StartGop(BufferedPacket keyframe);
+    void AppendToActiveGop(BufferedPacket packet);
+    void StageAudio(BufferedPacket packet);
     void DrainStagedAudio();
     void TrimStagedAudio();
     void EvictForWindow();

@@ -24,6 +24,7 @@ std::vector<const agent::AntiCheatMarker*> AllMarkers() {
     size_t count = 0;
     const agent::AntiCheatMarker* markers = agent::AntiCheatMarkers(count);
     std::vector<const agent::AntiCheatMarker*> out;
+    out.reserve(count);
     for (size_t index = 0; index < count; ++index)
         out.push_back(&markers[index]);
     return out;

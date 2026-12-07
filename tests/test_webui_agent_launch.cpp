@@ -689,7 +689,7 @@ struct LaunchRouteFixture {
         const auto first = transport.Connect();
         transport.Deliver(first, auth);
         server->RunOnce(0, 0);
-        const std::string answer = transport.Output(first);
+        std::string answer = transport.Output(first);
         const std::string marker = "Set-Cookie: ce_sid=";
         const size_t begin = answer.find(marker);
         if (begin == std::string::npos)
