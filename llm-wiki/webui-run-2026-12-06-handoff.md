@@ -52,24 +52,28 @@ says which integrations are allowed: squash or rebase, never a merge commit.
 - **If a PR is wanted, squash-merge it.** The ruleset's `allowed_merge_methods` makes a merge commit
   impossible from a PR as well, which is the same contract stated twice.
 
-## What is outstanding
+## What was outstanding, and is now done
 
-1. **The hotkey-capture unit** — tag `pending-hotkey-capture`, commit `2cc73690`, based on `fd14efe5`.
-   It carries the two capture routes (`webui_hotkey_routes.{h,cpp}`), the facade seam, the row control
-   and its tests, and a browser step. It does not apply to the current `main`: its base predates the
-   event-set rework, and rebasing it conflicts in thirteen files (the event contract, the controller,
-   the fixture, the bundle). Redo it by rebasing that tag onto `main` and resolving those conflicts by
-   hand — the unit is unreviewed and uncompiled, so it needs a review pass and a build either way.
-2. **Compile verification of everything after the last green run.** `main` was last verified at the
-   run's suite (Unit Tests Passed, 358.8 s, 17 browser steps). The commits merged after that — the
-   `SetAgentLink` forward declaration and the probe body — are unbuilt. Run
-   `python build.py --incremental --run-tests --skip-updates --concise` before the next unit lands.
-3. **The probe body** (`6fc3d911`, `frontend/agent/agent_probe_media.{h,cpp}` and its test) links
-   libavformat in a frontend unit for the first time; it was reviewed but never compiled, and its HDR
-   question is recorded in its header for whoever revises the wire row.
+Both items this page listed were finished the same day, on the consolidated `main`:
 
-## What was lost
+1. **The hotkey-capture unit landed** (`590852a0`, its own commit, plus `44b94387`). The unit's commit was
+   cherry-picked, and the thirteen conflicting files kept `main`'s side because the event plumbing it edited had
+   been rebuilt and reviewed since, with the `hotkey` event already published. The port still needed two things the
+   conflicts had removed: the fixture's `BeginHotkeyCapture`/`CancelHotkeyCapture` overrides, without which its
+   scripted runtime was abstract, and `webui_hotkey_routes.cpp` in the test source list, without which the link had
+   nothing to resolve against. `WebUiHotkeyRoutes` passes its ten rows.
+   **Known gap:** the unit's browser step went with the conflicting `test_webui_e2e.py`, so the control is pinned by
+   the route tests and the row source, not by a browser run.
+2. **The compile is verified.** `SetAgentLink`'s forward declaration and the probe body both build; the probe needed
+   the FFmpeg headers wrapped in `extern "C"` (this build's copies carry no guard of their own, and the objects were
+   referencing mangled names the import libraries do not export), a `avformat_find_stream_info` pass when a container
+   reports no duration, and a refusal log that labels a Windows code as Win32. One probe row was rewritten after
+   measuring that a trailer-less matroska cannot be opened at all: it is a damaged capture, not a zero-length one,
+   and the fixture cannot express the intended state.
+   The whole suite is green at that commit: `Unit Tests Passed`, 401.2 s, zero failures, the browser steps included.
 
-Nothing. Every merged unit's content is in `main`, the run's history is in a pushed tag, and the one
-unmerged unit is a pushed tag. The only thing that no longer exists as branches is this run's
-per-unit branch set, which was deleted after its content was consolidated — the tags keep the commits.
+## What remains
+
+The plan's pages that no unit has built yet: the Games page with Add game (which needs the two discovery ops wired
+through `AgentLink`), the rest of Library (slice 2's `media_segment`, `Range`, `thumbnail` and the page), and
+Benchmarks (slice 3's extractor and page). Nothing is lost: those are unstarted, not damaged.
