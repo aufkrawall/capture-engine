@@ -35,6 +35,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <mutex>
 #include <string>
 #include <string_view>
 
@@ -74,6 +75,7 @@ private:
 
     RuntimeFacade& runtime_;
     LogSink log_;
+    std::mutex log_mutex_;
     ::ce::frontend::ChangeGate refusal_gate_{60000};
 };
 

@@ -15,6 +15,7 @@
 // CSRF is not decided here: the reads are admitted by the session cookie, and the four mutations are POSTs, so the
 // server's request gate already asked for the session's CSRF header before this code ran.
 
+#include <atomic>
 #include <cstdint>
 #include <string_view>
 
@@ -50,7 +51,7 @@ private:
     }
 
     RuntimeFacade& runtime_;
-    uint32_t request_id_ = 0;
+    std::atomic<uint32_t> request_id_{0};
 };
 
 }  // namespace ce::frontend::webui

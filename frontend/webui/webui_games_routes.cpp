@@ -364,7 +364,11 @@ void WebUiGamesRoutes::LogLine(int32_t level, const std::string& line) {
 }
 
 void WebUiGamesRoutes::LogRefusal(std::string_view reason) {
-    const ::ce::frontend::ChangeGate::Verdict verdict = refusal_gate_.Observe(reason, reason, NowMs());
+    ::ce::frontend::ChangeGate::Verdict verdict;
+    {
+        std::lock_guard<std::mutex> lock(log_mutex_);
+        verdict = refusal_gate_.Observe(reason, reason, NowMs());
+    }
     if (!verdict)
         return;
     LogLine(1, "[WebUI.Games] refused: " + std::string(reason) + ::ce::frontend::SuppressedNote(verdict.suppressed));

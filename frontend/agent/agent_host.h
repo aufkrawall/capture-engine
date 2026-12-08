@@ -178,6 +178,7 @@ private:
     HANDLE process_ = nullptr;
     HANDLE job_ = nullptr;
     HANDLE io_event_ = nullptr;
+    HANDLE stop_event_ = nullptr;
     std::string nonce_hex_;
     std::wstring pipe_name_;
     uint32_t process_id_ = 0;

@@ -14,6 +14,7 @@
 // CSRF is not decided here: both addresses are reads, so the per-session cookie is the whole of what admits them, and
 // the server adds CSP, nosniff and `Cache-Control: no-store` to every /api/ answer.
 
+#include <atomic>
 #include <cstdint>
 #include <string_view>
 
@@ -40,7 +41,7 @@ private:
     }
 
     RuntimeFacade& runtime_;
-    uint32_t request_id_ = 0;
+    std::atomic<uint32_t> request_id_{0};
 };
 
 }  // namespace ce::frontend::webui

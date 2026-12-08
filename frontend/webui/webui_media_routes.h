@@ -18,8 +18,10 @@
 // addresses are reads, so the per-session cookie is the whole of what admits them. The server adds CSP, nosniff and
 // `Cache-Control: no-store` to every /api/ answer, so a route sets only its content type and its media headers.
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
+#include <mutex>
 #include <string>
 #include <string_view>
 
@@ -59,8 +61,9 @@ private:
     RuntimeFacade& runtime_;
     std::wstring segment_cache_root_;
     LogSink log_;
+    std::mutex log_mutex_;
     ::ce::frontend::ChangeGate read_gate_{60000};
-    uint32_t request_id_ = 0;
+    std::atomic<uint32_t> request_id_{0};
 };
 
 }  // namespace ce::frontend::webui

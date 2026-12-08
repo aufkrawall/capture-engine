@@ -346,7 +346,11 @@ void WebUiMediaRoutes::LogSegmentRead(AgentCacheRead read) {
         return;
     const char* reason = AgentCacheReadName(read);
     const int64_t now = static_cast<int64_t>(GetTickCount64());
-    const ::ce::frontend::ChangeGate::Verdict verdict = read_gate_.Observe(reason, reason, now);
+    ::ce::frontend::ChangeGate::Verdict verdict;
+    {
+        std::lock_guard<std::mutex> lock(log_mutex_);
+        verdict = read_gate_.Observe(reason, reason, now);
+    }
     if (!verdict)
         return;
     // A file outside the cache is the one answer an honest agent never gives, so it is the one logged as an error.

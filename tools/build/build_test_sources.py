@@ -70,6 +70,7 @@ RUNTIME_FOUNDATION_TEST_SOURCES = (
 # page reads is therefore tested over a ready runtime (test_cengine_api_settings.cpp), not only over a fake facade.
 FRONTEND_TEST_SOURCES = (
     "frontend/agent/agent_host.cpp",
+    "frontend/agent/agent_host_security.cpp",
     # The handle handover (agent_link.h DuplicateFileHandle): the one part of the tray-side agent that touches a second
     # process's handle table, split out of agent_host.cpp to keep that unit under the size ceiling.
     "frontend/agent/agent_host_handles.cpp",
@@ -193,6 +194,7 @@ FRONTEND_TEST_SOURCES = (
     "frontend/webui/webui_library_actions.cpp",
     "frontend/webui/webui_library_routes.cpp",
     "frontend/webui/webui_transport_win.cpp",
+    "frontend/webui/webui_worker_pool.cpp",
 )
 
 # Media-role units the unit tests drive through their own interface (no capture or desktop needed).

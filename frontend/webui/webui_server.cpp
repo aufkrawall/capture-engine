@@ -53,11 +53,6 @@ const char* kExpiredPage =
     "content=\"dark light\"><title>Capture Engine</title></head><body><main><h1>This link has expired</h1>"
     "<p>Click the Capture Engine tray icon to open it again.</p></main></body></html>";
 
-const char* kMissingPage =
-    "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"color-scheme\" "
-    "content=\"dark light\"><title>Capture Engine</title></head><body><main><h1>Page not found</h1>"
-    "<p>Open Capture Engine from the tray icon.</p></main></body></html>";
-
 }  // namespace
 
 // The thread that runs the poll loop. Defined here so <thread> stays out of the header; it must live at
@@ -143,9 +138,20 @@ void WebUiServer::StopAccepting() {
     inbox_.clear();
 }
 
+void WebUiServer::StartWorkers() {
+    if (!running_ || config_.worker_threads == 0)
+        return;
+    WebUiWorkerPoolConfig pool;
+    pool.thread_count = config_.worker_threads;
+    pool.max_queue = MaxConnections();
+    pool.below_normal_priority = true;
+    workers_.Start(pool);
+}
+
 void WebUiServer::RunLoop() {
     if (!running_)
         return;
+    StartWorkers();
     if (thread_) {
         thread_->join();  // a finished loop thread is replaced, not reused
         thread_.reset();
@@ -155,7 +161,7 @@ void WebUiServer::RunLoop() {
 }
 
 void WebUiServer::Stop() {
-    if (!running_ && !thread_)
+    if (!running_ && !thread_ && !workers_.running())
         return;
     StopAccepting();
     stop_requested_ = true;
@@ -164,6 +170,12 @@ void WebUiServer::Stop() {
     if (thread_) {
         thread_->join();
         thread_.reset();
+    }
+    // Join all workers before closing connections or letting callers tear down the agent/router.
+    workers_.Stop();
+    {
+        std::lock_guard<std::mutex> lock(completed_mutex_);
+        completed_work_.clear();
     }
     // The loop thread is joined: its counters are this thread's to read now.
     if (running_)
@@ -260,7 +272,8 @@ void WebUiServer::Tick(int64_t now_ms, int max_wait_ms, bool reread_clock) {
         // The same lock IssueBootstrapToken takes: see there.
         std::lock_guard<std::mutex> lock(lifecycle_mutex_);
         tokens_.PruneExpired(now_ms);
-        phase = idle_.Observe(IdleStateMachine::Observation{now_ms, tokens_.HasPending(now_ms), sse_.client_count()});
+        const size_t active = sse_.client_count() + workers_.Pending();
+        phase = idle_.Observe(IdleStateMachine::Observation{now_ms, tokens_.HasPending(now_ms), active});
         if (phase == WebUiPhase::Closed) {
             accepting_ = false;
             inbox_.clear();
@@ -287,7 +300,9 @@ void WebUiServer::Tick(int64_t now_ms, int max_wait_ms, bool reread_clock) {
         now_ms = SteadyNowMs();
     DeliverQueuedEvents(now_ms);
     DeliverRuntimeEvents(now_ms);
+    DeliverCompletedWork();
     ObserveReadable(ready.readable, now_ms);
+    DeliverCompletedWork();
     FlushWrites();
     sse_.Tick(now_ms);
     PublishStatusIfDue(now_ms);
@@ -304,7 +319,7 @@ int64_t WebUiServer::NextDeadlineDelayMs(int64_t now_ms) const {
         consider(last_status_publish_ms_ + SseHub::kStatusIntervalMs);
     for (const auto& entry : connections_) {
         const Connection& connection = entry.second;
-        if (!connection.stream && !connection.closing)
+        if (!connection.stream && !connection.closing && !connection.pending_worker)
             consider(connection.accepted_ms + config_.header_deadline_ms + 1);  // ExpireHeaderDeadlines uses '>'
     }
     const int64_t idle_left = idle_.RemainingMs(now_ms);
@@ -351,7 +366,7 @@ void WebUiServer::ExpireHeaderDeadlines(int64_t now_ms) {
     std::vector<WebUiSocket> expired;
     for (const auto& entry : connections_) {
         const Connection& connection = entry.second;
-        if (connection.stream || connection.closing)
+        if (connection.stream || connection.closing || connection.pending_worker)
             continue;
         if (now_ms - connection.accepted_ms > config_.header_deadline_ms)
             expired.push_back(entry.first);
@@ -391,6 +406,7 @@ void WebUiServer::AcceptConnections(int64_t now_ms) {
             return;
         Connection connection;
         connection.socket = socket;
+        connection.id = ++next_connection_id_;
         connection.accepted_ms = now_ms;
         connections_.emplace(socket, std::move(connection));
     }
@@ -398,7 +414,7 @@ void WebUiServer::AcceptConnections(int64_t now_ms) {
 
 void WebUiServer::ReadConnection(Connection& connection, int64_t now_ms) {
     char buffer[kReadChunk];
-    if (connection.closing || connection.stream) {
+    if (connection.closing || connection.stream || connection.pending_worker) {
         // One request per connection, and a stream only writes: nothing more is parsed here, or a second request in
         // the same packet would be answered after "Connection: close". What the peer sends is read and dropped, so
         // the close that follows the answer is not turned into a reset by unread bytes, and its end is noticed.
@@ -582,29 +598,43 @@ void WebUiServer::HandleGated(Connection& connection, const HttpRequest& request
     context.api_version = config_.api_version;
     context.app_version = config_.app_version;
     context.now_ms = now_ms;
+    const bool head_only = request.method == "HEAD";
+    if (workers_.running() && IsBlockingRoute(relative.path)) {
+        const WebUiSocket socket = connection.socket;
+        const uint64_t connection_id = connection.id;
+        auto work = [this, socket, connection_id, relative = std::move(relative), context, head_only]() mutable {
+            HttpResponse response;
+            response.close_after = true;
+            const RouteOutcome outcome = router_.Handle(relative, context, response);
+            FinalizeGatedResponse(relative, outcome, head_only, response);
+            {
+                std::lock_guard<std::mutex> lock(completed_mutex_);
+                completed_work_.push_back(CompletedWork{socket, connection_id, std::move(response)});
+            }
+            transport_.Wake();
+        };
+        if (workers_.Submit(std::move(work))) {
+            connection.pending_worker = true;
+            connection.in.clear();
+            return;
+        }
+        HttpResponse busy;
+        WebUiRouter::WriteError(busy, 503, "server_busy", "Capture Engine is busy with other requests. Try again.");
+        ApplySecurityHeaders(busy, true, false);
+        busy.close_after = true;
+        busy.head_only = head_only;
+        SendResponse(connection, busy);
+        connection.closing = true;
+        return;
+    }
     HttpResponse response;
     response.close_after = true;
-    switch (router_.Handle(relative, context, response)) {
-        case RouteOutcome::EventStream:
-            UpgradeToEventStream(connection, now_ms);
-            return;
-        case RouteOutcome::NotFound:
-            response.status = 404;
-            response.SetHeader("Content-Type", "text/html; charset=utf-8");
-            ApplySecurityHeaders(response, true, false);
-            response.SetBody("text/html; charset=utf-8", kMissingPage);
-            break;
-        case RouteOutcome::Handled:
-            break;
+    const RouteOutcome outcome = router_.Handle(relative, context, response);
+    if (outcome == RouteOutcome::EventStream) {
+        UpgradeToEventStream(connection, now_ms);
+        return;
     }
-    // Every API answer is a per-session document that carries the CSRF token or live state: no store, and the
-    // same CSP/nosniff every other answer carries. Asset answers set their own cache rule and are left alone.
-    if (relative.path.rfind("/api/", 0) == 0 && response.GetHeader("Cache-Control").empty())
-        ApplySecurityHeaders(response, true, false);
-    // A HEAD answer is the GET headers without the body (RFC 9110 9.3.2): drop it here, where Content-Length has
-    // already been decided from it.
-    if (request.method == "HEAD")
-        response.head_only = true;
+    FinalizeGatedResponse(relative, outcome, head_only, response);
     SendResponse(connection, response);
     connection.closing = true;
 }
@@ -733,49 +763,15 @@ void WebUiServer::LogRejection(std::string_view reason, int64_t now_ms) {
         Log(1, "[WebUI.Auth] rejected: " + key + " (" + std::to_string(total) + " total)");
 }
 
-void WebUiServer::LogStreamSummary(int64_t now_ms, bool closing) {
-    // While a page is connected, one line a minute says what its stream carried (plan section 11). The 250 ms status
-    // grid keeps the loop awake meanwhile, so the line needs no deadline of its own; a window that outlived its pages
-    // is reported when the next one connects or when the session ends.
-    const SseHub::Statistics& now = sse_.statistics();
-    if (!closing && summary_start_ms_ < 0) {
-        if (sse_.client_count() > 0) {
-            summary_start_ms_ = now_ms;
-            summary_baseline_ = now;
-        }
-        return;
-    }
-    if (summary_start_ms_ < 0 || (!closing && (sse_.client_count() == 0 || now_ms - summary_start_ms_ < 60000)))
-        return;
-    const SseHub::Statistics& base = summary_baseline_;
-    const uint64_t status_sent = now.status_sent - base.status_sent;
-    const uint64_t unchanged = now.status_unchanged - base.status_unchanged;
-    const uint64_t events = now.events_forwarded - base.events_forwarded;
-    const uint64_t pings = now.pings - base.pings;
-    const uint64_t dropped = now.clients_dropped - base.clients_dropped;
-    if (status_sent + unchanged + events + pings + dropped != 0) {
-        const std::string window =
-            closing ? "at close" : "last " + std::to_string((now_ms - summary_start_ms_) / 1000) + " s";
-        Log(0, "[WebUI.SSE] " + window + ": " + std::to_string(status_sent) + " status frames, " +
-                   std::to_string(unchanged) + " unchanged samples skipped, " + std::to_string(events) + " events, " +
-                   std::to_string(pings) + " pings, " + std::to_string(dropped) + " clients dropped; " +
-                   std::to_string(sse_.client_count()) + " connected");
-    }
-    summary_start_ms_ = closing ? -1 : now_ms;
-    summary_baseline_ = now;
-}
-
-void WebUiServer::LogClosingSummaries() {
-    // What the minute lines did not carry yet: the stream's last window and the rejections folded since their line.
-    LogStreamSummary(0, /*closing=*/true);
-    rejection_gate_.TakeAllSuppressed([&](const std::string& reason, uint64_t) {
-        Log(1, "[WebUI.Auth] rejected: " + reason + " (" + std::to_string(rejection_counts_[reason]) + " total)");
-    });
-}
-
 void WebUiServer::Shutdown(int64_t now_ms, const char* reason) {
     if (!running_)
         return;
+    // Drain in-flight worker threads before closing connections or tearing down the session's agent.
+    workers_.Stop();
+    {
+        std::lock_guard<std::mutex> lock(completed_mutex_);
+        completed_work_.clear();
+    }
     LogClosingSummaries();
     const int64_t uptime = started_ms_ == 0 ? 0 : now_ms - started_ms_;
     Log(0, std::string("[WebUI] ") + reason + " shutdown (uptime " + std::to_string(uptime) + " ms, " +

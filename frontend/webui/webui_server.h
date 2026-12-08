@@ -34,6 +34,7 @@
 #include "frontend/webui/webui_runtime_facade.h"
 #include "frontend/webui/webui_sse.h"
 #include "frontend/webui/webui_transport.h"
+#include "frontend/webui/webui_worker_pool.h"
 
 namespace ce::frontend::webui {
 
@@ -45,6 +46,8 @@ struct WebUiServerConfig {
     std::string app_version;
     bool require_csrf = true;
     size_t max_connections = 32;
+    // Worker threads for blocking routes (agent IPC, folder picker, previews). 0 keeps all routes on the poll loop.
+    size_t worker_threads = 2;
     int64_t header_deadline_ms = 10000;
     int64_t idle_timeout_ms = IdleStateMachine::kDefaultIdleTimeoutMs;
     HttpLimits http_limits{};
@@ -73,8 +76,10 @@ public:
     // explains why. No thread is started: `RunLoop()` serves on its own thread, and a test drives `RunOnce()`
     // itself so the clock stays injected.
     bool Start(std::string& error);
-    // Starts the poll-loop thread (below normal priority). Idempotent; `Stop()` joins it.
+    // Starts the poll-loop thread (below normal priority) and the blocking-route worker pool. Idempotent; `Stop()` joins both.
     void RunLoop();
+    // Starts the blocking-route worker pool without starting the poll thread (used by RunOnce() worker tests).
+    void StartWorkers();
     void Stop();
     bool running() const { return running_; }
 
@@ -104,13 +109,21 @@ public:
 private:
     struct Connection {
         WebUiSocket socket = -1;
+        uint64_t id = 0;       // monotonic per accepted socket; prevents ABA if winsock reuses a socket number
         std::string in;
         std::string out;
         size_t sent = 0;
         int64_t accepted_ms = 0;
-        bool stream = false;   // SSE: kept open, never parsed again
-        bool closing = false;  // close once `out` is flushed; further input is read and dropped
-        bool abandoned = false;  // a stream whose page stopped reading: the hub gave up on it, so it is closed
+        bool stream = false;          // SSE: kept open, never parsed again
+        bool closing = false;         // close once `out` is flushed; further input is read and dropped
+        bool abandoned = false;       // a stream whose page stopped reading: the hub gave up on it, so it is closed
+        bool pending_worker = false;  // request is executing on a worker thread; response arrives via completed_work_
+    };
+
+    struct CompletedWork {
+        WebUiSocket socket = -1;
+        uint64_t connection_id = 0;
+        HttpResponse response;
     };
 
     void LoopThread();
@@ -122,7 +135,11 @@ private:
     // Publishes what the app's event loop queued for the page, and the `settings` event a revision change means
     // (webui_events.h). Both are one pass over what is already there: the loop never waits for a runtime event.
     void DeliverRuntimeEvents(int64_t now_ms);
+    void DeliverCompletedWork();
     void PublishSettingsRevision(uint64_t revision, int64_t now_ms);
+    void FinalizeGatedResponse(const HttpRequest& relative, RouteOutcome outcome, bool head_only,
+                               HttpResponse& response) const;
+    static bool IsBlockingRoute(std::string_view relative_path);
     void ExpireHeaderDeadlines(int64_t now_ms);
     void ResetHub();
     void Broadcast(const SseEvent& event, int64_t now_ms);
@@ -179,6 +196,7 @@ private:
     bool settings_revision_known_ = false;
     uint64_t requests_served_ = 0;
     uint64_t peak_clients_ = 0;
+    uint64_t next_connection_id_ = 0;
     // The only state other threads touch, besides the token table's own lock: whether links and events are still
     // taken, and the events waiting for the loop.
     mutable std::mutex lifecycle_mutex_;
@@ -186,6 +204,10 @@ private:
     std::deque<SseEvent> inbox_;
     uint64_t events_dropped_ = 0;
     uint64_t events_dropped_logged_ = 0;  // loop thread only
+    // Completed responses produced on worker threads, drained on the poll loop after Wake().
+    std::mutex completed_mutex_;
+    std::deque<CompletedWork> completed_work_;
+    WebUiWorkerPool workers_;
     // Written from the tray thread (Stop) and read from the loop thread, so neither is a plain bool.
     std::atomic<bool> running_{false};
     std::atomic<bool> stop_requested_{false};
