@@ -23,7 +23,12 @@
 //       "values":{"Section.key":"stored text"},
 //       "profiles":[{"name":"...","selectors":["..."],"launch":"...","injection":"safe|injected",
 //                    "overrides":{"Section.key":"text"}}],
-//       "effective":{"global":{"Section.key":{"value":"...","origin":"default|global|profile"}}, "<profile>":{...}}}
+//       "effective":{"global":{"Section.key":{"value":"...","origin":"default|global|profile"}}, "<profile>":{...}},
+//       "audio":[{"kind":"system|microphone|application","state":"recorded|disabled|superseded|no_target",
+//                 "section":"SystemAudio.2","process":"...","tracks":[12]}]}
+//      "audio" is the routing the loader resolved (common/config/config_audio_routes.h): every audio source section the
+//      file names, recorded or not, with the tracks it lands on after the loader's defaults. The Audio page's routing
+//      matrix draws from it and never re-derives a default track.
 //      A key absent from "values" is not in the file and takes its default. "effective.global" carries every key the
 //      schema knows with the origin it resolved to: "default" where the file stores nothing, "global" where it does.
 //      A profile's "launch" is the command line that profile's own `launch=` key names, and "" when it names none: it

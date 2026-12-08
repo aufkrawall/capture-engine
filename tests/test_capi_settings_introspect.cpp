@@ -344,6 +344,67 @@ TEST_F(CapiSettingsIntrospectTest, TheSnapshotReportsEachProfileAndWhereAValueCo
     EXPECT_EQ(EffectiveOf(document, "Injected", "Video.encoder"), std::make_pair(std::string(), std::string()));
 }
 
+// The audio routing is the loader's own answer: every source section with its state and the tracks it lands on after
+// the loader's defaults, so the Audio page's matrix never re-derives a default track (N+10 for a numbered output) or
+// the rule that a numbered output replaces a main source whose switch the file does not set.
+TEST_F(CapiSettingsIntrospectTest, TheSnapshotReportsTheResolvedAudioRouting) {
+    ce_runtime_t* rt = Start(
+        "[Microphone]\r\n"
+        "enabled=true\r\n"
+        "track=1,2\r\n"
+        "\r\n"
+        "[SystemAudio.2]\r\n"
+        "enabled=true\r\n"
+        "\r\n"
+        "[Microphone.1]\r\n"
+        "enabled=false\r\n"
+        "\r\n"
+        "[Profile.Game]\r\n"
+        "process=Game.exe\r\n"
+        "audio_enabled=true\r\n"
+        "audio_track=1\r\n");
+    ASSERT_NE(rt, nullptr);
+    const JsonValue document = ParseDocument(Snapshot(rt));
+    const JsonValue* audio = document.Member("audio");
+    ASSERT_NE(audio, nullptr);
+    ASSERT_EQ(audio->kind, JsonKind::Array);
+
+    struct Route {
+        std::string kind, state, section, process, tracks;
+    };
+    std::vector<Route> routes;
+    for (const JsonValue& item : audio->items) {
+        Route route;
+        item.GetString("kind", route.kind);
+        item.GetString("state", route.state);
+        item.GetString("section", route.section);
+        item.GetString("process", route.process);
+        const JsonValue* tracks = item.Member("tracks");
+        ASSERT_NE(tracks, nullptr);
+        for (const JsonValue& track : tracks->items)
+            route.tracks += (route.tracks.empty() ? "" : ",") + track.text;
+        routes.push_back(route);
+    }
+    ASSERT_EQ(routes.size(), 5u);
+    // [SystemAudio] sets no switch while [SystemAudio.2] exists, so the loader records only the numbered output.
+    EXPECT_EQ(routes[0].section, "SystemAudio");
+    EXPECT_EQ(routes[0].state, "superseded");
+    EXPECT_EQ(routes[0].tracks, "1");
+    EXPECT_EQ(routes[1].section, "SystemAudio.2");
+    EXPECT_EQ(routes[1].state, "recorded");
+    EXPECT_EQ(routes[1].tracks, "12") << "a numbered output's default track is N+10";
+    EXPECT_EQ(routes[2].section, "Microphone");
+    EXPECT_EQ(routes[2].kind, "microphone");
+    EXPECT_EQ(routes[2].tracks, "1,2");
+    EXPECT_EQ(routes[3].section, "Microphone.1");
+    EXPECT_EQ(routes[3].state, "disabled");
+    EXPECT_EQ(routes[3].tracks, "21") << "a numbered microphone's default track is N+20";
+    EXPECT_EQ(routes[4].kind, "application");
+    EXPECT_EQ(routes[4].section, "Profile.Game");
+    EXPECT_EQ(routes[4].process, "Game.exe");
+    EXPECT_EQ(routes[4].tracks, "1");
+}
+
 // The command a profile names is the file's text, reported as the profile's own property: it is not an override of a
 // global setting, and a profile that names none reports the empty text rather than an invented command.
 TEST_F(CapiSettingsIntrospectTest, TheSnapshotReportsTheCommandEachProfileNames) {

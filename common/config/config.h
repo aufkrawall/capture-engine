@@ -10,6 +10,7 @@
 #include <vector>
 #include "application_profile.h"
 #include "benchmark_config.h"
+#include "config_audio_routes.h"
 #include "config_diagnostics.h"
 #include "config_ini_reader.h"
 #include "face_camera_config.h"
@@ -578,6 +579,7 @@ struct AppConfig {
 
     // Audio
     std::vector<AudioConfig> audioSources;  // System, Mic, etc.
+    std::vector<AudioRoute> audioRoutes;    // every source section, recorded or not (config_audio_routes.h)
 
     // Render-endpoint (Domain 1) audio capture latency, in milliseconds: the system loopback
     // AND every app process-loopback source land this late vs the video content clock. WASAPI

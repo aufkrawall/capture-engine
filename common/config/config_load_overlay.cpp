@@ -369,5 +369,6 @@ void LoadVideo(ConfigReader& reader, AppConfig& config) {
     }
 
     config.audioSources.clear();
+    config.audioRoutes.clear();
 
 }

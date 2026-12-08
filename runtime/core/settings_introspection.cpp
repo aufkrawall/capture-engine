@@ -6,7 +6,8 @@
 //   {"revision":N,"values":{"Section.key":"stored text"},
 //    "profiles":[{"name":"..","selectors":[".."],"process":"..","window_title":"..","launch":"..",
 //                 "injection":"safe|injected","overrides":{..}}],
-//    "effective":{"global":{"Section.key":{"value":"..","origin":"default|global|profile"}}, "<profile>":{..}}}
+//    "effective":{"global":{"Section.key":{"value":"..","origin":"default|global|profile"}}, "<profile>":{..}},
+//    "audio":[{"kind":"system|microphone|application","state":"..","section":"..","process":"..","tracks":[N]}]}
 // The import preview adds "diagnostics". Everything a document says about the file comes from the settings store:
 // its keys and text (SettingsStore::StoredValues), its revision, and the settings the production loader resolved
 // (AppConfig), which is what knows an application profile's injection route and the command its own section names.
@@ -388,6 +389,37 @@ void AppendDiagnostics(std::string& out, const ConfigDiagnostics& diagnostics,
     out.push_back(']');
 }
 
+// The audio routing the loader resolved (config_audio_routes.h): every source section the file names, recorded or not,
+// with the tracks it lands on after the loader's own defaults. A page draws its routing matrix from this rather than
+// re-deriving a default track or the rule that lets a numbered output source replace the main one.
+void AppendAudioRoutes(std::string& out, const AppConfig* config) {
+    out.push_back('[');
+    if (config) {
+        for (size_t index = 0; index < config->audioRoutes.size(); ++index) {
+            const AudioRoute& route = config->audioRoutes[index];
+            if (index != 0)
+                out.push_back(',');
+            out += "{\"kind\":";
+            ce::config::AppendJsonString(out, AudioRouteKindName(route.kind));
+            out += ",\"state\":";
+            ce::config::AppendJsonString(out, AudioRouteStateName(route.state));
+            out += ",\"section\":";
+            // A profile's section is the loader's active-code-page spelling; every other name is ASCII already.
+            ce::config::AppendJsonString(out, SectionAsUtf8(route.section));
+            out += ",\"process\":";
+            ce::config::AppendJsonString(out, route.process);
+            out += ",\"tracks\":[";
+            for (size_t track = 0; track < route.tracks.size(); ++track) {
+                if (track != 0)
+                    out.push_back(',');
+                out += std::to_string(route.tracks[track]);
+            }
+            out += "]}";
+        }
+    }
+    out.push_back(']');
+}
+
 std::string BuildDocument(const SettingsView& view) {
     std::vector<StoredSetting> global;
     std::vector<ProfileView> profiles;
@@ -402,6 +434,8 @@ std::string BuildDocument(const SettingsView& view) {
     AppendProfiles(out, profiles);
     out += ",\"effective\":";
     AppendEffective(out, global, profiles);
+    out += ",\"audio\":";
+    AppendAudioRoutes(out, view.config);
     if (view.diagnostics) {
         out += ",\"diagnostics\":";
         AppendDiagnostics(out, *view.diagnostics, view.stored);

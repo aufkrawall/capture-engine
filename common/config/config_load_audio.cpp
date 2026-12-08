@@ -1,5 +1,27 @@
 #include "config_load_internal.h"
 
+namespace {
+
+// Records one source section for the settings pages (config_audio_routes.h), beside the audioSources entry the
+// capture path gets, so the routing a page shows is the routing this loader resolved.
+void NoteRoute(AppConfig& config, AudioRoute::Kind kind, std::string section, const AudioConfig& source,
+               AudioRoute::State state) {
+    AudioRoute route;
+    route.kind = kind;
+    route.state = state;
+    route.section = std::move(section);
+    if (kind == AudioRoute::Kind::Application)
+        route.process = source.processName;
+    route.tracks = source.tracks;
+    config.audioRoutes.push_back(std::move(route));
+}
+
+AudioRoute::State EnabledState(bool enabled) {
+    return enabled ? AudioRoute::State::Recorded : AudioRoute::State::Disabled;
+}
+
+}  // namespace
+
 void LoadAudio(ConfigReader& reader, AppConfig& config) {
     // Common encoding defaults live in [Audio]. System output capture has its
     // own [SystemAudio] section; the old source keys in [Audio] still work.
@@ -34,6 +56,8 @@ void LoadAudio(ConfigReader& reader, AppConfig& config) {
     if (addMainSystemAudio && sysAudio.enabled) {
         config.audioSources.push_back(sysAudio);
     }
+    NoteRoute(config, AudioRoute::Kind::System, "SystemAudio", sysAudio,
+              !addMainSystemAudio ? AudioRoute::State::Superseded : EnabledState(sysAudio.enabled));
 
     // Parse [SystemAudio.1] .. [SystemAudio.8], with [Audio.N] as a legacy alias.
     for (int idx = 1; idx <= kMaxAudioSections; idx++) {
@@ -60,6 +84,7 @@ void LoadAudio(ConfigReader& reader, AppConfig& config) {
         cfg.sourceType = AudioConfig::SystemAudio;
         if (cfg.enabled)
             config.audioSources.push_back(cfg);
+        NoteRoute(config, AudioRoute::Kind::System, section, cfg, EnabledState(cfg.enabled));
     }
 
     // --- Parse legacy [Microphone] section (backward compat) ---
@@ -78,6 +103,7 @@ void LoadAudio(ConfigReader& reader, AppConfig& config) {
     micAudio.sourceType = AudioConfig::Microphone;
     if (micAudio.enabled)
         config.audioSources.push_back(micAudio);
+    NoteRoute(config, AudioRoute::Kind::Microphone, "Microphone", micAudio, EnabledState(micAudio.enabled));
 
     // --- Parse [Microphone.1] .. [Microphone.8] sections ---
     for (int idx = 1; idx <= kMaxAudioSections; idx++) {
@@ -101,6 +127,7 @@ void LoadAudio(ConfigReader& reader, AppConfig& config) {
         cfg.sourceType = AudioConfig::Microphone;
         if (cfg.enabled)
             config.audioSources.push_back(cfg);
+        NoteRoute(config, AudioRoute::Kind::Microphone, section, cfg, EnabledState(cfg.enabled));
     }
 
     // Profile-local audio is the canonical per-application form. Read these
@@ -187,6 +214,10 @@ void LoadAudio(ConfigReader& reader, AppConfig& config) {
         } else if (appAudio.enabled) {
             LogInvalidConfigBoundary(profileSection, "process", profile.target.windowName, "executable name");
         }
+        NoteRoute(config, AudioRoute::Kind::Application, profile.section, appAudio,
+                  !appAudio.enabled ? AudioRoute::State::Disabled
+                                    : (appAudio.processName.empty() ? AudioRoute::State::NoTarget
+                                                                    : AudioRoute::State::Recorded));
     }
 
     // Compatibility-only [AppAudio.1] .. [AppAudio.8].
@@ -250,6 +281,10 @@ void LoadAudio(ConfigReader& reader, AppConfig& config) {
                     (unsigned long)appAudio.processId, trackList.c_str());
             config.audioSources.push_back(appAudio);
         }
+        const bool hasTarget = !appAudio.processName.empty() || appAudio.processId != 0;
+        NoteRoute(config, AudioRoute::Kind::Application, section, appAudio,
+                  !appAudio.enabled ? AudioRoute::State::Disabled
+                                    : (hasTarget ? AudioRoute::State::Recorded : AudioRoute::State::NoTarget));
     }
 
 }
