@@ -232,6 +232,24 @@ bool RevealInExplorer(const std::wstring& path, std::string& why) {
     return true;
 }
 
+// True when the canonical path names a Windows shortcut. A shortcut is a file whose content is a path, and the shell -
+// not this process - resolves it to that path before the program it names ever sees a file: an admitted folder's own
+// .lnk could therefore hand a program something outside the roots, which is the one thing the admission exists to
+// prevent. The extension is what the shell dispatches on, so the extension is the whole test; folding it is done by
+// hand because the shell's own comparison is one more policy to keep in step and the alphabet is ASCII.
+bool IsShortcut(const std::wstring& path) {
+    const size_t separator = path.find_last_of(L'\\');
+    const size_t dot = path.rfind(L'.');
+    if (dot == std::wstring::npos || dot + 1 >= path.size() || (separator != std::wstring::npos && dot < separator))
+        return false;
+    std::wstring extension = path.substr(dot);
+    for (wchar_t& character : extension) {
+        if (character >= L'A' && character <= L'Z')
+            character = static_cast<wchar_t>(character - L'A' + L'a');
+    }
+    return extension == L".lnk";
+}
+
 // Hands one file to the program Windows associates with it, which is what a double-click in Explorer does and what the
 // page's "Open in your player" asks for. ShellExecuteW is not shell32's failing HRESULT path: a value of 32 or less is
 // the shell's own SE_ERR_* code, which is why the sentence names that number instead of a hex result. The agent is the
@@ -520,6 +538,11 @@ AgentFrame AgentFileOps::OpenExternal(const AgentFrame& request) {
         return Refuse(request, answer);
     if (!options_.open_external)
         return Refuse(request, "no_open", "This build cannot open a file with the program it is associated with.");
+    // A shortcut is refused rather than followed: the shell would resolve it to whatever it names, and that file was
+    // never admitted here. The page's own button only ever names a recording, so nothing a person presses is lost.
+    if (IsShortcut(answer.canonical))
+        return Refuse(request, "open_shortcut",
+                      "A shortcut cannot be opened here: it could point outside the folders this build may open.");
     std::string canonical;
     if (!WideToUtf8(answer.canonical, canonical))
         return Refuse(request, "encode", "The path could not be described to the page.");

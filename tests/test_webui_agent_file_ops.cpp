@@ -2,8 +2,9 @@
 // Copyright (c) 2026 aufkrawall
 // The seven file operations of the desktop-user agent (llm-wiki/webui.md, slice 1C item 4) over a temporary folder tree
 // the test owns. The four steps that need the shell - recycle, reveal, open_external and the folder picker - are
-// injected, so every row here tests the decision the op takes: which canonical path it hands to the shell, and whether
-// it refuses without calling it at all.
+// injected, so every row here tests the decision the op takes: which canonical path it hands to the shell, whether it
+// refuses without calling it at all, and (for open_external, whose shell step resolves what it is given) whether the
+// thing it was handed is a shortcut that could lead outside the roots.
 #include "frontend/agent/agent_file_ops.h"
 
 #include <gtest/gtest.h>
@@ -436,6 +437,23 @@ TEST_F(AgentFileOpsTest, OpenExternalRefusesWithoutReachingTheShell) {
     // The shape: no path at all is this op's own sentence, and a request missing its string is refused before
     // admission.
     ExpectRefused(ops->OpenExternal(Request(AgentOp::OpenExternal, {}, {})), "did not carry the path");
+}
+
+// A shortcut inside an admitted folder is refused rather than followed. The shell resolves a .lnk to whatever path its
+// own content names - which is the one path the admission never saw - so opening one would be a way to hand a program a
+// file outside the roots. Revert: dropping the check lets the shell resolve it, and the seam records a path this op was
+// never asked about.
+TEST_F(AgentFileOpsTest, OpenExternalRefusesAShortcutWithoutReachingTheShell) {
+    const auto ops = MakeOps();
+    ASSERT_TRUE(WriteBytes(out_ / "recording.lnk", "the content is a path the shell would follow"));
+    ASSERT_TRUE(WriteBytes(out_ / "UPPER.LNK", "the extension is what the shell dispatches on, not its case"));
+    ExpectRefused(ops->OpenExternal(Request(AgentOp::OpenExternal, {}, {Wire(out_ / "recording.lnk")})), "shortcut");
+    ExpectRefused(ops->OpenExternal(Request(AgentOp::OpenExternal, {}, {Wire(out_ / "UPPER.LNK")})), "shortcut");
+    EXPECT_TRUE(open_calls.empty()) << "a shortcut never reaches the shell association";
+    // Every other extension is the shell's business: the same folder's own file is still handed over.
+    const AgentFrame reply = ops->OpenExternal(Request(AgentOp::OpenExternal, {}, {Wire(out_ / "note.txt")}));
+    ExpectOk(reply);
+    ASSERT_EQ(open_calls.size(), 1u);
 }
 
 TEST_F(AgentFileOpsTest, OpenExternalReportsTheShellsRefusalInItsOwnWords) {
