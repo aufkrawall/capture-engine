@@ -2,6 +2,10 @@
 // Copyright (c) 2026 aufkrawall
 #include "frontend/webui/webui_agent_session.h"
 
+#include <string>
+#include <utility>
+#include <vector>
+
 namespace ce::frontend::webui {
 namespace {
 
@@ -43,18 +47,39 @@ std::vector<std::string> ResolveAgentRoots(const AgentPathSource& source) {
     return roots;
 }
 
-AgentSession::AgentSession(Spawn spawn, AgentLogSink log)
-    : spawn_(std::move(spawn)), log_(std::move(log)), refusal_(std::make_unique<agent::NoAgentLink>()) {}
+class AgentSession::Front final : public agent::AgentLink {
+public:
+    explicit Front(AgentSession& session) : session_(session) {}
+    agent::AgentFrame Call(const agent::AgentFrame& request) override { return session_.ForwardCall(request); }
+    HANDLE DuplicateFileHandle(int64_t value) override { return session_.ForwardDuplicate(value); }
+
+private:
+    AgentSession& session_;
+};
+
+AgentSession::AgentSession(Spawn spawn, AgentLogSink log, RootsProbe roots)
+    : spawn_(std::move(spawn)),
+      log_(std::move(log)),
+      roots_probe_(std::move(roots)),
+      front_(std::make_unique<Front>(*this)),
+      refusal_(std::make_unique<agent::NoAgentLink>()) {}
 
 AgentSession::~AgentSession() = default;
 
 agent::AgentLink& AgentSession::EnsureLink() {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (asked_ || stopped_)
-        return CurrentLocked();
-    asked_ = true;
+    if (!asked_ && !stopped_) {
+        asked_ = true;
+        SpawnLocked();
+    }
+    return *front_;
+}
+
+void AgentSession::SpawnLocked() {
     ++spawn_count_;
     std::string error;
+    if (roots_probe_)
+        roots_ = roots_probe_();
     if (spawn_) {
         try {
             agent_ = spawn_(error);
@@ -66,11 +91,38 @@ agent::AgentLink& AgentSession::EnsureLink() {
         }
     }
     if (agent_)
-        return *agent_;
+        return;
     refusal_ = std::make_unique<agent::NoAgentLink>(StartRefusalSentence(error));
     Log(2, "the agent did not start, this session has none: " +
                (error.empty() ? std::string("no reason was given") : error));
-    return *refusal_;
+}
+
+void AgentSession::RefreshRootsLocked() {
+    // Only a running agent can hold stale roots: a refused start is not retried, and a stopped session stays stopped.
+    if (!roots_probe_ || stopped_ || !agent_)
+        return;
+    std::vector<std::string> now = roots_probe_();
+    if (now == roots_)
+        return;
+    // The counts and not the folders: a line names what happened, and the folders are the person's own paths.
+    Log(0, "the settings name other folders (" + std::to_string(roots_.size()) + " roots, now " +
+               std::to_string(now.size()) + "), replacing the agent so it may act in them");
+    // The release is the old agent's stop (AgentHost's destructor); the new one starts with the folders named now.
+    agent_.reset();
+    SpawnLocked();
+}
+
+agent::AgentFrame AgentSession::ForwardCall(const agent::AgentFrame& request) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    RefreshRootsLocked();
+    return CurrentLocked().Call(request);
+}
+
+HANDLE AgentSession::ForwardDuplicate(int64_t value) {
+    // No roots check here: a duplicate names a handle the previous call's agent leased, so replacing the agent between
+    // the two would hand over a number from another process.
+    std::lock_guard<std::mutex> lock(mutex_);
+    return CurrentLocked().DuplicateFileHandle(value);
 }
 
 void AgentSession::Stop() {

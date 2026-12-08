@@ -40,18 +40,28 @@ WebUiController::~WebUiController() {
     Stop();
 }
 
+AgentSession::RootsProbe WebUiController::MakeRootsProbe() const {
+    const ce_runtime_t* runtime = options_.runtime;
+    return [runtime] {
+        return ResolveAgentRoots([runtime](AgentResolvedPaths& out) { return ReadResolvedPaths(runtime, out); });
+    };
+}
+
 AgentSession::Spawn WebUiController::MakeAgentSpawn() const {
     if (options_.agent_factory)
         return options_.agent_factory;
     // The shipped factory: this executable started as the person at the desktop, with the folders the settings resolve
     // to and this tray's log line sink. Everything the process needs beyond that - the pipe name, the nonce, the
     // kill-on-close job, the admission - is AgentHost's own default, so there is no second copy of it here.
+    // The roots are resolved per start, not per session: the session replaces its agent when the settings name other
+    // folders (AgentSession::RootsProbe), and the replacement must start with the folders named then.
     agent::AgentHostOptions host;
-    const ce_runtime_t* runtime = options_.runtime;
-    host.roots = ResolveAgentRoots([runtime](AgentResolvedPaths& out) { return ReadResolvedPaths(runtime, out); });
     host.log = options_.log;
-    return [host](std::string& error) -> std::unique_ptr<agent::AgentLink> {
-        auto instance = std::make_unique<agent::AgentHost>(host);
+    const AgentSession::RootsProbe roots = MakeRootsProbe();
+    return [host, roots](std::string& error) -> std::unique_ptr<agent::AgentLink> {
+        agent::AgentHostOptions options = host;
+        options.roots = roots();
+        auto instance = std::make_unique<agent::AgentHost>(options);
         if (!instance->Start(error))
             return nullptr;
         return instance;
@@ -82,7 +92,9 @@ bool WebUiController::EnsureStarted(std::string& error) {
     // here and spawns nothing. A start that refuses is not a failed session - the link becomes the seam's refusal
     // carrying the reason, so a page that needs an agent reads why this tray has none instead of the generic
     // "not running" sentence.
-    agent_ = std::make_unique<AgentSession>(MakeAgentSpawn(), options_.log);
+    // A test's injected factory has no roots of its own to compare, so only the shipped factory gets the probe.
+    agent_ = std::make_unique<AgentSession>(MakeAgentSpawn(), options_.log,
+                                            options_.agent_factory ? AgentSession::RootsProbe() : MakeRootsProbe());
     runtime_ = MakeCapiRuntimeFacade(options_.runtime, options_.settings_file, &agent_->EnsureLink());
     preferences_ = MakeFilePreferencesStore(options_.preferences_directory, options_.log);
     WebUiServerConfig config;

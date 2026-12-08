@@ -234,6 +234,51 @@ TEST(WebUiAgentSession, TheNextSessionStartsItsOwnAgent) {
     EXPECT_EQ(second.record->alive, 1);
 }
 
+// The agent receives its roots once, on its command line, so a folder changed in the settings would stay outside what it
+// may touch until the session ended: the Library and Benchmarks pages would refuse the folder the person just picked.
+// With a probe, the session compares the settings' roots before each call and replaces the agent when they differ -
+// behind the same link a route already holds. Revert: the second call reaches the agent started with the old folders.
+TEST(WebUiAgentSession, AFolderChangeReplacesTheAgentBehindTheSameLink) {
+    auto record = std::make_shared<SpawnRecord>();
+    std::vector<std::string> log;
+    auto roots = std::make_shared<std::vector<std::string>>(std::vector<std::string>{"D:\\Videos"});
+    AgentSession session(
+        MakeSpawn(record), [&log](int32_t, const std::string& line) { log.push_back(line); },
+        [roots] { return *roots; });
+    AgentLink& link = session.EnsureLink();
+    EXPECT_EQ(link.Call(MakeAgentRequest(AgentOp::Launch, 1)).status, AgentStatus::Ok);
+    EXPECT_EQ(record->spawned, 1) << "the same folders are the same agent";
+
+    *roots = {"D:\\Videos", "E:\\Replays"};
+    EXPECT_EQ(link.Call(MakeAgentRequest(AgentOp::Launch, 2)).status, AgentStatus::Ok);
+    EXPECT_EQ(record->spawned, 2);
+    EXPECT_EQ(record->destroyed, 1) << "the agent with the old folders ended";
+    EXPECT_EQ(record->alive, 1);
+    EXPECT_EQ(&session.EnsureLink(), &link) << "the link a route holds stays the session's";
+    ASSERT_EQ(log.size(), 1u) << Joined(log);
+    EXPECT_NE(log[0].find("[WebUI.Agent] the settings name other folders (1 roots, now 2)"), std::string::npos)
+        << log[0];
+    EXPECT_EQ(log[0].find("Replays"), std::string::npos) << "the line carries counts, never the person's folders";
+
+    // A stopped session stays stopped whatever the settings say.
+    session.Stop();
+    *roots = {"F:\\Elsewhere"};
+    EXPECT_EQ(link.Call(MakeAgentRequest(AgentOp::Launch, 3)).status, AgentStatus::Unavailable);
+    EXPECT_EQ(record->spawned, 2);
+}
+
+// A start that refused is not retried because the folders changed: the refusal's reason (an elevated tray that could not
+// name the desktop user) has nothing to do with them, and a retry per call would be a spawn loop.
+TEST(WebUiAgentSession, AFolderChangeDoesNotRetryARefusedStart) {
+    auto record = std::make_shared<SpawnRecord>();
+    auto roots = std::make_shared<std::vector<std::string>>(std::vector<std::string>{"D:\\Videos"});
+    AgentSession session(MakeSpawn(record, kRefusal), {}, [roots] { return *roots; });
+    AgentLink& link = session.EnsureLink();
+    *roots = {"E:\\Replays"};
+    EXPECT_EQ(link.Call(MakeAgentRequest(AgentOp::Launch, 1)).status, AgentStatus::Unavailable);
+    EXPECT_EQ(record->spawned, 1);
+}
+
 // The roots the agent may act on are this unit's decision, not the controller's (plan section 8, "Path confinement").
 // What the agent may touch is a security decision, so the empty filter, the dedupe and the config_path exclusion each
 // get a row here instead of living in a namespace the suite cannot reach.

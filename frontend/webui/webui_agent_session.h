@@ -68,15 +68,21 @@ public:
     // an AgentHost over this executable and the roots the settings resolve to (webui_controller.cpp); a test's is a
     // fake, so no test starts a process.
     using Spawn = std::function<std::unique_ptr<agent::AgentLink>(std::string& error)>;
+    // The roots the settings name right now (ResolveAgentRoots over the runtime's answer). The agent receives its roots
+    // once, on its command line, so a folder the person changes in the settings would stay outside what it may touch
+    // until the session ends; with a probe, every call first compares the settings' roots with the ones the running
+    // agent was started with and replaces the agent when they differ. Empty disables the check (a test's session).
+    using RootsProbe = std::function<std::vector<std::string>()>;
 
-    explicit AgentSession(Spawn spawn, AgentLogSink log = {});
+    explicit AgentSession(Spawn spawn, AgentLogSink log = {}, RootsProbe roots = {});
     ~AgentSession();
     AgentSession(const AgentSession&) = delete;
     AgentSession& operator=(const AgentSession&) = delete;
 
-    // The link every route that needs a user-path action asks: the started agent, or the refusal that says why this
-    // session has none. Starts an agent on the first call only; never starts a second one, and never replaces one that
-    // Stop() ended.
+    // The link every route that needs a user-path action asks. It is the session's own and stays valid as long as the
+    // session does: every call reaches the started agent, or the refusal that says why this session has none. Starts an
+    // agent on the first call only; afterwards a second one only replaces a running agent whose roots the settings no
+    // longer name (RootsProbe), and nothing replaces one that Stop() ended or a start that refused.
     // The lock is held across the start, so a handshake that spends AgentHostOptions::connect_timeout_ms holds this
     // session for that long. It stays held: the lock is the whole of what makes "one spawn however often asked" true,
     // and a release around the handshake would let a second caller find no agent and start another. No Stop can be
@@ -90,17 +96,30 @@ public:
     void Stop();
     // A started agent is still held. False before the first need, false after a refused start, false after Stop().
     bool running() const;
-    // How often the factory was asked. 0 is the state of a session nothing needed yet; more than 1 is the defect this
-    // unit exists to make impossible, and a test pins it.
+    // How often the factory was asked. 0 is the state of a session nothing needed yet; more than 1 without a change of
+    // roots in between is the defect this unit exists to make impossible, and a test pins it.
     int spawn_count() const;
 
 private:
+    // The link EnsureLink hands out: forwards each call to the current agent under the session's lock, after the roots
+    // check, so a holder never sees an agent being replaced and never keeps a pointer to one that was.
+    class Front;
+    friend class Front;
+
+    agent::AgentFrame ForwardCall(const agent::AgentFrame& request);
+    HANDLE ForwardDuplicate(int64_t value);
+    void SpawnLocked();
+    void RefreshRootsLocked();
     agent::AgentLink& CurrentLocked();
     void Log(int32_t level, const std::string& line) const;
 
     mutable std::mutex mutex_;
     Spawn spawn_;
     AgentLogSink log_;
+    RootsProbe roots_probe_;
+    // The roots the running agent was started with, as the probe answered them just before the spawn.
+    std::vector<std::string> roots_;
+    std::unique_ptr<agent::AgentLink> front_;
     // The refusal an unanswered session hands out: the seam's own sentence until a start fails with a reason, and the
     // seam's sentence again after Stop(). Never null, so CurrentLocked cannot dereference nothing.
     std::unique_ptr<agent::AgentLink> refusal_;

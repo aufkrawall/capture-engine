@@ -63,6 +63,8 @@ private:
     // The factory this session starts its agent with: the injected one, or the real AgentHost over the folders
     // ce_settings_get_resolved_paths answers, which are the only paths the agent may act on.
     AgentSession::Spawn MakeAgentSpawn() const;
+    // The roots the settings name right now, read through ce_settings_get_resolved_paths on each call.
+    AgentSession::RootsProbe MakeRootsProbe() const;
 
     WebUiControllerOptions options_;
     AssetBundle assets_;
