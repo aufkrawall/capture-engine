@@ -177,6 +177,7 @@ FRONTEND_TEST_SOURCES = (
     "frontend/webui/webui_request_gate.cpp",
     "frontend/webui/webui_router.cpp",
     "frontend/webui/webui_runtime_facade_capi.cpp",
+    "frontend/webui/webui_runtime_facade_settings.cpp",
     "frontend/webui/webui_runtime_names.cpp",
     "frontend/webui/webui_server.cpp",
     # The server's event publishing (plan 5.6), split out of webui_server.cpp at the file-size ceiling: one drain of
