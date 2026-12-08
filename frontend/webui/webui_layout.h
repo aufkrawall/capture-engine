@@ -29,10 +29,11 @@
 // number row displays. A card may instead carry `source`, naming the page module that builds its body: "prefs" for
 // the theme and sidebar the shell owns, "file" for the settings file card and "backup" for exporting and importing
 // the settings name no key at all, "overlay_preview" is the Overlay page's sticky preview pane and "camera_preview"
-// the Face camera tab's frame, neither of them naming a key either, and "dlss_matrix" and "third_party_list" are
-// presentations of the rows the card does name - a grid of presets and an ordered load list. Those two are the only
-// view sources: the Unreal Engine 5 ladder is a widget ("ladder"), one row of the card it sits in, so it needs no
-// source of its own. A view source therefore carries rows and a shell source may not.
+// the Face camera tab's frame, neither of them naming a key either, and "dlss_matrix", "third_party_list" and
+// "audio_routing" are presentations of the rows the card does name - a grid of presets, an ordered load list and the
+// Audio page's source-by-track matrix. Those three are the only view sources: the Unreal Engine 5 ladder is a widget
+// ("ladder"), one row of the card it sits in, so it needs no source of its own. A view source therefore carries rows
+// and a shell source may not.
 
 #include <cstddef>
 #include <cstdint>

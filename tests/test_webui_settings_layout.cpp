@@ -364,6 +364,7 @@ TEST_F(SettingsLayoutTest, TheOverlayPageCarriesThePreviewPane) {
     EXPECT_FALSE(PageSourceNamesRows("overlay_preview"));
     EXPECT_TRUE(PageSourceNamesRows("dlss_matrix"));
     EXPECT_TRUE(PageSourceNamesRows("third_party_list"));
+    EXPECT_TRUE(PageSourceNamesRows("audio_routing"));
     EXPECT_TRUE(ce::frontend::webui::IsPageSource("overlay_preview"));
     EXPECT_FALSE(ce::frontend::webui::IsPageSource("nonsense"));
 }
@@ -424,6 +425,33 @@ TEST_F(SettingsLayoutTest, TheReplayTabCarriesTheReplayEstimatorCard) {
     EXPECT_TRUE(estimator->rows.empty()) << "the estimator names no keys";
     EXPECT_FALSE(PageSourceNamesRows("replay_estimator"));
     EXPECT_TRUE(ce::frontend::webui::IsPageSource("replay_estimator"));
+}
+
+// The Audio page's Sources tab opens with the routing matrix (the plan's section 9.5 "matrix (audio routing)"): a view
+// of the two main sources' track rows, so those keys have exactly this one home and the source cards keep the switch,
+// the device and the delay. The numbered sources and the application audio the matrix also shows are families, never
+// rows a layout names.
+TEST_F(SettingsLayoutTest, TheSourcesTabOpensWithTheAudioRoutingMatrix) {
+    const LayoutTab* sources = nullptr;
+    for (const LayoutPage& page : layout_.pages()) {
+        for (const LayoutTab& tab : page.tabs) {
+            if (page.id == "audio" && tab.id == "sources")
+                sources = &tab;
+        }
+    }
+    ASSERT_NE(nullptr, sources) << "the Audio page has no Sources tab";
+    ASSERT_FALSE(sources->cards.empty());
+    const LayoutCard& routing = sources->cards.front();
+    EXPECT_EQ(routing.source, "audio_routing");
+    ASSERT_EQ(routing.rows.size(), 2u);
+    EXPECT_EQ(routing.rows[0].key, "SystemAudio.track");
+    EXPECT_EQ(routing.rows[1].key, "Microphone.track");
+    for (const LayoutCard& card : sources->cards) {
+        if (&card == &routing)
+            continue;
+        for (const LayoutRow& row : card.rows)
+            EXPECT_EQ(row.key.find(".track"), std::string::npos) << row.key << " has a second home in " << card.id;
+    }
 }
 
 // Every key the schema publishes is placed exactly once, or listed as hidden with a reason. A section family

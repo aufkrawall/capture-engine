@@ -6,6 +6,7 @@ Changes since [v0.1.7162](https://github.com/aufkrawall/capture-engine/releases/
 
 ### New
 
+- **Audio routing matrix:** the Audio page's Sources tab opens with one grid of every audio source against every track - system audio, microphones, extra output and input devices, and each game's own audio - where a tick records that source on that track. A new-track column starts a track, extra devices are added and removed in place with their own device picker, and a track that records a game's own audio and system audio at once is flagged, because the game is heard twice and can sound hollow. A main output that an extra device would silently replace says so and offers to keep recording it.
 - **The settings snapshot reports the audio routing:** `ce_settings_snapshot` now carries an `audio` list - every audio source section the settings name (system audio, microphones, application audio), whether a recording opens it, and the tracks it lands on after the loader's own defaults. A source that is switched off, an application source with no process, and a main system-audio source that an extra output device replaces are each reported as such instead of silently missing.
 - **Your recordings, replays and screenshots have a page:** the Library page lists what the three folders of your
   settings hold - recordings, replays and screenshots, filtered by a row of All / Recordings / Replays / Screenshots - and

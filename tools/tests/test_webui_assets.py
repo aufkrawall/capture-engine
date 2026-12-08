@@ -30,8 +30,10 @@ import unittest
 
 try:  # the self-test runner imports these modules as `tools.tests.<name>`
     from tools.tests.webui_player_harness import PLAYER_HARNESS
+    from tools.tests.webui_routing_harness import ROUTING_HARNESS
 except ModuleNotFoundError:  # a direct run puts this file's own directory on sys.path instead
     from webui_player_harness import PLAYER_HARNESS  # type: ignore[no-redef]
+    from webui_routing_harness import ROUTING_HARNESS  # type: ignore[no-redef]
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 ASSETS = os.path.join(ROOT, "frontend", "webui", "assets")
@@ -601,6 +603,16 @@ class LibraryPlayerBehaviourTest(unittest.TestCase):
         if NODE is None:
             self.skipTest("node is not on PATH, so the browser modules cannot be run here")
         script = LIBRARY_HARNESS.replace("const ASSETS = EMPTY;", "const ASSETS = " + json.dumps(ASSETS) + ";")
+        result = subprocess.run([NODE, "-e", script], capture_output=True, text=True, timeout=180)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("all checks passed", result.stdout)
+
+
+class AudioRoutingBehaviourTest(unittest.TestCase):
+    def test_the_routing_matrix_layers_the_draft_and_warns_about_shared_tracks(self) -> None:
+        if NODE is None:
+            self.skipTest("node is not on PATH, so the browser modules cannot be run here")
+        script = ROUTING_HARNESS.replace("const ASSETS = EMPTY;", "const ASSETS = " + json.dumps(ASSETS) + ";")
         result = subprocess.run([NODE, "-e", script], capture_output=True, text=True, timeout=180)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("all checks passed", result.stdout)

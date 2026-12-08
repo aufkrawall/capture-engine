@@ -1220,6 +1220,27 @@
           "label": "Sources and tracks",
           "cards": [
             {
+              "id": "audio-routing",
+              "title": "Tracks and mixing",
+              "source": "audio_routing",
+              "rows": [
+                {
+                  "key": "SystemAudio.track",
+                  "tier": "basic",
+                  "widget": "list",
+                  "label": "System audio tracks",
+                  "help": "The tracks the default output device is recorded on. Sources that share a track are mixed."
+                },
+                {
+                  "key": "Microphone.track",
+                  "tier": "basic",
+                  "widget": "list",
+                  "label": "Microphone tracks",
+                  "help": "The tracks the microphone is recorded on, mixed with any other source on the same track."
+                }
+              ]
+            },
+            {
               "id": "system-audio",
               "title": "System audio",
               "rows": [
@@ -1236,13 +1257,6 @@
                   "widget": "text",
                   "label": "Output device",
                   "help": "Empty records the default output device. Otherwise enter a device name as Windows lists it."
-                },
-                {
-                  "key": "SystemAudio.track",
-                  "tier": "basic",
-                  "widget": "list",
-                  "label": "Audio tracks",
-                  "help": "Track numbers from 1 to 255. One source can go to several tracks, and sources that share a track are mixed."
                 },
                 {
                   "key": "SystemAudio.capture_latency_ms",
@@ -1271,13 +1285,6 @@
                   "widget": "text",
                   "label": "Input device",
                   "help": "Empty records the default input device. Otherwise enter a device name as Windows lists it."
-                },
-                {
-                  "key": "Microphone.track",
-                  "tier": "basic",
-                  "widget": "list",
-                  "label": "Audio tracks",
-                  "help": "Track numbers from 1 to 255, mixed with any other source that uses the same track."
                 },
                 {
                   "key": "Microphone.capture_latency_ms",

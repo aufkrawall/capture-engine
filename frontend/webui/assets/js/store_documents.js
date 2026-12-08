@@ -119,11 +119,12 @@
         return { entries: entries, spelling: spelling };
     }
 
-    // The snapshot as two indexes: `stored` maps "<scope>\0<folded key>" to the text the file holds for that scope (the
+    // The snapshot as indexes: `stored` maps "<scope>\0<folded key>" to the text the file holds for that scope (the
     // global scope's name is `globalScope`, a profile's is its folded name), and `effective` maps a folded scope name
-    // to its map of folded keys and readings ({value, origin}). `revision` is null when the document carries none.
+    // to its map of folded keys and readings ({value, origin}), and `audio` is the resolved audio routing. `revision` is
+    // null when the document carries none.
     function indexSnapshot(document, globalScope) {
-        const answer = { snapshot: null, stored: new Map(), effective: new Map(), revision: null };
+        const answer = { snapshot: null, stored: new Map(), effective: new Map(), revision: null, audio: [] };
         if (!document || typeof document !== 'object') return answer;
         answer.snapshot = document;
         const values = document.values && typeof document.values === 'object' ? document.values : {};
@@ -157,6 +158,20 @@
             answer.effective.set(folded(name), rows);
         });
         if (typeof document.revision === 'number') answer.revision = document.revision;
+        // The audio routing the loader resolved (webui_settings_api.h, "audio"): kept as plain records, an entry of
+        // the wrong shape dropped, so the routing matrix reads only what it can draw.
+        (Array.isArray(document.audio) ? document.audio : []).forEach(function (route) {
+            if (!route || typeof route.section !== 'string' || typeof route.kind !== 'string') return;
+            answer.audio.push({
+                kind: route.kind,
+                state: typeof route.state === 'string' ? route.state : 'recorded',
+                section: route.section,
+                process: typeof route.process === 'string' ? route.process : '',
+                tracks: (Array.isArray(route.tracks) ? route.tracks : []).filter(function (track) {
+                    return typeof track === 'number' && track >= 1 && track <= 255;
+                })
+            });
+        });
         return answer;
     }
 

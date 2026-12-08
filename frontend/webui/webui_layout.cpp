@@ -40,7 +40,7 @@ static_assert(kWidgetCount == 10, "the editor implements ten widgets");
 // rendered as an ordered list of the levels the schema accepts.
 constexpr const char* kShellPageSources[] = {"prefs",           "file",           "backup",
                                              "overlay_preview", "camera_preview", "replay_estimator"};
-constexpr const char* kRowPageSources[] = {"dlss_matrix", "third_party_list"};
+constexpr const char* kRowPageSources[] = {"dlss_matrix", "third_party_list", "audio_routing"};
 constexpr size_t kShellPageSourceCount = sizeof(kShellPageSources) / sizeof(kShellPageSources[0]);
 constexpr size_t kRowPageSourceCount = sizeof(kRowPageSources) / sizeof(kRowPageSources[0]);
 

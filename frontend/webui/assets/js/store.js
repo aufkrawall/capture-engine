@@ -44,6 +44,7 @@
     let snapshot = null;
     let effectiveIndex = new Map();
     let storedIndex = new Map();
+    let audioRoutes = [];
     let paths = null;
     let pendingImport = null;
     let loadMessage = '';
@@ -159,6 +160,7 @@
         snapshot = indexed.snapshot;
         storedIndex = indexed.stored;
         effectiveIndex = indexed.effective;
+        audioRoutes = indexed.audio;
         if (indexed.revision !== null) revision = indexed.revision;
     }
 
@@ -689,6 +691,9 @@
         reload: reload,
         globalStored: globalStored,
         storedKeys: storedKeys,
+        // The audio routing the runtime resolved for the stored settings (the snapshot's `audio`), for the Audio page's
+        // routing matrix; the draft is layered over it there.
+        audioRoutes: function () { return audioRoutes.slice(); },
         previewImport: previewImport,
         applyImport: applyImport,
         discardImport: discardImport,

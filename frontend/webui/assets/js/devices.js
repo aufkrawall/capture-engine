@@ -48,7 +48,14 @@
     }
 
     // Full picker options for device text rows (returns null when no devices were enumerated so the row stays text).
-    function pickerOptions(key) {
+    function pickerOptions(rawKey) {
+        // A numbered source ("SystemAudio.2.device", "Microphone.1.device") picks from the same endpoints as its
+        // family's main source.
+        const key = typeof rawKey === 'string'
+            ? rawKey.replace(/^(SystemAudio|Microphone)\.[0-9]+\.device$/i, function (whole, family) {
+                return (family.toLowerCase() === 'microphone' ? 'Microphone' : 'SystemAudio') + '.device';
+            })
+            : rawKey;
         if (key === 'FaceCamera.device') {
             if (inventory.cameras.length === 0) return null;
             const list = [{ value: 'default', label: 'Automatic' }];
