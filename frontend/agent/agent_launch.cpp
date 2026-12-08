@@ -2,6 +2,8 @@
 // Copyright (c) 2026 aufkrawall
 #include "frontend/agent/agent_launch.h"
 
+#include <shellapi.h>
+
 #include <utility>
 
 namespace ce::frontend::agent {
@@ -108,12 +110,89 @@ bool StartAsThisUser(AgentLaunchPlan& plan, uint32_t& process_id, std::string& w
     return true;
 }
 
+bool OpenUriAsThisUser(const std::wstring& uri, std::string& why) {
+    SHELLEXECUTEINFOW info = {};
+    info.cbSize = sizeof(info);
+    info.fMask = SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC;
+    info.lpVerb = L"open";
+    info.lpFile = uri.c_str();
+    info.nShow = SW_SHOWNORMAL;
+    if (!ShellExecuteExW(&info)) {
+        const DWORD code = GetLastError();
+        why = "The game launcher link could not be opened (Win32 " + std::to_string(code) + ").";
+        return false;
+    }
+    return true;
+}
+
+std::wstring_view TrimSpaces(std::wstring_view text) {
+    while (!text.empty() && (text.front() == L' ' || text.front() == L'\t'))
+        text.remove_prefix(1);
+    while (!text.empty() && (text.back() == L' ' || text.back() == L'\t'))
+        text.remove_suffix(1);
+    return text;
+}
+
+bool LooksLikeUri(std::wstring_view text) {
+    const std::wstring_view trimmed = TrimSpaces(text);
+    const size_t sep = trimmed.find(L"://");
+    if (sep == std::wstring_view::npos || sep == 0)
+        return false;
+    // Exclude drive letters (e.g. C:\...) by requiring the scheme before "://" to contain only RFC 3986 scheme chars.
+    for (size_t i = 0; i < sep; ++i) {
+        const wchar_t c = trimmed[i];
+        const bool alpha = (c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z');
+        const bool extra = i > 0 && ((c >= L'0' && c <= L'9') || c == L'+' || c == L'-' || c == L'.');
+        if (!alpha && !extra)
+            return false;
+    }
+    return true;
+}
+
 }  // namespace
 
 AgentLaunchOptions AgentLaunchDefaults() {
     AgentLaunchOptions options;
     options.start = StartAsThisUser;
+    options.open_uri = OpenUriAsThisUser;
     return options;
+}
+
+bool IsAllowedGameLaunchUri(std::wstring_view command_line, std::wstring& normalized_uri, std::string& scheme_out) {
+    normalized_uri.clear();
+    scheme_out.clear();
+    const std::wstring_view trimmed = TrimSpaces(command_line);
+    if (trimmed.empty() || trimmed.size() > 2048 || !LooksLikeUri(trimmed))
+        return false;
+    const size_t sep = trimmed.find(L"://");
+    if (sep + 3 >= trimmed.size())
+        return false;  // empty authority/path
+    for (wchar_t c : trimmed) {
+        if (c <= 0x20 || c == 0x7F || c == L'"' || c == L'<' || c == L'>' || c == L'|' || c == L'\\' || c == L'`')
+            return false;
+    }
+    std::string scheme;
+    scheme.reserve(sep);
+    for (size_t i = 0; i < sep; ++i) {
+        const wchar_t c = trimmed[i];
+        scheme.push_back(static_cast<char>((c >= L'A' && c <= L'Z') ? (c - L'A' + L'a') : c));
+    }
+    static constexpr const char* kAllowedSchemes[] = {
+        "steam", "com.epicgames.launcher", "uplay", "ubisoft-connect", "battlenet",
+        "origin", "origin2", "xbox", "goggalaxy", "riotclient",
+    };
+    bool allowed = false;
+    for (const char* item : kAllowedSchemes) {
+        if (scheme == item) {
+            allowed = true;
+            break;
+        }
+    }
+    if (!allowed)
+        return false;
+    normalized_uri.assign(trimmed);
+    scheme_out = std::move(scheme);
+    return true;
 }
 
 bool SplitLaunchCommandLine(std::wstring_view command_line, std::wstring_view& program,
@@ -204,6 +283,27 @@ AgentFrame AgentLaunch::Launch(const AgentFrame& request) {
     std::wstring command_line;
     if (!Utf8ToWide(request.strings[0], command_line) || command_line.empty())
         return Refuse(request, "no_program", "The request names no program to start.");
+    if (LooksLikeUri(command_line)) {
+        std::wstring uri;
+        std::string scheme;
+        if (!IsAllowedGameLaunchUri(command_line, uri, scheme)) {
+            return Refuse(request, "uri_scheme",
+                          "Only supported game launcher links (such as steam://) can be launched.");
+        }
+        if (!options_.open_uri)
+            return Refuse(request, "no_uri_open", "This build cannot open a game launcher link.");
+        std::string why;
+        if (!options_.open_uri(uri, why)) {
+            if (why.empty())
+                why = "The game launcher link could not be opened as the desktop user.";
+            return Refuse(request, "open_uri", std::move(why));
+        }
+        if (options_.log)
+            options_.log(0, "launched uri (" + scheme + ")");
+        std::string started_uri;
+        WideToUtf8(uri, started_uri);
+        return Reply(request, {0}, {std::move(started_uri)});
+    }
     std::wstring_view program;
     std::wstring_view arguments;
     if (!SplitLaunchCommandLine(command_line, program, arguments)) {

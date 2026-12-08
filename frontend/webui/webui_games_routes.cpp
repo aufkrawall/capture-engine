@@ -29,6 +29,7 @@ constexpr std::string_view kListPath = games_api::kListPath.substr(1);
 constexpr std::string_view kRescanPath = games_api::kRescanPath.substr(1);
 constexpr std::string_view kChoosePath = games_api::kChoosePath.substr(1);
 constexpr std::string_view kAddPath = games_api::kAddPath.substr(1);
+constexpr std::string_view kRemovePath = games_api::kRemovePath.substr(1);
 
 // The refusal gate's clock. Any monotonic millisecond count does, and steady_clock needs no Windows header here.
 int64_t NowMs() {
@@ -390,7 +391,8 @@ bool WebUiGamesRoutes::Handle(const HttpRequest& request, std::string_view path,
     const bool rescan = path == kRescanPath;
     const bool choose = path == kChoosePath;
     const bool add = path == kAddPath;
-    if (!list && !rescan && !choose && !add)
+    const bool remove = path == kRemovePath;
+    if (!list && !rescan && !choose && !add && !remove)
         return false;
     if (list) {
         // A read, and the only method that could be made to compute a document for a request with no body. HEAD is
@@ -410,6 +412,8 @@ bool WebUiGamesRoutes::Handle(const HttpRequest& request, std::string_view path,
         HandleScan(/*walk=*/true, out);
     else if (choose)
         HandleChoose(out);
+    else if (remove)
+        HandleRemove(request, out);
     else
         HandleAdd(request, out);
     return true;

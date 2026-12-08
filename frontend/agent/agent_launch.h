@@ -61,12 +61,18 @@ struct AgentLaunchPlan {
 // comparison is given.
 struct AgentLaunchOptions {
     std::function<bool(AgentLaunchPlan& plan, uint32_t& process_id, std::string& why)> start;
+    // Opens an allowlisted game-launcher URI (steam://, com.epicgames.launcher://, etc.) as the desktop user.
+    std::function<bool(const std::wstring& uri, std::string& why)> open_uri;
     std::function<void(int32_t, const std::string&)> log;  // 0 info, 1 warning, 2 error
 };
 
-// CreateProcessW as this process's own user, with no handle inheritance and no wait, and no log. It reports the created
-// process's image path on the handle it holds, so the body can compare what runs with what admission answered.
+// CreateProcessW + ShellExecuteExW as this process's own user, with no handle inheritance and no wait, and no log.
 AgentLaunchOptions AgentLaunchDefaults();
+
+// True when `command_line` is a single well-formed URI whose scheme is in the strict game-launcher allowlist
+// (steam, com.epicgames.launcher, uplay, ubisoft-connect, battlenet, origin, origin2, xbox, goggalaxy, riotclient).
+// Rejects whitespace, control chars, quotes, shell metacharacters, and dangerous schemes (file, http, https, ms-msdt).
+bool IsAllowedGameLaunchUri(std::wstring_view command_line, std::wstring& normalized_uri, std::string& scheme_out);
 
 // A command line split into its program and its arguments. Quotes around the program are what makes a path with a
 // space one argument; the arguments are handed on verbatim, so the split is the only parsing this build does and it

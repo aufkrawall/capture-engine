@@ -345,4 +345,98 @@ void WebUiGamesRoutes::HandleAdd(const HttpRequest& request, HttpResponse& out) 
     }
 }
 
+void WebUiGamesRoutes::HandleRemove(const HttpRequest& request, HttpResponse& out) {
+    if (request.body.size() > games_api::kMaxBodyBytes) {
+        WebUiRouter::WriteError(out, 413, "body_too_large", "That request is larger than this address accepts.");
+        LogRefusal("remove/body_too_large");
+        return;
+    }
+    JsonLimits limits;
+    limits.max_bytes = games_api::kMaxBodyBytes;
+    JsonValue body;
+    if (!ParseJson(request.body, body, limits).ok() || body.kind != JsonKind::Object) {
+        WebUiRouter::WriteError(out, 400, games_api::kInvalidBodyCode, "The request body was not valid JSON.");
+        LogRefusal("remove/invalid_body");
+        return;
+    }
+    int64_t base_revision = 0;
+    std::string name;
+    if (!body.GetInt("base_revision", base_revision) || base_revision < 0 || !body.GetString("name", name) ||
+        name.empty()) {
+        WebUiRouter::WriteError(out, 400, games_api::kInvalidBodyCode,
+                                "Provide both \"base_revision\" and the profile \"name\" to remove.");
+        LogRefusal("remove/invalid_body");
+        return;
+    }
+    ProfileView profiles;
+    if (!ReadProfiles(runtime_, profiles)) {
+        WebUiRouter::WriteError(out, 503, games_api::kUnavailableCode, "This runtime has no settings store.");
+        LogRefusal("remove/no_store");
+        return;
+    }
+    bool found = false;
+    for (const ProfileEntry& profile : profiles.profiles) {
+        if (ini_names::NamesEqual(profile.name, name)) {
+            found = true;
+            name = profile.name;
+            break;
+        }
+    }
+    if (!found) {
+        WebUiRouter::WriteError(out, 404, "not_found", "There is no profile called \"" + name + "\".");
+        LogRefusal("remove/not_found");
+        return;
+    }
+    const SettingsApplyResult result = runtime_.RemoveProfile(name, static_cast<uint64_t>(base_revision));
+    switch (result.outcome) {
+        case SettingsApplyOutcome::Applied: {
+            JsonWriter writer(160 + name.size());
+            writer.BeginObject();
+            writer.Key("name");
+            writer.String(name);
+            writer.Key("revision");
+            writer.Unsigned(result.revision);
+            writer.Key("request");
+            writer.Unsigned(result.request);
+            writer.EndObject();
+            WriteAnswer(out, writer);
+            LogLine(0, "[WebUI.Games] removed a profile");
+            return;
+        }
+        case SettingsApplyOutcome::Conflict: {
+            JsonWriter writer(256);
+            writer.BeginObject();
+            writer.Key("error");
+            writer.String(games_api::kConflictCode);
+            writer.Key("message");
+            writer.String("The settings changed while this page was open. Reload and try removing the profile again.");
+            writer.Key("revision");
+            writer.Unsigned(result.revision);
+            writer.EndObject();
+            if (!writer.complete()) {
+                WebUiRouter::WriteError(out, 500, "internal", "The server could not build the answer.");
+                return;
+            }
+            out.status = 409;
+            out.SetHeader("Content-Type", "application/json; charset=utf-8");
+            out.body = writer.str();
+            LogRefusal("remove/conflict");
+            return;
+        }
+        case SettingsApplyOutcome::Refused:
+            WebUiRouter::WriteError(out, 422, games_api::kRefusedCode,
+                                    result.diagnostics.empty() || result.diagnostics.front().message.empty()
+                                        ? "Capture Engine could not remove this profile."
+                                        : result.diagnostics.front().message);
+            LogRefusal("remove/refused");
+            return;
+        case SettingsApplyOutcome::Unavailable:
+            WebUiRouter::WriteError(out, 503, games_api::kUnavailableCode,
+                                    result.message.empty() ? "The settings are not available right now."
+                                                           : result.message);
+            LogRefusal("remove/unavailable");
+            return;
+    }
+}
+
 }  // namespace ce::frontend::webui

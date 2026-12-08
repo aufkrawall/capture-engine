@@ -217,6 +217,12 @@ public:
         ++applies;
         return apply_result;
     }
+    SettingsApplyResult RemoveProfile(std::string_view name, uint64_t base_revision) override {
+        last_removed_profile.assign(name);
+        last_removed_revision = base_revision;
+        ++profile_removals;
+        return remove_profile_result;
+    }
 
     // The preview the route asks for: a test sets the image it wants rendered, and the arguments the route handed
     // over are kept so a test can check the sample, the canvas and the draft it forwarded.
@@ -300,6 +306,10 @@ public:
     int snapshot_reads = 0;
     int import_reads = 0;
     int applies = 0;
+    SettingsApplyResult remove_profile_result;
+    std::string last_removed_profile;
+    uint64_t last_removed_revision = 0;
+    int profile_removals = 0;
     PreviewImage preview_image;
     uint32_t last_preview_sample = 0;
     uint32_t last_preview_width = 0;

@@ -30,7 +30,8 @@
         list: 'api/v1/games',
         rescan: 'api/v1/games/rescan',
         choose: 'api/v1/games/choose',
-        add: 'api/v1/games/add'
+        add: 'api/v1/games/add',
+        remove: 'api/v1/games/remove'
     };
 
     // The launcher names the wire sends, in the words a store or a person uses.
@@ -117,7 +118,7 @@
 
     // The profile list ---------------------------------------------------------------------------------------
 
-    function profileRow(profile, onLaunch, onEdit) {
+    function profileRow(profile, onLaunch, onEdit, onRemove) {
         const name = pick(profile, 'name');
         const selectors = list(profile, 'selectors').filter(function (item) {
             return typeof item === 'string' && item !== '';
@@ -161,10 +162,32 @@
         editButton.addEventListener('click', function () {
             onEdit(profile);
         });
-        return row({ words: words, actions: [launchButton, editButton] });
+        const removeButton = dom.el('button', {
+            class: 'button button--quiet',
+            attrs: { type: 'button', title: 'Remove this profile' },
+            text: 'Remove'
+        });
+        let armed = false;
+        let disarmTimer = 0;
+        removeButton.addEventListener('click', function () {
+            if (!armed) {
+                armed = true;
+                removeButton.textContent = 'Confirm remove';
+                disarmTimer = window.setTimeout(function () {
+                    armed = false;
+                    removeButton.textContent = 'Remove';
+                }, 5000);
+                return;
+            }
+            window.clearTimeout(disarmTimer);
+            armed = false;
+            removeButton.textContent = 'Remove';
+            onRemove(profile, removeButton);
+        });
+        return row({ words: words, actions: [launchButton, editButton, removeButton] });
     }
 
-    function buildProfiles(onLaunch, onEdit) {
+    function buildProfiles(onLaunch, onEdit, onRemove) {
         const listNode = dom.el('ul', { class: 'games__list' });
         const empty = dom.el('p', { class: 'empty' });
         const head = dom.el('header', { class: 'card__head' }, [
@@ -178,7 +201,8 @@
             list: listNode,
             empty: empty,
             onLaunch: onLaunch,
-            onEdit: onEdit
+            onEdit: onEdit,
+            onRemove: onRemove
         };
     }
 
@@ -197,7 +221,7 @@
             return;
         }
         profiles.forEach(function (profile) {
-            card.list.appendChild(profileRow(profile, card.onLaunch, card.onEdit));
+            card.list.appendChild(profileRow(profile, card.onLaunch, card.onEdit, card.onRemove));
         });
     }
 
@@ -501,6 +525,26 @@
             const name = pick(profile, 'name');
             if (ce.store && typeof ce.store.setScope === 'function') ce.store.setScope(name);
             if (ce.shell && typeof ce.shell.navigate === 'function') ce.shell.navigate(EDIT_PAGE);
+        }, function remove(profile, button) {
+            const name = pick(profile, 'name');
+            if (name === '') return;
+            button.disabled = true;
+            const base = ce.store && typeof ce.store.revision === 'function' ? ce.store.revision() : 0;
+            ce.api.send('POST', ROUTES.remove, { base_revision: base, name: name }).then(function (result) {
+                button.disabled = false;
+                if (!result.ok) {
+                    toast(result.message || 'Could not remove that profile.', 'error');
+                    if (result.status === 409 && ce.store && !ce.store.anyDirty()) ce.store.reload();
+                    load();
+                    return;
+                }
+                toast('Removed the profile "' + name + '".');
+                if (ce.store && !ce.store.anyDirty()) ce.store.reload();
+                load();
+            }, function () {
+                button.disabled = false;
+                toast('Capture Engine is not answering.', 'error');
+            });
         });
 
         const installed = buildInstalled(function use(game) {

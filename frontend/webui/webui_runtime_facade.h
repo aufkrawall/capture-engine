@@ -267,6 +267,12 @@ public:
     // validated exactly as an API client's is. `base_revision` is compared first: a page that edited a stale document
     // is told to reload instead of silently overwriting a change it never saw.
     virtual SettingsApplyResult ApplySettings(const SettingsChange& change) = 0;
+    // Removes one [Profile.<name>] section through ce_settings_remove_section + ce_settings_commit.
+    virtual SettingsApplyResult RemoveProfile(std::string_view name, uint64_t base_revision) {
+        (void)name;
+        (void)base_revision;
+        return {};
+    }
 
     // Renders one overlay preview sample over a `width` x `height` game canvas (ce_overlay_render_preview, the Overlay
     // page's pane). `draft` holds the open edit's pending values as "Section.key" addresses, which stand in for the

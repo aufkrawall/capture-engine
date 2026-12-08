@@ -98,6 +98,7 @@ inline constexpr std::string_view kListPath = "/api/v1/games";
 inline constexpr std::string_view kRescanPath = "/api/v1/games/rescan";
 inline constexpr std::string_view kChoosePath = "/api/v1/games/choose";
 inline constexpr std::string_view kAddPath = "/api/v1/games/add";
+inline constexpr std::string_view kRemovePath = "/api/v1/games/remove";
 
 // How many games one document carries. The scan itself is bounded (discovery_budget.h: 512 files, 1024 directories,
 // 32768 entries), so a list longer than this is a machine whose stores name more games than a page shows at once; the

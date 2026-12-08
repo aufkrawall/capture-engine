@@ -742,4 +742,47 @@ TEST(WebUiLaunchRoute, NoAgentAndNoCommandKeepTheirOwnSentences) {
     EXPECT_NE(no_command.find("Enter a program or a link to launch."), std::string::npos) << no_command;
 }
 
+TEST(AgentLaunchUriTest, AllowsGameLauncherSchemesAndRejectsUnsafeSchemes) {
+    std::wstring uri;
+    std::string scheme;
+    EXPECT_TRUE(ce::frontend::agent::IsAllowedGameLaunchUri(L"steam://rungameid/730", uri, scheme));
+    EXPECT_EQ(scheme, "steam");
+    EXPECT_EQ(uri, L"steam://rungameid/730");
+    EXPECT_TRUE(ce::frontend::agent::IsAllowedGameLaunchUri(
+        L"com.epicgames.launcher://apps/Fn?action=launch&silent=true", uri, scheme));
+    EXPECT_EQ(scheme, "com.epicgames.launcher");
+    EXPECT_FALSE(ce::frontend::agent::IsAllowedGameLaunchUri(L"file:///C:/Windows/notepad.exe", uri, scheme));
+    EXPECT_FALSE(ce::frontend::agent::IsAllowedGameLaunchUri(L"https://example.invalid/run", uri, scheme));
+    EXPECT_FALSE(ce::frontend::agent::IsAllowedGameLaunchUri(L"ms-msdt://x", uri, scheme));
+    EXPECT_FALSE(ce::frontend::agent::IsAllowedGameLaunchUri(L"steam://rungameid/730 --bad", uri, scheme));
+    EXPECT_FALSE(ce::frontend::agent::IsAllowedGameLaunchUri(L"steam://", uri, scheme));
+
+    std::vector<std::wstring> opened;
+    std::vector<std::string> logs;
+    ce::frontend::agent::AgentLaunchOptions options;
+    options.open_uri = [&opened](const std::wstring& target, std::string&) {
+        opened.push_back(target);
+        return true;
+    };
+    options.log = [&logs](int32_t, const std::string& line) { logs.push_back(line); };
+    ce::frontend::agent::AgentLaunch body(std::move(options));
+
+    AgentFrame ok_req = MakeAgentRequest(AgentOp::Launch, 1);
+    ok_req.fields.push_back(0);
+    ok_req.strings.push_back("steam://rungameid/730");
+    const AgentFrame ok_reply = body.Launch(ok_req);
+    EXPECT_EQ(ok_reply.status, AgentStatus::Ok);
+    ASSERT_EQ(opened.size(), 1u);
+    EXPECT_EQ(opened[0], L"steam://rungameid/730");
+    ASSERT_EQ(logs.size(), 1u);
+    EXPECT_EQ(logs[0], "launched uri (steam)");
+
+    AgentFrame bad_req = MakeAgentRequest(AgentOp::Launch, 2);
+    bad_req.fields.push_back(0);
+    bad_req.strings.push_back("https://example.invalid");
+    const AgentFrame bad_reply = body.Launch(bad_req);
+    EXPECT_EQ(bad_reply.status, AgentStatus::Refused);
+    EXPECT_EQ(opened.size(), 1u);
+}
+
 }  // namespace

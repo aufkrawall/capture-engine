@@ -248,6 +248,9 @@ public:
     SettingsApplyResult ApplySettings(const SettingsChange& change) override {
         return detail::ApplySettingsCapi(runtime_, change);
     }
+    SettingsApplyResult RemoveProfile(std::string_view name, uint64_t base_revision) override {
+        return detail::RemoveProfileCapi(runtime_, name, base_revision);
+    }
     PreviewImage RenderOverlayPreview(uint32_t sample, uint32_t width, uint32_t height,
                                       const std::vector<SettingEdit>& draft) override {
         return detail::RenderOverlayPreviewCapi(runtime_, sample, width, height, draft);

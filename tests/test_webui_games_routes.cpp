@@ -441,3 +441,32 @@ TEST(WebUiGamesRoutes, AChoicePreviewSuggestsTheNameAndTheLaunchLine) {
     ASSERT_EQ(fixture.lines.size(), 1u);
     EXPECT_NE(fixture.lines[0].find("choose: a folder was ranked"), std::string::npos) << fixture.lines[0];
 }
+
+TEST(WebUiGamesRoutes, RemoveProfileDeletesExistingProfileAndHandlesNotFoundAndConflict) {
+    Fixture fixture;
+    fixture.WithProfiles({ProfileJson("Cyber Game", "cyber.exe", "\"C:\\Games\\cyber.exe\"", "safe", 2)});
+
+    // Missing profile returns 404.
+    const HttpResponse missing = fixture.Post(games_api::kRemovePath, "{\"base_revision\":4,\"name\":\"Unknown\"}");
+    EXPECT_EQ(missing.status, 404);
+    EXPECT_EQ(fixture.runtime.profile_removals, 0);
+
+    // Existing profile delegates to runtime_.RemoveProfile and answers 200 with revision.
+    fixture.runtime.remove_profile_result.outcome = ce::frontend::webui::SettingsApplyOutcome::Applied;
+    fixture.runtime.remove_profile_result.revision = 5;
+    fixture.runtime.remove_profile_result.request = 17;
+    const HttpResponse ok = fixture.Post(games_api::kRemovePath, "{\"base_revision\":4,\"name\":\"cyber game\"}");
+    ASSERT_EQ(ok.status, 200) << ok.body;
+    EXPECT_EQ(fixture.runtime.profile_removals, 1);
+    EXPECT_EQ(fixture.runtime.last_removed_profile, "Cyber Game");
+    EXPECT_EQ(fixture.runtime.last_removed_revision, 4u);
+    JsonValue doc;
+    ASSERT_TRUE(ParseJson(ok.body, doc, JsonLimits{}).ok());
+    EXPECT_EQ(Text(doc, "name"), "Cyber Game");
+
+    // Conflict answers 409 with current revision.
+    fixture.runtime.remove_profile_result.outcome = ce::frontend::webui::SettingsApplyOutcome::Conflict;
+    fixture.runtime.remove_profile_result.revision = 9;
+    const HttpResponse conflict = fixture.Post(games_api::kRemovePath, "{\"base_revision\":4,\"name\":\"Cyber Game\"}");
+    EXPECT_EQ(conflict.status, 409);
+}

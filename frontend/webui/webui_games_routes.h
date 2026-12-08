@@ -64,6 +64,7 @@ private:
     void HandleScan(bool walk, HttpResponse& out);
     void HandleChoose(HttpResponse& out);
     void HandleAdd(const HttpRequest& request, HttpResponse& out);
+    void HandleRemove(const HttpRequest& request, HttpResponse& out);
 
     // One request to the session's agent, or the seam's own "not running" answer when it has none. Never cached: the
     // session drops the link when it ends, and a route that kept it would hold a pointer to a session that is gone.

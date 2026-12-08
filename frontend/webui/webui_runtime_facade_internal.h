@@ -19,6 +19,7 @@ SettingsDocument SnapshotSettingsCapi(ce_runtime_t* runtime);
 SettingsDocument ParseSettingsImportCapi(ce_runtime_t* runtime, std::string_view ini);
 bool ResolveSettingsPathsCapi(ce_runtime_t* runtime, SettingsPaths& out);
 SettingsApplyResult ApplySettingsCapi(ce_runtime_t* runtime, const SettingsChange& change);
+SettingsApplyResult RemoveProfileCapi(ce_runtime_t* runtime, std::string_view name, uint64_t base_revision);
 PreviewImage RenderOverlayPreviewCapi(ce_runtime_t* runtime, uint32_t sample, uint32_t width, uint32_t height,
                                       const std::vector<SettingEdit>& draft);
 std::vector<CameraEntry> EnumerateCamerasCapi();

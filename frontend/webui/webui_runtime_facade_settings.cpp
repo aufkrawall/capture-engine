@@ -273,6 +273,62 @@ SettingsApplyResult ApplySettingsCapi(ce_runtime_t* runtime, const SettingsChang
     return result;
 }
 
+SettingsApplyResult RemoveProfileCapi(ce_runtime_t* runtime, std::string_view name, uint64_t base_revision) {
+    SettingsApplyResult result;
+    if (!runtime || name.empty())
+        return result;
+    uint64_t revision = 0;
+    if (!ReadSettingsRevision(runtime, revision)) {
+        result.message = "The settings are not available right now.";
+        return result;
+    }
+    if (revision != base_revision) {
+        result.outcome = SettingsApplyOutcome::Conflict;
+        result.revision = revision;
+        return result;
+    }
+    ce_settings_edit_t* edit = nullptr;
+    if (ce_settings_begin(runtime, &edit) != CE_OK || !edit) {
+        result.message = "The settings are not available right now.";
+        return result;
+    }
+    const std::string section = "Profile." + std::string(name);
+    const ce_status_t remove_status = ce_settings_remove_section(edit, section.c_str());
+    if (remove_status != CE_OK) {
+        result.diagnostics = ReadDiagnostics(edit);
+        ce_settings_discard(edit);
+        result.outcome = remove_status == CE_E_SETTINGS ? SettingsApplyOutcome::Refused
+                                                        : SettingsApplyOutcome::Unavailable;
+        if (result.diagnostics.empty())
+            result.message = "That profile could not be removed.";
+        return result;
+    }
+    ce_request_t request = 0;
+    const ce_status_t status = ce_settings_commit(edit, &request);
+    if (status == CE_OK) {
+        result.outcome = SettingsApplyOutcome::Applied;
+        result.request = request;
+        result.revision = base_revision;
+        uint64_t published = 0;
+        if (ReadSettingsRevision(runtime, published))
+            result.revision = published;
+        return result;
+    }
+    result.diagnostics = ReadDiagnostics(edit);
+    ce_settings_discard(edit);
+    if (status == CE_E_SETTINGS) {
+        result.outcome = SettingsApplyOutcome::Refused;
+    } else if (status == CE_E_CONFLICT) {
+        result.outcome = SettingsApplyOutcome::Conflict;
+        if (ReadSettingsRevision(runtime, revision))
+            result.revision = revision;
+    } else {
+        result.outcome = SettingsApplyOutcome::Unavailable;
+        result.message = "The settings file could not be written.";
+    }
+    return result;
+}
+
 PreviewImage RenderOverlayPreviewCapi(ce_runtime_t* runtime, uint32_t sample, uint32_t width, uint32_t height,
                                       const std::vector<SettingEdit>& draft) {
     PreviewImage image;
