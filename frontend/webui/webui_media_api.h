@@ -38,10 +38,11 @@
 //      a container the browser cannot demux on its own.
 //
 //      `audio` is the op's own field 4, passed through unchanged: -1 (the default when the parameter is absent) is the
-//      audio the file already holds, 0.. is one track by the ordinal `api/v1/library/info` reports for it, and -2 is a
-//      mix of every audio track. A track whose codec the browser plays is copied and anything else is encoded to AAC, so
-//      the answer is always a sound this page can play. A value below -2 names nothing this op accepts, and the request
-//      is refused here rather than at the agent.
+//      audio the file already holds - its first stream, re-muxed as it stands, whatever its codec - 0.. is one track by
+//      the ordinal `api/v1/library/info` reports for it, and -2 is a mix of every audio track. A named track whose codec
+//      the browser plays is copied and anything else is encoded to AAC, and a mix is always encoded, so a chosen track is
+//      always a sound this page can play; -1 is the one selection that is never re-encoded. A value below -2 names nothing
+//      this op accepts, and the request is refused here rather than at the agent.
 //
 //        -> 200 Content-Type: video/mp4
 //               X-CE-Segment-Index: <index>

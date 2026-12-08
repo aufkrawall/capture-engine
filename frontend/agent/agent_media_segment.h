@@ -25,9 +25,10 @@
 // fragmented MP4 of an H.264/AAC recording is the one combination every browser family accepts. The picture is always
 // copied - no video decoder is opened and no frame is encoded. The sound is field 4: -1 for the audio the file already
 // holds, 0..kMaxAudioTracks-1 for one track by its audio-stream ordinal, or -2 for a mix of every track on the CPU.
-// agent_segment_audio.h owns that half: a track a browser decodes out of MP4 (AAC, Opus, FLAC) is copied, ALAC and PCM are
-// decoded and encoded to AAC, and a mix is summed with libswresample and encoded to AAC. A copied track therefore costs
-// a re-mux on every machine; an encoded one, a decode and an encode of one audio track.
+// agent_segment_audio.h owns that half: -1 is a plain re-mux of the file's first audio stream, whatever its codec; a track
+// a browser decodes out of MP4 (AAC, Opus, FLAC) is copied and ALAC and PCM are decoded and encoded to AAC; and a mix is
+// summed with libswresample and encoded to AAC. A copied track therefore costs a re-mux on every machine; an encoded one,
+// a decode and an encode of one audio track.
 //
 // Bounds (the refusals their own sentences name):
 //   - the audio selection is -1, -2, or an ordinal from 0 to kMaxAudioTracks-1 (the wire's own bound, which is also what

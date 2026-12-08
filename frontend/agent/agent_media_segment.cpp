@@ -328,9 +328,15 @@ BuiltSegment BuildSegment(const std::wstring& path, const SegmentBounds& bounds,
         target->time_base = source->time_base;
         video_output = target->index;
     }
+    // The slice's own span, read before the sound is configured because its end is the last sample this piece may write:
+    // the audio unit stops the encoded stream there, so a converter's delay can never make the sound of one piece run
+    // into the next.
+    int64_t slice_begin_ms = 0;
+    int64_t slice_end_ms = 0;
+    SliceOf(bounds, bounds.index, slice_begin_ms, slice_end_ms);
     SegmentAudio audio;
     SegmentAudioFailure audio_failure;
-    switch (audio.Configure(*input, *output, selection, audio_failure)) {
+    switch (audio.Configure(*input, *output, selection, slice_end_ms, audio_failure)) {
         case SegmentAudioOutcome::Ok:
             break;
         case SegmentAudioOutcome::NoAudio:
@@ -383,9 +389,6 @@ BuiltSegment BuildSegment(const std::wstring& path, const SegmentBounds& bounds,
         return built;
     }
 
-    int64_t slice_begin_ms = 0;
-    int64_t slice_end_ms = 0;
-    SliceOf(bounds, bounds.index, slice_begin_ms, slice_end_ms);
     // The container's own span, when it carries one: a slice that begins at or past it has no packet to copy, and the
     // answer has to say so rather than seek to the last keyframe and send the media before the range.
     const int64_t duration_ms = input->duration > 0 ? input->duration / (AV_TIME_BASE / 1000) : 0;

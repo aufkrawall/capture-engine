@@ -211,9 +211,10 @@ bool SegmentAudio::OpenTrack(const AVStream& stream, int stream_index, SegmentAu
 }
 
 SegmentAudioOutcome SegmentAudio::Configure(AVFormatContext& input, AVFormatContext& output, int64_t selection,
-                                            SegmentAudioFailure& failure) {
+                                            int64_t end_ms, SegmentAudioFailure& failure) {
     input_ = &input;
     output_ = &output;
+    end_position_ = end_ms > 0 ? end_ms * (kSegmentAudioSampleRate / 1000) : 0;
     failure.outcome = SegmentAudioOutcome::Ok;
     failure.code = 0;
     std::vector<int> audio;
@@ -235,12 +236,17 @@ SegmentAudioOutcome SegmentAudio::Configure(AVFormatContext& input, AVFormatCont
         failure.available = static_cast<int64_t>(audio.size());
         return failure.outcome;
     }
+    // -1 is a plain re-mux of the file's own first audio stream and never the encode path: a track this build has no
+    // decoder for - and no reason to copy for a page that can play it - is exactly what the answer to a four-field
+    // request has always been, and the field must not have made it a refusal.
+    if (selection == -1)
+        return AddCopyStream(*input.streams[audio.front()], failure) ? SegmentAudioOutcome::Ok : failure.outcome;
     mixing_ = selection == -2;
     std::vector<int> chosen;
     if (mixing_) {
         chosen = audio;
     } else {
-        chosen.push_back(audio[selection == -1 ? 0 : static_cast<size_t>(selection)]);
+        chosen.push_back(audio[static_cast<size_t>(selection)]);
     }
     channels_ = 1;
     for (const int index : chosen) {
@@ -353,43 +359,93 @@ bool SegmentAudio::OnFrame(Track& track, AVFrame* frame, SegmentAudioFailure& fa
         track.position = std::max<int64_t>(0, stamp);
         track.started = true;
     }
+    return PlaceRun(track, produced, capacity, failure);
+}
+
+bool SegmentAudio::PlaceRun(Track& track, int produced, int capacity, SegmentAudioFailure& failure) {
+    const int64_t position = track.position;
+    // The sound of one piece is the range it was asked for: whatever a converter answers with past that end - its own
+    // delay, a packet that a container's timestamps put beyond the slice - is dropped rather than written, because what
+    // a player appends to the next piece begins where this one stops.
+    if (end_position_ > 0 && position >= end_position_)
+        return true;
+    int samples = produced;
+    if (end_position_ > 0 && position + samples > end_position_)
+        samples = static_cast<int>(end_position_ - position);
+    if (samples <= 0)
+        return true;
     SampleRun run;
     run.channel_count = channels_;
-    run.samples = produced;
-    run.position = track.position;
+    run.samples = samples;
+    run.position = position;
     for (int channel = 0; channel < channels_; ++channel)
         run.channels[channel] = track.planar.data() + static_cast<size_t>(channel) * capacity;
     track.position += produced;
-    track.covered = std::max(track.covered, run.position + produced);
+    track.covered = std::max(track.covered, position + samples);
     if (mixing_)
-        return MixIn(track, run, failure);
+        return MixIn(run, failure);
     return Write(run, failure);
 }
 
-bool SegmentAudio::MixIn(Track& track, const SampleRun& run, SegmentAudioFailure& failure) {
-    if (!window_open_) {
-        window_capacity_ = std::max<int64_t>(4096, kMaxMixWindowMs * kSegmentAudioSampleRate / 1000);
-        window_.assign(static_cast<size_t>(window_capacity_) * static_cast<size_t>(channels_), 0.0f);
-        window_start_ = run.position;
-        window_end_ = run.position;
-        window_open_ = true;
-    }
-    int64_t position = run.position;
-    int skip = 0;
-    if (position < window_start_) {
-        // The front has already been written, so the head of this run is behind it and cannot be taken back.
-        skip = static_cast<int>(window_start_ - position);
-        if (skip >= run.samples) {
-            track.covered = std::max<int64_t>(track.covered, run.position + run.samples);
-            return EmitMix(failure);
-        }
-        position += skip;
-    }
-    const int samples = run.samples - skip;
-    if (position + samples > window_start_ + window_capacity_) {
-        if (!EmitMix(failure))
+bool SegmentAudio::FlushTrack(Track& track, SegmentAudioFailure& failure) {
+    if (track.resampler == nullptr)
+        return true;
+    for (;;) {
+        const int capacity = swr_get_out_samples(track.resampler, 0);
+        if (capacity <= 0)
+            return true;
+        track.planar.assign(static_cast<size_t>(capacity) * static_cast<size_t>(channels_), 0.0f);
+        uint8_t* out[8] = {};
+        for (int channel = 0; channel < channels_; ++channel)
+            out[channel] = reinterpret_cast<uint8_t*>(track.planar.data() + static_cast<size_t>(channel) * capacity);
+        // A null input is the converter's own flush: it answers with the samples its delay still holds, and 0 when it
+        // holds none.
+        const int produced = swr_convert(track.resampler, out, capacity, nullptr, 0);
+        if (produced < 0) {
+            failure.outcome = SegmentAudioOutcome::Encoder;
+            failure.code = produced;
             return false;
-        if (position + samples > window_start_ + window_capacity_) {
+        }
+        if (produced == 0)
+            return true;
+        if (!track.started)
+            return true;  // a converter that never saw a frame has no place on the timeline to answer at
+        if (!PlaceRun(track, produced, capacity, failure))
+            return false;
+    }
+}
+
+void SegmentAudio::OpenWindow(int64_t start) {
+    window_capacity_ = std::max<int64_t>(4096, kMaxMixWindowMs * kSegmentAudioSampleRate / 1000);
+    // The buffer is cleared as the window opens: the emitted blocks are moved down and their slots zeroed again, so
+    // every sample past the front is silence that a track may add to.
+    window_.assign(static_cast<size_t>(window_capacity_) * static_cast<size_t>(channels_), 0.0f);
+    window_start_ = start;
+    window_end_ = start;
+    window_open_ = true;
+}
+
+bool SegmentAudio::MixIn(const SampleRun& run, SegmentAudioFailure& failure) {
+    const int64_t position = run.position;
+    if (position < window_start_) {
+        // The front has already been written, so the head of this run cannot be taken back. EmitMix waits for a track
+        // that has not started while the window has room, so this is the one case it cannot wait out: the track's first
+        // sound lies more than a window behind the samples already written, and summing it from without its head would
+        // be a different recording from the one that was asked for.
+        failure.outcome = SegmentAudioOutcome::Mix;
+        return false;
+    }
+    if (!window_open_)
+        OpenWindow(position);
+    const int64_t end = position + run.samples;
+    if (end > window_start_ + window_capacity_) {
+        // The window cannot take this run: the front has to move, which is the one thing a track that has not started
+        // cannot be waited for any longer.
+        if (!EmitMix(end - window_start_ - window_capacity_, failure))
+            return false;
+        if (!window_open_)
+            OpenWindow(position);
+        if (end > window_start_ + window_capacity_) {
             // Two tracks further apart than the window: one segment cannot hold both, and a truncated mix would be a
             // different recording from the one that was asked for.
             failure.outcome = SegmentAudioOutcome::Mix;
@@ -405,30 +461,51 @@ bool SegmentAudio::MixIn(Track& track, const SampleRun& run, SegmentAudioFailure
     }
     for (int channel = 0; channel < channels_; ++channel) {
         float* target = window_.data() + static_cast<size_t>(channel) * window_capacity_ + (position - window_start_);
-        const float* source = run.channels[channel] + skip;
-        for (int sample = 0; sample < samples; ++sample)
+        const float* source = run.channels[channel];
+        for (int sample = 0; sample < run.samples; ++sample)
             target[sample] += source[sample];
     }
-    window_end_ = std::max(window_end_, position + samples);
-    return EmitMix(failure);
+    window_end_ = std::max(window_end_, end);
+    return EmitMix(0, failure);
 }
 
-bool SegmentAudio::EmitMix(SegmentAudioFailure& failure) {
+bool SegmentAudio::EmitMix(int64_t required, SegmentAudioFailure& failure) {
     for (;;) {
         if (!window_open_)
             return true;
+        // The front is the least advanced sample of every track that can still contribute to this window. A track that
+        // has ended contributes silence from wherever it stopped, so it never holds the front back. A track that has
+        // started holds the front at its own covered sample, which is what keeps two tracks that begin at different
+        // times in step. A track that has not started yet is waited for - its first sound may still be coming, and
+        // writing past it would cut that sound off - but only while that wait is free: while the window still has room
+        // for it (`required` is 0) rather than for a run the window has to make room for. A track whose packets all lie
+        // outside this slice never starts at all, and its silence must not cost the piece its answer.
         int64_t limit = window_end_;
+        const bool room = window_end_ < window_start_ + window_capacity_;
         for (const Track& track : tracks_) {
-            // A track that has ended contributes silence from wherever it stopped, so it never holds the front back. One
-            // that has not yet started covers nothing, and the window waits for it - which is what keeps a mix of tracks
-            // that begin at different times in step.
             if (track.ended)
                 continue;
+            if (!track.started) {
+                if (required == 0 && room)
+                    limit = window_start_;
+                continue;
+            }
             limit = std::min(limit, std::max(track.covered, window_start_));
         }
         const int64_t block = limit - window_start_;
         if (block <= 0)
             return true;
+        // Full scale is the edge of a sample, so the sum is clamped where it leaves the window: two tracks that both
+        // sit at full scale clip, rather than wrapping into noise or dragging every other track down by a gain.
+        for (int channel = 0; channel < channels_; ++channel) {
+            float* base = window_.data() + static_cast<size_t>(channel) * window_capacity_;
+            for (int64_t sample = 0; sample < block; ++sample) {
+                if (base[sample] > 1.0f)
+                    base[sample] = 1.0f;
+                else if (base[sample] < -1.0f)
+                    base[sample] = -1.0f;
+            }
+        }
         SampleRun run;
         run.channel_count = channels_;
         run.samples = static_cast<int>(block);
@@ -579,10 +656,14 @@ bool SegmentAudio::Drain(SegmentAudioFailure& failure) {
         }
         if (!ReadFrames(track, failure))
             return false;
+        // The converter holds its own delay: the last samples of this range are still inside it, and a decoder that
+        // answered with every frame it had would leave them behind.
+        if (!FlushTrack(track, failure))
+            return false;
     }
     for (Track& track : tracks_)
         track.ended = true;
-    if (mixing_ && !EmitMix(failure))
+    if (mixing_ && !EmitMix(0, failure))
         return false;
     if (encoder_.filled > 0 && !SendFrame(failure))
         return false;

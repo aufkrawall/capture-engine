@@ -8,25 +8,35 @@
 // frame is encoded - and this unit owns everything else: which of the file's audio streams the sound is, and how it gets
 // into the fragmented MP4.
 //
-//   -1  the audio the file already holds. The file's first audio stream, with the codec rule below applied to it, which
-//       is why a four-field request answers what it always answered for the containers this runtime writes.
+//   -1  the audio the file already holds: its first audio stream, copied as it stands. This is a plain re-mux and it
+//       never enters the encode path below, so it answers exactly what a four-field request answered before this field
+//       existed - including for a track whose codec is neither on the copy list nor one this build can decode.
 //   0.. one track, by its audio-stream ordinal - the number probe_media reports for it.
 //   -2  every audio track, decoded, converted to one rate and layout with libswresample and summed on the CPU.
 //
-// The codec rule is one function (SegmentAudioCopies): a track whose codec a browser decodes out of MP4 and this build's
-// muxer writes - AAC, Opus, FLAC - is copied, so it costs a re-mux and nothing else; every other track (ALAC, PCM, a
-// codec this build has no decoder for) is decoded and encoded to AAC, which is the one sound every browser family
-// plays. A mix is always encoded to AAC, because a sum of tracks is not a track.
+// The codec rule is one function (SegmentAudioCopies) and it applies to a track a request names: a track whose codec a
+// browser decodes out of MP4 and this build's muxer writes - AAC, Opus, FLAC - is copied, so it costs a re-mux and
+// nothing else; every other named track (ALAC, PCM) is decoded and encoded to AAC, which is the one sound every browser
+// family plays. A mix is always encoded to AAC, because a sum of tracks is not a track.
 //
 // The encode runs at one rate and one layout - 48 kHz, stereo unless every chosen track is mono - so a 96 kHz source, a
 // 5.1 source and a mono microphone all arrive as something a browser plays, and the mix has one format to sum in. The
 // timeline is the source's own: the encoded frames carry the times the decoded ones arrived with, so a player that
 // seeks by time finds the sound where the picture is.
 //
-// A mix is summed in a bounded window: its front is emitted as soon as every track has contributed past it, so a
-// recording whose tracks start within milliseconds - which is every capture this runtime writes - keeps a window of a
-// few frames. Tracks further apart than kMaxMixWindowMs cannot be summed inside one segment's memory, and that is its
-// own refusal rather than a silently truncated mix.
+// A mix is summed in a bounded window: its front is emitted as soon as every track that can still contribute has
+// reached it, so a recording whose tracks start within milliseconds - which is every capture this runtime writes - keeps
+// a window of a few frames. A track that has not started yet is waited for while the window has room, because emitting
+// past its first sound would cut that sound off; a track that contributes nothing to the piece at all - one whose
+// packets all lie outside the slice - never starts, and once the window can no longer take the wait its silence stops
+// holding the front back rather than turning the piece into a refusal. A track whose first sound is more than a window
+// behind the samples already written is its own refusal (SegmentAudioOutcome::Mix): a silently truncated mix would be a
+// different recording from the one that was asked for.
+//
+// The sum carries no headroom by design: the mix clips at full scale where two tracks together exceed it, rather than
+// being scaled down (which would quieten every track that does not) or wrapped. And the sound of one piece is the range
+// it was asked for: the last converted samples, including what the resamplers and the encoder still hold when the input
+// ends, are written up to the range's end and no further.
 //
 // FFmpeg's headers carry no `extern "C"` guard of their own in this build (the mediaengine units wrap them the same
 // way), so the includes below are inside one, exactly as agent_media_segment.cpp does.
@@ -88,10 +98,11 @@ public:
     SegmentAudio& operator=(const SegmentAudio&) = delete;
 
     // Resolves `selection` against `input`'s audio streams and adds the segment's one audio stream to `output`, which
-    // must be a fresh context whose header has not been written yet. `input` is only read, and both must outlive this
-    // object. A file with no audio and a selection of -1 adds no stream: a segment of a silent recording is a picture,
-    // exactly as it is today.
-    SegmentAudioOutcome Configure(AVFormatContext& input, AVFormatContext& output, int64_t selection,
+    // must be a fresh context whose header has not been written yet. `end_ms` is the slice's end on the source's own
+    // timeline, which is the timeline the output packets carry: the sound this piece produces stops there, 0 for no
+    // bound. `input` is only read, and both must outlive this object. A file with no audio and a selection of -1 adds no
+    // stream: a segment of a silent recording is a picture, exactly as it is today.
+    SegmentAudioOutcome Configure(AVFormatContext& input, AVFormatContext& output, int64_t selection, int64_t end_ms,
                                   SegmentAudioFailure& failure);
 
     // True when `stream_index` is one of the input streams this object reads: the copied stream, or a decoded track.
@@ -144,14 +155,25 @@ private:
     // Adds the segment's one audio stream to `*output_`: a copy of `stream`, or the AAC encoder's own stream.
     bool AddCopyStream(const AVStream& stream, SegmentAudioFailure& failure);
     bool AddEncoderStream(SegmentAudioFailure& failure);
-    // Opens the decoder and the converter of one input stream.
+    // Opens the converter and the decoder of one input stream.
     bool OpenTrack(const AVStream& stream, int stream_index, SegmentAudioFailure& failure);
     // Feeds one decoded frame: converts it, then hands it to the mix window or to the encoder.
     bool OnFrame(Track& track, AVFrame* frame, SegmentAudioFailure& failure);
     bool ReadFrames(Track& track, SegmentAudioFailure& failure);
+    // Hands `produced` converted samples out of `track.planar` to the mix window or the encoder, at the track's own place
+    // on the output timeline - as far as the range's end, which is the last sample this piece may write.
+    bool PlaceRun(Track& track, int produced, int capacity, SegmentAudioFailure& failure);
+    // The converter's own delay at the end of the input: the samples still inside it are this range's last ones, and a
+    // track that only ever decoded its packets would lose them.
+    bool FlushTrack(Track& track, SegmentAudioFailure& failure);
+    // Opens the mix window at `start`, holding no samples yet.
+    void OpenWindow(int64_t start);
     // The mix window: adds one converted run at its own position, then emits what every track has covered.
-    bool MixIn(Track& track, const SampleRun& run, SegmentAudioFailure& failure);
-    bool EmitMix(SegmentAudioFailure& failure);
+    bool MixIn(const SampleRun& run, SegmentAudioFailure& failure);
+    // Writes what the front reaches, which is the least advanced sample of every track that can still contribute to the
+    // window. `required` is how many samples the caller must fit into the window; a track that has not started yet is
+    // waited for only while that wait is free.
+    bool EmitMix(int64_t required, SegmentAudioFailure& failure);
     // The encoder's frame buffer: copies a run in at its position, padding a gap with silence and dropping an overlap.
     bool Write(const SampleRun& run, SegmentAudioFailure& failure);
     // Fills the buffer with silence up to `position`, sending every full frame on the way.
@@ -169,6 +191,8 @@ private:
     int output_index_ = -1;
     int copied_stream_ = -1;  // the input stream of a copied track, -1 for an encoded one
     int channels_ = 0;
+    // The output sample the slice ends at, 0 for no bound: the sound this piece writes stops here.
+    int64_t end_position_ = 0;
     std::vector<Track> tracks_;
     Encoder encoder_;
     // The mix window, planar float: `channels_` runs of window_capacity_ samples, holding the output samples between
