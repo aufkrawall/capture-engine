@@ -50,16 +50,20 @@
         return items;
     }
 
-    // Prefix match beats a match in the middle of the label, which beats one in the hint: the item a person means is
-    // usually the one whose own words they typed.
+    // Prefix match beats a match in the middle of the label, which beats an INI key, hint, or help text match: the
+    // item a person means is usually the one whose own words they typed.
     function score(item, query) {
         const label = item.label.toLowerCase();
+        const key = (item.key || '').toLowerCase();
         const hint = (item.hint || '').toLowerCase();
+        const keywords = (item.keywords || '').toLowerCase();
         if (query === '') return 1;
         if (label.startsWith(query)) return 5;
         const inLabel = label.indexOf(query);
-        if (inLabel >= 0) return 4 - Math.min(2, inLabel / 40);
-        if (hint.indexOf(query) >= 0) return 1;
+        if (inLabel >= 0) return 4 - Math.min(1.5, inLabel / 40);
+        if (key !== '' && key.indexOf(query) >= 0) return 2.5;
+        if (hint.indexOf(query) >= 0) return 1.5;
+        if (keywords !== '' && keywords.indexOf(query) >= 0) return 1;
         return 0;
     }
 

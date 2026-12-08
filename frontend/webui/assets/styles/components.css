@@ -358,6 +358,28 @@
     animation: toast-in var(--motion-base) var(--ease-out);
 }
 
+.toast--actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+}
+
+.toast__text {
+    flex: 1 1 auto;
+}
+
+.toast__actions {
+    display: inline-flex;
+    gap: var(--space-1);
+}
+
+.toast__action {
+    height: 24px;
+    padding: 0 var(--space-2);
+    font-size: var(--text-meta);
+}
+
 .toast--error {
     border-color: var(--status-red);
     background: var(--card);

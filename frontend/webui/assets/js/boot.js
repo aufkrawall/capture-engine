@@ -56,6 +56,7 @@
     // minute only ends a session no tab was connected to.
     const CLOSED_MESSAGE = 'Capture Engine closed this page. Click the tray icon to open it again.';
     const TOAST_MS = 4000;
+    const TOAST_ACTION_MS = 7000;
 
     const els = {};
     const controls = {};
@@ -124,13 +125,55 @@
             : (CONNECTION_TEXT[state] || CONNECTION_TEXT.connecting);
     }
 
-    function toast(message, kind) {
+    function toast(message, kind, actions) {
         if (typeof message !== 'string' || message === '' || !els.toasts) return;
-        const node = dom.el('div', { class: kind === 'error' ? 'toast toast--error' : 'toast', text: message });
+        const list = Array.isArray(actions) ? actions.filter(function (item) {
+            return item && typeof item.label === 'string' && typeof item.onClick === 'function';
+        }) : [];
+        let node;
+        if (list.length === 0) {
+            node = dom.el('div', { class: kind === 'error' ? 'toast toast--error' : 'toast', text: message });
+        } else {
+            const buttons = list.map(function (action) {
+                const button = dom.el('button', {
+                    class: 'button button--quiet toast__action',
+                    attrs: { type: 'button' },
+                    text: action.label
+                });
+                button.addEventListener('click', function () {
+                    action.onClick();
+                    node.remove();
+                });
+                return button;
+            });
+            node = dom.el('div', {
+                class: kind === 'error' ? 'toast toast--error toast--actions' : 'toast toast--actions'
+            }, [
+                dom.el('span', { class: 'toast__text', text: message }),
+                dom.el('div', { class: 'toast__actions' }, buttons)
+            ]);
+        }
         els.toasts.appendChild(node);
         window.setTimeout(function () {
             node.remove();
-        }, TOAST_MS);
+        }, list.length === 0 ? TOAST_MS : TOAST_ACTION_MS);
+    }
+
+    function fileActions(folder, payload) {
+        const data = payloadOf(payload);
+        const file = typeof data.file === 'string' ? data.file : '';
+        if (file === '') return [];
+        function call(route) {
+            ce.api.send('POST', route, { folder: folder, name: file }).then(function (result) {
+                if (!result || !result.ok) {
+                    toast((result && result.message) || 'Could not open that file.', 'error');
+                }
+            });
+        }
+        return [
+            { label: 'Open', onClick: function () { call('api/v1/library/open'); } },
+            { label: 'Show in folder', onClick: function () { call('api/v1/library/reveal'); } }
+        ];
     }
 
     // The page's wording for the events it words itself (`replay`, `screenshot`, `recording`: webui_events.h). A
@@ -427,10 +470,48 @@
         ];
     }
 
+    function openSetting(pageId, tabId, rowKey) {
+        if (currentPage === pageId && mounted && typeof mounted.showTab === 'function') {
+            mounted.showTab(tabId, rowKey);
+            return;
+        }
+        mountPage(pageId, false, tabId);
+        writeRoute(pageId, tabId);
+        if (mounted && typeof mounted.focusKey === 'function') mounted.focusKey(rowKey);
+    }
+
+    function paletteAllSettings() {
+        const layout = ce.store && typeof ce.store.layout === 'function' ? ce.store.layout() : null;
+        if (!layout || !Array.isArray(layout.pages)) return [];
+        const items = [];
+        layout.pages.forEach(function (page) {
+            (page.tabs || []).forEach(function (tab) {
+                (tab.cards || []).forEach(function (card) {
+                    (card.rows || []).forEach(function (row) {
+                        items.push({
+                            id: 'setting:' + row.key,
+                            label: row.label,
+                            key: row.key,
+                            keywords: row.help || '',
+                            hint: page.label + ' / ' + tab.label + (row.expert ? ' / expert' : ''),
+                            icon: page.icon,
+                            group: 'Settings',
+                            run: function () {
+                                openSetting(page.id, tab.id, row.key);
+                            }
+                        });
+                    });
+                });
+            });
+        });
+        return items;
+    }
+
     function startPalette() {
         ce.palette.create();
         ce.palette.register('pages', palettePages);
         ce.palette.register('actions', paletteActions);
+        ce.palette.register('settings', paletteAllSettings);
     }
 
     // Preferences -------------------------------------------------------------------------------------------
@@ -471,20 +552,26 @@
         ce.api.on('replay', function (payload) {
             const failed = payloadOf(payload).ok === false;
             toast(failed ? fileFailed('Replay save', payload) : fileLine('Replay saved', payload),
-                  failed ? 'error' : 'info');
+                  failed ? 'error' : 'info', failed ? [] : fileActions('replays', payload));
         });
         ce.api.on('screenshot', function (payload) {
             const failed = payloadOf(payload).ok === false;
-            toast(failed ? fileFailed('Screenshot', payload) : screenshotLine(payload), failed ? 'error' : 'info');
+            toast(failed ? fileFailed('Screenshot', payload) : screenshotLine(payload), failed ? 'error' : 'info',
+                  failed ? [] : fileActions('screenshots', payload));
         });
         // A recording that ends is worth a toast; started and stopped only say what the 4 Hz status frame carries, and
         // the Home page re-reads its snapshot from those (home.js owns the timer).
         ce.api.on('recording', function (payload) {
             const data = payloadOf(payload);
             const phase = typeof data.phase === 'string' ? data.phase : '';
-            if (phase === 'finalized') toast(fileLine('Recording saved', payload), 'info');
-            else if (phase === 'recovered') toast(fileLine('Recovered an interrupted recording', payload), 'info');
-            else if (phase === 'failed') toast(fileFailed('Recording', payload), 'error');
+            if (phase === 'finalized') {
+                toast(fileLine('Recording saved', payload), 'info', fileActions('recordings', payload));
+            } else if (phase === 'recovered') {
+                toast(fileLine('Recovered an interrupted recording', payload), 'info',
+                      fileActions('recordings', payload));
+            } else if (phase === 'failed') {
+                toast(fileFailed('Recording', payload), 'error');
+            }
         });
         // A settings revision the page did not write means someone else saved: the editor reloads so it cannot
         // apply over a revision it never saw. The revision the payload carries tells the two apart - this tab's own

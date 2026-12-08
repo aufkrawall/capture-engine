@@ -102,7 +102,6 @@
                 refresh();
             }
         });
-        const unregisterPalette = ce.palette.register('settings', paletteItems);
 
         // The honest answer to "why is this page empty": the layout's own problem when it did not load, and the page
         // that is missing from it when it loaded but does not cover what was asked for.
@@ -439,30 +438,7 @@
             }
         }
 
-        // Palette ----------------------------------------------------------------------------------------
-
-        // Every row of this page, so Ctrl+K finds a setting on another tab of the same page and opens it there.
-        function paletteItems() {
-            const items = [];
-            state.page.tabs.forEach(function (tab) {
-                tab.cards.forEach(function (card) {
-                    card.rows.forEach(function (row) {
-                        items.push({
-                            id: 'setting:' + row.key,
-                            label: row.label,
-                            hint: state.page.label + ' / ' + tab.label + (row.expert ? ' / expert' : ''),
-                            icon: state.page.icon,
-                            group: 'Settings',
-                            run: function () {
-                                if (!state.tab || state.tab.id !== tab.id) showTab(tab.id, row.key);
-                                else focusKey(row.key);
-                            }
-                        });
-                    });
-                });
-            });
-            return items;
-        }
+        // Focus ------------------------------------------------------------------------------------------
 
         function focusKey(key) {
             const binding = state.owners.get(key);
@@ -487,7 +463,6 @@
                 });
                 state.cards = [];
                 unsubscribeStore();
-                unregisterPalette();
                 applyBar.destroy();
             }
         };

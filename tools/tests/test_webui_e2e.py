@@ -285,8 +285,13 @@ class WebUiInTheBrowser(LibraryPageSteps, unittest.TestCase):
         # covers the whole path from a runtime event to the DOM.
         self.send("screenshot shot-01.png")
         self.page.wait_for(
-            "[...document.querySelectorAll('.toast')].some(t => t.textContent === 'Screenshot saved: shot-01.png')",
+            "[...document.querySelectorAll('.toast .toast__text')]"
+            ".some(t => t.textContent === 'Screenshot saved: shot-01.png')",
             "the screenshot toast")
+        actions = self.page.evaluate(
+            "[...document.querySelectorAll('.toast .toast__action')].map(b => b.textContent)")
+        self.assertIn("Open", actions, "screenshot toast offers Open")
+        self.assertIn("Show in folder", actions, "screenshot toast offers Show in folder")
 
     def test_6_the_theme_survives_a_reload(self) -> None:
         before = self.page.evaluate("document.documentElement.dataset.theme")
