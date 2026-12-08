@@ -1,23 +1,24 @@
 # The Library page (web UI, slice 2)
 
-Status: built. The grid, the lightbox, the player and the six routes described here are in the tree, and
+Status: built. The grid, the lightbox, the player and the seven routes described here are in the tree, and
 `llm-wiki/webui.md` carries the server, the shell and the other pages. Last verified: 2026-12-08 against the sources named
 here.
 
 ## What it is
 
-`js/library.js` is the page module `js/boot.js` mounts for Library (the placeholder it used to show is gone), and
-`webui_library_api.h` is the contract it speaks: six addresses, one listing document, and one status per agent answer.
+`js/library.js` is the page module `js/boot.js` mounts for Library (the placeholder it used to show is gone; the
+lightbox's markup is `js/library_dialog.js`, which the page asks for its nodes), and `webui_library_api.h` is the
+contract it speaks: seven addresses, one listing document, and one status per agent answer.
 `js/player.js` is the transport it plays recordings through. The three folders are the settings' -
 `SettingsPaths::output_dir`, `replay_dir` and `screenshot_dir` - and nothing on the page can name another one.
 
 | Path | Owns |
 | --- | --- |
-| `frontend/webui/webui_library_api.h` | the contract: `GET api/v1/library` (the media of the three folders), `GET .../info?path=` (one file's probed facts), `GET .../image?path=` (one picture's bytes), `POST .../rename`, `.../recycle`, `.../reveal` (the three mutations), and every status of each |
+| `frontend/webui/webui_library_api.h` | the contract: `GET api/v1/library` (the media of the three folders), `GET .../info?path=` (one file's probed facts), `GET .../image?path=` (one picture's bytes), `POST .../rename`, `.../recycle`, `.../reveal`, `.../open` (the four mutations), and every status of each |
 | `frontend/webui/webui_library_routes.{h,cpp}` | the listing, the probe and the picture read: the paging out of `list_folder`, the probe's five fields, and one `ReadFile` of at most `kMaxImageBytes` from the handle the agent leased |
-| `frontend/webui/webui_library_actions.cpp` | the three mutations: the body they read, the name rules they apply, the path they join from the settings folder, and the sentence each agent answer becomes |
+| `frontend/webui/webui_library_actions.cpp` | the four mutations: the body they read, the name rules they apply, the path they join from the settings folder, and the sentence each agent answer becomes |
 | `frontend/webui/webui_library_internal.h` | the folder words, the name rules, the capture time the runtime writes into every name, the folder listing record and the one answer each agent status maps to - the two halves share all of it |
-| `frontend/webui/assets/js/library.js`, `styles/library.css` | the page: the filter row, the grid, the tile's facts and the lightbox |
+| `frontend/webui/assets/js/library.js`, `assets/js/library_dialog.js`, `styles/library.css` | the page - the filter row, the grid, the tile's facts - and the lightbox's own markup |
 | `frontend/webui/assets/js/player.js` | the transport decision (`decide`, pure) and the MSE player that walks a file in bounded pieces |
 | `tests/test_webui_library_routes.cpp`, `tests/test_webui_library_actions.cpp` | the route rows, over `FakeRuntime` and a scripted `AgentLink` |
 | `tests/webui_library_browser_fixture.h`, `tools/tests/webui_library_steps.py` | the browser fixture's own three folders and the browser step that drives the page |
@@ -25,7 +26,7 @@ here.
 ## The Library page (slice 2, item 5)
 
 `js/library.js` is the page module `js/boot.js` mounts for Library (the placeholder it used to show is gone), and
-`webui_library_api.h` is the contract it speaks: six addresses, one listing document, and one status per agent answer.
+`webui_library_api.h` is the contract it speaks: seven addresses, one listing document, and one status per agent answer.
 
 - **The grid** is the media the settings' three folders hold - `SettingsPaths::output_dir`, `replay_dir` and
   `screenshot_dir` - as one list, each tile carrying the agent's thumbnail and the file's own facts: the name the runtime
@@ -63,16 +64,17 @@ here.
   chosen track, so a native `<video>` would have shown the old sound under the new label. A file with one track draws no
   switcher and names that track in its facts row instead, and a browser without a fragmented type gets a sentence that
   says the file plays as it stands: a control that cannot change anything is a lie with a handle on it.
-- **The three actions** are the mutations the tree had no route for. **Rename** is a name field in the lightbox. **Move to
+- **The four actions** are the mutations the tree had no route for. **Rename** is a name field in the lightbox. **Move to
   Recycle Bin** takes two presses, because it is the one action that changes the folder on disk. **Show in folder** is the
-  agent's `reveal`: an Explorer window with the file selected. Each names a file by its folder word and its name and never
-  by a path; the route validates the name (no separator, no "." or "..", no trailing dot or space, no character a file
-  name cannot hold, an extension this page lists, and for a rename the extension the file already has), joins it to the
-  settings folder and hands the pair to the agent, whose refusal becomes the answer's own sentence. A picture also offers
-  **Save a copy**, a `download` link to its own bytes - the one file this page can hand over whole. Handing a *video* to
-  the person's own player is the one action the plan names that no op performs: the agent starts programs (`launch`) and
-  shows files (`reveal`), and handing a document to its shell association as the desk user would be a new op row, so the
-  page says "Show it in your folder" and the person opens it from there.
+  agent's `reveal`: an Explorer window with the file selected. **Open in your player** is the agent's `open_external`:
+  `ShellExecuteW` with the "open" verb, so the file starts in whatever program Windows associates with it, as the desk
+  user. The last two are deliberately two actions and not two spellings of one - a folder window is not a player, and a
+  player is not a folder - and each is offered only where it means something: a screenshot has no player, because it is
+  already on screen, so it gets "Show in folder" and not the other. Each action names a file by its folder word and its
+  name and never by a path; the route validates the name (no separator, no "." or "..", no trailing dot or space, no
+  character a file name cannot hold, an extension this page lists, and for a rename the extension the file already has),
+  joins it to the settings folder and hands the pair to the agent, whose refusal becomes the answer's own sentence. A
+  picture also offers **Save a copy**, a `download` link to its own bytes - the one file this page can hand over whole.
 - The page re-reads the listing when the runtime announces a `screenshot`, a `replay` or a finalized `recording` - a new
   file in a folder the page is showing - and when its stream reconnects. It keeps no state a later request has to agree
   with, which is why nothing here is an edit and nothing can conflict.
@@ -83,10 +85,10 @@ by name; a name without a seed and one with a month 13 carrying no time; the cur
 sixteen-page budget and its `truncated`; a frame that promises more records than it carries; every agent answer of the
 listing with its own status; no settings paths at all), the probe (its five fields and one string, the document it
 becomes, a refusal, and three frames this build cannot read) and the picture read (its bytes and its type, an extension
-that is no picture, the 32 MiB bound, a refused open, no agent). `tests/test_webui_library_actions.cpp` pins the three
+that is no picture, the 32 MiB bound, a refused open, no agent). `tests/test_webui_library_actions.cpp` pins the four
 mutations: the exact two paths a rename sends, the nine spellings a mutation refuses without asking the agent at all, the
-recycle's bytes and the reveal's name, the agent's refusal reaching the page with no path in it, a missing settings folder,
-unreadable replies, and the router's own dispatch. Both run over `FakeRuntime` and a scripted `AgentLink`, so nothing
+recycle's bytes and the reveal's and the open's name, the agent's refusal reaching the page with no path in it, a missing
+settings folder, unreadable replies, and the router's own dispatch. Both run over `FakeRuntime` and a scripted `AgentLink`, so nothing
 lists a real folder or moves a file. `tools/tests/test_webui_assets.py` runs `js/player.js`'s decision under node with
 injected capability answers: the native path when the container is playable, the fragmented path when only the codecs are,
 `preferSegments` moving a playable container onto that path when a switcher asked for a track, and `none` when neither is -
@@ -237,11 +239,12 @@ answer with its own status; no settings paths at all), the probe (its five field
 a refusal, and three frames this build cannot read) and the picture read (its bytes and its type, an extension that is no
 picture, the 32 MiB bound, a refused open, no agent).
 
-`tests/test_webui_library_actions.cpp` pins the three mutations: the exact two paths a rename sends, the nine spellings a
-mutation refuses without asking the agent at all, the recycle's bytes and the reveal's name, the agent's refusal reaching
-the page with no path in it, a missing settings folder, unreadable replies, the router's own dispatch, and the two
-assumptions the page rests on - the shell loads `js/library.js`, `js/player.js` and `styles/library.css`, and the page
-asks for the six paths the contract declares.
+`tests/test_webui_library_actions.cpp` pins the four mutations: the exact two paths a rename sends, the nine spellings a
+mutation refuses without asking the agent at all, the recycle's bytes and the reveal's and the open's name, the agent's
+refusal reaching the page with no path in it, a missing settings folder, unreadable replies, the router's own dispatch,
+the address `open` has of its own (a press of it is an `open_external` request and never a `reveal` one), and the three
+assumptions the page rests on - the shell loads `js/library.js`, `js/library_dialog.js`, `js/player.js` and
+`styles/library.css`, and the page asks for the seven paths the contract declares.
 
 `tools/tests/test_webui_assets.py` runs `js/player.js`'s decision under node with injected capability answers: the native
 path when the container is playable, the fragmented path when only the codecs are, and `none` when neither is - the case
@@ -253,6 +256,11 @@ variant, and the recording, whose path the page chooses for itself. The page put
 `data-mode` (`native`, `mse` or `none`), so the step asserts the answer the browser gave rather than the one it was
 expected to give - Chromium demuxes Matroska and then refuses to decode it, which is a third answer no step can assume
 away.
+
+**The fourth action, driven from the browser.** "Open in your player" is the one action the step presses, because its
+press counter is the fixture's own and a single press at the end of one row does not depend on the order the suite runs
+in: the step reads the `library` report, presses the button, waits for the opens to rise and asserts that reveal's count
+did not move - so a press that only looked like it acted, or one that reached `reveal` instead, is red.
 
 **What that step does not cover, and why.** Reveal, rename and recycle are pinned end to end in C++
 (`tests/test_webui_library_actions.cpp` walks each through the router, the name rules, the agent's answer and the route's
@@ -269,7 +277,8 @@ the toast - is covered by the route suite's own fixture, not by a browser.
   route's: `501` means this build has no `media_segment` body (a tree assembled without FFmpeg), `422` is the agent's
   refusal of the range or the path (its sentence says which; a settings change takes effect with the next agent start
   because the roots travel on its launch line), and `502` is two builds disagreeing. The page's answer in all three cases
-  is the same: the sentence, and "Show in folder" to open the file with the person's own player.
+  is the same: the sentence, and "Open in your player" to hand the file to the person's own player (or "Show in folder"
+  for the folder it is in).
 - **The Library lists nothing.** Read the sentence above the grid: "Your folders hold no recordings, replays or
   screenshots yet." is three folders without media, "No recordings here. Choose All to see the rest." is the filter row,
   "The folders hold more than this page lists" is a folder past the sixteen-page budget (the list is its start in the

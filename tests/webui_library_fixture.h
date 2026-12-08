@@ -2,7 +2,7 @@
 // Copyright (c) 2026 aufkrawall
 // The Library page's route fixture: the scripted desktop-user agent and the temporary folder tree the two unit tests
 // drive (tests/test_webui_library_routes.cpp for the listing, the probe and the picture read, and
-// tests/test_webui_library_actions.cpp for the three mutations).
+// tests/test_webui_library_actions.cpp for the four mutations).
 //
 // Nothing here lists a real media folder or moves a real file: the agent's answers are written down, and the one row
 // that reads bytes writes its own picture into the test's temporary folder.
@@ -101,7 +101,7 @@ inline std::string Record(std::string_view name, uint64_t size, bool file = true
 }
 
 // The agent as these routes read it: one listing scripted per folder, one probe, one open whose handle this process may
-// duplicate, and the three mutations. `answer` replaces the whole script for a frame no body would build.
+// duplicate, and the four mutations. `answer` replaces the whole script for a frame no body would build.
 class LibraryAgent final : public AgentLink {
 public:
     AgentFrame Call(const AgentFrame& request) override {
@@ -121,6 +121,8 @@ public:
                 return Mutation(request, recycle_status, recycle_sentence);
             case AgentOp::Reveal:
                 return Mutation(request, reveal_status, reveal_sentence);
+            case AgentOp::OpenExternal:
+                return Mutation(request, open_external_status, open_external_sentence);
             default:
                 return MakeAgentPendingReply(request);
         }
@@ -171,13 +173,17 @@ public:
     AgentStatus open_status = AgentStatus::Ok;
     std::string open_sentence = "The path is a folder, not a file.";
     int duplicates = 0;
-    // The three mutations.
+    // The four mutations.
     AgentStatus rename_status = AgentStatus::Ok;
     std::string rename_sentence = "The new path is not inside one of the folders the settings name.";
     AgentStatus recycle_status = AgentStatus::Ok;
     std::string recycle_sentence = "The item was not recycled.";
     AgentStatus reveal_status = AgentStatus::Ok;
     std::string reveal_sentence = "Explorer refused to show the item (0x80004005).";
+    // The `open_external` op's own answer, apart from `open_status` above: that one is the picture read.
+    AgentStatus open_external_status = AgentStatus::Ok;
+    std::string open_external_sentence =
+        "Windows could not open the file with the program it is associated with (shell error 31).";
     int64_t recycle_size = 812345;
 
 private:
@@ -239,8 +245,8 @@ private:
         return reply;
     }
 
-    // What a real body answers for each of the three: a rename names the path it moved to, a recycle the bytes the item
-    // occupied, and a reveal the path Explorer selected.
+    // What a real body answers for each of the four: a rename names the path it moved to, a recycle the bytes the item
+    // occupied, and a reveal and an open the path the shell was handed.
     AgentFrame Mutation(const AgentFrame& request, AgentStatus status, const std::string& sentence) const {
         if (status != AgentStatus::Ok)
             return MakeAgentRefusal(HeaderOf(request), status, sentence);

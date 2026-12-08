@@ -95,13 +95,23 @@
 //        -> 409 {"error":"reveal_refused"}      the agent's refusal
 //        -> 400/501/502/503                    as above
 //
+//  POST /api/v1/library/open      {"folder":"recordings","name":"capture_....mp4"}
+//        -> 200 {"name":"capture_....mp4"}      the file is open in the program Windows associates with it, started
+//                                              by the agent as the desk user: the double-click, not the folder
+//        -> 409 {"error":"open_refused"}        the agent's refusal, in its own sentence - the shell's own code is
+//                                              in it when the shell would not start the program
+//        -> 400/501/502/503                    as above
+//      `reveal` and `open` are two actions and not two spellings of one: reveal shows the file in an Explorer
+//      window and touches no association, open hands the file to whatever program the desk user's machine opens it
+//      with. The page offers both, and neither stands in for the other.
+//
 // Why a mutation names a folder and a file rather than a path: a path the page carried back would be a path the page
-// could invent, and the three mutations are the routes that change a person's files. The name is validated here (the
+// could invent, and the four mutations are the routes that change a person's files. The name is validated here (the
 // rules below), the path is joined here from the settings folder the `folder` word resolves to, and the agent admits
 // the result exactly as it admits every path. A sentence never carries a path back: the agent's refusals name a rule,
 // and this route never adds what it joined.
 //
-// None of the six reads a settings *edit*, starts a capture or walks a folder beyond the listing the agent pages. The
+// None of the seven reads a settings *edit*, starts a capture or walks a folder beyond the listing the agent pages. The
 // listing is one folder enumeration per page in another process, a probe is one demuxer run there, a picture is one
 // `ReadFile` of at most kMaxImageBytes from a handle the agent leased, and each mutation is one op that the agent's own
 // bounds already cover.
@@ -114,13 +124,14 @@
 
 namespace ce::frontend::webui::library_api {
 
-// The six paths, complete: the page builds its addresses from these and never from a literal of its own.
+// The seven paths, complete: the page builds its addresses from these and never from a literal of its own.
 constexpr std::string_view kListPath = "/api/v1/library";
 constexpr std::string_view kInfoPath = "/api/v1/library/info";
 constexpr std::string_view kImagePath = "/api/v1/library/image";
 constexpr std::string_view kRenamePath = "/api/v1/library/rename";
 constexpr std::string_view kRecyclePath = "/api/v1/library/recycle";
 constexpr std::string_view kRevealPath = "/api/v1/library/reveal";
+constexpr std::string_view kOpenPath = "/api/v1/library/open";
 
 // The query parameters of the two read addresses and the three body members of the mutations.
 constexpr std::string_view kPathParameter = "path";
@@ -193,6 +204,7 @@ constexpr std::string_view kAgentFailedCode = "agent_failed";
 constexpr std::string_view kRenameRefusedCode = "rename_refused";
 constexpr std::string_view kRecycleRefusedCode = "recycle_refused";
 constexpr std::string_view kRevealRefusedCode = "reveal_refused";
+constexpr std::string_view kOpenRefusedCode = "open_refused";
 // Shared with the Library's serve paths, the Games page and the Benchmarks page: one code for "the agent is not
 // running", because a page reads that state the same way wherever it meets it.
 constexpr std::string_view kNoAgentCode = "no_agent";

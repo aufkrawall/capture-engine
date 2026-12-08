@@ -232,6 +232,22 @@ bool RevealInExplorer(const std::wstring& path, std::string& why) {
     return true;
 }
 
+// Hands one file to the program Windows associates with it, which is what a double-click in Explorer does and what the
+// page's "Open in your player" asks for. ShellExecuteW is not shell32's failing HRESULT path: a value of 32 or less is
+// the shell's own SE_ERR_* code, which is why the sentence names that number instead of a hex result. The agent is the
+// desktop user, so the program starts in the person's own session and with their own associations.
+bool OpenWithShellAssociation(const std::wstring& path, std::string& why) {
+    const HINSTANCE opened = ShellExecuteW(nullptr, L"open", path.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    const auto code = static_cast<intptr_t>(reinterpret_cast<uintptr_t>(opened));
+    if (code > 32)
+        return true;
+    // The shell answers 0 when ShellExecuteEx itself failed, and the kernel's code is what explains that case.
+    const intptr_t shell_code = code == 0 ? static_cast<intptr_t>(GetLastError()) : code;
+    why = "Windows could not open the file with the program it is associated with (shell error " +
+          std::to_string(shell_code) + ").";
+    return false;
+}
+
 bool PickFolderWithDialog(const std::wstring& start, std::wstring& chosen, std::string& why) {
     chosen.clear();
     ComRef<IFileOpenDialog> dialog;
@@ -296,6 +312,7 @@ AgentFileOpsOptions AgentFileOpsDefaults(AgentRoots roots) {
     options.roots = std::move(roots);
     options.recycle = RecycleThroughShell;
     options.reveal = RevealInExplorer;
+    options.open_external = OpenWithShellAssociation;
     options.pick_folder = PickFolderWithDialog;
     return options;
 }
@@ -321,6 +338,7 @@ void AgentFileOps::Install(AgentService& service) {
     service.SetHandler(AgentOp::Rename, [this](const AgentFrame& request) { return Rename(request); });
     service.SetHandler(AgentOp::Recycle, [this](const AgentFrame& request) { return Recycle(request); });
     service.SetHandler(AgentOp::Reveal, [this](const AgentFrame& request) { return Reveal(request); });
+    service.SetHandler(AgentOp::OpenExternal, [this](const AgentFrame& request) { return OpenExternal(request); });
     service.SetHandler(AgentOp::PickFolder, [this](const AgentFrame& request) { return PickFolder(request); });
 }
 
@@ -491,6 +509,26 @@ AgentFrame AgentFileOps::Reveal(const AgentFrame& request) {
     std::string why;
     if (!options_.reveal(answer.canonical, why))
         return Refuse(request, "reveal", why.empty() ? "Explorer could not be asked to show the item." : why);
+    return Reply(request, {}, {std::move(canonical)});
+}
+
+AgentFrame AgentFileOps::OpenExternal(const AgentFrame& request) {
+    if (!HasArguments(request, 0, 1))
+        return Refuse(request, "shape", "The request did not carry the path this operation needs.");
+    AgentPathAnswer answer = AdmitExistingPath(options_.roots, request.strings[0], AgentPathKind::Any);
+    if (!answer.ok())
+        return Refuse(request, answer);
+    if (!options_.open_external)
+        return Refuse(request, "no_open", "This build cannot open a file with the program it is associated with.");
+    std::string canonical;
+    if (!WideToUtf8(answer.canonical, canonical))
+        return Refuse(request, "encode", "The path could not be described to the page.");
+    // The handle is closed first: the program the shell starts opens the file for itself, and an open handle of ours -
+    // even one that shares read, write and delete - is a reason for a player's own open to be refused.
+    answer.handle.Reset();
+    std::string why;
+    if (!options_.open_external(answer.canonical, why))
+        return Refuse(request, "open", why.empty() ? "Windows could not open the file." : why);
     return Reply(request, {}, {std::move(canonical)});
 }
 

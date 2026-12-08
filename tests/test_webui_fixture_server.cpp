@@ -27,8 +27,9 @@
 //                                              the requests a settled pane makes and read what it named
 //   change                                     "OK change <profile> <count> <key>=<value>;...": the change set the last
 //                                              apply carried, which is how a step pins what Add game wrote
-//   library                                    "OK library <reveals> <recycles> <renames>": what the Library page's
-//                                              three actions carried
+//   library                                    "OK library <reveals> <recycles> <renames> <segments> <audio>
+//                                              <opens>": what the Library page's four actions and its player
+//                                              carried
 //   token                                      a fresh bootstrap link
 //   stop                                       closes the server the way CaptureEngine's exit does
 // End of input ends the test.
@@ -98,7 +99,7 @@ public:
         // The Benchmarks page's folder and the agent answers over it: two reports and a note that is not one, in this
         // process's own temp folder (tests/webui_benchmarks_fixture.h).
         paths_.benchmark_dir = ce::test_webui_benchmarks::PrepareFixtureFolder(agent_.scripted);
-        // The Library page's three folders, its media and the three actions a tile offers. One agent answers every op of
+        // The Library page's three folders, its media and the four actions a tile offers. One agent answers every op of
         // one session, so the folder listing installed here serves the benchmarks folder above as well.
         library_actions_ = std::make_shared<ce::test_webui_library::Actions>();
         const ce::test_webui_library::Folders library =
@@ -397,8 +398,8 @@ public:
         return report;
     }
 
-    // What the Library page's three actions carried: `<reveals> <recycles> <renames>`, so a browser step can tell a press
-    // that reached the agent from one that did not.
+    // What the Library page's four actions carried: `<reveals> <recycles> <renames> <segments> <audio> <opens>`, so a
+    // browser step can tell a press that reached the agent from one that did not.
     std::string library_report() { return library_actions_->Report(); }
 
     // What the page asked the camera route for: `<renders> <width> <height> <device>`. The device is one word in this
@@ -681,7 +682,7 @@ TEST(WebUiFixtureServer, Serve) {
             Say("OK camera " + runtime.camera_report());
             continue;
         } else if (command == "library") {
-            // "<reveals> <recycles> <renames>": what the Library page's actions carried.
+            // "<reveals> <recycles> <renames> <segments> <audio> <opens>": what the Library page's actions carried.
             Say("OK library " + runtime.library_report());
             continue;
         } else if (command == "change") {

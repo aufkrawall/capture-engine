@@ -10,8 +10,8 @@ namespace {
 // The shapes below are the whole protocol's semantics. Fields are signed 64-bit values whose meaning is fixed
 // here and nowhere else; strings are UTF-8 and carry a path, a name, a nonce or a sentence.
 //
-// Nine of these ops have bodies in this build: open_for_read, list_folder, rename, recycle, reveal and pick_folder in
-// frontend/agent/agent_file_ops.cpp, launch in frontend/agent/agent_launch.cpp, and discover_games and
+// Ten of these ops have bodies in this build: open_for_read, list_folder, rename, recycle, reveal, open_external and
+// pick_folder in frontend/agent/agent_file_ops.cpp, launch in frontend/agent/agent_launch.cpp, and discover_games and
 // find_game_executable in frontend/agent/agent_discovery_ops.cpp. The rest declare their request and reply shape so a
 // handler can be added without changing a byte on the wire, and answer NotImplementedInThisBuild until then.
 constexpr AgentOpSpec kOpTable[] = {
@@ -135,6 +135,14 @@ constexpr AgentOpSpec kOpTable[] = {
      {1, 1, 1, 1, 1, kMaxPathBytes},
      {2, 2, 4, 4, 0, kMaxPathBytes},
      "Choosing a game's executable as the desktop user is not implemented in this build."},
+    // OpenExternal: string 0 = the path. Reply: string 0 = the canonical path the shell was handed. No fields in either
+    // direction, because the answer to "open this" is the path that was opened and not a number the page acts on - and
+    // the row is reveal's shape for the same reason: one path in, one path back.
+    {AgentOp::OpenExternal,
+     "open_external",
+     {0, 0, 1, 1, 1, kMaxPathBytes},
+     {0, 0, 1, 1, 1, kMaxPathBytes},
+     "Opening a file with its shell association as the desktop user is not implemented in this build."},
 };
 
 constexpr size_t kOpTableSize = sizeof(kOpTable) / sizeof(kOpTable[0]);
@@ -145,7 +153,7 @@ constexpr size_t kOpTableSize = sizeof(kOpTable) / sizeof(kOpTable[0]);
 // rather than by review. Together with kFailedReplyShape, which is the same for every op, this is why a refusal or
 // a pending sentence can never be a frame this build is unable to encode.
 constexpr bool OpTableCoversEveryOp() {
-    if (kOpTableSize != static_cast<size_t>(AgentOp::FindGameExecutable) + 1)
+    if (kOpTableSize != static_cast<size_t>(AgentOp::OpenExternal) + 1)
         return false;
     for (size_t index = 0; index < kOpTableSize; ++index) {
         if (static_cast<size_t>(kOpTable[index].op) != index)

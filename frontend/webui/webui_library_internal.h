@@ -3,7 +3,7 @@
 #pragma once
 
 // What the two halves of the Library page's routes share (webui_library_routes.cpp's listing, probe and picture read,
-// and webui_library_actions.cpp's three mutations): the folder words, the name rules, the capture time the runtime
+// and webui_library_actions.cpp's four mutations): the folder words, the name rules, the capture time the runtime
 // writes into every name it publishes, and the one answer each agent status becomes.
 //
 // These are the rules that decide what a request may name, so they live in one place: a mutation joins a path only from

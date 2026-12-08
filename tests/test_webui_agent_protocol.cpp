@@ -35,7 +35,7 @@ const std::vector<AgentOp>& AllOps() {
         AgentOp::Hello,        AgentOp::OpenForRead, AgentOp::ListFolder,  AgentOp::Rename,
         AgentOp::Recycle,      AgentOp::Reveal,     AgentOp::PickFolder,  AgentOp::Launch,
         AgentOp::Thumbnail,    AgentOp::ProbeMedia, AgentOp::MediaSegment, AgentOp::DiscoverGames,
-        AgentOp::FindGameExecutable,
+        AgentOp::FindGameExecutable, AgentOp::OpenExternal,
     };
     return ops;
 }

@@ -58,24 +58,28 @@ inline const char* kPictureHex =
     "89504e470d0a1a0a0000000d494844520000000200000002080600000072b60d24000000114944415478da6338a121f21f8419600c00475c0"
     "80d63e3279a0000000049454e44ae426082";
 
-// What the page's three actions carried, so a browser step can tell a press that reached the agent from one that did
+// What the page's four actions carried, so a browser step can tell a press that reached the agent from one that did
 // not.
 struct Actions {
     std::mutex mutex;
     std::vector<std::string> reveals;
     std::vector<std::string> recycles;
     std::vector<std::string> renames;
+    // The `open_external` requests, in order: "Open in your player", which is a different op from reveal's and therefore
+    // counted apart from it.
+    std::vector<std::string> opens;
     // The audio selection of every media_segment request, in order: what the lightbox's switcher asked for, which is the
     // one thing a page cannot show a browser step on its own. A request that carried no field is "-", the op's default.
     std::vector<std::string> segments;
 
-    // "<reveals> <recycles> <renames> <segments> <last audio selection>": the three presses, then what the player asked
-    // the segment route for - the count first, so a step can wait for a new request rather than for a sentence.
+    // "<reveals> <recycles> <renames> <segments> <last audio selection> <opens>": the presses, then what the player asked
+    // the segment route for - the count first, so a step can wait for a new request rather than for a sentence - and last
+    // the opens, appended so that a step reading the earlier positions keeps reading them.
     std::string Report() {
         std::lock_guard<std::mutex> lock(mutex);
         return std::to_string(reveals.size()) + " " + std::to_string(recycles.size()) + " " +
                std::to_string(renames.size()) + " " + std::to_string(segments.size()) + " " +
-               (segments.empty() ? std::string("-") : segments.back());
+               (segments.empty() ? std::string("-") : segments.back()) + " " + std::to_string(opens.size());
     }
 };
 
@@ -263,8 +267,8 @@ inline Folders PrepareFixture(FakeAgent& agent, const std::string& benchmark_fol
     return folders;
 }
 
-// The three actions, recorded and answered the way the agent's bodies do: a rename names the path it moved to, a
-// recycle the bytes the item occupied, and a reveal the path Explorer selected.
+// The four actions, recorded and answered the way the agent's bodies do: a rename names the path it moved to, a recycle
+// the bytes the item occupied, and a reveal and an open the path the shell was handed.
 inline void ScriptActions(FakeAgent& agent, const std::shared_ptr<Actions>& actions) {
     // A tree built without the segmenter: the op's own "not implemented" sentence, which is the plan's fallback - and the
     // request itself recorded first, because the audio selection it carried is what the page's switcher is judged by.
@@ -282,6 +286,18 @@ inline void ScriptActions(FakeAgent& agent, const std::shared_ptr<Actions>& acti
         {
             std::lock_guard<std::mutex> lock(actions->mutex);
             actions->reveals.push_back(path);
+        }
+        reply.status = AgentStatus::Ok;
+        reply.strings = {path};
+        return reply;
+    });
+    // The real double-click, recorded apart from reveal's so a browser step can tell the two presses apart.
+    agent.Answer(AgentOp::OpenExternal, [actions](const AgentFrame& request) {
+        AgentFrame reply;
+        const std::string path = request.strings.empty() ? std::string() : request.strings.front();
+        {
+            std::lock_guard<std::mutex> lock(actions->mutex);
+            actions->opens.push_back(path);
         }
         reply.status = AgentStatus::Ok;
         reply.strings = {path};

@@ -2,19 +2,21 @@
 // Copyright (c) 2026 aufkrawall
 #pragma once
 
-// The six file operations the page can ask the desktop-user agent for (llm-wiki/webui.md, slice 1C item 4).
+// The seven file operations the page can ask the desktop-user agent for (llm-wiki/webui.md, slice 1C item 4).
 //
-// Each one is the body of one row of the protocol table: open_for_read, list_folder, rename, recycle, reveal and
-// pick_folder. Every body starts from a path that arrived on the wire, hands it to the confinement in agent_paths.h,
-// and then acts on the canonical path that came back and on nothing else. A refusal is an AgentStatus::Refused frame
-// whose single string is the sentence for that rule - the status the page renders - so nothing here clamps a path,
-// ignores an argument it does not understand, or turns a failure into an empty success.
+// Each one is the body of one row of the protocol table: open_for_read, list_folder, rename, recycle, reveal,
+// open_external and pick_folder. Every body starts from a path that arrived on the wire, hands it to the confinement in
+// agent_paths.h, and then acts on the canonical path that came back and on nothing else. A refusal is an
+// AgentStatus::Refused frame whose single string is the sentence for that rule - the status the page renders - so
+// nothing here clamps a path, ignores an argument it does not understand, or turns a failure into an empty success.
 //
-// Three steps need the shell rather than the file system, and each is injected so the decision the op takes is tested
+// Four steps need the shell rather than the file system, and each is injected so the decision the op takes is tested
 // over a temporary folder without a desktop, a dialog or a sleep:
 //   - recycle deletes through IFileOperation with FOFX_RECYCLEONDELETE, which is what puts the item in the person's
 //     Recycle Bin with an undo record instead of unlinking it;
 //   - reveal opens an Explorer window with the item selected (SHOpenFolderAndSelectItems);
+//   - open_external hands the item to the program Windows associates with it (ShellExecuteW with the "open" verb),
+//     which is the double-click and not the folder;
 //   - pick_folder runs IFileOpenDialog in folder-picking mode on the agent's own single-threaded apartment.
 //
 // The agent process is the desktop user, so a dialog it shows belongs to that person's session. It is shown with no
@@ -69,16 +71,19 @@ struct AgentFileOpsOptions {
     std::function<bool(const std::wstring& path, std::string& why)> recycle;
     // Shows the item in an Explorer window with it selected.
     std::function<bool(const std::wstring& path, std::string& why)> reveal;
+    // Opens the item with the program Windows associates with it, the way a double-click does. False and `why` - which
+    // names the shell's own code - when the shell would not start it.
+    std::function<bool(const std::wstring& path, std::string& why)> open_external;
     // Runs the folder picker; `start` may be empty. True with an empty `chosen` is the person cancelling, false with a
     // `why` is the picker itself failing - the two are different answers for the page.
     std::function<bool(const std::wstring& start, std::wstring& chosen, std::string& why)> pick_folder;
     std::function<void(int32_t, const std::string&)> log;  // 0 info, 1 warning, 2 error
 };
 
-// The product's recycle, reveal and picker, with `roots` copied in and no log.
+// The product's recycle, reveal, opener and picker, with `roots` copied in and no log.
 AgentFileOpsOptions AgentFileOpsDefaults(AgentRoots roots);
 
-// The six bodies. One object per agent session: it owns the file leases it hands out, the apartment the dialog needs
+// The seven bodies. One object per agent session: it owns the file leases it hands out, the apartment the dialog needs
 // and the gate that keeps a refused op from writing one log line per request.
 class AgentFileOps {
 public:
@@ -95,6 +100,7 @@ public:
     AgentFrame Rename(const AgentFrame& request);
     AgentFrame Recycle(const AgentFrame& request);
     AgentFrame Reveal(const AgentFrame& request);
+    AgentFrame OpenExternal(const AgentFrame& request);
     AgentFrame PickFolder(const AgentFrame& request);
 
 private:

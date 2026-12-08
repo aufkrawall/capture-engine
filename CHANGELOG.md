@@ -11,10 +11,12 @@ Changes since [v0.1.7162](https://github.com/aufkrawall/capture-engine/releases/
   each tile carries a thumbnail and the file's own facts: its name, when it was captured, how large it is and which folder
   it is in. Opening a tile shows the file large: an MP4 or a MOV plays in the page, a Matroska recording - the runtime's
   default container, which no browser demuxes - plays in pieces the desktop-user agent re-muxes on demand, and a file
-  neither path can decode says so and offers "Show in folder" instead of a dead window. A screenshot is shown at its own
-  size, and a capture that published an HDR AVIF beside its SDR PNG offers both. Rename, move to the Recycle Bin and show
-  in folder work from the page: each names a file, never a path, and the desktop-user agent performs it, so an elevated
-  tray does only what you could do yourself. A recording that holds more than one audio track offers a switcher beside the
+  neither path can decode says so and offers "Open in your player" instead of a dead window. A screenshot is shown at its
+  own size, and a capture that published an HDR AVIF beside its SDR PNG offers both. Rename, move to the Recycle Bin, show
+  in folder and open in your own player work from the page: each names a file, never a path, and the desktop-user agent
+  performs it, so an elevated tray does only what you could do yourself. "Open in your player" hands the file to the
+  program Windows associates with it, and "Show in folder" opens the folder it is in - two actions, not one wearing two
+  names. A recording that holds more than one audio track offers a switcher beside the
   picture - the mix of every track, or one track by its own number and codec - and a choice re-opens the recording's
   pieces at the position the playhead had reached, because only the pieces carry the track you picked. A track the browser
   plays (AAC, Opus, FLAC) is copied as it stands, ALAC and PCM are converted to AAC for you, and a file with one track

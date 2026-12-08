@@ -94,8 +94,8 @@ private:
     // The one /api/v1/library/thumbnail route (webui_thumbnail_api.h): the picture a Library tile shows, served out of
     // the desktop-user agent's cache after the agent built it.
     WebUiThumbnailRoutes thumbnail_;
-    // The Library page's six routes (webui_library_api.h): the three folders the settings name, one file's probed facts,
-    // one picture's bytes, and the three mutations a tile offers.
+    // The Library page's seven routes (webui_library_api.h): the three folders the settings name, one file's probed
+    // facts, one picture's bytes, and the four mutations a tile offers.
     WebUiLibraryRoutes library_;
 };
 

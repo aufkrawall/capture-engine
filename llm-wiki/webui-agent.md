@@ -1,13 +1,14 @@
 # The desktop-user agent
 
 The desktop-user agent is the second process the frontend starts: it performs every user-path action a page asks for -
-reading a file, listing a folder, renaming, recycling, revealing, picking a folder, launching a program, scanning the
-machine for installed games - as the person at the desktop rather than as the tray, which may be elevated. It is
+reading a file, listing a folder, renaming, recycling, revealing, opening a file with the program it is associated with,
+picking a folder, launching a program, scanning the machine for installed games - as the person at the desktop rather
+than as the tray, which may be elevated. It is
 documented here; `llm-wiki/webui.md` carries the server, the pages and their settings.
 
 ## The desktop-user agent (slice 1C, skeleton)
 
-Status: the process, the protocol, the pipe, the lifetime rules, the dispatcher, the six file operations, the two
+Status: the process, the protocol, the pipe, the lifetime rules, the dispatcher, the seven file operations, the two
 discovery operations, the `launch` body, the `media_segment` body and the `thumbnail` body all exist, and the tray
 starts the process itself with the first page session (see "Lifetime" below). Every op the dispatcher advertises
 answers, `probe_media` included: its body is in `frontend/agent/agent_probe_media.cpp` and `agent_main.cpp` installs it.
@@ -50,10 +51,11 @@ answered and left behind, but a hello verdict whose status is not Ok means the t
 nonce, the client process or its image did not check out - and it ends the session as `HandshakeRefused` with
 exit code 4 instead of being answered.
 
-Ops: `hello` (the handshake), then `open_for_read`, `list_folder`, `rename`, `recycle`, `reveal`, `pick_folder`,
-`launch`, `thumbnail`, `probe_media`, `media_segment`, `discover_games` and `find_game_executable`; the six file
-operations have bodies (`agent_file_ops.cpp`), `launch` has one (`agent_launch.cpp`), `discover_games` and
-`find_game_executable` have theirs in `agent_discovery_ops.cpp`, `media_segment` has one
+Ops: `hello` (the handshake), then `open_for_read`, `list_folder`, `rename`, `recycle`, `reveal`,
+`open_external`, `pick_folder`, `launch`, `thumbnail`, `probe_media`, `media_segment`, `discover_games` and
+`find_game_executable`; the seven file operations have bodies (`agent_file_ops.cpp`), `launch` has one
+(`agent_launch.cpp`), `discover_games` and `find_game_executable` have theirs in `agent_discovery_ops.cpp`,
+`media_segment` has one
 (`agent_media_segment.cpp`, "The media segment operation" below), `thumbnail` has one in `agent_thumbnail*.cpp` (the
 section at the end of this page), and `probe_media` has one in `agent_probe_media.cpp`. Status 0 is success, and that
 reply carries exactly what its op's row promises; any other status carries
@@ -174,6 +176,16 @@ name, is what keeps the record unambiguous without a parser. A page is 1..15 ent
 one that would carry the record's own `|`, is left out of the page while the cursor still moves past it: one
 unrepresentable name must not hide the rest of the folder, and field 1 is the records actually carried.
 
+`open_external` (row 13, appended) is the double-click: request {0,0} is string 0 = the path and reply {0,0} is string 0
+= the canonical path the shell was handed, which is `reveal`'s shape because the question and the answer are the same
+one path. The body admits the path against the agent's roots first, exactly as `reveal` does, and only then calls the
+injected step, so a path outside the folders the settings name is refused without the shell being asked at all. The
+product's step is `ShellExecuteW(nullptr, L"open", path, ...)`: its answer is not an HRESULT but shell32's own code - a
+value of 32 or less is `SE_ERR_*`, and 0 means `ShellExecuteEx` failed and `GetLastError` holds the reason - so the
+refusal sentence names that number ("shell error 31") and never the path. `reveal` and `open_external` are two rows
+because they are two actions: one shows the file in a folder, the other starts the program the desk user's machine
+associates with it, and a page that offered one as the other would be lying about what a press does.
+
 `rename` admits both ends: the old path like any other, the new one through its folder and one plain leaf, so the
 destination cannot be a spelling a junction redirects later. Both the rules and that split run on one normalized copy
 of the wire text, never on the wire's own separators, because a `/` left in the leaf would be a separator the admitted
@@ -192,9 +204,14 @@ assertion that Windows really does resolve the stripped name, so the rule is loa
 prefixes in both separator spellings, a reserved device name, an alternate data stream, a component longer than a name
 can be, a differently cased spelling of a root and of a file, a mixed-separator rename destination whose folder is a
 junction, a missing file with its Win32 code, an empty root list and a root that is a link, a file or a network path.
-`tests/test_webui_agent_file_ops.cpp` drives the six bodies over the same kind of temporary tree with the shell steps
+`tests/test_webui_agent_file_ops.cpp` drives the seven bodies over the same kind of temporary tree with the shell steps
 injected, and every reply is checked against the codec, so a body that built a frame its own table refuses cannot
-pass; one row proves an entry the page cannot describe is left out while the rest of the page arrives.
+pass; one row proves an entry the page cannot describe is left out while the rest of the page arrives. Three rows are
+`open_external`'s: an admitted path reaches the seam with the canonical spelling, a path the roots do not hold, a
+missing one and one whose leaf ends in a dot are refused with the seam never called, and the shell's own failure becomes
+the op's sentence with its code and no path in it. A fourth row calls the product's `ShellExecuteW` step directly with a
+path that does not exist, which is how the sentence gets its shell code pinned without a window opening on the machine
+running the tests.
 `tests/test_webui_agent_host.cpp` reads a quoted `--root=` value back with `CommandLineToArgvW`, so the launch line is
 checked against the parser the agent uses. None of these tests sleeps or starts a process.
 
@@ -309,10 +326,11 @@ the session's link, so the elevated branch performs a real launch end to end - t
 agent starts the program as the desk user, and the pid and canonical path travel back as the route's `200`.
 "Could not be started" answers appear only for a session whose start refused, and then the page reads that reason. An
 ordinary tray still never reaches the agent. Every op has a body and a caller: `discover_games` and
-`find_game_executable` are what the Games page asks, `rename`, `recycle` and `reveal` are what the Library page's three
-mutations ask (`webui_library_actions.cpp`), `probe_media` is what its facts route asks, `media_segment` is what its
-serve path asks, `thumbnail` is what its picture route asks, `list_folder` is what its listing and the Benchmarks page
-ask, and `pick_folder` is the one op of the six file operations that a page calls.
+`find_game_executable` are what the Games page asks, `rename`, `recycle`, `reveal` and `open_external` are what the
+Library page's four mutations ask (`webui_library_actions.cpp`), `probe_media` is what its facts route asks,
+`media_segment` is what its serve path asks, `thumbnail` is what its picture route asks, `list_folder` is what its
+listing and the Benchmarks page ask, and `pick_folder` is the one op of the seven file operations that a page calls
+from a dialog rather than from the listing.
 
 ### The media segment operation (slice 2 item 2)
 

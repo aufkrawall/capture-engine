@@ -18,11 +18,11 @@ Browser tab --HTTP/1.1 + SSE, 127.0.0.1:<ephemeral>--> captureengine.exe (tray p
 ```
 
 The agent row exists (see "The desktop-user agent" below): the process, the frame codec, the pipe, the lifetime rules,
-the dispatcher and twelve op bodies are in the tree, and every op it advertises answers: `discover_games`,
+the dispatcher and thirteen op bodies are in the tree, and every op it advertises answers: `discover_games`,
 `find_game_executable`, `pick_folder` and `launch` are what the Games page asks for; `list_folder` and `open_for_read`
 are what the Benchmarks page asks for; and every op the Library page needs has a route of its own: `media_segment` and
 `open_for_read` are what its two serve paths ask for, `thumbnail` its picture route, `list_folder` its listing,
-`probe_media` its facts, and `rename`, `recycle` and `reveal` the three actions a tile offers
+`probe_media` its facts, and `rename`, `recycle`, `reveal` and `open_external` the four actions a tile offers
 (`webui_library_routes.{h,cpp}`, `webui_library_actions.cpp`). The only file the UI touches without the agent is
 `%LOCALAPPDATA%\CaptureEngine\webui_prefs.json`, written by the server process itself for a user-facing view preference,
 which is not a user-path action in the sense of invariant 4.
@@ -55,9 +55,9 @@ which is not a user-path action in the sense of invariant 4.
 | `frontend/webui/assets/js/games.js` | the Games page module: the profile list (selectors, the command it starts, the runtime's injection decision, how many settings it overrides), the installed-game list with the scan's own posture sentence, the Add game form, and the two profile actions (launch through `commands/target/launch`, edit through the settings editor's scope) |
 | `frontend/webui/webui_overlay_routes.cpp` | the one overlay route of `webui_overlay_api.h`: `GET /api/v1/overlay/preview?sample=N` answers the runtime's straight-alpha BGRA canvas with `X-CE-Width`/`X-CE-Height`, repacked to `width * 4` rows so a page never sees a stride. It is the one route that is not a snapshot: it rasterizes the overlay on the loop thread, one font atlas and one canvas per request. `width`/`height` default to 1280x720 and are accepted up to 4096 per edge, so the largest legal request - `?sample=0&width=4096&height=4096` - holds three 64 MiB allocations at once: the renderer's own canvas, the facade's pixel buffer and the route's repacked body. The Overlay page's pane asks for 960x540 (about 2 MiB) and coalesces to one request per 120 ms. The draft travels in the query string, so the 8 KiB request line bounds it and the route needs no limit of its own |
 | `frontend/webui/webui_thumbnail_routes.{h,cpp}`, `webui_thumbnail_api.h` | the Library tile's one route of the contract in the header: `GET /api/v1/library/thumbnail?path=&width=&height=&mtime=`. It asks the agent's `thumbnail` op once, proves the file the reply names resolves inside this process's own cache folder before it opens anything, and answers the bytes with `image/png` or `image/jpeg`, the picture's own size in `X-CE-Width`/`X-CE-Height` and `Cache-Control: private, max-age=60`. One status per agent answer: 404 for a refusal about the file, 502 for the agent's own failure or an answer this build cannot serve, 501 when the build has no body, 503 with no agent, 400 for a request it cannot read. The cache folder is a constructor argument (empty = the default), so its rows point at a temporary directory instead of the account's own |
-| `frontend/webui/webui_library_api.h` | the Library page's own contract: `GET api/v1/library` (the media of the three folders the settings name, one document with each record's kind, folder, name, path, size, capture time and HDR pair), `GET .../info?path=` (one file's probed facts), `GET .../image?path=` (one picture's bytes) and `POST .../rename`, `.../recycle`, `.../reveal` (the three mutations). A mutation names a folder word and a file name and never a path, the name rules are the header's, and every status of every address is named there |
-| `frontend/webui/webui_library_routes.{h,cpp}`, `webui_library_actions.cpp`, `webui_library_internal.h` | the six routes over the session's `AgentLink`: the listing paged out of `list_folder` (three folders, one enumeration per page, sixteen pages and 320 records at most), the probe (`probe_media`'s five fields), the picture read over the handle the agent leased, and the three mutations that join a validated name to the settings folder before `rename`, `recycle` or `reveal` is asked. The internal header owns the folder words, the name rules, the capture time the runtime writes into every name and the one status each agent answer becomes |
-| `frontend/webui/assets/js/library.js`, `styles/library.css` | the Library page module and its styles: the grid with the filter row, the tile with the agent's picture and the file's own facts, the lightbox over a picture and over a recording, the HDR variant of a capture, and the three actions |
+| `frontend/webui/webui_library_api.h` | the Library page's own contract: `GET api/v1/library` (the media of the three folders the settings name, one document with each record's kind, folder, name, path, size, capture time and HDR pair), `GET .../info?path=` (one file's probed facts), `GET .../image?path=` (one picture's bytes) and `POST .../rename`, `.../recycle`, `.../reveal`, `.../open` (the four mutations). A mutation names a folder word and a file name and never a path, the name rules are the header's, and every status of every address is named there |
+| `frontend/webui/webui_library_routes.{h,cpp}`, `webui_library_actions.cpp`, `webui_library_internal.h` | the seven routes over the session's `AgentLink`: the listing paged out of `list_folder` (three folders, one enumeration per page, sixteen pages and 320 records at most), the probe (`probe_media`'s five fields), the picture read over the handle the agent leased, and the four mutations that join a validated name to the settings folder before `rename`, `recycle`, `reveal` or `open_external` is asked. The internal header owns the folder words, the name rules, the capture time the runtime writes into every name and the one status each agent answer becomes |
+| `frontend/webui/assets/js/library.js`, `assets/js/library_dialog.js`, `styles/library.css` | the Library page module, the lightbox's own markup and the styles: the grid with the filter row, the tile with the agent's picture and the file's own facts, the lightbox over a picture and over a recording, the HDR variant of a capture, and the four actions |
 | `frontend/webui/assets/js/player.js` | the Library's video transport: the pure decision (`decide`) between the native media route, fragmented-MP4 pieces over MSE and "this browser cannot play it", and the player that walks a file in bounded pieces, keeping a window ahead of the playhead |
 | `frontend/webui/webui_camera_routes.cpp` | the one camera route of `webui_camera_api.h`: `GET /api/v1/camera/preview?device=<name|id>[&width][&height]` answers one frame of the camera the Face camera tab names, as the same straight-alpha BGRA body, the same `width * 4` repacked rows and the same `X-CE-Width`/`X-CE-Height` headers as the overlay route, with one status per C API answer: 404 for a camera that is not connected, 409 while a recording or the replay buffer owns it, 503 when the runtime has no camera preview at all, and 400 for an edge outside the contract or a device longer than the ABI's 255-byte id. The device is optional: an absent, empty or `default` one (`default` is the row's schema default) is the camera the settings name and reaches the ABI as `""`, so a fresh install asks for its configured camera and no camera list is read for it; any other text is resolved against `ce_enumerate_cameras` - the row's Windows friendly name or its symbolic id, matched case-insensitively, exactly as `mediaengine/video/face_camera_capture.cpp` matches both for a recording - and the `id` of the row it matches is what `ce_camera_preview_frame` receives. Text that matches no row travels on as an id, so the runtime answers it and the 404 sentence ("No camera with that name is connected") is true of a text nothing answered to. `width`/`height` are what the page would like (defaults 1280x720, 16..4096): the ABI takes no size, so the answer's headers are the size the pane must use. Nothing persists: no settings edit is opened for a frame |
 | `frontend/webui/webui_runtime_facade_capi.cpp` | the production facade: status and target readings as optionals, the settings documents and the apply answer, the overlay preview - which opens the page's draft as an open C API edit (`ce_settings_begin`/`ce_settings_set`), passes it to `ce_overlay_render_preview`, sizes the buffer from that call's NULL-buffer answer and discards the edit, so a preview never writes a setting - and the camera frame, the same two-call buffer query over `ce_camera_preview_frame`, whose answer is checked against the capacity it filled before it becomes a picture. Behind the frame sits the `ce_enumerate_cameras` read (the same two-call count-then-fill contract) that the route resolves the Camera row's text against. It links into `unit_tests.exe` so the apply answer, the preview and the camera's state mapping are tested over a ready runtime |
@@ -265,7 +265,7 @@ moment of the idle close opened a link to a dead port. The log line carries upti
 
 ## The desktop-user agent
 
-The agent - its process, the six file operations and their path confinement, the launch operation and the route that asks
+The agent - its process, the seven file operations and their path confinement, the launch operation and the route that asks
 it, the installed-game scan and the discovery wire - is documented in `llm-wiki/webui-agent.md`, beside this page: the
 agent has grown past what one page can carry, and the sections below are the server, the pages and their settings.
 
@@ -644,20 +644,20 @@ no bare token reaches the document.
 
 Slices 1A, 1B, 1C, 1D, 2 and 3 exist: Home and the settings pages as real editors over the runtime's schema, the Games
 page with Add game, the overlay preview painted beside the rows from values a user has edited but not applied, the Face
-camera pane, the Library page with its grid, its lightbox, its audio switcher, its three actions and its serve paths, and
+camera pane, the Library page with its grid, its lightbox, its audio switcher, its four actions and its serve paths, and
 the Benchmarks page with its report library, comparison and charts.
 `llm-wiki/webui-run-2026-12-06-handoff.md` records how the run landed and what is still owed.
 
-The agent installs twelve ops and every one answers: the six file operations, `launch`, the two discovery ops,
-`probe_media`, `media_segment` and `thumbnail`, and every one of them has a route: the Library page asks all twelve
-through its own six addresses.
+The agent installs thirteen ops and every one answers: the seven file operations, `launch`, the two discovery ops,
+`probe_media`, `media_segment` and `thumbnail`, and every one of them has a route: the Library page asks all thirteen
+through its own seven addresses.
 
 `media_segment`'s field 4 carries the choice of audio - one track by its ordinal, or a CPU mix of every track - and
 `probe_media`'s reply lists the tracks a page can offer (`llm-wiki/webui-agent.md`, "The media segment operation"), so the
-Library lightbox draws a switcher instead of a sentence. Still not written: the one action the plan names that no op
-performs - handing a file to the person's own player, which the page answers with "Show in folder" because the agent has
-no `ShellExecute` op. Two Games rows are missing (the listing's generation-restart branch and four add refusals), and the
-hotkey capture is pinned by its route rows and its row source rather than by a browser step.
+Library lightbox draws a switcher instead of a sentence. The action the plan named that no op performed - handing a file
+to the person's own player - is `open_external` and its route now, so "Open in your player" is a real press beside "Show
+in folder" and not a substitute for it. Two Games rows are missing (the listing's generation-restart branch and four add
+refusals), and the hotkey capture is pinned by its route rows and its row source rather than by a browser step.
 
 The browser suite drives Chromium over CDP against the fixture server in `unit_tests.exe`, so a failing step fails the
 gate; inside a nested sandbox the browser aborts before its DevTools port appears, and the build's self-test registration

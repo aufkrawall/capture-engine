@@ -6,18 +6,22 @@
 //
 // The wire is frontend/webui/webui_library_api.h's: `GET api/v1/library` lists the recordings, the replays and the
 // screenshots, `GET api/v1/library/info` is one file's probed facts, `GET api/v1/library/image` is one picture's bytes,
-// and `POST .../rename`, `.../recycle` and `.../reveal` are the three actions a tile offers. The player is
+// and `POST .../rename`, `.../recycle`, `.../reveal` and `.../open` are the four actions a tile offers. The player is
 // js/player.js: a native MP4/MOV comes from `api/v1/library/media` (a bounded Range answer), and a container the browser
 // cannot demux - Matroska is the runtime's default - comes from `api/v1/library/segment` as fragmented-MP4 pieces over
 // Media Source Extensions.
 //
-// Two things this page states rather than fakes, because this build cannot do them:
+// The lightbox's markup is js/library_dialog.js; this module is the page that drives it, because one file cannot hold
+// both and stay under the line ceiling.
 //
-//   - what a screenshot shows. A capture is one SDR PNG, and an HDR source yields the 4:4:4 AVIF beside it under one name
-//     seed; the page shows the PNG and offers the AVIF as the second variant of that one capture. A capture the runtime
-//     published as AVIF alone is its own file.
-//   - handing a recording to the person's own player, which is "Show in folder": no op opens a document with its shell
-//     association, so the page names the action it has rather than one it does not.
+// Handing a recording to the person at the desk is two actions, and the page keeps them apart: "Open in your player"
+// asks the agent's `open_external` for the program Windows associates with the file, and "Show in folder" asks `reveal`
+// for an Explorer window with it selected. A screenshot has no player - it is on screen already - so the first is
+// offered for the recordings and the replays alone.
+//
+// One thing this page states rather than fakes, because this build cannot do it: what a screenshot shows. A capture is
+// one SDR PNG, and an HDR source yields the 4:4:4 AVIF beside it under one name seed; the page shows the PNG and offers
+// the AVIF as the second variant of that one capture. A capture the runtime published as AVIF alone is its own file.
 //
 // The audio of a recording is not on that list: `probe_media` reports one record per audio track and `media_segment`
 // takes the track's ordinal, so the lightbox offers the mix of every track and each track by name, and re-opens the walk
@@ -39,7 +43,8 @@
         image: 'api/v1/library/image',
         rename: 'api/v1/library/rename',
         recycle: 'api/v1/library/recycle',
-        reveal: 'api/v1/library/reveal'
+        reveal: 'api/v1/library/reveal',
+        open: 'api/v1/library/open'
     });
     // The two serve paths the lightbox plays through (webui_media_api.h) and the picture route a tile asks for.
     const MEDIA_ROUTE = 'api/v1/library/media?path=';
@@ -63,9 +68,9 @@
     const MIXED_LABEL = 'The mixed track';
     const TRACK_LABEL = 'Track ';
     const NO_TRACK_CHOICE =
-        'This browser plays the file as it stands, so it cannot choose an audio track. Show it in your folder to open ' +
-        'it with your own player.';
-    const NO_PLAYER = 'This browser cannot play that file. Show it in your folder and open it with your own player.';
+        'This browser plays the file as it stands, so it cannot choose an audio track. Open it in your player to ' +
+        'choose one there.';
+    const NO_PLAYER = 'This browser cannot play that file. Open it in your player instead.';
 
     function toast(message, kind) {
         if (ce.shell && typeof ce.shell.toast === 'function') ce.shell.toast(message, kind || 'info');
@@ -260,89 +265,6 @@
 
     // The lightbox --------------------------------------------------------------------------------------------
 
-    function buildDialog(actions) {
-        const title = dom.el('h2', { class: 'library__title' });
-        const kind = dom.el('span', { class: 'badge' });
-        const stage = dom.el('div', { class: 'library__stage' });
-        const sentence = dom.el('p', { class: 'library__sentence' });
-        // The audio switcher: a label and one <select> of the tracks the probe reported. It is hidden until the probe
-        // answers with more than one track, because a control that cannot change anything is a lie with a handle on it.
-        const trackSelect = dom.el('select', { class: 'library__track-select', attrs: { 'aria-label': 'Audio track' } });
-        const tracks = dom.el('div', { class: 'library__tracks', hidden: true }, [
-            dom.el('label', { class: 'library__track-label', text: 'Audio' }),
-            trackSelect
-        ]);
-        const facts = dom.el('dl', { class: 'library__facts' });
-        const input = dom.el('input', { class: 'library__input', attrs: { type: 'text', 'aria-label': 'New name' } });
-        const save = dom.el('button', { class: 'button', attrs: { type: 'submit' }, text: 'Save' });
-        const cancel = dom.el('button', { class: 'button button--quiet', attrs: { type: 'button' }, text: 'Cancel' });
-        const rename = dom.el('form', { class: 'library__rename', hidden: true }, [input, save, cancel]);
-        const renameButton = dom.el('button', { class: 'button', attrs: { type: 'button' }, text: 'Rename' });
-        const revealButton = dom.el('button', { class: 'button', attrs: { type: 'button' }, text: 'Show in folder' });
-        const recycleButton = dom.el('button', {
-            class: 'button button--quiet',
-            attrs: { type: 'button' },
-            text: 'Move to Recycle Bin'
-        });
-        const saveCopy = dom.el('a', {
-            class: 'button button--quiet',
-            attrs: { download: '', href: '#', hidden: true },
-            text: 'Save a copy'
-        });
-        const closeButton = dom.el('button', {
-            class: 'button button--quiet',
-            attrs: { type: 'button' },
-            text: 'Close'
-        });
-        const root = dom.el('dialog', { class: 'library__dialog' }, [
-            dom.el('header', { class: 'library__dialog-head' }, [title, kind]),
-            stage,
-            sentence,
-            facts,
-            tracks,
-            rename,
-            dom.el('footer', { class: 'library__actions' },
-                [renameButton, revealButton, recycleButton, saveCopy, closeButton])
-        ]);
-        closeButton.addEventListener('click', function () {
-            root.close();
-        });
-        cancel.addEventListener('click', function () {
-            rename.hidden = true;
-        });
-        rename.addEventListener('submit', function (event) {
-            event.preventDefault();
-            actions.rename(input.value, sentence, save);
-        });
-        renameButton.addEventListener('click', function () {
-            rename.hidden = !rename.hidden;
-            if (!rename.hidden) input.focus();
-        });
-        revealButton.addEventListener('click', function () {
-            actions.reveal(revealButton, sentence);
-        });
-        recycleButton.addEventListener('click', function () {
-            actions.recycle(recycleButton, sentence);
-        });
-        return {
-            root: root,
-            title: title,
-            kind: kind,
-            stage: stage,
-            sentence: sentence,
-            tracks: tracks,
-            trackSelect: trackSelect,
-            facts: facts,
-            input: input,
-            rename: rename,
-            renameButton: renameButton,
-            revealButton: revealButton,
-            recycleButton: recycleButton,
-            saveCopy: saveCopy,
-            footer: root.querySelector('.library__actions')
-        };
-    }
-
     // One fact row, returned as the two nodes a <dl> takes.
     function factRow(term, value) {
         return [dom.el('dt', { text: term }), dom.el('dd', { text: value })];
@@ -364,7 +286,7 @@
         let openDurationMs = null;
 
         const grid = buildGrid();
-        const dialog = buildDialog({
+        const dialog = ce.library.dialog.build({
             rename: function (value, sentence, button) {
                 if (openItem === null || busy) return;
                 const next = typeof value === 'string' ? value.trim() : '';
@@ -405,6 +327,21 @@
                             return;
                         }
                         toast('Shown in Explorer.');
+                    });
+            },
+            open: function (button, sentence) {
+                if (openItem === null || busy) return;
+                busy = true;
+                button.disabled = true;
+                ce.api.send('POST', ROUTES.open, { folder: pick(openItem, 'kind'), name: pick(openItem, 'name') })
+                    .then(function (result) {
+                        busy = false;
+                        button.disabled = false;
+                        if (!result.ok) {
+                            sentence.textContent = result.message;
+                            return;
+                        }
+                        toast('Opened in your player.');
                     });
             },
             recycle: function (button, sentence) {
@@ -587,6 +524,7 @@
             dialog.recycleButton.hidden = false;
             dialog.renameButton.hidden = false;
             dialog.revealButton.hidden = false;
+            dialog.openButton.hidden = isPicture(item);
             dialog.saveCopy.hidden = true;
             // The previous picture's HDR toggle belongs to that picture, so it goes with it.
             const toggles = dialog.footer.querySelectorAll('.library__pair');
@@ -771,10 +709,11 @@
         };
     }
 
-    ce.library = {
-        mount: mount,
-        // The switcher's model, exported because it is a pure function of the probe's answer: the node harness pins the
-        // entries and their labels without a browser, and the page itself uses the same function.
-        audioChoices: audioChoices
-    };
+    // The lightbox module installed its factory here first (js/library_dialog.js loads before this file), so the page
+    // adds its own two members to that object instead of replacing it.
+    ce.library = ce.library || {};
+    ce.library.mount = mount;
+    // The switcher's model, exported because it is a pure function of the probe's answer: the node harness pins the
+    // entries and their labels without a browser, and the page itself uses the same function.
+    ce.library.audioChoices = audioChoices;
 }(window.ce = window.ce || {}));

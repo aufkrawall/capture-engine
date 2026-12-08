@@ -26,13 +26,14 @@ namespace {
 using namespace library_api;
 using namespace library_detail;
 
-// The six paths as the router hands them over: relative to the session prefix and without the leading '/'.
+// The seven paths as the router hands them over: relative to the session prefix and without the leading '/'.
 constexpr std::string_view kListRoute = kListPath.substr(1);
 constexpr std::string_view kInfoRoute = kInfoPath.substr(1);
 constexpr std::string_view kImageRoute = kImagePath.substr(1);
 constexpr std::string_view kRenameRoute = kRenamePath.substr(1);
 constexpr std::string_view kRecycleRoute = kRecyclePath.substr(1);
 constexpr std::string_view kRevealRoute = kRevealPath.substr(1);
+constexpr std::string_view kOpenRoute = kOpenPath.substr(1);
 
 void WriteJson(HttpResponse& out, const JsonWriter& writer) {
     // The caller owns `status`: an error document keeps the status it was written for.
@@ -365,7 +366,7 @@ bool WebUiLibraryRoutes::Handle(const HttpRequest& request, std::string_view pat
             HandleImage(request, out);
         return true;
     }
-    if (path != kRenameRoute && path != kRecycleRoute && path != kRevealRoute)
+    if (path != kRenameRoute && path != kRecycleRoute && path != kRevealRoute && path != kOpenRoute)
         return false;
     if (request.method != "POST") {
         WriteFailure(out, 405, "method_not_allowed", "This address only accepts POST.");
@@ -375,8 +376,10 @@ bool WebUiLibraryRoutes::Handle(const HttpRequest& request, std::string_view pat
         HandleRename(request, out);
     else if (path == kRecycleRoute)
         HandleRecycle(request, out);
-    else
+    else if (path == kRevealRoute)
         HandleReveal(request, out);
+    else
+        HandleOpen(request, out);
     return true;
 }
 

@@ -3,8 +3,8 @@
 #pragma once
 
 // The Library page's own routes (webui_library_api.h, the web UI plan section 13 slice 2 item 5): the listing of the
-// three folders the settings name, one file's probed facts, one picture's bytes, and the three mutations a tile offers
-// - rename, recycle and reveal.
+// three folders the settings name, one file's probed facts, one picture's bytes, and the four mutations a tile offers
+// - rename, recycle, reveal and open.
 //
 // The route owns the envelope and nothing else: which status each of the agent's answers maps to, the router's uniform
 // {"error":"<code>","message":"<sentence>"} document, the folder word a mutation resolves, the name rules of
@@ -12,7 +12,7 @@
 // the settings' and this file's; how a file is opened, probed, moved or recycled is the agent's, so this file never
 // calls CreateFileW on a path a query named and never moves a file itself (invariant 3).
 //
-// CSRF is not decided here: the reads are admitted by the session cookie, and the three mutations are POSTs, so the
+// CSRF is not decided here: the reads are admitted by the session cookie, and the four mutations are POSTs, so the
 // server's request gate already asked for the session's CSRF header before this code ran.
 
 #include <cstdint>
@@ -37,11 +37,12 @@ private:
     void HandleList(HttpResponse& out);
     void HandleInfo(const HttpRequest& request, HttpResponse& out);
     void HandleImage(const HttpRequest& request, HttpResponse& out);
-    // The three mutations (webui_library_actions.cpp): the body they read, the path they join and the answer each agent
+    // The four mutations (webui_library_actions.cpp): the body they read, the path they join and the answer each agent
     // op's status becomes.
     void HandleRename(const HttpRequest& request, HttpResponse& out);
     void HandleRecycle(const HttpRequest& request, HttpResponse& out);
     void HandleReveal(const HttpRequest& request, HttpResponse& out);
+    void HandleOpen(const HttpRequest& request, HttpResponse& out);
 
     // Every request gets its own id, so the reply this route reads is the answer to the request it sent.
     uint32_t NextRequestId() {

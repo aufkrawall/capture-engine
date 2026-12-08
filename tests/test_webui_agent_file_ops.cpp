@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 aufkrawall
-// The six file operations of the desktop-user agent (llm-wiki/webui.md, slice 1C item 4) over a temporary folder tree
-// the test owns. The three steps that need the shell - recycle, reveal and the folder picker - are injected, so every
-// row here tests the decision the op takes: which canonical path it hands to the shell, and whether it refuses
-// without calling it at all.
+// The seven file operations of the desktop-user agent (llm-wiki/webui.md, slice 1C item 4) over a temporary folder tree
+// the test owns. The four steps that need the shell - recycle, reveal, open_external and the folder picker - are
+// injected, so every row here tests the decision the op takes: which canonical path it hands to the shell, and whether
+// it refuses without calling it at all.
 #include "frontend/agent/agent_file_ops.h"
 
 #include <gtest/gtest.h>
@@ -20,6 +20,7 @@
 namespace {
 
 using ce::frontend::agent::AgentFileOps;
+using ce::frontend::agent::AgentFileOpsDefaults;
 using ce::frontend::agent::AgentFileOpsOptions;
 using ce::frontend::agent::AgentFrame;
 using ce::frontend::agent::AgentOp;
@@ -153,6 +154,13 @@ protected:
             why = reveal_why;
             return false;
         };
+        options.open_external = [this](const std::wstring& path, std::string& why) {
+            open_calls.push_back(path);
+            if (open_result)
+                return true;
+            why = open_why;
+            return false;
+        };
         options.pick_folder = [this](const std::wstring& start, std::wstring& chosen, std::string& why) {
             pick_starts.push_back(start);
             if (!pick_result) {
@@ -174,13 +182,16 @@ protected:
     AgentRoots roots_;
     std::vector<std::wstring> recycle_calls;
     std::vector<std::wstring> reveal_calls;
+    std::vector<std::wstring> open_calls;
     std::vector<std::wstring> pick_starts;
     std::vector<std::string> log_lines;
     bool recycle_result = true;
     bool reveal_result = true;
+    bool open_result = true;
     bool pick_result = true;
     std::string recycle_why = "the recycle bin is not available";
     std::string reveal_why = "Explorer is not running";
+    std::string open_why = "Windows could not open the file (shell error 31).";
     std::string pick_why = "the folder picker could not be created";
     std::wstring picked;
 };
@@ -401,6 +412,56 @@ TEST_F(AgentFileOpsTest, RevealHandsTheCanonicalPathToExplorer) {
     EXPECT_EQ(reveal_calls.size(), 2u);  // the refused path never reached Explorer
 }
 
+TEST_F(AgentFileOpsTest, OpenExternalHandsTheCanonicalPathToTheShellAssociation) {
+    const auto ops = MakeOps();
+    const AgentFrame reply = ops->OpenExternal(Request(AgentOp::OpenExternal, {}, {Wire(out_ / "sub" / "inner.txt")}));
+    ExpectOk(reply);
+    ASSERT_TRUE(reply.fields.empty());
+    ASSERT_EQ(reply.strings.size(), 1u);
+    // The answer is the path the shell was handed, not the text that arrived on the wire.
+    EXPECT_EQ(reply.strings[0], ExpectedWire(L"sub\\inner.txt"));
+    ASSERT_EQ(open_calls.size(), 1u);
+    EXPECT_EQ(open_calls[0], canonical_out_ + L"\\sub\\inner.txt");
+}
+
+TEST_F(AgentFileOpsTest, OpenExternalRefusesWithoutReachingTheShell) {
+    const auto ops = MakeOps();
+    // A path the roots do not hold is the admission's answer and never the shell's: nothing outside the folders the
+    // settings name is opened, and a missing file inside them is refused the same way before the call.
+    ExpectRefused(ops->OpenExternal(Request(AgentOp::OpenExternal, {}, {Wire(outside_ / "secret.txt")})), "not inside");
+    ExpectRefused(ops->OpenExternal(Request(AgentOp::OpenExternal, {}, {Wire(out_ / "missing.txt")})),
+                  "could not be opened");
+    ExpectRefused(ops->OpenExternal(Request(AgentOp::OpenExternal, {}, {Wire(out_ / "note.txt.")})), "ending in a dot");
+    EXPECT_TRUE(open_calls.empty());
+    // The shape: no path at all is this op's own sentence, and a request missing its string is refused before
+    // admission.
+    ExpectRefused(ops->OpenExternal(Request(AgentOp::OpenExternal, {}, {})), "did not carry the path");
+}
+
+TEST_F(AgentFileOpsTest, OpenExternalReportsTheShellsRefusalInItsOwnWords) {
+    const auto ops = MakeOps();
+    open_result = false;
+    const AgentFrame reply = ops->OpenExternal(Request(AgentOp::OpenExternal, {}, {Wire(out_ / "note.txt")}));
+    ExpectRefused(reply, open_why);
+    // The sentence is the shell's, with its code, and the path is not in it.
+    EXPECT_NE(reply.strings[0].find("shell error 31"), std::string::npos) << reply.strings[0];
+    EXPECT_TRUE(reply.strings[0].find("note.txt") == std::string::npos) << reply.strings[0];
+    EXPECT_EQ(open_calls.size(), 1u);
+}
+
+TEST_F(AgentFileOpsTest, TheProductsSeamNamesTheShellsOwnErrorCode) {
+    // The product's own step, without a double: ShellExecuteW on a path that does not exist refuses before it can start
+    // anything, so the shell's code in the sentence is pinned without opening a window on the machine running the
+    // tests.
+    const auto options = AgentFileOpsDefaults(roots_);
+    ASSERT_TRUE(static_cast<bool>(options.open_external));
+    std::string why;
+    EXPECT_FALSE(options.open_external((base_ / "gone.txt").wstring(), why));
+    EXPECT_NE(why.find("shell error"), std::string::npos) << why;
+    // The sentence names the shell's code and never the path it was handed.
+    EXPECT_TRUE(why.find("gone.txt") == std::string::npos) << why;
+}
+
 TEST_F(AgentFileOpsTest, PickFolderRefusesAnUnadmittedStartWithoutOpeningThePicker) {
     const auto ops = MakeOps();
     ExpectRefused(ops->PickFolder(Request(AgentOp::PickFolder, {0}, {Wire(outside_)})), "not inside");
@@ -446,7 +507,7 @@ TEST_F(AgentFileOpsTest, InstallWiresEveryOpAndLeavesTheOthersPending) {
     AgentService service;
     ops->Install(service);
     for (const AgentOp op : {AgentOp::OpenForRead, AgentOp::ListFolder, AgentOp::Rename, AgentOp::Recycle,
-                             AgentOp::Reveal, AgentOp::PickFolder})
+                             AgentOp::Reveal, AgentOp::OpenExternal, AgentOp::PickFolder})
         EXPECT_TRUE(service.implemented(op)) << AgentOpName(static_cast<uint16_t>(op));
     EXPECT_FALSE(service.implemented(AgentOp::Launch));
     const AgentFrame pending = service.Handle(Request(AgentOp::Launch, {0}, {Wire(out_ / "note.txt")}));

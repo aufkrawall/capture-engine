@@ -83,13 +83,16 @@ size ratchets, and clang-tidy at 157 with nothing above its baseline.
 FLAC/AAC/Opus copied and ALAC/PCM encoded - so the page's track switcher is real and the sentences that said the
 choice was missing are gone from every page.
 
+"Open in the default player" is now its own op: `open_external` (row 13) hands one admitted path to `ShellExecuteW`
+with the "open" verb as the desk user, `POST api/v1/library/open` is its route, and the lightbox's "Open in your
+player" is a real press beside "Show in folder" rather than a substitute for it.
+
 What is still open is smaller than a page, and each item is a deliberate decision rather than an omission:
 
-- **"Open in the default player"** is served by `reveal` today: no op hands a document to its shell association as the
-  desk user, and inventing one is a protocol row of its own.
 - **The hotkey capture's browser step**, lost when the e2e file conflicted during the port; and **the Library page's
-  three actions** are pinned in C++ rather than driven from the browser, because the fixture's press counter is shared
-  by every step in its class and a row that passes only in isolation is worse than no row.
+  reveal, rename and recycle** are pinned in C++ rather than driven from the browser, because the fixture's press
+  counter is shared by every step in its class and a row that passes only in isolation is worse than no row. (The page's
+  fourth action, "Open in your player", is driven from the browser: one press at the end of the Library row.)
 - **Two Games rows**: the generation-restart branch in the listing, and four add refusals (413 body, over-long path,
   a non-writable value, a negative revision).
 - **`frontend/webui/webui_runtime_facade_capi.cpp` is 878 lines**, recorded in `tools/file_size_baseline.json` - the

@@ -5,7 +5,8 @@
 // The desktop-user agent's wire protocol (llm-wiki/webui.md, slice 1C, invariant 3).
 //
 // The tray process may run elevated, so every user-path action the page can ask for - reading a file, listing a
-// folder, renaming, recycling, revealing, picking a folder, launching, thumbnails, media parsing, game discovery -
+// folder, renaming, recycling, revealing, opening a file with its shell association, picking a folder, launching,
+// thumbnails, media parsing, game discovery -
 // has to run in a second process holding the desktop user's own token. That process is this executable started
 // with --ce-webui-agent, and this file is the only description of what the two processes say to each other.
 //
@@ -57,6 +58,10 @@ enum class AgentOp : uint16_t {
     // picked. Appended rather than folded into discover_games, because its answer is a single executable and its
     // question carries no page.
     FindGameExecutable = 12,
+    // Opening one file with the program Windows associates with it, as the desktop user: the action a double-click in
+    // Explorer performs, and the one thing reveal is not. Appended, because reveal's three readers each already mean
+    // "show it in a folder" by it and a flag on that row would be a second meaning for one op code.
+    OpenExternal = 13,
 };
 
 // The outcome a reply carries. NotImplementedInThisBuild is the documented answer for every op this build does not

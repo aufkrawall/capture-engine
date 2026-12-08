@@ -324,9 +324,9 @@ to rows by `Section.key`.
   op, fixed fields, UTF-8 strings with bounds. Fuzzed (`tests/fuzz/fuzz_webui_agent_protocol.cpp`).
 - **Ops.** `open_for_read` (agent opens as the user, tray `DuplicateHandle`s it out of the agent: no
   bytes through the pipe, access checked as the user), `list_folder`, `rename`, `recycle`
-  (`IFileOperation`), `reveal`, `pick_folder` (`IFileOpenDialog`), `launch` (URI via `ShellExecuteExW`,
-  exe via `CreateProcessW`), `thumbnail`, `probe_media`, `media_segment`, `discover_games`,
-  `find_game_executable`.
+  (`IFileOperation`), `reveal`, `open_external` (`ShellExecuteW`, the "open" verb), `pick_folder`
+  (`IFileOpenDialog`), `launch` (URI via `ShellExecuteExW`, exe via `CreateProcessW`), `thumbnail`,
+  `probe_media`, `media_segment`, `discover_games`, `find_game_executable`.
 - **Path confinement.** Media and benchmark ids are opaque; the agent opens the target, resolves it with
   `GetFinalPathNameByHandleW`, rejects reparse points, and requires the result under one of the
   resolved roots from `ce_settings_get_resolved_paths`.
@@ -499,8 +499,8 @@ Closing gate.
 2. C API 6.5 + `ce_runtime_get_recent_targets` + tests.
 3. Agent skeleton: `frontend/agent/` main, protocol, pipe (§8), start routes, job, parent watch,
    dispatch in `main_entry.cpp`, `FakeAgent`, `fuzz_webui_agent_protocol` + tests.
-4. Agent file ops (`open_for_read`, `list_folder`, `rename`, `recycle`, `reveal`, `pick_folder`) + path
-   confinement tests (reparse point, `..`, other root).
+4. Agent file ops (`open_for_read`, `list_folder`, `rename`, `recycle`, `reveal`, `open_external`,
+   `pick_folder`) + path confinement tests (reparse point, `..`, other root).
 5. `launch=` profile key (loader, schema, layout) + agent `launch` + server launch route (§1 Game launch) + tests.
 6. Discovery parsers: `vdf`, Epic `.item` JSON (reuse `webui_json`), XML subset (EA `installerdata.xml`,
    `MicrosoftGame.config`, `AppxManifest.xml`), Battle.net `product.db` (bounded protobuf wire reader);
@@ -541,7 +541,8 @@ Closing gate.
 4. Agent `thumbnail` (`IShellItemImageFactory`, FFmpeg keyframe fallback; cache in the user's
    `%LOCALAPPDATA%\CaptureEngine\webui_cache\thumbs`, LRU 256 MiB).
 5. Library page: grid, filters, HDR AVIF + SDR PNG pairs, lightbox, track switcher, rename, recycle,
-   show in folder, open externally. E2E with fixture media. Wiki. Closing gate.
+   show in folder, open externally (the `open_external` op, `ShellExecuteW` with the "open" verb). E2E with
+   fixture media. Wiki. Closing gate.
 
 ### Slice 3: Benchmarks
 1. `hook/metrics/benchmark_html_report.cpp`: add `<script type="application/json" id="ce-benchmark-meta">`

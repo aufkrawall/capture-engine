@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 aufkrawall
-// The Library page's three mutations of webui_library_api.h (see webui_library_routes.h for what the module owns):
-// rename, recycle and reveal. The listing, the probe and the picture read live in webui_library_routes.cpp.
+// The Library page's four mutations of webui_library_api.h (see webui_library_routes.h for what the module owns):
+// rename, recycle, reveal and open. The listing, the probe and the picture read live in webui_library_routes.cpp.
 //
-// None of the three touches a file itself. Each one validates a name (webui_library_internal.h), joins it to the folder
+// None of the four touches a file itself. Each one validates a name (webui_library_internal.h), joins it to the folder
 // the settings name, and asks the desktop-user agent to do the work as the person at the desk - so an elevated tray
-// moves, recycles and shows files it could not touch with its own token (invariant 3), and a request that arrives with
-// a path instead of a folder and a name is refused before any folder is joined.
+// moves, recycles, shows and opens files it could not touch with its own token (invariant 3), and a request that
+// arrives with a path instead of a folder and a name is refused before any folder is joined.
+//
+// `reveal` and `open` stay two answers because they are two things: an Explorer window with the file selected, and the
+// file handed to the program the desk user's machine associates with it. Neither is the other's fallback.
 #include "frontend/webui/webui_library_api.h"
 #include "frontend/webui/webui_library_routes.h"
 
@@ -196,6 +199,31 @@ void WebUiLibraryRoutes::HandleRecycle(const HttpRequest& request, HttpResponse&
     writer.Unsigned(static_cast<uint64_t>(reply.fields[0]));
     writer.EndObject();
     WriteJson(out, writer);
+}
+
+void WebUiLibraryRoutes::HandleOpen(const HttpRequest& request, HttpResponse& out) {
+    ItemRequest item;
+    if (!ReadItemRequest(runtime_, request, /*with_target=*/false, item, out))
+        return;
+    agent::AgentLink* link = runtime_.Agent();
+    if (link == nullptr) {
+        WebUiRouter::WriteError(out, 503, kNoAgentCode,
+                                "The desktop-user agent is not running, so nothing could be opened.");
+        return;
+    }
+    agent::AgentFrame open = agent::MakeAgentRequest(agent::AgentOp::OpenExternal, NextRequestId());
+    open.strings.push_back(item.path);
+    const agent::AgentFrame reply = link->Call(open);
+    if (!Answered(reply, 409, kOpenRefusedCode, "The file could not be opened in the program Windows uses for it.",
+                  out))
+        return;
+    // The op's reply is the canonical path the shell was handed; the page is told the name it asked about, because that
+    // is the one fact it can already show.
+    if (!reply.fields.empty() || reply.strings.size() != 1) {
+        WriteUnreadable(out);
+        return;
+    }
+    WriteName(out, item.name);
 }
 
 void WebUiLibraryRoutes::HandleReveal(const HttpRequest& request, HttpResponse& out) {

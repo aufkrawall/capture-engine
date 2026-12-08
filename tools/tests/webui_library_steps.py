@@ -6,8 +6,8 @@ the repository's 800-line ceiling without losing a step.
 
 What it pins: the three folders the settings name as one grid with the facts of each file, the filter row that
 narrows it, the lightbox over a picture and over a recording, the capture pair a screenshot carries, the probe's own
-facts, the audio switcher and the request its choice becomes, and the three actions a tile offers - each of them
-reaching the fixture's scripted agent rather than a page that only looked like it acted.
+facts, the audio switcher and the request its choice becomes, and the action that hands a recording to the person's own
+player - reaching the fixture's scripted agent rather than a page that only looked like it acted.
 """
 
 from __future__ import annotations
@@ -62,10 +62,11 @@ class LibraryPageSteps:
             "the lightbox showing " + repr(name))
 
     def library_report(self) -> "list[str]":
-        """The fixture's `library` answer as words: the command, then the five numbers."""
+        """The fixture's `library` answer as words: the command, then the six numbers (the presses, the player's
+        segments and its last audio selection, the opens last)."""
         words = self.send("library").split()
         self.assertEqual(words[0:2], ["OK", "library"], words)
-        self.assertEqual(len(words), 7, words)
+        self.assertEqual(len(words), 8, words)
         return words
 
     def library_wait_for_audio(self, audio: str) -> "list[str]":
@@ -209,9 +210,23 @@ class LibraryPageSteps:
                          "a chosen track is only carried by a segment, so the walk is the fragmented path")
         self.page.screenshot("8g_library_video_track")
 
-        # The three actions are not driven here. Reveal, rename and recycle each need the fixture's own press counter
-        # to be at a known value, and that counter is shared by every step in this class: driving them from the browser
-        # made this row depend on the order the suite runs in. They are pinned end to end in C++ instead -
+        # The fourth action, and the one the page used to answer with "Show in folder": "Open in your player" is the
+        # agent's `open_external`, so this press has to reach the fixture's counter as an open and must not be counted
+        # as a reveal. Appended to the report's words, so the counts above keep their positions.
+        pressed = self.library_report()
+        self.library_click("Open in your player")
+
+        def opened() -> "list[str] | None":
+            words = self.library_report()
+            return words if int(words[7]) > int(pressed[7]) else None
+
+        reached = wait_until(opened, STEP_TIMEOUT_S, "an open_external request")
+        self.assertGreater(int(reached[7]), int(pressed[7]), "the press reached the agent")
+        self.assertEqual(reached[2], pressed[2], "an open is its own op, not a reveal")
+
+        # Reveal, rename and recycle are not driven here. Each needs the fixture's own press counter to be at a known
+        # value, and that counter is shared by every step in this class: driving them from the browser made this row
+        # depend on the order the suite runs in. They are pinned end to end in C++ instead -
         # tests/test_webui_library_actions.cpp walks each one through the router, the name rules, the agent's answer and
         # its own sentence - and the page's wiring of them (the two-press recycle, the rename field keeping the
         # extension, the toast) is exercised by that suite's fixture, not by a browser. Recorded as a gap in
