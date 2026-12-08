@@ -198,6 +198,8 @@ function page(options) {
     };
     sandbox.window = sandbox;
     const context = vm.createContext(sandbox);
+    vm.runInContext(fs.readFileSync(path.join(ASSETS, 'js/store_documents.js'), 'utf8'), context,
+                    { filename: 'store_documents.js' });
     vm.runInContext(fs.readFileSync(path.join(ASSETS, 'js/store.js'), 'utf8'), context, { filename: 'store.js' });
     context.ce.api = {
         send: function (method, route, body) {

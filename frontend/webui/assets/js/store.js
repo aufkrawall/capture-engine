@@ -2,7 +2,7 @@
 // Copyright (c) 2026 aufkrawall
 
 // The settings editor's state: the layout document, the runtime's schema, the stored snapshot, the draft, and the
-// apply that turns the draft into settings.
+// apply that turns the draft into settings. Reading the three documents into indexes is js/store_documents.js's.
 //
 // The wire shapes are the ones frontend/webui/webui_settings_api.h fixes, and every key is the settings file's spelling
 // ("Overlay.position"). The layout says where a key appears and under which widget, the schema says what it means
@@ -84,9 +84,8 @@
         });
     }
 
-    function folded(key) {
-        return typeof key === 'string' ? key.toLowerCase() : '';
-    }
+    const documents = ce.storeDocuments;
+    const folded = documents.folded;
 
     function hasOwn(object, key) {
         return Object.prototype.hasOwnProperty.call(object, key);
@@ -100,68 +99,12 @@
 
     // Layout ------------------------------------------------------------------------------------------------
 
-    // The server validates the same document before it is packed, so this is a safety net rather than the rule: a
-    // malformed entry is dropped instead of taking the page down with it.
+    // The parse is js/store_documents.js's; the store keeps the answer and the index of placed rows.
     function parseLayout(document) {
-        if (!document || !Array.isArray(document.pages)) return null;
-        const pages = [];
-        // The row of any key the pages place, so a card that is not itself a row (the backup card) can name a setting
-        // with the words the rest of the page uses.
-        const placed = new Map();
-        document.pages.forEach(function (rawPage) {
-            if (!rawPage || typeof rawPage.id !== 'string' || !Array.isArray(rawPage.tabs)) return;
-            const tabs = [];
-            rawPage.tabs.forEach(function (rawTab) {
-                if (!rawTab || typeof rawTab.id !== 'string' || !Array.isArray(rawTab.cards)) return;
-                const cards = [];
-                rawTab.cards.forEach(function (rawCard) {
-                    if (!rawCard || typeof rawCard.id !== 'string') return;
-                    const rows = [];
-                    (Array.isArray(rawCard.rows) ? rawCard.rows : []).forEach(function (rawRow) {
-                        if (!rawRow || typeof rawRow.key !== 'string' || typeof rawRow.label !== 'string') return;
-                        if (WIDGETS.indexOf(rawRow.widget) < 0) return;
-                        const row = {
-                            key: rawRow.key,
-                            expert: rawRow.tier === 'expert',
-                            widget: rawRow.widget,
-                            label: rawRow.label,
-                            help: typeof rawRow.help === 'string' ? rawRow.help : '',
-                            unit: typeof rawRow.unit === 'string' ? rawRow.unit : '',
-                            value_labels: rawRow.value_labels && typeof rawRow.value_labels === 'object'
-                                ? rawRow.value_labels
-                                : {}
-                        };
-                        rows.push(row);
-                        placed.set(folded(row.key), row);
-                    });
-                    cards.push({
-                        id: rawCard.id,
-                        title: typeof rawCard.title === 'string' ? rawCard.title : '',
-                        source: typeof rawCard.source === 'string' ? rawCard.source : '',
-                        rows: rows
-                    });
-                });
-                tabs.push({
-                    id: rawTab.id,
-                    label: typeof rawTab.label === 'string' ? rawTab.label : rawTab.id,
-                    cards: cards
-                });
-            });
-            pages.push({
-                id: rawPage.id,
-                label: typeof rawPage.label === 'string' ? rawPage.label : rawPage.id,
-                icon: typeof rawPage.icon === 'string' ? rawPage.icon : 'settings',
-                tabs: tabs
-            });
-        });
-        const hidden = [];
-        (Array.isArray(document.hidden) ? document.hidden : []).forEach(function (entry) {
-            if (entry && typeof entry.key === 'string') {
-                hidden.push({ key: entry.key, reason: typeof entry.reason === 'string' ? entry.reason : '' });
-            }
-        });
-        rowIndex = placed;
-        return { pages: pages, hidden: hidden };
+        const parsed = documents.parseLayout(document, WIDGETS);
+        if (!parsed) return null;
+        rowIndex = parsed.rows;
+        return parsed.layout;
     }
 
     // The row the pages place a key under, or null for a key no page shows.
@@ -178,24 +121,9 @@
     // Schema ------------------------------------------------------------------------------------------------
 
     function indexSchema(document) {
-        schema = new Map();
-        schemaSpelling = new Map();
-        const entries = document && Array.isArray(document.schema) ? document.schema : [];
-        entries.forEach(function (entry) {
-            if (!entry || typeof entry.section !== 'string' || typeof entry.key !== 'string') return;
-            const key = entry.section === '' ? entry.key : entry.section + '.' + entry.key;
-            schema.set(folded(key), {
-                key: key,
-                type: typeof entry.type === 'string' ? entry.type : 'string',
-                default: typeof entry.default === 'string' ? entry.default : '',
-                min: typeof entry.min === 'string' ? entry.min : '',
-                max: typeof entry.max === 'string' ? entry.max : '',
-                values: Array.isArray(entry.values) ? entry.values : [],
-                flags: Array.isArray(entry.flags) ? entry.flags : [],
-                depends_on: entry.depends_on && typeof entry.depends_on.key === 'string' ? entry.depends_on : null
-            });
-            schemaSpelling.set(folded(key), key);
-        });
+        const indexed = documents.indexSchema(document);
+        schema = indexed.entries;
+        schemaSpelling = indexed.spelling;
         schemaLoaded = schema.size !== 0;
     }
 
@@ -224,41 +152,11 @@
     // Snapshot ----------------------------------------------------------------------------------------------
 
     function indexSnapshot(document) {
-        snapshot = document && typeof document === 'object' ? document : null;
-        effectiveIndex = new Map();
-        storedIndex = new Map();
-        if (!snapshot) return;
-        const values = snapshot.values && typeof snapshot.values === 'object' ? snapshot.values : {};
-        Object.keys(values).forEach(function (key) {
-            if (typeof values[key] === 'string') storedIndex.set(GLOBAL_SCOPE + '\u0000' + folded(key), values[key]);
-        });
-        const profiles = Array.isArray(snapshot.profiles) ? snapshot.profiles : [];
-        profiles.forEach(function (profile) {
-            if (!profile || typeof profile.name !== 'string' || !profile.overrides) return;
-            Object.keys(profile.overrides).forEach(function (key) {
-                if (typeof profile.overrides[key] === 'string') {
-                    storedIndex.set(folded(profile.name) + '\u0000' + folded(key), profile.overrides[key]);
-                }
-            });
-        });
-        const effective = snapshot.effective && typeof snapshot.effective === 'object' ? snapshot.effective : {};
-        Object.keys(effective).forEach(function (name) {
-            const rows = new Map();
-            const scopeRows = effective[name];
-            if (scopeRows && typeof scopeRows === 'object') {
-                Object.keys(scopeRows).forEach(function (key) {
-                    const reading = scopeRows[key];
-                    if (reading && typeof reading.value === 'string') {
-                        rows.set(folded(key), {
-                            value: reading.value,
-                            origin: typeof reading.origin === 'string' ? reading.origin : 'default'
-                        });
-                    }
-                });
-            }
-            effectiveIndex.set(folded(name), rows);
-        });
-        if (typeof snapshot.revision === 'number') revision = snapshot.revision;
+        const indexed = documents.indexSnapshot(document, GLOBAL_SCOPE);
+        snapshot = indexed.snapshot;
+        storedIndex = indexed.stored;
+        effectiveIndex = indexed.effective;
+        if (indexed.revision !== null) revision = indexed.revision;
     }
 
     function storedValue(key) {
