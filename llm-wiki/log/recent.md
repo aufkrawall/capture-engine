@@ -1,5 +1,16 @@
 # llm-wiki Log
 
+### 2026-12-09 - Web UI plan section 10 complete: audio routing matrix, Games find tabs, Backup and logs
+
+- Commits `c1105eb3..f3fccc70`: split `store.js`/`rows.js`/`settings.css` below 750; numbered audio addresses kept in
+  their own section (`ini_names::SplitSettingAddress`; the draft used to rebuild `[SystemAudio.1]` as `1.track`);
+  `AppConfig::audioRoutes` published as the snapshot's `audio`; the routing matrix; `list_windows` + recent targets on
+  the Games page; settings-file/log viewers through the agent (settings file admitted read-only via `--file=`) and the
+  server-redacted diagnostic summary; `boot.js` now hands the `hotkey` event to the armed row (capture never finished).
+- Evidence: the new browser step 8l failed before the `boot.js` fix and passed after; 25 browser steps pass.
+- Details: `webui.md` ("Audio routing, the Games find tabs and Backup and logs"), `webui-agent.md` (`list_windows`,
+  read-only file admission).
+
 ### 2026-12-08 - Web UI completion pass: schema 500 fix, branding, worker pool, UX/devices/URIs, replay estimator, Home recent captures, facade split
 
 - Landed nine focused commits (`81488109..48a5ee45`):

@@ -53,8 +53,12 @@ nonce, the client process or its image did not check out - and it ends the sessi
 exit code 4 instead of being answered.
 
 Ops: `hello` (the handshake), then `open_for_read`, `list_folder`, `rename`, `recycle`, `reveal`,
-`open_external`, `pick_folder`, `launch`, `thumbnail`, `probe_media`, `media_segment`, `discover_games` and
-`find_game_executable`; the seven file operations have bodies (`agent_file_ops.cpp`), `launch` has one
+`open_external`, `pick_folder`, `launch`, `thumbnail`, `probe_media`, `media_segment`, `discover_games`,
+`find_game_executable` and `list_windows` (row 14, `agent_windows.{h,cpp}`: the programs with a window on the desktop
+for the Games page's "Running now", one record "pid|safety|marker|executable|title" per process, largest window first,
+at most 16, with the anti-cheat marker of the program's folder and up to three parents - the walk stops before a drive
+root or a shared known folder such as Program Files, because Easy Anti-Cheat's own service sits in
+`Program Files (x86)\EasyAntiCheat_EOS`); the seven file operations have bodies (`agent_file_ops.cpp`), `launch` has one
 (`agent_launch.cpp`), `discover_games` and `find_game_executable` have theirs in `agent_discovery_ops.cpp`,
 `media_segment` has one (`agent_media_segment.cpp` + `agent_segment_build.cpp` + `agent_segment_audio.cpp`, "The media
 segment operation" below), `thumbnail` has one in `agent_thumbnail*.cpp` (the section at the end of this page), and
@@ -162,6 +166,11 @@ The rules, and why each is where it is:
   `CommandLineToArgvW` with any run of trailing backslashes doubled, because one backslash before the closing quote
   would escape it and turn a whole drive - `D:\` - into `D:` plus a stray quote that the agent drops. A folder the
   settings leave empty is no root, and with no root every request is refused with `no_roots`.
+- One file is admitted beside the roots, for reading only: the settings file, passed as `--file=` (2026-12-09, the
+  Settings page's read-only viewer). `AgentRoots::AddFile` canonicalizes it like a root; `AdmitAbsolute` lets only a
+  `File`-kind open (read access) land on it, so `rename`, `recycle`, `reveal` and `open_external` refuse it, and its
+  folder - possibly the install folder - never becomes a root (`ResolveAgentRoots` still excludes `config_path`).
+  `tests/test_webui_diagnostics.cpp` (`AnAdmittedFileIsReadableAndNothingElseIs`) pins both halves.
 
 `open_for_read` is where the desk user's token shows: the agent opens the file and answers with the *value* of its
 handle in its own process (field 0), never with bytes and never with a name the tray would have to reopen, and the

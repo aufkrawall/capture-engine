@@ -607,6 +607,40 @@ its `+4.0` change, a chart per run, the mode switch and the original-file link. 
 no bare token reaches the document.
 
 
+## Audio routing, the Games find tabs and Backup and logs (2026-12-09)
+
+The last three user-visible rows of the plan's section 10:
+
+- **Audio -> Sources and tracks** opens with the routing matrix (`js/audio_routing.js` draws, `js/audio_routing_model.js`
+  decides; card source `audio_routing`, a view of the two main track rows, which have no other home). Rows come from the
+  snapshot's `audio` list - the loader's own resolved routing (`common/config/config_audio_routes.h`,
+  `AppConfig::audioRoutes`: every source section, state `recorded|disabled|superseded|no_target`, tracks after the
+  loader's defaults N+10/N+20/profile position) - with the editor's draft layered over it, so the page never re-derives a
+  default. Global edits every device and `[AppAudio.N]`; a profile's scope edits only its own `audio_enabled` /
+  `audio_track`. A source keeps at least one track (switch it off instead). Adding the first `[SystemAudio.N]` writes the
+  main output's switch, because the loader drops a main source without an explicit `enabled` once a numbered output
+  exists (`superseded`, offered back as "Keep recording it"). The warning is the template's: a game's own audio and
+  system audio on one track is heard twice. Root fix underneath: global addresses split at the first dot, so a numbered
+  member was rebuilt as `[SystemAudio] 1.track`; `ini_names::SplitSettingAddress` keeps `<family>.<digits>` together.
+- **Games -> Find a game** has Installed / Recently detected / Running now tabs (`js/games_sources.js`), all filling the
+  one Add game form. `GET api/v1/games/recent` is `RuntimeFacade::RecentTargets` (`ce_runtime_get_recent_targets`, image
+  name only - an add then writes no `launch` line); `GET api/v1/games/running` is the agent's `list_windows`
+  (`webui-agent.md`), read on tab open or Refresh only.
+- **Settings -> Backup and logs** gained three page-built cards (`js/diagnostics.js`: `settings_text`, `session_logs`,
+  `redacted_summary`) over `webui_diagnostics_api.h`. The settings file and the logs are read through the agent
+  (`webui_agent_reads.h`: paged `list_folder`, tail of an `open_for_read` handle; never a tray `CreateFileW`); the file
+  viewer masks schema-secret values until "Show secret values", and every value while the schema is unknown. The summary
+  is built and redacted in C++ (`webui_diagnostics_summary.cpp`): secrets `<hidden>` (all values without a schema), and
+  the profile folder, user name and computer name replaced in the whole text (names under three characters are left).
+- Found by the new browser step: `js/boot.js` stored the runtime's `hotkey` event but never passed it to
+  `js/hotkey_capture.js`, so an armed row never received its chord. Fixed 2026-12-09.
+
+Tests: `test_capi_settings_introspect` (resolved routing), `test_webui_ini_names` + `test_webui_settings_routes`
+(numbered split), `test_webui_games_sources` (both routes, the agent op, marker walk, bare-name add),
+`test_webui_diagnostics` (routes over a temp tree, redaction, read-only admission), `test_webui_settings_layout` (the
+new cards), Node harnesses in `tools/tests/webui_routing_harness.py`, and browser steps 8i-8l in
+`tools/tests/webui_settings_steps.py` (matrix, find tabs, redacted summary, hotkey capture).
+
 ## State of the plan (2026-12-08)
 
 Slices 1A, 1B, 1C, 1D, 2 and 3 are implemented: Home (with estimated recording time left and a Recent captures strip),
@@ -626,8 +660,14 @@ The browser suite drives Chromium over CDP against the fixture server in `unit_t
 playback (`test_8h`), so a failing step fails the gate; inside a nested sandbox the build's self-test registration sets
 `CE_WEBUI_BROWSER_NO_SANDBOX=1` when `RR_SANDBOXED=1`.
 
-Not built on purpose: gzip in the bundle, HTTP keep-alive, a build step that regenerates the bundle, and the
-`FILE_SIZE_*` ratchet for assets.
+Since 2026-12-09 also built: the audio routing matrix, the Games page's Recently detected and Running now tabs, and the
+Backup and logs tab's settings-file viewer, log viewer and redacted diagnostic summary (section above). With them every
+row of the plan's section 10 exists. Hand-checks only the user can run remain: elevated vs non-elevated wake, an elevated
+Steam URI and exe launch, hotkey capture while a game has focus, and a physical camera preview.
+
+Not built on purpose: gzip in the bundle (loopback, ~680 KB), HTTP keep-alive, a build step that regenerates the bundle
+(`test_webui_assets.py` fails the gate on a stale one instead), and the `FILE_SIZE_*` ratchet for assets (the same test
+enforces the 800-line ceiling on every asset).
 
 
 ## Slice 1A against the plan (audit 2026-12-04)
