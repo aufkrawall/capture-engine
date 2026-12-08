@@ -13,7 +13,10 @@
 //                agent re-muxed. It is the path for a Matroska recording (the runtime's default container, which no
 //                browser demuxes) and for an MP4 whose codec the browser cannot decode on its own. The player appends
 //                the init segment once and then walks the file in short pieces, keeping a bounded buffer ahead of the
-//                playhead, so a two-hour recording is watched in the pieces it needs rather than held in memory.
+//                playhead, so a two-hour recording is watched in the pieces it needs rather than held in memory. The
+//                SourceBuffer is opened for the codecs the init segment's own sample entries name (fragmentTypeOf), so
+//                an HEVC or AV1 picture and its AAC, Opus or FLAC sound reach a buffer that accepts them; every piece
+//                carries the recording's own times, so a seek is a new walk from the target and nothing else.
 //
 // A file neither path can play is answered with a sentence, not with a dead <video>: `decide()` says `none`, and the
 // page offers "Show in folder", which is the one way this build hands a file to the person's own player (reveal in
@@ -73,6 +76,202 @@
             // A type string an implementation refuses is an answer, not a failure of the page.
             return false;
         }
+    }
+
+    // The SourceBuffer type of one init segment, read from the init segment itself: the sample entry of every track in
+    // its movie box, spelled as RFC 6381 codec strings. The agent copies the picture as it stands, so a recording may be
+    // H.264, HEVC or AV1, and its sound AAC, Opus or FLAC; a SourceBuffer opened for another set of codecs refuses the
+    // init segment, so the type is the file's own rather than a guess. Answers '' for bytes that hold no track this
+    // reader can name, which the player words as a codec this browser cannot decode.
+    function hex2(value) {
+        return (value & 0xff).toString(16).padStart(2, '0');
+    }
+
+    function readBoxes(bytes, start, end) {
+        const boxes = [];
+        let at = start;
+        while (at + 8 <= end) {
+            let size = ((bytes[at] << 24) >>> 0) + (bytes[at + 1] << 16) + (bytes[at + 2] << 8) + bytes[at + 3];
+            const type = String.fromCharCode(bytes[at + 4], bytes[at + 5], bytes[at + 6], bytes[at + 7]);
+            let header = 8;
+            if (size === 1) {
+                if (at + 16 > end) break;
+                // A 64-bit size: an init segment is far below 4 GiB, so the high word must be 0.
+                if (bytes[at + 8] || bytes[at + 9] || bytes[at + 10] || bytes[at + 11]) break;
+                size = ((bytes[at + 12] << 24) >>> 0) + (bytes[at + 13] << 16) + (bytes[at + 14] << 8) + bytes[at + 15];
+                header = 16;
+            } else if (size === 0) {
+                size = end - at;
+            }
+            if (size < header || at + size > end) break;
+            boxes.push({ type: type, start: at + header, end: at + size });
+            at += size;
+        }
+        return boxes;
+    }
+
+    function childOf(bytes, box, type, skip) {
+        const found = readBoxes(bytes, box.start + (skip || 0), box.end).filter(function (child) {
+            return child.type === type;
+        });
+        return found.length > 0 ? found[0] : null;
+    }
+
+    function hevcCodec(type, c) {
+        // ISO/IEC 14496-15 annex E: profile space, profile, the compatibility flags bit-reversed, tier and level, then
+        // the constraint bytes with the trailing zero ones left off.
+        const space = ['', 'A', 'B', 'C'][c[1] >> 6];
+        let flags = ((c[2] << 24) >>> 0) + (c[3] << 16) + (c[4] << 8) + c[5];
+        let reversed = 0;
+        for (let bit = 0; bit < 32; bit += 1) {
+            reversed = ((reversed << 1) | (flags & 1)) >>> 0;
+            flags >>>= 1;
+        }
+        let text = type + '.' + space + (c[1] & 0x1f) + '.' + reversed.toString(16) + '.' + ((c[1] & 0x20) ? 'H' : 'L') +
+            c[12];
+        let last = 11;
+        while (last >= 6 && c[last] === 0) last -= 1;
+        for (let index = 6; index <= last; index += 1) text += '.' + hex2(c[index]);
+        return text;
+    }
+
+    function aacCodec(bytes, esds) {
+        // ES_Descriptor (3) > DecoderConfigDescriptor (4) > DecoderSpecificInfo (5): the object type and, for AAC, the
+        // audio object type of the AudioSpecificConfig. Every descriptor length is a 7-bit varint of up to four bytes.
+        let at = esds.start + 4;
+        const end = esds.end;
+        function descriptor(tag) {
+            if (at >= end || bytes[at] !== tag) return -1;
+            at += 1;
+            let length = 0;
+            for (let count = 0; count < 4 && at < end; count += 1) {
+                const byte = bytes[at];
+                at += 1;
+                length = (length << 7) | (byte & 0x7f);
+                if ((byte & 0x80) === 0) break;
+            }
+            return length;
+        }
+        if (descriptor(3) < 0) return 'mp4a.40.2';
+        const flags = bytes[at + 2];
+        at += 3;
+        if (flags & 0x80) at += 2;
+        if (flags & 0x40) at += 1 + bytes[at];
+        if (flags & 0x20) at += 2;
+        if (descriptor(4) < 0) return 'mp4a.40.2';
+        const objectType = bytes[at];
+        at += 13;
+        if (objectType !== 0x40) return 'mp4a.' + hex2(objectType);
+        if (descriptor(5) < 1) return 'mp4a.40.2';
+        let audioObject = bytes[at] >> 3;
+        if (audioObject === 31 && at + 1 < end) audioObject = 32 + (((bytes[at] & 7) << 3) | (bytes[at + 1] >> 5));
+        return 'mp4a.40.' + audioObject;
+    }
+
+    function codecOf(bytes, entry) {
+        // A visual sample entry's own fields are 78 bytes before its child boxes, an audio one's 28.
+        switch (entry.type) {
+            case 'avc1':
+            case 'avc3': {
+                const config = childOf(bytes, entry, 'avcC', 78);
+                if (!config || config.end - config.start < 4) return '';
+                const c = bytes.subarray(config.start, config.end);
+                return entry.type + '.' + hex2(c[1]) + hex2(c[2]) + hex2(c[3]);
+            }
+            case 'hvc1':
+            case 'hev1': {
+                const config = childOf(bytes, entry, 'hvcC', 78);
+                if (!config || config.end - config.start < 13) return '';
+                return hevcCodec(entry.type, bytes.subarray(config.start, config.end));
+            }
+            case 'av01': {
+                const config = childOf(bytes, entry, 'av1C', 78);
+                if (!config || config.end - config.start < 3) return '';
+                const c = bytes.subarray(config.start, config.end);
+                const depth = (c[2] & 0x20) ? 12 : (c[2] & 0x40) ? 10 : 8;
+                return 'av01.' + (c[1] >> 5) + '.' + String(c[1] & 0x1f).padStart(2, '0') + ((c[2] & 0x80) ? 'H' : 'M') +
+                    '.' + String(depth).padStart(2, '0');
+            }
+            case 'mp4a': {
+                const esds = childOf(bytes, entry, 'esds', 28);
+                return esds ? aacCodec(bytes, esds) : 'mp4a.40.2';
+            }
+            case 'Opus':
+                return 'opus';
+            case 'fLaC':
+                return 'flac';
+            default:
+                return '';
+        }
+    }
+
+    function fragmentTypeOf(data) {
+        let bytes;
+        if (data instanceof Uint8Array) bytes = data;
+        else if (data && typeof data.byteLength === 'number') bytes = new Uint8Array(data);
+        else return '';
+        const moov = readBoxes(bytes, 0, bytes.length).filter(function (box) { return box.type === 'moov'; })[0];
+        if (!moov) return '';
+        const video = [];
+        const audio = [];
+        readBoxes(bytes, moov.start, moov.end).forEach(function (trak) {
+            if (trak.type !== 'trak') return;
+            const mdia = childOf(bytes, trak, 'mdia');
+            const hdlr = mdia && childOf(bytes, mdia, 'hdlr');
+            const minf = mdia && childOf(bytes, mdia, 'minf');
+            const stbl = minf && childOf(bytes, minf, 'stbl');
+            const stsd = stbl && childOf(bytes, stbl, 'stsd');
+            if (!hdlr || !stsd || hdlr.end - hdlr.start < 12) return;
+            const handler = String.fromCharCode(bytes[hdlr.start + 8], bytes[hdlr.start + 9], bytes[hdlr.start + 10],
+                                                bytes[hdlr.start + 11]);
+            // The full box's version and flags, then the entry count: the first entry is the track's codec.
+            const entry = readBoxes(bytes, stsd.start + 8, stsd.end)[0];
+            const codec = entry ? codecOf(bytes, entry) : '';
+            if (codec === '') return;
+            if (handler === 'vide') video.push(codec);
+            else if (handler === 'soun') audio.push(codec);
+        });
+        if (video.length + audio.length === 0) return '';
+        return (video.length > 0 ? 'video' : 'audio') + '/mp4; codecs="' + video.concat(audio).join(',') + '"';
+    }
+
+    // The buffer arithmetic, kept pure so the node harness pins it: a TimeRanges-like object (length, start(i), end(i))
+    // in seconds, which is what a SourceBuffer reports, against the playhead in seconds. Every answer is in milliseconds,
+    // the unit the walk and the segment route count in.
+    const RANGE_SLACK_S = 0.1;
+
+    // The buffered range the playhead is in, as [startMs, endMs], or null when the playhead is in a hole.
+    function rangeAt(buffered, seconds) {
+        if (!buffered || typeof buffered.length !== 'number') return null;
+        for (let index = 0; index < buffered.length; index += 1) {
+            const start = buffered.start(index);
+            const end = buffered.end(index);
+            if (seconds >= start - RANGE_SLACK_S && seconds < end) return [start * 1000, end * 1000];
+        }
+        return null;
+    }
+
+    // How far ahead of the playhead the buffer reaches without a hole: 0 when the playhead is in one.
+    function bufferedAheadMs(buffered, seconds) {
+        const range = rangeAt(buffered, seconds);
+        return range === null ? 0 : Math.max(0, range[1] - seconds * 1000);
+    }
+
+    // The part of the buffer far enough behind the playhead to give back, in seconds - what SourceBuffer.remove takes -
+    // or null when there is none.
+    function trimWindow(buffered, seconds, keepBehindMs) {
+        if (!buffered || buffered.length === 0) return null;
+        const start = buffered.start(0);
+        const cut = seconds - keepBehindMs / 1000;
+        return cut > start ? [start, cut] : null;
+    }
+
+    // What a seek to `targetMs` means for a walk whose next piece begins at `nextMs`: a target inside a buffered range
+    // continues from that range's end, a target in a hole restarts the walk there.
+    function seekPlan(buffered, targetMs, nextMs) {
+        const range = rangeAt(buffered, targetMs / 1000);
+        if (range !== null) return { restart: range[1] < nextMs - 1 || range[1] > nextMs + 1, nextMs: range[1] };
+        return { restart: true, nextMs: Math.max(0, targetMs) };
     }
 
     // What this browser can do with one file. `mode` is "native" (the media route plays it), "mse" (the segment route
@@ -137,10 +336,16 @@
         let objectUrl = '';
         const askedMs = Number(settings.startMs);
         let nextMs = Number.isFinite(askedMs) && askedMs > 0 ? askedMs : 0;
+        // Where the playhead goes once the first piece is in: the position a re-opened walk (a track change) resumes
+        // at. A <video> fed by Media Source starts at 0, so the walk alone would leave the picture there.
+        let resumeMs = nextMs;
         let pieceMs = PIECE_MS;
         let initDone = false;
         let busy = false;
         let failed = false;
+        // The walk's generation: a seek that moves the walk starts a new one, and a piece fetched for an older one is
+        // dropped rather than appended or counted, so a slow fetch cannot move nextMs back over the seek.
+        let walk = 0;
 
         function report(text) {
             if (typeof settings.onState === 'function') settings.onState(text);
@@ -158,21 +363,50 @@
             return Number.isFinite(duration) && duration > 0 ? duration * 1000 : 0;
         }
 
+        // SourceBuffer ranges are in seconds and this walk counts milliseconds; the helpers above own the conversion.
         function bufferedAhead() {
-            if (!buffer || buffer.buffered.length === 0) return 0;
-            return buffer.buffered.end(buffer.buffered.length - 1) - video.currentTime * 1000;
+            return buffer ? bufferedAheadMs(buffer.buffered, video.currentTime) : 0;
         }
 
         function trim() {
-            if (!buffer || buffer.buffered.length === 0 || video.currentTime * 1000 < KEEP_BEHIND_MS) return;
-            const start = buffer.buffered.start(0);
-            const cut = video.currentTime * 1000 - KEEP_BEHIND_MS;
-            if (cut > start && !buffer.updating) {
+            if (!buffer || buffer.updating) return Promise.resolve();
+            const span = trimWindow(buffer.buffered, video.currentTime, KEEP_BEHIND_MS);
+            if (span === null) return Promise.resolve();
+            return new Promise(function (resolve) {
+                const done = function () {
+                    buffer.removeEventListener('updateend', done);
+                    resolve();
+                };
                 try {
-                    buffer.remove(start, cut);
+                    buffer.addEventListener('updateend', done);
+                    buffer.remove(span[0], span[1]);
                 } catch (error) {
                     // A removal the implementation refuses only costs memory, never the picture.
+                    buffer.removeEventListener('updateend', done);
+                    resolve();
                 }
+            });
+        }
+
+        // The last piece is in: the source says so, which is what lets the element reach "ended" instead of waiting
+        // for media that does not exist. An append after a seek back re-opens the source on its own.
+        function finish() {
+            if (!source || source.readyState !== 'open' || !buffer || buffer.updating) return;
+            try {
+                source.endOfStream();
+            } catch (error) {
+                // A source that cannot end now ends with the next piece's walk.
+            }
+        }
+
+        function resume() {
+            if (resumeMs <= 0) return;
+            const target = resumeMs / 1000;
+            resumeMs = 0;
+            try {
+                video.currentTime = target;
+            } catch (error) {
+                // An element without metadata yet takes the position with the next piece.
             }
         }
 
@@ -230,22 +464,43 @@
             });
         }
 
+        // The init segment names the codecs the SourceBuffer is opened for, so it is fetched before the buffer exists.
+        async function openBuffer(duration) {
+            const head = Math.min(duration, Math.max(nextMs + pieceMs, nextMs + 1));
+            const init = await fetchSegment(nextMs, head, 0);
+            const type = fragmentTypeOf(init);
+            const supported = type !== '' && window.MediaSource && typeof window.MediaSource.isTypeSupported === 'function'
+                ? window.MediaSource.isTypeSupported(type) : false;
+            if (!supported) throw new Error('This browser cannot decode the codecs this recording holds.');
+            if (stopped || !source || source.readyState !== 'open') return false;
+            buffer = source.addSourceBuffer(type);
+            await append(init);
+            return true;
+        }
+
         async function pump() {
-            if (stopped || busy || failed || !buffer) return;
+            if (stopped || busy || failed || !source) return;
+            // The buffer is opened inside `sourceopen`'s turn or after it, never before: the source has to be attached.
+            if (!initDone && source.readyState !== 'open') return;
             const duration = mediaDuration();
-            if (duration <= 0 || nextMs >= duration) return;
-            if (bufferedAhead() >= AHEAD_MS) return;
+            if (duration <= 0) return;
+            if (nextMs >= duration) {
+                finish();
+                return;
+            }
+            if (initDone && bufferedAhead() >= AHEAD_MS) return;
             busy = true;
+            const generation = walk;
             try {
                 if (!initDone) {
-                    const head = Math.min(duration, Math.max(nextMs + pieceMs, nextMs + 1));
-                    await append(await fetchSegment(nextMs, head, 0));
+                    if (!(await openBuffer(duration))) return;
                     initDone = true;
                 }
-                while (!stopped && nextMs < duration && bufferedAhead() < AHEAD_MS) {
+                while (!stopped && generation === walk && nextMs < duration && bufferedAhead() < AHEAD_MS) {
                     const end = Math.min(duration, nextMs + pieceMs);
+                    let bytes;
                     try {
-                        await append(await fetchSegment(nextMs, end, 1));
+                        bytes = await fetchSegment(nextMs, end, 1);
                     } catch (error) {
                         // The agent refuses a piece over its own segment bound with the number in its sentence, and the
                         // answer it names is a finer split: halve the piece and ask for the same position again.
@@ -256,9 +511,14 @@
                         }
                         throw error;
                     }
+                    if (stopped || generation !== walk) break;
+                    await append(bytes);
+                    if (generation !== walk) break;
                     nextMs = end;
-                    trim();
+                    resume();
+                    await trim();
                 }
+                if (!stopped && generation === walk && nextMs >= duration) finish();
                 // The first pieces are in: from here the person's own play press starts the picture, because a page
                 // that pressed it would be autoplaying a recording nobody asked to hear.
             } catch (error) {
@@ -266,6 +526,8 @@
                                                                 : 'The recording could not be played in pieces.');
             } finally {
                 busy = false;
+                // A seek during this walk moved it: the new one starts as soon as this one let go.
+                if (!stopped && generation !== walk) pump();
             }
         }
 
@@ -278,14 +540,8 @@
             objectUrl = URL.createObjectURL(source);
             video.src = objectUrl;
             source.addEventListener('sourceopen', function () {
-                if (stopped)
+                if (stopped || initDone || busy)
                     return;
-                try {
-                    buffer = source.addSourceBuffer(choice.fragment);
-                } catch (error) {
-                    stop('This browser cannot decode the codecs this recording holds.');
-                    return;
-                }
                 pump();
             });
         }
@@ -320,15 +576,15 @@
         video.addEventListener('timeupdate', pump);
         video.addEventListener('progress', pump);
         video.addEventListener('seeking', function () {
-            if (transport !== 'mse' || stopped) return;
-            // A seek into a part this buffer does not hold restarts the append at the new position: the segments carry
-            // their own timestamps, and re-appending a range the buffer already holds is what a SourceBuffer refuses.
-            const target = Math.max(0, video.currentTime * 1000);
-            if (target >= nextMs - AHEAD_MS || target <= nextMs - KEEP_BEHIND_MS) {
-                nextMs = target;
-                initDone = false;
-                pump();
-            }
+            if (transport !== 'mse' || stopped || !initDone || !buffer) return;
+            // A seek inside a buffered range continues the walk from that range's end; one into a hole restarts it at
+            // the target. Either way a walk in flight is superseded rather than waited for, and the segments carry the
+            // recording's own times, so the init segment the buffer already holds stays valid.
+            const plan = seekPlan(buffer.buffered, Math.max(0, video.currentTime * 1000), nextMs);
+            if (!plan.restart) return;
+            walk += 1;
+            nextMs = plan.nextMs;
+            pump();
         });
 
         return {
@@ -383,6 +639,10 @@
         // Whether any fragmented type is supported at all, for a page that wants to say what this browser can do before a
         // file is opened: "mse" or "none" (there is no file to ask about yet, so the container question waits).
         fragmentsSupported: fragmentSupported,
+        fragmentTypeOf: fragmentTypeOf,
+        bufferedAheadMs: bufferedAheadMs,
+        trimWindow: trimWindow,
+        seekPlan: seekPlan,
         create: create
     };
 }(window.ce = window.ce || {}));
