@@ -943,6 +943,12 @@
                   "help": "Buffering comes back after a normal recording ends if it was on before."
                 }
               ]
+            },
+            {
+              "id": "replay-estimate",
+              "title": "Estimated buffer size",
+              "source": "replay_estimator",
+              "rows": []
             }
           ]
         },

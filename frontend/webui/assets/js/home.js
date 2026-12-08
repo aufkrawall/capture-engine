@@ -71,7 +71,45 @@
         ['benchmark', 'Benchmark']
     ];
 
+    const RECENT_LIMIT = 4;
+    const KIND_LABELS = Object.freeze({
+        recordings: 'Recording',
+        replays: 'Replay',
+        screenshots: 'Screenshot'
+    });
+
     // Helpers -----------------------------------------------------------------------------------------------
+
+    function formatTimeLeft(freeBytes, bitrateKbps) {
+        if (!Number.isFinite(freeBytes) || freeBytes <= 0) return fmt.DASH;
+        if (!Number.isFinite(bitrateKbps) || bitrateKbps <= 0) return fmt.DASH;
+        const seconds = Math.floor((freeBytes * 8) / (bitrateKbps * 1000));
+        if (!Number.isFinite(seconds) || seconds < 0) return fmt.DASH;
+        if (seconds < 60) return '< 1 min';
+        const totalMinutes = Math.floor(seconds / 60);
+        if (totalMinutes < 60) return totalMinutes + ' min';
+        const totalHours = Math.floor(totalMinutes / 60);
+        const minutes = totalMinutes % 60;
+        if (totalHours < 24) return minutes > 0 ? totalHours + 'h ' + minutes + 'm' : totalHours + 'h';
+        const days = Math.floor(totalHours / 24);
+        const hours = totalHours % 24;
+        if (days > 99) return '> 99d';
+        return hours > 0 ? days + 'd ' + hours + 'h' : days + 'd';
+    }
+
+    function captureTitle(name) {
+        if (typeof name !== 'string' || name === '') return fmt.DASH;
+        const cut = name.search(/_[0-9]{8}T[0-9]{9}Z_p[0-9]+_s[0-9]+/);
+        return cut <= 0 ? name : name.slice(0, cut);
+    }
+
+    function recentThumbUrl(item) {
+        const path = item && typeof item.path === 'string' ? item.path : '';
+        const version = item && typeof item.capturedMs === 'number' && Number.isFinite(item.capturedMs)
+            ? item.capturedMs : null;
+        return 'api/v1/library/thumbnail?path=' + encodeURIComponent(path) + '&width=320&height=180&mtime=' +
+            (version === null ? 0 : version) + (version === null ? '' : '&v=' + version);
+    }
 
     function pick(map, value) {
         if (typeof value !== 'string') return fmt.DASH;
@@ -130,6 +168,7 @@
         const size = stat('File size');
         const bitrate = stat('Bitrate');
         const free = stat('Output free space');
+        const timeLeft = stat('Time left');
         // Short enough for one line in a stat column: a two-line label pushed its value below the others.
         const frames = stat('Dropped / repeated');
 
@@ -173,7 +212,7 @@
         const body = dom.el('div', { class: 'card__body' }, [
             dom.el('div', { class: 'stats' }, [
                 state.root, recording.root, mode.root, elapsed.root, size.root, bitrate.root, free.root,
-                frames.root
+                timeLeft.root, frames.root
             ]),
             meterRow
         ]);
@@ -187,6 +226,7 @@
             size: size,
             bitrate: bitrate,
             free: free,
+            timeLeft: timeLeft,
             frames: frames,
             startStop: startStop,
             saveReplay: saveReplay,
@@ -215,6 +255,7 @@
         hero.bitrate.set(fmt.bitrate(recording.bitrateKbps));
         hero.frames.set(fmt.framePair(recording.droppedFrames, recording.repeatedFrames));
         hero.free.set(fmt.bytes(output.freeBytes));
+        hero.timeLeft.set(formatTimeLeft(output.freeBytes, recording.bitrateKbps));
 
         dom.show(hero.meterRow, recording.mode === 'replay_buffer');
         hero.fill.style.setProperty('--fill', (fill * 100).toFixed(1) + '%');
@@ -332,6 +373,73 @@
         };
     }
 
+    // Recent captures: up to four newest files from the library, each jumping to the Library page.
+
+    function buildRecent() {
+        const openLibrary = dom.el('button', {
+            class: 'button button--quiet',
+            attrs: { type: 'button' },
+            text: 'Open Library',
+            on: {
+                click: function () {
+                    window.location.hash = '#library';
+                }
+            }
+        });
+        const grid = dom.el('div', { class: 'recent__grid', hidden: true });
+        const empty = dom.el('p', { class: 'empty', text: 'No captures yet' });
+        const head = dom.el('header', { class: 'card__head' }, [
+            dom.el('h2', { class: 'card__title', text: 'Recent captures' }),
+            dom.el('div', { class: 'card__actions' }, [openLibrary])
+        ]);
+        return {
+            root: dom.el('article', { class: 'card' }, [head, dom.el('div', { class: 'card__body' }, [empty, grid])]),
+            grid: grid,
+            empty: empty
+        };
+    }
+
+    function renderRecent(card, items) {
+        const list = Array.isArray(items) ? items.slice(0, RECENT_LIMIT) : [];
+        dom.clear(card.grid);
+        dom.show(card.empty, list.length === 0);
+        dom.show(card.grid, list.length > 0);
+        list.forEach(function (item) {
+            if (!item || typeof item !== 'object') return;
+            const kind = typeof item.kind === 'string' && Object.prototype.hasOwnProperty.call(KIND_LABELS, item.kind)
+                ? KIND_LABELS[item.kind] : 'File';
+            const thumb = dom.el('span', { class: 'recent__thumb' }, [
+                ce.icons.create(item.kind === 'screenshots' ? 'library' : 'recording')
+            ]);
+            if (typeof item.path === 'string' && item.path !== '') {
+                const img = dom.el('img', {
+                    class: 'recent__image',
+                    attrs: { alt: '', src: recentThumbUrl(item), loading: 'lazy', decoding: 'async' }
+                });
+                img.addEventListener('error', function () {
+                    img.remove();
+                });
+                thumb.appendChild(img);
+            }
+            const facts = [kind, fmt.bytes(item.size)].filter(function (part) {
+                return part !== fmt.DASH;
+            }).join(' - ');
+            card.grid.appendChild(dom.el('button', {
+                class: 'recent__tile',
+                attrs: { type: 'button', title: typeof item.name === 'string' ? item.name : '' },
+                on: {
+                    click: function () {
+                        window.location.hash = '#library';
+                    }
+                }
+            }, [
+                thumb,
+                dom.el('span', { class: 'recent__name', text: captureTitle(item.name) }),
+                dom.el('span', { class: 'recent__meta', text: facts || kind })
+            ]));
+        });
+    }
+
     // Setup health: one row per payload entry, a green check or an amber dot.
 
     function buildHealth() {
@@ -375,11 +483,13 @@
         const hero = buildHero();
         const target = buildTarget();
         const launch = buildLaunch();
+        const recent = buildRecent();
         const health = buildHealth();
 
         const page = dom.el('div', { class: 'page' }, [
             hero.root,
             dom.el('div', { class: 'page__pair' }, [target.root, launch.root]),
+            recent.root,
             health.root
         ]);
         dom.append(host, [page]);
@@ -387,6 +497,7 @@
         let status = null;
         let busy = false;
         let launching = false;
+        let destroyed = false;
 
         function refresh() {
             renderHero(hero, status, busy);
@@ -394,8 +505,18 @@
             renderHealth(health, status);
         }
 
+        function loadRecent() {
+            if (!ce.api || typeof ce.api.send !== 'function') return;
+            ce.api.send('GET', 'api/v1/library').then(function (result) {
+                if (destroyed || !result.ok) return;
+                const items = result.data && Array.isArray(result.data.items) ? result.data.items : [];
+                renderRecent(recent, items);
+            });
+        }
+
         function load() {
             ce.api.status().then(function (result) {
+                if (destroyed) return;
                 if (result.ok) {
                     status = result.data || null;
                     refresh();
@@ -459,20 +580,36 @@
         // quarter second late. Re-reading the snapshot keeps every readout on one document instead of a half state.
         const offRecording = ce.api.on('recording', function () {
             load();
+            loadRecent();
+        });
+
+        const offReplay = ce.api.on('replay', function () {
+            loadRecent();
+        });
+
+        const offScreenshot = ce.api.on('screenshot', function () {
+            loadRecent();
         });
 
         // The event stream reconnects on its own; a fresh snapshot closes whatever it missed while it was down.
         const offConnection = ce.api.on('connection', function (state) {
-            if (state === 'live') load();
+            if (state === 'live') {
+                load();
+                loadRecent();
+            }
         });
 
         refresh();
         load();
+        loadRecent();
 
         return {
             destroy: function () {
+                destroyed = true;
                 offStatus();
                 offRecording();
+                offReplay();
+                offScreenshot();
                 offConnection();
                 dom.clear(page);
             }

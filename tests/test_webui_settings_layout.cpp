@@ -399,6 +399,33 @@ TEST_F(SettingsLayoutTest, TheFaceCameraTabCarriesTheCameraPreviewPane) {
     EXPECT_TRUE(ce::frontend::webui::IsPageSource("camera_preview"));
 }
 
+// The Recording page's Replay buffer tab carries the live footprint estimator card: it names no keys because it reads
+// the current settings draft from the store to compute an approximate size.
+TEST_F(SettingsLayoutTest, TheReplayTabCarriesTheReplayEstimatorCard) {
+    const LayoutPage* recording = nullptr;
+    for (const LayoutPage& page : layout_.pages()) {
+        if (page.id == "recording")
+            recording = &page;
+    }
+    ASSERT_NE(nullptr, recording) << "the Recording page is missing";
+    const LayoutTab* replay = nullptr;
+    for (const LayoutTab& tab : recording->tabs) {
+        if (tab.id == "replay")
+            replay = &tab;
+    }
+    ASSERT_NE(nullptr, replay) << "the Replay buffer tab is missing";
+    const LayoutCard* estimator = nullptr;
+    for (const LayoutCard& card : replay->cards) {
+        if (card.source == "replay_estimator")
+            estimator = &card;
+    }
+    ASSERT_NE(nullptr, estimator) << "the Replay buffer tab has no estimator card";
+    EXPECT_FALSE(estimator->title.empty());
+    EXPECT_TRUE(estimator->rows.empty()) << "the estimator names no keys";
+    EXPECT_FALSE(PageSourceNamesRows("replay_estimator"));
+    EXPECT_TRUE(ce::frontend::webui::IsPageSource("replay_estimator"));
+}
+
 // Every key the schema publishes is placed exactly once, or listed as hidden with a reason. A section family
 // ("Profile.*", "SystemAudio.*") names a set the loader expands, not a key: its base section carries the rows, and
 // the layout may not name a numbered instance at all (a key with two dots is refused by the loader).
@@ -679,11 +706,12 @@ TEST(SettingsWireContract, ThePageSpeaksThePathsTheHeaderDeclares) {
     ASSERT_FALSE(store.empty()) << "the editor's store is missing at " << kStorePath;
 
     const std::set<std::string> declared = NamedSettingsPaths(header, "Path = \"");
-    ASSERT_EQ(6u, declared.size()) << "the header declares six settings paths";
+    ASSERT_EQ(7u, declared.size()) << "the header declares seven settings paths";
 
-    // Six on both sides: the import preview is the backup card's, and every path the header declares is one the page
-    // asks for, so a route the editor no longer calls cannot keep looking like part of the contract.
+    // Seven on both sides: the import preview is the backup card's, pick_folder is the path row's Browse button, and
+    // every path the header declares is one the page asks for, so a route the editor no longer calls cannot keep
+    // looking like part of the contract.
     const std::set<std::string> spoken = NamedSettingsPaths(store, "api/v1/settings/");
-    ASSERT_EQ(6u, spoken.size()) << "the page speaks six settings paths";
+    ASSERT_EQ(7u, spoken.size()) << "the page speaks seven settings paths";
     EXPECT_EQ(declared, spoken) << "the page and the wire header disagree about the settings paths";
 }

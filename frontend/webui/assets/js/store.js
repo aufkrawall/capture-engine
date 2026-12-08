@@ -30,7 +30,8 @@
         draft: 'api/v1/settings/draft',
         apply: 'api/v1/settings/apply',
         importPreview: 'api/v1/settings/import_preview',
-        paths: 'api/v1/settings/paths'
+        paths: 'api/v1/settings/paths',
+        pickFolder: 'api/v1/settings/pick_folder'
     };
     const WIDGETS = ['segmented', 'toggle', 'select', 'number', 'text', 'path', 'hotkey', 'list', 'matrix', 'ladder'];
 
@@ -779,15 +780,11 @@
         diff: diff,
         diagnosticsFor: diagnosticsFor,
         looseDiagnostics: looseDiagnostics,
-        conflict: function () {
-            return conflict;
-        },
+        conflict: function () { return conflict; },
         apply: apply,
         keepMine: keepMine,
-        rejectConflict: function () {
-            conflict = null;
-            notify('conflict');
-        },
+        rejectConflict: function () { conflict = null; notify('conflict'); },
+        pickFolder: function (start) { return ce.api.send('POST', ROUTES.pickFolder, { start: start || '' }); },
         reload: reload,
         globalStored: globalStored,
         storedKeys: storedKeys,

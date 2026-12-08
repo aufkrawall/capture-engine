@@ -494,3 +494,79 @@
     font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
     font-size: 11px;
 }
+
+/* Replay buffer size estimator card. */
+
+.replay-estimate {
+    display: grid;
+    gap: var(--space-3);
+}
+
+.replay-estimate .card__hint {
+    padding: 0;
+}
+
+.replay-estimate__warn {
+    padding: var(--space-2) var(--space-3);
+    border: 1px solid var(--status-amber);
+    border-radius: var(--radius-sm);
+    background: var(--elevated);
+    color: var(--text);
+    font-size: var(--text-meta);
+}
+
+/* Home recent captures strip. */
+
+.recent__grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+    gap: var(--space-3);
+}
+
+.recent__tile {
+    display: grid;
+    gap: var(--space-2);
+    padding: var(--space-2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--elevated);
+    color: var(--text);
+    text-align: left;
+    transition: border-color var(--motion-fast) var(--ease-out);
+}
+
+.recent__tile:hover {
+    border-color: var(--accent-text);
+}
+
+.recent__thumb {
+    position: relative;
+    display: grid;
+    place-items: center;
+    aspect-ratio: 16 / 9;
+    overflow: hidden;
+    border-radius: var(--radius-sm);
+    background: var(--canvas);
+    color: var(--text-muted);
+}
+
+.recent__image {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.recent__name {
+    overflow: hidden;
+    font-size: var(--text-body);
+    font-weight: var(--weight-medium);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.recent__meta {
+    color: var(--text-muted);
+    font-size: var(--text-meta);
+}

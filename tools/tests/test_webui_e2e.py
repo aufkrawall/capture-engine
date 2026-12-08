@@ -1,26 +1,14 @@
 """The web UI in a real browser (the web UI plan, section 12 "Browser E2E", Slice 1A item 11).
 
-Drives a Chromium-family browser found on this machine (Chrome, Brave or Edge; CE_WEBUI_BROWSER overrides) in headless
-mode with a throwaway profile, over the DevTools protocol through `tools/tests/webui_cdp.py`, against the fixture server
-in unit_tests.exe (tests/test_webui_fixture_server.cpp: the real server, transport and committed bundle over a scripted
-runtime). Waits only on DOM state. With no browser or no unit_tests.exe the tests are skipped with the reason.
+Drives a Chromium-family browser (Chrome, Brave or Edge; CE_WEBUI_BROWSER overrides) headless with a throwaway profile
+over DevTools (`tools/tests/webui_cdp.py`) against `unit_tests.exe` (`tests/test_webui_fixture_server.cpp`). Waits only
+on DOM state; skips cleanly when no browser or `unit_tests.exe` is present.
 
-What it pins: the shell's geometry (top bar on top, footer at the bottom, content beside the sidebar, the page centred),
-a live event stream, unmeasured values shown as an em dash instead of zero, telemetry and a hooked game once the runtime
-reports them, Start/Stop recording through the API, a theme that survives a reload, a toast, a runtime screenshot event
-arriving as a toast of its own, the sidebar rail on a narrow window, the Overlay page's preview pane, the draft a reset
-overlay key sends the route (a schema default, or nothing), the command palette focusing a row inside a card a page
-module built, the first-run wizard (its four steps, the marker it writes through the settings, the two ways of
-closing it that write nothing or write it too, the draft a refused Done leaves empty, and the marker nobody could read,
-which opens nothing), the Games page (its two scripted games, their postures, Choose a folder filling the Add game form
-and the change
-set the add writes), the Library page (tools/tests/webui_library_steps.py: the three folders as one grid, its filter
-row, the lightbox over a picture and over a recording, the capture pair, and the three actions a tile offers), and the
-closed page after Capture Engine stops. Security behaviour is covered by the C++ tests.
-CE_WEBUI_E2E_SCREENSHOTS=<folder> saves a PNG at each step for a human look.
-CE_WEBUI_BROWSER_NO_SANDBOX=1 starts the browser without its own sandbox, which a nested sandbox needs:
-Chromium's GPU process is killed there and the browser aborts before its DevTools port appears.
-tools/python_tool_self_tests.py sets it when the child environment carries RR_SANDBOXED=1.
+Pins: shell geometry, live SSE stream, unmeasured em-dash readouts, telemetry/time-left/hooked game, Start/Stop
+recording, persistent theme, toast and screenshot action toasts, narrow-window rail, Overlay preview and reset draft,
+command palette focus, first-run wizard, Games scan/add, Benchmarks compare, Library grid/actions/real-segment player
+(`tools/tests/webui_library_steps.py`), and closed-session notice. Security behaviour is covered by C++ tests.
+CE_WEBUI_E2E_SCREENSHOTS=<folder> saves step PNGs; CE_WEBUI_BROWSER_NO_SANDBOX=1 disables nested-sandbox GPU abort.
 """
 
 from __future__ import annotations
@@ -240,7 +228,7 @@ class WebUiInTheBrowser(LibraryPageSteps, unittest.TestCase):
     def test_2_unmeasured_values_are_a_dash_not_zero(self) -> None:
         self.assertEqual(self.stat("State"), "Ready")
         self.assertEqual(self.stat("Recording"), "Idle")
-        for label in ("Elapsed", "File size", "Bitrate", "Output free space", "Dropped / repeated"):
+        for label in ("Elapsed", "File size", "Bitrate", "Output free space", "Time left", "Dropped / repeated"):
             self.assertEqual(self.stat(label), DASH, f"{label} shows a value nobody measured")
         self.assertTrue(self.page.evaluate("document.querySelector('.meter-row').hidden"),
                         "no replay meter without a replay buffer")
@@ -257,6 +245,7 @@ class WebUiInTheBrowser(LibraryPageSteps, unittest.TestCase):
                            "the hooked game")
         self.page.screenshot("3_telemetry_target")
         self.assertEqual(self.stat("File size"), "700 MB")
+        self.assertEqual(self.stat("Time left"), "23h 42m")
         self.assertIn("Direct3D 12", self.page.evaluate("document.querySelector('.rows').textContent"))
 
     def test_4_start_and_stop_recording(self) -> None:
@@ -409,9 +398,9 @@ class WebUiInTheBrowser(LibraryPageSteps, unittest.TestCase):
     def test_7d_a_reset_overlay_key_travels_as_its_default(self) -> None:
         self.page.evaluate("location.hash = '#overlay'")
         self.page.wait_for("Boolean(document.querySelector('.preview__canvas'))", "the preview pane")
-        # The pane's first answer is the saved settings: waiting for its pixels means one render is behind us, so the
-        # count the fixture reports below is the baseline the reset request has to move.
-        self.page.wait_for(f"Boolean({PREVIEW_PIXEL_JS})", "the first preview of the saved settings")
+        # The pane's first answer is the saved settings: waiting for its painted pixels (not the blank 960x540
+        # initial canvas) guarantees render #1 finished on the worker before we snapshot the render counter.
+        self.wait_for_preview_pixel(200, 40, 20)
         # The fixture stores Overlay.enabled=false and Overlay.show_fps=false and describes only the first of the two,
         # with the default "true". Both reset buttons are offered only because the snapshot stores both keys.
         ready = ("(() => { const a = document.querySelector('.setting[data-key=\"Overlay.enabled\"] .setting__reset');"

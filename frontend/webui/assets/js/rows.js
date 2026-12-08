@@ -457,10 +457,10 @@
             options.onChange(input.value);
         });
         browse.addEventListener('click', function () {
-            if (picking || !ce.api || typeof ce.api.send !== 'function') return;
+            if (picking || !ce.store || typeof ce.store.pickFolder !== 'function') return;
             picking = true;
             browse.disabled = true;
-            ce.api.send('POST', 'api/v1/settings/pick_folder', { start: input.value.trim() }).then(function (result) {
+            ce.store.pickFolder(input.value.trim()).then(function (result) {
                 picking = false;
                 browse.disabled = rowDisabled;
                 if (!result || !result.ok) {

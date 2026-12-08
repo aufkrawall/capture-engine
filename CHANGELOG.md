@@ -76,6 +76,7 @@ Changes since [v0.1.7162](https://github.com/aufkrawall/capture-engine/releases/
 
 ### Improved
 
+- **Replay buffer size estimator and Home page overview:** the Recording page's Replay buffer tab now estimates memory or disk footprint live from your clip length, bitrate, and audio settings (warning when the estimate exceeds a configured cap), and the Home page now displays estimated recording time remaining alongside a **Recent captures** strip with quick links to the Library.
 - **Live device pickers in Settings:** monitor, camera, system audio, and microphone settings now populate dropdown pickers from the runtime's detected devices (`GET /api/v1/devices`) and annotate unavailable encoders on the Recording page while keeping custom values editable.
 - **Game launcher URI support and profile deletion:** elevated Web UI launches now support allowlisted game-launcher URIs (`steam://`, `com.epicgames.launcher://`, `uplay://`, `ubisoft-connect://`, `battlenet://`, `origin://`, `xbox://`, `goggalaxy://`, `riotclient://`) opened as the desktop user while refusing unsafe schemes, and the Games page now offers an inline-confirmed **Remove** button to delete game profiles.
 - **Global command palette search and actionable capture toasts:** `Ctrl+K` now searches settings across all pages (including help text and INI keys) and jumps straight to the matching page, tab, and control; saved recording, replay, and screenshot toasts now offer **Open** and **Show in folder** action buttons.
