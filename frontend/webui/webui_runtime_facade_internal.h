@@ -23,6 +23,7 @@ SettingsApplyResult RemoveProfileCapi(ce_runtime_t* runtime, std::string_view na
 PreviewImage RenderOverlayPreviewCapi(ce_runtime_t* runtime, uint32_t sample, uint32_t width, uint32_t height,
                                       const std::vector<SettingEdit>& draft);
 std::vector<CameraEntry> EnumerateCamerasCapi();
+DeviceInventory EnumerateDevicesCapi();
 PreviewImage RenderCameraPreviewCapi(ce_runtime_t* runtime, std::string_view device, uint32_t width, uint32_t height);
 
 }  // namespace ce::frontend::webui::detail

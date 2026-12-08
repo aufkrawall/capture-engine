@@ -383,8 +383,67 @@ std::vector<CameraEntry> EnumerateCamerasCapi() {
     const size_t filled = count < rows.size() ? count : rows.size();
     cameras.reserve(filled);
     for (size_t index = 0; index < filled; ++index)
-        cameras.push_back(CameraEntry{std::string(rows[index].id), std::string(rows[index].name)});
+        cameras.push_back(CameraEntry{std::string(rows[index].id), std::string(rows[index].name),
+                                      rows[index].is_default != 0});
     return cameras;
+}
+
+DeviceInventory EnumerateDevicesCapi() {
+    DeviceInventory inv;
+    // Monitors
+    uint32_t count = 0;
+    if (ce_enumerate_monitors(nullptr, static_cast<uint32_t>(sizeof(ce_monitor_info_t)), 0, &count) == CE_OK &&
+        count > 0) {
+        std::vector<ce_monitor_info_t> rows(count);
+        if (ce_enumerate_monitors(rows.data(), static_cast<uint32_t>(sizeof(ce_monitor_info_t)), count, &count) ==
+            CE_OK) {
+            const size_t filled = count < rows.size() ? count : rows.size();
+            inv.monitors.reserve(filled);
+            for (size_t i = 0; i < filled; ++i) {
+                inv.monitors.push_back(MonitorEntry{std::string(rows[i].id), std::string(rows[i].name),
+                                                    rows[i].right - rows[i].left, rows[i].bottom - rows[i].top,
+                                                    rows[i].primary != 0});
+            }
+        }
+    }
+    // Audio endpoints
+    count = 0;
+    if (ce_enumerate_audio_endpoints(nullptr, static_cast<uint32_t>(sizeof(ce_audio_endpoint_info_t)), 0, &count) ==
+            CE_OK &&
+        count > 0) {
+        std::vector<ce_audio_endpoint_info_t> rows(count);
+        if (ce_enumerate_audio_endpoints(rows.data(), static_cast<uint32_t>(sizeof(ce_audio_endpoint_info_t)), count,
+                                         &count) == CE_OK) {
+            const size_t filled = count < rows.size() ? count : rows.size();
+            inv.audio.reserve(filled);
+            for (size_t i = 0; i < filled; ++i) {
+                inv.audio.push_back(AudioEndpointEntry{std::string(rows[i].id), std::string(rows[i].name),
+                                                       rows[i].kind == CE_AUDIO_ENDPOINT_CAPTURE,
+                                                       rows[i].is_default != 0});
+            }
+        }
+    }
+    // Cameras
+    inv.cameras = EnumerateCamerasCapi();
+    // Encoders
+    count = 0;
+    if (ce_enumerate_encoders(nullptr, static_cast<uint32_t>(sizeof(ce_encoder_info_t)), 0, &count) == CE_OK &&
+        count > 0) {
+        std::vector<ce_encoder_info_t> rows(count);
+        if (ce_enumerate_encoders(rows.data(), static_cast<uint32_t>(sizeof(ce_encoder_info_t)), count, &count) ==
+            CE_OK) {
+            const size_t filled = count < rows.size() ? count : rows.size();
+            inv.encoders.reserve(filled);
+            for (size_t i = 0; i < filled; ++i) {
+                const char* codec = rows[i].codec == CE_ENCODER_CODEC_HEVC  ? "hevc"
+                                    : rows[i].codec == CE_ENCODER_CODEC_AV1 ? "av1"
+                                                                            : "h264";
+                inv.encoders.push_back(EncoderEntry{std::string(rows[i].id), std::string(rows[i].name), codec,
+                                                    rows[i].hardware != 0, rows[i].available != 0});
+            }
+        }
+    }
+    return inv;
 }
 
 PreviewImage RenderCameraPreviewCapi(ce_runtime_t* runtime, std::string_view device, uint32_t width, uint32_t height) {

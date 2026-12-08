@@ -188,6 +188,76 @@ std::string WebUiRouter::BuildTargetJson(int64_t now_ms) const {
     return writer.complete() ? writer.str() : std::string("{\"target\":null}");
 }
 
+std::string WebUiRouter::BuildDevicesJson() const {
+    const DeviceInventory devices = runtime_.EnumerateDevices();
+    JsonWriter writer(4096);
+    writer.BeginObject();
+    writer.Key("monitors");
+    writer.BeginArray();
+    for (const MonitorEntry& mon : devices.monitors) {
+        writer.BeginObject();
+        writer.Key("id");
+        writer.String(mon.id);
+        writer.Key("name");
+        writer.String(mon.name);
+        writer.Key("width");
+        writer.Integer(mon.width);
+        writer.Key("height");
+        writer.Integer(mon.height);
+        writer.Key("primary");
+        writer.Bool(mon.primary);
+        writer.EndObject();
+    }
+    writer.EndArray();
+    writer.Key("audio");
+    writer.BeginArray();
+    for (const AudioEndpointEntry& ep : devices.audio) {
+        writer.BeginObject();
+        writer.Key("id");
+        writer.String(ep.id);
+        writer.Key("name");
+        writer.String(ep.name);
+        writer.Key("kind");
+        writer.String(ep.capture ? "capture" : "render");
+        writer.Key("isDefault");
+        writer.Bool(ep.is_default);
+        writer.EndObject();
+    }
+    writer.EndArray();
+    writer.Key("cameras");
+    writer.BeginArray();
+    for (const CameraEntry& cam : devices.cameras) {
+        writer.BeginObject();
+        writer.Key("id");
+        writer.String(cam.id);
+        writer.Key("name");
+        writer.String(cam.name);
+        writer.Key("isDefault");
+        writer.Bool(cam.is_default);
+        writer.EndObject();
+    }
+    writer.EndArray();
+    writer.Key("encoders");
+    writer.BeginArray();
+    for (const EncoderEntry& enc : devices.encoders) {
+        writer.BeginObject();
+        writer.Key("id");
+        writer.String(enc.id);
+        writer.Key("name");
+        writer.String(enc.name);
+        writer.Key("codec");
+        writer.String(enc.codec);
+        writer.Key("hardware");
+        writer.Bool(enc.hardware);
+        writer.Key("available");
+        writer.Bool(enc.available);
+        writer.EndObject();
+    }
+    writer.EndArray();
+    writer.EndObject();
+    return writer.complete() ? writer.str() : std::string("{\"monitors\":[],\"audio\":[],\"cameras\":[],\"encoders\":[]}");
+}
+
 void WebUiRouter::ServeAsset(std::string_view path, bool immutable, HttpResponse& out) const {
     const AssetEntry* entry = assets_.Find(path);
     if (!entry) {
@@ -269,6 +339,16 @@ RouteOutcome WebUiRouter::HandleApi(const HttpRequest& request, std::string_view
         out.status = 200;
         out.SetHeader("Content-Type", "application/json; charset=utf-8");
         out.body = BuildTargetJson(context.now_ms);
+        return RouteOutcome::Handled;
+    }
+    if (path == "api/v1/devices") {
+        if (!get) {
+            WriteError(out, 405, "method_not_allowed", "This address only answers GET.");
+            return RouteOutcome::Handled;
+        }
+        out.status = 200;
+        out.SetHeader("Content-Type", "application/json; charset=utf-8");
+        out.body = BuildDevicesJson();
         return RouteOutcome::Handled;
     }
     if (path == "api/v1/prefs")

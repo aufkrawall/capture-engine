@@ -279,8 +279,20 @@
         const labels = row.value_labels || {};
         const values = optionValues(row, options.entry);
         values.forEach(function (value) {
-            select.appendChild(dom.el('option', { attrs: { value: value }, text: labels[value] || value }));
+            let text = labels[value] || value;
+            if (row.key === 'Video.encoder' && ce.devices && typeof ce.devices.encoderLabel === 'function') {
+                text = ce.devices.encoderLabel(value, text);
+            }
+            select.appendChild(dom.el('option', { attrs: { value: value }, text: text }));
         });
+        if (ce.devices && typeof ce.devices.extraSelectOptions === 'function') {
+            ce.devices.extraSelectOptions(row.key).forEach(function (extra) {
+                if (values.indexOf(extra.value) < 0) {
+                    values.push(extra.value);
+                    select.appendChild(dom.el('option', { attrs: { value: extra.value }, text: extra.label }));
+                }
+            });
+        }
         select.addEventListener('change', function () {
             options.onChange(select.value);
         });
@@ -341,6 +353,38 @@
 
     function buildText(row, options) {
         const id = uniqueId('setting');
+        const picker = ce.devices && typeof ce.devices.pickerOptions === 'function'
+            ? ce.devices.pickerOptions(row.key)
+            : null;
+        if (picker && picker.length > 0) {
+            const select = dom.el('select', { class: 'select', attrs: { id: id } });
+            const known = [];
+            picker.forEach(function (item) {
+                if (known.indexOf(item.value) < 0) {
+                    known.push(item.value);
+                    select.appendChild(dom.el('option', { attrs: { value: item.value }, text: item.label }));
+                }
+            });
+            select.addEventListener('change', function () {
+                options.onChange(select.value);
+            });
+            return {
+                node: select,
+                id: id,
+                set: function (text, state) {
+                    const value = String(text);
+                    if (known.indexOf(value) < 0) {
+                        known.push(value);
+                        select.appendChild(dom.el('option', { attrs: { value: value }, text: value }));
+                    }
+                    select.value = value;
+                    select.disabled = state.disabled === true;
+                },
+                focus: function () {
+                    select.focus();
+                }
+            };
+        }
         const secret = isSecretRow(row, options.entry);
         const attrs = { type: secret ? 'password' : 'text', id: id, spellcheck: 'false' };
         if (secret) attrs.autocomplete = 'off';

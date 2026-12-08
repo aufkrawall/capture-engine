@@ -176,6 +176,37 @@ enum class PreviewRefusal {
 struct CameraEntry {
     std::string id;
     std::string name;
+    bool is_default = false;
+};
+
+struct MonitorEntry {
+    std::string id;
+    std::string name;
+    int32_t width = 0;
+    int32_t height = 0;
+    bool primary = false;
+};
+
+struct AudioEndpointEntry {
+    std::string id;
+    std::string name;
+    bool capture = false;  // false = render (SystemAudio), true = capture (Microphone)
+    bool is_default = false;
+};
+
+struct EncoderEntry {
+    std::string id;
+    std::string name;
+    std::string codec;  // "h264", "hevc", "av1"
+    bool hardware = false;
+    bool available = false;
+};
+
+struct DeviceInventory {
+    std::vector<MonitorEntry> monitors;
+    std::vector<AudioEndpointEntry> audio;
+    std::vector<CameraEntry> cameras;
+    std::vector<EncoderEntry> encoders;
 };
 
 // One rendered preview (ce_overlay_render_preview or ce_camera_preview_frame) as pixels. `pixels` holds `stride *
@@ -288,6 +319,8 @@ public:
     // row's text on as an id, so the frame call is still the one that decides and a runtime whose enumeration is
     // missing cannot make a connected camera unreachable.
     virtual std::vector<CameraEntry> EnumerateCameras() = 0;
+    // Enumerates monitors, audio endpoints, cameras, and video encoders for settings device pickers.
+    virtual DeviceInventory EnumerateDevices() { return {}; }
 
     // One frame from a capture device (ce_camera_preview_frame, the Recording page's Face camera tab). `device` is the
     // id from ce_enumerate_cameras the route resolved the row's text to: "" is the camera the settings name, which is

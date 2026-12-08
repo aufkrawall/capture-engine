@@ -60,6 +60,7 @@ public:
     // server announces a change as the `settings` event from this same reading, so the two cannot disagree.
     std::string BuildStatusJson(int64_t now_ms, std::optional<uint64_t>* settings_revision = nullptr) const;
     std::string BuildTargetJson(int64_t now_ms) const;
+    std::string BuildDevicesJson() const;
 
     // Writes the uniform error document {"error":"<code>","message":"<sentence>"}.
     static void WriteError(HttpResponse& out, int status, std::string_view code, std::string_view message);

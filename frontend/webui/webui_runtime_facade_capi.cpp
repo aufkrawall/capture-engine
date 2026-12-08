@@ -256,6 +256,7 @@ public:
         return detail::RenderOverlayPreviewCapi(runtime_, sample, width, height, draft);
     }
     std::vector<CameraEntry> EnumerateCameras() override { return detail::EnumerateCamerasCapi(); }
+    DeviceInventory EnumerateDevices() override { return detail::EnumerateDevicesCapi(); }
     PreviewImage RenderCameraPreview(std::string_view device, uint32_t width, uint32_t height) override {
         return detail::RenderCameraPreviewCapi(runtime_, device, width, height);
     }

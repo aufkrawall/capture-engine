@@ -243,6 +243,10 @@ public:
         ++camera_enumerations;
         return cameras;
     }
+    DeviceInventory EnumerateDevices() override {
+        ++device_enumerations;
+        return devices;
+    }
 
     // The camera frame the route asks for: a test sets the image (or the refusal) it wants answered, and the device and
     // the two requested edges the route forwarded are kept, so a test can check the parse rather than the pixels.
@@ -319,6 +323,8 @@ public:
     PreviewImage camera_image;
     std::vector<CameraEntry> cameras;
     int camera_enumerations = 0;
+    DeviceInventory devices;
+    int device_enumerations = 0;
     std::string last_camera_device;
     uint32_t last_camera_width = 0;
     uint32_t last_camera_height = 0;

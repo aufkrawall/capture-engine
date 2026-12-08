@@ -644,7 +644,10 @@
         const settingsLoaded = ce.store && typeof ce.store.load === 'function'
             ? ce.store.load()
             : Promise.resolve(false);
-        Promise.all([prefsLoaded, settingsLoaded]).then(function () {
+        const devicesLoaded = ce.devices && typeof ce.devices.load === 'function'
+            ? ce.devices.load()
+            : Promise.resolve(false);
+        Promise.all([prefsLoaded, settingsLoaded, devicesLoaded]).then(function () {
             const route = readRoute();
             mountPage(route.page || prefs.lastPage, false, route.tab);
             startEvents();

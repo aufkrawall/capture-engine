@@ -767,4 +767,25 @@ TEST(WebUiServer, AMalformedRequestIsRejectedWithItsStatus) {
     EXPECT_NE(response.find("400"), std::string::npos) << response;
 }
 
+TEST(WebUiServer, DevicesRouteReturnsEnumeratedMonitorsAudioCamerasAndEncoders) {
+    Fixture fixture;
+    ASSERT_TRUE(fixture.started) << fixture.errors;
+    fixture.runtime.devices.monitors.push_back({"MON-1", "Display 1", 2560, 1440, true});
+    fixture.runtime.devices.audio.push_back({"AUD-1", "Speakers", false, true});
+    fixture.runtime.devices.cameras.push_back({"CAM-1", "USB Webcam", true});
+    fixture.runtime.devices.encoders.push_back({"h264_nvenc", "NVENC H.264", "h264", true, true});
+    const std::string token = fixture.server->IssueBootstrapToken(0);
+    const std::string cookie = SessionCookie(Exchange(
+        fixture, 0,
+        "GET " + fixture.prefix() + "/auth?token=" + token + " HTTP/1.1" + CRLF + "Host: " + fixture.host() + CRLF + CRLF));
+    const std::string response =
+        Exchange(fixture, 10, fixture.Request("GET", "/api/v1/devices", "Cookie: ce_sid=" + cookie + CRLF));
+    EXPECT_NE(response.find("200 OK"), std::string::npos) << response;
+    EXPECT_NE(response.find("\"Display 1\""), std::string::npos) << response;
+    EXPECT_NE(response.find("\"Speakers\""), std::string::npos) << response;
+    EXPECT_NE(response.find("\"USB Webcam\""), std::string::npos) << response;
+    EXPECT_NE(response.find("\"h264_nvenc\""), std::string::npos) << response;
+    EXPECT_EQ(fixture.runtime.device_enumerations, 1);
+}
+
 }  // namespace
