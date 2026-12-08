@@ -402,8 +402,10 @@ bool SegmentAudio::PlaceRun(Track& track, int produced, int capacity, SegmentAud
         run.channels[channel] = track.planar.data() + static_cast<size_t>(channel) * capacity;
     track.position += produced;
     track.covered = std::max(track.covered, position + samples);
+    const bool first = !track.placed;
+    track.placed = true;
     if (mixing_)
-        return MixIn(run, failure);
+        return MixIn(run, first, failure);
     return Write(run, failure);
 }
 
@@ -445,7 +447,7 @@ void SegmentAudio::OpenWindow(int64_t start) {
     window_open_ = true;
 }
 
-bool SegmentAudio::MixIn(const SampleRun& input, SegmentAudioFailure& failure) {
+bool SegmentAudio::MixIn(const SampleRun& input, bool first, SegmentAudioFailure& failure) {
     SampleRun run = input;
     // The window opens once, at the first run, and stays open: it is allocated once per piece, and its front stays the
     // place every track continues from - a window re-opened at a later track's run would put an earlier track's next
@@ -465,7 +467,15 @@ bool SegmentAudio::MixIn(const SampleRun& input, SegmentAudioFailure& failure) {
             }
             window_start_ = run.position;
         } else {
-            // The front has been written: the part of this run behind it is gone, and the rest is summed where it lies.
+            if (first) {
+                // A track's first sound behind the front: the front passed it while it had not started, which only a
+                // full window does, so the tracks lie further apart than one window and the samples already written
+                // lack this one. Trimming its head would hand the player a mix that is not the recording.
+                failure.outcome = SegmentAudioOutcome::Mix;
+                return false;
+            }
+            // A track that is already in the mix and stepped back - its timestamps strayed and the track followed them:
+            // the part of this run behind the front is gone, and the rest is summed where it lies.
             if (behind >= run.samples)
                 return EmitMix(0, failure);
             for (int channel = 0; channel < channels_; ++channel)

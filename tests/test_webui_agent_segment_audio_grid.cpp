@@ -17,6 +17,8 @@
 //   - TheFilesOwnPcmIsEncoded: -1 over a PCM track answers AAC. Catches -1 copying a codec no browser plays out of MP4.
 //   - AGapInsideATrackIsSilenceOnOneTimeline, AMixOfAGappedTrackKeepsOneTimeline: a missing stretch of packets is
 //     silence, and the packets stay contiguous. Catches an encoder that re-anchors at every gap.
+//   - AMixRefusesATrackWhoseSoundTheFrontAlreadyPassed: a track whose first packet arrives after the window had to
+//     move past where its sound begins is the audio_mix refusal. Catches a mix that silently trims the track's head.
 //   - AMixWaitsForATrackThatStartsBeforeTheFirstArrival: the second track's first packet sits behind the first track's
 //     in the file but begins earlier; the window moves back to it. Catches a mix that trims the earlier track's head (or
 //     refuses the piece) because the window had already opened at the first run.
@@ -111,7 +113,8 @@ struct Planned {
 
 // A Matroska recording of kSpanMs: an H.264 picture (bytes nothing decodes, which a copy does not need) and PCM tracks
 // whose packets carry a real tone, so the segmenter's decoder, mix and encoder run over real sound.
-bool WriteRecording(const std::filesystem::path& path, const std::vector<PcmTrack>& tracks) {
+bool WriteRecording(const std::filesystem::path& path, const std::vector<PcmTrack>& tracks,
+                    int64_t span_ms = kSpanMs) {
     AVFormatContext* format = nullptr;
     if (avformat_alloc_output_context2(&format, nullptr, "matroska", path.string().c_str()) < 0 || format == nullptr)
         return false;
@@ -150,11 +153,11 @@ bool WriteRecording(const std::filesystem::path& path, const std::vector<PcmTrac
         avformat_write_header(format, nullptr) < 0)
         return false;
     std::vector<Planned> plan;
-    for (int64_t ms = 0; ms < kSpanMs; ms += kKeyframeMs)
+    for (int64_t ms = 0; ms < span_ms; ms += kKeyframeMs)
         plan.push_back({ms, 0, ms, kKeyframeMs});
     for (size_t index = 0; index < tracks.size(); ++index) {
         const PcmTrack& track = tracks[index];
-        for (int64_t ms = track.start_ms; ms < kSpanMs; ms += kPacketMs) {
+        for (int64_t ms = track.start_ms; ms < span_ms; ms += kPacketMs) {
             if (ms >= track.gap_from_ms && ms < track.gap_to_ms)
                 continue;
             plan.push_back({ms + track.file_lag_ms, static_cast<int>(index) + 1, ms, kPacketMs});
@@ -255,16 +258,20 @@ protected:
         std::filesystem::remove_all(base_, ignored);
     }
 
-    std::string Segment(int64_t index, int64_t count, int64_t audio) {
+    AgentFrame Request(int64_t index, int64_t count, int64_t audio, int64_t span_ms = kSpanMs) {
         AgentFrame request;
         request.request_id = 1;
         request.op = AgentOp::MediaSegment;
         request.status = AgentStatus::Ok;
-        request.fields = {0, kSpanMs, index, count, audio};
+        request.fields = {0, span_ms, index, count, audio};
         std::string path;
         WideToUtf8(recording_.wstring(), path);
         request.strings = {path};
-        const AgentFrame reply = ops_->MediaSegment(request);
+        return ops_->MediaSegment(request);
+    }
+
+    std::string Segment(int64_t index, int64_t count, int64_t audio) {
+        const AgentFrame reply = Request(index, count, audio);
         if (reply.status != AgentStatus::Ok || reply.strings.size() < 2) {
             ADD_FAILURE() << "segment " << index << " refused: " << (reply.strings.empty() ? "" : reply.strings[0]);
             return {};
@@ -366,6 +373,19 @@ TEST_F(AgentSegmentAudioGridTest, AMixWaitsForATrackThatStartsBeforeTheFirstArri
     ExpectContiguousOnTheGrid(packets);
     EXPECT_LE(packets.pts.front(), 2 * kGrid)
         << "the mix begins with the earlier track's first sound, not at the first track that arrived (4800)";
+}
+
+TEST_F(AgentSegmentAudioGridTest, AMixRefusesATrackWhoseSoundTheFrontAlreadyPassed) {
+    // Both tracks sound from 0, but the second one's packets sit 12 s further into the file: the first track fills the
+    // 10 s window before the second one's first packet arrives, so the front moves past where the second track begins.
+    constexpr int64_t kLongSpanMs = 14000;
+    PcmTrack behind;
+    behind.file_lag_ms = 12000;
+    ASSERT_TRUE(WriteRecording(recording_, {PcmTrack{}, behind}, kLongSpanMs));
+    const AgentFrame reply = Request(1, 1, -2, kLongSpanMs);
+    EXPECT_EQ(reply.status, AgentStatus::Refused) << "a mix without the second track's first 12 s is not the recording";
+    ASSERT_FALSE(reply.strings.empty());
+    EXPECT_NE(reply.strings[0].find("too far apart"), std::string::npos) << reply.strings[0];
 }
 
 }  // namespace

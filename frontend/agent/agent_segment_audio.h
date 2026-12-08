@@ -142,6 +142,7 @@ private:
         int64_t tolerance = 0;
         bool started = false;
         bool ended = false;
+        bool placed = false;  // a run of this track has reached the mix or the encoder
     };
 
     // The one encoder a segment that is not a copy carries, with the frame it fills before sending.
@@ -178,8 +179,9 @@ private:
     bool FlushTrack(Track& track, SegmentAudioFailure& failure);
     // Opens the mix window at `start`, holding no samples yet.
     void OpenWindow(int64_t start);
-    // The mix window: adds one converted run at its own position, then emits what every track has covered.
-    bool MixIn(const SampleRun& run, SegmentAudioFailure& failure);
+    // The mix window: adds one converted run at its own position, then emits what every track has covered. `first` is a
+    // track's first run, which may move the window back while nothing is written and is a refusal behind the front.
+    bool MixIn(const SampleRun& run, bool first, SegmentAudioFailure& failure);
     // Writes what the front reaches, which is the least advanced sample of every track that can still contribute to the
     // window. `required` is how many samples the caller must fit into the window; a track that has not started yet is
     // waited for only while that wait is free.
