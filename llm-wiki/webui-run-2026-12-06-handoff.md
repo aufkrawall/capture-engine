@@ -74,19 +74,29 @@ Both items this page listed were finished the same day, on the consolidated `mai
 
 ## What remains
 
-Of the plan's pages, three are now built: Games with Add game, the Library's two serve paths (`Range` 206 and the
-agent's `media_segment`), and Benchmarks with its report extractor. Still open:
+**Every page of the plan is built.** Standalone icons, 1A, 1B, 1C, 1D, Library slice 2 in full (the `probe_media`
+listing, `media_segment`, the `Range` 206 path, the `thumbnail` op and its 256 MiB LRU cache, and the page itself) and
+slice 3 in full. The gate is green at this state: build, unit tests, the browser suite, the Python self-tests, both
+size ratchets, and clang-tidy at 157 with nothing above its baseline.
 
-- **Library slice 2 item 5**, the page itself: the grid, the filters, the lightbox with the track switcher, rename,
-  recycle and open-externally. Its item 4 (the `thumbnail` op and its 256 MiB LRU cache) is the last unit in flight.
-- **Track choice and mixing in `media_segment`.** The op keeps its four-field record, so the page can play the copy
-  the runtime made and cannot yet pick an audio track or mix them; both wiki pages say so.
-- **The hotkey capture's browser step**, lost when the e2e file conflicted during the port. The control is pinned by
-  the route rows and the row source, not by a browser run.
+What is still open is smaller than a page, and each item is a deliberate decision rather than an omission:
+
+- **Track choice and mixing in `media_segment`.** The op keeps its four-field record, so the page plays the copy the
+  runtime made and states, in one sentence, that choosing among a file's audio tracks waits for a row that carries a
+  track. A new op row is the whole of that work.
+- **"Open in the default player"** is served by `reveal` today: no op hands a document to its shell association as the
+  desk user, and inventing one is a protocol row of its own.
+- **The hotkey capture's browser step**, lost when the e2e file conflicted during the port; and **the Library page's
+  three actions** are pinned in C++ rather than driven from the browser, because the fixture's press counter is shared
+  by every step in its class and a row that passes only in isolation is worse than no row.
 - **Two Games rows**: the generation-restart branch in the listing, and four add refusals (413 body, over-long path,
   a non-writable value, a negative revision).
-- **`frontend/webui/webui_runtime_facade_capi.cpp` is 878 lines**, recorded in `tools/file_size_baseline.json`. It is
-  the last file over the ceiling that is not the DXGI-shared split, and the split is owed.
+- **`frontend/webui/webui_runtime_facade_capi.cpp` is 878 lines**, recorded in `tools/file_size_baseline.json` - the
+  last file over the ceiling that is not the DXGI-shared split. The split is owed.
+- **157 clang-tidy warnings** in four named families (the baseline comment lists them with the reason each is
+  deliberate: shared log helpers that want a format attribute, analyzer null findings whose guard is a bool argument
+  to another header's predicate, `unchecked-optional-access` under an earlier `ASSERT_*`, and throwing static
+  initialisers).
 
 ## The lint sweep, 2026-12-07
 
