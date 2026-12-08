@@ -49,9 +49,11 @@ struct SegmentBounds {
 
 #if CE_WEBUI_MEDIA_SEGMENT
 
-// The file a request writes, named by the request itself: the same range and index find the same file, so a page that
-// asks twice rewrites nothing new and the tray reads what the reply names.
-std::wstring SegmentFileName(std::string_view canonical, const SegmentBounds& bounds) {
+// The file a request writes, named by the request itself: the same range, index and audio find the same file, so a page
+// that asks twice rewrites nothing new and the tray reads what the reply names. The audio selection is part of the name
+// because two pieces of one range with different sound are two files: one name would let the second request overwrite
+// the piece the first reply named before the tray read it.
+std::wstring SegmentFileName(std::string_view canonical, const SegmentBounds& bounds, int64_t selection) {
     uint64_t hash = 1469598103934665603ull;  // FNV-1a, 64-bit
     const auto mix = [&hash](std::string_view text) {
         for (const char byte : text) {
@@ -61,7 +63,8 @@ std::wstring SegmentFileName(std::string_view canonical, const SegmentBounds& bo
     };
     mix(canonical);
     const std::string numbers = std::to_string(bounds.start_ms) + "," + std::to_string(bounds.end_ms) + "," +
-                                std::to_string(bounds.index) + "," + std::to_string(bounds.count);
+                                std::to_string(bounds.index) + "," + std::to_string(bounds.count) + "," +
+                                std::to_string(selection);
     mix(numbers);
     std::string name;
     name.reserve(20);
@@ -350,8 +353,19 @@ BuiltSegment BuildSegment(const std::wstring& path, const SegmentBounds& bounds,
     AVDictionary* options = nullptr;
     // empty_moov writes the movie box in the header, so the first bytes are the init segment a player appends first;
     // frag_keyframe cuts a new fragment at every keyframe, which is what makes one media segment decodable on its own.
+    //
+    // Every piece is written by a fresh muxer, and a player appends them all to one SourceBuffer, which places a
+    // fragment at the decode time its `tfdt` names. So a piece has to carry the recording's own times, and the muxer's
+    // defaults do the opposite: avoid_negative_ts=make_zero moves the first packet of every output to 0, and without
+    // frag_discont the first fragment's tfdt is written relative to that packet. Three settings restore the file's
+    // timeline: frag_discont writes the fragment's real decode time, use_editlist=0 keeps the movie free of an edit
+    // list that no fragment of a fresh muxer could honour, and make_non_negative only moves a piece whose earliest
+    // timestamp would be negative - the head of a recording whose encoder primes or reorders - rather than every piece.
     av_dict_set(&options, "movflags",
-                init_only ? "empty_moov+default_base_moof" : "empty_moov+default_base_moof+frag_keyframe", 0);
+                init_only ? "empty_moov+default_base_moof" : "empty_moov+default_base_moof+frag_keyframe+frag_discont",
+                0);
+    av_dict_set(&options, "use_editlist", "0", 0);
+    output->avoid_negative_ts = AVFMT_AVOID_NEG_TS_MAKE_NON_NEGATIVE;
     const int header = avformat_write_header(output.get(), &options);
     av_dict_free(&options);
     if (header < 0) {
@@ -396,29 +410,76 @@ BuiltSegment BuildSegment(const std::wstring& path, const SegmentBounds& bounds,
         built.outcome = BuildOutcome::WriteFailed;
         return built;
     }
+    // The picture's packets are written one behind: a container that stores no per-packet duration (Matroska's
+    // SimpleBlock) hands them over with none, and the muxer then gives a fragment's last picture a single tick - a hole in
+    // the player's buffered range at every piece boundary. The packet that follows is what says how long one lasted.
+    Packet held(av_packet_alloc());
+    if (!held) {
+        built.outcome = BuildOutcome::WriteFailed;
+        return built;
+    }
+    bool holding = false;
+    const AVStream* video_source = video_index >= 0 ? input->streams[video_index] : nullptr;
+    const auto release_held = [&](int64_t next_dts) -> int {
+        if (!holding)
+            return 0;
+        holding = false;
+        // Matroska stores presentation times only, so a demuxed picture may carry no decode time: its own time is then
+        // the presentation one, exactly as the stamp the walk compares is. The successor's time always wins over the
+        // packet's own duration: a demuxer that stored none invents one (a single tick, for a SimpleBlock), and the
+        // muxer measures every other sample of a fragment the same way.
+        const int64_t own = held->dts != AV_NOPTS_VALUE ? held->dts : held->pts;
+        if (next_dts != AV_NOPTS_VALUE && own != AV_NOPTS_VALUE && next_dts > own)
+            held->duration = next_dts - own;
+        av_packet_rescale_ts(held.get(), video_source->time_base, output->streams[video_output]->time_base);
+        held->stream_index = video_output;
+        // Takes ownership of the packet's payload and blanks it, so the packet is not unreferenced here.
+        return av_interleaved_write_frame(output.get(), held.get());
+    };
+    // A container interleaves its streams by time, not exactly: the first packet of one stream past the slice's end can
+    // come before the last packets of another that still belong to it. So each stream ends on its own, and the walk
+    // ends when every stream the piece carries has.
     bool keyframe_seen = video_index < 0;  // an audio-only file has no keyframe to wait for
+    std::vector<char> carried(input->nb_streams, 0);
+    size_t pending = 0;
+    for (unsigned index = 0; index < input->nb_streams; ++index) {
+        const int stream = static_cast<int>(index);
+        if (stream == video_index || audio.Wants(stream)) {
+            carried[index] = 1;
+            ++pending;
+        }
+    }
     bool reached_end = false;
     int failure = 0;
-    while (av_read_frame(input.get(), packet.get()) >= 0) {
+    while (pending > 0 && av_read_frame(input.get(), packet.get()) >= 0) {
         const int source_index = packet->stream_index;
         const bool is_video = source_index == video_index;
-        const bool is_audio = audio.Wants(source_index);
-        if (!is_video && !is_audio) {
+        if (source_index < 0 || static_cast<unsigned>(source_index) >= input->nb_streams ||
+            carried[static_cast<size_t>(source_index)] == 0) {
             av_packet_unref(packet.get());
             continue;
         }
         const AVStream* source = input->streams[source_index];
-        const int64_t stamp = packet->pts != AV_NOPTS_VALUE ? packet->pts : packet->dts;
+        // Decode order is what ends a stream: a reordered picture whose presentation lies past the end is still a
+        // reference of the pictures before it, and the decode time is the one that only ever grows.
+        const int64_t stamp = packet->dts != AV_NOPTS_VALUE ? packet->dts : packet->pts;
         const int64_t limit = av_rescale_q(slice_end_ms * 1000, kMicroseconds, source->time_base);
         if (stamp != AV_NOPTS_VALUE && stamp >= limit) {
             reached_end = true;
+            carried[static_cast<size_t>(source_index)] = 0;
+            --pending;
+            if (is_video)
+                failure = release_held(stamp);
             av_packet_unref(packet.get());
-            break;
+            if (failure < 0)
+                break;
+            continue;
         }
         if (!keyframe_seen) {
-            // The seek lands on a keyframe for a container that carries an index; a codec's own leading packets are
-            // dropped until the first one so a segment never starts with frames nothing can decode.
-            if ((packet->flags & AV_PKT_FLAG_KEY) == 0) {
+            // The seek lands on a keyframe for a container that carries an index; the picture's own leading packets are
+            // dropped until the first one so a segment never starts with frames nothing can decode. Every audio packet
+            // is a keyframe, so only the picture opens the gate, and the sound before it is the previous piece's.
+            if (!is_video || (packet->flags & AV_PKT_FLAG_KEY) == 0) {
                 av_packet_unref(packet.get());
                 continue;
             }
@@ -436,13 +497,16 @@ BuiltSegment BuildSegment(const std::wstring& path, const SegmentBounds& bounds,
             }
             continue;
         }
-        av_packet_rescale_ts(packet.get(), source->time_base, output->streams[video_output]->time_base);
-        packet->stream_index = video_output;
-        // Takes ownership of the packet's payload and blanks it, so the packet is not unreferenced here.
-        failure = av_interleaved_write_frame(output.get(), packet.get());
+        failure = release_held(packet->dts != AV_NOPTS_VALUE ? packet->dts : packet->pts);
         if (failure < 0)
             break;
+        av_packet_move_ref(held.get(), packet.get());
+        holding = true;
     }
+    // The recording's last picture, or one the walk did not reach a successor of: the container's own duration, or the
+    // muxer's guess when it stored none.
+    if (failure >= 0)
+        failure = release_held(AV_NOPTS_VALUE);
     if (failure < 0) {
         built.outcome = BuildOutcome::WriteFailed;
         built.code = failure;
@@ -639,7 +703,7 @@ AgentFrame AgentMediaSegment::MediaSegment(const AgentFrame& request) {
                           "That recording's audio tracks are too far apart in time to be mixed into one segment.");
     }
     SweepCache(cache);
-    const std::wstring file = cache + L"\\" + SegmentFileName(canonical, bounds);
+    const std::wstring file = cache + L"\\" + SegmentFileName(canonical, bounds, selection);
     if (!WriteSegmentFile(file, built.bytes))
         return Refuse(request, "write", "The segment could not be written to the cache.");
     std::string file_utf8;
