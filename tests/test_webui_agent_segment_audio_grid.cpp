@@ -45,6 +45,7 @@ extern "C" {
 }
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
@@ -74,13 +75,16 @@ constexpr int64_t kGrid = 1024;  // the AAC frame
 constexpr int64_t kSamplesPerMs = kRate / 1000;
 constexpr int64_t kOverlapSamples = 100 * kSamplesPerMs;  // kSegmentAudioOverlapMs
 
-// One PCM track of the synthetic recording: where its sound begins, an optional stretch without packets, and how far
-// behind its own time its packets sit in the file (a later position in the file, not a later sound).
+// One PCM track of the synthetic recording: where its sound begins, an optional stretch without packets, how far
+// behind its own time its packets sit in the file (a later position in the file, not a later sound), and an optional
+// sine wave (tone_hz > 0) for decoded sample-value assertions instead of the default sawtooth.
 struct PcmTrack {
     int64_t start_ms = 0;
     int64_t gap_from_ms = -1;
     int64_t gap_to_ms = -1;
     int64_t file_lag_ms = 0;
+    double tone_hz = 0.0;
+    double amplitude = 0.0;
 };
 
 std::string ReadAll(const std::filesystem::path& path) {
@@ -184,10 +188,20 @@ bool WriteRecording(const std::filesystem::path& path, const std::vector<PcmTrac
         if (is_video) {
             std::memset(packet->data, 0x5a, static_cast<size_t>(bytes));
         } else {
+            const PcmTrack& track = tracks[static_cast<size_t>(entry.stream - 1)];
             auto* values = reinterpret_cast<int16_t*>(packet->data);
             const int64_t first = entry.pts_ms * kSamplesPerMs;
+            constexpr double kTwoPi = 6.283185307179586476925286766559;
             for (int sample = 0; sample < samples; ++sample) {
-                const auto value = static_cast<int16_t>(((first + sample) % 480) * 40 - 9600);
+                int16_t value = 0;
+                if (track.tone_hz > 0.0) {
+                    const double phase =
+                        kTwoPi * track.tone_hz * static_cast<double>(first + sample) / static_cast<double>(kRate);
+                    const double scaled = std::clamp(track.amplitude * std::sin(phase), -1.0, 1.0);
+                    value = static_cast<int16_t>(std::lround(scaled * 32767.0));
+                } else {
+                    value = static_cast<int16_t>(((first + sample) % 480) * 40 - 9600);
+                }
                 values[sample * 2] = value;
                 values[sample * 2 + 1] = value;
             }
@@ -242,6 +256,99 @@ bool ReadAudio(const std::string& init, const std::string& media, const std::fil
     }
     av_packet_free(&packet);
     return true;
+}
+
+// Decodes the audio stream of an init + media segment back to float samples (channel 0) so mix tests verify actual
+// summed and clipped waveform values rather than only packet timestamps.
+bool DecodeAudioSamples(const std::string& init, const std::string& media, const std::filesystem::path& scratch,
+                        std::vector<float>& left_out) {
+    left_out.clear();
+    if (!WriteAll(scratch, init + media))
+        return false;
+    AVFormatContext* input = nullptr;
+    if (avformat_open_input(&input, scratch.string().c_str(), nullptr, nullptr) < 0 || input == nullptr)
+        return false;
+    std::unique_ptr<AVFormatContext, void (*)(AVFormatContext*)> format_owner(
+        input, [](AVFormatContext* context) { avformat_close_input(&context); });
+    if (avformat_find_stream_info(input, nullptr) < 0)
+        return false;
+    int audio_index = -1;
+    for (unsigned index = 0; index < input->nb_streams; ++index) {
+        if (input->streams[index]->codecpar->codec_type == AVMEDIA_TYPE_AUDIO) {
+            audio_index = static_cast<int>(index);
+            break;
+        }
+    }
+    if (audio_index < 0)
+        return false;
+    const AVCodec* codec = avcodec_find_decoder(input->streams[audio_index]->codecpar->codec_id);
+    if (codec == nullptr)
+        return false;
+    AVCodecContext* decoder = avcodec_alloc_context3(codec);
+    if (decoder == nullptr)
+        return false;
+    std::unique_ptr<AVCodecContext, void (*)(AVCodecContext*)> codec_owner(
+        decoder, [](AVCodecContext* context) { avcodec_free_context(&context); });
+    if (avcodec_parameters_to_context(decoder, input->streams[audio_index]->codecpar) < 0 ||
+        avcodec_open2(decoder, codec, nullptr) < 0)
+        return false;
+    AVPacket* packet = av_packet_alloc();
+    AVFrame* frame = av_frame_alloc();
+    if (packet == nullptr || frame == nullptr) {
+        av_packet_free(&packet);
+        av_frame_free(&frame);
+        return false;
+    }
+    const auto drain = [&]() {
+        while (avcodec_receive_frame(decoder, frame) == 0) {
+            if (frame->format == AV_SAMPLE_FMT_FLTP && frame->extended_data[0] != nullptr) {
+                const auto* channel = reinterpret_cast<const float*>(frame->extended_data[0]);
+                left_out.insert(left_out.end(), channel, channel + frame->nb_samples);
+            } else if (frame->format == AV_SAMPLE_FMT_FLT && frame->data[0] != nullptr &&
+                       frame->ch_layout.nb_channels > 0) {
+                const auto* interleaved = reinterpret_cast<const float*>(frame->data[0]);
+                const int channels = frame->ch_layout.nb_channels;
+                for (int sample = 0; sample < frame->nb_samples; ++sample)
+                    left_out.push_back(interleaved[sample * channels]);
+            }
+            av_frame_unref(frame);
+        }
+    };
+    while (av_read_frame(input, packet) >= 0) {
+        if (packet->stream_index == audio_index && avcodec_send_packet(decoder, packet) == 0)
+            drain();
+        av_packet_unref(packet);
+    }
+    if (avcodec_send_packet(decoder, nullptr) == 0)
+        drain();
+    av_packet_free(&packet);
+    av_frame_free(&frame);
+    return !left_out.empty();
+}
+
+struct SteadyStateStats {
+    double rms = 0.0;
+    float peak = 0.0f;
+    float max_delta = 0.0f;
+};
+
+SteadyStateStats MeasureSteadyState(const std::vector<float>& samples) {
+    SteadyStateStats stats;
+    constexpr size_t kMargin = 4096;
+    if (samples.size() <= 2 * kMargin)
+        return stats;
+    double sum_sq = 0.0;
+    const size_t begin = kMargin;
+    const size_t end = samples.size() - kMargin;
+    for (size_t index = begin; index < end; ++index) {
+        const float value = samples[index];
+        sum_sq += static_cast<double>(value) * static_cast<double>(value);
+        stats.peak = std::max(stats.peak, std::fabs(value));
+        if (index > begin)
+            stats.max_delta = std::max(stats.max_delta, std::fabs(value - samples[index - 1]));
+    }
+    stats.rms = std::sqrt(sum_sq / static_cast<double>(end - begin));
+    return stats;
 }
 
 class AgentSegmentAudioGridTest : public ::testing::Test {
@@ -418,6 +525,57 @@ TEST_F(AgentSegmentAudioGridTest, AMixRefusesATrackWhoseSoundTheFrontAlreadyPass
     EXPECT_EQ(reply.status, AgentStatus::Refused) << "a mix without the second track's first 12 s is not the recording";
     ASSERT_FALSE(reply.strings.empty());
     EXPECT_NE(reply.strings[0].find("too far apart"), std::string::npos) << reply.strings[0];
+}
+
+// Decoded sample values prove the mix actually sums both tracks sample-accurately: two identical in-phase tones double
+// the steady-state RMS of one track, and two equal opposite-phase tones cancel to near silence.
+TEST_F(AgentSegmentAudioGridTest, AMixSumsBothTracksSampleAccurately) {
+    PcmTrack positive;
+    positive.tone_hz = 1000.0;
+    positive.amplitude = 0.25;
+    PcmTrack negative;
+    negative.tone_hz = 1000.0;
+    negative.amplitude = -0.25;
+
+    std::vector<float> single_samples;
+    ASSERT_TRUE(WriteRecording(recording_, {positive}));
+    ASSERT_TRUE(DecodeAudioSamples(Segment(0, 4, 0), Segment(2, 4, 0), base_ / "single.mp4", single_samples));
+    const SteadyStateStats single = MeasureSteadyState(single_samples);
+    ASSERT_GT(single.rms, 0.14);
+    ASSERT_LT(single.rms, 0.21);
+
+    std::vector<float> summed_samples;
+    ASSERT_TRUE(WriteRecording(recording_, {positive, positive}));
+    ASSERT_TRUE(DecodeAudioSamples(Segment(0, 4, -2), Segment(2, 4, -2), base_ / "summed.mp4", summed_samples));
+    const SteadyStateStats summed = MeasureSteadyState(summed_samples);
+    const double ratio = summed.rms / single.rms;
+    EXPECT_GT(ratio, 1.85) << "mixing two identical in-phase tracks should double amplitude (single=" << single.rms
+                           << ", summed=" << summed.rms << ")";
+    EXPECT_LT(ratio, 2.15);
+
+    std::vector<float> cancelled_samples;
+    ASSERT_TRUE(WriteRecording(recording_, {positive, negative}));
+    ASSERT_TRUE(
+        DecodeAudioSamples(Segment(0, 4, -2), Segment(2, 4, -2), base_ / "cancelled.mp4", cancelled_samples));
+    const SteadyStateStats cancelled = MeasureSteadyState(cancelled_samples);
+    EXPECT_LT(cancelled.rms, 0.02)
+        << "equal opposite-phase tracks must cancel when sample-aligned (rms=" << cancelled.rms << ")";
+}
+
+// Two loud in-phase tracks whose sum exceeds +/-1.0 clip cleanly at full scale instead of wrapping in sign (which
+// would introduce +/-2.0 sample-to-sample jumps).
+TEST_F(AgentSegmentAudioGridTest, AMixClipsFullScaleTracksInsteadOfWrapping) {
+    PcmTrack loud;
+    loud.tone_hz = 500.0;
+    loud.amplitude = 0.80;
+    ASSERT_TRUE(WriteRecording(recording_, {loud, loud}));
+    std::vector<float> clipped_samples;
+    ASSERT_TRUE(DecodeAudioSamples(Segment(0, 4, -2), Segment(2, 4, -2), base_ / "clipped.mp4", clipped_samples));
+    const SteadyStateStats clipped = MeasureSteadyState(clipped_samples);
+    EXPECT_GT(clipped.rms, 0.75) << "clamped full-scale wave keeps high RMS";
+    EXPECT_LE(clipped.peak, 1.15f) << "AAC-decoded clipped peaks stay near full scale";
+    EXPECT_LT(clipped.max_delta, 0.35f)
+        << "smooth clamping has small step deltas; integer wraparound would jump by ~2.0";
 }
 
 }  // namespace
