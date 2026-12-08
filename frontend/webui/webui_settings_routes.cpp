@@ -266,14 +266,15 @@ void CheckChange(SettingsChange& change, const SnapshotView& view, std::vector<S
             CheckNameLength(out, address, address);
             return;
         }
-        const size_t dot = address.find('.');
-        if (dot == std::string::npos || dot == 0 || dot + 1 >= address.size()) {
+        std::string section;
+        std::string key;
+        if (!ini_names::SplitSettingAddress(address, section, key)) {
             out.push_back(Refuse(address, "A setting is addressed as Section.key."));
             return;
         }
-        CheckNameLength(out, address, address.substr(0, dot));
-        CheckNameLength(out, address, address.substr(dot + 1));
-        if (!ini_names::IsWritableName(address.substr(0, dot)) || !ini_names::IsWritableName(address.substr(dot + 1)))
+        CheckNameLength(out, address, section);
+        CheckNameLength(out, address, key);
+        if (!ini_names::IsWritableName(section) || !ini_names::IsWritableName(key))
             out.push_back(Refuse(address, "This is not a key config.ini can hold."));
     };
     for (const SettingEdit& value : change.values) {
@@ -289,8 +290,8 @@ void CheckChange(SettingsChange& change, const SnapshotView& view, std::vector<S
 }
 
 // Where a stored "Section.key" address came from. A profile section's keys may themselves carry a section
-// ("Profile.hots.Video.encoder"), so the known profile sections decide those addresses first; every other address
-// splits at its first dot, because a section name has no dot.
+// ("Profile.hots.Video.encoder"), so the known profile sections decide those addresses first; every other address is
+// split by ini_names::SplitSettingAddress, which keeps a numbered source's member ("SystemAudio.3") in its section.
 bool SplitStoredAddress(std::string_view address, const std::vector<std::string>& profile_sections,
                         std::string& section, std::string& key) {
     std::string_view matched;
@@ -306,12 +307,7 @@ bool SplitStoredAddress(std::string_view address, const std::vector<std::string>
         key = std::string(address.substr(matched.size() + 1));
         return !key.empty();
     }
-    const size_t dot = address.find('.');
-    if (dot == std::string_view::npos || dot == 0 || dot + 1 >= address.size())
-        return false;
-    section = std::string(address.substr(0, dot));
-    key = std::string(address.substr(dot + 1));
-    return true;
+    return ini_names::SplitSettingAddress(address, section, key);
 }
 
 // One section of a document being rebuilt, in the order the file holds it.
@@ -407,11 +403,8 @@ std::string BuildDocumentText(const SnapshotView& view, const SettingsChange& ch
     const auto place = [&](const std::string& address, const std::string* value) {
         std::string section = profile_section;
         std::string key = address;
-        if (global) {
-            const size_t dot = address.find('.');
-            section.assign(address.substr(0, dot));
-            key.assign(address.substr(dot + 1));
-        }
+        if (global)
+            ini_names::SplitSettingAddress(address, section, key);
         if (value)
             builder.Set(section, key, *value);
         else

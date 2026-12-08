@@ -133,6 +133,9 @@
     function entry(address) {
         const name = folded(address);
         if (schema.has(name)) return schema.get(name);
+        // A numbered source ("SystemAudio.3.track") is described once for its whole family ("SystemAudio.*.track").
+        const family = documents.familyAddress(name);
+        if (family !== '' && schema.has(family)) return schema.get(family);
         if (name.indexOf(PROFILE_PREFIX) !== 0) return null;
         const rest = name.slice(PROFILE_PREFIX.length);
         const dot = rest.indexOf('.');

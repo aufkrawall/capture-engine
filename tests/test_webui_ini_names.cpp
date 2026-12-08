@@ -22,6 +22,7 @@ using ce::frontend::webui::ini_names::NameStartsWith;
 using ce::frontend::webui::ini_names::NamesEqual;
 using ce::frontend::webui::ini_names::ProfileNameFromText;
 using ce::frontend::webui::ini_names::ProfileSectionName;
+using ce::frontend::webui::ini_names::SplitSettingAddress;
 using ce::frontend::webui::ini_names::UniqueProfileName;
 
 TEST(WebUiIniNames, TwoNamesMatchLikeALookupIgnoresBlanksAndCase) {
@@ -161,6 +162,40 @@ TEST(WebUiIniNames, ANumberedProfileNameKeepsTheBoundAndTheSearchEnds) {
     for (size_t number = 2; number <= 10; ++number)
         taken.push_back("P " + std::to_string(number));
     EXPECT_EQ(UniqueProfileName("P", taken), "P 11");
+}
+
+// A numbered source's member keeps its number in the section; every other address splits at its first dot, and a
+// family name followed by anything but "<digits>." is an ordinary section.
+TEST(WebUiIniNames, ANumberedSourceKeepsItsMemberInTheSection) {
+    struct Row {
+        const char* address;
+        const char* section;
+        const char* key;
+    };
+    const Row rows[] = {
+        {"SystemAudio.3.track", "SystemAudio.3", "track"},
+        {"systemaudio.12.device", "systemaudio.12", "device"},
+        {"Microphone.1.enabled", "Microphone.1", "enabled"},
+        {"Audio.2.track", "Audio.2", "track"},
+        {"AppAudio.7.process", "AppAudio.7", "process"},
+        {"SystemAudio.track", "SystemAudio", "track"},
+        {"Audio.bitrate", "Audio", "bitrate"},
+        {"Video.fps", "Video", "fps"},
+        {"SystemAudio.3x.track", "SystemAudio", "3x.track"},
+        {"Overlay.2.track", "Overlay", "2.track"},
+    };
+    for (const Row& row : rows) {
+        std::string section;
+        std::string key;
+        ASSERT_TRUE(SplitSettingAddress(row.address, section, key)) << row.address;
+        EXPECT_EQ(section, row.section) << row.address;
+        EXPECT_EQ(key, row.key) << row.address;
+    }
+    for (const char* refused : {"", "Video", ".fps", "Video.", "SystemAudio.3.", "SystemAudio."}) {
+        std::string section;
+        std::string key;
+        EXPECT_FALSE(SplitSettingAddress(refused, section, key)) << refused;
+    }
 }
 
 }  // namespace

@@ -51,6 +51,18 @@ bool NameStartsWith(std::string_view name, std::string_view prefix);
 // True when one of `names` is `name` under the comparison above: what "this profile already exists" means.
 bool ContainsName(const std::vector<std::string>& names, std::string_view name);
 
+// The section families the loader expands into numbered members: "[SystemAudio.3]", "[Microphone.1]", the legacy
+// "[Audio.2]" and the compatibility "[AppAudio.7]" (common/config/config_load_audio.cpp, mirrored by
+// common/config/config_schema.cpp's family table). A member's name carries a dot, so an address cannot be split at its
+// first one.
+inline constexpr std::string_view kNumberedSectionFamilies[] = {"SystemAudio", "Microphone", "Audio", "AppAudio"};
+
+// Splits a global settings address ("Section.key") into its section and key. A numbered member keeps its number in
+// the section: "SystemAudio.3.track" is the key "track" of "[SystemAudio.3]", never the key "3.track" of
+// "[SystemAudio]". Every other address splits at its first dot, because no other section name holds one ("Profile.*"
+// addresses are a profile's and never reach this split). False for an address with no section or no key.
+bool SplitSettingAddress(std::string_view address, std::string& section, std::string& key);
+
 // One name config.ini can hold as a section or a key. False for an empty name, for one that would start a comment or
 // a section header, and for one carrying a line break, NUL, '=', '[' or ']'.
 bool IsWritableName(std::string_view name);

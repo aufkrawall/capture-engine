@@ -7,6 +7,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <iterator>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -131,6 +132,29 @@ std::string ProfileNameFromText(std::string_view text) {
     if (name.size() > kMaxProfileNameBytes)
         name = CutToBound(name, kMaxProfileNameBytes);
     return name.empty() ? std::string(kFallbackProfileName) : name;
+}
+
+bool SplitSettingAddress(std::string_view address, std::string& section, std::string& key) {
+    const size_t dot = address.find('.');
+    if (dot == std::string_view::npos || dot == 0 || dot + 1 >= address.size())
+        return false;
+    size_t split = dot;
+    const std::string_view family = address.substr(0, dot);
+    const bool numbered = std::any_of(std::begin(kNumberedSectionFamilies), std::end(kNumberedSectionFamilies),
+                                      [family](std::string_view known) { return NamesEqual(family, known); });
+    if (numbered) {
+        // "<family>.<digits>.<key>": the digits run to the next dot, and only a run of digits is a member's number.
+        size_t end = dot + 1;
+        while (end < address.size() && address[end] >= '0' && address[end] <= '9')
+            ++end;
+        if (end > dot + 1 && end < address.size() && address[end] == '.')
+            split = end;
+    }
+    if (split + 1 >= address.size())
+        return false;
+    section.assign(address.substr(0, split));
+    key.assign(address.substr(split + 1));
+    return true;
 }
 
 std::string UniqueProfileName(std::string_view desired, const std::vector<std::string>& existing) {

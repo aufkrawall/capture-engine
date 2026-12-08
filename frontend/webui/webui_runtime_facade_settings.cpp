@@ -3,6 +3,7 @@
 // Settings, overlay/camera preview, and device enumeration C API adapters for CapiRuntimeFacade.
 #include "frontend/webui/webui_runtime_facade_internal.h"
 
+#include "frontend/webui/webui_ini_names.h"
 #include "frontend/webui/webui_json.h"
 #include "frontend/webui/webui_settings_api.h"
 
@@ -61,15 +62,6 @@ std::vector<SettingsDiagnostic> ReadDocumentDiagnostics(const std::string& json)
     return diagnostics;
 }
 
-bool SplitSettingAddress(std::string_view address, std::string& section, std::string& key) {
-    const size_t dot = address.find('.');
-    if (dot == std::string_view::npos || dot == 0 || dot + 1 >= address.size())
-        return false;
-    section.assign(address.substr(0, dot));
-    key.assign(address.substr(dot + 1));
-    return true;
-}
-
 bool IsGlobalProfile(std::string_view profile) {
     return profile.empty() || profile == settings_api::kGlobalProfile;
 }
@@ -108,7 +100,7 @@ bool QueueSetting(ce_settings_edit_t* edit, std::string_view profile, const Sett
     std::string section;
     std::string key;
     if (IsGlobalProfile(profile)) {
-        if (!SplitSettingAddress(item.key, section, key))
+        if (!ini_names::SplitSettingAddress(item.key, section, key))
             return false;
     } else {
         section = "Profile.";
@@ -127,7 +119,7 @@ ce_settings_edit_t* OpenOverlayDraft(ce_runtime_t* runtime, const std::vector<Se
     for (const SettingEdit& item : draft) {
         std::string section;
         std::string key;
-        if (!SplitSettingAddress(item.key, section, key) || section != "Overlay")
+        if (!ini_names::SplitSettingAddress(item.key, section, key) || section != "Overlay")
             continue;
         ce_settings_set(edit, section.c_str(), key.c_str(), item.value.c_str());
     }

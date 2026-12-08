@@ -224,6 +224,32 @@ TEST(WebUiSettingsRoutes, TheDraftValidatesTheDocumentTheChangeWouldWrite) {
     EXPECT_NE(text.find("[Profile.hots]\r\nVideo.encoder=av1\r\n"), std::string::npos) << text;
 }
 
+// A numbered audio source's section carries a dot of its own ("[SystemAudio.1]"), so its addresses are split after the
+// member's number. Splitting at the first dot used to rebuild a stored "[SystemAudio.1] track=11" as a key "1.track"
+// of "[SystemAudio]" in every draft document, and a new source's edit landed in the wrong section too.
+TEST(WebUiSettingsRoutes, ADraftKeepsANumberedSourceInItsOwnSection) {
+    Fixture fixture;
+    fixture.runtime.snapshot_settings.available = true;
+    fixture.runtime.snapshot_settings.json =
+        "{\"revision\":4,\"values\":{\"SystemAudio.track\":\"1\",\"SystemAudio.1.enabled\":\"true\","
+        "\"SystemAudio.1.track\":\"11\"},\"profiles\":[],\"effective\":{\"global\":{}}}";
+    fixture.runtime.import_settings.available = true;
+    fixture.runtime.import_settings.json = ImportDocument();
+    const HttpResponse response = fixture.Exchange(Request(
+        "POST", Route("draft"),
+        "{\"values\":{\"Microphone.2.enabled\":\"true\",\"Microphone.2.track\":\"2,22\"},"
+        "\"removed\":[\"SystemAudio.1.track\"]}"));
+
+    EXPECT_EQ(response.status, 200) << response.body;
+    const std::string& text = fixture.runtime.last_import_text;
+    EXPECT_NE(text.find("[SystemAudio]\r\ntrack=1\r\n"), std::string::npos) << text;
+    EXPECT_NE(text.find("[SystemAudio.1]\r\nenabled=true\r\n"), std::string::npos) << text;
+    EXPECT_EQ(text.find("track=11"), std::string::npos) << "the removed key left its own section: " << text;
+    EXPECT_NE(text.find("[Microphone.2]\r\nenabled=true\r\ntrack=2,22\r\n"), std::string::npos) << text;
+    EXPECT_EQ(text.find("1.track"), std::string::npos) << text;
+    EXPECT_EQ(text.find("2.enabled"), std::string::npos) << text;
+}
+
 TEST(WebUiSettingsRoutes, TheDraftAnswersTheRuntimesDiagnosticsAsA422) {
     Fixture fixture;
     fixture.runtime.snapshot_settings.available = true;
