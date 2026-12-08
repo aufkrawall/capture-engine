@@ -1,5 +1,31 @@
 # llm-wiki Log
 
+### 2026-12-08 - Second Web UI review: pre-roll, mix refusal, B-frame row; handoff state
+
+- Verified against code: (1) encoded pieces began 21-42 ms after their picture (keep_from_ assumed a predecessor), (2)
+  MixIn trimmed a track's first run behind the front instead of the audio_mix refusal, (3) player.js `seekPlan`'s +-1 ms
+  tolerance restarts the walk on nearly every in-range seek (buffered end sits up to a frame past nextMs) and 422/502 halve
+  `pieceMs` for every refusal, never restored. All real.
+- Fixed (2) in 8c84dca2 and (1) in the next commit: the segmenter reads the piece's keyframe (`FirstKeyframeStamp`),
+  re-seeks `kSegmentAudioPrerollMs` (200) earlier and feeds that sound; `SegmentAudio::SetStart` anchors the encoder at the
+  grid sample at or before min(first run, picture start) and keeps from `max(anchor, floor(start) - 1024)` - the frame
+  before the one holding the picture, never the priming packet. Copied tracks carry the whole pre-roll (identical packets).
+  New rows fail on the old code (5 rows incl. the exact first kept pts).
+- Claim (4) (release_held inflates a reordered picture's duration when dts is missing) NOT reproduced: with a real,
+  decodable High-profile stream (I_PCM IDRs + skip P/B slices, generated in
+  `tests/test_webui_agent_media_segment_pieces.cpp`; source video_delay 2) every output picture lasts 40 ms with and without
+  a frame-period fix, so no product change; the row stays as a pin. This build has the H.264 decoder but no H.264 parser:
+  a synthetic stream with an unparsable SPS gets dts = pts and the segment is refused ("mux") - real encodes decode in the
+  probe, so this only hits garbage bitstreams.
+- Left for the next agent: (3) needs the refusal reason on the wire - kFailedReplyShape allows 0 fields; plan was an
+  optional field 0 on failed replies (too_large), route code `segment_too_large`, player retries only that, `pieceMs`
+  restored on a walk restart, seek join tolerance ~500 ms. Also: `FILE_FLAG_OPEN_REPARSE_POINT` +
+  reparse-attribute refusal in `webui_agent_cache_file.cpp`; `llm-wiki/webui-library.md` still says `ShellExecuteW` and
+  (near L227) that root changes wait for the next agent start; `llm-wiki/webui-agent.md` needs the pre-roll and the mix
+  refusal; a real-segmenter Chromium E2E row (`webui_library_steps.py` still mocks media_segment); a sample-value
+  assertion for the mix. `agent_media_segment.cpp` is at 773 lines - split before growing it. No closing gate ran after
+  8c84dca2.
+
 ### 2026-12-08 - Segment audio review fixes merged and pinned; three small Web UI fixes
 
 - `segmenter-audio-review-fixes` merged (b2b62861), then 8c79ae00 finished the audio unit: encoded pieces start on the
