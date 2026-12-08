@@ -341,8 +341,10 @@ fragmented MP4 (`ftyp`/`moov`, then `moof`/`mdat`) an MSE player appends.
 
 The row: fields 0..3 are the range's start and end in milliseconds, the segment index and the segment count, and field 4
 - optional, which is what keeps a four-field caller's answer what it was - is the audio selection. `-1` (the value a
-request without the field means) is the audio the file already holds; `0..kMaxAudioTracks-1` is one track by its
-audio-stream ordinal, the number `probe_media` reports for it; `-2` is a mix of every audio track on the CPU. String 0 is
+request without the field means) is the audio the file already holds: its first audio stream, re-muxed as it stands and
+never sent through the encode path, which is what a four-field request answered before the field existed;
+`0..kMaxAudioTracks-1` is one track by its audio-stream ordinal, the number `probe_media` reports for it; `-2` is a mix of
+every audio track on the CPU. String 0 is
 the path. The reply is field 0 = the segment's byte count, field 1 = 1 when the segment reached its slice's end, string 0 =
 the source's canonical path and string 1 = the segment file's own path. It repeats the `open_for_read` handover: the agent
 writes the piece into its own cache and answers that path, so no byte of media crosses the pipe.
@@ -355,14 +357,20 @@ opens a new fragment, and each one begins at the keyframe at or before its slice
 `AVSEEK_FLAG_BACKWARD`): a segment that began mid-GOP could not be decoded on its own. A media segment's bytes are what
 the muxer wrote after the header, so the init prefix appears once, in index 0. Timestamps stay the source's own, which
 is what lets a player seek by asking for the index whose slice holds the time it wants. The picture is always copied - no
-video decoder is opened and no frame is encoded. The sound is `frontend/agent/agent_segment_audio.{h,cpp}`: a chosen track
-whose codec a browser decodes out of MP4 (AAC, Opus, FLAC) is copied as it stands, ALAC, PCM and anything else is decoded
-and encoded to AAC, and `-2` decodes every track, converts them to 48 kHz and one layout with libswresample, sums them and
-encodes the sum to AAC. A copied segment therefore costs a re-mux on every machine; an encoded one costs a decode and an
-encode of one audio track, which is a few percent of one core. A mix is summed in a bounded window (kMaxMixWindowMs = 10 s
-of samples), whose front is emitted as soon as every track has contributed past it - a capture's tracks start within
-milliseconds of each other, so the window is a few frames - and tracks further apart than that are their own refusal
-rather than a silently truncated mix.
+video decoder is opened and no frame is encoded. The sound is `frontend/agent/agent_segment_audio.{h,cpp}`: `-1` copies
+the file's first audio stream whatever its codec, a chosen track whose codec a browser decodes out of MP4 (AAC, Opus,
+FLAC) is copied as it stands, ALAC, PCM and anything else is decoded and encoded to AAC, and `-2` decodes every track,
+converts them to 48 kHz and one layout with libswresample, sums them and encodes the sum to AAC. A copied segment
+therefore costs a re-mux on every machine; an encoded one costs a decode and an encode of one audio track, which is a few
+percent of one core. A mix is summed in a bounded window (kMaxMixWindowMs = 10 s of samples) whose front is the least
+advanced sample of every track that can still contribute: a track that has ended contributes silence from where it
+stopped, a track that has not started yet is waited for while the window has room (a capture's tracks start within
+milliseconds of each other, so the window is a few frames), and a track that contributes nothing to the piece at all - its
+packets all lie outside the slice - stops holding the front once the window can no longer take the wait, because a piece
+must answer a segment and not a refusal. A track whose first sound then appears more than a window behind what was already
+written is its own refusal rather than a silently truncated mix. The sum clips at full scale on purpose (two full-scale
+tracks clip; a gain would quieten every track that does not), and the sound stops at the slice's own end - the resamplers'
+delay and the encoder's tail are flushed and trimmed there - so one piece can never run into the next.
 A count, an index or a range this body cannot honour is refused with the number in the sentence (1..32 segments, index
 0..count, a range that ends after it starts, at most 600000 milliseconds per slice). The path is admitted exactly as
 the file operations and the probe admit theirs (`agent_paths.h`), so no path rule is duplicated here and a folder, a
@@ -405,7 +413,12 @@ function (`SegmentAudioCopies`) over every codec id this build can meet.
 `probe_media` is what tells a page which tracks exist: its field 5 is how many the reply lists, and strings 2.. carry one
 record per track as `ordinal|codec|channels|sample_rate|language`. The ordinal is the number `media_segment`'s field 4
 takes, so a page hands back the number it was given; a file with more tracks than `kMaxAudioTracks` (8) reports its first
-eight and counts what it sent, so truncation can never offer a track the segmenter refuses.
+eight and counts what it sent, so truncation can never offer a track the segmenter refuses. The record itself is one rule
+for both ends - `FormatAudioTrackRecord` and `ReadAudioTrackRecord` in `agent_protocol.{h,cpp}`, used by the probe and by
+the Library route - because a record the writer can produce and the reader refuses makes the whole file unreadable in the
+page: a part is a token of one ASCII alphabet (letters, digits, `_`, `-`, `.`), a channel count or sample rate the file
+does not state is written as 0, a codec name or language tag this build cannot spell becomes `other` / `und`, and the bound
+is `kMaxAudioTrackBytes`, which the record's own arithmetic maximum is asserted to fit.
 
 ## The installed-game scan (slice 1C, item 7)
 

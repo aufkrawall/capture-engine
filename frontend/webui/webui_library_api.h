@@ -58,7 +58,9 @@
 //      `audioTracks` is what the segment route's `audio` parameter selects from: `index` is the ordinal that parameter
 //      takes, and the records come in the file's own order. A file with more tracks than the op reports says so by
 //      listing fewer than it holds - the op truncates at its own bound rather than refusing - and a file with one track
-//      is listed as one, which is what lets the page draw a switcher only where a choice exists.
+//      is listed as one, which is what lets the page draw a switcher only where a choice exists. The record itself is the
+//      agent's (agent_protocol.h, ReadAudioTrackRecord), so this route cannot refuse a track the op would answer: a
+//      `channels` or a `sampleRate` of 0 is the file naming none, and `language` is the file's own tag or "und".
 //
 //  GET /api/v1/library/image?path=<utf-8 path>
 //      One picture's bytes, for the lightbox: a screenshot is shown at its own size, which the thumbnail route's

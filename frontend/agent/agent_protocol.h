@@ -124,8 +124,23 @@ constexpr size_t kMaxGamePageEntries = kMaxStrings / 2;
 // better than a page that says nothing.
 constexpr size_t kMaxAudioTracks = 8;
 // The longest audio-track record probe_media answers: "ordinal|codec|channels|sample_rate|language", where the codec is
-// one lower-case token and the language an ISO 639 tag. Bounded here because the page's own label is built from it.
+// one lower-case token and the language an ISO 639 tag. Bounded here because the page's own label is built from it, and
+// both ends read one record at a time through AgentAudioTrack below rather than through bounds of their own.
 constexpr uint32_t kMaxAudioTrackBytes = 96;
+// The widest part each of a record's tokens may have. A channel count or a sample rate of 0 is the record's own way of
+// saying the file did not name one, which is a real answer for a container that leaves its layout to the decoder.
+constexpr int64_t kMaxAudioTrackChannels = 64;
+constexpr int64_t kMaxAudioTrackSampleRate = 768000;
+constexpr size_t kMaxAudioTrackCodecBytes = 32;
+constexpr size_t kMaxAudioTrackLanguageBytes = 15;
+// One record's arithmetic maximum - the ordinal (one digit: kMaxAudioTracks is 8), the codec, the channel count (two
+// digits, 0..64), the sample rate (six, 0..768000), the language tag and the four separators between them - so a record
+// this build writes always fits the bound the page's label is measured against.
+constexpr size_t kMaxAudioTrackRecordBytes = 1 + 1 + kMaxAudioTrackCodecBytes + 1 + 2 + 1 + 6 + 1 +
+                                             kMaxAudioTrackLanguageBytes;
+static_assert(kMaxAudioTracks <= 8, "an audio-track ordinal must be one decimal digit");
+static_assert(kMaxAudioTrackRecordBytes <= kMaxAudioTrackBytes,
+              "one audio-track record must fit the bound the page's label is built from");
 // probe_media's reply is the path, the container and one record per audio track, so the track bound - not the frame's
 // string count - is what fixes it: 2 + kMaxAudioTracks strings of at most kMaxPathBytes each are far inside one frame.
 static_assert(2 + kMaxAudioTracks <= kMaxStrings, "probe_media's reply must fit the frame's string count");
@@ -183,6 +198,30 @@ const AgentOpSpec* FindAgentOpSpec(AgentOp op);
 // The op's stable name, or "unknown" for a code the table does not carry.
 const char* AgentOpName(uint16_t op);
 const AgentShape& AgentShapeFor(const AgentOpSpec& spec, AgentDirection direction);
+
+// One audio track as probe_media reports it and as media_segment takes it back: the ordinal that field 4 accepts, the
+// codec's libavcodec name, the channel count, the sample rate and the file's language tag. One struct and one pair of
+// functions rather than a format both ends write out for themselves, because a record the probe answers and the page
+// cannot read is a recording the page cannot open at all.
+struct AgentAudioTrack {
+    int64_t ordinal = 0;
+    std::string codec;
+    int64_t channels = 0;     // 0: the file named no layout
+    int64_t sample_rate = 0;  // 0: the file named no rate
+    std::string language;
+};
+
+// One record as "ordinal|codec|channels|sample_rate|language". A part that is not a token of the record's own alphabet -
+// empty, too long, an ASCII byte outside letters, digits, '_', '-' and '.' - is written as its fallback ("other" for the
+// codec, "und" for the language, 0 for a number outside its bound), which is what keeps a record unambiguous and inside
+// kMaxAudioTrackBytes. A track whose parts are all outside what a record can say therefore still gets a record, because
+// the ordinal a page hands back is the position of the track in the file and a missing record would shift the rest.
+std::string FormatAudioTrackRecord(const AgentAudioTrack& track);
+
+// Reads what FormatAudioTrackRecord wrote, and nothing else: exactly five parts, the ordinal inside kMaxAudioTracks, the
+// codec and the language tokens of the record's alphabet and inside their bounds, and both numbers in 0..their bound.
+// False for anything else - a record this build did not write is a frame it cannot read rather than a guess.
+bool ReadAudioTrackRecord(std::string_view record, AgentAudioTrack& out);
 
 // What was readable of a frame even when the rest of it was not: enough to answer a refusal instead of dropping it.
 struct AgentFrameHeader {

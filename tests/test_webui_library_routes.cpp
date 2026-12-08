@@ -350,6 +350,30 @@ TEST_F(LibraryFixture, TheProbeRefusesWhatItCannotRead) {
     EXPECT_EQ(Get(kInfoRoute, std::string("path=") + kRecording).status, 502);
 }
 
+// What the probe can write, this route reads: a track whose layout the file never named (zero channels), one whose rate it
+// never named, and a language tag with an underscore in it are records the probe really answers - the rule both ends share
+// is agent_protocol.h's, and a reader here with bounds of its own answered "unreadable" for a whole recording the
+// segmenter could still play. Revert: restoring the route's own copy of the rules (channels from 1, language without '_')
+// turns each of these into a 502.
+TEST_F(LibraryFixture, TheRecordsTheProbeCanWriteAreTheOnesTheRouteReads) {
+    agent.tracks = {"0|aac|0|48000|und", "1|pcm_s16le|2|0|eng_us"};
+    const auto response = Get(kInfoRoute, std::string("path=") + kRecording);
+    ASSERT_EQ(response.status, 200);
+    const JsonValue body = ParseBody(response);
+    const JsonValue* tracks = body.Member("audioTracks");
+    ASSERT_NE(tracks, nullptr);
+    ASSERT_EQ(tracks->items.size(), 2u);
+    EXPECT_EQ(IntOf(tracks->items[0], "channels"), 0) << "the file named no layout";
+    EXPECT_EQ(IntOf(tracks->items[0], "sampleRate"), 48000);
+    EXPECT_EQ(TextOf(tracks->items[0], "language"), "und") << "the file named no language either";
+    EXPECT_EQ(TextOf(tracks->items[1], "codec"), "pcm_s16le");
+    EXPECT_EQ(IntOf(tracks->items[1], "sampleRate"), 0) << "the file named no rate";
+    EXPECT_EQ(TextOf(tracks->items[1], "language"), "eng_us") << "a tag the file really carries";
+    // The page's switcher offers an ordinal only where one exists, so the same record list still has to be exactly the
+    // op's own count: nothing here is filled in to make a record read.
+    EXPECT_EQ(IntOf(body, "durationMs"), 61234);
+}
+
 // ---- one picture's bytes ------------------------------------------------------------------------------------
 
 TEST_F(LibraryFixture, APictureIsServedByteForByteWithTheTypeItsExtensionNames) {

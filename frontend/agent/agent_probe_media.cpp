@@ -145,41 +145,23 @@ bool HasContainerSignature(HANDLE file) {
     return false;
 }
 
-// One token of an audio-track record: the characters a codec name, a channel count and a language tag are written with,
-// and nothing else. A record is split on '|' by whoever reads it, so a part that carried one - or a control byte, or a
-// byte past ASCII - would make the record ambiguous; such a part is replaced by `fallback` rather than sent.
-std::string TokenOf(std::string_view text, std::string_view fallback, size_t max_bytes) {
-    if (text.empty() || text.size() > max_bytes)
-        return std::string(fallback);
-    for (const char character : text) {
-        const auto byte = static_cast<unsigned char>(character);
-        const bool plain = (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z') ||
-                           (byte >= '0' && byte <= '9') || character == '_' || character == '-' || character == '.';
-        if (!plain)
-            return std::string(fallback);
-    }
-    return std::string(text);
-}
-
-// The record of one audio stream: "ordinal|codec|channels|sample_rate|language". `ordinal` counts audio streams in the
-// order the file lists them, which is the number media_segment's field 4 takes, so the page hands back what it read.
-// The codec is libavcodec's own lower-case name ("aac", "opus", "flac", "alac", "pcm_s16le"), the language the file's
-// own `language` tag or "und" when it names none. Everything here comes from the stream's codec parameters, so no
-// packet is read to answer it.
-std::string AudioTrackRecord(int ordinal, const AVStream& stream) {
+// One audio stream's facts, as the record that carries them: `ordinal` counts audio streams in the order the file lists
+// them, which is the number media_segment's field 4 takes, so the page hands back what it read. Everything here comes
+// from the stream's codec parameters, so no packet is read to answer it; the record itself is the protocol's own
+// (FormatAudioTrackRecord), which is what keeps the probe's answer and the page's reader on one rule.
+AgentAudioTrack TrackOf(int ordinal, const AVStream& stream) {
+    AgentAudioTrack track;
+    track.ordinal = ordinal;
     const AVCodecParameters* parameters = stream.codecpar;
-    const std::string codec = TokenOf(parameters == nullptr ? std::string_view() : std::string_view(avcodec_get_name(
-                                                                                        parameters->codec_id)),
-                                      "other", 32);
-    int channels = 0;
-    if (parameters != nullptr && parameters->ch_layout.nb_channels > 0)
-        channels = parameters->ch_layout.nb_channels;
-    const int rate = parameters == nullptr || parameters->sample_rate < 0 ? 0 : parameters->sample_rate;
+    if (parameters != nullptr) {
+        track.codec = avcodec_get_name(parameters->codec_id);
+        track.channels = parameters->ch_layout.nb_channels;
+        track.sample_rate = parameters->sample_rate;
+    }
     const AVDictionaryEntry* language = av_dict_get(stream.metadata, "language", nullptr, 0);
-    const std::string tag = TokenOf(language == nullptr ? std::string_view() : std::string_view(language->value), "und",
-                                    15);
-    return std::to_string(ordinal) + "|" + codec + "|" + std::to_string(channels) + "|" + std::to_string(rate) + "|" +
-           tag;
+    if (language != nullptr)
+        track.language = language->value;
+    return track;
 }
 
 }  // namespace
@@ -303,7 +285,8 @@ AgentFrame AgentProbeMedia::ProbeMedia(const AgentFrame& request) {
                     truncated = true;
                     continue;
                 }
-                tracks.push_back(AudioTrackRecord(static_cast<int>(tracks.size()), *demuxer->streams[index]));
+                tracks.push_back(FormatAudioTrackRecord(TrackOf(static_cast<int>(tracks.size()),
+                                                               *demuxer->streams[index])));
             }
         }
         const std::string container = ContainerName(*demuxer->iformat, ExtensionOf(answer.canonical));

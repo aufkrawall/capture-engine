@@ -14,9 +14,12 @@
 // The track records are what makes a choice of audio possible without a second op: the ordinal is the number
 // media_segment's field 4 takes, so the page hands back the number it was given. A file with more audio tracks than
 // kMaxAudioTracks reports its first kMaxAudioTracks and field 5 counts what was sent - truncated, not refused, because
-// a page that can offer seven of nine tracks is better than one that offers none. Each part of a record is a token, so
-// the record carries no separator of its own: the ordinal, the channel count and the sample rate are decimal, the codec
-// is one lower-case name from libavcodec and the language an ISO 639 tag ("und" when the file names none).
+// a page that can offer seven of nine tracks is better than one that offers none. Each record is written and read by one
+// pair of functions in agent_protocol.h (FormatAudioTrackRecord / ReadAudioTrackRecord): the parts are the ordinal, the
+// codec's own libavcodec name, the channel count, the sample rate and the file's language tag, and a part the file did not
+// state is written as 0 for the two numbers and as "und" for the language. One rule for both ends is what makes every
+// record this op answers a record the Library route can read - a second set of bounds on the reader would turn one
+// unusual track into a recording the page cannot open at all.
 //
 // The path is admitted exactly as the six file operations admit theirs (agent_paths.h): resolved as the desktop user,
 // refused when it is a link or outside the roots, and a folder is refused as a folder rather than probed. This body

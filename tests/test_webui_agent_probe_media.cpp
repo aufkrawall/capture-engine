@@ -21,6 +21,9 @@
 //     ordinals media_segment takes.
 //   - TruncatesTheTrackListAtTheBound: ten tracks answer eight records and a count of eight. Catches a refusal where the
 //     contract says truncation, and catches a count that disagrees with the records beside it.
+//   - AgentAudioTrackRecordTest.WritesWhatItsOwnReaderReadsBack: the record rule both ends share, over a layout a file
+//     never named, a rate it never named and language tags with the alphabet's own separators. Catches a reader with bounds
+//     of its own, which would refuse a record the probe really answers.
 //   - AnswersZeroDurationWhenTheContainerCarriesNone: a Matroska file written without a trailer, the shape the
 //     crash-safe muxer leaves behind. Catches estimating a duration from the bit rate and catches treating a missing
 //     duration as a refusal.
@@ -433,6 +436,48 @@ TEST_F(AgentProbeMediaTest, ListsOneRecordPerAudioTrackInTheFilesOrder) {
     EXPECT_EQ(reply.strings[2], "0|aac|2|48000|und");
     EXPECT_EQ(reply.strings[3], "1|aac|1|44100|und");
     EXPECT_EQ(reply.strings[4], "2|aac|2|48000|und");
+}
+
+// One record rule for both ends, driven over the tracks a real file can hold: the probe writes through
+// FormatAudioTrackRecord and the Library route reads through ReadAudioTrackRecord, so whatever one writes the other reads
+// back with the same values. Revert: a reader with a rule of its own - a channel count starting at 1, a language without
+// '_' or '.', a sample rate starting at 1 - refuses a record the probe really answers, and the page answers "unreadable"
+// for a whole recording the segmenter could still play.
+TEST(AgentAudioTrackRecordTest, WritesWhatItsOwnReaderReadsBack) {
+    using ce::frontend::agent::AgentAudioTrack;
+    using ce::frontend::agent::FormatAudioTrackRecord;
+    using ce::frontend::agent::kMaxAudioTrackBytes;
+    using ce::frontend::agent::ReadAudioTrackRecord;
+    // A layout the file never named is 0 channels, a rate it never named is 0, and a language tag carries the record's own
+    // separators - the three shapes that a second set of bounds on the reader used to refuse.
+    const AgentAudioTrack unnamed_layout{0, "aac", 0, 48000, "und"};
+    EXPECT_EQ(FormatAudioTrackRecord(unnamed_layout), "0|aac|0|48000|und");
+    const AgentAudioTrack tagged{1, "pcm_s16le", 2, 0, "eng_us"};
+    EXPECT_EQ(FormatAudioTrackRecord(tagged), "1|pcm_s16le|2|0|eng_us");
+    const AgentAudioTrack dotted{7, "flac", 6, 192000, "zh-Hant.tw"};
+    EXPECT_EQ(FormatAudioTrackRecord(dotted), "7|flac|6|192000|zh-Hant.tw");
+    for (const AgentAudioTrack& written : {unnamed_layout, tagged, dotted}) {
+        const std::string record = FormatAudioTrackRecord(written);
+        EXPECT_LE(record.size(), kMaxAudioTrackBytes) << record;
+        AgentAudioTrack read;
+        ASSERT_TRUE(ReadAudioTrackRecord(record, read)) << record;
+        EXPECT_EQ(read.ordinal, written.ordinal) << record;
+        EXPECT_EQ(read.codec, written.codec) << record;
+        EXPECT_EQ(read.channels, written.channels) << record;
+        EXPECT_EQ(read.sample_rate, written.sample_rate) << record;
+        EXPECT_EQ(read.language, written.language) << record;
+    }
+    // What a record cannot say is written as the record's own "not stated" rather than as a part the reader refuses: a
+    // codec name that is no token, a language with a separator in it, and numbers past the bounds of what a capture holds.
+    const AgentAudioTrack unspellable{0, "not a codec", 1000000, -1, "no|separator"};
+    EXPECT_EQ(FormatAudioTrackRecord(unspellable), "0|other|0|0|und");
+    AgentAudioTrack read;
+    ASSERT_TRUE(ReadAudioTrackRecord("0|other|0|0|und", read));
+    // And the reader is not a guess: a part outside the alphabet, a value past its bound and a record of another shape are
+    // all refused, so the route still answers a frame this build did not write.
+    for (const char* broken : {"0|aac|2|48000|", "0|aac|65|48000|und", "0|aac|2|768001|und", "8|aac|2|48000|und",
+                               "0|aac|2|48000|en|g", "0|aac", "0|a ac|2|48000|und"})
+        EXPECT_FALSE(ReadAudioTrackRecord(broken, read)) << broken;
 }
 
 // More tracks than the bound: a truncated list rather than a refusal, and its own count is what the page offers - so no

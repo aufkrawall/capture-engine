@@ -267,6 +267,50 @@ std::string_view TruncateSentence(std::string_view text) {
     return text.substr(0, length);
 }
 
+// True when `text` is one token of an audio-track record: letters, digits, '_', '-' and '.', at least one byte and at
+// most `max_bytes`. One alphabet for the codec and the language, because a record is split on '|' and every other byte a
+// demuxer may put in a tag would make the record ambiguous; the probe writes through it and the page's route reads
+// through it, so a record one end produces is a record the other end accepts.
+bool TrackTokenFits(std::string_view text, size_t max_bytes) {
+    if (text.empty() || text.size() > max_bytes)
+        return false;
+    for (const char character : text) {
+        const auto byte = static_cast<unsigned char>(character);
+        const bool plain = (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z') ||
+                           (byte >= '0' && byte <= '9') || character == '_' || character == '-' || character == '.';
+        if (!plain)
+            return false;
+    }
+    return true;
+}
+
+// The token as the record carries it: the text itself when it is one, else `fallback`. A name this build cannot spell -
+// an over-long codec name, a language tag with a space in it - becomes the record's own word for "unstated" rather than
+// a record the reader refuses.
+std::string TrackToken(std::string_view text, std::string_view fallback, size_t max_bytes) {
+    return TrackTokenFits(text, max_bytes) ? std::string(text) : std::string(fallback);
+}
+
+// A numeric part as the record carries it: the number when it is inside [0, bound], else 0, which is the record's own
+// "the file did not say" - the answer a container that leaves its layout to the decoder gives.
+int64_t TrackNumber(int64_t value, int64_t bound) { return value >= 0 && value <= bound ? value : 0; }
+
+// The reader's half of TrackNumber: digits only, at most nine of them, and the value inside [0, bound].
+bool TrackDecimal(std::string_view text, int64_t bound, int64_t& out) {
+    if (text.empty() || text.size() > 9)
+        return false;
+    int64_t value = 0;
+    for (const char character : text) {
+        if (character < '0' || character > '9')
+            return false;
+        value = value * 10 + static_cast<int64_t>(character - '0');
+    }
+    if (value > bound)
+        return false;
+    out = value;
+    return true;
+}
+
 }  // namespace
 
 const char* AgentStatusName(AgentStatus status) {
@@ -352,6 +396,38 @@ const char* AgentOpName(uint16_t op) {
 
 const AgentShape& AgentShapeFor(const AgentOpSpec& spec, AgentDirection direction) {
     return direction == AgentDirection::Request ? spec.request : spec.response;
+}
+
+std::string FormatAudioTrackRecord(const AgentAudioTrack& track) {
+    return std::to_string(track.ordinal) + "|" + TrackToken(track.codec, "other", kMaxAudioTrackCodecBytes) + "|" +
+           std::to_string(TrackNumber(track.channels, kMaxAudioTrackChannels)) + "|" +
+           std::to_string(TrackNumber(track.sample_rate, kMaxAudioTrackSampleRate)) + "|" +
+           TrackToken(track.language, "und", kMaxAudioTrackLanguageBytes);
+}
+
+bool ReadAudioTrackRecord(std::string_view record, AgentAudioTrack& out) {
+    if (record.size() > kMaxAudioTrackBytes)
+        return false;
+    std::string_view parts[5];
+    for (size_t index = 0; index < 4; ++index) {
+        const size_t separator = record.find('|');
+        if (separator == std::string_view::npos)
+            return false;
+        parts[index] = record.substr(0, separator);
+        record.remove_prefix(separator + 1);
+    }
+    parts[4] = record;
+    if (parts[4].find('|') != std::string_view::npos)
+        return false;
+    if (!TrackDecimal(parts[0], static_cast<int64_t>(kMaxAudioTracks) - 1, out.ordinal) ||
+        !TrackDecimal(parts[2], kMaxAudioTrackChannels, out.channels) ||
+        !TrackDecimal(parts[3], kMaxAudioTrackSampleRate, out.sample_rate))
+        return false;
+    if (!TrackTokenFits(parts[1], kMaxAudioTrackCodecBytes) || !TrackTokenFits(parts[4], kMaxAudioTrackLanguageBytes))
+        return false;
+    out.codec = std::string(parts[1]);
+    out.language = std::string(parts[4]);
+    return true;
 }
 
 AgentFrameHeader HeaderOf(const AgentFrame& frame) {

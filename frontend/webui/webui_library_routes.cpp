@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "frontend/agent/agent_link.h"
+#include "frontend/agent/agent_protocol.h"
 #include "frontend/webui/webui_json.h"
 #include "frontend/webui/webui_library_internal.h"
 #include "frontend/webui/webui_router.h"
@@ -52,76 +53,11 @@ void WriteNoAgent(HttpResponse& out, const std::string& sentence) {
     WriteFailure(out, 503, kNoAgentCode, sentence.empty() ? "The desktop-user agent is not running." : sentence);
 }
 
-// One audio-track record as probe_media answers it: "ordinal|codec|channels|sample_rate|language". The route checks the
-// shape rather than trusting the string - every part is a token the agent formats, so a record that does not read
-// exactly is a frame this build cannot read, and the page never offers a track the op cannot take back.
-struct AudioTrack {
-    int64_t ordinal = 0;
-    std::string codec;
-    int64_t channels = 0;
-    int64_t sample_rate = 0;
-    std::string language;
-};
-
-bool ReadTrackDecimal(std::string_view text, int64_t low, int64_t high, int64_t& out) {
-    if (text.empty() || text.size() > 9)
-        return false;
-    int64_t value = 0;
-    for (const char character : text) {
-        if (character < '0' || character > '9')
-            return false;
-        value = value * 10 + static_cast<int64_t>(character - '0');
-        if (value > high)
-            return false;
-    }
-    if (value < low)
-        return false;
-    out = value;
-    return true;
-}
-
-bool ReadAudioTrack(const std::string& record, AudioTrack& out) {
-    std::string_view parts[5];
-    std::string_view rest(record);
-    for (size_t index = 0; index < 4; ++index) {
-        const size_t separator = rest.find('|');
-        if (separator == std::string_view::npos)
-            return false;
-        parts[index] = rest.substr(0, separator);
-        rest.remove_prefix(separator + 1);
-    }
-    parts[4] = rest;
-    if (parts[4].find('|') != std::string_view::npos)
-        return false;
-    if (!ReadTrackDecimal(parts[0], 0, static_cast<int64_t>(agent::kMaxAudioTracks) - 1, out.ordinal))
-        return false;
-    if (parts[1].empty() || parts[1].size() > 32)
-        return false;
-    for (const char character : parts[1]) {
-        const auto byte = static_cast<unsigned char>(character);
-        const bool plain = (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z') ||
-                           (byte >= '0' && byte <= '9') || character == '_' || character == '-' || character == '.';
-        if (!plain)
-            return false;
-    }
-    out.codec = std::string(parts[1]);
-    if (!ReadTrackDecimal(parts[2], 1, 64, out.channels))
-        return false;
-    if (!ReadTrackDecimal(parts[3], 1, 768000, out.sample_rate))
-        return false;
-    // An unknown or blank language tag is "und" in the op's own words; anything else is a short tag.
-    if (parts[4].size() > 15)
-        return false;
-    for (const char character : parts[4]) {
-        const auto byte = static_cast<unsigned char>(character);
-        const bool plain = (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z') ||
-                           (byte >= '0' && byte <= '9') || character == '-';
-        if (!plain)
-            return false;
-    }
-    out.language = std::string(parts[4]);
-    return true;
-}
+// The audio tracks of one probed file, read through the protocol's own record reader (agent_protocol.h): the probe writes
+// a record with FormatAudioTrackRecord and this route reads exactly what that wrote, so a track the op can answer is a
+// track the page can offer - a second reader here would drift from the writer the first time either changed, and a file
+// whose records did not read would be a capture the page could not open at all.
+using AudioTrack = agent::AgentAudioTrack;
 
 // One folder of one listing, and the kinds it holds. The three settings folders are commonly two or one: the replay
 // folder defaults to the output folder, and a person may point all three at one place. A folder therefore carries a set
@@ -559,7 +495,7 @@ void WebUiLibraryRoutes::HandleInfo(const HttpRequest& request, HttpResponse& ou
     tracks.reserve(static_cast<size_t>(track_count));
     for (size_t index = 0; index < static_cast<size_t>(track_count); ++index) {
         AudioTrack track;
-        if (!ReadAudioTrack(reply.strings[2 + index], track) ||
+        if (!agent::ReadAudioTrackRecord(reply.strings[2 + index], track) ||
             track.ordinal != static_cast<int64_t>(index)) {
             WriteFailure(out, 502, kLibraryUnreadableCode, "The agent answered a frame this build cannot read.");
             return;
