@@ -76,6 +76,7 @@ Changes since [v0.1.7162](https://github.com/aufkrawall/capture-engine/releases/
 
 ### Improved
 
+- **Masked stream key, working Show config keys toggle, and folder Browse buttons:** secret-flagged settings such as `Streaming.stream_key` now render masked with a Show/Hide toggle, enabling **Show config keys** displays each row's `Section.key` chip live (with key tooltips always available), and every folder setting row (including the first-run wizard) now offers a **Browse** button backed by the desktop-user agent's folder picker.
 - **Non-blocking Web UI server worker threads:** slow and interactive routes (game folder picker, game discovery, media segmenting, thumbnails, library/benchmark reads, and overlay/camera previews) now run on a bounded pool of below-normal-priority worker threads instead of blocking the main HTTP/SSE poll loop, keeping live status updates and fast controls responsive even while a folder dialog or audio mix is open.
 - **Consistent "Capture Engine" naming:** updated user-visible product copy across the Web UI, settings descriptions, setup wizard, tray menu, and dialogs to spell the name consistently as "Capture Engine" (with a space).
 

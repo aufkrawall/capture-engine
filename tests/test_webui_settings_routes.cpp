@@ -534,4 +534,53 @@ TEST(WebUiSettingsRoutes, TheApplyLogsRevisionTransitionsConflictsAndRefusals) {
     EXPECT_NE(lines[2].find("[WebUI.Settings] apply refused (1 diagnostic(s))"), std::string::npos) << lines[2];
 }
 
+TEST(WebUiSettingsRoutes, PickFolderAsksTheAgentAndHandlesSelectionCancelAndAbsence) {
+    struct StubAgent final : ce::frontend::agent::AgentLink {
+        ce::frontend::agent::AgentStatus status = ce::frontend::agent::AgentStatus::Ok;
+        std::string reply_string;
+        std::string last_start;
+        ce::frontend::agent::AgentFrame Call(const ce::frontend::agent::AgentFrame& req) override {
+            last_start = req.strings.empty() ? std::string() : req.strings.front();
+            ce::frontend::agent::AgentFrame out;
+            out.request_id = req.request_id;
+            out.op = req.op;
+            out.status = status;
+            if (!reply_string.empty())
+                out.strings.push_back(reply_string);
+            return out;
+        }
+    };
+
+    Fixture fixture;
+    // Without an agent, answers 503.
+    EXPECT_EQ(fixture.Exchange(Request("POST", Route("pick_folder"), "{}")).status, 503);
+    EXPECT_EQ(fixture.Exchange(Request("GET", Route("pick_folder"))).status, 405);
+
+    StubAgent agent;
+    fixture.runtime.SetAgentLink(&agent);
+    fixture.runtime.paths_known = true;
+    fixture.runtime.settings_paths.output_dir = "D:\\Captures";
+
+    // Selected folder
+    agent.reply_string = "E:\\Videos";
+    const HttpResponse picked = fixture.Exchange(Request("POST", Route("pick_folder"), "{\"start\":\"D:\\\\Custom\"}"));
+    EXPECT_EQ(picked.status, 200);
+    EXPECT_EQ(agent.last_start, "D:\\Custom");
+    const JsonValue picked_doc = ParseBody(picked);
+    bool cancelled = true;
+    ASSERT_TRUE(picked_doc.GetBool("cancelled", cancelled));
+    EXPECT_FALSE(cancelled);
+    EXPECT_EQ(TextOf(picked_doc, "path"), "E:\\Videos");
+
+    // Cancelled (empty reply string) falls back to resolved output_dir when start is empty
+    agent.reply_string.clear();
+    const HttpResponse cancel_resp = fixture.Exchange(Request("POST", Route("pick_folder"), "{}"));
+    EXPECT_EQ(cancel_resp.status, 200);
+    EXPECT_EQ(agent.last_start, "D:\\Captures");
+    const JsonValue cancel_doc = ParseBody(cancel_resp);
+    ASSERT_TRUE(cancel_doc.GetBool("cancelled", cancelled));
+    EXPECT_TRUE(cancelled);
+    EXPECT_EQ(TextOf(cancel_doc, "path"), "");
+}
+
 }  // namespace

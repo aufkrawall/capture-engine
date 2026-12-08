@@ -46,6 +46,7 @@ private:
     void HandleApply(const HttpRequest& request, HttpResponse& out);
     void HandleImportPreview(const HttpRequest& request, HttpResponse& out);
     void HandlePaths(const HttpRequest& request, HttpResponse& out);
+    void HandlePickFolder(const HttpRequest& request, HttpResponse& out);
     void Log(int32_t level, const std::string& line) const;
 
     RuntimeFacade& runtime_;

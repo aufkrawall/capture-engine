@@ -133,8 +133,8 @@
     function buildOutputStep() {
         return [
             stepHead('Where your recordings go',
-                'Recordings are written to this folder. Type its full path in the field below, or leave the field ' +
-                'empty to keep recordings next to Capture Engine.'),
+                'Recordings are written to this folder. Choose one with Browse, type its full path, or leave the ' +
+                'field empty to keep recordings next to Capture Engine.'),
             binding.nodeFor(OUTPUT_KEY)
         ];
     }

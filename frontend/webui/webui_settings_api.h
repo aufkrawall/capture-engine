@@ -78,6 +78,7 @@ inline constexpr std::string_view kDraftPath = "/api/v1/settings/draft";
 inline constexpr std::string_view kApplyPath = "/api/v1/settings/apply";
 inline constexpr std::string_view kImportPreviewPath = "/api/v1/settings/import_preview";
 inline constexpr std::string_view kPathsPath = "/api/v1/settings/paths";
+inline constexpr std::string_view kPickFolderPath = "/api/v1/settings/pick_folder";
 
 // The profile name that addresses the global section, in the draft/apply bodies and in `effective`.
 inline constexpr std::string_view kGlobalProfile = "global";

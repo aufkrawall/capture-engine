@@ -330,18 +330,57 @@
         };
     }
 
+    function isSecretRow(row, entry) {
+        if (entry && Array.isArray(entry.flags) && entry.flags.indexOf('secret') >= 0) return true;
+        if (ce.store && typeof ce.store.flags === 'function') {
+            const flags = ce.store.flags(row.key);
+            if (Array.isArray(flags) && flags.indexOf('secret') >= 0) return true;
+        }
+        return false;
+    }
+
     function buildText(row, options) {
         const id = uniqueId('setting');
-        const input = dom.el('input', { class: 'input', attrs: { type: 'text', id: id, spellcheck: 'false' } });
+        const secret = isSecretRow(row, options.entry);
+        const attrs = { type: secret ? 'password' : 'text', id: id, spellcheck: 'false' };
+        if (secret) attrs.autocomplete = 'off';
+        const input = dom.el('input', { class: secret ? 'input secret__input' : 'input', attrs: attrs });
         input.addEventListener('input', function () {
             options.onChange(input.value);
         });
+        if (!secret) {
+            return {
+                node: input,
+                id: id,
+                set: function (text, state) {
+                    if (document.activeElement !== input) input.value = String(text);
+                    input.disabled = state.disabled === true;
+                },
+                focus: function () {
+                    input.focus();
+                }
+            };
+        }
+        const toggle = dom.el('button', {
+            class: 'button button--quiet secret__toggle',
+            attrs: { type: 'button', 'aria-pressed': 'false', 'aria-label': 'Show ' + row.label },
+            text: 'Show'
+        });
+        toggle.addEventListener('click', function () {
+            const reveal = input.type === 'password';
+            input.type = reveal ? 'text' : 'password';
+            toggle.textContent = reveal ? 'Hide' : 'Show';
+            toggle.setAttribute('aria-pressed', reveal ? 'true' : 'false');
+            toggle.setAttribute('aria-label', (reveal ? 'Hide ' : 'Show ') + row.label);
+        });
+        const node = dom.el('div', { class: 'secret' }, [input, toggle]);
         return {
-            node: input,
+            node: node,
             id: id,
             set: function (text, state) {
                 if (document.activeElement !== input) input.value = String(text);
                 input.disabled = state.disabled === true;
+                toggle.disabled = state.disabled === true;
             },
             focus: function () {
                 input.focus();
@@ -349,22 +388,49 @@
         };
     }
 
-    // A folder or file the runtime reads itself. Empty means the documented default, and the button is the honest
-    // way back to it until the desktop-user agent can offer a folder dialog.
+    // A folder or file the runtime reads itself. Browse asks the desktop-user agent for a folder dialog, and Default
+    // returns the setting to empty (the documented default).
     function buildPath(row, options) {
         const id = uniqueId('setting');
         const input = dom.el('input', {
             class: 'input path__input',
             attrs: { type: 'text', id: id, spellcheck: 'false', placeholder: 'Default folder' }
         });
+        const browse = dom.el('button', {
+            class: 'button button--quiet path__browse',
+            attrs: { type: 'button', title: 'Choose a folder' },
+            text: 'Browse'
+        });
         const clear = dom.el('button', {
             class: 'button button--quiet path__clear',
             attrs: { type: 'button', title: 'Use the default folder' },
             text: 'Default'
         });
-        const node = dom.el('div', { class: 'path' }, [ce.icons.create('folder'), input, clear]);
+        const node = dom.el('div', { class: 'path' }, [ce.icons.create('folder'), input, browse, clear]);
+        let picking = false;
+        let rowDisabled = false;
         input.addEventListener('input', function () {
             options.onChange(input.value);
+        });
+        browse.addEventListener('click', function () {
+            if (picking || !ce.api || typeof ce.api.send !== 'function') return;
+            picking = true;
+            browse.disabled = true;
+            ce.api.send('POST', 'api/v1/settings/pick_folder', { start: input.value.trim() }).then(function (result) {
+                picking = false;
+                browse.disabled = rowDisabled;
+                if (!result || !result.ok) {
+                    if (ce.shell && typeof ce.shell.toast === 'function') {
+                        ce.shell.toast((result && result.message) || 'Could not open the folder picker.', 'error');
+                    }
+                    return;
+                }
+                if (result.data && !result.data.cancelled && typeof result.data.path === 'string' &&
+                    result.data.path !== '') {
+                    input.value = result.data.path;
+                    options.onChange(result.data.path);
+                }
+            });
         });
         clear.addEventListener('click', function () {
             options.onChange('');
@@ -373,9 +439,11 @@
             node: node,
             id: id,
             set: function (text, state) {
+                rowDisabled = state.disabled === true;
                 if (document.activeElement !== input) input.value = String(text);
-                input.disabled = state.disabled === true;
-                clear.disabled = state.disabled === true || String(text) === '';
+                input.disabled = rowDisabled;
+                browse.disabled = rowDisabled || picking;
+                clear.disabled = rowDisabled || String(text) === '';
             },
             focus: function () {
                 input.focus();
@@ -598,10 +666,12 @@
         const helpId = uniqueId('help');
         const label = dom.el(control.id ? 'label' : 'span', {
             class: 'setting__label',
+            attrs: { title: row.key },
             text: row.label
         });
         if (control.id) label.setAttribute('for', control.id);
         else label.id = labelId;
+        const keyChip = dom.el('code', { class: 'setting__key', text: row.key, hidden: true });
         const help = dom.el('p', { class: 'setting__help', attrs: { id: helpId }, text: row.help });
         const origin = dom.el('span', { class: 'setting__origin', hidden: true });
         const reset = dom.el('button', {
@@ -616,7 +686,7 @@
         const meta = dom.el('div', { class: 'setting__meta', hidden: true }, [origin, reset]);
         const node = dom.el('div', { class: 'setting', attrs: { 'data-key': row.key } }, [
             dom.el('div', { class: 'setting__head' }, [
-                dom.el('div', { class: 'setting__words' }, [label, help]),
+                dom.el('div', { class: 'setting__words' }, [label, keyChip, help]),
                 dom.el('div', { class: 'setting__control' }, [control.node])
             ]),
             meta,
@@ -630,6 +700,7 @@
             control.set(current.value === undefined ? '' : current.value, {
                 disabled: current.disabled === true
             });
+            keyChip.hidden = current.showConfigKey !== true;
             const words = [];
             if (current.inherited) {
                 words.push(current.inheritedFrom === 'global' ? 'From the global value' : 'Using the default');

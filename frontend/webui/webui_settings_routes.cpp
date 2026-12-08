@@ -3,6 +3,8 @@
 // The settings routes of webui_settings_api.h (see webui_settings_routes.h for what they own).
 #include "frontend/webui/webui_settings_routes.h"
 
+#include "frontend/agent/agent_link.h"
+#include "frontend/agent/agent_protocol.h"
 #include "frontend/webui/webui_ini_names.h"
 #include "frontend/webui/webui_json.h"
 #include "frontend/webui/webui_router.h"
@@ -24,8 +26,9 @@ constexpr std::string_view kDraftPath = settings_api::kDraftPath.substr(1);
 constexpr std::string_view kApplyPath = settings_api::kApplyPath.substr(1);
 constexpr std::string_view kImportPreviewPath = settings_api::kImportPreviewPath.substr(1);
 constexpr std::string_view kPathsPath = settings_api::kPathsPath.substr(1);
+constexpr std::string_view kPickFolderPath = settings_api::kPickFolderPath.substr(1);
 
-enum class SettingsRoute { None, Schema, Snapshot, Draft, Apply, ImportPreview, Paths };
+enum class SettingsRoute { None, Schema, Snapshot, Draft, Apply, ImportPreview, Paths, PickFolder };
 
 SettingsRoute RouteFor(std::string_view path) {
     if (path == kSchemaPath)
@@ -40,6 +43,8 @@ SettingsRoute RouteFor(std::string_view path) {
         return SettingsRoute::ImportPreview;
     if (path == kPathsPath)
         return SettingsRoute::Paths;
+    if (path == kPickFolderPath)
+        return SettingsRoute::PickFolder;
     return SettingsRoute::None;
 }
 
@@ -464,6 +469,9 @@ bool WebUiSettingsRoutes::Handle(const HttpRequest& request, std::string_view pa
         case SettingsRoute::Paths:
             HandlePaths(request, out);
             break;
+        case SettingsRoute::PickFolder:
+            HandlePickFolder(request, out);
+            break;
         case SettingsRoute::None:
             return false;
     }
@@ -671,6 +679,79 @@ void WebUiSettingsRoutes::HandlePaths(const HttpRequest& request, HttpResponse& 
     writer.String(paths.session_log_dir);
     writer.EndObject();
     WriteAnswer(out, writer);
+}
+
+void WebUiSettingsRoutes::HandlePickFolder(const HttpRequest& request, HttpResponse& out) {
+    std::string start;
+    if (!request.body.empty()) {
+        JsonValue body;
+        if (!ReadRequestJson(request, settings_api::kMaxEditBodyBytes, body, out))
+            return;
+        if (const JsonValue* value = body.Member("start")) {
+            if (value->kind != JsonKind::String) {
+                WebUiRouter::WriteError(out, 400, "invalid_body", "\"start\" must be a folder path.");
+                return;
+            }
+            start = value->text;
+        }
+    }
+    if (start.empty()) {
+        SettingsPaths paths;
+        if (runtime_.ResolveSettingsPaths(paths)) {
+            const std::string* candidates[] = {&paths.output_dir, &paths.replay_dir, &paths.screenshot_dir,
+                                               &paths.benchmark_dir, &paths.session_log_dir};
+            for (const std::string* candidate : candidates) {
+                if (!candidate->empty()) {
+                    start = *candidate;
+                    break;
+                }
+            }
+        }
+    }
+    agent::AgentFrame pick = agent::MakeAgentRequest(agent::AgentOp::PickFolder, 0);
+    pick.fields.push_back(0);
+    if (!start.empty())
+        pick.strings.push_back(start);
+    agent::AgentFrame reply;
+    if (agent::AgentLink* link = runtime_.Agent()) {
+        reply = link->Call(pick);
+    } else {
+        agent::NoAgentLink none;
+        reply = none.Call(pick);
+    }
+    const std::string sentence = reply.strings.empty() ? std::string() : reply.strings.front();
+    switch (reply.status) {
+        case agent::AgentStatus::Ok: {
+            const std::string folder = reply.strings.empty() ? std::string() : reply.strings.front();
+            JsonWriter writer(folder.size() + 64);
+            writer.BeginObject();
+            writer.Key("cancelled");
+            writer.Bool(folder.empty());
+            writer.Key("path");
+            writer.String(folder);
+            writer.EndObject();
+            WriteAnswer(out, writer);
+            Log(0, folder.empty() ? "[WebUI.Settings] pick_folder: cancelled" : "[WebUI.Settings] pick_folder: selected");
+            return;
+        }
+        case agent::AgentStatus::Unavailable:
+            WebUiRouter::WriteError(out, 503, "agent_unavailable",
+                                    sentence.empty() ? "The desktop-user agent is not running." : sentence);
+            return;
+        case agent::AgentStatus::NotImplementedInThisBuild:
+            WebUiRouter::WriteError(out, 501, "not_implemented",
+                                    sentence.empty() ? "This build cannot open a folder picker." : sentence);
+            return;
+        case agent::AgentStatus::Refused:
+            WebUiRouter::WriteError(out, 409, "refused",
+                                    sentence.empty() ? "The folder picker refused that starting folder." : sentence);
+            return;
+        case agent::AgentStatus::Internal:
+            WebUiRouter::WriteError(out, 502, "agent_failed",
+                                    sentence.empty() ? "The desktop-user agent could not open the folder picker."
+                                                     : sentence);
+            return;
+    }
 }
 
 }  // namespace ce::frontend::webui

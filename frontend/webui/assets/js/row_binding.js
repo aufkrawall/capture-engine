@@ -16,8 +16,14 @@
 (function (ce) {
     'use strict';
 
+    const TRUE_WORDS = ['true', '1', 'yes', 'on'];
+
     function fold(text) {
         return typeof text === 'string' ? text.toLowerCase() : '';
+    }
+
+    function isTrue(text) {
+        return TRUE_WORDS.indexOf(fold(String(text || '').trim())) >= 0;
     }
 
     // A row that only applies while another setting has one of a few values is hidden until it has one, instead of
@@ -47,6 +53,7 @@
             overridden: ce.store.overridden(row.key),
             dirty: where === 'draft' || where === 'removed',
             canReset: ce.store.canReset(row.key),
+            showConfigKey: isTrue(ce.store.value('UI.show_config_keys')),
             diagnostics: messages
         };
     }

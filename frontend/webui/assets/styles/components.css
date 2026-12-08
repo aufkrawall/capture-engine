@@ -437,3 +437,38 @@
     color: var(--text-muted);
     font-size: var(--text-meta);
 }
+
+/* Secret inputs, optional INI key chips, and folder-browse button. */
+
+.secret {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    width: 100%;
+    max-width: 320px;
+}
+
+.secret__input {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.secret__toggle,
+.path__browse {
+    flex: 0 0 auto;
+    height: 28px;
+    padding: 0 var(--space-2);
+    font-size: var(--text-meta);
+}
+
+.setting__key {
+    display: inline-block;
+    width: fit-content;
+    padding: 1px 6px;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    background: var(--elevated);
+    color: var(--text-muted);
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    font-size: 11px;
+}
