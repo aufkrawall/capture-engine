@@ -178,11 +178,12 @@ unrepresentable name must not hide the rest of the folder, and field 1 is the re
 
 `open_external` (row 13, appended) is the double-click: request {0,0} is string 0 = the path and reply {0,0} is string 0
 = the canonical path the shell was handed, which is `reveal`'s shape because the question and the answer are the same
-one path. The body admits the path against the agent's roots first, exactly as `reveal` does, and only then calls the
-injected step, so a path outside the folders the settings name is refused without the shell being asked at all. The
-product's step is `ShellExecuteW(nullptr, L"open", path, ...)`: its answer is not an HRESULT but shell32's own code - a
-value of 32 or less is `SE_ERR_*`, and 0 means `ShellExecuteEx` failed and `GetLastError` holds the reason - so the
-refusal sentence names that number ("shell error 31") and never the path. `reveal` and `open_external` are two rows
+one path. The body admits the path against the agent's roots first as a file (`AgentPathKind::File`: a folder is
+refused, since the shell would open an Explorer window the page never offered; a `.lnk` is refused too, since the shell
+would follow it), and only then calls the injected step, so a path outside the folders the settings name is refused
+without the shell being asked at all. The product's step is `ShellExecuteExW` with `SEE_MASK_FLAG_NO_UI` (2026-12-08;
+it was `ShellExecuteW`, whose failure is a bare `SE_ERR_*` value with the thread's last error undefined): a failure is
+FALSE plus the documented `GetLastError`, so the refusal sentence names that code ("Win32 2") and never the path. `reveal` and `open_external` are two rows
 because they are two actions: one shows the file in a folder, the other starts the program the desk user's machine
 associates with it, and a page that offered one as the other would be lying about what a press does.
 
@@ -208,10 +209,10 @@ junction, a missing file with its Win32 code, an empty root list and a root that
 injected, and every reply is checked against the codec, so a body that built a frame its own table refuses cannot
 pass; one row proves an entry the page cannot describe is left out while the rest of the page arrives. Three rows are
 `open_external`'s: an admitted path reaches the seam with the canonical spelling, a path the roots do not hold, a
-missing one and one whose leaf ends in a dot are refused with the seam never called, and the shell's own failure becomes
-the op's sentence with its code and no path in it. A fourth row calls the product's `ShellExecuteW` step directly with a
-path that does not exist, which is how the sentence gets its shell code pinned without a window opening on the machine
-running the tests.
+missing one, a folder and one whose leaf ends in a dot are refused with the seam never called, and the shell's own
+failure becomes the op's sentence with its code and no path in it. A fourth row calls the product's `ShellExecuteExW`
+step directly with a path that does not exist (the thread's last error preset to another code), which pins "Win32 2"
+without a window opening on the machine running the tests.
 `tests/test_webui_agent_host.cpp` reads a quoted `--root=` value back with `CommandLineToArgvW`, so the launch line is
 checked against the parser the agent uses. None of these tests sleeps or starts a process.
 

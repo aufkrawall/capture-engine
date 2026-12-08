@@ -251,18 +251,23 @@ bool IsShortcut(const std::wstring& path) {
 }
 
 // Hands one file to the program Windows associates with it, which is what a double-click in Explorer does and what the
-// page's "Open in your player" asks for. ShellExecuteW is not shell32's failing HRESULT path: a value of 32 or less is
-// the shell's own SE_ERR_* code, which is why the sentence names that number instead of a hex result. The agent is the
-// desktop user, so the program starts in the person's own session and with their own associations.
+// page's "Open in your player" asks for. ShellExecuteExW rather than ShellExecuteW: the Ex form documents its failure as
+// FALSE plus GetLastError, where ShellExecuteW answers a bare SE_ERR_* value and leaves the thread's last error
+// undefined. SEE_MASK_FLAG_NO_UI keeps the shell from putting an error box in front of the person; the page shows the
+// sentence instead. The agent is the desktop user, so the program starts in the person's own session and with their own
+// associations.
 bool OpenWithShellAssociation(const std::wstring& path, std::string& why) {
-    const HINSTANCE opened = ShellExecuteW(nullptr, L"open", path.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-    const auto code = static_cast<intptr_t>(reinterpret_cast<uintptr_t>(opened));
-    if (code > 32)
+    SHELLEXECUTEINFOW info = {};
+    info.cbSize = sizeof(info);
+    info.fMask = SEE_MASK_FLAG_NO_UI;
+    info.lpVerb = L"open";
+    info.lpFile = path.c_str();
+    info.nShow = SW_SHOWNORMAL;
+    if (ShellExecuteExW(&info) != FALSE)
         return true;
-    // The shell answers 0 when ShellExecuteEx itself failed, and the kernel's code is what explains that case.
-    const intptr_t shell_code = code == 0 ? static_cast<intptr_t>(GetLastError()) : code;
-    why = "Windows could not open the file with the program it is associated with (shell error " +
-          std::to_string(shell_code) + ").";
+    const DWORD error = GetLastError();
+    why = "Windows could not open the file with the program it is associated with (Win32 " + std::to_string(error) +
+          ").";
     return false;
 }
 
@@ -533,7 +538,9 @@ AgentFrame AgentFileOps::Reveal(const AgentFrame& request) {
 AgentFrame AgentFileOps::OpenExternal(const AgentFrame& request) {
     if (!HasArguments(request, 0, 1))
         return Refuse(request, "shape", "The request did not carry the path this operation needs.");
-    AgentPathAnswer answer = AdmitExistingPath(options_.roots, request.strings[0], AgentPathKind::Any);
+    // A file, opened for reading: "Open in your player" names a recording, and a folder handed to the shell would open an
+    // Explorer window the page never offered.
+    AgentPathAnswer answer = AdmitExistingPath(options_.roots, request.strings[0], AgentPathKind::File);
     if (!answer.ok())
         return Refuse(request, answer);
     if (!options_.open_external)

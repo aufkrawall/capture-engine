@@ -433,6 +433,8 @@ TEST_F(AgentFileOpsTest, OpenExternalRefusesWithoutReachingTheShell) {
     ExpectRefused(ops->OpenExternal(Request(AgentOp::OpenExternal, {}, {Wire(out_ / "missing.txt")})),
                   "could not be opened");
     ExpectRefused(ops->OpenExternal(Request(AgentOp::OpenExternal, {}, {Wire(out_ / "note.txt.")})), "ending in a dot");
+    // A folder is not a file the page offers to open: handed to the shell it would open an Explorer window instead.
+    ExpectRefused(ops->OpenExternal(Request(AgentOp::OpenExternal, {}, {Wire(out_ / "sub")})), "is a folder");
     EXPECT_TRUE(open_calls.empty());
     // The shape: no path at all is this op's own sentence, and a request missing its string is refused before
     // admission.
@@ -468,14 +470,15 @@ TEST_F(AgentFileOpsTest, OpenExternalReportsTheShellsRefusalInItsOwnWords) {
 }
 
 TEST_F(AgentFileOpsTest, TheProductsSeamNamesTheShellsOwnErrorCode) {
-    // The product's own step, without a double: ShellExecuteW on a path that does not exist refuses before it can start
-    // anything, so the shell's code in the sentence is pinned without opening a window on the machine running the
-    // tests.
+    // The product's own step, without a double: the shell refuses a path that does not exist before it can start
+    // anything, so the code in the sentence is pinned without opening a window on the machine running the tests. It is
+    // the documented last error of ShellExecuteExW - the file was not found - and not whatever the thread held before.
     const auto options = AgentFileOpsDefaults(roots_);
     ASSERT_TRUE(static_cast<bool>(options.open_external));
     std::string why;
+    SetLastError(ERROR_ACCESS_DENIED);
     EXPECT_FALSE(options.open_external((base_ / "gone.txt").wstring(), why));
-    EXPECT_NE(why.find("shell error"), std::string::npos) << why;
+    EXPECT_NE(why.find("(Win32 2)"), std::string::npos) << why;
     // The sentence names the shell's code and never the path it was handed.
     EXPECT_TRUE(why.find("gone.txt") == std::string::npos) << why;
 }
