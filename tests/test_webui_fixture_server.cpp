@@ -27,6 +27,8 @@
 //                                              the requests a settled pane makes and read what it named
 //   change                                     "OK change <profile> <count> <key>=<value>;...": the change set the last
 //                                              apply carried, which is how a step pins what Add game wrote
+//   library                                    "OK library <reveals> <recycles> <renames>": what the Library page's
+//                                              three actions carried
 //   token                                      a fresh bootstrap link
 //   stop                                       closes the server the way CaptureEngine's exit does
 // End of input ends the test.
@@ -38,6 +40,7 @@
 #include "frontend/webui/webui_json.h"
 #include "include/cengine/cengine.h"
 #include "tests/webui_benchmarks_fixture.h"
+#include "tests/webui_library_browser_fixture.h"
 #include "tests/webui_fakes.h"
 
 #include <gtest/gtest.h>
@@ -49,6 +52,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <sstream>
@@ -94,6 +98,15 @@ public:
         // The Benchmarks page's folder and the agent answers over it: two reports and a note that is not one, in this
         // process's own temp folder (tests/webui_benchmarks_fixture.h).
         paths_.benchmark_dir = ce::test_webui_benchmarks::PrepareFixtureFolder(agent_.scripted);
+        // The Library page's three folders, its media and the three actions a tile offers. One agent answers every op of
+        // one session, so the folder listing installed here serves the benchmarks folder above as well.
+        library_actions_ = std::make_shared<ce::test_webui_library::Actions>();
+        const ce::test_webui_library::Folders library =
+            ce::test_webui_library::PrepareFixture(agent_.scripted, paths_.benchmark_dir);
+        ce::test_webui_library::ScriptActions(agent_.scripted, library_actions_);
+        paths_.output_dir = library.videos;
+        paths_.replay_dir = library.replays;
+        paths_.screenshot_dir = library.pictures;
         status_.runtime_state = CE_RUNTIME_READY;
         status_.output_folder = "Videos";
         // The first-run wizard's platform step reads the elevation service and the CPU sensor driver out of this
@@ -101,7 +114,10 @@ public:
         status_.health = {HealthEntry{"capture", true, "Capture ready"},
                           HealthEntry{"elevation_service", true, "Elevation service running"}};
     }
-    ~ScriptedRuntime() override { ce::test_webui_benchmarks::RemoveFixtureFolder(); }
+    ~ScriptedRuntime() override {
+        ce::test_webui_benchmarks::RemoveFixtureFolder();
+        ce::test_webui_library::RemoveFixture();
+    }
 
     bool GetStatus(StatusSnapshot& out) override {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -381,6 +397,10 @@ public:
         return report;
     }
 
+    // What the Library page's three actions carried: `<reveals> <recycles> <renames>`, so a browser step can tell a press
+    // that reached the agent from one that did not.
+    std::string library_report() { return library_actions_->Report(); }
+
     // What the page asked the camera route for: `<renders> <width> <height> <device>`. The device is one word in this
     // fixture, which is what keeps the report line's word count stable for the test that reads it.
     std::string camera_report() {
@@ -527,6 +547,8 @@ private:
         return paths;
     }();
     ce::test_webui_benchmarks::FixtureAgent agent_;
+    // The Library page's own refusals and confirmations, which its step reads back through the `library` command.
+    std::shared_ptr<ce::test_webui_library::Actions> library_actions_;
     // The hotkey capture seam: one capture at a time, the runtime's own busy sentence, and a cancel that says whether
     // one was running. The fixture names no chord - the browser step drives the row with a scripted event elsewhere -
     // so this answers the two routes and nothing more.
@@ -657,6 +679,10 @@ TEST(WebUiFixtureServer, Serve) {
             // "<renders> <width> <height> <device>": what the Face camera tab asked the camera route for, so a test can
             // count the requests a settled page makes and read the device and the two edges it named.
             Say("OK camera " + runtime.camera_report());
+            continue;
+        } else if (command == "library") {
+            // "<reveals> <recycles> <renames>": what the Library page's actions carried.
+            Say("OK library " + runtime.library_report());
             continue;
         } else if (command == "change") {
             // The change set the last apply carried, so a step pins exactly what Add game wrote - and a refused apply says

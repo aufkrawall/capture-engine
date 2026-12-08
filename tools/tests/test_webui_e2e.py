@@ -11,11 +11,12 @@ reports them, Start/Stop recording through the API, a theme that survives a relo
 arriving as a toast of its own, the sidebar rail on a narrow window, the Overlay page's preview pane, the draft a reset
 overlay key sends the route (a schema default, or nothing), the command palette focusing a row inside a card a page
 module built, the first-run wizard (its four steps, the marker it writes through the settings, the two ways of
-closing it
-that write nothing or write it too, the draft a refused Done leaves empty, and the marker nobody could read, which opens
-nothing), the Games page (its two scripted games, their postures, Choose a folder filling the Add game form
+closing it that write nothing or write it too, the draft a refused Done leaves empty, and the marker nobody could read,
+which opens nothing), the Games page (its two scripted games, their postures, Choose a folder filling the Add game form
 and the change
-set the add writes), and the closed page after CaptureEngine stops. Security behaviour is covered by the C++ tests.
+set the add writes), the Library page (tools/tests/webui_library_steps.py: the three folders as one grid, its filter
+row, the lightbox over a picture and over a recording, the capture pair, and the three actions a tile offers), and the
+closed page after CaptureEngine stops. Security behaviour is covered by the C++ tests.
 CE_WEBUI_E2E_SCREENSHOTS=<folder> saves a PNG at each step for a human look.
 CE_WEBUI_BROWSER_NO_SANDBOX=1 starts the browser without its own sandbox, which a nested sandbox needs:
 Chromium's GPU process is killed there and the browser aborts before its DevTools port appears.
@@ -35,8 +36,10 @@ from typing import Any, Dict, List, Optional
 
 try:  # the self-test runner imports this module as `tools.tests.test_webui_e2e`
     from tools.tests.webui_cdp import Page, STEP_TIMEOUT_S, find_browser, wait_until
+    from tools.tests.webui_library_steps import LibraryPageSteps
 except ModuleNotFoundError:  # a direct run puts this file's own directory on sys.path instead
     from webui_cdp import Page, STEP_TIMEOUT_S, find_browser, wait_until  # type: ignore[no-redef]
+    from webui_library_steps import LibraryPageSteps  # type: ignore[no-redef]
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 UNIT_TESTS = os.path.join(ROOT, "tests", "unit_tests.exe")
@@ -52,13 +55,13 @@ STAT_JS = ("(label => { for (const s of document.querySelectorAll('.stat')) {"
 ERROR_COLLECTOR_JS = """window.__ceErrors = [];
 addEventListener('error', e => window.__ceErrors.push(String(e.message)));
 addEventListener('unhandledrejection', e => window.__ceErrors.push(String(e.reason)));"""
-# The page ids of the navigation that are still placeholders, and the sentence each starts with. Recording, Audio,
-# Overlay, Enhancements and Settings left this table when 1B gave them real cards, and Games left it when
-# slice 1C item 8
-# gave it the installed-game scan and Add game; the library and the benchmarks are the pages that still name
-# feature (boot.js PAGES). Benchmarks left the table when slice 3 gave it the report library and the comparison.
-UNBUILT_PAGES = {
-    "library": "Recordings, replays and screenshots are not listed here yet.",
+# Every page of the navigation is a module of its own (boot.js PAGES and its mount branches), and each builds one
+# element nothing else does. A page whose branch is missing falls back to the shell's placeholder, which carries none.
+PAGE_SELECTORS = {
+    "home": ".stat",
+    "games": ".games__list",
+    "library": ".library__grid",
+    "benchmarks": ".benchmarks__table",
 }
 BUTTON_JS = "(text => [...document.querySelectorAll('button')].find(b => b.textContent === text))"
 # The first-run wizard's own buttons, scoped to the dialog: the page behind a modal dialog is inert, so a button of the
@@ -99,7 +102,7 @@ GEOMETRY_JS = """(() => {
 
 
 @unittest.skipUnless(os.name == "nt", "the fixture server is a Windows test binary")
-class WebUiInTheBrowser(unittest.TestCase):
+class WebUiInTheBrowser(LibraryPageSteps, unittest.TestCase):
     fixture: subprocess.Popen
     browser: subprocess.Popen
     profile: str
@@ -478,19 +481,21 @@ class WebUiInTheBrowser(unittest.TestCase):
         self.page.evaluate("location.hash = '#home'")
         self.page.wait_for("document.querySelector('.card__title')?.textContent === 'Recording'", "Home again")
 
-    def test_8_every_placeholder_page_says_what_is_not_built(self) -> None:
+    def test_8_every_page_of_the_navigation_mounts_its_own_module(self) -> None:
         opens_before = int(self.send("opens").split()[-1])
-        for page_id, sentence in UNBUILT_PAGES.items():
+        for page_id, selector in PAGE_SELECTORS.items():
             self.page.evaluate(f"location.hash = {json.dumps('#' + page_id)}")
-            self.page.wait_for(
-                f"document.querySelector('.content .empty')?.textContent.startsWith({json.dumps(sentence)})",
-                f"the {page_id} page")
-            # A placeholder offers no action of its own: the settings file is the palette's and Settings' own offer.
-            self.assertFalse(self.page.evaluate(f"Boolean({BUTTON_JS}('Open settings file'))"),
-                             f"the {page_id} placeholder offers the settings file")
-        self.page.screenshot("8_library_placeholder")
+            self.page.wait_for(f"Boolean(document.querySelector('.content {selector}'))", f"the {page_id} module")
+            # The placeholder is what a page without a module shows, and it names the page it could not build.
+            self.assertIsNone(
+                self.page.evaluate(
+                    "(id => { const empty = document.querySelector('.content .empty');"
+                    " return empty && empty.textContent.indexOf('is not built') >= 0 ? empty.textContent : null; })"
+                    f"({json.dumps(page_id)})"),
+                f"the {page_id} page fell back to the shell's placeholder")
+        self.page.screenshot("8_every_page")
         self.assertEqual(int(self.send("opens").split()[-1]) - opens_before, 0,
-                         "no placeholder opened the settings file")
+                         "a page opened the settings file by itself")
         self.page.evaluate("location.hash = '#home'")
         self.page.wait_for("document.querySelector('.card__title')?.textContent === 'Recording'", "Home again")
         self.assertEqual(self.page.evaluate("window.__ceErrors"), [], "no script error on any page")

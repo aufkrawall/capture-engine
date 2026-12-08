@@ -1,0 +1,282 @@
+# The Library page (web UI, slice 2)
+
+Status: built. The grid, the lightbox, the player and the six routes described here are in the tree, and
+`llm-wiki/webui.md` carries the server, the shell and the other pages. Last verified: 2026-12-08 against the sources named
+here.
+
+## What it is
+
+`js/library.js` is the page module `js/boot.js` mounts for Library (the placeholder it used to show is gone), and
+`webui_library_api.h` is the contract it speaks: six addresses, one listing document, and one status per agent answer.
+`js/player.js` is the transport it plays recordings through. The three folders are the settings' -
+`SettingsPaths::output_dir`, `replay_dir` and `screenshot_dir` - and nothing on the page can name another one.
+
+| Path | Owns |
+| --- | --- |
+| `frontend/webui/webui_library_api.h` | the contract: `GET api/v1/library` (the media of the three folders), `GET .../info?path=` (one file's probed facts), `GET .../image?path=` (one picture's bytes), `POST .../rename`, `.../recycle`, `.../reveal` (the three mutations), and every status of each |
+| `frontend/webui/webui_library_routes.{h,cpp}` | the listing, the probe and the picture read: the paging out of `list_folder`, the probe's five fields, and one `ReadFile` of at most `kMaxImageBytes` from the handle the agent leased |
+| `frontend/webui/webui_library_actions.cpp` | the three mutations: the body they read, the name rules they apply, the path they join from the settings folder, and the sentence each agent answer becomes |
+| `frontend/webui/webui_library_internal.h` | the folder words, the name rules, the capture time the runtime writes into every name, the folder listing record and the one answer each agent status maps to - the two halves share all of it |
+| `frontend/webui/assets/js/library.js`, `styles/library.css` | the page: the filter row, the grid, the tile's facts and the lightbox |
+| `frontend/webui/assets/js/player.js` | the transport decision (`decide`, pure) and the MSE player that walks a file in bounded pieces |
+| `tests/test_webui_library_routes.cpp`, `tests/test_webui_library_actions.cpp` | the route rows, over `FakeRuntime` and a scripted `AgentLink` |
+| `tests/webui_library_browser_fixture.h`, `tools/tests/webui_library_steps.py` | the browser fixture's own three folders and the browser step that drives the page |
+
+## The Library page (slice 2, item 5)
+
+`js/library.js` is the page module `js/boot.js` mounts for Library (the placeholder it used to show is gone), and
+`webui_library_api.h` is the contract it speaks: six addresses, one listing document, and one status per agent answer.
+
+- **The grid** is the media the settings' three folders hold - `SettingsPaths::output_dir`, `replay_dir` and
+  `screenshot_dir` - as one list, each tile carrying the agent's thumbnail and the file's own facts: the name the runtime
+  wrote, when it was captured, how large it is, and which folder and kind it is. The capture time is read out of the name,
+  because that is where the runtime writes it (`<prefix>_YYYYMMDDTHHMMSSmmmZ_p<pid>_s<seq>`, UTC to the millisecond) and
+  the agent's folder listing carries no write time; a name without a seed - a file renamed by hand, a copy from elsewhere -
+  has no time, and the page shows an em dash rather than a guess. The filter row is All / Recordings / Replays /
+  Screenshots, and a kind is the folder the file lives in: the replay folder defaults to the output folder, so the
+  runtime's own `_replay` prefix is what tells a replay from a recording inside one folder, and two folders that name one
+  directory are listed once (the comparison folds ASCII case and trailing separators).
+- **The listing** pages `list_folder` at the agent's own fifteen entries, one folder at a time, at most sixteen pages per
+  folder and 320 records in one document; past that the answer says `truncated` and the page says the folders hold more
+  than it lists. The order is the agent's (ordinal by name, which for a runtime name is chronological), and the page
+  keeps it.
+- **HDR pairs.** A screenshot is not always one file: with the combined colour policy the runtime publishes the 10-bit
+  4:4:4 AVIF and the BT.709 SDR PNG of one capture under one shared name seed (`screenshot_encoding.cpp`), so the two
+  differ only by extension. The listing joins them: the SDR PNG is the tile's own file - it is the one every machine can
+  picture - and the AVIF rides along as `pair`, which the lightbox offers as "Show the HDR version". A capture the
+  runtime published as AVIF alone (the "preserve source" policy) is its own record with no pair, and an SDR capture has
+  no second file at all: one PNG, which is what a screenshot shows today.
+- **The lightbox** is a `<dialog>`, so Escape and the focus trap are the element's own. A picture is shown from
+  `api/v1/library/image` at its own size. A recording is played by `js/player.js`: natively from `api/v1/library/media`
+  when the browser demuxes the container (one bounded Range answer at a time, so a multi-gigabyte file is never one
+  body), or in fragmented-MP4 pieces from `api/v1/library/segment` over Media Source Extensions, which is the path a
+  Matroska recording needs, because the runtime's default container is Matroska and no browser demuxes it. The player
+  asks `MediaSource.isTypeSupported` about every codec string this build can write before it appends anything, keeps a
+  bounded window of media ahead of the playhead, and halves its piece when the agent refuses one as too large; a file
+  neither path can play answers with a sentence and "Show in folder", never with a dead `<video>`.
+- **The tracks a file holds.** `probe_media` reports the container, the duration, the frame size and whether a video and
+  an audio stream are present - and nothing about individual tracks, because its row has no field for one. So the
+  lightbox shows those streams and states plainly that this build plays the copy the runtime made: the video stream and
+  the audio it mixed into the file. No track switcher is drawn, and the media segment section of `webui-agent.md` keeps
+  saying that choosing or mixing a track waits for a row revision.
+- **The three actions** are the mutations the tree had no route for. **Rename** is a name field in the lightbox. **Move to
+  Recycle Bin** takes two presses, because it is the one action that changes the folder on disk. **Show in folder** is the
+  agent's `reveal`: an Explorer window with the file selected. Each names a file by its folder word and its name and never
+  by a path; the route validates the name (no separator, no "." or "..", no trailing dot or space, no character a file
+  name cannot hold, an extension this page lists, and for a rename the extension the file already has), joins it to the
+  settings folder and hands the pair to the agent, whose refusal becomes the answer's own sentence. A picture also offers
+  **Save a copy**, a `download` link to its own bytes - the one file this page can hand over whole. Handing a *video* to
+  the person's own player is the one action the plan names that no op performs: the agent starts programs (`launch`) and
+  shows files (`reveal`), and handing a document to its shell association as the desk user would be a new op row, so the
+  page says "Show it in your folder" and the person opens it from there.
+- The page re-reads the listing when the runtime announces a `screenshot`, a `replay` or a finalized `recording` - a new
+  file in a folder the page is showing - and when its stream reconnects. It keeps no state a later request has to agree
+  with, which is why nothing here is an edit and nothing can conflict.
+
+Tests: `tests/test_webui_library_routes.cpp` pins the listing (three folders in one document with their kinds, leaves,
+sizes and capture times; a note, a folder and the second variant of a pair left out; one folder serving both video kinds
+by name; a name without a seed and one with a month 13 carrying no time; the cursor and page size the agent receives; the
+sixteen-page budget and its `truncated`; a frame that promises more records than it carries; every agent answer of the
+listing with its own status; no settings paths at all), the probe (its five fields and one string, the document it
+becomes, a refusal, and three frames this build cannot read) and the picture read (its bytes and its type, an extension
+that is no picture, the 32 MiB bound, a refused open, no agent). `tests/test_webui_library_actions.cpp` pins the three
+mutations: the exact two paths a rename sends, the nine spellings a mutation refuses without asking the agent at all, the
+recycle's bytes and the reveal's name, the agent's refusal reaching the page with no path in it, a missing settings folder,
+unreadable replies, and the router's own dispatch. Both run over `FakeRuntime` and a scripted `AgentLink`, so nothing
+lists a real folder or moves a file. `tools/tests/test_webui_assets.py` runs `js/player.js`'s decision under node with
+injected capability answers: the native path when the container is playable, the fragmented path when only the codecs are,
+and `none` when neither is - the case that makes the page offer the file to the person's own player.
+
+## HDR pairs, and what a screenshot shows today
+
+A screenshot is not always one file. With the combined colour policy (`Screenshot.screenshot_color_space`, default
+`both`) the runtime publishes the 10-bit 4:4:4 AVIF and the BT.709 SDR PNG of one capture under one shared name seed
+(`screenshot_encoding.cpp`: "Both variants publish under one shared name seed, so the pair differs only by extension"), so
+the two differ only by their extension.
+
+The listing joins them: the SDR PNG is the tile's own file - it is the one every machine can picture - and the AVIF rides
+along as `pair`, which the lightbox offers as "Show the HDR version". A capture the runtime published as AVIF alone (the
+`auto` policy, which preserves the source) is its own record and has no pair, and an SDR capture has no second file at
+all: one PNG, which is what a screenshot shows today. Nothing here invents a second variant.
+
+## Library thumbnails (slice 2, item 4)
+
+The Library grid draws one picture per tile, and that picture is what this section is about. `webui_thumbnail_api.h`
+is the contract, `frontend/webui/webui_thumbnail_routes.{h,cpp}` is the route, and the picture itself is made by the
+desktop-user agent (`llm-wiki/webui-agent.md`, "The thumbnail operation and its cache"): this process never reads a
+recording, which is what invariant 3 asks of a tray that may be elevated.
+
+`GET /api/v1/library/thumbnail?path=<absolute path>&width=<pixels>&height=<pixels>&mtime=<milliseconds>` answers one
+picture. `path` is the recording as the listing carried it; the route does not resolve it - the agent admits it exactly
+as it admits every other path, and a path outside the folders the settings name is its refusal, answered as `404
+not_found` with the agent's own sentence (a file that is gone, a link, a folder and a file neither Windows nor this build
+can picture all read the same way, because every one of them is about the file rather than about the request). `width` is
+the column's width (default 320, accepted up to 4096): the agent clamps it to the four widths a tile is drawn at - 96,
+160, 320, 640 - so one recording costs at most four files however many pixels a page asks for, and the answer's own size
+travels back in `X-CE-Width`/`X-CE-Height` rather than being assumed. `height` is the box's height (0 = a square box of
+the width), and the picture keeps its own aspect inside it, so a 16:9 frame in a square box answers 320x180. `mtime` is
+the last write time the listing knows: a hint the agent compares with the file and never an input, so a page cannot make
+an answer stale by sending an old one - the cache key is the file's own identity, size and time.
+
+The answer is the picture's bytes with `Content-Type: image/png` or `image/jpeg` (the agent's own type, `png` for a shell
+thumbnail that may be transparent and `jpeg` for a decoded frame), `Cache-Control: private, max-age=60` and the security
+headers every answer carries (`nosniff` in particular: a picture is never sniffed into something else). The cache rule is
+the one place this route departs from the API's `no-store`: the address names a file rather than a version, so a minute is
+the window a redraw may reuse, and a page that wants exactness after a re-record appends its own `v=<mtime>`. A route that
+sets its own `Cache-Control` is one the server leaves alone (`webui_server.cpp`), so the route applies the rest of the
+header set itself.
+
+Where the bytes come from: the agent's cache, `%LOCALAPPDATA%\CaptureEngine\webui_cache\thumbs` of the
+desktop user, capped at 256 MiB and keyed by (volume serial, file index, size, write time, box).
+The reply's string 0 is the path the
+agent wrote, and the route proves it before it opens anything: the file is opened, asked for its own final path through
+the handle, and accepted only when that path is inside *this* process's cache folder (canonicalized through
+`AgentRoots::Add`, so the comparison is the admission's own rule and a link planted in the folder cannot name another
+file), only when it is not a folder, and only when its size on disk is the byte count the reply claims and is at most 2
+MiB (`kMaxPictureBytes`, the agent's own storage bound, asserted against it where the contract is written). A reply that
+fails any of those is `502 agent_failed` with a sentence about the answer - the file is not sent, and no byte of it is
+read. The tray and the agent run as the same person, so both compute one folder; a tray running as another account
+(over-the-shoulder elevation) computes another one and refuses to serve a picture from a folder it does not own, which is
+that same 502 rather than a read it should not make.
+
+The statuses, and what each means for the page:
+
+| Answer | Meaning |
+| --- | --- |
+| `200` + picture | the tile's image; `X-CE-Width`/`X-CE-Height` are its real size |
+| `404 not_found` | the agent refused: not one of the folders, a link, a folder, gone, or no picture could be made |
+| `400 invalid_request` | no `path`, a `path` over the bound, a number that is not one, a width or height above 4096 |
+| `405 method_not_allowed` | anything but GET or HEAD |
+| `501 agent_not_implemented` | this build has no `thumbnail` body |
+| `502 agent_failed` | the agent's own failure (a cache folder it could not create, a picture it could not write), or an answer this build cannot serve |
+| `503 agent_unavailable` | no desktop-user agent is running in this session |
+
+`GET /api/v1/library/thumbnail` is another request whose cost is a pipe round trip in another process (invariant 7 lists
+it with the Games ones): a cache hit is one small file read there, a miss is one keyframe decode or one shell call inside
+the agent's own bounds. Nothing in this process rasterizes, encodes or touches the recording.
+
+Tests: `tests/test_webui_thumbnail_routes.cpp` drives the route over the fake facade and a scripted `AgentLink`, with the
+cache folder injected as the test's temporary directory (so no row writes into the account's own `%LOCALAPPDATA%`). It
+pins the served picture byte for byte with its type, its geometry headers, its cache rule and `nosniff`; the `jpeg` arm;
+the exact request the agent receives (three fields and one string, the page's own numbers unclamped); the agent's refusal
+as `404` with its own sentence; a picture outside the cache folder refused without a byte being sent; a reply whose byte
+count disagrees with the file refused; a type, a size and a field count this build cannot read; the six `400` rows (no
+path, an empty path, a width that is not a number, 0, over the bound, a negative or unreadable `mtime`) with the assertion
+that none of them reached the agent; `405`; `503` with no agent; `501` for an op without a body; `502` for the agent's own
+failure; and the router's own dispatch, so the address is this route rather than the router's `404 not found`.
+
+## The Library page's serve paths (slice 2, part 1)
+
+These are the two addresses that hand out media, which the Library page (`js/library.js`, "The Library page" below)
+plays from. `frontend/webui/webui_media_api.h` is their whole contract and `webui_media_routes.{h,cpp}` is the
+code; `frontend/agent/agent_media_segment.{h,cpp}` is the op the second one asks, documented in
+`llm-wiki/webui-agent.md`.
+
+`GET /api/v1/library/media?path=` serves one bounded byte range of an MP4 or a MOV - the containers a browser demuxes on
+its own, which is why the page plays those directly. It asks the agent for `open_for_read` and reads the *duplicated
+handle*, so an elevated tray reads what the person at the desk could read and nothing more; the file's length comes from
+the handle (`GetFileSizeEx`), never from the wire. The answer is always a 206: a request with no `Range` header asks for
+`bytes=0-`, so a multi-gigabyte recording is served in pieces a browser asks for one at a time rather than in one body
+this server would have to hold. A range wider than `kMaxRangeBytes` (8 MiB) is answered with its first 8 MiB and a
+`Content-Range` that says so. A range outside the file, a second range, another unit or a last byte before the first is a
+416 carrying `Content-Range: bytes */<size>` and a sentence naming the length; a container the address does not play is a
+415; an open the agent refused is a 404 with the route's own sentence and no path in it; no agent is a 503; a file that
+changed under the range is a 500 and never an answer whose `Content-Range` promises bytes the body does not carry.
+
+`GET /api/v1/library/segment?path=&start=&end=&index=&count=` streams one piece of `media_segment`: index 0 is the
+fragmented MP4 init segment and 1..count are the media segments of `[start, end)`. The route reads its own bounds first
+(1..32 segments, 10 minutes per slice, a range that ends after it starts) and answers a 400 that names the number it got
+wrong; then it asks the agent, reads the file the reply names - checking that the file's length is the length the reply
+promised and no more than `kMaxSegmentBytes` - and answers `video/mp4` with `X-CE-Segment-Index` and
+`X-CE-Segment-Sealed`, the op's own "this slice reached its end" flag. The agent's answers keep their own statuses: 422
+with its sentence for a refusal, 501 with its sentence for a build that has no segmenter (which is also what a build
+without FFmpeg answers), 502 when it failed or answered a frame this build cannot read, and 503 when no agent runs.
+
+Both are reads: no settings edit is opened, no capture or encoder is touched, and the request gate's per-session cookie
+is the whole of what admits them (CSRF is asked only of a mutating method). Neither logs a line; a refusal that needs a
+record is the agent's own.
+
+Where to look when a recording will not play:
+
+- **The player says the format is not supported.** `webui_media_api.h` serves `video/mp4` and `video/quicktime` only,
+  and it decides the container from the type `open_for_read` answered, not from the file's name: a Matroska file named
+  `.mp4` is a 415 here (its type is `video/x-matroska`). Those files are the segment route's: their bytes are re-muxed
+  into fragmented MP4 there.
+- **A range answers 416.** The sentence names the file's length and the answer carries `Content-Range: bytes */<size>`,
+  so the page can correct itself. A 416 for a request the page believes correct usually means the file changed under it
+  (a recording still being written) or that its last byte was computed from a stale length.
+- **A segment answers 501.** The agent has no segmenter in this build: either `CE_WEBUI_MEDIA_SEGMENT=0` (a tree
+  assembled without FFmpeg) or the op is not installed, which `grep "media_segment.Install" frontend/agent/agent_main.cpp`
+  answers. The page's fallback is "Open in your video player", not an empty window.
+- **A segment answers 422 with the agent's sentence.** The agent refused the range or the path: "The path is not inside
+  one of the folders the settings name." is the recordings folder not being a root (the roots travel on the agent's
+  launch line, so a settings change takes effect with the next agent start), and a sentence about the recording ending
+  before the range means the page asked past the file's own duration.
+- **A segment answers 502.** Either the agent failed (its own debugger line names the step) or its file was not the
+  length it promised, which is two builds disagreeing and not something a person can fix from the page.
+- **The range answers 404 and no path appears in the sentence.** That is deliberate: the agent's refusal facts are
+  about a file the person picked, and a route's answer must not turn a desktop file name into page text. The agent's own
+  gated line (`op open_for_read refused: <reason>`) is where the reason is.
+
+## Tests
+
+`tests/test_webui_library_routes.cpp` pins the reading half: the listing (three folders in one document with their kinds,
+leaves, sizes and capture times; a note, a folder and the second variant of a pair left out; one folder serving both video
+kinds by name; a name without a seed and one with a month 13 carrying no time; the cursor and page size the agent
+receives; the sixteen-page budget and its `truncated`; a frame that promises more records than it carries; every agent
+answer with its own status; no settings paths at all), the probe (its five fields and one string, the document it becomes,
+a refusal, and three frames this build cannot read) and the picture read (its bytes and its type, an extension that is no
+picture, the 32 MiB bound, a refused open, no agent).
+
+`tests/test_webui_library_actions.cpp` pins the three mutations: the exact two paths a rename sends, the nine spellings a
+mutation refuses without asking the agent at all, the recycle's bytes and the reveal's name, the agent's refusal reaching
+the page with no path in it, a missing settings folder, unreadable replies, the router's own dispatch, and the two
+assumptions the page rests on - the shell loads `js/library.js`, `js/player.js` and `styles/library.css`, and the page
+asks for the six paths the contract declares.
+
+`tools/tests/test_webui_assets.py` runs `js/player.js`'s decision under node with injected capability answers: the native
+path when the container is playable, the fragmented path when only the codecs are, and `none` when neither is - the case
+that makes the page offer the file to the person's own player instead of a dead `<video>`.
+
+`tools/tests/test_webui_e2e.py` drives the page in a browser over the fixture's own three folders
+(`tools/tests/webui_library_steps.py`): the grid and its facts, the filter row, the picture at its own size and its HDR
+variant, and the recording, whose path the page chooses for itself. The page puts that decision on the stage as
+`data-mode` (`native`, `mse` or `none`), so the step asserts the answer the browser gave rather than the one it was
+expected to give - Chromium demuxes Matroska and then refuses to decode it, which is a third answer no step can assume
+away.
+
+**What that step does not cover, and why.** Reveal, rename and recycle are pinned end to end in C++
+(`tests/test_webui_library_actions.cpp` walks each through the router, the name rules, the agent's answer and the route's
+own sentence), but they are not driven from the browser: each needs the fixture's press counter at a known value, and
+that counter is shared by every step in the class, so a browser row that drove them passed alone and failed in the suite.
+A row that only passes in isolation is worse than no row. Driving them from the browser wants a counter the fixture
+resets per step; until then the page's wiring of them - the two-press recycle, the rename field keeping the extension,
+the toast - is covered by the route suite's own fixture, not by a browser.
+
+## Failure modes worth knowing
+
+- **A Library recording will not play, and the lightbox says the segmenter is missing.** `webui_media_api.h` plays
+  MP4 and MOV natively and nothing else, so a Matroska recording - the runtime's default container - is the segment
+  route's: `501` means this build has no `media_segment` body (a tree assembled without FFmpeg), `422` is the agent's
+  refusal of the range or the path (its sentence says which; a settings change takes effect with the next agent start
+  because the roots travel on its launch line), and `502` is two builds disagreeing. The page's answer in all three cases
+  is the same: the sentence, and "Show in folder" to open the file with the person's own player.
+- **The Library lists nothing.** Read the sentence above the grid: "Your folders hold no recordings, replays or
+  screenshots yet." is three folders without media, "No recordings here. Choose All to see the rest." is the filter row,
+  "The folders hold more than this page lists" is a folder past the sixteen-page budget (the list is its start in the
+  agent's order), and "CaptureEngine does not know where your media is." is a runtime that answered no settings paths.
+  "Your media folder could not be read." is the agent's refusal - usually a folder the settings changed after the session
+  started - and its own `op list_folder refused: <reason>` debugger line names the rule.
+- **A Library tile shows the placeholder instead of a picture.** The agent's `thumbnail` refused that file: a Matroska
+  recording whose keyframe it could not decode, a picture the shell has no handler for, or a file that moved since the
+  listing. The tile is still a tile - the facts are the listing's, not the picture's - and the lightbox still opens it.
+ That is the runtime's answer for every
+  device: `ce_camera_preview_frame` (`runtime/api/runtime_preview.cpp`) validates its arguments and answers
+  `CE_E_UNSUPPORTED` until the device unit behind it lands. The route turns that into 503 with the
+  `camera_unsupported` code and the pane shows the sentence, so nothing in the page is broken. The other two answers
+  have their own words: "A recording is using the camera" (409) while a recording or the replay buffer holds the
+  device, and "No camera with that name is connected" (404) for a Camera row whose name or id matches no camera in
+  the runtime's list.
+- **A picture over the bound.** `api/v1/library/image` reads at most 32 MiB and answers `413` with the file's own size
+  past that; the thumbnail route covers the tile either way, so a huge picture still has a picture on the grid.
+

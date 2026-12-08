@@ -12,9 +12,10 @@ safe are enforced here, on the files themselves, on every gate:
 * the committed bundle matches the assets, so the executable cannot ship a page that no longer matches its
   sources (``tools/build/pack_webui_assets.py --check``).
 
-The two behaviour harnesses at the end run the plain browser modules the rules are about - the backup documents and the
-benchmark report format - under node over the documents they are meant to read, including the fixtures in
-``tests/fixtures/benchmarks``.
+The three behaviour harnesses at the end run the plain browser modules the rules are about - the backup documents, the
+benchmark report format and the Library page's player - under node over the documents and the capabilities they are
+meant to read, including the fixtures in ``tests/fixtures/benchmarks``. The player's harness injects the two capability
+questions, so what one browser, one without Media Source and one without the codecs answer are all pinned.
 """
 
 from __future__ import annotations
@@ -475,6 +476,98 @@ class BenchmarkReportBehaviourTest(unittest.TestCase):
         script = script.replace("const FIXTURES = EMPTY;",
                                 "const FIXTURES = " + json.dumps(os.path.join(ROOT, "tests", "fixtures", "benchmarks"))
                                 + ";")
+        result = subprocess.run([NODE, "-e", script], capture_output=True, text=True, timeout=180)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("all checks passed", result.stdout)
+
+
+# What the Library page's player decides, run rather than read: js/player.js is a plain browser script whose decision
+# is a pure function of three facts - the container, what `canPlayType` says and what `MediaSource.isTypeSupported`
+# says - so the page's three answers (native, fragmented pieces, or "this browser cannot play it") are pinned here
+# without a browser. The two capability questions are injected, which is what lets one harness ask what Chrome, what a
+# browser without Media Source and what a browser without the codecs answer.
+PLAYER_HARNESS = r"""
+const fs = require('node:fs');
+const vm = require('node:vm');
+const path = require('node:path');
+
+const ASSETS = EMPTY;
+
+function fail(message) {
+    throw new Error(message);
+}
+
+function equal(actual, expected, what) {
+    if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+        fail(what + ': expected ' + JSON.stringify(expected) + ', got ' + JSON.stringify(actual));
+    }
+}
+
+function ok(value, what) {
+    if (!value) fail(what + ': expected a truthy value, got ' + String(value));
+}
+
+const sandbox = { console: console, URL: URL, setTimeout: function () { return 0; } };
+sandbox.window = sandbox;
+const context = vm.createContext(sandbox);
+vm.runInContext(fs.readFileSync(path.join(ASSETS, 'js/player.js'), 'utf8'), context, { filename: 'player.js' });
+const player = context.ce.player;
+
+function caps(options) {
+    const settings = options || {};
+    return {
+        container: settings.container,
+        name: settings.name,
+        canPlayType: settings.native === undefined ? null : function () { return settings.native; },
+        isTypeSupported: settings.mse === undefined ? null : function () { return settings.mse; }
+    };
+}
+
+// A browser that plays the container: the native path wins, because it seeks and needs no work in the agent.
+equal(player.decide(caps({ container: 'mp4', native: 'probably', mse: true })).mode, 'native', 'a playable container');
+equal(player.decide(caps({ container: 'mov', native: 'maybe', mse: true })).mode, 'native', 'a MOV the browser claims');
+// A container it cannot demux - Matroska is the runtime's default - with fragmented support: the pieces path.
+const fragmented = player.decide(caps({ container: 'matroska', native: '', mse: true }));
+equal(fragmented.mode, 'mse', 'a container the browser cannot demux');
+ok(fragmented.fragment.indexOf('video/mp4; codecs=') === 0, 'the fragment type a SourceBuffer is opened with');
+equal(player.decide(caps({ container: 'matroska', name: 'clip.mkv', native: '', mse: true })).mode, 'mse',
+      'the extension names the container when the probe did not');
+// Neither: the page offers the file to the person's own player instead of a dead <video>.
+const dead = player.decide(caps({ container: 'matroska', native: '', mse: false }));
+equal(dead.mode, 'none', 'a container this browser cannot play at all');
+equal(dead.fragment, '', 'no fragment type for a browser without one');
+equal(player.decide(caps({ container: 'mp4', native: '', mse: false })).mode, 'none', 'an MP4 without its codec');
+// A browser without Media Source at all: the container question is the whole answer, and a throw is an answer too.
+equal(player.decide(caps({ container: 'mp4', native: 'probably' })).mode, 'native',
+      'no Media Source and a playable file');
+equal(player.decide({ container: 'mp4', canPlayType: null, isTypeSupported: null }).mode, 'none',
+      'no capability at all');
+equal(player.decide({}).mode, 'none', 'no options at all');
+equal(player.decide({
+    container: 'mp4',
+    canPlayType: function () { throw new Error('refused'); },
+    isTypeSupported: function () { throw new Error('refused'); }
+}).mode, 'none', 'a capability question that throws is a no');
+// The container word and the extension both reach the MIME type a browser's canPlayType asks about.
+equal(player.mimeOf('matroska', ''), 'video/x-matroska', 'the demuxer name');
+equal(player.mimeOf('', 'clip.MKV'), 'video/x-matroska', 'the extension, without case');
+equal(player.mimeOf('', 'clip.mov'), 'video/quicktime', 'a MOV');
+equal(player.mimeOf('mp4', 'clip.mkv'), 'video/mp4', 'the demuxer name wins over the extension');
+equal(player.mimeOf('', 'clip.txt'), '', 'a file that is no video');
+ok(player.candidateTypes.length >= 3, 'the codecs this build can write are all tested');
+player.candidateTypes.forEach(function (type) {
+    ok(type.indexOf('video/mp4; codecs=') === 0, 'every candidate is a fragmented-MP4 codec string: ' + type);
+});
+
+console.log('all checks passed');
+"""
+
+
+class LibraryPlayerBehaviourTest(unittest.TestCase):
+    def test_the_player_decides_what_this_browser_can_play(self) -> None:
+        if NODE is None:
+            self.skipTest("node is not on PATH, so the browser modules cannot be run here")
+        script = PLAYER_HARNESS.replace("const ASSETS = EMPTY;", "const ASSETS = " + json.dumps(ASSETS) + ";")
         result = subprocess.run([NODE, "-e", script], capture_output=True, text=True, timeout=180)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("all checks passed", result.stdout)

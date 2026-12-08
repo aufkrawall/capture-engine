@@ -1,0 +1,241 @@
+/* SPDX-License-Identifier: MIT
+   Copyright (c) 2026 aufkrawall
+*/
+
+/* The Library page (the web UI plan, section 9.5 and slice 2 item 5): one grid of tiles over the three folders the
+   settings name, the filter row above it, and the lightbox that shows or plays one file at a time.
+
+   Every colour, space, radius and duration is a token from tokens.css, so a theme switch reaches all of it and the
+   reduced-motion rule - which zeroes --motion-fast and --motion-base - leaves the grid and the dialog still. A tile is a
+   button, because opening one is the only thing it does; the picture inside it is the agent's thumbnail and the words
+   beside it are the facts the listing carried. */
+
+.library__filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+}
+
+.library__filter {
+    height: 30px;
+    padding: 0 var(--space-3);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text-muted);
+    font-family: inherit;
+    font-size: var(--text-body);
+    cursor: pointer;
+    transition: border-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
+}
+
+.library__filter:hover {
+    border-color: var(--accent-text);
+    color: var(--text);
+}
+
+.library__filter[aria-checked="true"] {
+    border-color: var(--accent-fill);
+    background: var(--accent-soft);
+    color: var(--text);
+}
+
+.library__count {
+    color: var(--text-muted);
+    font-size: var(--text-meta);
+}
+
+/* The grid keeps its columns as wide as a tile wants and fills the row, so a wide window shows more media rather than
+   larger pictures. */
+.library__grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: var(--space-3);
+}
+
+.library__tile {
+    display: grid;
+    gap: var(--space-2);
+    padding: var(--space-2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--elevated);
+    color: var(--text);
+    font-family: inherit;
+    text-align: left;
+    cursor: pointer;
+    transition: border-color var(--motion-fast) var(--ease-out);
+}
+
+.library__tile:hover,
+.library__tile:focus-visible {
+    border-color: var(--accent-text);
+}
+
+/* The picture box is a fixed ratio, so a tile is one height whether or not the agent could picture the file. */
+.library__thumb {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    aspect-ratio: 16 / 9;
+    overflow: hidden;
+    border-radius: var(--radius-sm);
+    background: var(--canvas);
+    color: var(--text-muted);
+}
+
+.library__image {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.library__name {
+    overflow-wrap: anywhere;
+    font-size: var(--text-body-large);
+    font-weight: var(--weight-semibold);
+    line-height: var(--leading-tight);
+}
+
+.library__meta {
+    color: var(--text-muted);
+    font-size: var(--text-meta);
+    font-variant-numeric: tabular-nums;
+}
+
+/* The lightbox: a dialog, so Escape and the focus trap are the element's own, and a size that keeps a 4K screenshot
+   inside the window rather than off its edge. */
+.library__dialog {
+    width: min(960px, calc(100vw - 2 * var(--space-6)));
+    max-height: calc(100vh - 2 * var(--space-6));
+    padding: 0;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--card);
+    color: var(--text);
+    box-shadow: var(--shadow-card);
+    overflow: auto;
+}
+
+.library__dialog::backdrop {
+    background: var(--scrim);
+}
+
+.library__dialog-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding: var(--space-4) var(--space-4) 0;
+}
+
+.library__title {
+    overflow-wrap: anywhere;
+    font-size: var(--text-h2);
+    font-weight: var(--weight-semibold);
+    line-height: var(--leading-tight);
+}
+
+.library__stage {
+    display: grid;
+    place-items: center;
+    gap: var(--space-2);
+    margin: var(--space-4);
+    padding: var(--space-2);
+    border-radius: var(--radius-sm);
+    background: var(--canvas);
+    min-height: 120px;
+}
+
+.library__video,
+.library__picture {
+    max-width: 100%;
+    max-height: min(60vh, 540px);
+    border-radius: var(--radius-sm);
+    background: var(--canvas);
+}
+
+.library__sentence,
+.library__tracks {
+    padding: 0 var(--space-4);
+    color: var(--text-muted);
+    font-size: var(--text-meta);
+    line-height: var(--leading-body);
+    overflow-wrap: anywhere;
+}
+
+.library__sentence:empty,
+.library__tracks:empty {
+    display: none;
+}
+
+.library__facts {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: var(--space-1) var(--space-3);
+    padding: var(--space-3) var(--space-4);
+    font-size: var(--text-body);
+}
+
+.library__facts dt {
+    color: var(--text-muted);
+    font-size: var(--text-meta);
+    font-weight: var(--weight-medium);
+}
+
+.library__facts dd {
+    overflow-wrap: anywhere;
+    font-variant-numeric: tabular-nums;
+}
+
+.library__pair {
+    margin-top: var(--space-2);
+}
+
+.library__rename {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    padding: var(--space-3) var(--space-4);
+}
+
+.library__input {
+    flex: 1 1 260px;
+    min-width: 0;
+    height: 32px;
+    padding: 0 var(--space-3);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--elevated);
+    color: var(--text);
+    font-family: inherit;
+    font-size: var(--text-body);
+}
+
+.library__actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: var(--space-2);
+    padding: var(--space-4);
+    border-top: 1px solid var(--border);
+}
+
+/* Below the breakpoint the dialog is the whole width and its actions stack, which is the one place this page has to give
+   a control a whole row. */
+@media (max-width: 640px) {
+    .library__dialog {
+        width: calc(100vw - var(--space-4));
+    }
+
+    .library__actions {
+        justify-content: stretch;
+    }
+
+    .library__actions .button {
+        flex: 1 1 100%;
+    }
+}

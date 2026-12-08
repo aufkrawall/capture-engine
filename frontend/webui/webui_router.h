@@ -20,6 +20,7 @@
 #include "frontend/webui/webui_games_routes.h"
 #include "frontend/webui/webui_hotkey_routes.h"
 #include "frontend/webui/webui_http.h"
+#include "frontend/webui/webui_library_routes.h"
 #include "frontend/webui/webui_media_routes.h"
 #include "frontend/webui/webui_overlay_routes.h"
 #include "frontend/webui/webui_prefs.h"
@@ -93,6 +94,9 @@ private:
     // The one /api/v1/library/thumbnail route (webui_thumbnail_api.h): the picture a Library tile shows, served out of
     // the desktop-user agent's cache after the agent built it.
     WebUiThumbnailRoutes thumbnail_;
+    // The Library page's six routes (webui_library_api.h): the three folders the settings name, one file's probed facts,
+    // one picture's bytes, and the three mutations a tile offers.
+    WebUiLibraryRoutes library_;
 };
 
 }  // namespace ce::frontend::webui

@@ -1,0 +1,386 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 aufkrawall
+// The Library page's reading half (frontend/webui/webui_library_routes.cpp): the listing of the three settings folders,
+// one file's probed facts and one picture's bytes. The three mutations are tests/test_webui_library_actions.cpp's.
+#include "tests/webui_library_fixture.h"
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace {
+
+using ce::frontend::agent::AgentOp;
+using ce::frontend::agent::AgentStatus;
+using ce::frontend::webui::JsonValue;
+using ce::test_webui_library::ErrorCode;
+using ce::test_webui_library::ErrorMessage;
+using ce::test_webui_library::IntOf;
+using ce::test_webui_library::kRecording;
+using ce::test_webui_library::kRecordingMs;
+using ce::test_webui_library::kReplay;
+using ce::test_webui_library::kScreenshot;
+using ce::test_webui_library::kScreenshotHdr;
+using ce::test_webui_library::kScreenshotMs;
+using ce::test_webui_library::LibraryFixture;
+using ce::test_webui_library::ParseBody;
+using ce::test_webui_library::Record;
+using ce::test_webui_library::TextOf;
+namespace library_api = ce::frontend::webui::library_api;
+
+constexpr const char* kListRoute = "api/v1/library";
+constexpr const char* kInfoRoute = "api/v1/library/info";
+constexpr const char* kImageRoute = "api/v1/library/image";
+constexpr const char* kRenameRoute = "api/v1/library/rename";
+constexpr const char* kRecycleRoute = "api/v1/library/recycle";
+constexpr const char* kRevealRoute = "api/v1/library/reveal";
+
+// ---- the envelope --------------------------------------------------------------------------------------------
+
+TEST_F(LibraryFixture, EachAddressAnswersOnlyItsOwnMethod) {
+    Script("Videos", {{Record(kRecording, 100)}});
+    EXPECT_EQ(Get(kListRoute).status, 200);
+    // The listing asked the agent for its folders; what this row is about is that no refused method adds to that.
+    const size_t listing_calls = agent.Count(AgentOp::ListFolder);
+    for (const char* path : {kInfoRoute, kImageRoute}) {
+        const auto response = Post(path, "{}");
+        EXPECT_EQ(response.status, 405) << path;
+        EXPECT_EQ(ErrorCode(response), "method_not_allowed");
+    }
+    for (const char* path : {kRenameRoute, kRecycleRoute, kRevealRoute}) {
+        const auto response = Get(path);
+        EXPECT_EQ(response.status, 405) << path;
+        EXPECT_EQ(ErrorCode(response), "method_not_allowed");
+    }
+    EXPECT_EQ(agent.Count(AgentOp::ListFolder), listing_calls) << "a refused method reached the agent";
+}
+
+TEST_F(LibraryFixture, AnAddressBesideThePageIsNotOurs) {
+    ce::frontend::webui::HttpResponse response;
+    EXPECT_FALSE(routes->Handle(ce::test_webui_library::Request("GET", "api/v1/library/thumbnails"),
+                                "api/v1/library/thumbnails", response));
+    EXPECT_FALSE(
+        routes->Handle(ce::test_webui_library::Request("GET", "api/v1/libraries"), "api/v1/libraries", response));
+}
+
+// ---- the listing --------------------------------------------------------------------------------------------
+
+TEST_F(LibraryFixture, TheListingCarriesEachFoldersItemsAndTheirOwnFacts) {
+    Script("Videos", {{Record(kRecording, 734003200), Record("notes.txt", 12), Record("subfolder", 0, false)}});
+    Script("Replays", {{Record(kReplay, 1024)}});
+    Script("Pictures", {{Record(kScreenshot, 812345), Record(kScreenshotHdr, 191234)}});
+    const auto response = Get(kListRoute);
+    ASSERT_EQ(response.status, 200);
+    const JsonValue body = ParseBody(response);
+    ASSERT_NE(body.Member("available"), nullptr);
+    EXPECT_TRUE(body.Member("available")->boolean);
+    ASSERT_NE(body.Member("truncated"), nullptr);
+    EXPECT_FALSE(body.Member("truncated")->boolean);
+    const JsonValue* items = body.Member("items");
+    ASSERT_NE(items, nullptr);
+    ASSERT_EQ(items->items.size(), 3u) << "a note, a folder and the HDR variant of a pair are not items of their own";
+    const JsonValue& recording = items->items[0];
+    EXPECT_EQ(TextOf(recording, "kind"), "recordings");
+    EXPECT_EQ(TextOf(recording, "folder"), "Videos");
+    EXPECT_EQ(TextOf(recording, "name"), kRecording);
+    EXPECT_EQ(TextOf(recording, "path"), Folder("Videos") + "\\" + kRecording);
+    EXPECT_EQ(IntOf(recording, "size"), 734003200);
+    EXPECT_EQ(IntOf(recording, "capturedMs"), kRecordingMs);
+    EXPECT_EQ(TextOf(items->items[1], "kind"), "replays");
+    EXPECT_EQ(IntOf(items->items[1], "capturedMs"), kRecordingMs + 1);
+    // The pair: the SDR PNG is the item, because it is the one every machine can picture, and the AVIF rides along.
+    const JsonValue& picture = items->items[2];
+    EXPECT_EQ(TextOf(picture, "kind"), "screenshots");
+    EXPECT_EQ(TextOf(picture, "folder"), "Pictures");
+    EXPECT_EQ(TextOf(picture, "name"), kScreenshot);
+    EXPECT_EQ(IntOf(picture, "capturedMs"), kScreenshotMs);
+    const JsonValue* pair = picture.Member("pair");
+    ASSERT_NE(pair, nullptr) << "the HDR variant of the same capture is not carried";
+    EXPECT_EQ(TextOf(*pair, "name"), kScreenshotHdr);
+    EXPECT_EQ(TextOf(*pair, "path"), Folder("Pictures") + "\\" + kScreenshotHdr);
+    EXPECT_EQ(IntOf(*pair, "size"), 191234);
+}
+
+TEST_F(LibraryFixture, AHdrOnlyCaptureIsItsOwnRecordAndTheLastFolderMayHoldOnlyPictures) {
+    // The "preserve source" policy publishes the AVIF alone, so it is the item; a picture in the videos folder is not a
+    // recording and a video in the pictures folder is not a screenshot.
+    Script("Pictures", {{Record(kScreenshotHdr, 191234)}});
+    Script("Videos", {{Record(kScreenshot, 10), Record(kRecording, 10)}});
+    const JsonValue body = ParseBody(Get(kListRoute));
+    const JsonValue* items = body.Member("items");
+    ASSERT_NE(items, nullptr);
+    ASSERT_EQ(items->items.size(), 2u);
+    EXPECT_EQ(TextOf(items->items[0], "name"), kRecording);
+    EXPECT_EQ(TextOf(items->items[1], "name"), kScreenshotHdr);
+    EXPECT_EQ(items->items[1].Member("pair"), nullptr) << "a pair was promised where no second variant exists";
+}
+
+TEST_F(LibraryFixture, OneFolderServesBothVideoKindsAndTheNameDecides) {
+    // The replay folder is the output folder by default, so the runtime's own name is what tells the two apart.
+    runtime.settings_paths.replay_dir = runtime.settings_paths.output_dir;
+    Script("Videos", {{Record(kRecording, 10), Record(kReplay, 20)}});
+    const JsonValue body = ParseBody(Get(kListRoute));
+    const JsonValue* items = body.Member("items");
+    ASSERT_NE(items, nullptr);
+    ASSERT_EQ(items->items.size(), 2u);
+    EXPECT_EQ(TextOf(items->items[0], "kind"), "recordings");
+    EXPECT_EQ(TextOf(items->items[1], "kind"), "replays");
+    // The settings name the output folder twice (the replay folder is it) and the pictures folder once, so the agent is
+    // asked for two folders - and the one named twice only once.
+    size_t videos_asked = 0;
+    for (const auto& request : agent.requests) {
+        if (request.op == AgentOp::ListFolder && !request.strings.empty() && request.strings.front() == Folder("Videos"))
+            ++videos_asked;
+    }
+    EXPECT_EQ(videos_asked, 1u) << "one folder was listed twice";
+}
+
+TEST_F(LibraryFixture, TheListingSendsATimeOnlyWhenTheNameCarriesOne) {
+    // A file renamed by hand carries no seed, so the page is told nothing rather than a time derived from an order this
+    // listing does not have.
+    Script("Videos", {{Record("opening.mp4", 10), Record("capture_20261307T101010123Z_p1_s0.mp4", 10)}});
+    const JsonValue body = ParseBody(Get(kListRoute));
+    const JsonValue* items = body.Member("items");
+    ASSERT_NE(items, nullptr);
+    ASSERT_EQ(items->items.size(), 2u);
+    EXPECT_EQ(items->items[0].Member("capturedMs"), nullptr) << "a time was invented for a name without a seed";
+    EXPECT_EQ(items->items[1].Member("capturedMs"), nullptr) << "a month 13 was read as an instant";
+}
+
+TEST_F(LibraryFixture, TheListingPagesWithTheAgentsOwnPageSizeAndStopsAtItsBudget) {
+    Script("Videos", {{Record(kRecording, 10)}});
+    ASSERT_EQ(Get(kListRoute).status, 200);
+    const auto first =
+        std::find_if(agent.requests.begin(), agent.requests.end(),
+                     [](const auto& request) { return request.op == AgentOp::ListFolder; });
+    ASSERT_NE(first, agent.requests.end());
+    // Cursor 0, the agent's own page size, and the folder the settings named: nothing of the request is guessed.
+    ASSERT_EQ(first->fields.size(), 2u);
+    EXPECT_EQ(first->fields[0], 0);
+    EXPECT_EQ(first->fields[1], library_api::kFolderPageEntries);
+    ASSERT_EQ(first->strings.size(), 1u);
+    EXPECT_EQ(first->strings[0], Folder("Videos"));
+
+    // A folder with more pages than the budget: the answer says the list is cut instead of reading for longer.
+    std::vector<std::vector<std::string>> pages;
+    for (int page = 0; page < library_api::kMaxFolderPages + 2; ++page)
+        pages.push_back({Record(kRecording, 10)});
+    Script("Videos", pages);
+    const JsonValue body = ParseBody(Get(kListRoute));
+    ASSERT_NE(body.Member("truncated"), nullptr);
+    EXPECT_TRUE(body.Member("truncated")->boolean);
+    // The budget bounds what one folder may cost: the folder with pages to spare costs exactly the budget, and the
+    // empty ones beside it cost their own single page each.
+    size_t endless_calls = 0;
+    for (const auto& request : agent.requests) {
+        if (request.op == AgentOp::ListFolder && !request.strings.empty() && request.strings.front() == Folder("Videos"))
+            ++endless_calls;
+    }
+    const size_t videos_before = 1;  // the first Get above listed it once
+    EXPECT_EQ(static_cast<int>(endless_calls - videos_before), library_api::kMaxFolderPages);
+}
+
+TEST_F(LibraryFixture, AFrameTheListingCannotReadIsItsOwnFailure) {
+    // Three fields promise three entries and two arrive: a page that promises more records than it carries would make
+    // this route read past its own bound.
+    agent.pages[Folder("Videos")] = {{Record(kRecording, 10)}};
+    agent.answer = [](const ce::frontend::agent::AgentFrame& request) {
+        ce::frontend::agent::AgentFrame reply;
+        reply.request_id = request.request_id;
+        reply.op = request.op;
+        reply.status = AgentStatus::Ok;
+        reply.fields = {0, 3, 0};
+        reply.strings = {"C:\\Videos", Record(kRecording, 10), Record(kReplay, 10)};
+        return reply;
+    };
+    auto response = Get(kListRoute);
+    EXPECT_EQ(response.status, 502);
+    EXPECT_EQ(ErrorCode(response), "library_unreadable");
+
+    // A record this build cannot parse is the same answer.
+    agent.answer = [](const ce::frontend::agent::AgentFrame& request) {
+        ce::frontend::agent::AgentFrame reply;
+        reply.request_id = request.request_id;
+        reply.op = request.op;
+        reply.status = AgentStatus::Ok;
+        reply.fields = {0, 1, 0};
+        reply.strings = {"C:\\Videos", "a|not-a-size|F"};
+        return reply;
+    };
+    response = Get(kListRoute);
+    EXPECT_EQ(response.status, 502);
+    EXPECT_EQ(ErrorCode(response), "library_unreadable");
+}
+
+TEST_F(LibraryFixture, EveryAgentAnswerOfTheListingKeepsItsOwnWords) {
+    runtime.agent = nullptr;
+    auto response = Get(kListRoute);
+    EXPECT_EQ(response.status, 503);
+    EXPECT_EQ(ErrorCode(response), "no_agent");
+
+    runtime.agent = &agent;
+    agent.list_status = AgentStatus::Refused;
+    response = Get(kListRoute);
+    EXPECT_EQ(response.status, 409);
+    EXPECT_EQ(ErrorCode(response), "folder_refused");
+    EXPECT_EQ(ErrorMessage(response), agent.list_sentence);
+
+    agent.list_status = AgentStatus::NotImplementedInThisBuild;
+    response = Get(kListRoute);
+    EXPECT_EQ(response.status, 501);
+    EXPECT_EQ(ErrorCode(response), "not_implemented");
+
+    agent.list_status = AgentStatus::Internal;
+    response = Get(kListRoute);
+    EXPECT_EQ(response.status, 502);
+    EXPECT_EQ(ErrorCode(response), "agent_failed");
+}
+
+TEST_F(LibraryFixture, NoFolderOfTheSettingsMeansNothingToList) {
+    runtime.paths_known = false;
+    JsonValue body = ParseBody(Get(kListRoute));
+    ASSERT_NE(body.Member("available"), nullptr);
+    EXPECT_FALSE(body.Member("available")->boolean);
+    EXPECT_EQ(TextOf(body, "message"), "CaptureEngine does not know where your media is.");
+    EXPECT_EQ(agent.requests.size(), 0u);
+
+    runtime.paths_known = true;
+    runtime.settings_paths = ce::frontend::webui::SettingsPaths{};
+    body = ParseBody(Get(kListRoute));
+    ASSERT_NE(body.Member("available"), nullptr);
+    EXPECT_FALSE(body.Member("available")->boolean);
+    EXPECT_EQ(TextOf(body, "message"), "The settings name no folder your recordings, replays or screenshots are in.");
+}
+
+// ---- one file's facts ---------------------------------------------------------------------------------------
+
+TEST_F(LibraryFixture, TheProbesAnswerBecomesThePagesFacts) {
+    const auto response = Get(kInfoRoute, std::string("path=") + kRecording);
+    ASSERT_EQ(response.status, 200);
+    const JsonValue body = ParseBody(response);
+    EXPECT_EQ(TextOf(body, "container"), "mp4");
+    EXPECT_EQ(IntOf(body, "durationMs"), 61234);
+    EXPECT_EQ(IntOf(body, "width"), 2560);
+    EXPECT_EQ(IntOf(body, "height"), 1440);
+    ASSERT_NE(body.Member("video"), nullptr);
+    EXPECT_TRUE(body.Member("video")->boolean);
+    ASSERT_NE(body.Member("audio"), nullptr);
+    EXPECT_TRUE(body.Member("audio")->boolean);
+    // The op takes one string and no field: the path the page named, exactly as it named it (the agent admits it
+    // again).
+    const auto* probe = agent.LastRequest(AgentOp::ProbeMedia);
+    ASSERT_NE(probe, nullptr);
+    EXPECT_TRUE(probe->fields.empty());
+    ASSERT_EQ(probe->strings.size(), 1u);
+    EXPECT_EQ(probe->strings[0], kRecording);
+}
+
+TEST_F(LibraryFixture, TheProbeRefusesWhatItCannotRead) {
+    auto response = Get(kInfoRoute);
+    EXPECT_EQ(response.status, 400);
+    EXPECT_EQ(ErrorCode(response), "invalid_request");
+    EXPECT_EQ(agent.Count(AgentOp::ProbeMedia), 0u) << "a request without a path reached the agent";
+
+    agent.probe_status = AgentStatus::Refused;
+    response = Get(kInfoRoute, std::string("path=") + kRecording);
+    EXPECT_EQ(response.status, 404);
+    EXPECT_EQ(ErrorCode(response), "media_unavailable");
+    EXPECT_EQ(ErrorMessage(response), agent.probe_sentence);
+
+    // A frame with four fields, a negative duration or a container of 33 bytes is two builds disagreeing.
+    agent.probe_status = AgentStatus::Ok;
+    const auto malformed = [](ce::frontend::agent::AgentFrame reply) {
+        return [reply](const ce::frontend::agent::AgentFrame& request) {
+            ce::frontend::agent::AgentFrame copy = reply;
+            copy.request_id = request.request_id;
+            copy.op = request.op;
+            return copy;
+        };
+    };
+    ce::frontend::agent::AgentFrame four_fields;
+    four_fields.status = AgentStatus::Ok;
+    four_fields.fields = {1, 2, 3, 0};
+    four_fields.strings = {"p", "mp4"};
+    agent.answer = malformed(four_fields);
+    EXPECT_EQ(ErrorCode(Get(kInfoRoute, std::string("path=") + kRecording)), "library_unreadable");
+
+    ce::frontend::agent::AgentFrame negative;
+    negative.status = AgentStatus::Ok;
+    negative.fields = {-1, 2, 3, 0, 1};
+    negative.strings = {"p", "mp4"};
+    agent.answer = malformed(negative);
+    EXPECT_EQ(Get(kInfoRoute, std::string("path=") + kRecording).status, 502);
+
+    ce::frontend::agent::AgentFrame long_container;
+    long_container.status = AgentStatus::Ok;
+    long_container.fields = {1, 2, 3, 1, 1};
+    long_container.strings = {"p", std::string(library_api::kMaxContainerBytes + 1, 'm')};
+    agent.answer = malformed(long_container);
+    EXPECT_EQ(Get(kInfoRoute, std::string("path=") + kRecording).status, 502);
+}
+
+// ---- one picture's bytes ------------------------------------------------------------------------------------
+
+TEST_F(LibraryFixture, APictureIsServedByteForByteWithTheTypeItsExtensionNames) {
+    const std::string png("\x89PNG\r\n\x1a\n and eight more bytes");
+    WriteFileBytes("shot.png", png);
+    agent.native_file = (base_ / "Pictures" / "shot.png").wstring();
+    auto response = Get(kImageRoute, std::string("path=") + Folder("Pictures") + "\\shot.png");
+    EXPECT_EQ(response.status, 200);
+    EXPECT_EQ(response.GetHeader("Content-Type"), "image/png");
+    EXPECT_EQ(response.body, png);
+    EXPECT_EQ(agent.duplicates, 1);
+
+    WriteFileBytes("shot.avif", "avif bytes");
+    agent.native_file = (base_ / "Pictures" / "shot.avif").wstring();
+    response = Get(kImageRoute, std::string("path=") + Folder("Pictures") + "\\shot.avif");
+    EXPECT_EQ(response.GetHeader("Content-Type"), "image/avif");
+    EXPECT_EQ(response.body, "avif bytes");
+
+    WriteFileBytes("shot.JPG", "jpeg bytes");
+    agent.native_file = (base_ / "Pictures" / "shot.JPG").wstring();
+    response = Get(kImageRoute, std::string("path=") + Folder("Pictures") + "\\shot.JPG");
+    EXPECT_EQ(response.GetHeader("Content-Type"), "image/jpeg");
+    EXPECT_EQ(response.body, "jpeg bytes");
+}
+
+TEST_F(LibraryFixture, APathThatIsNoPictureIsRefusedBeforeTheAgentIsAsked) {
+    for (const char* path : {"C:\\Pictures\\shot.txt", "C:\\Videos\\capture.mp4", "C:\\Pictures\\noextension"}) {
+        const auto response = Get(kImageRoute, std::string("path=") + path);
+        EXPECT_EQ(response.status, 415) << path;
+        EXPECT_EQ(ErrorCode(response), "unsupported_type");
+    }
+    EXPECT_EQ(agent.duplicates, 0);
+    EXPECT_EQ(agent.Count(AgentOp::OpenForRead), 0u);
+    EXPECT_EQ(Get(kImageRoute).status, 400);
+}
+
+TEST_F(LibraryFixture, APictureOverTheBoundSaysItsSizeAndSendsNoByte) {
+    agent.native_file = MakeSparseFile("huge.png", library_api::kMaxImageBytes + 1);
+    const auto response = Get(kImageRoute, std::string("path=") + Folder("Pictures") + "\\huge.png");
+    EXPECT_EQ(response.status, 413);
+    EXPECT_EQ(ErrorCode(response), "image_too_large");
+    EXPECT_NE(ErrorMessage(response).find(std::to_string(library_api::kMaxImageBytes)), std::string::npos);
+    EXPECT_TRUE(response.body.find("PNG") == std::string::npos);
+}
+
+TEST_F(LibraryFixture, ARefusedOpenAndNoAgentKeepTheirOwnAnswers) {
+    const std::string path = std::string("path=") + Folder("Pictures") + "\\shot.png";
+    agent.open_status = AgentStatus::Refused;
+    auto response = Get(kImageRoute, path);
+    EXPECT_EQ(response.status, 404);
+    EXPECT_EQ(ErrorCode(response), "media_unavailable");
+    EXPECT_EQ(ErrorMessage(response), agent.open_sentence);
+    EXPECT_TRUE(ErrorMessage(response).find("Pictures") == std::string::npos) << "the sentence carried a path";
+
+    agent.open_status = AgentStatus::Ok;
+    runtime.agent = nullptr;
+    response = Get(kImageRoute, path);
+    EXPECT_EQ(response.status, 503);
+    EXPECT_EQ(ErrorCode(response), "no_agent");
+}
+
+}  // namespace

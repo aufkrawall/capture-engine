@@ -175,6 +175,11 @@ FRONTEND_TEST_SOURCES = (
     # cache folder, over a fake facade and a scripted AgentLink, with the cache root injected so no test writes into the
     # account's %LOCALAPPDATA%.
     "frontend/webui/webui_thumbnail_routes.cpp",
+    # The Library page's own routes (plan slice 2 item 5): the listing of the three settings folders, one file's probed
+    # facts and one picture's bytes, then rename, recycle and reveal. The two units are driven over a fake facade and a
+    # scripted AgentLink, so nothing lists a real folder, opens a real file or moves one.
+    "frontend/webui/webui_library_actions.cpp",
+    "frontend/webui/webui_library_routes.cpp",
     "frontend/webui/webui_transport_win.cpp",
 )
 

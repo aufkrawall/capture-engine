@@ -22,8 +22,8 @@
 
     const dom = ce.dom;
 
-    // Pages this build does not have yet say so and what to use instead (the web UI plan, section 13: the library 2).
-    // Every other page is a module, and the shell says nothing about it.
+    // Every page is a module of its own; the placeholder below is what the shell shows for one whose module did not load,
+    // which is the only way a page can be missing from a shipped build.
     const PAGES = [
         { id: 'home', label: 'Home', icon: 'home' },
         { id: 'games', label: 'Games', icon: 'games' },
@@ -31,8 +31,7 @@
         { id: 'audio', label: 'Audio', icon: 'audio' },
         { id: 'overlay', label: 'Overlay', icon: 'overlay' },
         { id: 'enhancements', label: 'Enhancements', icon: 'enhancements' },
-        { id: 'library', label: 'Library', icon: 'library',
-          later: 'Recordings, replays and screenshots are not listed here yet. They are in your output folder.' },
+        { id: 'library', label: 'Library', icon: 'library' },
         { id: 'benchmarks', label: 'Benchmarks', icon: 'benchmarks' },
         { id: 'settings', label: 'Settings', icon: 'settings' }
     ];
@@ -346,6 +345,8 @@
             mounted = ce.home.mount(els.content) || null;
         } else if (page.id === 'games' && ce.games && typeof ce.games.mount === 'function') {
             mounted = ce.games.mount(els.content) || null;
+        } else if (page.id === 'library' && ce.library && typeof ce.library.mount === 'function') {
+            mounted = ce.library.mount(els.content) || null;
         } else if (page.id === 'benchmarks' && ce.benchmarks && typeof ce.benchmarks.mount === 'function') {
             mounted = ce.benchmarks.mount(els.content) || null;
         } else if (settingsPage(page.id)) {

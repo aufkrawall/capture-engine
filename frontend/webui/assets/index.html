@@ -8,7 +8,7 @@ Copyright (c) 2026 aufkrawall
      `default-src 'self'` without an exception. Stylesheet and script URLs are relative on purpose: a build step
      content-hashes them later, and an absolute /path would escape the session-prefixed directory.
      The navigation, the section tabs, the cards and the footer state are built by js/boot.js, js/home.js, js/games.js,
-     js/benchmarks.js and js/settings_view.js; the empty containers below are the mount points. The layout document is
+     js/library.js, js/benchmarks.js and js/settings_view.js; the empty containers below are the mount points. The layout document is
      declared as an alternate representation because it is a data document the editor fetches, not a stylesheet: the
      declaration is what keeps the asset list (tools/tests/test_webui_assets.py) and the packed bundle honest about it.
      js/benchmarks_report.js is the report format the Benchmarks page reads a report through, loaded before that page. -->
@@ -25,6 +25,7 @@ Copyright (c) 2026 aufkrawall
 <link rel="stylesheet" href="styles/components.css">
 <link rel="stylesheet" href="styles/settings.css">
 <link rel="stylesheet" href="styles/views.css">
+<link rel="stylesheet" href="styles/library.css">
 <link rel="alternate" type="application/json" href="layout/settings_layout.json" title="Settings layout">
 </head>
 <body>
@@ -74,6 +75,9 @@ Copyright (c) 2026 aufkrawall
 <script defer src="js/camera_preview.js"></script>
 <script defer src="js/settings_view.js"></script>
 <script defer src="js/games.js"></script>
+<!-- The Library page: the player first, because the page decides what this browser can play through it. -->
+<script defer src="js/player.js"></script>
+<script defer src="js/library.js"></script>
 <!-- The report format first: the Benchmarks page reads a report through it. -->
 <script defer src="js/benchmarks_report.js"></script>
 <script defer src="js/benchmarks.js"></script>

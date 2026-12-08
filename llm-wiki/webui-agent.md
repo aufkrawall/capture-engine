@@ -308,11 +308,11 @@ The tray now starts that agent itself (see "When the tray starts it" above): `Ma
 the session's link, so the elevated branch performs a real launch end to end - the request goes down the pipe, the
 agent starts the program as the desk user, and the pid and canonical path travel back as the route's `200`.
 "Could not be started" answers appear only for a session whose start refused, and then the page reads that reason. An
-ordinary tray still never reaches the agent. Every op has a body now, including `thumbnail` and `probe_media`; what no
-page reaches yet is `rename`, `recycle` and `reveal`, which wait for the Library page, and `probe_media`, which answers
-an op nothing asks. `discover_games` and `find_game_executable` are what the Games page asks, `media_segment` is what
-the Library's serve paths ask, `thumbnail` is what its picture route asks, and `pick_folder` is the one op of the six
-file operations that a page (rather than a future row) calls.
+ordinary tray still never reaches the agent. Every op has a body and a caller: `discover_games` and
+`find_game_executable` are what the Games page asks, `rename`, `recycle` and `reveal` are what the Library page's three
+mutations ask (`webui_library_actions.cpp`), `probe_media` is what its facts route asks, `media_segment` is what its
+serve path asks, `thumbnail` is what its picture route asks, `list_folder` is what its listing and the Benchmarks page
+ask, and `pick_folder` is the one op of the six file operations that a page calls.
 
 ### The media segment operation (slice 2 item 2)
 

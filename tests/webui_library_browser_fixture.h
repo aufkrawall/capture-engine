@@ -1,0 +1,302 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 aufkrawall
+// The Library page's browser fixture: the three folders the settings name, the media files inside them, and the answers
+// every op the page asks for needs.
+//
+// It is a header rather than part of tests/test_webui_fixture_server.cpp because the fixture server already carries the
+// Games page's scripted answers and this page's add a folder tree, a picture and a probe. One agent answers every op of
+// one session, so the folder listing installed here serves the Benchmarks fixture's folder as well: the Benchmarks
+// fixture writes its reports and this one answers them, without either page losing its step.
+//
+// What the fixture publishes:
+//   - Videos\capture_20261207T101010123Z_p4242_s0.mkv          a recording (Matroska: the MSE path)
+//   - Replays\Scripted_replay_20261207T101010124Z_p4242_s0.mkv  a replay, in its own folder
+//   - Pictures\screenshot_20261207T112233456Z_p4242_s0.png     a 2x2 picture the browser really renders
+//   - Pictures\screenshot_20261207T112233456Z_p4242_s0.avif    the HDR variant of that same capture (same bytes: the
+//                                                              page's step reads the pair, not the AVIF codec)
+//   - the `thumbnail` op refuses, which is what a shell that cannot picture a Matroska file answers, so the page's
+//     placeholder is exercised instead of a broken image
+//   - `media_segment` answers "not implemented in this build", which is the plan's own case for a tree built without
+//   the
+//     segmenter: the page must offer the file to the person's own player instead of a dead window
+#pragma once
+
+#include <windows.h>
+
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "frontend/agent/agent_link.h"
+#include "frontend/agent/agent_paths.h"
+#include "frontend/agent/agent_protocol.h"
+
+namespace ce::test_webui_library {
+
+using ce::frontend::agent::AgentFrame;
+using ce::frontend::agent::AgentOp;
+using ce::frontend::agent::AgentStatus;
+using ce::frontend::agent::FakeAgent;
+using ce::frontend::agent::HeaderOf;
+using ce::frontend::agent::MakeAgentRefusal;
+
+// The names the fixture publishes, and the words the page's step asserts.
+inline constexpr const char* kRecording = "capture_20261207T101010123Z_p4242_s0.mkv";
+inline constexpr const char* kReplay = "Scripted_replay_20261207T101010124Z_p4242_s0.mkv";
+inline constexpr const char* kScreenshot = "screenshot_20261207T112233456Z_p4242_s0.png";
+inline constexpr const char* kScreenshotHdr = "screenshot_20261207T112233456Z_p4242_s0.avif";
+
+// A 2 x 2 opaque PNG, 74 bytes: written out here so the fixture needs no encoder for the one picture a browser step
+// decodes. Its four pixels are the same warm colour, which is why the step can assert a natural size and not a colour.
+inline const char* kPictureHex =
+    "89504e470d0a1a0a0000000d494844520000000200000002080600000072b60d24000000114944415478da6338a121f21f8419600c00475c0"
+    "80d63e3279a0000000049454e44ae426082";
+
+// What the page's three actions carried, so a browser step can tell a press that reached the agent from one that did
+// not.
+struct Actions {
+    std::mutex mutex;
+    std::vector<std::string> reveals;
+    std::vector<std::string> recycles;
+    std::vector<std::string> renames;
+
+    std::string Report() {
+        std::lock_guard<std::mutex> lock(mutex);
+        return std::to_string(reveals.size()) + " " + std::to_string(recycles.size()) + " " +
+               std::to_string(renames.size());
+    }
+};
+
+// The folders the settings point at, as UTF-8 text.
+struct Folders {
+    std::string videos;
+    std::string replays;
+    std::string pictures;
+};
+
+inline std::string DecodeHex(const char* hex) {
+    std::string bytes;
+    const std::string text(hex);
+    for (size_t index = 0; index + 1 < text.size(); index += 2) {
+        const auto high = static_cast<unsigned char>(text[index]);
+        const auto low = static_cast<unsigned char>(text[index + 1]);
+        const auto digit = [](unsigned char value) -> int {
+            if (value >= '0' && value <= '9')
+                return value - '0';
+            if (value >= 'a' && value <= 'f')
+                return value - 'a' + 10;
+            return -1;
+        };
+        const int top = digit(high);
+        const int bottom = digit(low);
+        if (top < 0 || bottom < 0)
+            return bytes;
+        bytes.push_back(static_cast<char>(top * 16 + bottom));
+    }
+    return bytes;
+}
+
+inline std::filesystem::path FixtureRoot() {
+    return std::filesystem::temp_directory_path() /
+           ("ce_webui_fixture_library." + std::to_string(GetCurrentProcessId()));
+}
+
+inline void WriteFile(const std::filesystem::path& path, const std::string& bytes) {
+    std::ofstream file(path, std::ios::binary | std::ios::trunc);
+    file.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+}
+
+inline std::string Utf8(const std::filesystem::path& path) {
+    std::string text;
+    if (!ce::frontend::agent::WideToUtf8(path.wstring(), text))
+        return std::string();
+    return text;
+}
+
+// The lower-case extension of a path, with its dot: the type an open answers is decided by the extension here, as the
+// product decides it by the demuxer it would use.
+inline std::string LowerExtension(const std::string& path) {
+    const size_t dot = path.find_last_of('.');
+    if (dot == std::string::npos)
+        return std::string();
+    std::string extension;
+    for (size_t index = dot; index < path.size(); ++index) {
+        char character = path[index];
+        if (character >= 'A' && character <= 'Z')
+            character = static_cast<char>(character - 'A' + 'a');
+        extension.push_back(character);
+    }
+    return extension;
+}
+
+inline std::string Record(const std::string& name, uint64_t size) {
+    return name + "|" + std::to_string(size) + "|F";
+}
+
+// The picture's own bytes, read back from the file the fixture wrote: the image route serves the file, and a step that
+// asserted anything but the file would not be testing the route.
+inline uint64_t SizeOf(const std::filesystem::path& path) {
+    std::error_code error;
+    const auto size = std::filesystem::file_size(path, error);
+    return error ? 0 : static_cast<uint64_t>(size);
+}
+
+// Writes the fixture's media, scripts every op the Library page asks for, and answers the two folders it needs back.
+// `benchmark_folder` is the Benchmarks fixture's own folder: its listing is answered here so the two pages share one
+// agent without either losing its answers.
+inline Folders PrepareFixture(FakeAgent& agent, const std::string& benchmark_folder) {
+    const std::filesystem::path root = FixtureRoot();
+    std::error_code ignored;
+    std::filesystem::remove_all(root, ignored);
+    for (const char* name : {"Videos", "Replays", "Pictures"})
+        std::filesystem::create_directories(root / name, ignored);
+    const std::string picture = DecodeHex(kPictureHex);
+    WriteFile(root / "Videos" / kRecording, std::string(4096, '\x01'));
+    WriteFile(root / "Replays" / kReplay, std::string(2048, '\x02'));
+    WriteFile(root / "Pictures" / kScreenshot, picture);
+    WriteFile(root / "Pictures" / kScreenshotHdr, picture);
+
+    Folders folders;
+    folders.videos = Utf8(root / "Videos");
+    folders.replays = Utf8(root / "Replays");
+    folders.pictures = Utf8(root / "Pictures");
+    const uint64_t recording_size = SizeOf(root / "Videos" / kRecording);
+    const uint64_t replay_size = SizeOf(root / "Replays" / kReplay);
+    const uint64_t picture_size = SizeOf(root / "Pictures" / kScreenshot);
+
+    agent.Answer(AgentOp::ListFolder, [folders, benchmark_folder, recording_size, replay_size,
+                                       picture_size](const AgentFrame& request) {
+        AgentFrame reply;
+        reply.status = AgentStatus::Ok;
+        const int64_t cursor = request.fields.empty() ? 0 : request.fields[0];
+        const std::string folder = request.strings.empty() ? std::string() : request.strings.front();
+        if (folder == folders.videos) {
+            reply.fields = {0, 1, 0};
+            reply.strings = {folder, Record(kRecording, recording_size)};
+        } else if (folder == folders.replays) {
+            reply.fields = {0, 1, 0};
+            reply.strings = {folder, Record(kReplay, replay_size)};
+        } else if (folder == folders.pictures) {
+            reply.fields = {0, 2, 0};
+            reply.strings = {folder, Record(kScreenshot, picture_size), Record(kScreenshotHdr, picture_size)};
+        } else if (folder == benchmark_folder && cursor == 0) {
+            // The Benchmarks fixture's own folder: its three files, in the order its page expects them.
+            reply.fields = {0, 3, 0};
+            reply.strings = {folder, Record("Benchmark_A_2026-12-01_10-00-00.html", 4096), Record("notes.txt", 12),
+                             Record("Benchmark_B_2026-12-02_11-00-00.html", 4096)};
+        } else {
+            // One page each, and a cursor past it ends the listing, which is how the agent answers a short folder.
+            reply.fields = {0, 0, 0};
+            reply.strings = {folder};
+        }
+        return reply;
+    });
+    // The one op that hands a file over: opened as this process may, with the type its own extension names. The report
+    // route and the two Library serve paths all read their bytes through it.
+    agent.Answer(AgentOp::OpenForRead, [](const AgentFrame& request) {
+        AgentFrame reply;
+        const std::string path = request.strings.empty() ? std::string() : request.strings.front();
+        std::wstring wide;
+        if (!ce::frontend::agent::Utf8ToWide(path, wide)) {
+            reply.status = AgentStatus::Refused;
+            reply.strings = {"The path could not be opened as the desktop user."};
+            return reply;
+        }
+        const HANDLE file = CreateFileW(wide.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                                        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file == INVALID_HANDLE_VALUE) {
+            reply.status = AgentStatus::Refused;
+            reply.strings = {"The path could not be opened as the desktop user."};
+            return reply;
+        }
+        const std::string extension = LowerExtension(path);
+        std::string type = "application/octet-stream";
+        if (extension == ".html")
+            type = "text/html";
+        else if (extension == ".png")
+            type = "image/png";
+        else if (extension == ".avif")
+            type = "image/avif";
+        else if (extension == ".mp4")
+            type = "video/mp4";
+        else if (extension == ".mov")
+            type = "video/quicktime";
+        else if (extension == ".mkv")
+            type = "video/x-matroska";
+        reply.status = AgentStatus::Ok;
+        reply.fields = {static_cast<int64_t>(reinterpret_cast<intptr_t>(file)), 0};
+        reply.strings = {path, type};
+        return reply;
+    });
+    agent.Answer(AgentOp::ProbeMedia, [](const AgentFrame& request) {
+        AgentFrame reply;
+        reply.status = AgentStatus::Ok;
+        const std::string path = request.strings.empty() ? std::string() : request.strings.front();
+        const std::string extension = LowerExtension(path);
+        const bool video = extension == ".mkv" || extension == ".mp4" || extension == ".mov";
+        // A recording the fixture does not decode: the numbers are the ones the step asserts, and the container word is
+        // the demuxer's own, which is what the probe op answers with.
+        reply.fields = {video ? 61234 : 0, video ? 1920 : 0, video ? 1080 : 2, video ? 1 : 0, video ? 1 : 0};
+        reply.strings = {path, video ? std::string("matroska") : std::string("png_pipe")};
+        return reply;
+    });
+    agent.Refuse(AgentOp::Thumbnail, AgentStatus::Refused,
+                 "The thumbnail could not be made for this file (Win32 1392).");
+    agent.Refuse(AgentOp::MediaSegment, AgentStatus::NotImplementedInThisBuild,
+                 "Reading a media segment as the desktop user is not implemented in this build.");
+    return folders;
+}
+
+// The three actions, recorded and answered the way the agent's bodies do: a rename names the path it moved to, a
+// recycle the bytes the item occupied, and a reveal the path Explorer selected.
+inline void ScriptActions(FakeAgent& agent, std::shared_ptr<Actions> actions) {
+    agent.Answer(AgentOp::Reveal, [actions](const AgentFrame& request) {
+        AgentFrame reply;
+        const std::string path = request.strings.empty() ? std::string() : request.strings.front();
+        {
+            std::lock_guard<std::mutex> lock(actions->mutex);
+            actions->reveals.push_back(path);
+        }
+        reply.status = AgentStatus::Ok;
+        reply.strings = {path};
+        return reply;
+    });
+    agent.Answer(AgentOp::Recycle, [actions](const AgentFrame& request) {
+        AgentFrame reply;
+        const std::string path = request.strings.empty() ? std::string() : request.strings.front();
+        {
+            std::lock_guard<std::mutex> lock(actions->mutex);
+            actions->recycles.push_back(path);
+        }
+        std::error_code error;
+        const auto size = std::filesystem::file_size(std::filesystem::path(path), error);
+        reply.status = AgentStatus::Ok;
+        reply.fields = {error ? 0 : static_cast<int64_t>(size)};
+        reply.strings = {path};
+        return reply;
+    });
+    agent.Answer(AgentOp::Rename, [actions](const AgentFrame& request) {
+        AgentFrame reply;
+        const std::string target = request.strings.size() > 1 ? request.strings[1] : std::string();
+        {
+            std::lock_guard<std::mutex> lock(actions->mutex);
+            actions->renames.push_back(target);
+        }
+        reply.status = AgentStatus::Ok;
+        reply.strings = {target};
+        return reply;
+    });
+}
+
+inline void RemoveFixture() {
+    std::error_code ignored;
+    std::filesystem::remove_all(FixtureRoot(), ignored);
+}
+
+}  // namespace ce::test_webui_library

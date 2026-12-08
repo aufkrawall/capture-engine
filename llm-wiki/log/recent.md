@@ -1,5 +1,22 @@
 # llm-wiki Log
 
+### 2026-12-08 - Web UI slice 2 item 5: the Library page, its six routes and its player
+
+- The page (`js/library.js`, `styles/library.css`) and its transport (`js/player.js`) are the first UI that reads the three
+  media folders; `llm-wiki/webui-library.md` is the topic page it produced, and `llm-wiki/webui.md` keeps the shell,
+  the server and the other pages. The three new route units are `webui_library_routes.{h,cpp}` (listing, probe, picture
+  read) and `webui_library_actions.cpp` (rename, recycle, reveal), with the shared rules in `webui_library_internal.h`
+  and the contract in `webui_library_api.h`.
+- Two facts the plan assumed and the tree did not hold, both now recorded in the topic page: (1) the agent's `list_folder`
+  record carries no write time, so a tile's capture time is read out of the file name, which is where the runtime writes
+  it (`<prefix>_YYYYMMDDTHHMMSSmmmZ_p<pid>_s<seq>`); a hand-renamed file shows an em dash. (2) HDR AVIF + SDR PNG pairs
+  are real (`screenshot_encoding.cpp` publishes both under one name seed) and the listing joins them; a capture published
+  as AVIF alone has no pair.
+- Left out on purpose: a track switcher (`media_segment`'s row has no track field - it waits for a row revision) and
+  "open in the default player" as an action of its own (no op hands a document to its shell association as the desk user;
+  the page's fallback is the existing `reveal`). Both are stated in the page and in the topic page.
+- `llm-wiki/log/recent.md` is past its ~230-line rotation point again; the archive rotation is still owed.
+
 ### 2026-12-06 - App-audio track silent until final 30 s: closed-epoch bootstrap deadlock + `ERROR_ACCESS_DENIED` worker churn
 
 - Session `20261206_123813` (`0.1.7592`, WGC CFR 120 fps): Track 1 (`FortniteClient-Win64-Shipping.exe` `src=6` co-mixed with `Brave.exe` `src=7` and 20 idle profiles) was silent until the last ~30 s in both `r0003` (`forti_20261206T180711997Z_p7440_s2.mkv`, 819.5 s) and `r0005` (806.5 s).
