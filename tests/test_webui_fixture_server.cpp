@@ -612,8 +612,11 @@ TEST(WebUiFixtureServer, Serve) {
     ScriptedRuntime runtime;
     MemoryPreferencesStore preferences;
     std::unique_ptr<ce::frontend::webui::WebUiTransport> transport = ce::frontend::webui::MakeWinSockTransport();
+    ce::frontend::webui::WebUiServerConfig server_config;
+    server_config.segment_cache_root = ce::test_webui_library::SegmentCacheRoot().wstring();
     WebUiServer server(*transport, runtime, preferences, assets, SystemRandomBytes,
-                       [](int32_t, const std::string& line) { std::fputs((line + "\n").c_str(), stderr); });
+                       [](int32_t, const std::string& line) { std::fputs((line + "\n").c_str(), stderr); },
+                       std::move(server_config));
     ASSERT_TRUE(server.Start(error)) << error;
     server.RunLoop();
     Say("READY url=" + server.BootstrapUrl(server.IssueBootstrapToken(WebUiNowMs())));

@@ -475,6 +475,7 @@
                 mediaUrl: MEDIA_ROUTE + encodeURIComponent(pick(item, 'path')),
                 segmentUrl: segmentUrl(item, choice),
                 onTransport: function (transport) {
+                    dialog.stage.dataset.mode = transport;
                     if (transport === 'mse') {
                         dialog.sentence.textContent =
                             'This browser cannot demux this container, so the recording plays in pieces.';

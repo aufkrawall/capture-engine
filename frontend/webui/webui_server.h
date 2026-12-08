@@ -52,6 +52,9 @@ struct WebUiServerConfig {
     // what the session owns ends from the same place that stopped answering. The controller's session uses it to stop
     // the desktop-user agent (webui_agent_session.h); a `Stop()` from the tray thread does not call it, because that
     // caller performs the same teardown itself in the order it chose.
+    // Optional override for the media segment cache root read back by WebUiMediaRoutes; empty uses the default
+    // per-user cache folder (used by browser tests to isolate reads under a temporary directory).
+    std::wstring segment_cache_root;
     std::function<void()> on_session_end;
 };
 

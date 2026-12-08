@@ -34,8 +34,11 @@
 #include <vector>
 
 #include "frontend/agent/agent_link.h"
+#include "frontend/agent/agent_media_segment.h"
 #include "frontend/agent/agent_paths.h"
+#include "frontend/agent/agent_probe_media.h"
 #include "frontend/agent/agent_protocol.h"
+#include "tests/webui_library_real_media.h"
 
 namespace ce::test_webui_library {
 
@@ -117,6 +120,15 @@ inline std::filesystem::path FixtureRoot() {
            ("ce_webui_fixture_library." + std::to_string(GetCurrentProcessId()));
 }
 
+inline std::filesystem::path SegmentCacheRoot() {
+    return FixtureRoot() / "cache";
+}
+
+inline bool EndsWithName(const std::string& path, const char* leaf) {
+    const std::string suffix(leaf);
+    return path.size() >= suffix.size() && path.compare(path.size() - suffix.size(), suffix.size(), suffix) == 0;
+}
+
 inline void WriteFile(const std::filesystem::path& path, const std::string& bytes) {
     std::ofstream file(path, std::ios::binary | std::ios::trunc);
     file.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
@@ -168,7 +180,9 @@ inline Folders PrepareFixture(FakeAgent& agent, const std::string& benchmark_fol
         std::filesystem::create_directories(root / name, ignored);
     const std::string picture = DecodeHex(kPictureHex);
     WriteFile(root / "Videos" / kRecording, std::string(4096, '\x01'));
-    WriteFile(root / "Replays" / kReplay, std::string(2048, '\x02'));
+    // A real, decodable 12 s 160x96 H.264 + 2-track PCM Matroska recording so the browser suite drives the real
+    // AgentProbeMedia and AgentMediaSegment pipeline into Chromium's MediaSource decoder.
+    (void)WriteRealReplayMkv(root / "Replays" / kReplay);
     WriteFile(root / "Pictures" / kScreenshot, picture);
     WriteFile(root / "Pictures" / kScreenshotHdr, picture);
 
@@ -244,10 +258,16 @@ inline Folders PrepareFixture(FakeAgent& agent, const std::string& benchmark_fol
         reply.strings = {path, type};
         return reply;
     });
-    agent.Answer(AgentOp::ProbeMedia, [](const AgentFrame& request) {
+    ce::frontend::agent::AgentProbeMediaOptions probe_options;
+    ce::frontend::agent::AgentPathRefusal probe_refusal = ce::frontend::agent::AgentPathRefusal::None;
+    (void)probe_options.roots.Add((root / "Replays").wstring(), probe_refusal);
+    auto real_probe = std::make_shared<ce::frontend::agent::AgentProbeMedia>(std::move(probe_options));
+    agent.Answer(AgentOp::ProbeMedia, [real_probe](const AgentFrame& request) {
+        const std::string path = request.strings.empty() ? std::string() : request.strings.front();
+        if (EndsWithName(path, kReplay))
+            return real_probe->ProbeMedia(request);
         AgentFrame reply;
         reply.status = AgentStatus::Ok;
-        const std::string path = request.strings.empty() ? std::string() : request.strings.front();
         const std::string extension = LowerExtension(path);
         const bool video = extension == ".mkv" || extension == ".mp4" || extension == ".mov";
         // A recording the fixture does not decode: the numbers are the ones the step asserts, and the container word is
@@ -270,13 +290,22 @@ inline Folders PrepareFixture(FakeAgent& agent, const std::string& benchmark_fol
 // The four actions, recorded and answered the way the agent's bodies do: a rename names the path it moved to, a recycle
 // the bytes the item occupied, and a reveal and an open the path the shell was handed.
 inline void ScriptActions(FakeAgent& agent, const std::shared_ptr<Actions>& actions) {
-    // A tree built without the segmenter: the op's own "not implemented" sentence, which is the plan's fallback - and the
-    // request itself recorded first, because the audio selection it carried is what the page's switcher is judged by.
-    agent.Answer(AgentOp::MediaSegment, [actions](const AgentFrame& request) {
+    // The real AgentMediaSegment runs for `kReplay` (a real decodable multi-track Matroska file) writing into the
+    // fixture's own temp cache folder; `kRecording` keeps the "not implemented" refusal so test_8g continues pinning
+    // the fallback path. Both record the audio selection requested.
+    ce::frontend::agent::AgentMediaSegmentOptions segment_options;
+    ce::frontend::agent::AgentPathRefusal segment_refusal = ce::frontend::agent::AgentPathRefusal::None;
+    (void)segment_options.roots.Add((FixtureRoot() / "Replays").wstring(), segment_refusal);
+    segment_options.cache_dir = SegmentCacheRoot().wstring();
+    auto real_segment = std::make_shared<ce::frontend::agent::AgentMediaSegment>(std::move(segment_options));
+    agent.Answer(AgentOp::MediaSegment, [actions, real_segment](const AgentFrame& request) {
         {
             std::lock_guard<std::mutex> lock(actions->mutex);
             actions->segments.push_back(request.fields.size() > 4 ? std::to_string(request.fields[4]) : "-");
         }
+        const std::string path = request.strings.empty() ? std::string() : request.strings.front();
+        if (EndsWithName(path, kReplay))
+            return real_segment->MediaSegment(request);
         return MakeAgentRefusal(HeaderOf(request), AgentStatus::NotImplementedInThisBuild,
                                 "Reading a media segment as the desktop user is not implemented in this build.");
     });

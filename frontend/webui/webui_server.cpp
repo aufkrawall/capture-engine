@@ -88,7 +88,7 @@ WebUiServer::WebUiServer(WebUiTransport& transport, RuntimeFacade& runtime, Pref
       runtime_(runtime),
       // The router writes the lines its own routes decide through the same sink; log_ is declared and initialized before
       // router_, so the move above does not reach it.
-      router_(runtime, assets_, preferences, log_),
+      router_(runtime, assets_, preferences, log_, config_.segment_cache_root),
       tokens_(kMaxPendingBootstrapTokens, kBootstrapTokenTtlMs),
       idle_(config_.idle_timeout_ms) {}
 

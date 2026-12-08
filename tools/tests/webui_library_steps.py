@@ -232,3 +232,87 @@ class LibraryPageSteps:
         # its own sentence - and the page's wiring of them (the two-press recycle, the rename field keeping the
         # extension, the toast) is exercised by that suite's fixture, not by a browser. Recorded as a gap in
         # llm-wiki/webui-library.md.
+        self.library_close()
+
+    def test_8h_the_library_player_plays_seeks_and_switches_tracks_over_real_segments(self) -> None:
+        # The replay tile is a real, decodable 12-second 160x96 H.264 + 2-track PCM Matroska recording backed by the
+        # real AgentProbeMedia and AgentMediaSegment bodies. Driving it here pins the whole browser MSE pipeline end to
+        # end: real probe -> 415 native-to-MSE fallback -> multi-piece fMP4 append -> Chromium H.264/AAC decode ->
+        # buffered seek without walk restart -> track switch to CPU mix (-2) and track 2 (1) preserving playhead.
+        self.page.evaluate("location.hash = '#library'")
+        self.page.wait_for("document.querySelectorAll('.library__tile').length === 3", "the three media files")
+        self.library_open(1)
+        self.page.wait_for("document.querySelector('.library__facts').textContent.indexOf('160x96') >= 0",
+                           "the real probe resolution")
+        self.page.wait_for("document.querySelectorAll('.library__track-select option').length === 4",
+                           "the real two-track audio switcher")
+        options = self.page.evaluate("""(() => [...document.querySelectorAll('.library__track-select option')]
+            .map(option => option.value + '=' + option.textContent))()""")
+        self.assertEqual(options[0], "-2=The mixed track", options)
+        self.assertIn("pcm_s16le, 1 channel, 48000 Hz", options[1])
+        self.assertIn("pcm_s16le, 2 channels, 48000 Hz, eng", options[2])
+        self.assertEqual(options[3], "-1=The file's own audio", options)
+
+        # Wait for MSE fallback and real Chromium H.264 + AAC decode across both pieces ([0, 10 s) and [10 s, 12 s)).
+        self.page.wait_for(
+            "(() => { const v = document.querySelector('.library__video');"
+            " return v && v.error === null && v.readyState >= 2 && v.videoWidth === 160 && v.videoHeight === 96"
+            " && v.buffered.length >= 1 && v.buffered.end(0) >= 11.5; })()",
+            "real MSE playback of both segments")
+        self.assertEqual(self.page.evaluate("document.querySelector('.library__stage').dataset.mode"), "mse")
+        state = self.page.evaluate("""(() => {
+            const v = document.querySelector('.library__video');
+            return {
+                ranges: v.buffered.length,
+                start: v.buffered.start(0),
+                end: v.buffered.end(0),
+                width: v.videoWidth,
+                height: v.videoHeight,
+                sentence: document.querySelector('.library__sentence')?.textContent || ''
+            };
+        })()""")
+        self.assertEqual(state["ranges"], 1, f"neighbouring segments joined without a boundary hole: {state}")
+        self.assertLessEqual(state["start"], 0.1, f"first piece sounds and buffers from t=0: {state}")
+        self.assertGreaterEqual(state["end"], 11.5, f"full 12 s recording buffered: {state}")
+        self.assertNotIn("could not", state["sentence"].lower(), state)
+
+        # Buffered seek: seeking to 5.0 s inside the already-buffered [0, 12 s] range must not restart segment fetching.
+        before_seek = self.library_report()
+        self.page.evaluate("document.querySelector('.library__video').currentTime = 5.0")
+        self.page.wait_for(
+            "(() => { const v = document.querySelector('.library__video');"
+            " return v && !v.seeking && Math.abs(v.currentTime - 5.0) < 0.25 && v.readyState >= 2; })()",
+            "buffered seek settled at 5.0 s")
+        after_seek = self.library_report()
+        self.assertEqual(after_seek[5], before_seek[5],
+                         f"buffered seek must not restart segment fetching: before={before_seek}, after={after_seek}")
+        self.assertIsNone(self.page.evaluate("document.querySelector('.library__video').error"))
+
+        # Switch to the CPU mix (-2): walk re-opens at ~5.0 s and Chromium decodes the mixed AAC + H.264 stream.
+        self.page.evaluate("""(() => {
+            const select = document.querySelector('.library__track-select');
+            select.value = '-2';
+            select.dispatchEvent(new Event('change'));
+        })()""")
+        self.library_wait_for_audio("-2")
+        self.page.wait_for(
+            "(() => { const v = document.querySelector('.library__video');"
+            " return v && v.error === null && v.readyState >= 2 && v.videoWidth === 160 && v.videoHeight === 96"
+            " && v.currentTime >= 4.5 && v.buffered.length >= 1"
+            " && v.buffered.end(v.buffered.length - 1) >= 11.5; })()",
+            "real MSE decode after switching to the CPU mix (-2)")
+
+        # Switch to Track 2 (1): Chromium decodes the transcoded stereo PCM -> AAC track without error.
+        self.page.evaluate("""(() => {
+            const select = document.querySelector('.library__track-select');
+            select.value = '1';
+            select.dispatchEvent(new Event('change'));
+        })()""")
+        self.library_wait_for_audio("1")
+        self.page.wait_for(
+            "(() => { const v = document.querySelector('.library__video');"
+            " return v && v.error === null && v.readyState >= 2 && v.videoWidth === 160 && v.videoHeight === 96"
+            " && v.buffered.length >= 1; })()",
+            "real MSE decode after switching to Track 2 (1)")
+        self.page.screenshot("8h_library_real_segments")
+        self.library_close()
