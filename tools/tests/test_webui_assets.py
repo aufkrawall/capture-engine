@@ -630,6 +630,10 @@ equal(player.fragmentTypeOf(init([track('vide', box('av01', [zeros(78), box('av1
       'video/mp4; codecs="av01.0.08M.10,flac"', 'an AV1 picture with FLAC sound');
 equal(player.fragmentTypeOf(init([track('soun', aac)])), 'audio/mp4; codecs="mp4a.40.2"', 'a recording with no picture');
 equal(player.fragmentTypeOf(init([track('vide', box('mp4v', [zeros(78)]))])), '', 'a codec this reader cannot name');
+equal(player.fragmentTypeOf(init([track('vide', avc), track('soun', box('.mp3', [zeros(28)]))])), '',
+      'a sound track it cannot name is not left out of the type: the buffer would refuse its fragments');
+equal(player.fragmentTypeOf(init([track('vide', avc), track('soun', aac), track('text', box('tx3g', [zeros(8)]))])),
+      'video/mp4; codecs="avc1.640033,mp4a.40.2"', 'a track that is neither picture nor sound is not the buffer\'s');
 equal(player.fragmentTypeOf(new Uint8Array([0, 0, 0, 9, 109, 111])), '', 'bytes that are no init segment');
 
 // The buffer arithmetic: a SourceBuffer reports seconds, the walk counts milliseconds.

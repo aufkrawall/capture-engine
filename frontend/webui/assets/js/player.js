@@ -214,6 +214,7 @@
         if (!moov) return '';
         const video = [];
         const audio = [];
+        let unnamed = false;
         readBoxes(bytes, moov.start, moov.end).forEach(function (trak) {
             if (trak.type !== 'trak') return;
             const mdia = childOf(bytes, trak, 'mdia');
@@ -226,12 +227,15 @@
                                                 bytes[hdlr.start + 11]);
             // The full box's version and flags, then the entry count: the first entry is the track's codec.
             const entry = readBoxes(bytes, stsd.start + 8, stsd.end)[0];
+            if (handler !== 'vide' && handler !== 'soun') return;
             const codec = entry ? codecOf(bytes, entry) : '';
-            if (codec === '') return;
-            if (handler === 'vide') video.push(codec);
-            else if (handler === 'soun') audio.push(codec);
+            // A picture or sound track this reader cannot name makes the whole type unknown: a buffer opened for the
+            // tracks it could name would refuse the first fragment that carries the other one.
+            if (codec === '') unnamed = true;
+            else if (handler === 'vide') video.push(codec);
+            else audio.push(codec);
         });
-        if (video.length + audio.length === 0) return '';
+        if (unnamed || video.length + audio.length === 0) return '';
         return (video.length > 0 ? 'video' : 'audio') + '/mp4; codecs="' + video.concat(audio).join(',') + '"';
     }
 
