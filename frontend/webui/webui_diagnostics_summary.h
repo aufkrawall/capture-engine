@@ -19,8 +19,8 @@ namespace ce::frontend::webui {
 
 // Who and where this is, as text a summary must not carry. An empty member is not replaced.
 struct DiagnosticIdentity {
-    std::string user_profile;   // "C:\Users\Name"
-    std::string user_name;      // "Name"
+    std::string user_profile;   // the USERPROFILE folder
+    std::string user_name;      // the account name
     std::string computer_name;  // "DESKTOP-1234"
 };
 

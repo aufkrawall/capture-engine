@@ -50,7 +50,7 @@ public:
         if (request.op == AgentOp::ListFolder) {
             if (!fs::is_directory(path))
                 return ce::frontend::agent::MakeAgentRefusal(ce::frontend::agent::HeaderOf(request),
-                                                             AgentStatus::Refused, "That folder is outside C:\\Users\\Me.");
+                                                             AgentStatus::Refused, "That folder is outside the roots.");
             std::vector<std::string> records;
             for (const auto& entry : fs::directory_iterator(path)) {
                 records.push_back(entry.path().filename().string() + "|" +
@@ -127,7 +127,7 @@ struct Fixture {
     ce::frontend::webui::testing::FakeRuntime runtime;
     TreeAgent agent;
     WebUiDiagnosticsRoutes::Environment environment{
-        [] { return DiagnosticIdentity{"C:\\Users\\Me", "Me", "DESKTOP-ABC"}; },
+        [] { return DiagnosticIdentity{"C:\\Users\\TestUser", "TestUser", "DESKTOP-ABC"}; },
         [] { return std::string("10.0.26300"); }, [] { return true; }};
     WebUiDiagnosticsRoutes routes{runtime, environment};
 };
@@ -206,7 +206,7 @@ TEST(WebUiDiagnostics, TheSummaryHidesSecretsAndTheAccountsIdentity) {
     fixture.runtime.snapshot_settings.available = true;
     fixture.runtime.snapshot_settings.json =
         "{\"revision\":3,\"values\":{\"Streaming.stream_key\":\"live_abc123\",\"Video.fps\":\"60\","
-        "\"Output.output_dir\":\"C:\\\\Users\\\\me\\\\Videos\",\"Profile.Game.Streaming.stream_key\":\"other\"},"
+        "\"Output.output_dir\":\"C:\\\\Users\\\\testuser\\\\Videos\",\"Profile.Game.Streaming.stream_key\":\"other\"},"
         "\"profiles\":[{\"name\":\"Game\"}]}";
     fixture.runtime.describe_settings.available = true;
     fixture.runtime.describe_settings.json =
@@ -233,8 +233,8 @@ TEST(WebUiDiagnostics, TheSummaryHidesSecretsAndTheAccountsIdentity) {
 }
 
 TEST(WebUiDiagnostics, RedactionReplacesTheIdentityWithoutCaseAndLeavesShortNames) {
-    const DiagnosticIdentity identity{"C:\\Users\\Julia", "Julia", "PC"};
-    EXPECT_EQ(ce::frontend::webui::RedactIdentity("c:\\users\\JULIA\\x and Julia on PC", identity),
+    const DiagnosticIdentity identity{"C:\\Users\\TestUser", "TestUser", "PC"};
+    EXPECT_EQ(ce::frontend::webui::RedactIdentity("c:\\users\\TESTUSER\\x and TestUser on PC", identity),
               "%USERPROFILE%\\x and <user> on PC")
         << "a two-letter computer name is not replaced inside every word";
 }
