@@ -170,9 +170,9 @@ class LibraryPageSteps:
         # answer's timing is the fixture's, not the page's.
         self.page.wait_for("document.querySelector('.library__facts').textContent.indexOf('Streams') >= 0",
                            "the probe's row")
-        # The audio switcher: 'the mixed track' and one entry per track the probe reported, with the file's own first
-        # track selected - which is the audio an opened recording plays.
-        self.page.wait_for("document.querySelectorAll('.library__track-select option').length === 3",
+        # The audio switcher: 'the mixed track', one entry per track the probe reported and the audio the file already
+        # holds - which is selected, because that is the selection the walk was started with.
+        self.page.wait_for("document.querySelectorAll('.library__track-select option').length === 4",
                            "the audio switcher")
         self.assertFalse(self.page.evaluate("document.querySelector('.library__tracks').hidden"),
                          "a file with two tracks offers the choice")
@@ -181,17 +181,18 @@ class LibraryPageSteps:
         self.assertEqual(options[0], "-2=The mixed track", options)
         self.assertTrue(options[1].startswith("0=Track 1 (aac, 2 channels, 48000 Hz)"), options[1])
         self.assertTrue(options[2].startswith("1=Track 2 (flac, 1 channel, 48000 Hz, eng)"), options[2])
-        self.assertEqual(self.page.evaluate("document.querySelector('.library__track-select').value"), "0",
-                         "the file's own first track is what it plays")
+        self.assertEqual(options[3], "-1=The file's own audio", options[3])
+        self.assertEqual(self.page.evaluate("document.querySelector('.library__track-select').value"), "-1",
+                         "the switcher names the selection the walk started with, not one it is guessing at")
         self.page.screenshot("8g_library_video")
-        # Nothing was pressed, and the switcher has not been touched: whatever the player asked for before the switch
-        # carried the file's own audio, and a browser that plays the container natively asked for nothing at all.
+        # Nothing was pressed, and the switcher has not been touched: whatever the player asked for carried the file's own
+        # audio, and a browser that plays the container natively asked for nothing at all.
         report = self.library_report()
         self.assertEqual(report[2:5], ["0", "0", "0"], "no action was pressed yet")
-        # Before the switcher is drawn the page asks for the file's own audio (-1); once it is drawn, its selection is
-        # the file's first track (0), which is the same sound - and a browser playing the container natively asked for
+        # The page asked for the file's own audio (-1) before the switcher was drawn, and the switcher now shows exactly
+        # that, so the select and the player name the same sound; a browser playing the container natively asked for
         # nothing at all.
-        self.assertIn(report[6], ("-", "-1", "0"), report)
+        self.assertIn(report[6], ("-", "-1"), report)
 
         # The switch: a chosen track is a request of its own, so the walk is re-opened for it at the playhead. The
         # fixture answers that request the way a build without a segmenter does, and says which track it was asked for -

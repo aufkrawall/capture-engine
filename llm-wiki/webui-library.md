@@ -57,9 +57,11 @@ contract it speaks: seven addresses, one listing document, and one status per ag
   neither path can play answers with a sentence and "Show in folder", never with a dead `<video>`.
 - **The tracks a file holds, and choosing between them.** `probe_media` reports the container, the duration, the frame
   size, whether a video and an audio stream are present, and one record per audio track (`index|codec|channels|rate|
-  language`), which `GET .../info` carries as `audioTracks`. A recording with two or more tracks therefore gets a real
-  switcher: **The mixed track** (`audio=-2`) and one entry per track, named by its ordinal and its own facts. The file's
-  own first track is selected when it opens, because that is the audio it already plays. A choice is a different
+  language`), which `GET .../info` carries as `audioTracks` - the record is read by the agent's own
+  `ReadAudioTrackRecord`, so a track the op answers is a track this route cannot refuse. A recording with two or more
+  tracks therefore gets a real switcher: **The mixed track** (`audio=-2`), one entry per track named by its ordinal and
+  its own facts, and **The file's own audio** (`audio=-1`), which is the entry it opens on because that is the selection
+  the walk was started with. A choice is a different
   recording to the agent, so the walk is re-opened at the playhead with `preferSegments` - only a segment carries a
   chosen track, so a native `<video>` would have shown the old sound under the new label. A file with one track draws no
   switcher and names that track in its facts row instead, and a browser without a fragmented type gets a sentence that
@@ -93,8 +95,9 @@ lists a real folder or moves a file. `tools/tests/test_webui_assets.py` runs `js
 injected capability answers: the native path when the container is playable, the fragmented path when only the codecs are,
 `preferSegments` moving a playable container onto that path when a switcher asked for a track, and `none` when neither is -
 the case that makes the page offer the file to the person's own player. The same harness runs `js/library.js`'s
-`audioChoices`: the mix first, one entry per track in the file's order, the ordinal as the value the segment route takes.
-The audio switcher's wiring (three options, the file's own track selected, a change reaching the agent with `audio=1`, the
+`audioChoices`: the mix first, one entry per track in the file's order, the ordinal as the value the segment route takes,
+and the file's own audio last. The audio switcher's wiring (four options, the file's own audio selected because that is
+what the walk started with, a change reaching the agent with `audio=1`, the
 walk re-opening as the fragmented path) is `tools/tests/webui_library_steps.py`'s browser row, against the fixture's
 scripted two-track probe.
 

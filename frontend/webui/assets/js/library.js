@@ -24,9 +24,9 @@
 // the AVIF as the second variant of that one capture. A capture the runtime published as AVIF alone is its own file.
 //
 // The audio of a recording is not on that list: `probe_media` reports one record per audio track and `media_segment`
-// takes the track's ordinal, so the lightbox offers the mix of every track and each track by name, and re-opens the walk
-// at the playhead when the choice changes. A file that holds one track draws no switcher, because there is nothing to
-// choose between.
+// takes the track's ordinal, so the lightbox offers the mix of every track, each track by name and the audio the file
+// already holds, and re-opens the walk at the playhead when the choice changes. A file that holds one track draws no
+// switcher, because there is nothing to choose between.
 //
 // Every string reaches the DOM through textContent (js/dom.js), so a file name, a folder name or a server sentence can
 // never become markup.
@@ -61,11 +61,14 @@
     // The tile's picture box: one of the four widths the agent clamps to, and the box a 16:9 frame fits.
     const THUMB_WIDTH = 320;
     const THUMB_HEIGHT = 180;
-    // The audio switcher: the mix every track is summed into, one entry per track the probe reported, and the two values
-    // the segment route takes for them (webui_media_api.h). A file with one track needs no switcher, because there is
-    // nothing to choose between.
+    // The audio switcher: the mix every track is summed into, one entry per track the probe reported, and one for the
+    // audio the file already holds - the three values the segment route takes for them (webui_media_api.h). The last one
+    // is what an opened recording plays until somebody chooses otherwise, so the switcher has to be able to show it. A
+    // file with one track needs no switcher, because there is nothing to choose between.
     const MIXED_VALUE = -2;
     const MIXED_LABEL = 'The mixed track';
+    const OWN_VALUE = -1;
+    const OWN_LABEL = "The file's own audio";
     const TRACK_LABEL = 'Track ';
     const NO_TRACK_CHOICE =
         'This browser plays the file as it stands, so it cannot choose an audio track. Open it in your player to ' +
@@ -153,9 +156,10 @@
     }
 
     // What the audio switcher offers, from the tracks the probe reported: the mix of every track first, then one entry
-    // per track, in the file's own order. A pure function of the probe's answer, so the page's node harness can pin it
-    // without a DOM: every entry carries the value the segment route takes, the words the switcher shows, and the facts
-    // of the track alone - the last of which the facts row uses when a file holds exactly one track.
+    // per track in the file's own order, then the audio the file already holds. A pure function of the probe's answer, so
+    // the page's node harness can pin it without a DOM: every entry carries the value the segment route takes, the words
+    // the switcher shows, and the facts of the track alone - the last of which the facts row uses when a file holds
+    // exactly one track.
     function audioChoices(tracks) {
         const records = Array.isArray(tracks) ? tracks : [];
         const choices = [{ value: MIXED_VALUE, label: MIXED_LABEL, detail: '' }];
@@ -179,6 +183,10 @@
                 detail: detail
             });
         });
+        // The file's own audio is a choice of its own and not a synonym for the first track: the route copies that
+        // track's codec as it stands, where a track's own ordinal carries the codec rule. It is what the walk starts
+        // with, so a file that holds any track offers it.
+        if (choices.length > 1) choices.push({ value: OWN_VALUE, label: OWN_LABEL, detail: '' });
         return choices;
     }
 
@@ -479,9 +487,10 @@
             }
         }
 
-        // The switcher, drawn from the tracks the probe reported: one entry for the mix of every track and one per
-        // track. A file that holds one track, or a browser that cannot take the fragmented path, gets no switcher -
-        // either there is nothing to choose between, or the choice could not reach the picture.
+        // The switcher, drawn from the tracks the probe reported: one entry for the mix of every track, one per track and
+        // one for the audio the file already holds - which is where it starts, because that is what an opened recording
+        // plays. A file that holds no track, or a browser that cannot take the fragmented path, gets no switcher - either
+        // there is nothing to choose between, or the choice could not reach the picture.
         function showTracks(tracks) {
             const choices = audioChoices(tracks);
             dom.clear(dialog.trackSelect);
@@ -498,9 +507,14 @@
                     text: entry.label
                 }));
             });
-            // The file's own first audio track is what an opened recording already plays, so the switcher starts there
-            // rather than claiming a mix nobody asked for.
-            const current = choices[1];
+            // The switcher starts on the selection the walk was started with, which is the file's own audio until
+            // somebody chooses another: a select that showed a track while the player carried the file itself would name
+            // a sound the player is not using. An answer whose value is not offered falls back to the first track, which
+            // is the same sound for a file whose first track is one the route copies.
+            let current = choices[1];
+            for (let index = 0; index < choices.length; index += 1) {
+                if (choices[index].value === choice.audio) current = choices[index];
+            }
             dialog.trackSelect.value = String(current.value);
             choice.audio = current.value;
             dialog.tracks.hidden = false;

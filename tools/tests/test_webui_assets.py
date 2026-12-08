@@ -683,14 +683,17 @@ const context = vm.createContext(sandbox);
 vm.runInContext(fs.readFileSync(path.join(ASSETS, 'js/library.js'), 'utf8'), context, { filename: 'library.js' });
 const library = sandbox.ce.library;
 
-// One track: the mix and the track itself, and the track's facts are the ones the probe reported.
+// One track: the mix, the track itself and the audio the file already holds, and the track's facts are the ones the probe
+// reported.
 const single = library.audioChoices([{ index: 0, codec: 'aac', channels: 2, sampleRate: 48000, language: 'und' }]);
-equal(single.length, 2, 'one track means the mix and one entry');
+equal(single.length, 3, 'one track means the mix, the track and the file own audio');
 equal(single[0].value, -2, 'the mix is the first entry, and -2 is what the route takes for it');
 equal(single[0].label, 'The mixed track', 'the mix is named in words a person reads');
 equal(single[1].value, 0, 'a track is named by its ordinal');
 equal(single[1].label, 'Track 1 (aac, 2 channels, 48000 Hz)', 'a track names its own facts');
 equal(single[1].detail, 'aac, 2 channels, 48000 Hz', 'the facts of the track, for the row that names a lone one');
+equal(single[2].value, -1, 'the file own audio is its own choice, and -1 is what the route takes for it');
+equal(single[2].label, "The file's own audio", 'the entry the walk starts on is named too');
 
 // Three tracks, one of them mono with a language tag: the entries keep the file's own order, and the ordinal is the
 // value the segment route takes - not the position in this list.
@@ -699,13 +702,14 @@ const many = library.audioChoices([
     { index: 1, codec: 'flac', channels: 1, sampleRate: 44100, language: 'eng' },
     { index: 2, codec: 'pcm_s16le', channels: 2, sampleRate: 48000, language: '' }
 ]);
-equal(many.length, 4, 'a mix and one entry per track');
-equal(many.map(function (entry) { return entry.value; }), [-2, 0, 1, 2], 'the ordinals the probe reported');
+equal(many.length, 5, 'a mix, one entry per track and the file own audio');
+equal(many.map(function (entry) { return entry.value; }), [-2, 0, 1, 2, -1], 'the ordinals the probe reported');
 equal(many[2].label, 'Track 2 (flac, 1 channel, 44100 Hz, eng)', 'a mono track and a language tag');
 ok(many[3].label.indexOf('pcm_s16le') > 0, 'the codec the file holds is what the entry says: ' + many[3].label);
 ok(many[3].label.indexOf('und') < 0, 'an unknown language is not a word a person needs: ' + many[3].label);
 
-// Nothing reported: the switcher's model is the mix alone, which is how the page knows not to draw one.
+// Nothing reported: the switcher's model is the mix alone, which is how the page knows not to draw one - there is no
+// file audio to name either, because a file without a track has none.
 equal(library.audioChoices([]), [{ value: -2, label: 'The mixed track', detail: '' }], 'a file with no track');
 equal(library.audioChoices(null).length, 1, 'an answer that carried no list at all');
 
