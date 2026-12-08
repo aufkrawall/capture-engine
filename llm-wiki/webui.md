@@ -642,21 +642,22 @@ no bare token reaches the document.
 
 ## State of the plan (2026-12-08)
 
-Slices 1A, 1B, 1C and 1D exist, and so does slice 2 apart from a track choice, and all of slice 3: Home and the settings
-pages as real editors over the runtime's schema, the Games page with Add game, the overlay preview painted beside the
-rows from values a user has edited but not applied, the Face camera pane, the Library page with its grid, its lightbox,
-its three actions and its serve paths, and the Benchmarks page with its report library, comparison and charts. `llm-wiki/webui-run-2026-12-06-handoff.md` records how
-the run landed and what is still owed.
+Slices 1A, 1B, 1C, 1D, 2 and 3 exist: Home and the settings pages as real editors over the runtime's schema, the Games
+page with Add game, the overlay preview painted beside the rows from values a user has edited but not applied, the Face
+camera pane, the Library page with its grid, its lightbox, its audio switcher, its three actions and its serve paths, and
+the Benchmarks page with its report library, comparison and charts.
+`llm-wiki/webui-run-2026-12-06-handoff.md` records how the run landed and what is still owed.
 
 The agent installs twelve ops and every one answers: the six file operations, `launch`, the two discovery ops,
 `probe_media`, `media_segment` and `thumbnail`, and every one of them has a route: the Library page asks all twelve
 through its own six addresses.
 
-Still not written: `media_segment`'s track choice or mix, which needs a row revision, and the one action the plan names
-that no op performs - handing a file to the person's own player, which the page answers with "Show in folder" because the
-agent has no `ShellExecute` op. Two Games
-rows are missing (the listing's generation-restart branch and four add refusals), and the hotkey capture is pinned by its
-route rows and its row source rather than by a browser step.
+`media_segment`'s field 4 carries the choice of audio - one track by its ordinal, or a CPU mix of every track - and
+`probe_media`'s reply lists the tracks a page can offer (`llm-wiki/webui-agent.md`, "The media segment operation"), so the
+Library lightbox draws a switcher instead of a sentence. Still not written: the one action the plan names that no op
+performs - handing a file to the person's own player, which the page answers with "Show in folder" because the agent has
+no `ShellExecute` op. Two Games rows are missing (the listing's generation-restart branch and four add refusals), and the
+hotkey capture is pinned by its route rows and its row source rather than by a browser step.
 
 The browser suite drives Chromium over CDP against the fixture server in `unit_tests.exe`, so a failing step fails the
 gate; inside a nested sandbox the browser aborts before its DevTools port appears, and the build's self-test registration

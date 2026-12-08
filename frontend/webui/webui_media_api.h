@@ -31,22 +31,32 @@
 //        -> 503 {"error":"no_agent"}                 no desktop-user agent is running to open it
 //        -> 500 {"error":"media_read_failed"}        the file changed under the range, or the kernel refused the read
 //
-//  GET /api/v1/library/segment?path=<utf-8 path>&start=<ms>&end=<ms>&index=<n>&count=<n>
+//  GET /api/v1/library/segment?path=<utf-8 path>&start=<ms>&end=<ms>&index=<n>&count=<n>[&audio=<n>]
 //      One piece of the media_segment op's answer (llm-wiki/webui-agent.md): the fragmented-MP4 init segment
 //      (`index=0`) or the `index`-th media segment of the range `[start, end)`, split into `count` slices. The agent
 //      writes the bytes; this route reads that file and streams it, so the page can drive Media Source Extensions for
 //      a container the browser cannot demux on its own.
 //
+//      `audio` is the op's own field 4, passed through unchanged: -1 (the default when the parameter is absent) is the
+//      audio the file already holds, 0.. is one track by the ordinal `api/v1/library/info` reports for it, and -2 is a
+//      mix of every audio track. A track whose codec the browser plays is copied and anything else is encoded to AAC, so
+//      the answer is always a sound this page can play. A value below -2 names nothing this op accepts, and the request
+//      is refused here rather than at the agent.
+//
 //        -> 200 Content-Type: video/mp4
 //               X-CE-Segment-Index: <index>
 //               X-CE-Segment-Sealed: 0|1     the op's own flag: 1 when the segment reached the slice's end
 //               Content-Length: <the bytes sent>
-//        -> 400 {"error":"invalid_segment"}   a parameter that is missing, not a number, or outside its bound
+//        -> 400 {"error":"invalid_segment"}   a parameter that is missing, not a number, or outside its bound - the
+//                                             audio selection included
 //        -> 422 {"error":"segment_refused"}   the agent's own refusal, in its own words (its sentences name no path)
 //        -> 501 {"error":"not_implemented"}   this build has no media segmenter (a build without FFmpeg answers here)
 //        -> 502 {"error":"segment_failed"|"segment_unreadable"}  the agent failed, or answered a frame this route
 //                                                               cannot read, or wrote a file that does not match it
 //        -> 503 {"error":"no_agent"}          no desktop-user agent is running
+//
+//      GET /api/v1/library/info carries the track list the selection is drawn from: `audioTracks` is one record per
+//      audio track the probe reported, in the file's own order, with the ordinal the `audio` parameter takes.
 //
 // Neither address reads a settings file, opens an edit or touches a capture: a serve path is a read of a file the
 // agent handed over, and the request gate's per-session cookie is what admits it, exactly as it admits every other
@@ -70,6 +80,11 @@ constexpr std::string_view kStartParameter = "start";
 constexpr std::string_view kEndParameter = "end";
 constexpr std::string_view kIndexParameter = "index";
 constexpr std::string_view kCountParameter = "count";
+// The audio selection, which is the media_segment op's own field 4: -1 the file's own audio, 0.. one track by its
+// ordinal, -2 a mix of every track. Absent means -1, so a page that carries no selection still gets today's answer.
+constexpr std::string_view kAudioParameter = "audio";
+constexpr int64_t kAudioFileOwn = -1;
+constexpr int64_t kAudioMixed = -2;
 
 // The headers a media answer carries. `Accept-Ranges` is what tells a browser to ask with ranges at all; a 416 also
 // carries `Content-Range: bytes */<size>`, which RFC 9110 makes the answer's own account of the representation.

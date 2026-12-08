@@ -698,13 +698,17 @@ def compile_project(
                 # format to the BGRA the picture encoder takes (frontend/agent/agent_thumbnail_image.cpp), and it is the
                 # only scaler this build has - FFmpeg is built without libavfilter.
                 ffmpeg_import_library(ffmpeg_lib_dir, "swscale"),
+                # swresample for the agent's media_segment op: the audio of a chosen track is converted to the layout and
+                # rate the segment is encoded at, and a mix of every track is summed in one format
+                # (frontend/agent/agent_segment_audio.cpp).
+                ffmpeg_import_library(ffmpeg_lib_dir, "swresample"),
             ]
         )
         if not IS_LINUX:
             ffmpeg_runtime_names = resolve_ffmpeg_runtime_dll_names(os.path.join(FFMPEG_DIR, "bin"))
             ce_link_flags.extend(
                 f"-Wl,--delayload={ffmpeg_runtime_names[prefix]}"
-                for prefix in ("avformat", "avcodec", "avutil", "swscale")
+                for prefix in ("avformat", "avcodec", "avutil", "swscale", "swresample")
             )
         if env.get("CE_DISABLE_LTO") != "1":
             ce_link_flags.append("-flto")

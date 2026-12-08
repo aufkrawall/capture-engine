@@ -155,12 +155,13 @@ public:
     std::map<std::string, std::vector<std::vector<std::string>>> pages;
     AgentStatus list_status = AgentStatus::Ok;
     std::string list_sentence = "Your media folder could not be read (Win32 5).";
-    // The probe's own answer, in the op's five fields and two strings.
+    // The probe's own answer, in the op's six fields and its two strings plus one record per audio track.
     int64_t duration_ms = 61234;
     int64_t width = 2560;
     int64_t height = 1440;
     int64_t video = 1;
     int64_t audio = 1;
+    std::vector<std::string> tracks = {"0|aac|2|48000|und"};
     std::string container = "mp4";
     AgentStatus probe_status = AgentStatus::Ok;
     std::string probe_sentence = "The path is not inside one of the folders the settings name.";
@@ -219,8 +220,10 @@ private:
         reply.request_id = request.request_id;
         reply.op = request.op;
         reply.status = AgentStatus::Ok;
-        reply.fields = {duration_ms, width, height, video, audio};
+        reply.fields = {duration_ms, width, height, video, audio, static_cast<int64_t>(tracks.size())};
         reply.strings = {request.strings.empty() ? std::string() : request.strings.front(), container};
+        for (const std::string& track : tracks)
+            reply.strings.push_back(track);
         return reply;
     }
 

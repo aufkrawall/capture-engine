@@ -393,6 +393,48 @@ TEST_F(WebUiMediaRoutesTest, ASegmentRequestCarriesTheOpsOwnFourFields) {
     EXPECT_GT(request->request_id, 0u) << "every request carries an id of its own";
 }
 
+// The audio selection is the op's field 4, passed through unchanged, and a request without it stays the four-field request
+// this op accepted before the field existed - which is what keeps an older page's answer the same.
+TEST_F(WebUiMediaRoutesTest, ASegmentRequestCarriesTheAudioSelectionItWasGiven) {
+    const std::filesystem::path segment = WriteFileBytes(base_ / "audio.m4s", "abcd");
+    agent.segment_file = Utf8(segment);
+    agent.segment_bytes = 4;
+    const std::string base =
+        "path=" + ce::frontend::webui::PercentEncodePath("D:\\clip.mp4") + "&start=0&end=4000&index=1&count=1";
+    for (const auto& pair : {std::pair<std::string, int64_t>{"&audio=-2", -2}, {"&audio=-1", -1}, {"&audio=3", 3},
+                             {"&audio=0", 0}}) {
+        const HttpResponse response = Exchange(Request("GET", kSegmentRoute, base + pair.first));
+        EXPECT_EQ(response.status, 200) << pair.first;
+        const AgentFrame* request = agent.LastRequest(AgentOp::MediaSegment);
+        ASSERT_NE(request, nullptr);
+        ASSERT_EQ(request->fields.size(), 5u) << pair.first;
+        EXPECT_EQ(request->fields[4], pair.second) << pair.first;
+        EXPECT_EQ(request->fields[0], 0);
+        EXPECT_EQ(request->fields[1], 4000);
+        EXPECT_EQ(request->fields[2], 1);
+        EXPECT_EQ(request->fields[3], 1);
+    }
+    // No parameter at all: the four fields and nothing more, which the agent answers with the file's own audio.
+    const HttpResponse response = Exchange(Request("GET", kSegmentRoute, base));
+    EXPECT_EQ(response.status, 200);
+    const AgentFrame* request = agent.LastRequest(AgentOp::MediaSegment);
+    ASSERT_NE(request, nullptr);
+    EXPECT_EQ(request->fields, (std::vector<int64_t>{0, 4000, 1, 1}));
+}
+
+// An audio selection this route cannot make sense of is refused here, with its own sentence: -1, -2 and a track's number
+// are the whole vocabulary, and everything else is a page that built its query wrongly.
+TEST_F(WebUiMediaRoutesTest, AnAudioSelectionThisRouteCannotTakeIsRefused) {
+    const std::string base = "path=D%3A%5Cclip.mp4&start=0&end=4000&index=1&count=1";
+    for (const char* value : {"&audio=-3", "&audio=abc", "&audio=1.5", "&audio=", "&audio=+2", "&audio=99999999999999999999"}) {
+        const HttpResponse response = Exchange(Request("GET", kSegmentRoute, base + value));
+        EXPECT_EQ(response.status, 400) << value;
+        EXPECT_EQ(TextOf(ParseBody(response), "error"), "invalid_segment") << value;
+        EXPECT_NE(TextOf(ParseBody(response), "message").find("The audio is -1"), std::string::npos) << value;
+        EXPECT_EQ(agent.LastRequest(AgentOp::MediaSegment), nullptr) << "a refused request reached the agent: " << value;
+    }
+}
+
 // A build without a media segmenter answers the op's own "not implemented" sentence as a 501, which is the fallback the
 // plan names: the page then opens the file in the person's own player.
 TEST_F(WebUiMediaRoutesTest, ABuildWithoutASegmenterIsANotImplementedAnswer) {

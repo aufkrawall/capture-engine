@@ -43,19 +43,22 @@
 //      rule)
 //
 //  GET /api/v1/library/info?path=<utf-8 path>
-//      What the file is, out of the agent's `probe_media`: the container it reports, its duration, the frame size and
-//      whether a video or an audio stream is present. The op is the only caller of that body in the product, and this
-//      address is the only caller of the op.
+//      What the file is, out of the agent's `probe_media`: the container it reports, its duration, the frame size,
+//      whether a video or an audio stream is present, and one record per audio track. The op is the only caller of that
+//      body in the product, and this address is the only caller of the op.
 //
-//        {"container":"mp4","durationMs":61234,"width":2560,"height":1440,"video":true,"audio":true}
+//        {"container":"mp4","durationMs":61234,"width":2560,"height":1440,"video":true,"audio":true,
+//         "audioTracks":[{"index":0,"codec":"aac","channels":2,"sampleRate":48000,"language":"und"},
+//                        {"index":1,"codec":"flac","channels":1,"sampleRate":48000,"language":"eng"}]}
 //        -> 400 {"error":"invalid_request"}  no `path`, or one over kMaxPathBytes
 //        -> 404 {"error":"media_unavailable"} the agent refused the probe (not one of its folders, a link, a folder,
 //                                             gone) - the sentence names the rule and never the path
 //        -> 501/502/503                      as the listing above (502 also covers a frame this route cannot read)
 //
-//      The reply carries no codec and no per-track record: `probe_media` reports whether the file *has* an audio
-//      stream, not which tracks it holds. That is why the page shows the tracks this answer names and says what it
-//      cannot do (choose between them), rather than a switcher that would change nothing.
+//      `audioTracks` is what the segment route's `audio` parameter selects from: `index` is the ordinal that parameter
+//      takes, and the records come in the file's own order. A file with more tracks than the op reports says so by
+//      listing fewer than it holds - the op truncates at its own bound rather than refusing - and a file with one track
+//      is listed as one, which is what lets the page draw a switcher only where a choice exists.
 //
 //  GET /api/v1/library/image?path=<utf-8 path>
 //      One picture's bytes, for the lightbox: a screenshot is shown at its own size, which the thumbnail route's

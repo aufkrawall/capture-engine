@@ -5,10 +5,18 @@
 // The probe_media body of the desktop-user agent (llm-wiki/webui.md, plan slice 2 item 1).
 //
 // One row of the protocol table, and the first thing a Library page asks about a file it wants to show: how long the
-// recording is, how large the picture is, whether it carries a picture at all, and which container it is. The request
-// carries the path and nothing else; the reply carries exactly the five fields its row declares - duration in
-// milliseconds, width, height, 1 when the file has a video stream and 1 when it has an audio stream - and two strings,
-// the canonical path and the container's short name.
+// recording is, how large the picture is, whether it carries a picture at all, which container it is, and which audio
+// tracks it holds. The request carries the path and nothing else; the reply carries exactly the six fields its row
+// declares - duration in milliseconds, width, height, 1 when the file has a video stream, 1 when it has an audio
+// stream, and how many audio tracks the reply lists - then two strings, the canonical path and the container's short
+// name, and then one record per audio track as "ordinal|codec|channels|sample_rate|language".
+//
+// The track records are what makes a choice of audio possible without a second op: the ordinal is the number
+// media_segment's field 4 takes, so the page hands back the number it was given. A file with more audio tracks than
+// kMaxAudioTracks reports its first kMaxAudioTracks and field 5 counts what was sent - truncated, not refused, because
+// a page that can offer seven of nine tracks is better than one that offers none. Each part of a record is a token, so
+// the record carries no separator of its own: the ordinal, the channel count and the sample rate are decimal, the codec
+// is one lower-case name from libavcodec and the language an ISO 639 tag ("und" when the file names none).
 //
 // The path is admitted exactly as the six file operations admit theirs (agent_paths.h): resolved as the desktop user,
 // refused when it is a link or outside the roots, and a folder is refused as a folder rather than probed. This body
@@ -39,7 +47,7 @@
 //     magic) and the demuxer could not read its header - what a capture cut off inside its first second looks like;
 //   - shape / encode: the request carried no path, or the canonical path could not be written as UTF-8.
 //
-// HDR: the plan asks this op for "HDR flags", and the row has no field for them - its reply shape is exactly the five
+// HDR: the plan asks this op for "HDR flags", and the row has no field for them - its reply shape is exactly the six
 // values above, and every wire field is fixed by the table rather than by a caller, so this unit adds none. What a
 // later revision needs is available at the same open, on the first video stream's AVCodecParameters, without reading a
 // single packet: color_trc (AVCOL_TRC_SMPTE2084 for PQ, AVCOL_TRC_ARIB_STD_B67 for HLG, anything else for SDR),

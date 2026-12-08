@@ -518,6 +518,7 @@ function caps(options) {
     return {
         container: settings.container,
         name: settings.name,
+        preferSegments: settings.preferSegments === true,
         canPlayType: settings.native === undefined ? null : function () { return settings.native; },
         isTypeSupported: settings.mse === undefined ? null : function () { return settings.mse; }
     };
@@ -537,6 +538,17 @@ const dead = player.decide(caps({ container: 'matroska', native: '', mse: false 
 equal(dead.mode, 'none', 'a container this browser cannot play at all');
 equal(dead.fragment, '', 'no fragment type for a browser without one');
 equal(player.decide(caps({ container: 'mp4', native: '', mse: false })).mode, 'none', 'an MP4 without its codec');
+// A page that needs a chosen audio track asks for the fragmented path, and gets it even where the container is
+// playable: only a segment carries the track the lightbox's switcher names.
+equal(player.decide(caps({ container: 'mp4', native: 'probably', mse: true, preferSegments: true })).mode, 'mse',
+      'a playable container the page asks to walk in pieces');
+equal(player.decide(caps({ container: 'matroska', native: '', mse: true, preferSegments: true })).mode, 'mse',
+      'a container the browser cannot demux, asked for by a switcher');
+// A browser without a fragment type cannot honour the request, and the container is then the whole answer.
+equal(player.decide(caps({ container: 'mp4', native: 'probably', mse: false, preferSegments: true })).mode, 'native',
+      'no fragment type, so the container still plays as it stands');
+equal(player.decide(caps({ container: 'mp4', native: '', mse: false, preferSegments: true })).mode, 'none',
+      'no fragment type and no container support');
 // A browser without Media Source at all: the container question is the whole answer, and a throw is an answer too.
 equal(player.decide(caps({ container: 'mp4', native: 'probably' })).mode, 'native',
       'no Media Source and a playable file');
@@ -563,11 +575,82 @@ console.log('all checks passed');
 """
 
 
+# The Library page's audio switcher, run rather than read: js/library.js exposes `audioChoices`, a pure function of the
+# probe's answer, and this harness pins what it offers - the mix first, one entry per track, and the value the segment
+# route takes for each. The DOM wiring around it is the browser step's (tools/tests/webui_library_steps.py); this is the
+# list a person reads.
+LIBRARY_HARNESS = r"""
+const fs = require('node:fs');
+const vm = require('node:vm');
+const path = require('node:path');
+
+const ASSETS = EMPTY;
+
+function fail(message) {
+    throw new Error(message);
+}
+
+function equal(actual, expected, what) {
+    if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+        fail(what + ': expected ' + JSON.stringify(expected) + ', got ' + JSON.stringify(actual));
+    }
+}
+
+function ok(value, what) {
+    if (!value) fail(what + ': expected a truthy value, got ' + String(value));
+}
+
+const sandbox = { console: console, URL: URL, setTimeout: function () { return 0; } };
+sandbox.window = sandbox;
+// The page module reads these two at load time and nothing else: no DOM, no network, no clock.
+sandbox.ce = { dom: {}, format: {} };
+const context = vm.createContext(sandbox);
+vm.runInContext(fs.readFileSync(path.join(ASSETS, 'js/library.js'), 'utf8'), context, { filename: 'library.js' });
+const library = sandbox.ce.library;
+
+// One track: the mix and the track itself, and the track's facts are the ones the probe reported.
+const single = library.audioChoices([{ index: 0, codec: 'aac', channels: 2, sampleRate: 48000, language: 'und' }]);
+equal(single.length, 2, 'one track means the mix and one entry');
+equal(single[0].value, -2, 'the mix is the first entry, and -2 is what the route takes for it');
+equal(single[0].label, 'The mixed track', 'the mix is named in words a person reads');
+equal(single[1].value, 0, 'a track is named by its ordinal');
+equal(single[1].label, 'Track 1 (aac, 2 channels, 48000 Hz)', 'a track names its own facts');
+equal(single[1].detail, 'aac, 2 channels, 48000 Hz', 'the facts of the track, for the row that names a lone one');
+
+// Three tracks, one of them mono with a language tag: the entries keep the file's own order, and the ordinal is the
+// value the segment route takes - not the position in this list.
+const many = library.audioChoices([
+    { index: 0, codec: 'aac', channels: 2, sampleRate: 48000, language: 'und' },
+    { index: 1, codec: 'flac', channels: 1, sampleRate: 44100, language: 'eng' },
+    { index: 2, codec: 'pcm_s16le', channels: 2, sampleRate: 48000, language: '' }
+]);
+equal(many.length, 4, 'a mix and one entry per track');
+equal(many.map(function (entry) { return entry.value; }), [-2, 0, 1, 2], 'the ordinals the probe reported');
+equal(many[2].label, 'Track 2 (flac, 1 channel, 44100 Hz, eng)', 'a mono track and a language tag');
+ok(many[3].label.indexOf('pcm_s16le') > 0, 'the codec the file holds is what the entry says: ' + many[3].label);
+ok(many[3].label.indexOf('und') < 0, 'an unknown language is not a word a person needs: ' + many[3].label);
+
+// Nothing reported: the switcher's model is the mix alone, which is how the page knows not to draw one.
+equal(library.audioChoices([]), [{ value: -2, label: 'The mixed track', detail: '' }], 'a file with no track');
+equal(library.audioChoices(null).length, 1, 'an answer that carried no list at all');
+
+console.log('all checks passed');
+"""
+
+
 class LibraryPlayerBehaviourTest(unittest.TestCase):
     def test_the_player_decides_what_this_browser_can_play(self) -> None:
         if NODE is None:
             self.skipTest("node is not on PATH, so the browser modules cannot be run here")
         script = PLAYER_HARNESS.replace("const ASSETS = EMPTY;", "const ASSETS = " + json.dumps(ASSETS) + ";")
+        result = subprocess.run([NODE, "-e", script], capture_output=True, text=True, timeout=180)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("all checks passed", result.stdout)
+
+    def test_the_switcher_offers_the_mix_and_one_entry_per_track(self) -> None:
+        if NODE is None:
+            self.skipTest("node is not on PATH, so the browser modules cannot be run here")
+        script = LIBRARY_HARNESS.replace("const ASSETS = EMPTY;", "const ASSETS = " + json.dumps(ASSETS) + ";")
         result = subprocess.run([NODE, "-e", script], capture_output=True, text=True, timeout=180)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("all checks passed", result.stdout)

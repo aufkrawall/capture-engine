@@ -77,7 +77,8 @@
 
     // What this browser can do with one file. `mode` is "native" (the media route plays it), "mse" (the segment route
     // does, with `fragment` as the SourceBuffer type) or "none" (neither: the page offers the file to the person's own
-    // player and says why).
+    // player and says why). `preferSegments` is the page asking for the fragmented path even when the container is
+    // playable: only a segment carries a chosen audio track, so a lightbox whose switcher was used has to walk pieces.
     function decide(options) {
         const settings = options && typeof options === 'object' ? options : {};
         const container = typeof settings.container === 'string' ? settings.container : '';
@@ -92,6 +93,9 @@
                     break;
                 }
             }
+        }
+        if (fragment !== '' && (nativeOk === false || settings.preferSegments === true)) {
+            return { mode: 'mse', mime: mime, fragment: fragment, native: false };
         }
         if (nativeOk) return { mode: 'native', mime: mime, fragment: fragment, native: true };
         if (fragment !== '') return { mode: 'mse', mime: mime, fragment: fragment, native: false };
@@ -115,13 +119,15 @@
     }
 
     // One player for one <video>. `options` carries the two addresses (mediaUrl and a segmentUrl(start, end, index) the
-    // page builds from the route's parameters), the duration the probe reported and two callbacks: `onState` for a
-    // sentence the page can show beside the picture and `onTransport` for "native" or "mse".
+    // page builds from the route's parameters), the duration the probe reported, the position the walk starts at when
+    // the page re-opens it (`startMs`, which is how an audio track is changed without losing the playhead) and two
+    // callbacks: `onState` for a sentence the page can show beside the picture and `onTransport` for "native" or "mse".
     function create(video, options) {
         const settings = options && typeof options === 'object' ? options : {};
         const choice = decide({
             container: settings.container,
             name: settings.name,
+            preferSegments: settings.preferSegments === true,
             canPlayType: video && typeof video.canPlayType === 'function' ? video.canPlayType.bind(video) : null,
             isTypeSupported: capabilities(null).isTypeSupported
         });
@@ -129,7 +135,8 @@
         let source = null;
         let buffer = null;
         let objectUrl = '';
-        let nextMs = 0;
+        const askedMs = Number(settings.startMs);
+        let nextMs = Number.isFinite(askedMs) && askedMs > 0 ? askedMs : 0;
         let pieceMs = PIECE_MS;
         let initDone = false;
         let busy = false;

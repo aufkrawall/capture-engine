@@ -158,8 +158,7 @@
     background: var(--canvas);
 }
 
-.library__sentence,
-.library__tracks {
+.library__sentence {
     padding: 0 var(--space-4);
     color: var(--text-muted);
     font-size: var(--text-meta);
@@ -167,9 +166,35 @@
     overflow-wrap: anywhere;
 }
 
-.library__sentence:empty,
-.library__tracks:empty {
+.library__sentence:empty {
     display: none;
+}
+
+/* The audio switcher: the label and the one control it names, on the line the sentence would occupy. */
+.library__tracks {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: 0 var(--space-4);
+    font-size: var(--text-meta);
+}
+
+.library__tracks[hidden] {
+    display: none;
+}
+
+.library__track-label {
+    color: var(--text-muted);
+}
+
+.library__track-select {
+    max-width: 100%;
+    height: 28px;
+    padding: 0 var(--space-2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--elevated);
+    color: var(--text);
 }
 
 .library__facts {

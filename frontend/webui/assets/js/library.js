@@ -11,16 +11,18 @@
 // cannot demux - Matroska is the runtime's default - comes from `api/v1/library/segment` as fragmented-MP4 pieces over
 // Media Source Extensions.
 //
-// Three things this page states rather than fakes, because this build cannot do them:
+// Two things this page states rather than fakes, because this build cannot do them:
 //
-//   - the audio tracks of a recording. `media_segment` carries no track field, so the page shows the streams the probe
-//     reports and says in words that choosing between the tracks a file may hold waits for a newer op. No switcher is
-//     drawn: a control that cannot change anything is a lie with a handle on it.
-//   - what this build plays. Both paths play the copy the runtime made - the video stream and the audio it mixed into the
-//     file - and nothing here re-mixes or re-encodes anything.
 //   - what a screenshot shows. A capture is one SDR PNG, and an HDR source yields the 4:4:4 AVIF beside it under one name
 //     seed; the page shows the PNG and offers the AVIF as the second variant of that one capture. A capture the runtime
 //     published as AVIF alone is its own file.
+//   - handing a recording to the person's own player, which is "Show in folder": no op opens a document with its shell
+//     association, so the page names the action it has rather than one it does not.
+//
+// The audio of a recording is not on that list: `probe_media` reports one record per audio track and `media_segment`
+// takes the track's ordinal, so the lightbox offers the mix of every track and each track by name, and re-opens the walk
+// at the playhead when the choice changes. A file that holds one track draws no switcher, because there is nothing to
+// choose between.
 //
 // Every string reaches the DOM through textContent (js/dom.js), so a file name, a folder name or a server sentence can
 // never become markup.
@@ -54,10 +56,15 @@
     // The tile's picture box: one of the four widths the agent clamps to, and the box a 16:9 frame fits.
     const THUMB_WIDTH = 320;
     const THUMB_HEIGHT = 180;
-    // What the page says about the audio a file holds. The op's four fields name no track, so nothing can be switched.
-    const TRACKS_NOTE = 'This build plays the copy the runtime made: the video stream and the audio it mixed into the file.';
-    const TRACKS_WAIT =
-        'Choosing between the audio tracks a file may hold waits for a newer segment op, which carries no track yet.';
+    // The audio switcher: the mix every track is summed into, one entry per track the probe reported, and the two values
+    // the segment route takes for them (webui_media_api.h). A file with one track needs no switcher, because there is
+    // nothing to choose between.
+    const MIXED_VALUE = -2;
+    const MIXED_LABEL = 'The mixed track';
+    const TRACK_LABEL = 'Track ';
+    const NO_TRACK_CHOICE =
+        'This browser plays the file as it stands, so it cannot choose an audio track. Show it in your folder to open ' +
+        'it with your own player.';
     const NO_PLAYER = 'This browser cannot play that file. Show it in your folder and open it with your own player.';
 
     function toast(message, kind) {
@@ -129,13 +136,45 @@
         return ROUTES.image + '?path=' + encodeURIComponent(path);
     }
 
-    // One segment request: the four parameters webui_media_api.h declares, plus the page's own path.
-    function segmentUrl(item) {
+    // One segment request: the five parameters webui_media_api.h declares, plus the page's own path. `audio` is the
+    // selection the lightbox's switcher names - -1 for the file's own audio, a track's ordinal, or -2 for the mix - and
+    // it is read when the request is built, so a player that outlives one press still asks for what is chosen now.
+    function segmentUrl(item, choice) {
         const path = encodeURIComponent(pick(item, 'path'));
         return function (start, end, index) {
             return SEGMENT_ROUTE + path + '&start=' + Math.round(start) + '&end=' + Math.round(end) + '&index=' +
-                index + '&count=1';
+                index + '&count=1&audio=' + choice.audio;
         };
+    }
+
+    // What the audio switcher offers, from the tracks the probe reported: the mix of every track first, then one entry
+    // per track, in the file's own order. A pure function of the probe's answer, so the page's node harness can pin it
+    // without a DOM: every entry carries the value the segment route takes, the words the switcher shows, and the facts
+    // of the track alone - the last of which the facts row uses when a file holds exactly one track.
+    function audioChoices(tracks) {
+        const records = Array.isArray(tracks) ? tracks : [];
+        const choices = [{ value: MIXED_VALUE, label: MIXED_LABEL, detail: '' }];
+        records.forEach(function (record, position) {
+            const index = number(record, 'index');
+            if (index === null || index < 0) return;
+            const codec = pick(record, 'codec');
+            const channels = number(record, 'channels');
+            const rate = number(record, 'sampleRate');
+            const language = pick(record, 'language');
+            const facts = [];
+            if (codec !== '') facts.push(codec);
+            if (channels !== null && channels > 0) facts.push(channels === 1 ? '1 channel' : channels + ' channels');
+            if (rate !== null && rate > 0) facts.push(rate + ' Hz');
+            // A tag the file carries is worth a word; "und" is the probe saying it named none.
+            if (language !== '' && language !== 'und') facts.push(language);
+            const detail = facts.join(', ');
+            choices.push({
+                value: index,
+                label: TRACK_LABEL + String(position + 1) + (detail === '' ? '' : ' (' + detail + ')'),
+                detail: detail
+            });
+        });
+        return choices;
     }
 
     // The grid ------------------------------------------------------------------------------------------------
@@ -226,7 +265,13 @@
         const kind = dom.el('span', { class: 'badge' });
         const stage = dom.el('div', { class: 'library__stage' });
         const sentence = dom.el('p', { class: 'library__sentence' });
-        const tracks = dom.el('p', { class: 'library__tracks' });
+        // The audio switcher: a label and one <select> of the tracks the probe reported. It is hidden until the probe
+        // answers with more than one track, because a control that cannot change anything is a lie with a handle on it.
+        const trackSelect = dom.el('select', { class: 'library__track-select', attrs: { 'aria-label': 'Audio track' } });
+        const tracks = dom.el('div', { class: 'library__tracks', hidden: true }, [
+            dom.el('label', { class: 'library__track-label', text: 'Audio' }),
+            trackSelect
+        ]);
         const facts = dom.el('dl', { class: 'library__facts' });
         const input = dom.el('input', { class: 'library__input', attrs: { type: 'text', 'aria-label': 'New name' } });
         const save = dom.el('button', { class: 'button', attrs: { type: 'submit' }, text: 'Save' });
@@ -286,6 +331,7 @@
             stage: stage,
             sentence: sentence,
             tracks: tracks,
+            trackSelect: trackSelect,
             facts: facts,
             input: input,
             rename: rename,
@@ -310,6 +356,12 @@
         let openItem = null;
         let player = null;
         let busy = false;
+        // The audio selection of the open file, read when a segment request is built: -1 is the audio the file already
+        // holds, which is what a recording plays before anyone touches the switcher.
+        const choice = { audio: -1 };
+        // The duration the probe reported for the open file. The listing carries none, so a walk that is re-opened for a
+        // chosen track has to be told it: a player without a duration never asks for a piece.
+        let openDurationMs = null;
 
         const grid = buildGrid();
         const dialog = buildDialog({
@@ -393,6 +445,10 @@
         // Escape closes the dialog itself, so the page's own state is reset from the element's event rather than from the
         // two buttons: a keyboard user must not leave a player running behind a closed window.
         dialog.root.addEventListener('close', function () {
+            // A dialog's close event is delivered as its own task, so a person who closes one item and opens the next
+            // quickly gets that event after the new item is on screen. It belongs to the dialog they already left: the
+            // state of the one they are looking at - its player, its probe answer, its switcher - must survive it.
+            if (dialog.root.open) return;
             openItem = null;
             resetStage();
         });
@@ -443,7 +499,11 @@
         }
 
         // A recording: the player's own decision about this browser, and the honest sentence for a file it cannot play.
-        function showVideo(item) {
+        // `choice` is the audio selection the switcher holds, read when each segment request is built; `atMs` is where
+        // the walk begins, which is what lets a track be changed without losing the playhead; and `preferSegments` asks
+        // for the fragmented path, because a chosen track only exists in a segment the agent built.
+        function startVideo(item, atMs, preferSegments) {
+            resetStage();
             if (!ce.player || typeof ce.player.create !== 'function') {
                 dialog.stage.appendChild(dom.el('p', { class: 'empty', text: NO_PLAYER }));
                 dialog.revealButton.hidden = false;
@@ -454,13 +514,14 @@
                 attrs: { controls: '', preload: 'metadata' }
             });
             dialog.stage.appendChild(video);
-            const segment = segmentUrl(item);
             const controller = ce.player.create(video, {
                 name: pick(item, 'name'),
                 container: pick(item, 'container'),
-                durationMs: number(item, 'durationMs'),
+                durationMs: openDurationMs === null ? number(item, 'durationMs') : openDurationMs,
+                startMs: atMs,
+                preferSegments: preferSegments,
                 mediaUrl: MEDIA_ROUTE + encodeURIComponent(pick(item, 'path')),
-                segmentUrl: segment,
+                segmentUrl: segmentUrl(item, choice),
                 onTransport: function (transport) {
                     if (transport === 'mse') {
                         dialog.sentence.textContent =
@@ -481,12 +542,44 @@
             }
         }
 
+        // The switcher, drawn from the tracks the probe reported: one entry for the mix of every track and one per
+        // track. A file that holds one track, or a browser that cannot take the fragmented path, gets no switcher -
+        // either there is nothing to choose between, or the choice could not reach the picture.
+        function showTracks(tracks) {
+            const choices = audioChoices(tracks);
+            dom.clear(dialog.trackSelect);
+            const playable = ce.player && typeof ce.player.fragmentsSupported === 'function';
+            const switchable = choices.length > 1 && playable && ce.player.fragmentsSupported() !== 'none';
+            if (!switchable) {
+                dialog.tracks.hidden = true;
+                if (choices.length > 1) dialog.sentence.textContent = NO_TRACK_CHOICE;
+                return;
+            }
+            choices.forEach(function (entry) {
+                dialog.trackSelect.appendChild(dom.el('option', {
+                    attrs: { value: String(entry.value) },
+                    text: entry.label
+                }));
+            });
+            // The file's own first audio track is what an opened recording already plays, so the switcher starts there
+            // rather than claiming a mix nobody asked for.
+            const current = choices[1];
+            dialog.trackSelect.value = String(current.value);
+            choice.audio = current.value;
+            dialog.tracks.hidden = false;
+        }
+
         function open(item) {
             openItem = item;
             resetStage();
             dom.clear(dialog.facts);
             dialog.sentence.textContent = '';
-            dialog.tracks.textContent = '';
+            // The switcher belongs to the file that was open, so it starts hidden and empty: the probe fills it, and only
+            // when the file holds more than one track.
+            dialog.tracks.hidden = true;
+            dom.clear(dialog.trackSelect);
+            choice.audio = -1;
+            openDurationMs = null;
             dialog.rename.hidden = true;
             dialog.input.value = pick(item, 'name');
             dialog.recycleButton.dataset.confirmed = 'false';
@@ -513,17 +606,17 @@
             if (isPicture(item)) {
                 showPicture(item);
             } else {
-                showVideo(item);
-                // The one statement this build can make about a file's audio: what was mixed in, and what waits.
-                dialog.tracks.textContent = TRACKS_NOTE + ' ' + TRACKS_WAIT;
+                // The file's own audio, which is what it has always played; the probe then draws the switcher if there is
+                // a choice to make.
+                startVideo(item, 0, false);
                 probe(item);
             }
             if (!dialog.root.open) dialog.root.showModal();
         }
 
-        // The probe is what the page can say about the file itself: its container, its duration, its frame size and
-        // whether it holds a video and an audio stream. It is asked once per file, when one is opened - never on a timer,
-        // because the answer is a property of the file and not of the session.
+        // The probe is what the page can say about the file itself: its container, its duration, its frame size, whether
+        // it holds a video and an audio stream, and which audio tracks those are. It is asked once per file, when one is
+        // opened - never on a timer, because the answer is a property of the file and not of the session.
         function probe(item) {
             const row = factRow('Streams', 'Reading the file');
             addFacts([row]);
@@ -535,11 +628,21 @@
                     return;
                 }
                 const data = result.data || {};
-                // The player needs the duration before it can ask for the first segment, and only the probe knows it.
-                if (player && typeof player.setDuration === 'function') player.setDuration(number(data, 'durationMs'));
+                // The player needs the duration before it can ask for the first segment, and only the probe knows it - so
+                // it is remembered for every later player this file gets, which is what the track switcher re-opens.
+                openDurationMs = number(data, 'durationMs');
+                if (player && typeof player.setDuration === 'function') player.setDuration(openDurationMs);
+                const tracks = list(data, 'audioTracks');
                 const streams = [];
                 if (data.video === true) streams.push('video');
-                if (data.audio === true) streams.push('audio');
+                if (data.audio === true) {
+                    // One track is named in the row itself, because there is no switcher to name it; more than one is
+                    // counted here and listed there.
+                    const only = audioChoices(tracks)[1];
+                    streams.push(tracks.length === 1 && only && only.detail !== ''
+                                     ? 'audio (' + only.detail + ')'
+                                     : tracks.length > 1 ? 'audio (' + tracks.length + ' tracks)' : 'audio');
+                }
                 const width = number(data, 'width');
                 const height = number(data, 'height');
                 const container = pick(data, 'container');
@@ -549,6 +652,12 @@
                     width === null || height === null || width === 0 || height === 0 ? fmt.DASH : width + 'x' + height,
                     streams.length === 0 ? 'no stream reported' : streams.join(' and ')
                 ].join(' - ');
+                showTracks(tracks);
+            }, function () {
+                // A request that never answers is a fact about the session, and the row must not sit on "Reading the file"
+                // for ever: the file still plays, and the switcher simply is not offered.
+                if (openItem !== item) return;
+                cell.textContent = 'The file could not be read.';
             });
         }
 
@@ -614,6 +723,20 @@
         });
         grid.refresh.addEventListener('click', load);
 
+        // A chosen track is a different recording to the agent, so the walk is re-opened: the picture is re-asked for in
+        // pieces from the position the playhead reached, with the selection the switch names. Only a segment carries a
+        // chosen track, which is why the re-open asks for the fragmented path.
+        dialog.trackSelect.addEventListener('change', function () {
+            if (openItem === null) return;
+            const chosen = Number(dialog.trackSelect.value);
+            if (!Number.isFinite(chosen)) return;
+            const video = dialog.stage.querySelector('.library__video');
+            const at = video === null ? 0 : Math.max(0, video.currentTime * 1000);
+            choice.audio = chosen;
+            dialog.sentence.textContent = '';
+            startVideo(openItem, Number.isFinite(at) ? at : 0, true);
+        });
+
         const page = dom.el('div', { class: 'page' }, [grid.root]);
         dom.append(host, [page, dialog.root]);
 
@@ -649,6 +772,9 @@
     }
 
     ce.library = {
-        mount: mount
+        mount: mount,
+        // The switcher's model, exported because it is a pure function of the probe's answer: the node harness pins the
+        // entries and their labels without a browser, and the page itself uses the same function.
+        audioChoices: audioChoices
     };
 }(window.ce = window.ce || {}));

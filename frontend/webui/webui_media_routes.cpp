@@ -51,6 +51,19 @@ bool ReadDecimal(std::string_view text, int64_t& out) {
     return true;
 }
 
+// The same reader with a leading '-' allowed, for the one parameter whose values are negative: the audio selection's -1
+// and -2. A '+' is refused like any other character, because a page builds this query itself.
+bool ReadSignedDecimal(std::string_view text, int64_t& out) {
+    if (!text.empty() && text.front() == '-') {
+        int64_t value = 0;
+        if (!ReadDecimal(text.substr(1), value))
+            return false;
+        out = -value;
+        return true;
+    }
+    return ReadDecimal(text, out);
+}
+
 enum class RangeKind {
     Ok,
     Unreadable,    // a header this address cannot read: no unit, several ranges, a last byte before the first
@@ -268,6 +281,10 @@ struct SegmentRequest {
     int64_t end = 0;
     int64_t index = 0;
     int64_t count = 0;
+    // The op's field 4, and whether the page sent it at all: a request without one is answered with the four fields it
+    // always carried, so an older page keeps the answer it had.
+    int64_t audio = kAudioFileOwn;
+    bool has_audio = false;
 };
 
 bool ReadSegmentRequest(const std::vector<std::pair<std::string, std::string>>& pairs, SegmentRequest& out,
@@ -292,6 +309,19 @@ bool ReadSegmentRequest(const std::vector<std::pair<std::string, std::string>>& 
     const int64_t end = values[1];
     const int64_t index = values[2];
     const int64_t count = values[3];
+    // The audio selection is optional, and the two values below -2 are the only ones this route can call impossible
+    // without knowing the file: an ordinal past the last track is the agent's refusal, because only it has the file.
+    int64_t audio = kAudioFileOwn;
+    bool has_audio = false;
+    if (const std::string* text = FindParameter(pairs, kAudioParameter)) {
+        if (!ReadSignedDecimal(*text, audio) || audio < kAudioMixed) {
+            WebUiRouter::WriteError(response, 400, kInvalidSegmentCode,
+                                    "The audio is -1 for the recording's own, -2 for a mix of every track, or a track "
+                                    "number the probe reported.");
+            return false;
+        }
+        has_audio = true;
+    }
     if (count < 1 || count > kMaxSegmentCount) {
         WebUiRouter::WriteError(response, 400, kInvalidSegmentCode,
                                 "A range is split into 1 to " + std::to_string(kMaxSegmentCount) + " segments.");
@@ -318,6 +348,8 @@ bool ReadSegmentRequest(const std::vector<std::pair<std::string, std::string>>& 
     out.end = end;
     out.index = index;
     out.count = count;
+    out.audio = audio;
+    out.has_audio = has_audio;
     return true;
 }
 
@@ -449,6 +481,10 @@ void WebUiMediaRoutes::HandleSegment(const HttpRequest& request, HttpResponse& o
     segment_request.fields.push_back(segment.end);
     segment_request.fields.push_back(segment.index);
     segment_request.fields.push_back(segment.count);
+    // The selection travels as the op's fifth field and only when the page named one: a request without it is the
+    // four-field request this op accepted before the field existed, and both ends still agree about it.
+    if (segment.has_audio)
+        segment_request.fields.push_back(segment.audio);
     segment_request.strings.push_back(segment.path);
     const agent::AgentFrame reply = link->Call(segment_request);
     switch (reply.status) {

@@ -54,11 +54,15 @@ here.
   asks `MediaSource.isTypeSupported` about every codec string this build can write before it appends anything, keeps a
   bounded window of media ahead of the playhead, and halves its piece when the agent refuses one as too large; a file
   neither path can play answers with a sentence and "Show in folder", never with a dead `<video>`.
-- **The tracks a file holds.** `probe_media` reports the container, the duration, the frame size and whether a video and
-  an audio stream are present - and nothing about individual tracks, because its row has no field for one. So the
-  lightbox shows those streams and states plainly that this build plays the copy the runtime made: the video stream and
-  the audio it mixed into the file. No track switcher is drawn, and the media segment section of `webui-agent.md` keeps
-  saying that choosing or mixing a track waits for a row revision.
+- **The tracks a file holds, and choosing between them.** `probe_media` reports the container, the duration, the frame
+  size, whether a video and an audio stream are present, and one record per audio track (`index|codec|channels|rate|
+  language`), which `GET .../info` carries as `audioTracks`. A recording with two or more tracks therefore gets a real
+  switcher: **The mixed track** (`audio=-2`) and one entry per track, named by its ordinal and its own facts. The file's
+  own first track is selected when it opens, because that is the audio it already plays. A choice is a different
+  recording to the agent, so the walk is re-opened at the playhead with `preferSegments` - only a segment carries a
+  chosen track, so a native `<video>` would have shown the old sound under the new label. A file with one track draws no
+  switcher and names that track in its facts row instead, and a browser without a fragmented type gets a sentence that
+  says the file plays as it stands: a control that cannot change anything is a lie with a handle on it.
 - **The three actions** are the mutations the tree had no route for. **Rename** is a name field in the lightbox. **Move to
   Recycle Bin** takes two presses, because it is the one action that changes the folder on disk. **Show in folder** is the
   agent's `reveal`: an Explorer window with the file selected. Each names a file by its folder word and its name and never
@@ -85,7 +89,12 @@ recycle's bytes and the reveal's name, the agent's refusal reaching the page wit
 unreadable replies, and the router's own dispatch. Both run over `FakeRuntime` and a scripted `AgentLink`, so nothing
 lists a real folder or moves a file. `tools/tests/test_webui_assets.py` runs `js/player.js`'s decision under node with
 injected capability answers: the native path when the container is playable, the fragmented path when only the codecs are,
-and `none` when neither is - the case that makes the page offer the file to the person's own player.
+`preferSegments` moving a playable container onto that path when a switcher asked for a track, and `none` when neither is -
+the case that makes the page offer the file to the person's own player. The same harness runs `js/library.js`'s
+`audioChoices`: the mix first, one entry per track in the file's order, the ordinal as the value the segment route takes.
+The audio switcher's wiring (three options, the file's own track selected, a change reaching the agent with `audio=1`, the
+walk re-opening as the fragmented path) is `tools/tests/webui_library_steps.py`'s browser row, against the fixture's
+scripted two-track probe.
 
 ## HDR pairs, and what a screenshot shows today
 

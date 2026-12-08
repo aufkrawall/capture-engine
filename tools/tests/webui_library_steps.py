@@ -6,8 +6,8 @@ the repository's 800-line ceiling without losing a step.
 
 What it pins: the three folders the settings name as one grid with the facts of each file, the filter row that
 narrows it, the lightbox over a picture and over a recording, the capture pair a screenshot carries, the probe's own
-facts, the one sentence this build can say about a recording's audio, and the three actions a tile offers - each of
-them reaching the fixture's scripted agent rather than a page that only looked like it acted.
+facts, the audio switcher and the request its choice becomes, and the three actions a tile offers - each of them
+reaching the fixture's scripted agent rather than a page that only looked like it acted.
 """
 
 from __future__ import annotations
@@ -22,9 +22,6 @@ except ModuleNotFoundError:  # a direct run puts this file's own directory on sy
 
 # The tile of one index, and the dialog's own buttons: a press inside the lightbox must not match a tile's label.
 LIBRARY_TILE_JS = "(index => document.querySelectorAll('.library__tile')[index])"
-
-# What the fixture server reports for the Library page's three actions: "<reveals> <recycles> <renames>".
-NOTHING_PRESSED = "OK library 0 0 0"
 
 
 class LibraryPageSteps:
@@ -63,6 +60,22 @@ class LibraryPageSteps:
         self.page.wait_for(
             "(document.querySelector('.library__dialog')?.dataset.name || '').startsWith(" + json.dumps(name) + ")",
             "the lightbox showing " + repr(name))
+
+    def library_report(self) -> "list[str]":
+        """The fixture's `library` answer as words: the command, then the five numbers."""
+        words = self.send("library").split()
+        self.assertEqual(words[0:2], ["OK", "library"], words)
+        self.assertEqual(len(words), 7, words)
+        return words
+
+    def library_wait_for_audio(self, audio: str) -> "list[str]":
+        """Waits until the last segment request the player made carried `audio`, and answers with that report."""
+
+        def carried():
+            words = self.library_report()
+            return words if words[6] == audio else None
+
+        return wait_until(carried, STEP_TIMEOUT_S, "a segment request carrying audio=" + audio)
 
     def library_close(self) -> None:
         self.library_click("Close")
@@ -131,11 +144,17 @@ class LibraryPageSteps:
             # browser's own media pipeline (this one demuxes Matroska and then refuses to decode it), and the media
             # route itself is pinned byte for byte in tests/test_webui_media_routes.cpp.
             sentence = self.page.evaluate("document.querySelector('.library__sentence')?.textContent || ''")
-            self.assertIn(sentence, ("", "Reading a media segment as the desktop user is not implemented in this build.",
+            # A native attempt that fails moves the player onto the pieces, which is one of the page's own answers and
+            # says so; whether this browser's media pipeline demuxes the fixture's fake Matroska at all is the
+            # browser's business, not this row's.
+            self.assertIn(sentence, ("",
+                                     "Reading a media segment as the desktop user is not implemented in this build.",
+                                     "This browser cannot demux this container, so the recording plays in pieces.",
                                      "This browser cannot decode the codecs this recording holds."),
                           "the player says what it is doing: " + sentence)
         elif mode == "mse":
-            # The fixture's agent answers what a build without the segmenter answers, and the page must say exactly that.
+            # The fixture's agent answers what a build without the segmenter answers, and the page must say exactly
+            # that.
             self.page.wait_for("Boolean(document.querySelector('.library__video'))", "the video element")
             self.page.wait_for(
                 "document.querySelector('.library__sentence')?.textContent"
@@ -150,17 +169,49 @@ class LibraryPageSteps:
         # answer's timing is the fixture's, not the page's.
         self.page.wait_for("document.querySelector('.library__facts').textContent.indexOf('Streams') >= 0",
                            "the probe's row")
-        # The one statement this build can make about a recording's audio: what it plays, and what waits for an op that
-        # carries a track.
-        tracks = self.page.evaluate("document.querySelector('.library__tracks').textContent")
-        self.assertIn("plays the copy the runtime made", tracks)
-        self.assertIn("audio tracks a file may hold", tracks)
+        # The audio switcher: 'the mixed track' and one entry per track the probe reported, with the file's own first
+        # track selected - which is the audio an opened recording plays.
+        self.page.wait_for("document.querySelectorAll('.library__track-select option').length === 3",
+                           "the audio switcher")
+        self.assertFalse(self.page.evaluate("document.querySelector('.library__tracks').hidden"),
+                         "a file with two tracks offers the choice")
+        options = self.page.evaluate("""(() => [...document.querySelectorAll('.library__track-select option')]
+            .map(option => option.value + '=' + option.textContent))()""")
+        self.assertEqual(options[0], "-2=The mixed track", options)
+        self.assertTrue(options[1].startswith("0=Track 1 (aac, 2 channels, 48000 Hz)"), options[1])
+        self.assertTrue(options[2].startswith("1=Track 2 (flac, 1 channel, 48000 Hz, eng)"), options[2])
+        self.assertEqual(self.page.evaluate("document.querySelector('.library__track-select').value"), "0",
+                         "the file's own first track is what it plays")
         self.page.screenshot("8g_library_video")
-        self.assertEqual(self.send("library"), NOTHING_PRESSED, "no action was pressed yet")
+        # Nothing was pressed, and the switcher has not been touched: whatever the player asked for before the switch
+        # carried the file's own audio, and a browser that plays the container natively asked for nothing at all.
+        report = self.library_report()
+        self.assertEqual(report[2:5], ["0", "0", "0"], "no action was pressed yet")
+        # Before the switcher is drawn the page asks for the file's own audio (-1); once it is drawn, its selection is
+        # the file's first track (0), which is the same sound - and a browser playing the container natively asked for
+        # nothing at all.
+        self.assertIn(report[6], ("-", "-1", "0"), report)
 
-        # The three actions are not driven here. Reveal, rename and recycle each need the fixture's own press counter to
-        # be at a known value, and that counter is shared by every step in this class: driving them from the browser made
-        # this row depend on the order the suite runs in. They are pinned end to end in C++ instead -
+        # The switch: a chosen track is a request of its own, so the walk is re-opened for it at the playhead. The
+        # fixture answers that request the way a build without a segmenter does, and says which track it was asked for -
+        # which is the one thing a page cannot show a browser on its own.
+        before = self.library_report()
+        self.page.evaluate("""(() => {
+            const select = document.querySelector('.library__track-select');
+            select.value = '1';
+            select.dispatchEvent(new Event('change'));
+        })()""")
+        switched = self.library_wait_for_audio("1")
+        self.assertGreater(int(switched[5]), int(before[5]), "the switch asked for a segment of its own")
+        self.assertTrue(self.page.evaluate("Boolean(document.querySelector('.library__video'))"),
+                        "the walk re-opened with a picture element")
+        self.assertEqual(self.page.evaluate("document.querySelector('.library__stage').dataset.mode"), "mse",
+                         "a chosen track is only carried by a segment, so the walk is the fragmented path")
+        self.page.screenshot("8g_library_video_track")
+
+        # The three actions are not driven here. Reveal, rename and recycle each need the fixture's own press counter
+        # to be at a known value, and that counter is shared by every step in this class: driving them from the browser
+        # made this row depend on the order the suite runs in. They are pinned end to end in C++ instead -
         # tests/test_webui_library_actions.cpp walks each one through the router, the name rules, the agent's answer and
         # its own sentence - and the page's wiring of them (the two-press recycle, the rename field keeping the
         # extension, the toast) is exercised by that suite's fixture, not by a browser. Recorded as a gap in

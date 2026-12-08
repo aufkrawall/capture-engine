@@ -65,11 +65,17 @@ struct Actions {
     std::vector<std::string> reveals;
     std::vector<std::string> recycles;
     std::vector<std::string> renames;
+    // The audio selection of every media_segment request, in order: what the lightbox's switcher asked for, which is the
+    // one thing a page cannot show a browser step on its own. A request that carried no field is "-", the op's default.
+    std::vector<std::string> segments;
 
+    // "<reveals> <recycles> <renames> <segments> <last audio selection>": the three presses, then what the player asked
+    // the segment route for - the count first, so a step can wait for a new request rather than for a sentence.
     std::string Report() {
         std::lock_guard<std::mutex> lock(mutex);
         return std::to_string(reveals.size()) + " " + std::to_string(recycles.size()) + " " +
-               std::to_string(renames.size());
+               std::to_string(renames.size()) + " " + std::to_string(segments.size()) + " " +
+               (segments.empty() ? std::string("-") : segments.back());
     }
 };
 
@@ -241,21 +247,35 @@ inline Folders PrepareFixture(FakeAgent& agent, const std::string& benchmark_fol
         const std::string extension = LowerExtension(path);
         const bool video = extension == ".mkv" || extension == ".mp4" || extension == ".mov";
         // A recording the fixture does not decode: the numbers are the ones the step asserts, and the container word is
-        // the demuxer's own, which is what the probe op answers with.
-        reply.fields = {video ? 61234 : 0, video ? 1920 : 0, video ? 1080 : 2, video ? 1 : 0, video ? 1 : 0};
+        // the demuxer's own, which is what the probe op answers with. The recording carries two audio tracks, so the
+        // lightbox's switcher has a choice to offer - which is what the step drives.
+        reply.fields = {video ? 61234 : 0, video ? 1920 : 0, video ? 1080 : 2, video ? 1 : 0, video ? 1 : 0,
+                        video ? 2 : 0};
         reply.strings = {path, video ? std::string("matroska") : std::string("png_pipe")};
+        if (video) {
+            reply.strings.push_back("0|aac|2|48000|und");
+            reply.strings.push_back("1|flac|1|48000|eng");
+        }
         return reply;
     });
     agent.Refuse(AgentOp::Thumbnail, AgentStatus::Refused,
                  "The thumbnail could not be made for this file (Win32 1392).");
-    agent.Refuse(AgentOp::MediaSegment, AgentStatus::NotImplementedInThisBuild,
-                 "Reading a media segment as the desktop user is not implemented in this build.");
     return folders;
 }
 
 // The three actions, recorded and answered the way the agent's bodies do: a rename names the path it moved to, a
 // recycle the bytes the item occupied, and a reveal the path Explorer selected.
 inline void ScriptActions(FakeAgent& agent, const std::shared_ptr<Actions>& actions) {
+    // A tree built without the segmenter: the op's own "not implemented" sentence, which is the plan's fallback - and the
+    // request itself recorded first, because the audio selection it carried is what the page's switcher is judged by.
+    agent.Answer(AgentOp::MediaSegment, [actions](const AgentFrame& request) {
+        {
+            std::lock_guard<std::mutex> lock(actions->mutex);
+            actions->segments.push_back(request.fields.size() > 4 ? std::to_string(request.fields[4]) : "-");
+        }
+        return MakeAgentRefusal(HeaderOf(request), AgentStatus::NotImplementedInThisBuild,
+                                "Reading a media segment as the desktop user is not implemented in this build.");
+    });
     agent.Answer(AgentOp::Reveal, [actions](const AgentFrame& request) {
         AgentFrame reply;
         const std::string path = request.strings.empty() ? std::string() : request.strings.front();

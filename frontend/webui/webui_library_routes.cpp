@@ -51,6 +51,77 @@ void WriteNoAgent(HttpResponse& out, const std::string& sentence) {
     WriteFailure(out, 503, kNoAgentCode, sentence.empty() ? "The desktop-user agent is not running." : sentence);
 }
 
+// One audio-track record as probe_media answers it: "ordinal|codec|channels|sample_rate|language". The route checks the
+// shape rather than trusting the string - every part is a token the agent formats, so a record that does not read
+// exactly is a frame this build cannot read, and the page never offers a track the op cannot take back.
+struct AudioTrack {
+    int64_t ordinal = 0;
+    std::string codec;
+    int64_t channels = 0;
+    int64_t sample_rate = 0;
+    std::string language;
+};
+
+bool ReadTrackDecimal(std::string_view text, int64_t low, int64_t high, int64_t& out) {
+    if (text.empty() || text.size() > 9)
+        return false;
+    int64_t value = 0;
+    for (const char character : text) {
+        if (character < '0' || character > '9')
+            return false;
+        value = value * 10 + static_cast<int64_t>(character - '0');
+        if (value > high)
+            return false;
+    }
+    if (value < low)
+        return false;
+    out = value;
+    return true;
+}
+
+bool ReadAudioTrack(const std::string& record, AudioTrack& out) {
+    std::string_view parts[5];
+    std::string_view rest(record);
+    for (size_t index = 0; index < 4; ++index) {
+        const size_t separator = rest.find('|');
+        if (separator == std::string_view::npos)
+            return false;
+        parts[index] = rest.substr(0, separator);
+        rest.remove_prefix(separator + 1);
+    }
+    parts[4] = rest;
+    if (parts[4].find('|') != std::string_view::npos)
+        return false;
+    if (!ReadTrackDecimal(parts[0], 0, static_cast<int64_t>(agent::kMaxAudioTracks) - 1, out.ordinal))
+        return false;
+    if (parts[1].empty() || parts[1].size() > 32)
+        return false;
+    for (const char character : parts[1]) {
+        const auto byte = static_cast<unsigned char>(character);
+        const bool plain = (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z') ||
+                           (byte >= '0' && byte <= '9') || character == '_' || character == '-' || character == '.';
+        if (!plain)
+            return false;
+    }
+    out.codec = std::string(parts[1]);
+    if (!ReadTrackDecimal(parts[2], 1, 64, out.channels))
+        return false;
+    if (!ReadTrackDecimal(parts[3], 1, 768000, out.sample_rate))
+        return false;
+    // An unknown or blank language tag is "und" in the op's own words; anything else is a short tag.
+    if (parts[4].size() > 15)
+        return false;
+    for (const char character : parts[4]) {
+        const auto byte = static_cast<unsigned char>(character);
+        const bool plain = (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z') ||
+                           (byte >= '0' && byte <= '9') || character == '-';
+        if (!plain)
+            return false;
+    }
+    out.language = std::string(parts[4]);
+    return true;
+}
+
 // One folder of one listing, and the kinds it holds. The three settings folders are commonly two or one: the replay
 // folder defaults to the output folder, and a person may point all three at one place. A folder therefore carries a set
 // of kinds rather than one, and the record's own extension and name decide what it is.
@@ -450,7 +521,8 @@ void WebUiLibraryRoutes::HandleInfo(const HttpRequest& request, HttpResponse& ou
     // Every refusal this op words is about the file, so it reaches the page as a 404 with the agent's own sentence.
     if (!Answered(reply, 404, kMediaUnavailableCode, "That file could not be read as the person at the desktop.", out))
         return;
-    if (reply.fields.size() != 5 || reply.strings.empty() || reply.strings.size() > 2) {
+    if (reply.fields.size() != 6 || reply.strings.size() < 2 ||
+        reply.strings.size() > 2 + agent::kMaxAudioTracks) {
         WriteFailure(out, 502, kLibraryUnreadableCode, "The agent answered a frame this build cannot read.");
         return;
     }
@@ -459,24 +531,37 @@ void WebUiLibraryRoutes::HandleInfo(const HttpRequest& request, HttpResponse& ou
     const int64_t height = reply.fields[2];
     const int64_t video = reply.fields[3];
     const int64_t audio = reply.fields[4];
-    if (duration_ms < 0 || width < 0 || height < 0 || (video != 0 && video != 1) || (audio != 0 && audio != 1)) {
+    const int64_t track_count = reply.fields[5];
+    if (duration_ms < 0 || width < 0 || height < 0 || (video != 0 && video != 1) || (audio != 0 && audio != 1) ||
+        track_count < 0 || track_count > static_cast<int64_t>(agent::kMaxAudioTracks) ||
+        reply.strings.size() != 2 + static_cast<size_t>(track_count) || (audio == 0 && track_count != 0)) {
         WriteFailure(out, 502, kLibraryUnreadableCode, "The agent answered a frame this build cannot read.");
         return;
     }
-    std::string container;
-    if (reply.strings.size() == 2) {
-        container = reply.strings[1];
-        if (container.size() > kMaxContainerBytes) {
+    std::string container = reply.strings[1];
+    if (container.size() > kMaxContainerBytes) {
+        WriteFailure(out, 502, kLibraryUnreadableCode, "The agent answered a frame this build cannot read.");
+        return;
+    }
+    for (const char character : container) {
+        const auto byte = static_cast<unsigned char>(character);
+        if (byte < 0x20 || byte == 0x7f) {
             WriteFailure(out, 502, kLibraryUnreadableCode, "The agent answered a frame this build cannot read.");
             return;
         }
-        for (const char character : container) {
-            const auto byte = static_cast<unsigned char>(character);
-            if (byte < 0x20 || byte == 0x7f) {
-                WriteFailure(out, 502, kLibraryUnreadableCode, "The agent answered a frame this build cannot read.");
-                return;
-            }
+    }
+    // The tracks the probe reported, in the file's own order: the page's switcher is built from these and the ordinal is
+    // what it hands back to the segment route.
+    std::vector<AudioTrack> tracks;
+    tracks.reserve(static_cast<size_t>(track_count));
+    for (size_t index = 0; index < static_cast<size_t>(track_count); ++index) {
+        AudioTrack track;
+        if (!ReadAudioTrack(reply.strings[2 + index], track) ||
+            track.ordinal != static_cast<int64_t>(index)) {
+            WriteFailure(out, 502, kLibraryUnreadableCode, "The agent answered a frame this build cannot read.");
+            return;
         }
+        tracks.push_back(std::move(track));
     }
     JsonWriter writer(320);
     writer.BeginObject();
@@ -492,6 +577,23 @@ void WebUiLibraryRoutes::HandleInfo(const HttpRequest& request, HttpResponse& ou
     writer.Bool(video == 1);
     writer.Key("audio");
     writer.Bool(audio == 1);
+    writer.Key("audioTracks");
+    writer.BeginArray();
+    for (const AudioTrack& track : tracks) {
+        writer.BeginObject();
+        writer.Key("index");
+        writer.Integer(track.ordinal);
+        writer.Key("codec");
+        writer.String(track.codec);
+        writer.Key("channels");
+        writer.Integer(track.channels);
+        writer.Key("sampleRate");
+        writer.Integer(track.sample_rate);
+        writer.Key("language");
+        writer.String(track.language);
+        writer.EndObject();
+    }
+    writer.EndArray();
     writer.EndObject();
     WriteJson(out, writer);
     out.status = 200;

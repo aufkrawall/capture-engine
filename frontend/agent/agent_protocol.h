@@ -113,6 +113,17 @@ constexpr uint32_t kMaxSentenceBytes = 1024;
 // A discover_games page carries two strings per game - the record and the display name - so the frame's own string
 // bound is what fixes the page size: eight games is the most one reply can promise, whatever its caller asks for.
 constexpr size_t kMaxGamePageEntries = kMaxStrings / 2;
+// How many audio tracks probe_media reports, and therefore the largest track ordinal media_segment accepts: one number
+// for both rows, so a page can never be offered a track the segmenter refuses. A recording with more tracks than this
+// reports its first kMaxAudioTracks - truncated, not refused, because a page that can play seven of nine tracks is
+// better than a page that says nothing.
+constexpr size_t kMaxAudioTracks = 8;
+// The longest audio-track record probe_media answers: "ordinal|codec|channels|sample_rate|language", where the codec is
+// one lower-case token and the language an ISO 639 tag. Bounded here because the page's own label is built from it.
+constexpr uint32_t kMaxAudioTrackBytes = 96;
+// probe_media's reply is the path, the container and one record per audio track, so the track bound - not the frame's
+// string count - is what fixes it: 2 + kMaxAudioTracks strings of at most kMaxPathBytes each are far inside one frame.
+static_assert(2 + kMaxAudioTracks <= kMaxStrings, "probe_media's reply must fit the frame's string count");
 // One record: the executable, the selector, the launcher's name, the safety code, the marker name and the four
 // separators between them. The two halves are bounded above, and the slack covers the separators and the numeric
 // codes, so a record that fits here always fits the frame that carries it.

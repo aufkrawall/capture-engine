@@ -16,6 +16,11 @@
 //     and catches a width/height read from a stream that is not the video one.
 //   - AnswersAnAudioOnlyFile: a Matroska audio file. Catches a body that answers width and height from stream 0 even
 //     when stream 0 is audio.
+//   - ListsOneRecordPerAudioTrackInTheFilesOrder: three tracks, three records "ordinal|codec|channels|rate|language"
+//     in the file's own order. Catches a list built from the container's stream indices rather than from the audio
+//     ordinals media_segment takes.
+//   - TruncatesTheTrackListAtTheBound: ten tracks answer eight records and a count of eight. Catches a refusal where the
+//     contract says truncation, and catches a count that disagrees with the records beside it.
 //   - AnswersZeroDurationWhenTheContainerCarriesNone: a Matroska file written without a trailer, the shape the
 //     crash-safe muxer leaves behind. Catches estimating a duration from the bit rate and catches treating a missing
 //     duration as a refusal.
@@ -67,6 +72,7 @@ using ce::frontend::agent::AgentProbeMediaOptions;
 using ce::frontend::agent::AgentRoots;
 using ce::frontend::agent::AgentStatus;
 using ce::frontend::agent::EncodeAgentFrame;
+using ce::frontend::agent::kMaxAudioTracks;
 using ce::frontend::agent::kMaxProbeBytes;
 using ce::frontend::agent::ResolvePickedFolder;
 using ce::frontend::agent::WideToUtf8;
@@ -139,8 +145,11 @@ struct TrackSpec {
 // never decoded by anything here.
 constexpr uint8_t kAvcConfig[] = {0x01, 0x64, 0x00, 0x1f, 0xff, 0xe1, 0x00, 0x04, 0x67, 0x64,
                                   0x00, 0x1f, 0x01, 0x00, 0x04, 0x68, 0xee, 0x3c, 0x80};
-// An AudioSpecificConfig: AAC-LC, 48 kHz, stereo.
-constexpr uint8_t kAacConfig[] = {0x12, 0x10};
+// The AudioSpecificConfigs of the two rates the fixtures write: AAC-LC stereo, at 48 kHz and at 44.1 kHz. A demuxer reads
+// a track's rate out of this record as often as out of the container's own field, so the two have to agree or the
+// fixture is the thing the row measures.
+constexpr uint8_t kAacConfig48k[] = {0x11, 0x90};
+constexpr uint8_t kAacConfig44k[] = {0x12, 0x10};
 
 TrackSpec Video(int width, int height, int64_t duration_ms) {
     TrackSpec spec;
@@ -160,8 +169,13 @@ TrackSpec Audio(int sample_rate, int64_t duration_ms) {
     spec.codec = AV_CODEC_ID_AAC;
     spec.sample_rate = sample_rate;
     spec.duration_ms = duration_ms;
-    spec.extradata = kAacConfig;
-    spec.extradata_size = sizeof(kAacConfig);
+    if (sample_rate != 44100) {
+        spec.extradata = kAacConfig48k;
+        spec.extradata_size = sizeof(kAacConfig48k);
+    } else {
+        spec.extradata = kAacConfig44k;
+        spec.extradata_size = sizeof(kAacConfig44k);
+    }
     return spec;
 }
 
@@ -347,8 +361,8 @@ TEST_F(AgentProbeMediaTest, AnswersTheDurationTheSizeTheStreamsAndTheContainer) 
     const auto ops = MakeOps();
     const AgentFrame reply = ops->ProbeMedia(Request({Wire(file)}));
     ExpectOk(reply);
-    ASSERT_EQ(reply.fields.size(), 5u);
-    ASSERT_EQ(reply.strings.size(), 2u);
+    ASSERT_EQ(reply.fields.size(), 6u);
+    ASSERT_EQ(reply.strings.size(), 3u) << "the two facts and one record per audio track";
     // Milliseconds, not microseconds and not seconds. The container's own span is exact; the tolerance is there because
     // a muxer is free to round a sample duration to its own time scale.
     EXPECT_NEAR(static_cast<double>(reply.fields[0]), 1500.0, 5.0) << reply.fields[0];
@@ -356,9 +370,13 @@ TEST_F(AgentProbeMediaTest, AnswersTheDurationTheSizeTheStreamsAndTheContainer) 
     EXPECT_EQ(reply.fields[2], 720);
     EXPECT_EQ(reply.fields[3], 1);
     EXPECT_EQ(reply.fields[4], 1);
+    EXPECT_EQ(reply.fields[5], 1) << "one audio track, and the reply lists it";
     // The canonical path, not the spelling the request carried.
     EXPECT_EQ(reply.strings[0], ExpectedWire(L"capture.mkv"));
     EXPECT_EQ(reply.strings[1], "mkv");
+    // The record the page's switcher is built from: the ordinal media_segment takes, the codec, the channel count, the
+    // rate and the language tag the file names (none here, which is "und" rather than an empty part).
+    EXPECT_EQ(reply.strings[2], "0|aac|2|48000|und");
 }
 
 TEST_F(AgentProbeMediaTest, AnswersAVideoOnlyFile) {
@@ -367,12 +385,13 @@ TEST_F(AgentProbeMediaTest, AnswersAVideoOnlyFile) {
     const auto ops = MakeOps();
     const AgentFrame reply = ops->ProbeMedia(Request({Wire(file)}));
     ExpectOk(reply);
-    ASSERT_EQ(reply.fields.size(), 5u);
+    ASSERT_EQ(reply.fields.size(), 6u);
     EXPECT_NEAR(static_cast<double>(reply.fields[0]), 2000.0, 5.0) << reply.fields[0];
     EXPECT_EQ(reply.fields[1], 640);
     EXPECT_EQ(reply.fields[2], 360);
     EXPECT_EQ(reply.fields[3], 1);
     EXPECT_EQ(reply.fields[4], 0);
+    EXPECT_EQ(reply.fields[5], 0) << "no audio stream, so no track is listed";
     ASSERT_EQ(reply.strings.size(), 2u);
     EXPECT_EQ(reply.strings[0], ExpectedWire(L"video.mp4"));
     // The mov demuxer claims "mp4" among its extensions.
@@ -385,15 +404,56 @@ TEST_F(AgentProbeMediaTest, AnswersAnAudioOnlyFile) {
     const auto ops = MakeOps();
     const AgentFrame reply = ops->ProbeMedia(Request({Wire(file)}));
     ExpectOk(reply);
-    ASSERT_EQ(reply.fields.size(), 5u);
+    ASSERT_EQ(reply.fields.size(), 6u);
     EXPECT_NEAR(static_cast<double>(reply.fields[0]), 1000.0, 5.0) << reply.fields[0];
     // No video stream, so no size - and not the audio stream's own numbers.
     EXPECT_EQ(reply.fields[1], 0);
     EXPECT_EQ(reply.fields[2], 0);
     EXPECT_EQ(reply.fields[3], 0);
     EXPECT_EQ(reply.fields[4], 1);
-    ASSERT_EQ(reply.strings.size(), 2u);
+    EXPECT_EQ(reply.fields[5], 1);
+    ASSERT_EQ(reply.strings.size(), 3u);
     EXPECT_EQ(reply.strings[1], "mka");
+    EXPECT_EQ(reply.strings[2], "0|aac|2|48000|und");
+}
+
+// A file with more than one audio track: one record per track, in the file's own order, and each one's ordinal is the
+// number media_segment's field 4 takes. A page that listed these in another order would ask for the wrong sound.
+TEST_F(AgentProbeMediaTest, ListsOneRecordPerAudioTrackInTheFilesOrder) {
+    TrackSpec mono = Audio(44100, 1500);
+    mono.channels = 1;
+    const std::filesystem::path file = out_ / "multi.mkv";
+    Write(file, "matroska", {Video(640, 360, 1500), Audio(48000, 1500), mono, Audio(48000, 1500)});
+    const auto ops = MakeOps();
+    const AgentFrame reply = ops->ProbeMedia(Request({Wire(file)}));
+    ExpectOk(reply);
+    ASSERT_EQ(reply.fields.size(), 6u);
+    EXPECT_EQ(reply.fields[5], 3);
+    ASSERT_EQ(reply.strings.size(), 5u);
+    EXPECT_EQ(reply.strings[2], "0|aac|2|48000|und");
+    EXPECT_EQ(reply.strings[3], "1|aac|1|44100|und");
+    EXPECT_EQ(reply.strings[4], "2|aac|2|48000|und");
+}
+
+// More tracks than the bound: a truncated list rather than a refusal, and its own count is what the page offers - so no
+// page can hand back an ordinal the op would refuse.
+TEST_F(AgentProbeMediaTest, TruncatesTheTrackListAtTheBound) {
+    std::vector<TrackSpec> tracks;
+    tracks.push_back(Video(320, 240, 800));
+    for (size_t index = 0; index < kMaxAudioTracks + 2; ++index)
+        tracks.push_back(Audio(48000, 800));
+    const std::filesystem::path file = out_ / "many.mkv";
+    Write(file, "matroska", tracks);
+    const auto ops = MakeOps();
+    const AgentFrame reply = ops->ProbeMedia(Request({Wire(file)}));
+    ExpectOk(reply);
+    ASSERT_EQ(reply.fields.size(), 6u);
+    EXPECT_EQ(reply.fields[4], 1) << "the file really holds audio";
+    EXPECT_EQ(reply.fields[5], static_cast<int64_t>(kMaxAudioTracks)) << "truncated, not refused";
+    EXPECT_EQ(reply.strings.size(), 2u + kMaxAudioTracks);
+    // The log line says the list was cut, so a reader is not left thinking the file holds exactly eight tracks.
+    ASSERT_FALSE(log_lines.empty());
+    EXPECT_NE(log_lines[0].find("tracks=8+"), std::string::npos) << log_lines[0];
 }
 
 TEST_F(AgentProbeMediaTest, RefusesAMatroskaWhoseTrailerNeverLanded) {
@@ -499,7 +559,7 @@ TEST_F(AgentProbeMediaTest, WritesOneLinePerProbeAndNeverAPath) {
     ASSERT_EQ(log_lines.size(), 1u);
     // One line per probe, carrying the reply's own numbers and nothing else.
     EXPECT_NE(log_lines[0].find("probe_media ok: "), std::string::npos) << log_lines[0];
-    EXPECT_NE(log_lines[0].find(" ms, 1920x1080, streams=video+audio, container=mkv"), std::string::npos)
+    EXPECT_NE(log_lines[0].find(" ms, 1920x1080, streams=video+audio, container=mkv, tracks=1"), std::string::npos)
         << log_lines[0];
     // Two refusals, two reasons, two lines - and a refusal is never silent.
     ExpectRefused(ops->ProbeMedia(Request({Wire(out_ / "secret-notes.dat")})));

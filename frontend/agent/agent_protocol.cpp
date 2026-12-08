@@ -85,18 +85,27 @@ constexpr AgentOpSpec kOpTable[] = {
      {3, 3, 1, 2, 1, kMaxPathBytes},
      "Building a thumbnail as the desktop user is not implemented in this build."},
     // ProbeMedia: string 0 = the path. Reply: field 0 = duration in milliseconds, fields 1..2 = width and height,
-    // fields 3..4 = 1 when the file has a video or an audio stream, string 0 = the path, string 1 = the container.
+    // fields 3..4 = 1 when the file has a video or an audio stream, field 5 = how many audio tracks the reply lists,
+    // string 0 = the path, string 1 = the container, then one record per audio track as
+    // "ordinal|codec|channels|sample_rate|language". The record is what lets a page offer a choice of track without a
+    // second op: the ordinal is the number media_segment's field 4 takes, the codec one lower-case token (aac, opus,
+    // flac, alac, pcm_s16le, ...) and the language an ISO 639 tag or "und". A file with more audio tracks than
+    // kMaxAudioTracks reports its first kMaxAudioTracks: field 5 then counts what was sent, and nothing is refused.
     {AgentOp::ProbeMedia,
      "probe_media",
      {0, 0, 1, 1, 1, kMaxPathBytes},
-     {5, 5, 1, 2, 1, kMaxPathBytes},
+     {6, 6, 2, static_cast<uint16_t>(2 + kMaxAudioTracks), 1, kMaxPathBytes},
      "Reading media information as the desktop user is not implemented in this build."},
-    // MediaSegment: fields 0..3 = start, end, segment index and segment count, string 0 = the path. Reply: field 0
-    // = the segment's byte count, field 1 = 1 when the segment is sealed, strings 0 and 1 = the source and the
-    // segment's own path.
+    // MediaSegment: fields 0..3 = start, end, segment index and segment count, string 0 = the path. Field 4 is optional
+    // and names the audio the segment carries: -1 = the audio the file already holds (the answer a four-field caller
+    // gets, so nothing older breaks), 0..kMaxAudioTracks-1 = one track by its audio-stream ordinal, -2 = a mix of every
+    // audio track on the CPU. A track whose codec a browser plays from MP4 (AAC, Opus, FLAC) is copied; anything else
+    // (ALAC, PCM) is encoded to AAC. Video is copied either way.
+    // Reply: field 0 = the segment's byte count, field 1 = 1 when the segment is sealed, strings 0 and 1 = the source
+    // and the segment's own path.
     {AgentOp::MediaSegment,
      "media_segment",
-     {4, 4, 1, 1, 1, kMaxPathBytes},
+     {4, 5, 1, 1, 1, kMaxPathBytes},
      {2, 2, 1, 2, 1, kMaxPathBytes},
      "Reading a media segment as the desktop user is not implemented in this build."},
     // DiscoverGames: field 0 = page cursor, field 1 = entries per page (1..kMaxGamePageEntries), field 2 = flags (bit 0

@@ -20,11 +20,24 @@
 //   - RefusesAPathOutsideTheRoots, RefusesAFolder: the admission this body shares with the file operations.
 //   - RefusesBoundsBeforeTheFileIsTouched: count, index, range and span, each named in its sentence.
 //   - RefusesAContainerItCannotRead: a text file under a .mkv name.
+//   - CopiesOnlyTheCodecsABrowserPlays: the whole audio policy as one function - AAC, Opus and FLAC are copied, ALAC,
+//     PCM and everything else is encoded to AAC - so a codec added to the copy list without a reason fails here.
+//   - CopiesTheChosenTrackAndKeepsItsCodec: two tracks in one file, the Opus one chosen, and the segment's audio stream
+//     is Opus. Catches a body that ignores field 4 and always carries the first track, and one that re-encodes a codec it
+//     could have copied.
+//   - EncodesATrackTheBrowserCannotPlay: a PCM track copied would be an MP4 a browser refuses, so the segment's audio is
+//     AAC. Catches a body that copies every track and leaves the page with a picture that has no sound.
+//   - MixesEveryTrackIntoOneStream: -2 over two PCM tracks is one AAC stream whose decoded length is the range's.
+//     Catches a mix that answers one of the inputs, an empty audio track, and a sample count that drifts from the range.
+//   - RefusesATrackOrdinalPastTheLastTrack, RefusesAFileWithNoAudioWhenOneIsChosen: the two audio refusals, each with its
+//     own sentence; and a file with no audio and no selection is still a picture-only segment, which is what it always
+//     was.
 //   - TheSameRequestFindsTheSameFile, CreatesItsCacheFolder, SweepsASegmentOlderThanAnHour: the cache contract - one
 //     name per request, the folder made on first use, and an expired file gone before the next one is written.
 //   - FoldsRepeatedRefusalsWithTheInjectedClock: one line per reason and minute, and never a path in either.
 //   - AnswersAFrameTheAgentCanSend: the Ok reply passes the protocol's own shape check.
 #include "frontend/agent/agent_media_segment.h"
+#include "frontend/agent/agent_segment_audio.h"
 
 #include <gtest/gtest.h>
 
@@ -36,6 +49,7 @@ extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include <libavutil/channel_layout.h>
+#include <libavutil/mathematics.h>
 #include <libavutil/log.h>
 }
 
@@ -108,8 +122,74 @@ std::string ReadAll(const std::filesystem::path& path) {
     return bytes;
 }
 
-void ExpectOk(const AgentFrame& reply) {
-    EXPECT_EQ(reply.status, AgentStatus::Ok);
+// What a segment carries, read back with the demuxer this project already ships: the init segment's movie box and the
+// media segment's fragments, written into one file exactly as a player appends them to one SourceBuffer. The audio
+// stream's codec and its length are then facts of the file rather than of a comment, which is what the audio rows below
+// are about - and no row has to assume that an encoder was reached.
+struct SegmentMedia {
+    int video_streams = 0;
+    int audio_streams = 0;
+    AVCodecID audio_codec = AV_CODEC_ID_NONE;
+    int audio_rate = 0;
+    int64_t audio_samples = 0;
+    int audio_packets = 0;
+
+    // The audio the segment carries, in milliseconds: summed from the fragments' own packet durations.
+    double AudioMs() const { return audio_rate > 0 ? static_cast<double>(audio_samples) * 1000.0 / audio_rate : 0.0; }
+};
+
+bool ReadSegmentMedia(const std::filesystem::path& init, const std::filesystem::path& media,
+                      const std::filesystem::path& combined, SegmentMedia& out, std::string& failure) {
+    const std::string bytes = ReadAll(init) + ReadAll(media);
+    if (bytes.empty() || !WriteBytes(combined, bytes)) {
+        failure = "combined";
+        return false;
+    }
+    AVFormatContext* input = nullptr;
+    if (avformat_open_input(&input, combined.string().c_str(), nullptr, nullptr) < 0 || input == nullptr) {
+        failure = "open";
+        return false;
+    }
+    if (avformat_find_stream_info(input, nullptr) < 0) {
+        failure = "stream_info";
+        avformat_close_input(&input);
+        return false;
+    }
+    int audio_index = -1;
+    for (unsigned index = 0; index < input->nb_streams; ++index) {
+        const AVCodecParameters* parameters = input->streams[index]->codecpar;
+        if (parameters->codec_type == AVMEDIA_TYPE_VIDEO) {
+            ++out.video_streams;
+        } else if (parameters->codec_type == AVMEDIA_TYPE_AUDIO) {
+            ++out.audio_streams;
+            if (audio_index < 0) {
+                audio_index = static_cast<int>(index);
+                out.audio_codec = parameters->codec_id;
+                out.audio_rate = parameters->sample_rate;
+            }
+        }
+    }
+    AVPacket* packet = av_packet_alloc();
+    if (packet == nullptr) {
+        failure = "packet";
+        avformat_close_input(&input);
+        return false;
+    }
+    while (audio_index >= 0 && av_read_frame(input, packet) >= 0) {
+        if (packet->stream_index == audio_index && packet->duration > 0) {
+            const AVStream* stream = input->streams[audio_index];
+            ++out.audio_packets;
+            out.audio_samples +=
+                av_rescale_q(packet->duration, stream->time_base, AVRational{1, out.audio_rate});
+        }
+        av_packet_unref(packet);
+    }
+    av_packet_free(&packet);
+    avformat_close_input(&input);
+    return true;
+}
+
+void ExpectOk(const AgentFrame& reply) {    EXPECT_EQ(reply.status, AgentStatus::Ok);
     // A reply the agent's own encoder accepts: the op's shape has two fields and two strings.
     std::string bytes;
     AgentCodecError error = AgentCodecError::None;
@@ -130,7 +210,9 @@ void ExpectRefused(const AgentFrame& reply, std::string_view sentence_part = {})
         << ce::frontend::agent::AgentCodecErrorName(error);
 }
 
-// One synthetic track: enough of a codec configuration for the muxer to write a stream a re-mux can copy.
+// One synthetic track: enough of a codec configuration for the muxer to write a stream a re-mux can copy. A PCM track
+// carries `pcm_bits` and real samples instead, because the transcode rows need a track a decoder can actually read - and
+// the encoder's job is then measured rather than assumed.
 struct TrackSpec {
     AVMediaType type = AVMEDIA_TYPE_VIDEO;
     AVCodecID codec = AV_CODEC_ID_H264;
@@ -138,6 +220,7 @@ struct TrackSpec {
     int height = 0;
     int sample_rate = 0;
     int channels = 2;
+    int pcm_bits = 0;
     int64_t duration_ms = 0;
     const uint8_t* extradata = nullptr;
     int extradata_size = 0;
@@ -149,6 +232,15 @@ constexpr uint8_t kAvcConfig[] = {0x01, 0x64, 0x00, 0x1f, 0xff, 0xe1, 0x00, 0x04
                                   0x00, 0x1f, 0x01, 0x00, 0x04, 0x68, 0xee, 0x3c, 0x80};
 // An AudioSpecificConfig: AAC-LC, 48 kHz, stereo.
 constexpr uint8_t kAacConfig[] = {0x12, 0x10};
+// An OpusHead: version 1, two channels, a 0x3800 pre-skip, 48 kHz input, no gain, mapping family 0. The muxer needs it to
+// write a track at all, and the segment's copy carries it through into the MP4's `dOps` box.
+constexpr uint8_t kOpusHead[] = {0x4f, 0x70, 0x75, 0x73, 0x48, 0x65, 0x61, 0x64, 0x01, 0x02,
+                                 0x00, 0x38, 0x80, 0xbb, 0x00, 0x00, 0x00, 0x00, 0x00};
+// A FLAC STREAMINFO: 4096-sample blocks, 48 kHz, two channels, 16 bits, no frames and no MD5. Matroska carries it as the
+// track's codec private data, and an MP4 muxer writes it back out as the `dfLa` box.
+constexpr uint8_t kFlacStreamInfo[] = {0x10, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0b, 0xb8,
+                                       0x02, 0xf0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                                       0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
 
 TrackSpec Video(int width, int height, int64_t duration_ms) {
     TrackSpec spec;
@@ -171,6 +263,30 @@ TrackSpec Audio(int sample_rate, int64_t duration_ms) {
     spec.extradata = kAacConfig;
     spec.extradata_size = sizeof(kAacConfig);
     return spec;
+}
+
+// A PCM track: the one audio codec whose packets carry the samples themselves, so the segmenter's decoder and encoder are
+// driven over real audio rather than over bytes nothing can decode.
+TrackSpec Pcm(int sample_rate, int64_t duration_ms, int channels = 2) {
+    TrackSpec spec;
+    spec.type = AVMEDIA_TYPE_AUDIO;
+    spec.codec = AV_CODEC_ID_PCM_S16LE;
+    spec.sample_rate = sample_rate;
+    spec.channels = channels;
+    spec.pcm_bits = 16;
+    spec.duration_ms = duration_ms;
+    return spec;
+}
+
+// One second of a tone, sampled at `rate` and interleaved: distinct amplitudes, so a resampler that dropped or repeated a
+// block would change what a decoder reads back.
+void FillPcm(uint8_t* bytes, int samples, int channels) {
+    auto* values = reinterpret_cast<int16_t*>(bytes);
+    for (int sample = 0; sample < samples; ++sample) {
+        const auto value = static_cast<int16_t>((sample % 480) * 60 - 14400);
+        for (int channel = 0; channel < channels; ++channel)
+            values[sample * channels + channel] = value;
+    }
 }
 
 // Four packets per track, each a quarter of the span and every second one a keyframe, so a segment boundary can land on
@@ -212,7 +328,9 @@ bool WriteSyntheticMedia(const std::filesystem::path& path, const char* muxer, c
         } else {
             stream->codecpar->sample_rate = spec.sample_rate;
             stream->codecpar->frame_size = 1024;
-            stream->codecpar->format = AV_SAMPLE_FMT_FLTP;
+            // A PCM track's packets are the samples themselves, so its parameters say what they really are; a compressed
+            // track only needs a format the muxer accepts.
+            stream->codecpar->format = spec.pcm_bits == 16 ? AV_SAMPLE_FMT_S16 : AV_SAMPLE_FMT_FLTP;
             av_channel_layout_default(&stream->codecpar->ch_layout, spec.channels);
             stream->time_base = AVRational{1, spec.sample_rate};
         }
@@ -235,19 +353,32 @@ bool WriteSyntheticMedia(const std::filesystem::path& path, const char* muxer, c
         const int64_t span = av_rescale(specs[index].duration_ms, stream->time_base.den, 1000);
         const int64_t part = span / kParts;
         for (int piece = 0; piece < kParts; ++piece) {
+            const int64_t duration = piece + 1 == kParts ? span - part * piece : part;
+            // A PCM packet carries the samples its duration names, which is what gives the transcode rows a track whose
+            // audio a decoder and an encoder can be held to. Every other track only needs bytes for the muxer to frame.
+            // The duration is in the stream's *current* time base: the muxer rewrites it to its own during the header
+            // write, so the sample count is converted rather than assumed to be in 1/sample_rate.
+            const int64_t samples =
+                av_rescale_q(duration, stream->time_base, AVRational{1, specs[index].sample_rate});
+            const int bytes = specs[index].pcm_bits > 0
+                                  ? static_cast<int>(samples * specs[index].channels * (specs[index].pcm_bits / 8))
+                                  : 64;
             AVPacket* packet = av_packet_alloc();
-            if (packet == nullptr || av_new_packet(packet, 64) < 0) {
+            if (packet == nullptr || av_new_packet(packet, bytes) < 0) {
                 failure = "av_new_packet";
                 av_packet_free(&packet);
                 avio_closep(&format->pb);
                 avformat_free_context(format);
                 return false;
             }
-            std::memset(packet->data, 0x5a, 64);
+            if (specs[index].pcm_bits > 0)
+                FillPcm(packet->data, static_cast<int>(samples), specs[index].channels);
+            else
+                std::memset(packet->data, 0x5a, static_cast<size_t>(bytes));
             packet->stream_index = stream->index;
             packet->pts = part * piece;
             packet->dts = packet->pts;
-            packet->duration = piece + 1 == kParts ? span - part * piece : part;
+            packet->duration = duration;
             packet->flags = piece % 2 == 0 ? AV_PKT_FLAG_KEY : 0;
             const int written = av_interleaved_write_frame(format, packet);
             av_packet_free(&packet);
@@ -486,6 +617,147 @@ TEST_F(AgentMediaSegmentTest, FoldsRepeatedRefusalsWithTheInjectedClock) {
     clock_ms = 60001;
     ops->MediaSegment(Request({0, 2000, 0, 1}, {Wire(out_ / "missing.mkv")}));
     EXPECT_EQ(log_lines.size(), 2u) << "the next minute is a new line";
+}
+
+// The audio policy as one function, over every codec this build can meet: the three a browser decodes out of fragmented
+// MP4 are copied, and ALAC, PCM and everything else is encoded. Revert: adding a codec to the copy list without a reason,
+// which would leave a page with a picture whose sound it cannot play.
+TEST(AgentSegmentAudioPolicyTest, CopiesOnlyTheCodecsABrowserPlays) {
+    using ce::frontend::agent::SegmentAudioCopies;
+    EXPECT_TRUE(SegmentAudioCopies(AV_CODEC_ID_AAC));
+    EXPECT_TRUE(SegmentAudioCopies(AV_CODEC_ID_OPUS));
+    EXPECT_TRUE(SegmentAudioCopies(AV_CODEC_ID_FLAC));
+    EXPECT_FALSE(SegmentAudioCopies(AV_CODEC_ID_ALAC));
+    EXPECT_FALSE(SegmentAudioCopies(AV_CODEC_ID_PCM_S16LE));
+    EXPECT_FALSE(SegmentAudioCopies(AV_CODEC_ID_PCM_S24LE));
+    EXPECT_FALSE(SegmentAudioCopies(AV_CODEC_ID_PCM_F32LE));
+    EXPECT_FALSE(SegmentAudioCopies(AV_CODEC_ID_VORBIS));
+}
+
+// One file with the three codecs a browser plays, and each ordinal answering a segment whose audio stream is that codec:
+// a copy keeps the payload it read. Revert: a body that ignored field 4 would answer AAC three times, and one that
+// re-encoded a copyable track would answer AAC where the file held Opus or FLAC.
+TEST_F(AgentMediaSegmentTest, CopiesTheChosenTrackAndKeepsItsCodec) {
+    TrackSpec opus = Pcm(48000, 2000);  // the shape of a real track is what the muxer needs; the payload is never decoded
+    opus.codec = AV_CODEC_ID_OPUS;
+    opus.pcm_bits = 0;
+    opus.extradata = kOpusHead;
+    opus.extradata_size = sizeof(kOpusHead);
+    TrackSpec flac = opus;
+    flac.codec = AV_CODEC_ID_FLAC;
+    flac.extradata = kFlacStreamInfo;
+    flac.extradata_size = sizeof(kFlacStreamInfo);
+    Write(out_ / "three.mkv", "matroska", {Video(640, 360, 2000), Audio(48000, 2000), opus, flac});
+    const auto ops = MakeOps();
+    const std::string path = Wire(out_ / "three.mkv");
+    const AVCodecID expected[3] = {AV_CODEC_ID_AAC, AV_CODEC_ID_OPUS, AV_CODEC_ID_FLAC};
+    for (int ordinal = 0; ordinal < 3; ++ordinal) {
+        const AgentFrame init = ops->MediaSegment(Request({0, 2000, 0, 1, ordinal}, {path}));
+        const AgentFrame media = ops->MediaSegment(Request({0, 2000, 1, 1, ordinal}, {path}));
+        ExpectOk(init);
+        ExpectOk(media);
+        SegmentMedia read;
+        std::string failure;
+        ASSERT_TRUE(ReadSegmentMedia(std::filesystem::path(init.strings[1]), std::filesystem::path(media.strings[1]),
+                                     base_ / "combined.mp4", read, failure))
+            << failure;
+        EXPECT_EQ(read.audio_streams, 1) << "one sound track per segment, whatever the file holds";
+        EXPECT_EQ(read.audio_codec, expected[ordinal]) << "track " << ordinal << " is the codec the file wrote";
+        EXPECT_EQ(read.video_streams, 1) << "the picture is copied into every segment";
+    }
+    // A four-field request is the audio the file already holds, which is its first audio stream: the answer track 0 gets.
+    // The bytes are not compared - the muxer stamps a creation time into the movie box - so the stream itself is read.
+    const AgentFrame own_init = ops->MediaSegment(Request({0, 2000, 0, 1}, {path}));
+    const AgentFrame own_media = ops->MediaSegment(Request({0, 2000, 1, 1}, {path}));
+    ExpectOk(own_init);
+    ExpectOk(own_media);
+    SegmentMedia own;
+    std::string own_failure;
+    ASSERT_TRUE(ReadSegmentMedia(std::filesystem::path(own_init.strings[1]), std::filesystem::path(own_media.strings[1]),
+                                 base_ / "own.mp4", own, own_failure))
+        << own_failure;
+    EXPECT_EQ(own.audio_streams, 1);
+    EXPECT_EQ(own.audio_codec, AV_CODEC_ID_AAC) << "a request without the field is the audio the file already holds";
+}
+
+// A track no browser plays out of MP4 - PCM here, ALAC by the same rule - is decoded and encoded to AAC. Revert: copying
+// it would answer a segment whose sound the page cannot decode, which is the silent picture this field exists to fix.
+TEST_F(AgentMediaSegmentTest, EncodesATrackTheBrowserCannotPlay) {
+    Write(out_ / "pcm.mkv", "matroska", {Video(640, 360, 2000), Pcm(48000, 2000)});
+    const auto ops = MakeOps();
+    const std::string path = Wire(out_ / "pcm.mkv");
+    const AgentFrame init = ops->MediaSegment(Request({0, 2000, 0, 1, 0}, {path}));
+    const AgentFrame media = ops->MediaSegment(Request({0, 2000, 1, 1, 0}, {path}));
+    ExpectOk(init);
+    ExpectOk(media);
+    SegmentMedia read;
+    std::string failure;
+    ASSERT_TRUE(ReadSegmentMedia(std::filesystem::path(init.strings[1]), std::filesystem::path(media.strings[1]),
+                                 base_ / "combined.mp4", read, failure))
+        << failure;
+    EXPECT_EQ(read.audio_streams, 1);
+    EXPECT_EQ(read.audio_codec, AV_CODEC_ID_AAC) << "PCM is not a codec a browser plays out of MP4";
+    EXPECT_EQ(read.audio_rate, 48000) << "the segment's own rate, whatever the source used";
+    EXPECT_NEAR(read.AudioMs(), 2000.0, 120.0) << "the encoded sound covers the range it was asked for";
+    EXPECT_GT(read.audio_packets, 1) << "the encode produced a stream, not a single packet";
+}
+
+// The mix: every track decoded, converted to one format and summed, and the answer is one AAC stream whose length is the
+// range's. Revert: answering one of the inputs instead of a sum would leave two streams or the first track's length; a
+// window that never emits would answer no sound at all.
+TEST_F(AgentMediaSegmentTest, MixesEveryTrackIntoOneStream) {
+    Write(out_ / "mix.mkv", "matroska",
+          {Video(640, 360, 2000), Pcm(48000, 2000), Pcm(44100, 2000, 1), Pcm(48000, 2000)});
+    const auto ops = MakeOps();
+    const std::string path = Wire(out_ / "mix.mkv");
+    const AgentFrame init = ops->MediaSegment(Request({0, 2000, 0, 1, -2}, {path}));
+    const AgentFrame media = ops->MediaSegment(Request({0, 2000, 1, 1, -2}, {path}));
+    ExpectOk(init);
+    ExpectOk(media);
+    SegmentMedia read;
+    std::string failure;
+    ASSERT_TRUE(ReadSegmentMedia(std::filesystem::path(init.strings[1]), std::filesystem::path(media.strings[1]),
+                                 base_ / "mixed.mp4", read, failure))
+        << failure;
+    EXPECT_EQ(read.audio_streams, 1) << "three tracks summed into one stream";
+    EXPECT_EQ(read.audio_codec, AV_CODEC_ID_AAC);
+    EXPECT_EQ(read.audio_rate, 48000);
+    EXPECT_NEAR(read.AudioMs(), 2000.0, 120.0) << "the mix is as long as the range it covers";
+    EXPECT_GT(read.audio_packets, 1) << "the sum is a stream of frames, not one packet of noise";
+}
+
+// A track number the file does not hold is its own refusal, and the sentence names how many it does hold: a page can then
+// correct the request or tell the person the file has fewer tracks than the probe said.
+TEST_F(AgentMediaSegmentTest, RefusesATrackOrdinalPastTheLastTrack) {
+    Write(out_ / "one.mkv", "matroska", {Video(640, 360, 2000), Audio(48000, 2000)});
+    const auto ops = MakeOps();
+    const std::string path = Wire(out_ / "one.mkv");
+    ExpectRefused(ops->MediaSegment(Request({0, 2000, 0, 1, 1}, {path})), "holds 1 audio track");
+    ExpectRefused(ops->MediaSegment(Request({0, 2000, 0, 1, 7}, {path})), "holds 1 audio track");
+    // The op's own field bound: a value below -2 names nothing, and the wire's track bound is where an ordinal stops.
+    ExpectRefused(ops->MediaSegment(Request({0, 2000, 0, 1, -3}, {path})), "The audio is");
+    ExpectRefused(ops->MediaSegment(Request({0, 2000, 0, 1, 9}, {path})), "The audio is");
+}
+
+// A silent recording: choosing a track or a mix of it is refused with its own sentence, while a request that names no
+// selection still answers the picture-only segment this op has always answered.
+TEST_F(AgentMediaSegmentTest, RefusesAFileWithNoAudioWhenOneIsChosen) {
+    Write(out_ / "silent.mkv", "matroska", {Video(640, 360, 2000)});
+    const auto ops = MakeOps();
+    const std::string path = Wire(out_ / "silent.mkv");
+    ExpectRefused(ops->MediaSegment(Request({0, 2000, 0, 1, 0}, {path})), "holds no audio track");
+    ExpectRefused(ops->MediaSegment(Request({0, 2000, 0, 1, -2}, {path})), "holds no audio track");
+    const AgentFrame init = ops->MediaSegment(Request({0, 2000, 0, 1}, {path}));
+    ExpectOk(init);
+    const AgentFrame media = ops->MediaSegment(Request({0, 2000, 1, 1, -1}, {path}));
+    ExpectOk(media);
+    SegmentMedia read;
+    std::string failure;
+    ASSERT_TRUE(ReadSegmentMedia(std::filesystem::path(init.strings[1]), std::filesystem::path(media.strings[1]),
+                                 base_ / "silent.mp4", read, failure))
+        << failure;
+    EXPECT_EQ(read.audio_streams, 0) << "a file with no audio answers a picture and no sound";
+    EXPECT_EQ(read.video_streams, 1);
 }
 
 }  // namespace

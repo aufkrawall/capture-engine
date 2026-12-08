@@ -145,6 +145,43 @@ bool HasContainerSignature(HANDLE file) {
     return false;
 }
 
+// One token of an audio-track record: the characters a codec name, a channel count and a language tag are written with,
+// and nothing else. A record is split on '|' by whoever reads it, so a part that carried one - or a control byte, or a
+// byte past ASCII - would make the record ambiguous; such a part is replaced by `fallback` rather than sent.
+std::string TokenOf(std::string_view text, std::string_view fallback, size_t max_bytes) {
+    if (text.empty() || text.size() > max_bytes)
+        return std::string(fallback);
+    for (const char character : text) {
+        const auto byte = static_cast<unsigned char>(character);
+        const bool plain = (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z') ||
+                           (byte >= '0' && byte <= '9') || character == '_' || character == '-' || character == '.';
+        if (!plain)
+            return std::string(fallback);
+    }
+    return std::string(text);
+}
+
+// The record of one audio stream: "ordinal|codec|channels|sample_rate|language". `ordinal` counts audio streams in the
+// order the file lists them, which is the number media_segment's field 4 takes, so the page hands back what it read.
+// The codec is libavcodec's own lower-case name ("aac", "opus", "flac", "alac", "pcm_s16le"), the language the file's
+// own `language` tag or "und" when it names none. Everything here comes from the stream's codec parameters, so no
+// packet is read to answer it.
+std::string AudioTrackRecord(int ordinal, const AVStream& stream) {
+    const AVCodecParameters* parameters = stream.codecpar;
+    const std::string codec = TokenOf(parameters == nullptr ? std::string_view() : std::string_view(avcodec_get_name(
+                                                                                        parameters->codec_id)),
+                                      "other", 32);
+    int channels = 0;
+    if (parameters != nullptr && parameters->ch_layout.nb_channels > 0)
+        channels = parameters->ch_layout.nb_channels;
+    const int rate = parameters == nullptr || parameters->sample_rate < 0 ? 0 : parameters->sample_rate;
+    const AVDictionaryEntry* language = av_dict_get(stream.metadata, "language", nullptr, 0);
+    const std::string tag = TokenOf(language == nullptr ? std::string_view() : std::string_view(language->value), "und",
+                                    15);
+    return std::to_string(ordinal) + "|" + codec + "|" + std::to_string(channels) + "|" + std::to_string(rate) + "|" +
+           tag;
+}
+
 }  // namespace
 
 AgentProbeMedia::AgentProbeMedia(AgentProbeMediaOptions options) : options_(std::move(options)) {}
@@ -244,6 +281,12 @@ AgentFrame AgentProbeMedia::ProbeMedia(const AgentFrame& request) {
         int64_t height = 0;
         bool video = false;
         bool audio = false;
+        // The audio tracks a page can offer, in the file's own audio-stream order: the nth of them is the ordinal
+        // media_segment's field 4 takes. A file with more than kMaxAudioTracks reports its first kMaxAudioTracks, and
+        // the reply's field 5 counts what was sent rather than what the file holds - a page that offered a number the
+        // segmenter refuses would be the bug this bound exists to prevent.
+        std::vector<std::string> tracks;
+        bool truncated = false;
         for (unsigned index = 0; index < demuxer->nb_streams; ++index) {
             const AVCodecParameters* parameters = demuxer->streams[index]->codecpar;
             if (parameters->codec_type == AVMEDIA_TYPE_VIDEO) {
@@ -256,17 +299,30 @@ AgentFrame AgentProbeMedia::ProbeMedia(const AgentFrame& request) {
                 video = true;
             } else if (parameters->codec_type == AVMEDIA_TYPE_AUDIO) {
                 audio = true;
+                if (tracks.size() >= kMaxAudioTracks) {
+                    truncated = true;
+                    continue;
+                }
+                tracks.push_back(AudioTrackRecord(static_cast<int>(tracks.size()), *demuxer->streams[index]));
             }
         }
         const std::string container = ContainerName(*demuxer->iformat, ExtensionOf(answer.canonical));
         // One line per probe, at the agent's own shape: what the reply carries and never the path it carries it for.
         if (options_.log) {
+            const std::string track_count =
+                std::to_string(tracks.size()) + (truncated ? "+" : std::string());
             options_.log(0, "probe_media ok: " + std::to_string(duration_ms) + " ms, " + std::to_string(width) + "x" +
                                 std::to_string(height) + ", streams=" + StreamNote(video, audio) +
-                                ", container=" + container);
+                                ", container=" + container + ", tracks=" + track_count);
         }
-        return Reply(request, {duration_ms, width, height, video ? 1 : 0, audio ? 1 : 0},
-                     {std::move(path), container});
+        std::vector<std::string> strings;
+        strings.push_back(std::move(path));
+        strings.push_back(container);
+        for (std::string& track : tracks)
+            strings.push_back(std::move(track));
+        return Reply(request, {duration_ms, width, height, video ? 1 : 0, audio ? 1 : 0,
+                              static_cast<int64_t>(tracks.size())},
+                     std::move(strings));
     }
 }
 

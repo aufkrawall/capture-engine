@@ -2,6 +2,7 @@
 // Copyright (c) 2026 aufkrawall
 // The media_segment body of the desktop-user agent (see agent_media_segment.h for what it owes and why).
 #include "frontend/agent/agent_media_segment.h"
+#include "frontend/agent/agent_segment_audio.h"
 
 #include <windows.h>
 
@@ -233,24 +234,30 @@ struct IoOwner {
 
 enum class BuildOutcome {
     Ok,
-    OpenFailed,   // the demuxer could not read the container
-    NoStreams,    // no video and no audio this build copies
-    SeekFailed,   // the container has no index to seek with
-    WriteFailed,  // the muxer, the encoder copy or the sink refused
-    Empty,        // the slice holds no packet: the recording ends before it
-    TooLarge      // the piece is longer than kMaxSegmentBytes
+    OpenFailed,    // the demuxer could not read the container
+    NoStreams,     // no video and no audio this build copies
+    SeekFailed,    // the container has no index to seek with
+    WriteFailed,   // the muxer, the encoder copy or the sink refused
+    Empty,         // the slice holds no packet: the recording ends before it
+    TooLarge,      // the piece is longer than kMaxSegmentBytes
+    NoAudio,       // a track or a mix was named, and the recording holds no audio at all
+    AudioTrack,    // the ordinal is past the last audio track the recording holds
+    AudioFailed,   // the decoder or the encoder of the chosen audio refused (or this build has no such decoder)
+    AudioMix       // two audio tracks are further apart than one segment can sum
 };
 
 struct BuiltSegment {
     BuildOutcome outcome = BuildOutcome::Ok;
     std::string bytes;
     bool sealed = false;
-    int code = 0;  // the FFmpeg error behind a failure, 0 for the reasons that are not a library answer
+    int code = 0;            // the FFmpeg error behind a failure, 0 for the reasons that are not a library answer
+    int64_t audio_tracks = 0;  // how many audio tracks the file holds, for the sentence an ordinal past them earns
 };
 
 // One range of one recording, re-muxed into the fragmented MP4 a Media Source player appends. Index 0 produces the init
-// segment and no media at all; indices 1..count produce the slice, from the keyframe at or before its start.
-BuiltSegment BuildSegment(const std::wstring& path, const SegmentBounds& bounds) {
+// segment and no media at all; indices 1..count produce the slice, from the keyframe at or before its start. `selection`
+// is the op's field 4: which audio the segment carries (agent_segment_audio.h owns that decision).
+BuiltSegment BuildSegment(const std::wstring& path, const SegmentBounds& bounds, int64_t selection) {
     BuiltSegment built;
     std::string utf8;
     if (!WideToUtf8(path, utf8)) {
@@ -303,26 +310,40 @@ BuiltSegment BuildSegment(const std::wstring& path, const SegmentBounds& bounds)
     output->pb = io.context;
     output->flags |= AVFMT_FLAG_CUSTOM_IO;
 
-    // The tracks the segment carries: the container's first video stream and its first audio stream, in that order.
-    struct Copy {
-        int input = -1;
-        int output = -1;
-    };
-    std::vector<Copy> copies;
-    for (const int source_index : {video_index, audio_index}) {
-        if (source_index < 0)
-            continue;
-        const AVStream* source = input->streams[source_index];
+    // The tracks the segment carries: the container's first video stream, copied as it stands, and the one audio stream
+    // the selection names - copied, or decoded and encoded, which is SegmentAudio's business and not this loop's.
+    int video_output = -1;
+    if (video_index >= 0) {
+        const AVStream* source = input->streams[video_index];
         AVStream* target = avformat_new_stream(output.get(), nullptr);
         if (target == nullptr || avcodec_parameters_copy(target->codecpar, source->codecpar) < 0) {
             built.outcome = BuildOutcome::WriteFailed;
             return built;
         }
-        // A copied stream's tag describes the demuxer that read it; the muxer picks its own for the container it
-        // writes.
+        // A copied stream's tag describes the demuxer that read it; the muxer picks its own for the container it writes.
         target->codecpar->codec_tag = 0;
         target->time_base = source->time_base;
-        copies.push_back({source_index, target->index});
+        video_output = target->index;
+    }
+    SegmentAudio audio;
+    SegmentAudioFailure audio_failure;
+    switch (audio.Configure(*input, *output, selection, audio_failure)) {
+        case SegmentAudioOutcome::Ok:
+            break;
+        case SegmentAudioOutcome::NoAudio:
+            built.outcome = BuildOutcome::NoAudio;
+            return built;
+        case SegmentAudioOutcome::OutOfRange:
+            built.outcome = BuildOutcome::AudioTrack;
+            built.audio_tracks = audio_failure.available;
+            return built;
+        case SegmentAudioOutcome::Encoder:
+            built.outcome = BuildOutcome::AudioFailed;
+            built.code = static_cast<int>(audio_failure.code);
+            return built;
+        case SegmentAudioOutcome::Mix:
+            built.outcome = BuildOutcome::AudioMix;
+            return built;
     }
 
     const bool init_only = bounds.index == 0;
@@ -379,14 +400,14 @@ BuiltSegment BuildSegment(const std::wstring& path, const SegmentBounds& bounds)
     bool reached_end = false;
     int failure = 0;
     while (av_read_frame(input.get(), packet.get()) >= 0) {
-        int mapped = -1;
-        for (const Copy& copy : copies)
-            mapped = copy.input == packet->stream_index ? copy.output : mapped;
-        if (mapped < 0) {
+        const int source_index = packet->stream_index;
+        const bool is_video = source_index == video_index;
+        const bool is_audio = audio.Wants(source_index);
+        if (!is_video && !is_audio) {
             av_packet_unref(packet.get());
             continue;
         }
-        const AVStream* source = input->streams[packet->stream_index];
+        const AVStream* source = input->streams[source_index];
         const int64_t stamp = packet->pts != AV_NOPTS_VALUE ? packet->pts : packet->dts;
         const int64_t limit = av_rescale_q(slice_end_ms * 1000, kMicroseconds, source->time_base);
         if (stamp != AV_NOPTS_VALUE && stamp >= limit) {
@@ -403,8 +424,20 @@ BuiltSegment BuildSegment(const std::wstring& path, const SegmentBounds& bounds)
             }
             keyframe_seen = true;
         }
-        av_packet_rescale_ts(packet.get(), source->time_base, output->streams[mapped]->time_base);
-        packet->stream_index = mapped;
+        if (!is_video) {
+            // The audio unit copies the packet or decodes and encodes it, and always consumes the reference.
+            const bool fed = audio.Feed(*packet, audio_failure);
+            av_packet_unref(packet.get());
+            if (!fed) {
+                built.outcome = audio_failure.outcome == SegmentAudioOutcome::Mix ? BuildOutcome::AudioMix
+                                                                                 : BuildOutcome::AudioFailed;
+                built.code = static_cast<int>(audio_failure.code);
+                return built;
+            }
+            continue;
+        }
+        av_packet_rescale_ts(packet.get(), source->time_base, output->streams[video_output]->time_base);
+        packet->stream_index = video_output;
         // Takes ownership of the packet's payload and blanks it, so the packet is not unreferenced here.
         failure = av_interleaved_write_frame(output.get(), packet.get());
         if (failure < 0)
@@ -413,6 +446,13 @@ BuiltSegment BuildSegment(const std::wstring& path, const SegmentBounds& bounds)
     if (failure < 0) {
         built.outcome = BuildOutcome::WriteFailed;
         built.code = failure;
+        return built;
+    }
+    // What the decoders and the encoder still hold is this slice's tail: it goes in before the trailer closes the file.
+    if (!audio.Drain(audio_failure)) {
+        built.outcome =
+            audio_failure.outcome == SegmentAudioOutcome::Mix ? BuildOutcome::AudioMix : BuildOutcome::AudioFailed;
+        built.code = static_cast<int>(audio_failure.code);
         return built;
     }
     const int trailer = av_write_trailer(output.get());
@@ -540,6 +580,13 @@ AgentFrame AgentMediaSegment::MediaSegment(const AgentFrame& request) {
     bounds.end_ms = request.fields[1];
     bounds.index = request.fields[2];
     bounds.count = request.fields[3];
+    // Field 4 is the audio selection, and a four-field request is the audio the file already holds - which is what every
+    // caller sent before the field existed.
+    const int64_t selection = request.fields.size() > 4 ? request.fields[4] : -1;
+    if (selection < -2 || selection >= static_cast<int64_t>(kMaxAudioTracks))
+        return Refuse(request, "audio",
+                      "The audio is -1 for the recording's own, -2 for a mix of every track, or a track number the probe "
+                      "reported.");
     if (bounds.count < 1 || bounds.count > kMaxSegmentCount)
         return Refuse(request, "count",
                       "A range is split into 1 to " + std::to_string(kMaxSegmentCount) + " segments.");
@@ -561,7 +608,7 @@ AgentFrame AgentMediaSegment::MediaSegment(const AgentFrame& request) {
     const std::wstring& cache = CacheDir();
     if (cache.empty())
         return Refuse(request, "cache", "The folder media segments are written to could not be found.");
-    const BuiltSegment built = BuildSegment(answer.canonical, bounds);
+    const BuiltSegment built = BuildSegment(answer.canonical, bounds, selection);
     switch (built.outcome) {
         case BuildOutcome::Ok:
             break;
@@ -580,6 +627,18 @@ AgentFrame AgentMediaSegment::MediaSegment(const AgentFrame& request) {
             return Refuse(request, "too_large",
                           "One segment carries at most " + std::to_string(kMaxSegmentBytes) +
                               " bytes, so split the range into more segments.");
+        case BuildOutcome::NoAudio:
+            return Refuse(request, "no_audio", "That recording holds no audio track, so there is no track to choose.");
+        case BuildOutcome::AudioTrack:
+            return Refuse(request, "audio_track",
+                          "That recording holds " + std::to_string(built.audio_tracks) +
+                              " audio tracks, so that one is not among them.");
+        case BuildOutcome::AudioFailed:
+            return Refuse(request, "audio_encode",
+                          "That recording's audio could not be turned into something the browser plays.", built.code);
+        case BuildOutcome::AudioMix:
+            return Refuse(request, "audio_mix",
+                          "That recording's audio tracks are too far apart in time to be mixed into one segment.");
     }
     SweepCache(cache);
     const std::wstring file = cache + L"\\" + SegmentFileName(canonical, bounds);

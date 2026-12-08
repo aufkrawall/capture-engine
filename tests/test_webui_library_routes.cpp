@@ -270,6 +270,16 @@ TEST_F(LibraryFixture, TheProbesAnswerBecomesThePagesFacts) {
     EXPECT_TRUE(body.Member("video")->boolean);
     ASSERT_NE(body.Member("audio"), nullptr);
     EXPECT_TRUE(body.Member("audio")->boolean);
+    // The tracks the probe reported, in order: the ordinal is the number the segment route's `audio` parameter takes,
+    // so the page hands back exactly what it was given.
+    const JsonValue* tracks = body.Member("audioTracks");
+    ASSERT_NE(tracks, nullptr);
+    ASSERT_EQ(tracks->items.size(), 1u);
+    EXPECT_EQ(IntOf(tracks->items[0], "index"), 0);
+    EXPECT_EQ(TextOf(tracks->items[0], "codec"), "aac");
+    EXPECT_EQ(IntOf(tracks->items[0], "channels"), 2);
+    EXPECT_EQ(IntOf(tracks->items[0], "sampleRate"), 48000);
+    EXPECT_EQ(TextOf(tracks->items[0], "language"), "und");
     // The op takes one string and no field: the path the page named, exactly as it named it (the agent admits it
     // again).
     const auto* probe = agent.LastRequest(AgentOp::ProbeMedia);
@@ -310,16 +320,33 @@ TEST_F(LibraryFixture, TheProbeRefusesWhatItCannotRead) {
 
     ce::frontend::agent::AgentFrame negative;
     negative.status = AgentStatus::Ok;
-    negative.fields = {-1, 2, 3, 0, 1};
+    negative.fields = {-1, 2, 3, 0, 1, 0};
     negative.strings = {"p", "mp4"};
     agent.answer = malformed(negative);
     EXPECT_EQ(Get(kInfoRoute, std::string("path=") + kRecording).status, 502);
 
     ce::frontend::agent::AgentFrame long_container;
     long_container.status = AgentStatus::Ok;
-    long_container.fields = {1, 2, 3, 1, 1};
+    long_container.fields = {1, 2, 3, 1, 1, 0};
     long_container.strings = {"p", std::string(library_api::kMaxContainerBytes + 1, 'm')};
     agent.answer = malformed(long_container);
+    EXPECT_EQ(Get(kInfoRoute, std::string("path=") + kRecording).status, 502);
+
+    // An ordinal that skips one, a channel count that is no number, a language with a separator of the record's own in
+    // it and a record too short to be one: each is a frame this build cannot read, because the page must never offer a
+    // number the op would refuse.
+    for (const std::string& record : {"1|aac|2|48000|und", "0|aac|two|48000|und", "0|aac|2|48000|en|g", "0|aac"}) {
+        agent.tracks = {record};
+        EXPECT_EQ(Get(kInfoRoute, std::string("path=") + kRecording).status, 502) << record;
+    }
+    agent.tracks = {"0|aac|2|48000|und"};
+
+    // A count that promises two records where one arrives is the same disagreement, seen from the other side.
+    ce::frontend::agent::AgentFrame wrong_count;
+    wrong_count.status = AgentStatus::Ok;
+    wrong_count.fields = {1, 2, 3, 1, 1, 2};
+    wrong_count.strings = {"p", "mp4", "0|aac|2|48000|und"};
+    agent.answer = malformed(wrong_count);
     EXPECT_EQ(Get(kInfoRoute, std::string("path=") + kRecording).status, 502);
 }
 

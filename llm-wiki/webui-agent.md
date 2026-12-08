@@ -17,7 +17,7 @@ runtime itself. That answer is reachable for every op: a
 reply that is not Ok carries its one sentence and no fields (`kFailedReplyShape`), so a failure is a frame both ends
 can always encode. Before that rule held, the agent built a reply with no fields for `open_for_read`, `list_folder`,
 `recycle`, `launch`, `thumbnail`, `probe_media`, `media_segment` and `discover_games`, whose Ok replies promise one to
-six fields - `recycle` and `launch` one each, `probe_media` five, `discover_games` six; the shape check refused to
+six fields - `recycle` and `launch` one each, `probe_media` six, `discover_games` six; the shape check refused to
 encode it, the session ended as a protocol error and the page showed
 "the desktop-user agent stopped answering" instead of the sentence.
 
@@ -321,11 +321,13 @@ six file operations, the two discovery bodies and `launch`. It exists because th
 the browser cannot demux on its own: a container no `MediaSource` implementation accepts is re-muxed into the
 fragmented MP4 (`ftyp`/`moov`, then `moof`/`mdat`) an MSE player appends.
 
-The row, unchanged from the table: fields 0..3 are the range's start and end in milliseconds, the segment index and the
-segment count; string 0 is the path. The reply is field 0 = the segment's byte count, field 1 = 1 when the segment
-reached its slice's end, string 0 = the source's canonical path and string 1 = the segment file's own path. Nothing
-about it is a new wire byte, and it repeats the `open_for_read` handover: the agent writes the piece into its own cache
-and answers that path, so no byte of media crosses the pipe.
+The row: fields 0..3 are the range's start and end in milliseconds, the segment index and the segment count, and field 4
+- optional, which is what keeps a four-field caller's answer what it was - is the audio selection. `-1` (the value a
+request without the field means) is the audio the file already holds; `0..kMaxAudioTracks-1` is one track by its
+audio-stream ordinal, the number `probe_media` reports for it; `-2` is a mix of every audio track on the CPU. String 0 is
+the path. The reply is field 0 = the segment's byte count, field 1 = 1 when the segment reached its slice's end, string 0 =
+the source's canonical path and string 1 = the segment file's own path. It repeats the `open_for_read` handover: the agent
+writes the piece into its own cache and answers that path, so no byte of media crosses the pipe.
 
 Index 0 is the init segment: the movie box and no packet at all (`empty_moov` and `default_base_moof`, and no trailer,
 because an `mfra` appended to the init bytes would land in a `SourceBuffer` that already carries the movie). Indices
@@ -334,19 +336,30 @@ because an `mfra` appended to the init bytes would land in a `SourceBuffer` that
 opens a new fragment, and each one begins at the keyframe at or before its slice's start (`av_seek_frame` with
 `AVSEEK_FLAG_BACKWARD`): a segment that began mid-GOP could not be decoded on its own. A media segment's bytes are what
 the muxer wrote after the header, so the init prefix appears once, in index 0. Timestamps stay the source's own, which
-is what lets a player seek by asking for the index whose slice holds the time it wants. Video and the container's first
-audio stream are copied - no decoder is opened and no frame is encoded - so a segment costs the same on every machine.
+is what lets a player seek by asking for the index whose slice holds the time it wants. The picture is always copied - no
+video decoder is opened and no frame is encoded. The sound is `frontend/agent/agent_segment_audio.{h,cpp}`: a chosen track
+whose codec a browser decodes out of MP4 (AAC, Opus, FLAC) is copied as it stands, ALAC, PCM and anything else is decoded
+and encoded to AAC, and `-2` decodes every track, converts them to 48 kHz and one layout with libswresample, sums them and
+encodes the sum to AAC. A copied segment therefore costs a re-mux on every machine; an encoded one costs a decode and an
+encode of one audio track, which is a few percent of one core. A mix is summed in a bounded window (kMaxMixWindowMs = 10 s
+of samples), whose front is emitted as soon as every track has contributed past it - a capture's tracks start within
+milliseconds of each other, so the window is a few frames - and tracks further apart than that are their own refusal
+rather than a silently truncated mix.
 A count, an index or a range this body cannot honour is refused with the number in the sentence (1..32 segments, index
 0..count, a range that ends after it starts, at most 600000 milliseconds per slice). The path is admitted exactly as
 the file operations and the probe admit theirs (`agent_paths.h`), so no path rule is duplicated here and a folder, a
 link or a path outside the roots is the same refusal it is everywhere else.
 
-Refusals, each one sentence and a stable log reason: `shape` (fewer than four fields or no path), `count`, `index`,
-`range`, `span`, the path rules' own names, `encode`, `cache` (no folder to write segments into), `open` (the demuxer
-could not read the container, with FFmpeg's code in the line and not in the sentence), `streams` (no video and no
-audio), `seek` (a container with no index to seek with - a Matroska whose trailer never landed, for instance), `mux`,
-`empty` (the recording ends before the range) and `too_large` (a slice past `kMaxSegmentBytes` = 32 MiB, whose answer
-is to split the range into more segments). None of them names a path: the log keeps one gated line per reason and
+Refusals, each one sentence and a stable log reason: `shape` (fewer than four fields or no path), `audio` (a value below
+-2 or past the wire's track bound), `count`, `index`, `range`, `span`, the path rules' own names, `encode`, `cache` (no
+folder to write segments into), `open` (the demuxer could not read the container, with FFmpeg's code in the line and not
+in the sentence), `streams` (no video and no audio), `seek` (a container with no index to seek with - a Matroska whose
+trailer never landed, for instance), `mux`, `empty` (the recording ends before the range), `too_large` (a slice past
+`kMaxSegmentBytes` = 32 MiB, whose answer is to split the range into more segments), `no_audio` (a track or a mix was
+named and the file holds no audio stream), `audio_track` (an ordinal past the last track, with the count in the
+sentence), `audio_encode` (this build cannot decode that track, or the encoder refused) and `audio_mix` (two tracks
+further apart than one segment can sum). A file with no audio and a selection of `-1` is not a refusal: it is the
+picture-only segment this op has always answered. None of them names a path: the log keeps one gated line per reason and
 minute, and `QuietAvLog` puts FFmpeg's own level back after every call, because several demuxers print the file they
 could not read.
 
@@ -360,14 +373,21 @@ A build compiled without FFmpeg (`CE_WEBUI_MEDIA_SEGMENT=0`, which a build with 
 compiles this unit: the path is admitted and the op answers `not_implemented_in_this_build` with its own sentence,
 which is the plan's stated fallback - the page opens the recording in the person's own player instead of an empty one.
 
-Not in this body, deliberately: choosing an audio track, mixing every track, and converting ALAC or PCM to AAC. The
-row has four fields and none of them names a track, and adding one would be a wire change rather than an implementation
-detail; the plan's "chosen audio track, or a CPU mix" therefore waits for a row revision, and this build copies the
-container's first audio stream. `tests/test_webui_agent_media_segment.cpp` drives the body over synthetic media the
-muxers write into `%TEMP%`: the init segment's `ftyp`/`moov` and no `moof`, a media segment that starts at a `moof` box
-and does not repeat the init, the sealed flag, the refusal past the recording's end, the path rules, every bound, an
-unreadable container, the same request finding the same file, the cache folder made on first use, the sweep of an
-expired file, the folded refusals, and every Ok reply checked against the codec.
+`tests/test_webui_agent_media_segment.cpp` drives the body over synthetic media the muxers write into `%TEMP%`: the init
+segment's `ftyp`/`moov` and no `moof`, a media segment that starts at a `moof` box and does not repeat the init, the
+sealed flag, the refusal past the recording's end, the path rules, every bound, an unreadable container, the same request
+finding the same file, the cache folder made on first use, the sweep of an expired file, the folded refusals, and every Ok
+reply checked against the codec. The audio rows are measured rather than assumed: a row writes the init segment and a
+media segment into one file, exactly as a player appends them to one `SourceBuffer`, and reads the result back with the
+`mov` demuxer - so "the segment carries Opus", "PCM became AAC" and "the mix is as long as the range" are facts of the
+file. PCM is the codec those rows use because its packets *are* the samples: a synthetic AAC or ALAC packet is not
+decodable, so an encode driven over one would prove nothing. Which codecs are copied is pinned separately, as one
+function (`SegmentAudioCopies`) over every codec id this build can meet.
+
+`probe_media` is what tells a page which tracks exist: its field 5 is how many the reply lists, and strings 2.. carry one
+record per track as `ordinal|codec|channels|sample_rate|language`. The ordinal is the number `media_segment`'s field 4
+takes, so a page hands back the number it was given; a file with more tracks than `kMaxAudioTracks` (8) reports its first
+eight and counts what it sent, so truncation can never offer a track the segmenter refuses.
 
 ## The installed-game scan (slice 1C, item 7)
 

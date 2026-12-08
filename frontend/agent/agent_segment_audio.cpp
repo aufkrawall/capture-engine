@@ -1,0 +1,606 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 aufkrawall
+// The audio half of the media_segment body (see agent_segment_audio.h for what it owes and why).
+#include "frontend/agent/agent_segment_audio.h"
+
+#if CE_WEBUI_MEDIA_SEGMENT
+
+extern "C" {
+#include <libavutil/channel_layout.h>
+#include <libavutil/mathematics.h>
+}
+
+#include <algorithm>
+#include <cstddef>
+#include <cstring>
+#include <memory>
+#include <vector>
+
+namespace ce::frontend::agent {
+namespace {
+
+// The bit rate one channel group carries. 96 kbit/s is transparent for a mono microphone and 160 kbit/s for the stereo
+// mix at 48 kHz - the two layouts this unit writes - and both are far inside what a browser decodes.
+constexpr int64_t kMonoBitRate = 96000;
+constexpr int64_t kStereoBitRate = 160000;
+// The encoder's frame when the one it opens names none: AAC-LC's own 1024 samples, and the widest source a decoder may
+// hand over - a capture is mono, stereo or 5.1, and anything wider is refused rather than read past its planes.
+constexpr int kDefaultFrameSize = 1024;
+constexpr int kMaxSourceChannels = 32;
+
+struct PacketCloser {
+    void operator()(AVPacket* packet) const {
+        if (packet != nullptr)
+            av_packet_free(&packet);
+    }
+};
+using Packet = std::unique_ptr<AVPacket, PacketCloser>;
+
+// The layout a segment's sound is written and summed in: mono stays mono, everything else is a stereo pair, and a 5.1
+// source is downmixed by swresample rather than refused.
+AVChannelLayout LayoutFor(int channels) {
+    AVChannelLayout layout = AV_CHANNEL_LAYOUT_MONO;
+    if (channels != 1)
+        av_channel_layout_default(&layout, 2);
+    return layout;
+}
+
+int ChannelsOf(const AVCodecParameters& parameters) {
+    if (parameters.ch_layout.nb_channels > 0)
+        return parameters.ch_layout.nb_channels;
+    return 1;  // a demuxer that named no layout: one channel is what a decoder can always open
+}
+
+}  // namespace
+
+bool SegmentAudioCopies(AVCodecID codec) {
+    // The three codecs the fragmented MP4 muxer writes and every browser family decodes out of MP4. ALAC and PCM are
+    // deliberately absent: an ALAC or PCM track in MP4 is a file a page cannot play, so such a track is encoded instead.
+    return codec == AV_CODEC_ID_AAC || codec == AV_CODEC_ID_OPUS || codec == AV_CODEC_ID_FLAC;
+}
+
+SegmentAudio::SegmentAudio() = default;
+
+SegmentAudio::~SegmentAudio() { Close(); }
+
+void SegmentAudio::Close() {
+    for (Track& track : tracks_) {
+        if (track.frame != nullptr)
+            av_frame_free(&track.frame);
+        if (track.resampler != nullptr)
+            swr_free(&track.resampler);
+        if (track.decoder != nullptr)
+            avcodec_free_context(&track.decoder);
+    }
+    tracks_.clear();
+    if (encoder_.frame != nullptr)
+        av_frame_free(&encoder_.frame);
+    if (encoder_.context != nullptr)
+        avcodec_free_context(&encoder_.context);
+    window_.clear();
+    window_.shrink_to_fit();
+    window_capacity_ = 0;
+}
+
+bool SegmentAudio::AddCopyStream(const AVStream& stream, SegmentAudioFailure& failure) {
+    AVStream* target = avformat_new_stream(output_, nullptr);
+    if (target == nullptr || avcodec_parameters_copy(target->codecpar, stream.codecpar) < 0) {
+        failure.outcome = SegmentAudioOutcome::Encoder;
+        return false;
+    }
+    // A copied stream's tag describes the demuxer that read it; the muxer picks its own for the container it writes.
+    target->codecpar->codec_tag = 0;
+    target->time_base = stream.time_base;
+    output_index_ = target->index;
+    copied_stream_ = stream.index;
+    return true;
+}
+
+bool SegmentAudio::AddEncoderStream(SegmentAudioFailure& failure) {
+    const AVCodec* codec = avcodec_find_encoder(AV_CODEC_ID_AAC);
+    if (codec == nullptr) {
+        failure.outcome = SegmentAudioOutcome::Encoder;
+        return false;
+    }
+    encoder_.context = avcodec_alloc_context3(codec);
+    if (encoder_.context == nullptr) {
+        failure.outcome = SegmentAudioOutcome::Encoder;
+        return false;
+    }
+    AVChannelLayout layout = LayoutFor(channels_);
+    encoder_.context->sample_rate = kSegmentAudioSampleRate;
+    encoder_.context->sample_fmt = AV_SAMPLE_FMT_FLTP;  // what the AAC encoder takes, and what swresample writes
+    encoder_.context->bit_rate = channels_ == 1 ? kMonoBitRate : kStereoBitRate;
+    encoder_.context->time_base = AVRational{1, kSegmentAudioSampleRate};
+    // The muxer writes the AudioSpecificConfig from the stream's own extradata, so the encoder has to put it there.
+    encoder_.context->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
+    if (av_channel_layout_copy(&encoder_.context->ch_layout, &layout) < 0) {
+        failure.outcome = SegmentAudioOutcome::Encoder;
+        return false;
+    }
+    const int opened = avcodec_open2(encoder_.context, codec, nullptr);
+    if (opened < 0) {
+        failure.outcome = SegmentAudioOutcome::Encoder;
+        failure.code = opened;
+        return false;
+    }
+    AVStream* target = avformat_new_stream(output_, nullptr);
+    if (target == nullptr || avcodec_parameters_from_context(target->codecpar, encoder_.context) < 0) {
+        failure.outcome = SegmentAudioOutcome::Encoder;
+        return false;
+    }
+    target->codecpar->codec_tag = 0;
+    target->time_base = encoder_.context->time_base;
+    output_index_ = target->index;
+    encoder_.frame = av_frame_alloc();
+    if (encoder_.frame == nullptr) {
+        failure.outcome = SegmentAudioOutcome::Encoder;
+        return false;
+    }
+    encoder_.frame->format = encoder_.context->sample_fmt;
+    encoder_.frame->sample_rate = encoder_.context->sample_rate;
+    encoder_.frame_size = encoder_.context->frame_size > 0 ? encoder_.context->frame_size : kDefaultFrameSize;
+    encoder_.frame->nb_samples = encoder_.frame_size;
+    if (av_channel_layout_copy(&encoder_.frame->ch_layout, &encoder_.context->ch_layout) < 0) {
+        failure.outcome = SegmentAudioOutcome::Encoder;
+        return false;
+    }
+    const int allocated = av_frame_get_buffer(encoder_.frame, 0);
+    if (allocated < 0) {
+        failure.outcome = SegmentAudioOutcome::Encoder;
+        failure.code = allocated;
+        return false;
+    }
+    return true;
+}
+
+bool SegmentAudio::OpenTrack(const AVStream& stream, int stream_index, SegmentAudioFailure& failure) {
+    const AVCodec* codec = avcodec_find_decoder(stream.codecpar->codec_id);
+    if (codec == nullptr) {
+        // A codec this build has no decoder for is a track that cannot be played at all, which is what the Encoder
+        // outcome's sentence says; it is never a silent second half of a segment.
+        failure.outcome = SegmentAudioOutcome::Encoder;
+        return false;
+    }
+    tracks_.push_back(Track());
+    Track& track = tracks_.back();
+    track.stream_index = stream_index;
+    track.decoder = avcodec_alloc_context3(codec);
+    track.frame = av_frame_alloc();
+    if (track.decoder == nullptr || track.frame == nullptr) {
+        failure.outcome = SegmentAudioOutcome::Encoder;
+        return false;
+    }
+    int result = avcodec_parameters_to_context(track.decoder, stream.codecpar);
+    if (result < 0) {
+        failure.outcome = SegmentAudioOutcome::Encoder;
+        failure.code = result;
+        return false;
+    }
+    // The frames a decoder hands back carry the times of the packets it was given, in this time base.
+    track.decoder->pkt_timebase = stream.time_base;
+    result = avcodec_open2(track.decoder, codec, nullptr);
+    if (result < 0) {
+        failure.outcome = SegmentAudioOutcome::Encoder;
+        failure.code = result;
+        return false;
+    }
+    AVChannelLayout in_layout = stream.codecpar->ch_layout;
+    if (!av_channel_layout_check(&in_layout))
+        av_channel_layout_default(&in_layout, ChannelsOf(*stream.codecpar));
+    AVChannelLayout out_layout = LayoutFor(channels_);
+    // The channel count the converter was opened with is the one a decoded frame carries, so it is what one frame's
+    // planes are read as; more channels than a capture has are refused rather than read past.
+    track.in_channels = in_layout.nb_channels;
+    if (track.in_channels < 1 || track.in_channels > kMaxSourceChannels)
+        return false;
+    result = swr_alloc_set_opts2(&track.resampler, &out_layout, AV_SAMPLE_FMT_FLTP, kSegmentAudioSampleRate, &in_layout,
+                                 track.decoder->sample_fmt, track.decoder->sample_rate, 0, nullptr);
+    if (result < 0 || track.resampler == nullptr) {
+        failure.outcome = SegmentAudioOutcome::Encoder;
+        failure.code = result;
+        return false;
+    }
+    result = swr_init(track.resampler);
+    if (result < 0) {
+        failure.outcome = SegmentAudioOutcome::Encoder;
+        failure.code = result;
+        return false;
+    }
+    return true;
+}
+
+SegmentAudioOutcome SegmentAudio::Configure(AVFormatContext& input, AVFormatContext& output, int64_t selection,
+                                            SegmentAudioFailure& failure) {
+    input_ = &input;
+    output_ = &output;
+    failure.outcome = SegmentAudioOutcome::Ok;
+    failure.code = 0;
+    std::vector<int> audio;
+    for (unsigned index = 0; index < input.nb_streams; ++index) {
+        const AVCodecParameters* parameters = input.streams[index]->codecpar;
+        if (parameters != nullptr && parameters->codec_type == AVMEDIA_TYPE_AUDIO)
+            audio.push_back(static_cast<int>(index));
+    }
+    // -1 is the audio the file already holds, so a file that holds none answers a picture-only segment instead of a
+    // refusal: that is the answer this op gave before the field existed, and a silent recording is not an error.
+    if (selection == -1 && audio.empty())
+        return SegmentAudioOutcome::Ok;
+    if (audio.empty()) {
+        failure.outcome = SegmentAudioOutcome::NoAudio;
+        return failure.outcome;
+    }
+    if (selection < -2 || selection >= static_cast<int64_t>(audio.size())) {
+        failure.outcome = SegmentAudioOutcome::OutOfRange;
+        failure.available = static_cast<int64_t>(audio.size());
+        return failure.outcome;
+    }
+    mixing_ = selection == -2;
+    std::vector<int> chosen;
+    if (mixing_) {
+        chosen = audio;
+    } else {
+        chosen.push_back(audio[selection == -1 ? 0 : static_cast<size_t>(selection)]);
+    }
+    channels_ = 1;
+    for (const int index : chosen) {
+        if (ChannelsOf(*input.streams[index]->codecpar) > 1)
+            channels_ = 2;
+    }
+    if (!mixing_ && SegmentAudioCopies(input.streams[chosen.front()]->codecpar->codec_id))
+        return AddCopyStream(*input.streams[chosen.front()], failure) ? SegmentAudioOutcome::Ok : failure.outcome;
+    if (!AddEncoderStream(failure))
+        return failure.outcome;
+    for (const int index : chosen) {
+        if (!OpenTrack(*input.streams[index], index, failure))
+            return failure.outcome;
+    }
+    return SegmentAudioOutcome::Ok;
+}
+
+bool SegmentAudio::Wants(int stream_index) const {
+    if (copied_stream_ >= 0)
+        return stream_index == copied_stream_;
+    for (const Track& track : tracks_) {
+        if (track.stream_index == stream_index)
+            return true;
+    }
+    return false;
+}
+
+bool SegmentAudio::Feed(const AVPacket& packet, SegmentAudioFailure& failure) {
+    if (output_index_ < 0)
+        return true;  // no sound track at all: the segment is a picture
+    if (copied_stream_ >= 0) {
+        if (packet.stream_index != copied_stream_)
+            return true;
+        // The copy keeps the source's own payload: the packet is referenced rather than cloned, and the muxer takes the
+        // reference when the write succeeds.
+        Packet copy(av_packet_alloc());
+        if (!copy || av_packet_ref(copy.get(), &packet) < 0) {
+            failure.outcome = SegmentAudioOutcome::Encoder;
+            return false;
+        }
+        const AVStream* source = input_->streams[copied_stream_];
+        av_packet_rescale_ts(copy.get(), source->time_base, output_->streams[output_index_]->time_base);
+        copy->stream_index = output_index_;
+        const int written = av_interleaved_write_frame(output_, copy.get());
+        if (written < 0) {
+            failure.outcome = SegmentAudioOutcome::Encoder;
+            failure.code = written;
+            return false;
+        }
+        return true;
+    }
+    for (Track& track : tracks_) {
+        if (track.stream_index != packet.stream_index)
+            continue;
+        const int sent = avcodec_send_packet(track.decoder, &packet);
+        if (sent < 0 && sent != AVERROR(EAGAIN)) {
+            failure.outcome = SegmentAudioOutcome::Encoder;
+            failure.code = sent;
+            return false;
+        }
+        return ReadFrames(track, failure);
+    }
+    return true;
+}
+
+bool SegmentAudio::ReadFrames(Track& track, SegmentAudioFailure& failure) {
+    for (;;) {
+        const int received = avcodec_receive_frame(track.decoder, track.frame);
+        if (received == AVERROR(EAGAIN) || received == AVERROR_EOF)
+            return true;
+        if (received < 0) {
+            failure.outcome = SegmentAudioOutcome::Encoder;
+            failure.code = received;
+            return false;
+        }
+        const bool framed = OnFrame(track, track.frame, failure);
+        av_frame_unref(track.frame);
+        if (!framed)
+            return false;
+    }
+}
+
+bool SegmentAudio::OnFrame(Track& track, AVFrame* frame, SegmentAudioFailure& failure) {
+    const int capacity = swr_get_out_samples(track.resampler, frame->nb_samples);
+    if (capacity <= 0)
+        return true;
+    track.planar.assign(static_cast<size_t>(capacity) * static_cast<size_t>(channels_), 0.0f);
+    uint8_t* out[8] = {};
+    for (int channel = 0; channel < channels_; ++channel)
+        out[channel] = reinterpret_cast<uint8_t*>(track.planar.data() + static_cast<size_t>(channel) * capacity);
+    // The frame's own planes, as a const array: swr_convert reads them and writes only the buffer above.
+    const uint8_t* planes[kMaxSourceChannels] = {};
+    for (int channel = 0; channel < track.in_channels; ++channel)
+        planes[channel] = frame->extended_data[channel];
+    const int produced = swr_convert(track.resampler, out, capacity, planes, frame->nb_samples);
+    if (produced < 0) {
+        failure.outcome = SegmentAudioOutcome::Encoder;
+        failure.code = produced;
+        return false;
+    }
+    if (produced == 0)
+        return true;
+    if (!track.started) {
+        // The first frame places the track on the output timeline: the sentence a player needs is where the sound
+        // begins, and the frame's own timestamp is what says it. Every frame after it continues from there, so a
+        // millisecond time base cannot insert or drop a sample between two frames of one stream.
+        const AVRational target = {1, kSegmentAudioSampleRate};
+        const int64_t stamp =
+            frame->pts == AV_NOPTS_VALUE ? 0 : av_rescale_q(frame->pts, track.decoder->pkt_timebase, target);
+        track.position = std::max<int64_t>(0, stamp);
+        track.started = true;
+    }
+    SampleRun run;
+    run.channel_count = channels_;
+    run.samples = produced;
+    run.position = track.position;
+    for (int channel = 0; channel < channels_; ++channel)
+        run.channels[channel] = track.planar.data() + static_cast<size_t>(channel) * capacity;
+    track.position += produced;
+    track.covered = std::max(track.covered, run.position + produced);
+    if (mixing_)
+        return MixIn(track, run, failure);
+    return Write(run, failure);
+}
+
+bool SegmentAudio::MixIn(Track& track, const SampleRun& run, SegmentAudioFailure& failure) {
+    if (!window_open_) {
+        window_capacity_ = std::max<int64_t>(4096, kMaxMixWindowMs * kSegmentAudioSampleRate / 1000);
+        window_.assign(static_cast<size_t>(window_capacity_) * static_cast<size_t>(channels_), 0.0f);
+        window_start_ = run.position;
+        window_end_ = run.position;
+        window_open_ = true;
+    }
+    int64_t position = run.position;
+    int skip = 0;
+    if (position < window_start_) {
+        // The front has already been written, so the head of this run is behind it and cannot be taken back.
+        skip = static_cast<int>(window_start_ - position);
+        if (skip >= run.samples) {
+            track.covered = std::max<int64_t>(track.covered, run.position + run.samples);
+            return EmitMix(failure);
+        }
+        position += skip;
+    }
+    const int samples = run.samples - skip;
+    if (position + samples > window_start_ + window_capacity_) {
+        if (!EmitMix(failure))
+            return false;
+        if (position + samples > window_start_ + window_capacity_) {
+            // Two tracks further apart than the window: one segment cannot hold both, and a truncated mix would be a
+            // different recording from the one that was asked for.
+            failure.outcome = SegmentAudioOutcome::Mix;
+            return false;
+        }
+    }
+    if (position > window_end_) {
+        // A gap is silence in a mix, not a discontinuity: a track begins where it begins.
+        for (int64_t sample = window_end_ - window_start_; sample < position - window_start_; ++sample) {
+            for (int channel = 0; channel < channels_; ++channel)
+                window_[static_cast<size_t>(channel) * window_capacity_ + static_cast<size_t>(sample)] = 0.0f;
+        }
+    }
+    for (int channel = 0; channel < channels_; ++channel) {
+        float* target = window_.data() + static_cast<size_t>(channel) * window_capacity_ + (position - window_start_);
+        const float* source = run.channels[channel] + skip;
+        for (int sample = 0; sample < samples; ++sample)
+            target[sample] += source[sample];
+    }
+    window_end_ = std::max(window_end_, position + samples);
+    return EmitMix(failure);
+}
+
+bool SegmentAudio::EmitMix(SegmentAudioFailure& failure) {
+    for (;;) {
+        if (!window_open_)
+            return true;
+        int64_t limit = window_end_;
+        for (const Track& track : tracks_) {
+            // A track that has ended contributes silence from wherever it stopped, so it never holds the front back. One
+            // that has not yet started covers nothing, and the window waits for it - which is what keeps a mix of tracks
+            // that begin at different times in step.
+            if (track.ended)
+                continue;
+            limit = std::min(limit, std::max(track.covered, window_start_));
+        }
+        const int64_t block = limit - window_start_;
+        if (block <= 0)
+            return true;
+        SampleRun run;
+        run.channel_count = channels_;
+        run.samples = static_cast<int>(block);
+        run.position = window_start_;
+        for (int channel = 0; channel < channels_; ++channel)
+            run.channels[channel] = window_.data() + static_cast<size_t>(channel) * window_capacity_;
+        if (!Write(run, failure))
+            return false;
+        const int64_t remaining = window_end_ - window_start_ - block;
+        for (int channel = 0; channel < channels_; ++channel) {
+            float* base = window_.data() + static_cast<size_t>(channel) * window_capacity_;
+            if (remaining > 0)
+                std::memmove(base, base + block, static_cast<size_t>(remaining) * sizeof(float));
+            // The freed slots are the only ones the next run may write into, so they are the only ones that have to be
+            // clear again - everything past them was already zero when the window opened.
+            std::memset(base + remaining, 0, static_cast<size_t>(block) * sizeof(float));
+        }
+        window_start_ += block;
+        window_end_ = window_start_ + remaining;
+        if (window_end_ == window_start_)
+            window_open_ = false;
+    }
+}
+
+bool SegmentAudio::PadTo(int64_t position, SegmentAudioFailure& failure) {
+    while (encoder_.position + encoder_.filled < position) {
+        const int room = encoder_.frame_size - encoder_.filled;
+        const int chunk = static_cast<int>(std::min<int64_t>(room, position - encoder_.position - encoder_.filled));
+        for (int channel = 0; channel < channels_; ++channel) {
+            auto* target = reinterpret_cast<float*>(encoder_.frame->data[channel]) + encoder_.filled;
+            std::memset(target, 0, static_cast<size_t>(chunk) * sizeof(float));
+        }
+        encoder_.filled += chunk;
+        if (encoder_.filled >= encoder_.frame_size && !SendFrame(failure))
+            return false;
+    }
+    return true;
+}
+
+bool SegmentAudio::Write(const SampleRun& run, SegmentAudioFailure& failure) {
+    if (encoder_.frame == nullptr || run.samples <= 0)
+        return true;
+    if (encoder_.filled == 0)
+        encoder_.position = run.position;
+    const int64_t expected = encoder_.position + encoder_.filled;
+    int skip = 0;
+    int samples = run.samples;
+    if (run.position > expected) {
+        // A gap inside one stream is silence: the encoder writes a continuous timeline, so the frames either side of a
+        // missing packet stay where their timestamps put them.
+        const int64_t bound = kMaxMixWindowMs * kSegmentAudioSampleRate / 1000;
+        if (run.position - expected > bound) {
+            // A jump no capture makes. The half frame in the buffer is dropped rather than filled with seconds of
+            // silence, and the encoder continues from the new time.
+            encoder_.filled = 0;
+            encoder_.position = run.position;
+        } else if (!PadTo(run.position, failure)) {
+            return false;
+        }
+    } else if (run.position < expected) {
+        skip = static_cast<int>(std::min<int64_t>(expected - run.position, samples));
+        samples -= skip;
+        if (samples <= 0)
+            return true;
+    }
+    // One decoded run is as long as the decoder made it - a packet of a PCM capture is thousands of samples - and the
+    // encoder takes a fixed frame, so the run is written frame by frame and each full one is sent as it fills.
+    while (samples > 0) {
+        const int chunk = std::min(encoder_.frame_size - encoder_.filled, samples);
+        for (int channel = 0; channel < channels_; ++channel) {
+            auto* target = reinterpret_cast<float*>(encoder_.frame->data[channel]) + encoder_.filled;
+            std::memcpy(target, run.channels[channel] + skip, static_cast<size_t>(chunk) * sizeof(float));
+        }
+        encoder_.filled += chunk;
+        skip += chunk;
+        samples -= chunk;
+        if (encoder_.filled >= encoder_.frame_size && !SendFrame(failure))
+            return false;
+    }
+    return true;
+}
+
+bool SegmentAudio::SendFrame(SegmentAudioFailure& failure) {
+    if (encoder_.context == nullptr || encoder_.frame == nullptr || encoder_.filled <= 0)
+        return true;
+    if (encoder_.filled < encoder_.frame_size) {
+        // A short frame is padded with silence: an AAC frame is a fixed number of samples, and this happens only at the
+        // end of a segment, where the padding is the last few milliseconds of a slice that is ending anyway.
+        for (int channel = 0; channel < channels_; ++channel) {
+            auto* target = reinterpret_cast<float*>(encoder_.frame->data[channel]);
+            std::memset(target + encoder_.filled, 0,
+                        static_cast<size_t>(encoder_.frame_size - encoder_.filled) * sizeof(float));
+        }
+        encoder_.filled = encoder_.frame_size;
+    }
+    encoder_.frame->pts = encoder_.position;
+    encoder_.frame->nb_samples = encoder_.frame_size;
+    const int sent = avcodec_send_frame(encoder_.context, encoder_.frame);
+    if (sent < 0) {
+        failure.outcome = SegmentAudioOutcome::Encoder;
+        failure.code = sent;
+        return false;
+    }
+    encoder_.filled = 0;
+    // The next frame of this stream begins where this one ended, which is what keeps a stream's own timeline continuous
+    // however the runs that filled it were cut.
+    encoder_.position += encoder_.frame_size;
+    return ReadEncoderPackets(failure);
+}
+
+bool SegmentAudio::ReadEncoderPackets(SegmentAudioFailure& failure) {
+    Packet packet(av_packet_alloc());
+    if (!packet) {
+        failure.outcome = SegmentAudioOutcome::Encoder;
+        return false;
+    }
+    for (;;) {
+        const int received = avcodec_receive_packet(encoder_.context, packet.get());
+        if (received == AVERROR(EAGAIN) || received == AVERROR_EOF)
+            return true;
+        if (received < 0) {
+            failure.outcome = SegmentAudioOutcome::Encoder;
+            failure.code = received;
+            return false;
+        }
+        packet->stream_index = output_index_;
+        const int written = av_interleaved_write_frame(output_, packet.get());
+        av_packet_unref(packet.get());
+        if (written < 0) {
+            failure.outcome = SegmentAudioOutcome::Encoder;
+            failure.code = written;
+            return false;
+        }
+    }
+}
+
+bool SegmentAudio::Drain(SegmentAudioFailure& failure) {
+    if (copied_stream_ >= 0 || output_index_ < 0)
+        return true;  // a copy has nothing of its own to flush, and a silent segment has nothing at all
+    for (Track& track : tracks_) {
+        if (track.decoder == nullptr)
+            continue;
+        const int sent = avcodec_send_packet(track.decoder, nullptr);
+        if (sent < 0 && sent != AVERROR_EOF && sent != AVERROR(EAGAIN)) {
+            failure.outcome = SegmentAudioOutcome::Encoder;
+            failure.code = sent;
+            return false;
+        }
+        if (!ReadFrames(track, failure))
+            return false;
+    }
+    for (Track& track : tracks_)
+        track.ended = true;
+    if (mixing_ && !EmitMix(failure))
+        return false;
+    if (encoder_.filled > 0 && !SendFrame(failure))
+        return false;
+    return FlushEncoder(failure);
+}
+
+bool SegmentAudio::FlushEncoder(SegmentAudioFailure& failure) {
+    // What the encoder itself still holds: its own delay, which a player would otherwise hear as a gap before the next
+    // slice's sound begins.
+    const int sent = avcodec_send_frame(encoder_.context, nullptr);
+    if (sent < 0 && sent != AVERROR_EOF) {
+        failure.outcome = SegmentAudioOutcome::Encoder;
+        failure.code = sent;
+        return false;
+    }
+    return ReadEncoderPackets(failure);
+}
+
+}  // namespace ce::frontend::agent
+
+#endif  // CE_WEBUI_MEDIA_SEGMENT

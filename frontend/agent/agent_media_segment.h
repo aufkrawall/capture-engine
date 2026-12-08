@@ -9,7 +9,9 @@
 // re-wrapped) is re-muxed into the fragmented MP4 a Media Source player appends. The tray asks for one piece at a time,
 // so the work of a request is bounded by one slice of one range and no whole-recording file is ever produced.
 //
-//   request: fields 0..3 = start and end in milliseconds, the segment index and the segment count; string 0 = the path.
+//   request: fields 0..3 = start and end in milliseconds, the segment index and the segment count;
+//            field 4 (optional) = the audio selection, -1 when the request carries four fields;
+//            string 0 = the path.
 //   reply:   field 0 = the segment's byte count, field 1 = 1 when the segment reached its slice's end;
 //            string 0 = the source's canonical path, string 1 = the segment file's own path.
 //
@@ -20,13 +22,17 @@
 // therefore asks for the index whose slice holds the time it wants, and the audio it may start a little before.
 //
 // Why it is re-muxed rather than copied: `MediaSource.isTypeSupported` decides what a page can append, and the
-// fragmented MP4 of an H.264/AAC recording is the one combination every browser family accepts. Video and audio are
-// copied - no decoder is opened, no frame is re-encoded - so a segment costs the same on any machine. ALAC and PCM to
-// AAC, and a mix of every audio track, are the plan's later half and are not in this body: the row has four fields and
-// none of them names a track, so this build copies the container's first audio stream and says so here rather than
-// guessing from a flag nobody documented.
+// fragmented MP4 of an H.264/AAC recording is the one combination every browser family accepts. The picture is always
+// copied - no video decoder is opened and no frame is encoded. The sound is field 4: -1 for the audio the file already
+// holds, 0..kMaxAudioTracks-1 for one track by its audio-stream ordinal, or -2 for a mix of every track on the CPU.
+// agent_segment_audio.h owns that half: a track a browser decodes out of MP4 (AAC, Opus, FLAC) is copied, ALAC and PCM are
+// decoded and encoded to AAC, and a mix is summed with libswresample and encoded to AAC. A copied track therefore costs
+// a re-mux on every machine; an encoded one, a decode and an encode of one audio track.
 //
 // Bounds (the refusals their own sentences name):
+//   - the audio selection is -1, -2, or an ordinal from 0 to kMaxAudioTracks-1 (the wire's own bound, which is also what
+//     probe_media reports); a file with no audio answers a picture-only segment when the selection is -1, and its own
+//     sentence when a track or a mix was named;
 //   - start >= 0, end > start, and the whole range may not span more than count * kMaxSegmentSpanMs, so no request can
 //     ask one slice for an hour of media;
 //   - 1 <= count <= kMaxSegmentCount, and 0 <= index <= count;
