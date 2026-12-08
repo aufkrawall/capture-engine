@@ -58,9 +58,13 @@ AgentSession::Spawn WebUiController::MakeAgentSpawn() const {
     agent::AgentHostOptions host;
     host.log = options_.log;
     const AgentSession::RootsProbe roots = MakeRootsProbe();
-    return [host, roots](std::string& error) -> std::unique_ptr<agent::AgentLink> {
+    const ce_runtime_t* runtime = options_.runtime;
+    return [host, roots, runtime](std::string& error) -> std::unique_ptr<agent::AgentLink> {
         agent::AgentHostOptions options = host;
         options.roots = roots();
+        // The settings file is read-only to the agent; the runtime's path for it does not change within a session.
+        options.files =
+            ResolveAgentFiles([runtime](AgentResolvedPaths& out) { return ReadResolvedPaths(runtime, out); });
         auto instance = std::make_unique<agent::AgentHost>(options);
         if (!instance->Start(error))
             return nullptr;

@@ -50,6 +50,11 @@ struct AgentResolvedPaths {
 // why it is in the test compile set (FRONTEND_TEST_SOURCES) and webui_controller.cpp is not.
 using AgentPathSource = std::function<bool(AgentResolvedPaths& out)>;
 
+// The single files the agent may read (AgentHostOptions::files): the settings file the runtime resolves, so the page's
+// read-only settings viewer reads it as the desktop user without its folder becoming a root. Empty when the runtime
+// answers nothing or names no file.
+std::vector<std::string> ResolveAgentFiles(const AgentPathSource& source);
+
 // The roots the agent may act on (llm-wiki/webui.md, "When the tray starts it"; plan section 8, "Path confinement"),
 // which are the whole of what it may touch. Four rules, each with the failure it prevents:
 //   - a folder the settings left empty is dropped. The runtime means its own default by "", and a root of "" confines

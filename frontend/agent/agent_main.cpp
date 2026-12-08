@@ -107,6 +107,8 @@ struct AgentArguments {
     // ce_settings_get_resolved_paths and this process has none, so they travel with the launch line and the agent
     // confines every path it is given to them.
     std::vector<std::string> roots;
+    // Single files admitted for reading only, one per --file= (the settings file, AgentRoots::AddFile).
+    std::vector<std::string> files;
     bool complete = false;
 };
 
@@ -129,7 +131,7 @@ bool ParsePid(std::wstring_view text, uint32_t& pid) {
     return true;
 }
 
-// --pipe=<name> --nonce=<hex> --parent=<pid> --root=<folder>, with --ce-webui-agent ignored. Anything else is
+// --pipe=<name> --nonce=<hex> --parent=<pid> --root=<folder> --file=<file>, with --ce-webui-agent ignored. Anything else is
 // ignored rather than refused: the tray owns this command line, and a future token must not make an older build fail
 // to start. A root that cannot be resolved is skipped by the caller, which refuses every path under it rather than
 // admitting the folder it happens to find there.
@@ -152,6 +154,8 @@ bool ReadAgentArguments(AgentArguments& arguments) {
             parsed = ParsePid(token.substr(9), arguments.parent);
         } else if (StartsWith(token, L"--root=")) {
             arguments.roots.push_back(ToNarrow(std::wstring(token.substr(7))));
+        } else if (StartsWith(token, L"--file=")) {
+            arguments.files.push_back(ToNarrow(std::wstring(token.substr(7))));
         }
     }
     LocalFree(argv);
@@ -352,6 +356,10 @@ int RunWebUiAgent() {
     AddAgentRoots(arguments.roots, roots, refused_roots);
     for (const AgentRootArgument& refused : refused_roots)
         DebuggerLog(1, "ignoring the root " + refused.text + ": " + AgentPathRefusalName(refused.refusal));
+    std::vector<AgentRootArgument> refused_files;
+    AddAgentFiles(arguments.files, roots, refused_files);
+    for (const AgentRootArgument& refused : refused_files)
+        DebuggerLog(1, "ignoring the file " + refused.text + ": " + AgentPathRefusalName(refused.refusal));
     if (roots.empty())
         DebuggerLog(1, "no --root was admitted: every path the page asks for will be refused");
 

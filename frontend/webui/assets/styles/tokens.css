@@ -14,6 +14,7 @@
         "Helvetica Neue", Arial, sans-serif;
     /* Telemetry reads as a column of digits; the stack is shared, the intent is not. */
     --font-numeric: var(--font-sans);
+    --font-mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
     --text-meta: 12px;
     --text-body: 13px;
     --text-body-large: 14px;

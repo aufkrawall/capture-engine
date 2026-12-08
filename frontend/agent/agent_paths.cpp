@@ -227,7 +227,10 @@ AgentPathAnswer AdmitAbsolute(const AgentRoots& roots, const std::wstring& absol
     answer.refusal = CanonicalExisting(absolute, kind, answer);
     if (answer.refusal != AgentPathRefusal::None)
         return answer;
-    if (!roots.Contains(answer.canonical)) {
+    // A file admitted on its own (the settings file) is readable and nothing more: only a File-kind open, which asks
+    // for read access, may land on it.
+    const bool admitted_file = kind == AgentPathKind::File && roots.ContainsFile(answer.canonical);
+    if (!roots.Contains(answer.canonical) && !admitted_file) {
         // The canonical path is dropped with the handle: an answer that was not admitted must not carry text an
         // operation could still use by mistake.
         answer.refusal = AgentPathRefusal::OutsideRoots;
@@ -396,6 +399,31 @@ bool AgentRoots::Add(std::wstring_view folder, AgentPathRefusal& refusal) {
     return true;
 }
 
+bool AgentRoots::AddFile(std::wstring_view file, AgentPathRefusal& refusal) {
+    refusal = AgentPathRefusal::None;
+    std::wstring text;
+    refusal = NormalizeWirePath(file, text);
+    if (refusal != AgentPathRefusal::None)
+        return false;
+    AgentPathAnswer answer;
+    refusal = CanonicalExisting(text, AgentPathKind::File, answer);
+    if (refusal != AgentPathRefusal::None)
+        return false;
+    if (std::find(files_.begin(), files_.end(), answer.canonical) == files_.end())
+        files_.push_back(answer.canonical);
+    return true;
+}
+
+bool AgentRoots::ContainsFile(const std::wstring_view canonical) const {
+    for (const std::wstring& file : files_) {
+        if (canonical.size() == file.size() &&
+            CompareStringOrdinal(canonical.data(), static_cast<int>(canonical.size()), file.data(),
+                                 static_cast<int>(file.size()), TRUE) == CSTR_EQUAL)
+            return true;
+    }
+    return false;
+}
+
 bool AgentRoots::Contains(const std::wstring_view canonical) const {
     for (const std::wstring& root : roots_) {
         if (canonical.size() < root.size())
@@ -430,6 +458,17 @@ void AddAgentRoots(const std::vector<std::string>& arguments, AgentRoots& roots,
         // Add() sets `refusal` itself, so the initial Empty is what a value that is not even UTF-8 reports; there is no
         // folder text to name a better rule by.
         if (Utf8ToWide(argument, folder) && roots.Add(folder, refusal))
+            continue;
+        refused.push_back({argument, refusal});
+    }
+}
+
+void AddAgentFiles(const std::vector<std::string>& arguments, AgentRoots& roots,
+                   std::vector<AgentRootArgument>& refused) {
+    for (const std::string& argument : arguments) {
+        std::wstring file;
+        AgentPathRefusal refusal = AgentPathRefusal::Empty;
+        if (Utf8ToWide(argument, file) && roots.AddFile(file, refusal))
             continue;
         refused.push_back({argument, refusal});
     }

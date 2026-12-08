@@ -39,7 +39,8 @@ static_assert(kWidgetCount == 10, "the editor implements ten widgets");
 // ordered load list. The Unreal Engine 5 ladder needs no source of its own: it is the "ladder" widget, one row
 // rendered as an ordered list of the levels the schema accepts.
 constexpr const char* kShellPageSources[] = {"prefs",           "file",           "backup",
-                                             "overlay_preview", "camera_preview", "replay_estimator"};
+                                             "overlay_preview", "camera_preview", "replay_estimator",
+                                             "settings_text",   "session_logs",   "redacted_summary"};
 constexpr const char* kRowPageSources[] = {"dlss_matrix", "third_party_list", "audio_routing"};
 constexpr size_t kShellPageSourceCount = sizeof(kShellPageSources) / sizeof(kShellPageSources[0]);
 constexpr size_t kRowPageSourceCount = sizeof(kRowPageSources) / sizeof(kRowPageSources[0]);

@@ -454,6 +454,31 @@ TEST_F(SettingsLayoutTest, TheSourcesTabOpensWithTheAudioRoutingMatrix) {
     }
 }
 
+// The Backup and logs tab carries the plan's read-only half (section 10: the raw settings file, the logs and the redacted
+// diagnostic summary) as three cards the page builds, none of them naming a key.
+TEST_F(SettingsLayoutTest, TheBackupTabCarriesTheReadOnlyDiagnostics) {
+    const LayoutTab* backup = nullptr;
+    for (const LayoutPage& page : layout_.pages()) {
+        for (const LayoutTab& tab : page.tabs) {
+            if (page.id == "settings" && tab.id == "backup")
+                backup = &tab;
+        }
+    }
+    ASSERT_NE(nullptr, backup) << "the Settings page has no Backup and logs tab";
+    for (const char* source : {"settings_text", "session_logs", "redacted_summary"}) {
+        const LayoutCard* found = nullptr;
+        for (const LayoutCard& card : backup->cards) {
+            if (card.source == source)
+                found = &card;
+        }
+        ASSERT_NE(nullptr, found) << source;
+        EXPECT_FALSE(found->title.empty()) << source;
+        EXPECT_TRUE(found->rows.empty()) << source << " names no keys";
+        EXPECT_TRUE(ce::frontend::webui::IsPageSource(source)) << source;
+        EXPECT_FALSE(PageSourceNamesRows(source)) << source;
+    }
+}
+
 // Every key the schema publishes is placed exactly once, or listed as hidden with a reason. A section family
 // ("Profile.*", "SystemAudio.*") names a set the loader expands, not a key: its base section carries the rows, and
 // the layout may not name a numbered instance at all (a key with two dots is refused by the loader).

@@ -3,7 +3,8 @@
 */
 
 /* The settings pages' tools around the rows (styles/settings.css holds the rows themselves): the apply bar and its
-   review popover, the command palette's additions, the cards the shell fills in, and the backup card. Loaded right
+   review popover, the command palette's additions, the cards the shell fills in, the backup card, the Audio page's
+   routing matrix and the Backup and logs tab's read-only views. Loaded right
    after styles/settings.css, so the cascade is the one the two halves had as one file. */
 
 /* The apply bar: sticky by being its own row of the shell grid, so it is never scrolled away. */
@@ -406,4 +407,35 @@
     margin: 0;
     font-size: var(--text-body);
     font-weight: var(--weight-semibold);
+}
+
+/* The Backup and logs tab's read-only views: the settings file, a log's end and the diagnostic summary, as text a
+   person can select and scroll, never wider than the card. */
+.diagnostics {
+    display: grid;
+    gap: var(--space-3);
+}
+
+.diagnostics__pickers {
+    flex-wrap: wrap;
+}
+
+.diagnostics__text {
+    max-height: 420px;
+    margin: 0;
+    padding: var(--space-3);
+    overflow: auto;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--elevated);
+    font-family: var(--font-mono);
+    font-size: var(--text-meta);
+    line-height: var(--leading-tight);
+    white-space: pre;
+}
+
+.diagnostics__reveal {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
 }

@@ -115,3 +115,55 @@ function main() {
 
 main();
 """
+
+
+# The settings-file viewer's mask (js/diagnostics.js `maskSecrets`), run rather than read: a value the schema flags secret
+# is masked in its own section and in a profile's override of it, comments and other values stay as they are, "Show
+# secret values" shows the file as it stands, and without a schema every value is masked.
+DIAGNOSTICS_HARNESS = r"""
+const fs = require('node:fs');
+const vm = require('node:vm');
+const path = require('node:path');
+
+const ASSETS = EMPTY;
+
+function equal(actual, expected, what) {
+    if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+        throw new Error(what + ': expected ' + JSON.stringify(expected) + ', got ' + JSON.stringify(actual));
+    }
+}
+
+function load(schemaLoaded) {
+    const sandbox = { console: console, window: null };
+    sandbox.window = sandbox;
+    const context = vm.createContext(sandbox);
+    context.ce = {
+        dom: {},
+        cards: { register: function () {} },
+        store: {
+            schemaLoaded: function () { return schemaLoaded; },
+            flags: function (address) {
+                const name = address.toLowerCase();
+                return name === 'streaming.stream_key' || name.endsWith('.streaming.stream_key') ? ['secret'] : [];
+            }
+        }
+    };
+    vm.runInContext(fs.readFileSync(path.join(ASSETS, 'js', 'diagnostics.js'), 'utf8'), context,
+                    { filename: 'diagnostics.js' });
+    return context.ce.diagnostics;
+}
+
+const FILE = '; stream_key=comment\r\n[Streaming]\r\nstream_key=live_abc\r\nserver=rtmp://x\r\n' +
+             '[Profile.Game]\r\nStreaming.stream_key=other\r\nVideo.fps=60\r\n';
+const known = load(true);
+const masked = known.maskSecrets(FILE, false);
+equal(masked.indexOf('live_abc'), -1, 'the secret is masked');
+equal(masked.indexOf('other'), -1, 'and a profile override of it');
+equal(masked.indexOf('server=rtmp://x') >= 0, true, 'an ordinary value is shown');
+equal(masked.indexOf('; stream_key=comment') >= 0, true, 'a comment is left as written');
+equal(masked.split('\n').length, FILE.split('\n').length, 'every line is kept');
+equal(known.maskSecrets(FILE, true), FILE, 'Show secret values shows the file as it stands');
+const blind = load(false).maskSecrets(FILE, false);
+equal(blind.indexOf('rtmp://x'), -1, 'without a schema every value is masked');
+console.log('all checks passed');
+"""

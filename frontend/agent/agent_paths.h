@@ -146,14 +146,21 @@ public:
     // later junction puts at that spelling, and the folder the settings name does not exist yet anyway, so there is
     // nothing there to read.
     bool Add(std::wstring_view folder, AgentPathRefusal& refusal);
-    bool empty() const { return roots_.empty(); }
+    // Admits one existing, non-reparse file for reading only - the settings file, whose folder is deliberately not a
+    // root (it may be the install folder, where a rename or a recycle has no business). A file admitted here is
+    // readable through a File-kind admission and through nothing else.
+    bool AddFile(std::wstring_view file, AgentPathRefusal& refusal);
+    bool empty() const { return roots_.empty() && files_.empty(); }
     size_t size() const { return roots_.size(); }
     const std::vector<std::wstring>& list() const { return roots_; }
     // True when `canonical` is a root itself or lies below one, ignoring case on a separator boundary.
     bool Contains(const std::wstring_view canonical) const;
+    // True when `canonical` is exactly one of the files AddFile admitted, ignoring case.
+    bool ContainsFile(const std::wstring_view canonical) const;
 
 private:
     std::vector<std::wstring> roots_;
+    std::vector<std::wstring> files_;
 };
 
 // The rules that need no file system, applied to one wire path: it must be drive-absolute, must not be UNC or a
@@ -174,6 +181,9 @@ struct AgentRootArgument {
 // request under a dropped folder is then refused with a sentence instead of being served against a spelling nobody
 // resolved. This is a function of its own so the handoff from the tray's settings to the agent's roots is tested.
 void AddAgentRoots(const std::vector<std::string>& arguments, AgentRoots& roots,
+                   std::vector<AgentRootArgument>& refused);
+// The same for every --file= value: each becomes one read-only admitted file (AgentRoots::AddFile).
+void AddAgentFiles(const std::vector<std::string>& arguments, AgentRoots& roots,
                    std::vector<AgentRootArgument>& refused);
 
 // Resolves `wire` and admits it only when the kernel's final path is inside one of `roots`. `kind` narrows what the

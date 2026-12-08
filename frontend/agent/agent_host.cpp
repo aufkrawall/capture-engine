@@ -218,6 +218,8 @@ bool AgentHost::StartLocked(std::string& error) {
     // closing quote and arrive as "D:" plus a stray quote, which the agent then drops.
     for (const std::string& root : options_.roots)
         command_line += L" --root=" + QuoteAgentLaunchArgument(ToWide(root));
+    for (const std::string& file : options_.files)
+        command_line += L" --file=" + QuoteAgentLaunchArgument(ToWide(file));
     if (!SpawnAgent(command_line, error) || !ConnectAndAdmit(error)) {
         Log(2, error);
         TeardownLocked();

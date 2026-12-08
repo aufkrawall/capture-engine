@@ -123,6 +123,8 @@ struct AgentHostOptions {
     // confines every path it is given to exactly these. Empty means the agent admits no path at all and says so for
     // every request, which is the honest answer for a tray with no settings store.
     std::vector<std::string> roots;
+    // Single files the agent may read and do nothing else with (--file=): the settings file, whose folder is not a root.
+    std::vector<std::string> files;
     int64_t call_timeout_ms = 5000;
     int64_t connect_timeout_ms = 5000;
     int64_t exit_wait_ms = 2000;

@@ -16,6 +16,7 @@
 
 #include "frontend/webui/webui_asset_bundle.h"
 #include "frontend/webui/webui_benchmarks_routes.h"
+#include "frontend/webui/webui_diagnostics_routes.h"
 #include "frontend/webui/webui_camera_routes.h"
 #include "frontend/webui/webui_games_routes.h"
 #include "frontend/webui/webui_hotkey_routes.h"
@@ -92,6 +93,9 @@ private:
     // The two /api/v1/benchmarks serve paths (webui_benchmarks_api.h): the reports the settings' benchmarks folder holds,
     // and one report's bytes.
     WebUiBenchmarksRoutes benchmarks_;
+    // The five /api/v1/diagnostics addresses (webui_diagnostics_api.h): the settings file, the session logs and the
+    // redacted summary of the Settings page's Backup and logs tab.
+    WebUiDiagnosticsRoutes diagnostics_;
     // The one /api/v1/library/thumbnail route (webui_thumbnail_api.h): the picture a Library tile shows, served out of
     // the desktop-user agent's cache after the agent built it.
     WebUiThumbnailRoutes thumbnail_;

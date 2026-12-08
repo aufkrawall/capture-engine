@@ -47,6 +47,15 @@ std::vector<std::string> ResolveAgentRoots(const AgentPathSource& source) {
     return roots;
 }
 
+std::vector<std::string> ResolveAgentFiles(const AgentPathSource& source) {
+    std::vector<std::string> files;
+    AgentResolvedPaths paths;
+    if (!source || !source(paths) || paths.config_path.empty())
+        return files;
+    files.push_back(paths.config_path);
+    return files;
+}
+
 class AgentSession::Front final : public agent::AgentLink {
 public:
     explicit Front(AgentSession& session) : session_(session) {}

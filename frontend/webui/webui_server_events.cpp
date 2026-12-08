@@ -23,6 +23,7 @@ bool HasRoutePrefix(std::string_view path, std::string_view prefix) {
 bool WebUiServer::IsBlockingRoute(std::string_view relative_path) {
     return HasRoutePrefix(relative_path, "/api/v1/games") || HasRoutePrefix(relative_path, "/api/v1/library") ||
            HasRoutePrefix(relative_path, "/api/v1/benchmarks") ||
+           HasRoutePrefix(relative_path, "/api/v1/diagnostics") ||
            relative_path == "/api/v1/overlay/preview" || relative_path == "/api/v1/camera/preview" ||
            relative_path == "/api/v1/commands/target/launch" || relative_path == "/api/v1/settings/pick_folder" ||
            relative_path == "/api/v1/devices";

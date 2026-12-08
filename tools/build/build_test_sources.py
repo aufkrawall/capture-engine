@@ -139,6 +139,11 @@ FRONTEND_TEST_SOURCES = (
     # The confined read of a file the agent wrote into its cache (symlink, hard link and size proof), shared by the
     # thumbnail and the segment routes; driven through both routes' rows over files under %TEMP%.
     "frontend/webui/webui_agent_cache_file.cpp",
+    # The two agent reads the Settings page's diagnostics use (a folder's entries, a file's tail) and those routes with
+    # their redacted summary, over a fake AgentLink and injected identity.
+    "frontend/webui/webui_agent_reads.cpp",
+    "frontend/webui/webui_diagnostics_routes.cpp",
+    "frontend/webui/webui_diagnostics_summary.cpp",
     "frontend/webui/webui_asset_bundle.cpp",
     "frontend/webui/webui_auth.cpp",
     "frontend/webui/webui_auth_random.cpp",

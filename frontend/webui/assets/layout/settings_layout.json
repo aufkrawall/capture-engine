@@ -2970,6 +2970,24 @@
               "rows": []
             },
             {
+              "id": "settings-text",
+              "title": "Settings file contents",
+              "source": "settings_text",
+              "rows": []
+            },
+            {
+              "id": "session-logs",
+              "title": "Session logs",
+              "source": "session_logs",
+              "rows": []
+            },
+            {
+              "id": "diagnostic-summary",
+              "title": "Diagnostic summary",
+              "source": "redacted_summary",
+              "rows": []
+            },
+            {
               "id": "logs",
               "title": "Logs",
               "rows": [

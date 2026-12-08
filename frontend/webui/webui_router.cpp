@@ -59,7 +59,7 @@ WebUiRouter::WebUiRouter(RuntimeFacade& runtime, const AssetBundle& assets, Pref
     : runtime_(runtime), assets_(assets), preferences_(preferences), settings_(runtime, log), overlay_(runtime),
       camera_(runtime), hotkey_(runtime), games_(runtime, log),
       media_(runtime, std::move(segment_cache_root), log),
-      benchmarks_(runtime), thumbnail_(runtime), library_(runtime) {}
+      benchmarks_(runtime), diagnostics_(runtime), thumbnail_(runtime), library_(runtime) {}
 
 std::string WebUiRouter::BuildStatusJson(int64_t now_ms, std::optional<uint64_t>* settings_revision) const {
     (void)now_ms;
@@ -374,6 +374,8 @@ RouteOutcome WebUiRouter::HandleApi(const HttpRequest& request, std::string_view
     if (media_.Handle(request, path, out))
         return RouteOutcome::Handled;
     if (benchmarks_.Handle(request, path, out))
+        return RouteOutcome::Handled;
+    if (diagnostics_.Handle(request, path, context, out))
         return RouteOutcome::Handled;
     if (thumbnail_.Handle(request, path, out))
         return RouteOutcome::Handled;
