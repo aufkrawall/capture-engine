@@ -7,8 +7,10 @@
 
 #include <windows.h>
 
+#include "frontend/agent/agent_cache_folder.h"
 #include "frontend/agent/agent_link.h"
 #include "frontend/agent/discovery_sources.h"
+#include "frontend/webui/webui_agent_cache_file.h"
 #include "frontend/webui/webui_router.h"
 
 #include <memory>
@@ -252,27 +254,6 @@ bool ReadSegmentAnswer(const agent::AgentFrame& reply, SegmentAnswer& out) {
     return true;
 }
 
-// One segment's bytes, read from the file the agent wrote. The length is checked against what the reply promised and
-// against this route's own bound before a single byte is read into the answer.
-bool ReadSegmentFile(const std::string& path, uint64_t promised, std::string& out) {
-    if (path.empty() || promised > kMaxSegmentBytes)
-        return false;
-    const std::wstring wide = agent::WideFromUtf8(path);
-    if (wide.empty())
-        return false;
-    FileHandle file =
-        Adopt(CreateFileW(wide.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
-                          OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
-    if (!file)
-        return false;
-    uint64_t size = 0;
-    if (!SizeOf(file.get(), size) || size != promised)
-        return false;
-    if (size == 0)
-        return false;  // an empty segment is nothing for a page to append, and not what the op promises
-    return ReadAt(file.get(), 0, size, out) == size;
-}
-
 // The refusal a request's own parameters earn: one code and one sentence, so a page that computes its query wrongly
 // reads what it got wrong rather than an empty player.
 struct SegmentRequest {
@@ -355,7 +336,23 @@ bool ReadSegmentRequest(const std::vector<std::pair<std::string, std::string>>& 
 
 }  // namespace
 
-WebUiMediaRoutes::WebUiMediaRoutes(RuntimeFacade& runtime) : runtime_(runtime) {}
+WebUiMediaRoutes::WebUiMediaRoutes(RuntimeFacade& runtime, std::wstring segment_cache_root, LogSink log)
+    : runtime_(runtime),
+      segment_cache_root_(segment_cache_root.empty() ? agent::DefaultSegmentCacheRoot() : std::move(segment_cache_root)),
+      log_(std::move(log)) {}
+
+void WebUiMediaRoutes::LogSegmentRead(AgentCacheRead read) {
+    if (!log_)
+        return;
+    const char* reason = AgentCacheReadName(read);
+    const int64_t now = static_cast<int64_t>(GetTickCount64());
+    const ::ce::frontend::ChangeGate::Verdict verdict = read_gate_.Observe(reason, reason, now);
+    if (!verdict)
+        return;
+    // A file outside the cache is the one answer an honest agent never gives, so it is the one logged as an error.
+    log_(read == AgentCacheRead::Outside ? 2 : 1, std::string("[WebUI.Media] segment read refused: ") + reason +
+                                                      ::ce::frontend::SuppressedNote(verdict.suppressed));
+}
 
 bool WebUiMediaRoutes::Handle(const HttpRequest& request, std::string_view path, HttpResponse& out) {
     if (!path.empty() && path.front() == '/')
@@ -514,8 +511,14 @@ void WebUiMediaRoutes::HandleSegment(const HttpRequest& request, HttpResponse& o
         WriteAgentFailure(out, 502, kSegmentUnreadableCode, "The agent answered a frame this build cannot read.");
         return;
     }
+    // The file is read with this process's token, which may be an administrator's: the path the agent answered is
+    // proven to be a single-link file inside this process's own segment cache before a byte of it is read
+    // (webui_agent_cache_file.h), so neither a reply nor a link planted in the user-writable cache can name another file.
     std::string body;
-    if (!ReadSegmentFile(answer.file, answer.bytes, body)) {
+    const AgentCacheRead read =
+        ReadAgentCacheFile(agent::WideFromUtf8(answer.file), segment_cache_root_, answer.bytes, kMaxSegmentBytes, body);
+    if (read != AgentCacheRead::Ok) {
+        LogSegmentRead(read);
         WriteAgentFailure(out, 502, kSegmentFailedCode, "The segment the agent wrote could not be read back.");
         return;
     }

@@ -101,6 +101,15 @@ Changes since [v0.1.7162](https://github.com/aufkrawall/capture-engine/releases/
 
 - **A handled assertion was reported as a crash:** a game that raises its own assertion (`0xC0000420`, the `int 2Ch` assertion status) was treated as always fatal, so Capture Engine wrote a full crash dump the moment it saw one, while the game was using the assertion as ordinary control flow. Heroes of the Storm did exactly that 339 times in one session: the first raise cost a 189 ms full-process stall and spent the process’s only dump, so a genuine crash later in that session could not have been dumped at all, and every later raise still wrote two lines of `crash.log` about a dump it was never going to write. An assertion now takes the same recorded-fault path as a handled breakpoint — recorded without any I/O, and dumped only if it actually escapes or ends the process — so a handled assertion storm costs neither a stall, the dump budget, nor the log a real crash needs.
 
+### Security
+
+- **The Library's player can no longer be used to read files outside its own cache:** when CaptureEngine runs elevated,
+  the server read back each piece of a Matroska recording from the path the desktop-user agent answered, as the
+  administrator and without checking where that path led. It now opens the piece only after proving - from the kernel's
+  own name for the opened file - that it is a single-link file inside the segment cache of your own account, exactly as
+  thumbnails already were; a symbolic link, a junction or a hard link planted in that folder, or an agent naming any other
+  file, is refused and logged once as `[WebUI.Media] segment read refused: outside_cache`.
+
 ## v0.1.7162
 
 Changes since [v0.1.7161](https://github.com/aufkrawall/capture-engine/releases/tag/v0.1.7161).

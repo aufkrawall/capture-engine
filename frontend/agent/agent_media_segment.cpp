@@ -3,6 +3,7 @@
 // The media_segment body of the desktop-user agent (see agent_media_segment.h for what it owes and why).
 #include "frontend/agent/agent_media_segment.h"
 #include "frontend/agent/agent_segment_audio.h"
+#include "frontend/agent/agent_cache_folder.h"
 
 #include <windows.h>
 
@@ -29,7 +30,6 @@ extern "C" {
 namespace ce::frontend::agent {
 namespace {
 
-constexpr std::wstring_view kCacheLeaf = L"CaptureEngine\\webui_cache\\segments";
 // One sweep deletes at most this many expired files, so the first segment after a long pause is not a directory walk
 // of everything the cache ever held.
 constexpr size_t kMaxSweptFiles = 256;
@@ -539,13 +539,11 @@ const std::wstring& AgentMediaSegment::CacheDir() {
         cache_dir_ = options_.cache_dir;
     } else {
         // The product's own folder, read once: %LOCALAPPDATA% is the person's own per-user tree, which is where a cache
-        // that outlives one recording belongs (the plan's thumbnail cache takes the same path).
-        std::wstring base(MAX_PATH, L'\0');
-        const DWORD length = GetEnvironmentVariableW(L"LOCALAPPDATA", base.data(), static_cast<DWORD>(base.size()));
-        if (length == 0 || length >= base.size())
+        // that outlives one recording belongs. The name is agent_cache_folder.h's, because the tray proves every segment
+        // it reads back lies inside the folder that same function names for it.
+        cache_dir_ = DefaultSegmentCacheRoot();
+        if (cache_dir_.empty())
             return cache_dir_;
-        base.resize(length);
-        cache_dir_ = base + L"\\" + std::wstring(kCacheLeaf);
     }
     // The folder and its parents, inwards out: %LOCALAPPDATA%\CaptureEngine may already exist (the thumbnail cache
     // shares it) and the two folders under it are this body's own. Creating them here is what makes the answer "the

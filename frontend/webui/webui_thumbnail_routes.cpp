@@ -18,6 +18,7 @@
 #include "frontend/agent/agent_protocol.h"
 #include "frontend/agent/agent_thumbnail.h"
 #include "frontend/agent/agent_thumbnail_cache.h"
+#include "frontend/webui/webui_agent_cache_file.h"
 #include "frontend/webui/webui_router.h"
 #include "frontend/webui/webui_thumbnail_api.h"
 
@@ -107,101 +108,31 @@ bool ReadPicture(const AgentFrame& reply, Picture& out) {
     return true;
 }
 
-// True for a path this process may open: a drive letter, a colon, a separator, no colon after the drive (a
-// `name:stream` is an alternate data stream, not the file the reply named) and no component Win32 resolves to a
-// device (a folder does not make `COM1` a file). Everything else - a device namespace, a named pipe, a UNC share -
-// is a name the kernel would wait on or answer for rather than a file this process wrote. The cache folder only
-// ever holds such a path, so nothing real is refused, and the rules the agent applies to a path a page sends are
-// the rules this route applies to one the agent sends back.
-bool IsOpenablePath(const std::wstring& path) {
-    if (path.size() < 3 || path[1] != L':' || (path[2] != L'\\' && path[2] != L'/'))
-        return false;
-    const bool letter = (path[0] >= L'A' && path[0] <= L'Z') || (path[0] >= L'a' && path[0] <= L'z');
-    if (!letter || path.find(L':', 2) != std::wstring::npos)
-        return false;
-    size_t start = 3;
-    while (start <= path.size()) {
-        size_t end = path.find_first_of(L"\\/", start);
-        if (end == std::wstring::npos)
-            end = path.size();
-        if (end > start &&
-            ce::frontend::agent::IsReservedDeviceComponent(std::wstring_view(path).substr(start, end - start)))
-            return false;
-        if (end == path.size())
-            break;
-        start = end + 1;
-    }
-    return true;
-}
-
-// The path the agent named, proven to be a file inside this process's cache folder, and its bytes.
+// The path the agent named, proven to be a file inside this process's cache folder, and its bytes. The proof is
+// webui_agent_cache_file.h's, shared with the segment route so both read back what the agent wrote under one rule.
 bool ReadCachedPicture(const Picture& picture, const std::wstring& cache_root, std::string& bytes, HttpResponse& out) {
-    if (!IsOpenablePath(picture.path)) {
-        WebUiRouter::WriteError(out, 502, thumbnail_api::kAgentFailedCode,
-                                "The picture the agent built could not be read by this process.");
-        return false;
-    }
-    const HANDLE file =
-        CreateFileW(picture.path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
-                    OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
-    if (file == INVALID_HANDLE_VALUE) {
-        WebUiRouter::WriteError(out, 502, thumbnail_api::kAgentFailedCode,
-                                "The picture the agent built could not be read by this process.");
-        return false;
-    }
-    // The kernel's own answer for the handle, not the spelling that was handed over: a link planted in the cache folder
-    // would otherwise let a reply name any file at all, and the check below is what makes the answer a file this
-    // process wrote rather than one somebody pointed at it.
-    std::wstring resolved(32768, L'\0');
-    const DWORD length = GetFinalPathNameByHandleW(file, resolved.data(), static_cast<DWORD>(resolved.size()),
-                                                   FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
-    resolved.resize(length > 0 && length < resolved.size() ? length : 0);
-    BY_HANDLE_FILE_INFORMATION info = {};
-    const bool measured = GetFileInformationByHandle(file, &info) != FALSE;
-    const uint64_t size = measured ? (static_cast<uint64_t>(info.nFileSizeHigh) << 32) | info.nFileSizeLow : 0;
-    // "\\?\" is how the kernel spells a volume-qualified path; the admission's own comparison is written for the plain
-    // spelling, so the prefix is cut here rather than made part of that rule.
-    if (resolved.rfind(L"\\\\?\\", 0) == 0)
-        resolved.erase(0, 4);
-    AgentRoots roots;
-    AgentPathRefusal refusal = AgentPathRefusal::None;
-    if (!cache_root.empty())
-        (void)roots.Add(cache_root, refusal);
-    const bool inside = !resolved.empty() && roots.Contains(resolved);
-    const bool usable = inside && measured && (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0;
-    if (!usable) {
-        CloseHandle(file);
-        WebUiRouter::WriteError(out, 502, thumbnail_api::kAgentFailedCode,
-                                "The agent answered a picture outside this session's thumbnail cache.");
-        return false;
-    }
-    if (size != picture.bytes || size == 0 || size > thumbnail_api::kMaxPictureBytes) {
-        // The agent's own count is checked against the file: a reply that disagrees with what was written is one this
-        // build cannot serve, and a route that trusted the number would size a buffer from the wire.
-        CloseHandle(file);
-        WebUiRouter::WriteError(out, 502, thumbnail_api::kAgentFailedCode,
-                                "The agent answered a picture whose size does not match the file it wrote.");
-        return false;
-    }
-    bytes.assign(static_cast<size_t>(size), '\0');
-    size_t read = 0;
-    bool ok = true;
-    while (read < bytes.size()) {
-        DWORD received = 0;
-        if (!::ReadFile(file, bytes.data() + read, static_cast<DWORD>(bytes.size() - read), &received, nullptr) ||
-            received == 0) {
-            ok = false;
+    const AgentCacheRead read =
+        ReadAgentCacheFile(picture.path, cache_root, picture.bytes, thumbnail_api::kMaxPictureBytes, bytes);
+    switch (read) {
+        case AgentCacheRead::Ok:
+            return true;
+        case AgentCacheRead::Outside:
+            WebUiRouter::WriteError(out, 502, thumbnail_api::kAgentFailedCode,
+                                    "The agent answered a picture outside this session's thumbnail cache.");
+            return false;
+        case AgentCacheRead::SizeMismatch:
+            // The agent's own count is checked against the file: a reply that disagrees with what was written is one
+            // this build cannot serve, and a route that trusted the number would size a buffer from the wire.
+            WebUiRouter::WriteError(out, 502, thumbnail_api::kAgentFailedCode,
+                                    "The agent answered a picture whose size does not match the file it wrote.");
+            return false;
+        case AgentCacheRead::Unopenable:
+        case AgentCacheRead::ReadFailed:
             break;
-        }
-        read += received;
     }
-    CloseHandle(file);
-    if (!ok) {
-        WebUiRouter::WriteError(out, 502, thumbnail_api::kAgentFailedCode,
-                                "The picture the agent built could not be read by this process.");
-        return false;
-    }
-    return true;
+    WebUiRouter::WriteError(out, 502, thumbnail_api::kAgentFailedCode,
+                            "The picture the agent built could not be read by this process.");
+    return false;
 }
 
 }  // namespace

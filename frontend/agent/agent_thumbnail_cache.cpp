@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 aufkrawall
 #include "frontend/agent/agent_thumbnail_cache.h"
+#include "frontend/agent/agent_cache_folder.h"
 
 #include <windows.h>
 #include <objbase.h>
@@ -68,25 +69,7 @@ struct SweepEntry {
 }  // namespace
 
 std::wstring DefaultThumbnailCacheRoot() {
-    // The known folder is resolved for this process's own token, which is the whole point: the agent runs as the
-    // desktop user, so this is that person's LOCALAPPDATA and not the elevated tray's.
-    PWSTR local_app_data = nullptr;
-    std::wstring root;
-    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, KF_FLAG_DEFAULT, nullptr, &local_app_data)) &&
-        local_app_data != nullptr && local_app_data[0] != L'\0') {
-        root.assign(local_app_data);
-        CoTaskMemFree(local_app_data);
-    }
-    if (root.empty()) {
-        // A session whose known folders do not resolve still has the variable, and a cache is worth a second attempt.
-        wchar_t buffer[MAX_PATH] = {};
-        const DWORD length = GetEnvironmentVariableW(L"LOCALAPPDATA", buffer, MAX_PATH);
-        if (length > 0 && length < MAX_PATH)
-            root.assign(buffer, length);
-    }
-    if (root.empty())
-        return {};
-    return Join(Join(root, L"CaptureEngine"), Join(L"webui_cache", L"thumbs"));
+    return DefaultWebUiCacheFolder(L"thumbs");
 }
 
 ThumbnailCache::ThumbnailCache(ThumbnailCacheOptions options)

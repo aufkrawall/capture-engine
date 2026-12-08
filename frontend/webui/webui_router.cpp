@@ -57,7 +57,7 @@ void WebUiRouter::WriteError(HttpResponse& out, int status, std::string_view cod
 WebUiRouter::WebUiRouter(RuntimeFacade& runtime, const AssetBundle& assets, PreferencesStore& preferences,
                          WebUiGamesRoutes::LogSink log)
     : runtime_(runtime), assets_(assets), preferences_(preferences), settings_(runtime), overlay_(runtime),
-      camera_(runtime), hotkey_(runtime), games_(runtime, std::move(log)), media_(runtime),
+      camera_(runtime), hotkey_(runtime), games_(runtime, log), media_(runtime, {}, log),
       benchmarks_(runtime), thumbnail_(runtime), library_(runtime) {}
 
 std::string WebUiRouter::BuildStatusJson(int64_t now_ms, std::optional<uint64_t>* settings_revision) const {

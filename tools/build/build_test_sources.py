@@ -95,6 +95,8 @@ FRONTEND_TEST_SOURCES = (
     # links WIC and the shell, and the cache unit is a folder under the test's own temporary directory.
     "frontend/agent/agent_thumbnail.cpp",
     "frontend/agent/agent_thumbnail_cache.cpp",
+    # The web UI's cache folder names, shared by the agent that writes into them and the routes that read back.
+    "frontend/agent/agent_cache_folder.cpp",
     "frontend/agent/agent_thumbnail_image.cpp",
     "frontend/agent/agent_protocol.cpp",
     "frontend/agent/agent_server.cpp",
@@ -126,6 +128,9 @@ FRONTEND_TEST_SOURCES = (
     # session end (the idle timer) reaches the same teardown through the hook the rows below drive over the in-memory
     # transport (plan slice 1C item 3, "Start"/"Lifetime"/"Path confinement").
     "frontend/webui/webui_agent_session.cpp",
+    # The confined read of a file the agent wrote into its cache (symlink, hard link and size proof), shared by the
+    # thumbnail and the segment routes; driven through both routes' rows over files under %TEMP%.
+    "frontend/webui/webui_agent_cache_file.cpp",
     "frontend/webui/webui_asset_bundle.cpp",
     "frontend/webui/webui_auth.cpp",
     "frontend/webui/webui_auth_random.cpp",

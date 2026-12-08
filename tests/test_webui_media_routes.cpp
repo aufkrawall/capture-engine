@@ -19,6 +19,7 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <string>
 #include <string_view>
@@ -150,19 +151,27 @@ public:
 // A temporary folder per test, so nothing is written into the tree and two rows cannot read each other's file.
 class WebUiMediaRoutesTest : public ::testing::Test {
 protected:
-    void SetUp() override {
+    // The folder is named before the routes are built, because it is also the segment cache the route confines its
+    // reads to: every segment a row writes lies inside it, and a row that wants a file outside it uses outside_.
+    static std::filesystem::path TestFolder(const char* suffix) {
         const auto* info = ::testing::UnitTest::GetInstance()->current_test_info();
-        base_ = std::filesystem::temp_directory_path() /
-                ("webui_media_routes." + std::to_string(GetCurrentProcessId()) + "." + info->name());
+        return std::filesystem::temp_directory_path() / ("webui_media_routes." + std::to_string(GetCurrentProcessId()) +
+                                                         "." + info->name() + suffix);
+    }
+
+    void SetUp() override {
         std::error_code ignored;
         std::filesystem::remove_all(base_, ignored);
+        std::filesystem::remove_all(outside_, ignored);
         ASSERT_TRUE(std::filesystem::create_directories(base_));
+        ASSERT_TRUE(std::filesystem::create_directories(outside_));
         runtime.agent = &agent;
     }
 
     void TearDown() override {
         std::error_code ignored;
         std::filesystem::remove_all(base_, ignored);
+        std::filesystem::remove_all(outside_, ignored);
     }
 
     // A file with a recognizable pattern: byte N is N & 0xFF, so a range's answer says which bytes it carries.
@@ -212,10 +221,13 @@ protected:
         return Exchange(Request("GET", kMediaRoute, std::move(query), std::move(range)));
     }
 
-    std::filesystem::path base_;
+    std::filesystem::path base_ = TestFolder("");
+    std::filesystem::path outside_ = TestFolder(".outside");
     FakeRuntime runtime;
     MediaAgent agent;
-    WebUiMediaRoutes routes{runtime};
+    std::vector<std::pair<int32_t, std::string>> lines;
+    WebUiMediaRoutes routes{runtime, base_.wstring(),
+                            [this](int32_t level, const std::string& line) { lines.emplace_back(level, line); }};
 };
 
 std::string Query(const std::string& value) {
@@ -482,6 +494,57 @@ TEST_F(WebUiMediaRoutesTest, ASegmentFileThatDoesNotMatchTheReplyIsNotStreamed) 
     EXPECT_EQ(missing.status, 502) << "a file the agent did not leave behind is a failure, not an empty segment";
 }
 
+// The route reads a segment with its own token, which may be an administrator's, so the file the agent names must be
+// inside the segment cache this process computes: a reply naming any other file is refused and its bytes never reach
+// the answer. Revert: a route that opened the reply's path as it stands would answer 200 with the outside file.
+TEST_F(WebUiMediaRoutesTest, ASegmentOutsideTheCacheIsNeverRead) {
+    const std::filesystem::path secret = WriteFileBytes(outside_ / "secret.m4s", "top-secret");
+    agent.segment_file = Utf8(secret);
+    agent.segment_bytes = 10;
+    const HttpResponse response =
+        Exchange(Request("GET", kSegmentRoute, "path=D%3A%5Cclip.mp4&start=0&end=4000&index=1&count=1"));
+
+    EXPECT_EQ(response.status, 502);
+    EXPECT_EQ(TextOf(ParseBody(response), "error"), "segment_failed");
+    EXPECT_EQ(response.body.find("top-secret"), std::string::npos);
+    ASSERT_EQ(lines.size(), 1u);
+    EXPECT_EQ(lines.front().first, 2);
+    EXPECT_NE(lines.front().second.find("[WebUI.Media] segment read refused: outside_cache"), std::string::npos);
+    EXPECT_EQ(lines.front().second.find("secret"), std::string::npos) << "the line names the reason, never the path";
+
+    // The same answer again is the same event: the gate folds it rather than writing a line per request.
+    (void)Exchange(Request("GET", kSegmentRoute, "path=D%3A%5Cclip.mp4&start=0&end=4000&index=1&count=1"));
+    EXPECT_EQ(lines.size(), 1u);
+}
+
+// A link inside the cache folder is resolved before the check, so a junction planted there (which needs no privilege)
+// cannot make an outside file look like a cache entry, and neither can a hard link, whose final name is the planted
+// one: a cache entry is a file with exactly one link. Revert either half and its read answers 200.
+TEST_F(WebUiMediaRoutesTest, ALinkInsideTheCacheCannotNameAnOutsideFile) {
+    const std::filesystem::path secret = WriteFileBytes(outside_ / "secret.m4s", "top-secret");
+    const std::filesystem::path junction = base_ / "junction";
+    // mklink /J is the unprivileged way to make a directory junction, and the row needs a real one.
+    const std::wstring command = L"mklink /J \"" + junction.wstring() + L"\" \"" + outside_.wstring() +
+                                 L"\" >nul";
+    ASSERT_EQ(_wsystem(command.c_str()), 0);
+    ASSERT_TRUE(std::filesystem::exists(junction / "secret.m4s"));
+    agent.segment_file = Utf8(junction / "secret.m4s");
+    agent.segment_bytes = 10;
+    HttpResponse response =
+        Exchange(Request("GET", kSegmentRoute, "path=D%3A%5Cclip.mp4&start=0&end=4000&index=1&count=1"));
+    EXPECT_EQ(response.status, 502) << "a junction out of the cache";
+    EXPECT_EQ(response.body.find("top-secret"), std::string::npos);
+
+    const std::filesystem::path hard = base_ / "hard.m4s";
+    ASSERT_TRUE(CreateHardLinkW(hard.c_str(), secret.c_str(), nullptr) != FALSE);
+    agent.segment_file = Utf8(hard);
+    response = Exchange(Request("GET", kSegmentRoute, "path=D%3A%5Cclip.mp4&start=0&end=4000&index=1&count=1"));
+    EXPECT_EQ(response.status, 502) << "a hard link to an outside file";
+    EXPECT_EQ(response.body.find("top-secret"), std::string::npos);
+    std::error_code ignored;
+    std::filesystem::remove(junction, ignored);
+}
+
 // Every bound the request has is refused here, before the agent is asked: the page can then say which number it got
 // wrong instead of showing an empty player.
 TEST_F(WebUiMediaRoutesTest, ASegmentRequestOutsideItsBoundsIsRefused) {
@@ -565,8 +628,11 @@ TEST_F(WebUiMediaRoutesTest, TheRouterServesBothServePaths) {
     EXPECT_EQ(router.Handle(Request("GET", kSegmentRoute, "path=D%3A%5Cclip.mp4&start=0&end=4000&index=0&count=1"),
                             context, served),
               RouteOutcome::Handled);
-    EXPECT_EQ(served.status, 200);
-    EXPECT_EQ(served.body, "moof");
+    // The router builds the route over the account's real segment cache, and the row's file lies under %TEMP%: the
+    // segment route answering at all is the routing, and its refusal is the confinement holding for the default root.
+    EXPECT_EQ(served.status, 502);
+    EXPECT_EQ(TextOf(ParseBody(served), "error"), "segment_failed");
+    EXPECT_EQ(served.body.find("moof"), std::string::npos);
 
     HttpResponse unknown;
     EXPECT_EQ(router.Handle(Request("GET", "api/v1/library/nonsense"), context, unknown), RouteOutcome::Handled);
