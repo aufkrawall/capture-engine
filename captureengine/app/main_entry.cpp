@@ -2,12 +2,32 @@
 
 #include "frontend/app/frontend_main.h"
 #include "common/platform/path_utils.h"
+#include "common/platform/secure_dll_loading.h"
 #include "captureengine/elevation/startup_control.h"
 #include "role_host.h"
+
+#include <filesystem>
+#include <iterator>
 
 // Main entry point. Every helper launch (setup actions, workers, the sensors bridge, the dump helper and the --mode=
 // roles) goes through the shared role-host dispatcher; what is left is the app.
 int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine, int nCmdShow) {
+    // The FFmpeg runtime lives in the package's ffmpeg folder, and every FFmpeg import this executable makes is
+    // delay-loaded (tools/build/build_project.py) so that this registration can happen first: a delay-loaded import
+    // resolves against the process's search directories, and a subfolder is not one of them until it is added. It has
+    // to be here rather than beside one caller, because the roles that reach FFmpeg are different ones - the AVIF
+    // writer in the app, and the desktop-user agent's probe, segmenter and thumbnail scaler in the agent process.
+    {
+        wchar_t modulePath[MAX_PATH] = {};
+        const DWORD length = GetModuleFileNameW(nullptr, modulePath, static_cast<DWORD>(std::size(modulePath)));
+        if (length != 0) {
+            // Best effort by design: a role that never touches FFmpeg works without this, and one that does answers
+            // its own refusal when a load fails, which is a sentence a page can show.
+            (void)ce::security::EnsureSecureDllSearchDirectory(
+                std::filesystem::path(std::wstring(modulePath, length)).parent_path() / L"ffmpeg");
+        }
+    }
+
     if (const std::optional<int> helperResult = ce::role_host::TryRun(lpCmdLine))
         return *helperResult;
 

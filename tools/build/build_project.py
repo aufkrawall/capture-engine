@@ -703,7 +703,8 @@ def compile_project(
         if not IS_LINUX:
             ffmpeg_runtime_names = resolve_ffmpeg_runtime_dll_names(os.path.join(FFMPEG_DIR, "bin"))
             ce_link_flags.extend(
-                f"-Wl,--delayload={ffmpeg_runtime_names[prefix]}" for prefix in ("avformat", "avcodec", "avutil")
+                f"-Wl,--delayload={ffmpeg_runtime_names[prefix]}"
+                for prefix in ("avformat", "avcodec", "avutil", "swscale")
             )
         if env.get("CE_DISABLE_LTO") != "1":
             ce_link_flags.append("-flto")
