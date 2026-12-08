@@ -717,6 +717,11 @@ ok(many[3].label.indexOf('und') < 0, 'an unknown language is not a word a person
 equal(library.audioChoices([]), [{ value: -2, label: 'The mixed track', detail: '' }], 'a file with no track');
 equal(library.audioChoices(null).length, 1, 'an answer that carried no list at all');
 
+// The switcher is drawn only where there is a choice: one track's three entries are one sound.
+equal(library.offersTrackChoice(single), false, 'a file with one track names it instead of offering a switch');
+equal(library.offersTrackChoice(many), true, 'more than one track is a choice');
+equal(library.offersTrackChoice(library.audioChoices([])), false, 'a file with no track');
+
 console.log('all checks passed');
 """
 

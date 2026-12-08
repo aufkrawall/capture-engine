@@ -190,6 +190,13 @@
         return choices;
     }
 
+    // Whether those choices are worth a switcher: only a file with more than one track has sounds to choose between. One
+    // track's mix, the track and the file's own audio are the same sound - or, for a codec the route cannot convert, a
+    // copy beside two entries that would refuse - so that file names its track in the facts row instead.
+    function offersTrackChoice(choices) {
+        return (Array.isArray(choices) ? choices : []).filter(function (entry) { return entry.value >= 0; }).length > 1;
+    }
+
     // The grid ------------------------------------------------------------------------------------------------
 
     function buildGrid() {
@@ -495,10 +502,11 @@
             const choices = audioChoices(tracks);
             dom.clear(dialog.trackSelect);
             const playable = ce.player && typeof ce.player.fragmentsSupported === 'function';
-            const switchable = choices.length > 1 && playable && ce.player.fragmentsSupported() !== 'none';
+            const choosable = offersTrackChoice(choices);
+            const switchable = choosable && playable && ce.player.fragmentsSupported() !== 'none';
             if (!switchable) {
                 dialog.tracks.hidden = true;
-                if (choices.length > 1) dialog.sentence.textContent = NO_TRACK_CHOICE;
+                if (choosable) dialog.sentence.textContent = NO_TRACK_CHOICE;
                 return;
             }
             choices.forEach(function (entry) {
@@ -730,4 +738,5 @@
     // The switcher's model, exported because it is a pure function of the probe's answer: the node harness pins the
     // entries and their labels without a browser, and the page itself uses the same function.
     ce.library.audioChoices = audioChoices;
+    ce.library.offersTrackChoice = offersTrackChoice;
 }(window.ce = window.ce || {}));
