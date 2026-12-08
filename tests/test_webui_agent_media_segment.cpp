@@ -569,10 +569,11 @@ TEST_F(AgentMediaSegmentTest, MixesAPieceOneTrackContributesNothingTo) {
     EXPECT_GT(read.audio_packets, 1) << "the mix produced a stream, not one packet";
 }
 
-// The file's own audio (-1) is a plain re-mux and never the encode path: MP3 is a codec this build neither copies for a
-// page nor decodes, so a four-field request answers that track as it stands and a request that names its ordinal is the
-// one that refuses. Revert: sending -1 through the codec rule refuses the whole recording with the encoder's sentence,
-// which is exactly what a four-field request did not do before this field existed.
+// The file's own audio (-1) over a codec this build cannot decode is a plain re-mux: MP3 is a codec this build neither
+// copies for a page nor decodes, so a four-field request answers that track as it stands and a request that names its
+// ordinal is the one that refuses. Revert: sending such a -1 through the encode path refuses the whole recording with the
+// encoder's sentence, which is exactly what a four-field request did not do before this field existed. (A -1 over PCM is
+// encoded: tests/test_webui_agent_segment_audio_grid.cpp.)
 TEST_F(AgentMediaSegmentTest, CopiesTheFilesOwnAudioWhateverItsCodec) {
     TrackSpec mp3 = Pcm(48000, 2000);  // the shape of a real track is what the muxer needs; the payload is never decoded
     mp3.codec = AV_CODEC_ID_MP3;

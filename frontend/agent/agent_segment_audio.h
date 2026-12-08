@@ -8,9 +8,10 @@
 // frame is encoded - and this unit owns everything else: which of the file's audio streams the sound is, and how it gets
 // into the fragmented MP4.
 //
-//   -1  the audio the file already holds: its first audio stream, copied as it stands. This is a plain re-mux and it
-//       never enters the encode path below, so it answers exactly what a four-field request answered before this field
-//       existed - including for a track whose codec is neither on the copy list nor one this build can decode.
+//   -1  the audio the file already holds: its first audio stream. A codec a browser plays, or one this build cannot
+//       decode, is copied as it stands - the plain re-mux a four-field request answered before this field existed. A
+//       codec this build decodes but a browser does not (ALAC, PCM) is encoded like an ordinal, because a copy of it is
+//       a piece no player can sound.
 //   0.. one track, by its audio-stream ordinal - the number probe_media reports for it.
 //   -2  every audio track, decoded, converted to one rate and layout with libswresample and summed on the CPU.
 //
