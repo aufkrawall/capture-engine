@@ -69,8 +69,10 @@ contract it speaks: seven addresses, one listing document, and one status per ag
 - **The four actions** are the mutations the tree had no route for. **Rename** is a name field in the lightbox. **Move to
   Recycle Bin** takes two presses, because it is the one action that changes the folder on disk. **Show in folder** is the
   agent's `reveal`: an Explorer window with the file selected. **Open in your player** is the agent's `open_external`:
-  `ShellExecuteW` with the "open" verb, so the file starts in whatever program Windows associates with it, as the desk
-  user. The last two are deliberately two actions and not two spellings of one - a folder window is not a player, and a
+  `ShellExecuteExW` with `SEE_MASK_FLAG_NO_UI` and the "open" verb (refusing folders and `.lnk` shortcuts, and
+  reporting the real `GetLastError` Win32 code on failure), so the file starts in whatever program Windows associates
+  with it, as the desk user. The last two are deliberately two actions and not two spellings of one - a folder window is
+  not a player, and a
   player is not a folder - and each is offered only where it means something: a screenshot has no player, because it is
   already on screen, so it gets "Show in folder" and not the other. Each action names a file by its folder word and its
   name and never by a path; the route validates the name (no separator, no "." or "..", no trailing dot or space, no
@@ -202,9 +204,13 @@ fragmented MP4 init segment and 1..count are the media segments of `[start, end)
 (1..32 segments, 10 minutes per slice, a range that ends after it starts) and answers a 400 that names the number it got
 wrong; then it asks the agent, reads the file the reply names - checking that the file's length is the length the reply
 promised and no more than `kMaxSegmentBytes` - and answers `video/mp4` with `X-CE-Segment-Index` and
-`X-CE-Segment-Sealed`, the op's own "this slice reached its end" flag. The agent's answers keep their own statuses: 422
-with its sentence for a refusal, 501 with its sentence for a build that has no segmenter (which is also what a build
-without FFmpeg answers), 502 when it failed or answered a frame this build cannot read, and 503 when no agent runs.
+`X-CE-Segment-Sealed`, the op's own "this slice reached its end" flag. The agent's answers keep their own statuses:
+422 (`segment_too_large` when the refusal carries `AgentRefusalCode::SegmentTooLarge`, otherwise `segment_refused`)
+with its sentence for a refusal (only `segment_too_large` makes `player.js` halve its piece size, restored on walk
+restart; other 422 and 502 answers fail immediately), 501 with its sentence for a build that has no segmenter (which
+is also what a build without FFmpeg answers), 502 when it failed or answered a frame this build cannot read, and 503
+when no agent runs. `player.js` joins buffered seeks within 500 ms of `nextMs` so frame-rounded buffered ends do not
+restart an active walk.
 
 Both are reads: no settings edit is opened, no capture or encoder is touched, and the request gate's per-session cookie
 is the whole of what admits them (CSRF is asked only of a mutating method). Neither logs a line; a refusal that needs a
@@ -223,9 +229,10 @@ Where to look when a recording will not play:
   assembled without FFmpeg) or the op is not installed, which `grep "media_segment.Install" frontend/agent/agent_main.cpp`
   answers. The page's fallback is "Open in your video player", not an empty window.
 - **A segment answers 422 with the agent's sentence.** The agent refused the range or the path: "The path is not inside
-  one of the folders the settings name." is the recordings folder not being a root (the roots travel on the agent's
-  launch line, so a settings change takes effect with the next agent start), and a sentence about the recording ending
-  before the range means the page asked past the file's own duration.
+  one of the folders the settings name." means the path lies outside every configured media root (root changes in
+  settings automatically replace the agent before the next call; see below), and a sentence about the recording ending
+  before the range means the page asked past the file's own duration. `error: "segment_too_large"` means the slice
+  exceeded `kMaxSegmentBytes` and tells the player to split into smaller pieces.
 - **A segment answers 502.** Either the agent failed (its own debugger line names the step) or its file was not the
   length it promised, which is two builds disagreeing and not something a person can fix from the page.
 - **The range answers 404 and no path appears in the sentence.** That is deliberate: the agent's refusal facts are
@@ -249,16 +256,19 @@ the address `open` has of its own (a press of it is an `open_external` request a
 assumptions the page rests on - the shell loads `js/library.js`, `js/library_dialog.js`, `js/player.js` and
 `styles/library.css`, and the page asks for the seven paths the contract declares.
 
-`tools/tests/test_webui_assets.py` runs `js/player.js`'s decision under node with injected capability answers: the native
-path when the container is playable, the fragmented path when only the codecs are, and `none` when neither is - the case
-that makes the page offer the file to the person's own player instead of a dead `<video>`.
+`tools/tests/test_webui_assets.py` (with `tools/tests/webui_player_harness.py`) runs `js/player.js`'s decision,
+`seekPlan` tolerance (500 ms), and MSE walk retry/restore behavior under node with injected capability and fetch
+doubles: the native path when the container is playable, the fragmented path when only the codecs are, `none` when
+neither is, halving only on `422 segment_too_large` with `pieceMs` restored on seek restart, and immediate failure on
+`422 segment_refused` / `502`.
 
 `tools/tests/test_webui_e2e.py` drives the page in a browser over the fixture's own three folders
 (`tools/tests/webui_library_steps.py`): the grid and its facts, the filter row, the picture at its own size and its HDR
-variant, and the recording, whose path the page chooses for itself. The page puts that decision on the stage as
-`data-mode` (`native`, `mse` or `none`), so the step asserts the answer the browser gave rather than the one it was
-expected to give - Chromium demuxes Matroska and then refuses to decode it, which is a third answer no step can assume
-away.
+variant, the mocked-segmenter fallback (`test_8g`), and a real-segmenter end-to-end step (`test_8h`, backed by
+`tests/webui_library_real_media.h` and real `AgentProbeMedia`/`AgentMediaSegment` into an isolated temp cache root) that
+decodes a 12-second 160x96 H.264 + 2-track PCM Matroska recording across two contiguous fMP4 pieces in Chromium's
+MediaSource pipeline, performs a buffered seek without restarting fetches, and switches to the CPU mix (`-2`) and track
+2 (`1`) while preserving the playhead.
 
 **The fourth action, driven from the browser.** "Open in your player" is the one action the step presses, because its
 press counter is the fixture's own and a single press at the end of one row does not depend on the order the suite runs
@@ -307,10 +317,12 @@ the toast - is covered by the route suite's own fixture, not by a browser.
   invents a one-tick duration for a SimpleBlock and the hole that leaves at every boundary stalls Media Source playback.
   `tests/test_webui_agent_media_segment_pieces.cpp` reads pieces back the way a player appends them and pins both.
 - **A segment answers 502 with `[WebUI.Media] segment read refused: outside_cache`.** The tray reads a segment with its
-  own, possibly elevated, token, so `webui_agent_cache_file.h` proves the file is a single-link file inside the segment
-  cache this process computes (`agent_cache_folder.h`, `%LOCALAPPDATA%\CaptureEngine\webui_cache\segments`) before a
-  byte is read; a link planted in the folder, or an agent naming another file, is refused. A tray running as another
-  account computes another folder and refuses every segment, exactly as thumbnails do.
+  own, possibly elevated, token, so `webui_agent_cache_file.h` opens with `FILE_FLAG_OPEN_REPARSE_POINT`, rejects any
+  `FILE_ATTRIBUTE_REPARSE_POINT` or directory or multi-link handle before traversal, and proves the normalized final
+  path lies inside the segment cache this process computes (`agent_cache_folder.h`,
+  `%LOCALAPPDATA%\CaptureEngine\webui_cache\segments`) before a byte is read; a symlink, junction or hard link planted
+  in the folder, or an agent naming another file, is refused. A tray running as another account computes another folder
+  and refuses every segment, exactly as thumbnails do.
 - **The player refuses a recording with "cannot decode the codecs".** `js/player.js` opens its SourceBuffer for the type
   the init segment's own sample entries name (`fragmentTypeOf`: `avc1`/`hvc1`/`av01` and `mp4a`/`Opus`/`fLaC`), checked
   with `MediaSource.isTypeSupported`; the sentence means this browser has no decoder for that pair (HEVC without

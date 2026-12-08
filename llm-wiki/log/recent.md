@@ -1,5 +1,26 @@
 # llm-wiki Log
 
+### 2026-12-08 - Web UI review follow-up complete: segmenter split, structured too_large retry, cache reparse hardening, mix sample checks, real-segmenter E2E
+
+- Closed every item from the previous handoff in five commits (`08f58435..321d9b1e`):
+  1. Split `frontend/agent/agent_media_segment.cpp` (773 lines) into `agent_segment_build.{h,cpp}` (FFmpeg container
+     I/O, seeking, pre-roll and fragmented MP4 output; 58 + 465 lines) and `agent_media_segment.cpp` (wire handler,
+     path admission, refusal gating and cache; 292 lines).
+  2. Extended `kFailedReplyShape` to 0..1 fields with optional `AgentRefusalCode` in field 0 (absent for existing
+     refusals, `SegmentTooLarge = 1` for oversized segments), mapped it to `422 segment_too_large` in
+     `webui_media_routes.cpp`, and updated `player.js` to halve `pieceMs` only on `422 segment_too_large`, restore
+     `pieceMs` on seek walk restarts, and widen `seekPlan` join tolerance to 500 ms with integer ms rounding. Split the
+     Node player harness into `tools/tests/webui_player_harness.py` (keeping `test_webui_assets.py` under 800 lines).
+  3. Hardened `ReadAgentCacheFile` (`webui_agent_cache_file.cpp`) with `FILE_FLAG_OPEN_REPARSE_POINT` and
+     `FILE_ATTRIBUTE_REPARSE_POINT` rejection before path resolution/reads, with symlink and junction tests.
+  4. Added decoded AAC waveform assertions in `tests/test_webui_agent_segment_audio_grid.cpp` (2x in-phase sum RMS,
+     opposite-phase cancellation <0.02 RMS, and full-scale clipping without integer wraparound).
+  5. Added real-segmenter Chromium E2E test `test_8h_the_library_player_plays_seeks_and_switches_tracks_over_real_segments`
+     (`tests/webui_library_real_media.h`, isolated `WebUiServerConfig::segment_cache_root`), and fixed `library.js`
+     `onTransport` to keep `dialog.stage.dataset.mode` synced on native-to-MSE fallback.
+- Refreshed `llm-wiki/webui-library.md` and `llm-wiki/webui-agent.md` to clear stale `ShellExecuteW` / root-restart /
+  mix-trim claims and document pre-roll, structured refusals, reparse hardening and the real-segmenter browser step.
+
 ### 2026-12-08 - Second Web UI review: pre-roll, mix refusal, B-frame row; handoff state
 
 - Verified against code: (1) encoded pieces began 21-42 ms after their picture (keep_from_ assumed a predecessor), (2)

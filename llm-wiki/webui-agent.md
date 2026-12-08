@@ -15,8 +15,9 @@ answers, `probe_media` included: its body is in `frontend/agent/agent_probe_medi
 The launch route asks the seam (see "The launch operation" below), so an elevated launch now performs a real launch
 through an agent that exists by then; an ordinary tray never reaches the seam, because it launches through the
 runtime itself. That answer is reachable for every op: a
-reply that is not Ok carries its one sentence and no fields (`kFailedReplyShape`), so a failure is a frame both ends
-can always encode. Before that rule held, the agent built a reply with no fields for `open_for_read`, `list_folder`,
+reply that is not Ok carries its one sentence and an optional refusal-code field 0 (`kFailedReplyShape`, 0..1 fields:
+`AgentRefusalCode`, absent for ordinary refusals and `SegmentTooLarge = 1` for oversized media segments), so a failure
+is a frame both ends can always encode. Before that rule held, the agent built a reply with no fields for `open_for_read`, `list_folder`,
 `recycle`, `launch`, `thumbnail`, `probe_media`, `media_segment` and `discover_games`, whose Ok replies promise one to
 six fields - `recycle` and `launch` one each, `probe_media` six, `discover_games` six; the shape check refused to
 encode it, the session ended as a protocol error and the page showed
@@ -55,12 +56,12 @@ Ops: `hello` (the handshake), then `open_for_read`, `list_folder`, `rename`, `re
 `open_external`, `pick_folder`, `launch`, `thumbnail`, `probe_media`, `media_segment`, `discover_games` and
 `find_game_executable`; the seven file operations have bodies (`agent_file_ops.cpp`), `launch` has one
 (`agent_launch.cpp`), `discover_games` and `find_game_executable` have theirs in `agent_discovery_ops.cpp`,
-`media_segment` has one
-(`agent_media_segment.cpp`, "The media segment operation" below), `thumbnail` has one in `agent_thumbnail*.cpp` (the
-section at the end of this page), and `probe_media` has one in `agent_probe_media.cpp`. Status 0 is success, and that
-reply carries exactly what its op's row promises; any other status carries
-one string, the sentence the page shows, and no fields at all, which is what lets an op whose success needs five of
-them still say why it failed.
+`media_segment` has one (`agent_media_segment.cpp` + `agent_segment_build.cpp` + `agent_segment_audio.cpp`, "The media
+segment operation" below), `thumbnail` has one in `agent_thumbnail*.cpp` (the section at the end of this page), and
+`probe_media` has one in `agent_probe_media.cpp`. Status 0 is success, and that reply carries exactly what its op's row
+promises; any other status carries one string, the sentence the page shows, and at most one optional refusal-code field
+(`AgentRefusalCode`, absent when `None`), which is what lets an op whose success needs five of them still say why it
+failed.
 `not_implemented_in_this_build` is deliberately distinct from `refused` so the page can say "could not read this
 file" instead of guessing. Each op has its own pending sentence in the table, a `static_assert` refuses to build
 while an op code lacks a row, and a test drives every op through a session and pins that the sentences differ, so a
@@ -335,10 +336,12 @@ from a dialog rather than from the listing.
 
 ### The media segment operation (slice 2 item 2)
 
-`frontend/agent/agent_media_segment.{h,cpp}` is the `media_segment` body, and `agent_main.cpp` installs it beside the
-six file operations, the two discovery bodies and `launch`. It exists because the Library page has to play a recording
-the browser cannot demux on its own: a container no `MediaSource` implementation accepts is re-muxed into the
-fragmented MP4 (`ftyp`/`moov`, then `moof`/`mdat`) an MSE player appends.
+`frontend/agent/agent_media_segment.{h,cpp}` is the `media_segment` handler (wire op, path admission, refusal gating and
+cache), `frontend/agent/agent_segment_build.{h,cpp}` owns the FFmpeg container I/O, seeking, pre-roll and fragmented MP4
+output, and `frontend/agent/agent_segment_audio.{h,cpp}` owns audio track selection, transcoding and CPU mixing;
+`agent_main.cpp` installs it beside the six file operations, the two discovery bodies and `launch`. It exists because
+the Library page has to play a recording the browser cannot demux on its own: a container no `MediaSource`
+implementation accepts is re-muxed into the fragmented MP4 (`ftyp`/`moov`, then `moof`/`mdat`) an MSE player appends.
 
 The row: fields 0..3 are the range's start and end in milliseconds, the segment index and the segment count, and field 4
 - optional, which is what keeps a four-field caller's answer what it was - is the audio selection. `-1` (the value a
@@ -370,19 +373,21 @@ stopped, a track that has not started yet is waited for while the window has roo
 milliseconds of each other, so the window is a few frames), and a track that contributes nothing to the piece at all - its
 packets all lie outside the slice - stops holding the front once the window can no longer take the wait, because a piece
 must answer a segment and not a refusal. A track whose first sound then appears more than a window behind what was already
-written is its own refusal rather than a silently truncated mix. The sum clips at full scale on purpose (two full-scale
-tracks clip; a gain would quieten every track that does not). A track whose sound begins before the first run that
-arrived moves the window back to it as long as nothing has been emitted; after that, the part of a run behind the front
-is trimmed. The window is allocated once per piece and stays open.
+written is its own refusal (`audio_mix`) rather than a silently truncated mix. The sum clips at full scale on purpose
+(two full-scale tracks clip; a gain would quieten every track that does not). A track whose sound begins before the
+first run that arrived moves the window back to it while nothing has been emitted; once the front has emitted past a
+track's first sound, `MixIn` refuses the piece (`SegmentAudioOutcome::Mix`) instead of silently dropping that track's
+head. The window is allocated once per piece and stays open.
 
-Encoded pieces fit together on one grid (2026-12-08): the encoder starts at the first multiple of 1024 samples (from the
-file's zero) that its first run reaches, so neighbouring pieces encode identical frames; packets before `keep_from_` =
-that grid sample + one frame are dropped, because they are the encoder's priming and the frame a decoder needs before
-its first output (a fade-in that would replace the neighbour's real sound); and the sound runs `kSegmentAudioOverlapMs`
-(100 ms) past the slice's end, the resamplers' delay and the encoder's tail flushed and trimmed there, so the previous
-piece covers the next one's priming span and the SourceBuffer replaces the overlap frame for frame. A gap inside a track
-is padded with silence; only a jump past a whole window re-anchors the encoder. A copied track overlaps the same way
-(the segmenter reads audio packets up to the slice's end plus the overlap).
+Encoded pieces fit together on one grid and sound from their first picture (2026-12-08): the segmenter finds the piece's
+first keyframe (`FirstKeyframeStamp`), re-seeks `kSegmentAudioPrerollMs` (200 ms) earlier so the encoder warms up on
+real audio, anchors on the 1024-sample grid at or before `min(first run, picture start)` (`SegmentAudio::SetStart`), and
+keeps packets from `max(anchor, floor(start) - 1024)` - the frame immediately before the picture's start, never the
+encoder's priming packet - so the first piece and every seek target sound from their first frame without a 21-42 ms
+audio gap. The sound runs `kSegmentAudioOverlapMs` (100 ms) past the slice's end, the resamplers' delay and the
+encoder's tail flushed and trimmed there, so neighbouring pieces overlap frame for frame on the shared grid. A gap
+inside a track is padded with silence; only a jump past a whole window re-anchors the encoder. Copied tracks carry the
+pre-roll and overlap the same way.
 A count, an index or a range this body cannot honour is refused with the number in the sentence (1..32 segments, index
 0..count, a range that ends after it starts, at most 600000 milliseconds per slice). The path is admitted exactly as
 the file operations and the probe admit theirs (`agent_paths.h`), so no path rule is duplicated here and a folder, a
@@ -393,7 +398,8 @@ Refusals, each one sentence and a stable log reason: `shape` (fewer than four fi
 folder to write segments into), `open` (the demuxer could not read the container, with FFmpeg's code in the line and not
 in the sentence), `streams` (no video and no audio), `seek` (a container with no index to seek with - a Matroska whose
 trailer never landed, for instance), `mux`, `empty` (the recording ends before the range), `too_large` (a slice past
-`kMaxSegmentBytes` = 32 MiB, whose answer is to split the range into more segments), `no_audio` (a track or a mix was
+`kMaxSegmentBytes` = 32 MiB, carrying `AgentRefusalCode::SegmentTooLarge` in field 0 so the route answers `422
+segment_too_large` and the player splits the range into more segments), `no_audio` (a track or a mix was
 named and the file holds no audio stream), `audio_track` (an ordinal past the last track, with the count in the
 sentence), `audio_encode` (this build cannot decode that track, or the encoder refused) and `audio_mix` (two tracks
 further apart than one segment can sum). A file with no audio and a selection of `-1` is not a refusal: it is the
@@ -422,8 +428,11 @@ file. PCM is the codec those rows use because its packets *are* the samples: a s
 decodable, so an encode driven over one would prove nothing. Which codecs are copied is pinned separately, as one
 function (`SegmentAudioCopies`) over every codec id this build can meet. `tests/test_webui_agent_segment_audio_grid.cpp`
 reads encoded pieces back packet by packet: every packet on the 1024 grid and contiguous, no priming packet, the overlap
-past the slice, two neighbours overlapping, a gap kept as silence, `-1` over PCM encoded, and a mix moving back to a
-track whose packets sit later in the file than its sound begins (written with `av_write_frame` to keep that order).
+past the slice, two neighbours overlapping, a gap kept as silence, `-1` over PCM encoded, a mix moving back to a track
+whose packets sit later in the file than its sound begins (written with `av_write_frame` to keep that order), a mix
+refusing a late track whose first sound lies behind an already-emitted front, and decoded AAC sample-value checks (two
+identical in-phase tones doubling steady-state RMS, opposite-phase tones cancelling to <0.02 RMS, and two 0.80
+full-scale tracks clipping cleanly without wraparound).
 
 `probe_media` is what tells a page which tracks exist: its field 5 is how many the reply lists, and strings 2.. carry one
 record per track as `ordinal|codec|channels|sample_rate|language`. The ordinal is the number `media_segment`'s field 4
