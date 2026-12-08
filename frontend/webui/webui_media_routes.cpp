@@ -503,7 +503,7 @@ void WebUiMediaRoutes::HandleSegment(const HttpRequest& request, HttpResponse& o
                                                                                              : kSegmentRefusedCode;
             WriteAgentFailure(
                 out, 422, code,
-                reply.strings.empty() ? "CaptureEngine could not read that part of the file." : reply.strings.front());
+                reply.strings.empty() ? "Capture Engine could not read that part of the file." : reply.strings.front());
             return;
         }
         case agent::AgentStatus::Internal:

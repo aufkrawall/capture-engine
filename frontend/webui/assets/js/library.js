@@ -635,7 +635,7 @@
                 dom.show(grid.grid, false);
                 dom.show(grid.empty, true);
                 grid.count.textContent = '';
-                grid.empty.textContent = pick(listing, 'message') || 'CaptureEngine does not know where your media is.';
+                grid.empty.textContent = pick(listing, 'message') || 'Capture Engine does not know where your media is.';
                 return;
             }
             const truncated = listing && listing.truncated === true;
@@ -668,7 +668,7 @@
                 if (result.status >= 400) banner(result.message);
             }, function () {
                 grid.refresh.disabled = false;
-                listing = { available: false, message: 'CaptureEngine is not answering.' };
+                listing = { available: false, message: 'Capture Engine is not answering.' };
                 render();
             });
         }

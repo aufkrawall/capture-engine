@@ -90,7 +90,7 @@
                     : 'Your settings were applied.');
             },
             onFailed: function (result) {
-                ce.shell.banner(result.message || 'CaptureEngine did not apply the settings. Try again in a moment.');
+                ce.shell.banner(result.message || 'Capture Engine did not apply the settings. Try again in a moment.');
             }
         });
 
@@ -395,7 +395,7 @@
                 dom.el('p', {
                     class: 'card__hint',
                     text: path === ''
-                        ? 'CaptureEngine keeps these settings in its settings file.'
+                        ? 'Capture Engine keeps these settings in its settings file.'
                         : 'Every setting on these pages is also in this file:'
                 })
             ];

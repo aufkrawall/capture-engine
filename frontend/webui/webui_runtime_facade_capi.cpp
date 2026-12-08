@@ -74,7 +74,7 @@ CommandResult FromAdmission(ce_status_t status, ce_request_t request) {
     }
     result.outcome = CommandOutcome::Rejected;
     const char* text = ce_status_string(status);
-    result.message = text ? text : "CaptureEngine cannot do that right now.";
+    result.message = text ? text : "Capture Engine cannot do that right now.";
     return result;
 }
 

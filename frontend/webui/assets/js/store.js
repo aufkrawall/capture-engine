@@ -697,14 +697,14 @@
                 }
             } else if (!schemaLoaded) {
                 // Every flag comes from the schema, so without it no value can be classified and the export refuses.
-                loadMessage = 'CaptureEngine did not describe its settings, so the page cannot tell a secret from an ' +
+                loadMessage = 'Capture Engine did not describe its settings, so the page cannot tell a secret from an ' +
                     'ordinary value. Reload the page to try again.';
             }
         }
         const [snapshotOk, pathsResult] = await Promise.all([refreshSnapshot(), ce.api.send('GET', ROUTES.paths)]);
         if (pathsResult.ok && pathsResult.data) paths = pathsResult.data;
         ready = true;
-        if (!snapshotOk) loadMessage = 'CaptureEngine could not read the stored settings. Try again in a moment.';
+        if (!snapshotOk) loadMessage = 'Capture Engine could not read the stored settings. Try again in a moment.';
         notify('load');
         return ready;
     }

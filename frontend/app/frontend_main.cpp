@@ -340,14 +340,14 @@ int FrontendMain(HINSTANCE hInstance) {
         frontendLog.Close();
         tray->Remove();
         if (created.code() == CE_E_BUSY) {
-            MessageBoxA(nullptr, "CaptureEngine is already running.", "Error", MB_ICONERROR);
+            MessageBoxA(nullptr, "Capture Engine is already running.", "Error", MB_ICONERROR);
         } else if (created.code() == CE_E_PACKAGE) {
             // Before the runtime refused such a folder, the app ran with its settings silently at defaults.
             MessageBoxA(nullptr,
-                        "CaptureEngine cannot run from this folder: its path cannot be expressed in the Windows code "
-                        "page and has no 8.3 short name. Install CaptureEngine to a folder with Latin characters or "
+                        "Capture Engine cannot run from this folder: its path cannot be expressed in the Windows code "
+                        "page and has no 8.3 short name. Install Capture Engine to a folder with Latin characters or "
                         "enable 8.3 names on that volume.",
-                        "CaptureEngine", MB_ICONERROR);
+                        "Capture Engine", MB_ICONERROR);
         }
         return 1;
     }
@@ -464,7 +464,7 @@ int FrontendMain(HINSTANCE hInstance) {
                     if (const auto notice = ce::frontend::DescribeRuntimeNotice(*raw)) {
                         frontendLog.Write(notice->error ? cengine::LogLevel::Warning : cengine::LogLevel::Info,
                                           "[Controller] " + notice->text);
-                        tray->ShowNotification("CaptureEngine", notice->text.c_str());
+                        tray->ShowNotification("Capture Engine", notice->text.c_str());
                     }
                     break;
                 }

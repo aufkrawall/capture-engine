@@ -74,6 +74,10 @@ Changes since [v0.1.7162](https://github.com/aufkrawall/capture-engine/releases/
   capture work. WGC and DXGI Duplication record the composited display, so overlays already drawn into the game window
   stay in that output.
 
+### Improved
+
+- **Consistent "Capture Engine" naming:** updated user-visible product copy across the Web UI, settings descriptions, setup wizard, tray menu, and dialogs to spell the name consistently as "Capture Engine" (with a space).
+
 ### Fixed
 
 - **Settings pages failed to load the runtime schema:** opening Recording, Audio, Overlay, Enhancements, or Settings showed "did not describe its settings" and blocked secret-aware export because the settings schema exceeded the JSON writer's default request-size validation cap. The schema route now validates the full runtime schema document cleanly and logs `[WebUI.Settings]` apply transitions, conflicts, and refusals.

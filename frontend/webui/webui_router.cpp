@@ -412,7 +412,7 @@ RouteOutcome WebUiRouter::HandleCommands(const HttpRequest& request, std::string
         }
         case CommandOutcome::Rejected:
             WriteError(out, 409, "rejected",
-                       result.message.empty() ? "CaptureEngine cannot do that right now." : result.message);
+                       result.message.empty() ? "Capture Engine cannot do that right now." : result.message);
             break;
         case CommandOutcome::Unavailable:
             // The facade knows why (a launch that needs the desktop-user agent, an action this build lacks); the page

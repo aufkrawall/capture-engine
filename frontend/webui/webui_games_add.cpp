@@ -153,7 +153,7 @@ void WebUiGamesRoutes::HandleChoose(HttpResponse& out) {
     const std::string start = PickStartFolder(runtime_);
     if (start.empty()) {
         WebUiRouter::WriteError(out, 503, games_api::kUnavailableCode,
-                                "CaptureEngine could not read its folders, so no folder can be chosen.");
+                                "Capture Engine could not read its folders, so no folder can be chosen.");
         LogRefusal("choose/no_folder");
         return;
     }
@@ -332,7 +332,7 @@ void WebUiGamesRoutes::HandleAdd(const HttpRequest& request, HttpResponse& out) 
             // the answer.
             WebUiRouter::WriteError(out, 422, games_api::kRefusedCode,
                                     result.diagnostics.empty() || result.diagnostics.front().message.empty()
-                                        ? "CaptureEngine refused this profile and wrote nothing."
+                                        ? "Capture Engine refused this profile and wrote nothing."
                                         : result.diagnostics.front().message);
             LogRefusal("add/refused");
             return;

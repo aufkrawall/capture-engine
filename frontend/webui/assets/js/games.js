@@ -48,7 +48,7 @@
     // means for a game with anti-cheat software: `safe` loads nothing into the game.
     const INJECTION_LABELS = Object.freeze({
         safe: 'Safe: no DLL in the game',
-        injected: 'Injected: CaptureEngine loads into the game'
+        injected: 'Injected: Capture Engine loads into the game'
     });
 
     const SAFETY_LABELS = Object.freeze({
@@ -189,11 +189,11 @@
         dom.show(card.list, available && profiles.length > 0);
         dom.show(card.empty, !available || profiles.length === 0);
         if (!available) {
-            card.empty.textContent = 'CaptureEngine could not read the settings, so game profiles cannot be listed.';
+            card.empty.textContent = 'Capture Engine could not read the settings, so game profiles cannot be listed.';
             return;
         }
         if (profiles.length === 0) {
-            card.empty.textContent = 'No game profiles yet. Add a game below and CaptureEngine makes one.';
+            card.empty.textContent = 'No game profiles yet. Add a game below and Capture Engine makes one.';
             return;
         }
         profiles.forEach(function (profile) {
@@ -336,7 +336,7 @@
                 dom.el('div', { class: 'card__body' }, [
                     dom.el('p', {
                         class: 'card__hint',
-                        text: 'Choose the game\'s folder and CaptureEngine picks its program, or type the program yourself. ' +
+                        text: 'Choose the game\'s folder and Capture Engine picks its program, or type the program yourself. ' +
                             'The profile it writes captures without loading anything into the game when the folder ' +
                             'carries an anti-cheat file.'
                     }),
@@ -425,7 +425,7 @@
             }, function () {
                 busy = false;
                 card.choose.disabled = false;
-                card.hint.textContent = 'CaptureEngine is not answering.';
+                card.hint.textContent = 'Capture Engine is not answering.';
             });
         }, function commit(card) {
             if (busy) return;
@@ -474,7 +474,7 @@
             }, function () {
                 busy = false;
                 card.submit.disabled = false;
-                card.hint.textContent = 'CaptureEngine is not answering.';
+                card.hint.textContent = 'Capture Engine is not answering.';
             });
         });
 
@@ -493,7 +493,7 @@
                                   : 'Started ' + pick(profile, 'name') + '.');
             }, function () {
                 button.disabled = false;
-                toast('CaptureEngine is not answering.', 'error');
+                toast('Capture Engine is not answering.', 'error');
             });
         }, function edit(profile) {
             // The settings editor's own scope: no second editor on this page, and the row that changes a profile's
@@ -531,7 +531,7 @@
             }, function () {
                 busy = false;
                 button.disabled = false;
-                toast('CaptureEngine is not answering.', 'error');
+                toast('Capture Engine is not answering.', 'error');
             });
         });
 
@@ -567,7 +567,7 @@
                     });
                 }
             }, function () {
-                toast('CaptureEngine is not answering.', 'error');
+                toast('Capture Engine is not answering.', 'error');
             });
         }
 

@@ -54,7 +54,7 @@
     };
     // An open tab keeps its session alive, so this mostly follows CaptureEngine exiting or restarting; the idle
     // minute only ends a session no tab was connected to.
-    const CLOSED_MESSAGE = 'CaptureEngine closed this page. Click the tray icon to open it again.';
+    const CLOSED_MESSAGE = 'Capture Engine closed this page. Click the tray icon to open it again.';
     const TOAST_MS = 4000;
 
     const els = {};
@@ -339,7 +339,7 @@
         if (els.tabs) dom.clear(els.tabs);
         if (els.apply) dom.clear(els.apply);
         els.title.textContent = page.label;
-        document.title = page.label + ' - CaptureEngine';
+        document.title = page.label + ' - Capture Engine';
         markCurrent();
         if (page.id === 'home' && ce.home && typeof ce.home.mount === 'function') {
             mounted = ce.home.mount(els.content) || null;

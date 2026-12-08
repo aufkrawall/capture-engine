@@ -53,19 +53,19 @@
         {
             id: 'elevation_service',
             title: 'Elevation service',
-            what: 'Runs CaptureEngine\'s helpers with administrator rights, so a game that was started as ' +
+            what: 'Runs Capture Engine\'s helpers with administrator rights, so a game that was started as ' +
                 'administrator can be recorded without a prompt every time.'
         },
         {
             id: 'sensor_driver',
             title: 'PawnIO sensor driver',
-            what: 'A separate driver that Microsoft signed. It is what lets CaptureEngine report your ' +
+            what: 'A separate driver that Microsoft signed. It is what lets Capture Engine report your ' +
                 'processor\'s temperature, power and clock.'
         }
     ];
     const NOT_INSTALLED = 'Not installed';
     const NOT_REPORTED = 'Not reported';
-    const SETUP_UNREADABLE = 'CaptureEngine did not answer with its setup state, so only the settings file can ' +
+    const SETUP_UNREADABLE = 'Capture Engine did not answer with its setup state, so only the settings file can ' +
         'tell whether either one is installed.';
 
     let dialog = null;
@@ -134,7 +134,7 @@
         return [
             stepHead('Where your recordings go',
                 'Recordings are written to this folder. Type its full path in the field below, or leave the field ' +
-                'empty to keep recordings next to CaptureEngine.'),
+                'empty to keep recordings next to Capture Engine.'),
             binding.nodeFor(OUTPUT_KEY)
         ];
     }
@@ -172,7 +172,7 @@
         });
         const body = [
             stepHead('The keys you can press',
-                'These work while CaptureEngine runs. Each one can be changed later on the Hotkeys and startup page.')
+                'These work while Capture Engine runs. Each one can be changed later on the Hotkeys and startup page.')
         ];
         if (shown === 0) {
             body.push(dom.el('p', { class: 'empty', text: 'The configured hotkeys could not be read.' }));
@@ -219,10 +219,10 @@
         return [
             stepHead('Two optional extras',
                 'Neither is needed to record, and neither can be set up from this page: both are handled from the ' +
-                'CaptureEngine tray menu.'),
+                'Capture Engine tray menu.'),
             list,
             status,
-            dom.el('p', { class: 'wizard__note', text: 'Everything else is in CaptureEngine\'s settings file.' }),
+            dom.el('p', { class: 'wizard__note', text: 'Everything else is in Capture Engine\'s settings file.' }),
             dom.el('div', { class: 'card__actions' }, [open])
         ];
     }
@@ -307,17 +307,17 @@
                 if (item && typeof item.message === 'string' && item.message !== '') said.push(item.message);
             });
         }
-        if (said.length !== 0) return 'CaptureEngine did not save the setup marker. ' + said.join(' ');
+        if (said.length !== 0) return 'Capture Engine did not save the setup marker. ' + said.join(' ');
         if (result && result.conflict) {
-            return 'CaptureEngine did not save the setup marker: the settings changed while this page was open. ' +
+            return 'Capture Engine did not save the setup marker: the settings changed while this page was open. ' +
                 'It will ask again next time.';
         }
         if (result && result.busy) {
-            return 'CaptureEngine was still saving another change, so the setup marker was not saved. It will ask ' +
+            return 'Capture Engine was still saving another change, so the setup marker was not saved. It will ask ' +
                 'again next time.';
         }
         if (result && typeof result.message === 'string' && result.message !== '') return result.message;
-        return 'CaptureEngine did not save the setup marker. It will ask again next time.';
+        return 'Capture Engine did not save the setup marker. It will ask again next time.';
     }
 
     // The marker goes back out of the draft through the store's own two paths: the text the file already holds, spelled
@@ -363,7 +363,7 @@
             // The store could not even run the apply, so nothing was sent: the marker comes back out here too.
             withdrawMarker();
             destroy();
-            toast('CaptureEngine did not save the setup marker. It will ask again next time.', 'error');
+            toast('Capture Engine did not save the setup marker. It will ask again next time.', 'error');
         });
     }
 
@@ -389,9 +389,9 @@
         done.addEventListener('click', complete);
         skip.addEventListener('click', complete);
 
-        const node = dom.el('dialog', { class: 'wizard', attrs: { 'aria-label': 'Set up CaptureEngine' } }, [
+        const node = dom.el('dialog', { class: 'wizard', attrs: { 'aria-label': 'Set up Capture Engine' } }, [
             dom.el('header', { class: 'wizard__head' }, [
-                dom.el('p', { class: 'wizard__brand', text: 'CaptureEngine' }),
+                dom.el('p', { class: 'wizard__brand', text: 'Capture Engine' }),
                 counter
             ]),
             dom.el('div', { class: 'wizard__steps' }),
@@ -420,7 +420,7 @@
         if (!ce.rowBinding || typeof ce.rowBinding.mount !== 'function') return;
         binding = ce.rowBinding.mount([
             rowSpec(OUTPUT_KEY, 'path', 'Recordings folder',
-                'Leave this empty to use the captures folder next to CaptureEngine.'),
+                'Leave this empty to use the captures folder next to Capture Engine.'),
             rowSpec(ENCODER_KEY, 'select', 'Encoder',
                 'A named encoder is used exactly as chosen and never switched behind your back.',
                 { value_labels: encoderWords() })

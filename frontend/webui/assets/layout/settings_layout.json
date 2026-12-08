@@ -33,7 +33,7 @@
                   "tier": "expert",
                   "widget": "select",
                   "label": "Monitor",
-                  "help": "Which display a monitor recording follows. A specific display can be pinned in the settings file with an identifier from CaptureEngine --list-monitors.",
+                  "help": "Which display a monitor recording follows. A specific display can be pinned in the settings file with an identifier from captureengine.exe --list-monitors.",
                   "value_labels": {
                     "auto": "Automatic",
                     "primary": "Main display",
@@ -748,7 +748,7 @@
                   "tier": "basic",
                   "widget": "path",
                   "label": "Recordings folder",
-                  "help": "An empty folder uses the captures folder next to CaptureEngine. Relative folders start at the installation folder."
+                  "help": "An empty folder uses the captures folder next to Capture Engine. Relative folders start at the installation folder."
                 },
                 {
                   "key": "Output.container",
@@ -860,7 +860,7 @@
                   "tier": "basic",
                   "widget": "path",
                   "label": "Report folder",
-                  "help": "Where the HTML reports go. An empty folder uses a benchmarks folder next to CaptureEngine."
+                  "help": "Where the HTML reports go. An empty folder uses a benchmarks folder next to Capture Engine."
                 }
               ]
             }
@@ -879,7 +879,7 @@
                   "tier": "basic",
                   "widget": "toggle",
                   "label": "Keep the buffer running",
-                  "help": "On, buffering starts as soon as CaptureEngine is ready, so saving a clip always works, at the cost of continuous encoding. Off, the replay hotkey turns it on."
+                  "help": "On, buffering starts as soon as Capture Engine is ready, so saving a clip always works, at the cost of continuous encoding. Off, the replay hotkey turns it on."
                 },
                 {
                   "key": "ReplayBuffer.duration_seconds",
@@ -1158,7 +1158,7 @@
                   "tier": "basic",
                   "widget": "text",
                   "label": "Stream key",
-                  "help": "Treat it like a password. It is stored in the settings file, and CaptureEngine keeps it out of its logs."
+                  "help": "Treat it like a password. It is stored in the settings file, and Capture Engine keeps it out of its logs."
                 },
                 {
                   "key": "Streaming.url",
@@ -1408,7 +1408,7 @@
                   "tier": "basic",
                   "widget": "toggle",
                   "label": "Show the in-game overlay",
-                  "help": "The overlay is drawn inside the game by CaptureEngine's hook."
+                  "help": "The overlay is drawn inside the game by Capture Engine's hook."
                 },
                 {
                   "key": "Overlay.layout",
@@ -1989,12 +1989,12 @@
                   "tier": "expert",
                   "widget": "select",
                   "label": "Limiting method",
-                  "help": "Automatic hands pacing to the game's own Reflex when it is on and uses CaptureEngine's own pacing otherwise.",
+                  "help": "Automatic hands pacing to the game's own Reflex when it is on and uses Capture Engine's own pacing otherwise.",
                   "value_labels": {
                     "auto": "Automatic",
-                    "basic": "CaptureEngine pacing",
+                    "basic": "Capture Engine pacing",
                     "reflex": "Reflex",
-                    "native": "CaptureEngine limiter"
+                    "native": "Capture Engine limiter"
                   }
                 },
                 {
@@ -2002,7 +2002,7 @@
                   "tier": "basic",
                   "widget": "toggle",
                   "label": "Limit the game always",
-                  "help": "Applies whenever CaptureEngine is hooked into a game, recording or not."
+                  "help": "Applies whenever Capture Engine is hooked into a game, recording or not."
                 },
                 {
                   "key": "FpsLimiter.general_fps",
@@ -2020,9 +2020,9 @@
                   "help": "Both methods limit the displayed frame rate when frame generation is active.",
                   "value_labels": {
                     "auto": "Automatic",
-                    "basic": "CaptureEngine pacing",
+                    "basic": "Capture Engine pacing",
                     "reflex": "Reflex",
-                    "native": "CaptureEngine limiter"
+                    "native": "Capture Engine limiter"
                   }
                 }
               ]
@@ -2240,7 +2240,7 @@
                   "tier": "expert",
                   "widget": "select",
                   "label": "Process priority",
-                  "help": "High keeps CaptureEngine ahead of ordinary programs. Realtime can make Windows unresponsive.",
+                  "help": "High keeps Capture Engine ahead of ordinary programs. Realtime can make Windows unresponsive.",
                   "value_labels": {
                     "idle": "Idle",
                     "below_normal": "Below normal",
@@ -2635,7 +2635,7 @@
                   "tier": "expert",
                   "widget": "text",
                   "label": "Engine frame rate limiter",
-                  "help": "Default leaves the engine alone, Off disables it, and 1 to 1000 caps it. It is separate from CaptureEngine's own limiter and both may be active."
+                  "help": "Default leaves the engine alone, Off disables it, and 1 to 1000 caps it. It is separate from Capture Engine's own limiter and both may be active."
                 },
                 {
                   "key": "UE5.internal_anisotropic_filtering",
@@ -2813,14 +2813,14 @@
                   "tier": "basic",
                   "widget": "path",
                   "label": "ReShade",
-                  "help": "A DLL or folder CaptureEngine loads into every hooked game, so the tool does not have to be copied beside each game. Empty disables it."
+                  "help": "A DLL or folder Capture Engine loads into every hooked game, so the tool does not have to be copied beside each game. Empty disables it."
                 },
                 {
                   "key": "ThirdParty.optiscaler_dll_path",
                   "tier": "basic",
                   "widget": "path",
                   "label": "OptiScaler",
-                  "help": "Keep OptiScaler's own ReShade and Special K loading switched off so CaptureEngine stays the one loader."
+                  "help": "Keep OptiScaler's own ReShade and Special K loading switched off so Capture Engine stays the one loader."
                 },
                 {
                   "key": "ThirdParty.custom_dll_paths",
@@ -2933,7 +2933,7 @@
                   "key": "UI.open_on_launch",
                   "tier": "basic",
                   "widget": "toggle",
-                  "label": "Open the window when CaptureEngine starts",
+                  "label": "Open the window when Capture Engine starts",
                   "help": "A silent start from Windows never opens it."
                 }
               ]
@@ -3012,7 +3012,7 @@
                   "tier": "expert",
                   "widget": "toggle",
                   "label": "Trace display stalls",
-                  "help": "With everything-level logging, records the display pipeline while a game runs and saves it when the picture stops updating. Read when CaptureEngine starts."
+                  "help": "With everything-level logging, records the display pipeline while a game runs and saves it when the picture stops updating. Read when Capture Engine starts."
                 }
               ]
             }

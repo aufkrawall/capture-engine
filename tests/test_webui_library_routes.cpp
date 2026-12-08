@@ -245,7 +245,7 @@ TEST_F(LibraryFixture, NoFolderOfTheSettingsMeansNothingToList) {
     JsonValue body = ParseBody(Get(kListRoute));
     ASSERT_NE(body.Member("available"), nullptr);
     EXPECT_FALSE(body.Member("available")->boolean);
-    EXPECT_EQ(TextOf(body, "message"), "CaptureEngine does not know where your media is.");
+    EXPECT_EQ(TextOf(body, "message"), "Capture Engine does not know where your media is.");
     EXPECT_EQ(agent.requests.size(), 0u);
 
     runtime.paths_known = true;

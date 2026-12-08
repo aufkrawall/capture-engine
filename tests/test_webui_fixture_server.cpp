@@ -483,7 +483,7 @@ public:
                           reply.fields = {1, static_cast<int64_t>(ce::frontend::agent::SafetySuggestion::Safe)};
                           reply.strings = {"C:\\Games\\Scripted Game\\game.exe", "game.exe", "EasyAntiCheat.exe",
                                            "EasyAntiCheat.exe is Easy Anti-Cheat's own file in this game's folder, so a "
-                                           "profile that never loads CaptureEngine into the game is suggested."};
+                                           "profile that never loads Capture Engine into the game is suggested."};
                           return reply;
                       });
     }

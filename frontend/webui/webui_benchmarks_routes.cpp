@@ -296,7 +296,7 @@ void WebUiBenchmarksRoutes::HandleList(HttpResponse& out) {
         writer.Key("available");
         writer.Bool(false);
         writer.Key("message");
-        writer.String("CaptureEngine does not know where your benchmark reports are.");
+        writer.String("Capture Engine does not know where your benchmark reports are.");
         writer.EndObject();
         WriteJson(out, writer);
         out.status = 200;
@@ -400,7 +400,7 @@ void WebUiBenchmarksRoutes::HandleReport(const HttpRequest& request, HttpRespons
     SettingsPaths paths;
     if (!runtime_.ResolveSettingsPaths(paths) || paths.benchmark_dir.empty()) {
         WriteFailure(out, 503, kBenchmarksUnavailableCode,
-                     "CaptureEngine does not know where your benchmark reports are.");
+                     "Capture Engine does not know where your benchmark reports are.");
         return;
     }
     agent::AgentLink* link = runtime_.Agent();

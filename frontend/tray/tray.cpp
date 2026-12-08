@@ -286,7 +286,7 @@ void TrayIcon::ShowContextMenu() {
 
     // The window first, as the default item: MF_DEFAULT is the append-time spelling of the MFS_DEFAULT state,
     // which draws the item bold. The ini stays reachable below for the users who edit it.
-    AppendMenuW(hMenu, MF_STRING | MF_DEFAULT, kIdOpenUi, L"Open CaptureEngine");
+    AppendMenuW(hMenu, MF_STRING | MF_DEFAULT, kIdOpenUi, L"Open Capture Engine");
     AppendMenuW(hMenu, MF_STRING, kIdOpenConfig, L"Open config");
     // A regular recording owns the endpoints: the buffer cannot start until it ends, so the item is grayed instead of
     // silently failing (the runtime refuses a replay toggle while a recording is live).

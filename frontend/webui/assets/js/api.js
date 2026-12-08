@@ -93,10 +93,10 @@
 
     function refusalMessage(status) {
         if (status === 403 || status === 401) {
-            return 'CaptureEngine did not accept this request. Open the page again from the tray icon.';
+            return 'Capture Engine did not accept this request. Open the page again from the tray icon.';
         }
         if (status === 410) return 'This page was closed. Click the tray icon to open it again.';
-        return 'CaptureEngine did not answer this request. Try again in a moment.';
+        return 'Capture Engine did not answer this request. Try again in a moment.';
     }
 
     async function request(method, path, body) {
@@ -124,7 +124,7 @@
                 ok: false,
                 status: 0,
                 code: 'offline',
-                message: 'CaptureEngine is not answering. It may have been closed.'
+                message: 'Capture Engine is not answering. It may have been closed.'
             };
         }
         const payload = await readJson(response);
@@ -153,7 +153,7 @@
                 ok: false,
                 status: 0,
                 code: 'offline',
-                message: 'CaptureEngine is not answering. It may have been closed.'
+                message: 'Capture Engine is not answering. It may have been closed.'
             };
         }
         if (!response.ok) {
@@ -184,7 +184,7 @@
                 ok: false,
                 status: 0,
                 code: 'offline',
-                message: 'CaptureEngine is not answering. It may have been closed.'
+                message: 'Capture Engine is not answering. It may have been closed.'
             };
         }
         if (!response.ok) {

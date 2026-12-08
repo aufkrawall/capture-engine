@@ -105,7 +105,7 @@ SafetyAdvice SuggestSafety(const AntiCheatMarker* marker, std::wstring_view matc
     // would be detected - a marker is a file name, and the last clause says so.
     advice.suggestion = SafetySuggestion::Safe;
     advice.reason = Narrow(matched) + " is " + marker->vendor +
-                    "'s own file in this game's folder, so a profile that never loads CaptureEngine into the game "
+                    "'s own file in this game's folder, so a profile that never loads Capture Engine into the game "
                     "(video_capture=wgc or dxgi_dup with dll_injection=never) is suggested. The file says the "
                     "component is installed, not that the game uses it.";
     return advice;

@@ -39,7 +39,7 @@
     // One sentence for every capture that recorded nothing: the empty chord a canceled or timed-out capture sends, and
     // the deadline the page gives a capture whose event never arrives.
     const NOTHING_RECORDED = 'Nothing was recorded, so the combination is unchanged.';
-    const START_FAILED = 'CaptureEngine did not start recording a combination. Try again in a moment.';
+    const START_FAILED = 'Capture Engine did not start recording a combination. Try again in a moment.';
 
     // The one capture this page may run ({ key, deadline, onChange }), the sentence a row has to say, and the repaints of
     // the rows that are mounted. Module state rather than row state: "one at a time" is a property of the page, and the

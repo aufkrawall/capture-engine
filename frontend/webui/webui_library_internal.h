@@ -104,13 +104,13 @@ inline const std::string* FolderOf(const SettingsPaths& paths, FolderKind kind) 
 inline const char* FolderMissingSentence(FolderKind kind) {
     switch (kind) {
         case FolderKind::Recordings:
-            return "CaptureEngine does not know where your recordings are.";
+            return "Capture Engine does not know where your recordings are.";
         case FolderKind::Replays:
-            return "CaptureEngine does not know where your replays are.";
+            return "Capture Engine does not know where your replays are.";
         case FolderKind::Screenshots:
-            return "CaptureEngine does not know where your screenshots are.";
+            return "Capture Engine does not know where your screenshots are.";
     }
-    return "CaptureEngine does not know where your media is.";
+    return "Capture Engine does not know where your media is.";
 }
 
 // Case-insensitive suffix test over ASCII, so `.MP4` and `.mp4` are the same extension.

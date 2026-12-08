@@ -16,7 +16,7 @@ which opens nothing), the Games page (its two scripted games, their postures, Ch
 and the change
 set the add writes), the Library page (tools/tests/webui_library_steps.py: the three folders as one grid, its filter
 row, the lightbox over a picture and over a recording, the capture pair, and the three actions a tile offers), and the
-closed page after CaptureEngine stops. Security behaviour is covered by the C++ tests.
+closed page after Capture Engine stops. Security behaviour is covered by the C++ tests.
 CE_WEBUI_E2E_SCREENSHOTS=<folder> saves a PNG at each step for a human look.
 CE_WEBUI_BROWSER_NO_SANDBOX=1 starts the browser without its own sandbox, which a nested sandbox needs:
 Chromium's GPU process is killed there and the browser aborts before its DevTools port appears.
@@ -44,7 +44,7 @@ except ModuleNotFoundError:  # a direct run puts this file's own directory on sy
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 UNIT_TESTS = os.path.join(ROOT, "tests", "unit_tests.exe")
 DASH = "—"
-CLOSED_MESSAGE = "CaptureEngine closed this page. Click the tray icon to open it again."
+CLOSED_MESSAGE = "Capture Engine closed this page. Click the tray icon to open it again."
 
 
 # The texts the Home page shows for one stat, looked up by its label.
@@ -535,7 +535,7 @@ class WebUiInTheBrowser(LibraryPageSteps, unittest.TestCase):
         # must not tell a first-run user that a game has to be running and in front.
         intro = self.page.evaluate(
             "document.querySelector('.wizard__body[data-step=\"hotkeys\"] .wizard__intro').textContent") or ""
-        self.assertIn("while CaptureEngine runs", intro, "the hotkey step says when the keys work")
+        self.assertIn("while Capture Engine runs", intro, "the hotkey step says when the keys work")
         self.assertNotIn("game has the focus", intro,
                          "the hotkey step asked for a focused game the runtime does not need")
 
@@ -615,7 +615,7 @@ class WebUiInTheBrowser(LibraryPageSteps, unittest.TestCase):
             "the refusal toast")
         self.assertEqual(
             failure,
-            "CaptureEngine did not save the setup marker. The settings file is read-only right now.",
+            "Capture Engine did not save the setup marker. The settings file is read-only right now.",
             "the refusal names what failed and why",
         )
         # The write was the wizard's own, so it goes back out: no unsaved change is left, the whole global draft that a

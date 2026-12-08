@@ -50,13 +50,13 @@ namespace {
 // their own: the color-scheme meta (markup, not style) lets the browser draw them in its own dark scheme.
 const char* kExpiredPage =
     "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"color-scheme\" "
-    "content=\"dark light\"><title>CaptureEngine</title></head><body><main><h1>This link has expired</h1>"
-    "<p>Click the CaptureEngine tray icon to open it again.</p></main></body></html>";
+    "content=\"dark light\"><title>Capture Engine</title></head><body><main><h1>This link has expired</h1>"
+    "<p>Click the Capture Engine tray icon to open it again.</p></main></body></html>";
 
 const char* kMissingPage =
     "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"color-scheme\" "
-    "content=\"dark light\"><title>CaptureEngine</title></head><body><main><h1>Page not found</h1>"
-    "<p>Open CaptureEngine from the tray icon.</p></main></body></html>";
+    "content=\"dark light\"><title>Capture Engine</title></head><body><main><h1>Page not found</h1>"
+    "<p>Open Capture Engine from the tray icon.</p></main></body></html>";
 
 }  // namespace
 
@@ -560,7 +560,7 @@ void WebUiServer::RefuseByGate(Connection& connection, GateRejection rejection, 
     LogRejection(GateRejectionName(rejection), now_ms);
     HttpResponse response;
     WebUiRouter::WriteError(response, rejection == GateRejection::Method ? 405 : 403, "forbidden",
-                            "CaptureEngine refused this request.");
+                            "Capture Engine refused this request.");
     response.close_after = true;
     SendResponse(connection, response);
     connection.closing = true;

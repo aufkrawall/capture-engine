@@ -410,7 +410,7 @@
 
             if (errors !== 0) {
                 previewSummary.textContent = errors + ' ' + docs.plural(errors, 'setting is', 'settings are') +
-                    ' refused by CaptureEngine. Fix the sentences below in the document, then preview again.';
+                    ' refused by Capture Engine. Fix the sentences below in the document, then preview again.';
             } else if (changes.length === 0) {
                 previewSummary.textContent = 'Nothing would change: the document holds the values already stored.';
             } else {
@@ -434,18 +434,18 @@
                     'or split it.';
             }
             if (result.code === 'unsupported_format') {
-                return 'CaptureEngine reads INI documents here, and this document did not arrive as one. Convert it ' +
+                return 'Capture Engine reads INI documents here, and this document did not arrive as one. Convert it ' +
                     'and try again.';
             }
             if (result.code === 'invalid_body') {
-                return 'CaptureEngine could not read that request. Reload the page and try again.';
+                return 'Capture Engine could not read that request. Reload the page and try again.';
             }
             if (result.code === 'unavailable') {
-                return 'This runtime has no settings store, so nothing can be imported. Restart CaptureEngine and ' +
+                return 'This runtime has no settings store, so nothing can be imported. Restart Capture Engine and ' +
                     'open the page again.';
             }
             if (typeof result.message === 'string' && result.message !== '') return result.message;
-            return 'CaptureEngine did not read that document. Try again in a moment.';
+            return 'Capture Engine did not read that document. Try again in a moment.';
         }
 
         function startPreview(raw) {
@@ -509,7 +509,7 @@
                     // the runtime reported: this points at that question instead of posting a base already refused.
                     failImport('The settings changed elsewhere while this preview was open. Answer the reload-or-keep ' +
                         'question in the apply bar; the preview stays as it is, and Apply takes the revision ' +
-                        'CaptureEngine reported.');
+                        'Capture Engine reported.');
                     return;
                 }
                 if (result.refused) {
@@ -522,17 +522,17 @@
                             profileKeys: state.pending.profileKeys
                         });
                     }
-                    failImport('CaptureEngine refused ' + result.count + ' ' +
+                    failImport('Capture Engine refused ' + result.count + ' ' +
                         docs.plural(result.count, 'setting', 'settings') + ', so nothing was written.' +
                         warningWords(result.warnings) + ' The values stay unsaved: fix the settings above and confirm ' +
                         'again, or discard the preview.');
                     return;
                 }
                 if (result.busy) {
-                    failImport('CaptureEngine is already writing a change. Try again in a moment.');
+                    failImport('Capture Engine is already writing a change. Try again in a moment.');
                     return;
                 }
-                failImport(result.message || 'CaptureEngine did not apply the import. Try again in a moment.');
+                failImport(result.message || 'Capture Engine did not apply the import. Try again in a moment.');
             });
         }
 

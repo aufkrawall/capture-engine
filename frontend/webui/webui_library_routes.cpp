@@ -329,7 +329,7 @@ void WebUiLibraryRoutes::HandleList(HttpResponse& out) {
         writer.Key("available");
         writer.Bool(false);
         writer.Key("message");
-        writer.String("CaptureEngine does not know where your media is.");
+        writer.String("Capture Engine does not know where your media is.");
         writer.EndObject();
         WriteJson(out, writer);
         out.status = 200;

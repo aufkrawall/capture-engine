@@ -61,21 +61,21 @@ int AskWithTaskDialog() {
     if (!taskDialog)
         return 0;
     const TASKDIALOG_BUTTON buttons[] = {
-        {kInstallButtonId, L"Install PawnIO\nRuns the official Microsoft-signed installer bundled with CaptureEngine."},
-        {kNotNowButtonId, L"Not now\nAsk again the next time CaptureEngine starts."},
+        {kInstallButtonId, L"Install PawnIO\nRuns the official Microsoft-signed installer bundled with Capture Engine."},
+        {kNotNowButtonId, L"Not now\nAsk again the next time Capture Engine starts."},
         {kNeverButtonId, L"Don't ask again\nKeep CPU sensors unavailable and stop asking."},
     };
     TASKDIALOGCONFIG config = {};
     config.cbSize = sizeof(config);
     config.dwFlags = TDF_USE_COMMAND_LINKS | TDF_ALLOW_DIALOG_CANCELLATION | TDF_POSITION_RELATIVE_TO_WINDOW;
-    config.pszWindowTitle = L"CaptureEngine";
+    config.pszWindowTitle = L"Capture Engine";
     config.pszMainIcon = TD_INFORMATION_ICON;
     config.pszMainInstruction = L"Install PawnIO for CPU temperature, power and clock sensors?";
     config.pszContent =
-        L"CaptureEngine can show CPU temperature, package power and core clocks in the overlay, but "
+        L"Capture Engine can show CPU temperature, package power and core clocks in the overlay, but "
         L"LibreHardwareMonitor reads those through PawnIO - a separate, Microsoft-signed kernel driver that is not "
         L"installed on this PC.\n\n"
-        L"CaptureEngine bundles the official Microsoft-signed PawnIO installer. Choosing to install runs it "
+        L"Capture Engine bundles the official Microsoft-signed PawnIO installer. Choosing to install runs it "
         L"locally and asks for administrator approval once. GPU sensors work either way.";
     config.cButtons = static_cast<UINT>(std::size(buttons));
     config.pButtons = buttons;
@@ -90,14 +90,14 @@ int AskWithTaskDialog() {
 int AskWithMessageBox() {
     const int answer = MessageBoxW(
         nullptr,
-        L"CaptureEngine can show CPU temperature, package power and core clocks, but LibreHardwareMonitor reads "
+        L"Capture Engine can show CPU temperature, package power and core clocks, but LibreHardwareMonitor reads "
         L"those through PawnIO - a separate, Microsoft-signed kernel driver that is not installed on this PC.\n\n"
-        L"CaptureEngine bundles the official Microsoft-signed installer for optional offline setup.\n\n"
+        L"Capture Engine bundles the official Microsoft-signed installer for optional offline setup.\n\n"
         L"Yes\tInstall it now (asks for administrator approval once).\n"
         L"No\tNot now; ask again next time.\n"
         L"Cancel\tDon't ask again.\n\n"
         L"GPU sensors work either way.",
-        L"CaptureEngine", MB_YESNOCANCEL | MB_ICONQUESTION | MB_DEFBUTTON2 | MB_SETFOREGROUND);
+        L"Capture Engine", MB_YESNOCANCEL | MB_ICONQUESTION | MB_DEFBUTTON2 | MB_SETFOREGROUND);
     if (answer == IDYES)
         return kInstallButtonId;
     if (answer == IDNO)
@@ -125,33 +125,33 @@ void OfferRestartAsAdministrator(bool serviceEnabled) {
         MessageBoxW(nullptr,
                     L"PawnIO was installed successfully.\n\n"
                     L"The elevation service will reconnect the hardware sensors automatically.",
-                    L"CaptureEngine", MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND);
+                    L"Capture Engine", MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND);
         return;
     }
     if (IsProcessElevated()) {
         MessageBoxW(nullptr,
                     L"PawnIO was installed successfully.\n\n"
                     L"CPU temperature, package power and core clocks are now available.",
-                    L"CaptureEngine", MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND);
+                    L"Capture Engine", MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND);
         return;
     }
     int choice = 0;
     if (TaskDialogIndirectFunction taskDialog = LoadTaskDialog()) {
         const TASKDIALOG_BUTTON buttons[] = {
             {kRestartButtonId,
-             L"Restart as Administrator now\nCloses CaptureEngine and relaunches it elevated so CPU sensors work immediately."},
+             L"Restart as Administrator now\nCloses Capture Engine and relaunches it elevated so CPU sensors work immediately."},
             {kLaterButtonId,
              L"Later\nKeep running without elevation. CPU sensors will remain unavailable until restarted as admin."},
         };
         TASKDIALOGCONFIG config = {};
         config.cbSize = sizeof(config);
         config.dwFlags = TDF_USE_COMMAND_LINKS | TDF_ALLOW_DIALOG_CANCELLATION | TDF_POSITION_RELATIVE_TO_WINDOW;
-        config.pszWindowTitle = L"CaptureEngine";
+        config.pszWindowTitle = L"Capture Engine";
         config.pszMainIcon = TD_INFORMATION_ICON;
         config.pszMainInstruction = L"PawnIO was installed successfully";
         config.pszContent =
             L"LibreHardwareMonitor requires administrator privileges to read CPU temperature, package power and core clocks.\n\n"
-            L"Would you like to restart CaptureEngine as administrator now?";
+            L"Would you like to restart Capture Engine as administrator now?";
         config.cButtons = static_cast<UINT>(std::size(buttons));
         config.pButtons = buttons;
         config.nDefaultButton = kRestartButtonId;
@@ -161,8 +161,8 @@ void OfferRestartAsAdministrator(bool serviceEnabled) {
             nullptr,
             L"PawnIO was installed successfully.\n\n"
             L"LibreHardwareMonitor requires administrator privileges to read CPU temperature, package power and core clocks.\n\n"
-            L"Restart CaptureEngine as administrator now?",
-            L"CaptureEngine", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON1 | MB_SETFOREGROUND);
+            L"Restart Capture Engine as administrator now?",
+            L"Capture Engine", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON1 | MB_SETFOREGROUND);
         choice = (res == IDYES) ? kRestartButtonId : kLaterButtonId;
     }
     if (choice == kRestartButtonId)
@@ -170,17 +170,17 @@ void OfferRestartAsAdministrator(bool serviceEnabled) {
 }
 
 void ShowDriverAlreadyInstalled() {
-    MessageBoxW(nullptr, L"The PawnIO driver is already installed on this machine.", L"CaptureEngine",
+    MessageBoxW(nullptr, L"The PawnIO driver is already installed on this machine.", L"Capture Engine",
                 MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND);
 }
 
 void ShowDriverInstallNotCompleted() {
-    MessageBoxW(nullptr, L"PawnIO driver installation was cancelled or did not complete.", L"CaptureEngine",
+    MessageBoxW(nullptr, L"PawnIO driver installation was cancelled or did not complete.", L"Capture Engine",
                 MB_OK | MB_ICONWARNING | MB_SETFOREGROUND);
 }
 
 void ShowDriverNotInstalled() {
-    MessageBoxW(nullptr, L"The PawnIO driver is not installed on this machine.", L"CaptureEngine",
+    MessageBoxW(nullptr, L"The PawnIO driver is not installed on this machine.", L"Capture Engine",
                 MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND);
 }
 
@@ -190,21 +190,21 @@ bool ConfirmDriverUninstall() {
                        L"PawnIO is a shared system component. Other hardware monitoring tools on your PC "
                        L"(e.g. FanControl, LibreHardwareMonitor) may also rely on it.\n\n"
                        L"Are you sure you want to uninstall PawnIO?",
-                       L"CaptureEngine", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | MB_SETFOREGROUND) == IDYES;
+                       L"Capture Engine", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | MB_SETFOREGROUND) == IDYES;
 }
 
 void ShowDriverRemoved() {
-    MessageBoxW(nullptr, L"PawnIO driver was successfully uninstalled.", L"CaptureEngine",
+    MessageBoxW(nullptr, L"PawnIO driver was successfully uninstalled.", L"Capture Engine",
                 MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND);
 }
 
 void ShowDriverUninstallNotCompleted() {
-    MessageBoxW(nullptr, L"PawnIO driver uninstallation was cancelled or did not complete.", L"CaptureEngine",
+    MessageBoxW(nullptr, L"PawnIO driver uninstallation was cancelled or did not complete.", L"Capture Engine",
                 MB_OK | MB_ICONWARNING | MB_SETFOREGROUND);
 }
 
 void ShowSettingFailed(const wchar_t* text) {
-    MessageBoxW(nullptr, text, L"CaptureEngine", MB_OK | MB_ICONERROR);
+    MessageBoxW(nullptr, text, L"Capture Engine", MB_OK | MB_ICONERROR);
 }
 
 }  // namespace ce::frontend

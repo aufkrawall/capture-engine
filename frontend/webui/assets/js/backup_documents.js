@@ -162,7 +162,7 @@
     function build(format, includeSecrets, when) {
         const chosen = FORMATS[format] ? format : 'json';
         const gathered = collect(includeSecrets === true);
-        const header = ['; CaptureEngine settings, written by the settings page.'];
+        const header = ['; Capture Engine settings, written by the settings page.'];
         if (!includeSecrets && gathered.secret.length !== 0) {
             header.push('; ' + gathered.secret.length + ' ' + plural(gathered.secret.length, 'setting', 'settings') +
                 ' the runtime marks secret ' + plural(gathered.secret.length, 'is', 'are') + ' left out.');

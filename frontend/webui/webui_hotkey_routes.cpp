@@ -71,7 +71,7 @@ bool ReadTimeout(const HttpRequest& request, uint32_t& out, HttpResponse& respon
 // The one sentence a capture the runtime cannot offer gets: a state, not a failure, and what to do instead.
 void WriteUnsupported(HttpResponse& out) {
     WebUiRouter::WriteError(out, 503, hotkey_api::kUnsupportedCode,
-                            "This CaptureEngine cannot watch the keyboard, so the combination has to be typed into "
+                            "This Capture Engine cannot watch the keyboard, so the combination has to be typed into "
                             "the settings file.");
 }
 

@@ -154,7 +154,7 @@ TEST_F(LibraryFixture, OpenRefusesItsMethodItsNamesAndAMissingFolderWithoutAskin
     response = Post(kOpenRoute, Body("recordings", kRecording));
     EXPECT_EQ(response.status, 503);
     EXPECT_EQ(ErrorCode(response), "library_unavailable");
-    EXPECT_EQ(ErrorMessage(response), "CaptureEngine does not know where your recordings are.");
+    EXPECT_EQ(ErrorMessage(response), "Capture Engine does not know where your recordings are.");
     EXPECT_TRUE(agent.requests.empty()) << "a refused request was joined and sent";
 }
 
@@ -193,7 +193,7 @@ TEST_F(LibraryFixture, NoFolderOfTheSettingsMeansNothingIsJoined) {
     auto response = Post(kRecycleRoute, Body("screenshots", kScreenshot));
     EXPECT_EQ(response.status, 503);
     EXPECT_EQ(ErrorCode(response), "library_unavailable");
-    EXPECT_EQ(ErrorMessage(response), "CaptureEngine does not know where your screenshots are.");
+    EXPECT_EQ(ErrorMessage(response), "Capture Engine does not know where your screenshots are.");
 
     runtime.paths_known = false;
     response = Post(kRenameRoute, Body("recordings", kRecording, "a.mp4"));

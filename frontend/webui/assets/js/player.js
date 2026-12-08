@@ -435,7 +435,7 @@
             try {
                 response = await fetch(url, { credentials: 'same-origin', cache: 'no-store' });
             } catch (error) {
-                throw new Error('CaptureEngine is not answering.');
+                throw new Error('Capture Engine is not answering.');
             }
             if (!response.ok) {
                 let sentence = '';
