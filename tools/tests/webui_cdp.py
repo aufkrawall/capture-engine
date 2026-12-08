@@ -157,6 +157,13 @@ class Page:
     def wait_for(self, expression: str, what: str) -> Any:
         return wait_until(lambda: self.evaluate(expression), STEP_TIMEOUT_S, what)
 
+    def reload(self) -> None:
+        """Reloads the page and waits until the previous document has been replaced."""
+        self.evaluate("window.__ceBeforeReload = true")
+        self.call("Page.reload")
+        self.wait_for("window.__ceBeforeReload === undefined && document.readyState === 'complete'",
+                      "the reloaded document")
+
     def resize(self, width: int, height: int) -> None:
         self.call("Emulation.setDeviceMetricsOverride", width=width, height=height, deviceScaleFactor=1, mobile=False)
 

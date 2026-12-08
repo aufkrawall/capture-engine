@@ -288,7 +288,7 @@ class WebUiInTheBrowser(LibraryPageSteps, unittest.TestCase):
         label = self.page.wait_for(
             "(() => { const b = [...document.querySelectorAll('button')].find(b => b.textContent.startsWith('Theme:'));"
             " return b && b.textContent !== 'Theme: System' ? b.textContent : null; })()", "a new theme label")
-        self.page.call("Page.reload")
+        self.page.reload()
         self.page.wait_for(f"[...document.querySelectorAll('button')].some(b => b.textContent === {json.dumps(label)})",
                            "the stored theme after a reload")
         self.page.wait_for("document.getElementById('connection-text')?.textContent === 'Live'", "a live stream")
@@ -498,7 +498,7 @@ class WebUiInTheBrowser(LibraryPageSteps, unittest.TestCase):
         # The fixture seeds the marker as written, so no earlier step meets the wizard: clearing it and reloading is
         # the first start this step tests.
         self.assertEqual(self.send("firstrun off"), "OK firstrun false")
-        self.page.call("Page.reload")
+        self.page.reload()
         self.page.wait_for("document.getElementById('connection-text')?.textContent === 'Live'", "a live stream")
         self.page.wait_for("Boolean(document.querySelector('.wizard'))", "the first-run wizard")
         self.page.screenshot("8b_wizard_folder")
@@ -563,7 +563,7 @@ class WebUiInTheBrowser(LibraryPageSteps, unittest.TestCase):
         self.assertEqual(self.send("firstrun"), "OK firstrun true", "Done wrote the marker")
 
         # A second load reads the marker and does not ask again, and the wizard raised no script error on the way.
-        self.page.call("Page.reload")
+        self.page.reload()
         self.page.wait_for("document.getElementById('connection-text')?.textContent === 'Live'", "a live stream")
         self.page.wait_for("Boolean(document.querySelector('.card__title'))", "the page behind the wizard")
         self.page.wait_for("ce.store.ready() === true && ce.store.value('UI.first_run_done') === 'true'",
@@ -575,13 +575,13 @@ class WebUiInTheBrowser(LibraryPageSteps, unittest.TestCase):
 
         # Closing the window writes nothing, so the next start asks again; Skip writes the marker Done does.
         self.send("firstrun off")
-        self.page.call("Page.reload")
+        self.page.reload()
         self.page.wait_for("Boolean(document.querySelector('.wizard'))", "the wizard once more")
         self.page.evaluate("document.querySelector('.wizard').close()")
         self.page.wait_for("document.querySelector('.wizard') === null", "the closed wizard")
         self.assertEqual(self.send("firstrun"), "OK firstrun false", "closing without Done wrote nothing")
 
-        self.page.call("Page.reload")
+        self.page.reload()
         self.page.wait_for("Boolean(document.querySelector('.wizard'))", "the wizard after closing it")
         self.wizard_click("Skip setup")
         self.page.wait_for("document.querySelector('.wizard') === null", "the skipped wizard")
@@ -596,7 +596,7 @@ class WebUiInTheBrowser(LibraryPageSteps, unittest.TestCase):
         # another tab's save. The fixture refuses every apply while `refuse on` holds.
         self.send("firstrun off")
         self.assertEqual(self.send("refuse on"), "OK refuse on")
-        self.page.call("Page.reload")
+        self.page.reload()
         self.page.wait_for("Boolean(document.querySelector('.wizard'))", "the first-run wizard")
         self.page.screenshot("8c_wizard_refused")
         # Done and Skip are one write (complete), and the wizard opens on step one: Skip reaches it without walking.
@@ -642,7 +642,7 @@ class WebUiInTheBrowser(LibraryPageSteps, unittest.TestCase):
         # failure is the second fact the gate asks, and `settings off` is how the fixture answers nothing at all.
         self.send("firstrun off")
         self.assertEqual(self.send("settings off"), "OK settings off")
-        self.page.call("Page.reload")
+        self.page.reload()
         self.page.wait_for("ce.store.ready() === true && ce.store.loadMessage() !== ''",
                            "a page whose settings could not be read")
         self.assertEqual(self.page.evaluate("ce.store.value('UI.first_run_done')"), "",
@@ -655,7 +655,7 @@ class WebUiInTheBrowser(LibraryPageSteps, unittest.TestCase):
         # The load failure is the condition and not the marker: with the settings answering again, the same page asks -
         # and closing that one writes nothing, so the next start asks too.
         self.assertEqual(self.send("settings on"), "OK settings on")
-        self.page.call("Page.reload")
+        self.page.reload()
         self.page.wait_for("Boolean(document.querySelector('.wizard'))", "the wizard once the settings answer")
         self.page.evaluate("document.querySelector('.wizard').close()")
         self.page.wait_for("document.querySelector('.wizard') === null", "the closed wizard")
