@@ -79,11 +79,12 @@ listing, `media_segment`, the `Range` 206 path, the `thumbnail` op and its 256 M
 slice 3 in full. The gate is green at this state: build, unit tests, the browser suite, the Python self-tests, both
 size ratchets, and clang-tidy at 157 with nothing above its baseline.
 
+`media_segment` now carries the audio selection the plan asked for - a chosen track, or a CPU mix of all of them, with
+FLAC/AAC/Opus copied and ALAC/PCM encoded - so the page's track switcher is real and the sentences that said the
+choice was missing are gone from every page.
+
 What is still open is smaller than a page, and each item is a deliberate decision rather than an omission:
 
-- **Track choice and mixing in `media_segment`.** The op keeps its four-field record, so the page plays the copy the
-  runtime made and states, in one sentence, that choosing among a file's audio tracks waits for a row that carries a
-  track. A new op row is the whole of that work.
 - **"Open in the default player"** is served by `reveal` today: no op hands a document to its shell association as the
   desk user, and inventing one is a protocol row of its own.
 - **The hotkey capture's browser step**, lost when the e2e file conflicted during the port; and **the Library page's
