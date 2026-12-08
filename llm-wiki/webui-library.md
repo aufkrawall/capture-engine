@@ -275,21 +275,21 @@ the toast - is covered by the route suite's own fixture, not by a browser.
 - **A Library recording will not play, and the lightbox says the segmenter is missing.** `webui_media_api.h` plays
   MP4 and MOV natively and nothing else, so a Matroska recording - the runtime's default container - is the segment
   route's: `501` means this build has no `media_segment` body (a tree assembled without FFmpeg), `422` is the agent's
-  refusal of the range or the path (its sentence says which; a settings change takes effect with the next agent start
-  because the roots travel on its launch line), and `502` is two builds disagreeing. The page's answer in all three cases
+  refusal of the range or the path (its sentence says which), and `502` is two builds disagreeing or a segment file the
+  tray would not read back (`[WebUI.Media] segment read refused: <reason>`, below). The page's answer in all three cases
   is the same: the sentence, and "Open in your player" to hand the file to the person's own player (or "Show in folder"
   for the folder it is in).
 - **The Library lists nothing.** Read the sentence above the grid: "Your folders hold no recordings, replays or
   screenshots yet." is three folders without media, "No recordings here. Choose All to see the rest." is the filter row,
   "The folders hold more than this page lists" is a folder past the sixteen-page budget (the list is its start in the
   agent's order), and "CaptureEngine does not know where your media is." is a runtime that answered no settings paths.
-  "Your media folder could not be read." is the agent's refusal - usually a folder the settings changed after the session
-  started - and its own `op list_folder refused: <reason>` debugger line names the rule.
+  "Your media folder could not be read." is the agent's refusal, and its own `op list_folder refused: <reason>` debugger
+  line names the rule. A folder the settings changed is not that refusal any more: the session compares the settings'
+  roots before every agent call and replaces the agent when they differ (`[WebUI.Agent] the settings name other folders`).
 - **A Library tile shows the placeholder instead of a picture.** The agent's `thumbnail` refused that file: a Matroska
   recording whose keyframe it could not decode, a picture the shell has no handler for, or a file that moved since the
   listing. The tile is still a tile - the facts are the listing's, not the picture's - and the lightbox still opens it.
- That is the runtime's answer for every
-  device: `ce_camera_preview_frame` (`runtime/api/runtime_preview.cpp`) validates its arguments and answers
+- **The Face camera preview says the camera is not available.** That is the runtime's answer for every device: `ce_camera_preview_frame` (`runtime/api/runtime_preview.cpp`) validates its arguments and answers
   `CE_E_UNSUPPORTED` until the device unit behind it lands. The route turns that into 503 with the
   `camera_unsupported` code and the pane shows the sentence, so nothing in the page is broken. The other two answers
   have their own words: "A recording is using the camera" (409) while a recording or the replay buffer holds the
@@ -297,4 +297,18 @@ the toast - is covered by the route suite's own fixture, not by a browser.
   the runtime's list.
 - **A picture over the bound.** `api/v1/library/image` reads at most 32 MiB and answers `413` with the file's own size
   past that; the thumbnail route covers the tile either way, so a huge picture still has a picture on the grid.
-
+- **Pieces of a recording play from 0, or stall at every piece boundary.** Each piece comes from a fresh mp4 muxer, so
+  `agent_media_segment.cpp` sets `frag_discont`, `use_editlist=0` and `avoid_negative_ts=make_non_negative`: without
+  them the muxer moves every piece's first packet to 0 (its `make_zero` default) and the SourceBuffer stacks all pieces
+  at the start. A piece's pictures are written one behind and timed by their successor, because a Matroska demuxer
+  invents a one-tick duration for a SimpleBlock and the hole that leaves at every boundary stalls Media Source playback.
+  `tests/test_webui_agent_media_segment_pieces.cpp` reads pieces back the way a player appends them and pins both.
+- **A segment answers 502 with `[WebUI.Media] segment read refused: outside_cache`.** The tray reads a segment with its
+  own, possibly elevated, token, so `webui_agent_cache_file.h` proves the file is a single-link file inside the segment
+  cache this process computes (`agent_cache_folder.h`, `%LOCALAPPDATA%\CaptureEngine\webui_cache\segments`) before a
+  byte is read; a link planted in the folder, or an agent naming another file, is refused. A tray running as another
+  account computes another folder and refuses every segment, exactly as thumbnails do.
+- **The player refuses a recording with "cannot decode the codecs".** `js/player.js` opens its SourceBuffer for the type
+  the init segment's own sample entries name (`fragmentTypeOf`: `avc1`/`hvc1`/`av01` and `mp4a`/`Opus`/`fLaC`), checked
+  with `MediaSource.isTypeSupported`; the sentence means this browser has no decoder for that pair (HEVC without
+  hardware support is the usual one).

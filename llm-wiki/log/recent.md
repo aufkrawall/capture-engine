@@ -1,5 +1,24 @@
 # llm-wiki Log
 
+### 2026-12-08 - Web UI review fixes: segment confinement, piece timeline, MSE player, settings plumbing, agent roots
+
+- Verified a pasted external review against the tree; fixed what held (commits 53518054..ed771786): the segment
+  read-back was opened with the tray's token unconfined (now `webui_agent_cache_file.h`, shared with thumbnails); every
+  media segment started at t=0 because the mp4 muxer's `make_zero` default and a missing `frag_discont` (found while
+  fixing the player, not in the review; `test_webui_agent_media_segment_pieces.cpp` failed with 0 ms before the fix);
+  `player.js` mixed seconds and milliseconds, opened a video-only H.264 SourceBuffer for every file and lost seeks; the
+  INI import's 2 MiB bound was unreachable behind the parser's 64 KiB; draft diagnostics were dropped on 422; the error
+  pages carried CSP-blocked `<style>`; the agent's roots never followed a settings change.
+- Not done here, because another agent's branch `segmenter-audio-review-fixes` (d528222b..07b981c1, unmerged at the
+  time) rewrites `agent_segment_audio.cpp`, `agent_file_ops.cpp` and `library.js`: `av_frame_make_writable` before
+  refilling the AAC frame, the mix window re-allocated (3.8 MB) whenever it empties, a track whose sound starts before
+  the first-arriving track's (refused as `Mix` on that branch), PTS re-sync after the first frame and the clamp of a
+  negative start, `OpenTrack` returning false with an Ok outcome, `extended_data` indexing of packed formats, `EAGAIN`
+  on send, `av_packet_rescale_ts` on encoded packets, the AAC encoder's 1024-sample priming at every piece boundary of an
+  encoded or mixed track, and `open_external`'s `AgentPathKind::Any` / `GetLastError` after `ShellExecuteW`.
+- Checked and dropped: ETag/`If-None-Match` handling (immutable assets are never revalidated and the index is
+  `no-store`, so a 304 path would never run).
+
 ### 2026-12-08 - Web UI slice 2 item 5: the Library page, its six routes and its player
 
 - The page (`js/library.js`, `styles/library.css`) and its transport (`js/player.js`) are the first UI that reads the three
