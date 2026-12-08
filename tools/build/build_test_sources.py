@@ -82,6 +82,9 @@ FRONTEND_TEST_SOURCES = (
     # page's Media Source player appends. The session's cache folder is injected, so a test transcode writes under
     # %TEMP% and no segment is ever served from a real capture.
     "frontend/agent/agent_media_segment.cpp",
+    # The FFmpeg re-muxing half of media_segment, split out of agent_media_segment.cpp to keep both under the file-size
+    # ceiling: container I/O, seeking, audio pre-roll and fragmented MP4 output.
+    "frontend/agent/agent_segment_build.cpp",
     # The segmenter's audio half (plan slice 2 item 2, the row's audio field): which track the segment carries, the copy
     # of one a browser plays, and the AAC encode of the others or of a CPU mix. Split out of the body above to keep both
     # under the file-size ceiling, and split at the seam a test can drive on its own: the codec policy is one function.
