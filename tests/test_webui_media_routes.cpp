@@ -558,7 +558,28 @@ TEST_F(WebUiMediaRoutesTest, ALinkInsideTheCacheCannotNameAnOutsideFile) {
     response = Exchange(Request("GET", kSegmentRoute, "path=D%3A%5Cclip.mp4&start=0&end=4000&index=1&count=1"));
     EXPECT_EQ(response.status, 502) << "a hard link to an outside file";
     EXPECT_EQ(response.body.find("top-secret"), std::string::npos);
+
+    // A reparse point pointing to a valid file inside the cache is still refused because ReadAgentCacheFile opens
+    // with FILE_FLAG_OPEN_REPARSE_POINT and rejects FILE_ATTRIBUTE_REPARSE_POINT without traversing the leaf.
     std::error_code ignored;
+    const std::filesystem::path valid_inside = WriteFileBytes(base_ / "real.m4s", "inside-ok!");
+    const std::filesystem::path file_link = base_ / "symlink.m4s";
+    if (CreateSymbolicLinkW(file_link.c_str(), valid_inside.c_str(), SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE) !=
+        FALSE) {
+        agent.segment_file = Utf8(file_link);
+        agent.segment_bytes = 10;
+        response = Exchange(Request("GET", kSegmentRoute, "path=D%3A%5Cclip.mp4&start=0&end=4000&index=1&count=1"));
+        EXPECT_EQ(response.status, 502) << "a file symlink inside the cache must be refused without traversal";
+        EXPECT_EQ(response.body.find("inside-ok!"), std::string::npos);
+        std::filesystem::remove(file_link, ignored);
+    }
+
+    // Passing a directory junction directly as the segment path is also refused as outside/unopenable.
+    agent.segment_file = Utf8(junction);
+    agent.segment_bytes = 10;
+    response = Exchange(Request("GET", kSegmentRoute, "path=D%3A%5Cclip.mp4&start=0&end=4000&index=1&count=1"));
+    EXPECT_EQ(response.status, 502) << "a directory junction named directly as a segment";
+
     std::filesystem::remove(junction, ignored);
 }
 

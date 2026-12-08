@@ -11,8 +11,10 @@
 // same one:
 //
 //   - the spelling is a plain drive-letter path with no alternate data stream and no device component;
-//   - the kernel's own name for the opened handle (GetFinalPathNameByHandleW, which resolves every symbolic link and
-//     junction on the way) lies inside the cache folder this process computes for itself;
+//   - the open uses FILE_FLAG_OPEN_REPARSE_POINT and refuses any handle carrying FILE_ATTRIBUTE_REPARSE_POINT, so a
+//     link planted at the leaf is never traversed before rejection;
+//   - the kernel's own name for the opened handle (GetFinalPathNameByHandleW, which resolves any ancestor junction on
+//     the way) lies inside the cache folder this process computes for itself;
 //   - the handle names a file with exactly one link, so a hard link in the cache folder to a file elsewhere is refused
 //     like a symbolic one: its final name would otherwise be the planted name;
 //   - its size is the count the agent promised, not zero, and within the route's own bound - a reply that disagrees
@@ -26,7 +28,7 @@ namespace ce::frontend::webui {
 enum class AgentCacheRead {
     Ok,
     Unopenable,    // not a plain drive-letter path, or the file could not be opened
-    Outside,       // the file is not inside the cache folder, is a directory, or has more than one link
+    Outside,       // not inside the cache folder, a reparse point, a directory, or has more than one link
     SizeMismatch,  // empty, over the bound, or not the count the agent promised
     ReadFailed     // the read stopped short of the promised size
 };

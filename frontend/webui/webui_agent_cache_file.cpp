@@ -57,12 +57,24 @@ AgentCacheRead ReadAgentCacheFile(const std::wstring& path, const std::wstring& 
     bytes.clear();
     if (!IsOpenableAgentPath(path))
         return AgentCacheRead::Unopenable;
-    const HandleOwner file(CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                                       nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr));
+    // FILE_FLAG_OPEN_REPARSE_POINT opens a leaf link itself rather than traversing it, so a planted reparse point
+    // cannot make an elevated tray open an arbitrary target before the handle is checked.
+    const HandleOwner file(CreateFileW(path.c_str(), GENERIC_READ,
+                                       FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                                       FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN | FILE_FLAG_OPEN_REPARSE_POINT,
+                                       nullptr));
     if (!file.valid())
         return AgentCacheRead::Unopenable;
-    // The kernel's own answer for the handle, not the spelling that was handed over: a link planted in the cache folder
-    // would otherwise let a reply name any file at all.
+    BY_HANDLE_FILE_INFORMATION info = {};
+    if (GetFileInformationByHandle(file.get(), &info) == FALSE)
+        return AgentCacheRead::Unopenable;
+    // Refuse reparse points, directories and hard-linked files (a hard link keeps its planted name, so one link is
+    // what makes this name the file's only one) before inspecting or reading anything further.
+    if ((info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) != 0 ||
+        info.nNumberOfLinks != 1)
+        return AgentCacheRead::Outside;
+    // The kernel's own answer for the handle, not the spelling that was handed over: an ancestor junction planted in
+    // the cache folder would otherwise let a reply name any file at all.
     std::wstring resolved(32768, L'\0');
     const DWORD length = GetFinalPathNameByHandleW(file.get(), resolved.data(), static_cast<DWORD>(resolved.size()),
                                                    FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
@@ -71,17 +83,12 @@ AgentCacheRead ReadAgentCacheFile(const std::wstring& path, const std::wstring& 
     // spelling, so the prefix is cut here rather than made part of that rule.
     if (resolved.rfind(L"\\\\?\\", 0) == 0)
         resolved.erase(0, 4);
-    BY_HANDLE_FILE_INFORMATION info = {};
-    if (GetFileInformationByHandle(file.get(), &info) == FALSE)
-        return AgentCacheRead::Unopenable;
     agent::AgentRoots roots;
     agent::AgentPathRefusal refusal = agent::AgentPathRefusal::None;
     if (!cache_root.empty())
         (void)roots.Add(cache_root, refusal);
     const bool inside = !resolved.empty() && roots.Contains(resolved);
-    // A hard link keeps the name it was created under, so the final path of one planted in the cache folder is the
-    // planted name: one link is what makes the name the file's only one.
-    if (!inside || (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0 || info.nNumberOfLinks != 1)
+    if (!inside)
         return AgentCacheRead::Outside;
     const uint64_t size = (static_cast<uint64_t>(info.nFileSizeHigh) << 32) | info.nFileSizeLow;
     if (size == 0 || size != promised || size > max_bytes)
