@@ -152,6 +152,35 @@ public:
         return true;
     }
 
+    std::vector<TargetSnapshot> RecentTargets() override {
+        std::vector<TargetSnapshot> out;
+        if (!runtime_)
+            return out;
+        constexpr uint32_t kCapacity = 32;
+        std::vector<ce_target_info_t> items(kCapacity);
+        for (ce_target_info_t& item : items)
+            item.struct_size = sizeof(item);
+        uint32_t count = 0;
+        if (ce_runtime_get_recent_targets(runtime_, items.data(), sizeof(ce_target_info_t), kCapacity, &count) != CE_OK)
+            return out;
+        for (uint32_t index = 0; index < count && index < kCapacity; ++index) {
+            const ce_target_info_t& info = items[index];
+            TargetSnapshot target;
+            target.pid = info.pid;
+            target.process_name = info.process_name;
+            target.profile_name = info.profile_name;
+            target.graphics_api = info.graphics_api;
+            target.fg_kind = info.fg_kind;
+            target.fg_factor = info.fg_factor;
+            target.fps_milli = info.fps_milli;
+            target.injected = info.injected != 0;
+            target.overlay_visible = info.overlay_visible != 0;
+            target.benchmark_active = info.benchmark_active != 0;
+            out.push_back(std::move(target));
+        }
+        return out;
+    }
+
     // The two event members of the seam: the app's loop queues what the runtime told it, the server's own thread
     // drains. The queue is bounded so a page that is gone cannot make this grow; the oldest event goes first, because
     // the newest is the one a page acts on and the status frame restores everything a dropped notice carried.

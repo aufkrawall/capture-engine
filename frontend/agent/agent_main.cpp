@@ -34,6 +34,7 @@
 #include "frontend/agent/agent_protocol.h"
 #include "frontend/agent/agent_server.h"
 #include "frontend/agent/agent_thumbnail.h"
+#include "frontend/agent/agent_windows.h"
 #include "frontend/app/desktop_user_open.h"
 #include "frontend/webui/webui_auth.h"
 
@@ -407,12 +408,20 @@ int RunWebUiAgent() {
     thumbnail_options.log = DebuggerLog;
     AgentThumbnail thumbnails(std::move(thumbnail_options));
 
+    // The running-window list (agent_windows.h): the desktop as this user sees it, never a path from the wire. The tray
+    // that started this process is left out of it along with this process itself.
+    ce::frontend::agent::AgentWindowOpsOptions window_options =
+        ce::frontend::agent::AgentWindowDefaults(arguments.parent);
+    window_options.log = DebuggerLog;
+    ce::frontend::agent::AgentWindowOps windows(std::move(window_options));
+
     ce::frontend::agent::AgentService service;
     file_ops.Install(service);
     thumbnails.Install(service);
     discovery_ops.Install(service);
     launch.Install(service);
     media_segment.Install(service);
+    windows.Install(service);
 
     AgentSessionOptions options;
     options.nonce_hex = arguments.nonce;

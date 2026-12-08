@@ -76,6 +76,9 @@ FRONTEND_TEST_SOURCES = (
     # process's handle table, split out of agent_host.cpp to keep that unit under the size ceiling.
     "frontend/agent/agent_host_handles.cpp",
     "frontend/agent/agent_paths.cpp",
+    # list_windows (Games page, "Running windows"): the enumeration and the folder listing are injected, so the ranking,
+    # the record format and the marker walk run over doubles.
+    "frontend/agent/agent_windows.cpp",
     "frontend/agent/agent_discovery_ops.cpp",
     "frontend/agent/agent_file_ops.cpp",
     # The launch body: the process creation is injected, so unit_tests.exe links it and never starts a program.
@@ -152,6 +155,7 @@ FRONTEND_TEST_SOURCES = (
     # so no process starts and no folder is read.
     "frontend/webui/webui_games_add.cpp",
     "frontend/webui/webui_games_routes.cpp",
+    "frontend/webui/webui_games_sources.cpp",
     "frontend/webui/webui_health.cpp",
     # The hotkey capture routes (plan slice 1C item 8): two requests over the facade and the sentences each refusal
     # answers, tested without a socket.

@@ -64,7 +64,8 @@
 //      -> 422 {"error":"refused","message":"<why nothing was written>"}
 //      -> 503 {"error":"unavailable","message":"..."}         the runtime has no settings store
 //      The profile is written as `[Profile.<name>]` with `process` (the executable's own file name, which is what the
-//      loader matches a target by), `launch` (the executable as one quoted program), and - when `safety` is `safe` -
+//      loader matches a target by), `launch` (the executable as one quoted program - left out when `executable` is a
+//      bare file name, as a recently detected process is, because a name alone is not a program Windows can start), and - when `safety` is `safe` -
 //      `video_capture=wgc` and `dll_injection=never`, the conservative capture route the scan suggests for a game whose
 //      folder carries an anti-cheat marker (captureengine/config.ini.template, "ANTI-CHEAT SAFETY"). `name` is put
 //      through the profile-name rules and made unique, so a name that is taken becomes "<name> 2" instead of a
@@ -72,6 +73,23 @@
 //      this route writes a profile that never loads CaptureEngine into the game, which is safe for any game.
 //      Nothing here starts a program; a launch goes through `POST /api/v1/commands/target/launch` with the profile's
 //      own `launch` text, which is the route that decides who performs it.
+//
+//  GET /api/v1/games/recent
+//      "Recently detected": the processes the runtime hooked recently, newest first (ce_runtime_get_recent_targets, at
+//      most 32), with no agent involved. The runtime knows a process by its image name only, so an add from here
+//      carries that name and writes a profile with no `launch` line (see POST add).
+//      -> 200 {"targets":[{"process":"Game.exe","pid":N,"graphicsApi":"D3D12","frameGeneration":"none",
+//              "injected":true,"profile":"<name>"|null}]}
+//      `profile` is the profile whose selector names that process, by the same join the installed list uses.
+//
+//  GET /api/v1/games/running
+//      "Running windows": the programs with a window on the desktop, asked of the desktop-user agent (list_windows,
+//      frontend/agent/agent_windows.h), largest window first. Each carries the anti-cheat suggestion the agent made for
+//      the program's own folders, so an add proposes the same conservative profile an installed game gets.
+//      -> 200 {"state":"listed|no_agent","sentence":"...","total":N,"truncated":false,
+//              "windows":[{"title":"...","executable":"C:\...\game.exe","selector":"game.exe","pid":N,
+//                          "safety":"none|safe","marker":"...","sentence":"...","profile":"<name>"|null}]}
+//      -> 501/503 as the rescan answers an agent that has no body or refused
 //
 // Every answer is JSON with `Content-Type: application/json; charset=utf-8` and `Cache-Control: no-store` (the server
 // adds the second), and every mutating method needs `X-CE-CSRF`, which the request gate has already checked. Errors use
@@ -99,6 +117,9 @@ inline constexpr std::string_view kRescanPath = "/api/v1/games/rescan";
 inline constexpr std::string_view kChoosePath = "/api/v1/games/choose";
 inline constexpr std::string_view kAddPath = "/api/v1/games/add";
 inline constexpr std::string_view kRemovePath = "/api/v1/games/remove";
+inline constexpr std::string_view kRecentPath = "/api/v1/games/recent";
+inline constexpr std::string_view kRunningPath = "/api/v1/games/running";
+inline constexpr std::string_view kStateListed = "listed";
 
 // How many games one document carries. The scan itself is bounded (discovery_budget.h: 512 files, 1024 directories,
 // 32768 entries), so a list longer than this is a machine whose stores name more games than a page shows at once; the

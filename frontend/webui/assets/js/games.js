@@ -274,7 +274,7 @@
             onRescan(rescanButton);
         });
         const head = dom.el('header', { class: 'card__head' }, [
-            dom.el('h2', { class: 'card__title', text: 'Installed games' }),
+            dom.el('h2', { class: 'card__title', text: 'Find a game' }),
             dom.el('div', { class: 'card__actions' }, [rescanButton])
         ]);
         return {
@@ -411,7 +411,8 @@
         if (words !== '' && card.safety === 'safe') {
             card.posture.textContent = words;
         }
-        card.hint.textContent = '';
+        // A source that knows something the form cannot show says it here (a game known only by its name).
+        card.hint.textContent = pick(preview, 'hint');
     }
 
     // Mount -------------------------------------------------------------------------------------------------
@@ -547,16 +548,19 @@
             });
         });
 
+        // Every way of finding a game fills the one form: the program, the name and the posture the source suggested,
+        // so the person still presses Add game and sees what will be written.
+        function useFound(found) {
+            fillFrom(add, found);
+            add.name.focus && add.name.focus();
+        }
         const installed = buildInstalled(function use(game) {
-            // The row's own facts fill the form: the program, the name the scan wrote and the posture it suggested, so the
-            // person still presses Add game and sees what will be written.
-            fillFrom(add, {
+            useFound({
                 executable: pick(game, 'executable'),
                 name: pick(game, 'name'),
                 safety: pick(game, 'safety'),
                 sentence: pick(game, 'sentence')
             });
-            add.name.focus && add.name.focus();
         }, function rescan(button) {
             if (busy) return;
             busy = true;
@@ -579,6 +583,9 @@
             });
         });
 
+        // Recently detected and Running now (js/games_sources.js) share the installed card as tabs.
+        const sources = ce.gamesSources ? ce.gamesSources.attach(installed, useFound) : null;
+
         const page = dom.el('div', { class: 'page' }, [
             profiles.root,
             installed.root,
@@ -590,6 +597,7 @@
             listing = next;
             renderProfiles(profiles, listing);
             renderInstalled(installed, listing);
+            if (sources) sources.refresh();
         }
 
         function load() {

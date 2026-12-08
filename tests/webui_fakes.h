@@ -243,6 +243,7 @@ public:
         ++camera_enumerations;
         return cameras;
     }
+    std::vector<TargetSnapshot> RecentTargets() override { return recent_targets; }
     DeviceInventory EnumerateDevices() override {
         ++device_enumerations;
         return devices;
@@ -283,6 +284,7 @@ public:
 
     StatusSnapshot status;
     TargetSnapshot target;
+    std::vector<TargetSnapshot> recent_targets;  // newest first, what "Recently detected" lists
     bool has_target = false;
     bool alive = true;
     // The desktop-user agent the Games routes ask, or null for "no agent is running" (tests/webui_fakes.h).

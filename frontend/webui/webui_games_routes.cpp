@@ -30,6 +30,8 @@ constexpr std::string_view kRescanPath = games_api::kRescanPath.substr(1);
 constexpr std::string_view kChoosePath = games_api::kChoosePath.substr(1);
 constexpr std::string_view kAddPath = games_api::kAddPath.substr(1);
 constexpr std::string_view kRemovePath = games_api::kRemovePath.substr(1);
+constexpr std::string_view kRecentPath = games_api::kRecentPath.substr(1);
+constexpr std::string_view kRunningPath = games_api::kRunningPath.substr(1);
 
 // The refusal gate's clock. Any monotonic millisecond count does, and steady_clock needs no Windows header here.
 int64_t NowMs() {
@@ -392,16 +394,23 @@ bool WebUiGamesRoutes::Handle(const HttpRequest& request, std::string_view path,
     const bool choose = path == kChoosePath;
     const bool add = path == kAddPath;
     const bool remove = path == kRemovePath;
-    if (!list && !rescan && !choose && !add && !remove)
+    const bool recent = path == kRecentPath;
+    const bool running = path == kRunningPath;
+    if (!list && !rescan && !choose && !add && !remove && !recent && !running)
         return false;
-    if (list) {
+    if (list || recent || running) {
         // A read, and the only method that could be made to compute a document for a request with no body. HEAD is
         // served like GET and the serializer drops the body, as the camera route does.
         if (request.method != "GET" && request.method != "HEAD") {
             WebUiRouter::WriteError(out, 405, "method_not_allowed", "This address only answers GET.");
             return true;
         }
-        HandleScan(/*walk=*/false, out);
+        if (recent)
+            HandleRecent(out);
+        else if (running)
+            HandleRunning(out);
+        else
+            HandleScan(/*walk=*/false, out);
         return true;
     }
     if (request.method != "POST") {

@@ -251,6 +251,9 @@ public:
     virtual bool GetStatus(StatusSnapshot& out) = 0;
     // The hooked target, or false when nothing is hooked (CE_E_NOT_FOUND).
     virtual bool GetTarget(TargetSnapshot& out) = 0;
+    // The processes the runtime hooked recently, newest first, at most 32 (ce_runtime_get_recent_targets): the Games
+    // page's "Recently detected". Empty when the runtime answers nothing.
+    virtual std::vector<TargetSnapshot> RecentTargets() { return {}; }
 
     // ---- Runtime events (webui_events.h) -----------------------------------------------------
     // The events a page acts on, as plain data. The C API's event queue has one consumer - the app's event loop

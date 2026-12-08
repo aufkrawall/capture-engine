@@ -65,6 +65,9 @@ private:
     void HandleChoose(HttpResponse& out);
     void HandleAdd(const HttpRequest& request, HttpResponse& out);
     void HandleRemove(const HttpRequest& request, HttpResponse& out);
+    // "Recently detected" and "Running windows" (webui_games_sources.cpp): two reads, the runtime's and the agent's.
+    void HandleRecent(HttpResponse& out);
+    void HandleRunning(HttpResponse& out);
 
     // One request to the session's agent, or the seam's own "not running" answer when it has none. Never cached: the
     // session drops the link when it ends, and a route that kept it would hold a pointer to a session that is gone.

@@ -280,7 +280,10 @@ void WebUiGamesRoutes::HandleAdd(const HttpRequest& request, HttpResponse& out) 
     change.base_revision = add.base_revision;
     change.profile = name;
     change.values.push_back(SettingEdit{"process", LastComponent(add.executable)});
-    change.values.push_back(SettingEdit{"launch", "\"" + add.executable + "\""});
+    // A bare file name (a recently detected process the runtime knows only by name) is not a program Windows can
+    // start, so the profile then carries no launch line: it still captures the game, and Choose a folder adds one later.
+    if (LastComponent(add.executable) != add.executable)
+        change.values.push_back(SettingEdit{"launch", "\"" + add.executable + "\""});
     if (add.safe) {
         // The conservative route the scan suggests for a game whose folder carries an anti-cheat marker: Windows Graphics
         // Capture and no DLL in the game (captureengine/config.ini.template, "ANTI-CHEAT SAFETY").

@@ -143,6 +143,14 @@ constexpr AgentOpSpec kOpTable[] = {
      {0, 0, 1, 1, 1, kMaxPathBytes},
      {0, 0, 1, 1, 1, kMaxPathBytes},
      "Opening a file with its shell association as the desktop user is not implemented in this build."},
+    // ListWindows: no field and no string. Reply: field 0 = the programs found, one string per listed program, the
+    // record agent_windows.h formats ("pid|safety|marker|executable|title"), at most kMaxStrings of them. The record
+    // bound is agent_windows.h's kMaxWindowRecordBytes, written out here because that header includes this one.
+    {AgentOp::ListWindows,
+     "list_windows",
+     {0, 0, 0, 0, 0, 0},
+     {1, 1, 0, kMaxStrings, 1, kMaxPathBytes + 2 * kMaxNameBytes + 64},
+     "Listing the programs on the desktop is not implemented in this build."},
 };
 
 constexpr size_t kOpTableSize = sizeof(kOpTable) / sizeof(kOpTable[0]);
@@ -153,7 +161,7 @@ constexpr size_t kOpTableSize = sizeof(kOpTable) / sizeof(kOpTable[0]);
 // rather than by review. Together with kFailedReplyShape, which is the same for every op, this is why a refusal or
 // a pending sentence can never be a frame this build is unable to encode.
 constexpr bool OpTableCoversEveryOp() {
-    if (kOpTableSize != static_cast<size_t>(AgentOp::OpenExternal) + 1)
+    if (kOpTableSize != static_cast<size_t>(AgentOp::ListWindows) + 1)
         return false;
     for (size_t index = 0; index < kOpTableSize; ++index) {
         if (static_cast<size_t>(kOpTable[index].op) != index)

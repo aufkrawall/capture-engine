@@ -62,6 +62,9 @@ enum class AgentOp : uint16_t {
     // Explorer performs, and the one thing reveal is not. Appended, because reveal's three readers each already mean
     // "show it in a folder" by it and a flag on that row would be a second meaning for one op code.
     OpenExternal = 13,
+    // The programs with a window on the desktop, for the Games page's "Running windows" (agent_windows.h). Appended: it
+    // reads no path the wire names, so it shares no row with the file operations.
+    ListWindows = 14,
 };
 
 // The outcome a reply carries. NotImplementedInThisBuild is the documented answer for every op this build does not

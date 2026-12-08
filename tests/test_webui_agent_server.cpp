@@ -241,7 +241,7 @@ TEST(WebUiAgentSession, AnswersEveryOpThisBuildCannotPerform) {
     std::vector<AgentOp> ops;
     for (uint16_t code = 0; ce::frontend::agent::FindAgentOpSpec(code) != nullptr; ++code)
         ops.push_back(static_cast<AgentOp>(code));
-    ASSERT_EQ(ops.size(), 14u);
+    ASSERT_EQ(ops.size(), 15u);
     uint32_t request_id = 100;
     for (const AgentOp op : ops) {
         const auto* spec = ce::frontend::agent::FindAgentOpSpec(op);

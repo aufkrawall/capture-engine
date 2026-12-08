@@ -443,6 +443,12 @@
    none under the last. Long paths and commands wrap rather than scroll, because a game's folder is the one fact the row
    exists for. */
 
+/* Installed, Recently detected and Running now share the card as tabs (js/games_sources.js). */
+.games__tabs {
+    justify-self: start;
+    margin-bottom: var(--space-3);
+}
+
 .games__list {
     display: grid;
     margin: 0;
