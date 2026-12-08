@@ -76,7 +76,10 @@ rather than start one with its own token. Admission order: the constant-time non
 any mismatch answers a refusal and closes the pipe.
 
 Lifetime: the agent is spawned suspended, put in a kill-on-close job with a `JOB_OBJECT_LIMIT_PROCESS_MEMORY` commit
-limit of 1 GiB, then resumed, so a tray crash takes the agent with it and a runaway agent cannot eat the machine.
+limit of 1 GiB, then resumed (`frontend/agent/agent_host_security.cpp` holds the pipe/SDDL/SID, admission and job-limit
+helpers), so a tray crash takes the agent with it and a runaway agent cannot eat the machine. `AgentHost` uses an
+internal `stop_event_` so `Stop()` wakes in-flight overlapped pipe waits immediately, and applies op-aware call
+timeouts when configured timeout >= 5000 ms (`pick_folder` 300 s, `media_segment` 30 s, `discover_games` 15 s).
 The agent also exits when the process named by `--parent` ends; an elevated tray's pid cannot be opened from
 medium integrity, so that rule does not fire there and the job plus the broken pipe are what end the process. A
 crash is logged with its exit code, and a restart is attempted at most once per 10 s
@@ -232,10 +235,14 @@ parsing: a quoted program (what makes a path with a space one argument), an unqu
 and the rest untouched; an empty line, an unterminated quote and an empty quote pair name no program and are refused
 before the file system is asked anything.
 
-A profile whose `launch=` is a URI (`steam://rungameid/730`) is therefore **not** started by this build - the op
-starts programs, and the URI form (plan section 8: `ShellExecuteExW` behind its own flag value and its own scheme
-admission) is the next value of field 0, not a reinterpretation of 0. Nothing else regresses: a URI never started
-through `ce_target_launch` either, whose parser names an executable and hands it to `CreateProcessW`.
+A profile whose `launch=` is an allowlisted game-launcher URI (for example `steam://rungameid/730`) is also supported
+through `launch` (`IsAllowedGameLaunchUri` in `frontend/agent/agent_launch.cpp`): the scheme is checked
+case-insensitively against a strict allowlist (`steam`, `com.epicgames.launcher`, `uplay`, `ubisoft-connect`,
+`battlenet`, `origin`, `origin2`, `xbox`, `goggalaxy`, `riotclient`), whitespace, control characters, quotes and shell
+metacharacters (`< > | & ; ^ %`) are refused, and non-allowlisted schemes (`file://`, `http://`, `https://`,
+`ms-msdt://`, etc.) are refused. Admitted URIs are opened as the desktop user via `ShellExecuteExW` (`"open"`,
+`SEE_MASK_FLAG_NO_UI`), logging only the scheme (`launched uri (<scheme>)`), and `AgentLaunchUriTest` in
+`tests/test_webui_agent_launch.cpp` pins allowlist admission, refusal rules and dispatch.
 
 It starts the program as this process's own user. That is invariant 3's whole point rather than an implementation
 detail: the agent refused an elevated token when it started (`agent_main.cpp`), so a process created here has the

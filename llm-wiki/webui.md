@@ -1,8 +1,8 @@
 # Web UI (loopback page)
 
-Status: in progress. Slices 1A and 1B of the web UI plan (kept outside the repository) are built, as are slice 1C, slice 2 (the Library
-page and its serve paths) and slice 3 (the Benchmarks page); the sections below describe what exists in the tree and mark
-what does not. Last verified: 2026-12-08 (after the Library page merged) against the sources named here.
+Status: complete through Slices 1A–1D, 2 and 3 of the web UI plan (kept outside the repository); the sections below
+describe what exists in the tree. Last verified: 2026-12-08 (after schema fix, worker pool, UX/device pickers,
+launcher URIs, replay estimator, Home recent captures/time-left and facade split) against the sources named here.
 
 ## What it is
 
@@ -32,20 +32,20 @@ which is not a user-path action in the sense of invariant 4.
 | Path | Owns |
 | --- | --- |
 | `frontend/webui/webui_http_parse.cpp`, `webui_http_response.cpp` | single-request HTTP/1.1 parser (incremental, one request per connection, no `Transfer-Encoding`, no obs-fold, no absolute-form target), security headers, serializer, reason phrases, asset content types |
-| `frontend/webui/webui_json_read.cpp`, `webui_json_write.cpp` | bounded JSON reader (depth, value, string and byte caps, duplicate-key and UTF-8 rejection) and an append-only writer that latches `ok() == false` on misuse |
+| `frontend/webui/webui_json_read.cpp`, `webui_json_write.cpp` | bounded JSON reader (depth, value, string and byte caps, duplicate-key and UTF-8 rejection) and an append-only writer that latches `ok() == false` on misuse; `RawJson` scales byte/value/string validation caps to the caller's validated payload size so the full runtime schema document serializes cleanly while preserving depth, UTF-8 and syntax checks |
 | `frontend/webui/webui_auth.cpp` | per-launch secrets, single-use bootstrap tokens (300 s, four pending), constant-time compare, cookie build/parse |
 | `frontend/webui/webui_request_gate.cpp` | socket-free Host / Origin / cookie / CSRF decision with one stable reason per path |
 | `frontend/webui/webui_idle.cpp` | PendingAuth → Active → IdleCountdown → Closed over an injected clock |
 | `frontend/webui/webui_sse.cpp` | status coalescing to 4 Hz, unchanged documents not resent, 15 s ping, drop on a failed send |
 | `frontend/webui/webui_events.{h,cpp}` | the page's event set (plan 5.6): the eight names and the payload of each as one documented contract, the plain-data `RuntimeEvent` the app's loop hands over, and the JSON of `recording`, `replay`, `screenshot` and `hotkey`. No ABI type crosses into `frontend/webui` |
-| `frontend/webui/webui_server.cpp` | deadline-driven poll loop, the cross-thread surface (link, event, stop), 32-connection cap, 10 s header deadline, bootstrap route, gate wiring, SSE upgrade, idle shutdown |
+| `frontend/webui/webui_server.cpp`, `webui_worker_pool.{h,cpp}` | deadline-driven poll loop, cross-thread surface (link, event, stop), 32-connection cap, 10 s header deadline, bootstrap route, gate wiring, SSE upgrade, idle shutdown, and a bounded below-normal-priority worker pool (`worker_threads = 2`) that runs slow/blocking routes off the poll loop and wakes the transport on completion |
 | `frontend/webui/webui_server_events.cpp` | what the server publishes besides the status sample: one non-blocking drain of the events the app's loop handed over, and the `settings` event a revision change means |
 | `frontend/webui/webui_transport_win.cpp` | the only winsock user: non-blocking listener on 127.0.0.1 with `SO_EXCLUSIVEADDRUSE`, ephemeral port, the wake socket, read/write/accept interest per poll |
-| `frontend/webui/webui_router.cpp` | `/api/v1/session`, `status`, `target`, `prefs`, `commands/*`, the six settings paths, the index document and asset lookup |
+| `frontend/webui/webui_router.cpp` | `/api/v1/session`, `status`, `target`, `devices`, `prefs`, `commands/*`, the seven settings paths, the index document and asset lookup |
 | `frontend/webui/webui_ini_names.{h,cpp}` | the INI-name rules the settings routes and the Games page share: `NamesEqual`/`NameStartsWith`/`ContainsName` (the loader's trimmed, case-insensitive ordinal comparison, written out because a frontend unit includes no `common/` header), `IsWritableName`/`IsWritableValue`, and the profile name a page makes out of typed text - `ProfileNameFromText` keeps only the bytes a section header can hold, collapses blanks, trims and cuts to `kMaxProfileNameBytes` = 248 without ending half a UTF-8 sequence, and `UniqueProfileName` appends ` 2`, ` 3`, ... to the first number no existing name equals. Pure; `tests/test_webui_ini_names.cpp` pins every rule |
-| `frontend/webui/webui_settings_routes.cpp` | the six settings routes of `webui_settings_api.h` (schema, snapshot, draft, apply, import preview, paths), every address checked against the rules of `webui_ini_names`, tested without a socket |
-| `frontend/webui/webui_games_api.h` | the Games page's wire contract: `GET api/v1/games` (the cached installed-game scan with the settings' profiles), `POST .../rescan` (the one request that walks), `POST .../choose` (the agent's folder picker, then the ranking), `POST .../add` (one profile through the settings editor's own apply), the document each answers and one status per agent answer |
-| `frontend/webui/webui_games_routes.{h,cpp}`, `webui_games_add.cpp`, `webui_games_internal.h` | the four Games routes over the facade and the session's `AgentLink`: the dispatch, the cache-only listing and the rescan in the first unit, the folder choice and the add in the second, and the agent-answer mapping, the profile view and the selector join both share in the internal header. No runtime call on a listing beyond the settings snapshot, no walk on a read, no second way to the settings file |
+| `frontend/webui/webui_settings_routes.cpp` | the seven settings routes of `webui_settings_api.h` (schema, snapshot, draft, apply, import preview, paths, `pick_folder`), every address checked against `webui_ini_names`, with `[WebUI.Settings]` logging and socket-free tests |
+| `frontend/webui/webui_games_api.h` | the Games page's wire contract: `GET api/v1/games`, `POST .../rescan`, `POST .../choose`, `POST .../add` and `POST .../remove`, the document each answers and one status per agent answer |
+| `frontend/webui/webui_games_routes.{h,cpp}`, `webui_games_add.cpp`, `webui_games_internal.h` | the five Games routes over the facade and the session's `AgentLink` (listing, rescan, folder choose, profile add and profile removal) |
 | `frontend/webui/webui_media_api.h` | the Library page's wire contract: `GET api/v1/library/media?path=` (one bounded byte range of a native MP4/MOV, always a 206) and `GET api/v1/library/segment?path=&start=&end=&index=&count=` (one fragment the agent's `media_segment` wrote), the `Range` grammar accepted, the six statuses each address answers and the bounds (`kMaxRangeBytes` 8 MiB per range, `kMaxSegmentBytes` 32 MiB per segment, 1..32 segments, ten minutes per slice) |
 | `frontend/webui/webui_media_routes.{h,cpp}` | the two serve paths over the session's `AgentLink`: the `Range` parser and its 416, the `open_for_read` call whose handle the tray duplicates (never a `CreateFileW` on a path a query named), the `Content-Range`/`Accept-Ranges`/`Content-Length` answer, the `media_segment` call and the bounded read of the file it wrote, and one status per agent answer. `[WebUI.Media]` lines: none - a serve path logs nothing, and the agent's own refusals are the record |
 | `frontend/webui/webui_benchmarks_api.h` | The Benchmarks page's wire contract: `GET api/v1/benchmarks` (the report files of the settings' benchmarks folder) and `GET api/v1/benchmarks/report?name=` (one report's bytes as `text/plain`), the name grammar the second address refuses by, and the bounds: 8 MiB per report, 128 reports per document, nine pages of the agent's own fifteen entries. A report is asked for by its file name, never by a path, so the listing hands out no folder and neither address can be pointed at one |
@@ -60,12 +60,13 @@ which is not a user-path action in the sense of invariant 4.
 | `frontend/webui/assets/js/library.js`, `assets/js/library_dialog.js`, `styles/library.css` | the Library page module, the lightbox's own markup and the styles: the grid with the filter row, the tile with the agent's picture and the file's own facts, the lightbox over a picture and over a recording, the HDR variant of a capture, and the four actions |
 | `frontend/webui/assets/js/player.js` | the Library's video transport: the pure decision (`decide`) between the native media route, fragmented-MP4 pieces over MSE and "this browser cannot play it", and the player that walks a file in bounded pieces, keeping a window ahead of the playhead |
 | `frontend/webui/webui_camera_routes.cpp` | the one camera route of `webui_camera_api.h`: `GET /api/v1/camera/preview?device=<name|id>[&width][&height]` answers one frame of the camera the Face camera tab names, as the same straight-alpha BGRA body, the same `width * 4` repacked rows and the same `X-CE-Width`/`X-CE-Height` headers as the overlay route, with one status per C API answer: 404 for a camera that is not connected, 409 while a recording or the replay buffer owns it, 503 when the runtime has no camera preview at all, and 400 for an edge outside the contract or a device longer than the ABI's 255-byte id. The device is optional: an absent, empty or `default` one (`default` is the row's schema default) is the camera the settings name and reaches the ABI as `""`, so a fresh install asks for its configured camera and no camera list is read for it; any other text is resolved against `ce_enumerate_cameras` - the row's Windows friendly name or its symbolic id, matched case-insensitively, exactly as `mediaengine/video/face_camera_capture.cpp` matches both for a recording - and the `id` of the row it matches is what `ce_camera_preview_frame` receives. Text that matches no row travels on as an id, so the runtime answers it and the 404 sentence ("No camera with that name is connected") is true of a text nothing answered to. `width`/`height` are what the page would like (defaults 1280x720, 16..4096): the ABI takes no size, so the answer's headers are the size the pane must use. Nothing persists: no settings edit is opened for a frame |
-| `frontend/webui/webui_runtime_facade_capi.cpp` | the production facade: status and target readings as optionals, the settings documents and the apply answer, the overlay preview - which opens the page's draft as an open C API edit (`ce_settings_begin`/`ce_settings_set`), passes it to `ce_overlay_render_preview`, sizes the buffer from that call's NULL-buffer answer and discards the edit, so a preview never writes a setting - and the camera frame, the same two-call buffer query over `ce_camera_preview_frame`, whose answer is checked against the capacity it filled before it becomes a picture. Behind the frame sits the `ce_enumerate_cameras` read (the same two-call count-then-fill contract) that the route resolves the Camera row's text against. It links into `unit_tests.exe` so the apply answer, the preview and the camera's state mapping are tested over a ready runtime |
+| `frontend/webui/webui_runtime_facade_capi.cpp`, `webui_runtime_facade_settings.cpp`, `webui_runtime_facade_internal.h` | the production facade split under the 800-line ceiling: status, target, launch, profile removal (`ce_settings_remove_section`) and `EnumerateDevices` (`ce_enumerate_monitors`, `ce_enumerate_audio_endpoints`, `ce_enumerate_cameras`, `ce_enumerate_encoders`) in `_capi.cpp`; settings schema/snapshot/apply, overlay preview and camera preview in `_settings.cpp`. Links into `unit_tests.exe` |
 | `frontend/webui/webui_layout.cpp` | the settings layout loader: bounded JSON through `webui_json`, a refused unknown widget or duplicate key, and a bundle asset found by its content-hashed stem |
 | `frontend/webui/assets/layout/settings_layout.json` | pages, tabs, cards and rows: every schema key placed once or listed in `hidden` with a reason |
-| `frontend/webui/assets/js/store.js`, `rows.js`, `row_binding.js`, `settings_view.js`, `apply_bar.js`, `palette.js` | the editor: per-scope drafts, the ten widgets, one live row binding (value, inheritance, diagnostics, `depends_on`), the scope switcher, the apply bar with its conflict banner, and the command palette |
-| `frontend/webui/assets/js/wizard.js` | the first-run wizard (slice 1C, item 8): the recordings folder and the encoder as the Recording page's own rows, the hotkeys as a read-only overview, the platform offers as state plus the settings file, and the marker it writes through the draft.
-| `frontend/webui/assets/js/card_sources.js`, `overlay_preview.js`, `camera_preview.js`, `enhancements_views.js` | the card sources a layout may name besides `prefs`/`file`/`backup`: the overlay pane, the camera pane, the view sources and the backwards-compatible aliases.
+| `frontend/webui/assets/js/store.js`, `devices.js`, `rows.js`, `row_binding.js`, `settings_view.js`, `apply_bar.js`, `palette.js` | the editor: per-scope drafts, live device inventory (`GET /api/v1/devices`) for monitor/camera/audio/encoder pickers, the ten widgets (with masked `secret` inputs + Show/Hide, live `UI.show_config_keys` chips, and `path` Browse buttons via `pick_folder`), live row binding, scope switcher, apply bar with 409 banner, and global `Ctrl+K` palette searching all pages, help text and INI keys |
+| `frontend/webui/assets/js/home.js` | Home page: Hero recording stats (including estimated **Time left**), Hooked game, Quick launch, **Recent captures** strip (4 newest Library items refreshed on capture events), and Setup health |
+| `frontend/webui/assets/js/wizard.js` | the first-run wizard (slice 1C, item 8): recordings folder (with Browse), encoder, read-only hotkeys, platform offers, and `UI.first_run_done` marker |
+| `frontend/webui/assets/js/card_sources.js`, `overlay_preview.js`, `camera_preview.js`, `replay_estimator.js`, `enhancements_views.js` | page-built card sources besides `prefs`/`file`/`backup`: overlay preview pane, camera preview pane, live replay buffer size estimator (`replay_estimator`), DLSS preset grid and third-party load order |
 | `common/config/config_schema*.{h,cpp}` | one semantic description of every key the loader reads (type, default, bounds, values, aliases, depends_on, flags), rendered for `ce_settings_describe` |
 | `runtime/core/engine_telemetry.cpp` | the API 2.3 readings: elapsed time, frame counters, replay fill, output free space and the hooked target, sampled on the engine thread and published under one lock |
 | `assets/icon/*`, `frontend/tray/tray_icon_state.h` | the icon source, the standard-library generator that writes the four multi-size ICO files, and the state selection the tray and its test share |
@@ -77,7 +78,7 @@ which is not a user-path action in the sense of invariant 4.
 | `frontend/webui/webui_agent_session.{h,cpp}` | the one desktop-user agent a session owns: a start-once rule over an injected factory, the roots resolved through an injected source, the session-end link drop, and the sentence a refused start answers |
 | `frontend/agent/agent_protocol.{h,cpp}` | the agent's frame codec and op table: length prefix, request id, op, status, bounded fields and UTF-8 strings, 4 MiB cap, per-op string bounds, one implementation for both ends |
 | `frontend/agent/agent_server.{h,cpp}` | the agent side: the hello handshake, the serving loop over an injected channel, the dispatcher (`AgentService`), and the parent-exit rule |
-| `frontend/agent/agent_host.{h,cpp}` | the tray side: pipe creation and its DACL, the kill-on-close job and spawn, the admission decision, the restart window and the request/response call |
+| `frontend/agent/agent_host.{h,cpp}`, `agent_host_security.cpp` | the tray side: pipe creation, SDDL/DACL, kill-on-close job and admission (`agent_host_security.cpp`), restart window, `stop_event_` immediate wakeup on `Stop()`, op-aware timeouts (`pick_folder` 300 s, `media_segment` 30 s, `discover_games` 15 s) and request/response call |
 | `frontend/agent/agent_link.h` | the seam the routes will use, with `NoAgentLink` (the agent is not running) and the `FakeAgent` for route tests |
 | `frontend/agent/agent_main.cpp` | `RunWebUiAgent()`: the `--ce-webui-agent` process, its argument checks and its overlapped pipe channel |
 | `frontend/webui/assets/**` | `index.html`, `styles/*.css`, `js/*.js`, icons |
@@ -115,50 +116,16 @@ which is not a user-path action in the sense of invariant 4.
    `tools/tests/test_webui_assets.py`, which also refuses external origins, inline `<script>`/`<style>` and
    orphan assets.
 6. **Autostart compatibility.** `--autostart` keeps its exact spelling and never opens the page.
-7. **No capture impact.** Server threads run below normal priority, SSE status is coalesced to 4 Hz, and every
-   route but the ones named below is a snapshot read or a non-blocking command. The first exception is `GET
-   /api/v1/overlay/preview`, which rasterizes the overlay on the loop thread: it is a read (nothing is written,
-   no encoder or hook is touched) but it is work, so it costs one font atlas and one canvas-sized raster per
-   request and delays other requests that arrive meanwhile. Its bounds are the route's own: at most 4096 pixels
-   per edge, which is a 64 MiB buffer in the adapter and a 64 MiB body on the way out; the pane asks for 960x540
-   and coalesces changes to one request per 120 ms. The second is `GET /api/v1/camera/preview`, the same kind of
-   read of a different resource, with a cost the ABI adds to it: a camera is a single-client device, so the route
-   asks the runtime for a frame and answers 409 instead of opening a second client while a recording or the replay
-   buffer owns it. Per request that is a device open and one frame, plus one `ce_enumerate_cameras` read when the
-   request names a camera (a name is resolved to the id the ABI takes, and the configured camera is asked for
-   without a list), bounded by the same 4096-pixel edge on the request and on the answer: the request's edges are
-   refused above it, and so is a frame a device reports wider or taller than it, before the adapter allocates
-   anything - so the 64 MiB figure is a ceiling this build enforces rather than one it hopes the hardware meets;
-   the pane asks 640x360 and makes one request per settled Camera row or Refresh press,
-   never on a timer. The Library's picture request is the third kind, and its cost is a pipe round trip plus one small
-   file read rather than a capture: `GET /api/v1/library/thumbnail` asks the agent for one picture, and the answer is a
-   cache entry that process already wrote - 96, 160, 320 or 640 pixels wide, at most 2 MiB - which this process then
-   opens, proves is inside its own cache folder and sends. A hit reads one small file in another process; a miss
-   decodes one keyframe or asks the shell, and both happen inside the agent, inside its own bounds (240 packets, one
-   box, one file under the media probe's size ceiling), so the loop thread waits for one bounded answer and nothing in
-   this process rasterizes, encodes or touches the recording. A page asks once per tile and appends `v=<mtime>` to the
-   address when it wants a fresh picture after a re-record, which is what the one-minute cache rule is short enough
-   for. The two Games requests that are not a settings read are the fourth kind, and their cost is a pipe round trip
-   rather than a capture: `GET /api/v1/games` asks the agent for the scan it already cached (one page per
-   eight games, so a library of two hundred costs twenty-five small frames and no file system access at all - a read never
-   walks), and `POST /api/v1/games/rescan` is the one request that does walk, inside the agent and inside its own budget
-   (512 files, 1024 directories, 32768 entries, three levels, 5000 ms), so the worst case is bounded work in another
-   process while the loop thread waits for one answer. The exception worth naming is `POST /api/v1/games/choose`: it opens
-   the agent's folder dialog and therefore blocks the loop thread for as long as a person takes to answer, so no other
-   request and no status frame is served meanwhile. That is a modal action a person starts and ends, it changes no
-   setting, starts nothing and occupies no capture, encode or hook thread; it is documented here rather than hidden. The
-   two Library serve paths are a read of a file rather than a snapshot: one range is one `ReadFile` of at most 8 MiB from
-   a handle the tray already holds, and one segment costs one pipe round trip whose real work - a stream copy of one
-   slice - happens in the agent, followed by one bounded read (at most 32 MiB) of the file it wrote. Neither starts a
-   capture, an encoder or a hook, and neither walks a folder. The Benchmarks page's listing is one folder enumeration in
-   the agent, paged at its own fifteen entries and at most nine pages of it, and one report read is one `ReadFile` of at
-   most 8 MiB from a handle the agent leased; a page reads a report when a person picks it, not when the page opens, so a
-   folder of twenty reports costs the requests of the runs on screen. The Library page's listing is the same kind of
-   read, three folders wide: one folder enumeration per page in the agent at its own fifteen entries, at most sixteen
-   pages per folder and 320 records in one document, so a folder of two hundred files is fourteen small frames and no
-   walk in this process; a page load asks for it once, and a `screenshot`, `replay` or finished `recording` event asks
-   again because a new file appeared. A file's own facts (`api/v1/library/info`) are one demuxer run in the agent per
-   lightbox, never per tile, so a grid of two hundred tiles costs the thumbnails the tiles ask for and nothing else.
+7. **No capture impact.** Server and worker threads run below normal priority, SSE status is coalesced to 4 Hz, and
+   fast routes are snapshot reads or non-blocking commands on the poll loop. Slow or interactive routes
+   (`/api/v1/games/*`, `/api/v1/library/*`, `/api/v1/benchmarks/*`, `/api/v1/overlay/preview`, `/api/v1/camera/preview`,
+   `/api/v1/commands/target/launch`, `/api/v1/settings/pick_folder`, `/api/v1/devices`) dispatch to `WebUiWorkerPool`
+   (2 below-normal-priority threads, bounded queue) so folder pickers, media segmenting, device enumeration and preview
+   rasterization never stall live SSE updates or fast controls. Completed work is posted back under a mutex, wakes the
+   poll loop via `WebUiTransport::Wake()`, matches the original connection by monotonic `Connection::id` (preventing
+   socket-reuse ABA), and keeps `IdleStateMachine` active while workers are pending. Overlay and camera previews keep
+   their 4096-pixel edge caps and client-side 120 ms coalescing; Games discovery, Benchmarks and Library keep their
+   agent-side paging and size caps.
 
 ## Launch matrix
 
@@ -238,12 +205,14 @@ A `200` leaves the browser's own retry running. Without the probe, `EventSource`
 
 ## Server loop and threads
 
-One loop thread (below normal priority) owns the hub, the connections and the transport. Each tick observes the idle
-rule, then waits in `WSAPoll` until the next deadline: the 250 ms status sample while a stream is open, a silent
-connection's header deadline, the earliest pending token's expiry, or the idle close (`NextDeadlineDelayMs`, capped
-at 60 s). It serves what arrived with the clock re-read after the wait. The poll watches the listener only while a
-slot is free (a pending connection would otherwise end every wait while the server refuses it) and asks for
-writability only on sockets with queued output. A closing connection or a stream is never parsed again; its input
+One loop thread (below normal priority) owns the hub, the connections and the transport, paired with `WebUiWorkerPool`
+(`worker_threads = 2`, below normal priority, bounded queue) for blocking routes. Each tick observes the idle rule
+(staying active while any connection has `pending_worker`), drains `completed_work_` from workers, then waits in
+`WSAPoll` until the next deadline: the 250 ms status sample while a stream is open, a silent connection's header
+deadline, the earliest pending token's expiry, or the idle close (`NextDeadlineDelayMs`, capped at 60 s). It serves
+what arrived with the clock re-read after the wait. On `Shutdown()`, workers are stopped and joined before
+`on_session_end()` tears down the desktop-user agent. The poll watches the listener only while a slot is free and asks
+for writability only on sockets with queued output. A closing connection or a stream is never parsed again; its input
 is drained so the close stays graceful.
 
 Other threads touch exactly three members: `IssueBootstrapToken`, `PublishEvent` and `Stop` (plus
@@ -279,7 +248,8 @@ agent has grown past what one page can carry, and the sections below are the ser
 | `[WebUI.Agent]` | tray side: `started pid <n> on <pipe>`, `refused a connection: <reason> (client pid <n>)`, `the agent exited with code <n> (<name>)`, `restarting the agent failed: <why>`, `the settings name other folders (N roots, now M), replacing the agent so it may act in them` (AgentSession's roots probe, counts only), and per op `<op>/<status>` when a reply is not Ok and `op <op> failed: <why>` when the call itself broke, each folded to one line per op and status and re-logged at most once a minute with `(+N unchanged)` (ChangeGate). The agent's own lines go to the debugger (`[WebUI.Agent]`, `[WebUI.Agent:warn]`, `[WebUI.Agent:error]`) because that process has no runtime log; `op media_segment refused: <reason>` (with FFmpeg's or Win32's code) is one of them, folded the same way |
 | `[WebUI.Media]` | `segment read refused: <reason>` (`unopenable`, `outside_cache` as an error, `size_mismatch`, `read_failed`) when the tray would not read back the segment file the agent named, one line per reason and minute with `(+N unchanged)`; never a path |
 | `[WebUI.Discovery]` | `scan: N games from M launchers in T ms (F files, D directories, E entries)`, one line per launcher `steam: found 3, skipped 2 (1 metadata refused, 1 no executable), 12 ms` with `, stopped` on a launcher a bound cut short, and `, stopped: <reason>` on the summary (`stopped`, `time budget`, `file budget`, `directory budget`, `entry budget`), plus `page: N left out (a name or a record the wire cannot carry)` once per derivation a page was built from. The lines carry counts and reasons, never a path, and go through the agent's own log sink |
-| `[WebUI.Games]` | the Games page's own decisions, on the server's sink: `rescan: N games, generation G` (one line per press), `added a profile (N settings)` (one line per add), `choose: cancelled` / `choose: no executable in the chosen folder` / `choose: a folder was ranked` (one per press), and `refused: <reason>` for every refusal, folded to one line per reason and minute with `(+N unchanged)`. No line carries a path, a profile name or a game name - the person already knows what they picked |
+| `[WebUI.Games]` | the Games page's own decisions, on the server's sink: `rescan: N games, generation G` (one line per press), `added a profile (N settings)` (one line per add), `removed a profile` (one line per remove), `choose: cancelled` / `choose: no executable in the chosen folder` / `choose: a folder was ranked` (one per press), and `refused: <reason>` for every refusal, folded to one line per reason and minute with `(+N unchanged)`. No line carries a path, a profile name or a game name - the person already knows what they picked |
+| `[WebUI.Settings]` | schema build failures, `apply: N set, M removed, revision <a> -> <b>` (counts and revisions only, never values), apply conflicts/refusals, and `pick_folder` outcomes (no user paths) |
 | `[Hotkey]` | Slice 1C: capture begin/end/timeout |
 
 Tokens, cookies, CSRF values and full links with a token never reach a log line.
@@ -353,15 +323,13 @@ Tokens, cookies, CSRF values and full links with a token never reach a log line.
   list still readable and the form still adding a game by its program path. A page with no sentence and no game is a
   machine whose stores name no game: the scan's `[WebUI.Discovery]` lines say what each launcher skipped and why.
 - **Add game says a profile already names the game.** The route joins the scan to the snapshot by the runtime's selector
-  rule, so a game that is set up is not added twice; the sentence names that profile. Deleting a profile is still a
-  settings-file edit, because the editor has no "remove profile" action.
+  rule, so a game that is set up is not added twice; the sentence names that profile. Deleting a profile is available on
+  the Games page via **Remove** / **Confirm remove** (`POST /api/v1/games/remove`).
 - **Add game answers 409.** The settings moved under the page (another tab, the file, an API client). The page reloads
   the list and says so; press Add game again. The revision it sends is the editor's own, so this is the question the
   settings editor asks.
-- **Choose a folder leaves the page waiting.** That request opens the agent's folder dialog, and the server's loop thread
-  serves nothing else until the person picks a folder or closes the dialog: the footer's status stands still, no status
-  frame is sent meanwhile, and the `EventSource` reconnects on its own if the wait outlasts the browser's patience.
-  Nothing is captured differently - the route touches no capture, encode or hook thread.
+- **Choose a folder or Browse stays open while you pick.** Folder dialogs run on `WebUiWorkerPool` with a 300 s agent
+  timeout so the main loop continues serving status frames, SSE pings and other tabs normally while the dialog is open.
 - **A posture sentence names INI keys.** That is the scan's own wording (`SuggestSafety` in
   `frontend/agent/discovery_markers.cpp`) naming the two settings it suggests; the page shows the scan's words rather
   than restating them, and the INI-key rule of the copy style does not apply to a sentence another unit wrote.
@@ -547,9 +515,7 @@ CaptureEngine" over the closed-page state, where Done can only fail. With a load
 sentence stays where the settings belong (`settings_view.js`), and the next start that can read the settings asks. Its
 four steps are the plan's, in the plan's order:
 
-- **the recordings folder**, as the `path` row of the Recording page: the same widget, the same draft and therefore the
-  same validation, because a folder window is the desktop-user agent's `pick_folder` and the route that would ask it does
-  not exist. The step says in words that the path is typed.
+- **the recordings folder**, as the `path` row of the Recording page: the same widget, Browse button (`POST /api/v1/settings/pick_folder`), draft and validation.
 - **the encoder**, offering the schema's values with the friendly words of the layout's `Video.encoder` row and showing
   the value the settings already hold - Automatic unless a person chose otherwise - with one sentence on what Automatic
   picks and why.
@@ -643,35 +609,25 @@ no bare token reaches the document.
 
 ## State of the plan (2026-12-08)
 
-Slices 1A, 1B, 1C, 1D, 2 and 3 exist: Home and the settings pages as real editors over the runtime's schema, the Games
-page with Add game, the overlay preview painted beside the rows from values a user has edited but not applied, the Face
-camera pane, the Library page with its grid, its lightbox, its audio switcher, its four actions and its serve paths, and
-the Benchmarks page with its report library, comparison and charts.
-`llm-wiki/webui-run-2026-12-06-handoff.md` records how the run landed and what is still owed.
+Slices 1A, 1B, 1C, 1D, 2 and 3 are implemented: Home (with estimated recording time left and a Recent captures strip),
+all five settings pages over the runtime's schema (with masked secrets, live `UI.show_config_keys`, `path` Browse
+buttons, live device pickers via `GET /api/v1/devices`, and the live `replay_estimator` card), global `Ctrl+K` command
+palette search across all pages, actionable capture toasts (**Open** and **Show in folder**), the Games page (with
+installed-game scan, Add game, allowlisted launcher URI launch and inline-confirmed profile deletion), overlay and Face
+camera live previews, the Library page (with grid, lightbox, audio track switcher, four file actions and real-segment
+MSE playback), and the Benchmarks page (with report comparison and charts). User-visible copy spells the product name
+consistently as **Capture Engine** (with a space).
 
-The agent installs thirteen ops and every one answers: the seven file operations, `launch`, the two discovery ops,
-`probe_media`, `media_segment` and `thumbnail`, and every one of them has a route: the Library page asks all thirteen
-through its own seven addresses.
+The agent installs thirteen ops and every one answers; slow/blocking routes run on `WebUiWorkerPool` (2 below-normal
+threads) so folder pickers and media segmenting do not stall the poll loop. Twenty-one schema keys sit in the layout's
+`hidden` array with a reason each and remain editable in `config.ini`.
 
-`media_segment`'s field 4 carries the choice of audio - one track by its ordinal, or a CPU mix of every track - and
-`probe_media`'s reply lists the tracks a page can offer (`llm-wiki/webui-agent.md`, "The media segment operation"), so the
-Library lightbox draws a switcher instead of a sentence. The action the plan named that no op performed - handing a file
-to the person's own player - is `open_external` and its route now, so "Open in your player" is a real press beside "Show
-in folder" and not a substitute for it. Two Games rows are missing (the listing's generation-restart branch and four add
-refusals), and the hotkey capture is pinned by its route rows and its row source rather than by a browser step.
+The browser suite drives Chromium over CDP against the fixture server in `unit_tests.exe`, including real-segmenter MSE
+playback (`test_8h`), so a failing step fails the gate; inside a nested sandbox the build's self-test registration sets
+`CE_WEBUI_BROWSER_NO_SANDBOX=1` when `RR_SANDBOXED=1`.
 
-The browser suite drives Chromium over CDP against the fixture server in `unit_tests.exe`, so a failing step fails the
-gate; inside a nested sandbox the browser aborts before its DevTools port appears, and the build's self-test registration
-sets `CE_WEBUI_BROWSER_NO_SANDBOX=1` when `RR_SANDBOXED=1` so it starts without its own sandbox. That is safe because the
-page under test is our own loopback document.
-
-Also open inside 1B: a `path` row is a text field, because a folder picker belongs in the desktop-user agent (invariant
-3) and `pick_folder`'s one route is the Games page's, not a row's; 21 schema keys sit in the layout's `hidden` array with
-a reason each and work from the settings file.
-
-Not built on purpose: worker threads for blocking runtime calls (a facade call is a snapshot or an admission, so routes
-run on the loop thread; the overlay preview is the one call doing real work there, see invariant 7), gzip in the bundle,
-HTTP keep-alive, a build step that regenerates the bundle, and the `FILE_SIZE_*` ratchet for assets.
+Not built on purpose: gzip in the bundle, HTTP keep-alive, a build step that regenerates the bundle, and the
+`FILE_SIZE_*` ratchet for assets.
 
 
 ## Slice 1A against the plan (audit 2026-12-04)
