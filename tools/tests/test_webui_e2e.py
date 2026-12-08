@@ -25,9 +25,11 @@ from typing import Any, Dict, List, Optional
 try:  # the self-test runner imports this module as `tools.tests.test_webui_e2e`
     from tools.tests.webui_cdp import Page, STEP_TIMEOUT_S, find_browser, wait_until
     from tools.tests.webui_library_steps import LibraryPageSteps
+    from tools.tests.webui_settings_steps import SettingsPageSteps
 except ModuleNotFoundError:  # a direct run puts this file's own directory on sys.path instead
     from webui_cdp import Page, STEP_TIMEOUT_S, find_browser, wait_until  # type: ignore[no-redef]
     from webui_library_steps import LibraryPageSteps  # type: ignore[no-redef]
+    from webui_settings_steps import SettingsPageSteps  # type: ignore[no-redef]
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 UNIT_TESTS = os.path.join(ROOT, "tests", "unit_tests.exe")
@@ -90,7 +92,7 @@ GEOMETRY_JS = """(() => {
 
 
 @unittest.skipUnless(os.name == "nt", "the fixture server is a Windows test binary")
-class WebUiInTheBrowser(LibraryPageSteps, unittest.TestCase):
+class WebUiInTheBrowser(LibraryPageSteps, SettingsPageSteps, unittest.TestCase):
     fixture: subprocess.Popen
     browser: subprocess.Popen
     profile: str

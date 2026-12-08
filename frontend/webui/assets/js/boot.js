@@ -585,11 +585,12 @@
                 ce.store.reload();
             }
         });
-        // The hotkey capture unit is its own step: until it lands the shell only remembers the last chord the runtime
-        // captured, so a settings page can read it (ce.shell.hotkey()) without the shell pretending to show it. ""
-        // is a capture that was canceled or timed out.
+        // The chord the runtime captured goes to the row that armed the capture (js/hotkey_capture.js), which writes it
+        // into that row's draft and disarms it; the shell also remembers it (ce.shell.hotkey()). "" is a capture that
+        // was canceled or timed out. Without this hand-over a capture never ended on the page.
         ce.api.on('hotkey', function (payload) {
             lastHotkey = payload && typeof payload.combo === 'string' ? payload.combo : '';
+            if (ce.hotkeyCapture && typeof ce.hotkeyCapture.event === 'function') ce.hotkeyCapture.event(payload);
         });
         ce.api.connect();
     }

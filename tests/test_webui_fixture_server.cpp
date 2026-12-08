@@ -96,6 +96,7 @@ class ScriptedRuntime final : public RuntimeFacade {
 public:
     ScriptedRuntime() {
         ScriptGames();
+        ScriptRunningWindows();
         // The Benchmarks page's folder and the agent answers over it: two reports and a note that is not one, in this
         // process's own temp folder (tests/webui_benchmarks_fixture.h).
         paths_.benchmark_dir = ce::test_webui_benchmarks::PrepareFixtureFolder(agent_.scripted);
@@ -221,7 +222,13 @@ public:
                         R"("Video.encoder":{"value":"auto","origin":"default"},)" +
                         R"("Hotkeys.start_stop":{"value":"F9","origin":"default"},)" +
                         R"("Hotkeys.save_replay":{"value":"CTRL+5","origin":"default"},)" +
-                        R"("FaceCamera.device":{"value":"TestCamera","origin":"global"},)" + marker_reading + R"(}}})";
+                        R"("FaceCamera.device":{"value":"TestCamera","origin":"global"},)" + marker_reading + R"(}},)" +
+                        // The routing the Audio page's matrix draws: system audio and the scripted game's own audio
+                        // share track 1, which is the same-track warning the browser step reads.
+                        R"("audio":[{"kind":"system","state":"recorded","section":"SystemAudio","process":"","tracks":[1]},)" +
+                        R"({"kind":"microphone","state":"disabled","section":"Microphone","process":"","tracks":[2]},)" +
+                        R"({"kind":"application","state":"recorded","section":"Profile.Scripted Game",)" +
+                        R"("process":"game.exe","tracks":[1]}]})";
         return document;
     }
     SettingsDocument ParseSettingsImport(std::string_view ini) override {
@@ -488,6 +495,19 @@ public:
                       });
     }
 
+    // The programs on the desktop for "Running now": one carrying an anti-cheat marker, one the scan does not know.
+    void ScriptRunningWindows() {
+        agent_.Answer(ce::frontend::agent::AgentOp::ListWindows, [](const ce::frontend::agent::AgentFrame& request) {
+            (void)request;
+            ce::frontend::agent::AgentFrame reply;
+            reply.status = ce::frontend::agent::AgentStatus::Ok;
+            reply.fields = {2};
+            reply.strings = {"77|safe|EasyAntiCheat|C:\\Games\\Running Game\\run.exe|Running Game",
+                             "78|none||C:\\Tools\\editor.exe|Notes - Editor"};
+            return reply;
+        });
+    }
+
     // A screenshot the runtime took: the event the app's own loop would hand over, so the browser test drives the whole
     // path - queue, drain on the server's thread, the `screenshot` event and the page's toast.
     void TakeScreenshotEvent(const std::string& file) {
@@ -496,6 +516,31 @@ public:
         event.ok = true;
         event.file = file;
         event.file_count = 1;
+        QueueRuntimeEvent(std::move(event));
+    }
+
+    // "Recently detected": the hooked target when one is reported, and one game hooked before it.
+    std::vector<TargetSnapshot> RecentTargets() override {
+        std::lock_guard<std::mutex> lock(mutex_);
+        std::vector<TargetSnapshot> recent;
+        if (has_target_)
+            recent.push_back(target_);
+        TargetSnapshot earlier;
+        earlier.pid = 4242;
+        earlier.process_name = "Recent.exe";
+        earlier.graphics_api = CE_GRAPHICS_API_D3D11;
+        recent.push_back(earlier);
+        return recent;
+    }
+    // The chord the runtime's capture would report: the armed capture ends and its event carries the combination.
+    void CaptureHotkey(const std::string& combo) {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            capture_running_ = false;
+        }
+        RuntimeEvent event;
+        event.kind = RuntimeEventKind::HotkeyCaptured;
+        event.combo = combo;
         QueueRuntimeEvent(std::move(event));
     }
 
@@ -640,6 +685,8 @@ TEST(WebUiFixtureServer, Serve) {
                 runtime.SetRecording(RecordingState::Idle, RecordingMode::None);
         } else if (command == "telemetry") {
             runtime.SetTelemetry(first == "on");
+        } else if (command == "hotkey") {
+            runtime.CaptureHotkey(first);
         } else if (command == "target") {
             runtime.SetTarget(first == "on");
         } else if (command == "toast") {
