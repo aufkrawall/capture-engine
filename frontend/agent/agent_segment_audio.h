@@ -63,11 +63,16 @@ namespace ce::frontend::agent {
 // wider than the gap between the tracks of one capture.
 constexpr int kSegmentAudioSampleRate = 48000;
 constexpr int64_t kMaxMixWindowMs = 10000;
-// How far an encoded piece's sound runs past its slice's end. A fresh AAC encoder primes its first frame and a decoder
-// needs the frame before the one it outputs, so a piece's first usable packet lies one to two frames after its first
-// sample; the previous piece covers that span with this overlap, and the player's SourceBuffer replaces the overlap
-// frame for frame because both pieces encode on the same 1024-sample grid. A copied track overlaps the same way.
+// How far an encoded piece's sound runs past its slice's end. The next piece's picture begins at its keyframe, at or
+// before this slice's end, and its sound one frame before that (kSegmentAudioPrerollMs); this overlap is what keeps
+// this piece's own sound reaching past its last picture, and the player's SourceBuffer replaces the overlap frame for
+// frame because both pieces encode on the same 1024-sample grid. A copied track overlaps the same way.
 constexpr int64_t kSegmentAudioOverlapMs = 100;
+// How much sound before a piece's first picture the segmenter decodes. None of it reaches the player: it is what the
+// encoder primes on and what a decoder that starts mid-stream needs before its output is right (Opus asks for 80 ms,
+// AAC for a frame), so the first packet a piece keeps is already the encoder's real sound and lies at or before the
+// picture - a piece a player starts on (the first one, the one after a seek) has sound where its picture begins.
+constexpr int64_t kSegmentAudioPrerollMs = 200;
 
 // True when a stream with this codec is copied into the segment rather than encoded: the three codecs a browser decodes
 // out of fragmented MP4 and this build's mp4 muxer writes. Exposed as one function because it is the whole policy, and
@@ -114,6 +119,11 @@ public:
     // True when `stream_index` is one of the input streams this object reads: the copied stream, or a decoded track.
     // Every other stream is the segmenter's business.
     bool Wants(int stream_index) const;
+
+    // Where the piece's picture begins (its first keyframe, or the slice's start for a file without one), on `time_base`.
+    // Called before the first Feed; the encoded sound keeps the AAC frame that holds this time and every one after it,
+    // and drops what came before - the pre-roll. Without it the encoder keeps from its second frame on.
+    void SetStart(int64_t stamp, AVRational time_base);
 
     // One packet of a stream Wants() accepted: copied into the segment, or decoded (and summed) and encoded.
     bool Feed(const AVPacket& packet, SegmentAudioFailure& failure);
@@ -208,8 +218,11 @@ private:
     // The output sample the slice ends at plus kSegmentAudioOverlapMs, 0 for no bound: the sound this piece writes stops
     // here.
     int64_t end_position_ = 0;
-    // The first encoded packet this piece writes: one frame past the grid sample the encoder started at, so the encoder's
-    // priming and the frame a decoder needs before its first output never reach the player.
+    // The output sample the piece's picture begins at (SetStart), INT64_MIN when it was never named.
+    int64_t start_position_ = INT64_MIN;
+    // The first encoded packet this piece writes: the frame before the one that holds start_position_ (a decoder that
+    // starts on the piece needs one), but never the encoder's priming packet - so the encoder's priming and the frame a
+    // decoder needs before its first output never replace a neighbour's sound.
     int64_t keep_from_ = INT64_MIN;
     // The mix has written its first block: until then the window may still move back to a track that starts earlier.
     bool mix_emitted_ = false;

@@ -272,6 +272,10 @@ SegmentAudioOutcome SegmentAudio::Configure(AVFormatContext& input, AVFormatCont
     return SegmentAudioOutcome::Ok;
 }
 
+void SegmentAudio::SetStart(int64_t stamp, AVRational time_base) {
+    start_position_ = av_rescale_q(stamp, time_base, AVRational{1, kSegmentAudioSampleRate});
+}
+
 bool SegmentAudio::Wants(int stream_index) const {
     if (copied_stream_ >= 0)
         return stream_index == copied_stream_;
@@ -609,14 +613,28 @@ bool SegmentAudio::Write(const SampleRun& run, SegmentAudioFailure& failure) {
         return true;
     const int64_t bound = kMaxMixWindowMs * kSegmentAudioSampleRate / 1000;
     if (!encoder_.started || run.position - (encoder_.position + encoder_.filled) > bound) {
-        // The encoder starts on the frame grid - the multiples of its frame size from the file's zero - at the first
-        // grid sample this run reaches, so two pieces that cover the same time encode the same frames and the player's
-        // SourceBuffer replaces one with the other exactly. A jump no capture makes (past a whole window) drops the half
-        // frame in the buffer and re-anchors the same way rather than writing seconds of silence.
+        // The encoder starts on the frame grid - the multiples of its frame size from the file's zero - so two pieces
+        // that cover the same time encode the same frames and the player's SourceBuffer replaces one with the other
+        // exactly. A piece whose picture start is known starts at the grid sample at or before the earlier of that
+        // start and this run, padding silence up to the run, and keeps from the frame before the one holding the
+        // picture's start: the pre-roll in front of it is what the encoder primed on. A piece without one starts at the
+        // first grid sample this run reaches and keeps from the frame after it. A jump no capture makes (past a whole
+        // window) drops the half frame in the buffer and re-anchors on the next grid sample rather than writing seconds
+        // of silence.
         const int64_t size = encoder_.frame_size;
-        const int64_t grid = run.position >= 0 ? (run.position + size - 1) / size * size : -((-run.position) / size * size);
-        if (!encoder_.started)
+        const auto floor_grid = [size](int64_t sample) {
+            return sample >= 0 ? sample / size * size : -((-sample + size - 1) / size * size);
+        };
+        const auto ceil_grid = [size](int64_t sample) {
+            return sample >= 0 ? (sample + size - 1) / size * size : -((-sample) / size * size);
+        };
+        int64_t grid = ceil_grid(run.position);
+        if (!encoder_.started && start_position_ != INT64_MIN) {
+            grid = floor_grid(std::min(run.position, start_position_));
+            keep_from_ = std::max(grid, floor_grid(start_position_) - size);
+        } else if (!encoder_.started) {
             keep_from_ = grid + size;
+        }
         encoder_.position = grid;
         encoder_.filled = 0;
         encoder_.started = true;
@@ -697,8 +715,8 @@ bool SegmentAudio::ReadEncoderPackets(SegmentAudioFailure& failure) {
             failure.code = received;
             return false;
         }
-        // The encoder's priming frame and the one a decoder needs before its first output: the previous piece already
-        // carries that time (kSegmentAudioOverlapMs), so these packets would only replace its sound with a fade-in.
+        // The encoder's priming frame and the pre-roll before the piece's picture: the previous piece already carries
+        // that time (kSegmentAudioOverlapMs), so these packets would only replace its sound with a fade-in.
         if (packet->pts != AV_NOPTS_VALUE && packet->pts < keep_from_) {
             av_packet_unref(packet.get());
             continue;

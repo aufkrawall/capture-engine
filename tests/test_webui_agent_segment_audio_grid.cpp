@@ -9,9 +9,14 @@
 // player does - the init segment and the media segment concatenated, demuxed - and pin those packet times.
 //
 // What each row pins, and the revert it catches:
-//   - AnEncodedPieceStartsOnTheFrameGrid: every packet on a multiple of 1024 from the file's zero, the first one after
-//     the slice's first sample, the last one past the slice's end by the overlap. Catches an encoder anchored at the
-//     slice's first sample (off the grid), the priming packet kept, and a piece that stops at its slice's end.
+//   - AnEncodedPieceStartsOnTheFrameGrid: every packet on a multiple of 1024 from the file's zero, the first one the
+//     frame before the one holding the picture's start, the last one past the slice's end by the overlap. Catches an
+//     encoder anchored at the slice's first sample (off the grid), the pre-roll or the priming packet kept, and a piece
+//     that stops at its slice's end.
+//   - TheFirstPieceSoundsFromItsFirstPicture, APieceSoundsFromItsKeyframeBeforeItsSlice: the sound of a piece a player
+//     starts on (the first one, the one a seek lands on) begins at or before its first picture, for a track and for a
+//     mix. Catches a piece that keeps only from the encoder's second frame, which leaves the player's buffered range
+//     (picture and sound intersected) starting 21-42 ms after the time it seeks to.
 //   - NeighbouringPiecesOverlapOnOneGrid: the earlier piece's sound runs past where the later one's begins. Catches a
 //     piece cut at its slice's end, which leaves the later piece's priming span silent.
 //   - TheFilesOwnPcmIsEncoded: -1 over a PCM track answers AAC. Catches -1 copying a codec no browser plays out of MP4.
@@ -207,6 +212,7 @@ struct AudioPackets {
     AVCodecID codec = AV_CODEC_ID_NONE;
     std::vector<int64_t> pts;
     std::vector<int64_t> ends;
+    int64_t first_picture = INT64_MAX;  // the earliest picture time, in the same samples
 };
 
 bool ReadAudio(const std::string& init, const std::string& media, const std::filesystem::path& scratch,
@@ -224,7 +230,10 @@ bool ReadAudio(const std::string& init, const std::string& media, const std::fil
     AVPacket* packet = av_packet_alloc();
     while (packet != nullptr && av_read_frame(input, packet) >= 0) {
         const AVStream* stream = input->streams[packet->stream_index];
-        if (stream->codecpar->codec_type == AVMEDIA_TYPE_AUDIO) {
+        if (stream->codecpar->codec_type == AVMEDIA_TYPE_VIDEO && packet->pts != AV_NOPTS_VALUE) {
+            out.first_picture =
+                std::min(out.first_picture, av_rescale_q(packet->pts, stream->time_base, AVRational{1, kRate}));
+        } else if (stream->codecpar->codec_type == AVMEDIA_TYPE_AUDIO) {
             out.codec = stream->codecpar->codec_id;
             out.pts.push_back(av_rescale_q(packet->pts, stream->time_base, AVRational{1, kRate}));
             out.ends.push_back(av_rescale_q(packet->pts + packet->duration, stream->time_base, AVRational{1, kRate}));
@@ -310,12 +319,35 @@ TEST_F(AgentSegmentAudioGridTest, AnEncodedPieceStartsOnTheFrameGrid) {
     ASSERT_FALSE(packets.pts.empty());
     EXPECT_EQ(packets.codec, AV_CODEC_ID_AAC);
     ExpectContiguousOnTheGrid(packets);
-    const int64_t slice_start = 1000 * kSamplesPerMs;
+    const int64_t slice_start = 1000 * kSamplesPerMs;  // a keyframe: the piece's picture starts here
     const int64_t slice_end = 2000 * kSamplesPerMs;
-    EXPECT_GE(packets.pts.front(), slice_start) << "the priming packet is never handed to the player";
-    EXPECT_LE(packets.pts.front(), slice_start + 2 * kGrid) << "the first kept packet is the frame after the anchor";
+    EXPECT_EQ(packets.first_picture, slice_start);
+    EXPECT_EQ(packets.pts.front(), slice_start / kGrid * kGrid - kGrid)
+        << "the first kept packet is the frame before the one holding the picture's start, never the pre-roll's head";
     EXPECT_GE(packets.ends.back(), slice_end + kOverlapSamples) << "the sound runs past the slice by the overlap";
     EXPECT_LE(packets.ends.back(), slice_end + kOverlapSamples + kGrid) << "and no further than its last frame";
+}
+
+TEST_F(AgentSegmentAudioGridTest, TheFirstPieceSoundsFromItsFirstPicture) {
+    ASSERT_TRUE(WriteRecording(recording_, {PcmTrack{}}));
+    const AudioPackets packets = Piece(1, 4, 0);  // [0, 1000): no earlier sound to pre-roll on
+    ASSERT_FALSE(packets.pts.empty());
+    EXPECT_EQ(packets.first_picture, 0);
+    EXPECT_EQ(packets.pts.front(), 0) << "a piece a player starts on has sound where its picture begins";
+    ExpectContiguousOnTheGrid(packets);
+}
+
+TEST_F(AgentSegmentAudioGridTest, APieceSoundsFromItsKeyframeBeforeItsSlice) {
+    ASSERT_TRUE(WriteRecording(recording_, {PcmTrack{}}));
+    // [800, 1600): the picture begins at the keyframe at 500, before the slice; a seek lands on pieces like this one.
+    for (const int64_t audio : {int64_t{0}, int64_t{-2}}) {
+        const AudioPackets packets = Piece(2, 5, audio);
+        ASSERT_FALSE(packets.pts.empty());
+        EXPECT_EQ(packets.first_picture, 500 * kSamplesPerMs);
+        EXPECT_LE(packets.pts.front(), packets.first_picture) << "selection " << audio;
+        EXPECT_GT(packets.pts.front(), packets.first_picture - 2 * kGrid) << "selection " << audio;
+        ExpectContiguousOnTheGrid(packets);
+    }
 }
 
 TEST_F(AgentSegmentAudioGridTest, NeighbouringPiecesOverlapOnOneGrid) {
@@ -357,8 +389,8 @@ TEST_F(AgentSegmentAudioGridTest, AMixOfAGappedTrackKeepsOneTimeline) {
     ASSERT_FALSE(packets.pts.empty());
     EXPECT_EQ(packets.codec, AV_CODEC_ID_AAC);
     ExpectContiguousOnTheGrid(packets);
-    EXPECT_GE(packets.pts.front(), 1000 * kSamplesPerMs);
-    EXPECT_LE(packets.pts.front(), 1000 * kSamplesPerMs + 2 * kGrid);
+    EXPECT_LE(packets.pts.front(), packets.first_picture);
+    EXPECT_GT(packets.pts.front(), packets.first_picture - 2 * kGrid);
     EXPECT_GE(packets.ends.back(), 2000 * kSamplesPerMs + kOverlapSamples);
 }
 

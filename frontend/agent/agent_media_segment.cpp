@@ -235,6 +235,19 @@ struct IoOwner {
     }
 };
 
+// The time of the first keyframe of `video_index` from the input's current position, on that stream's time base, or
+// AV_NOPTS_VALUE when the file holds none past it. Reads and drops the packets on the way.
+int64_t FirstKeyframeStamp(AVFormatContext& input, int video_index, AVPacket& packet) {
+    while (av_read_frame(&input, &packet) >= 0) {
+        const bool key = packet.stream_index == video_index && (packet.flags & AV_PKT_FLAG_KEY) != 0;
+        const int64_t stamp = packet.pts != AV_NOPTS_VALUE ? packet.pts : packet.dts;
+        av_packet_unref(&packet);
+        if (key && stamp != AV_NOPTS_VALUE)
+            return stamp;
+    }
+    return AV_NOPTS_VALUE;
+}
+
 enum class BuildOutcome {
     Ok,
     OpenFailed,    // the demuxer could not read the container
@@ -413,6 +426,25 @@ BuiltSegment BuildSegment(const std::wstring& path, const SegmentBounds& bounds,
         built.outcome = BuildOutcome::WriteFailed;
         return built;
     }
+    // Where the piece's picture begins - the keyframe the seek landed on, or the slice's start for a file without a
+    // picture - and the sound from kSegmentAudioPrerollMs before it: the walk re-seeks there, so the encoder primes on
+    // the file's own sound and the piece's kept sound reaches back to its first picture (SegmentAudio::SetStart). A file
+    // with no earlier keyframe to seek to starts its sound where the picture does.
+    const int64_t start_stamp = video_index >= 0 ? FirstKeyframeStamp(*input, video_index, *packet) : seek_target;
+    int64_t audio_from_us = INT64_MIN;
+    if (start_stamp != AV_NOPTS_VALUE) {
+        audio.SetStart(start_stamp, seek_stream->time_base);
+        audio_from_us = av_rescale_q(start_stamp, seek_stream->time_base, kMicroseconds) - kSegmentAudioPrerollMs * 1000;
+        const int64_t preroll_target = av_rescale_q(audio_from_us, kMicroseconds, seek_stream->time_base);
+        if (av_seek_frame(input.get(), seek_index, preroll_target, AVSEEK_FLAG_BACKWARD) < 0) {
+            const int resought = av_seek_frame(input.get(), seek_index, start_stamp, AVSEEK_FLAG_BACKWARD);
+            if (resought < 0) {
+                built.outcome = BuildOutcome::SeekFailed;
+                built.code = resought;
+                return built;
+            }
+        }
+    }
     // The picture's packets are written one behind: a container that stores no per-packet duration (Matroska's
     // SimpleBlock) hands them over with none, and the muxer then gives a fragment's last picture a single tick - a hole in
     // the player's buffered range at every piece boundary. The packet that follows is what says how long one lasted.
@@ -481,15 +513,27 @@ BuiltSegment BuildSegment(const std::wstring& path, const SegmentBounds& bounds,
                 break;
             continue;
         }
-        if (!keyframe_seen) {
-            // The seek lands on a keyframe for a container that carries an index; the picture's own leading packets are
-            // dropped until the first one so a segment never starts with frames nothing can decode. Every audio packet
-            // is a keyframe, so only the picture opens the gate, and the sound before it is the previous piece's.
-            if (!is_video || (packet->flags & AV_PKT_FLAG_KEY) == 0) {
+        if (!is_video && audio_from_us != INT64_MIN && packet->pts != AV_NOPTS_VALUE &&
+            av_rescale_q(packet->pts + packet->duration, source->time_base, kMicroseconds) <= audio_from_us) {
+            av_packet_unref(packet.get());  // sound that ends before the pre-roll: the previous piece's
+            continue;
+        }
+        if (!keyframe_seen && is_video) {
+            // The seek lands on a keyframe for a container that carries an index - the pre-roll's, which may be an
+            // earlier one than the piece's. The picture's packets are dropped until the piece's own keyframe, so a
+            // segment never starts with frames nothing can decode and never carries the GOP before its slice.
+            const int64_t own = packet->pts != AV_NOPTS_VALUE ? packet->pts : packet->dts;
+            if ((packet->flags & AV_PKT_FLAG_KEY) == 0 ||
+                (start_stamp != AV_NOPTS_VALUE && own != AV_NOPTS_VALUE && own < start_stamp)) {
                 av_packet_unref(packet.get());
                 continue;
             }
             keyframe_seen = true;
+        } else if (!keyframe_seen && audio_from_us == INT64_MIN) {
+            // No picture start to pre-roll against: every audio packet is a keyframe, so only the picture opens the
+            // gate, and the sound before it is the previous piece's.
+            av_packet_unref(packet.get());
+            continue;
         }
         if (!is_video) {
             // The audio unit copies the packet or decodes and encodes it, and always consumes the reference.
