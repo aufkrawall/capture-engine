@@ -240,6 +240,8 @@ AgentPathAnswer AdmitAbsolute(const AgentRoots& roots, const std::wstring& absol
 
 }  // namespace
 
+bool IsReservedDeviceComponent(std::wstring_view component) { return IsReservedDeviceName(component); }
+
 void AgentHandle::Reset(HANDLE handle) {
     if (handle_ != nullptr && handle_ != INVALID_HANDLE_VALUE)
         CloseHandle(handle_);

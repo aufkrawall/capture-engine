@@ -38,6 +38,12 @@ namespace ce::frontend::agent {
 // UTF-8 (the wire's text) to UTF-16 (what every Win32 call takes) and back. False when the text is not encodable;
 // nothing is written in that case, so a caller can answer a refusal instead of acting on a half-converted path.
 bool Utf8ToWide(std::string_view utf8, std::wstring& wide);
+
+// True when this one path component is a name Win32 resolves to a device rather than to a file: CON, PRN, AUX, NUL,
+// CONIN$, CONOUT$, COM1..COM9 and LPT1..LPT9, each with or without an extension. The agent applies it to every path a
+// page sends, and anything else that opens a path it did not write has to apply it too - a folder does not make "COM1"
+// a file.
+bool IsReservedDeviceComponent(std::wstring_view component);
 bool WideToUtf8(std::wstring_view wide, std::string& utf8);
 
 // One Win32 handle with one owner. The agent hands a file handle to the tray through the wire, so ownership has to

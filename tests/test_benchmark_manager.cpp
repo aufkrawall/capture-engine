@@ -328,6 +328,10 @@ TEST(BenchmarkHtmlReportTest, NonFiniteStatsAreWrittenAsNull) {
     results.presentationStats.maxFps = positiveInfinity;
     results.presentationStats.minFps = negativeInfinity;
     results.displayStats = results.presentationStats;
+    // A sensor summary the sampler marked valid can still hold a NaN sample (ComputeSensorSummary sets `valid` from the
+    // mask, not from a finite test), and the table is markup rather than JSON, so the writer has to answer a dash there
+    // itself - otherwise the document carries the same bare `nan` token in a cell.
+    results.cpuUsage = BenchmarkSensorSummary{notANumber, positiveInfinity, negativeInfinity, true};
 
     const std::string content = RenderBenchmarkReport(results);
     ASSERT_FALSE(content.empty());
@@ -346,14 +350,21 @@ TEST(BenchmarkHtmlReportTest, NonFiniteStatsAreWrittenAsNull) {
 
     // Written as null is not the same as readable: the report's own script prints these numbers, and `null.toFixed()`
     // throws on load - which would leave the page blank exactly when a reading was missing. Every number it prints goes
-    // through the helper that answers a dash instead.
+    // through the helper that answers a dash instead, so the document holds exactly one `toFixed` call - the guard's own.
     EXPECT_NE(content.find("function fmt(v, digits)"), std::string::npos) << "the page needs the guard to read its own null";
-    EXPECT_EQ(content.find("st.avg.toFixed"), std::string::npos) << "a stat can be null, so it never calls toFixed itself";
-    EXPECT_NE(content.find("fmt(st.avg,"), std::string::npos);
-    EXPECT_NE(content.find("fmt(st.onePct,"), std::string::npos);
-    EXPECT_NE(content.find("fmt(st.zeroOnePct,"), std::string::npos);
+    EXPECT_EQ(CountOccurrences(content, ".toFixed("), 1u)
+        << "one formatted number outside the guard can meet a null and take the whole page down";
+    for (const char* stat : {"fmt(st.avg,", "fmt(st.avgMs,", "fmt(st.onePct,", "fmt(st.zeroOnePct,", "fmt(st.max,",
+                             "fmt(st.min,"}) {
+        EXPECT_NE(content.find(stat), std::string::npos) << stat;
+    }
+    // The hover readout prints eleven sensor values from the same document, and each goes through the guard too.
+    EXPECT_NE(content.find("fmt(DATA.cpu[idx],"), std::string::npos);
+    EXPECT_NE(content.find("fmt(fpsVal,"), std::string::npos);
     // And a frame with no value is a gap in the curve, never a point at zero frames per second.
     EXPECT_NE(content.find("if (!isFinite(fps[i])) continue;"), std::string::npos);
+    EXPECT_NE(content.find("points.push({ x, y, frame: i })"), std::string::npos)
+        << "the crosshair follows the frame it names, not the index of a point with gaps";
 }
 
 TEST(BenchmarkHtmlReportTest, NonFiniteFrameColumnsAreWrittenAsNull) {

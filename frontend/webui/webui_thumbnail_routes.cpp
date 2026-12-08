@@ -2,6 +2,7 @@
 // Copyright (c) 2026 aufkrawall
 // The Library thumbnail route of webui_thumbnail_api.h (see webui_thumbnail_routes.h for what it owns).
 #include "frontend/webui/webui_thumbnail_routes.h"
+#include "frontend/agent/agent_paths.h"
 
 #include <windows.h>
 
@@ -106,17 +107,36 @@ bool ReadPicture(const AgentFrame& reply, Picture& out) {
     return true;
 }
 
-// True for a path a file can be opened by: a drive letter, a colon, and a separator. The cache folder only ever holds
-// such a path; anything else - a device namespace, a named pipe, a UNC share - is a name the kernel would wait on or
-// answer for rather than a file this process wrote, so it is refused before a handle exists.
-bool IsVolumePath(const std::wstring& path) {
-    return path.size() >= 3 && path[1] == L':' && (path[2] == L'\\' || path[2] == L'/') &&
-           ((path[0] >= L'A' && path[0] <= L'Z') || (path[0] >= L'a' && path[0] <= L'z'));
+// True for a path this process may open: a drive letter, a colon, a separator, no colon after the drive (a
+// `name:stream` is an alternate data stream, not the file the reply named) and no component Win32 resolves to a
+// device (a folder does not make `COM1` a file). Everything else - a device namespace, a named pipe, a UNC share -
+// is a name the kernel would wait on or answer for rather than a file this process wrote. The cache folder only
+// ever holds such a path, so nothing real is refused, and the rules the agent applies to a path a page sends are
+// the rules this route applies to one the agent sends back.
+bool IsOpenablePath(const std::wstring& path) {
+    if (path.size() < 3 || path[1] != L':' || (path[2] != L'\\' && path[2] != L'/'))
+        return false;
+    const bool letter = (path[0] >= L'A' && path[0] <= L'Z') || (path[0] >= L'a' && path[0] <= L'z');
+    if (!letter || path.find(L':', 2) != std::wstring::npos)
+        return false;
+    size_t start = 3;
+    while (start <= path.size()) {
+        size_t end = path.find_first_of(L"\\/", start);
+        if (end == std::wstring::npos)
+            end = path.size();
+        if (end > start &&
+            ce::frontend::agent::IsReservedDeviceComponent(std::wstring_view(path).substr(start, end - start)))
+            return false;
+        if (end == path.size())
+            break;
+        start = end + 1;
+    }
+    return true;
 }
 
 // The path the agent named, proven to be a file inside this process's cache folder, and its bytes.
 bool ReadCachedPicture(const Picture& picture, const std::wstring& cache_root, std::string& bytes, HttpResponse& out) {
-    if (!IsVolumePath(picture.path)) {
+    if (!IsOpenablePath(picture.path)) {
         WebUiRouter::WriteError(out, 502, thumbnail_api::kAgentFailedCode,
                                 "The picture the agent built could not be read by this process.");
         return false;

@@ -356,11 +356,18 @@ tr:hover { background: rgba(255,255,255,0.02); }
 
     auto printRow = [&](const char* name, const BenchmarkSensorSummary& s, const char* unit, int precision) {
         if (!s.valid) return;
-        out << "<tr><td>" << name << "</td><td>"
-            << std::fixed << std::setprecision(precision) << s.avg << "</td><td>"
-            << std::fixed << std::setprecision(precision) << s.max << "</td><td>"
-            << std::fixed << std::setprecision(precision) << s.min << "</td><td>"
-            << unit << "</td></tr>";
+        // The table is markup, not JSON, so `JsonNumber` cannot carry it: a summary holding a NaN sample would print
+        // `nan` into a cell, which is the same token that breaks the document's own script. A cell the writer could not
+        // compute is a dash here too.
+        const auto cell = [precision](double value) {
+            if (!std::isfinite(value))
+                return std::string("--");
+            std::ostringstream text;
+            text << std::fixed << std::setprecision(precision) << value;
+            return text.str();
+        };
+        out << "<tr><td>" << name << "</td><td>" << cell(s.avg) << "</td><td>" << cell(s.max) << "</td><td>"
+            << cell(s.min) << "</td><td>" << unit << "</td></tr>";
     };
 
     printRow("CPU Total Load", results.cpuUsage, "%", 1);
@@ -457,8 +464,9 @@ const DATA = {
     }
   }
 };
-  // A statistic or a frame the writer could not compute is `null` (a NaN reading), and `null.toFixed()` throws: every
-  // number this page prints goes through here, which answers a dash for it instead of breaking the whole document.
+  // A statistic or a frame the writer could not compute is `null` (a NaN reading), and asking one for its digits
+  // throws: every
+  // number this page prints goes through here, which answers a dash instead of breaking the whole document.
   function fmt(v, digits) { return typeof v === 'number' && isFinite(v) ? v.toFixed(digits) : '--'; }
 
 
@@ -543,8 +551,10 @@ function renderChart() {
     if (!isFinite(fps[i])) continue;  // a frame the writer could not measure is a gap, never a 0-fps point
     const x = padLeft + (plotW * (t / totalTime));
     const y = padTop + plotH - (plotH * (Math.min(fps[i], maxFpsVal) / maxFpsVal));
-    points.push({ x, y });
+    points.push({ x, y, frame: i });
   }
+  // Nothing measured is nothing to draw: the axes stay, the curve and its crosshair do not.
+  if (points.length === 0) return;
 
   // Area fill
   const grad = ctx.createLinearGradient(0, padTop, 0, padTop + plotH);
@@ -567,8 +577,9 @@ function renderChart() {
   ctx.stroke();
 
   // Hover crosshair & point
-  if (hoverIndex >= 0 && hoverIndex < points.length) {
-    const pt = points[hoverIndex];
+  const hovered = hoverIndex >= 0 ? points.find(function (p) { return p.frame === hoverIndex; }) : undefined;
+  if (hovered) {
+    const pt = hovered;
     ctx.strokeStyle = '#e6edf3';
     ctx.lineWidth = 1;
     ctx.setLineDash([4, 4]);
