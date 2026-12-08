@@ -185,8 +185,8 @@ class LibraryPageSteps:
         self.assertEqual(self.page.evaluate("document.querySelector('.library__track-select').value"), "-1",
                          "the switcher names the selection the walk started with, not one it is guessing at")
         self.page.screenshot("8g_library_video")
-        # Nothing was pressed, and the switcher has not been touched: whatever the player asked for carried the file's own
-        # audio, and a browser that plays the container natively asked for nothing at all.
+        # Nothing was pressed, and the switcher has not been touched: whatever the player asked for carried the file's
+        # own audio, and a browser that plays the container natively asked for nothing at all.
         report = self.library_report()
         self.assertEqual(report[2:5], ["0", "0", "0"], "no action was pressed yet")
         # The page asked for the file's own audio (-1) before the switcher was drawn, and the switcher now shows exactly

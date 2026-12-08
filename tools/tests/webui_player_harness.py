@@ -127,7 +127,8 @@ equal(player.fragmentTypeOf(init([track('vide', box('hvc1', [zeros(78), box('hvc
 equal(player.fragmentTypeOf(init([track('vide', box('av01', [zeros(78), box('av1C', [[0x81, 0x08, 0x40, 0]])])),
                                   track('soun', box('fLaC', [zeros(28)]))])),
       'video/mp4; codecs="av01.0.08M.10,flac"', 'an AV1 picture with FLAC sound');
-equal(player.fragmentTypeOf(init([track('soun', aac)])), 'audio/mp4; codecs="mp4a.40.2"', 'a recording with no picture');
+equal(player.fragmentTypeOf(init([track('soun', aac)])), 'audio/mp4; codecs="mp4a.40.2"',
+      'a recording with no picture');
 equal(player.fragmentTypeOf(init([track('vide', box('mp4v', [zeros(78)]))])), '', 'a codec this reader cannot name');
 equal(player.fragmentTypeOf(init([track('vide', avc), track('soun', box('.mp3', [zeros(28)]))])), '',
       'a sound track it cannot name is not left out of the type: the buffer would refuse its fragments');
@@ -137,7 +138,11 @@ equal(player.fragmentTypeOf(new Uint8Array([0, 0, 0, 9, 109, 111])), '', 'bytes 
 
 // The buffer arithmetic: a SourceBuffer reports seconds, the walk counts milliseconds.
 function ranges(list) {
-    return { length: list.length, start: function (i) { return list[i][0]; }, end: function (i) { return list[i][1]; } };
+    return {
+        length: list.length,
+        start: function (i) { return list[i][0]; },
+        end: function (i) { return list[i][1]; }
+    };
 }
 equal(player.bufferedAheadMs(ranges([[0, 40]]), 21), 19000, 'ahead of the playhead, in milliseconds');
 equal(player.bufferedAheadMs(ranges([[0, 10], [20, 40]]), 15), 0, 'a playhead in a hole has nothing ahead');

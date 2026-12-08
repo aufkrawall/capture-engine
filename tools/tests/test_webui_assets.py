@@ -547,8 +547,8 @@ const context = vm.createContext(sandbox);
 vm.runInContext(fs.readFileSync(path.join(ASSETS, 'js/library.js'), 'utf8'), context, { filename: 'library.js' });
 const library = sandbox.ce.library;
 
-// One track: the mix, the track itself and the audio the file already holds, and the track's facts are the ones the probe
-// reported.
+// One track: the mix, the track itself and the audio the file already holds, and the track's facts are the ones
+// the probe reported.
 const single = library.audioChoices([{ index: 0, codec: 'aac', channels: 2, sampleRate: 48000, language: 'und' }]);
 equal(single.length, 3, 'one track means the mix, the track and the file own audio');
 equal(single[0].value, -2, 'the mix is the first entry, and -2 is what the route takes for it');

@@ -50,7 +50,7 @@ public:
     // refusals - so a decision is logged where it is taken; the server passes its own sink and a test that does not read
     // lines passes nothing.
     WebUiRouter(RuntimeFacade& runtime, const AssetBundle& assets, PreferencesStore& preferences,
-                WebUiGamesRoutes::LogSink log = {}, std::wstring segment_cache_root = {});
+                const WebUiGamesRoutes::LogSink& log = {}, std::wstring segment_cache_root = {});
 
     RouteOutcome Handle(const HttpRequest& request, const RouteContext& context, HttpResponse& out);
 
