@@ -131,3 +131,29 @@ Four lessons from it, all expensive to relearn:
    pin the evidence that still runs, not to restore the corpse.
 4. Deletions and cast changes need a compiled product before they are believed. Two of the four units could not run a
    build in their sessions; both needed fixes the first real gate found.
+
+## Open at the stop: the audio unit's review findings
+
+The run was stopped deliberately with the plan's text implemented and one review still open. `62b7cdba` (the
+segmenter's audio choice and mix) was reviewed independently and returned FAIL with **no P0 and no P1** - the mix's
+timeline is the file's own, video and audio share it, and nothing drifts or drops a track's head - but with three P2s
+and five P3s that are not fixed. A fix unit was started and then cancelled at the user's request, so its branch
+`fix-audio-review-findings` may hold partial work and should be inspected before it is trusted or discarded.
+
+The three P2s, each with the invariant a fix has to restore:
+
+1. **A silent track wedges a piece.** `Track::ended` is set only in `Drain`, so mid-stream every track counts as live;
+   a track whose packets all lie outside the current piece pins the mix window's front and the leading track then runs
+   past the 10 s window, so the piece is refused. A piece must never fail because one track is silent inside it.
+2. **The probe can write a record the library route rejects,** and because the route reads the whole info document at
+   once, one bad record makes the file unreadable in the page rather than just its track list. Whatever the probe can
+   write, the route must read - a record the probe cannot describe honestly should not be written at all.
+3. **`-1` regressed for a codec that is neither copyable nor decodable.** `-1` means "the audio the file already
+   holds", which was a plain remux before this work; it must never enter the encode path.
+
+The five P3s: the resampler's delay and tail are unaccounted; the sum has no headroom, so two loud tracks clip; the
+switcher can show a selection the player is not using; a `.lnk` inside an admitted folder can open a target outside the
+roots; and `kMaxAudioTrackBytes` is declared and unused.
+
+Unproven even with those fixed: ALAC is pinned by the codec policy and the PCM path it shares rather than by decoding a
+real ALAC file, and the Opus/FLAC copies are proven by demuxing the segment rather than by decoding it in a browser.
