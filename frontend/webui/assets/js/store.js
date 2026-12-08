@@ -479,8 +479,8 @@
         }, PREVIEW_MS);
     }
 
-    // Live preview only: the runtime keeps one edit per tab so a slider can move the overlay before Apply. A
-    // refusal is not shown twice; the apply answers with the diagnostics that matter.
+    // Live preview: the runtime keeps one edit per tab so a slider can move the overlay before Apply, and a refused
+    // draft puts its diagnostics on the rows while they are typed; the apply answers with its own.
     function preview() {
         if (!ready) return Promise.resolve();
         if (previewInFlight) {
@@ -501,10 +501,10 @@
             previewInFlight = false;
             const repeat = previewAgain;
             previewAgain = false;
-            // A refusal describes the scope it was asked for; an answer that arrives after the scope select moved says
-            // nothing about the rows on screen now.
-            if (result.ok && result.data && asked === scope) {
-                indexDiagnostics(result.data.diagnostics);
+            // An answer that arrives after the scope select moved says nothing about the rows on screen now. A 422
+            // carries the diagnostics per key; a 200 carries none, so an accepted draft clears the earlier ones.
+            if (asked === scope && (result.ok || (result.status === 422 && result.data))) {
+                indexDiagnostics(result.ok ? [] : result.data.diagnostics);
                 notify('diagnostics');
             }
             if (repeat) return preview();

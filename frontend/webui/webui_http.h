@@ -25,8 +25,12 @@ struct HttpLimits {
     size_t request_line_bytes = 8 * 1024;
     size_t header_bytes = 16 * 1024;  // sum of all header lines, terminators included
     size_t header_lines = 64;
-    size_t body_bytes = 64 * 1024;    // default; the INI import route raises it to 2 MiB
+    size_t body_bytes = 64 * 1024;  // every route but the one below
     size_t target_bytes = 8 * 1024;
+    // One exact, percent-decoded path may carry up to `large_body_bytes` instead: the server names the INI import route
+    // under its session prefix (2 MiB, settings_api::kMaxImportBodyBytes). Empty means no route may.
+    std::string large_body_path;
+    size_t large_body_bytes = 0;
 };
 
 struct HttpHeader {

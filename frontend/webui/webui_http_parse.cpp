@@ -2,6 +2,7 @@
 // Copyright (c) 2026 aufkrawall
 #include "frontend/webui/webui_http.h"
 
+#include <algorithm>
 #include <limits>
 #include <string>
 #include <string_view>
@@ -397,7 +398,8 @@ HttpParseOutcome ParseHttpRequest(std::string_view buffer, const HttpLimits& lim
     if (!has_content_length && body_expected) {
         return RejectedOutcome(HttpParseError::ContentLengthInvalid, kStatusLengthRequired, available);
     }
-    if (declared_length > limits.body_bytes) {
+    const bool large = !limits.large_body_path.empty() && request.path == limits.large_body_path;
+    if (declared_length > (large ? std::max(limits.body_bytes, limits.large_body_bytes) : limits.body_bytes)) {
         return RejectedOutcome(HttpParseError::BodyTooLarge, kStatusContentTooLarge, available);
     }
     if (declared_length > available - header_end) {

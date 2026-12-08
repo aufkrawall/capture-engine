@@ -165,6 +165,9 @@ private:
     SseHub::Statistics summary_baseline_{};
     int64_t summary_start_ms_ = -1;
     uint16_t port_ = 0;
+    // What one connection may buffer before it is refused: the default bound, or the large-body route's limit plus its
+    // headers once Start() named that route.
+    size_t max_buffered_bytes_ = 192 * 1024;
     int64_t started_ms_ = 0;
     int64_t last_status_publish_ms_ = 0;
     // The settings revision the pages were last told about, from the status snapshot the 4 Hz sample reads anyway: a

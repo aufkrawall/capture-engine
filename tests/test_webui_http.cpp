@@ -285,6 +285,24 @@ TEST(WebUiHttpParse, BodyBytesBoundary) {
     EXPECT_EQ(rejected.outcome.status, 413);
 }
 
+// The one large-body path admits its own bound and only that path does: the INI import's 2 MiB never reaches a request
+// for any other address, including a longer path that merely begins with it. Revert: one shared bound either refuses
+// the import (the old 64 KiB) or admits 2 MiB everywhere.
+TEST(WebUiHttpParse, TheLargeBodyPathAloneTakesTheLargerBound) {
+    webui::HttpLimits limits = LimitsWith(8192, 16384, 64, 4, 8192);
+    limits.large_body_path = "/s/abc/api/v1/settings/import_preview";
+    limits.large_body_bytes = 8;
+    const auto post = [](const std::string& path, const std::string& body) {
+        return "POST " + path + " HTTP/1.1\r\nContent-Length: " + std::to_string(body.size()) + "\r\n\r\n" + body;
+    };
+    const std::string import = "/s/abc/api/v1/settings/import_preview";
+    EXPECT_EQ(Parse(post(import, "abcdefgh"), limits).outcome.state, webui::HttpParseState::Complete);
+    EXPECT_EQ(Parse(post(import, "abcdefghi"), limits).outcome.error, webui::HttpParseError::BodyTooLarge);
+    EXPECT_EQ(Parse(post("/s/abc/api/v1/settings/apply", "abcdefgh"), limits).outcome.error,
+              webui::HttpParseError::BodyTooLarge);
+    EXPECT_EQ(Parse(post(import + "/x", "abcdefgh"), limits).outcome.error, webui::HttpParseError::BodyTooLarge);
+}
+
 // ---- request line rejections ---------------------------------------------------------------------
 
 TEST(WebUiHttpParse, RejectsMalformedRequestLine) {

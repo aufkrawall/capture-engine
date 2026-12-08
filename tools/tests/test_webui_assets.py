@@ -166,9 +166,12 @@ function page(options) {
         snapshot: { ok: true, data: SNAPSHOT },
         paths: { ok: true, data: { ini: 'C:/captureengine/config.ini' } },
         preview: { ok: true, data: { revision: 5, values: {}, diagnostics: [] } },
-        apply: { ok: true, data: { revision: 6 } }
+        apply: { ok: true, data: { revision: 6 } },
+        draft: { ok: true, status: 200, data: { ok: true } }
     };
     const requests = [];
+    // Timers are recorded rather than run, so a row decides when the debounced live preview fires.
+    const timers = [];
     function answerOf(route) {
         if (route === 'layout/settings_layout.json') return answers.layout;
         if (route === 'api/v1/settings/schema') return answers.schema;
@@ -176,6 +179,7 @@ function page(options) {
         if (route === 'api/v1/settings/paths') return answers.paths;
         if (route === 'api/v1/settings/import_preview') return answers.preview;
         if (route === 'api/v1/settings/apply') return answers.apply;
+        if (route === 'api/v1/settings/draft') return answers.draft;
         return { ok: true, data: {} };
     }
     const sandbox = {
@@ -184,7 +188,7 @@ function page(options) {
         console: console,
         URL: URL,
         window: null,
-        setTimeout: function () { return 0; },
+        setTimeout: function (callback) { timers.push(callback); return timers.length; },
         clearTimeout: function () {}
     };
     sandbox.window = sandbox;
@@ -198,7 +202,13 @@ function page(options) {
     };
     vm.runInContext(fs.readFileSync(path.join(ASSETS, 'js/backup_documents.js'), 'utf8'), context,
                     { filename: 'backup_documents.js' });
-    return { store: context.ce.store, docs: context.ce.backupDocuments, answers: answers, requests: requests };
+    // Runs the timers recorded so far and lets the answers they asked for settle.
+    async function flush() {
+        timers.splice(0).forEach(function (callback) { callback(); });
+        for (let turn = 0; turn < 4; turn += 1) await Promise.resolve();
+    }
+    return { store: context.ce.store, docs: context.ce.backupDocuments, answers: answers, requests: requests,
+             flush: flush };
 }
 
 // The blank trim and the quote strip of the reader the import route uses, for one value.
@@ -318,6 +328,21 @@ async function main() {
     equal(flow.store.dirtyCount(), 1, 'the discard takes back the imported entry only');
     equal(flow.store.value('Video.encoder'), 'h264', 'the edit made before the import survives it');
     equal(flow.store.diff()[0].key, 'Video.encoder', 'and is the only unsaved entry left');
+
+    // The live preview: a draft the route refuses (422) puts its diagnostics on the rows as they are typed, and an
+    // accepted one clears them. Revert: only an `ok` answer was indexed, so a refusal never reached a row.
+    const live = page({});
+    await live.store.load();
+    live.answers.draft = { ok: false, status: 422, data: { diagnostics: [
+        { severity: 'error', key: 'Video.fps', message: 'The value is out of range.' }
+    ] } };
+    live.store.set('Video.fps', '9999');
+    await live.flush();
+    equal(live.store.diagnosticsFor('Video.fps'), ['The value is out of range.'], 'a refused draft names its row');
+    live.answers.draft = { ok: true, status: 200, data: { ok: true } };
+    live.store.set('Video.fps', '60');
+    await live.flush();
+    equal(live.store.diagnosticsFor('Video.fps'), [], 'an accepted draft clears what the refusal said');
 
     const clash = page({});
     await clash.store.load();

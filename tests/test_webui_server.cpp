@@ -124,6 +124,46 @@ TEST(WebUiServer, TheBootstrapLinkRedirectsAndSetsAPathScopedCookie) {
                                                          " HTTP/1.1\r\nHost: " + fixture.host() + "\r\n\r\n");
     EXPECT_NE(again.find("410 Gone"), std::string::npos) << again;
     EXPECT_NE(again.find("This link has expired"), std::string::npos);
+    // The page is served under the CSP that forbids inline styles, so it carries none a browser would refuse.
+    EXPECT_EQ(again.find("<style"), std::string::npos) << again;
+}
+
+// The INI import may carry 2 MiB, so the server must admit a body past the default 64 KiB for that route alone - the
+// parser and the connection's own buffer bound both. Revert either and a 100 KiB import is a 413 or a 431 before the
+// route ever sees it; the same body on another route stays refused.
+TEST(WebUiServer, TheImportPreviewTakesABodyPastTheDefaultBound) {
+    Fixture fixture;
+    ASSERT_TRUE(fixture.started) << fixture.errors;
+    const std::string token = fixture.server->IssueBootstrapToken(0);
+    const std::string cookie =
+        SessionCookie(Exchange(fixture, 0, "GET " + fixture.prefix() + "/auth?token=" + token +
+                                                " HTTP/1.1\r\nHost: " + fixture.host() + "\r\n\r\n"));
+    const std::string auth = "Cookie: ce_sid=" + cookie + "\r\nX-CE-CSRF: " + fixture.server->csrf_token() + "\r\n";
+    // 300 KiB: past the parser's default 64 KiB and the connection's default 192 KiB buffer, inside the import's 2 MiB.
+    const std::string document =
+        "{\"format\":\"ini\",\"document\":\"[General]\\n; " + std::string(300 * 1024, 'x') + "\\n\"}";
+    std::string response =
+        Exchange(fixture, 10, fixture.Request("POST", "/api/v1/settings/import_preview", auth, document));
+    EXPECT_EQ(response.find("HTTP/1.1 413"), std::string::npos) << response.substr(0, 200);
+    EXPECT_EQ(response.find("HTTP/1.1 431"), std::string::npos) << response.substr(0, 200);
+    EXPECT_NE(response.find("HTTP/1.1 "), std::string::npos) << "the route answered";
+    response = Exchange(fixture, 11, fixture.Request("POST", "/api/v1/settings/draft", auth, document));
+    EXPECT_NE(response.find("HTTP/1.1 413"), std::string::npos) << response.substr(0, 200);
+}
+
+// The not-found page carries no inline style either.
+TEST(WebUiServer, TheNotFoundPageHasNoInlineStyle) {
+    Fixture fixture;
+    ASSERT_TRUE(fixture.started) << fixture.errors;
+    const std::string token = fixture.server->IssueBootstrapToken(0);
+    const std::string cookie =
+        SessionCookie(Exchange(fixture, 0, "GET " + fixture.prefix() + "/auth?token=" + token +
+                                                " HTTP/1.1\r\nHost: " + fixture.host() + "\r\n\r\n"));
+    const std::string response =
+        Exchange(fixture, 10, fixture.Request("GET", "/does-not-exist", "Cookie: ce_sid=" + cookie + "\r\n"));
+    EXPECT_NE(response.find("404"), std::string::npos) << response;
+    EXPECT_NE(response.find("Page not found"), std::string::npos) << response;
+    EXPECT_EQ(response.find("<style"), std::string::npos) << response;
 }
 
 // A rebinding page that learned the link must not trade it for a cookie on its own name, and its refused attempt

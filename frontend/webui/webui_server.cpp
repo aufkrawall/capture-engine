@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 aufkrawall
 #include "frontend/webui/webui_server.h"
+#include "frontend/webui/webui_settings_api.h"
 
 #include <algorithm>
 #include <chrono>
@@ -15,7 +16,7 @@ namespace {
 // One read is capped so a peer cannot make the loop allocate without bound; the request parser's own limits
 // reject anything that is not a request long before this.
 constexpr size_t kReadChunk = 8192;
-constexpr size_t kMaxBufferedBytes = 192 * 1024;
+constexpr size_t kMaxBufferedBytes = 192 * 1024;  // raised to fit the one large-body route's limit, see Start()
 // What a client that stopped reading may leave queued before it is dropped. A status frame is well under 2 KiB
 // and four go out per second, so this holds minutes of frames for a slow reader and nothing for a dead one.
 constexpr size_t kMaxPendingOutBytes = 256 * 1024;
@@ -44,18 +45,17 @@ int64_t WebUiNowMs() {
 
 namespace {
 
+// The two pages are served under the same CSP as everything else, which forbids an inline <style> - and a page that
+// may be shown without the session cookie cannot load the bundle's style sheets either. So they carry no styling of
+// their own: the color-scheme meta (markup, not style) lets the browser draw them in its own dark scheme.
 const char* kExpiredPage =
-    "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>CaptureEngine</title>"
-    "<style>body{font-family:system-ui,'Segoe UI Variable',sans-serif;background:#0C0E12;color:#EDF0F5;"
-    "margin:0;display:grid;place-items:center;min-height:100vh}p{max-width:34rem;line-height:1.5;"
-    "font-size:14px}h1{font-size:20px;font-weight:600}</style></head><body><main><h1>This link has expired"
-    "</h1><p>Click the CaptureEngine tray icon to open it again.</p></main></body></html>";
+    "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"color-scheme\" "
+    "content=\"dark light\"><title>CaptureEngine</title></head><body><main><h1>This link has expired</h1>"
+    "<p>Click the CaptureEngine tray icon to open it again.</p></main></body></html>";
 
 const char* kMissingPage =
-    "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>CaptureEngine</title>"
-    "<style>body{font-family:system-ui,'Segoe UI Variable',sans-serif;background:#0C0E12;color:#EDF0F5;"
-    "margin:0;display:grid;place-items:center;min-height:100vh}p{max-width:34rem;line-height:1.5;"
-    "font-size:14px}h1{font-size:20px;font-weight:600}</style></head><body><main><h1>Page not found</h1>"
+    "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"color-scheme\" "
+    "content=\"dark light\"><title>CaptureEngine</title></head><body><main><h1>Page not found</h1>"
     "<p>Open CaptureEngine from the tray icon.</p></main></body></html>";
 
 }  // namespace
@@ -103,6 +103,14 @@ bool WebUiServer::Start(std::string& error) {
         error = "the system random generator failed";
         return false;
     }
+    // The INI import is the one route whose body may exceed the default: the parser admits it for that exact path under
+    // this session's secret prefix only, so a peer that does not know the prefix still meets the default bound.
+    config_.http_limits.large_body_path =
+        "/s/" + secrets_.session_prefix + std::string(settings_api::kImportPreviewPath);
+    config_.http_limits.large_body_bytes = settings_api::kMaxImportBodyBytes;
+    max_buffered_bytes_ = std::max(kMaxBufferedBytes, config_.http_limits.large_body_bytes +
+                                                          config_.http_limits.header_bytes +
+                                                          config_.http_limits.request_line_bytes);
     uint16_t port = 0;
     if (!transport_.Listen(port, error))
         return false;
@@ -436,7 +444,7 @@ void WebUiServer::ReadConnection(Connection& connection, int64_t now_ms) {
             return;
         }
         connection.in.append(buffer, static_cast<size_t>(received));
-        if (connection.in.size() > kMaxBufferedBytes) {
+        if (connection.in.size() > max_buffered_bytes_) {
             HttpResponse response;
             WebUiRouter::WriteError(response, 431, "request_too_large", "The request was too large.");
             response.close_after = true;
