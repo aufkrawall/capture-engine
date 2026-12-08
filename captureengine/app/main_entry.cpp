@@ -18,13 +18,27 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     // to be here rather than beside one caller, because the roles that reach FFmpeg are different ones - the AVIF
     // writer in the app, and the desktop-user agent's probe, segmenter and thumbnail scaler in the agent process.
     {
-        wchar_t modulePath[MAX_PATH] = {};
-        const DWORD length = GetModuleFileNameW(nullptr, modulePath, static_cast<DWORD>(std::size(modulePath)));
-        if (length != 0) {
+        // Grown rather than capped at MAX_PATH: a longer path makes GetModuleFileNameW answer its own buffer size
+        // with no terminator, and a truncated folder fails to register - which would leave a deep install with no
+        // FFmpeg runtime at all, on every role that reaches it.
+        std::wstring modulePath(MAX_PATH, wchar_t(0));
+        for (;;) {
+            const DWORD length = GetModuleFileNameW(nullptr, modulePath.data(), static_cast<DWORD>(modulePath.size()));
+            if (length == 0) {
+                modulePath.clear();
+                break;
+            }
+            if (length < modulePath.size()) {
+                modulePath.resize(length);
+                break;
+            }
+            modulePath.resize(modulePath.size() * 2);
+        }
+        if (!modulePath.empty()) {
             // Best effort by design: a role that never touches FFmpeg works without this, and one that does answers
             // its own refusal when a load fails, which is a sentence a page can show.
-            (void)ce::security::EnsureSecureDllSearchDirectory(
-                std::filesystem::path(std::wstring(modulePath, length)).parent_path() / L"ffmpeg");
+            (void)ce::security::EnsureSecureDllSearchDirectory(std::filesystem::path(modulePath).parent_path() /
+                                                               L"ffmpeg");
         }
     }
 

@@ -106,8 +106,21 @@ bool ReadPicture(const AgentFrame& reply, Picture& out) {
     return true;
 }
 
+// True for a path a file can be opened by: a drive letter, a colon, and a separator. The cache folder only ever holds
+// such a path; anything else - a device namespace, a named pipe, a UNC share - is a name the kernel would wait on or
+// answer for rather than a file this process wrote, so it is refused before a handle exists.
+bool IsVolumePath(const std::wstring& path) {
+    return path.size() >= 3 && path[1] == L':' && (path[2] == L'\\' || path[2] == L'/') &&
+           ((path[0] >= L'A' && path[0] <= L'Z') || (path[0] >= L'a' && path[0] <= L'z'));
+}
+
 // The path the agent named, proven to be a file inside this process's cache folder, and its bytes.
 bool ReadCachedPicture(const Picture& picture, const std::wstring& cache_root, std::string& bytes, HttpResponse& out) {
+    if (!IsVolumePath(picture.path)) {
+        WebUiRouter::WriteError(out, 502, thumbnail_api::kAgentFailedCode,
+                                "The picture the agent built could not be read by this process.");
+        return false;
+    }
     const HANDLE file =
         CreateFileW(picture.path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
                     OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);

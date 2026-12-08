@@ -457,6 +457,10 @@ const DATA = {
     }
   }
 };
+  // A statistic or a frame the writer could not compute is `null` (a NaN reading), and `null.toFixed()` throws: every
+  // number this page prints goes through here, which answers a dash for it instead of breaking the whole document.
+  function fmt(v, digits) { return typeof v === 'number' && isFinite(v) ? v.toFixed(digits) : '--'; }
+
 
 let currentMode = 'pres';
 function setMode(mode) {
@@ -464,12 +468,12 @@ function setMode(mode) {
   document.getElementById('btn-pres').className = mode === 'pres' ? 'mode-btn active' : 'mode-btn';
   document.getElementById('btn-disp').className = mode === 'disp' ? 'mode-btn active' : 'mode-btn';
   const st = DATA.stats[mode];
-  document.getElementById('kpi-avg').innerText = st.avg.toFixed(1);
-  document.getElementById('kpi-avg-ms').innerText = st.avgMs.toFixed(2) + ' ms';
-  document.getElementById('kpi-1pct').innerText = st.onePct.toFixed(1);
-  document.getElementById('kpi-01pct').innerText = st.zeroOnePct.toFixed(1);
-  document.getElementById('kpi-max').innerText = st.max.toFixed(1);
-  document.getElementById('kpi-min').innerText = st.min.toFixed(1);
+  document.getElementById('kpi-avg').innerText = fmt(st.avg, 1);
+  document.getElementById('kpi-avg-ms').innerText = fmt(st.avgMs, 2) + ' ms';
+  document.getElementById('kpi-1pct').innerText = fmt(st.onePct, 1);
+  document.getElementById('kpi-01pct').innerText = fmt(st.zeroOnePct, 1);
+  document.getElementById('kpi-max').innerText = fmt(st.max, 1);
+  document.getElementById('kpi-min').innerText = fmt(st.min, 1);
   renderChart();
 }
 
@@ -536,6 +540,7 @@ function renderChart() {
   const points = [];
   for (let i = 0; i < len; i++) {
     const t = DATA.times[i];
+    if (!isFinite(fps[i])) continue;  // a frame the writer could not measure is a gap, never a 0-fps point
     const x = padLeft + (plotW * (t / totalTime));
     const y = padTop + plotH - (plotH * (Math.min(fps[i], maxFpsVal) / maxFpsVal));
     points.push({ x, y });
@@ -613,17 +618,17 @@ canvas.addEventListener('mousemove', (e) => {
   const msVal = currentMode === 'pres' ? DATA.presMs[idx] : DATA.dispMs[idx];
 
   let rows = `
-    <div class="hud-title">${DATA.times[idx].toFixed(2)}s (Frame #${idx + 1})</div>
-    <div class="hud-row"><span class="hud-k">Framerate:</span><span class="hud-v" style="color:#39c5bb;">${fpsVal.toFixed(1)} FPS (${msVal.toFixed(2)} ms)</span></div>
-    <div class="hud-row"><span class="hud-k">CPU Load:</span><span class="hud-v">${DATA.cpu[idx].toFixed(1)}% (Max Core: ${DATA.cpuMax[idx].toFixed(1)}%)</span></div>
+    <div class="hud-title">${fmt(DATA.times[idx], 2)}s (Frame #${idx + 1})</div>
+    <div class="hud-row"><span class="hud-k">Framerate:</span><span class="hud-v" style="color:#39c5bb;">${fmt(fpsVal, 1)} FPS (${fmt(msVal, 2)} ms)</span></div>
+    <div class="hud-row"><span class="hud-k">CPU Load:</span><span class="hud-v">${fmt(DATA.cpu[idx], 1)}% (Max Core: ${fmt(DATA.cpuMax[idx], 1)}%)</span></div>
   `;
-  if (DATA.cpuTemp[idx] > 0) rows += `<div class="hud-row"><span class="hud-k">CPU Temp / Power:</span><span class="hud-v">${DATA.cpuTemp[idx].toFixed(0)}°C / ${DATA.cpuPower[idx].toFixed(0)}W</span></div>`;
-  if (DATA.cpuClock[idx] > 0) rows += `<div class="hud-row"><span class="hud-k">CPU Clock:</span><span class="hud-v">${DATA.cpuClock[idx].toFixed(0)} MHz</span></div>`;
-  rows += `<div class="hud-row"><span class="hud-k">GPU Usage:</span><span class="hud-v">${DATA.gpu[idx].toFixed(1)}%</span></div>`;
-  if (DATA.gpuTemp[idx] > 0) rows += `<div class="hud-row"><span class="hud-k">GPU Temp / Power:</span><span class="hud-v">${DATA.gpuTemp[idx].toFixed(0)}°C / ${DATA.gpuPower[idx].toFixed(0)}W</span></div>`;
-  if (DATA.gpuClock[idx] > 0) rows += `<div class="hud-row"><span class="hud-k">GPU Clock / Voltage:</span><span class="hud-v">${DATA.gpuClock[idx].toFixed(0)} MHz / ${DATA.gpuVoltage[idx].toFixed(2)}V</span></div>`;
-  if (DATA.gpuFan[idx] > 0) rows += `<div class="hud-row"><span class="hud-k">GPU Fan:</span><span class="hud-v">${DATA.gpuFan[idx].toFixed(0)} RPM</span></div>`;
-  rows += `<div class="hud-row"><span class="hud-k">VRAM / RAM:</span><span class="hud-v">${DATA.vram[idx].toFixed(1)} GB / ${DATA.ram[idx].toFixed(1)} GB</span></div>`;
+  if (DATA.cpuTemp[idx] > 0) rows += `<div class="hud-row"><span class="hud-k">CPU Temp / Power:</span><span class="hud-v">${fmt(DATA.cpuTemp[idx], 0)}°C / ${fmt(DATA.cpuPower[idx], 0)}W</span></div>`;
+  if (DATA.cpuClock[idx] > 0) rows += `<div class="hud-row"><span class="hud-k">CPU Clock:</span><span class="hud-v">${fmt(DATA.cpuClock[idx], 0)} MHz</span></div>`;
+  rows += `<div class="hud-row"><span class="hud-k">GPU Usage:</span><span class="hud-v">${fmt(DATA.gpu[idx], 1)}%</span></div>`;
+  if (DATA.gpuTemp[idx] > 0) rows += `<div class="hud-row"><span class="hud-k">GPU Temp / Power:</span><span class="hud-v">${fmt(DATA.gpuTemp[idx], 0)}°C / ${fmt(DATA.gpuPower[idx], 0)}W</span></div>`;
+  if (DATA.gpuClock[idx] > 0) rows += `<div class="hud-row"><span class="hud-k">GPU Clock / Voltage:</span><span class="hud-v">${fmt(DATA.gpuClock[idx], 0)} MHz / ${fmt(DATA.gpuVoltage[idx], 2)}V</span></div>`;
+  if (DATA.gpuFan[idx] > 0) rows += `<div class="hud-row"><span class="hud-k">GPU Fan:</span><span class="hud-v">${fmt(DATA.gpuFan[idx], 0)} RPM</span></div>`;
+  rows += `<div class="hud-row"><span class="hud-k">VRAM / RAM:</span><span class="hud-v">${fmt(DATA.vram[idx], 1)} GB / ${fmt(DATA.ram[idx], 1)} GB</span></div>`;
 
   tooltip.innerHTML = rows;
   tooltip.style.display = 'block';

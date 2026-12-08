@@ -23,7 +23,7 @@
     "hook/d3d12/dx12_hook_postsl_route.cpp": 239,
     "hook/d3d12/dx12_hook_swapchain_create.cpp": 280,
     "hook/d3d12/dx12_hook_swapchain_tracking.cpp": 236,
-    "hook/metrics/benchmark_html_report.cpp": 216,
+    "hook/metrics/benchmark_html_report.cpp": 210,
     "hook/ngx/nvngx_hook_internal.h": 233,
     "hook/overlay/custom_overlay_gl.cpp": 226,
     "hook/pacing/pacing_trace.cpp": 360,

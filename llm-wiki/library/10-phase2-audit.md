@@ -40,7 +40,7 @@ handlers inline, reply from the same thread. `Ping` and `RecordingStopped` have 
 | `InstallCrashHandler` (inject: even at `log_level=none`), WER purge, VEH | `inject_main.cpp`, role prelude | process host only; in-process `CE_FEATURE_CRASH_HANDLER` |
 | `Log_Init`/`Log_Shutdown`/`Log_SetLevel` | prelude, media Init and refresh, inject reload | process host only; the runtime owns the level |
 | `CoInitializeSecurity` (first caller wins) | `injection_manager.cpp` | process host only; thread host relies on proxy blankets or the poll fallback |
-| `SetDefaultDllDirectories` + `AddDllDirectory(<exe>\ffmpeg)` (one-way) | `common/platform/secure_dll_loading.cpp` from the mediaengine loader, screenshot, worker host | process host only; thread host loads with explicit search flags |
+| `SetDefaultDllDirectories` + `AddDllDirectory(<exe>\ffmpeg)` (one-way) | `common/platform/secure_dll_loading.cpp`, called from `WinMain` for every role and again from the mediaengine loader, screenshot and worker host | process host only; thread host loads with explicit search flags |
 | `timeBeginPeriod(1)` per recording (8 end sites) | `media_main_start.cpp` | kept, documented (per process on Windows 11) |
 | MMCSS `Capture` + `THREAD_PRIORITY_HIGHEST`, thread power throttling, COM/WinRT MTA per thread | capture and encoder threads | kept (thread-scoped, RAII) |
 | `MFStartup`/`MFShutdown`, `av_log_set_callback`, `avformat_network_init` | mediaengine | kept: refcounted or CE's own FFmpeg |

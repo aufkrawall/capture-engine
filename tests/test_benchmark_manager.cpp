@@ -343,6 +343,17 @@ TEST(BenchmarkHtmlReportTest, NonFiniteStatsAreWrittenAsNull) {
     EXPECT_EQ(CountOccurrences(content, "max: null"), 2u);
     EXPECT_EQ(CountOccurrences(content, "min: null"), 2u);
     EXPECT_EQ(CountOccurrences(content, "onePct: null"), 2u);
+
+    // Written as null is not the same as readable: the report's own script prints these numbers, and `null.toFixed()`
+    // throws on load - which would leave the page blank exactly when a reading was missing. Every number it prints goes
+    // through the helper that answers a dash instead.
+    EXPECT_NE(content.find("function fmt(v, digits)"), std::string::npos) << "the page needs the guard to read its own null";
+    EXPECT_EQ(content.find("st.avg.toFixed"), std::string::npos) << "a stat can be null, so it never calls toFixed itself";
+    EXPECT_NE(content.find("fmt(st.avg,"), std::string::npos);
+    EXPECT_NE(content.find("fmt(st.onePct,"), std::string::npos);
+    EXPECT_NE(content.find("fmt(st.zeroOnePct,"), std::string::npos);
+    // And a frame with no value is a gap in the curve, never a point at zero frames per second.
+    EXPECT_NE(content.find("if (!isFinite(fps[i])) continue;"), std::string::npos);
 }
 
 TEST(BenchmarkHtmlReportTest, NonFiniteFrameColumnsAreWrittenAsNull) {

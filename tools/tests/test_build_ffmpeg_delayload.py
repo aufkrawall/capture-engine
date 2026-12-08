@@ -44,7 +44,8 @@ class FfmpegDelayLoadTest(unittest.TestCase):
         output = subprocess.check_output([readobj, "--coff-imports", str(executable)], text=True)
         startup, delayed = split_imports(output)
         self.assertTrue(delayed, "the app delay-loads FFmpeg, so at least one delay import is expected")
-        bound = [name for name in startup if "-ce-" in name.lower()]
+        marker = build.FFMPEG_BUILD_SUFFIX + "-"  # `swscale-ce-10.dll`: the build names its own runtime DLLs
+        bound = [name for name in startup if marker in name.lower()]
         self.assertEqual(
             bound,
             [],
