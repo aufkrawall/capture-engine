@@ -208,7 +208,7 @@ TEST(WebUiServerWorkersTest, BlockingRouteDoesNotFreezeFastRoutesOrIdleOut) {
     EXPECT_NE(fixture.server->phase(), WebUiPhase::Closed);
 
     // Release the worker and wait until it signals Wake(), then run one tick to flush the response.
-    const int wakes_before = fixture.transport.wakes.load();
+    const size_t wakes_before = fixture.transport.wakes.load();
     fixture.agent.release.set_value();
     while (fixture.transport.wakes.load() == wakes_before)
         std::this_thread::yield();
@@ -232,7 +232,7 @@ TEST(WebUiServerWorkersTest, DisconnectBeforeWorkerCompletionDropsStaleResponseS
 
     // Peer drops the socket while the worker is still blocked.
     fixture.transport.failing_sockets.insert(choose_sock);
-    const int wakes_before = fixture.transport.wakes.load();
+    const size_t wakes_before = fixture.transport.wakes.load();
     fixture.agent.release.set_value();
     while (fixture.transport.wakes.load() == wakes_before)
         std::this_thread::yield();

@@ -82,6 +82,7 @@ void WebUiWorkerPool::WorkerLoop(bool below_normal_priority) {
             task();
         } catch (...) {
             // A worker must never terminate the process; callers own exception-free response writing.
+            OutputDebugStringA("[WebUI.Worker] unhandled exception in worker task\n");
         }
         {
             std::lock_guard<std::mutex> lock(mutex_);
