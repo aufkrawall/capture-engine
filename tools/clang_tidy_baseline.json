@@ -25,7 +25,7 @@
   "checks": {
     "bugprone-branch-clone": 2,
     "bugprone-dangling-handle": 1,
-    "bugprone-exception-escape": 5,
+    "bugprone-exception-escape": 7,
     "bugprone-integer-division": 2,
     "bugprone-misplaced-widening-cast": 2,
     "bugprone-multi-level-implicit-pointer-conversion": 3,
@@ -46,10 +46,10 @@
     "performance-inefficient-string-concatenation": 7,
     "performance-unnecessary-value-param": 9
   },
-  "total": 155,
+  "total": 157,
   "clang_tidy_version": "22.1.8",
   "scope": {
-    "entries": 1770,
+    "entries": 1774,
     "translation_units": [
       "captureengine/app/gpu_load_sampler.cpp",
       "captureengine/app/host_metrics.cpp",
@@ -311,6 +311,8 @@
       "frontend/webui/webui_json_write.cpp",
       "frontend/webui/webui_launch.cpp",
       "frontend/webui/webui_layout.cpp",
+      "frontend/webui/webui_library_actions.cpp",
+      "frontend/webui/webui_library_routes.cpp",
       "frontend/webui/webui_media_routes.cpp",
       "frontend/webui/webui_overlay_routes.cpp",
       "frontend/webui/webui_prefs.cpp",
@@ -1807,6 +1809,8 @@
       "tests/test_webui_http.cpp",
       "tests/test_webui_ini_names.cpp",
       "tests/test_webui_json.cpp",
+      "tests/test_webui_library_actions.cpp",
+      "tests/test_webui_library_routes.cpp",
       "tests/test_webui_media_routes.cpp",
       "tests/test_webui_overlay_routes.cpp",
       "tests/test_webui_page.cpp",

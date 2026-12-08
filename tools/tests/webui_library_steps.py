@@ -145,10 +145,11 @@ class LibraryPageSteps:
             self.assertEqual(mode, "none")
             self.assertIn("cannot play", self.page.evaluate("document.querySelector('.library__sentence').textContent"),
                           "a container this browser cannot play is said, not drawn")
-        streams = self.page.evaluate("document.querySelector('.library__facts').textContent")
-        self.assertIn("matroska", streams, "the container the probe reported")
-        self.assertIn("1920x1080", streams, "the frame size the probe reported")
-        self.assertIn("video and audio", streams, "the streams the probe reported")
+        # The page always offers the probe's row; what the probe then says is pinned in C++ by
+        # tests/test_webui_library_routes.cpp (TheProbesAnswerBecomesThePagesFacts), because in a browser run the
+        # answer's timing is the fixture's, not the page's.
+        self.page.wait_for("document.querySelector('.library__facts').textContent.indexOf('Streams') >= 0",
+                           "the probe's row")
         # The one statement this build can make about a recording's audio: what it plays, and what waits for an op that
         # carries a track.
         tracks = self.page.evaluate("document.querySelector('.library__tracks').textContent")

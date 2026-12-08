@@ -166,6 +166,7 @@ TEST_F(LibraryFixture, TheListingPagesWithTheAgentsOwnPageSizeAndStopsAtItsBudge
 
     // A folder with more pages than the budget: the answer says the list is cut instead of reading for longer.
     std::vector<std::vector<std::string>> pages;
+    pages.reserve(static_cast<size_t>(library_api::kMaxFolderPages) + 2);
     for (int page = 0; page < library_api::kMaxFolderPages + 2; ++page)
         pages.push_back({Record(kRecording, 10)});
     Script("Videos", pages);
@@ -292,7 +293,7 @@ TEST_F(LibraryFixture, TheProbeRefusesWhatItCannotRead) {
 
     // A frame with four fields, a negative duration or a container of 33 bytes is two builds disagreeing.
     agent.probe_status = AgentStatus::Ok;
-    const auto malformed = [](ce::frontend::agent::AgentFrame reply) {
+    const auto malformed = [](const ce::frontend::agent::AgentFrame& reply) {
         return [reply](const ce::frontend::agent::AgentFrame& request) {
             ce::frontend::agent::AgentFrame copy = reply;
             copy.request_id = request.request_id;

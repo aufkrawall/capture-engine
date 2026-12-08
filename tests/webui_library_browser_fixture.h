@@ -255,7 +255,7 @@ inline Folders PrepareFixture(FakeAgent& agent, const std::string& benchmark_fol
 
 // The three actions, recorded and answered the way the agent's bodies do: a rename names the path it moved to, a
 // recycle the bytes the item occupied, and a reveal the path Explorer selected.
-inline void ScriptActions(FakeAgent& agent, std::shared_ptr<Actions> actions) {
+inline void ScriptActions(FakeAgent& agent, const std::shared_ptr<Actions>& actions) {
     agent.Answer(AgentOp::Reveal, [actions](const AgentFrame& request) {
         AgentFrame reply;
         const std::string path = request.strings.empty() ? std::string() : request.strings.front();
