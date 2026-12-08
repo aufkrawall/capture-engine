@@ -9,6 +9,7 @@
 #include "frontend/webui/webui_prefs.h"
 #include "frontend/webui/webui_router.h"
 #include "frontend/webui/webui_settings_api.h"
+#include "include/cengine/cengine.h"
 #include "tests/webui_fakes.h"
 
 #include <gtest/gtest.h>
@@ -464,6 +465,73 @@ TEST(WebUiSettingsRoutes, TheRouterServesTheSettingsPaths) {
     HttpResponse missing;
     EXPECT_EQ(router.Handle(Request("GET", Route("nonsense")), context, missing), RouteOutcome::Handled);
     EXPECT_EQ(missing.status, 404);
+}
+
+TEST(WebUiSettingsRoutes, TheSchemaAnswerHandlesTheFullRuntimeSchemaDocument) {
+    size_t needed = 0;
+    ASSERT_EQ(ce_settings_describe(nullptr, 0, &needed), CE_OK);
+    ASSERT_GT(needed, 2u);
+    std::string raw(needed, '\0');
+    ASSERT_EQ(ce_settings_describe(raw.data(), raw.size(), &needed), CE_OK);
+    raw.resize(needed - 1);
+
+    Fixture fixture;
+    fixture.runtime.describe_settings.available = true;
+    fixture.runtime.describe_settings.revision = 3;
+    fixture.runtime.describe_settings.json = raw;
+    const HttpResponse response = fixture.Exchange(Request("GET", Route("schema")));
+
+    ASSERT_EQ(response.status, 200) << response.body;
+    JsonValue parsed;
+    JsonLimits limits;
+    limits.max_bytes = response.body.size() + 1;
+    limits.max_values = response.body.size() + 1;
+    const auto parse = ParseJson(response.body, parsed, limits);
+    ASSERT_TRUE(parse.ok()) << ce::frontend::webui::JsonParseErrorMessage(parse.error);
+    EXPECT_EQ(NumberOf(parsed, "revision"), 3.0);
+    const JsonValue* schema = parsed.Member("schema");
+    ASSERT_NE(schema, nullptr);
+    EXPECT_EQ(schema->kind, JsonKind::Array);
+    EXPECT_GT(schema->items.size(), 50u);
+}
+
+TEST(WebUiSettingsRoutes, TheApplyLogsRevisionTransitionsConflictsAndRefusals) {
+    FakeRuntime runtime;
+    runtime.snapshot_settings.available = true;
+    runtime.snapshot_settings.json = SnapshotDocument();
+    std::vector<std::string> lines;
+    WebUiSettingsRoutes routes(runtime, [&lines](int32_t, const std::string& line) { lines.push_back(line); });
+
+    runtime.apply_result.outcome = SettingsApplyOutcome::Applied;
+    runtime.apply_result.revision = 8;
+    runtime.apply_result.request = 1;
+    HttpResponse ok_response;
+    ASSERT_TRUE(routes.Handle(
+        Request("POST", Route("apply"),
+                "{\"base_revision\":7,\"values\":{\"Streaming.stream_key\":\"super-secret-value\"}}"),
+        Route("apply"), ok_response));
+    EXPECT_EQ(ok_response.status, 200);
+    ASSERT_EQ(lines.size(), 1u);
+    EXPECT_NE(lines[0].find("[WebUI.Settings] apply: 1 key(s), revision 7 -> 8"), std::string::npos) << lines[0];
+    EXPECT_EQ(lines[0].find("super-secret-value"), std::string::npos);
+
+    runtime.apply_result.outcome = SettingsApplyOutcome::Conflict;
+    runtime.apply_result.revision = 12;
+    HttpResponse conflict_response;
+    ASSERT_TRUE(routes.Handle(Request("POST", Route("apply"), "{\"base_revision\":8,\"values\":{\"Video.fps\":\"60\"}}"),
+                              Route("apply"), conflict_response));
+    EXPECT_EQ(conflict_response.status, 409);
+    ASSERT_EQ(lines.size(), 2u);
+    EXPECT_NE(lines[1].find("[WebUI.Settings] apply conflict: base 8, current 12"), std::string::npos) << lines[1];
+
+    runtime.apply_result.outcome = SettingsApplyOutcome::Refused;
+    runtime.apply_result.diagnostics = {SettingsDiagnostic{true, "Video.fps", "out of range"}};
+    HttpResponse refused_response;
+    ASSERT_TRUE(routes.Handle(Request("POST", Route("apply"), "{\"base_revision\":12,\"values\":{\"Video.fps\":\"0\"}}"),
+                              Route("apply"), refused_response));
+    EXPECT_EQ(refused_response.status, 422);
+    ASSERT_EQ(lines.size(), 3u);
+    EXPECT_NE(lines[2].find("[WebUI.Settings] apply refused (1 diagnostic(s))"), std::string::npos) << lines[2];
 }
 
 }  // namespace

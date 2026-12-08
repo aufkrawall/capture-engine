@@ -421,7 +421,13 @@ std::string BuildDocumentText(const SnapshotView& view, const SettingsChange& ch
 
 }  // namespace
 
-WebUiSettingsRoutes::WebUiSettingsRoutes(RuntimeFacade& runtime) : runtime_(runtime) {}
+WebUiSettingsRoutes::WebUiSettingsRoutes(RuntimeFacade& runtime, LogSink log)
+    : runtime_(runtime), log_(std::move(log)) {}
+
+void WebUiSettingsRoutes::Log(int32_t level, const std::string& line) const {
+    if (log_)
+        log_(level, line);
+}
 
 bool WebUiSettingsRoutes::Handle(const HttpRequest& request, std::string_view path, HttpResponse& out) {
     if (!path.empty() && path.front() == '/')
@@ -479,6 +485,10 @@ void WebUiSettingsRoutes::HandleSchema(const HttpRequest& request, HttpResponse&
     writer.Key("schema");
     writer.RawJson(document.json);
     writer.EndObject();
+    if (!writer.complete()) {
+        Log(2, "[WebUI.Settings] schema response could not be built (" + std::to_string(document.json.size()) +
+                   " bytes)");
+    }
     WriteAnswer(out, writer);
 }
 
@@ -582,12 +592,17 @@ void WebUiSettingsRoutes::HandleApply(const HttpRequest& request, HttpResponse& 
     std::vector<SettingsDiagnostic> diagnostics;
     CheckChange(change, view, diagnostics);
     if (!diagnostics.empty()) {
+        Log(1, "[WebUI.Settings] apply refused before commit (" + std::to_string(diagnostics.size()) +
+                   " diagnostic(s))");
         WriteRefusal(out, diagnostics);
         return;
     }
+    const size_t key_count = change.values.size() + change.removed.size();
     const SettingsApplyResult result = runtime_.ApplySettings(change);
     switch (result.outcome) {
         case SettingsApplyOutcome::Applied: {
+            Log(0, "[WebUI.Settings] apply: " + std::to_string(key_count) + " key(s), revision " +
+                       std::to_string(change.base_revision) + " -> " + std::to_string(result.revision));
             JsonWriter writer(96);
             writer.BeginObject();
             writer.Key("revision");
@@ -599,6 +614,8 @@ void WebUiSettingsRoutes::HandleApply(const HttpRequest& request, HttpResponse& 
             return;
         }
         case SettingsApplyOutcome::Conflict: {
+            Log(1, "[WebUI.Settings] apply conflict: base " + std::to_string(change.base_revision) + ", current " +
+                       std::to_string(result.revision));
             // The uniform refusal plus where the settings are now, so the page can reload and retry once.
             JsonWriter writer(160);
             writer.BeginObject();
@@ -619,9 +636,11 @@ void WebUiSettingsRoutes::HandleApply(const HttpRequest& request, HttpResponse& 
             return;
         }
         case SettingsApplyOutcome::Refused:
+            Log(1, "[WebUI.Settings] apply refused (" + std::to_string(result.diagnostics.size()) + " diagnostic(s))");
             WriteRefusal(out, result.diagnostics);
             return;
         case SettingsApplyOutcome::Unavailable:
+            Log(2, "[WebUI.Settings] apply unavailable");
             WebUiRouter::WriteError(out, 503, "unavailable",
                                     result.message.empty() ? "The settings are not available right now."
                                                            : result.message);

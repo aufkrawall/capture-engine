@@ -19,6 +19,9 @@
 // validated by the runtime's own loader through the import preview, which is the one thing that decides whether a
 // settings document is acceptable. A draft never commits anything.
 
+#include <cstdint>
+#include <functional>
+#include <string>
 #include <string_view>
 
 #include "frontend/webui/webui_http.h"
@@ -28,7 +31,9 @@ namespace ce::frontend::webui {
 
 class WebUiSettingsRoutes {
 public:
-    explicit WebUiSettingsRoutes(RuntimeFacade& runtime);
+    using LogSink = std::function<void(int32_t level, const std::string& line)>;
+
+    explicit WebUiSettingsRoutes(RuntimeFacade& runtime, LogSink log = {});
 
     // True when `path` is one of the six settings paths (with or without the leading '/'); the answer is then in
     // `out`, whatever its status. False leaves `out` untouched for the router's own 404.
@@ -41,8 +46,10 @@ private:
     void HandleApply(const HttpRequest& request, HttpResponse& out);
     void HandleImportPreview(const HttpRequest& request, HttpResponse& out);
     void HandlePaths(const HttpRequest& request, HttpResponse& out);
+    void Log(int32_t level, const std::string& line) const;
 
     RuntimeFacade& runtime_;
+    LogSink log_;
 };
 
 }  // namespace ce::frontend::webui

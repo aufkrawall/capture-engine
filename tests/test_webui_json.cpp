@@ -749,4 +749,29 @@ TEST(WebuiJsonWrite, RecognizesJsonNumberLiterals) {
     }
 }
 
+TEST(WebuiJsonWrite, RawJsonAcceptsLargeValidDocumentAndStillRejectsBrokenJson) {
+    std::string big = "[";
+    for (int i = 0; i < 10000; ++i) {
+        if (i != 0)
+            big.push_back(',');
+        big += "{\"k\":1}";
+    }
+    big.push_back(']');
+    ASSERT_GT(big.size(), JsonLimits{}.max_bytes);
+
+    JsonWriter writer(big.size() + 32);
+    writer.BeginObject();
+    writer.Key("items");
+    writer.RawJson(big);
+    writer.EndObject();
+    EXPECT_TRUE(writer.complete());
+
+    JsonWriter bad;
+    bad.BeginObject();
+    bad.Key("items");
+    bad.RawJson(big + " trailing");
+    bad.EndObject();
+    EXPECT_FALSE(bad.ok());
+}
+
 }  // namespace

@@ -404,9 +404,18 @@ void JsonWriter::RawJson(std::string_view json) {
     if (!ok_)
         return;
     // Verbatim is not the same as unchecked: the text has to be one complete JSON value, or the document this
-    // writer promised would be unreadable by the reader on the other side.
+    // writer promised would be unreadable by the reader on the other side. Size and value budgets follow the
+    // trusted buffer the caller already holds in memory (the full ce_settings_describe schema exceeds the
+    // default 64 KiB / 4096-value request caps), while depth, UTF-8 and syntax remain enforced.
+    JsonLimits limits;
+    if (json.size() > limits.max_bytes)
+        limits.max_bytes = json.size();
+    if (json.size() > limits.max_values)
+        limits.max_values = json.size();
+    if (json.size() > limits.max_string_bytes)
+        limits.max_string_bytes = json.size();
     JsonValue parsed;
-    if (!ParseJson(json, parsed, JsonLimits{}).ok()) {
+    if (!ParseJson(json, parsed, limits).ok()) {
         Latch();
         return;
     }
