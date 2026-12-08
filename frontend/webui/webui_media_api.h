@@ -50,7 +50,10 @@
 //               Content-Length: <the bytes sent>
 //        -> 400 {"error":"invalid_segment"}   a parameter that is missing, not a number, or outside its bound - the
 //                                             audio selection included
-//        -> 422 {"error":"segment_refused"}   the agent's own refusal, in its own words (its sentences name no path)
+//        -> 422 {"error":"segment_refused"|"segment_too_large"}
+//                                             the agent's own refusal, in its own words (its sentences name no path);
+//                                             `segment_too_large` marks a piece past kMaxSegmentBytes so the player
+//                                             halves its slice size instead of retrying fatal refusals
 //        -> 501 {"error":"not_implemented"}   this build has no media segmenter (a build without FFmpeg answers here)
 //        -> 502 {"error":"segment_failed"|"segment_unreadable"}  the agent failed, or answered a frame this route
 //                                                               cannot read, or wrote a file that does not match it
@@ -128,6 +131,7 @@ constexpr std::string_view kMediaReadFailedCode = "media_read_failed";
 constexpr std::string_view kMediaUnreadableCode = "media_unreadable";
 constexpr std::string_view kInvalidSegmentCode = "invalid_segment";
 constexpr std::string_view kSegmentRefusedCode = "segment_refused";
+constexpr std::string_view kSegmentTooLargeCode = "segment_too_large";
 constexpr std::string_view kSegmentFailedCode = "segment_failed";
 constexpr std::string_view kSegmentUnreadableCode = "segment_unreadable";
 // Shared with the Games page's listing and the launch route: one code for "the agent is not running", because a page

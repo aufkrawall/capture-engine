@@ -1,0 +1,321 @@
+"""Node harness for the Library page's MSE/native video player (`frontend/webui/assets/js/player.js`).
+
+Split out of `tools/tests/test_webui_assets.py` so both stay comfortably under the 800-line ceiling while
+`LibraryPlayerBehaviourTest` executes every check under node.
+"""
+
+from __future__ import annotations
+
+# What the Library page's player decides, seeks and retries, run rather than read: js/player.js is a plain browser
+# script whose capability decision, box parser, buffer arithmetic and MSE walk are driven here under node with
+# injected browser doubles.
+PLAYER_HARNESS = r"""
+const fs = require('node:fs');
+const vm = require('node:vm');
+const path = require('node:path');
+
+const ASSETS = EMPTY;
+
+function fail(message) {
+    throw new Error(message);
+}
+
+function equal(actual, expected, what) {
+    if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+        fail(what + ': expected ' + JSON.stringify(expected) + ', got ' + JSON.stringify(actual));
+    }
+}
+
+function ok(value, what) {
+    if (!value) fail(what + ': expected a truthy value, got ' + String(value));
+}
+
+const sandbox = { console: console, URL: URL, setTimeout: function () { return 0; } };
+sandbox.window = sandbox;
+const context = vm.createContext(sandbox);
+vm.runInContext(fs.readFileSync(path.join(ASSETS, 'js/player.js'), 'utf8'), context, { filename: 'player.js' });
+const player = context.ce.player;
+
+function caps(options) {
+    const settings = options || {};
+    return {
+        container: settings.container,
+        name: settings.name,
+        preferSegments: settings.preferSegments === true,
+        canPlayType: settings.native === undefined ? null : function () { return settings.native; },
+        isTypeSupported: settings.mse === undefined ? null : function () { return settings.mse; }
+    };
+}
+
+// A browser that plays the container: the native path wins, because it seeks and needs no work in the agent.
+equal(player.decide(caps({ container: 'mp4', native: 'probably', mse: true })).mode, 'native', 'a playable container');
+equal(player.decide(caps({ container: 'mov', native: 'maybe', mse: true })).mode, 'native', 'a MOV the browser claims');
+// A container it cannot demux - Matroska is the runtime's default - with fragmented support: the pieces path.
+const fragmented = player.decide(caps({ container: 'matroska', native: '', mse: true }));
+equal(fragmented.mode, 'mse', 'a container the browser cannot demux');
+ok(fragmented.fragment.indexOf('video/mp4; codecs=') === 0, 'the fragment type a SourceBuffer is opened with');
+equal(player.decide(caps({ container: 'matroska', name: 'clip.mkv', native: '', mse: true })).mode, 'mse',
+      'the extension names the container when the probe did not');
+// Neither: the page offers the file to the person's own player instead of a dead <video>.
+const dead = player.decide(caps({ container: 'matroska', native: '', mse: false }));
+equal(dead.mode, 'none', 'a container this browser cannot play at all');
+equal(dead.fragment, '', 'no fragment type for a browser without one');
+equal(player.decide(caps({ container: 'mp4', native: '', mse: false })).mode, 'none', 'an MP4 without its codec');
+// A page that needs a chosen audio track asks for the fragmented path, and gets it even where the container is
+// playable: only a segment carries the track the lightbox's switcher names.
+equal(player.decide(caps({ container: 'mp4', native: 'probably', mse: true, preferSegments: true })).mode, 'mse',
+      'a playable container the page asks to walk in pieces');
+equal(player.decide(caps({ container: 'matroska', native: '', mse: true, preferSegments: true })).mode, 'mse',
+      'a container the browser cannot demux, asked for by a switcher');
+// A browser without a fragment type cannot honour the request, and the container is then the whole answer.
+equal(player.decide(caps({ container: 'mp4', native: 'probably', mse: false, preferSegments: true })).mode, 'native',
+      'no fragment type, so the container still plays as it stands');
+equal(player.decide(caps({ container: 'mp4', native: '', mse: false, preferSegments: true })).mode, 'none',
+      'no fragment type and no container support');
+// A browser without Media Source at all: the container question is the whole answer, and a throw is an answer too.
+equal(player.decide(caps({ container: 'mp4', native: 'probably' })).mode, 'native',
+      'no Media Source and a playable file');
+equal(player.decide({ container: 'mp4', canPlayType: null, isTypeSupported: null }).mode, 'none',
+      'no capability at all');
+equal(player.decide({}).mode, 'none', 'no options at all');
+equal(player.decide({
+    container: 'mp4',
+    canPlayType: function () { throw new Error('refused'); },
+    isTypeSupported: function () { throw new Error('refused'); }
+}).mode, 'none', 'a capability question that throws is a no');
+// The container word and the extension both reach the MIME type a browser's canPlayType asks about.
+equal(player.mimeOf('matroska', ''), 'video/x-matroska', 'the demuxer name');
+equal(player.mimeOf('', 'clip.MKV'), 'video/x-matroska', 'the extension, without case');
+equal(player.mimeOf('', 'clip.mov'), 'video/quicktime', 'a MOV');
+equal(player.mimeOf('mp4', 'clip.mkv'), 'video/mp4', 'the demuxer name wins over the extension');
+equal(player.mimeOf('', 'clip.txt'), '', 'a file that is no video');
+ok(player.candidateTypes.length >= 3, 'the codecs this build can write are all tested');
+player.candidateTypes.forEach(function (type) {
+    ok(type.indexOf('video/mp4; codecs=') === 0, 'every candidate is a fragmented-MP4 codec string: ' + type);
+});
+
+// The SourceBuffer type comes from the init segment itself. These builders write the few boxes the reader walks, with
+// the sample entries' own fixed fields zeroed: a visual entry's are 78 bytes, an audio entry's 28.
+function u32(value) { return [(value >>> 24) & 255, (value >>> 16) & 255, (value >>> 8) & 255, value & 255]; }
+function box(type, payload) {
+    const body = [].concat.apply([], payload || []);
+    return u32(body.length + 8).concat(Array.from(type).map(function (c) { return c.charCodeAt(0); }), body);
+}
+function zeros(count) { return new Array(count).fill(0); }
+function track(handler, entry) {
+    const hdlr = box('hdlr', [zeros(8), Array.from(handler).map(function (c) { return c.charCodeAt(0); }), zeros(12)]);
+    const stsd = box('stsd', [zeros(4), u32(1), entry]);
+    return box('trak', [box('mdia', [hdlr, box('minf', [box('stbl', [stsd])])])]);
+}
+function init(tracks) {
+    return Uint8Array.from(box('ftyp', [Array.from('isom').map(function (c) { return c.charCodeAt(0); })])
+        .concat(box('moov', tracks)));
+}
+const avc = box('avc1', [zeros(78), box('avcC', [[1, 0x64, 0x00, 0x33, 0xff]])]);
+// esds: ES_Descriptor > DecoderConfigDescriptor (object type 0x40, AAC) > DecoderSpecificInfo 0x11 0x90 (AAC-LC).
+const esds = box('esds', [zeros(4), [3, 25, 0, 1, 0, 4, 17, 0x40, 0x15], zeros(11), [5, 2, 0x11, 0x90], [6, 1, 2]]);
+const aac = box('mp4a', [zeros(28), esds]);
+const initAvcAac = init([track('vide', avc), track('soun', aac)]);
+equal(player.fragmentTypeOf(initAvcAac),
+      'video/mp4; codecs="avc1.640033,mp4a.40.2"', 'an H.264 picture with AAC sound');
+// HEVC Main, level 5.1: compatibility flags 0x60000000 reverse to 6, and constraint byte 0x90 is the one written.
+const hvcc = [1, 0x01, 0x60, 0, 0, 0, 0x90, 0, 0, 0, 0, 0, 153].concat(zeros(10));
+equal(player.fragmentTypeOf(init([track('vide', box('hvc1', [zeros(78), box('hvcC', [hvcc])])),
+                                  track('soun', box('Opus', [zeros(28)]))])),
+      'video/mp4; codecs="hvc1.1.6.L153.90,opus"', 'an HEVC picture with Opus sound');
+// AV1 main profile, level 8 (4.0), main tier, 10 bit.
+equal(player.fragmentTypeOf(init([track('vide', box('av01', [zeros(78), box('av1C', [[0x81, 0x08, 0x40, 0]])])),
+                                  track('soun', box('fLaC', [zeros(28)]))])),
+      'video/mp4; codecs="av01.0.08M.10,flac"', 'an AV1 picture with FLAC sound');
+equal(player.fragmentTypeOf(init([track('soun', aac)])), 'audio/mp4; codecs="mp4a.40.2"', 'a recording with no picture');
+equal(player.fragmentTypeOf(init([track('vide', box('mp4v', [zeros(78)]))])), '', 'a codec this reader cannot name');
+equal(player.fragmentTypeOf(init([track('vide', avc), track('soun', box('.mp3', [zeros(28)]))])), '',
+      'a sound track it cannot name is not left out of the type: the buffer would refuse its fragments');
+equal(player.fragmentTypeOf(init([track('vide', avc), track('soun', aac), track('text', box('tx3g', [zeros(8)]))])),
+      'video/mp4; codecs="avc1.640033,mp4a.40.2"', 'a track that is neither picture nor sound is not the buffer\'s');
+equal(player.fragmentTypeOf(new Uint8Array([0, 0, 0, 9, 109, 111])), '', 'bytes that are no init segment');
+
+// The buffer arithmetic: a SourceBuffer reports seconds, the walk counts milliseconds.
+function ranges(list) {
+    return { length: list.length, start: function (i) { return list[i][0]; }, end: function (i) { return list[i][1]; } };
+}
+equal(player.bufferedAheadMs(ranges([[0, 40]]), 21), 19000, 'ahead of the playhead, in milliseconds');
+equal(player.bufferedAheadMs(ranges([[0, 10], [20, 40]]), 15), 0, 'a playhead in a hole has nothing ahead');
+equal(player.bufferedAheadMs(ranges([[0, 10], [20, 40]]), 25), 15000, 'only the range the playhead is in counts');
+equal(player.trimWindow(ranges([[0, 40]]), 21, 20000), [0, 1], 'what is given back is in seconds');
+equal(player.trimWindow(ranges([[0, 40]]), 15, 20000), null, 'nothing behind the kept window');
+equal(player.seekPlan(ranges([[0, 30]]), 12000, 30000), { restart: false, nextMs: 30000 }, 'a seek inside the walk');
+// Frame-boundary ends sit a few dozen ms short of or past nextMs (33 ms at 30 fps, plus audio overlap): a seek inside
+// that buffered range must keep the active walk instead of aborting and re-fetching the tail.
+equal(player.seekPlan(ranges([[0, 29.967]]), 12000, 30000), { restart: false, nextMs: 29967 },
+      'buffered end one 30 fps frame before nextMs stays on the walk');
+equal(player.seekPlan(ranges([[0, 30.042]]), 12000, 30000), { restart: false, nextMs: 30042 },
+      'buffered end slightly past nextMs stays on the walk');
+equal(player.seekPlan(ranges([[0, 29.0]]), 12000, 30000), { restart: true, nextMs: 29000 },
+      'buffered end far from nextMs restarts from that range end');
+equal(player.seekPlan(ranges([[0, 30]]), 95000, 30000), { restart: true, nextMs: 95000 }, 'a seek into a hole');
+equal(player.seekPlan(ranges([[0, 30], [90, 100]]), 95000, 30000), { restart: true, nextMs: 100000 },
+      'a seek into a range the walk left continues from its end');
+
+// MSE walk retry and seek-restart tests: run player.create over an in-memory MediaSource and fetch double.
+async function runWalk(fetchHandler, options) {
+    const settings = options || {};
+    const calls = [];
+    const states = [];
+    const videoListeners = {};
+    const video = {
+        currentTime: 0,
+        duration: NaN,
+        src: '',
+        canPlayType: function () { return ''; },
+        addEventListener: function (name, fn) { (videoListeners[name] = videoListeners[name] || []).push(fn); },
+        removeAttribute: function () { this.src = ''; },
+        load: function () {},
+        play: function () { return Promise.resolve(); },
+        emit: function (name) { (videoListeners[name] || []).forEach(function (fn) { fn(); }); }
+    };
+    let activeBuffer = null;
+    class FakeSourceBuffer {
+        constructor() {
+            this.updating = false;
+            this.listeners = {};
+            this.spans = [];
+            this.buffered = {
+                get length() { return activeBuffer.spans.length; },
+                start: function (i) { return activeBuffer.spans[i][0]; },
+                end: function (i) { return activeBuffer.spans[i][1]; }
+            };
+        }
+        addEventListener(name, fn) { (this.listeners[name] = this.listeners[name] || []).push(fn); }
+        removeEventListener(name, fn) {
+            this.listeners[name] = (this.listeners[name] || []).filter(function (f) { return f !== fn; });
+        }
+        appendBuffer(bytes) {
+            if (bytes && bytes._span) {
+                const span = bytes._span;
+                const last = this.spans.length > 0 ? this.spans[this.spans.length - 1] : null;
+                if (last && span[0] <= last[1] + 0.05) last[1] = Math.max(last[1], span[1]);
+                else this.spans.push([span[0], span[1]]);
+            }
+            const fns = (this.listeners.updateend || []).slice();
+            Promise.resolve().then(function () { fns.forEach(function (fn) { fn(); }); });
+        }
+        remove() {
+            const fns = (this.listeners.updateend || []).slice();
+            Promise.resolve().then(function () { fns.forEach(function (fn) { fn(); }); });
+        }
+    }
+    class FakeMediaSource {
+        constructor() {
+            this.readyState = 'open';
+            this.listeners = {};
+            Promise.resolve().then(() => {
+                (this.listeners.sourceopen || []).forEach(function (fn) { fn(); });
+            });
+        }
+        addEventListener(name, fn) { (this.listeners[name] = this.listeners[name] || []).push(fn); }
+        addSourceBuffer() {
+            activeBuffer = new FakeSourceBuffer();
+            return activeBuffer;
+        }
+        endOfStream() { this.readyState = 'ended'; }
+    }
+    FakeMediaSource.isTypeSupported = function () { return true; };
+
+    const walkSandbox = {
+        console: console,
+        URL: { createObjectURL: function () { return 'blob:fake'; }, revokeObjectURL: function () {} },
+        MediaSource: FakeMediaSource,
+        fetch: async function (url) {
+            const parsed = JSON.parse(url);
+            calls.push(parsed);
+            return fetchHandler(parsed);
+        },
+        setTimeout: function () { return 0; }
+    };
+    walkSandbox.window = walkSandbox;
+    const walkContext = vm.createContext(walkSandbox);
+    vm.runInContext(fs.readFileSync(path.join(ASSETS, 'js/player.js'), 'utf8'), walkContext, { filename: 'player.js' });
+    const instance = walkContext.ce.player.create(video, {
+        container: 'matroska',
+        name: 'clip.mkv',
+        durationMs: settings.durationMs || 120000,
+        segmentUrl: function (start, end, index) { return JSON.stringify({ start: start, end: end, index: index }); },
+        onState: function (text) { states.push(text); }
+    });
+    async function settle() {
+        for (let turn = 0; turn < 30; turn += 1) await Promise.resolve();
+    }
+    await settle();
+    return { instance: instance, video: video, calls: calls, states: states, settle: settle };
+}
+
+function okInit() {
+    return { ok: true, status: 200, arrayBuffer: async function () { return initAvcAac.buffer; } };
+}
+function okPiece(startMs, endMs) {
+    const payload = new Uint8Array([1, 2, 3]);
+    payload._span = [startMs / 1000, endMs / 1000];
+    return { ok: true, status: 200, arrayBuffer: async function () { return payload; } };
+}
+function errorReply(status, code, message) {
+    return {
+        ok: false,
+        status: status,
+        json: async function () { return { error: code, message: message }; }
+    };
+}
+
+async function runAsyncChecks() {
+    // 1. Only 422 segment_too_large halves pieceMs and retries, and a seek restart restores pieceMs to 10000.
+    const split = await runWalk(function (req) {
+        if (req.index === 0) return okInit();
+        if (req.start === 0 && req.end - req.start > 5000) {
+            return errorReply(422, 'segment_too_large', 'split into smaller pieces');
+        }
+        return okPiece(req.start, req.end);
+    }, { durationMs: 120000 });
+    const firstMedia = split.calls.filter(function (c) { return c.index === 1; });
+    equal(firstMedia[0], { start: 0, end: 10000, index: 1 }, 'first attempt asks for 10 s');
+    equal(firstMedia[1], { start: 0, end: 5000, index: 1 }, 'segment_too_large halves to 5 s and retries');
+    equal(split.states, [], 'successful split leaves no error state');
+
+    // Seek into an unbuffered hole at 80 s: pieceMs must be restored to 10000 ms on walk restart.
+    const beforeSeek = split.calls.length;
+    split.video.currentTime = 80;
+    split.video.emit('seeking');
+    await split.settle();
+    const afterSeek = split.calls.slice(beforeSeek);
+    ok(afterSeek.length >= 1, 'seek into hole starts a new walk');
+    equal(afterSeek[0], { start: 80000, end: 90000, index: 1 },
+          'walk restart restores pieceMs to 10000 instead of staying stuck at 5000');
+    split.instance.destroy();
+
+    // 2. Non-size 422 (segment_refused) stops immediately on the first try without halving.
+    const refused = await runWalk(function (req) {
+        if (req.index === 0) return okInit();
+        return errorReply(422, 'segment_refused', 'tracks are too far apart');
+    }, { durationMs: 60000 });
+    const refusedMedia = refused.calls.filter(function (c) { return c.index === 1; });
+    equal(refusedMedia.length, 1, 'segment_refused is never retried with smaller pieces');
+    equal(refused.states, ['tracks are too far apart'], 'the agent refusal sentence is surfaced');
+    refused.instance.destroy();
+
+    // 3. 502 segment_failed stops immediately on the first try without halving.
+    const failed = await runWalk(function (req) {
+        if (req.index === 0) return okInit();
+        return errorReply(502, 'segment_failed', 'agent failed');
+    }, { durationMs: 60000 });
+    const failedMedia = failed.calls.filter(function (c) { return c.index === 1; });
+    equal(failedMedia.length, 1, '502 segment_failed is never retried with smaller pieces');
+    equal(failed.states, ['agent failed'], 'the 502 sentence is surfaced');
+    failed.instance.destroy();
+
+    console.log('all checks passed');
+}
+
+runAsyncChecks().then(null, function (error) {
+    console.log('check failed: ' + (error && error.message ? error.message : String(error)));
+    process.exitCode = 1;
+});
+"""

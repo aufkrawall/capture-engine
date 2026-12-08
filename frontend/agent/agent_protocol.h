@@ -171,12 +171,20 @@ struct AgentShape {
     uint32_t max_string_bytes = 0;
 };
 
-// The shape of every reply whose status is not Ok: no fields at all and exactly one string, the sentence the page
-// shows. A reply that refuses did not do the work, so it carries none of the values the op's own reply shape
-// promises - and because this shape is one constant rather than a column of the op table, an op added later cannot
-// have a refusal this build is unable to encode or to read. The sentence itself is bounded like any other string,
-// and must be at least one byte, because a failure that says nothing leaves the page guessing.
-constexpr AgentShape kFailedReplyShape = {0, 0, 1, 1, 1, kMaxSentenceBytes};
+// Optional field 0 on a failed reply: 0 (or absent) means no machine-readable reason beyond status and sentence;
+// non-zero values name a specific refusal the caller acts on directly rather than parsing prose.
+enum class AgentRefusalCode : int64_t {
+    None = 0,
+    SegmentTooLarge = 1,  // media_segment: piece exceeded kMaxSegmentBytes; caller should split into smaller pieces
+};
+
+// The shape of every reply whose status is not Ok: zero or one field (optional AgentRefusalCode in field 0) and
+// exactly one string, the sentence the page shows. A reply that refuses did not do the work, so it carries none of the
+// values the op's own reply shape promises - and because this shape is one constant rather than a column of the op
+// table, an op added later cannot have a refusal this build is unable to encode or to read. The sentence itself is
+// bounded like any other string, and must be at least one byte, because a failure that says nothing leaves the page
+// guessing.
+constexpr AgentShape kFailedReplyShape = {0, 1, 1, 1, 1, kMaxSentenceBytes};
 
 enum class AgentDirection {
     Request,   // the tray asks, the agent answers (and the agent's hello is a request too)
@@ -253,9 +261,18 @@ bool ValidateAgentFrameShape(const AgentFrame& frame, AgentDirection direction, 
 // shape; nothing is written in that case.
 bool EncodeAgentFrame(const AgentFrame& frame, AgentDirection direction, std::string& out, AgentCodecError& error);
 
-// A reply that refuses `header`, naming `message` in its single string. Used by both ends for every refusal that
-// is answerable, so a refusal always reaches the page as a status and a sentence rather than a dropped pipe.
-AgentFrame MakeAgentRefusal(const AgentFrameHeader& header, AgentStatus status, std::string_view message);
+// Returns the refusal code carried in a failed reply's optional field 0, or None when absent.
+inline AgentRefusalCode AgentRefusalCodeOf(const AgentFrame& frame) {
+    if (frame.fields.empty())
+        return AgentRefusalCode::None;
+    return static_cast<AgentRefusalCode>(frame.fields[0]);
+}
+
+// A reply that refuses `header`, naming `message` in its single string and carrying `code` in field 0 when non-None.
+// Used by both ends for every refusal that is answerable, so a refusal always reaches the page as a status and a
+// sentence rather than a dropped pipe.
+AgentFrame MakeAgentRefusal(const AgentFrameHeader& header, AgentStatus status, std::string_view message,
+                            AgentRefusalCode code = AgentRefusalCode::None);
 // The documented "not implemented in this build" answer for `request`.
 AgentFrame MakeAgentPendingReply(const AgentFrame& request);
 // An empty request for `op`; the caller fills the fields and strings its op declares.

@@ -205,10 +205,16 @@ void ExpectOk(const AgentFrame& reply) {    EXPECT_EQ(reply.status, AgentStatus:
         << ce::frontend::agent::AgentCodecErrorName(error);
 }
 
-void ExpectRefused(const AgentFrame& reply, std::string_view sentence_part = {}) {
+void ExpectRefused(const AgentFrame& reply, std::string_view sentence_part = {},
+                   ce::frontend::agent::AgentRefusalCode expected_code = ce::frontend::agent::AgentRefusalCode::None) {
     EXPECT_EQ(reply.status, AgentStatus::Refused);
     ASSERT_EQ(reply.strings.size(), 1u);
-    ASSERT_TRUE(reply.fields.empty());
+    if (expected_code == ce::frontend::agent::AgentRefusalCode::None) {
+        ASSERT_TRUE(reply.fields.empty());
+    } else {
+        ASSERT_EQ(reply.fields.size(), 1u);
+        EXPECT_EQ(ce::frontend::agent::AgentRefusalCodeOf(reply), expected_code);
+    }
     EXPECT_FALSE(reply.strings[0].empty());
     if (!sentence_part.empty())
         EXPECT_NE(reply.strings[0].find(sentence_part), std::string::npos) << reply.strings[0];
@@ -628,6 +634,28 @@ TEST_F(AgentMediaSegmentTest, RefusesAFileWithNoAudioWhenOneIsChosen) {
         << failure;
     EXPECT_EQ(read.audio_streams, 0) << "a file with no audio answers a picture and no sound";
     EXPECT_EQ(read.video_streams, 1);
+}
+
+// A piece that exceeds the byte cap carries AgentRefusalCode::SegmentTooLarge in field 0 so the media route and player
+// split the range instead of retrying fatal refusals; other refusals leave field 0 absent.
+TEST_F(AgentMediaSegmentTest, RefusesOversizedSegmentWithSegmentTooLargeCode) {
+    Write(out_ / "big.mkv", "matroska", {Video(640, 360, 2000), Audio(48000, 2000)});
+    AgentMediaSegmentOptions options;
+    AgentPathRefusal refusal = AgentPathRefusal::None;
+    ASSERT_TRUE(options.roots.Add(out_.wstring(), refusal));
+    options.cache_dir = (base_ / "cache").wstring();
+    options.max_segment_bytes = 64;
+    AgentMediaSegment ops(std::move(options));
+    const std::string path = Wire(out_ / "big.mkv");
+
+    const AgentFrame oversized = ops.MediaSegment(Request({0, 2000, 1, 1}, {path}));
+    ExpectRefused(oversized, "split the range", ce::frontend::agent::AgentRefusalCode::SegmentTooLarge);
+
+    // Non-size refusals keep field 0 absent so the player stops immediately instead of shrinking pieces.
+    const AgentFrame empty = ops.MediaSegment(Request({0, 4000, 8, 8}, {path}));
+    ExpectRefused(empty, "ends before");
+    EXPECT_TRUE(empty.fields.empty());
+    EXPECT_EQ(ce::frontend::agent::AgentRefusalCodeOf(empty), ce::frontend::agent::AgentRefusalCode::None);
 }
 
 }  // namespace

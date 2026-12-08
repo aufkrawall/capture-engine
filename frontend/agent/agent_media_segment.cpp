@@ -159,9 +159,9 @@ AgentFrame AgentMediaSegment::Refuse(const AgentFrame& request, const AgentPathA
 }
 
 AgentFrame AgentMediaSegment::Refuse(const AgentFrame& request, const char* reason, const std::string& sentence,
-                                     int64_t code) {
+                                     int64_t code, AgentRefusalCode refusal_code) {
     LogRefusal(request, reason, code);
-    return MakeAgentRefusal(HeaderOf(request), AgentStatus::Refused, sentence);
+    return MakeAgentRefusal(HeaderOf(request), AgentStatus::Refused, sentence, refusal_code);
 }
 
 const std::wstring& AgentMediaSegment::CacheDir() {
@@ -239,7 +239,8 @@ AgentFrame AgentMediaSegment::MediaSegment(const AgentFrame& request) {
     const std::wstring& cache = CacheDir();
     if (cache.empty())
         return Refuse(request, "cache", "The folder media segments are written to could not be found.");
-    const BuiltSegment built = BuildMediaSegment(answer.canonical, bounds, selection);
+    const uint64_t max_bytes = options_.max_segment_bytes > 0 ? options_.max_segment_bytes : kMaxSegmentBytes;
+    const BuiltSegment built = BuildMediaSegment(answer.canonical, bounds, selection, max_bytes);
     switch (built.outcome) {
         case SegmentBuildOutcome::Ok:
             break;
@@ -256,8 +257,9 @@ AgentFrame AgentMediaSegment::MediaSegment(const AgentFrame& request) {
             return Refuse(request, "empty", "The recording ends before that range, so there is nothing to send.");
         case SegmentBuildOutcome::TooLarge:
             return Refuse(request, "too_large",
-                          "One segment carries at most " + std::to_string(kMaxSegmentBytes) +
-                              " bytes, so split the range into more segments.");
+                          "One segment carries at most " + std::to_string(max_bytes) +
+                              " bytes, so split the range into more segments.",
+                          0, AgentRefusalCode::SegmentTooLarge);
         case SegmentBuildOutcome::NoAudio:
             return Refuse(request, "no_audio", "That recording holds no audio track, so there is no track to choose.");
         case SegmentBuildOutcome::AudioTrack:

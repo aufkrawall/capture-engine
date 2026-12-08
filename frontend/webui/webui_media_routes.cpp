@@ -497,11 +497,15 @@ void WebUiMediaRoutes::HandleSegment(const HttpRequest& request, HttpResponse& o
                 out, 501, kNotImplementedCode,
                 reply.strings.empty() ? "This build cannot produce media segments." : reply.strings.front());
             return;
-        case agent::AgentStatus::Refused:
+        case agent::AgentStatus::Refused: {
+            const std::string_view code =
+                agent::AgentRefusalCodeOf(reply) == agent::AgentRefusalCode::SegmentTooLarge ? kSegmentTooLargeCode
+                                                                                             : kSegmentRefusedCode;
             WriteAgentFailure(
-                out, 422, kSegmentRefusedCode,
+                out, 422, code,
                 reply.strings.empty() ? "CaptureEngine could not read that part of the file." : reply.strings.front());
             return;
+        }
         case agent::AgentStatus::Internal:
             WriteAgentFailure(out, 502, kSegmentFailedCode, "The desktop-user agent could not build that segment.");
             return;

@@ -93,6 +93,9 @@ struct AgentMediaSegmentOptions {
     std::function<void(int32_t, const std::string&)> log;
     // The refusal gate's clock. Empty selects GetTickCount64; a test injects its own.
     std::function<int64_t()> now_ms;
+    // Maximum bytes for one built media segment. 0 selects kMaxSegmentBytes; tests inject a smaller bound to exercise
+    // SegmentTooLarge without writing a 32 MiB recording.
+    uint64_t max_segment_bytes = kMaxSegmentBytes;
 };
 
 // The body. One object per agent session: it owns the cache folder's name and the gate that keeps a refused op from
@@ -114,8 +117,10 @@ private:
     // A refusal of `request` carrying the sentence for `answer`, with the Win32 code appended when there is one.
     AgentFrame Refuse(const AgentFrame& request, const AgentPathAnswer& answer);
     // A refusal of `request` carrying `sentence`, for a reason that is not a path rule. `reason` is the stable token
-    // the log line carries and `code` the Win32 or FFmpeg number behind it, 0 when neither applies.
-    AgentFrame Refuse(const AgentFrame& request, const char* reason, const std::string& sentence, int64_t code = 0);
+    // the log line carries, `code` the Win32 or FFmpeg number behind it (0 when neither applies), and `refusal_code`
+    // the optional machine-readable wire code on the failed reply.
+    AgentFrame Refuse(const AgentFrame& request, const char* reason, const std::string& sentence, int64_t code = 0,
+                      AgentRefusalCode refusal_code = AgentRefusalCode::None);
     // One gated line per refusal, folded to one per op and reason so a page asking in a loop cannot flood the log.
     void LogRefusal(const AgentFrame& request, const char* reason, int64_t code);
     int64_t NowMs() const;

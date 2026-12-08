@@ -444,6 +444,26 @@ TEST(WebUiAgentProtocol, EveryRefusalEncodesWhateverTheOpsReplyShapeSays) {
         EXPECT_TRUE(frames[0].fields.empty()) << spec->name;
         EXPECT_EQ(frames[0].strings, (std::vector<std::string>{"no"})) << spec->name;
     }
+    // A failed reply may carry an optional refusal code in field 0, and refuses two fields.
+    const AgentFrame coded = ce::frontend::agent::MakeAgentRefusal(
+        ce::frontend::agent::HeaderOf(26, static_cast<uint16_t>(AgentOp::MediaSegment), 0), AgentStatus::Refused,
+        "too large", ce::frontend::agent::AgentRefusalCode::SegmentTooLarge);
+    ASSERT_EQ(coded.fields.size(), 1u);
+    EXPECT_EQ(ce::frontend::agent::AgentRefusalCodeOf(coded), ce::frontend::agent::AgentRefusalCode::SegmentTooLarge);
+    std::string coded_bytes;
+    ASSERT_TRUE(Encode(coded, AgentDirection::Response, coded_bytes));
+    const std::vector<AgentFrame> decoded = DecodeAll(coded_bytes, AgentDirection::Response, error);
+    ASSERT_EQ(decoded.size(), 1u);
+    EXPECT_EQ(error, AgentCodecError::None);
+    EXPECT_EQ(ce::frontend::agent::AgentRefusalCodeOf(decoded[0]),
+              ce::frontend::agent::AgentRefusalCode::SegmentTooLarge);
+    EXPECT_EQ(decoded[0].strings, (std::vector<std::string>{"too large"}));
+
+    AgentFrame two_fields = coded;
+    two_fields.fields.push_back(2);
+    EXPECT_FALSE(ce::frontend::agent::ValidateAgentFrameShape(two_fields, AgentDirection::Response, error));
+    EXPECT_EQ(error, AgentCodecError::FieldCount);
+
     // An op the table does not carry is answered under the hello envelope, so even that refusal encodes - which is
     // what lets a session answer a hostile frame instead of ending over it.
     const AgentFrame unknown = ce::frontend::agent::MakeAgentRefusal(

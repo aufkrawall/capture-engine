@@ -28,6 +28,11 @@ import subprocess
 import sys
 import unittest
 
+try:  # the self-test runner imports these modules as `tools.tests.<name>`
+    from tools.tests.webui_player_harness import PLAYER_HARNESS
+except ModuleNotFoundError:  # a direct run puts this file's own directory on sys.path instead
+    from webui_player_harness import PLAYER_HARNESS  # type: ignore[no-redef]
+
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 ASSETS = os.path.join(ROOT, "frontend", "webui", "assets")
 
@@ -506,153 +511,8 @@ class BenchmarkReportBehaviourTest(unittest.TestCase):
         self.assertIn("all checks passed", result.stdout)
 
 
-# What the Library page's player decides, run rather than read: js/player.js is a plain browser script whose decision
-# is a pure function of three facts - the container, what `canPlayType` says and what `MediaSource.isTypeSupported`
-# says - so the page's three answers (native, fragmented pieces, or "this browser cannot play it") are pinned here
-# without a browser. The two capability questions are injected, which is what lets one harness ask what Chrome, what a
-# browser without Media Source and what a browser without the codecs answer.
-PLAYER_HARNESS = r"""
-const fs = require('node:fs');
-const vm = require('node:vm');
-const path = require('node:path');
-
-const ASSETS = EMPTY;
-
-function fail(message) {
-    throw new Error(message);
-}
-
-function equal(actual, expected, what) {
-    if (JSON.stringify(actual) !== JSON.stringify(expected)) {
-        fail(what + ': expected ' + JSON.stringify(expected) + ', got ' + JSON.stringify(actual));
-    }
-}
-
-function ok(value, what) {
-    if (!value) fail(what + ': expected a truthy value, got ' + String(value));
-}
-
-const sandbox = { console: console, URL: URL, setTimeout: function () { return 0; } };
-sandbox.window = sandbox;
-const context = vm.createContext(sandbox);
-vm.runInContext(fs.readFileSync(path.join(ASSETS, 'js/player.js'), 'utf8'), context, { filename: 'player.js' });
-const player = context.ce.player;
-
-function caps(options) {
-    const settings = options || {};
-    return {
-        container: settings.container,
-        name: settings.name,
-        preferSegments: settings.preferSegments === true,
-        canPlayType: settings.native === undefined ? null : function () { return settings.native; },
-        isTypeSupported: settings.mse === undefined ? null : function () { return settings.mse; }
-    };
-}
-
-// A browser that plays the container: the native path wins, because it seeks and needs no work in the agent.
-equal(player.decide(caps({ container: 'mp4', native: 'probably', mse: true })).mode, 'native', 'a playable container');
-equal(player.decide(caps({ container: 'mov', native: 'maybe', mse: true })).mode, 'native', 'a MOV the browser claims');
-// A container it cannot demux - Matroska is the runtime's default - with fragmented support: the pieces path.
-const fragmented = player.decide(caps({ container: 'matroska', native: '', mse: true }));
-equal(fragmented.mode, 'mse', 'a container the browser cannot demux');
-ok(fragmented.fragment.indexOf('video/mp4; codecs=') === 0, 'the fragment type a SourceBuffer is opened with');
-equal(player.decide(caps({ container: 'matroska', name: 'clip.mkv', native: '', mse: true })).mode, 'mse',
-      'the extension names the container when the probe did not');
-// Neither: the page offers the file to the person's own player instead of a dead <video>.
-const dead = player.decide(caps({ container: 'matroska', native: '', mse: false }));
-equal(dead.mode, 'none', 'a container this browser cannot play at all');
-equal(dead.fragment, '', 'no fragment type for a browser without one');
-equal(player.decide(caps({ container: 'mp4', native: '', mse: false })).mode, 'none', 'an MP4 without its codec');
-// A page that needs a chosen audio track asks for the fragmented path, and gets it even where the container is
-// playable: only a segment carries the track the lightbox's switcher names.
-equal(player.decide(caps({ container: 'mp4', native: 'probably', mse: true, preferSegments: true })).mode, 'mse',
-      'a playable container the page asks to walk in pieces');
-equal(player.decide(caps({ container: 'matroska', native: '', mse: true, preferSegments: true })).mode, 'mse',
-      'a container the browser cannot demux, asked for by a switcher');
-// A browser without a fragment type cannot honour the request, and the container is then the whole answer.
-equal(player.decide(caps({ container: 'mp4', native: 'probably', mse: false, preferSegments: true })).mode, 'native',
-      'no fragment type, so the container still plays as it stands');
-equal(player.decide(caps({ container: 'mp4', native: '', mse: false, preferSegments: true })).mode, 'none',
-      'no fragment type and no container support');
-// A browser without Media Source at all: the container question is the whole answer, and a throw is an answer too.
-equal(player.decide(caps({ container: 'mp4', native: 'probably' })).mode, 'native',
-      'no Media Source and a playable file');
-equal(player.decide({ container: 'mp4', canPlayType: null, isTypeSupported: null }).mode, 'none',
-      'no capability at all');
-equal(player.decide({}).mode, 'none', 'no options at all');
-equal(player.decide({
-    container: 'mp4',
-    canPlayType: function () { throw new Error('refused'); },
-    isTypeSupported: function () { throw new Error('refused'); }
-}).mode, 'none', 'a capability question that throws is a no');
-// The container word and the extension both reach the MIME type a browser's canPlayType asks about.
-equal(player.mimeOf('matroska', ''), 'video/x-matroska', 'the demuxer name');
-equal(player.mimeOf('', 'clip.MKV'), 'video/x-matroska', 'the extension, without case');
-equal(player.mimeOf('', 'clip.mov'), 'video/quicktime', 'a MOV');
-equal(player.mimeOf('mp4', 'clip.mkv'), 'video/mp4', 'the demuxer name wins over the extension');
-equal(player.mimeOf('', 'clip.txt'), '', 'a file that is no video');
-ok(player.candidateTypes.length >= 3, 'the codecs this build can write are all tested');
-player.candidateTypes.forEach(function (type) {
-    ok(type.indexOf('video/mp4; codecs=') === 0, 'every candidate is a fragmented-MP4 codec string: ' + type);
-});
-
-// The SourceBuffer type comes from the init segment itself. These builders write the few boxes the reader walks, with
-// the sample entries' own fixed fields zeroed: a visual entry's are 78 bytes, an audio entry's 28.
-function u32(value) { return [(value >>> 24) & 255, (value >>> 16) & 255, (value >>> 8) & 255, value & 255]; }
-function box(type, payload) {
-    const body = [].concat.apply([], payload || []);
-    return u32(body.length + 8).concat(Array.from(type).map(function (c) { return c.charCodeAt(0); }), body);
-}
-function zeros(count) { return new Array(count).fill(0); }
-function track(handler, entry) {
-    const hdlr = box('hdlr', [zeros(8), Array.from(handler).map(function (c) { return c.charCodeAt(0); }), zeros(12)]);
-    const stsd = box('stsd', [zeros(4), u32(1), entry]);
-    return box('trak', [box('mdia', [hdlr, box('minf', [box('stbl', [stsd])])])]);
-}
-function init(tracks) {
-    return Uint8Array.from(box('ftyp', [Array.from('isom').map(function (c) { return c.charCodeAt(0); })])
-        .concat(box('moov', tracks)));
-}
-const avc = box('avc1', [zeros(78), box('avcC', [[1, 0x64, 0x00, 0x33, 0xff]])]);
-// esds: ES_Descriptor > DecoderConfigDescriptor (object type 0x40, AAC) > DecoderSpecificInfo 0x11 0x90 (AAC-LC).
-const esds = box('esds', [zeros(4), [3, 25, 0, 1, 0, 4, 17, 0x40, 0x15], zeros(11), [5, 2, 0x11, 0x90], [6, 1, 2]]);
-const aac = box('mp4a', [zeros(28), esds]);
-equal(player.fragmentTypeOf(init([track('vide', avc), track('soun', aac)])),
-      'video/mp4; codecs="avc1.640033,mp4a.40.2"', 'an H.264 picture with AAC sound');
-// HEVC Main, level 5.1: compatibility flags 0x60000000 reverse to 6, and constraint byte 0x90 is the one written.
-const hvcc = [1, 0x01, 0x60, 0, 0, 0, 0x90, 0, 0, 0, 0, 0, 153].concat(zeros(10));
-equal(player.fragmentTypeOf(init([track('vide', box('hvc1', [zeros(78), box('hvcC', [hvcc])])),
-                                  track('soun', box('Opus', [zeros(28)]))])),
-      'video/mp4; codecs="hvc1.1.6.L153.90,opus"', 'an HEVC picture with Opus sound');
-// AV1 main profile, level 8 (4.0), main tier, 10 bit.
-equal(player.fragmentTypeOf(init([track('vide', box('av01', [zeros(78), box('av1C', [[0x81, 0x08, 0x40, 0]])])),
-                                  track('soun', box('fLaC', [zeros(28)]))])),
-      'video/mp4; codecs="av01.0.08M.10,flac"', 'an AV1 picture with FLAC sound');
-equal(player.fragmentTypeOf(init([track('soun', aac)])), 'audio/mp4; codecs="mp4a.40.2"', 'a recording with no picture');
-equal(player.fragmentTypeOf(init([track('vide', box('mp4v', [zeros(78)]))])), '', 'a codec this reader cannot name');
-equal(player.fragmentTypeOf(init([track('vide', avc), track('soun', box('.mp3', [zeros(28)]))])), '',
-      'a sound track it cannot name is not left out of the type: the buffer would refuse its fragments');
-equal(player.fragmentTypeOf(init([track('vide', avc), track('soun', aac), track('text', box('tx3g', [zeros(8)]))])),
-      'video/mp4; codecs="avc1.640033,mp4a.40.2"', 'a track that is neither picture nor sound is not the buffer\'s');
-equal(player.fragmentTypeOf(new Uint8Array([0, 0, 0, 9, 109, 111])), '', 'bytes that are no init segment');
-
-// The buffer arithmetic: a SourceBuffer reports seconds, the walk counts milliseconds.
-function ranges(list) {
-    return { length: list.length, start: function (i) { return list[i][0]; }, end: function (i) { return list[i][1]; } };
-}
-equal(player.bufferedAheadMs(ranges([[0, 40]]), 21), 19000, 'ahead of the playhead, in milliseconds');
-equal(player.bufferedAheadMs(ranges([[0, 10], [20, 40]]), 15), 0, 'a playhead in a hole has nothing ahead');
-equal(player.bufferedAheadMs(ranges([[0, 10], [20, 40]]), 25), 15000, 'only the range the playhead is in counts');
-equal(player.trimWindow(ranges([[0, 40]]), 21, 20000), [0, 1], 'what is given back is in seconds');
-equal(player.trimWindow(ranges([[0, 40]]), 15, 20000), null, 'nothing behind the kept window');
-equal(player.seekPlan(ranges([[0, 30]]), 12000, 30000), { restart: false, nextMs: 30000 }, 'a seek inside the walk');
-equal(player.seekPlan(ranges([[0, 30]]), 95000, 30000), { restart: true, nextMs: 95000 }, 'a seek into a hole');
-equal(player.seekPlan(ranges([[0, 30], [90, 100]]), 95000, 30000), { restart: true, nextMs: 100000 },
-      'a seek into a range the walk left continues from its end');
-
-console.log('all checks passed');
-"""
-
+# The Library page's player harness lives in tools/tests/webui_player_harness.py (imported above) so this file stays
+# under the 800-line ceiling.
 
 # The Library page's audio switcher, run rather than read: js/library.js exposes `audioChoices`, a pure function of the
 # probe's answer, and this harness pins what it offers - the mix first, one entry per track, and the value the segment

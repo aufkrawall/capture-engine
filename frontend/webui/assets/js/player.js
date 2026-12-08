@@ -243,6 +243,9 @@
     // in seconds, which is what a SourceBuffer reports, against the playhead in seconds. Every answer is in milliseconds,
     // the unit the walk and the segment route count in.
     const RANGE_SLACK_S = 0.1;
+    // Buffered ends land on the last frame boundary rather than the exact slice millisecond (up to a frame plus audio
+    // overlap away from nextMs), so a seek inside an already-buffered range joins the running walk within this window.
+    const SEEK_JOIN_MS = 500;
 
     // The buffered range the playhead is in, as [startMs, endMs], or null when the playhead is in a hole.
     function rangeAt(buffered, seconds) {
@@ -274,8 +277,13 @@
     // continues from that range's end, a target in a hole restarts the walk there.
     function seekPlan(buffered, targetMs, nextMs) {
         const range = rangeAt(buffered, targetMs / 1000);
-        if (range !== null) return { restart: range[1] < nextMs - 1 || range[1] > nextMs + 1, nextMs: range[1] };
-        return { restart: true, nextMs: Math.max(0, targetMs) };
+        if (range !== null) {
+            return {
+                restart: range[1] < nextMs - SEEK_JOIN_MS || range[1] > nextMs + SEEK_JOIN_MS,
+                nextMs: Math.round(range[1])
+            };
+        }
+        return { restart: true, nextMs: Math.round(Math.max(0, targetMs)) };
     }
 
     // What this browser can do with one file. `mode` is "native" (the media route plays it), "mse" (the segment route
@@ -431,14 +439,17 @@
             }
             if (!response.ok) {
                 let sentence = '';
+                let code = '';
                 try {
                     const payload = await response.json();
                     if (payload && typeof payload.message === 'string') sentence = payload.message;
+                    if (payload && typeof payload.error === 'string') code = payload.error;
                 } catch (error) {
                     sentence = '';
                 }
                 const refusal = new Error(sentence === '' ? 'The recording could not be read in pieces.' : sentence);
                 refusal.status = response.status;
+                refusal.code = code;
                 throw refusal;
             }
             return response.arrayBuffer();
@@ -506,9 +517,9 @@
                     try {
                         bytes = await fetchSegment(nextMs, end, 1);
                     } catch (error) {
-                        // The agent refuses a piece over its own segment bound with the number in its sentence, and the
-                        // answer it names is a finer split: halve the piece and ask for the same position again.
-                        if (error.status === 422 || error.status === 502) {
+                        // Only a piece refused for exceeding the agent's byte cap benefits from a finer split: halve
+                        // the piece and ask for the same position again. Every other refusal or failure stops at once.
+                        if (error.status === 422 && error.code === 'segment_too_large') {
                             if (pieceMs <= MIN_PIECE_MS) throw error;
                             pieceMs = Math.max(MIN_PIECE_MS, Math.floor(pieceMs / 2));
                             continue;
@@ -588,6 +599,7 @@
             if (!plan.restart) return;
             walk += 1;
             nextMs = plan.nextMs;
+            pieceMs = PIECE_MS;
             pump();
         });
 

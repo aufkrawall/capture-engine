@@ -106,7 +106,8 @@ public:
         }
         if (request.op == AgentOp::MediaSegment) {
             if (segment_status != AgentStatus::Ok)
-                return MakeAgentRefusal(ce::frontend::agent::HeaderOf(request), segment_status, segment_sentence);
+                return MakeAgentRefusal(ce::frontend::agent::HeaderOf(request), segment_status, segment_sentence,
+                                        segment_refusal_code);
             AgentFrame reply;
             reply.request_id = request.request_id;
             reply.op = request.op;
@@ -144,6 +145,7 @@ public:
     int64_t segment_bytes = 0;
     bool segment_sealed = true;
     AgentStatus segment_status = AgentStatus::Ok;
+    ce::frontend::agent::AgentRefusalCode segment_refusal_code = ce::frontend::agent::AgentRefusalCode::None;
     std::string segment_sentence;
     int duplicates = 0;
 };
@@ -471,6 +473,21 @@ TEST_F(WebUiMediaRoutesTest, ASegmentTheAgentRefusesIsItsOwnSentence) {
     EXPECT_EQ(response.status, 422);
     const JsonValue document = ParseBody(response);
     EXPECT_EQ(TextOf(document, "error"), "segment_refused");
+    EXPECT_EQ(TextOf(document, "message"), agent.segment_sentence);
+}
+
+// A refusal carrying AgentRefusalCode::SegmentTooLarge becomes error "segment_too_large" so the player knows to split
+// into smaller pieces instead of retrying fatal refusals.
+TEST_F(WebUiMediaRoutesTest, AnOversizedSegmentRefusalCarriesSegmentTooLargeCode) {
+    agent.segment_status = AgentStatus::Refused;
+    agent.segment_refusal_code = ce::frontend::agent::AgentRefusalCode::SegmentTooLarge;
+    agent.segment_sentence = "One segment carries at most 33554432 bytes, so split the range into more segments.";
+    const HttpResponse response =
+        Exchange(Request("GET", kSegmentRoute, "path=D%3A%5Cclip.mp4&start=0&end=4000&index=1&count=1"));
+
+    EXPECT_EQ(response.status, 422);
+    const JsonValue document = ParseBody(response);
+    EXPECT_EQ(TextOf(document, "error"), "segment_too_large");
     EXPECT_EQ(TextOf(document, "message"), agent.segment_sentence);
 }
 

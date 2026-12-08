@@ -456,9 +456,9 @@ bool ValidateAgentFrameShape(const AgentFrame& frame, AgentDirection direction, 
         return false;
     }
     // The status, and not the op alone, decides what a reply has to contain: an Ok reply must carry the values its
-    // op promises, and a reply that is not Ok carries its one sentence and no fields. Checking the op's own row for
-    // every reply is what made the refusal of an op with a fielded reply shape unencodable - the agent built a
-    // reply with no fields, open_for_read's reply row demanded two, and the session ended instead of the page
+    // op promises, and a reply that is not Ok carries its one sentence and an optional refusal-code field. Checking the
+    // op's own row for every reply is what made the refusal of an op with a fielded reply shape unencodable - the agent
+    // built a reply with no fields, open_for_read's reply row demanded two, and the session ended instead of the page
     // reading the sentence. One constant for every failed reply means no op, now or later, can have a refusal this
     // build cannot send or read.
     const bool failed_reply =
@@ -523,7 +523,8 @@ bool EncodeAgentFrame(const AgentFrame& frame, AgentDirection direction, std::st
     return true;
 }
 
-AgentFrame MakeAgentRefusal(const AgentFrameHeader& header, AgentStatus status, std::string_view message) {
+AgentFrame MakeAgentRefusal(const AgentFrameHeader& header, AgentStatus status, std::string_view message,
+                            AgentRefusalCode code) {
     AgentFrame reply;
     reply.request_id = header.request_id;
     // An op the table does not carry cannot be named as a frame op; the hello envelope is the one every build
@@ -531,6 +532,8 @@ AgentFrame MakeAgentRefusal(const AgentFrameHeader& header, AgentStatus status, 
     const AgentOpSpec* spec = FindAgentOpSpec(header.op);
     reply.op = spec ? spec->op : AgentOp::Hello;
     reply.status = status;
+    if (code != AgentRefusalCode::None)
+        reply.fields.push_back(static_cast<int64_t>(code));
     // The sentence is the whole frame, so it is made to fit that shape here rather than left to the caller: cut on a
     // character boundary, and replaced by the generic line when the caller passed nothing or bytes that cannot be
     // UTF-8. A refusal that failed its own shape check would end the session it exists to keep alive.
