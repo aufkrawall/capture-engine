@@ -62,6 +62,11 @@ namespace ce::frontend::agent {
 // wider than the gap between the tracks of one capture.
 constexpr int kSegmentAudioSampleRate = 48000;
 constexpr int64_t kMaxMixWindowMs = 10000;
+// How far an encoded piece's sound runs past its slice's end. A fresh AAC encoder primes its first frame and a decoder
+// needs the frame before the one it outputs, so a piece's first usable packet lies one to two frames after its first
+// sample; the previous piece covers that span with this overlap, and the player's SourceBuffer replaces the overlap
+// frame for frame because both pieces encode on the same 1024-sample grid. A copied track overlaps the same way.
+constexpr int64_t kSegmentAudioOverlapMs = 100;
 
 // True when a stream with this codec is copied into the segment rather than encoded: the three codecs a browser decodes
 // out of fragmented MP4 and this build's mp4 muxer writes. Exposed as one function because it is the whole policy, and
@@ -131,6 +136,9 @@ private:
         int in_channels = 0;   // the channels the converter was opened with, which is what one frame carries
         int64_t position = 0;  // the output sample the next converted frame begins at
         int64_t covered = 0;   // the mix window: how far this track has contributed
+        // How far a frame's own timestamp may stray from where the previous frame ended before the track is moved
+        // there: two ticks of the stream's time base (a millisecond base rounds by 48 samples), at least a millisecond.
+        int64_t tolerance = 0;
         bool started = false;
         bool ended = false;
     };
@@ -142,6 +150,7 @@ private:
         int frame_size = 0;    // the samples one frame of this encoder carries
         int64_t position = 0;  // the output sample frame->data[0] holds
         int filled = 0;
+        bool started = false;  // anchored on the frame grid by the first run
     };
 
     // A run of planar float samples at one position of the output timeline.
@@ -178,6 +187,8 @@ private:
     bool Write(const SampleRun& run, SegmentAudioFailure& failure);
     // Fills the buffer with silence up to `position`, sending every full frame on the way.
     bool PadTo(int64_t position, SegmentAudioFailure& failure);
+    // The encoder keeps a reference to a frame it was sent, so the buffer is made writable before a new frame is filled.
+    bool EnsureWritable(SegmentAudioFailure& failure);
     // Sends the buffer's frame, then writes the packets the encoder answers with.
     bool SendFrame(SegmentAudioFailure& failure);
     // Writes every packet the encoder is ready to answer with, as far as it has any.
@@ -191,8 +202,14 @@ private:
     int output_index_ = -1;
     int copied_stream_ = -1;  // the input stream of a copied track, -1 for an encoded one
     int channels_ = 0;
-    // The output sample the slice ends at, 0 for no bound: the sound this piece writes stops here.
+    // The output sample the slice ends at plus kSegmentAudioOverlapMs, 0 for no bound: the sound this piece writes stops
+    // here.
     int64_t end_position_ = 0;
+    // The first encoded packet this piece writes: one frame past the grid sample the encoder started at, so the encoder's
+    // priming and the frame a decoder needs before its first output never reach the player.
+    int64_t keep_from_ = INT64_MIN;
+    // The mix has written its first block: until then the window may still move back to a track that starts earlier.
+    bool mix_emitted_ = false;
     std::vector<Track> tracks_;
     Encoder encoder_;
     // The mix window, planar float: `channels_` runs of window_capacity_ samples, holding the output samples between

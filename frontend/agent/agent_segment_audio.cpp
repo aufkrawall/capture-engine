@@ -192,8 +192,12 @@ bool SegmentAudio::OpenTrack(const AVStream& stream, int stream_index, SegmentAu
     // The channel count the converter was opened with is the one a decoded frame carries, so it is what one frame's
     // planes are read as; more channels than a capture has are refused rather than read past.
     track.in_channels = in_layout.nb_channels;
-    if (track.in_channels < 1 || track.in_channels > kMaxSourceChannels)
+    if (track.in_channels < 1 || track.in_channels > kMaxSourceChannels) {
+        failure.outcome = SegmentAudioOutcome::Encoder;
         return false;
+    }
+    const int64_t tick = av_rescale_q(1, stream.time_base, AVRational{1, kSegmentAudioSampleRate});
+    track.tolerance = std::max<int64_t>(2 * tick, kSegmentAudioSampleRate / 1000);
     result = swr_alloc_set_opts2(&track.resampler, &out_layout, AV_SAMPLE_FMT_FLTP, kSegmentAudioSampleRate, &in_layout,
                                  track.decoder->sample_fmt, track.decoder->sample_rate, 0, nullptr);
     if (result < 0 || track.resampler == nullptr) {
@@ -214,7 +218,7 @@ SegmentAudioOutcome SegmentAudio::Configure(AVFormatContext& input, AVFormatCont
                                             int64_t end_ms, SegmentAudioFailure& failure) {
     input_ = &input;
     output_ = &output;
-    end_position_ = end_ms > 0 ? end_ms * (kSegmentAudioSampleRate / 1000) : 0;
+    end_position_ = end_ms > 0 ? (end_ms + kSegmentAudioOverlapMs) * (kSegmentAudioSampleRate / 1000) : 0;
     failure.outcome = SegmentAudioOutcome::Ok;
     failure.code = 0;
     std::vector<int> audio;
@@ -236,17 +240,21 @@ SegmentAudioOutcome SegmentAudio::Configure(AVFormatContext& input, AVFormatCont
         failure.available = static_cast<int64_t>(audio.size());
         return failure.outcome;
     }
-    // -1 is a plain re-mux of the file's own first audio stream and never the encode path: a track this build has no
-    // decoder for - and no reason to copy for a page that can play it - is exactly what the answer to a four-field
-    // request has always been, and the field must not have made it a refusal.
-    if (selection == -1)
-        return AddCopyStream(*input.streams[audio.front()], failure) ? SegmentAudioOutcome::Ok : failure.outcome;
+    // -1 is the file's own first audio stream. A codec a browser plays is copied, and so is one this build has no
+    // decoder for: that is the plain re-mux a four-field request always answered, and the field must not have made it a
+    // refusal. A codec this build decodes but a browser does not (ALAC, PCM - the runtime's lossless choices) takes the
+    // encode path like an ordinal does, because a copy of it is a piece no player can sound.
+    if (selection == -1) {
+        const AVStream& own = *input.streams[audio.front()];
+        if (SegmentAudioCopies(own.codecpar->codec_id) || avcodec_find_decoder(own.codecpar->codec_id) == nullptr)
+            return AddCopyStream(own, failure) ? SegmentAudioOutcome::Ok : failure.outcome;
+    }
     mixing_ = selection == -2;
     std::vector<int> chosen;
     if (mixing_) {
         chosen = audio;
     } else {
-        chosen.push_back(audio[static_cast<size_t>(selection)]);
+        chosen.push_back(audio[selection == -1 ? 0 : static_cast<size_t>(selection)]);
     }
     channels_ = 1;
     for (const int index : chosen) {
@@ -301,8 +309,15 @@ bool SegmentAudio::Feed(const AVPacket& packet, SegmentAudioFailure& failure) {
     for (Track& track : tracks_) {
         if (track.stream_index != packet.stream_index)
             continue;
-        const int sent = avcodec_send_packet(track.decoder, &packet);
-        if (sent < 0 && sent != AVERROR(EAGAIN)) {
+        int sent = avcodec_send_packet(track.decoder, &packet);
+        if (sent == AVERROR(EAGAIN)) {
+            // The decoder holds frames it has not handed out yet: those are read first, and then the packet is sent
+            // again - dropping it would be a gap in the sound.
+            if (!ReadFrames(track, failure))
+                return false;
+            sent = avcodec_send_packet(track.decoder, &packet);
+        }
+        if (sent < 0) {
             failure.outcome = SegmentAudioOutcome::Encoder;
             failure.code = sent;
             return false;
@@ -337,11 +352,14 @@ bool SegmentAudio::OnFrame(Track& track, AVFrame* frame, SegmentAudioFailure& fa
     uint8_t* out[8] = {};
     for (int channel = 0; channel < channels_; ++channel)
         out[channel] = reinterpret_cast<uint8_t*>(track.planar.data() + static_cast<size_t>(channel) * capacity);
-    // The frame's own planes, as a const array: swr_convert reads them and writes only the buffer above.
-    const uint8_t* planes[kMaxSourceChannels] = {};
-    for (int channel = 0; channel < track.in_channels; ++channel)
-        planes[channel] = frame->extended_data[channel];
-    const int produced = swr_convert(track.resampler, out, capacity, planes, frame->nb_samples);
+    // What the converter still holds from earlier frames comes out ahead of this frame's samples, so the run it answers
+    // begins that much before this frame's own time.
+    const int64_t delay = swr_get_delay(track.resampler, kSegmentAudioSampleRate);
+    // The frame's own plane pointers: one per channel for a planar format, a single interleaved one for a packed format
+    // - swr_convert reads exactly as many as the format it was opened with has, which is what extended_data holds.
+    const auto* const* planes = const_cast<const uint8_t* const*>(frame->extended_data);
+    const int produced = swr_convert(track.resampler, out, capacity, const_cast<const uint8_t**>(planes),
+                                     frame->nb_samples);
     if (produced < 0) {
         failure.outcome = SegmentAudioOutcome::Encoder;
         failure.code = produced;
@@ -349,16 +367,18 @@ bool SegmentAudio::OnFrame(Track& track, AVFrame* frame, SegmentAudioFailure& fa
     }
     if (produced == 0)
         return true;
-    if (!track.started) {
-        // The first frame places the track on the output timeline: the sentence a player needs is where the sound
-        // begins, and the frame's own timestamp is what says it. Every frame after it continues from there, so a
-        // millisecond time base cannot insert or drop a sample between two frames of one stream.
-        const AVRational target = {1, kSegmentAudioSampleRate};
+    // The first frame places the track on the output timeline, at the time it carries - a negative one included, which
+    // is a codec's own priming and part of the file's timeline. Every later frame continues where the previous one ended
+    // unless its own time strays further than the time base's rounding: then a packet was lost or the capture's clock
+    // was reset, and following the timestamp is what keeps the track beside the picture and the other tracks.
+    if (frame->pts != AV_NOPTS_VALUE) {
         const int64_t stamp =
-            frame->pts == AV_NOPTS_VALUE ? 0 : av_rescale_q(frame->pts, track.decoder->pkt_timebase, target);
-        track.position = std::max<int64_t>(0, stamp);
-        track.started = true;
+            av_rescale_q(frame->pts, track.decoder->pkt_timebase, AVRational{1, kSegmentAudioSampleRate}) - delay;
+        const int64_t drift = stamp - track.position;
+        if (!track.started || drift > track.tolerance || drift < -track.tolerance)
+            track.position = stamp;
     }
+    track.started = true;
     return PlaceRun(track, produced, capacity, failure);
 }
 
@@ -425,26 +445,42 @@ void SegmentAudio::OpenWindow(int64_t start) {
     window_open_ = true;
 }
 
-bool SegmentAudio::MixIn(const SampleRun& run, SegmentAudioFailure& failure) {
-    const int64_t position = run.position;
-    if (position < window_start_) {
-        // The front has already been written, so the head of this run cannot be taken back. EmitMix waits for a track
-        // that has not started while the window has room, so this is the one case it cannot wait out: the track's first
-        // sound lies more than a window behind the samples already written, and summing it from without its head would
-        // be a different recording from the one that was asked for.
-        failure.outcome = SegmentAudioOutcome::Mix;
-        return false;
-    }
+bool SegmentAudio::MixIn(const SampleRun& input, SegmentAudioFailure& failure) {
+    SampleRun run = input;
+    // The window opens once, at the first run, and stays open: it is allocated once per piece, and its front stays the
+    // place every track continues from - a window re-opened at a later track's run would put an earlier track's next
+    // samples behind it.
     if (!window_open_)
-        OpenWindow(position);
+        OpenWindow(run.position);
+    if (run.position < window_start_) {
+        const int64_t behind = window_start_ - run.position;
+        if (!mix_emitted_ && window_end_ - run.position <= window_capacity_) {
+            // Nothing has been written yet, so a track whose sound starts before the first run that arrived moves the
+            // window back to it: the samples already summed move up, and the front is this run's first sample.
+            const int64_t held = window_end_ - window_start_;
+            for (int channel = 0; channel < channels_; ++channel) {
+                float* base = window_.data() + static_cast<size_t>(channel) * window_capacity_;
+                std::memmove(base + behind, base, static_cast<size_t>(held) * sizeof(float));
+                std::memset(base, 0, static_cast<size_t>(behind) * sizeof(float));
+            }
+            window_start_ = run.position;
+        } else {
+            // The front has been written: the part of this run behind it is gone, and the rest is summed where it lies.
+            if (behind >= run.samples)
+                return EmitMix(0, failure);
+            for (int channel = 0; channel < channels_; ++channel)
+                run.channels[channel] += behind;
+            run.samples -= static_cast<int>(behind);
+            run.position = window_start_;
+        }
+    }
+    const int64_t position = run.position;
     const int64_t end = position + run.samples;
     if (end > window_start_ + window_capacity_) {
         // The window cannot take this run: the front has to move, which is the one thing a track that has not started
         // cannot be waited for any longer.
         if (!EmitMix(end - window_start_ - window_capacity_, failure))
             return false;
-        if (!window_open_)
-            OpenWindow(position);
         if (end > window_start_ + window_capacity_) {
             // Two tracks further apart than the window: one segment cannot hold both, and a truncated mix would be a
             // different recording from the one that was asked for.
@@ -495,6 +531,7 @@ bool SegmentAudio::EmitMix(int64_t required, SegmentAudioFailure& failure) {
         const int64_t block = limit - window_start_;
         if (block <= 0)
             return true;
+        mix_emitted_ = true;
         // Full scale is the edge of a sample, so the sum is clamped where it leaves the window: two tracks that both
         // sit at full scale clip, rather than wrapping into noise or dragging every other track down by a gain.
         for (int channel = 0; channel < channels_; ++channel) {
@@ -525,13 +562,25 @@ bool SegmentAudio::EmitMix(int64_t required, SegmentAudioFailure& failure) {
         }
         window_start_ += block;
         window_end_ = window_start_ + remaining;
-        if (window_end_ == window_start_)
-            window_open_ = false;
     }
+}
+
+bool SegmentAudio::EnsureWritable(SegmentAudioFailure& failure) {
+    if (encoder_.filled != 0)
+        return true;  // this frame's buffer was made writable when its first sample went in
+    const int writable = av_frame_make_writable(encoder_.frame);
+    if (writable < 0) {
+        failure.outcome = SegmentAudioOutcome::Encoder;
+        failure.code = writable;
+        return false;
+    }
+    return true;
 }
 
 bool SegmentAudio::PadTo(int64_t position, SegmentAudioFailure& failure) {
     while (encoder_.position + encoder_.filled < position) {
+        if (!EnsureWritable(failure))
+            return false;
         const int room = encoder_.frame_size - encoder_.filled;
         const int chunk = static_cast<int>(std::min<int64_t>(room, position - encoder_.position - encoder_.filled));
         for (int channel = 0; channel < channels_; ++channel) {
@@ -548,23 +597,28 @@ bool SegmentAudio::PadTo(int64_t position, SegmentAudioFailure& failure) {
 bool SegmentAudio::Write(const SampleRun& run, SegmentAudioFailure& failure) {
     if (encoder_.frame == nullptr || run.samples <= 0)
         return true;
-    if (encoder_.filled == 0)
-        encoder_.position = run.position;
+    const int64_t bound = kMaxMixWindowMs * kSegmentAudioSampleRate / 1000;
+    if (!encoder_.started || run.position - (encoder_.position + encoder_.filled) > bound) {
+        // The encoder starts on the frame grid - the multiples of its frame size from the file's zero - at the first
+        // grid sample this run reaches, so two pieces that cover the same time encode the same frames and the player's
+        // SourceBuffer replaces one with the other exactly. A jump no capture makes (past a whole window) drops the half
+        // frame in the buffer and re-anchors the same way rather than writing seconds of silence.
+        const int64_t size = encoder_.frame_size;
+        const int64_t grid = run.position >= 0 ? (run.position + size - 1) / size * size : -((-run.position) / size * size);
+        if (!encoder_.started)
+            keep_from_ = grid + size;
+        encoder_.position = grid;
+        encoder_.filled = 0;
+        encoder_.started = true;
+    }
     const int64_t expected = encoder_.position + encoder_.filled;
     int skip = 0;
     int samples = run.samples;
     if (run.position > expected) {
         // A gap inside one stream is silence: the encoder writes a continuous timeline, so the frames either side of a
         // missing packet stay where their timestamps put them.
-        const int64_t bound = kMaxMixWindowMs * kSegmentAudioSampleRate / 1000;
-        if (run.position - expected > bound) {
-            // A jump no capture makes. The half frame in the buffer is dropped rather than filled with seconds of
-            // silence, and the encoder continues from the new time.
-            encoder_.filled = 0;
-            encoder_.position = run.position;
-        } else if (!PadTo(run.position, failure)) {
+        if (!PadTo(run.position, failure))
             return false;
-        }
     } else if (run.position < expected) {
         skip = static_cast<int>(std::min<int64_t>(expected - run.position, samples));
         samples -= skip;
@@ -574,6 +628,8 @@ bool SegmentAudio::Write(const SampleRun& run, SegmentAudioFailure& failure) {
     // One decoded run is as long as the decoder made it - a packet of a PCM capture is thousands of samples - and the
     // encoder takes a fixed frame, so the run is written frame by frame and each full one is sent as it fills.
     while (samples > 0) {
+        if (!EnsureWritable(failure))
+            return false;
         const int chunk = std::min(encoder_.frame_size - encoder_.filled, samples);
         for (int channel = 0; channel < channels_; ++channel) {
             auto* target = reinterpret_cast<float*>(encoder_.frame->data[channel]) + encoder_.filled;
@@ -631,6 +687,14 @@ bool SegmentAudio::ReadEncoderPackets(SegmentAudioFailure& failure) {
             failure.code = received;
             return false;
         }
+        // The encoder's priming frame and the one a decoder needs before its first output: the previous piece already
+        // carries that time (kSegmentAudioOverlapMs), so these packets would only replace its sound with a fade-in.
+        if (packet->pts != AV_NOPTS_VALUE && packet->pts < keep_from_) {
+            av_packet_unref(packet.get());
+            continue;
+        }
+        // The muxer may have chosen another time base for the stream than the encoder's when it wrote the header.
+        av_packet_rescale_ts(packet.get(), encoder_.context->time_base, output_->streams[output_index_]->time_base);
         packet->stream_index = output_index_;
         const int written = av_interleaved_write_frame(output_, packet.get());
         av_packet_unref(packet.get());

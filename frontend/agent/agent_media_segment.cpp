@@ -466,7 +466,10 @@ BuiltSegment BuildSegment(const std::wstring& path, const SegmentBounds& bounds,
         // Decode order is what ends a stream: a reordered picture whose presentation lies past the end is still a
         // reference of the pictures before it, and the decode time is the one that only ever grows.
         const int64_t stamp = packet->dts != AV_NOPTS_VALUE ? packet->dts : packet->pts;
-        const int64_t limit = av_rescale_q(slice_end_ms * 1000, kMicroseconds, source->time_base);
+        // The sound runs kSegmentAudioOverlapMs past the slice so the next piece's first usable audio packet, which lies a
+        // frame or two after its first sample, lands on sound this piece already gave the player.
+        const int64_t end_ms = is_video ? slice_end_ms : slice_end_ms + kSegmentAudioOverlapMs;
+        const int64_t limit = av_rescale_q(end_ms * 1000, kMicroseconds, source->time_base);
         if (stamp != AV_NOPTS_VALUE && stamp >= limit) {
             reached_end = true;
             carried[static_cast<size_t>(source_index)] = 0;
