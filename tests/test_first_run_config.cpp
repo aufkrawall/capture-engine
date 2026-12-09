@@ -89,9 +89,16 @@ protected:
         std::filesystem::remove_all(directory_, ignored);
         path_ = directory_ / "config.ini";
     }
+    // A folder that takes no new file takes no delete either, so its owner opens it again first: before, every run
+    // left the two read-only folders of this suite behind in the temp folder.
     void TearDown() override {
+        const std::wstring sid = ce::elevation::ProcessUserSid(GetCurrentProcess());
+        ce::elevation::Security open(L"D:P(A;OICI;FA;;;" + sid + L")");
+        if (!sid.empty() && open.Descriptor() && std::filesystem::exists(directory_))
+            SetFileSecurityW(directory_.c_str(), DACL_SECURITY_INFORMATION, open.Descriptor());
         std::error_code ignored;
         std::filesystem::remove_all(directory_, ignored);
+        EXPECT_FALSE(std::filesystem::exists(directory_)) << "the test left its folder behind";
     }
 
     std::filesystem::path directory_;
