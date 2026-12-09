@@ -240,7 +240,9 @@
     }
 
     // One tile: the agent's picture, the name the runtime wrote, and the facts the listing carries - when it was
-    // captured, how large it is, which folder it is in and what it is.
+    // captured and how large it is - with what it is as a badge. A time the name does not carry is left out rather than
+    // shown as a dash, and the folder's name stays in the lightbox: on a tile it read as the game ("Fortnite" under a
+    // recording of another game that was saved into a folder of that name).
     function buildTile(item, open) {
         const thumb = dom.el('span', { class: 'library__thumb' }, [
             ce.icons.create(isPicture(item) ? 'library' : 'recording')
@@ -254,12 +256,12 @@
             picture.remove();
         });
         thumb.appendChild(picture);
-        const facts = [stamp(number(item, 'capturedMs')), fmt.bytes(number(item, 'size')), pick(item, 'folder')];
+        const facts = [stamp(number(item, 'capturedMs')), fmt.bytes(number(item, 'size'))];
         const meta = dom.el('p', { class: 'library__meta' }, [
             dom.el('span', {
                 text: facts.filter(function (fact) {
-                    return fact !== '';
-                }).join(' - ')
+                    return fact !== '' && fact !== fmt.DASH;
+                }).join(' · ')
             })
         ]);
         return dom.el('button', {

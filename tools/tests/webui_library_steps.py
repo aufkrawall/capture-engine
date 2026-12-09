@@ -97,15 +97,16 @@ class LibraryPageSteps:
         # The name the runtime wrote is `<prefix>_<seed>`, so a tile names the prefix and the facts carry the rest.
         self.assertTrue(tiles[0].startswith("capture|"), tiles[0])
         self.assertIn("4.1 kB", tiles[0], "the recording's own size")
-        self.assertIn("Videos", tiles[0], "the folder it came from")
+        # The folder's name belongs to the lightbox: on a tile it read as the game the recording was of.
+        self.assertNotIn("Videos", tiles[0], "the tile does not name the folder")
         self.assertIn("Recording", tiles[0], "what it is")
         self.assertTrue(tiles[1].startswith("Scripted_replay|"), tiles[1])
         self.assertIn("Replay", tiles[1])
         self.assertTrue(tiles[2].startswith("screenshot|"), tiles[2])
         self.assertIn("Screenshot", tiles[2])
-        # These three names carry a seed, so every meta line starts with a stamp rather than with the em dash the page
-        # shows for a time it could not read.
-        self.assertNotIn("|\u2014 -", tiles[0])
+        # These three names carry a seed, so every meta line starts with a stamp; a time the page could not read is left
+        # out rather than shown as an em dash.
+        self.assertNotIn("\u2014", tiles[0])
 
         # The filter row narrows the grid to one kind at a time.
         for label, expected, name in (("Recordings", 1, "capture"), ("Replays", 1, "Scripted_replay"),
