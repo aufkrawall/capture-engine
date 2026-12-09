@@ -456,6 +456,15 @@ of the file as it was (`tests/test_settings_store.cpp`, `CommitCreatesAMissingPr
   changes every launch and `localStorage` would forget it.
 - A row (`rows.js`): the reset is an icon button inside `.setting__control` (still `.setting__reset`, hidden unless
   `canReset`), and the origin words are a chip in `.setting__title` beside the label.
+- Home reads the connection too: once it is `closed` the hero says "This page was closed" and disables its buttons
+  (a closed session's last status is history). Toasts sit top right, because the bottom belongs to the apply bar.
+- Export secrecy (`store.flags`): a profile key written without its section (`[Profile.x] cpu_prerender_limit=`, which
+  the loader applies to every section with that key name) carries the union of those entries' flags; only a key the
+  schema does not know fails closed. Before 2026-12-09 every bare profile key read as secret.
+- `ce_settings_get_resolved_paths().benchmark_dir` is where reports are written (an absolute value as is, empty or
+  relative under the settings file's folder, `benchmarks` when empty - `ResolveBenchmarksDirectory` in
+  `hook/metrics/benchmark_html_report.cpp`); it used to pass the stored text on, so a default install's Benchmarks page
+  had no folder to list. The installer creates `<package>\benchmarks` (`installer/install_policy.h` kDataDirectories).
 
 ## The Games page (slice 1C, item 8)
 
