@@ -107,7 +107,8 @@ public:
             return answer(request);
         if (request.op == AgentOp::ListFolder) {
             if (list_status != AgentStatus::Ok)
-                return MakeAgentRefusal(ce::frontend::agent::HeaderOf(request), list_status, list_sentence);
+                return MakeAgentRefusal(ce::frontend::agent::HeaderOf(request), list_status, list_sentence,
+                                        list_code);
             const size_t page = request.fields.empty() ? 0 : static_cast<size_t>(request.fields[0]);
             if (page >= pages.size())
                 return MakeAgentPendingReply(request);
@@ -161,6 +162,7 @@ public:
     std::string folder = "C:\\Benchmarks";
     AgentStatus list_status = AgentStatus::Ok;
     std::string list_sentence;
+    ce::frontend::agent::AgentRefusalCode list_code = ce::frontend::agent::AgentRefusalCode::None;
     std::wstring native_file;
     int64_t handle_value = 9;
     AgentStatus open_status = AgentStatus::Ok;
@@ -244,7 +246,7 @@ protected:
 // ---- the envelope --------------------------------------------------------------------------------------------
 
 TEST_F(WebUiBenchmarksRoutesTest, EveryAddressAnswersOnlyItsOwnMethod) {
-    agent.pages = {{"one.html|10|F"}};
+    agent.pages = {{"one.html|10|F|0"}};
     EXPECT_EQ(Exchange(Request("POST", kListRoute)).status, 405);
     EXPECT_EQ(ErrorCode(Exchange(Request("POST", kListRoute))), "method_not_allowed");
     EXPECT_EQ(Exchange(Request("POST", kReportRoute, "name=one.html")).status, 405);
@@ -264,7 +266,7 @@ TEST_F(WebUiBenchmarksRoutesTest, AnAddressBesideThePageIsNotOurs) {
 TEST_F(WebUiBenchmarksRoutesTest, TheRouterServesTheBenchmarksPaths) {
     FakeRuntime runtime_with_agent;
     BenchmarksAgent scripted;
-    scripted.pages = {{"one.html|10|F"}};
+    scripted.pages = {{"one.html|10|F|0"}};
     runtime_with_agent.agent = &scripted;
     runtime_with_agent.paths_known = true;
     runtime_with_agent.settings_paths.benchmark_dir = "C:\\Benchmarks";
@@ -287,8 +289,8 @@ TEST_F(WebUiBenchmarksRoutesTest, TheRouterServesTheBenchmarksPaths) {
 // ---- the listing ---------------------------------------------------------------------------------------------
 
 TEST_F(WebUiBenchmarksRoutesTest, TheListingCarriesTheReportsOfTheSettingsFolder) {
-    agent.pages = {{"Game_2026-12-01_10-00-00.html|48123|F", "notes.txt|12|F", "Game_UPPER.HTML|77|F",
-                    "folder.html|0|D", "other.html|1024|F"}};
+    agent.pages = {{"Game_2026-12-01_10-00-00.html|48123|F|0", "notes.txt|12|F|0", "Game_UPPER.HTML|77|F|0",
+                    "folder.html|0|D|0", "other.html|1024|F|0"}};
     const HttpResponse response = Get(kListRoute);
     ASSERT_EQ(response.status, 200);
     ASSERT_EQ(response.GetHeader("Content-Type"), "application/json; charset=utf-8");
@@ -328,7 +330,7 @@ TEST_F(WebUiBenchmarksRoutesTest, TheListingCarriesTheReportsOfTheSettingsFolder
 }
 
 TEST_F(WebUiBenchmarksRoutesTest, TheListingPagesUntilTheFolderEnds) {
-    agent.pages = {{"a.html|1|F"}, {"b.html|2|F", "c.html|3|F"}};
+    agent.pages = {{"a.html|1|F|0"}, {"b.html|2|F|0", "c.html|3|F|0"}};
     const HttpResponse response = Get(kListRoute);
     ASSERT_EQ(response.status, 200);
     const JsonValue body = ParseBody(response);
@@ -354,7 +356,7 @@ TEST_F(WebUiBenchmarksRoutesTest, AStuckCursorEndsTheListing) {
         reply.op = request.op;
         reply.status = AgentStatus::Ok;
         reply.fields = {request.fields.empty() ? 0 : request.fields.front(), 1, 1};
-        reply.strings = {"C:\\Benchmarks", "a.html|1|F"};
+        reply.strings = {"C:\\Benchmarks", "a.html|1|F|0"};
         return reply;
     };
     const HttpResponse stuck = Get(kListRoute);
@@ -368,7 +370,7 @@ TEST_F(WebUiBenchmarksRoutesTest, AStuckCursorEndsTheListing) {
 
 TEST_F(WebUiBenchmarksRoutesTest, TheListingStopsAtItsReportBound) {
     // Every page is full and promises another: the bound, not the folder, is what ends this listing.
-    agent.pages.assign(benchmarks_api::kMaxFolderPages, std::vector<std::string>(15, "a.html|1|F"));
+    agent.pages.assign(benchmarks_api::kMaxFolderPages, std::vector<std::string>(15, "a.html|1|F|0"));
     const HttpResponse response = Get(kListRoute);
     ASSERT_EQ(response.status, 200);
     const JsonValue body = ParseBody(response);
@@ -420,6 +422,29 @@ TEST_F(WebUiBenchmarksRoutesTest, TheListingMapsEveryAgentAnswer) {
     EXPECT_EQ(ErrorCode(failed), "benchmarks_unreadable");
 }
 
+TEST_F(WebUiBenchmarksRoutesTest, AFolderThatDoesNotExistYetIsAnEmptyList) {
+    // The runtime creates the folder with the first report, so the agent's NotFound refusal is no reports rather than
+    // Windows' "The system cannot find the path specified" on the page.
+    agent.list_status = AgentStatus::Refused;
+    agent.list_sentence = "The desktop user cannot open this item. (Win32 3)";
+    agent.list_code = ce::frontend::agent::AgentRefusalCode::NotFound;
+    const HttpResponse response = Get(kListRoute);
+    ASSERT_EQ(response.status, 200);
+    const JsonValue body = ParseBody(response);
+    ASSERT_NE(body.Member("available"), nullptr);
+    EXPECT_TRUE(body.Member("available")->boolean);
+    ASSERT_NE(body.Member("missing"), nullptr);
+    EXPECT_TRUE(body.Member("missing")->boolean);
+    ASSERT_NE(body.Member("reports"), nullptr);
+    EXPECT_TRUE(body.Member("reports")->items.empty());
+    EXPECT_FALSE(TextOf(body, "folder").empty()) << "the page names the folder the first report will create";
+    // A folder that exists carries no `missing` member at all.
+    agent.list_status = AgentStatus::Ok;
+    agent.list_code = ce::frontend::agent::AgentRefusalCode::None;
+    agent.pages = {{"one.html|10|F|0"}};
+    EXPECT_EQ(ParseBody(Get(kListRoute)).Member("missing"), nullptr);
+}
+
 TEST_F(WebUiBenchmarksRoutesTest, AFrameThisBuildCannotReadIsUnreadable) {
     // The reply promises two records and carries one: a route that trusted the count would read past its strings.
     agent.answer = [](const AgentFrame& request) {
@@ -428,7 +453,7 @@ TEST_F(WebUiBenchmarksRoutesTest, AFrameThisBuildCannotReadIsUnreadable) {
         reply.op = request.op;
         reply.status = AgentStatus::Ok;
         reply.fields = {0, 2, 0};
-        reply.strings = {"C:\\Benchmarks", "a.html|1|F"};
+        reply.strings = {"C:\\Benchmarks", "a.html|1|F|0"};
         return reply;
     };
     const HttpResponse response = Get(kListRoute);
@@ -460,7 +485,7 @@ TEST_F(WebUiBenchmarksRoutesTest, AReportIsServedAsTheBytesItHolds) {
 }
 
 TEST_F(WebUiBenchmarksRoutesTest, TheReportNameRulesAreTheRoutesOwn) {
-    agent.pages = {{"notes.txt|1|F"}};
+    agent.pages = {{"notes.txt|1|F|0"}};
     // A separator, a climbing name or an ending Windows rewrites would all name a different file than the text says.
     for (const char* name : {"..", "a/b.html", "a\\b.html", "trailing.html.", "trailing.html "}) {
         const HttpResponse response = Get(kReportRoute, std::string("name=") + name);

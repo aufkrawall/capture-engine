@@ -179,6 +179,7 @@ struct AgentShape {
 enum class AgentRefusalCode : int64_t {
     None = 0,
     SegmentTooLarge = 1,  // media_segment: piece exceeded kMaxSegmentBytes; caller should split into smaller pieces
+    NotFound = 2,         // a path op: nothing stands at the path, which a listing can answer as an empty folder
 };
 
 // The shape of every reply whose status is not Ok: zero or one field (optional AgentRefusalCode in field 0) and
@@ -233,6 +234,25 @@ std::string FormatAudioTrackRecord(const AgentAudioTrack& track);
 // codec and the language tokens of the record's alphabet and inside their bounds, and both numbers in 0..their bound.
 // False for anything else - a record this build did not write is a frame it cannot read rather than a guess.
 bool ReadAudioTrackRecord(std::string_view record, AgentAudioTrack& out);
+
+// One entry of a list_folder page: the leaf name, the bytes a file holds (0 for a folder), whether it is a file, and
+// its last write time in Unix milliseconds (0 when the file system reports none at or after 1970). One struct and one
+// pair of functions for the agent that writes the record and every route that reads it, because three hand-written
+// copies of the parser is how a field added on one end becomes a page the other end refuses.
+struct AgentListEntry {
+    std::string name;
+    uint64_t size = 0;
+    bool file = false;
+    int64_t modified_unix_ms = 0;
+};
+
+// One record as "name|size|F|modified" for a file or "name|size|D|modified" for a folder. The name must not hold '|',
+// which Windows forbids in a name; the agent leaves such an entry out of its page rather than writing it.
+std::string FormatListEntryRecord(const AgentListEntry& entry);
+
+// Reads what FormatListEntryRecord wrote, and nothing else: exactly four parts, a non-empty name, a decimal size and
+// time, and "F" or "D". False for anything else - a record this build did not write is a frame it cannot read.
+bool ReadListEntryRecord(std::string_view record, AgentListEntry& out);
 
 // What was readable of a frame even when the rest of it was not: enough to answer a refusal instead of dropping it.
 struct AgentFrameHeader {

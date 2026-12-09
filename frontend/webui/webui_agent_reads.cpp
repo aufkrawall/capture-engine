@@ -47,30 +47,6 @@ AgentReadResult OutcomeOf(const agent::AgentFrame& reply) {
     return result;
 }
 
-// "name|size|D" or "name|size|F" (agent_protocol.cpp, list_folder).
-bool ParseEntry(std::string_view record, AgentFolderEntry& out) {
-    const size_t second = record.rfind('|');
-    if (second == std::string_view::npos || second == 0)
-        return false;
-    const size_t first = record.rfind('|', second - 1);
-    if (first == std::string_view::npos || first == 0)
-        return false;
-    const std::string_view size_text = record.substr(first + 1, second - first - 1);
-    const std::string_view kind = record.substr(second + 1);
-    if (size_text.empty() || size_text.size() > 19 || (kind != "F" && kind != "D"))
-        return false;
-    uint64_t size = 0;
-    for (const char character : size_text) {
-        if (character < '0' || character > '9')
-            return false;
-        size = size * 10 + static_cast<uint64_t>(character - '0');
-    }
-    out.name.assign(record.substr(0, first));
-    out.size = size;
-    out.file = kind == "F";
-    return true;
-}
-
 AgentReadResult Unreadable() {
     AgentReadResult result;
     result.outcome = AgentReadOutcome::Unreadable;
@@ -80,7 +56,7 @@ AgentReadResult Unreadable() {
 }  // namespace
 
 AgentReadResult ListAgentFolder(agent::AgentLink* link, const std::string& folder, size_t max_entries,
-                                std::vector<AgentFolderEntry>& out, bool& truncated) {
+                                std::vector<agent::AgentListEntry>& out, bool& truncated) {
     out.clear();
     truncated = false;
     if (link == nullptr) {
@@ -105,8 +81,8 @@ AgentReadResult ListAgentFolder(agent::AgentLink* link, const std::string& folde
         if (next < 0 || count < 0 || count > kPageEntries || reply.strings.size() != static_cast<size_t>(count) + 1)
             return Unreadable();
         for (size_t index = 1; index < reply.strings.size(); ++index) {
-            AgentFolderEntry entry;
-            if (!ParseEntry(reply.strings[index], entry))
+            agent::AgentListEntry entry;
+            if (!agent::ReadListEntryRecord(reply.strings[index], entry))
                 return Unreadable();
             if (out.size() == max_entries) {
                 truncated = true;

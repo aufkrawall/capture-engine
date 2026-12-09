@@ -122,6 +122,7 @@ struct Item {
     uint64_t size = 0;
     bool has_capture = false;
     int64_t captured = 0;
+    int64_t modified = 0;  // the file's last write time, 0 when the listing named none
     bool hdr = false;  // the HDR AVIF of a capture, which is never the tile's own picture when a PNG is there
     std::string stem;  // the name without its extension: one capture publishes its two variants under one seed
     bool has_pair = false;
@@ -134,7 +135,7 @@ struct Item {
 // One page of the agent's folder listing, read and validated: the entries, the folder's canonical name, and where the
 // next page starts.
 bool AskPage(agent::AgentLink& link, uint32_t request_id, const std::string& folder, int64_t cursor,
-             std::vector<FolderEntry>& entries, bool& more, int64_t& next, HttpResponse& out) {
+             std::vector<agent::AgentListEntry>& entries, bool& more, int64_t& next, HttpResponse& out) {
     agent::AgentFrame request = agent::MakeAgentRequest(agent::AgentOp::ListFolder, request_id);
     request.fields.push_back(cursor);
     request.fields.push_back(kFolderPageEntries);
@@ -164,8 +165,8 @@ bool AskPage(agent::AgentLink& link, uint32_t request_id, const std::string& fol
     }
     entries.clear();
     for (size_t index = 1; index < reply.strings.size(); ++index) {
-        FolderEntry entry;
-        if (!ParseFolderEntry(reply.strings[index], entry)) {
+        agent::AgentListEntry entry;
+        if (!agent::ReadListEntryRecord(reply.strings[index], entry)) {
             WriteFailure(out, 502, kLibraryUnreadableCode, "The agent answered a frame this build cannot read.");
             return false;
         }
@@ -211,6 +212,10 @@ void WriteItem(JsonWriter& writer, const Item& item) {
     if (item.has_capture) {
         writer.Key("capturedMs");
         writer.Integer(item.captured);
+    }
+    if (item.modified > 0) {
+        writer.Key("modifiedMs");
+        writer.Integer(item.modified);
     }
     if (item.has_pair) {
         writer.Key("pair");
@@ -364,11 +369,11 @@ void WebUiLibraryRoutes::HandleList(HttpResponse& out) {
         int64_t cursor = 0;
         bool more = false;
         for (int page = 0; page < kMaxFolderPages; ++page) {
-            std::vector<FolderEntry> entries;
+            std::vector<agent::AgentListEntry> entries;
             int64_t next = 0;
             if (!AskPage(*link, NextRequestId(), plan.folder, cursor, entries, more, next, out))
                 return;
-            for (const FolderEntry& entry : entries) {
+            for (const agent::AgentListEntry& entry : entries) {
                 // A folder entry, a name longer than the wire can carry or a name this build cannot hand back are all
                 // left out: the page lists media, and a name it cannot word is one a mutation could not name either.
                 if (!entry.file || entry.name.size() > kMaxNameBytes)
@@ -385,6 +390,7 @@ void WebUiLibraryRoutes::HandleList(HttpResponse& out) {
                     picture.hdr = HasSuffix(entry.name, kHdrSuffix);
                     picture.stem = StemOf(entry.name);
                     picture.has_capture = ParseCaptureTime(entry.name, picture.captured);
+                    picture.modified = entry.modified_unix_ms;
                     pictures.push_back(std::move(picture));
                     continue;
                 }
@@ -400,6 +406,7 @@ void WebUiLibraryRoutes::HandleList(HttpResponse& out) {
                 item.path = JoinFolder(plan.folder, entry.name);
                 item.size = entry.size;
                 item.has_capture = ParseCaptureTime(entry.name, item.captured);
+                item.modified = entry.modified_unix_ms;
                 items.push_back(std::move(item));
             }
             if (!more)

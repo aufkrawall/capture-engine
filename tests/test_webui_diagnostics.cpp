@@ -53,9 +53,11 @@ public:
                                                              AgentStatus::Refused, "That folder is outside the roots.");
             std::vector<std::string> records;
             for (const auto& entry : fs::directory_iterator(path)) {
-                records.push_back(entry.path().filename().string() + "|" +
-                                  std::to_string(entry.is_directory() ? 0 : fs::file_size(entry.path())) + "|" +
-                                  (entry.is_directory() ? "D" : "F"));
+                ce::frontend::agent::AgentListEntry record;
+                record.name = entry.path().filename().string();
+                record.size = entry.is_directory() ? 0 : fs::file_size(entry.path());
+                record.file = !entry.is_directory();
+                records.push_back(ce::frontend::agent::FormatListEntryRecord(record));
             }
             reply.fields = {0, static_cast<int64_t>(records.size()), 0};
             reply.strings.push_back(path);

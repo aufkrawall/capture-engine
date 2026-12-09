@@ -138,6 +138,22 @@ TEST_F(LibraryFixture, OneFolderServesBothVideoKindsAndTheNameDecides) {
     EXPECT_EQ(videos_asked, 1u) << "one folder was listed twice";
 }
 
+TEST_F(LibraryFixture, TheListingCarriesTheWriteTimeTheAgentListed) {
+    // The page dates a name without a capture time by when the file was last written, so a renamed clip still lands
+    // under its day; a record without a write time sends nothing rather than a 1970 the page would group by.
+    constexpr int64_t kWrittenMs = 1765100000000;
+    Script("Videos", {{Record("opening.mp4", 10, true, kWrittenMs), Record(kRecording, 10)}});
+    const JsonValue body = ParseBody(Get(kListRoute));
+    const JsonValue* items = body.Member("items");
+    ASSERT_NE(items, nullptr);
+    ASSERT_EQ(items->items.size(), 2u);
+    EXPECT_EQ(TextOf(items->items[0], "name"), "opening.mp4");
+    EXPECT_EQ(IntOf(items->items[0], "modifiedMs"), kWrittenMs);
+    EXPECT_EQ(items->items[0].Member("capturedMs"), nullptr);
+    EXPECT_EQ(items->items[1].Member("modifiedMs"), nullptr) << "a record without a write time was given one";
+    EXPECT_EQ(IntOf(items->items[1], "capturedMs"), kRecordingMs);
+}
+
 TEST_F(LibraryFixture, TheListingSendsATimeOnlyWhenTheNameCarriesOne) {
     // A file renamed by hand carries no seed, so the page is told nothing rather than a time derived from an order this
     // listing does not have.
@@ -208,7 +224,7 @@ TEST_F(LibraryFixture, AFrameTheListingCannotReadIsItsOwnFailure) {
         reply.op = request.op;
         reply.status = AgentStatus::Ok;
         reply.fields = {0, 1, 0};
-        reply.strings = {"C:\\Videos", "a|not-a-size|F"};
+        reply.strings = {"C:\\Videos", "a|not-a-size|F|0"};
         return reply;
     };
     response = Get(kListRoute);

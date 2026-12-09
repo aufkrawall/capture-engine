@@ -188,41 +188,11 @@ std::string JoinFolder(std::string_view folder, std::string_view name) {
     return path;
 }
 
-// One record of the agent's folder listing: "name|size|D" for a folder, "name|size|F" for a file.
-struct FolderEntry {
-    std::string name;
-    uint64_t size = 0;
-    bool file = false;
-};
-
-bool ParseFolderEntry(std::string_view record, FolderEntry& out) {
-    const size_t first = record.find('|');
-    if (first == std::string_view::npos)
-        return false;
-    const size_t second = record.find('|', first + 1);
-    if (second == std::string_view::npos || record.find('|', second + 1) != std::string_view::npos)
-        return false;
-    const std::string_view size_text = record.substr(first + 1, second - first - 1);
-    const std::string_view kind = record.substr(second + 1);
-    if (size_text.empty() || size_text.size() > 19 || (kind != "F" && kind != "D"))
-        return false;
-    uint64_t size = 0;
-    for (const char character : size_text) {
-        if (character < '0' || character > '9')
-            return false;
-        size = size * 10 + static_cast<uint64_t>(character - '0');
-    }
-    out.name.assign(record.substr(0, first));
-    out.size = size;
-    out.file = kind == "F";
-    return true;
-}
-
 // One page of the listing, as far as this route reads it: the next cursor, whether more follow, and the entries.
 struct ListPage {
     int64_t next = 0;
     bool more = false;
-    std::vector<FolderEntry> entries;
+    std::vector<agent::AgentListEntry> entries;
 };
 
 bool ReadListAnswer(const agent::AgentFrame& reply, ListPage& out) {
@@ -241,8 +211,8 @@ bool ReadListAnswer(const agent::AgentFrame& reply, ListPage& out) {
     out.more = more == 1;
     out.entries.clear();
     for (size_t index = 1; index < reply.strings.size(); ++index) {
-        FolderEntry entry;
-        if (!ParseFolderEntry(reply.strings[index], entry))
+        agent::AgentListEntry entry;
+        if (!agent::ReadListEntryRecord(reply.strings[index], entry))
             return false;
         out.entries.push_back(std::move(entry));
     }
@@ -313,9 +283,10 @@ void WebUiBenchmarksRoutes::HandleList(HttpResponse& out) {
         409, kBenchmarksUnavailableCode, "Your benchmarks folder could not be read.",
         502, kBenchmarksUnreadableCode,  "The desktop-user agent could not read your benchmarks."};
 
-    std::vector<FolderEntry> reports;
+    std::vector<agent::AgentListEntry> reports;
     bool truncated = false;
     bool more = false;
+    bool missing = false;
     int64_t cursor = 0;
     std::string folder;
     for (int page = 0; page < kMaxFolderPages; ++page) {
@@ -324,6 +295,13 @@ void WebUiBenchmarksRoutes::HandleList(HttpResponse& out) {
         request.fields.push_back(kFolderPageEntries);
         request.strings.push_back(paths.benchmark_dir);
         const agent::AgentFrame reply = link->Call(request);
+        // A folder that does not exist yet holds no report: the runtime creates it when it writes the first one, so
+        // this is an empty list in its own words and not the Win32 sentence of a failed open.
+        if (page == 0 && reply.status == agent::AgentStatus::Refused &&
+            agent::AgentRefusalCodeOf(reply) == agent::AgentRefusalCode::NotFound) {
+            missing = true;
+            break;
+        }
         if (!Answered(reply, answers, out))
             return;
         ListPage answer;
@@ -334,7 +312,7 @@ void WebUiBenchmarksRoutes::HandleList(HttpResponse& out) {
         if (page == 0)
             folder = reply.strings.front();
         more = answer.more;
-        for (FolderEntry& entry : answer.entries) {
+        for (agent::AgentListEntry& entry : answer.entries) {
             if (!entry.file || !HasReportSuffix(entry.name) || entry.name.size() > kMaxNameBytes)
                 continue;
             if (reports.size() == kMaxListedReports) {
@@ -363,9 +341,13 @@ void WebUiBenchmarksRoutes::HandleList(HttpResponse& out) {
     writer.String(LeafOf(folder.empty() ? std::string_view(paths.benchmark_dir) : std::string_view(folder)));
     writer.Key("truncated");
     writer.Bool(truncated);
+    if (missing) {
+        writer.Key("missing");
+        writer.Bool(true);
+    }
     writer.Key("reports");
     writer.BeginArray();
-    for (const FolderEntry& report : reports) {
+    for (const agent::AgentListEntry& report : reports) {
         writer.BeginObject();
         writer.Key("name");
         writer.String(report.name);

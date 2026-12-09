@@ -3,6 +3,7 @@
 #include "frontend/agent/agent_paths.h"
 
 #include <algorithm>
+#include <mutex>
 #include <utility>
 
 namespace ce::frontend::agent {
@@ -112,13 +113,6 @@ AgentPathRefusal CanonicalForHandle(HANDLE handle, std::wstring& canonical, DWOR
         buffer.pop_back();
     canonical = std::move(buffer);
     return AgentPathRefusal::None;
-}
-
-int64_t FiletimeToUnixMs(const FILETIME& time) {
-    const uint64_t ticks = (static_cast<uint64_t>(time.dwHighDateTime) << 32) | time.dwLowDateTime;
-    if (ticks <= kFiletimeToUnixEpoch)
-        return 0;
-    return static_cast<int64_t>((ticks - kFiletimeToUnixEpoch) / 10000ull);
 }
 
 // Opens `absolute` and fills the answer with what the kernel says about it. Nothing here looks at the wire text
@@ -242,6 +236,13 @@ AgentPathAnswer AdmitAbsolute(const AgentRoots& roots, const std::wstring& absol
 }
 
 }  // namespace
+
+int64_t FiletimeToUnixMs(const FILETIME& time) {
+    const uint64_t ticks = (static_cast<uint64_t>(time.dwHighDateTime) << 32) | time.dwLowDateTime;
+    if (ticks <= kFiletimeToUnixEpoch)
+        return 0;
+    return static_cast<int64_t>((ticks - kFiletimeToUnixEpoch) / 10000ull);
+}
 
 bool IsReservedDeviceComponent(std::wstring_view component) { return IsReservedDeviceName(component); }
 
@@ -377,8 +378,57 @@ const char* AgentPathRefusalSentence(AgentPathRefusal refusal) {
     return "The path was refused.";
 }
 
-bool AgentRoots::Add(std::wstring_view folder, AgentPathRefusal& refusal) {
-    refusal = AgentPathRefusal::None;
+bool IsMissingTarget(AgentPathRefusal refusal, unsigned long win32) {
+    return refusal == AgentPathRefusal::OpenFailed && (win32 == ERROR_FILE_NOT_FOUND || win32 == ERROR_PATH_NOT_FOUND);
+}
+
+struct AgentRoots::State {
+    std::mutex mutex;
+    std::vector<std::wstring> roots;
+    std::vector<std::wstring> files;
+    std::vector<std::wstring> deferred;  // normalized text of folders that did not exist when they were added
+};
+
+namespace {
+
+// Resolves one root's normalized text through its own handle: the canonical folder, or the refusal that keeps it out.
+AgentPathRefusal ResolveRoot(const std::wstring& text, std::wstring& canonical, DWORD& win32) {
+    AgentPathAnswer answer;
+    const AgentPathRefusal refusal = CanonicalExisting(text, AgentPathKind::Any, answer);
+    win32 = answer.win32;
+    if (refusal != AgentPathRefusal::None)
+        return refusal;
+    if (!answer.is_folder)
+        return AgentPathRefusal::NotAFolder;
+    canonical = std::move(answer.canonical);
+    return AgentPathRefusal::None;
+}
+
+bool RootContains(const std::wstring& root, std::wstring_view canonical) {
+    if (canonical.size() < root.size())
+        return false;
+    if (CompareStringOrdinal(canonical.data(), static_cast<int>(root.size()), root.data(),
+                             static_cast<int>(root.size()), TRUE) != CSTR_EQUAL)
+        return false;
+    if (canonical.size() == root.size())
+        return true;
+    // The root is a prefix, so the next character decides: a separator means the path is below it, and anything else
+    // means the path only shares the spelling ("C:\out" and "C:\out-evil" are different folders).
+    return root.back() == L'\\' || canonical[root.size()] == L'\\';
+}
+
+void AddUnique(std::vector<std::wstring>& list, std::wstring value) {
+    if (std::find(list.begin(), list.end(), value) == list.end())
+        list.push_back(std::move(value));
+}
+
+}  // namespace
+
+AgentRoots::AgentRoots() : state_(std::make_shared<State>()) {}
+
+bool AgentRoots::Add(std::wstring_view folder, AgentPathRefusal& refusal, bool* deferred) {
+    if (deferred != nullptr)
+        *deferred = false;
     std::wstring text;
     // A root goes through the same text rules as a wire path: a UNC or device root could never admit anything,
     // because a path that arrives on the wire has to be drive-absolute, so accepting one would configure a folder
@@ -386,16 +436,19 @@ bool AgentRoots::Add(std::wstring_view folder, AgentPathRefusal& refusal) {
     refusal = NormalizeWirePath(folder, text);
     if (refusal != AgentPathRefusal::None)
         return false;
-    AgentPathAnswer answer;
-    refusal = CanonicalExisting(text, AgentPathKind::Any, answer);
-    if (refusal != AgentPathRefusal::None)
-        return false;
-    if (!answer.is_folder) {
-        refusal = AgentPathRefusal::NotAFolder;
+    std::wstring canonical;
+    DWORD win32 = 0;
+    refusal = ResolveRoot(text, canonical, win32);
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    if (refusal != AgentPathRefusal::None) {
+        if (IsMissingTarget(refusal, win32)) {
+            AddUnique(state_->deferred, std::move(text));
+            if (deferred != nullptr)
+                *deferred = true;
+        }
         return false;
     }
-    if (std::find(roots_.begin(), roots_.end(), answer.canonical) == roots_.end())
-        roots_.push_back(answer.canonical);
+    AddUnique(state_->roots, std::move(canonical));
     return true;
 }
 
@@ -409,13 +462,29 @@ bool AgentRoots::AddFile(std::wstring_view file, AgentPathRefusal& refusal) {
     refusal = CanonicalExisting(text, AgentPathKind::File, answer);
     if (refusal != AgentPathRefusal::None)
         return false;
-    if (std::find(files_.begin(), files_.end(), answer.canonical) == files_.end())
-        files_.push_back(answer.canonical);
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    AddUnique(state_->files, std::move(answer.canonical));
     return true;
 }
 
+bool AgentRoots::empty() const {
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    return state_->roots.empty() && state_->files.empty() && state_->deferred.empty();
+}
+
+size_t AgentRoots::size() const {
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    return state_->roots.size();
+}
+
+size_t AgentRoots::deferred() const {
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    return state_->deferred.size();
+}
+
 bool AgentRoots::ContainsFile(const std::wstring_view canonical) const {
-    for (const std::wstring& file : files_) {
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    for (const std::wstring& file : state_->files) {
         if (canonical.size() == file.size() &&
             CompareStringOrdinal(canonical.data(), static_cast<int>(canonical.size()), file.data(),
                                  static_cast<int>(file.size()), TRUE) == CSTR_EQUAL)
@@ -425,22 +494,29 @@ bool AgentRoots::ContainsFile(const std::wstring_view canonical) const {
 }
 
 bool AgentRoots::Contains(const std::wstring_view canonical) const {
-    for (const std::wstring& root : roots_) {
-        if (canonical.size() < root.size())
-            continue;
-        if (CompareStringOrdinal(canonical.data(), static_cast<int>(root.size()), root.data(),
-                                 static_cast<int>(root.size()), TRUE) != CSTR_EQUAL)
-            continue;
-        if (canonical.size() == root.size())
-            return true;
-        // The root is a prefix, so the next character decides: a separator means the path is below it, and anything
-        // else means the path only shares the spelling ("C:\out" and "C:\out-evil" are different folders).
-        if (root.back() == L'\\')
-            return true;
-        if (canonical[root.size()] == L'\\')
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    for (const std::wstring& root : state_->roots) {
+        if (RootContains(root, canonical))
             return true;
     }
-    return false;
+    // Only a miss pays for the deferred roots, and each is opened once per miss until it resolves: a folder that came
+    // into existence becomes a root through its own handle, one that turned out to be a link or a file is dropped for
+    // good, and one that is still missing stays deferred.
+    bool contained = false;
+    std::vector<std::wstring> still_deferred;
+    for (std::wstring& text : state_->deferred) {
+        std::wstring resolved;
+        DWORD win32 = 0;
+        const AgentPathRefusal refusal = ResolveRoot(text, resolved, win32);
+        if (refusal == AgentPathRefusal::None) {
+            contained = contained || RootContains(resolved, canonical);
+            AddUnique(state_->roots, std::move(resolved));
+        } else if (IsMissingTarget(refusal, win32)) {
+            still_deferred.push_back(std::move(text));
+        }
+    }
+    state_->deferred = std::move(still_deferred);
+    return contained;
 }
 
 AgentPathRefusal CheckWirePath(std::wstring_view path) {
@@ -455,11 +531,12 @@ void AddAgentRoots(const std::vector<std::string>& arguments, AgentRoots& roots,
     for (const std::string& argument : arguments) {
         std::wstring folder;
         AgentPathRefusal refusal = AgentPathRefusal::Empty;
+        bool deferred = false;
         // Add() sets `refusal` itself, so the initial Empty is what a value that is not even UTF-8 reports; there is no
         // folder text to name a better rule by.
-        if (Utf8ToWide(argument, folder) && roots.Add(folder, refusal))
+        if (Utf8ToWide(argument, folder) && roots.Add(folder, refusal, &deferred))
             continue;
-        refused.push_back({argument, refusal});
+        refused.push_back({argument, refusal, deferred});
     }
 }
 

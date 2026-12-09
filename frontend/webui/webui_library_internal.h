@@ -333,36 +333,6 @@ inline bool IsReplayName(std::string_view name) {
     return HasSuffix(name.substr(0, offset), "_replay");
 }
 
-// One record of the agent's folder listing: "name|size|D" for a folder, "name|size|F" for a file.
-struct FolderEntry {
-    std::string name;
-    uint64_t size = 0;
-    bool file = false;
-};
-
-inline bool ParseFolderEntry(std::string_view record, FolderEntry& out) {
-    const size_t first = record.find('|');
-    if (first == std::string_view::npos)
-        return false;
-    const size_t second = record.find('|', first + 1);
-    if (second == std::string_view::npos || record.find('|', second + 1) != std::string_view::npos)
-        return false;
-    const std::string_view size_text = record.substr(first + 1, second - first - 1);
-    const std::string_view kind = record.substr(second + 1);
-    if (size_text.empty() || size_text.size() > 19 || (kind != "F" && kind != "D"))
-        return false;
-    uint64_t size = 0;
-    for (const char character : size_text) {
-        if (character < '0' || character > '9')
-            return false;
-        size = size * 10 + static_cast<uint64_t>(character - '0');
-    }
-    out.name.assign(record.substr(0, first));
-    out.size = size;
-    out.file = kind == "F";
-    return true;
-}
-
 // What one agent reply means for a route of this page, and the answer it writes when the reply is not Ok: "no agent" is
 // a 503 in the seam's own sentence, "not implemented in this build" a 501 in the op's, the agent's own failure a 502,
 // and the agent's refusal the status and code the caller names - because the same refusal is a 404 about a file and a

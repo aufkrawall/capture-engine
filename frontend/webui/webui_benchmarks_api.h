@@ -18,7 +18,9 @@
 //      `name` is the file's own name - no folder and no path reaches the page, which is why a report is asked for by
 //      name (`GET .../report?name=`) rather than by the path a listing would have to carry. `size` is the byte count
 //      the listing reported. `truncated` true means the folder holds more reports than one document carries and this
-//      answer is the first `kMaxListedReports` of them.
+//      answer is the first `kMaxListedReports` of them. `missing` true (absent otherwise) means the folder does not
+//      exist yet - the agent's refusal carried AgentRefusalCode::NotFound - and `reports` is empty: the runtime creates
+//      the folder with the first report, so the page shows an empty state rather than the failed open's sentence.
 //      -> 501 {"error":"not_implemented"}       this build's agent has no folder listing
 //      -> 502 {"error":"benchmarks_unreadable"} the agent answered a frame this route cannot read
 //      -> 503 {"error":"no_agent"}              no desktop-user agent is running to list it

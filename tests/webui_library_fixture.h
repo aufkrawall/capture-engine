@@ -95,9 +95,14 @@ inline std::string ErrorMessage(const HttpResponse& response) {
     return TextOf(ParseBody(response), "message");
 }
 
-// One record of a folder listing: "name|size|F" for a file, "name|size|D" for a folder.
-inline std::string Record(std::string_view name, uint64_t size, bool file = true) {
-    return std::string(name) + "|" + std::to_string(size) + (file ? "|F" : "|D");
+// One record of a folder listing, as the agent writes it (FormatListEntryRecord); `modified_ms` 0 is no write time.
+inline std::string Record(std::string_view name, uint64_t size, bool file = true, int64_t modified_ms = 0) {
+    ce::frontend::agent::AgentListEntry entry;
+    entry.name = std::string(name);
+    entry.size = size;
+    entry.file = file;
+    entry.modified_unix_ms = modified_ms;
+    return ce::frontend::agent::FormatListEntryRecord(entry);
 }
 
 // The agent as these routes read it: one listing scripted per folder, one probe, one open whose handle this process may

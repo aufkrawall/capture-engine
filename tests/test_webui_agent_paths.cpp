@@ -472,11 +472,66 @@ TEST_F(AgentPathsTest, KeepsTheRootsItCanResolveAndReportsTheRest) {
     EXPECT_EQ(roots.size(), 2u);
     ASSERT_EQ(refused.size(), 5u);
     EXPECT_EQ(refused[0].refusal, AgentPathRefusal::OpenFailed);
+    EXPECT_TRUE(refused[0].deferred) << "a folder that does not exist yet is kept for when it does";
+    EXPECT_FALSE(refused[1].deferred);
     EXPECT_EQ(refused[1].refusal, AgentPathRefusal::NotAFolder);
     EXPECT_EQ(refused[2].refusal, AgentPathRefusal::ReparsePoint);
     EXPECT_EQ(refused[3].refusal, AgentPathRefusal::Unc);
     EXPECT_EQ(refused[4].refusal, AgentPathRefusal::Empty);
     EXPECT_EQ(refused[4].text, "\xFF\xFE");
+}
+
+TEST_F(AgentPathsTest, ADeferredRootAdmitsNothingUntilTheFolderExists) {
+    // The runtime creates the recordings folder with the first recording and the benchmarks folder with the first
+    // report, after the agent started: such a root is kept as a deferred one and resolved through its own handle the
+    // first time an admission needs it, so a report written later is listed in the same session.
+    AgentRoots roots;
+    AgentPathRefusal refusal = AgentPathRefusal::None;
+    bool deferred = false;
+    const std::filesystem::path later = outside_ / "benchmarks";
+    EXPECT_FALSE(roots.Add(later.wstring(), refusal, &deferred));
+    EXPECT_EQ(refusal, AgentPathRefusal::OpenFailed);
+    EXPECT_TRUE(deferred);
+    EXPECT_FALSE(roots.empty()) << "a session whose only root is deferred is not a session without roots";
+    EXPECT_EQ(roots.size(), 0u);
+    EXPECT_EQ(roots.deferred(), 1u);
+    const AgentPathAnswer missing = AdmitExistingPath(roots, Wire(later), AgentPathKind::Folder);
+    ExpectRefused(missing, AgentPathRefusal::OpenFailed);
+    EXPECT_TRUE(missing.missing());
+    // A path elsewhere is still refused while the root is deferred, and asking does not admit the root's spelling.
+    ExpectRefused(AdmitExistingPath(roots, Wire(outside_ / "secret.txt"), AgentPathKind::File),
+                  AgentPathRefusal::OutsideRoots);
+    EXPECT_EQ(roots.deferred(), 1u);
+
+    ASSERT_TRUE(std::filesystem::create_directories(later));
+    ASSERT_TRUE(WriteBytes(later / "run.html", "report"));
+    // Copies share the admission: the file operations and the thumbnail body each hold one.
+    const AgentRoots copy = roots;
+    const AgentPathAnswer report = AdmitExistingPath(copy, Wire(later / "run.html"), AgentPathKind::File);
+    ASSERT_TRUE(report.ok()) << AgentPathRefusalName(report.refusal);
+    EXPECT_EQ(roots.size(), 1u);
+    EXPECT_EQ(roots.deferred(), 0u);
+    ExpectRefused(AdmitExistingPath(roots, Wire(outside_ / "secret.txt"), AgentPathKind::File),
+                  AgentPathRefusal::OutsideRoots);
+}
+
+TEST_F(AgentPathsTest, ADeferredRootThatAppearsAsALinkIsNeverAdmitted) {
+    // A junction put at the deferred spelling resolves through a reparse point: refused exactly as a launch-time root
+    // would be, and dropped for good rather than retried.
+    AgentRoots roots;
+    AgentPathRefusal refusal = AgentPathRefusal::None;
+    bool deferred = false;
+    const std::filesystem::path later = out_ / "later";
+    EXPECT_FALSE(roots.Add(later.wstring(), refusal, &deferred));
+    ASSERT_TRUE(deferred);
+    // MakeJunction turns an empty folder into the junction, so the folder appears first, the way a person would make it.
+    ASSERT_TRUE(std::filesystem::create_directories(later));
+    DWORD junctionError = ERROR_SUCCESS;
+    ASSERT_TRUE(MakeJunction(later, outside_, &junctionError)) << "Win32 error " << junctionError;
+    ExpectRefused(AdmitExistingPath(roots, Wire(outside_ / "secret.txt"), AgentPathKind::File),
+                  AgentPathRefusal::OutsideRoots);
+    EXPECT_EQ(roots.size(), 0u);
+    EXPECT_EQ(roots.deferred(), 0u);
 }
 
 TEST(AgentPathRefusalTest, EveryRefusalIsNamedAndCarriesASentence) {

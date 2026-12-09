@@ -194,7 +194,7 @@ void WebUiDiagnosticsRoutes::HandleSessions(HttpResponse& out) {
         WriteJson(out, writer);
         return;
     }
-    std::vector<AgentFolderEntry> entries;
+    std::vector<agent::AgentListEntry> entries;
     bool truncated = false;
     // Every entry is read, so the newest sessions are found wherever the agent's order puts them.
     const AgentReadResult result = ListAgentFolder(runtime_.Agent(), paths.session_log_dir, 1024, entries, truncated);
@@ -203,7 +203,7 @@ void WebUiDiagnosticsRoutes::HandleSessions(HttpResponse& out) {
         return;
     }
     std::vector<std::string> sessions;
-    for (const AgentFolderEntry& entry : entries) {
+    for (const agent::AgentListEntry& entry : entries) {
         if (!entry.file && IsPlainName(entry.name))
             sessions.push_back(entry.name);
     }
@@ -249,7 +249,7 @@ void WebUiDiagnosticsRoutes::HandleFiles(const HttpRequest& request, HttpRespons
         WebUiRouter::WriteError(out, 503, kUnavailableCode, "Capture Engine does not name a folder for its logs.");
         return;
     }
-    std::vector<AgentFolderEntry> entries;
+    std::vector<agent::AgentListEntry> entries;
     bool truncated = false;
     const AgentReadResult result =
         ListAgentFolder(runtime_.Agent(), JoinFolder(paths.session_log_dir, *session), 256, entries, truncated);
@@ -262,7 +262,7 @@ void WebUiDiagnosticsRoutes::HandleFiles(const HttpRequest& request, HttpRespons
     writer.Key("files");
     writer.BeginArray();
     size_t listed = 0;
-    for (const AgentFolderEntry& entry : entries) {
+    for (const agent::AgentListEntry& entry : entries) {
         if (!entry.file || !IsTextLog(entry.name) || !IsPlainName(entry.name) || listed == kMaxFiles)
             continue;
         ++listed;

@@ -125,6 +125,7 @@ struct FolderEntry {
     std::wstring name;
     uint64_t size_bytes = 0;
     bool is_folder = false;
+    int64_t modified_unix_ms = 0;
 };
 
 bool CompareEntries(const FolderEntry& left, const FolderEntry& right) {
@@ -156,6 +157,7 @@ bool EnumerateFolder(const std::wstring& folder, std::vector<FolderEntry>& entri
         entry.is_folder = (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
         entry.size_bytes = entry.is_folder ? 0
                                            : (static_cast<uint64_t>(data.nFileSizeHigh) << 32) | data.nFileSizeLow;
+        entry.modified_unix_ms = FiletimeToUnixMs(data.ftLastWriteTime);
         entries.push_back(std::move(entry));
     } while (FindNextFileW(search, &data) != FALSE);
     // ERROR_NO_MORE_FILES is how the enumeration ends; anything else means the list would be short.
@@ -397,7 +399,8 @@ AgentFrame AgentFileOps::Refuse(const AgentFrame& request, const AgentPathAnswer
     if (answer.win32 != 0)
         sentence += " (Win32 " + std::to_string(answer.win32) + ")";
     LogRefusal(request, AgentPathRefusalName(answer.refusal), answer.win32);
-    return MakeAgentRefusal(HeaderOf(request), AgentStatus::Refused, sentence);
+    return MakeAgentRefusal(HeaderOf(request), AgentStatus::Refused, sentence,
+                            answer.missing() ? AgentRefusalCode::NotFound : AgentRefusalCode::None);
 }
 
 AgentFrame AgentFileOps::Refuse(const AgentFrame& request, const char* reason, std::string sentence) {
@@ -462,10 +465,13 @@ AgentFrame AgentFileOps::ListFolder(const AgentFrame& request) {
     while (next < entries.size() && strings.size() - 1 < want) {
         const FolderEntry& entry = entries[next];
         ++next;
-        std::string name;
-        if (!WideToUtf8(entry.name, name) || name.find('|') != std::string::npos)
+        AgentListEntry record;
+        if (!WideToUtf8(entry.name, record.name) || record.name.find('|') != std::string::npos)
             continue;
-        strings.push_back(name + "|" + std::to_string(entry.size_bytes) + "|" + (entry.is_folder ? "D" : "F"));
+        record.size = entry.size_bytes;
+        record.file = !entry.is_folder;
+        record.modified_unix_ms = entry.modified_unix_ms;
+        strings.push_back(FormatListEntryRecord(record));
     }
     const size_t count = strings.size() - 1;
     const bool more = next < entries.size();

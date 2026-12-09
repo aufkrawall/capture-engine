@@ -14,7 +14,7 @@
 //       "items":[{"kind":"recordings","folder":"Videos",
 //                 "name":"capture_20261207T101010123Z_p4242_s0.mp4",
 //                 "path":"C:\\Users\\Public\\Videos\\capture_20261207T101010123Z_p4242_s0.mp4",
-//                 "size":734003200,"capturedMs":1765012345678},
+//                 "size":734003200,"capturedMs":1765012345678,"modifiedMs":1765012407000},
 //                {"kind":"screenshots","folder":"Pictures",
 //                 "name":"screenshot_20261207T101011123Z_p4242_s0.png","path":"...","size":812345,"capturedMs":...,
 //                 "pair":{"name":"screenshot_20261207T101011123Z_p4242_s0.avif","path":"...","size":191234}}]}
@@ -28,8 +28,9 @@
 //      `capturedMs` is the UTC capture time the runtime writes into every name it publishes
 //      (`common/capture/reserved_capture_output.cpp`: `<prefix>_YYYYMMDDTHHMMSSmmmZ_p<pid>_s<seq>.<ext>`), or absent
 //      for a name that does not carry one (a file renamed by hand, a file copied in from elsewhere). It is a fact of
-//      the name and not of the file: the listing the agent answers has no write time in it, and this route does not
-//      open every file of a folder to learn one. `pair` is the HDR variant of the same capture:
+//      the name and not of the file. `modifiedMs` is the file's last write time out of the agent's own listing
+//      (FindFirstFileW, so no file is opened to learn it), absent when the file system named none; the page dates a
+//      name without a capture time by it. `pair` is the HDR variant of the same capture:
 //      `screenshot_encoding.cpp`'s combined policy publishes the HDR AVIF and the SDR PNG under one shared name seed,
 //      so the two files differ only by extension. The item's own name is the SDR PNG when both exist - it is the one
 //      every machine can picture - and the HDR AVIF is `pair`. A capture that published only the AVIF (the "preserve

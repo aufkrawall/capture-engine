@@ -350,12 +350,17 @@ int RunWebUiAgent() {
     DebuggerLog(0, "connected to the agent pipe, waiting for the handshake");
 
     // The roots are the folders the settings resolve to. They are read once, at launch: a settings change takes
-    // effect with the next agent start, which is also the point at which the tray reads them again.
+    // effect with the next agent start, which is also the point at which the tray reads them again. A folder that does
+    // not exist yet is deferred and admitted once the runtime creates it (AgentRoots::Add).
     AgentRoots roots;
     std::vector<AgentRootArgument> refused_roots;
     AddAgentRoots(arguments.roots, roots, refused_roots);
-    for (const AgentRootArgument& refused : refused_roots)
-        DebuggerLog(1, "ignoring the root " + refused.text + ": " + AgentPathRefusalName(refused.refusal));
+    for (const AgentRootArgument& refused : refused_roots) {
+        if (refused.deferred)
+            DebuggerLog(0, "the root " + refused.text + " does not exist yet: admitted once it does");
+        else
+            DebuggerLog(1, "ignoring the root " + refused.text + ": " + AgentPathRefusalName(refused.refusal));
+    }
     std::vector<AgentRootArgument> refused_files;
     AddAgentFiles(arguments.files, roots, refused_files);
     for (const AgentRootArgument& refused : refused_files)

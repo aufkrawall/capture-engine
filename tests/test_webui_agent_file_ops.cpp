@@ -78,7 +78,10 @@ void ExpectOk(const AgentFrame& reply) {
 void ExpectRefused(const AgentFrame& reply, std::string_view sentence_part = {}) {
     EXPECT_EQ(reply.status, AgentStatus::Refused);
     ASSERT_EQ(reply.strings.size(), 1u);
-    ASSERT_TRUE(reply.fields.empty());
+    // The one code a refusal of these ops carries is NotFound, for a target that does not exist.
+    ASSERT_TRUE(reply.fields.empty() || (reply.fields.size() == 1 &&
+                                         ce::frontend::agent::AgentRefusalCodeOf(reply) ==
+                                             ce::frontend::agent::AgentRefusalCode::NotFound));
     EXPECT_FALSE(reply.strings[0].empty());
     if (!sentence_part.empty())
         EXPECT_NE(reply.strings[0].find(sentence_part), std::string::npos) << reply.strings[0];
@@ -261,6 +264,17 @@ TEST_F(AgentFileOpsTest, OpenForReadRefusesAnOpenFlagItDoesNotPerform) {
     EXPECT_TRUE(log_lines.empty() || log_lines[0].find("flags") != std::string::npos);
 }
 
+// One list_folder record, read the way every route reads it, with the write time the listing must now carry: a file
+// or a folder this test just made was written after 1970, so 0 here means the time was dropped.
+void ExpectEntry(const std::string& record, const char* name, uint64_t size, bool file) {
+    ce::frontend::agent::AgentListEntry entry;
+    ASSERT_TRUE(ce::frontend::agent::ReadListEntryRecord(record, entry)) << record;
+    EXPECT_EQ(entry.name, name);
+    EXPECT_EQ(entry.size, size);
+    EXPECT_EQ(entry.file, file);
+    EXPECT_GT(entry.modified_unix_ms, 0) << record;
+}
+
 TEST_F(AgentFileOpsTest, ListFolderPagesTheEntriesInAStableOrder) {
     // The fixture's own items are removed first, so the page below is exactly the six entries this test creates.
     std::error_code ignored;
@@ -278,10 +292,10 @@ TEST_F(AgentFileOpsTest, ListFolderPagesTheEntriesInAStableOrder) {
     EXPECT_EQ(first.fields[2], 1);
     ASSERT_EQ(first.strings.size(), 5u);  // the folder and four entries
     EXPECT_EQ(first.strings[0], ExpectedWire(L""));
-    EXPECT_EQ(first.strings[1], "a.txt|3|F");
-    EXPECT_EQ(first.strings[2], "b.txt|3|F");
-    EXPECT_EQ(first.strings[3], "c.txt|3|F");
-    EXPECT_EQ(first.strings[4], "delta|0|D");
+    ExpectEntry(first.strings[1], "a.txt", 3, true);
+    ExpectEntry(first.strings[2], "b.txt", 3, true);
+    ExpectEntry(first.strings[3], "c.txt", 3, true);
+    ExpectEntry(first.strings[4], "delta", 0, false);
     EXPECT_GT(first.fields[0], 0);
 
     const AgentFrame second = ops->ListFolder(Request(AgentOp::ListFolder, {first.fields[0], 4}, {Wire(out_)}));
@@ -290,11 +304,48 @@ TEST_F(AgentFileOpsTest, ListFolderPagesTheEntriesInAStableOrder) {
     EXPECT_EQ(second.fields[1], 2);
     EXPECT_EQ(second.fields[2], 0);
     ASSERT_EQ(second.strings.size(), 3u);
-    EXPECT_EQ(second.strings[1], "echo|0|D");
-    EXPECT_EQ(second.strings[2], "foxtrot|0|D");
+    ExpectEntry(second.strings[1], "echo", 0, false);
+    ExpectEntry(second.strings[2], "foxtrot", 0, false);
     // The folder's own string is a path and never a record, and a folder entry carries size 0 because its recursive
     // size is a scan nobody asked for.
     EXPECT_EQ(second.strings[0].find('|'), std::string::npos);
+}
+
+TEST_F(AgentFileOpsTest, ListFolderCarriesEachEntrysOwnWriteTime) {
+    std::error_code ignored;
+    std::filesystem::remove(out_ / "note.txt", ignored);
+    std::filesystem::remove_all(out_ / "sub", ignored);
+    ASSERT_TRUE(WriteBytes(out_ / "old.txt", "abc"));
+    // A write time set to a known instant, so the record is checked against a value and not against "recent".
+    const HANDLE handle = CreateFileW((out_ / "old.txt").c_str(), FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ, nullptr,
+                                      OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    ASSERT_NE(handle, INVALID_HANDLE_VALUE);
+    constexpr int64_t kUnixMs = 1765012345000;  // 2025-12-06T09:12:25Z
+    const uint64_t ticks = static_cast<uint64_t>(kUnixMs) * 10000ull + 116444736000000000ull;
+    FILETIME written = {static_cast<DWORD>(ticks & 0xFFFFFFFFu), static_cast<DWORD>(ticks >> 32)};
+    ASSERT_TRUE(SetFileTime(handle, nullptr, nullptr, &written));
+    CloseHandle(handle);
+    const auto ops = MakeOps();
+    const AgentFrame reply = ops->ListFolder(Request(AgentOp::ListFolder, {0, 4}, {Wire(out_)}));
+    ExpectOk(reply);
+    ASSERT_EQ(reply.strings.size(), 2u);
+    ce::frontend::agent::AgentListEntry entry;
+    ASSERT_TRUE(ce::frontend::agent::ReadListEntryRecord(reply.strings[1], entry)) << reply.strings[1];
+    EXPECT_EQ(entry.name, "old.txt");
+    EXPECT_EQ(entry.modified_unix_ms, kUnixMs);
+}
+
+TEST_F(AgentFileOpsTest, ListFolderNamesAMissingFolderSoAPageCanShowItEmpty) {
+    // Nothing stands at the path yet (the runtime creates the benchmarks folder with its first report): the refusal
+    // carries NotFound, which the Benchmarks route answers as an empty list rather than as Windows' error sentence.
+    const auto ops = MakeOps();
+    const AgentFrame reply = ops->ListFolder(Request(AgentOp::ListFolder, {0, 4}, {Wire(out_ / "not-yet")}));
+    ASSERT_EQ(reply.status, ce::frontend::agent::AgentStatus::Refused);
+    EXPECT_EQ(ce::frontend::agent::AgentRefusalCodeOf(reply), ce::frontend::agent::AgentRefusalCode::NotFound);
+    // Any other refusal keeps no code: a folder outside the roots is not "empty".
+    const AgentFrame outside = ops->ListFolder(Request(AgentOp::ListFolder, {0, 4}, {Wire(outside_)}));
+    ASSERT_EQ(outside.status, ce::frontend::agent::AgentStatus::Refused);
+    EXPECT_EQ(ce::frontend::agent::AgentRefusalCodeOf(outside), ce::frontend::agent::AgentRefusalCode::None);
 }
 
 TEST_F(AgentFileOpsTest, ListFolderRefusesWhatItCannotCarryOrAdmit) {
@@ -338,8 +389,8 @@ TEST_F(AgentFileOpsTest, ListFolderLeavesOutOnlyTheEntryItCannotDescribe) {
     EXPECT_EQ(reply.fields[1], 2);
     EXPECT_EQ(reply.fields[2], 0);
     ASSERT_EQ(reply.strings.size(), 3u);
-    EXPECT_EQ(reply.strings[1], "note.txt|5|F");
-    EXPECT_EQ(reply.strings[2], "sub|0|D");
+    ExpectEntry(reply.strings[1], "note.txt", 5, true);
+    ExpectEntry(reply.strings[2], "sub", 0, false);
 }
 
 TEST_F(AgentFileOpsTest, RenameMovesAnItemInsideARootAndAnswersItsNewPath) {

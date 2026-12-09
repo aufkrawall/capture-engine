@@ -158,7 +158,11 @@ inline std::string LowerExtension(const std::string& path) {
 }
 
 inline std::string Record(const std::string& name, uint64_t size) {
-    return name + "|" + std::to_string(size) + "|F";
+    ce::frontend::agent::AgentListEntry entry;
+    entry.name = name;
+    entry.size = size;
+    entry.file = true;
+    return ce::frontend::agent::FormatListEntryRecord(entry);
 }
 
 // The picture's own bytes, read back from the file the fixture wrote: the image route serves the file, and a step that

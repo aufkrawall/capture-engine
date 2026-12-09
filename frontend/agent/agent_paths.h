@@ -29,6 +29,7 @@
 #include <windows.h>
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -45,6 +46,9 @@ bool Utf8ToWide(std::string_view utf8, std::wstring& wide);
 // a file.
 bool IsReservedDeviceComponent(std::wstring_view component);
 bool WideToUtf8(std::wstring_view wide, std::string& utf8);
+
+// A FILETIME as Unix milliseconds; 0 for a time at or before 1970, which no file this agent lists was written at.
+int64_t FiletimeToUnixMs(const FILETIME& time);
 
 // One Win32 handle with one owner. The agent hands a file handle to the tray through the wire, so ownership has to
 // be explicit: the lease either still holds it or has been released into the table that keeps it alive for the
@@ -108,6 +112,8 @@ enum class AgentPathRefusal {
 };
 
 const char* AgentPathRefusalName(AgentPathRefusal refusal);
+// True when an open failed because nothing stands at the path (Win32 "file not found" or "path not found").
+bool IsMissingTarget(AgentPathRefusal refusal, unsigned long win32);
 // The sentence the page shows. Never empty for any value but None.
 const char* AgentPathRefusalSentence(AgentPathRefusal refusal);
 
@@ -135,32 +141,44 @@ struct AgentPathAnswer {
     int64_t last_write_unix_ms = 0;
 
     bool ok() const { return refusal == AgentPathRefusal::None; }
+    // The target does not exist: the refusal a page can answer with an empty state rather than an error.
+    bool missing() const { return IsMissingTarget(refusal, win32); }
 };
 
 // The folders an admitted path has to be inside. A root is stored canonicalized, so the check compares the path the
 // kernel reported with the folder the settings named, not two spellings of it.
 class AgentRoots {
 public:
+    AgentRoots();
     // Adds `folder` when it is an existing, non-reparse directory and passes the same text rules a wire path does;
-    // false and `refusal` when it is not. A root that cannot be resolved is not kept: its text would admit whatever a
-    // later junction puts at that spelling, and the folder the settings name does not exist yet anyway, so there is
-    // nothing there to read.
-    bool Add(std::wstring_view folder, AgentPathRefusal& refusal);
+    // false and `refusal` when it is not. A root that cannot be resolved is never admitted as text: its spelling would
+    // admit whatever a later junction puts there. A folder that does not exist yet (OpenFailed with "file or path not
+    // found") is the one exception that is kept, as a deferred root: the runtime creates the recordings folder at the
+    // first recording and the benchmarks folder at the first report, long after this agent started, and a deferred
+    // root is resolved through its own handle - by exactly the rules of this call - the first time an admission needs
+    // it, so it admits nothing until a real folder stands at that spelling. `deferred` says whether that happened.
+    bool Add(std::wstring_view folder, AgentPathRefusal& refusal, bool* deferred = nullptr);
     // Admits one existing, non-reparse file for reading only - the settings file, whose folder is deliberately not a
     // root (it may be the install folder, where a rename or a recycle has no business). A file admitted here is
     // readable through a File-kind admission and through nothing else.
     bool AddFile(std::wstring_view file, AgentPathRefusal& refusal);
-    bool empty() const { return roots_.empty() && files_.empty(); }
-    size_t size() const { return roots_.size(); }
-    const std::vector<std::wstring>& list() const { return roots_; }
-    // True when `canonical` is a root itself or lies below one, ignoring case on a separator boundary.
+    // True when nothing could ever be admitted: no root, no file and no deferred root.
+    bool empty() const;
+    // The resolved roots; a deferred root counts once it has been resolved.
+    size_t size() const;
+    size_t deferred() const;
+    // True when `canonical` is a root itself or lies below one, ignoring case on a separator boundary. A path under no
+    // resolved root first gives each deferred root its chance to resolve.
     bool Contains(const std::wstring_view canonical) const;
     // True when `canonical` is exactly one of the files AddFile admitted, ignoring case.
     bool ContainsFile(const std::wstring_view canonical) const;
 
 private:
-    std::vector<std::wstring> roots_;
-    std::vector<std::wstring> files_;
+    // One admission for every copy: the file operations, the thumbnail, the probe and the segmenter each hold a copy,
+    // and a deferred root one of them resolves is then resolved for all of them. The mutex is what lets a const check
+    // resolve one.
+    struct State;
+    std::shared_ptr<State> state_;
 };
 
 // The rules that need no file system, applied to one wire path: it must be drive-absolute, must not be UNC or a
@@ -174,6 +192,7 @@ AgentPathRefusal CheckWirePath(std::wstring_view path);
 struct AgentRootArgument {
     std::string text;
     AgentPathRefusal refusal = AgentPathRefusal::None;
+    bool deferred = false;  // a folder that does not exist yet, kept and resolved once it does (AgentRoots::Add)
 };
 
 // Adds every --root= value the tray put on this process's launch line. Values that cannot be admitted are dropped and

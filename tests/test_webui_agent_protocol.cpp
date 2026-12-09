@@ -111,6 +111,34 @@ std::string FrameBytes(uint32_t request_id, uint16_t op, uint16_t status, const 
     return bytes;
 }
 
+TEST(WebUiAgentProtocol, AListEntryRecordRoundTripsAndRefusesWhatItDidNotWrite) {
+    using ce::frontend::agent::AgentListEntry;
+    using ce::frontend::agent::FormatListEntryRecord;
+    using ce::frontend::agent::ReadListEntryRecord;
+    AgentListEntry file;
+    file.name = "capture.mkv";
+    file.size = 734003200;
+    file.file = true;
+    file.modified_unix_ms = 1765012345678;
+    EXPECT_EQ(FormatListEntryRecord(file), "capture.mkv|734003200|F|1765012345678");
+    AgentListEntry read;
+    ASSERT_TRUE(ReadListEntryRecord(FormatListEntryRecord(file), read));
+    EXPECT_EQ(read.name, file.name);
+    EXPECT_EQ(read.size, file.size);
+    EXPECT_TRUE(read.file);
+    EXPECT_EQ(read.modified_unix_ms, file.modified_unix_ms);
+    // A folder, and a time before 1970 that the file system reported: written as 0, "no time".
+    AgentListEntry folder;
+    folder.name = "sub";
+    folder.modified_unix_ms = -5;
+    EXPECT_EQ(FormatListEntryRecord(folder), "sub|0|D|0");
+    // The three-part record of an older build, a fifth part, an empty name, a kind that is neither, and digits that
+    // are not digits are all frames this build cannot read.
+    for (const char* bad : {"a|1|F", "a|1|F|2|3", "|1|F|2", "a|1|X|2", "a|x|F|2", "a|1|F|", "a|1|F|-2",
+                            "a|1234567890123456789|F|2"})
+        EXPECT_FALSE(ReadListEntryRecord(bad, read)) << bad;
+}
+
 TEST(WebUiAgentProtocol, PinsTheEnvelopeByteForByte) {
     const std::string nonce(32, 'a');
     AgentFrame hello;

@@ -134,7 +134,11 @@ inline std::string LegacyReport() {
 
 // One record of the agent's folder listing for a file of `size` bytes.
 inline std::string ListRecord(const std::string& name, uint64_t size) {
-    return name + "|" + std::to_string(size) + "|F";
+    ce::frontend::agent::AgentListEntry entry;
+    entry.name = name;
+    entry.size = size;
+    entry.file = true;
+    return ce::frontend::agent::FormatListEntryRecord(entry);
 }
 
 // The fixture's benchmarks folder: this process's own directory under the temp folder, so two runs cannot read each

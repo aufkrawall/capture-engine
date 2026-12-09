@@ -33,8 +33,9 @@ constexpr AgentOpSpec kOpTable[] = {
      "Opening a file as the desktop user is not implemented in this build."},
     // ListFolder: field 0 = page cursor, field 1 = entries per page, string 0 = the folder. Reply: field 0 = the next
     // cursor (0 = done), field 1 = the number of entries, field 2 = 1 when more pages follow, string 0 = the canonical
-    // folder, then one entry per string as "name|size|D" for a folder or "name|size|F" for a file - one string per
-    // entry and one delimiter Windows forbids in a name is what keeps the record unambiguous without a parser.
+    // folder, then one entry per string as "name|size|D|modified" for a folder or "name|size|F|modified" for a file,
+    // `modified` its last write time in Unix milliseconds (FormatListEntryRecord) - one string per entry and one
+    // delimiter Windows forbids in a name is what keeps the record unambiguous.
     {AgentOp::ListFolder,
      "list_folder",
      {2, 2, 1, 1, 1, kMaxPathBytes},
@@ -435,6 +436,45 @@ bool ReadAudioTrackRecord(std::string_view record, AgentAudioTrack& out) {
         return false;
     out.codec = std::string(parts[1]);
     out.language = std::string(parts[4]);
+    return true;
+}
+
+std::string FormatListEntryRecord(const AgentListEntry& entry) {
+    const int64_t modified = entry.modified_unix_ms > 0 ? entry.modified_unix_ms : 0;
+    return entry.name + "|" + std::to_string(entry.size) + "|" + (entry.file ? "F" : "D") + "|" +
+           std::to_string(modified);
+}
+
+bool ReadListEntryRecord(std::string_view record, AgentListEntry& out) {
+    std::string_view parts[4];
+    for (size_t index = 0; index < 3; ++index) {
+        const size_t separator = record.find('|');
+        if (separator == std::string_view::npos)
+            return false;
+        parts[index] = record.substr(0, separator);
+        record.remove_prefix(separator + 1);
+    }
+    parts[3] = record;
+    if (parts[0].empty() || parts[0].size() > kMaxNameBytes || parts[3].find('|') != std::string_view::npos)
+        return false;
+    if (parts[2] != "F" && parts[2] != "D")
+        return false;
+    uint64_t numbers[2] = {0, 0};
+    const std::string_view texts[2] = {parts[1], parts[3]};
+    for (size_t index = 0; index < 2; ++index) {
+        // 18 digits keep both values inside int64 and far past any file size or millisecond time a disk holds.
+        if (texts[index].empty() || texts[index].size() > 18)
+            return false;
+        for (const char character : texts[index]) {
+            if (character < '0' || character > '9')
+                return false;
+            numbers[index] = numbers[index] * 10 + static_cast<uint64_t>(character - '0');
+        }
+    }
+    out.name.assign(parts[0]);
+    out.size = numbers[0];
+    out.file = parts[2] == "F";
+    out.modified_unix_ms = static_cast<int64_t>(numbers[1]);
     return true;
 }
 

@@ -19,12 +19,6 @@
 
 namespace ce::frontend::webui {
 
-struct AgentFolderEntry {
-    std::string name;
-    uint64_t size = 0;
-    bool file = false;
-};
-
 enum class AgentReadOutcome {
     Ok,
     NoAgent,         // no agent is running (or the link said so)
@@ -41,7 +35,7 @@ struct AgentReadResult {
 // Up to `max_entries` entries of `folder`, in the agent's order. `truncated` is true when the folder holds more (or the
 // page budget ran out). A null link is NoAgent.
 AgentReadResult ListAgentFolder(agent::AgentLink* link, const std::string& folder, size_t max_entries,
-                                std::vector<AgentFolderEntry>& out, bool& truncated);
+                                std::vector<agent::AgentListEntry>& out, bool& truncated);
 
 // The last `max_bytes` of the file at `path` (all of it when it is smaller). `size` is the file's length and `cut` is
 // true when the body starts after its first byte; a cut body starts at the next line, so no line is shown half.
