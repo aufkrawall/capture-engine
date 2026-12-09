@@ -157,6 +157,7 @@ TEST_F(ConfigTest, HardwareSensorChangesRestartTheLongLivedSensorService) {
     const std::string sensorService =
         ReadTextFile((std::filesystem::current_path() / "captureengine" / "sensors" / "sensor_service.cpp").string());
     ASSERT_FALSE(sensorService.empty());
-    EXPECT_NE(sensorService.find("hardwareSensorPluginActive && effectiveHardwareSensors.pollIntervalMs < 1000"),
+    EXPECT_NE(sensorService.find("hardwareSensorPluginActive && effectiveHardwareSensors.pollIntervalMs < 500"),
               std::string::npos);
+    EXPECT_NE(sensorService.find("sensorLifecycle.WaitMs("), std::string::npos);
 }
