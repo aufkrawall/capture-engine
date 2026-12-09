@@ -307,9 +307,10 @@ Tokens, cookies, CSRF values and full links with a token never reach a log line.
   found.
 - **The Benchmarks page lists nothing.** Read the sentence above the table: "No benchmark reports yet" is a folder
   with no `.html` file in it (the reports are the ones the benchmark hotkey wrote, in the folder `[Benchmarks]
-  output_dir` names or next to the executable), "Your benchmarks folder could not be read." is the agent's own refusal
-  (its `op list_folder refused: <reason>` debugger line names the rule - usually a folder the settings changed after the
-  session started, since the agent's roots travel on its launch line), and "CaptureEngine does not know where your
+  output_dir` names or next to the executable); a folder that does not exist yet shows the same empty state and says the
+  first report creates it (`missing:true`, the agent's `NotFound` refusal code). "Your benchmarks folder could not be
+  read." is the agent's own refusal (its `op list_folder refused: <reason>` debugger line names the rule; a folder made
+  after the agent started is a deferred root and admitted once it exists, see webui-agent.md), and "CaptureEngine does not know where your
   benchmark reports are." is a runtime that answered no settings paths. A listing that says only the first reports of
   the folder are shown is a folder over 128 reports.
 - **A benchmark report says it cannot be read.** The row is a file the extractor met no `const DATA` literal in: a
@@ -574,7 +575,9 @@ unapplied edits to other rows stay in the draft, since the same apply carried th
 The `<dialog>` element owns Escape and the focus trap, so a person who closes the window writes nothing and the next
 start asks again - which is the whole reason the marker is a stored setting rather than a session flag. Nothing was
 added to `settings_layout.json`: `UI.first_run_done` stays one of its `hidden` keys, because a row for it would ask a
-person to set a marker by hand. The styles are the `.wizard` block of `styles/views.css`, and `index.html` loads the
+person to set a marker by hand. The styles are `styles/wizard.css` (2026-12-09: a two-pane dialog - a rail with the
+brand and the four steps as buttons carrying `data-state` done/current/todo and `aria-current="step"`, any step reachable
+from it, and the step pane with an icon heading; under 680 px the rail folds into four bars), and `index.html` loads the
 module before `js/boot.js`.
 
 `tests/test_webui_fixture_server.cpp` seeds the marker as written so no other browser step meets the wizard, its

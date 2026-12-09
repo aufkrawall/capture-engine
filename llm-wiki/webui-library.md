@@ -32,8 +32,10 @@ contract it speaks: seven addresses, one listing document, and one status per ag
   `screenshot_dir` - as one list, each tile carrying the agent's thumbnail and the file's own facts: the name the runtime
   wrote, when it was captured, how large it is, and which folder and kind it is. The capture time is read out of the name,
   because that is where the runtime writes it (`<prefix>_YYYYMMDDTHHMMSSmmmZ_p<pid>_s<seq>`, UTC to the millisecond) and
-  the agent's folder listing carries no write time; a name without a seed - a file renamed by hand, a copy from elsewhere -
-  has no time, and the page shows an em dash rather than a guess. The filter row is All / Recordings / Replays /
+  a name without a seed - a file renamed by hand, a copy from elsewhere - is dated by the write time the agent's listing
+  carries (`modifiedMs`, 2026-12-09), and only a file with neither shows no time. The grid is grouped by calendar day,
+  newest first (`js/library_days.js`: Today / Yesterday / weekday / date, labels in `en-GB` whatever the browser's
+  locale, a last "Undated" group), so the listing's alphabetical order is no longer what the page shows. The filter row is All / Recordings / Replays /
   Screenshots, and a kind is the folder the file lives in: the replay folder defaults to the output folder, so the
   runtime's own `_replay` prefix is what tells a replay from a recording inside one folder, and two folders that name one
   directory are listed once (the comparison folds ASCII case and trailing separators).
@@ -131,7 +133,9 @@ the column's width (default 320, accepted up to 4096): the agent clamps it to th
 160, 320, 640 - so one recording costs at most four files however many pixels a page asks for, and the answer's own size
 travels back in `X-CE-Width`/`X-CE-Height` rather than being assumed. `height` is the box's height (0 = a square box of
 the width), and the picture keeps its own aspect inside it, so a 16:9 frame in a square box answers 320x180. `mtime` is
-the last write time the listing knows: a hint the agent compares with the file and never an input, so a page cannot make
+the last write time the listing knows (`modifiedMs`; the capture time only for a record without one - before
+2026-12-09 it was always the capture time, so every thumbnail logged a disagreement): a hint the agent compares with
+the file and never an input, so a page cannot make
 an answer stale by sending an old one - the cache key is the file's own identity, size and time.
 
 The answer is the picture's bytes with `Content-Type: image/png` or `image/jpeg` (the agent's own type, `png` for a shell

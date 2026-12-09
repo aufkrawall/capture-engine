@@ -162,7 +162,14 @@ The rules, and why each is where it is:
 - The roots are canonicalized through their own handles when the agent starts and compared case-insensitively on a
   separator boundary, so `C:\out-evil` is not under `C:\out`. They are the folders `ce_settings_get_resolved_paths`
   answers, which only the tray can read: the tray puts them on the agent's launch line as repeated `--root=` values,
-  and the agent re-canonicalizes each one, drops the ones it cannot resolve and logs that. Each value is quoted for
+  and the agent re-canonicalizes each one, drops the ones it cannot resolve and logs that. A root that does not exist
+  yet (open failed with "file/path not found") is the exception: it is kept as a *deferred* root (2026-12-09,
+  `AgentRoots::Add`, launch log `the root ... does not exist yet: admitted once it does`), because the runtime creates
+  the benchmarks folder with its first report and the recordings folder with its first recording, after the agent
+  started, and the session only replaces the agent when the roots' *text* changes. A deferred root is resolved by the
+  same rules through its own handle the first time `Contains` misses; one that appears as a link or a file is dropped
+  for good. All copies of an `AgentRoots` (file ops, thumbnail, probe, segmenter) share one mutex-guarded state, so one
+  resolution serves all of them. Tests: `AgentPathsTest.ADeferredRoot*`. Each value is quoted for
   `CommandLineToArgvW` with any run of trailing backslashes doubled, because one backslash before the closing quote
   would escape it and turn a whole drive - `D:\` - into `D:` plus a stray quote that the agent drops. A folder the
   settings leave empty is no root, and with no root every request is refused with `no_roots`.
@@ -183,8 +190,12 @@ person from editing or deleting their own file.
 
 `list_folder` enumerates, sorts and then pages, so two listings of one folder agree on what a cursor means: field 0 is
 the next cursor (`0` = done), field 1 the entry count, field 2 whether more follow, string 0 the canonical folder and
-then one entry per string as `name|size|D` or `name|size|F`. One string per entry and `|`, which Windows forbids in a
-name, is what keeps the record unambiguous without a parser. A page is 1..15 entries, because the reply has one
+then one entry per string as `name|size|D|modified` or `name|size|F|modified`, `modified` the last write time in Unix
+ms from `FindFirstFileW` (0 = none; 2026-12-09). The record has one writer and one reader,
+`FormatListEntryRecord`/`ReadListEntryRecord` in `agent_protocol.h` (`AgentListEntry`): the library, benchmarks and
+diagnostics routes used to carry three hand-written parsers. One string per entry and `|`, which Windows forbids in a
+name, is what keeps the record unambiguous. A path op's refusal for a target that does not exist carries
+`AgentRefusalCode::NotFound` (field 0), which the Benchmarks listing answers as an empty, `missing` folder. A page is 1..15 entries, because the reply has one
 `kMaxStrings` bound and can never promise more than it can encode. An entry whose name cannot be written as UTF-8, or
 one that would carry the record's own `|`, is left out of the page while the cursor still moves past it: one
 unrepresentable name must not hide the rest of the folder, and field 1 is the records actually carried.

@@ -1,5 +1,18 @@
 # llm-wiki Log
 
+### 2026-12-09 - Web UI redesign, second part: Library day groups, deferred agent roots, wizard layout
+
+- `list_folder` records gained the write time (`name|size|F|modified`); one `FormatListEntryRecord`/
+  `ReadListEntryRecord` pair replaced three route-local parsers. Library items carry `modifiedMs` and the page groups by
+  day (`js/library_days.js`); thumbnails now send the real write time as `mtime`.
+- Root cause found on the way: `AgentRoots` dropped a configured folder that did not exist at agent start, so the
+  benchmarks folder made by the first report (or a recordings folder made by the first recording) stayed refused all
+  session - the session only restarts the agent when the roots' text changes. Deferred roots fix it
+  (`AgentPathsTest.ADeferredRoot*`); a missing listed folder now refuses with `AgentRefusalCode::NotFound`, which the
+  Benchmarks route answers as `missing:true` and the page as an empty state.
+- Wizard: two-pane layout in `styles/wizard.css` (out of `views.css`). Browser suite 26/26 with rail and day checks.
+- Not covered by a browser step: the Benchmarks empty state (the fixture always has reports); its route is unit-tested.
+
 ### 2026-12-09 - Web UI redesign, first part: shell, Home, settings rows; settings saves under Program Files
 
 - `4c7e98e8`: `config.ini` saves rewrite in place (with an undo journal under `%LOCALAPPDATA%`) when its folder refuses
