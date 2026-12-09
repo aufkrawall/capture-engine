@@ -1,4 +1,5 @@
 #include "settings_store.h"
+#include "settings_file_writer.h"
 #include "common/config/configuration_state.h"
 #include "common/config/config_ini_edit.h"
 #include "common/config/config_text_encoding.h"
@@ -88,25 +89,6 @@ ReadStatus ReadBytes(const std::wstring& path, std::string& bytes) {
         return ReadStatus::kFailed;
     }
     return ReadStatus::kOk;
-}
-
-// Writes and flushes a whole file (CREATE_ALWAYS: a leftover temp file of this process is replaced).
-bool WriteBytes(const std::wstring& path, std::string_view text) {
-    const HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL,
-                                    nullptr);
-    if (file == INVALID_HANDLE_VALUE)
-        return false;
-    bool ok = true;
-    size_t done = 0;
-    while (ok && done < text.size()) {
-        const DWORD want = static_cast<DWORD>(std::min(text.size() - done, kIoChunkBytes));
-        DWORD wrote = 0;
-        ok = WriteFile(file, text.data() + done, want, &wrote, nullptr) != FALSE && wrote == want;
-        done += wrote;
-    }
-    ok = (FlushFileBuffers(file) != FALSE) && ok;
-    ok = (CloseHandle(file) != FALSE) && ok;
-    return ok;
 }
 
 // The active-code-page form of a path, for the loader (which takes narrow paths). `usable` is false when a
@@ -244,11 +226,13 @@ struct Snapshot {
 // The file side of the store: coherent reads, the atomic replacement, and the hooks ConfigurationState calls.
 class FileBackedSettings final : public detail::ConfigurationFiles {
 public:
-    FileBackedSettings(std::wstring path, uint64_t (*nowMs)() noexcept, std::function<unsigned long()> restore)
+    FileBackedSettings(std::wstring path, uint64_t (*nowMs)() noexcept, std::function<unsigned long()> restore,
+                       std::wstring journalDirectory)
         : path_(std::move(path)),
           nowMs_(nowMs ? nowMs : DefaultNowMs),
           ansiPath_(ToAnsiPath(path_, ansiUsable_)),
-          restore_(std::move(restore)) {}
+          restore_(std::move(restore)),
+          writer_(path_, std::move(journalDirectory)) {}
 
     uint32_t NowMs() const noexcept override {
         return static_cast<uint32_t>(nowMs_());
@@ -308,6 +292,8 @@ public:
     // first Poll loads the file once it is readable. The bare AppConfig defaults are no configuration: they bind no
     // hotkey at all.
     void Initialize(AppConfig& config, FileIdentity& applied) {
+        // A rewrite a crash cut short is undone before anything reads the file (settings_file_writer.h).
+        recovery_ = writer_.RecoverInterrupted();
         if (!StatIdentity(path_).exists && ansiUsable_) {
             const DWORD created = CreateDefaultConfig(ansiPath_);
             if (created == ERROR_ACCESS_DENIED && restore_) {
@@ -338,8 +324,8 @@ public:
         after = StatIdentity(path_);
         return status;
     }
-    std::wstring TempPath() const {
-        return path_ + L".tmp-" + std::to_wstring(GetCurrentProcessId());
+    const SettingsFileWriter& Writer() const {
+        return writer_;
     }
     const std::wstring& Path() const {
         return path_;
@@ -361,6 +347,15 @@ public:
     // Typical cause: the folder is administrator-only (Program Files) and the user deleted the file; nothing unelevated
     // can put it back there, the elevation service can.
     void ReportCreationFailure() {
+        if (recovery_.found) {
+            if (recovery_.error == 0)
+                LogWarn("[Settings] an interrupted config.ini rewrite was rolled back (restored=%d)", recovery_.restored);
+            else
+                LogError("[Settings] an interrupted config.ini rewrite could not be rolled back (error=%lu); the "
+                         "journal stays for the next start",
+                         recovery_.error);
+            recovery_ = SettingsRecovery{};
+        }
         if (restoreResult_ && !creationError_)
             LogInfo("[Settings] config.ini was missing; the elevation service restored it (result=%lu, %llu ms)",
                     *restoreResult_, static_cast<unsigned long long>(restoreMs_));
@@ -413,6 +408,8 @@ private:
     std::optional<unsigned long> restoreResult_;  // what restore_ returned, until ReportCreationFailure
     uint64_t restoreMs_ = 0;
     bool templateApplied_ = false;  // the first read was incoherent and the embedded template took its place
+    SettingsFileWriter writer_;      // how a commit replaces the file's bytes
+    SettingsRecovery recovery_;      // the construction's journal outcome, until ReportCreationFailure
     ce::log_meter::ChangeGate pending_;
     ce::log_meter::ChangeGate deferred_;
 };
@@ -446,8 +443,10 @@ const char* EditRejection(IniEditStatus status) {
 
 class SettingsStore::Impl {
 public:
-    Impl(std::wstring path, uint64_t (*nowMs)() noexcept, std::function<unsigned long()> restore)
-        : files_(std::move(path), nowMs, std::move(restore)), state_(InitialState(files_)) {
+    Impl(std::wstring path, uint64_t (*nowMs)() noexcept, std::function<unsigned long()> restore,
+         std::wstring journalDirectory)
+        : files_(std::move(path), nowMs, std::move(restore), std::move(journalDirectory)),
+          state_(InitialState(files_)) {
         config_ = std::make_shared<const AppConfig>(state_.Current());
         document_ = files_.Applied().document;
     }
@@ -625,20 +624,20 @@ private:
             return status;
 
         const std::string& text = candidate.text;
-        const std::wstring temp = files_.TempPath();
-        bool replaced = WriteBytes(temp, text);
-        DWORD error = replaced ? ERROR_SUCCESS : GetLastError();
-        if (replaced &&
-            !MoveFileExW(temp.c_str(), files_.Path().c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-            replaced = false;
-            error = GetLastError();
-        }
-        if (!replaced) {
-            DeleteFileW(temp.c_str());
+        const SettingsWriteResult written = files_.Writer().Write(text, candidate.bytes);
+        if (written.route == SettingsWriteRoute::None) {
             AddError(result.diagnostics, ConfigDiagnosticKind::kNotice, "", "",
-                     "config.ini could not be replaced (Windows error " + std::to_string(error) + ")");
+                     "config.ini could not be written (Windows error " + std::to_string(written.error) + ")");
             return CommitStatus::IoError;
         }
+        // The in-place route is the normal one for an unelevated runtime under Program Files: said once per distinct
+        // outcome, with whether the undo journal was written first.
+        const auto verdict = route_.Observe(ce::log_meter::FieldKey(static_cast<int>(written.route), written.journaled));
+        if (verdict && written.route == SettingsWriteRoute::RewrittenInPlace)
+            LogInfo("[Settings] config.ini rewritten in place: its folder takes no new file (error=%lu), journal=%s "
+                    "(+%llu unchanged)",
+                    written.error, written.journaled ? "written" : "unavailable",
+                    static_cast<unsigned long long>(verdict.suppressed));
         PublishCommit(candidate.config, candidate.document, text, result);
         return CommitStatus::Committed;
     }
@@ -686,6 +685,7 @@ private:
     }
 
     mutable std::mutex writeMutex_;  // Poll, NextPollDelayMs and Commit
+    ce::log_meter::ChangeGate route_;  // the write route of the last commits, logged on change
     FileBackedSettings files_;
     detail::ConfigurationState state_;
     mutable std::mutex publishMutex_;  // the published snapshot, read by any thread
@@ -695,8 +695,9 @@ private:
 };
 
 SettingsStore::SettingsStore(std::wstring path, uint64_t (*nowMs)() noexcept,
-                             std::function<unsigned long()> restoreMissingFile)
-    : impl_(std::make_unique<Impl>(std::move(path), nowMs, std::move(restoreMissingFile))) {}
+                             std::function<unsigned long()> restoreMissingFile, std::wstring journalDirectory)
+    : impl_(std::make_unique<Impl>(std::move(path), nowMs, std::move(restoreMissingFile),
+                                   std::move(journalDirectory))) {}
 
 SettingsStore::~SettingsStore() = default;
 

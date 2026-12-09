@@ -4,8 +4,9 @@
 //
 // Readers take immutable snapshots. A commit applies typed edits to the file's own text, so comments,
 // order, unknown lines and the line endings of untouched lines stay byte for byte; the candidate is
-// validated with the production loader; the file is then replaced atomically (temp file in the same
-// directory, MoveFileEx with write-through). External edits are picked up by Poll with the debounce and
+// validated with the production loader; the file is then replaced through settings_file_writer.h: atomically (temp
+// file in the same directory, MoveFileEx with write-through) where the folder allows it, and otherwise rewritten in
+// place behind a per-user undo journal (Program Files, unelevated: setup grants Modify on the file, not the folder). External edits are picked up by Poll with the debounce and
 // coherent-read rules of configuration_state.h, and a candidate that validates with errors keeps the
 // published snapshot.
 //
@@ -51,9 +52,11 @@ public:
     // more rights (the elevation service) and returns its Windows status. A file that still does not exist leaves the
     // template's settings published all the same (LoadDefaultConfigTemplate). The first Poll logs the outcome, once
     // (the log does not exist yet here).
-    // `nowMs` is a monotonic clock in milliseconds (GetTickCount64 when null).
+    // `nowMs` is a monotonic clock in milliseconds (GetTickCount64 when null). `journalDirectory` is where an in-place
+    // rewrite keeps its undo journal (empty: this user's %LOCALAPPDATA%\CaptureEngine\settings-journal); construction
+    // rolls back a rewrite a crash interrupted before the first read.
     SettingsStore(std::wstring path, uint64_t (*nowMs)() noexcept = nullptr,
-                  std::function<unsigned long()> restoreMissingFile = {});
+                  std::function<unsigned long()> restoreMissingFile = {}, std::wstring journalDirectory = {});
     ~SettingsStore();
     SettingsStore(const SettingsStore&) = delete;
     SettingsStore& operator=(const SettingsStore&) = delete;
