@@ -239,6 +239,21 @@ TEST(WebUiEvents, AHotkeyIsTheRuntimeConfigText) {
     EXPECT_EQ(frame.data, "{\"combo\":\"\"}");
 }
 
+// A finished command names the request it answers, so a page can wait for the one it started: the settings apply
+// answers before the engine thread writes config.ini, and only this frame says whether the write worked.
+TEST(WebUiEvents, ACompletedCommandNamesItsRequestAndOutcome) {
+    SseEvent frame;
+    RuntimeEvent event;
+    event.kind = RuntimeEventKind::CommandCompleted;
+    event.request = 42;
+    event.ok = false;
+    event.message = "config.ini could not be written (Windows error 5)";
+    ASSERT_TRUE(DescribeRuntimeEvent(event, frame));
+    EXPECT_EQ(frame.name, "command");
+    EXPECT_EQ(frame.data,
+              "{\"request\":42,\"ok\":false,\"message\":\"config.ini could not be written (Windows error 5)\"}");
+}
+
 // A message with a quote and a newline goes through the writer's escaping: a payload is one JSON document, and the
 // frame stays one data field.
 TEST(WebUiEvents, ADiagnosticIsEscaped) {
@@ -438,6 +453,26 @@ TEST(WebUiEvents, TheAdapterReadsTheCapturedComboFromItsOwnMember) {
     EXPECT_EQ(event.combo, "");
     ASSERT_TRUE(DescribeRuntimeEvent(event, frame));
     EXPECT_EQ(frame.data, "{\"combo\":\"\"}");
+}
+
+// COMMAND_COMPLETED carries its request id in the event header and its outcome in `status`, not in a union member.
+TEST(WebUiEvents, TheAdapterReadsACommandsRequestAndStatus) {
+    ce_event_t raw{};
+    raw.type = CE_EVENT_COMMAND_COMPLETED;
+    raw.request = 7;
+    raw.status = CE_E_IO;
+    raw.message = "config.ini could not be written (Windows error 5)";
+    RuntimeEvent event;
+    ASSERT_TRUE(FromRuntimeEvent(raw, event));
+    EXPECT_EQ(event.kind, RuntimeEventKind::CommandCompleted);
+    EXPECT_EQ(event.request, 7u);
+    EXPECT_FALSE(event.ok);
+    EXPECT_EQ(event.message, "config.ini could not be written (Windows error 5)");
+    raw.status = CE_OK;
+    raw.message = nullptr;
+    ASSERT_TRUE(FromRuntimeEvent(raw, event));
+    EXPECT_TRUE(event.ok);
+    EXPECT_EQ(event.message, "");
 }
 
 // The false answer of webui_events.h: an event no page acts on is refused and `out` is left as the caller handed it

@@ -28,6 +28,10 @@
 //      `count` is how many files one capture wrote; a page that shows one name shows the first.
 //  `hotkey` - a capture ended: {"combo":"CTRL+SHIFT+F10"}. The empty string is a capture that was canceled or timed
 //      out: the combo the runtime sends is its config text, never a browser key name.
+//  `command` - a command the runtime admitted has finished: {"request":N,"ok":true|false,"message":"<why not>"}.
+//      `request` is the id the admitting route answered (a settings apply answers {"revision":..,"request":N}), so a
+//      page waits for the one it started: a settings commit is written on the engine thread after the route has
+//      already answered, and only this event says whether config.ini took it.
 //  `settings` - the settings revision changed: {"revision":N}, the revision the snapshot document carries.
 //  `agent` - the desktop-user agent's state. No publisher yet: AgentHost (frontend/agent/agent_host.h) exposes
 //      `running()` and the error of a refused Start, not a state a page could show, and no route asks the seam. The
@@ -52,6 +56,7 @@ inline constexpr char kRecording[] = "recording";
 inline constexpr char kReplay[] = "replay";
 inline constexpr char kScreenshot[] = "screenshot";
 inline constexpr char kHotkey[] = "hotkey";
+inline constexpr char kCommand[] = "command";
 inline constexpr char kAgent[] = "agent";
 }  // namespace event_names
 
@@ -64,6 +69,7 @@ enum class RuntimeEventKind {
     ReplaySaved,         // CE_EVENT_REPLAY_SAVED
     Screenshot,          // CE_EVENT_SCREENSHOT
     HotkeyCaptured,      // CE_EVENT_HOTKEY_CAPTURED
+    CommandCompleted,    // CE_EVENT_COMMAND_COMPLETED
 };
 
 // One runtime event as the page sees it: plain data, so this layer never includes an ABI type (invariant 2) and a
@@ -79,6 +85,7 @@ struct RuntimeEvent {
     std::string file;         // leaf name, never a folder
     std::string message;      // the runtime's diagnostic, empty when it had none
     std::string combo;        // HotkeyCaptured: the config text of the captured chord, "" = canceled
+    uint64_t request = 0;     // CommandCompleted: the request id the admitting call answered
 };
 
 // The event `event` publishes, as the document webui_events.h documents above. False for a kind this build does not

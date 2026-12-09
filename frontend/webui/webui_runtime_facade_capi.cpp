@@ -482,8 +482,16 @@ bool FromRuntimeEvent(const ce_event_t& event, RuntimeEvent& out) {
             translated.kind = RuntimeEventKind::HotkeyCaptured;
             translated.combo = Text(event.data.hotkey_captured.combo);
             break;
+        case CE_EVENT_COMMAND_COMPLETED:
+            // The answer to a request a page may be waiting for: a settings commit's write happens on the engine thread
+            // after the apply route answered, so this is where a refused write reaches the page.
+            translated.kind = RuntimeEventKind::CommandCompleted;
+            translated.ok = event.status == CE_OK;
+            translated.request = event.request;
+            translated.message = Text(event.message);
+            break;
         default:
-            // Everything else is the tray's own business: a helper state, a command answer, a runtime transition. The
+            // Everything else is the tray's own business: a helper state, a runtime transition. The
             // page reads those from the status document.
             return false;
     }

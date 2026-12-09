@@ -275,6 +275,13 @@ public:
         result.outcome = SettingsApplyOutcome::Applied;
         result.revision = revision_;
         result.request = ++request_;
+        // The engine's answer, as the app's loop hands it over: the page waits for it before it calls the apply saved
+        // (js/command_wait.js). Queued directly, because this member already holds the lock QueueRuntimeEvent takes.
+        RuntimeEvent done;
+        done.kind = RuntimeEventKind::CommandCompleted;
+        done.ok = true;
+        done.request = result.request;
+        events_.push_back(std::move(done));
         return result;
     }
     // The pixels the Overlay page paints, as a fixed 64 x 36 canvas whose colour names the sample: the browser test

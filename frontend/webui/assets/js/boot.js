@@ -588,6 +588,10 @@
         // The chord the runtime captured goes to the row that armed the capture (js/hotkey_capture.js), which writes it
         // into that row's draft and disarms it; the shell also remembers it (ce.shell.hotkey()). "" is a capture that
         // was canceled or timed out. Without this hand-over a capture never ended on the page.
+        // A finished command: a settings apply waits for its own request's answer (js/command_wait.js).
+        ce.api.on('command', function (payload) {
+            if (ce.commands) ce.commands.finish(payload);
+        });
         ce.api.on('hotkey', function (payload) {
             lastHotkey = payload && typeof payload.combo === 'string' ? payload.combo : '';
             if (ce.hotkeyCapture && typeof ce.hotkeyCapture.event === 'function') ce.hotkeyCapture.event(payload);

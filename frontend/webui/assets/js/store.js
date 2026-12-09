@@ -23,6 +23,9 @@
     // The schema flag a value must never be exported or logged with; spelled as config_schema.cpp emits it.
     const SECRET_FLAG = 'secret';
     const PREVIEW_MS = 200;
+    // How long an apply waits for the runtime's `command` answer before it reads the revision itself (js/command_wait.js).
+    const COMMIT_ANSWER_MS = 15000;
+    const UNCONFIRMED = 'Capture Engine did not confirm that it saved the settings. Your changes are still on this page.';
     const ROUTES = {
         layout: 'layout/settings_layout.json',
         schema: 'api/v1/settings/schema',
@@ -418,6 +421,17 @@
         });
     }
 
+    // Whether an admitted apply reached config.ini: the `command` answer for its request, or - when no answer came, a
+    // stream that is down - the revision the snapshot reports now, which only moves when a commit was published.
+    async function committed(data, base) {
+        const request = data && typeof data.request === 'number' ? data.request : 0;
+        if (!request || !ce.commands) return { ok: true };
+        const answer = await ce.commands.wait(request, COMMIT_ANSWER_MS);
+        if (answer) return answer;
+        const read = await refreshSnapshot();
+        return read && revision > base ? { ok: true } : { ok: false, message: UNCONFIRMED };
+    }
+
     async function refreshSnapshot() {
         const result = await ce.api.send('GET', ROUTES.snapshot);
         if (result.ok && result.data) {
@@ -442,7 +456,14 @@
             body.values[key] = text;
         });
         const result = await ce.api.send('POST', ROUTES.apply, body);
+        // The route answers once the change is admitted; config.ini is written afterwards on the engine thread, so the
+        // draft stays until the runtime says the write worked. A refused write keeps every edit on the page.
+        const written = result.ok ? await committed(result.data, body.base_revision) : null;
         applying = false;
+        if (written && !written.ok) {
+            notify('apply');
+            return { ok: false, unsaved: true, message: written.message || UNCONFIRMED, status: result.status };
+        }
         if (result.ok) {
             edited.clear();
             dropped.clear();

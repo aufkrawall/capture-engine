@@ -18,7 +18,7 @@
 (function (ce) {
     'use strict';
 
-    const EVENT_NAMES = ['status', 'toast', 'settings', 'agent', 'recording', 'replay', 'screenshot', 'hotkey'];
+    const EVENT_NAMES = ['status', 'toast', 'settings', 'agent', 'recording', 'replay', 'screenshot', 'hotkey', 'command'];
     const CONNECTION_STATES = ['connecting', 'live', 'reconnecting', 'closed'];
     const WORKER_PATH = 'js/sse_worker.js';
     const WORKER_NAME = 'ce-webui-events';

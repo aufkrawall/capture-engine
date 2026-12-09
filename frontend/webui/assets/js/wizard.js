@@ -14,9 +14,9 @@
 // Whether it shows is one fact, and it lives in the settings: [UI] first_run_done. Done and Skip both write it through
 // the editor's own draft and apply (ce.store.set + ce.store.apply: no new write surface), and both close the wizard
 // even when that write failed, with a toast naming what failed and with the marker taken back out of the draft, because
-// a refused write saved nothing. A person who closes the window instead writes nothing, which is exactly why the wizard
-// asks again on the next start. It also does not ask while the store could not read the settings at all: there the
-// marker is unknown rather than absent (see shouldShow).
+// a refused write saved nothing. Escape counts as Skip: whoever dismissed the window has seen it, and asking again on
+// every start is what made the wizard a nuisance. It also does not ask while the store could not read the settings at
+// all: there the marker is unknown rather than absent (see shouldShow).
 //
 // Every string that reaches the DOM goes through textContent (js/dom.js), so a path or a runtime sentence can never
 // become markup.
@@ -437,8 +437,12 @@
             host.appendChild(body);
         });
         document.body.appendChild(node);
-        // The dialog element owns Escape, so an Escape ends here too - and it ends with nothing written, which is what
-        // makes the next start ask again. `destroy` removes its own listener before it closes the element.
+        // Escape is a dismissal like Skip: the marker is written and the wizard does not come back. `destroy` removes
+        // its own listener before it closes the element.
+        node.addEventListener('cancel', function (event) {
+            event.preventDefault();
+            complete();
+        });
         node.addEventListener('close', destroy);
         showStep(0, false);
         loadSetup();

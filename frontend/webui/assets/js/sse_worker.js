@@ -25,7 +25,7 @@
 (function () {
     'use strict';
 
-    const EVENT_NAMES = ['status', 'toast', 'settings', 'agent', 'recording', 'replay', 'screenshot', 'hotkey'];
+    const EVENT_NAMES = ['status', 'toast', 'settings', 'agent', 'recording', 'replay', 'screenshot', 'hotkey', 'command'];
     const CHANNEL_NAME = 'ce-webui-events';
     const STATES = ['connecting', 'live', 'reconnecting', 'closed'];
     const CLOSED_READY_STATE = 2;  // EventSource.CLOSED; CONNECTING is 0 and means the browser is retrying

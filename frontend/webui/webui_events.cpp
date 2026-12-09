@@ -78,6 +78,15 @@ bool DescribeRuntimeEvent(const RuntimeEvent& event, SseEvent& out) {
             writer.Key("combo");
             writer.String(event.combo);
             break;
+        case RuntimeEventKind::CommandCompleted:
+            out.name = event_names::kCommand;
+            writer.Key("request");
+            writer.Unsigned(event.request);
+            writer.Key("ok");
+            writer.Bool(event.ok);
+            writer.Key("message");
+            writer.String(event.message);
+            break;
     }
     writer.EndObject();
     if (!writer.complete())
