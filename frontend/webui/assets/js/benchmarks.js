@@ -354,9 +354,31 @@
     let state = null;
     let hoverSeconds = null;
 
+    // What an empty folder says: how a report gets there, with the hotkey as the settings bind it, and - for a folder
+    // that does not exist yet - that the first report creates it, so a missing folder is not mistaken for an error.
+    function emptyState() {
+        const text = dom.el('p', { class: 'empty-state__text' });
+        const root = dom.el('div', { class: 'empty-state benchmarks__empty' }, [
+            dom.el('span', { class: 'empty-state__icon' }, [ce.icons.create('benchmarks')]),
+            dom.el('h3', { class: 'empty-state__title', text: 'No benchmark reports yet' }),
+            text,
+            dom.el('a', { class: 'button button--quiet', attrs: { href: '#settings/hotkeys' }, text: 'Hotkey settings' })
+        ]);
+        function update(folder, missing) {
+            const key = ce.chrome && typeof ce.chrome.hotkeyText === 'function'
+                ? ce.chrome.hotkeyText('Hotkeys.benchmark') : '';
+            const where = folder === '' ? 'your benchmarks folder' : folder;
+            let words = (key !== '' ? 'Press ' + key : 'Press the benchmark hotkey') + ' in a game to run a benchmark. '
+                + 'Its report appears in ' + where + '.';
+            if (missing) words += ' That folder does not exist yet: Capture Engine creates it with the first report.';
+            dom.set(text, words);
+        }
+        return { root: root, update: update };
+    }
+
     function mount(host) {
         const shell = { mode: 'pres', selected: [], reports: [], available: true, message: '', folder: '', truncated: false,
-            loading: false };
+            missing: false, loading: false };
         state = shell;
 
         const statusLine = dom.el('p', { class: 'benchmarks__status' });
@@ -371,13 +393,14 @@
             ])]),
             tableBody
         ]);
+        const emptyBox = emptyState();
         const refreshButton = dom.el('button', { class: 'button button--quiet', attrs: { type: 'button' }, text: 'Refresh' });
         const listCard = dom.el('article', { class: 'card' }, [
             dom.el('header', { class: 'card__head' }, [
                 dom.el('h2', { class: 'card__title', text: 'Benchmark reports' }),
                 dom.el('div', { class: 'card__actions' }, [refreshButton])
             ]),
-            dom.el('div', { class: 'card__body' }, [statusLine, table])
+            dom.el('div', { class: 'card__body' }, [statusLine, emptyBox.root, table])
         ]);
 
         const modeButtons = {};
@@ -525,15 +548,17 @@
                     text: shell.message || 'Your benchmark reports cannot be listed here.' })]);
             } else if (shell.loading) {
                 dom.append(statusLine, [dom.el('span', { text: 'Reading your benchmarks folder...' })]);
-            } else {
+            } else if (shell.reports.length > 0) {
                 const where = shell.folder === '' ? 'your benchmarks folder' : shell.folder;
-                let text = shell.reports.length === 0
-                    ? 'No benchmark reports yet. Press the benchmark hotkey in a game and its report appears in ' + where + '.'
-                    : shell.reports.length + (shell.reports.length === 1 ? ' report' : ' reports') + ' in ' + where
-                        + '. Choose two to four to compare them.';
+                let text = shell.reports.length + (shell.reports.length === 1 ? ' report' : ' reports') + ' in ' + where
+                    + '. Choose two to four to compare them.';
                 if (shell.truncated) text += ' Only the first reports of the folder are listed here.';
                 dom.append(statusLine, [dom.el('span', { text: text })]);
             }
+            const empty = shell.available && !shell.loading && shell.reports.length === 0;
+            if (empty) emptyBox.update(shell.folder, shell.missing);
+            dom.show(emptyBox.root, empty);
+            dom.show(statusLine, !empty);
             dom.show(table, shell.reports.length > 0);
             refreshButton.disabled = shell.loading;
             renderRows();
@@ -599,6 +624,7 @@
                 shell.available = data.available !== false;
                 shell.folder = typeof data.folder === 'string' ? data.folder : '';
                 shell.truncated = data.truncated === true;
+                shell.missing = data.missing === true;
                 shell.message = typeof data.message === 'string' ? data.message : '';
                 const previous = new Map(shell.reports.map(function (run) {
                     return [run.name, run];

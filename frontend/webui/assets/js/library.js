@@ -135,7 +135,9 @@
     }
 
     function thumbnailUrl(item) {
-        const version = number(item, 'capturedMs');
+        // The file's own write time when the listing has it, so the agent's freshness check agrees with the file.
+        const written = number(item, 'modifiedMs');
+        const version = written !== null ? written : number(item, 'capturedMs');
         return THUMBNAIL_ROUTE + encodeURIComponent(pick(item, 'path')) + '&width=' + THUMB_WIDTH + '&height=' +
             THUMB_HEIGHT + '&mtime=' + (version === null ? 0 : version) + (version === null ? '' : '&v=' + version);
     }
@@ -214,7 +216,7 @@
             return { filter: filter, button: button };
         });
         const count = dom.el('p', { class: 'library__count' });
-        const grid = dom.el('div', { class: 'library__grid' });
+        const grid = dom.el('div', { class: 'library__days' });
         const empty = dom.el('p', { class: 'empty' });
         const refresh = dom.el('button', {
             class: 'button button--quiet',
@@ -256,7 +258,7 @@
             picture.remove();
         });
         thumb.appendChild(picture);
-        const facts = [stamp(number(item, 'capturedMs')), fmt.bytes(number(item, 'size'))];
+        const facts = [stamp(ce.libraryDays.timeOf(item)), fmt.bytes(number(item, 'size'))];
         const meta = dom.el('p', { class: 'library__meta' }, [
             dom.el('span', {
                 text: facts.filter(function (fact) {
@@ -562,7 +564,9 @@
             dialog.kind.textContent = kindWord(item);
             addFacts([
                 factRow('Name', pick(item, 'name')),
-                factRow('Captured', stamp(number(item, 'capturedMs'))),
+                number(item, 'capturedMs') !== null || number(item, 'modifiedMs') === null
+                    ? factRow('Captured', stamp(number(item, 'capturedMs')))
+                    : factRow('Last changed', stamp(number(item, 'modifiedMs'))),
                 factRow('Size', fmt.bytes(number(item, 'size'))),
                 factRow('Folder', kindWord(item) + ' in ' + pick(item, 'folder'))
             ]);
@@ -646,8 +650,16 @@
             grid.count.textContent = shown.length + (shown.length === 1 ? ' file' : ' files') +
                 (truncated ? ' - the folders hold more than this page lists' : '');
             if (shown.length > 0) {
-                shown.forEach(function (item) {
-                    grid.grid.appendChild(buildTile(item, open));
+                // One section per calendar day, newest first: the heading is what a person scans for ("yesterday's
+                // clip"), and a file without any time is listed last under its own heading.
+                ce.libraryDays.group(shown).forEach(function (day) {
+                    const tiles = dom.el('div', { class: 'library__grid' }, day.items.map(function (item) {
+                        return buildTile(item, open);
+                    }));
+                    grid.grid.appendChild(dom.el('section', { class: 'library__day', attrs: { 'data-day': day.key } }, [
+                        dom.el('h3', { class: 'library__day-title', text: day.label }),
+                        tiles
+                    ]));
                 });
                 return;
             }

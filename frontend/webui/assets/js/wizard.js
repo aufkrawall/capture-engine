@@ -121,8 +121,9 @@
         return written === '' ? 'Not set' : written;
     }
 
-    function stepHead(title, intro) {
+    function stepHead(title, intro, icon) {
         return dom.el('div', { class: 'wizard__words' }, [
+            dom.el('span', { class: 'wizard__glyph' }, [ce.icons.create(icon)]),
             dom.el('h3', { class: 'wizard__title', text: title }),
             dom.el('p', { class: 'wizard__intro', text: intro })
         ]);
@@ -134,7 +135,7 @@
         return [
             stepHead('Where your recordings go',
                 'Recordings are written to this folder. Choose one with Browse, type its full path, or leave the ' +
-                'field empty to keep recordings next to Capture Engine.'),
+                'field empty to keep recordings next to Capture Engine.', 'folder'),
             binding.nodeFor(OUTPUT_KEY)
         ];
     }
@@ -144,7 +145,7 @@
         return [
             stepHead('Which encoder records your video',
                 'Automatic uses the encoder your graphics card handles best, so you never have to know which ' +
-                'encoders it has.'),
+                'encoders it has.', 'film'),
             binding.nodeFor(ENCODER_KEY)
         ];
     }
@@ -172,7 +173,8 @@
         });
         const body = [
             stepHead('The keys you can press',
-                'These work while Capture Engine runs. Each one can be changed later on the Hotkeys and startup page.')
+                'These work while Capture Engine runs. Each one can be changed later on the Hotkeys and startup page.',
+                'keyboard')
         ];
         if (shown === 0) {
             body.push(dom.el('p', { class: 'empty', text: 'The configured hotkeys could not be read.' }));
@@ -219,7 +221,7 @@
         return [
             stepHead('Two optional extras',
                 'Neither is needed to record, and neither can be set up from this page: both are handled from the ' +
-                'Capture Engine tray menu.'),
+                'Capture Engine tray menu.', 'shield'),
             list,
             status,
             dom.el('p', { class: 'wizard__note', text: 'Everything else is in Capture Engine\'s settings file.' }),
@@ -227,11 +229,12 @@
         ];
     }
 
+    // Each step's short name is what the rail lists; the step's own heading says the rest.
     const STEPS = [
-        { id: 'output', build: buildOutputStep },
-        { id: 'encoder', build: buildEncoderStep },
-        { id: 'hotkeys', build: buildHotkeysStep },
-        { id: 'setup', build: buildSetupStep }
+        { id: 'output', label: 'Recordings folder', build: buildOutputStep },
+        { id: 'encoder', label: 'Encoder', build: buildEncoderStep },
+        { id: 'hotkeys', label: 'Hotkeys', build: buildHotkeysStep },
+        { id: 'setup', label: 'Optional extras', build: buildSetupStep }
     ];
 
     // Steps -------------------------------------------------------------------------------------------------
@@ -244,6 +247,16 @@
             body.hidden = position !== next;
         });
         state.counter.textContent = 'Step ' + (next + 1) + ' of ' + STEPS.length;
+        // The rail: steps before this one are done (a check in place of the number), this one is current.
+        state.progress.forEach(function (item, position) {
+            const done = position < next;
+            item.button.dataset.state = done ? 'done' : position === next ? 'current' : 'todo';
+            if (position === next) item.button.setAttribute('aria-current', 'step');
+            else item.button.removeAttribute('aria-current');
+            dom.clear(item.bubble);
+            if (done) item.bubble.appendChild(ce.icons.create('check'));
+            else item.bubble.textContent = String(position + 1);
+        });
         state.back.hidden = next === 0;
         state.next.hidden = next === STEPS.length - 1;
         state.done.hidden = next !== STEPS.length - 1;
@@ -389,19 +402,49 @@
         done.addEventListener('click', complete);
         skip.addEventListener('click', complete);
 
-        const node = dom.el('dialog', { class: 'wizard', attrs: { 'aria-label': 'Set up Capture Engine' } }, [
-            dom.el('header', { class: 'wizard__head' }, [
-                dom.el('p', { class: 'wizard__brand', text: 'Capture Engine' }),
-                counter
+        // The rail names every step and lets a person go straight to one: nothing in a step depends on another, so
+        // there is no order to enforce beyond the one Next suggests.
+        const progress = STEPS.map(function (step, position) {
+            const bubble = dom.el('span', { class: 'wizard__bubble', attrs: { 'aria-hidden': 'true' } });
+            const button = dom.el('button', {
+                class: 'wizard__progress-step',
+                attrs: { type: 'button', 'data-step': step.id }
+            }, [bubble, dom.el('span', { class: 'wizard__progress-label', text: step.label })]);
+            button.addEventListener('click', function () {
+                if (state) showStep(position, true);
+            });
+            return { button: button, bubble: bubble };
+        });
+        const rail = dom.el('aside', { class: 'wizard__rail' }, [
+            dom.el('div', { class: 'wizard__brand' }, [
+                dom.el('span', { class: 'brand__mark', attrs: { 'aria-hidden': 'true' } }, [
+                    dom.el('span', { class: 'brand__lens' })
+                ]),
+                dom.el('span', { class: 'wizard__brand-words' }, [
+                    dom.el('span', { class: 'wizard__brand-name', text: 'Capture Engine' }),
+                    dom.el('span', { class: 'wizard__brand-sub', text: 'First-time setup' })
+                ])
             ]),
-            dom.el('div', { class: 'wizard__steps' }),
-            dom.el('footer', { class: 'wizard__foot' }, [
-                dom.el('div', { class: 'wizard__foot-start' }, [skip]),
-                dom.el('div', { class: 'wizard__actions' }, [back, next, done])
+            dom.el('ol', { class: 'wizard__progress', attrs: { 'aria-label': 'Setup steps' } },
+                progress.map(function (item) {
+                    return dom.el('li', {}, [item.button]);
+                })),
+            dom.el('p', { class: 'wizard__rail-note', text: 'Everything here can be changed later in Settings.' })
+        ]);
+        const node = dom.el('dialog', { class: 'wizard', attrs: { 'aria-label': 'Set up Capture Engine' } }, [
+            rail,
+            dom.el('div', { class: 'wizard__main' }, [
+                dom.el('header', { class: 'wizard__head' }, [counter]),
+                dom.el('div', { class: 'wizard__steps' }),
+                dom.el('footer', { class: 'wizard__foot' }, [
+                    dom.el('div', { class: 'wizard__foot-start' }, [skip]),
+                    dom.el('div', { class: 'wizard__actions' }, [back, next, done])
+                ])
             ])
         ]);
         state = {
             counter: counter,
+            progress: progress,
             bodies: [],
             step: 0,
             setup: null,

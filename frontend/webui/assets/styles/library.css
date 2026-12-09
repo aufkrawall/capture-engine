@@ -47,6 +47,28 @@
 
 /* The grid keeps its columns as wide as a tile wants and fills the row, so a wide window shows more media rather than
    larger pictures. */
+.library__days {
+    display: grid;
+    gap: var(--space-6);
+}
+
+.library__day {
+    display: grid;
+    gap: var(--space-3);
+}
+
+.library__day-title {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    padding: var(--space-1) 0;
+    background: var(--card);
+    color: var(--text-muted);
+    font-size: var(--text-meta);
+    font-weight: var(--weight-semibold);
+    letter-spacing: 0.02em;
+}
+
 .library__grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));

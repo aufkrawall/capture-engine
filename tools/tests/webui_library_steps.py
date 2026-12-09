@@ -20,8 +20,10 @@ try:  # the self-test runner imports these modules as `tools.tests.<name>`
 except ModuleNotFoundError:  # a direct run puts this file's own directory on sys.path instead
     from webui_cdp import STEP_TIMEOUT_S, wait_until  # type: ignore[no-redef]
 
-# The tile of one index, and the dialog's own buttons: a press inside the lightbox must not match a tile's label.
-LIBRARY_TILE_JS = "(index => document.querySelectorAll('.library__tile')[index])"
+# The tile of one name (the prefix a tile shows): the grid is grouped by day, newest first, so a position says nothing
+# about which file it holds.
+LIBRARY_TILE_JS = ("(name => [...document.querySelectorAll('.library__tile')]"
+                   ".find(tile => tile.querySelector('.library__name').textContent === name))")
 
 
 class LibraryPageSteps:
@@ -49,12 +51,10 @@ class LibraryPageSteps:
             + "); if (!b) return false; b.click(); return true; })()")
         self.assertTrue(clicked, "the lightbox offers a " + repr(text) + " button")
 
-    def library_open(self, index: int) -> None:
+    def library_open(self, name: str) -> None:
         # The dialog names the file it shows, so opening the second item waits for that one rather than for "a dialog is
         # open" - which the previous item can satisfy.
-        name = self.page.evaluate(LIBRARY_TILE_JS + "(" + str(index)
-                                  + ").querySelector('.library__name').textContent")
-        self.page.evaluate(LIBRARY_TILE_JS + "(" + str(index) + ").click()")
+        self.page.evaluate(LIBRARY_TILE_JS + "(" + json.dumps(name) + ").click()")
         self.page.wait_for("document.querySelector('.library__dialog')?.open === true", "the lightbox")
         # The tile shows the name's prefix and the dialog carries the file's own name, so the prefix is what joins them.
         self.page.wait_for(
@@ -94,6 +94,15 @@ class LibraryPageSteps:
                 + tile.querySelector('.library__meta').textContent + '|'
                 + tile.querySelector('.badge').textContent;
         }))()""")
+        # Newest first: the screenshot (11:22) before the replay and the recording (10:10, a millisecond apart), each
+        # tile inside one day's section with its heading - the three captures are of one day.
+        self.assertEqual([tile.split("|")[0] for tile in tiles], ["screenshot", "Scripted_replay", "capture"], tiles)
+        days = self.page.evaluate("""(() => [...document.querySelectorAll('.library__day')].map(day =>
+            day.querySelector('.library__day-title').textContent + '|' + day.querySelectorAll('.library__tile').length))()""")
+        self.assertEqual(len(days), 1, days)
+        # The heading is in the page's language whatever the browser's is: a German Windows once put "Montag" here.
+        self.assertRegex(days[0], r"^(Today|Yesterday|[A-Z][a-z]+day|[A-Z][a-z]{2},? \d{1,2} [A-Z][a-z]+( \d{4})?)\|3$")
+        tiles = [tiles[2], tiles[1], tiles[0]]  # the assertions below read recording, replay, screenshot
         # The name the runtime wrote is `<prefix>_<seed>`, so a tile names the prefix and the facts carry the rest.
         self.assertTrue(tiles[0].startswith("capture|"), tiles[0])
         self.assertIn("4.1 kB", tiles[0], "the recording's own size")
@@ -110,7 +119,7 @@ class LibraryPageSteps:
 
         # The filter row narrows the grid to one kind at a time.
         for label, expected, name in (("Recordings", 1, "capture"), ("Replays", 1, "Scripted_replay"),
-                                      ("Screenshots", 1, "screenshot"), ("All", 3, "capture")):
+                                      ("Screenshots", 1, "screenshot"), ("All", 3, "screenshot")):
             self.page.evaluate("""(() => { const b = [...document.querySelectorAll('.library__filter')]
                 .find(x => x.textContent === LABEL); if (b) b.click(); })()""".replace("LABEL", json.dumps(label)))
             self.page.wait_for("document.querySelectorAll('.library__tile').length === " + str(expected),
@@ -121,7 +130,7 @@ class LibraryPageSteps:
                             label)
 
         # The screenshot: its own bytes at their own size, and the HDR variant of the same capture beside it.
-        self.library_open(2)
+        self.library_open("screenshot")
         self.page.wait_for("document.querySelector('.library__picture')?.naturalWidth === 2", "the picture")
         facts = self.page.evaluate("document.querySelector('.library__facts').textContent")
         self.assertIn("screenshot_20261207T112233456Z_p4242_s0.png", facts, "the file's own name")
@@ -136,7 +145,7 @@ class LibraryPageSteps:
         # Matroska natively, a browser that does not falls back to the segments, and one that can do neither must say so
         # instead of drawing a dead window. The page puts its decision on the stage, and each answer is checked for what
         # the page promised for it.
-        self.library_open(0)
+        self.library_open("capture")
         self.page.wait_for("document.querySelector('.library__stage')?.dataset.mode", "the player's decision")
         mode = self.page.evaluate("document.querySelector('.library__stage').dataset.mode")
         self.assertIn(mode, ("native", "mse", "none"), mode)
@@ -242,7 +251,7 @@ class LibraryPageSteps:
         # buffered seek without walk restart -> track switch to CPU mix (-2) and track 2 (1) preserving playhead.
         self.page.evaluate("location.hash = '#library'")
         self.page.wait_for("document.querySelectorAll('.library__tile').length === 3", "the three media files")
-        self.library_open(1)
+        self.library_open("Scripted_replay")
         self.page.wait_for("document.querySelector('.library__facts').textContent.indexOf('160x96') >= 0",
                            "the real probe resolution")
         self.page.wait_for("document.querySelectorAll('.library__track-select option').length === 4",

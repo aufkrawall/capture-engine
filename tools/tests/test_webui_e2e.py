@@ -50,7 +50,7 @@ addEventListener('unhandledrejection', e => window.__ceErrors.push(String(e.reas
 PAGE_SELECTORS = {
     "home": ".stat",
     "games": ".games__list",
-    "library": ".library__grid",
+    "library": ".library__days",
     "benchmarks": ".benchmarks__table",
 }
 BUTTON_JS = "(text => [...document.querySelectorAll('button')].find(b => b.textContent === text))"
@@ -531,6 +531,14 @@ class WebUiInTheBrowser(LibraryPageSteps, SettingsPageSteps, unittest.TestCase):
                 return select ? select.value + '|' + select.options[0].textContent : 'none';
             })()"""),
             "auto|Automatic", "Automatic is the encoder the wizard preselects, in the layout's own words")
+        # The rail lists the four steps: the folder step is done, the encoder step is the current one, and a rail
+        # step is a way back to it.
+        rail = self.page.evaluate("""[...document.querySelectorAll('.wizard__progress-step')].map(
+            b => b.dataset.step + ':' + b.dataset.state + ':' + (b.getAttribute('aria-current') || ''))""")
+        self.assertEqual(rail, ["output:done:", "encoder:current:step", "hotkeys:todo:", "setup:todo:"])
+        self.page.evaluate("document.querySelector('.wizard__progress-step[data-step=\"output\"]').click()")
+        self.assertEqual(self.page.evaluate("document.querySelector('.wizard__step').textContent"), "Step 1 of 4")
+        self.wizard_click("Next")
 
         self.wizard_click("Next")
         keys = self.page.evaluate("""(() => [...document.querySelectorAll('.wizard__key')].map(

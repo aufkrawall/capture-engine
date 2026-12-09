@@ -1,0 +1,401 @@
+/* SPDX-License-Identifier: MIT
+   Copyright (c) 2026 aufkrawall
+*/
+
+/* The first-run wizard (js/wizard.js): a modal <dialog> over the whole shell, so the focus trap, the inert page behind
+   it and Escape come from the platform rather than from this file.
+
+   Two panes: a rail with the brand and the four steps - done, current, still to come - and the step itself, with its
+   own scroll, above a footer that never moves. Below 680px the rail folds into a strip of four bars over the step, so
+   a narrow window still shows how far the setup is. Every colour, space and radius is a token from tokens.css. */
+
+.wizard {
+    width: min(820px, calc(100vw - 2 * var(--space-6)));
+    max-width: none;
+    padding: 0;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-xl);
+    background: var(--card);
+    color: var(--text);
+    box-shadow: var(--shadow-pop);
+}
+
+.wizard[open] {
+    display: grid;
+    grid-template-columns: 240px minmax(0, 1fr);
+}
+
+.wizard::backdrop {
+    background: var(--scrim);
+    backdrop-filter: blur(4px);
+}
+
+/* The rail ------------------------------------------------------------------------------------------------------ */
+
+.wizard__rail {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-8);
+    padding: var(--space-6) var(--space-5);
+    border-right: 1px solid var(--border);
+    background: linear-gradient(180deg, var(--accent-soft), transparent 70%), var(--elevated);
+}
+
+.wizard__brand {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+}
+
+.wizard__brand-words {
+    display: grid;
+    gap: 2px;
+}
+
+.wizard__brand-name {
+    font-family: var(--font-display);
+    font-size: var(--text-body-large);
+    font-weight: var(--weight-semibold);
+}
+
+.wizard__brand-sub {
+    color: var(--text-muted);
+    font-size: var(--text-meta);
+}
+
+.wizard__progress {
+    display: grid;
+    gap: var(--space-1);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+/* One step of the rail: a numbered bubble and its name. A finished step shows a check instead of its number, the
+   current one is filled with the accent, and the state is also in aria-current and the words, never in colour alone. */
+
+.wizard__progress-step {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    width: 100%;
+    padding: var(--space-2);
+    border: 0;
+    border-radius: var(--radius-md);
+    background: transparent;
+    color: var(--text-muted);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+    transition: background var(--motion-fast), color var(--motion-fast);
+}
+
+.wizard__progress-step:hover {
+    background: var(--accent-soft);
+    color: var(--text);
+}
+
+.wizard__progress-step[aria-current="step"] {
+    background: var(--accent-soft);
+    color: var(--text);
+    font-weight: var(--weight-medium);
+}
+
+.wizard__bubble {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    border: 1.5px solid var(--border-strong);
+    border-radius: 50%;
+    font-size: var(--text-meta);
+    font-variant-numeric: tabular-nums;
+}
+
+.wizard__progress-step[aria-current="step"] .wizard__bubble {
+    border-color: var(--accent-fill);
+    background: var(--accent-fill);
+    color: var(--accent-contrast);
+}
+
+.wizard__progress-step[data-state="done"] .wizard__bubble {
+    border-color: var(--status-green);
+    color: var(--status-green);
+}
+
+.wizard__bubble .icon {
+    width: 14px;
+    height: 14px;
+}
+
+.wizard__rail-note {
+    margin-top: auto;
+    color: var(--text-faint);
+    font-size: var(--text-meta);
+}
+
+/* The step ------------------------------------------------------------------------------------------------------ */
+
+.wizard__main {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    min-width: 0;
+    min-height: min(520px, calc(100vh - 2 * var(--space-10)));
+    max-height: calc(100vh - 2 * var(--space-10));
+}
+
+.wizard__head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding: var(--space-6) var(--space-8) 0;
+}
+
+.wizard__step {
+    color: var(--accent-text);
+    font-size: var(--text-meta);
+    font-weight: var(--weight-semibold);
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    font-variant-numeric: tabular-nums;
+}
+
+/* The steps scroll, the words above and the buttons below do not: a long list of hotkeys must never push Done out of
+   the window. The scroll container keeps the focus ring of the step it holds. */
+
+.wizard__steps {
+    padding: var(--space-4) var(--space-8) var(--space-6);
+    overflow: auto;
+}
+
+.wizard__body {
+    display: grid;
+    align-content: start;
+    gap: var(--space-5);
+}
+
+.wizard__body:focus-visible {
+    outline: none;
+}
+
+.wizard__words {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+    column-gap: var(--space-4);
+    row-gap: var(--space-2);
+}
+
+.wizard__glyph {
+    display: grid;
+    grid-row: span 2;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border-radius: var(--radius-md);
+    background: var(--accent-soft);
+    color: var(--accent-text);
+}
+
+.wizard__glyph .icon {
+    width: 22px;
+    height: 22px;
+}
+
+.wizard__title {
+    font-family: var(--font-display);
+    font-size: var(--text-h2);
+    font-weight: var(--weight-semibold);
+    line-height: var(--leading-tight);
+}
+
+.wizard__intro {
+    color: var(--text-muted);
+    font-size: var(--text-body-large);
+}
+
+/* The settings rows a step reuses (js/row_binding.js) sit in a panel of their own, so the input reads as the step's
+   one question rather than as a row lifted out of a settings card. */
+
+.wizard__body > .setting {
+    padding: var(--space-4);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--elevated);
+}
+
+/* The panel is narrower than a settings card, so the row's words sit above its control whatever the window's width,
+   and the field takes the panel's width instead of the card column's 360px. */
+
+.wizard .setting__head {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-3);
+}
+
+.wizard .setting__control {
+    justify-content: flex-start;
+}
+
+.wizard .setting__control input,
+.wizard .setting__control select {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+/* One line per hotkey: what it does on the left, the combination the settings hold on the right as key caps. */
+
+.wizard__keys {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+    gap: var(--space-2);
+}
+
+.wizard__key {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding: var(--space-2) var(--space-3);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--elevated);
+}
+
+.wizard__key-label {
+    min-width: 0;
+}
+
+.wizard__key-value {
+    padding: 2px var(--space-2);
+    border: 1px solid var(--border-strong);
+    border-bottom-width: 2px;
+    border-radius: var(--radius-sm);
+    color: var(--text);
+    font-family: var(--font-numeric);
+    font-size: var(--text-meta);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+/* The two platform extras: a mark, a title, what it is for and the state the runtime reports. The mark is a green
+   check or an amber dot, and it never stands alone - the state line beside it says the same thing in words. */
+
+.wizard__setup {
+    display: grid;
+    gap: var(--space-3);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.wizard__setup-item {
+    display: grid;
+    gap: var(--space-1);
+    padding: var(--space-4);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--elevated);
+}
+
+.wizard__setup-head {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
+}
+
+.wizard__setup-mark {
+    display: inline-flex;
+    width: 16px;
+    height: 16px;
+    align-items: center;
+    justify-content: center;
+}
+
+.wizard__setup-title {
+    font-weight: var(--weight-semibold);
+}
+
+.wizard__setup-what {
+    color: var(--text-muted);
+}
+
+.wizard__setup-state {
+    color: var(--text-muted);
+    font-size: var(--text-meta);
+}
+
+.wizard__status {
+    color: var(--status-amber);
+    font-size: var(--text-meta);
+}
+
+.wizard__note {
+    color: var(--text-muted);
+    font-size: var(--text-meta);
+}
+
+.wizard__foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding: var(--space-4) var(--space-8);
+    border-top: 1px solid var(--border);
+}
+
+.wizard__actions {
+    display: flex;
+    gap: var(--space-2);
+}
+
+/* A narrow window: the rail becomes a strip of four bars above the step, and the step names stay for a reader. */
+
+@media (max-width: 680px) {
+    .wizard[open] {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .wizard__rail {
+        gap: var(--space-3);
+        padding: var(--space-4) var(--space-5) 0;
+        border-right: 0;
+        background: transparent;
+    }
+
+    .wizard__progress {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+
+    .wizard__progress-step {
+        height: 6px;
+        padding: 0;
+        border-radius: 3px;
+        background: var(--border);
+    }
+
+    .wizard__progress-step[aria-current="step"],
+    .wizard__progress-step[data-state="done"] {
+        background: var(--accent-fill);
+    }
+
+    .wizard__bubble,
+    .wizard__progress-label,
+    .wizard__rail-note,
+    .wizard__brand-sub {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+    }
+
+    .wizard__head,
+    .wizard__steps,
+    .wizard__foot {
+        padding-inline: var(--space-5);
+    }
+}
