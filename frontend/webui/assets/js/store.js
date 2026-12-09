@@ -43,6 +43,9 @@
     let rowIndex = new Map();
     let schema = new Map();
     let schemaSpelling = new Map();
+    // Every schema entry under its bare key name ("cpu_prerender_limit"), for a profile that spells a setting without
+    // its section.
+    let bareSchema = new Map();
     let schemaLoaded = false;
     let snapshot = null;
     let effectiveIndex = new Map();
@@ -128,6 +131,12 @@
         const indexed = documents.indexSchema(document);
         schema = indexed.entries;
         schemaSpelling = indexed.spelling;
+        bareSchema = new Map();
+        schema.forEach(function (described, name) {
+            const bare = name.slice(name.lastIndexOf('.') + 1);
+            if (!bareSchema.has(bare)) bareSchema.set(bare, []);
+            bareSchema.get(bare).push(described);
+        });
         schemaLoaded = schema.size !== 0;
     }
 
@@ -150,10 +159,28 @@
 
     // The flags of a stored address. A profile address the schema cannot classify fails CLOSED: a profile name may
     // contain a dot, and a miss must never read as "safe to export" - over-excluding is recoverable, leaking is not.
+    //
+    // A profile may also spell a setting without its section ("cpu_prerender_limit=" for Graphics.cpu_prerender_limit),
+    // which the loader accepts and applies to every section that has a key by that name. Such a key carries the flags of
+    // all of them, so it is secret when any of them is, and ordinary only when the schema knows it and none is: before,
+    // every bare profile key read as secret and an export left out ordinary settings.
     function flags(address) {
         const known = entry(address);
         if (known) return known.flags;
-        return folded(address).indexOf(PROFILE_PREFIX) === 0 ? [SECRET_FLAG] : [];
+        const name = folded(address);
+        if (name.indexOf(PROFILE_PREFIX) !== 0) return [];
+        const rest = name.slice(PROFILE_PREFIX.length);
+        const dot = rest.indexOf('.');
+        const bare = dot < 0 ? '' : rest.slice(dot + 1);
+        const candidates = bare !== '' && bare.indexOf('.') < 0 ? (bareSchema.get(bare) || []) : [];
+        if (candidates.length === 0) return [SECRET_FLAG];
+        const merged = [];
+        candidates.forEach(function (described) {
+            (Array.isArray(described.flags) ? described.flags : []).forEach(function (flag) {
+                if (merged.indexOf(flag) < 0) merged.push(flag);
+            });
+        });
+        return merged;
     }
 
     // Snapshot ----------------------------------------------------------------------------------------------

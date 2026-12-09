@@ -479,6 +479,17 @@ class WebUiInTheBrowser(LibraryPageSteps, SettingsPageSteps, unittest.TestCase):
         self.page.evaluate("location.hash = '#home'")
         self.page.wait_for("Boolean(document.querySelector('.hero__title'))", "Home again")
 
+    def test_7f_a_bare_profile_key_is_classified_by_its_setting(self) -> None:
+        # A profile may spell a setting without its section ("enabled=" for Overlay.enabled), which the loader accepts.
+        # The export's secret rule used to find no schema entry for such a key and fail closed, so the Backup card
+        # listed ordinary settings (a profile's cpu_prerender_limit) as secrets and left them out of every export.
+        flags = self.page.evaluate("""[ce.store.flags('Profile.Scripted Game.enabled'),
+            ce.store.flags('Profile.Scripted Game.Overlay.enabled'),
+            ce.store.flags('Profile.Scripted Game.no_such_setting')]""")
+        self.assertEqual(flags[0], [], "a bare key carries the flags of the setting it names")
+        self.assertEqual(flags[1], [], "a qualified key is found as before")
+        self.assertEqual(flags[2], ["secret"], "a key the schema does not know still fails closed")
+
     def test_8_every_page_of_the_navigation_mounts_its_own_module(self) -> None:
         opens_before = int(self.send("opens").split()[-1])
         for page_id, selector in PAGE_SELECTORS.items():
