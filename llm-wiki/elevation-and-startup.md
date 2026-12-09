@@ -1,6 +1,6 @@
 # Elevation service and Windows startup
 
-Last source verification: 2026-10-03. Runtime verification remains in progress.
+Last source verification: 2026-12-09. Runtime verification remains in progress.
 
 ## Summary and source anchors
 
@@ -124,13 +124,20 @@ capability bit, so the client never sends it there (an unknown opcode drops the 
 the service records into and seals within `<installation>\DisplayTraces`, never a client path, and reports the outcome
 in the answer instead of the reply error. See `display-stall-trace.md`.
 
-LocalSystem creates, enables, flushes and stops the ETW session. The installing SID
+LocalSystem creates, enables, flushes and stops the ETW session. When `ControlTraceW(EVENT_TRACE_CONTROL_QUERY)`
+confirms the kernel honored `EVENT_TRACE_USE_MS_FLUSH_TIMER` with `FlushTimer` in 1..8 ms (`HasKernelMillisecondFlushTimer`
+in `common/platform/display_timing_etw.h`; observed `LogFileMode=0x18800110, FlushTimer=1` on Windows 11), `service_trace.cpp`
+(and local `DisplayTimingService`) skips spawning the redundant 8 ms user-mode `FlushTraceW` polling thread while keeping
+it as a defensive fallback. The installing SID
 gets only read rights (WMIGUID_QUERY | WMIGUID_NOTIFICATION | TRACELOG_ACCESS_REALTIME, kConsumerTraceRights) on the fixed CE session GUID; OpenTrace succeeds without them but ProcessTrace returns ACCESS_DENIED (observed 2026-10-01 with realtime-only rights; the widened mask is unverified on hardware); teardown removes
 that permission. Desktop queries remain interactive. A service trace the worker cannot consume is not retried for that service PID; the local
 backend takes over until the service restarts. Broker failure uses the local
 backend; unelevated fallback truthfully reports unreadable CPU rails and
 permission-dependent display timing.
 
+`sensor_service.cpp` starts `HardwareSensorSources` (native NVML/PDH providers and the brokered LibreHardwareMonitor
+`.NET` bridge) on demand only once an active game or screen-grab target exists, skips sampling whenever no target is
+active, and stops the sources after 15 s without an active target (`captureengine/sensors/sensor_idle_policy.h`).
 Transitions are serialized on the sensor worker. Its local bridge exits before the
 broker starts a sensor subscription. PawnIO changes renew that subscription.
 Disconnect clears telemetry. Delayed polling retains the last validated sample while

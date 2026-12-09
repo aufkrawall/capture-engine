@@ -1,5 +1,24 @@
 # llm-wiki Log
 
+### 2026-12-09 - Idle CPU and timer-wakeup reduction in elevation service and helpers
+
+- Live idle WMI perf sampling on Windows 11 showed the two dominant idle costs were the brokered LHM `.NET` sensor
+  bridge (~2.78% of 1 core, 20.7 ctx/s, 68 MB RAM, continuously polling and discarding samples with no target) and
+  `elevationservice/service_trace.cpp`'s 8 ms `FlushTraceW` thread (~0.80% of 1 core, 151 ctx/s + 73.7 ctx/s on
+  `System` `nt!EtwpLogger`), while `ControlTraceW(EVENT_TRACE_CONTROL_QUERY)` confirmed Windows 11 already honored
+  `LogFileMode=0x18800110` (`EVENT_TRACE_USE_MS_FLUSH_TIMER`) with `FlushTimer=1` ms (`BuffersWritten` ~1/s).
+- `02ea4d81`: Added `captureengine/sensors/sensor_idle_policy.h` (`IdleLifecycle`, 15 s idle retention) and reordered
+  `sensor_service.cpp` so native NVML/PDH providers and the LHM bridge start only once a target is active, never sample
+  while idle, and tear down cleanly after 15 s idle (`SensorIdlePolicyTest.*`).
+- `a143c35e`: Added `HasKernelMillisecondFlushTimer` / `SessionUsesKernelMillisecondFlush` in
+  `common/platform/display_timing_etw.h`; `elevationservice/service_trace.cpp` and `display_timing_service.cpp` now skip
+  redundant 8 ms `FlushTraceW` polling when the kernel millisecond flush timer is confirmed active, retaining 8 ms as
+  a fallback (`DisplayTimingSessionModeTest.*`).
+- `449b5aba`: `logger_service` now waits indefinitely on `LogRingReadyEvent` once attached to an idle session
+  (`LoggerServicePolicyTest.*`), and warm-started `media` helpers wait on their IPC doorbell at 50 ms instead of
+  polling every 5 ms while not recording (`MediaRoleContextTest.*`).
+- Live post-install idle re-measurement on the newly packaged service remains pending user install.
+
 ### 2026-12-09 - Web UI redesign, second part: Library day groups, deferred agent roots, wizard layout
 
 - `list_folder` records gained the write time (`name|size|F|modified`); one `FormatListEntryRecord`/
