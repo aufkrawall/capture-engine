@@ -87,7 +87,7 @@ GEOMETRY_JS = """(() => {
     return {left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height}; };
   const content = document.querySelector('.content');
   return {vw: innerWidth, vh: innerHeight, sidebar: box('.sidebar'), topbar: box('.topbar'), content: box('.content'),
-          footer: box('.footer'), page: box('.page'), contentClient: content.clientWidth};
+          connection: box('#connection'), page: box('.page'), contentClient: content.clientWidth};
 })()"""
 
 
@@ -217,11 +217,13 @@ class WebUiInTheBrowser(LibraryPageSteps, SettingsPageSteps, unittest.TestCase):
         self.page.screenshot("1_home")
         g = self.page.evaluate(GEOMETRY_JS)
         self.assertEqual(g["topbar"]["top"], 0, "the top bar starts the content column")
-        self.assertAlmostEqual(g["footer"]["bottom"], g["vh"], delta=1, msg="the footer sits at the bottom")
-        self.assertLess(g["footer"]["height"], 60, "the footer is one line, not the rest of the window")
         self.assertAlmostEqual(g["content"]["top"], g["topbar"]["bottom"], delta=1)
-        self.assertAlmostEqual(g["content"]["bottom"], g["footer"]["top"], delta=1, msg="content fills to the footer")
-        self.assertAlmostEqual(g["sidebar"]["width"], 220, delta=1, msg="the full sidebar from 1280 px up")
+        self.assertAlmostEqual(g["content"]["bottom"], g["vh"], delta=1, msg="the content scrolls inside the window")
+        self.assertAlmostEqual(g["sidebar"]["width"], 248, delta=1, msg="the full sidebar from 1280 px up")
+        # The connection state is one line at the foot of the sidebar, not a footer of the content column.
+        self.assertLess(g["connection"]["right"], g["sidebar"]["right"] + 1, "the connection state is in the sidebar")
+        self.assertGreater(g["connection"]["top"], g["vh"] - 80, "the connection state sits at the sidebar's foot")
+        self.assertLess(g["connection"]["height"], 40, "the connection state is one line")
         self.assertAlmostEqual(g["content"]["left"], g["sidebar"]["right"], delta=1)
         left_gap = g["page"]["left"] - g["content"]["left"]
         right_gap = g["content"]["left"] + g["contentClient"] - g["page"]["right"]
@@ -299,7 +301,7 @@ class WebUiInTheBrowser(LibraryPageSteps, SettingsPageSteps, unittest.TestCase):
     def test_7_a_narrow_window_uses_the_rail(self) -> None:
         self.page.resize(900, 800)
         try:
-            self.page.wait_for("document.querySelector('.sidebar').getBoundingClientRect().width === 56", "the rail")
+            self.page.wait_for("document.querySelector('.sidebar').getBoundingClientRect().width === 64", "the rail")
             self.page.screenshot("7_rail")
             self.assertEqual(self.page.evaluate("getComputedStyle(document.querySelector('.nav__label')).display"),
                              "none", "the rail shows icons only")
@@ -360,7 +362,7 @@ class WebUiInTheBrowser(LibraryPageSteps, SettingsPageSteps, unittest.TestCase):
             "the preview disabled a row while it rendered")
         self.assertEqual(self.page.evaluate("window.__ceErrors"), [], "no script error on the preview")
         self.page.evaluate("location.hash = '#home'")
-        self.page.wait_for("document.querySelector('.card__title')?.textContent === 'Recording'", "Home again")
+        self.page.wait_for("Boolean(document.querySelector('.hero__title'))", "Home again")
 
     def test_7c_the_palette_focuses_a_row_inside_a_built_view(self) -> None:
         self.page.evaluate("location.hash = '#enhancements'")
@@ -395,7 +397,7 @@ class WebUiInTheBrowser(LibraryPageSteps, SettingsPageSteps, unittest.TestCase):
                 "the row's tab is the one that opened")
         self.assertEqual(self.page.evaluate("window.__ceErrors"), [], "no script error on the palette focus")
         self.page.evaluate("location.hash = '#home'")
-        self.page.wait_for("document.querySelector('.card__title')?.textContent === 'Recording'", "Home again")
+        self.page.wait_for("Boolean(document.querySelector('.hero__title'))", "Home again")
 
     def test_7d_a_reset_overlay_key_travels_as_its_default(self) -> None:
         self.page.evaluate("location.hash = '#overlay'")
@@ -427,7 +429,7 @@ class WebUiInTheBrowser(LibraryPageSteps, SettingsPageSteps, unittest.TestCase):
                          "a reset key travels as the schema's default text, not as the value it reset")
         self.assertEqual(self.page.evaluate("window.__ceErrors"), [], "no script error on the reset preview")
         self.page.evaluate("location.hash = '#home'")
-        self.page.wait_for("document.querySelector('.card__title')?.textContent === 'Recording'", "Home again")
+        self.page.wait_for("Boolean(document.querySelector('.hero__title'))", "Home again")
 
     def test_7e_the_camera_preview_paints_the_runtime_frame(self) -> None:
         self.page.evaluate("location.hash = '#recording'")
@@ -475,7 +477,7 @@ class WebUiInTheBrowser(LibraryPageSteps, SettingsPageSteps, unittest.TestCase):
         self.assertEqual(int(refreshed[2]), int(changed[2]) + 1, "Refresh asks once")
         self.assertEqual(self.page.evaluate("window.__ceErrors"), [], "no script error on the camera preview")
         self.page.evaluate("location.hash = '#home'")
-        self.page.wait_for("document.querySelector('.card__title')?.textContent === 'Recording'", "Home again")
+        self.page.wait_for("Boolean(document.querySelector('.hero__title'))", "Home again")
 
     def test_8_every_page_of_the_navigation_mounts_its_own_module(self) -> None:
         opens_before = int(self.send("opens").split()[-1])
@@ -493,7 +495,7 @@ class WebUiInTheBrowser(LibraryPageSteps, SettingsPageSteps, unittest.TestCase):
         self.assertEqual(int(self.send("opens").split()[-1]) - opens_before, 0,
                          "a page opened the settings file by itself")
         self.page.evaluate("location.hash = '#home'")
-        self.page.wait_for("document.querySelector('.card__title')?.textContent === 'Recording'", "Home again")
+        self.page.wait_for("Boolean(document.querySelector('.hero__title'))", "Home again")
         self.assertEqual(self.page.evaluate("window.__ceErrors"), [], "no script error on any page")
 
     def test_8b_the_first_run_wizard_asks_once_and_writes_its_marker(self) -> None:
@@ -634,7 +636,7 @@ class WebUiInTheBrowser(LibraryPageSteps, SettingsPageSteps, unittest.TestCase):
         self.page.evaluate("document.querySelector('.diff').close()")
         self.assertEqual(self.send("refuse off"), "OK refuse off")
         self.page.evaluate("location.hash = '#home'")
-        self.page.wait_for("document.querySelector('.card__title')?.textContent === 'Recording'", "Home again")
+        self.page.wait_for("Boolean(document.querySelector('.hero__title'))", "Home again")
 
     def test_8d_an_unknown_marker_does_not_open_the_wizard(self) -> None:
         # A marker nobody could read is not an absent one. `ready()` is true even when the reads failed (store.js
@@ -724,7 +726,7 @@ class WebUiInTheBrowser(LibraryPageSteps, SettingsPageSteps, unittest.TestCase):
         self.assertEqual(self.page.evaluate("ce.store.anyDirty()"), False, "the add left an unsaved change behind")
         self.assertEqual(self.page.evaluate("window.__ceErrors"), [], "no script error on the Games page")
         self.page.evaluate("location.hash = '#home'")
-        self.page.wait_for("document.querySelector('.card__title')?.textContent === 'Recording'", "Home again")
+        self.page.wait_for("Boolean(document.querySelector('.hero__title'))", "Home again")
 
     def test_8f_the_benchmarks_page_compares_two_runs(self) -> None:
         # The fixture writes two reports into a temporary folder it names in the settings - one with the meta element,

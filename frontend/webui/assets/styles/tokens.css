@@ -2,28 +2,32 @@
    Copyright (c) 2026 aufkrawall
 */
 
-/* Design tokens (the web UI plan, section 9) plus the base element styles built on them.
+/* Design tokens (the web UI plan, section 9; the 2026-12 visual overhaul) plus the base element styles built on them.
    A theme is only a token set: `:root, :root[data-theme="dark"]` and `:root[data-theme="light"]` define the
    same names, so no rule outside this file has to know which theme is active. The attribute-less `:root`
    carries the dark values, so the very first frame - painted before boot.js has read the stored preference -
    is the documented dark canvas instead of an unstyled white page. */
 
 :root {
-    /* Type. Segoe UI Variable first, then the platform stack; nothing is ever loaded from the network. */
+    /* Type. Segoe UI Variable first, then the platform stack; nothing is ever loaded from the network. Display is
+       the optical size Windows ships for headings and large numbers. */
     --font-sans: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, -apple-system,
         "Helvetica Neue", Arial, sans-serif;
+    --font-display: "Segoe UI Variable Display", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
     /* Telemetry reads as a column of digits; the stack is shared, the intent is not. */
-    --font-numeric: var(--font-sans);
-    --font-mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
-    --text-meta: 12px;
-    --text-body: 13px;
-    --text-body-large: 14px;
-    --text-h2: 20px;
-    --text-h1: 24px;
+    --font-numeric: var(--font-display);
+    --font-mono: "Cascadia Mono", ui-monospace, Consolas, monospace;
+    --text-meta: 12.5px;
+    --text-body: 14px;
+    --text-body-large: 15px;
+    --text-h3: 16px;
+    --text-h2: 18px;
+    --text-h1: 28px;
+    --text-hero: 40px;
     --weight-regular: 400;
     --weight-medium: 500;
     --weight-semibold: 600;
-    --leading-tight: 1.25;
+    --leading-tight: 1.2;
     --leading-body: 1.5;
 
     /* Spacing: one 4px grid, used for every margin, padding and gap in the shell. */
@@ -36,39 +40,58 @@
     --space-8: 32px;
     --space-10: 40px;
 
-    /* Radii: two values, 6px for controls and 10px for cards and dialogs. */
-    --radius-sm: 6px;
-    --radius-lg: 10px;
+    /* Radii: controls, cards and the large surfaces (hero, dialogs). */
+    --radius-sm: 8px;
+    --radius-md: 10px;
+    --radius-lg: 14px;
+    --radius-xl: 20px;
+
+    /* Control heights: one rhythm for buttons, inputs and selects. */
+    --control-height: 36px;
+    --control-height-sm: 30px;
 
     /* Motion: short and decelerating, zeroed under prefers-reduced-motion at the end of this file. */
     --motion-fast: 120ms;
-    --motion-base: 160ms;
-    --ease-out: cubic-bezier(0.2, 0, 0, 1);
+    --motion-base: 180ms;
+    --ease-out: cubic-bezier(0.2, 0.7, 0.2, 1);
 }
 
 :root,
 :root[data-theme="dark"] {
     color-scheme: dark;
-    --canvas: #0C0E12;
-    --card: #13161C;
-    --elevated: #1B1F28;
-    --border: #262C38;
-    --text: #EDF0F5;
-    --text-muted: #8D96A5;
-    --accent-fill: #2563EB;
-    --accent-fill-hover: #1D4ED8;
-    --accent-contrast: #FFFFFF;
-    --accent-text: #60A5FA;
-    --accent-soft: rgb(37 99 235 / 0.18);
-    --status-red: #E5484D;
-    --status-red-soft: rgb(229 72 77 / 0.16);
-    --status-amber: #E5A00D;
-    --status-green: #30A46C;
-    --status-green-soft: rgb(48 164 108 / 0.16);
-    --status-sky: #38BDF8;
-    --status-sky-soft: rgb(56 189 248 / 0.16);
-    --shadow-card: 0 1px 2px rgb(0 0 0 / 0.42), 0 10px 28px rgb(0 0 0 / 0.26);
-    --scrim: rgb(4 6 9 / 0.68);
+    --canvas: #090B0F;
+    --sidebar-bg: #0C0F14;
+    --card: #11151C;
+    --elevated: #181D27;
+    --elevated-strong: #1F2532;
+    --hover: #1A202A;
+    --border: rgb(255 255 255 / 0.07);
+    --border-strong: rgb(255 255 255 / 0.14);
+    --text: #EEF1F6;
+    --text-muted: #A9B1C0;
+    --text-faint: #737D8F;
+    --accent-fill: #7A90FF;
+    --accent-fill-hover: #93A5FF;
+    --accent-contrast: #0B0E1A;
+    --accent-text: #9AABFF;
+    --accent-soft: rgb(122 144 255 / 0.14);
+    --accent-line: rgb(122 144 255 / 0.40);
+    --record: #FF4D5E;
+    --record-hover: #FF6676;
+    --record-soft: rgb(255 77 94 / 0.14);
+    --status-red: #FF5E6C;
+    --status-red-soft: rgb(255 94 108 / 0.14);
+    --status-amber: #FFB547;
+    --status-amber-soft: rgb(255 181 71 / 0.13);
+    --status-green: #3DD68C;
+    --status-green-soft: rgb(61 214 140 / 0.13);
+    --status-sky: #4CC3FF;
+    --status-sky-soft: rgb(76 195 255 / 0.13);
+    --shadow-card: 0 1px 0 rgb(255 255 255 / 0.03) inset, 0 12px 32px -16px rgb(0 0 0 / 0.6);
+    --shadow-pop: 0 24px 64px -12px rgb(0 0 0 / 0.7), 0 0 0 1px var(--border-strong);
+    --hero-glow: radial-gradient(900px 300px at 0% 0%, rgb(122 144 255 / 0.16), transparent 60%),
+        radial-gradient(700px 260px at 100% 100%, rgb(255 77 94 / 0.08), transparent 60%);
+    --scrim: rgb(4 6 10 / 0.62);
     /* The "bright scene" the Overlay page's preview can be painted over. It stands for a game's daylight frame rather
        than for a surface of the page, so both themes name the same value. */
     --preview-bright: #EFF3F9;
@@ -76,26 +99,39 @@
 
 :root[data-theme="light"] {
     color-scheme: light;
-    --canvas: #F6F7F9;
+    --canvas: #F4F5F8;
+    --sidebar-bg: #ECEEF3;
     --card: #FFFFFF;
-    --elevated: #EFF2F6;
-    --border: #D8DFE9;
-    --text: #111827;
-    --text-muted: #475569;
-    --accent-fill: #2563EB;
-    --accent-fill-hover: #1D4ED8;
+    --elevated: #F4F6F9;
+    --elevated-strong: #E9ECF2;
+    --hover: #EEF1F6;
+    --border: rgb(15 23 42 / 0.09);
+    --border-strong: rgb(15 23 42 / 0.18);
+    --text: #0F172A;
+    --text-muted: #475467;
+    --text-faint: #7A8496;
+    --accent-fill: #4A62F0;
+    --accent-fill-hover: #3B52DD;
     --accent-contrast: #FFFFFF;
-    --accent-text: #1D4ED8;
-    --accent-soft: rgb(37 99 235 / 0.12);
-    --status-red: #DC2626;
-    --status-red-soft: rgb(220 38 38 / 0.12);
-    --status-amber: #B45309;
-    --status-green: #047857;
-    --status-green-soft: rgb(4 120 87 / 0.12);
-    --status-sky: #0369A1;
-    --status-sky-soft: rgb(3 105 161 / 0.12);
-    --shadow-card: 0 1px 2px rgb(16 24 40 / 0.06), 0 10px 28px rgb(16 24 40 / 0.08);
-    --scrim: rgb(17 24 39 / 0.32);
+    --accent-text: #3B52DD;
+    --accent-soft: rgb(74 98 240 / 0.10);
+    --accent-line: rgb(74 98 240 / 0.35);
+    --record: #E5263B;
+    --record-hover: #CC1F33;
+    --record-soft: rgb(229 38 59 / 0.09);
+    --status-red: #D92D3E;
+    --status-red-soft: rgb(217 45 62 / 0.10);
+    --status-amber: #B76E00;
+    --status-amber-soft: rgb(183 110 0 / 0.10);
+    --status-green: #0E9F5A;
+    --status-green-soft: rgb(14 159 90 / 0.10);
+    --status-sky: #0B7FC0;
+    --status-sky-soft: rgb(11 127 192 / 0.10);
+    --shadow-card: 0 1px 2px rgb(15 23 42 / 0.04), 0 8px 24px -12px rgb(15 23 42 / 0.12);
+    --shadow-pop: 0 24px 64px -12px rgb(15 23 42 / 0.28), 0 0 0 1px var(--border-strong);
+    --hero-glow: radial-gradient(900px 300px at 0% 0%, rgb(74 98 240 / 0.10), transparent 60%),
+        radial-gradient(700px 260px at 100% 100%, rgb(229 38 59 / 0.05), transparent 60%);
+    --scrim: rgb(15 23 42 / 0.32);
     --preview-bright: #EFF3F9;
 }
 
@@ -167,6 +203,13 @@ a:hover {
 :focus-visible {
     outline: 2px solid var(--accent-text);
     outline-offset: 2px;
+    border-radius: var(--radius-sm);
+}
+
+/* Thin, quiet scrollbars that follow the theme. */
+* {
+    scrollbar-width: thin;
+    scrollbar-color: var(--border-strong) transparent;
 }
 
 :focus:not(:focus-visible) {

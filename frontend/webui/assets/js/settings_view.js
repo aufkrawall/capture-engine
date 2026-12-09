@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 aufkrawall
 
-// The settings pages: the layout, the scope switcher, the cards, the expert sections and the rows (the web UI plan,
+// The settings pages: the layout, the scope switcher, the cards, the advanced rows and the rows (the web UI plan,
 // sections 9.5, 9.6 and 10).
 //
 // Everything visible comes from frontend/webui/assets/layout/settings_layout.json, so no key is listed in this file.
@@ -13,6 +13,11 @@
 // The scope rule is the plan's: editing a profile shows a muted value with "From the global value" until the profile
 // overrides it, and an overridden row says so and offers to reset. A row that only applies while another setting has
 // one value is hidden until that setting has it, instead of offering a setting that would do nothing.
+//
+// Advanced rows (the layout's expert tier) sit in their cards after the everyday rows and show while the top bar's
+// "Advanced" switch is on; the switch is a stored page preference (ce.shell.advanced). With it off, an advanced row
+// that holds an unsaved edit or a profile override still shows, a card left with no row to show is hidden, and one
+// line at the end of the tab says how many rows are tucked away and offers to show them.
 
 (function (ce) {
     'use strict';
@@ -52,7 +57,8 @@
             bindings: [],
             owners: new Map(),
             tabButtons: new Map(),
-            experts: [],
+            // Every card of plain rows, so `refresh` can hide one that has nothing left to show.
+            plainCards: [],
             // The cards the page builds itself keep a subscription of their own, so the page holds their release.
             cards: []
         };
@@ -66,14 +72,44 @@
         }
         state.tab = tabById(state.page, spec.tab) || state.page.tabs[0] || null;
 
-        const scopeSelect = dom.el('select', { class: 'select scopebar__select', attrs: { id: 'scope-select' } });
-        const scopeLabel = dom.el('label', { class: 'scopebar__label', text: 'Editing' });
-        scopeLabel.setAttribute('for', 'scope-select');
-        const scopeHint = dom.el('p', { class: 'scopebar__hint' });
-        const scopeBar = dom.el('div', { class: 'scopebar' }, [scopeLabel, scopeSelect, scopeHint]);
+        // The page's own controls go to the top bar (ce.shell.pageActions): which settings are edited, and how much
+        // of them is shown. A shell without that slot gets them at the top of the page instead.
+        const scopeSelect = dom.el('select', { class: 'select scope-field__select', attrs: { id: 'scope-select' } });
+        const scopeField = dom.el('label', { class: 'scope-field', hidden: true }, [
+            dom.el('span', { class: 'scope-field__label', text: 'Editing' }),
+            scopeSelect
+        ]);
+        let advanced = Boolean(ce.shell && typeof ce.shell.advanced === 'function' && ce.shell.advanced());
+        const detailSwitch = dom.el('button', {
+            class: 'detail-switch',
+            attrs: { type: 'button', 'aria-pressed': advanced ? 'true' : 'false', title: 'Show the advanced settings' }
+        }, [dom.el('span', { class: 'detail-switch__track', attrs: { 'aria-hidden': 'true' } }),
+            dom.el('span', { text: 'Advanced' })]);
+        detailSwitch.addEventListener('click', function () {
+            setAdvanced(!advanced);
+        });
+        const actionHost = ce.shell && typeof ce.shell.pageActions === 'function' ? ce.shell.pageActions() : null;
+        const scopeBanner = dom.el('p', { class: 'scope-banner', attrs: { role: 'status' }, hidden: true });
         const content = dom.el('div', { class: 'settings' });
-        host.appendChild(scopeBar);
+        const moreText = dom.el('span');
+        const moreButton = dom.el('button', {
+            class: 'button button--quiet button--small',
+            attrs: { type: 'button' },
+            text: 'Show them'
+        });
+        moreButton.addEventListener('click', function () {
+            setAdvanced(true);
+        });
+        const more = dom.el('p', { class: 'settings__more', hidden: true }, [moreText, moreButton]);
+        if (actionHost) {
+            actionHost.appendChild(scopeField);
+            actionHost.appendChild(detailSwitch);
+        } else {
+            host.appendChild(dom.el('div', { class: 'topbar__page' }, [scopeField, detailSwitch]));
+        }
+        host.appendChild(scopeBanner);
         host.appendChild(content);
+        host.appendChild(more);
 
         scopeSelect.addEventListener('change', function () {
             ce.store.setScope(scopeSelect.value);
@@ -147,13 +183,17 @@
                 }));
             });
             scopeSelect.value = ce.store.scope();
-            scopeSelect.disabled = scopes.length <= 1;
-            scopeHint.textContent = scopes.length <= 1
-                ? 'These settings apply to every recording.'
-                : 'Values this profile does not change come from the global settings.';
+            // A single scope is no choice: the switcher appears once a game has a profile of its own.
+            scopeField.hidden = scopes.length <= 1;
             const selected = scopes.filter(function (scope) {
                 return scope.name === ce.store.scope();
             })[0];
+            const profile = ce.store.scope() !== 'global';
+            scopeBanner.hidden = !profile;
+            scopeBanner.textContent = profile
+                ? 'You are editing the profile ' + (selected ? selected.label : ce.store.scope()) + '. A setting it ' +
+                  'does not change comes from the global settings; one it changes says "Changed here".'
+                : '';
             scopeSelect.setAttribute('aria-label', 'Settings this page edits: ' +
                 (selected ? selected.label : 'Global settings'));
         }
@@ -251,7 +291,7 @@
             });
             state.bindings = [];
             state.owners = new Map();
-            state.experts = [];
+            state.plainCards = [];
             state.cards.forEach(function (release) {
                 release();
             });
@@ -350,33 +390,18 @@
             card.rows.forEach(function (row) {
                 state.owners.set(row.key, binding);
             });
-            const basic = card.rows.filter(function (row) {
+            // Everyday rows first, advanced ones after them: `refresh` decides which of the advanced rows show.
+            const ordered = card.rows.filter(function (row) {
                 return !row.expert;
-            });
-            const expert = card.rows.filter(function (row) {
+            }).concat(card.rows.filter(function (row) {
                 return row.expert;
-            });
-            const body = dom.el('div', { class: 'card__body' }, basic.map(function (row) {
-                return binding.nodeFor(row.key);
             }));
-            article.appendChild(body);
-            if (expert.length !== 0) {
-                const count = dom.el('span', { class: 'expert__count', hidden: true });
-                const summary = dom.el('summary', { class: 'expert__summary' }, [
-                    dom.el('span', { class: 'expert__title', text: 'Expert settings' }),
-                    count
-                ]);
-                const node = dom.el('details', { class: 'expert' }, [
-                    summary,
-                    dom.el('div', { class: 'card__body' }, expert.map(function (row) {
-                        return binding.nodeFor(row.key);
-                    }))
-                ]);
-                article.appendChild(node);
-                state.experts.push({ count: count, keys: expert.map(function (row) {
-                    return row.key;
-                }) });
-            }
+            article.appendChild(dom.el('div', { class: 'card__body' }, ordered.map(function (row) {
+                return binding.nodeFor(row.key);
+            })));
+            state.plainCards.push({ article: article, nodes: ordered.map(function (row) {
+                return binding.nodeFor(row.key);
+            }) });
             return article;
         }
 
@@ -415,34 +440,70 @@
             return dom.el('div', { class: 'card__stack' }, body);
         }
 
-        // The rows are live through their bindings, so this only keeps what the page itself shows in step: the
-        // expert disclosures' counts and the accent on a card that holds unsaved work. The bindings are updated first,
-        // because the accent is read from the rows' own classes.
+        // The rows are live through their bindings, so this only keeps what the page itself shows in step: which
+        // advanced rows are tucked away, which cards have nothing left to show, the line that counts what is tucked
+        // away, the accent on a card and a tab that hold unsaved work. The bindings are updated first, because all of
+        // that is read from the rows' own state.
         function refresh() {
             state.bindings.forEach(function (binding) {
                 binding.update();
             });
-            state.experts.forEach(function (expert) {
-                const changed = expert.keys.filter(function (key) {
-                    const where = ce.store.origin(key);
-                    return where === 'draft' || where === 'removed';
-                }).length;
-                expert.count.textContent = changed + ' changed';
-                expert.count.hidden = changed === 0;
+            let tucked = 0;
+            state.plainCards.forEach(function (card) {
+                let shown = 0;
+                card.nodes.forEach(function (node) {
+                    const kept = node.classList.contains('setting--dirty') ||
+                        node.classList.contains('setting--overridden');
+                    const tuck = !advanced && node.classList.contains('setting--expert') && !kept;
+                    node.classList.toggle('setting--tucked', tuck);
+                    if (tuck && !node.hidden) tucked += 1;
+                    if (!tuck && !node.hidden) shown += 1;
+                });
+                card.article.hidden = shown === 0;
             });
+            moreText.textContent = tucked + (tucked === 1 ? ' advanced setting is' : ' advanced settings are') +
+                ' hidden on this tab.';
+            more.hidden = tucked === 0;
             // The card carries the accent while any of its rows is unsaved, so a long page shows where the work is.
             // Queried rather than walked, because a tab with a pane holds its cards one level deeper.
             const cards = content.querySelectorAll('.card');
             for (let index = 0; index < cards.length; index += 1) {
                 cards[index].classList.toggle('card--dirty', cards[index].querySelector('.setting--dirty') !== null);
             }
+            markDirtyTabs();
+        }
+
+        // A tab that holds an unsaved edit says so in the strip, so work on another tab is not forgotten.
+        function markDirtyTabs() {
+            state.page.tabs.forEach(function (tab) {
+                const button = state.tabButtons.get(tab.id);
+                if (!button) return;
+                const dirty = tab.cards.some(function (card) {
+                    return card.rows.some(function (row) {
+                        const where = ce.store.origin(row.key);
+                        return where === 'draft' || where === 'removed';
+                    });
+                });
+                button.classList.toggle('tabs__tab--dirty', dirty);
+            });
+        }
+
+        function setAdvanced(on) {
+            advanced = on === true;
+            detailSwitch.setAttribute('aria-pressed', advanced ? 'true' : 'false');
+            if (ce.shell && typeof ce.shell.setAdvanced === 'function') ce.shell.setAdvanced(advanced);
+            refresh();
         }
 
         // Focus ------------------------------------------------------------------------------------------
 
+        // A row the palette names is shown even when it is an advanced one the switch keeps tucked away.
         function focusKey(key) {
             const binding = state.owners.get(key);
-            if (binding) binding.focus(key);
+            if (!binding) return;
+            const node = typeof binding.nodeFor === 'function' ? binding.nodeFor(key) : null;
+            if (node && node.classList.contains('setting--tucked')) setAdvanced(true);
+            binding.focus(key);
         }
 
         renderScope();
@@ -464,6 +525,8 @@
                 state.cards = [];
                 unsubscribeStore();
                 applyBar.destroy();
+                scopeField.remove();
+                detailSwitch.remove();
             }
         };
     }

@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 aufkrawall
 
-// The shell: theme, sidebar, navigation, the page and its sections, the connection footer, toasts, banners and the
-// command palette.
+// The shell: theme, sidebar, navigation, the page and its sections, the connection state, toasts, banners and the
+// command palette. The live state chip, the Record button and the search box are js/shell_chrome.js.
 //
 // Ordering matters and is the reason this file starts with the theme rather than with the DOM: the stored
 // preference lives on the server, so boot resolves the OS theme synchronously, paints the shell from it, and
 // only then reads GET api/v1/prefs and corrects theme, sidebar width and the last page. A user who runs the
 // default "system" preference therefore never sees a wrong theme, and the shell is never painted unstyled.
 //
-// A page is either built by a module (`ce.home` for Home, `ce.games` for Games, `ce.benchmarks` for Benchmarks,
-// `ce.settingsView` for the five settings pages the layout covers) or it keeps an honest empty state: the plan's Library
-// page arrives with a later slice, and saying so beats a row of controls that do nothing. The page's sections are tabs of its own, so the
-// address of a page is "#recording/replay" and a reload lands on the same tab.
+// A page is built by a module (`ce.home` for Home, `ce.games` for Games, `ce.library` for the Library, `ce.benchmarks`
+// for Benchmarks, `ce.settingsView` for the five settings pages the layout covers); a page whose module did not load
+// keeps an honest empty state. The page's sections are tabs of its own, so the address of a page is
+// "#recording/replay" and a reload lands on the same tab.
 //
 // A refused request is not an exception here: every 4xx becomes a banner carrying the server's sentence, and
 // the shell keeps working from what it already has.
@@ -24,16 +24,28 @@
 
     // Every page is a module of its own; the placeholder below is what the shell shows for one whose module did not load,
     // which is the only way a page can be missing from a shipped build.
+    // `group` is the sidebar heading a page sits under (none for the everyday pages at the top, `foot` for Settings,
+    // which sits at the bottom of the sidebar); `subtitle` is the one line under the page title that says what the
+    // page is for. `measure` is the content width the page reads best at (layout.css, `.main[data-measure]`).
     const PAGES = [
-        { id: 'home', label: 'Home', icon: 'home' },
-        { id: 'games', label: 'Games', icon: 'games' },
-        { id: 'recording', label: 'Recording', icon: 'recording' },
-        { id: 'audio', label: 'Audio', icon: 'audio' },
-        { id: 'overlay', label: 'Overlay', icon: 'overlay' },
-        { id: 'enhancements', label: 'Enhancements', icon: 'enhancements' },
-        { id: 'library', label: 'Library', icon: 'library' },
-        { id: 'benchmarks', label: 'Benchmarks', icon: 'benchmarks' },
-        { id: 'settings', label: 'Settings', icon: 'settings' }
+        { id: 'home', label: 'Home', icon: 'home', group: '',
+          subtitle: 'Whether Capture Engine is ready, the game it hooked and your latest captures.' },
+        { id: 'games', label: 'Games', icon: 'games', group: '',
+          subtitle: 'The games Capture Engine knows, and how it captures each one.' },
+        { id: 'library', label: 'Library', icon: 'library', group: '',
+          subtitle: 'Your recordings, replays and screenshots.' },
+        { id: 'recording', label: 'Recording', icon: 'recording', group: 'Configure', measure: 'settings',
+          subtitle: 'What a recording looks like and where it is saved.' },
+        { id: 'audio', label: 'Audio', icon: 'audio', group: 'Configure', measure: 'settings',
+          subtitle: 'Which sounds are recorded, on which tracks, and in which format.' },
+        { id: 'overlay', label: 'Overlay', icon: 'overlay', group: 'Configure', measure: 'settings',
+          subtitle: 'The in-game overlay, the desktop indicator and the sensors they show.' },
+        { id: 'enhancements', label: 'Enhancements', icon: 'enhancements', group: 'Configure', measure: 'settings',
+          subtitle: 'Frame pacing, upscaling and frame generation applied inside games.' },
+        { id: 'benchmarks', label: 'Benchmarks', icon: 'benchmarks', group: 'Tools',
+          subtitle: 'Frame-time runs and the reports they leave.' },
+        { id: 'settings', label: 'Settings', icon: 'settings', group: 'foot', measure: 'settings',
+          subtitle: 'Appearance, hotkeys, startup, backups and logs.' }
     ];
 
     // The five pages the settings layout covers. They are settings pages whether or not the document loaded: a page
@@ -44,7 +56,8 @@
     const THEME_LABELS = { system: 'System', dark: 'Dark', light: 'Light' };
     const SIDEBAR_ORDER = ['auto', 'rail', 'full'];
     const SIDEBAR_LABELS = { auto: 'Auto', rail: 'Icon rail', full: 'Expanded' };
-    const DEFAULT_PREFS = { theme: 'system', sidebar: 'auto', lastPage: 'home' };
+    const DEFAULT_PREFS = { theme: 'system', sidebar: 'auto', lastPage: 'home', settingsDetail: 'basic' };
+    const DETAIL_LEVELS = ['basic', 'advanced'];
     const CONNECTION_TEXT = { live: 'Live', connecting: 'Connecting', reconnecting: 'Reconnecting' };
     const CONNECTION_TONE = {
         live: 'dot--green',
@@ -109,6 +122,9 @@
         els.tabs = document.getElementById('page-tabs');
         els.content = document.getElementById('content');
         els.title = document.getElementById('page-title');
+        els.subtitle = document.getElementById('page-subtitle');
+        els.pageActions = document.getElementById('page-actions');
+        els.main = document.getElementById('main');
         els.apply = document.getElementById('apply-host');
         els.connectionText = document.getElementById('connection-text');
         els.connectionDot = document.getElementById('connection-dot');
@@ -222,8 +238,11 @@
 
     // Sidebar -----------------------------------------------------------------------------------------------
 
+    // The everyday pages first, then a heading per group; Settings goes to the foot of the sidebar, above the theme
+    // button and the connection state.
     function buildNav() {
         links = new Map();
+        let group = '';
         PAGES.forEach(function (page) {
             const link = dom.el('a', {
                 class: 'nav-item',
@@ -233,6 +252,14 @@
                 dom.el('span', { class: 'nav__label', text: page.label })
             ]);
             links.set(page.id, link);
+            if (page.group === 'foot') {
+                els.foot.insertBefore(link, els.foot.firstChild);
+                return;
+            }
+            if (page.group !== group) {
+                group = page.group;
+                if (group !== '') els.nav.appendChild(dom.el('div', { class: 'nav__group', text: group }));
+            }
             els.nav.appendChild(link);
         });
     }
@@ -253,11 +280,12 @@
         return { button: button, label: text };
     }
 
+    // The theme is one click away on every page; the sidebar width lives in Settings > Appearance and the palette,
+    // because the breakpoint already picks it and a second button for it only crowded the foot.
     function buildSideControls() {
         controls.theme = buildControl('contrast', 'Theme: ' + THEME_LABELS[prefs.theme], cycleTheme);
-        controls.sidebar = buildControl('sidebar', 'Sidebar: ' + SIDEBAR_LABELS[prefs.sidebar], cycleSidebar);
-        els.foot.appendChild(controls.theme.button);
-        els.foot.appendChild(controls.sidebar.button);
+        const connection = document.getElementById('connection');
+        els.foot.insertBefore(controls.theme.button, connection);
     }
 
     function pickTheme(next) {
@@ -381,7 +409,11 @@
         dom.clear(els.content);
         if (els.tabs) dom.clear(els.tabs);
         if (els.apply) dom.clear(els.apply);
+        if (els.pageActions) dom.clear(els.pageActions);
         els.title.textContent = page.label;
+        if (els.subtitle) els.subtitle.textContent = page.subtitle || '';
+        if (els.main) els.main.dataset.measure = page.measure || 'wide';
+        if (els.main) els.main.dataset.page = page.id;
         document.title = page.label + ' - Capture Engine';
         markCurrent();
         if (page.id === 'home' && ce.home && typeof ce.home.mount === 'function') {
@@ -493,7 +525,7 @@
                             label: row.label,
                             key: row.key,
                             keywords: row.help || '',
-                            hint: page.label + ' / ' + tab.label + (row.expert ? ' / expert' : ''),
+                            hint: page.label + ' / ' + tab.label + (row.expert ? ' / advanced' : ''),
                             icon: page.icon,
                             group: 'Settings',
                             run: function () {
@@ -526,7 +558,9 @@
             return {
                 theme: THEME_LABELS[data.theme] ? data.theme : DEFAULT_PREFS.theme,
                 sidebar: SIDEBAR_LABELS[data.sidebar] ? data.sidebar : DEFAULT_PREFS.sidebar,
-                lastPage: findPage(data.lastPage) ? data.lastPage : DEFAULT_PREFS.lastPage
+                lastPage: findPage(data.lastPage) ? data.lastPage : DEFAULT_PREFS.lastPage,
+                settingsDetail: DETAIL_LEVELS.indexOf(data.settingsDetail) >= 0
+                    ? data.settingsDetail : DEFAULT_PREFS.settingsDetail
             };
         });
     }
@@ -585,13 +619,13 @@
                 ce.store.reload();
             }
         });
-        // The chord the runtime captured goes to the row that armed the capture (js/hotkey_capture.js), which writes it
-        // into that row's draft and disarms it; the shell also remembers it (ce.shell.hotkey()). "" is a capture that
-        // was canceled or timed out. Without this hand-over a capture never ended on the page.
         // A finished command: a settings apply waits for its own request's answer (js/command_wait.js).
         ce.api.on('command', function (payload) {
             if (ce.commands) ce.commands.finish(payload);
         });
+        // The chord the runtime captured goes to the row that armed the capture (js/hotkey_capture.js), which writes it
+        // into that row's draft and disarms it; the shell also remembers it (ce.shell.hotkey()). "" is a capture that
+        // was canceled or timed out. Without this hand-over a capture never ended on the page.
         ce.api.on('hotkey', function (payload) {
             lastHotkey = payload && typeof payload.combo === 'string' ? payload.combo : '';
             if (ce.hotkeyCapture && typeof ce.hotkeyCapture.event === 'function') ce.hotkeyCapture.event(payload);
@@ -630,7 +664,19 @@
             hotkey: function () {
                 return lastHotkey;
             },
-            prefsCard: prefsCard
+            prefsCard: prefsCard,
+            // The top bar's slot for the current page's own controls (a settings page's scope and Advanced switch);
+            // cleared on every page change.
+            pageActions: function () {
+                return els.pageActions || null;
+            },
+            // Whether the settings pages show their advanced rows: a stored page preference, like the theme.
+            advanced: function () {
+                return prefs.settingsDetail === 'advanced';
+            },
+            setAdvanced: function (on) {
+                savePrefs({ settingsDetail: on ? 'advanced' : 'basic' });
+            }
         };
         applyTheme('system');
         applySidebar('auto');
@@ -655,6 +701,7 @@
         Promise.all([prefsLoaded, settingsLoaded, devicesLoaded]).then(function () {
             const route = readRoute();
             mountPage(route.page || prefs.lastPage, false, route.tab);
+            if (ce.chrome && typeof ce.chrome.mount === 'function') ce.chrome.mount();
             startEvents();
             // The first-run wizard sits over the page that just opened, and only while the settings say the setup has
             // not been done: js/wizard.js decides from [UI] first_run_done in the snapshot.

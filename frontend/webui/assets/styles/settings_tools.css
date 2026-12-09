@@ -7,21 +7,38 @@
    routing matrix and the Backup and logs tab's read-only views. Loaded right
    after styles/settings.css, so the cascade is the one the two halves had as one file. */
 
-/* The apply bar: sticky by being its own row of the shell grid, so it is never scrolled away. */
+/* The apply bar: a floating pill over the bottom of the page while there is something to say (js/apply_bar.js hides it
+   otherwise), so it never takes a row of its own and never scrolls away. */
 
 .applybar {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: var(--space-2) var(--space-4);
-    padding: var(--space-2) var(--gutter);
-    border-top: 1px solid var(--border);
-    background: var(--card);
+    gap: var(--space-2) var(--space-5);
+    width: min(860px, 100%);
+    padding: var(--space-3) var(--space-3) var(--space-3) var(--space-5);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-lg);
+    background: var(--elevated);
+    box-shadow: var(--shadow-pop);
+    pointer-events: auto;
+    animation: applybar-in var(--motion-base) var(--ease-out);
+}
+
+.applybar[hidden] {
+    display: none;
+}
+
+@keyframes applybar-in {
+    from {
+        opacity: 0;
+        transform: translateY(12px);
+    }
 }
 
 .applybar--dirty {
-    border-top-color: var(--accent-text);
+    border-color: var(--accent-line);
 }
 
 .applybar__words {

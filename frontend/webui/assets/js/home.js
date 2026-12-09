@@ -71,7 +71,7 @@
         ['benchmark', 'Benchmark']
     ];
 
-    const RECENT_LIMIT = 4;
+    const RECENT_LIMIT = 6;
     const KIND_LABELS = Object.freeze({
         recordings: 'Recording',
         replays: 'Replay',
@@ -79,23 +79,6 @@
     });
 
     // Helpers -----------------------------------------------------------------------------------------------
-
-    function formatTimeLeft(freeBytes, bitrateKbps) {
-        if (!Number.isFinite(freeBytes) || freeBytes <= 0) return fmt.DASH;
-        if (!Number.isFinite(bitrateKbps) || bitrateKbps <= 0) return fmt.DASH;
-        const seconds = Math.floor((freeBytes * 8) / (bitrateKbps * 1000));
-        if (!Number.isFinite(seconds) || seconds < 0) return fmt.DASH;
-        if (seconds < 60) return '< 1 min';
-        const totalMinutes = Math.floor(seconds / 60);
-        if (totalMinutes < 60) return totalMinutes + ' min';
-        const totalHours = Math.floor(totalMinutes / 60);
-        const minutes = totalMinutes % 60;
-        if (totalHours < 24) return minutes > 0 ? totalHours + 'h ' + minutes + 'm' : totalHours + 'h';
-        const days = Math.floor(totalHours / 24);
-        const hours = totalHours % 24;
-        if (days > 99) return '> 99d';
-        return hours > 0 ? days + 'd ' + hours + 'h' : days + 'd';
-    }
 
     function captureTitle(name) {
         if (typeof name !== 'string' || name === '') return fmt.DASH;
@@ -109,6 +92,21 @@
             ? item.capturedMs : null;
         return 'api/v1/library/thumbnail?path=' + encodeURIComponent(path) + '&width=320&height=180&mtime=' +
             (version === null ? 0 : version) + (version === null ? '' : '&v=' + version);
+    }
+
+    // "Today 14:02", "Yesterday 21:40", or the date for anything older: the moment a capture was taken, local time.
+    function when(ms) {
+        if (!Number.isFinite(ms) || ms <= 0) return fmt.DASH;
+        const date = new Date(ms);
+        const time = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
+        const day = new Date(ms);
+        day.setHours(0, 0, 0, 0);
+        const days = Math.round((today.getTime() - day.getTime()) / 86400000);
+        if (days === 0) return 'Today ' + time;
+        if (days === 1) return 'Yesterday ' + time;
+        return date.toLocaleDateString([], { day: 'numeric', month: 'short' }) + ' ' + time;
     }
 
     function pick(map, value) {
@@ -158,7 +156,11 @@
         if (ce.shell && typeof ce.shell.banner === 'function') ce.shell.banner(message);
     }
 
-    // Hero card: runtime state, recording readouts, the replay meter and the two recording commands.
+    // Hero: what Capture Engine is doing in one headline, the big Start/Stop button with the in-game key beside it, and
+    // the summary of what a recording will be (js/home_summary.js). The readouts of the running session are a card of
+    // their own below it; a value nobody measured stays an em dash there.
+
+    const START_STOP_KEY = 'Hotkeys.start_stop';
 
     function buildHero() {
         const state = stat('State');
@@ -172,17 +174,25 @@
         // Short enough for one line in a stat column: a two-line label pushed its value below the others.
         const frames = stat('Dropped / repeated');
 
+        const eyebrowDot = dom.el('span', { class: 'dot dot--amber', attrs: { 'aria-hidden': 'true' } });
+        const eyebrowText = dom.el('span', { text: 'Connecting' });
+        const title = dom.el('h2', { class: 'hero__title', text: 'Connecting to Capture Engine' });
+        const lead = dom.el('p', { class: 'hero__lead' });
+
+        // The button's text is the whole of its words (the icon is decorative and carries none), so "Start recording"
+        // is what a screen reader and a test read; the key it shares a line with is a sibling, not part of it.
+        const startStopIcon = dom.el('span', { class: 'hero__button-icon' }, [ce.icons.create('record')]);
+        const startStopText = dom.el('span', { text: 'Start recording' });
         const startStop = dom.el('button', {
-            class: 'button button--primary',
-            attrs: { type: 'button' },
-            text: 'Start recording'
-        });
+            class: 'button button--record button--large',
+            attrs: { type: 'button' }
+        }, [startStopIcon, startStopText]);
         const saveReplay = dom.el('button', {
-            class: 'button',
+            class: 'button button--large',
             attrs: { type: 'button' },
-            text: 'Save replay',
             hidden: true
-        });
+        }, [ce.icons.create('replay'), dom.el('span', { text: 'Save replay' })]);
+        const keyHint = dom.el('span', { class: 'hero__key' });
 
         const fill = dom.el('div', { class: 'meter__fill' });
         const meterValue = dom.el('span', { class: 'meter__value', text: fmt.DASH });
@@ -205,20 +215,37 @@
         ]);
 
         const hint = dom.el('p', { class: 'card__hint', hidden: true });
-        const head = dom.el('header', { class: 'card__head' }, [
-            dom.el('h2', { class: 'card__title', text: 'Recording' }),
-            dom.el('div', { class: 'card__actions' }, [startStop, saveReplay])
-        ]);
-        const body = dom.el('div', { class: 'card__body' }, [
-            dom.el('div', { class: 'stats' }, [
-                state.root, recording.root, mode.root, elapsed.root, size.root, bitrate.root, free.root,
-                timeLeft.root, frames.root
+        const summary = ce.homeSummary.build();
+        const hero = dom.el('article', { class: 'card hero' }, [
+            dom.el('div', { class: 'hero__main' }, [
+                dom.el('span', { class: 'hero__eyebrow' }, [eyebrowDot, eyebrowText]),
+                title,
+                lead,
+                dom.el('div', { class: 'hero__actions' }, [startStop, saveReplay, keyHint]),
+                hint
             ]),
-            meterRow
+            dom.el('div', { class: 'hero__side' }, [summary.root])
+        ]);
+        const session = dom.el('article', { class: 'card' }, [
+            dom.el('header', { class: 'card__head' }, [dom.el('h2', { class: 'card__title', text: 'This session' })]),
+            dom.el('div', { class: 'card__body' }, [
+                dom.el('div', { class: 'stats' }, [
+                    state.root, recording.root, mode.root, elapsed.root, size.root, bitrate.root, free.root,
+                    timeLeft.root, frames.root
+                ]),
+                meterRow
+            ])
         ]);
 
         return {
-            root: dom.el('article', { class: 'card' }, [head, body, hint]),
+            root: hero,
+            session: session,
+            summary: summary,
+            eyebrowDot: eyebrowDot,
+            eyebrowText: eyebrowText,
+            title: title,
+            lead: lead,
+            keyHint: keyHint,
             state: state,
             recording: recording,
             mode: mode,
@@ -229,6 +256,8 @@
             timeLeft: timeLeft,
             frames: frames,
             startStop: startStop,
+            startStopIcon: startStopIcon,
+            startStopText: startStopText,
             saveReplay: saveReplay,
             fill: fill,
             meter: meter,
@@ -238,12 +267,83 @@
         };
     }
 
+    function hotkeyText(key) {
+        return ce.chrome && typeof ce.chrome.hotkeyText === 'function' ? ce.chrome.hotkeyText(key) : '';
+    }
+
+    // The headline: one sentence for each state the runtime reports, and what to do next in it.
+    function headline(status) {
+        const key = hotkeyText(START_STOP_KEY);
+        const press = key !== '' ? 'Press ' + key + ' in the game' : 'Use the recording hotkey in the game';
+        if (!status) return { tone: 'dot--amber', eyebrow: 'Connecting', title: 'Connecting to Capture Engine', lead: '' };
+        const recording = status.recording || {};
+        const finalizing = Number.isFinite(status.finalizing) ? status.finalizing : 0;
+        const target = status.target && typeof status.target.process === 'string' ? status.target.process : '';
+        if (status.state === 'failed') {
+            return {
+                tone: 'dot--red',
+                eyebrow: 'Stopped',
+                title: 'Capture Engine stopped working',
+                lead: 'Restart it from the tray icon. Settings > Backup and logs has the log that says why.'
+            };
+        }
+        if (status.state === 'starting') {
+            return { tone: 'dot--amber', eyebrow: 'Starting', title: 'Capture Engine is starting', lead: '' };
+        }
+        if (status.state === 'stopping' || status.state === 'stopped') {
+            return { tone: 'dot--amber', eyebrow: 'Stopping', title: 'Capture Engine is stopping', lead: '' };
+        }
+        if (recording.state === 'live' || recording.state === 'starting') {
+            const clock = fmt.duration(recording.elapsedMs);
+            if (recording.mode === 'replay_buffer') {
+                const save = hotkeyText('Hotkeys.save_replay');
+                return {
+                    tone: 'dot--live',
+                    eyebrow: 'Replay buffer',
+                    title: 'Replay buffer running',
+                    lead: save !== '' ? 'Press ' + save + ' in the game to save what just happened.'
+                        : 'Save replay keeps what just happened.'
+                };
+            }
+            return {
+                tone: 'dot--live',
+                eyebrow: clock === fmt.DASH ? 'Recording' : 'Recording ' + clock,
+                title: recording.mode === 'audio' ? 'Recording audio' : 'Recording',
+                lead: press + ' or click Stop recording to finish the file.'
+            };
+        }
+        if (finalizing > 0) {
+            return { tone: 'dot--amber', eyebrow: 'Saving', title: 'Finishing the file', lead: '' };
+        }
+        if (target !== '') {
+            return {
+                tone: 'dot--green',
+                eyebrow: 'Ready',
+                title: target + ' is hooked',
+                lead: press + ' to record, or start here.'
+            };
+        }
+        return {
+            tone: 'dot--green',
+            eyebrow: 'Ready',
+            title: 'Ready to record',
+            lead: 'Start a game: Capture Engine hooks it by itself and shows its overlay. ' + press + ' to record.'
+        };
+    }
+
     function renderHero(hero, status, busy) {
         const recording = status && status.recording ? status.recording : {};
         const output = status && status.output ? status.output : {};
         const finalizing = status && Number.isFinite(status.finalizing) ? status.finalizing : 0;
         const running = recording.state === 'live' || recording.state === 'starting';
         const fill = fmt.ratio(recording.replayFillPermille);
+
+        const words = headline(status);
+        hero.eyebrowDot.className = 'dot ' + words.tone;
+        hero.eyebrowText.textContent = words.eyebrow;
+        hero.title.textContent = words.title;
+        hero.lead.textContent = words.lead;
+        dom.show(hero.lead, words.lead !== '');
 
         hero.state.set(pick(RUNTIME_LABELS, status ? status.state : null));
         hero.recording.set(pick(RECORDING_LABELS, recording.state));
@@ -255,19 +355,26 @@
         hero.bitrate.set(fmt.bitrate(recording.bitrateKbps));
         hero.frames.set(fmt.framePair(recording.droppedFrames, recording.repeatedFrames));
         hero.free.set(fmt.bytes(output.freeBytes));
-        hero.timeLeft.set(formatTimeLeft(output.freeBytes, recording.bitrateKbps));
+        hero.timeLeft.set(ce.homeSummary.timeLeft(output.freeBytes, recording.bitrateKbps));
 
         dom.show(hero.meterRow, recording.mode === 'replay_buffer');
         hero.fill.style.setProperty('--fill', (fill * 100).toFixed(1) + '%');
         hero.meter.setAttribute('aria-valuenow', String(Math.round(fill * 100)));
         dom.set(hero.meterValue, fmt.percent(recording.replayFillPermille));
 
-        hero.startStop.textContent = running ? 'Stop recording' : 'Start recording';
+        hero.startStopText.textContent = running ? 'Stop recording' : 'Start recording';
+        dom.clear(hero.startStopIcon);
+        hero.startStopIcon.appendChild(ce.icons.create(running ? 'stop' : 'record'));
         hero.startStop.disabled = busy || !status || finalizing > 0;
         dom.show(hero.saveReplay, recording.mode === 'replay_buffer');
         hero.saveReplay.disabled = busy || finalizing > 0;
         dom.show(hero.hint, finalizing > 0);
         hero.hint.textContent = finalizing > 0 ? 'Finishing the file' : '';
+
+        dom.clear(hero.keyHint);
+        const keys = !running && ce.chrome ? ce.chrome.hotkeyKeys(START_STOP_KEY) : null;
+        if (keys) dom.append(hero.keyHint, [dom.el('span', { text: 'or press' }), keys, dom.el('span', { text: 'in a game' })]);
+        ce.homeSummary.render(hero.summary, status);
     }
 
     // Hooked game card: every field of the status payload's `target`, or the muted empty state.
@@ -421,9 +528,10 @@
                 });
                 thumb.appendChild(img);
             }
-            const facts = [kind, fmt.bytes(item.size)].filter(function (part) {
+            thumb.appendChild(dom.el('span', { class: 'recent__kind', text: kind }));
+            const facts = [when(item.capturedMs), fmt.bytes(item.size)].filter(function (part) {
                 return part !== fmt.DASH;
-            }).join(' - ');
+            }).join(' · ');
             card.grid.appendChild(dom.el('button', {
                 class: 'recent__tile',
                 attrs: { type: 'button', title: typeof item.name === 'string' ? item.name : '' },
@@ -445,13 +553,16 @@
     function buildHealth() {
         const list = dom.el('ul', { class: 'health' });
         const empty = dom.el('p', { class: 'empty', text: 'No checks reported' });
+        const summary = dom.el('span', { class: 'health__summary', hidden: true });
         const head = dom.el('header', { class: 'card__head' }, [
-            dom.el('h2', { class: 'card__title', text: 'Setup health' })
+            dom.el('h2', { class: 'card__title', text: 'Setup health' }),
+            summary
         ]);
         return {
             root: dom.el('article', { class: 'card' }, [head, dom.el('div', { class: 'card__body' }, [empty, list])]),
             list: list,
-            empty: empty
+            empty: empty,
+            summary: summary
         };
     }
 
@@ -460,6 +571,14 @@
         dom.clear(card.list);
         dom.show(card.empty, entries.length === 0);
         dom.show(card.list, entries.length > 0);
+        const failing = entries.filter(function (entry) {
+            return !(entry && entry.ok === true);
+        }).length;
+        dom.show(card.summary, entries.length > 0);
+        card.summary.className = failing > 0 ? 'health__summary health__summary--warn' : 'health__summary';
+        card.summary.textContent = failing > 0
+            ? failing + (failing === 1 ? ' check needs' : ' checks need') + ' attention'
+            : 'All good';
         entries.forEach(function (entry) {
             const ok = entry && entry.ok === true;
             let mark;
@@ -488,9 +607,12 @@
 
         const page = dom.el('div', { class: 'page' }, [
             hero.root,
-            dom.el('div', { class: 'page__pair' }, [target.root, launch.root]),
-            recent.root,
-            health.root
+            hero.session,
+            dom.el('div', { class: 'page__pair' }, [
+                target.root,
+                dom.el('div', { class: 'page__column' }, [health.root, launch.root])
+            ]),
+            recent.root
         ]);
         dom.append(host, [page]);
 

@@ -79,6 +79,67 @@
             { tag: 'circle', cx: 8, cy: 8, r: 5.3 },
             { tag: 'path', d: 'M6.3 6.4a1.7 1.7 0 1 1 2.3 1.6c-.4.2-.6.5-.6.9' },
             { tag: 'path', d: 'M8 10.7v0.01' }
+        ],
+        // Actions and states. A filled shape says so with its own fill, the stroke stays the line weight above.
+        reset: [
+            { tag: 'path', d: 'M3.2 8a4.8 4.8 0 1 0 1.5-3.5' },
+            { tag: 'path', d: 'M4.4 2.4v2.4h2.4' }
+        ],
+        search: [
+            { tag: 'circle', cx: 7.1, cy: 7.1, r: 4.3 },
+            { tag: 'path', d: 'M10.3 10.3l3.1 3.1' }
+        ],
+        record: [
+            { tag: 'circle', cx: 8, cy: 8, r: 4.4, fill: 'currentColor', stroke: 'none' }
+        ],
+        stop: [
+            { tag: 'rect', x: 4, y: 4, width: 8, height: 8, rx: 1.6, fill: 'currentColor', stroke: 'none' }
+        ],
+        play: [
+            { tag: 'path', d: 'M5.2 3.4v9.2l7.4-4.6Z', fill: 'currentColor' }
+        ],
+        replay: [
+            { tag: 'path', d: 'M2.8 8a5.2 5.2 0 1 0 1.6-3.8' },
+            { tag: 'path', d: 'M2.8 2.6v2.6h2.6' },
+            { tag: 'path', d: 'M8 5.3V8l1.9 1.3' }
+        ],
+        camera: [
+            { tag: 'path', d: 'M2.2 5.6a1.2 1.2 0 0 1 1.2-1.2h1.8l1.1-1.5h3.4l1.1 1.5h1.8a1.2 1.2 0 0 1 1.2 1.2v5.8a1.2 1.2 0 0 1-1.2 1.2H3.4a1.2 1.2 0 0 1-1.2-1.2Z' },
+            { tag: 'circle', cx: 8, cy: 8.3, r: 2.2 }
+        ],
+        sliders: [
+            { tag: 'path', d: 'M2.6 4.6h1.5M7.1 4.6h6.3M2.6 11.4h6.3M11.9 11.4h1.5' },
+            { tag: 'circle', cx: 5.6, cy: 4.6, r: 1.5 },
+            { tag: 'circle', cx: 10.4, cy: 11.4, r: 1.5 }
+        ],
+        plus: [
+            { tag: 'path', d: 'M8 3.2v9.6M3.2 8h9.6' }
+        ],
+        chevron: [
+            { tag: 'path', d: 'M6 3.8 10.2 8 6 12.2' }
+        ],
+        film: [
+            { tag: 'rect', x: 2.4, y: 2.8, width: 11.2, height: 10.4, rx: 1.6 },
+            { tag: 'path', d: 'M5.4 2.8v10.4M10.6 2.8v10.4M2.4 8h3M10.6 8h3' }
+        ],
+        hdd: [
+            { tag: 'rect', x: 2.2, y: 4.2, width: 11.6, height: 7.6, rx: 1.6 },
+            { tag: 'path', d: 'M2.2 8.6h11.6' },
+            { tag: 'path', d: 'M10.9 10.2v0.01' }
+        ],
+        keyboard: [
+            { tag: 'rect', x: 1.8, y: 4, width: 12.4, height: 8, rx: 1.6 },
+            { tag: 'path', d: 'M4.4 6.6v0.01M6.8 6.6v0.01M9.2 6.6v0.01M11.6 6.6v0.01M5.2 9.4h5.6' }
+        ],
+        info: [
+            { tag: 'circle', cx: 8, cy: 8, r: 5.3 },
+            { tag: 'path', d: 'M8 7.4v3.4' },
+            { tag: 'path', d: 'M8 5.2v0.01' }
+        ],
+        alert: [
+            { tag: 'path', d: 'M8 2.6 14 13H2Z' },
+            { tag: 'path', d: 'M8 6.6v2.8' },
+            { tag: 'path', d: 'M8 11.2v0.01' }
         ]
     };
 

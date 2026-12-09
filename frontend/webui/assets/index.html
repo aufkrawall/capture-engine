@@ -7,7 +7,8 @@ Copyright (c) 2026 aufkrawall
      Everything here is static markup with no inline <style> and no inline <script>, so the page renders under
      `default-src 'self'` without an exception. Stylesheet and script URLs are relative on purpose: a build step
      content-hashes them later, and an absolute /path would escape the session-prefixed directory.
-     The navigation, the section tabs, the cards and the footer state are built by js/boot.js, js/home.js, js/games.js,
+     The navigation, the section tabs, the cards and the connection state are built by js/boot.js (the live state chip,
+     the Record button and the search box by js/shell_chrome.js), js/home.js, js/games.js,
      js/library.js (with the lightbox's markup in js/library_dialog.js), js/benchmarks.js and js/settings_view.js; the
      empty containers below are the mount points. The layout document is declared as an alternate representation because
      it is a data document the editor fetches, not a stylesheet: the declaration is what keeps the asset list
@@ -27,6 +28,7 @@ Copyright (c) 2026 aufkrawall
 <link rel="stylesheet" href="styles/settings.css">
 <link rel="stylesheet" href="styles/settings_tools.css">
 <link rel="stylesheet" href="styles/views.css">
+<link rel="stylesheet" href="styles/home.css">
 <link rel="stylesheet" href="styles/library.css">
 <link rel="alternate" type="application/json" href="layout/settings_layout.json" title="Settings layout">
 </head>
@@ -35,25 +37,33 @@ Copyright (c) 2026 aufkrawall
 <div class="app">
     <aside class="sidebar">
         <div class="sidebar__brand">
+            <span class="brand__mark" aria-hidden="true"><span class="brand__lens"></span></span>
             <span class="brand__text">Capture Engine</span>
         </div>
+        <div class="sidebar__status" id="sidebar-status"></div>
         <nav class="nav" id="nav" aria-label="Pages"></nav>
-        <div class="sidebar__foot" id="sidebar-foot"></div>
-    </aside>
-    <div class="main">
-        <div class="banner-host" id="banner-host"></div>
-        <header class="topbar">
-            <h1 class="topbar__title" id="page-title">Home</h1>
-        </header>
-        <nav class="tabs-host" id="page-tabs" aria-label="Sections of this page"></nav>
-        <main class="content" id="content" tabindex="-1"></main>
-        <div class="apply-host" id="apply-host"></div>
-        <footer class="footer">
+        <div class="sidebar__foot" id="sidebar-foot">
             <span class="footer__status" id="connection" aria-live="polite">
                 <span class="dot dot--amber" id="connection-dot" aria-hidden="true"></span>
                 <span id="connection-text">Connecting</span>
             </span>
-        </footer>
+        </div>
+    </aside>
+    <div class="main" id="main">
+        <div class="banner-host" id="banner-host"></div>
+        <header class="topbar">
+            <div class="topbar__words">
+                <h1 class="topbar__title" id="page-title">Home</h1>
+                <p class="topbar__subtitle" id="page-subtitle"></p>
+            </div>
+            <div class="topbar__actions">
+                <div class="topbar__page" id="page-actions"></div>
+                <div class="topbar__shell" id="shell-actions"></div>
+            </div>
+        </header>
+        <nav class="tabs-host" id="page-tabs" aria-label="Sections of this page"></nav>
+        <main class="content" id="content" tabindex="-1"></main>
+        <div class="apply-host" id="apply-host"></div>
     </div>
 </div>
 <div class="toasts" id="toasts" aria-live="polite"></div>
@@ -94,8 +104,10 @@ Copyright (c) 2026 aufkrawall
 <!-- The report format first: the Benchmarks page reads a report through it. -->
 <script defer src="js/benchmarks_report.js"></script>
 <script defer src="js/benchmarks.js"></script>
+<script defer src="js/home_summary.js"></script>
 <script defer src="js/home.js"></script>
 <script defer src="js/wizard.js"></script>
+<script defer src="js/shell_chrome.js"></script>
 <script defer src="js/boot.js"></script>
 </body>
 </html>

@@ -1,8 +1,8 @@
 # Web UI (loopback page)
 
 Status: complete through Slices 1A–1D, 2 and 3 of the web UI plan (kept outside the repository); the sections below
-describe what exists in the tree. Last verified: 2026-12-08 (after schema fix, worker pool, UX/device pickers,
-launcher URIs, replay estimator, Home recent captures/time-left and facade split) against the sources named here.
+describe what exists in the tree. Last verified: 2026-12-09 (after the visual redesign: new shell, Home hero, Advanced
+switch; and the `command` event the settings apply waits for) against the sources named here.
 
 ## What it is
 
@@ -64,14 +64,15 @@ which is not a user-path action in the sense of invariant 4.
 | `frontend/webui/webui_layout.cpp` | the settings layout loader: bounded JSON through `webui_json`, a refused unknown widget or duplicate key, and a bundle asset found by its content-hashed stem |
 | `frontend/webui/assets/layout/settings_layout.json` | pages, tabs, cards and rows: every schema key placed once or listed in `hidden` with a reason |
 | `frontend/webui/assets/js/store.js`, `devices.js`, `rows.js`, `row_binding.js`, `settings_view.js`, `apply_bar.js`, `palette.js` | the editor: per-scope drafts, live device inventory (`GET /api/v1/devices`) for monitor/camera/audio/encoder pickers, the ten widgets (with masked `secret` inputs + Show/Hide, live `UI.show_config_keys` chips, and `path` Browse buttons via `pick_folder`), live row binding, scope switcher, apply bar with 409 banner, and global `Ctrl+K` palette searching all pages, help text and INI keys |
-| `frontend/webui/assets/js/home.js` | Home page: Hero recording stats (including estimated **Time left**), Hooked game, Quick launch, **Recent captures** strip (4 newest Library items refreshed on capture events), and Setup health |
+| `frontend/webui/assets/js/home.js`, `home_summary.js`, `styles/home.css` | Home page: the hero (one headline per runtime state, Start/Stop recording with its in-game key beside it, and `home_summary.js`'s "what a recording will be" lines - encoder/fps/bitrate/container from `ce.store.value` worded through the layout's `value_labels`, the output folder with free space and hours left at the measured or configured bitrate, replay buffer, hotkeys - each a link to its tab), "This session" stat tiles, Hooked game, Setup health with a verdict chip, Quick launch, and **Recent captures** tiles (6 newest Library items refreshed on capture events) |
+| `frontend/webui/assets/js/shell_chrome.js` | the shell's live chrome on every page: the state chip under the brand (Connecting / Ready + hooked process / recording clock), the top bar's settings search button (opens the palette) and Record / Save replay buttons, from the same `status` document Home reads; `ce.chrome.keys`/`hotkeyKeys`/`hotkeyText` spell a stored chord as key caps (`Hotkeys.start_stop` falls back to F9 like the loader) |
 | `frontend/webui/assets/js/wizard.js` | the first-run wizard (slice 1C, item 8): recordings folder (with Browse), encoder, read-only hotkeys, platform offers, and `UI.first_run_done` marker |
 | `frontend/webui/assets/js/card_sources.js`, `overlay_preview.js`, `camera_preview.js`, `replay_estimator.js`, `enhancements_views.js` | page-built card sources besides `prefs`/`file`/`backup`: overlay preview pane, camera preview pane, live replay buffer size estimator (`replay_estimator`), DLSS preset grid and third-party load order |
 | `common/config/config_schema*.{h,cpp}` | one semantic description of every key the loader reads (type, default, bounds, values, aliases, depends_on, flags), rendered for `ce_settings_describe` |
 | `runtime/core/engine_telemetry.cpp` | the API 2.3 readings: elapsed time, frame counters, replay fill, output free space and the hooked target, sampled on the engine thread and published under one lock |
 | `assets/icon/*`, `frontend/tray/tray_icon_state.h` | the icon source, the standard-library generator that writes the four multi-size ICO files, and the state selection the tray and its test share |
 | `frontend/webui/webui_asset_bundle.cpp`, `webui_assets_rcdata.cpp` | bundle format and the RCDATA reader |
-| `frontend/webui/webui_prefs.cpp`, `webui_prefs_file.cpp` | the three view preferences and their atomic file write |
+| `frontend/webui/webui_prefs.cpp`, `webui_prefs_file.cpp` | the four view preferences (theme, sidebar, last page, `settingsDetail` basic/advanced) and their atomic file write |
 | `frontend/webui/webui_health.cpp` | the Home page's "Setup health" rows from the helpers and `ce_setup_get_status` |
 | `tests/test_webui_fixture_server.cpp`, `tools/tests/test_webui_e2e.py` | the browser fixture (`CE_WEBUI_FIXTURE=1`) and the CDP browser test |
 | `frontend/webui/webui_controller.cpp` | the frontend's entry point: start on demand, open the page, offer a runtime event to it, stop |
@@ -170,7 +171,7 @@ a `SharedWorker` with a `BroadcastChannel` fallback. A ping (`: ping`) keeps a q
 queued; past that the hub drops it and the server closes its socket, so the page's `EventSource` reconnects. Before
 2026-12-04 the socket stayed open, and a page that resumed reading got the backlog and then silence (a frozen page).
 
-The eight events of plan 5.6, and the payload of each, are `frontend/webui/webui_events.h`'s contract; the page
+The nine events (plan 5.6's eight plus `command`), and the payload of each, are `frontend/webui/webui_events.h`'s contract; the page
 (`js/api.js` lists the names, `js/boot.js` reads the payloads) is the other side of it:
 
 | Event | Payload and publisher |
@@ -181,6 +182,7 @@ The eight events of plan 5.6, and the payload of each, are `frontend/webui/webui
 | `replay` | `{"ok":bool,"recordingId":N,"file":"clip.mp4","message":".."}` - a saved or failed replay clip |
 | `screenshot` | `{"ok":bool,"file":"shot.png","count":N,"message":".."}` - a taken or failed screenshot, `count` being the files one capture wrote |
 | `hotkey` | `{"combo":"CTRL+SHIFT+F10"}` - the runtime's config text for the captured chord, `""` when the capture was canceled or timed out. The page holds it (`ce.shell.hotkey()`) for the capture unit; no row shows it yet |
+| `command` | `{"request":N,"ok":bool,"message":".."}` - `CE_EVENT_COMMAND_COMPLETED` for an asynchronous command, `request` being the id the apply route answered with; `js/command_wait.js` resolves the settings apply that waits for it (15 s, then "not confirmed"), so a save the engine thread could not write is reported instead of claimed |
 | `toast` | `{"text":"..","kind":"info\|error"}` - a sentence for the page. **Nothing in the product publishes one today**: the controller's own `PublishToast` had no caller and was removed, and the tray's saved/failed replay and repaired recording travel as `replay` and `recording`, which the page words itself, so one fact is one notification. The name stays in `webui_events.h` and in the page's list because the browser fixture (`toast <text>` in `tests/test_webui_fixture_server.cpp`) and `tests/test_webui_server.cpp` publish through `WebUiServer::PublishEvent`, which is what keeps the channel covered |
 | `agent` | reserved, and no publisher: `AgentHost` exposes `running()` and the error of a refused `Start`, not a state a page could show. Three routes now ask the seam (the launch route and the Games page's scan and folder picker) and every one of them answers in the document it asked for, so a state a page has to keep in step is still not what this channel is for. The name is in `webui_events.h` and in the page's list so the two cannot drift; nothing sends it |
 
@@ -359,8 +361,10 @@ of the file as it was (`tests/test_settings_store.cpp`, `CommitCreatesAMissingPr
 - The editor is `js/store.js` (layout, schema, snapshot, one draft per scope, base revision, deferred live preview,
   diagnostics), `js/rows.js` (the ten widgets), `js/row_binding.js` (one live row: the value, what it inherits, what is
   unsaved, what the runtime refused, and whether `depends_on` applies), `js/settings_view.js` (pages, section tabs,
-  scope switcher, expert disclosures with a changed count, and the two-column layout a tab with a pane gets),
-  `js/apply_bar.js` (sticky bar, Ctrl+S, review popover, the 409 banner that asks to reload or keep the edits)
+  the scope switcher and the **Advanced** switch it puts in the top bar's `#page-actions`, and the two-column layout a
+  tab with a pane gets), `js/apply_bar.js` (a floating bar shown only while something is unsaved, refused, in conflict
+  or saving - "Saving..." until the engine's `command` answer - Ctrl+S, review popover, the 409 banner that asks to
+  reload or keep the edits)
   and `js/palette.js` (Ctrl+K over pages, actions and the open page's rows).
 - A card may name a `source` instead of rows. `prefs`, `file` and `backup` are the shell's own; `overlay_preview`
   names no row either and is rendered in its own sticky column beside the cards, which is what keeps the Overlay
@@ -435,6 +439,23 @@ of the file as it was (`tests/test_settings_store.cpp`, `CommitCreatesAMissingPr
   is plain INI, so prose about a word cannot become a key. With the schema registry filled, both directions run. It also
   pins the two panes as layout cards: the Overlay page's `overlay_preview` and the Face camera tab's `camera_preview`
   name no row, and the tab that carries a pane keeps every card it had.
+
+### Shell and settings layout after the 2026-12-09 redesign
+
+- The shell (`index.html`, `styles/layout.css`): a 248 px sidebar (64 px rail below 1280 px or when pinned) with the
+  everyday pages, a "Configure" and a "Tools" group and Settings plus the theme button and the connection state at its
+  foot (no footer: `#connection-text` lives in the sidebar). `.main[data-measure]` centres the top bar, tabs and content
+  on 1680 px (1240 px for settings pages) and `.main[data-page]` lets a page restyle the shell (Home hides the top bar's
+  Record, its hero is the control). `.app` needs `grid-template-rows: minmax(0, 1fr)`: without it the row grows with the
+  page and the document scrolls instead of `#content`.
+- Advanced rows: each plain card renders its basic rows, then its expert rows (`setting--expert`, an "Advanced" tag).
+  `settings_view.js` `refresh()` tucks expert rows (`setting--tucked`) while `ce.shell.advanced()` is false - except a
+  row that is dirty or overridden - hides a card with no row left to show, counts the tucked rows in `.settings__more`,
+  and marks section tabs holding unsaved edits (`tabs__tab--dirty`). `focusKey` turns Advanced on for a tucked row, so
+  the palette still reaches every row. The switch is stored server-side (`settingsDetail`), because the page origin
+  changes every launch and `localStorage` would forget it.
+- A row (`rows.js`): the reset is an icon button inside `.setting__control` (still `.setting__reset`, hidden unless
+  `canReset`), and the origin words are a chip in `.setting__title` beside the label.
 
 ## The Games page (slice 1C, item 8)
 

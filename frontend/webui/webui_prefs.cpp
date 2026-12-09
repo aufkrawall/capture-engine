@@ -60,9 +60,11 @@ bool MergeUiPreferences(std::string_view json, UiPreferences& out, bool& valid) 
     const bool page_ok = ReadEnumField(root, "lastPage", {"home", "games", "recording", "audio", "overlay",
                                                           "enhancements", "library", "benchmarks", "settings"},
                                        out.last_page, valid);
+    const bool detail_ok = ReadEnumField(root, "settingsDetail", {"basic", "advanced"}, out.settings_detail, valid);
     (void)theme_ok;
     (void)sidebar_ok;
     (void)page_ok;
+    (void)detail_ok;
     if (!IsKnownPageId(out.last_page))
         out.last_page = "home";
     return true;
@@ -77,8 +79,12 @@ std::string SerializeUiPreferences(const UiPreferences& prefs) {
     writer.String(prefs.sidebar);
     writer.Key("lastPage");
     writer.String(prefs.last_page);
+    writer.Key("settingsDetail");
+    writer.String(prefs.settings_detail);
     writer.EndObject();
-    return writer.complete() ? writer.str() : std::string("{\"theme\":\"system\",\"sidebar\":\"auto\",\"lastPage\":\"home\"}");
+    return writer.complete() ? writer.str()
+                             : std::string("{\"theme\":\"system\",\"sidebar\":\"auto\",\"lastPage\":\"home\","
+                                           "\"settingsDetail\":\"basic\"}");
 }
 
 }  // namespace ce::frontend::webui

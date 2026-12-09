@@ -4,6 +4,7 @@
 // logged once per distinct cause with its repeats counted, and the first success after one says so (plan section 11
 // "prefs read/write failure"). Each test works in its own directory under the temp folder.
 #include "frontend/webui/webui_prefs_file.h"
+#include "frontend/webui/webui_prefs.h"
 
 #include <gtest/gtest.h>
 #include <windows.h>
@@ -75,6 +76,34 @@ TEST_F(WebUiPreferencesFile, AnInvalidFileIsLoggedOnceUntilItIsReadableAgain) {
     ASSERT_TRUE(store->Save(prefs));
     ASSERT_TRUE(store->Load(prefs));
     EXPECT_EQ(Lines("[WebUI] prefs read works again (+2 unchanged)"), 1u);
+}
+
+// The settings pages' detail level ("Advanced" in the top bar) is stored like the theme: it survives the next launch's
+// new origin, a single-key PUT leaves it alone, and a hand-edited spelling outside its two values falls back to basic.
+TEST_F(WebUiPreferencesFile, TheSettingsDetailIsStoredAndAnUnknownOneFallsBackToBasic) {
+    using ce::frontend::webui::MergeUiPreferences;
+    using ce::frontend::webui::ParseUiPreferences;
+    using ce::frontend::webui::SerializeUiPreferences;
+    UiPreferences prefs;
+    EXPECT_EQ(prefs.settings_detail, "basic") << "a first run shows the everyday rows";
+    bool valid = false;
+    ASSERT_TRUE(MergeUiPreferences(R"({"settingsDetail":"advanced"})", prefs, valid));
+    EXPECT_TRUE(valid);
+    EXPECT_EQ(prefs.settings_detail, "advanced");
+    ASSERT_TRUE(MergeUiPreferences(R"({"theme":"dark"})", prefs, valid));
+    EXPECT_EQ(prefs.settings_detail, "advanced") << "a PUT of another field keeps it";
+
+    auto store = MakeFilePreferencesStore(Directory(), Sink());
+    ASSERT_TRUE(store->Save(prefs));
+    UiPreferences read_back;
+    ASSERT_TRUE(store->Load(read_back));
+    EXPECT_EQ(read_back.settings_detail, "advanced");
+    EXPECT_NE(SerializeUiPreferences(read_back).find(R"("settingsDetail":"advanced")"), std::string::npos);
+
+    UiPreferences edited;
+    EXPECT_TRUE(ParseUiPreferences(R"({"settingsDetail":"everything"})", edited, valid));
+    EXPECT_FALSE(valid) << "the caller logs a value it does not know";
+    EXPECT_EQ(edited.settings_detail, "basic");
 }
 
 // A folder the store cannot write to (here: a file where the folder should be) fails every save the same way: one

@@ -2,8 +2,8 @@
    Copyright (c) 2026 aufkrawall
 */
 
-/* The settings pages: the section tabs, the cards of rows, the nine widgets, the scope switcher and the Expert
-   disclosures (the web UI plan, sections 9.5, 9.6 and 10); the apply bar, the palette and the backup card are
+/* The settings pages: the section tabs, the cards of rows, the nine widgets, the scope switcher and the Advanced
+   switch (the web UI plan, sections 9.5, 9.6 and 10); the apply bar, the palette and the backup card are
    styles/settings_tools.css.
 
    Every colour, radius, duration and space below is a token from tokens.css, so a theme switch and the reduced-motion
@@ -11,29 +11,34 @@
    to words: red is a refusal or a problem, green is a good state, sky is information, and amber belongs to injection
    alone, which is why nothing here uses it. An unsaved change is the accent, never a status colour. */
 
-/* Section tabs */
+/* Section tabs: pills on a track, so a page's sections read as one control. A tab that holds an unsaved edit carries
+   the accent dot. */
 
 .tabs {
-    display: flex;
-    gap: var(--space-1);
-    padding: 0 var(--gutter);
-    border-bottom: 1px solid var(--border);
+    display: inline-flex;
+    gap: 2px;
+    max-width: 100%;
+    padding: 3px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--card);
     overflow-x: auto;
-    scrollbar-width: thin;
+    scrollbar-width: none;
 }
 
 .tabs__tab {
+    position: relative;
     flex: none;
-    height: 34px;
-    padding: 0 var(--space-3);
+    height: 32px;
+    padding: 0 var(--space-4);
     border: 0;
-    border-bottom: 2px solid transparent;
+    border-radius: var(--radius-sm);
     background: transparent;
     color: var(--text-muted);
     font-size: var(--text-body);
     font-weight: var(--weight-medium);
     white-space: nowrap;
-    transition: color var(--motion-fast) var(--ease-out), border-color var(--motion-fast) var(--ease-out);
+    transition: color var(--motion-fast) var(--ease-out), background var(--motion-fast) var(--ease-out);
 }
 
 .tabs__tab:hover {
@@ -41,17 +46,28 @@
 }
 
 .tabs__tab[aria-selected="true"] {
-    border-bottom-color: var(--accent-text);
+    background: var(--elevated-strong);
+    box-shadow: var(--shadow-card);
     color: var(--text);
 }
 
-/* Page grid: the scope switcher above the cards, both on the content width. */
+.tabs__tab--dirty::after {
+    content: "";
+    position: absolute;
+    top: 7px;
+    right: 6px;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--accent-fill);
+}
+
+/* Page grid: the cards on the settings measure, the profile banner above them and the tucked-rows line under them. */
 
 .settings {
     display: grid;
-    gap: var(--space-4);
+    gap: var(--space-5);
     width: 100%;
-    max-width: var(--content-max);
     margin: 0 auto;
 }
 
@@ -64,52 +80,113 @@
     font-size: var(--text-body);
 }
 
-.scopebar {
+.settings__more {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: var(--space-2) var(--space-3);
-    width: 100%;
-    max-width: var(--content-max);
-    margin: 0 auto var(--space-4);
-    padding: var(--space-2) var(--space-3);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
+    justify-content: center;
+    gap: var(--space-2);
+    margin-top: var(--space-5);
+    color: var(--text-faint);
+    font-size: var(--text-meta);
+}
+
+.scope-banner {
+    margin-bottom: var(--space-4);
+    padding: var(--space-3) var(--space-4);
+    border: 1px solid var(--accent-line);
+    border-radius: var(--radius-md);
+    background: var(--accent-soft);
+    color: var(--text);
+}
+
+/* The top bar's page controls: which settings are edited, and the Advanced switch. */
+
+.scope-field {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    color: var(--text-faint);
+    font-size: var(--text-meta);
+}
+
+.scope-field__select {
+    min-width: 180px;
+}
+
+.detail-switch {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    height: var(--control-height);
+    padding: 0 var(--space-3);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-md);
     background: var(--card);
-}
-
-.scopebar__label {
     color: var(--text-muted);
-    font-size: var(--text-meta);
+    font-size: var(--text-body);
+    font-weight: var(--weight-medium);
 }
 
-.scopebar__select {
-    min-width: 160px;
+.detail-switch:hover {
+    color: var(--text);
 }
 
-.scopebar__hint {
-    flex: 1 1 240px;
-    color: var(--text-muted);
-    font-size: var(--text-meta);
+.detail-switch__track {
+    position: relative;
+    width: 28px;
+    height: 16px;
+    border-radius: 8px;
+    background: var(--elevated-strong);
+    box-shadow: inset 0 0 0 1px var(--border-strong);
+    transition: background var(--motion-fast) var(--ease-out);
 }
 
-/* One row: words on the left, the control on the right, the row's state underneath. */
+.detail-switch__track::after {
+    content: "";
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--text-muted);
+    transition: transform var(--motion-fast) var(--ease-out), background var(--motion-fast) var(--ease-out);
+}
+
+.detail-switch[aria-pressed="true"] {
+    color: var(--text);
+}
+
+.detail-switch[aria-pressed="true"] .detail-switch__track {
+    background: var(--accent-fill);
+    box-shadow: none;
+}
+
+.detail-switch[aria-pressed="true"] .detail-switch__track::after {
+    background: var(--accent-contrast);
+    transform: translateX(12px);
+}
+
+/* One row: words on the left, the control and its reset on the right, a refusal underneath. */
 
 .setting {
     display: grid;
     gap: var(--space-2);
-    padding: var(--space-3) 0;
+    padding: var(--space-4) 0;
     border-bottom: 1px solid var(--border);
 }
 
-.card__body > .setting:last-child,
-.expert .card__body > .setting:last-child {
+.setting--tucked {
+    display: none;
+}
+
+.card__body > .setting:last-child {
     border-bottom: 0;
     padding-bottom: 0;
 }
 
-.card__body > .setting:first-child,
-.expert .card__body > .setting:first-child {
+.card__body > .setting:first-child {
     padding-top: 0;
 }
 
@@ -117,20 +194,27 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     gap: var(--space-2);
-    align-items: start;
+    align-items: center;
 }
 
 @media (min-width: 960px) {
     .setting__head {
-        grid-template-columns: minmax(0, 1fr) minmax(168px, 320px);
-        gap: var(--space-4);
+        grid-template-columns: minmax(0, 1fr) minmax(200px, 360px);
+        gap: var(--space-6);
     }
 }
 
 .setting__words {
     display: grid;
-    gap: var(--space-1);
+    gap: 3px;
     min-width: 0;
+}
+
+.setting__title {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1) var(--space-2);
 }
 
 .setting__label {
@@ -146,9 +230,35 @@
     line-height: var(--leading-body);
 }
 
+.setting__help:empty {
+    display: none;
+}
+
+.setting__tag,
+.setting__origin {
+    padding: 1px 7px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: var(--weight-semibold);
+    line-height: 16px;
+    white-space: nowrap;
+}
+
+.setting__tag {
+    border: 1px solid var(--border-strong);
+    color: var(--text-faint);
+}
+
+.setting__origin {
+    background: var(--elevated-strong);
+    color: var(--text-muted);
+}
+
 .setting__control {
     display: flex;
+    align-items: center;
     justify-content: flex-start;
+    gap: var(--space-2);
     min-width: 0;
 }
 
@@ -158,22 +268,14 @@
     }
 }
 
-.setting__meta {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-2);
-    font-size: var(--text-meta);
-}
-
-.setting__origin {
-    color: var(--text-muted);
-}
-
 .setting__reset {
-    height: 24px;
-    padding: 0 var(--space-2);
-    font-size: var(--text-meta);
+    flex: none;
+    order: -1;
+    color: var(--text-faint);
+}
+
+.setting__reset:hover:not(:disabled) {
+    color: var(--accent-text);
 }
 
 .setting__note {
@@ -190,15 +292,23 @@
 /* An override, and a change that is not applied yet, are the accent: modified is not a status. */
 .setting--overridden .setting__origin,
 .setting--dirty .setting__origin {
+    background: var(--accent-soft);
     color: var(--accent-text);
 }
 
-.setting--dirty .setting__label {
-    color: var(--accent-text);
+.setting--dirty .setting__label::before {
+    content: "";
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    margin: 0 var(--space-2) 2px 0;
+    border-radius: 50%;
+    background: var(--accent-fill);
+    vertical-align: middle;
 }
 
 .card--dirty {
-    border-color: var(--accent-text);
+    border-color: var(--accent-line);
 }
 
 /* Controls: segmented, switch, select, number with a unit, path, hotkey, chips, matrix. */
@@ -208,15 +318,15 @@
     flex-wrap: wrap;
     gap: 2px;
     max-width: 100%;
-    padding: 2px;
+    padding: 3px;
     border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-md);
     background: var(--elevated);
 }
 
 .segmented__option {
-    height: 26px;
-    padding: 0 var(--space-2);
+    height: 28px;
+    padding: 0 var(--space-3);
     border: 0;
     border-radius: 4px;
     background: transparent;
@@ -232,7 +342,7 @@
 }
 
 .segmented__option[aria-checked="true"] {
-    background: var(--card);
+    background: var(--elevated-strong);
     box-shadow: var(--shadow-card);
     color: var(--text);
 }
@@ -304,10 +414,10 @@
 
 .select {
     max-width: 100%;
-    height: 32px;
-    padding: 0 var(--space-2);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
+    height: var(--control-height);
+    padding: 0 var(--space-3);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-md);
     background: var(--elevated);
     color: var(--text);
     font-size: var(--text-body);
@@ -489,34 +599,4 @@
 .matrix__add {
     justify-self: start;
     font-size: var(--text-meta);
-}
-
-/* Expert settings: a disclosure per card, with the number of changed rows in it. */
-
-.expert {
-    border-top: 1px solid var(--border);
-}
-
-.expert__summary {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    padding: var(--space-3) var(--space-4);
-    color: var(--text-muted);
-    font-size: var(--text-body);
-    cursor: pointer;
-}
-
-.expert__summary:hover {
-    color: var(--text);
-}
-
-.expert__title {
-    font-weight: var(--weight-medium);
-}
-
-.expert__count {
-    color: var(--accent-text);
-    font-size: var(--text-meta);
-    font-variant-numeric: tabular-nums;
 }

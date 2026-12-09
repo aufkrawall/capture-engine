@@ -2,51 +2,49 @@
    Copyright (c) 2026 aufkrawall
 */
 
-/* Shell geometry: the sidebar, the scrolling content column and the page grid.
-   Breakpoints (the web UI plan, section 9): 220px sidebar from 1280px up, a 56px icon rail between 960
-   and 1279px, and a 56px rail with a narrower gutter below 960px. A stored sidebar preference of `full` or
-   `rail` pins the width in either direction; `auto` follows the breakpoints. The rail is expressed through
-   custom properties rather than a duplicated rail block, so one declaration per property decides how a rail
-   item looks and a media query and an attribute can never disagree about it. */
+/* Shell geometry: the sidebar, the top bar, the scrolling content column and the page grid.
+   Breakpoints (the web UI plan, section 9): a 248px sidebar from 1280px up, a 64px icon rail below. A stored sidebar
+   preference of `full` or `rail` pins the width in either direction; `auto` follows the breakpoint. The rail is
+   expressed through custom properties rather than a duplicated rail block, so one declaration per property decides
+   how a rail item looks and a media query and an attribute can never disagree about it.
+
+   Content is centred on a measure that suits the page: wide for Home, Games, the Library and Benchmarks (tiles and
+   charts use the room), narrower for the settings pages (a row reads best when its words and its control are close).
+   boot.js names the measure on `.main[data-measure]`; the top bar uses the same one, so the title lines up with the
+   content under it on a 4K screen as on a laptop. */
 
 :root {
-    --sidebar-width: 56px;
-    --gutter: var(--space-4);
-    --content-max: 1120px;
+    --sidebar-width: 64px;
+    --gutter: var(--space-6);
+    --content-max: 1680px;
     --rail-justify: center;
     --nav-padding: 0;
     --nav-label-display: none;
     --brand-text-display: none;
 }
 
-@media (min-width: 960px) {
-    :root {
-        --gutter: var(--space-6);
-    }
-}
-
 @media (min-width: 1280px) {
     :root {
-        --sidebar-width: 220px;
-        --gutter: var(--space-8);
+        --sidebar-width: 248px;
+        --gutter: var(--space-10);
         --rail-justify: flex-start;
         --nav-padding: 0 var(--space-3);
         --nav-label-display: inline;
-        --brand-text-display: inline;
+        --brand-text-display: flex;
     }
 }
 
 /* A pinned preference beats the breakpoint: both selectors outrank the bare `:root` above. */
 :root[data-sidebar="full"] {
-    --sidebar-width: 220px;
+    --sidebar-width: 248px;
     --rail-justify: flex-start;
     --nav-padding: 0 var(--space-3);
     --nav-label-display: inline;
-    --brand-text-display: inline;
+    --brand-text-display: flex;
 }
 
 :root[data-sidebar="rail"] {
-    --sidebar-width: 56px;
+    --sidebar-width: 64px;
     --rail-justify: center;
     --nav-padding: 0;
     --nav-label-display: none;
@@ -56,6 +54,9 @@
 .app {
     display: grid;
     grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
+    /* One row the height of the window: without it the row grows with the page and the document scrolls instead of
+       the content column. */
+    grid-template-rows: minmax(0, 1fr);
     height: 100vh;
     height: 100dvh;
 }
@@ -65,57 +66,107 @@
 .sidebar {
     display: flex;
     flex-direction: column;
-    gap: var(--space-1);
+    gap: 2px;
     min-width: 0;
-    padding: var(--space-2) var(--space-2) var(--space-3);
+    padding: var(--space-4) var(--space-3) var(--space-3);
     border-right: 1px solid var(--border);
-    overflow: hidden;
+    background: var(--sidebar-bg);
+    overflow: hidden auto;
 }
 
 .sidebar__brand {
     display: flex;
     align-items: center;
     justify-content: var(--rail-justify);
-    gap: var(--space-2);
-    height: 34px;
+    gap: var(--space-3);
+    min-height: 40px;
     padding: var(--nav-padding);
-    margin-bottom: var(--space-2);
+    margin-bottom: var(--space-3);
     color: var(--text);
-    font-size: var(--text-body-large);
-    font-weight: var(--weight-semibold);
     white-space: nowrap;
+}
+
+.brand__mark {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    border-radius: var(--radius-md);
+    background: conic-gradient(from 210deg, #7A90FF, #B27CFF, #FF5E7A, #7A90FF);
+    box-shadow: 0 6px 18px -6px rgb(122 144 255 / 0.7);
+}
+
+.brand__lens {
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: #0B0E15;
+    box-shadow: 0 0 0 3px rgb(255 255 255 / 0.9) inset;
 }
 
 .brand__text {
     display: var(--brand-text-display);
+    font-family: var(--font-display);
+    font-size: var(--text-body-large);
+    font-weight: var(--weight-semibold);
+    letter-spacing: -0.01em;
+}
+
+/* The live state under the brand: ready, recording with its clock, or a problem (js/shell_chrome.js). */
+.sidebar__status:empty {
+    display: none;
 }
 
 .sidebar__foot {
     display: flex;
     flex-direction: column;
-    gap: var(--space-1);
+    gap: 2px;
     margin-top: auto;
+    padding-top: var(--space-3);
+}
+
+.nav {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.nav__group {
+    display: var(--nav-label-display);
+    padding: var(--space-4) var(--space-3) var(--space-1);
+    color: var(--text-faint);
+    font-size: 11px;
+    font-weight: var(--weight-semibold);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
 }
 
 /* One item shape for navigation links and sidebar buttons. */
 
 .nav-item {
+    position: relative;
     display: flex;
     align-items: center;
     justify-content: var(--rail-justify);
     gap: var(--space-3);
     width: 100%;
-    height: 32px;
+    height: 38px;
     padding: var(--nav-padding);
     border: 0;
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-md);
     background: transparent;
     color: var(--text-muted);
     font-size: var(--text-body);
-    font-weight: var(--weight-regular);
+    font-weight: var(--weight-medium);
     text-align: left;
     white-space: nowrap;
     transition: background var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
+}
+
+.nav-item .icon {
+    width: 18px;
+    height: 18px;
 }
 
 a.nav-item {
@@ -123,7 +174,7 @@ a.nav-item {
 }
 
 .nav-item:hover {
-    background: var(--elevated);
+    background: var(--hover);
     color: var(--text);
     text-decoration: none;
 }
@@ -131,7 +182,21 @@ a.nav-item {
 .nav-item[aria-current="page"] {
     background: var(--accent-soft);
     color: var(--text);
-    font-weight: var(--weight-medium);
+}
+
+.nav-item[aria-current="page"] .icon {
+    color: var(--accent-text);
+}
+
+.nav-item[aria-current="page"]::before {
+    content: "";
+    position: absolute;
+    top: 9px;
+    bottom: 9px;
+    left: calc(-1 * var(--space-3));
+    width: 3px;
+    border-radius: 0 3px 3px 0;
+    background: var(--accent-fill);
 }
 
 .nav__label {
@@ -140,98 +205,168 @@ a.nav-item {
     text-overflow: ellipsis;
 }
 
+.nav__count {
+    display: var(--nav-label-display);
+    margin-left: auto;
+    color: var(--text-faint);
+    font-size: var(--text-meta);
+    font-variant-numeric: tabular-nums;
+}
+
 /* Content column */
 
 /* Named areas, not positional rows: the banner host is `display: none` while empty, and an element that does not
-   render takes no row, so positional placement moved the top bar, the content and the footer up by one and gave the
-   footer the stretching row (a one-line footer filling the bottom third of the window). The section tabs and the
-   apply bar are the two rows a settings page adds; both collapse to nothing on a page that has neither. */
+   render takes no row. The section tabs collapse to nothing on a page that has none; the apply bar floats over the
+   bottom of the content (it is only there while something is unsaved). */
 .main {
+    --measure: var(--content-max);
+    --inline: max(var(--gutter), calc((100% - var(--measure)) / 2));
+    position: relative;
     display: grid;
-    grid-template-rows: auto auto auto minmax(0, 1fr) auto auto;
-    grid-template-areas: "banner" "topbar" "tabs" "content" "apply" "footer";
+    grid-template-rows: auto auto auto minmax(0, 1fr);
+    grid-template-areas: "banner" "topbar" "tabs" "content";
     min-width: 0;
+    min-height: 0;
     height: 100%;
+}
+
+.main[data-measure="settings"] {
+    --measure: 1240px;
 }
 
 .topbar {
     grid-area: topbar;
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: var(--space-4);
-    padding: var(--space-3) var(--gutter);
-    border-bottom: 1px solid var(--border);
+    gap: var(--space-3) var(--space-6);
+    padding: var(--space-6) var(--inline) var(--space-4);
+}
+
+.topbar__words {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
 }
 
 .topbar__title {
+    font-family: var(--font-display);
     font-size: var(--text-h1);
     font-weight: var(--weight-semibold);
     line-height: var(--leading-tight);
-    letter-spacing: -0.01em;
+    letter-spacing: -0.02em;
+}
+
+.topbar__subtitle {
+    color: var(--text-muted);
+    font-size: var(--text-body);
+}
+
+.topbar__subtitle:empty {
+    display: none;
+}
+
+.topbar__actions,
+.topbar__page,
+.topbar__shell {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+}
+
+.topbar__page:empty {
+    display: none;
 }
 
 .tabs-host {
     grid-area: tabs;
     min-width: 0;
+    padding: 0 var(--inline) var(--space-2);
 }
 
-.tabs-host:empty,
-.apply-host:empty {
+.tabs-host:empty {
     display: none;
 }
 
 .apply-host {
-    grid-area: apply;
-    min-width: 0;
+    position: absolute;
+    right: 0;
+    bottom: var(--space-5);
+    left: 0;
+    z-index: 15;
+    display: flex;
+    justify-content: center;
+    padding: 0 var(--gutter);
+    pointer-events: none;
+}
+
+.apply-host:empty {
+    display: none;
 }
 
 .content {
     grid-area: content;
     min-width: 0;
-    padding: var(--space-5) var(--gutter) var(--space-8);
+    padding: var(--space-2) var(--inline) 120px;
     overflow: auto;
     scroll-padding-top: var(--space-5);
 }
 
-.footer {
-    grid-area: footer;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-4);
-    padding: var(--space-2) var(--gutter);
-    border-top: 1px solid var(--border);
-    color: var(--text-muted);
-    font-size: var(--text-meta);
+.content:focus {
+    outline: none;
 }
 
 .footer__status {
     display: flex;
     align-items: center;
+    justify-content: var(--rail-justify);
     gap: var(--space-2);
     min-width: 0;
+    padding: var(--space-2) var(--space-3) 0;
+    color: var(--text-faint);
+    font-size: var(--text-meta);
 }
 
-/* Page grid. The hero card owns a full row; the two cards below it share a row from 960px up. */
+.footer__status .dot {
+    width: 7px;
+    height: 7px;
+    box-shadow: none;
+}
+
+.footer__status #connection-text {
+    display: var(--nav-label-display);
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* Page grid. The hero card owns a full row; the cards below it share a row from 1100px up. */
 
 .page {
     display: grid;
-    gap: var(--space-4);
+    gap: var(--space-5);
     width: 100%;
-    max-width: var(--content-max);
     margin: 0 auto;
 }
 
 .page__pair {
     display: grid;
-    gap: var(--space-4);
+    gap: var(--space-5);
 }
 
-@media (min-width: 960px) {
+@media (min-width: 1100px) {
     .page__pair {
-        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+        align-items: start;
     }
+}
+
+.page__column {
+    display: grid;
+    gap: var(--space-5);
+    align-content: start;
+    min-width: 0;
 }
 
 /* Overlays that live outside the grid */
@@ -240,7 +375,7 @@ a.nav-item {
     grid-area: banner;
     display: grid;
     gap: var(--space-2);
-    padding: var(--space-3) var(--gutter) 0;
+    padding: var(--space-3) var(--inline) 0;
 }
 
 .banner-host:empty {
@@ -249,13 +384,13 @@ a.nav-item {
 
 .toasts {
     position: fixed;
-    right: var(--space-4);
-    bottom: var(--space-4);
-    z-index: 20;
+    right: var(--space-6);
+    bottom: var(--space-6);
+    z-index: 40;
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
-    max-width: min(360px, calc(100vw - 2 * var(--space-4)));
+    max-width: min(400px, calc(100vw - 2 * var(--space-4)));
 }
 
 /* Keyboard entry point and the no-script fallback */
@@ -264,7 +399,7 @@ a.nav-item {
     position: absolute;
     top: calc(-1 * var(--space-10));
     left: var(--space-2);
-    z-index: 30;
+    z-index: 50;
     padding: var(--space-2) var(--space-3);
     border-radius: var(--radius-sm);
     background: var(--elevated);

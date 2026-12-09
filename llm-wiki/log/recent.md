@@ -1,5 +1,16 @@
 # llm-wiki Log
 
+### 2026-12-09 - Web UI redesign, first part: shell, Home, settings rows; settings saves under Program Files
+
+- `4c7e98e8`: `config.ini` saves rewrite in place (with an undo journal under `%LOCALAPPDATA%`) when its folder refuses
+  new files, which is every Program Files install - the cause of the first-run wizard reopening on every start.
+  `b490c93f`: the apply route's request id comes back as the `command` event, so the page reports the real write.
+- Redesign (approved via `temp/webui-redesign-preview/`): new tokens/shell, `shell_chrome.js`, Home hero +
+  `home_summary.js`, inline advanced rows behind a stored `settingsDetail` preference, floating apply bar.
+- Found while previewing: without `.app { grid-template-rows: minmax(0, 1fr) }` the document scrolled instead of
+  `#content`. 25 browser steps pass after the pinned geometry (no footer, 248/64 px sidebar) was updated.
+- Details: `webui.md` ("Shell and settings layout after the 2026-12-09 redesign").
+
 ### 2026-12-09 - Web UI plan section 10 complete: audio routing matrix, Games find tabs, Backup and logs
 
 - Commits `c1105eb3..f3fccc70`: split `store.js`/`rows.js`/`settings.css` below 750; numbered audio addresses kept in

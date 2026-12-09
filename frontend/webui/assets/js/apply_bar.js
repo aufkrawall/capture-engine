@@ -4,8 +4,9 @@
 // The apply bar: the one place that says what is unsaved, what applying would change, and what went wrong (the web
 // UI plan, sections 9.6 and 10).
 //
-// It is sticky and always visible on a settings page, because "these edits are not saved yet" is the fact a person
-// must not have to scroll to find. Ctrl+S applies; Escape closes the review popover. A refusal keeps its sentences on
+// It floats over the bottom of a settings page whenever there is something to say - an unsaved edit, a refusal without
+// a row, a conflict, a save in flight - because "these edits are not saved yet" is the fact a person must not have to
+// scroll to find; with nothing to say it stays out of the way. Ctrl+S applies; Escape closes the review popover. A refusal keeps its sentences on
 // the rows they belong to and puts only the ones without a known key here, and a 409 is not an error but a question:
 // the settings moved, so reload them or keep what this page has.
 //
@@ -62,7 +63,7 @@
     function mount(host, options) {
         if (!host) return { destroy: function () {}, update: function () {} };
         const spec = options || {};
-        state = { labels: spec.labels || {}, note: '' };
+        state = { labels: spec.labels || {}, note: '', saving: false };
 
         const summary = dom.el('p', { class: 'applybar__summary', attrs: { role: 'status' } });
         const loose = dom.el('p', { class: 'applybar__loose', attrs: { role: 'alert' }, hidden: true });
@@ -120,25 +121,39 @@
         }
 
         function render() {
+            if (!state) return;
             const count = ce.store.dirtyCount();
-            summary.textContent = count === 0
-                ? 'No unsaved changes.'
-                : count + (count === 1 ? ' unsaved change.' : ' unsaved changes.');
+            summary.textContent = state.saving
+                ? 'Saving...'
+                : (count === 0 ? 'No unsaved changes.' : count + (count === 1 ? ' unsaved change.' : ' unsaved changes.'));
             const looseMessages = ce.store.looseDiagnostics();
             loose.textContent = looseMessages.join(' ');
             loose.hidden = looseMessages.length === 0;
             const conflictState = ce.store.conflict();
             conflict.hidden = !conflictState;
             conflictText.textContent = conflictState && state.note ? state.note : CONFLICT_TEXT;
-            apply.disabled = count === 0;
-            discard.disabled = count === 0;
+            apply.disabled = count === 0 || state.saving;
+            discard.disabled = count === 0 || state.saving;
             review.disabled = false;
             bar.classList.toggle('applybar--dirty', count !== 0);
+            bar.hidden = count === 0 && !state.saving && loose.hidden && conflict.hidden;
         }
 
         async function runApply() {
+            if (state.saving) return;
             state.note = '';
-            const result = await ce.store.apply();
+            state.saving = true;
+            render();
+            let result;
+            try {
+                result = await ce.store.apply();
+            } finally {
+                // The page may have changed while the engine answered; a destroyed bar has no state to keep.
+                if (state) {
+                    state.saving = false;
+                    render();
+                }
+            }
             // An empty apply posted nothing, so there is nothing to report and nothing to claim.
             if (result && result.empty) return;
             if (result && result.ok) {

@@ -542,23 +542,29 @@
         else label.id = labelId;
         const keyChip = dom.el('code', { class: 'setting__key', text: row.key, hidden: true });
         const help = dom.el('p', { class: 'setting__help', attrs: { id: helpId }, text: row.help });
+        // Where the value comes from, beside the label: a profile's inherited value, its own override, or a change
+        // that is not applied yet. A row that is simply at its value says nothing.
         const origin = dom.el('span', { class: 'setting__origin', hidden: true });
+        const title = dom.el('div', { class: 'setting__title' }, [label]);
+        if (row.expert) title.appendChild(dom.el('span', { class: 'setting__tag', text: 'Advanced' }));
+        title.appendChild(origin);
+        // The reset sits with the control it resets, as an icon, and only while there is something to reset.
         const reset = dom.el('button', {
-            class: 'button button--quiet setting__reset',
-            attrs: { type: 'button' },
-            text: 'Reset'
-        });
+            class: 'button button--quiet button--icon setting__reset',
+            attrs: { type: 'button', 'aria-label': 'Reset ' + row.label, title: 'Reset' }
+        }, [ce.icons.create('reset')]);
         reset.addEventListener('click', function () {
             if (typeof spec.onReset === 'function') spec.onReset();
         });
         const note = dom.el('p', { class: 'setting__note', attrs: { role: 'alert' }, hidden: true });
-        const meta = dom.el('div', { class: 'setting__meta', hidden: true }, [origin, reset]);
-        const node = dom.el('div', { class: 'setting', attrs: { 'data-key': row.key } }, [
+        const node = dom.el('div', {
+            class: row.expert ? 'setting setting--expert' : 'setting',
+            attrs: { 'data-key': row.key }
+        }, [
             dom.el('div', { class: 'setting__head' }, [
-                dom.el('div', { class: 'setting__words' }, [label, keyChip, help]),
-                dom.el('div', { class: 'setting__control' }, [control.node])
+                dom.el('div', { class: 'setting__words' }, [title, keyChip, help]),
+                dom.el('div', { class: 'setting__control' }, [control.node, reset])
             ]),
-            meta,
             note
         ]);
         control.node.setAttribute('aria-describedby', helpId);
@@ -576,10 +582,9 @@
             }
             if (current.overridden) words.push('Changed here');
             if (current.dirty) words.push('Not applied yet');
-            origin.textContent = words.join(' - ');
+            origin.textContent = words.join(' · ');
             origin.hidden = words.length === 0;
             reset.hidden = current.canReset !== true;
-            meta.hidden = origin.hidden && reset.hidden;
             const messages = (current.diagnostics || []).slice();
             note.textContent = messages.join(' ');
             note.hidden = messages.length === 0;
