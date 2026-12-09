@@ -1,6 +1,7 @@
 # CaptureEngine Web UI: Implementation Plan (v3)
 
-Status: Slice 1A mostly implemented (2026-12-04); what exists, and what of 1A is still open, is in `webui.md`.
+Status: all slices implemented (1A-1D, 2, 3, icons) and every row of section 10 built (2026-12-09); details, the
+items not built on purpose and the hand-checks still open are in `webui.md` ("State of the plan").
 Written 2026-12-04; supersedes the two earlier pasted drafts.
 Facts tagged *(verified)* were checked against the tree on 2026-12-04. The code stays the source of
 truth: re-check every anchor before editing it, and stop (§14) when one no longer holds.
