@@ -90,3 +90,10 @@ TEST(MediaRoleContextTest, ARefusingRoleClosesTheHandlesItWasGiven) {
     ce::media_role::ReleaseRoleOwnedHandles(slotHandle, latencyHandle);
     EXPECT_EQ(slotHandle, nullptr);
 }
+
+TEST(MediaRoleContextTest, LoopPollCadenceRelaxesWhenIdleAndPreservesRecordingPacing) {
+    EXPECT_EQ(ce::media_role::SelectLoopPollMs(/*recording=*/true, /*fastPoll=*/true), 1u);
+    EXPECT_EQ(ce::media_role::SelectLoopPollMs(/*recording=*/true, /*fastPoll=*/false), 5u);
+    EXPECT_EQ(ce::media_role::SelectLoopPollMs(/*recording=*/false, /*fastPoll=*/false), 50u);
+    EXPECT_EQ(ce::media_role::SelectLoopPollMs(/*recording=*/false, /*fastPoll=*/true), 50u);
+}

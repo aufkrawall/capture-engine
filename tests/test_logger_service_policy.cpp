@@ -52,6 +52,19 @@ TEST(LoggerServicePolicyTest, UnsaturatedLogDrainKeepsItsPreviousPacing) {
     EXPECT_EQ(logger_service_policy::SelectLogDrainWaitMs(false, false, false), 1000u);
 }
 
+TEST(LoggerServicePolicyTest, IdleEventDrivenLoggerSleepsIndefinitelyOnceAttached) {
+    // Before a ring is discovered, keep the 1 s discovery fallback even with an event handle.
+    EXPECT_EQ(logger_service_policy::SelectLogDrainWaitMs(false, false, false, true, false), 1000u);
+    // Once attached with no active source and no pending logs, wait on the ring-ready event without periodic wakeups.
+    EXPECT_EQ(logger_service_policy::SelectLogDrainWaitMs(false, false, false, true, true),
+              logger_service_policy::kEventDrivenIdleWaitMs);
+    // Active sources, pending logs, or missing event wakeups keep bounded intervals.
+    EXPECT_EQ(logger_service_policy::SelectLogDrainWaitMs(false, false, true, true, true), 250u);
+    EXPECT_EQ(logger_service_policy::SelectLogDrainWaitMs(false, true, false, true, true), 100u);
+    EXPECT_EQ(logger_service_policy::SelectLogDrainWaitMs(true, false, false, true, true), 0u);
+    EXPECT_EQ(logger_service_policy::SelectLogDrainWaitMs(false, false, false, false, true), 1000u);
+}
+
 // The drop paths must stay accounted for: a gap in the per-process sequence
 // numbers has to have a line in the log explaining it.
 TEST(LoggerServicePolicySourceTest, EveryDroppedLogLineIsCounted) {

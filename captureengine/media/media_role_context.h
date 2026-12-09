@@ -25,6 +25,14 @@ RolePaths DeriveRolePaths(const std::wstring& packageDir, const std::string& con
 // null or unusable handle sleeps instead, so the loop keeps its cadence.
 bool WaitForPollOrStop(HANDLE stop, DWORD ms);
 
+// Poll cadence of the media role loop: 1 ms when recording with queued/pending frames, 5 ms while recording
+// otherwise, and 50 ms when idle (IPC commands wake the idle wait immediately via the channel doorbell).
+inline DWORD SelectLoopPollMs(bool recording, bool fastPoll) noexcept {
+    if (!recording)
+        return 50;
+    return fastPoll ? 1 : 5;
+}
+
 // Whether the settings' process priority class and GPU scheduling priority may be applied to the session's process
 // (DR-39): only with CE_FEATURE_PROCESS_TUNING, which the context carries as `processTuning`. A refusal is logged once
 // per session; `loggedRefusal` records that it was.

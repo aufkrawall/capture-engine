@@ -42,12 +42,18 @@ inline bool IsSafeLogFilename(std::string_view filename) {
 // while a steady-output title never reached it at all. Sleeping the normal
 // interval right after emptying a full ring guarantees the following burst
 // overflows too, so a saturated drain is followed by an immediate re-drain.
-inline unsigned long SelectLogDrainWaitMs(bool sawSaturatedRing, bool hasPendingLogs, bool hasActiveSource) {
+// INFINITE as an unsigned long so policy headers do not depend on <windows.h>.
+inline constexpr unsigned long kEventDrivenIdleWaitMs = 0xFFFFFFFFul;
+
+inline unsigned long SelectLogDrainWaitMs(bool sawSaturatedRing, bool hasPendingLogs, bool hasActiveSource,
+                                          bool hasEventWakeup = false, bool hasAttachedSession = false) {
     if (sawSaturatedRing)
         return 0;
     if (hasPendingLogs)
         return 100;
-    return hasActiveSource ? 250 : 1000;
+    if (hasActiveSource)
+        return 250;
+    return (hasEventWakeup && hasAttachedSession) ? kEventDrivenIdleWaitMs : 1000;
 }
 
 }  // namespace logger_service_policy

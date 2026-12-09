@@ -645,9 +645,19 @@ void MediaProcessSession::Loop() {
         }
 
         // The poll cadence is also the stop wait: a host that signals the stop event ends the loop at once.
-        const bool fastPoll = MediaState().recording && (MediaState().frameQueue.Size() > 0 || hasPendingInputs);
-        const DWORD pollMs = fastPoll ? 1 : 5;
-        if (ce::media_role::WaitForPollOrStop(roleContext.stopEvent, pollMs)) {
+        // While idle (warm-started before recording begins), wait on the IPC doorbell so StartRecording/Shutdown
+        // arrive immediately instead of polling every 5 ms.
+        const bool recording = MediaState().recording;
+        const bool fastPoll = recording && (MediaState().frameQueue.Size() > 0 || hasPendingInputs);
+        const DWORD pollMs = ce::media_role::SelectLoopPollMs(recording, fastPoll);
+        bool stopSignaled = false;
+        if (!recording && channel) {
+            channel->WaitForCommand(pollMs);
+            stopSignaled = roleContext.stopEvent && WaitForSingleObject(roleContext.stopEvent, 0) == WAIT_OBJECT_0;
+        } else {
+            stopSignaled = ce::media_role::WaitForPollOrStop(roleContext.stopEvent, pollMs);
+        }
+        if (stopSignaled) {
             LogInfo("[Media] Stop requested by the host");
             MediaState().running = false;
         }

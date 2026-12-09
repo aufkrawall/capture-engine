@@ -231,8 +231,8 @@ int RunLoggerWithRings(ce::role::RoleContext& context, const AppConfig& config, 
 
         if (finalDrain)
             break;
-        const DWORD waitMs = static_cast<DWORD>(
-            logger_service_policy::SelectLogDrainWaitMs(sawSaturatedRing, hasPendingLogs, hasActiveSource));
+        const DWORD waitMs = static_cast<DWORD>(logger_service_policy::SelectLogDrainWaitMs(
+            sawSaturatedRing, hasPendingLogs, hasActiveSource, recordsReady != nullptr, !sessions.empty()));
         switch (ce::service_lifetime::WaitForServiceLifetime(context.stopEvent, shutdownEvent, controllerProcess,
                                                              waitMs, recordsReady)) {
             case ce::service_lifetime::WaitOutcome::kTimeout:
@@ -258,7 +258,7 @@ int RunLoggerWithRings(ce::role::RoleContext& context, const AppConfig& config, 
                             GetLastError());
                     loggedWaitFailure = true;
                 }
-                Sleep(waitMs);
+                Sleep(waitMs == INFINITE ? 1000u : waitMs);
                 break;
         }
     }
