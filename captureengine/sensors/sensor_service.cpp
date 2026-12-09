@@ -37,6 +37,7 @@ bool DisplayTimingSuppressedByCostProbe() {
 }  // namespace
 #include "captureengine/display_timing/display_timing_policy.h"
 #include "native_sensors.h"
+#include "sensor_idle_policy.h"
 #include "sensor_plugin.h"
 
 struct SensorSession {
@@ -179,24 +180,15 @@ int SensorProcessMain(const AppConfig& config) {
         effectiveHardwareSensors.gpuPackagePower = "off";
         effectiveHardwareSensors.gpuFan = "off";
     }
-    // Native providers first, LibreHardwareMonitor's bridge only for what they cannot read ([HardwareSensors] backend).
-    ce::hardware_sensors::HardwareSensorSources hardwareSensorPlugin(effectiveHardwareSensors);
-    const bool hardwareSensorPluginActive = hardwareSensorPlugin.Start();
-    const DWORD serviceWaitMs =
-        hardwareSensorPluginActive && effectiveHardwareSensors.pollIntervalMs < 1000
-            ? effectiveHardwareSensors.pollIntervalMs
-            : 1000;
-    // Active game sessions poll host metrics at 500 ms (matching the overlay's
-    // default text refresh) unless a shorter sensor interval was configured,
-    // keeping GPU load responsive while idle sessions stay at 1000 ms.
-    const DWORD activeTargetWaitMs = (std::min<DWORD>)(serviceWaitMs, 500);
+    // Start native providers and the optional LibreHardwareMonitor bridge lazily only while a target is active,
+    // and stop them after the idle retention window so an idle machine pays no sensor polling or bridge memory.
+    std::unique_ptr<ce::hardware_sensors::HardwareSensorSources> hardwareSensorPlugin;
+    bool hardwareSensorPluginActive = false;
+    ce::hardware_sensors::idle_policy::IdleLifecycle sensorLifecycle;
     bool loggedWaitFailure = false;
 
     SetProcessWorkingSetSize(GetCurrentProcess(), (SIZE_T)-1, (SIZE_T)-1);
     while (g_SensorRunning.load(std::memory_order_acquire)) {
-        hardwareSensorPlugin.Poll();
-        const ce::hardware_sensors::HardwareSensorSnapshot hardwareSensors = hardwareSensorPlugin.GetSnapshot();
-
         // 1. Discover new sessions (cached handle, open/map once)
         if (hDisc == INVALID_HANDLE_VALUE) {
             hDisc = OpenFileMappingW(FILE_MAP_READ, FALSE, SHARED_MEM_DISCOVERY);
@@ -251,11 +243,17 @@ int SensorProcessMain(const AppConfig& config) {
             loggedDiscMissing = true;
         }
 
-        // 2. Poll metrics for all active sessions
-        std::vector<DisplayTimingTarget> displayTimingTargets;
-        bool anyTargetActive = false;
-        for (auto it = sessions.begin(); it != sessions.end();) {
-            SensorSession& s = it->second;
+        // 2. Identify active sessions before polling hardware sensors so an idle desktop skips NVML/PDH/bridge work.
+        struct ActiveSessionTarget {
+            uint32_t injectPid = 0;
+            SensorSession* session = nullptr;
+            uint32_t sourcePid = 0;
+            ScreenGrabTargetSnapshot screenGrabTarget{};
+            bool useScreenGrabTarget = false;
+        };
+        std::vector<ActiveSessionTarget> activeTargets;
+        activeTargets.reserve(sessions.size());
+        for (auto& [injectPid, s] : sessions) {
             const uint32_t hookSourcePid = s.shm->GetSourcePid();
             ScreenGrabTargetSnapshot screenGrabTarget;
             const bool haveScreenGrabSnapshot = s.shm->runtimeState.ReadScreenGrabTarget(screenGrabTarget);
@@ -264,7 +262,7 @@ int SensorProcessMain(const AppConfig& config) {
             const uint32_t sourcePid = useScreenGrabTarget ? screenGrabTarget.processId : hookSourcePid;
             const bool haveTarget = hookSourcePid != 0 || useScreenGrabTarget;
 
-            // No hooked source yet: skip expensive PDH/DXGI work while idle, but
+            // No hooked source yet: skip expensive PDH/DXGI/sensor work while idle, but
             // keep checking shared memory so metrics come online quickly once a game
             // is attached.
             if (!haveTarget) {
@@ -277,12 +275,46 @@ int SensorProcessMain(const AppConfig& config) {
                     s.lastSummaryTickMs = 0;
                     s.loggedInitialSummary = false;
                     ResetGpuTelemetryForSource(s.shm, 0);
-                    LogInfo("[Sensors] Session target cleared: injectPid=%u", it->first);
+                    LogInfo("[Sensors] Session target cleared: injectPid=%u", injectPid);
                 }
-                ++it;
                 continue;
             }
-            anyTargetActive = true;
+            activeTargets.push_back({injectPid, &s, sourcePid, screenGrabTarget, useScreenGrabTarget});
+        }
+
+        const bool anyTargetActive = !activeTargets.empty();
+        switch (sensorLifecycle.Step(anyTargetActive, GetTickCount64())) {
+            case ce::hardware_sensors::idle_policy::LifecycleAction::Start:
+                hardwareSensorPlugin =
+                    std::make_unique<ce::hardware_sensors::HardwareSensorSources>(effectiveHardwareSensors);
+                hardwareSensorPluginActive = hardwareSensorPlugin->Start();
+                LogInfo("[Sensors] Active target detected; hardware sensor sources started (active=%d)",
+                        hardwareSensorPluginActive ? 1 : 0);
+                break;
+            case ce::hardware_sensors::idle_policy::LifecycleAction::Stop:
+                hardwareSensorPlugin.reset();
+                hardwareSensorPluginActive = false;
+                LogInfo("[Sensors] No active target for %llums; stopped idle hardware sensor sources",
+                        static_cast<unsigned long long>(sensorLifecycle.RetentionMs()));
+                break;
+            case ce::hardware_sensors::idle_policy::LifecycleAction::None:
+                break;
+        }
+
+        ce::hardware_sensors::HardwareSensorSnapshot hardwareSensors;
+        if (sensorLifecycle.ShouldSample(anyTargetActive) && hardwareSensorPlugin) {
+            hardwareSensorPlugin->Poll();
+            hardwareSensors = hardwareSensorPlugin->GetSnapshot();
+        }
+
+        // 3. Poll metrics for all active sessions
+        std::vector<DisplayTimingTarget> displayTimingTargets;
+        for (const ActiveSessionTarget& active : activeTargets) {
+            const uint32_t injectPid = active.injectPid;
+            SensorSession& s = *active.session;
+            const uint32_t sourcePid = active.sourcePid;
+            const ScreenGrabTargetSnapshot& screenGrabTarget = active.screenGrabTarget;
+            const bool useScreenGrabTarget = active.useScreenGrabTarget;
 
             if (sourcePid != s.lastSourcePid || useScreenGrabTarget != s.lastSourceWasScreenGrab) {
                 s.cachedLuid = 0;
@@ -383,7 +415,7 @@ int SensorProcessMain(const AppConfig& config) {
                 LogInfo(
                     "[Sensors] Session update: injectPid=%u targetPid=%u targetSource=%s adapterLuid=0x%llX "
                     "graphicsLuidPublisherPid=%u publisherParentPid=%u publisherEligible=%d",
-                    it->first, sourcePid, useScreenGrabTarget ? "screen-grab-media" : "inject-hook", effectiveLuid,
+                    injectPid, sourcePid, useScreenGrabTarget ? "screen-grab-media" : "inject-hook", effectiveLuid,
                     luidSourcePid, luidSourceParentPid, luidPublisherEligible ? 1 : 0);
                 s.lastSourcePid = sourcePid;
                 s.lastEffectiveLuid = effectiveLuid;
@@ -413,7 +445,7 @@ int SensorProcessMain(const AppConfig& config) {
                     "gpu=%.1f gpuSrc=%s gpuHeld=%u gpuDrop=%u vramMB=%.1f vramTotalMB=%llu cpuTemp=%.1f gpuTemp=%.1f "
                     "cpuW=%.1f gpuW=%.1f gpuFan=%.0f cpuClock=%.0f cpuMaxClock=%.0f validity=0x%X publisherPid=%u "
                     "publisherParentPid=%u publisherEligible=%d",
-                    it->first, sourcePid, effectiveLuid, s.updatesSinceSummary,
+                    injectPid, sourcePid, effectiveLuid, s.updatesSinceSummary,
                     metrics.cpuUsage.load(std::memory_order_relaxed),
                     metrics.maxCoreLoad.load(std::memory_order_relaxed),
                     metrics.gpuUsage.load(std::memory_order_relaxed),
@@ -434,7 +466,6 @@ int SensorProcessMain(const AppConfig& config) {
                 s.loggedInitialSummary = true;
             }
 
-            ++it;
         }
 
         if (!displayTimingTargets.empty()) {
@@ -464,7 +495,14 @@ int SensorProcessMain(const AppConfig& config) {
             controllerIndex = waitCount;
             waitHandles[waitCount++] = hControllerProcess;
         }
-        const DWORD loopWaitMs = anyTargetActive ? activeTargetWaitMs : serviceWaitMs;
+        // Active game sessions poll host metrics at 500 ms (matching the overlay's
+        // default text refresh) unless a shorter sensor interval was configured,
+        // keeping GPU load responsive while idle sessions stay at 1000 ms.
+        const DWORD activeTargetWaitMs =
+            hardwareSensorPluginActive && effectiveHardwareSensors.pollIntervalMs < 500
+                ? effectiveHardwareSensors.pollIntervalMs
+                : 500;
+        const DWORD loopWaitMs = sensorLifecycle.WaitMs(anyTargetActive, GetTickCount64(), activeTargetWaitMs);
         if (waitCount == 0) {
             Sleep(loopWaitMs);
             continue;
