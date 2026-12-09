@@ -392,8 +392,9 @@ typedef struct ce_resolved_paths {
     char benchmark_dir[1024];
     char session_log_dir[1024];
 } ce_resolved_paths_t;
-/* Copies the fields that fit in out->struct_size, like ce_runtime_get_status. A folder the settings leave empty
- * stays "" (the runtime then uses its default). */
+/* Copies the fields that fit in out->struct_size, like ce_runtime_get_status. A capture folder the settings leave
+ * empty stays "" (the runtime then uses its default). benchmark_dir is always where reports are written: an absolute
+ * [Benchmark] output_dir as it is, an empty or relative one under the settings file's folder ("benchmarks" when empty). */
 CE_API ce_status_t ce_settings_get_resolved_paths(const ce_runtime_t* rt, ce_resolved_paths_t* out);
 /* ---- Platform setup ----------------------------------------------------------------- */
 /* Each action is admitted only when the runtime is READY and completes with exactly one COMMAND_COMPLETED: CE_OK,

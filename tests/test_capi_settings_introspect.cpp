@@ -634,7 +634,19 @@ TEST_F(CapiSettingsIntrospectTest, AnEmptyReplayFolderInheritsTheVideoOutputFold
     EXPECT_EQ(std::string(paths.replay_dir), "D:\\Out") << "the replay buffer's own documentation says an empty"
                                                            " folder inherits [Output] output_dir";
     EXPECT_EQ(std::string(paths.screenshot_dir), "") << "an unset folder stays empty: the runtime has its own default";
-    EXPECT_EQ(std::string(paths.benchmark_dir), "");
+    EXPECT_EQ(std::string(paths.benchmark_dir), Utf8Path(directory_.path()) + "\\benchmarks")
+        << "the report writer's default is the package's benchmarks folder, and the page has to find it there";
+}
+
+// The report writer resolves a relative [Benchmark] output_dir under the package folder (benchmark_html_report.cpp), so
+// the path a page lists is that folder - not the stored text, which the desktop-user agent refuses as not absolute.
+TEST_F(CapiSettingsIntrospectTest, ARelativeBenchmarkFolderLivesInThePackageFolder) {
+    ce_runtime_t* rt = Start("[Benchmark]\r\noutput_dir=reports\\bench\r\n");
+    ASSERT_NE(rt, nullptr);
+    ce_resolved_paths_t paths{};
+    paths.struct_size = sizeof(paths);
+    ASSERT_EQ(ce_settings_get_resolved_paths(rt, &paths), CE_OK);
+    EXPECT_EQ(std::string(paths.benchmark_dir), Utf8Path(directory_.path()) + "\\reports\\bench");
 }
 
 TEST_F(CapiSettingsIntrospectTest, TheResolvedPathsFollowTheCallersExtent) {

@@ -467,6 +467,28 @@ std::string SessionLogsFolder(std::string_view config_path) {
     return folder;
 }
 
+bool IsAbsoluteDrivePath(std::string_view path) {
+    const bool letter = path.size() >= 3 && ((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z'));
+    return letter && path[1] == ':' && (path[2] == '\\' || path[2] == '/');
+}
+
+// The benchmarks folder as the report writer resolves it (hook/metrics/benchmark_html_report.cpp,
+// ResolveBenchmarksDirectory): an absolute value is used as it is; an empty or relative one lives in the folder that
+// holds the logs - the settings file's own folder - as "benchmarks" or under the relative name. Handing the stored text
+// on unresolved made the Benchmarks page answer a default install with "does not know where your benchmark reports
+// are" (empty) or "The path is not an absolute drive path." (relative) while the reports sat in <package>\benchmarks.
+std::string BenchmarkFolder(std::string_view config_path, const std::string& configured) {
+    if (IsAbsoluteDrivePath(configured) || configured.rfind("\\\\", 0) == 0)
+        return configured;
+    const size_t separator = config_path.find_last_of("\\/");
+    if (separator == std::string_view::npos)
+        return configured;
+    std::string folder(config_path.substr(0, separator));
+    folder += '\\';
+    folder += configured.empty() ? std::string("benchmarks") : configured;
+    return folder;
+}
+
 }  // namespace
 
 bool DescribeSettingsSchemaJson(std::string& out) {
@@ -509,16 +531,18 @@ bool SettingsResolvedPaths(const SettingsReader& settings, std::vector<std::stri
     if (!settings.Current())
         return false;
     const std::string config_path = settings.Path();
-    // Empty stays empty: the runtime then uses its own default (the captures folder beside the executable, the
-    // benchmarks subfolder of the output folder). The replay folder inherits the video output folder, which is what
-    // the replay buffer's own documentation says an empty value means.
+    // Empty stays empty for the capture folders: the runtime then uses its own default (the captures folder beside the
+    // executable). The replay folder inherits the video output folder, which is what the replay buffer's own
+    // documentation says an empty value means. The benchmarks folder is resolved here, because its writer runs inside
+    // the game and a page has no other way to learn where the reports went (BenchmarkFolder).
     const std::string output_dir = StoredOrAlias(settings, "Output", "output_dir", "Video", "output_dir");
     std::string replay_dir = settings.Value("ReplayBuffer", "output_dir").value_or(std::string());
     if (replay_dir.empty())
         replay_dir = output_dir;
     const std::string screenshot_dir =
         StoredOrAlias(settings, "Output", "screenshot_dir", "Screenshot", "screenshot_dir");
-    const std::string benchmark_dir = settings.Value("Benchmark", "output_dir").value_or(std::string());
+    const std::string benchmark_dir =
+        BenchmarkFolder(config_path, settings.Value("Benchmark", "output_dir").value_or(std::string()));
     out.clear();
     out.push_back(config_path);
     out.push_back(output_dir);
