@@ -104,12 +104,30 @@
         return { badge: badge, marker: marker, sentence: sentence };
     }
 
-    // One row of a list: the words on the left, the actions on the right. `meta` is built by the caller.
+    // One row of a list: the words on the left, the actions on the right. `meta` is built by the caller. A row may
+    // lead with a mark (a profile's monogram).
     function row(parts) {
-        return dom.el('li', { class: 'games__row' }, [
-            dom.el('div', { class: 'games__words' }, parts.words),
+        const words = dom.el('div', { class: 'games__words' }, parts.words);
+        return dom.el('li', { class: parts.className || 'games__row' }, [
+            parts.mark ? dom.el('div', { class: 'games__lead' }, [parts.mark, words]) : words,
             dom.el('div', { class: 'games__actions' }, parts.actions)
         ]);
+    }
+
+    // A game's monogram: up to two initials on a colour picked from its name, so a grid of profiles is told apart at a
+    // glance without a picture the page does not have.
+    function monogram(name) {
+        const initials = String(name || '?').split(/[\s_.-]+/).filter(function (part) {
+            return part !== '';
+        }).slice(0, 2).map(function (part) {
+            return part.charAt(0).toUpperCase();
+        }).join('') || '?';
+        const text = String(name || '');
+        let hash = 0;
+        for (let index = 0; index < text.length; index += 1) hash = (hash * 31 + text.charCodeAt(index)) % 360;
+        const mark = dom.el('span', { class: 'games__avatar', attrs: { 'aria-hidden': 'true' }, text: initials });
+        mark.style.setProperty('--hue', String(hash));
+        return mark;
     }
 
     function meta(text) {
@@ -184,11 +202,16 @@
             removeButton.textContent = 'Remove';
             onRemove(profile, removeButton);
         });
-        return row({ words: words, actions: [launchButton, editButton, removeButton] });
+        return row({
+            className: 'games__row games__row--tile',
+            mark: monogram(name),
+            words: words,
+            actions: [launchButton, editButton, removeButton]
+        });
     }
 
     function buildProfiles(onLaunch, onEdit, onRemove) {
-        const listNode = dom.el('ul', { class: 'games__list' });
+        const listNode = dom.el('ul', { class: 'games__list games__list--tiles' });
         const empty = dom.el('p', { class: 'empty' });
         const head = dom.el('header', { class: 'card__head' }, [
             dom.el('h2', { class: 'card__title', text: 'Game profiles' })

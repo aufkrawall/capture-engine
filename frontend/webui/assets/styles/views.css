@@ -516,6 +516,43 @@
     gap: var(--space-2);
 }
 
+/* The profiles are tiles: a monogram, the words, and the three actions at the foot of the tile. */
+.games__list--tiles {
+    grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+    gap: var(--space-4);
+}
+
+.games__row--tile,
+.games__row--tile:last-child {
+    flex-direction: column;
+    justify-content: space-between;
+    padding: var(--space-4);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: color-mix(in srgb, var(--elevated) 70%, transparent);
+}
+
+.games__lead {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-3);
+    min-width: 0;
+}
+
+.games__avatar {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border-radius: var(--radius-md);
+    background: linear-gradient(135deg, hsl(var(--hue, 220) 62% 52%), hsl(calc(var(--hue, 220) + 40) 62% 36%));
+    color: #FFFFFF;
+    font-family: var(--font-display);
+    font-size: 16px;
+    font-weight: var(--weight-semibold);
+}
+
 /* The Benchmarks page ----------------------------------------------------- */
 
 /* Two tables and one set of charts. The report table is the page's index: a run is picked there, read once, and stays

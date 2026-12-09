@@ -800,6 +800,11 @@ class WebUiInTheBrowser(LibraryPageSteps, SettingsPageSteps, unittest.TestCase):
         self.send("stop")
         self.page.wait_for(f"document.getElementById('connection-text').textContent === {json.dumps(CLOSED_MESSAGE)}",
                            "the closed message")
+        # Home's last status is history once the session ended: no "Ready", and no Start button that cannot work.
+        self.page.wait_for("document.querySelector('.hero__title')?.textContent === 'This page was closed'",
+                           "the closed headline")
+        self.assertTrue(self.page.evaluate(f"{BUTTON_JS}('Start recording').disabled"),
+                        "Start recording is disabled on a closed page")
         self.page.screenshot("9_closed")
 
 

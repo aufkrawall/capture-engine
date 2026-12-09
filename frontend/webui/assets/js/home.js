@@ -272,8 +272,17 @@
     }
 
     // The headline: one sentence for each state the runtime reports, and what to do next in it.
-    function headline(status) {
+    function headline(status, closed) {
         const key = hotkeyText(START_STOP_KEY);
+        // A closed session's last status is history: saying "Ready" over it would offer a button that cannot work.
+        if (closed) {
+            return {
+                tone: 'dot--red',
+                eyebrow: 'Closed',
+                title: 'This page was closed',
+                lead: 'Click the Capture Engine tray icon to open it again.'
+            };
+        }
         const press = key !== '' ? 'Press ' + key + ' in the game' : 'Use the recording hotkey in the game';
         if (!status) return { tone: 'dot--amber', eyebrow: 'Connecting', title: 'Connecting to Capture Engine', lead: '' };
         const recording = status.recording || {};
@@ -331,14 +340,14 @@
         };
     }
 
-    function renderHero(hero, status, busy) {
+    function renderHero(hero, status, busy, closed) {
         const recording = status && status.recording ? status.recording : {};
         const output = status && status.output ? status.output : {};
         const finalizing = status && Number.isFinite(status.finalizing) ? status.finalizing : 0;
         const running = recording.state === 'live' || recording.state === 'starting';
         const fill = fmt.ratio(recording.replayFillPermille);
 
-        const words = headline(status);
+        const words = headline(status, closed);
         hero.eyebrowDot.className = 'dot ' + words.tone;
         hero.eyebrowText.textContent = words.eyebrow;
         hero.title.textContent = words.title;
@@ -365,9 +374,9 @@
         hero.startStopText.textContent = running ? 'Stop recording' : 'Start recording';
         dom.clear(hero.startStopIcon);
         hero.startStopIcon.appendChild(ce.icons.create(running ? 'stop' : 'record'));
-        hero.startStop.disabled = busy || !status || finalizing > 0;
+        hero.startStop.disabled = busy || closed || !status || finalizing > 0;
         dom.show(hero.saveReplay, recording.mode === 'replay_buffer');
-        hero.saveReplay.disabled = busy || finalizing > 0;
+        hero.saveReplay.disabled = busy || closed || finalizing > 0;
         dom.show(hero.hint, finalizing > 0);
         hero.hint.textContent = finalizing > 0 ? 'Finishing the file' : '';
 
@@ -618,11 +627,13 @@
 
         let status = null;
         let busy = false;
+        // The session ended (CaptureEngine exited or restarted): the page keeps its last readings but offers no action.
+        let closed = ce.api.connection() === 'closed';
         let launching = false;
         let destroyed = false;
 
         function refresh() {
-            renderHero(hero, status, busy);
+            renderHero(hero, status, busy, closed);
             renderTarget(target, status);
             renderHealth(health, status);
         }
@@ -715,6 +726,8 @@
 
         // The event stream reconnects on its own; a fresh snapshot closes whatever it missed while it was down.
         const offConnection = ce.api.on('connection', function (state) {
+            closed = state === 'closed';
+            refresh();
             if (state === 'live') {
                 load();
                 loadRecent();
