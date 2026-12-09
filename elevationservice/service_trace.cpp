@@ -48,7 +48,10 @@ DWORD TraceManager::StartSessionLocked() {
         if (!processStartAvailable_)
             LogWarn("[ElevationService] Process-start provider unavailable (kernelProcess=%lu)", providers.kernelProcess);
     }
-    if (status == ERROR_SUCCESS) {
+    ULONG kernelFlushMs = 0;
+    const bool kernelMsFlush =
+        status == ERROR_SUCCESS && dte::SessionUsesKernelMillisecondFlush(session_, kTraceName, &kernelFlushMs);
+    if (status == ERROR_SUCCESS && !kernelMsFlush) {
         stop_.Reset(CreateEventW(nullptr, TRUE, FALSE, nullptr));
         if (!stop_)
             status = GetLastError();
@@ -57,19 +60,28 @@ DWORD TraceManager::StartSessionLocked() {
         Stop();
         return status;
     }
-    try {
-        flush_ = std::thread([this] {
-            while (WaitForSingleObject(stop_.Get(), 8) == WAIT_TIMEOUT) {
-                auto propertiesToFlush = dte::MakeProperties(kTraceName);
-                FlushTraceW(session_, kTraceName, propertiesToFlush.Get());
-            }
-        });
-    } catch (...) {
-        Stop();
-        return ERROR_NOT_ENOUGH_MEMORY;
+    if (!kernelMsFlush) {
+        try {
+            flush_ = std::thread([this] {
+                while (WaitForSingleObject(stop_.Get(), 8) == WAIT_TIMEOUT) {
+                    auto propertiesToFlush = dte::MakeProperties(kTraceName);
+                    FlushTraceW(session_, kTraceName, propertiesToFlush.Get());
+                }
+            });
+        } catch (...) {
+            Stop();
+            return ERROR_NOT_ENOUGH_MEMORY;
+        }
     }
-    LogInfo("[ElevationService] Privileged trace started (process provider=%d); consumers have read-only access",
-            processStartAvailable_ ? 1 : 0);
+    if (kernelMsFlush) {
+        LogInfo("[ElevationService] Privileged trace started (process provider=%d flush=kernel:%lums); consumers have "
+                "read-only access",
+                processStartAvailable_ ? 1 : 0, kernelFlushMs);
+    } else {
+        LogInfo("[ElevationService] Privileged trace started (process provider=%d flush=user:8ms); consumers have "
+                "read-only access",
+                processStartAvailable_ ? 1 : 0);
+    }
     return ERROR_SUCCESS;
 }
 

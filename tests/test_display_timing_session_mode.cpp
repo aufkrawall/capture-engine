@@ -38,3 +38,30 @@ TEST(DisplayTimingSessionModeTest, ServiceAndLocalSessionCreationUseTheSamePrope
         EXPECT_EQ(source.find("LogFileMode ="), std::string::npos) << path;
     }
 }
+
+// Regression: calling FlushTraceW every 8 ms when Windows already honors EVENT_TRACE_USE_MS_FLUSH_TIMER
+// woke both the elevation service (~150 ctx/s) and the kernel ETW logger thread continuously while idle.
+TEST(DisplayTimingSessionModeTest, KernelMillisecondFlushDetectionRequiresFlagAndBoundedPeriod) {
+    constexpr ULONG kRealtimeMs = EVENT_TRACE_REAL_TIME_MODE | EVENT_TRACE_USE_MS_FLUSH_TIMER;
+    EXPECT_TRUE(display_timing_etw::HasKernelMillisecondFlushTimer(kRealtimeMs, 1));
+    EXPECT_TRUE(display_timing_etw::HasKernelMillisecondFlushTimer(kRealtimeMs,
+                                                                   display_timing_etw::kMaxKernelFlushTimerMs));
+    EXPECT_FALSE(display_timing_etw::HasKernelMillisecondFlushTimer(kRealtimeMs, 0));
+    EXPECT_FALSE(display_timing_etw::HasKernelMillisecondFlushTimer(kRealtimeMs,
+                                                                    display_timing_etw::kMaxKernelFlushTimerMs + 1));
+    EXPECT_FALSE(display_timing_etw::HasKernelMillisecondFlushTimer(EVENT_TRACE_REAL_TIME_MODE, 1));
+}
+
+TEST(DisplayTimingSessionModeTest, ServiceAndDisplayTimingSkipRedundantFlushWhenKernelTimerActive) {
+    const auto root = std::filesystem::current_path();
+    const std::string service = ce::test_source::ReadFile(root / "elevationservice" / "service_trace.cpp");
+    const std::string display =
+        ce::test_source::ReadFile(root / "captureengine" / "display_timing" / "display_timing_service.cpp");
+    ASSERT_FALSE(service.empty());
+    ASSERT_FALSE(display.empty());
+
+    EXPECT_NE(service.find("SessionUsesKernelMillisecondFlush("), std::string::npos);
+    EXPECT_NE(service.find("if (!kernelMsFlush)"), std::string::npos);
+    EXPECT_NE(display.find("HasKernelMillisecondFlushTimer("), std::string::npos);
+    EXPECT_NE(display.find("if (!brokerTrace_ && !kernelMsFlush_)"), std::string::npos);
+}

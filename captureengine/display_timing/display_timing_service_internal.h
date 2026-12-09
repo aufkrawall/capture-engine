@@ -155,6 +155,7 @@ private:
     bool stallTraceActive_ = false;
     bool brokerConfigured_ = false;
     bool brokerTrace_ = false;
+    bool kernelMsFlush_ = false;
     uint32_t attemptedServicePid_ = 0;
     std::atomic<uint32_t> deniedServicePid_{0};
     std::atomic<bool> consuming_{false};

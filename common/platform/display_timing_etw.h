@@ -211,6 +211,8 @@ inline bool DecodeWin32kTokenState(const void* data, std::size_t length, bool po
 #define EVENT_TRACE_USE_MS_FLUSH_TIMER 0x00000010
 #endif
 
+inline constexpr ULONG kMaxKernelFlushTimerMs = 8;
+
 inline TracePropertiesBuffer MakeProperties(const wchar_t* name, ULONG flushTimerMs = 1) noexcept {
     const std::size_t rawLen = name ? std::wcslen(name) : 0;
     const std::size_t clampedLen = (std::min)(rawLen, kTraceSessionNameCapacity - 1);
@@ -234,6 +236,24 @@ inline TracePropertiesBuffer MakeProperties(const wchar_t* name, ULONG flushTime
     }
     *reinterpret_cast<wchar_t*>(buffer.storage.data() + properties->LoggerNameOffset + nameBytes) = L'\0';
     return buffer;
+}
+
+// True when the live ETW session's queried properties prove the kernel is already flushing buffers
+// on a millisecond cadence at or below the 8 ms user-mode fallback period, making an explicit
+// FlushTraceW polling thread redundant.
+inline bool HasKernelMillisecondFlushTimer(ULONG logFileMode, ULONG flushTimer) noexcept {
+    return (logFileMode & EVENT_TRACE_USE_MS_FLUSH_TIMER) != 0 && flushTimer > 0 &&
+           flushTimer <= kMaxKernelFlushTimerMs;
+}
+
+inline bool SessionUsesKernelMillisecondFlush(TRACEHANDLE session, const wchar_t* name,
+                                              ULONG* observedFlushMs = nullptr) noexcept {
+    auto queried = MakeProperties(name);
+    if (ControlTraceW(session, name, queried.Get(), EVENT_TRACE_CONTROL_QUERY) != ERROR_SUCCESS)
+        return false;
+    if (observedFlushMs)
+        *observedFlushMs = queried.Get()->FlushTimer;
+    return HasKernelMillisecondFlushTimer(queried.Get()->LogFileMode, queried.Get()->FlushTimer);
 }
 
 // ETW takes at most this many ids in one event-id filter (MAX_EVENT_FILTER_EVENT_ID_COUNT).

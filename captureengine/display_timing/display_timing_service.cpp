@@ -88,6 +88,12 @@ void DisplayTimingService::Impl::Start() {
         return;
     }
 
+    auto activeProperties = MakeProperties(sessionName_);
+    const ULONG queryStatus = ControlTraceW(0, sessionName_, activeProperties.Get(), EVENT_TRACE_CONTROL_QUERY);
+    const bool independent = queryStatus == ERROR_SUCCESS &&
+        (activeProperties.Get()->LogFileMode & EVENT_TRACE_INDEPENDENT_SESSION_MODE) != 0;
+    kernelMsFlush_ = queryStatus == ERROR_SUCCESS &&
+        HasKernelMillisecondFlushTimer(activeProperties.Get()->LogFileMode, activeProperties.Get()->FlushTimer);
     startupStatus_.store(DisplayTimingStatus::Starting, std::memory_order_release);
     consuming_.store(true, std::memory_order_release);
     processThread_ = std::thread([this] {
@@ -103,13 +109,10 @@ void DisplayTimingService::Impl::Start() {
         consuming_.store(false, std::memory_order_release);
     });
     flushThread_ = std::thread([this] { FlushLoop(); });
-    auto activeProperties = MakeProperties(sessionName_);
-    const ULONG queryStatus = ControlTraceW(0, sessionName_, activeProperties.Get(), EVENT_TRACE_CONTROL_QUERY);
-    const bool independent = queryStatus == ERROR_SUCCESS &&
-        (activeProperties.Get()->LogFileMode & EVENT_TRACE_INDEPENDENT_SESSION_MODE) != 0;
-    LogInfo("[DisplayTiming] Screen-change timing service started (flush=%lums reorder=%lldus "
+    LogInfo("[DisplayTiming] Screen-change timing service started (flush=%lums flushMode=%s reorder=%lldus "
             "timestampPolicy=event/no-grid graphTime=refresh-bounded isolation=%s traceQuery=%lu)",
-            kTraceFlushPeriodMs, static_cast<long long>(kTimestampReorderWindowUs),
+            kTraceFlushPeriodMs, brokerTrace_ ? "broker" : (kernelMsFlush_ ? "kernel" : "user"),
+            static_cast<long long>(kTimestampReorderWindowUs),
             queryStatus == ERROR_SUCCESS ? (independent ? "independent" : "shared-writer-failures") : "unknown",
             queryStatus);
 }
@@ -428,9 +431,10 @@ void DisplayTimingService::Impl::LogHealthIfDue() {
 
 void DisplayTimingService::Impl::FlushLoop() {
     while (WaitForSingleObject(stopEvent_, kTraceFlushPeriodMs) == WAIT_TIMEOUT) {
-        auto flushProperties = MakeProperties(sessionName_);
-        if (!brokerTrace_)
+        if (!brokerTrace_ && !kernelMsFlush_) {
+            auto flushProperties = MakeProperties(sessionName_);
             FlushTraceW(session_, sessionName_, flushProperties.Get());
+        }
         LARGE_INTEGER now = {};
         QueryPerformanceCounter(&now);
         DrainReady(now.QuadPart, false);
