@@ -5,6 +5,7 @@
  */
 
 #include "custom_font.h"
+#include "glyph_outline.h"
 #include "overlay_font_policy.h"
 #include <algorithm>
 #include <atomic>
@@ -17,7 +18,7 @@ namespace CustomOverlay {
 
 namespace {
 
-// A rasterized atlas depends only on (font, size, DPI scale, weight). Rendering it is a few ms of GDI work,
+// A rasterized atlas depends only on (font, size, DPI scale, weight, border). Rendering it is a few ms of GDI work,
 // and CE builds a renderer per route: GTA's FSR FG start built two on AMD's presenter thread inside one
 // ExecuteCommandLists (session 20260925_225006). Later renderers copy the finished atlas instead.
 struct AtlasSnapshot {
@@ -27,6 +28,7 @@ struct AtlasSnapshot {
     int fontSize = 0;
     float dpiScale = 1.0f;
     int weight = 0;
+    float outlineThickness = 0.0f;
     std::vector<uint8_t> textureData;
     int textureWidth = 0;
     int textureHeight = 0;
@@ -46,11 +48,12 @@ std::vector<std::shared_ptr<const AtlasSnapshot>>& AtlasCache() {
 }
 
 std::shared_ptr<const AtlasSnapshot> FindAtlasSnapshot(const char* fontName, int fontSize, float scale, int weight,
-                                                       bool acceptSubstitute) {
+                                                       bool acceptSubstitute, float outlineThickness) {
     std::lock_guard<std::mutex> lock(AtlasCacheMutex());
     for (const auto& snapshot : AtlasCache()) {
         if (snapshot->fontSize == fontSize && snapshot->dpiScale == scale && snapshot->weight == weight &&
-            snapshot->fontName == fontName && (acceptSubstitute || !snapshot->acceptsSubstitute)) {
+            snapshot->outlineThickness == outlineThickness && snapshot->fontName == fontName &&
+            (acceptSubstitute || !snapshot->acceptsSubstitute)) {
             return snapshot;
         }
     }
@@ -84,6 +87,9 @@ struct PendingGlyph {
     int atlasX = 0;
     int atlasY = 0;
     bool placed = false;
+    // The border of the glyph at this index of the same list instead of a glyph of its own: not drawn by GDI but grown
+    // from that glyph's pixels.
+    int outlineOf = -1;
 };
 
 // Rows of glyphs from the top left. Returns how many fit; the bottom edge stays clear of the white block.
@@ -179,14 +185,15 @@ FontAtlas::~FontAtlas() {
 }
 
 bool FontAtlas::Initialize(const char* fontName, int fontSize, float scale, int requestedWeight,
-                           bool acceptSubstitute) {
+                           bool acceptSubstitute, float outlineThickness) {
     if (initialized)
         return true;
     if (!fontName)
         return false;
 
     const int resolvedWeight = ce::overlay_font::ResolveWeight(fontName, requestedWeight);
-    if (const auto snapshot = FindAtlasSnapshot(fontName, fontSize, scale, resolvedWeight, acceptSubstitute)) {
+    if (const auto snapshot = FindAtlasSnapshot(fontName, fontSize, scale, resolvedWeight, acceptSubstitute,
+                                                outlineThickness)) {
         textureData = snapshot->textureData;
         textureWidth = snapshot->textureWidth;
         textureHeight = snapshot->textureHeight;
@@ -200,16 +207,17 @@ bool FontAtlas::Initialize(const char* fontName, int fontSize, float scale, int 
     }
 
     const std::wstring wideName = WideFromUtf8(fontName);
-    if (wideName.empty() || !Rasterize(wideName.c_str(), fontSize, scale, resolvedWeight, acceptSubstitute))
+    if (wideName.empty() || !Rasterize(wideName.c_str(), fontSize, scale, resolvedWeight, acceptSubstitute, outlineThickness))
         return false;
 
     initialized = true;
     g_RasterizedAtlasCount.fetch_add(1, std::memory_order_relaxed);
-    PublishSnapshot(fontName, fontSize, scale, acceptSubstitute);
+    PublishSnapshot(fontName, fontSize, scale, acceptSubstitute, outlineThickness);
     return true;
 }
 
-bool FontAtlas::Rasterize(const wchar_t* face, int fontSize, float scale, int resolvedWeight, bool acceptSubstitute) {
+bool FontAtlas::Rasterize(const wchar_t* face, int fontSize, float scale, int resolvedWeight, bool acceptSubstitute,
+                          float outlineThickness) {
     // NOLINTNEXTLINE(bugprone-narrowing-conversions) - intentional narrowing; value is range-bounded by the surrounding API/geometry contract
     const int basePixels = (std::max)(1, (int)(fontSize * scale));
     const int pixelSizes[kTextSizeCount] = {
@@ -299,6 +307,24 @@ bool FontAtlas::Rasterize(const wchar_t* face, int fontSize, float scale, int re
         }
     }
 
+    // The borders behind all glyphs, so a texture too small for both loses borders and no text.
+    float outlineRadius[kTextSizeCount] = {};
+    for (int size = 0; size < kTextSizeCount; ++size)
+        outlineRadius[size] = ce::glyph_outline::RadiusFor(outlineThickness, scale, pixelSizes[size]);
+    const size_t glyphCount = pending.size();
+    for (size_t i = 0; i < glyphCount; ++i) {
+        const int padding = ce::glyph_outline::PaddingFor(outlineRadius[pending[i].sizeIndex]);
+        if (padding == 0 || pending[i].character == L' ')
+            continue;
+        PendingGlyph outline = pending[i];
+        outline.outlineOf = static_cast<int>(i);
+        outline.cellLeft -= padding;
+        outline.cellTop -= padding;
+        outline.cellWidth += padding * 2;
+        outline.cellHeight += padding * 2;
+        pending.push_back(outline);
+    }
+
     // The smallest texture that holds everything; a size beyond the largest keeps what fits.
     constexpr int kAtlasSizes[][2] = {{512, 256},   {512, 512},   {1024, 512},  {1024, 1024},
                                       {2048, 1024}, {2048, 2048}, {4096, 2048}, {4096, 4096}};
@@ -335,6 +361,17 @@ bool FontAtlas::Rasterize(const wchar_t* face, int fontSize, float scale, int re
     for (const PendingGlyph& glyph : pending) {
         if (!glyph.placed)
             continue;
+        GlyphSet& set = sets[glyph.sizeIndex];
+        Glyph& out = glyph.outlineOf >= 0 ? set.outlines[glyph.slot] : set.glyphs[glyph.slot];
+        out.x = static_cast<uint16_t>(glyph.atlasX);
+        out.y = static_cast<uint16_t>(glyph.atlasY);
+        out.width = static_cast<uint16_t>(glyph.cellWidth);
+        out.height = static_cast<uint16_t>(glyph.cellHeight);
+        out.xOffset = static_cast<int16_t>(glyph.cellLeft);
+        out.yOffset = static_cast<int16_t>(glyph.cellTop);
+        out.xAdvance = static_cast<uint16_t>(glyph.advance);
+        if (glyph.outlineOf >= 0)
+            continue;
         if (glyph.sizeIndex != selectedSize) {
             selectedSize = glyph.sizeIndex;
             SelectObject(hdc, fonts[selectedSize]);
@@ -350,15 +387,6 @@ bool FontAtlas::Rasterize(const wchar_t* face, int fontSize, float scale, int re
         RECT cellRect = {glyph.atlasX, glyph.atlasY, glyph.atlasX + glyph.cellWidth, glyph.atlasY + glyph.cellHeight};
         ExtTextOutW(hdc, glyph.atlasX - (glyph.cellLeft - digitShift), glyph.atlasY - glyph.cellTop, ETO_CLIPPED,
                     &cellRect, &glyph.character, 1, nullptr);
-
-        Glyph& out = sets[glyph.sizeIndex].glyphs[glyph.slot];
-        out.x = static_cast<uint16_t>(glyph.atlasX);
-        out.y = static_cast<uint16_t>(glyph.atlasY);
-        out.width = static_cast<uint16_t>(glyph.cellWidth);
-        out.height = static_cast<uint16_t>(glyph.cellHeight);
-        out.xOffset = static_cast<int16_t>(glyph.cellLeft);
-        out.yOffset = static_cast<int16_t>(glyph.cellTop);
-        out.xAdvance = static_cast<uint16_t>(glyph.advance);
     }
 
     // TextOut can be queued by GDI. Flush before consuming the DIB bits so an
@@ -389,13 +417,27 @@ bool FontAtlas::Rasterize(const wchar_t* face, int fontSize, float scale, int re
             dst[idx + 3] = alpha;  // A from brightness
         }
     }
+    const auto alphaAt = [&](int x, int y) {
+        return dst + (static_cast<size_t>(y) * static_cast<size_t>(atlasWidth) + static_cast<size_t>(x)) * 4u + 3u;
+    };
+    for (const PendingGlyph& outline : pending) {
+        if (outline.outlineOf < 0 || !outline.placed)
+            continue;
+        const PendingGlyph& glyph = pending[static_cast<size_t>(outline.outlineOf)];
+        ce::glyph_outline::Grow(alphaAt(glyph.atlasX, glyph.atlasY), glyph.cellWidth, glyph.cellHeight, atlasWidth,
+                                outlineRadius[glyph.sizeIndex], alphaAt(outline.atlasX, outline.atlasY), atlasWidth, 4);
+    }
     for (int y = atlasHeight - kWhiteBlockSize; y < atlasHeight; y++) {
         memset(dst + static_cast<size_t>(y) * static_cast<size_t>(atlasWidth) * 4u, 255,
                static_cast<size_t>(kWhiteBlockSize) * 4u);
     }
 
-    for (GlyphSet& set : sets)
-        BuildGlyphSpans(set);
+    for (GlyphSet& set : sets) {
+        for (int slot = 32; slot < 128; ++slot) {
+            set.spans[slot] = BuildSpans(set.glyphs[slot]);
+            set.outlineSpans[slot] = BuildSpans(set.outlines[slot]);
+        }
+    }
 
     SelectObject(hdc, oldBitmap);
     DeleteObject(hBitmap);
@@ -411,7 +453,8 @@ uint32_t FontAtlas::RasterizedAtlasCount() {
     return g_RasterizedAtlasCount.load(std::memory_order_relaxed);
 }
 
-void FontAtlas::PublishSnapshot(const char* fontName, int fontSize, float scale, bool acceptSubstitute) const {
+void FontAtlas::PublishSnapshot(const char* fontName, int fontSize, float scale, bool acceptSubstitute,
+                                float outlineThickness) const {
     auto snapshot = std::make_shared<AtlasSnapshot>();
     snapshot->fontName = fontName;
     snapshot->acceptsSubstitute = acceptSubstitute;
@@ -419,6 +462,7 @@ void FontAtlas::PublishSnapshot(const char* fontName, int fontSize, float scale,
     snapshot->fontSize = fontSize;
     snapshot->dpiScale = scale;
     snapshot->weight = weight;
+    snapshot->outlineThickness = outlineThickness;
     snapshot->textureData = textureData;
     snapshot->textureWidth = textureWidth;
     snapshot->textureHeight = textureHeight;
@@ -427,7 +471,8 @@ void FontAtlas::PublishSnapshot(const char* fontName, int fontSize, float scale,
     std::lock_guard<std::mutex> lock(AtlasCacheMutex());
     for (const auto& existing : AtlasCache()) {
         if (existing->fontSize == fontSize && existing->dpiScale == scale && existing->weight == weight &&
-            existing->fontName == fontName && existing->acceptsSubstitute == acceptSubstitute) {
+            existing->outlineThickness == outlineThickness && existing->fontName == fontName &&
+            existing->acceptsSubstitute == acceptSubstitute) {
             return;
         }
     }
@@ -453,70 +498,72 @@ const std::vector<GlyphSpan>& FontAtlas::GetGlyphSpans(char c, TextSize size) co
     return sets[static_cast<int>(size)].spans[GlyphSlot(c)];
 }
 
-void FontAtlas::BuildGlyphSpans(GlyphSet& set) {
-    if (textureData.empty() || textureWidth <= 0 || textureHeight <= 0)
-        return;
+const Glyph* FontAtlas::GetOutline(char c, TextSize size) const {
+    return &sets[static_cast<int>(size)].outlines[GlyphSlot(c)];
+}
 
-    for (int c = 32; c < 128; ++c) {
-        const Glyph& g = set.glyphs[c];
-        auto& spans = set.spans[c];
-        spans.clear();
-        if (g.width == 0 || g.height == 0)
-            continue;
+const std::vector<GlyphSpan>& FontAtlas::GetOutlineSpans(char c, TextSize size) const {
+    return sets[static_cast<int>(size)].outlineSpans[GlyphSlot(c)];
+}
 
-        for (uint16_t row = 0; row < g.height; ++row) {
-            uint16_t runX = 0;
-            uint16_t runWidth = 0;
-            uint8_t runAlpha = 0;
-            const size_t rowStart = spans.size();
+std::vector<GlyphSpan> FontAtlas::BuildSpans(const Glyph& g) const {
+    std::vector<GlyphSpan> spans;
+    if (textureData.empty() || textureWidth <= 0 || textureHeight <= 0 || g.width == 0 || g.height == 0)
+        return spans;
 
-            auto flushRun = [&]() {
-                if (runWidth == 0)
+    for (uint16_t row = 0; row < g.height; ++row) {
+        uint16_t runX = 0;
+        uint16_t runWidth = 0;
+        uint8_t runAlpha = 0;
+        const size_t rowStart = spans.size();
+
+        auto flushRun = [&]() {
+            if (runWidth == 0)
+                return;
+            // Spans that reached the previous row are the only ones a run can continue.
+            for (size_t i = 0; i < rowStart; ++i) {
+                GlyphSpan& span = spans[i];
+                if (span.y + span.height == row && span.x == runX && span.width == runWidth &&
+                    span.alpha == runAlpha) {
+                    ++span.height;
+                    runWidth = 0;
                     return;
-                // Spans that reached the previous row are the only ones a run can continue.
-                for (size_t i = 0; i < rowStart; ++i) {
-                    GlyphSpan& span = spans[i];
-                    if (span.y + span.height == row && span.x == runX && span.width == runWidth &&
-                        span.alpha == runAlpha) {
-                        ++span.height;
-                        runWidth = 0;
-                        return;
-                    }
-                }
-                spans.push_back({runX, row, runWidth, 1, runAlpha});
-                runWidth = 0;
-            };
-
-            for (uint16_t col = 0; col < g.width; ++col) {
-                const int tx = g.x + col;
-                const int ty = g.y + row;
-                if (tx < 0 || tx >= textureWidth || ty < 0 || ty >= textureHeight) {
-                    flushRun();
-                    continue;
-                }
-
-                const size_t idx = ((size_t)ty * (size_t)textureWidth + (size_t)tx) * 4 + 3;
-                const uint8_t alpha = textureData[idx];
-                if (alpha == 0) {
-                    flushRun();
-                    continue;
-                }
-
-                const int bucket = (std::min)(255, (std::max)(16, ((int)alpha + 15) & ~15));
-                const uint8_t quantizedAlpha = (uint8_t)bucket;
-                if (runWidth > 0 && runAlpha == quantizedAlpha) {
-                    ++runWidth;
-                } else {
-                    flushRun();
-                    runX = col;
-                    runWidth = 1;
-                    runAlpha = quantizedAlpha;
                 }
             }
+            spans.push_back({runX, row, runWidth, 1, runAlpha});
+            runWidth = 0;
+        };
 
-            flushRun();
+        for (uint16_t col = 0; col < g.width; ++col) {
+            const int tx = g.x + col;
+            const int ty = g.y + row;
+            if (tx < 0 || tx >= textureWidth || ty < 0 || ty >= textureHeight) {
+                flushRun();
+                continue;
+            }
+
+            const size_t idx = ((size_t)ty * (size_t)textureWidth + (size_t)tx) * 4 + 3;
+            const uint8_t alpha = textureData[idx];
+            if (alpha == 0) {
+                flushRun();
+                continue;
+            }
+
+            const int bucket = (std::min)(255, (std::max)(16, ((int)alpha + 15) & ~15));
+            const uint8_t quantizedAlpha = (uint8_t)bucket;
+            if (runWidth > 0 && runAlpha == quantizedAlpha) {
+                ++runWidth;
+            } else {
+                flushRun();
+                runX = col;
+                runWidth = 1;
+                runAlpha = quantizedAlpha;
+            }
         }
+
+        flushRun();
     }
+    return spans;
 }
 
 void FontAtlas::CalcTextSize(const char* text, float* outWidth, float* outHeight, TextSize size) const {

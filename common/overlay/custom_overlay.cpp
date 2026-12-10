@@ -48,21 +48,25 @@ bool Renderer::Initialize(RendererBackend* backendPtr, float scale, const FontRe
                          overlay_font::kMaxBasePixelSize)
             : overlay_font::kDefaultBasePixelSize;
     const bool faceRequested = font.face && font.face[0];
-    bool fontReady = faceRequested && fontAtlas.Initialize(font.face, basePixels, scale, font.weight);
+    bool fontReady = faceRequested && fontAtlas.Initialize(font.face, basePixels, scale, font.weight, false,
+                                                        font.outlineThickness);
     if (faceRequested && !fontReady)
         ce::overlay_renderer_seams::LogLine("[Overlay] Font '%s' is not installed; using the default", font.face);
+    if (!fontReady)
+        fontReady = fontAtlas.Initialize(overlay_font::AutomaticFace(font.weight), basePixels, scale, font.weight, false,
+                                         font.outlineThickness);
     for (const char* face : overlay_font::kDefaultFaces) {
-        fontReady = fontReady || fontAtlas.Initialize(face, basePixels, scale, font.weight);
+        fontReady = fontReady || fontAtlas.Initialize(face, basePixels, scale, font.weight, false, font.outlineThickness);
     }
     // Nothing the chain names exists (a system without Windows' fonts): whatever GDI substitutes beats no text.
-    if (!fontReady && !fontAtlas.Initialize("Arial", basePixels, scale, font.weight, true))
+    if (!fontReady && !fontAtlas.Initialize("Arial", basePixels, scale, font.weight, true, font.outlineThickness))
         return false;
-    ce::overlay_renderer_seams::LogLine("[Overlay] Font: face='%s' weight=%d pixels=%d/%d/%d atlas=%dx%d",
+    ce::overlay_renderer_seams::LogLine("[Overlay] Font: face='%s' weight=%d pixels=%d/%d/%d atlas=%dx%d outline=%.2f",
                                         fontAtlas.GetFaceName().c_str(), fontAtlas.GetWeight(),
                                         fontAtlas.GetMetrics(TextSize::Base).pixelSize,
                                         fontAtlas.GetMetrics(TextSize::Small).pixelSize,
                                         fontAtlas.GetMetrics(TextSize::Hero).pixelSize, fontAtlas.GetTextureWidth(),
-                                        fontAtlas.GetTextureHeight());
+                                        fontAtlas.GetTextureHeight(), font.outlineThickness);
 
     // Initialize backend with font texture
     if (!backend->Initialize(fontAtlas.GetTextureWidth(), fontAtlas.GetTextureHeight(), fontAtlas.GetTextureData())) {
@@ -237,7 +241,7 @@ void Renderer::AddQuad(float x, float y, float w, float h, float u0, float v0, f
     indices.push_back(baseIdx + 3);
 }
 
-void Renderer::AddTextQuads(float x, float y, const char* text, uint32_t color, TextSize size) {
+void Renderer::AddTextQuads(float x, float y, const char* text, uint32_t color, TextSize size, Shape shape) {
     if (!text)
         return;
 
@@ -262,6 +266,9 @@ void Renderer::AddTextQuads(float x, float y, const char* text, uint32_t color, 
         const Glyph* g = fontAtlas.GetGlyph(c, size);
         if (!g || g->width == 0)
             continue;
+        const int advance = g->xAdvance;
+        if (shape == Shape::Outline)
+            g = fontAtlas.GetOutline(c, size);  // Empty for a space, and for a border the atlas had no room for.
 
         float gx = px + static_cast<float>(g->xOffset);
         float gy = py + static_cast<float>(g->yOffset);
@@ -273,13 +280,14 @@ void Renderer::AddTextQuads(float x, float y, const char* text, uint32_t color, 
         float v0 = static_cast<float>(g->y) / atlasH;
         float v1 = static_cast<float>(g->y + g->height) / atlasH;
 
-        AddQuad(gx, gy, gw, gh, u0, v0, u1, v1, color);
+        if (g->width > 0)
+            AddQuad(gx, gy, gw, gh, u0, v0, u1, v1, color);
 
-        px += static_cast<float>(g->xAdvance);
+        px += static_cast<float>(advance);
     }
 }
 
-void Renderer::AddTextSolidQuads(float x, float y, const char* text, uint32_t color, TextSize size) {
+void Renderer::AddTextSolidQuads(float x, float y, const char* text, uint32_t color, TextSize size, Shape shape) {
     if (!text)
         return;
 
@@ -299,8 +307,12 @@ void Renderer::AddTextSolidQuads(float x, float y, const char* text, uint32_t co
         const Glyph* g = fontAtlas.GetGlyph(c, size);
         if (!g || g->width == 0)
             continue;
+        const int advance = g->xAdvance;
+        if (shape == Shape::Outline)
+            g = fontAtlas.GetOutline(c, size);  // Empty for a space, and for a border the atlas had no room for.
 
-        const auto& spans = fontAtlas.GetGlyphSpans(c, size);
+        const auto& spans =
+            shape == Shape::Outline ? fontAtlas.GetOutlineSpans(c, size) : fontAtlas.GetGlyphSpans(c, size);
         if (!spans.empty()) {
             const float gx = px + static_cast<float>(g->xOffset);
             const float gy = py + static_cast<float>(g->yOffset);
@@ -315,7 +327,7 @@ void Renderer::AddTextSolidQuads(float x, float y, const char* text, uint32_t co
             }
         }
 
-        px += static_cast<float>(g->xAdvance);
+        px += static_cast<float>(advance);
     }
 }
 
@@ -394,24 +406,21 @@ void Renderer::DrawTextWithShadow(float x, float y, const char* text, uint32_t c
     }
 }
 
-void Renderer::DrawSizedText(float x, float y, const char* text, uint32_t color, TextSize size, uint32_t shadowColor,
-                             int shadowPixels) {
+void Renderer::DrawSizedText(float x, float y, const char* text, uint32_t color, TextSize size, uint32_t outlineColor) {
     if (!initialized || !text)
         return;
 
-    const float originX = roundf(x);
-    const float originY = roundf(y);
-    const auto off = static_cast<float>(shadowPixels);
     const bool solidText = backend && backend->PreferSolidTextGeometry();
     const size_t prevVertCount = vertices.size();
+    // The whole string's borders first: one drawn after its neighbour's glyph would cut into it.
     if (solidText) {
-        if (shadowPixels > 0)
-            AddTextSolidQuads(originX + off, originY + off, text, shadowColor, size);
-        AddTextSolidQuads(originX, originY, text, color, size);
+        if (outlineColor != 0)
+            AddTextSolidQuads(x, y, text, outlineColor, size, Shape::Outline);
+        AddTextSolidQuads(x, y, text, color, size);
     } else {
-        if (shadowPixels > 0)
-            AddTextQuads(originX + off, originY + off, text, shadowColor, size);
-        AddTextQuads(originX, originY, text, color, size);
+        if (outlineColor != 0)
+            AddTextQuads(x, y, text, outlineColor, size, Shape::Outline);
+        AddTextQuads(x, y, text, color, size);
     }
     if (vertices.size() > prevVertCount) {
         FlushBatch(!solidText);
@@ -442,6 +451,57 @@ void Renderer::DrawRectFilled(float x, float y, float w, float h, uint32_t color
         return;
 
     AddQuad(x, y, w, h, shapeU, shapeV, shapeU, shapeV, color);
+    FlushBatch(shapesUseFontTexture);
+}
+
+void Renderer::DrawRoundedRectFilled(float x, float y, float w, float h, float radius, uint32_t color) {
+    if (!initialized)
+        return;
+    radius = (std::min)(radius, (std::min)(w, h) * 0.5f);
+    if (!(radius >= 0.5f)) {
+        DrawRectFilled(x, y, w, h, color);
+        return;
+    }
+
+    // The outline as a ring of points, each with its outward normal. A chord stays within a tenth of a pixel of the arc.
+    constexpr float kQuarterTurn = 1.57079632679f;
+    constexpr float kChordError = 0.1f;
+    constexpr int kMaxSegments = 24;
+    const float step = 2.0f * std::acos(1.0f - (std::min)(kChordError / radius, 1.0f));
+    const int segments = std::clamp(static_cast<int>(std::ceil(kQuarterTurn / step)), 2, kMaxSegments);
+    const int points = (segments + 1) * 4;
+    if (!ReserveVertices(static_cast<size_t>(points) * 2u))
+        return;
+
+    const auto base = static_cast<uint16_t>(vertices.size() - chunkBaseVertex);
+    const uint32_t clear = color & 0x00FFFFFFu;
+    // Clockwise from the top left corner's left end. The color runs out over the pixel the edge lies in: full half a
+    // pixel inside, gone half a pixel outside, which leaves the straight sides on whole pixels exactly as sharp.
+    const float centerX[4] = {x + radius, x + w - radius, x + w - radius, x + radius};
+    const float centerY[4] = {y + radius, y + radius, y + h - radius, y + h - radius};
+    for (int corner = 0; corner < 4; ++corner) {
+        for (int i = 0; i <= segments; ++i) {
+            const float angle = kQuarterTurn * (2.0f + static_cast<float>(corner) +
+                                                static_cast<float>(i) / static_cast<float>(segments));
+            const float nx = std::cos(angle);
+            const float ny = std::sin(angle);
+            const float px = centerX[corner] + nx * radius;
+            const float py = centerY[corner] + ny * radius;
+            vertices.push_back({px - nx * 0.5f, py - ny * 0.5f, shapeU, shapeV, color});
+            vertices.push_back({px + nx * 0.5f, py + ny * 0.5f, shapeU, shapeV, clear});
+        }
+    }
+    const auto quad = [&](int a, int b, int c, int d) {
+        for (const int index : {a, b, c, a, c, d})
+            indices.push_back(static_cast<uint16_t>(base + index));
+    };
+    // The inside as a fan of quads (the ring has an even number of points), then the blended rim.
+    for (int i = 1; i + 2 < points; i += 2)
+        quad(0, i * 2, (i + 1) * 2, (i + 2) * 2);
+    for (int i = 0; i < points; ++i) {
+        const int next = (i + 1) % points;
+        quad(i * 2, i * 2 + 1, next * 2 + 1, next * 2);
+    }
     FlushBatch(shapesUseFontTexture);
 }
 

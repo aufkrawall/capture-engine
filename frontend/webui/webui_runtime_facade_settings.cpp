@@ -326,7 +326,7 @@ PreviewImage RenderOverlayPreviewCapi(ce_runtime_t* runtime, uint32_t sample, ui
     PreviewImage image;
     if (!runtime)
         return image;
-    if (sample > static_cast<uint32_t>(CE_OVERLAY_SAMPLE_ENCODER_OVERLOAD)) {
+    if (sample > static_cast<uint32_t>(CE_OVERLAY_SAMPLE_IDLE)) {
         image.message = "That preview sample does not exist.";
         return image;
     }

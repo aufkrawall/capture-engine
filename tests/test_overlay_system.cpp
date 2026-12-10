@@ -373,26 +373,40 @@ TEST(RendererSolidTextTest, PreferredSolidTextEmitsOnlySolidCommands) {
     }
 }
 
-TEST_F(RendererTest, SizedTextUsesItsOwnGlyphsAndTheShadowIsInPhysicalPixels) {
+TEST_F(RendererTest, SizedTextUsesItsOwnGlyphsAndItsBorderLiesUnderThem) {
     EXPECT_LT(renderer.TextWidth("123", TextSize::Small), renderer.TextWidth("123", TextSize::Base));
     EXPECT_GT(renderer.TextWidth("123", TextSize::Hero), renderer.TextWidth("123", TextSize::Base));
 
-    const auto drawnVertices = [&](TextSize size, int shadow) {
-        renderer.BeginFrame(1920, 1080);
-        renderer.DrawSizedText(10, 10, "8", Colors::White, size, Colors::Black, shadow);
-        const auto vertices = renderer.GetVertices();
-        renderer.EndFrame();
+    const auto drawnVertices = [](Renderer& target, const char* text, TextSize size, uint32_t outline) {
+        target.BeginFrame(1920, 1080);
+        target.DrawSizedText(10, 10, text, Colors::White, size, outline);
+        const auto vertices = target.GetVertices();
+        target.EndFrame();
         return vertices;
     };
-    const auto plain = drawnVertices(TextSize::Hero, 0);
+    const auto plain = drawnVertices(renderer, "8", TextSize::Hero, 0);
     ASSERT_EQ(plain.size(), 4u);
-    const auto shadowed = drawnVertices(TextSize::Hero, 1);
-    ASSERT_EQ(shadowed.size(), 8u) << "the shadow comes first, under the glyph";
-    EXPECT_EQ(shadowed[0].x, shadowed[4].x + 1.0f);
-    EXPECT_EQ(shadowed[0].y, shadowed[4].y + 1.0f);
-    const auto base = drawnVertices(TextSize::Base, 0);
+    const auto base = drawnVertices(renderer, "8", TextSize::Base, 0);
     EXPECT_GT(plain[2].y - plain[0].y, base[2].y - base[0].y) << "a hero glyph is larger, not a scaled copy";
     EXPECT_NE(plain[0].u, base[0].u);
+    EXPECT_EQ(drawnVertices(renderer, "8", TextSize::Hero, Colors::Black).size(), 4u)
+        << "an atlas made without borders draws none";
+
+    MockBackend borderedBackend;
+    Renderer bordered;
+    FontRequest font;
+    font.outlineThickness = 2.0f;
+    ASSERT_TRUE(bordered.Initialize(&borderedBackend, 1.0f, font));
+    const auto text = drawnVertices(bordered, "88", TextSize::Hero, Colors::Black);
+    ASSERT_EQ(text.size(), 16u) << "two glyphs, each with its border";
+    EXPECT_EQ(text[0].color, Colors::Black);
+    EXPECT_EQ(text[4].color, Colors::Black) << "every border comes before the first glyph";
+    EXPECT_EQ(text[8].color, Colors::White);
+    EXPECT_EQ(text[0].x, text[8].x - 2.0f);
+    EXPECT_EQ(text[0].y, text[8].y - 2.0f);
+    EXPECT_EQ(text[2].x, text[10].x + 2.0f);
+    EXPECT_EQ(text[4].x, text[12].x - 2.0f) << "the border advances with its text";
+    bordered.Shutdown();
 }
 
 TEST_F(RendererTest, MultipleFramesAccumulate) {

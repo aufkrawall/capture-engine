@@ -111,7 +111,7 @@ bool WebUiOverlayRoutes::Handle(const HttpRequest& request, std::string_view pat
     const std::string* sample_text = FindParameter(pairs, "sample");
     uint32_t sample = 0;
     if (!sample_text || !ReadDecimal(*sample_text, sample) ||
-        sample > static_cast<uint32_t>(overlay_api::kSampleEncoderOverload)) {
+        sample > static_cast<uint32_t>(overlay_api::kSampleIdle)) {
         WebUiRouter::WriteError(out, 400, "invalid_sample",
                                 "Name one of the preview samples: 0 normal, 1 frame generation, "
                                 "2 encoder overload.");

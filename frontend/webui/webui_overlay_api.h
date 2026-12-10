@@ -12,8 +12,8 @@
 //         The runtime writes 16-byte aligned rows (ce_image_t), and the route repacks them here rather than
 //         publishing a stride: a page that had to honour a stride would carry a second layout rule for a picture
 //         it only ever shows.
-//      `sample` is required: 0 normal, 1 frame generation, 2 encoder overload (CE_OVERLAY_SAMPLE_*). Anything
-//      else is `400 {"error":"invalid_sample"}`.
+//      `sample` is required: 0 normal, 1 frame generation, 2 encoder overload, 3 a game nobody records (CE_OVERLAY_SAMPLE_*).
+//      Anything else is `400 {"error":"invalid_sample"}`.
 //      `width` and `height` default to the constants below and are bounded by them; a value outside the range,
 //      or one that is not a decimal number, is `400 {"error":"invalid_size"}`. The runtime clamps to its own
 //      maximum edge, so the answer's own headers are the size the page must use rather than the one it asked for.
@@ -41,10 +41,11 @@ namespace ce::frontend::webui::overlay_api {
 
 inline constexpr std::string_view kPreviewPath = "/api/v1/overlay/preview";
 
-// The three samples the runtime renders, in the order of CE_OVERLAY_SAMPLE_*.
+// The samples the runtime renders, in the order of CE_OVERLAY_SAMPLE_*.
 inline constexpr int32_t kSampleNormal = 0;
 inline constexpr int32_t kSampleFrameGeneration = 1;
 inline constexpr int32_t kSampleEncoderOverload = 2;
+inline constexpr int32_t kSampleIdle = 3;
 
 // The canvas a page gets when it names none, and the edges it may name: the runtime's own ceiling is 4096
 // (kOverlayPreviewMaxEdge), and a smaller floor keeps a request from asking for a picture of nothing.

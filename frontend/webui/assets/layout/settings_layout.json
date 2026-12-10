@@ -1496,7 +1496,7 @@
                   "tier": "expert",
                   "widget": "number",
                   "label": "Corner radius",
-                  "help": "0 makes square corners.",
+                  "help": "The corners of the overlay's background; 0 makes them square.",
                   "unit": "px"
                 },
                 {
@@ -1544,7 +1544,7 @@
                   "tier": "expert",
                   "widget": "number",
                   "label": "Outline thickness",
-                  "help": "0 to 32 pixels, fractions allowed.",
+                  "help": "The border's width, up to a third of the text's size. Applies the next time a game starts.",
                   "unit": "px"
                 },
                 {
@@ -1703,49 +1703,49 @@
                   "tier": "expert",
                   "widget": "text",
                   "label": "Processor colour",
-                  "help": "Six hexadecimal digits; a leading # is optional."
+                  "help": "Six hexadecimal digits, for the name; auto uses the overlay's own colour."
                 },
                 {
                   "key": "Overlay.gpu_color",
                   "tier": "expert",
                   "widget": "text",
                   "label": "Graphics card colour",
-                  "help": "Six hexadecimal digits; a leading # is optional."
+                  "help": "Six hexadecimal digits, for the name; auto uses the overlay's own colour."
                 },
                 {
                   "key": "Overlay.ram_color",
                   "tier": "expert",
                   "widget": "text",
                   "label": "Memory colour",
-                  "help": "Six hexadecimal digits; a leading # is optional."
+                  "help": "Six hexadecimal digits, for the name; auto uses the overlay's own colour."
                 },
                 {
                   "key": "Overlay.vram_color",
                   "tier": "expert",
                   "widget": "text",
                   "label": "Video memory colour",
-                  "help": "Six hexadecimal digits; a leading # is optional."
+                  "help": "Six hexadecimal digits, for the name; auto uses the overlay's own colour."
                 },
                 {
                   "key": "Overlay.load_color_low",
                   "tier": "expert",
                   "widget": "text",
                   "label": "Load colour, low",
-                  "help": "Used while a load reading is low."
+                  "help": "For processor and graphics card load below 50%. Six hexadecimal digits; auto uses the text colour."
                 },
                 {
                   "key": "Overlay.load_color_med",
                   "tier": "expert",
                   "widget": "text",
                   "label": "Load colour, medium",
-                  "help": "Used while a load reading is moderate."
+                  "help": "For a load from 50%. Six hexadecimal digits; auto uses the text colour."
                 },
                 {
                   "key": "Overlay.load_color_high",
                   "tier": "expert",
                   "widget": "text",
                   "label": "Load colour, high",
-                  "help": "Used while a load reading is high."
+                  "help": "For a load from 85%. Six hexadecimal digits; auto is amber."
                 }
               ]
             }

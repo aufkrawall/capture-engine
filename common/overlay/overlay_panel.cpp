@@ -34,6 +34,12 @@ Fill BarFill(Tone tone) {
             return Fill::BarWarn;
         case Tone::Crit:
             return Fill::BarCrit;
+        case Tone::LoadLow:
+            return Fill::BarLoadLow;
+        case Tone::LoadMedium:
+            return Fill::BarLoadMedium;
+        case Tone::LoadHigh:
+            return Fill::BarLoadHigh;
         default:
             return Fill::BarValue;
     }
@@ -248,7 +254,7 @@ Line GpuDetailLine(const Inputs& in) {
 Line CpuDetailLine(const Inputs& in) {
     Line line;
     line.Add(Fmt("peak core %.0f%%", in.cpu.peakCoreLoad),
-             LoadTone(in.cpu.peakCoreLoad) == Tone::Warn ? Tone::Warn : Tone::Unit, Fmt("peak core 100%%"));
+             PeakCoreTone(in.cpu.peakCoreLoad), Fmt("peak core 100%%"));
     if (in.cpu.peakCoreMhz.Shown())
         line.Add(Fmt("%s MHz", Whole(in.cpu.peakCoreMhz).c()), Tone::Unit, Fmt("9999 MHz"));
     return line;
@@ -286,7 +292,7 @@ Line CpuClocksLine(const Inputs& in, bool withPeak) {
                  TwoClocks(in.cpu.coreMhz, in.cpu.peakCoreMhz, 9999.0f, 9999.0f, true));
     if (withPeak) {
         line.Add(Fmt("peak %.0f%%", in.cpu.peakCoreLoad),
-                 LoadTone(in.cpu.peakCoreLoad) == Tone::Warn ? Tone::Warn : Tone::Unit, Fmt("peak 100%%"));
+                 PeakCoreTone(in.cpu.peakCoreLoad), Fmt("peak 100%%"));
     }
     return line;
 }
@@ -520,10 +526,10 @@ void DrawMemoryParts(Composer& c, float x, float baseline, const MemoryParts& pa
         c.Text(x + parts.usedSlot + parts.spaceWidth, baseline, parts.rest.c(), size, Tone::Unit);
 }
 
-float DrawWrappedMemory(Composer& c, float y, float width, const char* label, const MemoryValue& memory) {
+float DrawWrappedMemory(Composer& c, float y, float width, const char* label, Tone labelTone, const MemoryValue& memory) {
     const MemoryParts parts = MakeMemoryParts(c, memory, Size::Base);
     Line line;
-    line.Add(Fmt("%s", label));
+    line.Add(Fmt("%s", label), labelTone);
     line.Add(parts.used, parts.usedTone, memory.hasTotal ? Fmt("%.2f", memory.totalGb) : Fmt("999.99"));
     if (parts.rest.s[0])
         line.Add(parts.rest);
@@ -531,7 +537,8 @@ float DrawWrappedMemory(Composer& c, float y, float width, const char* label, co
 }
 
 float DrawWrappedHardware(Composer& c, float y, float width, bool gpu, Layout layout) {
-    y = c.WrappedText(c.left, y, width, gpu ? c.in.gpu.name : c.in.cpu.name, Size::Base, Tone::Value);
+    y = c.WrappedText(c.left, y, width, gpu ? c.in.gpu.name : c.in.cpu.name, Size::Base,
+                      gpu ? Tone::GpuName : Tone::CpuName);
     const Reading load = gpu ? c.in.gpu.load : Reading{true, c.in.cpu.load};
     if (layout == Layout::Meters) {
         const float pitch = c.Pitch(Size::Base);

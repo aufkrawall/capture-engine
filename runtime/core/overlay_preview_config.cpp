@@ -93,6 +93,11 @@ uint32_t ColorValue(const std::string& text, uint32_t fallback) {
     return 0xFF000000u | (blue << 16) | (green << 8) | red;
 }
 
+// config_load_overlay.cpp's ReadAutoColor: 0 keeps the overlay's own scheme.
+uint32_t AutoColorValue(const std::string& text) {
+    return NormalizeConfigToken(text) == "auto" ? 0u : ColorValue(text, 0u);
+}
+
 // config_load_overlay.cpp's ParseOverlayLayout: the one place the layout name is read.
 OverlayLayout LayoutValue(const std::string& text) {
     const std::string token = NormalizeConfigToken(text);
@@ -241,19 +246,19 @@ void ApplyOverlayValue(std::string_view key, std::string_view raw, OverlayConfig
         return;
     }
     if (is("cpu_color")) {
-        out.cpuColor = ColorValue(text, 0xFF62972Eu);
+        out.cpuColor = AutoColorValue(text);
         return;
     }
     if (is("gpu_color")) {
-        out.gpuColor = ColorValue(text, 0xFF62972Eu);
+        out.gpuColor = AutoColorValue(text);
         return;
     }
     if (is("ram_color")) {
-        out.ramColor = ColorValue(text, 0xFF9366C2u);
+        out.ramColor = AutoColorValue(text);
         return;
     }
     if (is("vram_color")) {
-        out.vramColor = ColorValue(text, 0xFF265FADu);
+        out.vramColor = AutoColorValue(text);
         return;
     }
     if (is("frametime_color")) {
@@ -270,6 +275,26 @@ void ApplyOverlayValue(std::string_view key, std::string_view raw, OverlayConfig
     }
     if (is("text_outline_color")) {
         out.textOutlineColor = ColorValue(text, 0xFF000000u);
+        return;
+    }
+    if (is("text_outline_thickness")) {
+        out.textOutlineThickness = FloatValue(text, 1.5f, 0.0f, 32.0f);
+        return;
+    }
+    if (is("rounded_corners")) {
+        out.roundedCorners = FloatValue(text, 8.0f, 0.0f, 1000.0f);
+        return;
+    }
+    if (is("load_color_low")) {
+        out.loadColorLow = AutoColorValue(text);
+        return;
+    }
+    if (is("load_color_med")) {
+        out.loadColorMed = AutoColorValue(text);
+        return;
+    }
+    if (is("load_color_high")) {
+        out.loadColorHigh = AutoColorValue(text);
         return;
     }
 }

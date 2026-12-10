@@ -111,13 +111,7 @@ void OverlayAdapter::RenderContent(int viewportWidth, int viewportHeight, const 
         y = (std::max)(0.0f, static_cast<float>(viewportHeight) - padding - panelScene.height);
 
     namespace panel = ce::overlay_panel;
-    panel::SceneStyle style;
-    const uint32_t bgAlpha = static_cast<uint8_t>(cfg.bgAlpha * 255.0f);
-    style.background = (bgAlpha << 24) | (cfg.bgColor & 0x00FFFFFF);
-    style.value = cfg.textColor ? cfg.textColor : Colors::White;
-    style.fps = cfg.fpsColor ? cfg.fpsColor : Colors::White;
-    style.shadow = cfg.textOutlineColor ? cfg.textOutlineColor : Colors::Black;
-    style.shadowPixels = cfg.textOutline ? panel::ShadowPixelsForScale(dpiScale) : 0;
+    const panel::SceneStyle style = panel::StyleFrom(cfg, dpiScale);
     panel::DrawScene(*renderer, panelScene, x, y, style);
 
     // The size and the rows behind it on change, so a panel that keeps resizing shows in the log.

@@ -58,9 +58,10 @@ public:
 
     // Rasterizes a system font with Windows GDI. False when the font is not installed, because GDI would
     // silently substitute another one; acceptSubstitute takes whatever GDI selects instead. A weight of 0
-    // applies ce::overlay_font::ResolveWeight.
+    // applies ce::overlay_font::ResolveWeight. A border thickness above 0 (pixels at 100% scale) adds a second shape per
+    // glyph, grown by that much, to be drawn under it.
     bool Initialize(const char* fontName = "Segoe UI", int fontSize = 14, float dpiScale = 1.0f, int weight = 0,
-                    bool acceptSubstitute = false);
+                    bool acceptSubstitute = false, float outlineThickness = 0.0f);
     void Shutdown();
     bool IsInitialized() const {
         return initialized;
@@ -69,6 +70,9 @@ public:
     // Get glyph info for a character
     const Glyph* GetGlyph(char c, TextSize size = TextSize::Base) const;
     const std::vector<GlyphSpan>& GetGlyphSpans(char c, TextSize size = TextSize::Base) const;
+    // The glyph's border shape, with the same advance; width 0 when the atlas was made without one.
+    const Glyph* GetOutline(char c, TextSize size = TextSize::Base) const;
+    const std::vector<GlyphSpan>& GetOutlineSpans(char c, TextSize size = TextSize::Base) const;
 
     // Get atlas texture data (RGBA)
     const uint8_t* GetTextureData() const {
@@ -119,16 +123,20 @@ public:
         TextSizeMetrics metrics;
         Glyph glyphs[128] = {};
         std::vector<GlyphSpan> spans[128];
+        Glyph outlines[128] = {};
+        std::vector<GlyphSpan> outlineSpans[128];
     };
 
 private:
     // In the bottom-left corner, the part of the atlas glyph packing reaches last.
     static constexpr int kWhiteBlockSize = 4;
 
-    bool Rasterize(const wchar_t* face, int fontSize, float scale, int resolvedWeight, bool acceptSubstitute);
-    void BuildGlyphSpans(GlyphSet& set);
+    bool Rasterize(const wchar_t* face, int fontSize, float scale, int resolvedWeight, bool acceptSubstitute,
+                   float outlineThickness);
+    std::vector<GlyphSpan> BuildSpans(const Glyph& glyph) const;
     // Shares the finished atlas with later renderers (see the cache in custom_font.cpp).
-    void PublishSnapshot(const char* fontName, int fontSize, float scale, bool acceptSubstitute) const;
+    void PublishSnapshot(const char* fontName, int fontSize, float scale, bool acceptSubstitute,
+                         float outlineThickness) const;
 
     std::vector<uint8_t> textureData;  // RGBA pixel data
     int textureWidth = 0;

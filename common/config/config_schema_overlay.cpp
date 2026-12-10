@@ -72,8 +72,9 @@ std::vector<SchemaEntry> BuildOverlaySchema() {
     entries.push_back(Text("Overlay", "font_weight", kOverlayFontWeight));
     entries.push_back(Float("Overlay", "font_size", kOverlayFontSize, kOverlayFontSizeMin, kOverlayFontSizeMax));
     entries.push_back(Float("Overlay", "rounded_corners", kOverlayRoundedCorners, kOverlayRoundedCornersMin,
-                            kOverlayRoundedCornersMax));
-    // Colours are exactly six RGB hex digits with an optional leading '#'.
+                            kOverlayRoundedCornersMax, live));
+    // Colours are exactly six RGB hex digits with an optional leading '#'. The four hardware names and the three load
+    // steps also take auto, which keeps the overlay's own scheme.
     entries.push_back(Text("Overlay", "bg_color", kOverlayBgColor, live));
     entries.push_back(Float("Overlay", "bg_alpha", kOverlayBgAlpha, kOverlayBgAlphaMin, kOverlayBgAlphaMax, live));
     entries.push_back(Text("Overlay", "fps_color", kOverlayFpsColor, live));
@@ -85,8 +86,9 @@ std::vector<SchemaEntry> BuildOverlaySchema() {
     entries.push_back(Text("Overlay", "text_color", kOverlayTextColor, live));
     entries.push_back(Bool("Overlay", "text_outline", kOverlayTextOutline, live));
     entries.push_back(Text("Overlay", "text_outline_color", kOverlayTextOutlineColor, live));
+    // Drawn into the font's own texture, so it is applied with the font when the overlay is next created.
     entries.push_back(Float("Overlay", "text_outline_thickness", kOverlayTextOutlineThickness,
-                            kOverlayTextOutlineThicknessMin, kOverlayTextOutlineThicknessMax, live));
+                            kOverlayTextOutlineThicknessMin, kOverlayTextOutlineThicknessMax));
     entries.push_back(Text("Overlay", "load_color_low", kOverlayLoadColorLow, live));
     entries.push_back(Text("Overlay", "load_color_med", kOverlayLoadColorMed, live));
     entries.push_back(Text("Overlay", "load_color_high", kOverlayLoadColorHigh, live));

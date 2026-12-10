@@ -210,6 +210,14 @@ TEST(OverlayFontPolicy, FacesNamingAWeightAreDrawnAsDesigned) {
     EXPECT_EQ(ResolveWeight("Bahnschrift SemiBold", 0), 400);
     EXPECT_EQ(ResolveWeight("Segoe UI Semibold", 0), 400);
     EXPECT_EQ(ResolveWeight("Cascadia Mono Light", 0), 400);
+    // An automatic font with a weight of its own: the family that holds it, since the SemiBold one has no other.
+    using ce::overlay_font::AutomaticFace;
+    EXPECT_STREQ(AutomaticFace(0), "Bahnschrift SemiBold");
+    EXPECT_STREQ(AutomaticFace(600), "Bahnschrift SemiBold");
+    EXPECT_STREQ(AutomaticFace(300), "Bahnschrift Light");
+    EXPECT_STREQ(AutomaticFace(350), "Bahnschrift SemiLight");
+    EXPECT_STREQ(AutomaticFace(400), "Bahnschrift");
+    EXPECT_STREQ(AutomaticFace(800), "Bahnschrift");
     EXPECT_EQ(ResolveWeight("Arial Black", 0), 400);
     EXPECT_EQ(ResolveWeight("Consolas", 0), 700);
     EXPECT_EQ(ResolveWeight("Segoe UI", 0), 700);

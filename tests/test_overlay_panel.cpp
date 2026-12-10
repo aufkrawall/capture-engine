@@ -322,6 +322,7 @@ TEST(OverlayPanelTest, OnlyWhatNeedsAttentionIsColored) {
             const bool peakLabel = std::strcmp(op.text, "13.8 ms") == 0;
             EXPECT_TRUE(peakLabel || op.tone != Tone::Warn) << op.text;
             EXPECT_NE(op.tone, Tone::Crit) << op.text;
+            EXPECT_NE(op.tone, Tone::LoadHigh) << op.text;
         }
     }
     in.gpu.load = {true, 99.0f};
@@ -336,7 +337,7 @@ TEST(OverlayPanelTest, OnlyWhatNeedsAttentionIsColored) {
         const TextOp* vram = FindExact(busy, "11.40");
         const TextOp* ram = FindExact(busy, "29.00");
         ASSERT_TRUE(load && temperature && vram && ram);
-        EXPECT_EQ(load->tone, Tone::Warn) << "99% GPU load is normal in a GPU-limited game, so never red";
+        EXPECT_EQ(load->tone, Tone::LoadHigh) << "99% GPU load is normal in a GPU-limited game, so never red";
         EXPECT_EQ(temperature->tone, Tone::Value) << "a load color must not reach the sensors";
         EXPECT_EQ(vram->tone, Tone::Crit) << "97% of the VRAM in use";
         EXPECT_EQ(ram->tone, Tone::Warn) << "90% of the RAM in use";
@@ -520,7 +521,7 @@ TEST(OverlayPanelTest, MetersDrawBarsToScaleAndMarkTheBusiestCore) {
     for (const RectOp& rect : scene.rects) {
         if (rect.fill == Fill::BarTrack)
             tracks.push_back(rect);
-        else if (rect.fill == Fill::BarValue)
+        else if (rect.fill == Fill::BarValue || rect.fill == Fill::BarLoadLow || rect.fill == Fill::BarLoadMedium)
             fills.push_back(rect);
         else if (rect.fill == Fill::BarMark)
             marks.push_back(rect);

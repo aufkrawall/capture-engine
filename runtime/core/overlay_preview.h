@@ -29,7 +29,7 @@ struct OverlayConfig;
 namespace ce::engine {
 
 // The sample codes of ce_overlay_render_preview (CE_OVERLAY_SAMPLE_*), in the same order.
-enum class OverlayPreviewSample : uint8_t { Normal = 0, FrameGeneration = 1, EncoderOverload = 2 };
+enum class OverlayPreviewSample : uint8_t { Normal = 0, FrameGeneration = 1, EncoderOverload = 2, Idle = 3 };
 
 // The longest edge a preview canvas may have. A page names a game resolution, and a preview is an image for a page,
 // not a frame: 4096 covers every resolution a game is played at while keeping the worst case at 64 MiB of caller

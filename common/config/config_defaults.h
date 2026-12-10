@@ -335,18 +335,19 @@ inline constexpr const char* kOverlayBgAlphaMin = "0";
 inline constexpr const char* kOverlayBgAlphaMax = "1";
 inline constexpr const char* kOverlayHdrPaperWhite = "auto";
 // The palette the loader applies when a colour key is absent, as the six RGB digits the key expects.
+// auto keeps the overlay's own scheme: names in the text colour or the labels' grey, amber from 85% load.
 inline constexpr const char* kOverlayBgColor = "000000";
 inline constexpr const char* kOverlayFpsColor = "B8FA05";
-inline constexpr const char* kOverlayCpuColor = "2E9762";
-inline constexpr const char* kOverlayGpuColor = "2E9762";
-inline constexpr const char* kOverlayRamColor = "C26693";
-inline constexpr const char* kOverlayVramColor = "AD5F26";
+inline constexpr const char* kOverlayCpuColor = "auto";
+inline constexpr const char* kOverlayGpuColor = "auto";
+inline constexpr const char* kOverlayRamColor = "auto";
+inline constexpr const char* kOverlayVramColor = "auto";
 inline constexpr const char* kOverlayFrametimeColor = "B8FA05";
 inline constexpr const char* kOverlayTextColor = "FFFFFF";
 inline constexpr const char* kOverlayTextOutlineColor = "000000";
-inline constexpr const char* kOverlayLoadColorLow = "2E9762";
-inline constexpr const char* kOverlayLoadColorMed = "FFCF00";
-inline constexpr const char* kOverlayLoadColorHigh = "FF0000";
+inline constexpr const char* kOverlayLoadColorLow = "auto";
+inline constexpr const char* kOverlayLoadColorMed = "auto";
+inline constexpr const char* kOverlayLoadColorHigh = "auto";
 
 // ---- [HardwareSensors] ----
 inline constexpr const char* kSensorsEnabled = "auto";

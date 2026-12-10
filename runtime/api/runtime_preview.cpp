@@ -43,7 +43,7 @@ extern "C" ce_status_t ce_overlay_render_preview(ce_runtime_t* runtime, const ce
         const ce_status_t checked = ce::capi::CheckImageArgument(out);
         if (checked != CE_OK)
             return checked;
-        if (sample < CE_OVERLAY_SAMPLE_NORMAL || sample > CE_OVERLAY_SAMPLE_ENCODER_OVERLOAD)
+        if (sample < CE_OVERLAY_SAMPLE_NORMAL || sample > CE_OVERLAY_SAMPLE_IDLE)
             return CE_E_INVALID_ARGUMENT;
         if (game_width == 0 || game_height == 0)
             return CE_E_INVALID_ARGUMENT;

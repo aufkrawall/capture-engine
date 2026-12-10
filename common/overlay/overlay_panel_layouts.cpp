@@ -307,7 +307,7 @@ float DrawHwTable(Composer& c, float y, float width) {
     };
     if (c.Has(kRowGPU)) {
         const float baseline = c.Baseline(y, base);
-        c.Text(c.left, baseline, c.in.gpu.name, Size::Base, Tone::Value);
+        c.Text(c.left, baseline, c.in.gpu.name, Size::Base, Tone::GpuName);
         DrawSensorCells(c, columns, edges, baseline, c.in.gpu.load, c.in.gpu.coreMhz, c.in.gpu.temperatureC,
                         c.in.gpu.powerW);
         y += base;
@@ -315,7 +315,7 @@ float DrawHwTable(Composer& c, float y, float width) {
     }
     if (c.Has(kRowCPU)) {
         const float baseline = c.Baseline(y, base);
-        c.Text(c.left, baseline, c.in.cpu.name, Size::Base, Tone::Value);
+        c.Text(c.left, baseline, c.in.cpu.name, Size::Base, Tone::CpuName);
         DrawSensorCells(c, columns, edges, baseline, CpuLoad(c.in), c.in.cpu.coreMhz, c.in.cpu.temperatureC,
                         c.in.cpu.powerW);
         y += base;
@@ -328,8 +328,8 @@ float MemoryCellWidth(const Composer& c, const char* label, const MemoryValue& m
     return c.W(label) + c.W(" ") + MemoryPartsWidth(c, MakeMemoryParts(c, memory, Size::Base), Size::Base);
 }
 
-void DrawMemoryCell(Composer& c, float x, float baseline, const char* label, const MemoryValue& memory) {
-    c.Text(x, baseline, label, Size::Base, Tone::Label);
+void DrawMemoryCell(Composer& c, float x, float baseline, const char* label, Tone labelTone, const MemoryValue& memory) {
+    c.Text(x, baseline, label, Size::Base, labelTone);
     DrawMemoryParts(c, x + c.W(label) + c.W(" "), baseline, MakeMemoryParts(c, memory, Size::Base), Size::Base);
 }
 
@@ -343,18 +343,18 @@ float MemoryRowWidth(const Composer& c) {
 float DrawMemoryRow(Composer& c, float y, float width) {
     if (width < MemoryRowWidth(c)) {
         if (c.Has(kRowVRAM))
-            y = DrawWrappedMemory(c, y, width, "VRAM", c.in.vram);
+            y = DrawWrappedMemory(c, y, width, "VRAM", Tone::VramName, c.in.vram);
         if (c.Has(kRowRAM))
-            y = DrawWrappedMemory(c, y, width, "RAM", c.in.ram);
+            y = DrawWrappedMemory(c, y, width, "RAM", Tone::RamName, c.in.ram);
         return y;
     }
     const float pitch = c.Pitch(Size::Base);
     const float baseline = c.Baseline(y, pitch);
     if (c.Has(kRowVRAM))
-        DrawMemoryCell(c, c.left, baseline, "VRAM", c.in.vram);
+        DrawMemoryCell(c, c.left, baseline, "VRAM", Tone::VramName, c.in.vram);
     if (c.Has(kRowRAM)) {
         const float x = c.Has(kRowVRAM) ? c.left + width - MemoryCellWidth(c, "RAM", c.in.ram) : c.left;
-        DrawMemoryCell(c, x, baseline, "RAM", c.in.ram);
+        DrawMemoryCell(c, x, baseline, "RAM", Tone::RamName, c.in.ram);
     }
     return y + pitch;
 }
@@ -458,7 +458,7 @@ float DrawListChip(Composer& c, float y, float width, const char* name, const Re
     const float last = ListLastColumnWidth(c);
     const SensorColumns columns = MeasureSensorColumns(c, false, false);
     const Edges edges = ComputeEdges(c, right - (last > 0.0f ? last + c.Px(kColumnGap) : 0.0f), columns);
-    c.Text(c.left, baseline, name, Size::Base, Tone::Value);
+    c.Text(c.left, baseline, name, Size::Base, gpu ? Tone::GpuName : Tone::CpuName);
     DrawSensorCells(c, columns, edges, baseline, load, Reading{}, temperature, power);
     if (gpu && c.Column(kColumnFan)) {
         c.ValueUnitRight(right, baseline, Whole(c.in.gpu.fanRpm).c(), c.in.gpu.fanRpm.valid ? "RPM" : "", Size::Base,
@@ -481,13 +481,13 @@ float DrawListClocks(Composer& c, float y, float width, const Line& line) {
     return y + pitch;
 }
 
-float DrawListMemory(Composer& c, float y, float width, const char* label, const MemoryValue& memory) {
+float DrawListMemory(Composer& c, float y, float width, const char* label, Tone labelTone, const MemoryValue& memory) {
     const MemoryParts parts = MakeMemoryParts(c, memory, Size::Base);
     if (width < c.W(label) + c.Px(kLabelGap) + MemoryPartsWidth(c, parts, Size::Base))
-        return DrawWrappedMemory(c, y, width, label, memory);
+        return DrawWrappedMemory(c, y, width, label, labelTone, memory);
     const float pitch = c.Pitch(Size::Base);
     const float baseline = c.Baseline(y, pitch);
-    c.Text(c.left, baseline, label, Size::Base, Tone::Label);
+    c.Text(c.left, baseline, label, Size::Base, labelTone);
     DrawMemoryParts(c, c.left + width - MemoryPartsWidth(c, parts, Size::Base), baseline, parts, Size::Base);
     return y + pitch;
 }
@@ -579,13 +579,15 @@ float DrawMetersHw(Composer& c, float y, float width) {
             y = DrawWrappedHardware(c, y, width, true, Layout::Meters);
         if (c.Has(kRowCPU))
             y = DrawWrappedHardware(c, y, width, false, Layout::Meters);
-        for (const auto& memory : {std::pair{"VRAM", kRowVRAM}, std::pair{"RAM", kRowRAM}}) {
-            if (c.Has(memory.second)) {
-                const MemoryValue& value = memory.second == kRowVRAM ? c.in.vram : c.in.ram;
+        for (const uint32_t row : {kRowVRAM, kRowRAM}) {
+            if (c.Has(row)) {
+                const bool video = row == kRowVRAM;
+                const MemoryValue& value = video ? c.in.vram : c.in.ram;
                 const float percent = value.available && value.hasTotal && value.totalGb > 0.0f
                                           ? value.usedGb / value.totalGb * 100.0f : 0.0f;
                 DrawBar(c, c.left, c.Baseline(y, c.Pitch(Size::Base)), width, percent, MemoryTone(value));
-                y = DrawWrappedMemory(c, y + c.Pitch(Size::Base), width, memory.first, value);
+                y = DrawWrappedMemory(c, y + c.Pitch(Size::Base), width, video ? "VRAM" : "RAM",
+                                      video ? Tone::VramName : Tone::RamName, value);
             }
         }
         return y;
@@ -599,10 +601,10 @@ float DrawMetersHw(Composer& c, float y, float width) {
     const SensorColumns columns = MeasureSensorColumns(c, false, false);
     const Edges edges = ComputeEdges(c, right, columns);
 
-    const auto chip = [&](const char* name, const Reading& load, const Reading& temperature, const Reading& power,
+    const auto chip = [&](const char* name, Tone nameTone, const Reading& load, const Reading& temperature, const Reading& power,
                           float mark, const Line& detail) {
         const float baseline = c.Baseline(y, pitch);
-        c.Text(c.left, baseline, name, Size::Base, Tone::Value);
+        c.Text(c.left, baseline, name, Size::Base, nameTone);
         DrawBar(c, barX, baseline, barWidth, load.valid ? load.value : 0.0f, LoadReadingTone(load), mark);
         DrawSensorCells(c, columns, edges, baseline, load, Reading{}, temperature, power);
         y += pitch;
@@ -612,15 +614,15 @@ float DrawMetersHw(Composer& c, float y, float width) {
         }
     };
     if (c.Has(kRowGPU))
-        chip(c.in.gpu.name, c.in.gpu.load, c.in.gpu.temperatureC, c.in.gpu.powerW, -1.0f,
+        chip(c.in.gpu.name, Tone::GpuName, c.in.gpu.load, c.in.gpu.temperatureC, c.in.gpu.powerW, -1.0f,
              GpuClocksLine(c.in, true));
     if (c.Has(kRowCPU))
-        chip(c.in.cpu.name, CpuLoad(c.in), c.in.cpu.temperatureC, c.in.cpu.powerW, c.in.cpu.peakCoreLoad,
+        chip(c.in.cpu.name, Tone::CpuName, CpuLoad(c.in), c.in.cpu.temperatureC, c.in.cpu.powerW, c.in.cpu.peakCoreLoad,
              CpuClocksLine(c.in, true));
 
-    const auto memory = [&](const char* label, const MemoryValue& value) {
+    const auto memory = [&](const char* label, Tone labelTone, const MemoryValue& value) {
         const float baseline = c.Baseline(y, pitch);
-        c.Text(c.left, baseline, label, Size::Base, Tone::Label);
+        c.Text(c.left, baseline, label, Size::Base, labelTone);
         const float percent =
             value.available && value.hasTotal && value.totalGb > 0.0f ? value.usedGb / value.totalGb * 100.0f : 0.0f;
         DrawBar(c, barX, baseline, barWidth, percent, MemoryTone(value));
@@ -629,9 +631,9 @@ float DrawMetersHw(Composer& c, float y, float width) {
         y += pitch;
     };
     if (c.Has(kRowVRAM))
-        memory("VRAM", c.in.vram);
+        memory("VRAM", Tone::VramName, c.in.vram);
     if (c.Has(kRowRAM))
-        memory("RAM", c.in.ram);
+        memory("RAM", Tone::RamName, c.in.ram);
     return y;
 }
 
@@ -705,9 +707,9 @@ void BuildList(Composer& c) {
     }
     if (flow.Group(c.Has(kRowVRAM) || c.Has(kRowRAM))) {
         if (c.Has(kRowVRAM))
-            flow.Set(DrawListMemory(c, flow.Y(), width, "VRAM", c.in.vram));
+            flow.Set(DrawListMemory(c, flow.Y(), width, "VRAM", Tone::VramName, c.in.vram));
         if (c.Has(kRowRAM))
-            flow.Set(DrawListMemory(c, flow.Y(), width, "RAM", c.in.ram));
+            flow.Set(DrawListMemory(c, flow.Y(), width, "RAM", Tone::RamName, c.in.ram));
     }
     if (flow.Group(c.Has(kRowRecording))) {
         flow.Set(c.in.recording.kind == RecordingKind::Replay ? DrawReplayRow(c, flow.Y(), width)

@@ -88,7 +88,7 @@ TEST_F(OverlayRendererSeamsTest, TheInstalledSinkReceivesTheLinesTheHookWasHande
     // The summary's numbers are the atlas' own; the format around them is the one the hook got.
     const CustomOverlay::FontAtlas* atlas = renderer.GetFont();
     char expected[256];
-    std::snprintf(expected, sizeof(expected), "[Overlay] Font: face='%s' weight=%d pixels=%d/%d/%d atlas=%dx%d",
+    std::snprintf(expected, sizeof(expected), "[Overlay] Font: face='%s' weight=%d pixels=%d/%d/%d atlas=%dx%d outline=0.00",
                   atlas->GetFaceName().c_str(), atlas->GetWeight(),
                   atlas->GetMetrics(CustomOverlay::TextSize::Base).pixelSize,
                   atlas->GetMetrics(CustomOverlay::TextSize::Small).pixelSize,

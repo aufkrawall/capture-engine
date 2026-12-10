@@ -41,6 +41,8 @@ static_assert(static_cast<int>(OverlayPreviewSample::FrameGeneration) == CE_OVER
               "the preview's sample order is the C API's");
 static_assert(static_cast<int>(OverlayPreviewSample::EncoderOverload) == CE_OVERLAY_SAMPLE_ENCODER_OVERLOAD,
               "the preview's sample order is the C API's");
+static_assert(static_cast<int>(OverlayPreviewSample::Idle) == CE_OVERLAY_SAMPLE_IDLE,
+              "the preview's sample order is the C API's");
 
 overlay_preview::State ToSampleState(OverlayPreviewSample sample) {
     switch (sample) {
@@ -48,6 +50,8 @@ overlay_preview::State ToSampleState(OverlayPreviewSample sample) {
             return overlay_preview::State::FrameGeneration;
         case OverlayPreviewSample::EncoderOverload:
             return overlay_preview::State::EncoderOverload;
+        case OverlayPreviewSample::Idle:
+            return overlay_preview::State::Idle;
         case OverlayPreviewSample::Normal:
             break;
     }
@@ -94,19 +98,6 @@ uint32_t RowMaskFor(const OverlayConfig& overlay, const overlay_preview::Sample&
     // The blinking idle warning is a setting, not a state: it only appears when the user asked for it.
     rows.warnNotRecording = overlay.warnNotRecording && !content.recordingLive;
     return overlay_layout::BuildOverlayRowMask(rows);
-}
-
-// A row's colors, with the palette the loader documents for an unset color. The hook resolves the same three
-// defaults when it builds its scene style, and the same 0 means "the documented default".
-overlay_panel::SceneStyle StyleFor(const OverlayConfig& overlay) {
-    overlay_panel::SceneStyle style;
-    const uint32_t backgroundAlpha = static_cast<uint8_t>(overlay.bgAlpha * 255.0f);
-    style.background = (backgroundAlpha << 24) | (overlay.bgColor & 0x00FFFFFFu);
-    style.value = overlay.textColor ? overlay.textColor : CustomOverlay::Colors::White;
-    style.fps = overlay.fpsColor ? overlay.fpsColor : CustomOverlay::Colors::White;
-    style.shadow = overlay.textOutlineColor ? overlay.textOutlineColor : CustomOverlay::Colors::Black;
-    style.shadowPixels = overlay.textOutline ? overlay_panel::ShadowPixelsForScale(1.0f) : 0;
-    return style;
 }
 
 // The rasterizer blends with premultiplied color in 0xAARRGGBB, which is ce_image_t's BGRA byte order already, while
@@ -187,7 +178,8 @@ bool BuildOverlayPreviewPaint(const OverlayConfig& overlay, OverlayPreviewSample
     if (overlay.position == OverlayPosition::BottomLeft || overlay.position == OverlayPosition::BottomRight)
         paint.y = (std::max)(0.0f, static_cast<float>(canvasHeight) - padding - paint.scene.height);
 
-    paint.style = StyleFor(overlay);
+    // At 100%, like the atlas (RenderOverlayPreview).
+    paint.style = overlay_panel::StyleFrom(overlay, 1.0f);
     paint.graphSamples = content.graphSamples;
     paint.graphSampleCount = overlay_preview::kGraphPoints;
     paint.graphMinMs = content.graphMinMs;
@@ -230,14 +222,10 @@ ce_status_t RenderOverlayPreview(const OverlayConfig& saved, const std::vector<c
 
     CustomOverlay::CpuRasterBackend backend;
     CustomOverlay::Renderer renderer;
-    CustomOverlay::FontRequest font;
-    font.face = resolved.fontName;
-    font.weight = resolved.fontWeight;
-    font.basePixelSize = resolved.fontSize;
     // 100 %: the runtime process does not know the game's DPI, and the image is the overlay's own layout in physical
     // pixels, which the page scales to its preview box. A scale the caller picked would change the panel's pixel
     // sizes and with them the hash a page or a test compares.
-    if (!renderer.Initialize(&backend, 1.0f, font))
+    if (!renderer.Initialize(&backend, 1.0f, overlay_panel::FontFrom(resolved)))
         return CE_E_UNSUPPORTED;
 
     overlay_panel::RendererMeasure measure(renderer);

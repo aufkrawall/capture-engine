@@ -541,29 +541,34 @@ font=auto
 font_weight=auto
 ; Size in pixels at 100% Windows display scale. 0 uses 14.
 font_size=0
-; Corner radius in pixels. 0 makes square corners.
+; Corner radius in pixels at 100% Windows display scale. 0 makes square corners.
 rounded_corners=8
 ; Milliseconds. 0 updates text every rendered frame.
 text_update_interval=500
 
 ; Colors use six RGB hex digits. A leading # is optional. bg_alpha uses 0 for a
 ; transparent background and 1 for an opaque one.
+; cpu_color, gpu_color, ram_color and vram_color are the names' colors. The load
+; colors are for processor and graphics card load below 50%, from 50% and from
+; 85%. auto keeps these in the text's colors, with amber for a high load.
 bg_color=000000
 bg_alpha=0.72
 fps_color=B8FA05
-cpu_color=2E9762
-gpu_color=2E9762
-ram_color=C26693
-vram_color=AD5F26
+cpu_color=auto
+gpu_color=auto
+ram_color=auto
+vram_color=auto
 frametime_color=B8FA05
 text_color=FFFFFF
 text_outline=true
 text_outline_color=000000
-; Outline thickness from 0 to 32 pixels.
+; Width of the border around the text, 0 to 32 pixels at 100% Windows display
+; scale, limited to a third of the text's size. Applies the next time a game
+; starts.
 text_outline_thickness=1.5
-load_color_low=2E9762
-load_color_med=FFCF00
-load_color_high=FF0000
+load_color_low=auto
+load_color_med=auto
+load_color_high=auto
 ; auto matches the Windows SDR-white calibration of the game's current monitor.
 ; Otherwise enter an explicit 1-10000 nit overlay paper white.
 hdr_paper_white=auto

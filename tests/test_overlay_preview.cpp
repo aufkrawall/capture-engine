@@ -43,7 +43,7 @@ constexpr uint32_t kCanvasWidth = 640;
 constexpr uint32_t kCanvasHeight = 360;
 
 const OverlayPreviewSample kSamples[] = {OverlayPreviewSample::Normal, OverlayPreviewSample::FrameGeneration,
-                                         OverlayPreviewSample::EncoderOverload};
+                                         OverlayPreviewSample::EncoderOverload, OverlayPreviewSample::Idle};
 
 // The [Overlay] settings the loader resolves from `overlayIni`, so the test never states a default the loader owns.
 OverlayConfig LoaderOverlay(const std::string& overlayIni) {
@@ -122,7 +122,7 @@ std::vector<uint8_t> StraightAlpha(const std::vector<uint32_t>& premultiplied, u
 
 TEST(OverlayPreviewHash, EachSampleRendersTheSamePixelsTwice) {
     const OverlayConfig saved = LoaderOverlay("");
-    uint64_t hashes[3] = {};
+    uint64_t hashes[std::size(kSamples)] = {};
     for (size_t index = 0; index < std::size(kSamples); ++index) {
         SCOPED_TRACE(index);
         Rendition first;
@@ -137,10 +137,11 @@ TEST(OverlayPreviewHash, EachSampleRendersTheSamePixelsTwice) {
         EXPECT_EQ(first.Hash(), second.Hash());
         hashes[index] = first.Hash();
     }
-    // The three states are three pictures, not one.
+    // Each state is a picture of its own.
     EXPECT_NE(hashes[0], hashes[1]);
     EXPECT_NE(hashes[1], hashes[2]);
     EXPECT_NE(hashes[0], hashes[2]);
+    EXPECT_NE(hashes[0], hashes[3]);
 }
 
 TEST(OverlayPreviewBuffer, TheBufferContractIsTheHeadersContract) {
@@ -286,6 +287,15 @@ TEST(OverlayPreviewDraft, ThePreviewResolvesAValueTheWayTheLoaderDoes) {
         {"text_color", "#606060"},
         {"text_outline", "false"},
         {"text_outline_color", "#707070"},
+        {"text_outline_thickness", "2.5"},
+        {"text_outline_thickness", "40"},
+        {"rounded_corners", "3"},
+        {"rounded_corners", "-1"},
+        {"load_color_low", "#808080"},
+        {"load_color_med", "#909090"},
+        {"load_color_high", "auto"},
+        {"gpu_color", "AUTO"},
+        {"gpu_color", "green"},
         {"show_fps", "no"},
         {"show_cpu", "0"},
         {"show_gpu", "yes"},
@@ -322,6 +332,11 @@ TEST(OverlayPreviewDraft, ThePreviewResolvesAValueTheWayTheLoaderDoes) {
         EXPECT_EQ(expected.textColor, actual.textColor);
         EXPECT_EQ(expected.textOutline, actual.textOutline);
         EXPECT_EQ(expected.textOutlineColor, actual.textOutlineColor);
+        EXPECT_FLOAT_EQ(expected.textOutlineThickness, actual.textOutlineThickness);
+        EXPECT_FLOAT_EQ(expected.roundedCorners, actual.roundedCorners);
+        EXPECT_EQ(expected.loadColorLow, actual.loadColorLow);
+        EXPECT_EQ(expected.loadColorMed, actual.loadColorMed);
+        EXPECT_EQ(expected.loadColorHigh, actual.loadColorHigh);
         EXPECT_EQ(expected.showFPS, actual.showFPS);
         EXPECT_EQ(expected.showFrameTime, actual.showFrameTime);
         EXPECT_EQ(expected.showCPU, actual.showCPU);
@@ -346,11 +361,7 @@ TEST(OverlayPreviewComposite, TheHookRoutePaintsTheSamePixels) {
         // incremental composite the DirectDraw overlay presents through.
         CustomOverlay::CpuRasterBackend backend;
         CustomOverlay::Renderer renderer;
-        CustomOverlay::FontRequest font;
-        font.face = saved.fontName;
-        font.weight = saved.fontWeight;
-        font.basePixelSize = saved.fontSize;
-        ASSERT_TRUE(renderer.Initialize(&backend, 1.0f, font));
+        ASSERT_TRUE(renderer.Initialize(&backend, 1.0f, ce::overlay_panel::FontFrom(saved)));
         const ce::overlay_panel::RendererMeasure measure(renderer);
         ce::engine::OverlayPreviewPaint paint;
         ASSERT_TRUE(ce::engine::BuildOverlayPreviewPaint(saved, sample, static_cast<int>(kCanvasWidth),

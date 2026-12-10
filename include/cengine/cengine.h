@@ -507,10 +507,11 @@ typedef struct ce_image {
     size_t   needed;    /* bytes the image occupies; set by the runtime */
 } ce_image_t;
 
-/* The three states the settings preview offers, so a page can show what an alert looks like before it happens. */
+/* The states the settings preview offers, so a page can show what an alert looks like before it happens. */
 #define CE_OVERLAY_SAMPLE_NORMAL 0
 #define CE_OVERLAY_SAMPLE_FRAME_GENERATION 1
 #define CE_OVERLAY_SAMPLE_ENCODER_OVERLOAD 2
+#define CE_OVERLAY_SAMPLE_IDLE 3 /* a game nobody records: shows [Overlay] warn_not_recording */
 
 /* Renders the overlay as it would appear over a game of game_width x game_height. `draft` is an open edit whose
  * values are used instead of the saved ones, so the page can preview a change before applying it; NULL previews the

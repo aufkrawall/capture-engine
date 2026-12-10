@@ -199,17 +199,29 @@ Sample MakeEncoderOverload() {
     return sample;
 }
 
+// The healthy session with nobody recording it, which is the state [Overlay] warn_not_recording is about.
+Sample MakeIdle() {
+    Sample sample = MakeNormal();
+    sample.name = "idle";
+    sample.recordingLive = false;
+    sample.inputs.recording = {};
+    return sample;
+}
+
 }  // namespace
 
 const Sample& GetSample(State state) {
     static const Sample normal = MakeNormal();
     static const Sample frameGeneration = MakeFrameGeneration();
     static const Sample encoderOverload = MakeEncoderOverload();
+    static const Sample idle = MakeIdle();
     switch (state) {
         case State::FrameGeneration:
             return frameGeneration;
         case State::EncoderOverload:
             return encoderOverload;
+        case State::Idle:
+            return idle;
         case State::Normal:
             break;
     }

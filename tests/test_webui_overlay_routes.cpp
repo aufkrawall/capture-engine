@@ -157,7 +157,7 @@ TEST(WebUiOverlayRoutes, ASampleOrACanvasOutsideTheContractIsRefused) {
     const std::vector<std::pair<std::string, std::string>> cases = {
         {"", "invalid_sample"},
         {"width=64", "invalid_sample"},
-        {"sample=3", "invalid_sample"},
+        {"sample=4", "invalid_sample"},
         {"sample=-1", "invalid_sample"},
         {"sample=two", "invalid_sample"},
         {"sample=1&width=8", "invalid_size"},

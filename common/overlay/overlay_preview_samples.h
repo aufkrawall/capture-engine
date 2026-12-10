@@ -1,6 +1,6 @@
 #pragma once
 
-// The three states the settings preview offers (ce_overlay_render_preview, API 2.3), as fixed content: which rows a
+// The four states the settings preview offers (ce_overlay_render_preview, API 2.3), as fixed content: which rows a
 // state shows, the values in them and the frame times its graph plots.
 //
 // Nothing here reads a clock, a sensor or a random number, and nothing depends on the machine. Two previews of the
@@ -9,7 +9,7 @@
 // the font's scale and the canvas, then asks overlay_panel::Build for the panel's draw list.
 //
 // The values are shapes a user recognizes - a healthy session, a frame-generation session, an encoder that cannot
-// keep up - not measurements from this machine. A sensor that reads "--" in a game reads a value here, because the
+// keep up, a game nobody records - not measurements from this machine. A sensor that reads "--" in a game reads a value here, because the
 // preview has to show the layout's room for a reading, not this machine's luck with a driver.
 
 #include <cstdint>
@@ -19,7 +19,7 @@
 namespace ce::overlay_preview {
 
 // The states of ce_overlay_render_preview, in the order of its sample codes.
-enum class State : uint8_t { Normal = 0, FrameGeneration = 1, EncoderOverload = 2 };
+enum class State : uint8_t { Normal = 0, FrameGeneration = 1, EncoderOverload = 2, Idle = 3 };
 
 // The hook's graph span plus one guard sample past each edge (hook/overlay/overlay_adapter.h: 180 slots, 182
 // points), so the preview draws the same count into the same box the hook fills.
@@ -47,7 +47,7 @@ struct Sample {
     overlay_panel::Tone graphPeakTone = overlay_panel::Tone::Label;
 };
 
-// One of the three samples. The reference is to immutable storage and stays valid for the life of the process.
+// One of the samples. The reference is to immutable storage and stays valid for the life of the process.
 const Sample& GetSample(State state);
 
 }  // namespace ce::overlay_preview

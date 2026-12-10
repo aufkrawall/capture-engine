@@ -23,9 +23,10 @@ inline constexpr float kGraphHeight = 30.0f;
 inline constexpr float kBarHeight = 7.0f;
 inline constexpr float kMinContentWidth = 210.0f;
 
-// 85% is the threshold the load colors always used. It is amber, never red: 99% GPU load is normal in a
-// GPU-limited game. Memory near its total is what really hurts, so that one reaches red.
-inline constexpr float kLoadWarnPercent = 85.0f;
+// The steps of load_color_low, _med and _high. Without a color of its own the highest is amber, never red: 99% GPU load
+// is normal in a GPU-limited game. Memory near its total is what really hurts, so that one reaches red.
+inline constexpr float kLoadMediumPercent = 50.0f;
+inline constexpr float kLoadHighPercent = 85.0f;
 inline constexpr float kMemoryWarnRatio = 0.90f;
 inline constexpr float kMemoryCritRatio = 0.97f;
 
@@ -49,7 +50,13 @@ inline Tone ReadingTone(const Reading& reading) {
     return reading.valid ? Tone::Value : Tone::Unit;
 }
 inline Tone LoadTone(float percent) {
-    return percent >= kLoadWarnPercent ? Tone::Warn : Tone::Value;
+    if (percent >= kLoadHighPercent)
+        return Tone::LoadHigh;
+    return percent >= kLoadMediumPercent ? Tone::LoadMedium : Tone::LoadLow;
+}
+// The busiest core in a quiet line: it speaks up only when it is the bottleneck.
+inline Tone PeakCoreTone(float percent) {
+    return percent >= kLoadHighPercent ? Tone::LoadHigh : Tone::Unit;
 }
 inline Tone LoadReadingTone(const Reading& reading) {
     return reading.valid ? LoadTone(reading.value) : Tone::Unit;
@@ -180,7 +187,7 @@ struct MemoryParts {
 MemoryParts MakeMemoryParts(const Composer& c, const MemoryValue& memory, Size size);
 float MemoryPartsWidth(const Composer& c, const MemoryParts& parts, Size size);
 void DrawMemoryParts(Composer& c, float x, float baseline, const MemoryParts& parts, Size size);
-float DrawWrappedMemory(Composer& c, float y, float width, const char* label, const MemoryValue& memory);
+float DrawWrappedMemory(Composer& c, float y, float width, const char* label, Tone labelTone, const MemoryValue& memory);
 float DrawWrappedHardware(Composer& c, float y, float width, bool gpu, Layout layout);
 float DrawWrappedFrame(Composer& c, float y, float width, bool list);
 void DrawBar(Composer& c, float x, float baseline, float width, float percent, Tone tone, float mark = -1.0f);

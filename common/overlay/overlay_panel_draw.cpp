@@ -1,8 +1,5 @@
 #include "overlay_panel_draw.h"
 
-#include <algorithm>
-#include <cmath>
-
 namespace ce::overlay_panel {
 
 namespace {
@@ -48,6 +45,20 @@ uint32_t ToneColor(Tone tone, const SceneStyle& style) {
             // Replay Buffer: teal reads as neither the recording red nor a warning, so a
             // buffered session cannot be mistaken for either.
             return ColorRGBA(0x35, 0xD6, 0xC4);
+        case Tone::GpuName:
+            return style.gpu ? style.gpu : style.value;
+        case Tone::CpuName:
+            return style.cpu ? style.cpu : style.value;
+        case Tone::RamName:
+            return style.ram ? style.ram : ToneColor(Tone::Label, style);
+        case Tone::VramName:
+            return style.vram ? style.vram : ToneColor(Tone::Label, style);
+        case Tone::LoadLow:
+            return style.loadLow ? style.loadLow : style.value;
+        case Tone::LoadMedium:
+            return style.loadMedium ? style.loadMedium : style.value;
+        case Tone::LoadHigh:
+            return style.loadHigh ? style.loadHigh : ToneColor(Tone::Warn, style);
     }
     return style.value;
 }
@@ -64,6 +75,12 @@ uint32_t FillColor(Fill fill, const SceneStyle& style) {
             return ToneColor(Tone::Warn, style);
         case Fill::BarCrit:
             return ToneColor(Tone::Crit, style);
+        case Fill::BarLoadLow:
+            return ToneColor(Tone::LoadLow, style);
+        case Fill::BarLoadMedium:
+            return ToneColor(Tone::LoadMedium, style);
+        case Fill::BarLoadHigh:
+            return ToneColor(Tone::LoadHigh, style);
         case Fill::BarMark:
             return style.fps;
         case Fill::Rule:
@@ -87,19 +104,43 @@ FontMetrics RendererMeasure::Font(Size size) const {
     return font;
 }
 
-int ShadowPixelsForScale(float dpiScale) {
-    return (std::max)(1, static_cast<int>(std::floor(dpiScale)));
+SceneStyle StyleFrom(const OverlayConfig& config, float dpiScale) {
+    SceneStyle style;
+    const uint32_t backgroundAlpha = static_cast<uint8_t>(config.bgAlpha * 255.0f);
+    style.background = (backgroundAlpha << 24) | (config.bgColor & 0x00FFFFFFu);
+    style.value = config.textColor ? config.textColor : CustomOverlay::Colors::White;
+    style.fps = config.fpsColor ? config.fpsColor : CustomOverlay::Colors::White;
+    if (config.textOutline)
+        style.outline = config.textOutlineColor ? config.textOutlineColor : CustomOverlay::Colors::Black;
+    style.cornerRadius = config.roundedCorners * dpiScale;
+    style.gpu = config.gpuColor;
+    style.cpu = config.cpuColor;
+    style.ram = config.ramColor;
+    style.vram = config.vramColor;
+    style.loadLow = config.loadColorLow;
+    style.loadMedium = config.loadColorMed;
+    style.loadHigh = config.loadColorHigh;
+    return style;
+}
+
+CustomOverlay::FontRequest FontFrom(const OverlayConfig& config) {
+    CustomOverlay::FontRequest font;
+    font.face = config.fontName;
+    font.weight = config.fontWeight;
+    font.basePixelSize = config.fontSize;
+    // Made whether or not the border is on, so switching it on needs no new atlas.
+    font.outlineThickness = config.textOutlineThickness;
+    return font;
 }
 
 void DrawScene(CustomOverlay::Renderer& renderer, const Scene& scene, float x, float y, const SceneStyle& style) {
-    renderer.DrawRectFilled(x, y, scene.width, scene.height, style.background);
+    renderer.DrawRoundedRectFilled(x, y, scene.width, scene.height, style.cornerRadius, style.background);
     for (const RectOp& rect : scene.rects)
         renderer.DrawRectFilled(x + rect.x, y + rect.y, rect.width, rect.height, FillColor(rect.fill, style));
     for (const TextOp& text : scene.texts) {
-        // A chip's own red is the contrast; a shadow on it only blurs the white.
-        const int shadow = text.tone == Tone::OnChip ? 0 : style.shadowPixels;
+        // A chip's own red is the contrast; a border on it only blurs the white.
         renderer.DrawSizedText(x + text.x, y + text.y, text.text, ToneColor(text.tone, style), ToTextSize(text.size),
-                               style.shadow, shadow);
+                               text.tone == Tone::OnChip ? 0 : style.outline);
     }
 }
 

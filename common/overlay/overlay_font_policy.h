@@ -11,6 +11,16 @@ namespace ce::overlay_font {
 // Windows 10 1709 and later, Segoe UI with every supported Windows, Arial with the rest.
 inline constexpr const char* kDefaultFaces[] = {"Bahnschrift SemiBold", "Segoe UI Semibold", "Segoe UI", "Arial"};
 
+// The first face to try for an automatic font. GDI splits a design into families by weight, so asking the SemiBold
+// family for another one changes nothing: a configured weight has to pick the family that holds it.
+inline const char* AutomaticFace(int configuredWeight) {
+    if (configuredWeight <= 0 || (configuredWeight > 550 && configuredWeight <= 650))
+        return kDefaultFaces[0];
+    if (configuredWeight <= 325)
+        return "Bahnschrift Light";
+    return configuredWeight <= 375 ? "Bahnschrift SemiLight" : "Bahnschrift";  // Regular, and Bold by its weight.
+}
+
 inline constexpr int kDefaultBasePixelSize = 14;
 inline constexpr int kMinBasePixelSize = 8;
 inline constexpr int kMaxBasePixelSize = 96;

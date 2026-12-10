@@ -61,6 +61,11 @@ inline std::string HexColor(uint32_t color) {
     return text;
 }
 
+// The overlay's optional colours: 0 is the loader's auto.
+inline std::string AutoHexColor(uint32_t color) {
+    return color == 0 ? std::string("auto") : HexColor(color);
+}
+
 inline std::string Resolution(uint32_t width, uint32_t height) {
     return std::to_string(width) + "x" + std::to_string(height);
 }
@@ -460,7 +465,7 @@ inline const std::vector<ValueReader>& Readers() {
         {"Overlay", "capture_include_third_party_overlays",
          [](const AppConfig& c) { return Text(c.overlay.captureIncludeThirdPartyOverlays); }},
         {"Overlay", "copy_queue_priority", [](const AppConfig& c) { return Raw(c.copyQueuePriority); }},
-        {"Overlay", "cpu_color", [](const AppConfig& c) { return HexColor(c.overlay.cpuColor); }},
+        {"Overlay", "cpu_color", [](const AppConfig& c) { return AutoHexColor(c.overlay.cpuColor); }},
         {"Overlay", "enabled", [](const AppConfig& c) { return Text(c.overlay.showOverlay); }},
         {"Overlay", "font", [](const AppConfig& c) { return Raw(c.overlay.fontName); }},
         {"Overlay", "font_size", [](const AppConfig& c) { return Number(c.overlay.fontSize); }},
@@ -469,15 +474,15 @@ inline const std::vector<ValueReader>& Readers() {
         {"Overlay", "frametime_color", [](const AppConfig& c) { return HexColor(c.overlay.frametimeColor); }},
         {"Overlay", "frametime_source",
          [](const AppConfig& c) { return Number(static_cast<int>(c.overlay.frameTimeSource)); }},
-        {"Overlay", "gpu_color", [](const AppConfig& c) { return HexColor(c.overlay.gpuColor); }},
+        {"Overlay", "gpu_color", [](const AppConfig& c) { return AutoHexColor(c.overlay.gpuColor); }},
         {"Overlay", "hdr_paper_white", [](const AppConfig& c) { return Number(c.overlay.hdrPaperWhite); }},
         {"Overlay", "layout", [](const AppConfig& c) { return Number(static_cast<int>(c.overlay.layout)); }},
-        {"Overlay", "load_color_high", [](const AppConfig& c) { return HexColor(c.overlay.loadColorHigh); }},
-        {"Overlay", "load_color_low", [](const AppConfig& c) { return HexColor(c.overlay.loadColorLow); }},
-        {"Overlay", "load_color_med", [](const AppConfig& c) { return HexColor(c.overlay.loadColorMed); }},
+        {"Overlay", "load_color_high", [](const AppConfig& c) { return AutoHexColor(c.overlay.loadColorHigh); }},
+        {"Overlay", "load_color_low", [](const AppConfig& c) { return AutoHexColor(c.overlay.loadColorLow); }},
+        {"Overlay", "load_color_med", [](const AppConfig& c) { return AutoHexColor(c.overlay.loadColorMed); }},
         {"Overlay", "padding", [](const AppConfig& c) { return Number(c.overlay.padding); }},
         {"Overlay", "position", [](const AppConfig& c) { return Number(static_cast<int>(c.overlay.position)); }},
-        {"Overlay", "ram_color", [](const AppConfig& c) { return HexColor(c.overlay.ramColor); }},
+        {"Overlay", "ram_color", [](const AppConfig& c) { return AutoHexColor(c.overlay.ramColor); }},
         {"Overlay", "rounded_corners", [](const AppConfig& c) { return Number(c.overlay.roundedCorners); }},
         {"Overlay", "screenshot_include_overlay",
          [](const AppConfig& c) { return Text(c.overlay.screenshotIncludeOverlay); }},
@@ -498,7 +503,7 @@ inline const std::vector<ValueReader>& Readers() {
         {"Overlay", "text_outline_thickness",
          [](const AppConfig& c) { return Number(c.overlay.textOutlineThickness); }},
         {"Overlay", "text_update_interval", [](const AppConfig& c) { return Number(c.overlay.textUpdateInterval); }},
-        {"Overlay", "vram_color", [](const AppConfig& c) { return HexColor(c.overlay.vramColor); }},
+        {"Overlay", "vram_color", [](const AppConfig& c) { return AutoHexColor(c.overlay.vramColor); }},
         {"Overlay", "warn_not_recording", [](const AppConfig& c) { return Text(c.overlay.warnNotRecording); }},
         {"Performance", "gpu_priority", [](const AppConfig& c) { return Number(c.video.gpuPriority); }},
         {"Performance", "gpu_scheduling_priority", [](const AppConfig& c) { return Raw(c.gpuSchedulingPriority); }},

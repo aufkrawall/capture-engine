@@ -39,11 +39,11 @@ ChipColumns MeasureChip(const Composer& c, const char* name) {
     return columns;
 }
 
-void DrawChipMain(Composer& c, float x, float baseline, const char* name, const Reading& load,
+void DrawChipMain(Composer& c, float x, float baseline, const char* name, Tone nameTone, const Reading& load,
                   const Reading& temperature, const Reading& power) {
     const ChipColumns columns = MeasureChip(c, name);
     const float gap = c.Px(kInlineGap);
-    c.Text(x, baseline, name, Size::Base, Tone::Value);
+    c.Text(x, baseline, name, Size::Base, nameTone);
     float cursor = x + c.W(name) + gap + columns.load;
     c.TextRight(cursor, baseline, Percent(load).c(), Size::Base, LoadReadingTone(load));
     if (columns.temperature > 0.0f) {
@@ -136,7 +136,8 @@ float GpuCellWidth(const Composer& c) {
     return (std::max)(MeasureChip(c, c.in.gpu.name).total, GpuClocksLine(c.in, true).Width(c, Size::Small));
 }
 void DrawGpuCell(Composer& c, float x, const CellRows& rows, float) {
-    DrawChipMain(c, x, rows.main, c.in.gpu.name, c.in.gpu.load, c.in.gpu.temperatureC, c.in.gpu.powerW);
+    DrawChipMain(c, x, rows.main, c.in.gpu.name, Tone::GpuName, c.in.gpu.load, c.in.gpu.temperatureC,
+                 c.in.gpu.powerW);
     GpuClocksLine(c.in, true).Draw(c, x, rows.detail, Size::Small);
 }
 
@@ -147,7 +148,8 @@ float CpuCellWidth(const Composer& c) {
     return (std::max)(MeasureChip(c, c.in.cpu.name).total, CpuClocksLine(c.in, true).Width(c, Size::Small));
 }
 void DrawCpuCell(Composer& c, float x, const CellRows& rows, float) {
-    DrawChipMain(c, x, rows.main, c.in.cpu.name, CpuLoadReading(c), c.in.cpu.temperatureC, c.in.cpu.powerW);
+    DrawChipMain(c, x, rows.main, c.in.cpu.name, Tone::CpuName, CpuLoadReading(c), c.in.cpu.temperatureC,
+                 c.in.cpu.powerW);
     CpuClocksLine(c.in, true).Draw(c, x, rows.detail, Size::Small);
 }
 
@@ -157,8 +159,9 @@ bool MemoryShown(const Composer& c) {
 float MemoryLineWidth(const Composer& c, const char* label, const MemoryValue& memory, Size size) {
     return c.W(label, size) + c.W(" ", size) + MemoryPartsWidth(c, MakeMemoryParts(c, memory, size), size);
 }
-void DrawMemoryLine(Composer& c, float x, float baseline, const char* label, const MemoryValue& memory, Size size) {
-    c.Text(x, baseline, label, size, Tone::Label);
+void DrawMemoryLine(Composer& c, float x, float baseline, const char* label, Tone labelTone, const MemoryValue& memory,
+                    Size size) {
+    c.Text(x, baseline, label, size, labelTone);
     DrawMemoryParts(c, x + c.W(label, size) + c.W(" ", size), baseline, MakeMemoryParts(c, memory, size), size);
 }
 float MemoryCellWidth(const Composer& c) {
@@ -171,10 +174,11 @@ float MemoryCellWidth(const Composer& c) {
 }
 void DrawMemoryCell(Composer& c, float x, const CellRows& rows, float) {
     if (c.Has(kRowVRAM))
-        DrawMemoryLine(c, x, rows.main, "VRAM", c.in.vram, Size::Base);
+        DrawMemoryLine(c, x, rows.main, "VRAM", Tone::VramName, c.in.vram, Size::Base);
     if (c.Has(kRowRAM)) {
         const bool second = c.Has(kRowVRAM);
-        DrawMemoryLine(c, x, second ? rows.detail : rows.main, "RAM", c.in.ram, second ? Size::Small : Size::Base);
+        DrawMemoryLine(c, x, second ? rows.detail : rows.main, "RAM", Tone::RamName, c.in.ram,
+                       second ? Size::Small : Size::Base);
     }
 }
 

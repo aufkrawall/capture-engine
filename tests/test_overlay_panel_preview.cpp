@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <cmath>
 #include <cstdio>
@@ -7,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "common/config/config.h"
 #include "common/overlay/custom_overlay_cpu_raster_backend.h"
 #include "common/overlay/overlay_cpu_raster.h"
 #include "common/overlay/overlay_layout_policy.h"
@@ -167,12 +169,21 @@ TEST(OverlayPanelPreview, ThePanelsReachThePixels) {
         const char* name;
     } layouts[] = {{Layout::Hero, "hero"}, {Layout::List, "list"}, {Layout::Meters, "meters"}, {Layout::Strip, "strip"}};
 
+    // The defaults, or the [Overlay] lines in CE_OVERLAY_PREVIEW_INI ("key=value;key=value").
+    std::string ini = "[Overlay]\n";
+    if (const char* lines = std::getenv("CE_OVERLAY_PREVIEW_INI"))
+        ini += lines;
+    std::replace(ini.begin(), ini.end(), ';', '\n');
+    AppConfig loaded;
+    LoadConfigFromDocument(ce::config_text::ParseUtf8Ini(ini), loaded, "");
+    const OverlayConfig& config = loaded.overlay;
+
     for (const auto& layout : layouts) {
         for (const char* state : {"rec", "fg", "stress"}) {
             SCOPED_TRACE(std::string(layout.name) + " " + state);
             CustomOverlay::CpuRasterBackend backend;
             CustomOverlay::Renderer renderer;
-            CustomOverlay::FontRequest font;
+            CustomOverlay::FontRequest font = FontFrom(config);
             font.face = fontName;
             ASSERT_TRUE(renderer.Initialize(&backend, dpiScale, font));
 
@@ -188,12 +199,7 @@ TEST(OverlayPanelPreview, ThePanelsReachThePixels) {
             const int width = static_cast<int>(scene.width) + padding * 2;
             const int height = static_cast<int>(scene.height) + padding * 2;
             renderer.BeginFrame(width, height);
-            SceneStyle style;
-            style.background = 0xB8000000u;  // bg_alpha=0.72
-            style.value = 0xFFFFFFFFu;
-            style.fps = 0xFF05FAB8u;
-            style.shadow = 0xFF000000u;
-            style.shadowPixels = ShadowPixelsForScale(dpiScale);
+            const SceneStyle style = StyleFrom(config, dpiScale);
             DrawScene(renderer, scene, static_cast<float>(padding), static_cast<float>(padding), style);
             if (scene.graph.valid) {
                 float samples[182];

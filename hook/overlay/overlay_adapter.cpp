@@ -147,15 +147,13 @@ bool OverlayAdapter::InitializeBackendLocked(CustomOverlay::RendererBackend* new
         return true;
     }
 
-    // The font is resolved once, like the DPI scale: the atlas is uploaded with the backend. Most routes
+    // The font and the width of the text's border are resolved once, like the DPI scale: the atlas is uploaded with the backend. Most routes
     // initialize before they call SetIPCClient, so the process' own client stands in for a missing one.
     CustomOverlay::FontRequest font;
     OverlayConfig fontConfig{};
     if (IPCClient* configSource = ipc ? ipc : g_IPC; configSource && configSource->GetSharedMem()) {
         fontConfig = configSource->GetSharedMem()->ReadOverlayConfig();
-        font.face = fontConfig.fontName;
-        font.weight = fontConfig.fontWeight;
-        font.basePixelSize = fontConfig.fontSize;
+        font = ce::overlay_panel::FontFrom(fontConfig);
     }
 
     auto newRenderer = std::make_unique<CustomOverlay::Renderer>();

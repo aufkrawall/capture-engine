@@ -91,6 +91,7 @@ struct FontRequest {
     const char* face = nullptr;
     int weight = 0;
     float basePixelSize = 0.0f;
+    float outlineThickness = 0.0f;  // Pixels at 100% scale; 0 makes an atlas without borders.
 };
 
 // Overlay renderer - main API
@@ -122,9 +123,8 @@ public:
     void DrawText(float x, float y, const char* text, uint32_t color);
     void DrawTextWithShadow(float x, float y, const char* text, uint32_t color, uint32_t shadowColor,
                             float shadowOffset = 1.0f);
-    // One of the atlas' sizes at a physical-pixel shadow offset; 0 draws no shadow.
-    void DrawSizedText(float x, float y, const char* text, uint32_t color, TextSize size, uint32_t shadowColor = 0,
-                       int shadowPixels = 0);
+    // One of the atlas' sizes, over its border (FontRequest::outlineThickness); an outline color of 0 draws none.
+    void DrawSizedText(float x, float y, const char* text, uint32_t color, TextSize size, uint32_t outlineColor = 0);
 
     // Calculate text size
     void CalcTextSize(const char* text, float* outWidth, float* outHeight) const;
@@ -133,6 +133,8 @@ public:
     // Basic shapes
     void DrawRect(float x, float y, float w, float h, uint32_t color);
     void DrawRectFilled(float x, float y, float w, float h, uint32_t color);
+    // With smoothed corners; the radius is limited to half the shorter side.
+    void DrawRoundedRectFilled(float x, float y, float w, float h, float radius, uint32_t color);
     void DrawLine(float x0, float y0, float x1, float y1, uint32_t color, float thickness = 1.0f);
 
     // Frame time graph. `frameTimes` carries one guard sample past each edge of
@@ -177,8 +179,11 @@ public:
     }
 
 private:
-    void AddTextQuads(float x, float y, const char* text, uint32_t color, TextSize size = TextSize::Base);
-    void AddTextSolidQuads(float x, float y, const char* text, uint32_t color, TextSize size = TextSize::Base);
+    enum class Shape : uint8_t { Glyph, Outline };
+    void AddTextQuads(float x, float y, const char* text, uint32_t color, TextSize size = TextSize::Base,
+                      Shape shape = Shape::Glyph);
+    void AddTextSolidQuads(float x, float y, const char* text, uint32_t color, TextSize size = TextSize::Base,
+                           Shape shape = Shape::Glyph);
     void AddQuad(float x, float y, float w, float h, float u0, float v0, float u1, float v1, uint32_t color);
     void FlushBatch(bool useTexture);
     // Whether 16-bit indices can address `count` more vertices, in a new chunk if the backend draws chunks.

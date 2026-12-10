@@ -84,6 +84,12 @@ void ParseOverlayFontName(const std::string& value, char (&fontName)[sizeof(Over
     fontName[value.size()] = '\0';
 }
 
+// 0 for auto, an absent key and a value that is no color.
+uint32_t ReadAutoColor(ConfigReader& reader, const char* key) {
+    const std::string value = reader.GetStr("Overlay", key, "auto");
+    return NormalizeConfigToken(value) == "auto" ? 0u : ParseColor(key, value, 0u);
+}
+
 }  // namespace
 
 void LoadOverlay(ConfigReader& reader, AppConfig& config) {
@@ -154,17 +160,13 @@ void LoadOverlay(ConfigReader& reader, AppConfig& config) {
     config.overlay.bgColor = ParseColor("bg_color", reader.GetStr("Overlay", "bg_color", ""), 0xFF000000);
     config.overlay.bgAlpha = reader.GetBoundedFloat("Overlay", "bg_alpha", 0.72f, 0.0f, 1.0f);
 
-    // Colors: Using MangoHud's default palette
-    // Green: 2E9762 -> ImGui: 0xFF62972E
-    // Purple: C26693 -> ImGui: 0xFF9366C2
-    // Orange: AD5F26 -> ImGui: 0xFF265FAD
-    // White/Greenish for FPS: B8FA05 -> ImGui: 0xFF05FAB8
-
+    // fps and frametime_color default to B8FA05. The colors of the hardware names and of the load steps are 0 for auto:
+    // the overlay then keeps its own scheme (overlay_panel_draw.cpp).
     config.overlay.fpsColor = ParseColor("fps_color", reader.GetStr("Overlay", "fps_color", ""), 0xFF05FAB8);
-    config.overlay.cpuColor = ParseColor("cpu_color", reader.GetStr("Overlay", "cpu_color", ""), 0xFF62972E);
-    config.overlay.gpuColor = ParseColor("gpu_color", reader.GetStr("Overlay", "gpu_color", ""), 0xFF62972E);
-    config.overlay.ramColor = ParseColor("ram_color", reader.GetStr("Overlay", "ram_color", ""), 0xFF9366C2);
-    config.overlay.vramColor = ParseColor("vram_color", reader.GetStr("Overlay", "vram_color", ""), 0xFF265FAD);
+    config.overlay.cpuColor = ReadAutoColor(reader, "cpu_color");
+    config.overlay.gpuColor = ReadAutoColor(reader, "gpu_color");
+    config.overlay.ramColor = ReadAutoColor(reader, "ram_color");
+    config.overlay.vramColor = ReadAutoColor(reader, "vram_color");
     config.overlay.frametimeColor =
         ParseColor("frametime_color", reader.GetStr("Overlay", "frametime_color", ""), 0xFF05FAB8);
     config.overlay.textColor = ParseColor("text_color", reader.GetStr("Overlay", "text_color", ""), 0xFFFFFFFF);
@@ -176,13 +178,10 @@ void LoadOverlay(ConfigReader& reader, AppConfig& config) {
     config.overlay.textOutlineThickness =
         reader.GetBoundedFloat("Overlay", "text_outline_thickness", 1.5f, 0.0f, 32.0f);
 
-    // Load Colors (Green -> Yellow -> Red) - ImGui uses ABGR format
-    config.overlay.loadColorLow =
-        ParseColor("load_color_low", reader.GetStr("Overlay", "load_color_low", ""), 0xFF62972E);  // Greenish
-    config.overlay.loadColorMed =
-        ParseColor("load_color_med", reader.GetStr("Overlay", "load_color_med", ""), 0xFF00CFFF);  // Amber/Yellow
-    config.overlay.loadColorHigh =
-        ParseColor("load_color_high", reader.GetStr("Overlay", "load_color_high", ""), 0xFF0000FF);  // Pure Red
+    // A load reading below 50%, from 50%, and from 85%.
+    config.overlay.loadColorLow = ReadAutoColor(reader, "load_color_low");
+    config.overlay.loadColorMed = ReadAutoColor(reader, "load_color_med");
+    config.overlay.loadColorHigh = ReadAutoColor(reader, "load_color_high");
 
     // Update Interval
     config.overlay.textUpdateInterval = reader.GetBoundedInt("Overlay", "text_update_interval", 500, 0, 60000);
