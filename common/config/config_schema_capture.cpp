@@ -138,7 +138,9 @@ std::vector<SchemaEntry> BuildCaptureSchema() {
     entries.push_back(Text("NVENC", "tuning", kNvencTuning));
     entries.push_back(Text("NVENC", "multipass", kNvencMultipass));
     entries.push_back(Enum("NVENC", "split_encode", kNvencSplitEncode, kSplitEncodeValues));
-    entries.push_back(Int("NVENC", "qp", kNvencQp, nullptr, nullptr));
+    // A quality level is what the quality-driven rate controls aim at; the bitrate-driven ones never read it.
+    entries.push_back(WithDependsOn(Int("NVENC", "qp", kNvencQp, nullptr, nullptr), "Video.rate_control", "CQ", "CQP",
+                                    "constqp"));
     // The deprecated aq= switch is only the default source of spatial_aq/temporal_aq, so an absent key is
     // the empty text; it is not an alias of either because it feeds both.
     entries.push_back(Text("NVENC", "aq", kNvencAq));
@@ -151,7 +153,8 @@ std::vector<SchemaEntry> BuildCaptureSchema() {
     // ---- [AMF] ----
     entries.push_back(Text("AMF", "usage", kAmfUsage));
     entries.push_back(Text("AMF", "preset", kAmfPreset));
-    entries.push_back(Int("AMF", "qp", kAmfQp, kAmfQpMin, kAmfQpMax));
+    entries.push_back(WithDependsOn(Int("AMF", "qp", kAmfQp, kAmfQpMin, kAmfQpMax), "Video.rate_control", "CQ", "CQP",
+                                    "constqp", "QVBR"));
     // auto, or 1..42: the loader clamps the numeric form into that range.
     entries.push_back(Text("AMF", "async_depth", kAmfAsyncDepth));
     entries.push_back(Bool("AMF", "preencode", kAmfPreencode));
@@ -167,7 +170,8 @@ std::vector<SchemaEntry> BuildCaptureSchema() {
 
     // ---- [QuickSync] ----
     entries.push_back(Text("QuickSync", "preset", kQsvPreset));
-    entries.push_back(Int("QuickSync", "qp", kQsvQp, kQsvQpMin, kQsvQpMax));
+    entries.push_back(WithDependsOn(Int("QuickSync", "qp", kQsvQp, kQsvQpMin, kQsvQpMax), "Video.rate_control", "CQ",
+                                    "CQP", "constqp", "QVBR", "ICQ"));
     // auto, or 1..64.
     entries.push_back(Text("QuickSync", "async_depth", kQsvAsyncDepth));
     entries.push_back(Text("QuickSync", "low_power", kQsvLowPower));
@@ -181,7 +185,8 @@ std::vector<SchemaEntry> BuildCaptureSchema() {
 
     // ---- [MediaFoundation] ----
     entries.push_back(Text("MediaFoundation", "rate_control", kMfRateControl));
-    entries.push_back(Int("MediaFoundation", "quality", kMfQuality, kMfQualityMin, kMfQualityMax));
+    entries.push_back(WithDependsOn(Int("MediaFoundation", "quality", kMfQuality, kMfQualityMin, kMfQualityMax),
+                                    "MediaFoundation.rate_control", "quality"));
     entries.push_back(Text("MediaFoundation", "scenario", kMfScenario));
     entries.push_back(Bool("MediaFoundation", "hw_encoding", kMfHwEncoding));
     entries.push_back(

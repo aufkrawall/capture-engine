@@ -181,7 +181,9 @@
     display: none;
 }
 
-.card__body > .setting:last-child {
+/* The last row a card shows has no line under it, whether or not hidden rows follow it. */
+.card__body > .setting:last-child,
+.card__body > .setting:not(:has(~ .setting:not([hidden], .setting--tucked))) {
     border-bottom: 0;
     padding-bottom: 0;
 }

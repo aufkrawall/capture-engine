@@ -497,8 +497,16 @@
 
         // Focus ------------------------------------------------------------------------------------------
 
-        // A row the palette names is shown even when it is an advanced one the switch keeps tucked away.
+        // A row the palette names is shown even when it is an advanced one the switch keeps tucked away. A row that
+        // does not apply right now is not on the page, so the focus goes to the setting it waits for and a toast says so.
         function focusKey(key) {
+            const gate = ce.rowBinding.waitsFor(key);
+            if (gate !== '' && state.owners.has(gate)) {
+                ce.shell.toast('"' + ce.store.labelFor(key) + '" only applies with a different "' +
+                    ce.store.labelFor(gate) + '" setting.');
+                focusKey(gate);
+                return;
+            }
             const binding = state.owners.get(key);
             if (!binding) return;
             const node = typeof binding.nodeFor === 'function' ? binding.nodeFor(key) : null;

@@ -26,15 +26,25 @@
         return TRUE_WORDS.indexOf(fold(String(text || '').trim())) >= 0;
     }
 
+    // The setting a row waits for, or '' while the row applies: the schema's depends_on, and for one encoder's own
+    // settings the encoder that is used (js/encoder_rows.js).
+    function waitsFor(key) {
+        const entry = ce.store.entry(key);
+        const gate = entry && entry.depends_on ? entry.depends_on : null;
+        const values = gate && Array.isArray(gate.values) ? gate.values.map(fold) : [];
+        if (ce.encoderRows) {
+            const encoder = ce.encoderRows.ENCODER_KEY;
+            const listed = ce.devices && typeof ce.devices.encoders === 'function' ? ce.devices.encoders() : [];
+            if (!ce.encoderRows.applies(key, ce.store.value(encoder), listed)) return encoder;
+        }
+        if (values.length !== 0 && values.indexOf(fold(ce.store.value(gate.key))) < 0) return gate.key;
+        return '';
+    }
+
     // A row that only applies while another setting has one of a few values is hidden until it has one, instead of
     // offering a setting that would do nothing.
     function applies(key) {
-        const entry = ce.store.entry(key);
-        if (!entry || !entry.depends_on) return true;
-        const gate = entry.depends_on;
-        const values = Array.isArray(gate.values) ? gate.values.map(fold) : [];
-        if (values.length === 0) return true;
-        return values.indexOf(fold(ce.store.value(gate.key))) >= 0;
+        return waitsFor(key) === '';
     }
 
     // What one row shows: the value, where it comes from, whether it is unsaved, and every sentence about it. The
@@ -127,6 +137,7 @@
 
     ce.rowBinding = {
         applies: applies,
+        waitsFor: waitsFor,
         stateOf: stateOf,
         mount: mount
     };

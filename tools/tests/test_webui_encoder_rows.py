@@ -1,0 +1,72 @@
+"""Which encoder cards the Recording page shows (`frontend/webui/assets/js/encoder_rows.js`), run under node.
+
+The rule decides what a person may edit, so it is executed rather than read: a named encoder leaves its own vendor's
+rows, an automatic one leaves every vendor this machine has an encoder of, the Windows rows stay for a machine without
+one, and a list that never arrived hides nothing.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+MODULE = os.path.join(ROOT, "frontend", "webui", "assets", "js", "encoder_rows.js")
+NODE = shutil.which("node")
+
+HARNESS = r"""
+const fs = require('node:fs');
+const vm = require('node:vm');
+const sandbox = {};
+sandbox.window = sandbox;
+vm.runInContext(fs.readFileSync(MODULE, 'utf8'), vm.createContext(sandbox));
+const rules = sandbox.ce.encoderRows;
+const rows = ['NVENC.preset', 'AMF.preset', 'QuickSync.preset', 'MediaFoundation.quality', 'Video.fps'];
+const shown = function (encoder, list) {
+    return rows.filter(function (key) { return rules.applies(key, encoder, list); }).map(function (key) {
+        return key.slice(0, key.indexOf('.'));
+    });
+};
+const nvidia = [{ id: 'av1_nvenc', available: true }, { id: 'hevc_amf', available: false },
+                { id: 'h264_qsv', available: false }, { id: 'h264_mf', available: true }];
+const laptop = nvidia.concat([{ id: 'hevc_qsv', available: true }]);
+const windowsOnly = [{ id: 'h264_mf', available: true }, { id: 'h264_nvenc', available: false }];
+process.stdout.write(JSON.stringify({
+    named: shown('hevc_amf', nvidia),
+    upper: shown(' AV1_NVENC ', []),
+    windows: shown('h264_mf', nvidia),
+    automatic: shown('auto', nvidia),
+    codecOnly: shown('hevc_auto', nvidia),
+    laptop: shown('auto', laptop),
+    windowsOnly: shown('auto', windowsOnly),
+    unknown: shown('auto', []),
+    broken: shown('auto', null)
+}));
+"""
+
+
+class EncoderRowsTest(unittest.TestCase):
+    def test_each_machine_sees_the_settings_its_encoder_reads(self) -> None:
+        if NODE is None:
+            self.skipTest("node is not on PATH, so the browser modules cannot be run here")
+        script = "const MODULE = " + json.dumps(MODULE) + ";\n" + HARNESS
+        result = subprocess.run([NODE, "-e", script], capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        shown = json.loads(result.stdout)
+        everything = ["NVENC", "AMF", "QuickSync", "MediaFoundation", "Video"]
+        self.assertEqual(shown["named"], ["AMF", "Video"], "a named encoder wins over what the machine has")
+        self.assertEqual(shown["upper"], ["NVENC", "Video"], "the settings file's spelling does not matter")
+        self.assertEqual(shown["windows"], ["MediaFoundation", "Video"])
+        self.assertEqual(shown["automatic"], ["NVENC", "Video"], "automatic never picks Windows over a vendor encoder")
+        self.assertEqual(shown["codecOnly"], ["NVENC", "Video"], "a codec without a vendor is automatic too")
+        self.assertEqual(shown["laptop"], ["NVENC", "QuickSync", "Video"], "either GPU may encode")
+        self.assertEqual(shown["windowsOnly"], ["MediaFoundation", "Video"])
+        self.assertEqual(shown["unknown"], everything, "an unknown machine hides nothing")
+        self.assertEqual(shown["broken"], everything)
+
+
+if __name__ == "__main__":
+    unittest.main()

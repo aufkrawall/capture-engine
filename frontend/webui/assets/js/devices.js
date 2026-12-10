@@ -97,6 +97,10 @@
 
     ce.devices = {
         load: load,
+        // The encoder list as the runtime answered it, empty until it did.
+        encoders: function () {
+            return inventory.encoders;
+        },
         extraSelectOptions: extraSelectOptions,
         pickerOptions: pickerOptions,
         encoderLabel: encoderLabel

@@ -68,7 +68,7 @@
               "rows": [
                 {
                   "key": "WGC.wgc_smoothness_buffer_enabled",
-                  "tier": "basic",
+                  "tier": "expert",
                   "widget": "toggle",
                   "label": "Smoothness buffer",
                   "help": "Buffers frames briefly so a gap in delivery does not show up as a stutter. The size and memory limits below are upper bounds, not reservations."
@@ -306,7 +306,7 @@
                   "tier": "basic",
                   "widget": "toggle",
                   "label": "Record the pointer",
-                  "help": "Windows may draw a software pointer during Windows capture whatever this is set to."
+                  "help": "Shows the mouse pointer in the recording. During Windows capture the pointer on your own screen can feel a little slower, whether this is on or off."
                 }
               ]
             },
@@ -316,7 +316,7 @@
               "rows": [
                 {
                   "key": "NVENC.preset",
-                  "tier": "expert",
+                  "tier": "basic",
                   "widget": "select",
                   "label": "Preset",
                   "help": "Preset 1 spends the least time on quality, preset 7 the most.",
@@ -332,7 +332,7 @@
                 },
                 {
                   "key": "NVENC.tuning",
-                  "tier": "expert",
+                  "tier": "basic",
                   "widget": "select",
                   "label": "Tuning",
                   "help": "Quality, latency, or no compression at all.",
@@ -345,7 +345,7 @@
                 },
                 {
                   "key": "NVENC.multipass",
-                  "tier": "expert",
+                  "tier": "basic",
                   "widget": "select",
                   "label": "Multi-pass",
                   "help": "Automatic picks a quarter-resolution pass for constant bitrate or with B-frames, and a single pass otherwise.",
@@ -365,28 +365,28 @@
                 },
                 {
                   "key": "NVENC.qp",
-                  "tier": "expert",
+                  "tier": "basic",
                   "widget": "number",
                   "label": "Quality level",
                   "help": "Lower is better quality. H.264 and HEVC use 0 to 51, AV1 up to 63."
                 },
                 {
                   "key": "NVENC.lookahead",
-                  "tier": "expert",
+                  "tier": "basic",
                   "widget": "text",
                   "label": "Lookahead",
                   "help": "Off, Automatic for a 20-frame depth, or a depth from 1 to 31."
                 },
                 {
                   "key": "NVENC.spatial_aq",
-                  "tier": "expert",
+                  "tier": "basic",
                   "widget": "toggle",
                   "label": "Spatial adaptive quantisation",
                   "help": "Spends more bits on detailed parts of each frame."
                 },
                 {
                   "key": "NVENC.temporal_aq",
-                  "tier": "expert",
+                  "tier": "basic",
                   "widget": "toggle",
                   "label": "Temporal adaptive quantisation",
                   "help": "Shifts bits between frames according to motion."
@@ -419,7 +419,7 @@
               "rows": [
                 {
                   "key": "AMF.usage",
-                  "tier": "expert",
+                  "tier": "basic",
                   "widget": "select",
                   "label": "Usage",
                   "help": "Transcoding favours throughput and compression, which suits recording; the quality usages trade speed for quality.",
@@ -434,7 +434,7 @@
                 },
                 {
                   "key": "AMF.preset",
-                  "tier": "expert",
+                  "tier": "basic",
                   "widget": "select",
                   "label": "Preset",
                   "help": "Speed leaves the encoder the most headroom.",
@@ -447,28 +447,28 @@
                 },
                 {
                   "key": "AMF.qp",
-                  "tier": "expert",
+                  "tier": "basic",
                   "widget": "number",
                   "label": "Quality level",
                   "help": "Lower is better quality. Constant quality uses 1 to 51, constant quantization 0 to 51 for H.264 and HEVC and 1 to 255 for AV1."
                 },
                 {
                   "key": "AMF.lookahead",
-                  "tier": "expert",
+                  "tier": "basic",
                   "widget": "text",
                   "label": "Lookahead",
                   "help": "Off, Automatic for a 20-frame depth, or a depth from 1 to 41. It needs 8-bit SDR footage."
                 },
                 {
                   "key": "AMF.spatial_aq",
-                  "tier": "expert",
+                  "tier": "basic",
                   "widget": "toggle",
                   "label": "Spatial adaptive quantisation",
                   "help": "Spends more bits on detailed parts of each frame."
                 },
                 {
                   "key": "AMF.temporal_aq",
-                  "tier": "expert",
+                  "tier": "basic",
                   "widget": "toggle",
                   "label": "Temporal adaptive quantisation",
                   "help": "Shifts bits between frames according to motion."
@@ -547,7 +547,7 @@
               "rows": [
                 {
                   "key": "QuickSync.preset",
-                  "tier": "expert",
+                  "tier": "basic",
                   "widget": "select",
                   "label": "Preset",
                   "help": "Faster presets leave the encoder more headroom.",
@@ -563,7 +563,7 @@
                 },
                 {
                   "key": "QuickSync.qp",
-                  "tier": "expert",
+                  "tier": "basic",
                   "widget": "number",
                   "label": "Quality level",
                   "help": "Lower is better quality. Constant quality uses 1 to 51, constant quantization 0 to 51 and up to 255 for AV1."
@@ -589,7 +589,7 @@
                 },
                 {
                   "key": "QuickSync.lookahead",
-                  "tier": "expert",
+                  "tier": "basic",
                   "widget": "text",
                   "label": "Lookahead",
                   "help": "Off, Automatic for a 20-frame depth, or a depth from 1 to 100."
@@ -680,7 +680,7 @@
               "rows": [
                 {
                   "key": "MediaFoundation.rate_control",
-                  "tier": "expert",
+                  "tier": "basic",
                   "widget": "select",
                   "label": "Rate control",
                   "help": "Which rate control the Windows encoder uses.",
@@ -697,7 +697,7 @@
                 },
                 {
                   "key": "MediaFoundation.quality",
-                  "tier": "expert",
+                  "tier": "basic",
                   "widget": "number",
                   "label": "Quality",
                   "help": "Higher values favour image quality, 0 to 100."
@@ -718,7 +718,7 @@
                 },
                 {
                   "key": "MediaFoundation.hw_encoding",
-                  "tier": "expert",
+                  "tier": "basic",
                   "widget": "toggle",
                   "label": "Use the graphics card",
                   "help": "Requests hardware encoding. Off allows software encoding instead."

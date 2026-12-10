@@ -145,3 +145,18 @@ class ShellPageSteps:
                 "the row's tab is the one that opened")
         self.assertEqual(self.page.evaluate("window.__ceErrors"), [], "no script error on the search's focus")
         self.open_page("home")
+
+    def test_7c2_only_the_used_encoder_shows_its_settings(self) -> None:
+        self.open_page("recording")
+        cards = ("JSON.stringify(['nvenc', 'amf', 'qsv', 'mf'].filter("
+                 "id => !document.querySelector(`[data-card=\"${id}\"]`).hidden))")
+        self.page.evaluate("ce.store.set('Video.encoder', 'hevc_amf')")
+        self.assertEqual(json.loads(self.page.evaluate(cards)), ["amf"])
+        # A searched row that does not apply leads to the setting it waits for instead of nowhere.
+        self.search("NVENC.preset")
+        self.page.evaluate("document.querySelector('.palette__item').click()")
+        self.assertEqual(self.page.evaluate("document.activeElement.closest('.setting').dataset.key"), "Video.encoder")
+        self.page.screenshot("7c2_encoder")
+        self.page.evaluate("ce.store.set('Video.encoder', 'auto')")
+        self.page.wait_for("!ce.store.anyDirty()", "the encoder put back")
+        self.open_page("home")
