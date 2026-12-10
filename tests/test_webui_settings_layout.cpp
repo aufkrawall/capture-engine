@@ -364,7 +364,6 @@ TEST_F(SettingsLayoutTest, TheOverlayPageCarriesThePreviewPane) {
     EXPECT_FALSE(PageSourceNamesRows("overlay_preview"));
     EXPECT_TRUE(PageSourceNamesRows("dlss_matrix"));
     EXPECT_TRUE(PageSourceNamesRows("third_party_list"));
-    EXPECT_TRUE(PageSourceNamesRows("audio_routing"));
     EXPECT_TRUE(ce::frontend::webui::IsPageSource("overlay_preview"));
     EXPECT_FALSE(ce::frontend::webui::IsPageSource("nonsense"));
 }
@@ -427,11 +426,10 @@ TEST_F(SettingsLayoutTest, TheReplayTabCarriesTheReplayEstimatorCard) {
     EXPECT_TRUE(ce::frontend::webui::IsPageSource("replay_estimator"));
 }
 
-// The Audio page's Sources tab opens with the routing matrix (the plan's section 9.5 "matrix (audio routing)"): a view
-// of the two main sources' track rows, so those keys have exactly this one home and the source cards keep the switch,
-// the device and the delay. The numbered sources and the application audio the matrix also shows are families, never
-// rows a layout names.
-TEST_F(SettingsLayoutTest, TheSourcesTabOpensWithTheAudioRoutingMatrix) {
+// The Audio page's Sources tab opens with the two main sources, each with its own track buttons, so choosing where a
+// source ends up is one press beside its switch. The games' own audio, the overview of the finished tracks and the
+// further devices follow as cards the page builds: they are profiles and numbered families, never rows a layout names.
+TEST_F(SettingsLayoutTest, TheSourcesTabGivesEverySourceItsOwnTracks) {
     const LayoutTab* sources = nullptr;
     for (const LayoutPage& page : layout_.pages()) {
         for (const LayoutTab& tab : page.tabs) {
@@ -440,17 +438,23 @@ TEST_F(SettingsLayoutTest, TheSourcesTabOpensWithTheAudioRoutingMatrix) {
         }
     }
     ASSERT_NE(nullptr, sources) << "the Audio page has no Sources tab";
-    ASSERT_FALSE(sources->cards.empty());
-    const LayoutCard& routing = sources->cards.front();
-    EXPECT_EQ(routing.source, "audio_routing");
-    ASSERT_EQ(routing.rows.size(), 2u);
-    EXPECT_EQ(routing.rows[0].key, "SystemAudio.track");
-    EXPECT_EQ(routing.rows[1].key, "Microphone.track");
-    for (const LayoutCard& card : sources->cards) {
-        if (&card == &routing)
-            continue;
-        for (const LayoutRow& row : card.rows)
-            EXPECT_EQ(row.key.find(".track"), std::string::npos) << row.key << " has a second home in " << card.id;
+    ASSERT_EQ(sources->cards.size(), 5u);
+    const char* const sections[] = {"SystemAudio", "Microphone"};
+    for (size_t index = 0; index < 2; ++index) {
+        const LayoutCard& card = sources->cards[index];
+        ASSERT_GE(card.rows.size(), 2u) << card.id;
+        EXPECT_EQ(card.rows[0].key, std::string(sections[index]) + ".enabled");
+        EXPECT_EQ(card.rows[1].key, std::string(sections[index]) + ".track");
+        EXPECT_EQ(card.rows[1].widget, LayoutWidget::kTracks);
+        EXPECT_FALSE(card.rows[1].expert);
+    }
+    const char* const built[] = {"audio_apps", "audio_tracks", "audio_devices"};
+    for (size_t index = 0; index < 3; ++index) {
+        const LayoutCard& card = sources->cards[index + 2];
+        EXPECT_EQ(card.source, built[index]);
+        EXPECT_TRUE(card.rows.empty()) << card.id << " names no keys";
+        EXPECT_FALSE(PageSourceNamesRows(built[index]));
+        EXPECT_TRUE(ce::frontend::webui::IsPageSource(built[index]));
     }
 }
 
@@ -550,7 +554,7 @@ TEST_F(SettingsLayoutTest, EveryEnumValueReadsAsWords) {
     }
 }
 
-// The layout names a widget by its document name; the editor implements exactly the ten this loader knows, and
+// The layout names a widget by its document name; the editor implements exactly the ones this loader knows, and
 // its own list is what the page switches on.
 TEST_F(SettingsLayoutTest, EveryWidgetIsOneTheEditorImplements) {
     const std::string editor = ReadRepositoryFile(kEditorPath);

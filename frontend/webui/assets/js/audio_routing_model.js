@@ -1,21 +1,21 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 aufkrawall
 
-// The Audio page's routing matrix as data: which source is recorded on which track, what a change would write, and what
-// a person should be warned about. js/audio_routing.js draws it; this file owns the rules and touches no DOM, so
-// tools/tests/test_webui_assets.py runs it in Node.
+// The Audio page's routing as data: which source is recorded on which track, what a change would write, and what a person
+// should be warned about. js/audio_cards.js and js/track_picker.js draw it; this file owns the rules and touches no DOM,
+// so tools/tests/test_webui_assets.py runs it in Node.
 //
 // The routing itself is the runtime's (the snapshot's `audio` list, common/config/config_audio_routes.h): every source
 // section the settings name, whether a recording opens it, and its tracks after the loader's own defaults. Nothing here
-// re-derives a default. The page's own draft is layered over it - a track list or a switch edited and not applied yet,
-// and a numbered source added but not written - because that is what the person is looking at.
+// re-derives a default. The page's own drafts are layered over it - a track list or a switch edited and not applied yet,
+// a numbered source or a game's own audio added but not written - because that is what the person is looking at.
 //
-// What may be edited follows the apply contract, which carries one scope: in Global every device source and every
-// [AppAudio.N] section, in a profile's scope only that profile's own game audio (its `audio_enabled` and `audio_track`
-// keys). Everything else is shown for context, so a warning about a shared track can name both halves.
+// What may be edited: the device sources in either scope - in a profile's an edit is that game's own override, like every
+// other row - and a game's own audio (its profile's `audio_enabled` and `audio_track` keys) from Global or from its own
+// profile. A row names the scope its keys belong to. The compatibility [AppAudio.N] sources are Global's alone.
 //
-// The warning is the settings template's own: a game recorded on a track through its own audio and through system
-// audio is heard twice and can sound hollow (captureengine/config.ini.template, profile section).
+// The warning is the settings template's own: a game recorded on a track through its own audio and through system audio
+// is heard twice and can sound hollow (captureengine/config.ini.template, profile section).
 
 (function (ce) {
     'use strict';
@@ -72,28 +72,73 @@
         if (kind === 'system') return 'System audio';
         if (kind === 'microphone') return 'Microphone';
         const profile = profileOf(section);
-        if (profile !== '') return profile + ' (game audio)';
+        if (profile !== '') return profile;
         const legacy = /^appaudio\.([0-9]+)$/i.exec(section);
         return legacy ? 'Application audio ' + legacy[1] : 'Application audio';
     }
 
-    // The keys one source is edited through in `scope`, or null when the scope cannot edit it.
+    // What the review list and the palette call a key of this page that is no row of the layout: a game's own audio and a
+    // numbered device. '' for every other key.
+    function wordsFor(key) {
+        const name = folded(key);
+        if (name === 'audio_enabled') return 'Record the game\'s own audio';
+        if (name === 'audio_track') return 'Tracks of the game\'s own audio';
+        const dot = String(key).lastIndexOf('.');
+        if (memberOf(String(key).slice(0, dot)) === null) return '';
+        const label = labelOf('', String(key).slice(0, dot));
+        const setting = name.slice(dot + 1);
+        if (setting === 'enabled') return 'Record ' + label.toLowerCase();
+        if (setting === 'track') return label + ' tracks';
+        return setting === 'device' ? label : '';
+    }
+
+    // The keys one source is edited through and the scope they belong to, or null when the page cannot edit it in `scope`.
     function keysOf(kind, section, scope) {
         const profile = profileOf(section);
         if (profile !== '') {
-            if (scope === GLOBAL_SCOPE || folded(scope) !== folded(profile)) return null;
-            return { enabled: 'audio_enabled', track: 'audio_track', device: '' };
+            if (scope !== GLOBAL_SCOPE && folded(scope) !== folded(profile)) return null;
+            return { scope: profile, enabled: 'audio_enabled', track: 'audio_track', device: '' };
         }
-        if (scope !== GLOBAL_SCOPE) return null;
+        if (kind === 'application' && scope !== GLOBAL_SCOPE) return null;
         return {
+            scope: scope,
             enabled: section + '.enabled',
             track: section + '.track',
             device: kind === 'application' ? '' : section + '.device'
         };
     }
 
-    // One row of the matrix: the runtime's route, with the draft's switch and tracks over it. `read(key)` answers
-    // { value, origin } for a key of the scope on screen (js/store.js's value and origin).
+    // The switch and the tracks of one source as the scope of `keys` sees them: `base` is the runtime's answer, and what
+    // the scope itself says - a game's own override, or an edit that is not applied yet - comes over it.
+    function factsOf(base, keys, read) {
+        const facts = {
+            state: base.state, on: base.on, enabled: base.enabled, tracks: base.tracks, pending: false, gone: false
+        };
+        const own = function (reading) { return reading.origin === 'draft' || reading.origin === 'profile'; };
+        const enabled = read(keys.scope, keys.enabled);
+        if (enabled.origin === 'removed') {
+            facts.pending = true;
+            facts.gone = true;
+        } else if (own(enabled)) {
+            facts.on = isTrue(enabled.value);
+            facts.pending = enabled.origin === 'draft';
+            // An explicit switch is what keeps the main output next to a numbered one: the loader reads it then. A source
+            // with no program to follow stays one: its switch is on and nothing is recorded.
+            if (!facts.on) facts.state = 'disabled';
+            else if (base.state !== 'no_target') facts.state = 'recorded';
+            facts.enabled = facts.state === 'recorded';
+        }
+        const tracks = read(keys.scope, keys.track);
+        if (tracks.origin === 'removed') facts.pending = true;
+        if (!own(tracks)) return facts;
+        const parsed = parseTracks(tracks.value);
+        if (parsed.length !== 0) facts.tracks = parsed;
+        if (tracks.origin === 'draft') facts.pending = true;
+        return facts;
+    }
+
+    // One source: the runtime's route, with the scope's own switch and tracks over it. `read(scope, key)` answers
+    // { value, origin } for a key of that scope (js/store.js's at).
     function rowOf(route, scope, read) {
         const keys = keysOf(route.kind, route.section, scope);
         const row = {
@@ -105,6 +150,9 @@
             profile: profileOf(route.section),
             member: memberOf(route.section),
             state: route.state,
+            // The switch as it stands, and whether a recording opens the source: an entry without a program is on and
+            // records nothing.
+            on: route.state === 'recorded' || route.state === 'no_target',
             enabled: route.state === 'recorded',
             tracks: (route.tracks || []).slice().sort(function (left, right) { return left - right; }),
             keys: keys,
@@ -112,23 +160,21 @@
             pending: false
         };
         if (!keys) return row;
-        if (keys.device !== '') row.device = String(read(keys.device).value || '');
-        const enabled = read(keys.enabled);
-        if (enabled.origin === 'draft') {
-            row.enabled = isTrue(enabled.value);
-            row.pending = true;
-            // An explicit switch is what keeps the main output next to a numbered one: the loader reads it then.
-            if (row.state === 'superseded' && row.enabled) row.state = 'recorded';
-            if (!row.enabled) row.state = 'disabled';
-            else if (row.state === 'disabled') row.state = 'recorded';
-        }
-        const tracks = read(keys.track);
-        if (tracks.origin === 'draft') {
-            const parsed = parseTracks(tracks.value);
-            if (parsed.length !== 0) {
-                row.tracks = parsed;
-                row.pending = true;
-            }
+        if (keys.device !== '') row.device = String(read(keys.scope, keys.device).value || '');
+        const facts = factsOf(row, keys, read);
+        row.state = facts.state;
+        row.on = facts.on;
+        row.enabled = facts.enabled;
+        row.tracks = facts.tracks;
+        row.pending = facts.pending;
+        if (!facts.gone) return row;
+        // A game's audio without its switch is off; a numbered device taken away is gone (build() drops it), while a game
+        // that takes back its own setting for one records what the global settings say again.
+        row.removed = row.member !== null && scope === GLOBAL_SCOPE;
+        if (row.profile !== '') {
+            row.on = false;
+            row.enabled = false;
+            row.state = 'disabled';
         }
         return row;
     }
@@ -138,18 +184,19 @@
     function draftRowOf(section, kind, scope, read) {
         const keys = keysOf(kind, section, scope);
         if (!keys) return null;
-        const enabled = isTrue(read(keys.enabled).value);
+        const enabled = isTrue(read(keys.scope, keys.enabled).value);
         return {
             section: section,
             kind: kind,
             label: labelOf(kind, section),
             process: '',
-            device: keys.device !== '' ? String(read(keys.device).value || '') : '',
+            device: keys.device !== '' ? String(read(keys.scope, keys.device).value || '') : '',
             profile: profileOf(section),
             member: memberOf(section),
             state: enabled ? 'new' : 'disabled',
+            on: enabled,
             enabled: enabled,
-            tracks: parseTracks(read(keys.track).value),
+            tracks: parseTracks(read(keys.scope, keys.track).value),
             keys: keys,
             editable: true,
             pending: true
@@ -160,9 +207,10 @@
         return folded(left) === folded(right);
     }
 
-    // The whole matrix. `input`: routes (the snapshot's `audio`), scope, read(key), drafted (the keys the scope's draft
-    // holds). Answers the rows, the track columns, the next free track for the "new track" column, the tracks two or
-    // more sources mix on, and the warnings.
+    // The whole routing. `input`: routes (the snapshot's `audio`), scope, profiles ([{ name, process }], the games the
+    // settings hold), read(scope, key), drafted (the global scope's drafted keys). Answers the rows, the game rows alone
+    // (one per profile, whether or not it records anything yet), the tracks in use, the next free one, and what ends up on
+    // each track with its warning.
     function build(input) {
         const scope = input && typeof input.scope === 'string' ? input.scope : GLOBAL_SCOPE;
         const read = input && typeof input.read === 'function' ? input.read : function () {
@@ -172,24 +220,26 @@
         const rows = [];
         routes.forEach(function (route) {
             if (!route || typeof route.section !== 'string' || typeof route.kind !== 'string') return;
-            rows.push(rowOf(route, scope, read));
+            const row = rowOf(route, scope, read);
+            if (row.removed !== true) rows.push(row);
         });
-        (input && Array.isArray(input.drafted) ? input.drafted : []).forEach(function (key) {
-            const name = String(key);
-            let section = '';
-            let kind = '';
-            const member = /^((systemaudio|microphone)\.[0-9]+)\.enabled$/i.exec(name);
-            if (member && scope === GLOBAL_SCOPE) {
-                const parsed = memberOf(member[1]);
-                section = parsed.family + '.' + parsed.member;
-                kind = FAMILIES[parsed.family].kind;
-            } else if (folded(name) === 'audio_enabled' && scope !== GLOBAL_SCOPE) {
-                section = 'Profile.' + scope;
-                kind = 'application';
-            }
-            if (section === '' || rows.some(function (row) { return sameSection(row.section, section); })) return;
-            const row = draftRowOf(section, kind, scope, read);
-            if (row) rows.push(row);
+        (scope === GLOBAL_SCOPE && input && Array.isArray(input.drafted) ? input.drafted : []).forEach(function (key) {
+            const member = /^((systemaudio|microphone)\.[0-9]+)\.enabled$/i.exec(String(key));
+            if (!member) return;
+            const parsed = memberOf(member[1]);
+            const section = parsed.family + '.' + parsed.member;
+            if (rows.some(function (row) { return sameSection(row.section, section); })) return;
+            rows.push(draftRowOf(section, FAMILIES[parsed.family].kind, scope, read));
+        });
+        // The loader reports a game's audio only once its profile names it, so a game without is a row of its own here: off,
+        // and on no track until it is switched on.
+        (input && Array.isArray(input.profiles) ? input.profiles : []).forEach(function (profile) {
+            const section = 'Profile.' + profile.name;
+            const known = rows.filter(function (row) { return sameSection(row.section, section); })[0];
+            const row = known || draftRowOf(section, 'application', scope, read);
+            if (!row) return;
+            if (row.process === '') row.process = profile.process || '';
+            if (!known) rows.push(row);
         });
 
         const columns = [];
@@ -199,7 +249,7 @@
             });
         });
         columns.sort(function (left, right) { return left - right; });
-        // The column a new track gets: one past the highest in use, or the first gap once 255 is taken.
+        // The track a new one gets: one past the highest in use, or the first gap once 255 is taken.
         const highest = columns.length ? columns[columns.length - 1] : 0;
         let next = highest < MAX_TRACK ? highest + 1 : 0;
         if (next === 0) {
@@ -211,28 +261,67 @@
             }
         }
 
-        const mixes = [];
-        const warnings = [];
-        columns.forEach(function (track) {
-            const on = rows.filter(function (row) {
-                return row.enabled && row.tracks.indexOf(track) >= 0;
-            });
-            if (on.length >= 2) {
-                mixes.push({ track: track, labels: on.map(function (row) { return row.label; }) });
-            }
-            const system = on.filter(function (row) { return row.kind === 'system'; });
-            const apps = on.filter(function (row) { return row.kind === 'application'; });
-            if (system.length !== 0 && apps.length !== 0) {
-                warnings.push({
-                    track: track,
-                    text: 'Track ' + track + ' records ' + apps.map(function (row) { return row.label; }).join(' and ') +
-                        ' and also ' + system.map(function (row) { return row.label; }).join(' and ') +
-                        ', which already contains that game. It is heard twice and can sound hollow: move one of ' +
-                        'them to another track.'
-                });
-            }
+        // Whether `game` is heard through an output device on `track` as well. A game may route its devices its own way, so
+        // the answer is its profile's, whichever scope is on screen.
+        function heardOn(source, game, track) {
+            const facts = scope === GLOBAL_SCOPE && game.profile !== ''
+                ? factsOf(source, keysOf(source.kind, source.section, game.profile), read) : source;
+            return facts.enabled && facts.tracks.indexOf(track) >= 0;
+        }
+
+        // In a profile's scope the recording is that game's, so the other games' own audio is not part of it.
+        const recorded = rows.filter(function (row) {
+            return row.enabled && (scope === GLOBAL_SCOPE || row.profile === '' || folded(row.profile) === folded(scope));
         });
-        return { rows: rows, columns: columns, next: next, mixes: mixes, warnings: warnings };
+        const outputs = rows.filter(function (row) { return row.kind === 'system'; });
+        const tracks = [];
+        columns.forEach(function (track) {
+            const on = recorded.filter(function (row) { return row.tracks.indexOf(track) >= 0; });
+            if (on.length === 0) return;
+            const twice = on.filter(function (row) {
+                return row.kind === 'application' && outputs.some(function (source) {
+                    return heardOn(source, row, track);
+                });
+            });
+            tracks.push({
+                track: track,
+                sources: on.map(function (row) { return { label: row.label, kind: row.kind }; }),
+                warning: twice.length === 0 ? ''
+                    : listOf(twice) + ' would be heard twice here: the output device on this track already contains ' +
+                        (twice.length === 1 ? 'it' : 'them') + ', and the two can sound hollow together. Use different ' +
+                        'tracks.'
+            });
+        });
+        return {
+            rows: rows,
+            games: rows.filter(function (row) { return row.kind === 'application'; }),
+            columns: columns,
+            next: next,
+            tracks: tracks
+        };
+    }
+
+    function listOf(rows) {
+        const names = rows.map(function (row) { return row.label; });
+        return names.length < 3 ? names.join(' and ')
+            : names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1];
+    }
+
+    // What switching a game's own audio on writes. A game without a track gets the one the other games use, unless system
+    // audio is on it too, and otherwise a track of its own: only one game is played at a time, and a track beside system
+    // audio is the point of recording it.
+    function gameSwitch(model, row, on) {
+        const edits = [{ key: row.keys.enabled, value: on ? 'true' : 'false' }];
+        if (!on || row.tracks.length !== 0) return edits;
+        const shared = model.games.filter(function (other) {
+            return other !== row && other.enabled && other.tracks.length !== 0 && !other.tracks.some(function (track) {
+                return model.rows.some(function (source) {
+                    return source.kind === 'system' && source.enabled && source.tracks.indexOf(track) >= 0;
+                });
+            });
+        })[0];
+        edits.push({ key: row.keys.track, value: shared ? shared.tracks.join(',') : String(model.next || 1) });
+        return edits;
     }
 
     // The member a new device of `family` gets: the lowest number no row of the matrix uses, or 0 when all are taken.
@@ -257,10 +346,10 @@
         ];
     }
 
-    // The track list a cell's click leaves, or null when the click would leave a source on no track at all (a source
+    // The track list a press leaves, or null when it would leave a source on no track at all (a source
     // is switched off with its switch, not by emptying its tracks, which the loader would read as its default).
-    function toggledTracks(row, track) {
-        const tracks = row.tracks.slice();
+    function toggledTracks(list, track) {
+        const tracks = list.slice();
         const at = tracks.indexOf(track);
         if (at >= 0) {
             if (tracks.length === 1) return null;
@@ -285,7 +374,9 @@
 
     ce.audioRoutingModel = {
         parseTracks: parseTracks,
+        wordsFor: wordsFor,
         build: build,
+        gameSwitch: gameSwitch,
         nextMember: nextMember,
         additionFor: additionFor,
         toggledTracks: toggledTracks,

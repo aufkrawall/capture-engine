@@ -25,23 +25,25 @@ constexpr size_t kMaxUnitBytes = 8;
 constexpr size_t kMinHiddenReasonBytes = 16;
 
 // The widget names the layout document carries, indexed by LayoutWidget: one list for the enumeration, the
-// parser and the page (assets/js/rows.js implements the same ten).
-constexpr const char* kWidgetNames[] = {"segmented", "toggle", "select", "number", "text",
-                                        "path",      "hotkey", "list",   "matrix", "ladder"};
+// parser and the page (assets/js/rows.js implements the same ones).
+constexpr const char* kWidgetNames[] = {"segmented", "toggle", "select", "number", "text",  "path",
+                                        "hotkey",    "list",   "matrix", "ladder", "tracks"};
 constexpr size_t kWidgetCount = sizeof(kWidgetNames) / sizeof(kWidgetNames[0]);
-static_assert(kWidgetCount == 10, "the editor implements ten widgets");
+static_assert(kWidgetCount == 11, "the editor implements eleven widgets");
 
 // The card sources the page builds, in the order the error message lists them. The first group names no key: the
 // shell's own three cards, the two preview panes - the Overlay page's canvas and the Face camera tab's frame - which
-// paint a picture instead of rows, and the Replay buffer tab's live size estimator, which computes a read-only summary
-// from the current settings draft. The second group is a presentation of the rows the card names, so those cards do
-// carry rows and the page lays them out its own way (assets/js/enhancements_views.js): a grid of presets and an
-// ordered load list. The Unreal Engine 5 ladder needs no source of its own: it is the "ladder" widget, one row
-// rendered as an ordered list of the levels the schema accepts.
+// paint a picture instead of rows, the Replay buffer tab's live size estimator, which computes a read-only summary
+// from the current settings draft, and the Audio page's games, track overview and further devices
+// (assets/js/audio_cards.js), whose sources are families and profiles rather than keys a layout can name. The second
+// group is a presentation of the rows the card names, so those cards do carry rows and the page lays them out its own
+// way (assets/js/enhancements_views.js): a grid of presets and an ordered load list. The Unreal Engine 5 ladder needs no
+// source of its own: it is the "ladder" widget, one row rendered as an ordered list of the levels the schema accepts.
 constexpr const char* kShellPageSources[] = {"prefs",           "file",           "backup",
                                              "overlay_preview", "camera_preview", "replay_estimator",
-                                             "settings_text",   "session_logs",   "redacted_summary"};
-constexpr const char* kRowPageSources[] = {"dlss_matrix", "third_party_list", "audio_routing"};
+                                             "settings_text",   "session_logs",   "redacted_summary",
+                                             "audio_apps",      "audio_tracks",   "audio_devices"};
+constexpr const char* kRowPageSources[] = {"dlss_matrix", "third_party_list"};
 constexpr size_t kShellPageSourceCount = sizeof(kShellPageSources) / sizeof(kShellPageSources[0]);
 constexpr size_t kRowPageSourceCount = sizeof(kRowPageSources) / sizeof(kRowPageSources[0]);
 

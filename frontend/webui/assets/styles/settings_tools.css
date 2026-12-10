@@ -4,7 +4,7 @@
 
 /* The settings pages' tools around the rows (styles/settings.css holds the rows themselves): the apply bar and its
    review popover, the command palette's additions, the cards the shell fills in, the backup card, the Audio page's
-   routing matrix and the Backup and logs tab's read-only views. Loaded right
+   tracks and the Backup and logs tab's read-only views. Loaded right
    after styles/settings.css, so the cascade is the one the two halves had as one file. */
 
 /* The apply bar: a floating pill over the bottom of the page while there is something to say (js/apply_bar.js hides it
@@ -285,142 +285,183 @@
     font-size: var(--text-meta);
 }
 
-/* The Audio page's routing matrix: sources down, tracks across, one checkbox per crossing. The table scrolls sideways
-   inside its card rather than widening the page, and its first column stays put while it does. */
-.routing {
-    display: grid;
-    gap: var(--space-3);
+/* The Audio page's track buttons (js/track_picker.js): one per track any source uses, filled where this source is
+   recorded, and a dashed one that starts a new track. */
+.tracks {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1);
 }
 
-.routing__scroll {
-    overflow-x: auto;
+@media (min-width: 960px) {
+    .setting__control .tracks {
+        justify-content: flex-end;
+    }
 }
 
-.routing__table {
-    border-collapse: collapse;
+.tracks__option {
+    height: var(--control-height-sm);
+    padding: 0 var(--space-3);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text-muted);
+    font-size: var(--text-meta);
+    font-weight: var(--weight-medium);
     font-variant-numeric: tabular-nums;
-}
-
-.routing__table th,
-.routing__table td {
-    padding: var(--space-2) var(--space-3);
-    border-bottom: 1px solid var(--border);
-    text-align: center;
-}
-
-.routing__table thead th {
-    color: var(--text-muted);
-    font-size: var(--text-meta);
-    font-weight: var(--weight-medium);
     white-space: nowrap;
+    transition: background var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
 }
 
-.routing__table th.routing__source,
-.routing__table thead th:first-child {
-    position: sticky;
-    left: 0;
-    background: var(--card);
-    text-align: left;
+.tracks__option:hover:not(:disabled) {
+    background: var(--hover);
+    color: var(--text);
 }
 
-.routing__source {
-    display: grid;
-    gap: 2px;
-    min-width: 200px;
-    font-weight: var(--weight-regular);
-}
-
-.routing__name {
-    font-weight: var(--weight-medium);
-}
-
-.routing__detail,
-.routing__state {
-    color: var(--text-muted);
-    font-size: var(--text-meta);
-}
-
-.routing__state--recorded {
-    color: var(--status-green);
-}
-
-.routing__state--superseded,
-.routing__state--no_target {
-    color: var(--status-red);
-}
-
-.routing__state--new {
-    color: var(--accent-text);
-}
-
-.routing__keep {
-    justify-self: start;
-}
-
-.routing__row--off .routing__name {
-    color: var(--text-muted);
-}
-
-.routing__track--new,
-.routing__cell--new {
-    color: var(--accent-text);
+.tracks__option[aria-pressed="true"],
+.tracks__option[aria-pressed="true"]:hover:not(:disabled) {
+    border-color: var(--accent-line);
     background: var(--accent-soft);
+    color: var(--accent-text);
 }
 
-.routing__check {
-    width: 18px;
-    height: 18px;
-    accent-color: var(--accent-fill);
+.tracks__option[aria-disabled="true"] {
+    cursor: default;
 }
 
-.routing__warnings {
+.tracks__option--new {
+    border-style: dashed;
+}
+
+.tracks__option:disabled {
+    cursor: default;
+    opacity: 0.5;
+}
+
+/* The games' own audio, what each track holds, and the further devices (js/audio_cards.js). */
+.app-audio__card,
+.audio-tracks__card,
+.audio-devices__card,
+.audio-devices {
     display: grid;
-    gap: var(--space-2);
+    gap: var(--space-4);
+}
+
+.app-audio,
+.audio-tracks {
     margin: 0;
     padding: 0;
     list-style: none;
 }
 
-.routing__warning {
+.app-audio__row {
     display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2) var(--space-5);
+    padding: var(--space-3) 0;
+    border-bottom: 1px solid var(--border);
+}
+
+.app-audio__row:last-child,
+.audio-tracks__row:last-child {
+    border-bottom: 0;
+}
+
+.app-audio__row .setting__words {
+    flex: 1 1 200px;
+}
+
+.audio-tracks__row {
+    display: grid;
+    grid-template-columns: 72px minmax(0, 1fr);
+    align-items: center;
+    gap: var(--space-2) var(--space-3);
+    padding: var(--space-3) 0;
+    border-bottom: 1px solid var(--border);
+}
+
+.audio-tracks__name {
+    font-weight: var(--weight-medium);
+    font-variant-numeric: tabular-nums;
+}
+
+.audio-tracks__sources {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-2);
+}
+
+.audio-tracks__source {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: var(--elevated-strong);
+    font-size: var(--text-meta);
+}
+
+.audio-tracks__source svg {
+    width: 14px;
+    height: 14px;
+    color: var(--text-muted);
+}
+
+.audio-tracks__warning {
+    display: flex;
+    grid-column: 1 / -1;
     gap: var(--space-2);
     align-items: flex-start;
     padding: var(--space-2) var(--space-3);
     border-radius: var(--radius-sm);
-    background: var(--status-red-soft);
-    color: var(--text);
-}
-
-.routing__warning svg {
-    flex: none;
-    color: var(--status-red);
-}
-
-.routing__mixes {
-    margin: 0;
-    color: var(--text-muted);
+    background: var(--status-amber-soft);
     font-size: var(--text-meta);
 }
 
-.routing__members {
-    display: grid;
-    gap: var(--space-3);
+.audio-tracks__warning svg {
+    flex: none;
+    width: 16px;
+    height: 16px;
+    color: var(--status-amber);
 }
 
-.routing__member {
-    padding: var(--space-3);
+.audio-devices__superseded {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-3);
+    border-radius: var(--radius-sm);
+    background: var(--status-amber-soft);
+}
+
+.audio-devices__superseded[hidden],
+.app-audio__card .card__actions[hidden],
+.app-audio__row .tracks[hidden] {
+    display: none;
+}
+
+.audio-devices__member {
+    padding: var(--space-3) var(--space-4);
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
 }
 
-.routing__member-head {
+.audio-devices__member .setting:last-child {
+    padding-bottom: 0;
+    border-bottom: 0;
+}
+
+.audio-devices__head {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: var(--space-2);
 }
 
-.routing__member-title {
+.audio-devices__title {
     margin: 0;
     font-size: var(--text-body);
     font-weight: var(--weight-semibold);

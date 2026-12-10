@@ -32,11 +32,11 @@
         snapshot: 'api/v1/settings/snapshot',
         draft: 'api/v1/settings/draft',
         apply: 'api/v1/settings/apply',
-        importPreview: 'api/v1/settings/import_preview',
         paths: 'api/v1/settings/paths',
         pickFolder: 'api/v1/settings/pick_folder'
     };
-    const WIDGETS = ['segmented', 'toggle', 'select', 'number', 'text', 'path', 'hotkey', 'list', 'matrix', 'ladder'];
+    const WIDGETS = ['segmented', 'toggle', 'select', 'number', 'text', 'path', 'hotkey', 'list', 'matrix', 'ladder',
+        'tracks'];
 
     let layout = null;
     let layoutProblem = '';
@@ -52,7 +52,6 @@
     let storedIndex = new Map();
     let audioRoutes = [];
     let paths = null;
-    let pendingImport = null;
     let loadMessage = '';
     let ready = false;
 
@@ -122,7 +121,8 @@
     // What a person calls a key; one no page places keeps the file's spelling, so an unwritten name stays recognisable.
     function labelFor(key) {
         const row = rowFor(key);
-        return row && row.label !== '' ? row.label : key;
+        if (row && row.label !== '') return row.label;
+        return (ce.audioRoutingModel && ce.audioRoutingModel.wordsFor(key)) || key;
     }
 
     // Schema ------------------------------------------------------------------------------------------------
@@ -264,6 +264,22 @@
         return entries;
     }
 
+    // Runs `work` with another scope as the one on screen, so every reading above and below answers for that one. Nothing
+    // in `work` may announce a change: a listener reads the store and would read the wrong scope.
+    function within(name, work) {
+        const shown = scope;
+        scope = name;
+        draft = draftOf(name);
+        removed = removedOf(name);
+        try {
+            return work();
+        } finally {
+            scope = shown;
+            draft = draftOf(shown);
+            removed = removedOf(shown);
+        }
+    }
+
     function value(key) {
         const name = canonical(key);
         if (draft.has(name)) return draft.get(name);
@@ -316,7 +332,7 @@
         return storedValue(name) !== null;
     }
 
-    function set(key, text) {
+    function write(key, text) {
         const name = canonical(key);
         const base = storedValue(name);
         const next = typeof text === 'string' ? text : String(text);
@@ -325,27 +341,52 @@
         // Whichever way the edit went, the key is not "reset" any more: a draft value wins over a removal, and typing
         // the stored value back leaves the key unmodified instead of asking Apply to delete it.
         removed.delete(name);
-        diagnostics = new Map();
-        notify('edit');
-        schedulePreview();
     }
 
-    function reset(key) {
+    function unwrite(key) {
         const name = canonical(key);
         draft.delete(name);
         if (storedValue(name) !== null) removed.add(name);
         else removed.delete(name);
+    }
+
+    function announceEdit() {
         diagnostics = new Map();
         notify('edit');
         schedulePreview();
     }
 
-    function resetAll() {
-        draft.clear();
-        removed.clear();
-        diagnostics = new Map();
-        notify('edit');
-        schedulePreview();
+    // One scope's readings and edits, whichever one the page shows: the Audio page lists every game's own audio beside the
+    // global sources, and the apply bar covers every scope that holds unsaved work (js/pending_changes.js).
+    function at(name) {
+        return {
+            value: function (key) { return within(name, function () { return value(key); }); },
+            origin: function (key) { return within(name, function () { return origin(key); }); },
+            diff: function () { return within(name, diff); },
+            set: function (key, text) {
+                within(name, function () { write(key, text); });
+                announceEdit();
+            },
+            reset: function (key) {
+                within(name, function () { unwrite(key); });
+                announceEdit();
+            },
+            resetAll: function () {
+                draftOf(name).clear();
+                removedOf(name).clear();
+                announceEdit();
+            }
+        };
+    }
+
+    // The scopes that hold unsaved edits, the one on screen first.
+    function dirtyScopes() {
+        const names = Array.from(new Set(Array.from(drafts.keys()).concat(Array.from(removals.keys()))));
+        return names.filter(function (name) {
+            return draftOf(name).size + removedOf(name).size !== 0;
+        }).sort(function (left, right) {
+            return (left === scope ? 0 : 1) - (right === scope ? 0 : 1);
+        });
     }
 
     function dirtyKeys() {
@@ -520,7 +561,9 @@
         }
         if (result.status === 422) {
             const list = Array.isArray(data.diagnostics) ? data.diagnostics : [];
-            indexDiagnostics(list);
+            // The rows on screen are another scope's: its sentences go to the apply bar, with the scope's name.
+            indexDiagnostics(asked === scope ? list : list.filter(function (item) { return Boolean(item); })
+                .map(function (item) { return { key: '', message: asked + ': ' + item.message }; }));
             notify('diagnostics');
             // The sentences travel with the refusal as well as onto the rows: the import card is not the page the rows
             // are on. A warning refuses nothing, so the refused count is the errors and the warnings sit beside them.
@@ -558,86 +601,6 @@
         const refreshed = await refreshSnapshot();
         notify('reload');
         return refreshed;
-    }
-
-    // Import ------------------------------------------------------------------------------------------------
-
-    // The preview of a pasted document: what it would store and what the runtime objects to. Nothing is written, which
-    // is why its revision is remembered and the apply that follows must name it.
-    async function previewImport(text) {
-        const result = await ce.api.send('POST', ROUTES.importPreview, { format: 'ini', text: text });
-        if (!result.ok) {
-            pendingImport = null;
-            return { ok: false, status: result.status, code: result.code, message: result.message };
-        }
-        const data = result.data && typeof result.data === 'object' ? result.data : {};
-        const values = {};
-        const profileKeys = [];
-        const stored = data.values && typeof data.values === 'object' ? data.values : {};
-        Object.keys(stored).forEach(function (key) {
-            if (typeof stored[key] !== 'string') return;
-            // "Profile.hots.Video.fps" belongs to a profile, and an apply carries one profile: keeping those out of the
-            // global draft is what stops a profile's value from being written into the settings file's global section.
-            if (folded(key).indexOf('profile.') === 0) {
-                profileKeys.push(key);
-                return;
-            }
-            values[canonical(key)] = stored[key];
-        });
-        pendingImport = {
-            revision: typeof data.revision === 'number' ? data.revision : revision,
-            values: values,
-            diagnostics: Array.isArray(data.diagnostics) ? data.diagnostics : [],
-            profileKeys: profileKeys
-        };
-        return {
-            ok: true,
-            revision: pendingImport.revision,
-            values: values,
-            diagnostics: pendingImport.diagnostics,
-            profileKeys: profileKeys
-        };
-    }
-
-    // Confirming an import travels through the apply the pages already use: the previewed values become the global
-    // draft, the base revision is the one the preview answered, and the answer is the answer every apply gives - a new
-    // revision, a 409 the apply bar turns into a question, or the diagnostics of a refusal.
-    async function applyImport() {
-        if (!pendingImport) return { ok: false, empty: true };
-        const imported = pendingImport;
-        const written = Object.keys(imported.values);
-        if (written.length === 0) return { ok: false, empty: true };
-        const edited = draftOf(GLOBAL_SCOPE);
-        if (typeof imported.revision === 'number') revision = imported.revision;
-        written.forEach(function (key) {
-            edited.set(key, imported.values[key]);
-        });
-        const result = await apply({ scope: GLOBAL_SCOPE });
-        if (result.ok) {
-            pendingImport = null;
-            notify('import');
-            return { ok: true, empty: result.empty === true, count: written.length, revision: result.revision };
-        }
-        // The revision a conflict reports is the base the next attempt needs; keeping it stops a second stale press.
-        if (result.conflict && typeof result.revision === 'number') imported.revision = result.revision;
-        return result;
-    }
-
-    // Dropping the preview takes back the entries the confirmation wrote into the global draft: they are exactly the
-    // preview's values, a refusal or a conflict leaves them there, and the card sends the person here. An entry that no
-    // longer holds the imported text was edited after the import and keeps it; a preview needs an empty draft anyway.
-    function discardImport() {
-        if (!pendingImport) return;
-        const imported = pendingImport;
-        const edited = draftOf(GLOBAL_SCOPE);
-        Object.keys(imported.values).forEach(function (key) {
-            if (edited.get(key) === imported.values[key]) edited.delete(key);
-        });
-        pendingImport = null;
-        // The refusal's sentences and the conflict's question describe the change set the preview held, so they go.
-        conflict = null;
-        diagnostics = new Map();
-        notify('edit');
     }
 
     // Load --------------------------------------------------------------------------------------------------
@@ -734,9 +697,11 @@
         overrides: overrides,
         overridden: overridden,
         canReset: canReset,
-        set: set,
-        reset: reset,
-        resetAll: resetAll,
+        set: function (key, text) { at(scope).set(key, text); },
+        reset: function (key) { at(scope).reset(key); },
+        resetAll: function () { at(scope).resetAll(); },
+        at: at,
+        dirtyScopes: dirtyScopes,
         dirtyKeys: dirtyKeys,
         dirtyCount: dirtyCount,
         anyDirty: anyDirty,
@@ -751,12 +716,24 @@
         reload: reload,
         globalStored: globalStored,
         storedKeys: storedKeys,
-        // The audio routing the runtime resolved for the stored settings (the snapshot's `audio`), for the Audio page's
-        // routing matrix; the draft is layered over it there.
+        // The audio routing the runtime resolved for the stored settings (the snapshot's `audio`), for the Audio page; the
+        // draft is layered over it there (js/audio_routing_model.js).
         audioRoutes: function () { return audioRoutes.slice(); },
-        previewImport: previewImport,
-        applyImport: applyImport,
-        discardImport: discardImport,
         subscribe: subscribe
     };
+    // Reading a settings document into the global draft is js/store_import.js's: it edits and applies through the store.
+    Object.assign(ce.store, ce.storeImport.create({
+        canonical: canonical,
+        globalDraft: function () { return draftOf(GLOBAL_SCOPE); },
+        revision: function (next) {
+            if (typeof next === 'number') revision = next;
+            return revision;
+        },
+        apply: function () { return apply({ scope: GLOBAL_SCOPE }); },
+        clearProblems: function () {
+            conflict = null;
+            diagnostics = new Map();
+        },
+        notify: notify
+    }));
 }(window.ce = window.ce || {}));

@@ -159,7 +159,7 @@
         });
         if (typeof document.revision === 'number') answer.revision = document.revision;
         // The audio routing the loader resolved (webui_settings_api.h, "audio"): kept as plain records, an entry of
-        // the wrong shape dropped, so the routing matrix reads only what it can draw.
+        // the wrong shape dropped, so the Audio page reads only what it can draw.
         (Array.isArray(document.audio) ? document.audio : []).forEach(function (route) {
             if (!route || typeof route.section !== 'string' || typeof route.kind !== 'string') return;
             answer.audio.push({

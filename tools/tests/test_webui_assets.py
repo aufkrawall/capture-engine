@@ -202,7 +202,9 @@ function page(options) {
     const context = vm.createContext(sandbox);
     vm.runInContext(fs.readFileSync(path.join(ASSETS, 'js/store_documents.js'), 'utf8'), context,
                     { filename: 'store_documents.js' });
-    vm.runInContext(fs.readFileSync(path.join(ASSETS, 'js/store.js'), 'utf8'), context, { filename: 'store.js' });
+    ['store_import.js', 'store.js'].forEach(function (name) {
+        vm.runInContext(fs.readFileSync(path.join(ASSETS, 'js', name), 'utf8'), context, { filename: name });
+    });
     context.ce.api = {
         send: function (method, route, body) {
             if (route === 'api/v1/settings/apply') requests.push(body);

@@ -2,14 +2,14 @@
 // Copyright (c) 2026 aufkrawall
 
 // The widgets of a settings row (the web UI plan, section 9.5): segmented control, toggle, select, number with a
-// unit, text, path, hotkey, list, matrix and ladder.
+// unit, text, path, hotkey, list, matrix, ladder and tracks.
 //
 // One row is words plus one control, and the control only ever reports the settings text the runtime stores, so a
 // widget can be swapped by changing the layout and nothing here has to know what the key means. `ce.rows.create`
 // builds the row and returns `update(state)`; the view calls it whenever the draft, the scope or the diagnostics
 // change, and `state.value` is what the control shows.
 //
-// The ten widget names below are the vocabulary of the layout document and of `LayoutWidget` in
+// The widget names below are the vocabulary of the layout document and of `LayoutWidget` in
 // frontend/webui/webui_layout.h. tests/test_webui_settings_layout.cpp requires every name to appear here.
 //
 // Wording rules the widgets enforce rather than describe: a number always shows its unit, an enum always shows its
@@ -20,7 +20,8 @@
 
     const dom = ce.dom;
 
-    const WIDGETS = ['segmented', 'toggle', 'select', 'number', 'text', 'path', 'hotkey', 'list', 'matrix', 'ladder'];
+    const WIDGETS = ['segmented', 'toggle', 'select', 'number', 'text', 'path', 'hotkey', 'list', 'matrix', 'ladder',
+        'tracks'];
 
     const TRUE_WORDS = ['true', '1', 'yes', 'on'];
     // How a stored combination reads in the field.
@@ -496,6 +497,24 @@
         return ce.rowCollections.matrix(row, options);
     }
 
+    // The tracks of one audio source as the buttons every source on the Audio page has (js/track_picker.js). A source whose
+    // list is not written down shows the tracks the runtime gives it.
+    function buildTracks(row, options) {
+        const picker = ce.trackPicker.build('', options.onChange);
+        const section = row.key.slice(0, row.key.lastIndexOf('.'));
+        return {
+            node: picker.node,
+            id: '',
+            set: function (text, state) {
+                const routing = ce.trackPicker.routing();
+                const listed = ce.audioRoutingModel.parseTracks(text);
+                const source = routing.rows.filter(function (item) { return item.section === section; })[0];
+                picker.set(listed.length !== 0 || !source ? listed : source.tracks, routing, state.disabled === true);
+            },
+            focus: picker.focus
+        };
+    }
+
     const BUILDERS = {
         segmented: buildSegmented,
         toggle: buildToggle,
@@ -506,7 +525,8 @@
         hotkey: buildHotkey,
         list: buildList,
         matrix: buildMatrix,
-        ladder: buildLadder
+        ladder: buildLadder,
+        tracks: buildTracks
     };
 
     // Checks what a person typed against the bounds the runtime describes. An empty answer means the value can be

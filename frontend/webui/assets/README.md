@@ -36,13 +36,17 @@ and `src` here is relative.
 - `js/sse_worker.js` - `SharedWorker` entry point: one `EventSource`, fanned out to every page port and
   republished on a `BroadcastChannel`. Inert if it is ever loaded as a page script.
 - `js/home.js` - the Home page: recording hero with its live strip, hooked game, setup health, recent captures.
+  `ce.home.mount(host)` returns `{ destroy }`.
 - `js/thumbnails.js` - the pictures of the Library's and Home's tiles: one request at a time, visible tiles first.
 - `js/quick_launch.js` - the Games page's last card: starts a program once, without a profile.
-  `ce.home.mount(host)` returns `{ destroy }`.
-- `js/store.js` - the editor's state: the layout document, the schema, the snapshot, the draft of one scope, the
+- `js/store.js` - the editor's state: the layout document, the schema, the snapshot, the draft of each scope, the
   deferred live preview, the diagnostics of a refusal and the apply. `ce.store`.
-- `js/rows.js` - the ten row widgets (segmented, toggle, select, number with a unit, text, path, hotkey, list,
-  matrix, ladder) and their wording rules. `ce.rows.create` returns `{ node, update, focus }`.
+- `js/store_import.js` - importing a settings document into that store: the preview, its confirmation, the way back.
+- `js/pending_changes.js` - the unsaved edits of every scope as the one thing the apply bar shows, saves and discards.
+- `js/audio_routing_model.js`, `js/audio_cards.js` - the Audio page's rules (no DOM) and its cards: each game's own
+  audio, what ends up on each track, and further devices. `js/track_picker.js` is the control all of them use.
+- `js/rows.js` - the eleven row widgets (segmented, toggle, select, number with a unit, text, path, hotkey, list,
+  matrix, ladder, tracks) and their wording rules. `ce.rows.create` returns `{ node, update, focus }`.
 - `js/row_binding.js` - one live row: the widget from `js/rows.js` plus the state it shows (the value the scope
   resolves, what it inherits, whether it is unsaved, what the runtime refused, whether `depends_on` applies), so a
   card this file renders and a card a page module builds behave the same. `ce.rowBinding.mount`.

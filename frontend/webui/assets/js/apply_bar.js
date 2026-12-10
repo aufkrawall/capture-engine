@@ -10,7 +10,8 @@
 // the rows they belong to and puts only the ones without a known key here, and a 409 is not an error but a question:
 // the settings moved, so reload them or keep what this page has.
 //
-// The bar reads everything from ce.store and never owns a value of its own.
+// The bar reads everything from ce.store and js/pending_changes.js - the edits of every scope, not only of the one on
+// screen - and never owns a value of its own.
 
 (function (ce) {
     'use strict';
@@ -23,10 +24,10 @@
 
     function describe(line, labels) {
         const known = labels[line.key] || null;
-        const label = known && known.label ? known.label : line.key;
+        const label = known && known.label ? known.label : ce.store.labelFor(line.key);
         const after = describeStored(line.text, known);
         if (line.kind === 'removed') {
-            return ce.store.scope() === 'global'
+            return line.scope === 'global'
                 ? label + ' returns to its default'
                 : label + ' takes the global value again';
         }
@@ -45,15 +46,16 @@
 
     function buildDiff() {
         const labels = state.labels || {};
-        const lines = ce.store.diff();
+        const lines = ce.pendingChanges.lines();
         const body = dom.el('div', { class: 'diff__body' });
         if (lines.length === 0) {
             body.appendChild(dom.el('p', { class: 'empty', text: 'Nothing to apply yet.' }));
         }
         lines.forEach(function (line) {
             const known = labels[line.key];
+            const name = known && known.label ? known.label : ce.store.labelFor(line.key);
             body.appendChild(dom.el('p', { class: 'diff__line' }, [
-                dom.el('span', { class: 'diff__key', text: known && known.label ? known.label : line.key }),
+                dom.el('span', { class: 'diff__key', text: line.scope === 'global' ? name : line.scope + ': ' + name }),
                 dom.el('span', { class: 'diff__text', text: describe(line, labels) })
             ]));
         });
@@ -122,10 +124,8 @@
 
         function render() {
             if (!state) return;
-            const count = ce.store.dirtyCount();
-            summary.textContent = state.saving
-                ? 'Saving...'
-                : (count === 0 ? 'No unsaved changes.' : count + (count === 1 ? ' unsaved change.' : ' unsaved changes.'));
+            const count = ce.pendingChanges.lines().length;
+            summary.textContent = state.saving ? 'Saving...' : ce.pendingChanges.summary();
             const looseMessages = ce.store.looseDiagnostics();
             loose.textContent = looseMessages.join(' ');
             loose.hidden = looseMessages.length === 0;
@@ -146,7 +146,7 @@
             render();
             let result;
             try {
-                result = await ce.store.apply();
+                result = await ce.pendingChanges.apply();
             } finally {
                 // The page may have changed while the engine answered; a destroyed bar has no state to keep.
                 if (state) {
@@ -170,9 +170,7 @@
 
         apply.addEventListener('click', runApply);
         review.addEventListener('click', openPopover);
-        discard.addEventListener('click', function () {
-            ce.store.resetAll();
-        });
+        discard.addEventListener('click', ce.pendingChanges.discard);
         reload.addEventListener('click', function () {
             ce.store.reload();
         });
@@ -180,7 +178,7 @@
         // never a success the page cannot point at.
         async function runKeep() {
             state.note = '';
-            const result = await ce.store.keepMine();
+            const result = await ce.pendingChanges.keepMine();
             if (result && result.ok) {
                 if (typeof spec.onApplied === 'function') spec.onApplied(result);
                 return;
@@ -205,7 +203,7 @@
             const key = typeof event.key === 'string' ? event.key.toLowerCase() : '';
             if (key !== 's' || !(event.ctrlKey || event.metaKey)) return;
             event.preventDefault();
-            if (ce.store.dirtyCount() !== 0) runApply();
+            if (ce.store.dirtyScopes().length !== 0) runApply();
         }
         document.addEventListener('keydown', onKeydown);
         const unsubscribe = ce.store.subscribe(function () {

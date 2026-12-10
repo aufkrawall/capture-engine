@@ -72,37 +72,64 @@ class SettingsPageSteps:
         self.page.evaluate("location.hash = '#home'")
         self.page.wait_for("Boolean(document.querySelector('.hero__title'))", "Home again")
 
-    def test_8i_the_audio_routing_matrix_draws_and_edits_the_routing(self) -> None:
+    def test_8i_every_audio_source_has_its_own_tracks(self) -> None:
+        def texts(selector: str) -> list[str]:
+            return self.page.evaluate(f"[...document.querySelectorAll({json.dumps(selector)})].map(n => n.textContent)")
+
+        def track(owner: str, number: int) -> str:
+            return f"document.querySelector('{owner} .tracks [data-track=\"{number}\"]')"
+
+        microphone = "[data-key=\"Microphone.track\"]"
+        game = "[data-section=\"Profile.Racing Game\"]"
         self.page.evaluate("location.hash = '#audio'")
-        self.page.wait_for("Boolean(document.querySelector('.routing__table tbody tr'))", "the routing matrix")
-        self.page.screenshot("8i_routing")
-        rows = self.page.evaluate(
-            "[...document.querySelectorAll('.routing__table tbody .routing__name')].map(n => n.textContent)")
-        self.assertEqual(rows, ["System audio", "Microphone", "Racing Game (game audio)"])
-        heads = self.page.evaluate("[...document.querySelectorAll('.routing__table thead th')].map(n => n.textContent)")
-        self.assertEqual(heads, ["Source", "Track 1", "Track 2", "New track 3"])
-        warning = self.page.evaluate("document.querySelector('.routing__warning')?.textContent || ''")
-        self.assertIn("Track 1", warning)
-        self.assertIn("Racing Game", warning)
-        # The game's own audio is edited in its profile, so its cells are read-only here; a device's are not.
-        self.assertTrue(self.page.evaluate(
-            "document.querySelector('input[data-section=\"Profile.Racing Game\"][data-track=\"1\"]').disabled"))
-        self.assertTrue(self.page.evaluate(
-            "document.querySelector('input[data-section=\"SystemAudio\"][data-track=\"1\"]').disabled"),
-            "the last track of a source is never taken away")
-        self.page.evaluate("document.querySelector('input[data-section=\"Microphone\"][data-track=\"3\"]').click()")
-        self.page.wait_for("ce.store.value('Microphone.track') === '2,3'", "the tick became the draft")
-        self.page.wait_for("[...document.querySelectorAll('.routing__table thead th')].some("
-                           "n => n.textContent === 'Track 3')", "the new track as a column")
+        self.page.wait_for("Boolean(document.querySelector('.audio-tracks__row'))", "the track overview")
+        self.page.screenshot("8i_audio")
+        self.assertEqual(texts(".settings__content .card__title")[:5] or texts(".card__title")[:5],
+                         ["System audio", "Microphone", "Application audio", "What ends up on each track",
+                          "More devices"])
+        # Every source offers the same tracks: the ones in use, and one more.
+        self.assertEqual(texts(f"{microphone} .tracks__option"), ["Track 1", "Track 2", "+ Track 3"])
+        self.assertEqual(texts(f"{game} .tracks__option"), ["Track 1", "Track 2", "+ Track 3"])
+        self.assertEqual(texts(".audio-tracks__row .audio-tracks__source"), ["System audio", "Racing Game"])
+        self.assertIn("Racing Game would be heard twice", "".join(texts(".audio-tracks__warning")))
+        # The last track of a source does not let go.
+        self.page.evaluate(track(game, 1) + ".click()")
+        self.assertEqual(self.page.evaluate("ce.store.dirtyScopes()"), [])
+
+        # A game's own audio is moved to a new track from the global page; the edit is its profile's, and the bar says so.
+        self.page.evaluate(track(game, 3) + ".click()")
+        self.page.evaluate(track(game, 1) + ".click()")
+        self.assertEqual(self.page.evaluate("ce.store.at('Racing Game').value('audio_track')"), "3")
+        self.page.wait_for("document.querySelectorAll('.audio-tracks__warning').length === 0", "nothing is heard twice")
+        self.page.wait_for("document.querySelector('.applybar').textContent.includes('1 unsaved change in Racing Game.')",
+                           "the bar names the profile that holds the edit")
+        self.page.evaluate(track(microphone, 3) + ".click()")
+        self.page.wait_for("ce.store.value('Microphone.track') === '2,3'", "the press became the draft")
+        self.assertEqual(texts(f"{microphone} .tracks__option"), ["Track 1", "Track 2", "Track 3", "+ Track 4"])
+
         self._press("Add output device")
-        self.page.wait_for("[...document.querySelectorAll('.routing__member-title')].some("
-                           "n => n.textContent === 'Output device 1')", "the added device and its own rows")
+        self.page.wait_for("document.querySelector('.audio-devices__title')?.textContent === 'Output device 1'",
+                           "the added device and its own rows")
         self.assertEqual(self.page.evaluate("ce.store.value('SystemAudio.1.track')"), "11")
         self.assertEqual(self.page.evaluate("ce.store.value('SystemAudio.enabled')"), "true",
                          "the first extra output writes the main output's switch so it keeps recording")
-        self.assertEqual(self.page.evaluate("window.__ceErrors"), [], "no script error in the matrix")
-        self.page.evaluate("ce.store.resetAll()")
-        self.page.wait_for("ce.store.dirtyCount() === 0", "the draft discarded")
+        self.page.screenshot("8i_audio_edited")
+
+        # The game's own page of the same tab: its audio alone, and no adding or removing of devices.
+        self.page.evaluate("ce.store.setScope('Racing Game')")
+        self.page.wait_for(f"{track(game, 3)}?.getAttribute('aria-pressed') === 'true'", "the same edit in its own scope")
+        self.assertFalse(self.page.evaluate(
+            "[...document.querySelectorAll('button')].some(b => b.textContent === 'Add output device' && b.offsetParent)"))
+        self.page.evaluate("ce.store.setScope('global')")
+
+        # One press applies every scope that holds an edit, the one on screen first.
+        self.page.evaluate("ce.store.resetAll(); ce.store.set('Microphone.track', '3')")
+        self.page.wait_for("document.querySelector('.applybar').textContent.includes("
+                           "'2 unsaved changes, 1 of them in Racing Game.')", "both scopes counted")
+        self._press("Apply changes")
+        self.page.wait_for("ce.store.dirtyScopes().length === 0", "both scopes applied")
+        self.assertEqual(self.send("change").split(" ", 2)[2], "Racing Game 1 audio_track=3")
+        self.assertEqual(self.page.evaluate("window.__ceErrors"), [], "no script error on the Audio page")
 
     def test_8j_the_games_page_finds_recent_and_running_games(self) -> None:
         self.page.evaluate("location.hash = '#games'")

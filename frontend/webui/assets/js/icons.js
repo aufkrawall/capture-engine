@@ -35,6 +35,10 @@
             { tag: 'path', d: 'M10.4 6.2a2.7 2.7 0 0 1 0 3.6' },
             { tag: 'path', d: 'M12.3 4.7a5 5 0 0 1 0 6.6' }
         ],
+        microphone: [
+            { tag: 'rect', x: 5.9, y: 2.2, width: 4.2, height: 7.2, rx: 2.1 },
+            { tag: 'path', d: 'M3.6 7.6a4.4 4.4 0 0 0 8.8 0M8 12v1.8' }
+        ],
         overlay: [
             { tag: 'rect', x: 2.2, y: 2.7, width: 8.6, height: 6.4, rx: 1.4 },
             { tag: 'path', d: 'M5.6 12.4h5.4a1.4 1.4 0 0 0 1.4-1.4V6.5' }

@@ -1220,27 +1220,6 @@
           "label": "Sources and tracks",
           "cards": [
             {
-              "id": "audio-routing",
-              "title": "Tracks and mixing",
-              "source": "audio_routing",
-              "rows": [
-                {
-                  "key": "SystemAudio.track",
-                  "tier": "basic",
-                  "widget": "list",
-                  "label": "System audio tracks",
-                  "help": "The tracks the default output device is recorded on. Sources that share a track are mixed."
-                },
-                {
-                  "key": "Microphone.track",
-                  "tier": "basic",
-                  "widget": "list",
-                  "label": "Microphone tracks",
-                  "help": "The tracks the microphone is recorded on, mixed with any other source on the same track."
-                }
-              ]
-            },
-            {
               "id": "system-audio",
               "title": "System audio",
               "rows": [
@@ -1249,7 +1228,14 @@
                   "tier": "basic",
                   "widget": "toggle",
                   "label": "Record system audio",
-                  "help": "Records what the default Windows output device plays."
+                  "help": "Everything Windows plays: games, music, voice chat and notifications."
+                },
+                {
+                  "key": "SystemAudio.track",
+                  "tier": "basic",
+                  "widget": "tracks",
+                  "label": "System audio tracks",
+                  "help": "Sources on the same track are mixed together."
                 },
                 {
                   "key": "SystemAudio.device",
@@ -1280,6 +1266,13 @@
                   "help": "Off by default, so a new installation never records a microphone by surprise."
                 },
                 {
+                  "key": "Microphone.track",
+                  "tier": "basic",
+                  "widget": "tracks",
+                  "label": "Microphone tracks",
+                  "help": "A track of its own keeps your voice separate, so you can change its volume later."
+                },
+                {
                   "key": "Microphone.device",
                   "tier": "basic",
                   "widget": "text",
@@ -1295,6 +1288,24 @@
                   "unit": "ms"
                 }
               ]
+            },
+            {
+              "id": "application-audio",
+              "title": "Application audio",
+              "source": "audio_apps",
+              "rows": []
+            },
+            {
+              "id": "audio-tracks",
+              "title": "What ends up on each track",
+              "source": "audio_tracks",
+              "rows": []
+            },
+            {
+              "id": "audio-devices",
+              "title": "More devices",
+              "source": "audio_devices",
+              "rows": []
             }
           ]
         },
