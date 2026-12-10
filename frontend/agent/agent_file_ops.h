@@ -117,6 +117,11 @@ private:
 
     AgentFileOpsOptions options_;
     std::vector<AgentHandle> leases_;  // oldest first
+    // The folder a page walk is in, as its first page read it. A page is fifteen names, so reading the folder again for
+    // each would cost a share one whole enumeration per fifteen files, and a file that appeared in between would shift
+    // the names the cursor counts.
+    struct FolderWalk;
+    std::unique_ptr<FolderWalk> walk_;
     // The apartment the folder dialog needs on the thread that runs it. RPC_E_CHANGED_MODE is not a failure: a thread
     // that is already multi-threaded can still show a modal dialog of its own.
     bool com_initialized_ = false;

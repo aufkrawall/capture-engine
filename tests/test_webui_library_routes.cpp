@@ -154,6 +154,22 @@ TEST_F(LibraryFixture, TheListingCarriesTheWriteTimeTheAgentListed) {
     EXPECT_EQ(IntOf(items->items[1], "capturedMs"), kRecordingMs);
 }
 
+TEST_F(LibraryFixture, TheListingMarksTheFilesOnANetworkDrive) {
+    // The settings name a drive letter; the agent's canonical answer is the share behind it. The path stays the
+    // settings' own spelling, which is what the other routes admit.
+    Script("Videos", {{Record(kRecording, 10)}});
+    Script("Pictures", {{Record(kScreenshot, 10)}});
+    agent.canonical_folders[Folder("Videos")] = "\\\\nas\\media\\Videos";
+    const JsonValue body = ParseBody(Get(kListRoute));
+    const JsonValue* items = body.Member("items");
+    ASSERT_NE(items, nullptr);
+    ASSERT_EQ(items->items.size(), 2u);
+    ASSERT_NE(items->items[0].Member("network"), nullptr);
+    EXPECT_TRUE(items->items[0].Member("network")->boolean);
+    EXPECT_EQ(TextOf(items->items[0], "path").rfind(Folder("Videos"), 0), 0u);
+    EXPECT_EQ(items->items[1].Member("network"), nullptr) << "a local file says nothing about the network";
+}
+
 TEST_F(LibraryFixture, TheListingSendsATimeOnlyWhenTheNameCarriesOne) {
     // A file renamed by hand carries no seed, so the page is told nothing rather than a time derived from an order this
     // listing does not have.

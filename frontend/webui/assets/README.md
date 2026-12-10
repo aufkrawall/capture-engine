@@ -36,6 +36,7 @@ and `src` here is relative.
 - `js/sse_worker.js` - `SharedWorker` entry point: one `EventSource`, fanned out to every page port and
   republished on a `BroadcastChannel`. Inert if it is ever loaded as a page script.
 - `js/home.js` - the Home page: recording hero with its live strip, hooked game, setup health, recent captures.
+- `js/thumbnails.js` - the pictures of the Library's and Home's tiles: one request at a time, visible tiles first.
 - `js/quick_launch.js` - the Games page's last card: starts a program once, without a profile.
   `ce.home.mount(host)` returns `{ destroy }`.
 - `js/store.js` - the editor's state: the layout document, the schema, the snapshot, the draft of one scope, the

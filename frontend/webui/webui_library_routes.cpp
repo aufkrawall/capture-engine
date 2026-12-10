@@ -126,16 +126,17 @@ struct Item {
     bool hdr = false;  // the HDR AVIF of a capture, which is never the tile's own picture when a PNG is there
     std::string stem;  // the name without its extension: one capture publishes its two variants under one seed
     bool has_pair = false;
+    bool network = false;  // the folder lies on a network drive
     std::string pair_name;
     std::string pair_path;
     uint64_t pair_size = 0;
     bool consumed = false;  // the HDR variant of a pair an SDR PNG already carries
 };
 
-// One page of the agent's folder listing, read and validated: the entries, the folder's canonical name, and where the
-// next page starts.
+// One page of the agent's folder listing, read and validated: the entries, whether the folder is on the network, and
+// where the next page starts.
 bool AskPage(agent::AgentLink& link, uint32_t request_id, const std::string& folder, int64_t cursor,
-             std::vector<agent::AgentListEntry>& entries, bool& more, int64_t& next, HttpResponse& out) {
+             std::vector<agent::AgentListEntry>& entries, bool& network, bool& more, int64_t& next, HttpResponse& out) {
     agent::AgentFrame request = agent::MakeAgentRequest(agent::AgentOp::ListFolder, request_id);
     request.fields.push_back(cursor);
     request.fields.push_back(kFolderPageEntries);
@@ -163,6 +164,8 @@ bool AskPage(agent::AgentLink& link, uint32_t request_id, const std::string& fol
         WriteFailure(out, 502, kLibraryUnreadableCode, "The agent answered a frame this build cannot read.");
         return false;
     }
+    // The agent answers the folder's canonical name, in which a mapped drive letter is already its share.
+    network = reply.strings[0].rfind("\\\\", 0) == 0;
     entries.clear();
     for (size_t index = 1; index < reply.strings.size(); ++index) {
         agent::AgentListEntry entry;
@@ -216,6 +219,10 @@ void WriteItem(JsonWriter& writer, const Item& item) {
     if (item.modified > 0) {
         writer.Key("modifiedMs");
         writer.Integer(item.modified);
+    }
+    if (item.network) {
+        writer.Key("network");
+        writer.Bool(true);
     }
     if (item.has_pair) {
         writer.Key("pair");
@@ -368,10 +375,11 @@ void WebUiLibraryRoutes::HandleList(HttpResponse& out) {
         const std::string leaf = LeafOf(plan.folder);
         int64_t cursor = 0;
         bool more = false;
+        bool network = false;
         for (int page = 0; page < kMaxFolderPages; ++page) {
             std::vector<agent::AgentListEntry> entries;
             int64_t next = 0;
-            if (!AskPage(*link, NextRequestId(), plan.folder, cursor, entries, more, next, out))
+            if (!AskPage(*link, NextRequestId(), plan.folder, cursor, entries, network, more, next, out))
                 return;
             for (const agent::AgentListEntry& entry : entries) {
                 // A folder entry, a name longer than the wire can carry or a name this build cannot hand back are all
@@ -391,6 +399,7 @@ void WebUiLibraryRoutes::HandleList(HttpResponse& out) {
                     picture.stem = StemOf(entry.name);
                     picture.has_capture = ParseCaptureTime(entry.name, picture.captured);
                     picture.modified = entry.modified_unix_ms;
+                    picture.network = network;
                     pictures.push_back(std::move(picture));
                     continue;
                 }
@@ -407,6 +416,7 @@ void WebUiLibraryRoutes::HandleList(HttpResponse& out) {
                 item.size = entry.size;
                 item.has_capture = ParseCaptureTime(entry.name, item.captured);
                 item.modified = entry.modified_unix_ms;
+                item.network = network;
                 items.push_back(std::move(item));
             }
             if (!more)

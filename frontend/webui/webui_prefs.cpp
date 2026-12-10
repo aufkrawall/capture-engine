@@ -61,17 +61,19 @@ bool MergeUiPreferences(std::string_view json, UiPreferences& out, bool& valid) 
                                                           "enhancements", "library", "benchmarks", "settings"},
                                        out.last_page, valid);
     const bool detail_ok = ReadEnumField(root, "settingsDetail", {"basic", "advanced"}, out.settings_detail, valid);
+    const bool thumbnails_ok = ReadEnumField(root, "thumbnails", {"all", "local", "off"}, out.thumbnails, valid);
     (void)theme_ok;
     (void)sidebar_ok;
     (void)page_ok;
     (void)detail_ok;
+    (void)thumbnails_ok;
     if (!IsKnownPageId(out.last_page))
         out.last_page = "home";
     return true;
 }
 
 std::string SerializeUiPreferences(const UiPreferences& prefs) {
-    JsonWriter writer(128);
+    JsonWriter writer(160);
     writer.BeginObject();
     writer.Key("theme");
     writer.String(prefs.theme);
@@ -81,10 +83,12 @@ std::string SerializeUiPreferences(const UiPreferences& prefs) {
     writer.String(prefs.last_page);
     writer.Key("settingsDetail");
     writer.String(prefs.settings_detail);
+    writer.Key("thumbnails");
+    writer.String(prefs.thumbnails);
     writer.EndObject();
     return writer.complete() ? writer.str()
                              : std::string("{\"theme\":\"system\",\"sidebar\":\"auto\",\"lastPage\":\"home\","
-                                           "\"settingsDetail\":\"basic\"}");
+                                           "\"settingsDetail\":\"basic\",\"thumbnails\":\"all\"}");
 }
 
 }  // namespace ce::frontend::webui

@@ -106,6 +106,25 @@ TEST_F(WebUiPreferencesFile, TheSettingsDetailIsStoredAndAnUnknownOneFallsBackTo
     EXPECT_EQ(edited.settings_detail, "basic");
 }
 
+TEST_F(WebUiPreferencesFile, TheThumbnailChoiceIsStoredAndAnUnknownOneShowsAll) {
+    using ce::frontend::webui::MergeUiPreferences;
+    using ce::frontend::webui::ParseUiPreferences;
+    UiPreferences prefs;
+    EXPECT_EQ(prefs.thumbnails, "all");
+    bool valid = false;
+    ASSERT_TRUE(MergeUiPreferences(R"({"thumbnails":"local"})", prefs, valid));
+    EXPECT_TRUE(valid);
+    auto store = MakeFilePreferencesStore(Directory(), Sink());
+    ASSERT_TRUE(store->Save(prefs));
+    UiPreferences read_back;
+    ASSERT_TRUE(store->Load(read_back));
+    EXPECT_EQ(read_back.thumbnails, "local");
+    UiPreferences edited;
+    EXPECT_TRUE(ParseUiPreferences(R"({"thumbnails":"network"})", edited, valid));
+    EXPECT_FALSE(valid);
+    EXPECT_EQ(edited.thumbnails, "all");
+}
+
 // A folder the store cannot write to (here: a file where the folder should be) fails every save the same way: one
 // line names the step and the Win32 error, and the repeats are not logged one by one.
 TEST_F(WebUiPreferencesFile, AFailingSaveIsLoggedOnceWithItsStepAndError) {

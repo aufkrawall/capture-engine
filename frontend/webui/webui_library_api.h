@@ -30,7 +30,8 @@
 //      for a name that does not carry one (a file renamed by hand, a file copied in from elsewhere). It is a fact of
 //      the name and not of the file. `modifiedMs` is the file's last write time out of the agent's own listing
 //      (FindFirstFileW, so no file is opened to learn it), absent when the file system named none; the page dates a
-//      name without a capture time by it. `pair` is the HDR variant of the same capture:
+//      name without a capture time by it. `network` is true for a file on a network drive and absent otherwise: the page
+//      can leave those without a picture. `pair` is the HDR variant of the same capture:
 //      `screenshot_encoding.cpp`'s combined policy publishes the HDR AVIF and the SDR PNG under one shared name seed,
 //      so the two files differ only by extension. The item's own name is the SDR PNG when both exist - it is the one
 //      every machine can picture - and the HDR AVIF is `pair`. A capture that published only the AVIF (the "preserve

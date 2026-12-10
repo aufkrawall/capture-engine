@@ -311,6 +311,29 @@ TEST_F(AgentFileOpsTest, ListFolderPagesTheEntriesInAStableOrder) {
     EXPECT_EQ(second.strings[0].find('|'), std::string::npos);
 }
 
+TEST_F(AgentFileOpsTest, AFileThatAppearsDuringAWalkDoesNotShiftItsPages) {
+    std::error_code ignored;
+    std::filesystem::remove(out_ / "note.txt", ignored);
+    std::filesystem::remove_all(out_ / "sub", ignored);
+    for (const char* name : {"b.txt", "c.txt", "d.txt"})
+        ASSERT_TRUE(WriteBytes(out_ / name, "abc"));
+    const auto ops = MakeOps();
+    const AgentFrame first = ops->ListFolder(Request(AgentOp::ListFolder, {0, 2}, {Wire(out_)}));
+    ExpectOk(first);
+    ASSERT_EQ(first.fields[2], 1);
+    // A name that sorts first: a second reading of the folder would put "c.txt" on both pages.
+    ASSERT_TRUE(WriteBytes(out_ / "a.txt", "abc"));
+    const AgentFrame second = ops->ListFolder(Request(AgentOp::ListFolder, {first.fields[0], 2}, {Wire(out_)}));
+    ExpectOk(second);
+    ASSERT_EQ(second.strings.size(), 2u);
+    ExpectEntry(second.strings[1], "d.txt", 3, true);
+    // The next walk reads the folder again.
+    const AgentFrame again = ops->ListFolder(Request(AgentOp::ListFolder, {0, 8}, {Wire(out_)}));
+    ExpectOk(again);
+    ASSERT_EQ(again.strings.size(), 5u);
+    ExpectEntry(again.strings[1], "a.txt", 3, true);
+}
+
 TEST_F(AgentFileOpsTest, ListFolderCarriesEachEntrysOwnWriteTime) {
     std::error_code ignored;
     std::filesystem::remove(out_ / "note.txt", ignored);

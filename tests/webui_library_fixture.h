@@ -160,6 +160,8 @@ public:
     std::vector<AgentFrame> requests;
     // Folder path -> its pages, each page a list of records.
     std::map<std::string, std::vector<std::vector<std::string>>> pages;
+    // Folder path -> the canonical name the agent answers for it, when the two differ (a mapped drive letter).
+    std::map<std::string, std::string> canonical_folders;
     AgentStatus list_status = AgentStatus::Ok;
     std::string list_sentence = "Your media folder could not be read (Win32 5).";
     // The probe's own answer, in the op's six fields and its two strings plus one record per audio track.
@@ -218,7 +220,8 @@ private:
         const bool more = page + 1 < found->second.size();
         reply.fields = {more ? static_cast<int64_t>(page + 1) : 0, static_cast<int64_t>(found->second[page].size()),
                         more ? 1 : 0};
-        reply.strings.push_back(folder);
+        const auto canonical = canonical_folders.find(folder);
+        reply.strings.push_back(canonical == canonical_folders.end() ? folder : canonical->second);
         for (const std::string& record : found->second[page])
             reply.strings.push_back(record);
         return reply;

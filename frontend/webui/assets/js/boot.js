@@ -56,8 +56,11 @@
     const THEME_LABELS = { system: 'System', dark: 'Dark', light: 'Light' };
     const SIDEBAR_ORDER = ['auto', 'rail', 'full'];
     const SIDEBAR_LABELS = { auto: 'Auto', rail: 'Icon rail', full: 'Expanded' };
-    const DEFAULT_PREFS = { theme: 'system', sidebar: 'auto', lastPage: 'home', settingsDetail: 'basic' };
+    const DEFAULT_PREFS = { theme: 'system', sidebar: 'auto', lastPage: 'home', settingsDetail: 'basic',
+        thumbnails: 'all' };
     const DETAIL_LEVELS = ['basic', 'advanced'];
+    const THUMBNAIL_ORDER = ['all', 'local', 'off'];
+    const THUMBNAIL_LABELS = { all: 'All', local: 'This PC only', off: 'Off' };
     const CONNECTION_TEXT = { live: 'Live', connecting: 'Connecting', reconnecting: 'Reconnecting' };
     const CONNECTION_TONE = {
         live: 'dot--green',
@@ -300,6 +303,12 @@
         savePrefs({ sidebar: next });
     }
 
+    function pickThumbnails(next) {
+        prefs.thumbnails = next;
+        ce.thumbnails.setMode(next);
+        savePrefs({ thumbnails: next });
+    }
+
     function cycleTheme() {
         const next = THEME_ORDER[(THEME_ORDER.indexOf(prefs.theme) + 1) % THEME_ORDER.length];
         pickTheme(next);
@@ -345,7 +354,10 @@
             segmentedField('Theme', 'System follows the Windows setting.', THEME_ORDER, THEME_LABELS, prefs.theme,
                 pickTheme),
             segmentedField('Sidebar', 'Auto follows the width of the window.', SIDEBAR_ORDER, SIDEBAR_LABELS,
-                prefs.sidebar, pickSidebar)
+                prefs.sidebar, pickSidebar),
+            segmentedField('Thumbnails', 'The pictures of your captures on Home and in the Library. "This PC only" ' +
+                'leaves out files on network drives, where making them can take long.', THUMBNAIL_ORDER,
+            THUMBNAIL_LABELS, prefs.thumbnails, pickThumbnails)
         ]);
     }
 
@@ -488,6 +500,17 @@
                 run: cycleSidebar
             },
             {
+                id: 'action:thumbnails',
+                label: 'Change which captures have thumbnails',
+                hint: 'Now: ' + THUMBNAIL_LABELS[prefs.thumbnails],
+                icon: 'library',
+                group: 'Actions',
+                run: function () {
+                    navigate('settings');
+                    if (mounted && typeof mounted.showTab === 'function') mounted.showTab('appearance');
+                }
+            },
+            {
                 id: 'action:settings-file',
                 label: 'Open the settings file',
                 hint: 'Every setting, as a file',
@@ -582,7 +605,8 @@
                 sidebar: SIDEBAR_LABELS[data.sidebar] ? data.sidebar : DEFAULT_PREFS.sidebar,
                 lastPage: findPage(data.lastPage) ? data.lastPage : DEFAULT_PREFS.lastPage,
                 settingsDetail: DETAIL_LEVELS.indexOf(data.settingsDetail) >= 0
-                    ? data.settingsDetail : DEFAULT_PREFS.settingsDetail
+                    ? data.settingsDetail : DEFAULT_PREFS.settingsDetail,
+                thumbnails: THUMBNAIL_LABELS[data.thumbnails] ? data.thumbnails : DEFAULT_PREFS.thumbnails
             };
         });
     }
@@ -711,6 +735,7 @@
             prefs = loaded;
             applyTheme(prefs.theme);
             applySidebar(prefs.sidebar);
+            ce.thumbnails.setMode(prefs.thumbnails);
             buildNav();
             buildSideControls();
         });

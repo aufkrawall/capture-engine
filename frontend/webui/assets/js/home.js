@@ -64,14 +64,6 @@
         return cut <= 0 ? name : name.slice(0, cut);
     }
 
-    function recentThumbUrl(item) {
-        const path = item && typeof item.path === 'string' ? item.path : '';
-        const version = item && typeof item.capturedMs === 'number' && Number.isFinite(item.capturedMs)
-            ? item.capturedMs : null;
-        return 'api/v1/library/thumbnail?path=' + encodeURIComponent(path) + '&width=320&height=180&mtime=' +
-            (version === null ? 0 : version) + (version === null ? '' : '&v=' + version);
-    }
-
     // "Today 14:02", "Yesterday 21:40", or the date for anything older: the moment a capture was taken, local time.
     function when(ms) {
         if (!Number.isFinite(ms) || ms <= 0) return fmt.DASH;
@@ -458,17 +450,9 @@
             const thumb = dom.el('span', { class: 'recent__thumb' }, [
                 ce.icons.create(item.kind === 'screenshots' ? 'library' : 'recording')
             ]);
-            if (typeof item.path === 'string' && item.path !== '') {
-                const img = dom.el('img', {
-                    class: 'recent__image',
-                    attrs: { alt: '', src: recentThumbUrl(item), loading: 'lazy', decoding: 'async' }
-                });
-                img.addEventListener('error', function () {
-                    img.remove();
-                });
-                thumb.appendChild(img);
-            }
-            thumb.appendChild(dom.el('span', { class: 'recent__kind', text: kind }));
+            const badge = dom.el('span', { class: 'recent__kind', text: kind });
+            thumb.appendChild(badge);
+            ce.thumbnails.attach(thumb, item, 'recent__image', badge);
             const facts = [when(item.capturedMs), fmt.bytes(item.size)].filter(function (part) {
                 return part !== fmt.DASH;
             }).join(' · ');

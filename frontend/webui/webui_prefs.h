@@ -6,7 +6,7 @@
 //
 // The origin changes every launch (ephemeral port plus a per-launch path prefix), so localStorage would be
 // a different bucket each time: the preferences live in a file next to the cache instead, owned by the
-// server and read/written through the prefs route. Only four values are stored, and each has a closed set
+// server and read/written through the prefs route. Only five values are stored, and each has a closed set
 // of accepted spellings - a file a user edited by hand must not be able to make the UI unusable.
 
 #include <cstddef>
@@ -22,6 +22,8 @@ struct UiPreferences {
     std::string last_page = "home";  // a page id from the navigation
     // basic|advanced: whether the settings pages show their advanced rows (the top bar's "Advanced" switch).
     std::string settings_detail = "basic";
+    // all|local|off: which captures get a picture in the Library and on Home; `local` leaves out network drives.
+    std::string thumbnails = "all";
 };
 
 // Reads a prefs document. Unknown fields are ignored, an unsupported value falls back to the default and

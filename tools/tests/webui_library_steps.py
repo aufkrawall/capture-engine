@@ -82,6 +82,74 @@ class LibraryPageSteps:
         self.library_click("Close")
         self.page.wait_for("document.querySelector('.library__dialog')?.open === false", "the closed lightbox")
 
+    def test_8f2_thumbnails_come_one_at_a_time_and_only_when_wanted(self) -> None:
+        # Three tiles on screen and one far below it. The pictures' requests are recorded instead of sent, so the order
+        # and the number in flight are the page's own and not the fixture's speed.
+        self.page.evaluate("""(() => {
+            ce.thumbnails.setMode('off');  // the fixture's own files stay out of it
+            location.hash = '#library';
+            const real = ce.dom.el;
+            window.__thumbs = { asked: [], restore: () => { ce.dom.el = real; } };
+            ce.dom.el = (tag, options, children) => {
+                const node = real(tag, options, children);
+                if (tag === 'img') Object.defineProperty(node, 'src', { set: url => window.__thumbs.asked.push({
+                    path: new URL(url, location.href).searchParams.get('path'), node }) });
+                return node;
+            };
+        })()""")
+        self.page.wait_for("document.querySelectorAll('.library__tile').length === 3", "the three files")
+        self.page.evaluate("""(() => {
+            const page = document.querySelector('.page');
+            page.replaceChildren();
+            window.__thumbs.tiles = ['one', 'two', 'share', 'below'].map(name => {
+                const tile = document.createElement('div');
+                tile.style.cssText = 'height:60px;margin-top:' + (name === 'below' ? 4000 : 0) + 'px';
+                page.append(tile);
+                return { tile, item: { path: name, modifiedMs: 5, network: name === 'share' } };
+            });
+            window.__thumbs.attach = mode => { ce.thumbnails.setMode(mode);
+                window.__thumbs.tiles.slice().reverse().forEach(t => ce.thumbnails.attach(t.tile, t.item, 'x')); };
+        })()""")
+        asked = "JSON.stringify(window.__thumbs.asked.map(a => a.path))"
+        settled = "new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done))))"
+        answer = "window.__thumbs.asked.at(-1).node.dispatchEvent(new Event({}))"
+        try:
+            self.page.evaluate("window.__thumbs.attach('off')")
+            self.page.evaluate(settled)
+            self.assertEqual(self.page.evaluate(asked), "[]", "thumbnails are off")
+            self.page.evaluate("ce.thumbnails.hold(true); window.__thumbs.attach('local')")
+            self.page.evaluate(settled)
+            self.assertEqual(self.page.evaluate(asked), "[]", "an open file has the agent to itself")
+            self.page.evaluate("ce.thumbnails.hold(false)")
+            self.page.wait_for(f"{asked} === '[\"one\"]'", "the first tile's picture, and only that one")
+            self.page.evaluate(answer.format("'load'"))
+            self.assertEqual(self.page.evaluate(asked), '["one","two"]', "the next one follows the first's answer")
+            self.assertTrue(self.page.evaluate("window.__thumbs.tiles[0].tile.querySelector('img') !== null"))
+            self.page.evaluate(answer.format("'error'"))
+            self.assertEqual(self.page.evaluate(asked), '["one","two"]',
+                             "neither the network drive's file nor the tile below the window is asked for")
+            self.page.evaluate("window.__thumbs.tiles[3].tile.scrollIntoView()")
+            self.page.wait_for(f"{asked} === '[\"one\",\"two\",\"below\"]'", "the tile that scrolled into view")
+            self.page.evaluate(answer.format("'load'"))
+        finally:
+            self.page.evaluate("window.__thumbs.restore(); ce.thumbnails.setMode('all'); ce.thumbnails.hold(false)")
+            self.page.evaluate("location.hash = '#home'")
+            self.page.wait_for("Boolean(document.querySelector('.hero__title'))", "Home again")
+
+    def test_8f3_the_thumbnail_choice_is_in_the_settings(self) -> None:
+        self.page.evaluate("ce.palette.open(); (() => { const i = document.querySelector('.palette__input');"
+                           " i.value = 'thumbnail'; i.dispatchEvent(new Event('input')); })()")
+        self.page.evaluate("document.querySelector('.palette__item').click()")
+        option = "document.querySelector('[aria-label=\"Thumbnails\"] [role=\"radio\"]:nth-child({})')"
+        self.page.wait_for(f"Boolean({option.format(2)})", "the thumbnail choice")
+        self.page.screenshot("8f3_appearance")
+        self.page.evaluate(f"{option.format(2)}.click()")
+        self.page.wait_for("ce.api.prefs().then(r => r.data.thumbnails === 'local')", "the stored choice")
+        self.page.evaluate(f"{option.format(1)}.click()")
+        self.page.wait_for("ce.api.prefs().then(r => r.data.thumbnails === 'all')", "the choice put back")
+        self.page.evaluate("location.hash = '#home'")
+        self.page.wait_for("Boolean(document.querySelector('.hero__title'))", "Home again")
+
     def test_8g_the_library_page_lists_and_acts_on_the_media(self) -> None:
         # The fixture writes one recording, one replay and one screenshot pair into three folders of its own, and its
         # agent answers the listing, the open, the probe and the three actions - so the whole page is reachable here

@@ -46,10 +46,9 @@
         reveal: 'api/v1/library/reveal',
         open: 'api/v1/library/open'
     });
-    // The two serve paths the lightbox plays through (webui_media_api.h) and the picture route a tile asks for.
+    // The two serve paths the lightbox plays through (webui_media_api.h); a tile's picture is js/thumbnails.js's.
     const MEDIA_ROUTE = 'api/v1/library/media?path=';
     const SEGMENT_ROUTE = 'api/v1/library/segment?path=';
-    const THUMBNAIL_ROUTE = 'api/v1/library/thumbnail?path=';
 
     const FILTERS = Object.freeze([
         { id: 'all', label: 'All' },
@@ -58,9 +57,6 @@
         { id: 'screenshots', label: 'Screenshots' }
     ]);
     const KIND_WORDS = Object.freeze({ recordings: 'Recording', replays: 'Replay', screenshots: 'Screenshot' });
-    // The tile's picture box: one of the four widths the agent clamps to, and the box a 16:9 frame fits.
-    const THUMB_WIDTH = 320;
-    const THUMB_HEIGHT = 180;
     // The audio switcher: the mix every track is summed into, one entry per track the probe reported, and one for the
     // audio the file already holds - the three values the segment route takes for them (webui_media_api.h). The last one
     // is what an opened recording plays until somebody chooses otherwise, so the switcher has to be able to show it. A
@@ -132,14 +128,6 @@
 
     function isPicture(item) {
         return pick(item, 'kind') === 'screenshots';
-    }
-
-    function thumbnailUrl(item) {
-        // The file's own write time when the listing has it, so the agent's freshness check agrees with the file.
-        const written = number(item, 'modifiedMs');
-        const version = written !== null ? written : number(item, 'capturedMs');
-        return THUMBNAIL_ROUTE + encodeURIComponent(pick(item, 'path')) + '&width=' + THUMB_WIDTH + '&height=' +
-            THUMB_HEIGHT + '&mtime=' + (version === null ? 0 : version) + (version === null ? '' : '&v=' + version);
     }
 
     function imageUrl(path) {
@@ -249,15 +237,7 @@
         const thumb = dom.el('span', { class: 'library__thumb' }, [
             ce.icons.create(isPicture(item) ? 'library' : 'recording')
         ]);
-        const picture = dom.el('img', {
-            class: 'library__image',
-            attrs: { alt: '', src: thumbnailUrl(item), loading: 'lazy', decoding: 'async' }
-        });
-        picture.addEventListener('error', function () {
-            // A file the agent could not picture keeps the placeholder: a broken-image icon is not a fact about the file.
-            picture.remove();
-        });
-        thumb.appendChild(picture);
+        ce.thumbnails.attach(thumb, item, 'library__image');
         const facts = [stamp(ce.libraryDays.timeOf(item)), fmt.bytes(number(item, 'size'))];
         const meta = dom.el('p', { class: 'library__meta' }, [
             dom.el('span', {
@@ -406,6 +386,7 @@
             // state of the one they are looking at - its player, its probe answer, its switcher - must survive it.
             if (dialog.root.open) return;
             openItem = null;
+            ce.thumbnails.hold(false);
             resetStage();
         });
 
@@ -535,6 +516,7 @@
 
         function open(item) {
             openItem = item;
+            ce.thumbnails.hold(true);
             resetStage();
             dom.clear(dialog.facts);
             dialog.sentence.textContent = '';
@@ -735,6 +717,7 @@
                 offReplay();
                 offRecording();
                 offConnection();
+                ce.thumbnails.hold(false);
                 resetStage();
                 dom.clear(page);
                 dom.clear(dialog.root);

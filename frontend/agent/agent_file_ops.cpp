@@ -367,6 +367,11 @@ void AgentFileOps::Install(AgentService& service) {
     service.SetHandler(AgentOp::PickFolder, [this](const AgentFrame& request) { return PickFolder(request); });
 }
 
+struct AgentFileOps::FolderWalk {
+    std::wstring folder;
+    std::vector<FolderEntry> entries;
+};
+
 AgentFrame AgentFileOps::Reply(const AgentFrame& request, std::vector<int64_t> fields,
                               std::vector<std::string> strings) const {
     AgentFrame reply;
@@ -444,10 +449,15 @@ AgentFrame AgentFileOps::ListFolder(const AgentFrame& request) {
     AgentPathAnswer answer = AdmitExistingPath(options_.roots, request.strings[0], AgentPathKind::Folder);
     if (!answer.ok())
         return Refuse(request, answer);
-    std::vector<FolderEntry> entries;
-    DWORD win32 = 0;
-    if (!EnumerateFolder(answer.canonical, entries, win32))
-        return Refuse(request, "enumerate", Win32Sentence("The folder could not be read", win32));
+    if (cursor == 0 || !walk_ || walk_->folder != answer.canonical) {
+        auto walk = std::make_unique<FolderWalk>();
+        walk->folder = answer.canonical;
+        DWORD win32 = 0;
+        if (!EnumerateFolder(answer.canonical, walk->entries, win32))
+            return Refuse(request, "enumerate", Win32Sentence("The folder could not be read", win32));
+        walk_ = std::move(walk);
+    }
+    const std::vector<FolderEntry>& entries = walk_->entries;
     std::string folder;
     if (!WideToUtf8(answer.canonical, folder))
         return Refuse(request, "encode", "The folder could not be described to the page.");
@@ -475,6 +485,8 @@ AgentFrame AgentFileOps::ListFolder(const AgentFrame& request) {
     }
     const size_t count = strings.size() - 1;
     const bool more = next < entries.size();
+    if (!more)
+        walk_.reset();  // the walk is over; `entries` is not read below
     return Reply(request, {more ? static_cast<int64_t>(next) : 0, static_cast<int64_t>(count), more ? 1 : 0},
                  std::move(strings));
 }

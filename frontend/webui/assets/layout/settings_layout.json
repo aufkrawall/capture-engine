@@ -2860,7 +2860,7 @@
           "cards": [
             {
               "id": "look",
-              "title": "Theme and sidebar",
+              "title": "Theme, sidebar and thumbnails",
               "source": "prefs",
               "rows": []
             },
