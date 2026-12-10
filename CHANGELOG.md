@@ -100,6 +100,7 @@ Changes since [v0.1.7162](https://github.com/aufkrawall/capture-engine/releases/
 
 ### Fixed
 
+- **Recording figures everywhere, and free space on network drives:** file size and bitrate were never measured, elapsed time and dropped frames only showed with a hooked game, and the free space of a network drive was left out. All of them are now reported for game, window, desktop and audio-only recordings and for the replay buffer, and a share whose server does not answer cannot hold Capture Engine up.
 - **Web UI: one scrollbar, and switches that stay where they are:** long settings pages such as Recording showed two scrollbars and could scroll the sidebar away, and clicking a switch far down the Overlay page jumped the whole window by hundreds of pixels. Only the content scrolls now, and a switch stays under the pointer.
 - **A folder created after Capture Engine started could not be opened from the page:** the desktop-user agent only admitted the recordings, replay, screenshot and benchmarks folders that existed when it started, so the benchmarks folder made by your first report, or a recordings folder made by your first recording, was refused for the rest of the session. A configured folder that does not exist yet is now admitted as soon as it does, checked the same way as at startup.
 - **Benchmarks showed a Windows error for a benchmarks folder that does not exist yet:** the page now shows an empty state that says how to run a benchmark, names the hotkey, and says the folder is created with the first report.

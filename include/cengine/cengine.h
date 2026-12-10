@@ -155,8 +155,8 @@ typedef struct ce_status_info {
      * written only when the caller's struct_size covers it. 0 means "not measured" (not recording, or a runtime
      * that does not report it); recording_elapsed_us is 0 in the same case. */
     int64_t  recording_elapsed_us;
-    uint64_t recording_bytes;        /* bytes the muxer has written to the active output file */
-    uint32_t recording_bitrate_kbps; /* measured over the last second */
+    uint64_t recording_bytes;        /* written to the active output so far; the replay buffer: bytes it holds */
+    uint32_t recording_bitrate_kbps; /* average over the last few seconds; the replay buffer: over what it holds */
     uint32_t video_frames_dropped;
     uint32_t video_frames_repeated;
     uint32_t replay_fill_permille;   /* 0..1000 of the configured replay buffer length */

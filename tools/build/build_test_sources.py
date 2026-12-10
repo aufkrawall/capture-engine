@@ -30,7 +30,7 @@ TESTS_ONLY_RUNTIME_SOURCES = (
     "setup_actions.cpp",
     "session_claim.cpp", "diagnostics_session.cpp",
     "engine_setup.cpp",
-    "engine_telemetry.cpp",
+    "engine_telemetry.cpp", "session_readings.cpp", "output_volume.cpp",
     "engine_capture.cpp",
 )
 

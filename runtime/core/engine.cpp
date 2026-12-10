@@ -251,9 +251,9 @@ void Engine::Loop() {
     uint64_t iteration = 0;
     while (!ShutdownRequested()) {
         // Without CE_FEATURE_WATCH_SETTINGS the file is not polled, so its check schedule does not wake the loop.
-        DWORD waitMs = (std::min)(2000u, (options_.features & CE_FEATURE_WATCH_SETTINGS) != 0
-                                                   ? parts_.settings->WaitMs()
-                                                   : 2000u);
+        DWORD waitMs = LoopWaitMs((options_.features & CE_FEATURE_WATCH_SETTINGS) != 0 ? parts_.settings->WaitMs()
+                                                                                       : kIdleLoopWaitMs,
+                                  publishedRecordingState_ == CE_RECORDING_LIVE);
         if (IsHotkeyCaptureArmed()) {
             // A capture ends at its deadline even when no key arrives, so the loop never sleeps past it. A capture
             // that ends on a keystroke signals its own wake event, which the wait below returns on.

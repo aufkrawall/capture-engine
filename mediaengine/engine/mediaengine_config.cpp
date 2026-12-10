@@ -71,6 +71,7 @@ void MediaEngine::InitAudioOnlyMuxer(const AppConfig* audioConfig) {
         audioOnlyFilename = audioOnlyOutputReservation.Utf8Path();
         audioOnlyTrailerSucceeded = false;
         audioOnlyWrittenPackets = 0;
+        audioOnlyWrittenBytes = 0;
         if (avformat_alloc_output_context2(&audioOnlyFmtCtx, nullptr, "matroska", audioOnlyFilename.c_str()) < 0) {
             DLL_Log("MediaEngine: Failed to create audio-only muxer");
             audioOnlyFmtCtx = nullptr;
@@ -141,6 +142,7 @@ bool MediaEngine::CleanupAudioOnlyMuxer() {
         audioOnlyWriteErrorCount = 0;
         audioOnlyTrailerSucceeded = false;
         audioOnlyWrittenPackets = 0;
+        audioOnlyWrittenBytes = 0;
         audioOnlyFilename.clear();
         return outputPublished;
 

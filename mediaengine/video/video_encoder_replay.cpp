@@ -256,7 +256,7 @@ void PublishReplayTelemetry(VideoEncoderReplayState& state, RecordingMemory& sha
     const int64_t bufferedUs = haveStats ? stats.bufferedDurationUs : 0;
     auto& runtime = publication->runtimeState;
     runtime.replayBufferedMs.store(ReplayBufferedMsFromUs(bufferedUs), std::memory_order_relaxed);
-    runtime.replayBufferBytes.store(haveStats ? stats.bufferedBytes : 0, std::memory_order_relaxed);
+    runtime.sessionBytes.store(haveStats ? stats.bufferedBytes : 0, std::memory_order_relaxed);
     runtime.replayBufferTrimmedByCap.store(haveStats && (stats.trimmedByMemoryCap || stats.trimmedByDiskCap),
                                            std::memory_order_relaxed);
 }
@@ -378,7 +378,7 @@ void ResetReplayRing(VideoEncoderReplayState& state, RecordingMemory& sharedMem)
     if (hadRing || wasEnabled) {
         if (auto publication = sharedMem.Publish(); publication) {
             publication->runtimeState.replayBufferedMs.store(0, std::memory_order_release);
-            publication->runtimeState.replayBufferBytes.store(0, std::memory_order_release);
+            publication->runtimeState.sessionBytes.store(0, std::memory_order_release);
             publication->runtimeState.replayBufferTrimmedByCap.store(false, std::memory_order_release);
         }
     }

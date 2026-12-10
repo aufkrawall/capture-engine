@@ -284,6 +284,7 @@ void ResetRuntimeDiagnostics(SharedMemoryLayout* sharedMem) {
     state.gameFPS.store(0.0, std::memory_order_relaxed);
     state.hostDroppedFrames.store(0, std::memory_order_relaxed);
     state.duplicateFrames.store(0, std::memory_order_relaxed);
+    state.sessionBytes.store(0, std::memory_order_relaxed);
     state.lateFrames.store(0, std::memory_order_relaxed);
     state.encoderOverloadFlags.store(0, std::memory_order_relaxed);
     state.encoderSustainFpsX100.store(0, std::memory_order_relaxed);
@@ -554,7 +555,7 @@ void ClearReplayBufferLiveState(SharedMemoryLayout* sharedMem, const char* reaso
     const bool wasActive = state.HasRuntimeFlag(kCaptureRuntimeFlagReplayBufferActive);
     state.SetRuntimeFlag(kCaptureRuntimeFlagReplayBufferActive, false);
     state.replayBufferedMs.store(0, std::memory_order_release);
-    state.replayBufferBytes.store(0, std::memory_order_release);
+    state.sessionBytes.store(0, std::memory_order_release);
     state.replayBufferTrimmedByCap.store(false, std::memory_order_release);
     if (wasActive)
         LogInfo("[ReplayBuffer] Cleared live replay state (%s)", reason ? reason : "unspecified");
@@ -708,7 +709,7 @@ void SetRecordingVisibleState(bool enabled) {
             publication->runtimeState.audioOnly.store(false, std::memory_order_release);
             publication->runtimeState.SetRuntimeFlag(kCaptureRuntimeFlagReplayBufferActive, false);
             publication->runtimeState.replayBufferedMs.store(0, std::memory_order_release);
-            publication->runtimeState.replayBufferBytes.store(0, std::memory_order_release);
+            publication->runtimeState.sessionBytes.store(0, std::memory_order_release);
             publication->runtimeState.replayBufferTrimmedByCap.store(false, std::memory_order_release);
         }
         ReleaseStatusOverlayDarkForCapture("recording not live");

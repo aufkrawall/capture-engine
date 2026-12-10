@@ -86,7 +86,7 @@ inline constexpr uint32_t kRecordingFailureIntegrity = 2;
 // part of the tree publishes that reading yet (llm-wiki/webui.md, item 8).
 struct RecordingReadings {
     int64_t elapsedUs = 0;  // since the recording went live
-    uint64_t bytes = 0;     // written to the active output file
+    uint64_t bytes = 0;     // written to the active output, or held by the replay buffer
     uint32_t bitrateKbps = 0;
     uint32_t framesDropped = 0;
     uint32_t framesRepeated = 0;

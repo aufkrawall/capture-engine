@@ -297,6 +297,7 @@ public:
     ce::capture_output::ReservedCaptureOutput audioOnlyOutputReservation;
     bool audioOnlyTrailerSucceeded = false;
     uint64_t audioOnlyWrittenPackets = 0;  // guarded by muxMutex
+    uint64_t audioOnlyWrittenBytes = 0;    // guarded by muxMutex
     uint64_t audioOnlyWriteErrorCount = 0;  // guarded by muxMutex
     // Latched at output finalize as recording-health bits (kRecordingHealthFlagVideoDegraded /
     // kRecordingHealthFlagAudioDegraded); queried by MediaEngine_GetLastOutputDegradedFlags.

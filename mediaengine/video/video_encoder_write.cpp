@@ -519,6 +519,9 @@ void VideoEncoder::PublishRuntimeState() {
     size_t qBytes = currentQueueBytes.load(std::memory_order_relaxed);
     uint32_t qBytes32 = (qBytes > 0xFFFFFFFFu) ? 0xFFFFFFFFu : (uint32_t)qBytes;
     publication->runtimeState.muxQueueBytes.store(qBytes32, std::memory_order_relaxed);
+    // A replay session's bytes are what its buffer holds, published with the buffer's own telemetry.
+    if (!replayState || !replayState->enabled.load(std::memory_order_acquire))
+        publication->runtimeState.sessionBytes.store(muxWriterActivity.WrittenBytes(), std::memory_order_relaxed);
     publication->runtimeState.muxQueuePackets.store(currentQueuePackets.load(std::memory_order_relaxed),
                                                    std::memory_order_relaxed);
     publication->runtimeState.muxQueuePeakBytes.store(peakQueueBytes.load(std::memory_order_relaxed),

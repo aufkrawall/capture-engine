@@ -166,7 +166,7 @@ ControlResult InjectControlChannel::ClearDeadMediaState() const {
         // The dead media owned the replay buffer: its live telemetry must not outlive the process that published it.
         view.state->SetRuntimeFlag(kCaptureRuntimeFlagReplayBufferActive, false);
         view.state->replayBufferedMs.store(0, std::memory_order_release);
-        view.state->replayBufferBytes.store(0, std::memory_order_release);
+        view.state->sessionBytes.store(0, std::memory_order_release);
         view.state->replayBufferTrimmedByCap.store(false, std::memory_order_release);
     }
     return view.result;

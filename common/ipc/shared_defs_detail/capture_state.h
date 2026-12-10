@@ -251,7 +251,9 @@ struct alignas(8) CaptureState {
     // replaySaveSeq is a seqlock-protected publication counter (odd = write in progress, even = committed):
     // readers spin up to 4 times while odd or changed to read replaySaveStatus/degraded/path atomically.
     std::atomic<uint32_t> replayBufferedMs{0};
-    std::atomic<uint64_t> replayBufferBytes{0};
+    // What the running session amounts to so far: the bytes written to a recording's file or sent to its stream, or the
+    // bytes the replay buffer holds. Only the runtime's status reads it, no hook.
+    std::atomic<uint64_t> sessionBytes{0};
     std::atomic<bool> replayBufferTrimmedByCap{false};
     std::atomic<uint32_t> replaySaveSeq{0};
     std::atomic<int32_t> replaySaveStatus{0};

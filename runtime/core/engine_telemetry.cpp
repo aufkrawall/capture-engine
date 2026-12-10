@@ -2,22 +2,22 @@
 // Copyright (c) 2026 aufkrawall
 // The API 2.3 telemetry and the hooked target: where the runtime samples them and how one status publication carries
 // them (llm-wiki/webui.md, item 8). Everything here runs on the engine thread, inside PublishStatus, so a client that
-// reads a snapshot never maps shared memory, queries a volume or opens a process.
+// reads a snapshot never maps shared memory, waits for a volume or opens a process.
 #include "runtime/core/engine_internal.h"
 
-#include "common/capture/reserved_capture_output.h"
 #include "common/config/application_profile.h"
 #include "common/config/live_stream_config.h"
 #include "common/ipc/shared_defs.h"
 #include "common/logging/log_meter.h"
 #include "common/logging/logging.h"
 #include "common/platform/process_identity.h"
+#include "runtime/core/output_volume.h"
 #include "runtime/core/runtime_telemetry.h"
+#include "runtime/core/session_readings.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
-#include <filesystem>
 
 namespace ce::engine {
 namespace {
@@ -25,8 +25,6 @@ namespace {
 // An absent inject helper is looked for again at most this often: the mapping is a per-process lookup, while the
 // readings themselves are atomics inside a mapping that is already open.
 constexpr uint64_t kMappingRetryMs = 1000;
-// Free space is a disk query, so the volume's answer is reused for this long (and again after a settings change).
-constexpr uint64_t kOutputFreeRefreshMs = 5000;
 // A publication above this is not a frame rate but a value that has not settled; it would overflow the milli field.
 constexpr double kMaxPlausibleFps = 100000.0;
 
@@ -134,93 +132,6 @@ private:
     uint32_t openAttempts_ = 0;
 };
 
-// The configured output folder resolved to an absolute path. Nothing here reaches the filesystem: the folder itself
-// belongs to media (ResolveCaptureDirectory creates it when a recording starts), and the free space query asks only
-// the volume root that MeasurableVolumeRoot reads out of this path, so a runtime that never records creates nothing
-// on a user's disk.
-std::filesystem::path OutputDirectory(const std::string& configuredDirectory) {
-    std::filesystem::path packageDirectory = ce::capture_output::GetPackageDirectory();
-    if (configuredDirectory.empty())
-        return packageDirectory;
-    std::filesystem::path directory(configuredDirectory);
-    const std::wstring original = directory.wstring();
-    const std::wstring expanded = ce::capture_output::ExpandConfiguredPathReferences(original);
-    if (expanded != original)
-        directory = std::filesystem::path(expanded);
-    if (directory.is_relative())
-        directory = packageDirectory / directory;
-    return directory;
-}
-
-// Both separators Windows accepts. A path may be written with either one, so every check below compares against this
-// instead of against the backslash spelling alone.
-bool IsPathSeparator(wchar_t character) {
-    return character == L'\\' || character == L'/';
-}
-
-// True when a drive root can be queried without waiting on a network name resolution. GetDiskFreeSpaceExW on a share
-// that has gone away waits for the SMB timeout, and this query runs on the engine thread inside the status
-// publication, where that wait would stall recording, commands and shutdown.
-bool DriveIsMeasurable(const std::filesystem::path& root) {
-    const UINT type = GetDriveTypeW(root.c_str());
-    // DRIVE_REMOTE is a mapped drive letter: its type comes from the local mount table, but the free space query
-    // itself travels over SMB. DRIVE_NO_ROOT_DIR counts as remote here for the same reason, because it is what a
-    // share root reports when the root name is a server rather than a mounted volume: querying such a path resolves
-    // that server name over the network and waits exactly as a dead mapped drive would.
-    return type != DRIVE_REMOTE && type != DRIVE_NO_ROOT_DIR;
-}
-
-// The root the free space query may ask, or an empty path when it must not ask at all.
-//
-// The root name is read here instead of being taken from std::filesystem::path::root_path(), because that parse
-// answers \\?\ (four characters) for every extended-length path: it drops the drive or volume that follows, so
-// a local \\?\C:\Captures would read as "not measured" and the UNC comparison would be unreachable. The
-// extended prefixes are therefore read first, and the root that follows each one is classified directly.
-std::filesystem::path MeasurableVolumeRoot(const std::filesystem::path& directory) {
-    const std::wstring text = directory.wstring();
-    // An extended-length prefix wraps a drive, a volume GUID or a share: only the UNC form is on the network.
-    if (text.size() >= 4 && IsPathSeparator(text[0]) && IsPathSeparator(text[1]) && text[2] == L'?' &&
-        IsPathSeparator(text[3])) {
-        const std::wstring rest = text.substr(4);
-        if (rest.size() >= 4 && rest.compare(0, 3, L"UNC") == 0 && IsPathSeparator(rest[3]))
-            return {};  // \\?\UNC\server\share: the extended spelling of \\server\share
-        if (rest.empty() || IsPathSeparator(rest[0]))
-            return {};  // a prefix with no root name after it names no volume
-        // The query keeps the prefix, because GetDiskFreeSpaceExW accepts \\?\C:\ and needs it for a volume
-        // GUID.
-        // The drive letter is still a mount the query travels through, so it faces the same remote decision as a
-        // plain C:\ does; a volume GUID names one volume of this machine and is local by construction.
-        const std::size_t end = rest.find_first_of(L"\\/");
-        const std::wstring rootName = end == std::wstring::npos ? rest + L'\\' : rest.substr(0, end + 1);
-        if (rootName.size() >= 2 && rootName[1] == L':' && !DriveIsMeasurable(std::filesystem::path(rootName)))
-            return {};
-        return std::filesystem::path(text.substr(0, 4) + rootName);
-    }
-    // //server/share is the same share as \\server\share, and Windows accepts either spelling: the leading
-    // separator pair decides here, so a forward-slash UNC root is recognised as the network path it is.
-    if (text.size() >= 2 && IsPathSeparator(text[0]) && IsPathSeparator(text[1]))
-        return {};  // a UNC root only answers over SMB, so it is never measured here
-    std::filesystem::path root = directory.root_path();
-    // A root without its separator (a bare drive letter, a relative folder) names no volume to ask about.
-    if (root.empty() || root.root_directory().empty())
-        return {};
-    if (!DriveIsMeasurable(root))
-        return {};
-    return root;
-}
-
-// The free space of the volume the output folder lives on; 0 when the volume is not measured (see
-// MeasurableVolumeRoot), refuses the query or was unmounted.
-uint64_t FreeBytesOf(const std::filesystem::path& directory) {
-    const std::filesystem::path root = MeasurableVolumeRoot(directory);
-    if (root.empty())
-        return 0;
-    ULARGE_INTEGER available{};
-    if (!GetDiskFreeSpaceExW(root.c_str(), &available, nullptr, nullptr))
-        return 0;
-    return available.QuadPart;
-}
-
 // Copies a name into a snapshot's fixed field, cut at a UTF-8 character boundary: a continuation byte (10xxxxxx) never
 // starts one, so a name longer than the field loses whole characters instead of ending in a broken sequence.
 void StoreName(char (&field)[kTargetNameLength], const std::string& text) {
@@ -272,61 +183,22 @@ public:
     void Sample(const AppConfig& config, TelemetrySample& out) override {
         out = TelemetrySample{};
         const uint64_t nowMs = clock_.nowMs ? clock_.nowMs() : GetTickCount64();
-        // The output volume is the runtime's own setting, so its free space is reported whether or not a game is
-        // hooked; the readings that need a live session stay 0 without one.
-        out.recordings.outputFreeBytes = OutputFreeBytes(config, nowMs);
         const SharedMemoryLayout* memory = mapping_.Current(nowMs);
-        if (!memory)
-            return;  // no helper: nothing is hooked and no recording is live
-        const uint32_t pid = memory->GetSourcePid();
-        if (pid == 0)
-            return;  // the helper runs but no hook has connected to a target yet
-        out.recordings = ReadRecordings(memory->runtimeState, config, nowMs, out.recordings.outputFreeBytes);
-        out.target = DescribeTarget(*memory, config, pid);
+        if (memory) {
+            // The session's figures need no hooked game: a desktop, a window, an audio-only recording and the replay
+            // buffer publish theirs in the same place.
+            out.recordings = session_.Read(memory->runtimeState, config, nowMs);
+            if (const uint32_t pid = memory->GetSourcePid(); pid != 0)
+                out.target = DescribeTarget(*memory, config, pid);
+        }
+        // The output volume is the runtime's own setting, so its free space is reported with or without a session. A
+        // live-stream target names an ingest endpoint, not a folder: it has no volume to report.
+        if (!ce::live_stream::IsLiveStreamTarget(config.video.outputDir))
+            out.recordings.outputFreeBytes =
+                volume_.FreeBytes(config.video.outputDir, out.recordings.elapsedUs > 0, nowMs);
     }
 
 private:
-    static uint32_t ReplayFillPermille(const CaptureState& state, const AppConfig& config) {
-        if (!state.HasRuntimeFlag(kCaptureRuntimeFlagReplayBufferActive))
-            return 0;
-        const uint64_t lengthMs = static_cast<uint64_t>(config.replayBuffer.durationSeconds) * 1000ULL;
-        if (lengthMs == 0)
-            return 0;
-        const uint64_t bufferedMs = state.replayBufferedMs.load(std::memory_order_relaxed);
-        return static_cast<uint32_t>((std::min)(1000ULL, bufferedMs * 1000ULL / lengthMs));
-    }
-
-    // `outputFreeBytes` is the volume's reading, which needs no session. The counters below it still hold the last
-    // recording's values after a stop, so they are reported only while a session is live.
-    static RecordingReadings ReadRecordings(const CaptureState& state, const AppConfig& config, uint64_t nowMs,
-                                            uint64_t outputFreeBytes) {
-        RecordingReadings readings;
-        readings.outputFreeBytes = outputFreeBytes;
-        // Media stamps the live transition with GetTickCount64, the clock the elapsed time is measured against.
-        const int64_t liveSince = state.recordingStartTime.load(std::memory_order_acquire);
-        if (liveSince <= 0 || nowMs < static_cast<uint64_t>(liveSince))
-            return readings;
-        readings.elapsedUs = static_cast<int64_t>(nowMs - static_cast<uint64_t>(liveSince)) * 1000;
-        readings.framesDropped = state.hostDroppedFrames.load(std::memory_order_relaxed);
-        readings.framesRepeated = state.duplicateFrames.load(std::memory_order_relaxed);
-        readings.replayFillPermille = ReplayFillPermille(state, config);
-        return readings;
-    }
-
-    uint64_t OutputFreeBytes(const AppConfig& config, uint64_t nowMs) {
-        const std::string& configured = config.video.outputDir;
-        // A live-stream target names an ingest endpoint, not a folder: it has no volume to report.
-        if (ce::live_stream::IsLiveStreamTarget(configured))
-            return 0;
-        if (freeAttempts_ != 0 && configured == freeDirectory_ && nowMs - freeAttemptMs_ < kOutputFreeRefreshMs)
-            return freeBytes_;
-        freeAttempts_ = 1;
-        freeAttemptMs_ = nowMs;
-        freeDirectory_ = configured;
-        freeBytes_ = FreeBytesOf(OutputDirectory(configured));
-        return freeBytes_;
-    }
-
     // The identity and the profile are resolved when the hooked PID appears, not per sample: opening a process and
     // matching the profile selectors are the two expensive parts of a target sample.
     TargetSnapshot DescribeTarget(const SharedMemoryLayout& memory, const AppConfig& config, uint32_t pid) {
@@ -375,15 +247,12 @@ private:
 
     Clock clock_;
     InjectMapping mapping_;
+    SessionReadings session_;
+    OutputVolume volume_;
     // The last hooked process's identity, resolved once per PID and kept cut to the snapshot's name fields.
     uint32_t identityPid_ = 0;
     char processName_[kTargetNameLength] = {};
     char profileName_[kTargetNameLength] = {};
-    // The cached free space of the output volume.
-    std::string freeDirectory_;
-    uint64_t freeBytes_ = 0;
-    uint64_t freeAttemptMs_ = 0;
-    uint32_t freeAttempts_ = 0;
 };
 
 }  // namespace

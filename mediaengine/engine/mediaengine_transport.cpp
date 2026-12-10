@@ -2,6 +2,8 @@
 
 #include "common/capture/media_ended_recording.h"
 
+#include <algorithm>
+
 void MediaEngine::WritePacket(AVPacket* pkt) {
 
 
@@ -13,9 +15,14 @@ void MediaEngine::WritePacket(AVPacket* pkt) {
                 if (codec_tb.den > 0)
                     av_packet_rescale_ts(pkt, codec_tb, st->time_base);
             }
+            // The muxer takes ownership of the payload, so size it before the call.
+            const uint64_t packetBytes = static_cast<uint64_t>((std::max)(pkt->size, 0));
             const int writeResult = av_interleaved_write_frame(audioOnlyFmtCtx, pkt);
             if (writeResult >= 0) {
                 ++audioOnlyWrittenPackets;
+                audioOnlyWrittenBytes += packetBytes;
+                if (auto publication = sharedMemLayout.Publish(); publication)
+                    publication->runtimeState.sessionBytes.store(audioOnlyWrittenBytes, std::memory_order_relaxed);
             } else {
                 ++audioOnlyWriteErrorCount;
                 if (audioOnlyWriteErrorCount <= 4 || (audioOnlyWriteErrorCount & (audioOnlyWriteErrorCount - 1)) == 0) {

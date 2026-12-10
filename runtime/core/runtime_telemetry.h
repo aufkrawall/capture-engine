@@ -5,12 +5,14 @@
 // Where the API 2.3 recording telemetry and the hooked target come from (llm-wiki/webui.md, item 8). The engine takes
 // one sample per status publication, on its own thread, and stores it in the shared snapshot; the C ABI and the web UI
 // never sample anything themselves. Production reads the inject helper's published capture state (a read-only mapping
-// of the same shared memory the pseudo overlay maps) plus the output volume's free space; the tests inject a scripted
+// of the same shared memory the pseudo overlay maps, session_readings.h) plus the output volume's free space
+// (output_volume.h); the tests inject a scripted
 // source, so neither the readings nor the target depend on a game, a disk or a clock.
 
 #include "common/config/config.h"
 #include "runtime/core/core.h"
 
+#include <cstdint>
 #include <memory>
 
 namespace ce::engine {
@@ -21,6 +23,15 @@ struct TelemetrySample {
     TargetSnapshot target;
 };
 
+// How long the engine loop may sleep. Every turn publishes a status, so while a session is live the loop turns often
+// enough for its clock, size and bitrate to move; otherwise only the settings file's own check wakes it.
+inline constexpr uint32_t kIdleLoopWaitMs = 2000;
+inline constexpr uint32_t kLiveLoopWaitMs = 500;
+constexpr uint32_t LoopWaitMs(uint32_t settingsCheckMs, bool sessionLive) {
+    const uint32_t longest = sessionLive ? kLiveLoopWaitMs : kIdleLoopWaitMs;
+    return settingsCheckMs < longest ? settingsCheckMs : longest;
+}
+
 class TelemetrySource {
 public:
     virtual ~TelemetrySource() = default;
@@ -30,8 +41,8 @@ public:
     virtual void Sample(const AppConfig& config, TelemetrySample& out) = 0;
 };
 
-// The production source. Nothing in the tree publishes the hooked graphics API or the bytes and bitrate the muxer
-// writes, so those readings stay 0 (their "not measured" value) until hook/ or the media helper publishes them.
+// The production source. Nothing in the tree publishes the hooked graphics API, so it stays 0 (its "not reported"
+// value) until hook/ does.
 std::unique_ptr<TelemetrySource> MakeInjectTelemetrySource();
 
 }  // namespace ce::engine
