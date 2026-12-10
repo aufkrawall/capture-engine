@@ -29,6 +29,8 @@ using ce::runtime::SettingsEdit;
 constexpr uint32_t kWidth = 640;
 constexpr uint32_t kHeight = 360;
 
+const HardwareSensorsConfig kSensors;  // every sensor on its default, auto
+
 OverlayConfig LoaderOverlay(const std::string& overlayIni) {
     AppConfig config;
     LoadConfigFromDocument(ce::config_text::ParseUtf8Ini("[Overlay]\n" + overlayIni), config, "");
@@ -54,13 +56,13 @@ struct Picture {
 Picture Preview(const OverlayConfig& saved, const std::vector<SettingsEdit>& draft, OverlayPreviewSample sample) {
     ce_image_t image{};
     image.struct_size = sizeof(image);
-    EXPECT_EQ(ce::engine::RenderOverlayPreview(saved, draft, sample, kWidth, kHeight, &image), CE_OK);
+    EXPECT_EQ(ce::engine::RenderOverlayPreview({saved, kSensors}, draft, sample, kWidth, kHeight, &image), CE_OK);
     Picture picture;
     picture.bytes.assign(image.needed, 0);
     picture.stride = image.stride;
     image.pixels = picture.bytes.data();
     image.capacity = picture.bytes.size();
-    EXPECT_EQ(ce::engine::RenderOverlayPreview(saved, draft, sample, kWidth, kHeight, &image), CE_OK);
+    EXPECT_EQ(ce::engine::RenderOverlayPreview({saved, kSensors}, draft, sample, kWidth, kHeight, &image), CE_OK);
     return picture;
 }
 
@@ -134,6 +136,28 @@ TEST(OverlaySettingsApplied, EverySettingAboutThePictureChangesIt) {
         ++checked;
     }
     EXPECT_EQ(checked, kOtherValue.size()) << "a value above names a key the schema does not have";
+}
+
+// The sensors decide which readings the rows have, so a switched-off one leaves the picture like it leaves the game's.
+TEST(OverlaySettingsApplied, ASwitchedOffSensorLeavesThePicture) {
+    const std::set<std::string> notInThePicture = {"backend", "poll_interval_ms"};  // where a reading comes from, when
+    const OverlayConfig overlay = LoaderOverlay("layout=list\n");
+    const Picture all = Preview(overlay, {}, OverlayPreviewSample::Normal);
+    size_t checked = 0;
+    for (const ce::config::SchemaEntry& entry : ce::config::SchemaEntries()) {
+        if (std::strcmp(entry.section, "HardwareSensors") != 0 || notInThePicture.count(entry.key) != 0)
+            continue;
+        SCOPED_TRACE(entry.key);
+        const std::string off = "Off";
+        EXPECT_NE(Preview(overlay, {{"HardwareSensors", entry.key, off}}, OverlayPreviewSample::Normal).bytes, all.bytes);
+        EXPECT_EQ(Preview(overlay, {{"HardwareSensors", entry.key, off}, {"HardwareSensors", entry.key, std::nullopt}},
+                          OverlayPreviewSample::Normal)
+                      .bytes,
+                  all.bytes)
+            << "a removed key is its default again";
+        ++checked;
+    }
+    EXPECT_EQ(checked, 10u);
 }
 
 TEST(OverlaySettingsApplied, AColorReachesItsOwnTextInEveryLayout) {

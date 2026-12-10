@@ -30,8 +30,8 @@ struct Sample {
     bool frameGenerationActive = false;  // the FG rows need the state, not just the [Overlay] setting
     bool recordingLive = false;          // the recording row prints a timer rather than NOT RECORDING
 
-    // Everything the panel prints. `rowMask`, `unit`, `maxWidth` and the whole graph section are the renderer's to
-    // fill, because they follow the settings and the font rather than the state: a sample that set them would
+    // Everything the panel prints. `rowMask`, `sensorColumns`, `unit`, `maxWidth` and the whole graph section are the
+    // renderer's to fill, because they follow the settings and the font rather than the state: a sample that set them would
     // override the user's own choices. `recording` holds the live text (or nothing); the renderer substitutes the
     // idle NOT RECORDING warning when the state has no live recording, as the hook does.
     overlay_panel::Inputs inputs;

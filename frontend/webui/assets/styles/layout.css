@@ -244,8 +244,10 @@ a.nav-item {
     padding: var(--space-6) var(--inline) var(--space-4);
 }
 
+/* The words give way to the controls beside them: a long subtitle takes a second line, it does not push them below. */
 .topbar__words {
     display: grid;
+    flex: 1 1 300px;
     gap: 2px;
     min-width: 0;
 }

@@ -23,20 +23,22 @@
 
     const dom = ce.dom;
 
-    // The route and its three samples, which are CE_OVERLAY_SAMPLE_* in the wire contract.
+    // The route and its samples, which are CE_OVERLAY_SAMPLE_* in the wire contract.
     const ROUTE = 'api/v1/overlay/preview';
-    const SAMPLES = { 0: 'Normal', 1: 'Frame generation', 2: 'Encoder overload' };
+    const SAMPLES = { 0: 'Recording', 1: 'Frame generation', 2: 'Encoder overload', 3: 'Not recording' };
     const BACKDROPS = { dark: 'Dark', bright: 'Bright', checker: 'Checker', image: 'Your screenshot' };
     // One request per settled change: a slider dragged across the page asks for one picture, not one per pixel.
     const DEBOUNCE_MS = 120;
-    // The canvas a pane asks for. A preview is a picture for a page, not a frame: 960 x 540 keeps the answer at about
-    // 2 MiB and the overlay's own layout reads exactly as it does in a game at that shape. The runtime may answer a
-    // smaller canvas, and the headers it sends are what this pane sizes itself from.
-    const ASK_WIDTH = 960;
-    const ASK_HEIGHT = 540;
-    // The section the renderer draws. Only these keys are carried as a draft, because a preview of another section is
-    // a picture that does not change.
-    const SECTION_PREFIX = 'overlay.';
+    // The canvas a pane asks for, as a 16:9 game window. The overlay has a size of its own in pixels, so the window is
+    // only a little wider than the pane: the text stays readable instead of shrinking with a whole screen around it. The
+    // strip is the one layout as wide as a screen edge, and it gets a wider window. The runtime may answer a smaller
+    // canvas, and the headers it sends are what this pane sizes itself from.
+    const WINDOW_PER_PANE = 1.2;
+    const MIN_WIDTH = 640;
+    const STRIP_WIDTH = 1280;
+    // The sections the renderer reads: the overlay's own settings and the sensors behind its readings. Only these keys are
+    // carried, because a change in another section is a picture that does not change.
+    const SECTION_PREFIXES = ['overlay.', 'hardwaresensors.'];
 
     function mount() {
         // The intrinsic size is what the pane asks for, so the frame has the picture's shape before the first answer
@@ -46,8 +48,8 @@
             attrs: {
                 role: 'img',
                 'aria-label': 'The overlay as it would appear in a game',
-                width: String(ASK_WIDTH),
-                height: String(ASK_HEIGHT)
+                width: String(MIN_WIDTH),
+                height: String(MIN_WIDTH * 9 / 16)
             }
         });
         const backdropImage = dom.el('img', { class: 'preview__backdrop', attrs: { alt: '' } });
@@ -155,28 +157,42 @@
             if (context) context.clearRect(0, 0, canvas.width, canvas.height);
         }
 
-        // The pending [Overlay] values of the scope on screen, which the renderer layers over the saved ones so the
-        // pane shows a change before Apply. The wire carries text, not a removal: a reset key therefore travels as the
-        // schema's default text when the schema describes one, and is left out when it does not. Two things therefore
-        // make the renderer read the saved settings rather than the draft: a key the schema does not describe, and a
-        // value the store refuses, which the facade skips when it opens the draft.
+        function drawn(key) {
+            const name = String(key).toLowerCase();
+            return SECTION_PREFIXES.some(function (prefix) { return name.indexOf(prefix) === 0; });
+        }
+
+        // What the scope on screen says differently from the saved global settings, which is what the renderer reads: the
+        // profile's own stored values, and over them the pending ones so the pane shows a change before Apply. The wire
+        // carries text, not a removal. A key reset in a profile falls back to the global value, so it is left out; one
+        // reset in the global settings travels as the schema's default text, or is left out when the schema does not
+        // describe it. A value the store refuses is skipped by the facade when it opens the draft.
         function draftValues() {
             const values = {};
-            const lines = ce.store && typeof ce.store.diff === 'function' ? ce.store.diff() : [];
-            lines.forEach(function (line) {
-                if (String(line.key).toLowerCase().indexOf(SECTION_PREFIX) !== 0) return;
-                if (line.kind === 'removed') {
-                    const entry = ce.store.entry(line.key);
-                    if (entry) values[line.key] = String(entry.default);
+            ce.store.overrides().filter(drawn).forEach(function (key) {
+                values[key] = String(ce.store.value(key));
+            });
+            ce.store.diff().forEach(function (line) {
+                if (!drawn(line.key)) return;
+                if (line.kind !== 'removed') {
+                    values[line.key] = String(ce.store.value(line.key));
                     return;
                 }
-                values[line.key] = String(ce.store.value(line.key));
+                const entry = ce.store.entry(line.key);
+                delete values[line.key];
+                if (entry && ce.store.scope() === 'global') values[line.key] = String(entry.default);
             });
             return values;
         }
 
+        function askWidth() {
+            if (ce.store.value('Overlay.layout') === 'strip') return STRIP_WIDTH;
+            return Math.max(MIN_WIDTH, Math.round(frame.clientWidth * WINDOW_PER_PANE));
+        }
+
         function address() {
-            const parts = ['sample=' + sample, 'width=' + ASK_WIDTH, 'height=' + ASK_HEIGHT];
+            const width = askWidth();
+            const parts = ['sample=' + sample, 'width=' + width, 'height=' + Math.round(width * 9 / 16)];
             const draft = draftValues();
             if (Object.keys(draft).length > 0) parts.push('draft=' + encodeURIComponent(JSON.stringify(draft)));
             return ROUTE + '?' + parts.join('&');
@@ -280,14 +296,19 @@
             }
         });
 
+        // Another pane width is another window around the overlay. The first measurement, once the pane is on the page, is
+        // also what asks for the first picture.
+        const sized = new ResizeObserver(schedule);
+        sized.observe(frame);
+
         applyBackdrop();
-        load();
 
         return {
             node: node,
             destroy: function () {
                 destroyed = true;
                 window.clearTimeout(timer);
+                sized.disconnect();
                 release();
                 if (objectUrl !== '') URL.revokeObjectURL(objectUrl);
                 objectUrl = '';

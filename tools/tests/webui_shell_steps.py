@@ -159,6 +159,16 @@ class ShellPageSteps:
         self.open_page("recording")
         self.page.evaluate("document.querySelector('.detail-switch[aria-pressed=\"true\"]')?.click()")
 
+    def test_7a1b_the_top_bar_stays_one_row_on_every_page(self) -> None:
+        tops = {}
+        for page in PAGES:
+            self.open_page(page)
+            words, actions = self.page.evaluate("['.topbar__words', '#shell-actions'].map(s => {"
+                                                " const r = document.querySelector(s).getBoundingClientRect();"
+                                                " return r.top + r.height / 2; })")
+            tops[page] = abs(words - actions)
+        self.assertEqual({page: gap for page, gap in tops.items() if gap > 12}, {}, "the controls left the title's row")
+
     def test_7a2_a_switch_far_down_the_page_does_not_move_it(self) -> None:
         self.open_page("overlay")
         row = "document.querySelector('.setting[data-key=\"Overlay.warn_not_recording\"]')"

@@ -515,7 +515,7 @@ typedef struct ce_image {
 
 /* Renders the overlay as it would appear over a game of game_width x game_height. `draft` is an open edit whose
  * values are used instead of the saved ones, so the page can preview a change before applying it; NULL previews the
- * saved settings. Works in any runtime state: it reads the overlay's own settings, never a recording. */
+ * saved settings. Works in any runtime state: it reads the overlay's and the sensors' settings, never a recording. */
 CE_API ce_status_t ce_overlay_render_preview(ce_runtime_t* rt, const ce_settings_edit_t* draft, int32_t sample,
                                              uint32_t game_width, uint32_t game_height, ce_image_t* out);
 /* One frame from a capture device, for the camera placement preview. `device` is a value from

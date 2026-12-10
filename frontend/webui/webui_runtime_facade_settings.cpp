@@ -119,7 +119,8 @@ ce_settings_edit_t* OpenOverlayDraft(ce_runtime_t* runtime, const std::vector<Se
     for (const SettingEdit& item : draft) {
         std::string section;
         std::string key;
-        if (!ini_names::SplitSettingAddress(item.key, section, key) || section != "Overlay")
+        if (!ini_names::SplitSettingAddress(item.key, section, key) ||
+            (section != "Overlay" && section != "HardwareSensors"))
             continue;
         ce_settings_set(edit, section.c_str(), key.c_str(), item.value.c_str());
     }

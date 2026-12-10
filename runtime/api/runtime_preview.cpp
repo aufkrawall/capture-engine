@@ -47,19 +47,22 @@ extern "C" ce_status_t ce_overlay_render_preview(ce_runtime_t* runtime, const ce
             return CE_E_INVALID_ARGUMENT;
         if (game_width == 0 || game_height == 0)
             return CE_E_INVALID_ARGUMENT;
-        // A page previews a change before it commits it: an open edit's pending [Overlay] values stand in for the
-        // saved ones. This file never sees the edit's storage - the accessor hands over copies - so a preview cannot
+        // A page previews a change before it commits it: an open edit's pending [Overlay] and [HardwareSensors] values
+        // stand in for the saved ones. This file never sees the edit's storage - the accessor hands over copies - so a preview cannot
         // outlive the edit, and the edit cannot be written to by a render.
         std::vector<ce::runtime::SettingsEdit> pending;
-        if (draft)
+        if (draft) {
             pending = ce::capi::PendingSectionEdits(*draft, "Overlay");
+            for (ce::runtime::SettingsEdit& edit : ce::capi::PendingSectionEdits(*draft, "HardwareSensors"))
+                pending.push_back(std::move(edit));
+        }
         // The renderer lives in runtime/core (runtime/core/overlay_preview.h, which core.h includes): it is the only
         // place that may include common/overlay and common/config, and its own header documents the buffer contract
         // ce_image_t states.
         const std::shared_ptr<const AppConfig> settings = live->engine->Settings().Current();
         if (!settings)
             return CE_E_UNSUPPORTED;  // no settings store: there is no overlay to read, as for the JSON writers
-        return ce::engine::RenderOverlayPreview(settings->overlay, pending,
+        return ce::engine::RenderOverlayPreview({settings->overlay, settings->hardwareSensors}, pending,
                                                 static_cast<ce::engine::OverlayPreviewSample>(sample), game_width,
                                                 game_height, out);
     });

@@ -91,8 +91,6 @@ Sample MakeNormal() {
     in.cpu.powerW = {true, 72.0f};
     in.cpu.coreMhz = {true, 4191.0f};
     in.cpu.peakCoreMhz = {true, 4569.0f};
-    in.sensorColumns = overlay_panel::kColumnTemperature | overlay_panel::kColumnPower | overlay_panel::kColumnClock |
-                       overlay_panel::kColumnFan;
     in.vram = {true, true, 4.31f, 11.66f};
     in.ram = {true, true, 12.76f, 31.93f};
     in.recording.kind = overlay_panel::RecordingKind::Live;
@@ -140,8 +138,6 @@ Sample MakeFrameGeneration() {
     in.cpu.powerW = {true, 72.0f};
     in.cpu.coreMhz = {true, 4191.0f};
     in.cpu.peakCoreMhz = {true, 4569.0f};
-    in.sensorColumns = overlay_panel::kColumnTemperature | overlay_panel::kColumnPower | overlay_panel::kColumnClock |
-                       overlay_panel::kColumnFan;
     in.vram = {true, true, 4.31f, 11.66f};
     in.ram = {true, true, 12.76f, 31.93f};
     sample.graphSamples = kFrameGenerationFrameMs;
@@ -183,8 +179,6 @@ Sample MakeEncoderOverload() {
     in.cpu.powerW = {true, 72.0f};
     in.cpu.coreMhz = {true, 4191.0f};
     in.cpu.peakCoreMhz = {true, 4569.0f};
-    in.sensorColumns = overlay_panel::kColumnTemperature | overlay_panel::kColumnPower | overlay_panel::kColumnClock |
-                       overlay_panel::kColumnFan;
     in.vram = {true, true, 11.40f, 11.66f};
     in.ram = {true, true, 29.00f, 31.93f};
     in.recording.kind = overlay_panel::RecordingKind::Live;

@@ -82,10 +82,8 @@ const char* FrameTimeWord(FrameTimeSource source) {
 uint32_t RowMaskFor(const OverlayConfig& overlay, const overlay_preview::Sample& content) {
     overlay_layout::RowInputs rows;
     rows.showGPU = overlay.showGPU;
-    // The samples always carry a clock reading, because a preview has to show the row's room for one.
-    rows.showGPUClocks = overlay.showGPU;
+    // The clock rows follow the readings, as in a game (HardwareHistory).
     rows.showCPU = overlay.showCPU;
-    rows.showCPUClocks = overlay.showCPU;
     rows.showVRAM = overlay.showVRAM;
     rows.showRAM = overlay.showRAM;
     rows.showFPS = overlay.showFPS;
@@ -98,6 +96,28 @@ uint32_t RowMaskFor(const OverlayConfig& overlay, const overlay_preview::Sample&
     // The blinking idle warning is a setting, not a state: it only appears when the user asked for it.
     rows.warnNotRecording = overlay.warnNotRecording && !content.recordingLive;
     return overlay_layout::BuildOverlayRowMask(rows);
+}
+
+// Takes the readings of switched-off sensors out of a sample, so its rows and columns are the ones a game would show.
+// The load and the memory in use come from Windows and stay.
+void ApplySensors(const HardwareSensorsConfig& sensors, overlay_panel::Inputs& inputs) {
+    const bool all = NormalizeConfigToken(sensors.enabled) != "off";
+    const auto keep = [all](const std::string& selector, overlay_panel::Reading& reading) {
+        if (!all || NormalizeConfigToken(selector) == "off")
+            reading = {};
+    };
+    keep(sensors.gpuTemperature, inputs.gpu.temperatureC);
+    keep(sensors.gpuPackagePower, inputs.gpu.powerW);
+    keep(sensors.gpuFan, inputs.gpu.fanRpm);
+    keep(sensors.gpuCoreClock, inputs.gpu.coreMhz);
+    keep(sensors.gpuMemoryClock, inputs.gpu.memoryMhz);
+    keep(sensors.gpuVoltage, inputs.gpu.voltageV);
+    keep(sensors.cpuTemperature, inputs.cpu.temperatureC);
+    keep(sensors.cpuPackagePower, inputs.cpu.powerW);
+    keep(sensors.cpuCoreClock, inputs.cpu.coreMhz);
+    keep(sensors.cpuCoreClock, inputs.cpu.peakCoreMhz);
+    overlay_panel::HardwareHistory columns;
+    columns.Apply(inputs);
 }
 
 // The rasterizer blends with premultiplied color in 0xAARRGGBB, which is ce_image_t's BGRA byte order already, while
@@ -128,9 +148,10 @@ void WriteImage(const std::vector<uint32_t>& premultiplied, uint32_t width, uint
 
 }  // namespace
 
-bool BuildOverlayPreviewPaint(const OverlayConfig& overlay, OverlayPreviewSample sample, int canvasWidth,
+bool BuildOverlayPreviewPaint(const OverlayPreviewSettings& settings, OverlayPreviewSample sample, int canvasWidth,
                               int canvasHeight, const ce::overlay_panel::TextMeasure& measure,
                               OverlayPreviewPaint& paint) {
+    const OverlayConfig& overlay = settings.overlay;
     paint = OverlayPreviewPaint{};
     if (!overlay.showOverlay || canvasWidth <= 0 || canvasHeight <= 0)
         return false;
@@ -138,6 +159,7 @@ bool BuildOverlayPreviewPaint(const OverlayConfig& overlay, OverlayPreviewSample
     const overlay_preview::Sample& content = overlay_preview::GetSample(ToSampleState(sample));
     overlay_panel::Inputs inputs = content.inputs;
     inputs.rowMask = RowMaskFor(overlay, content);
+    ApplySensors(settings.sensors, inputs);
     if ((inputs.rowMask & overlay_layout::kRowRecording) == 0) {
         inputs.recording = {};
     } else if (!content.recordingLive) {
@@ -188,9 +210,9 @@ bool BuildOverlayPreviewPaint(const OverlayConfig& overlay, OverlayPreviewSample
     return true;
 }
 
-ce_status_t RenderOverlayPreview(const OverlayConfig& saved, const std::vector<ce::runtime::SettingsEdit>& pending,
-                                 OverlayPreviewSample sample, uint32_t gameWidth, uint32_t gameHeight,
-                                 ce_image_t* out) {
+ce_status_t RenderOverlayPreview(const OverlayPreviewSettings& saved,
+                                 const std::vector<ce::runtime::SettingsEdit>& pending, OverlayPreviewSample sample,
+                                 uint32_t gameWidth, uint32_t gameHeight, ce_image_t* out) {
     if (!out || gameWidth == 0 || gameHeight == 0)
         return CE_E_INVALID_ARGUMENT;
 
@@ -212,7 +234,9 @@ ce_status_t RenderOverlayPreview(const OverlayConfig& saved, const std::vector<c
         return CE_E_BUFFER_TOO_SMALL;
 
     OverlayConfig resolved;
-    ResolveOverlayPreviewConfig(saved, pending, resolved);
+    ResolveOverlayPreviewConfig(saved.overlay, pending, resolved);
+    HardwareSensorsConfig sensors;
+    ResolveSensorPreviewConfig(saved.sensors, pending, sensors);
     if (!resolved.showOverlay) {
         // The overlay is off: the game shows none of it, and a page gets a transparent canvas rather than an error,
         // because "nothing is drawn" is a state a preview has to be able to show.
@@ -231,7 +255,8 @@ ce_status_t RenderOverlayPreview(const OverlayConfig& saved, const std::vector<c
     overlay_panel::RendererMeasure measure(renderer);
     OverlayPreviewPaint paint;
     const bool painted =
-        BuildOverlayPreviewPaint(resolved, sample, static_cast<int>(width), static_cast<int>(height), measure, paint);
+        BuildOverlayPreviewPaint({resolved, sensors}, sample, static_cast<int>(width), static_cast<int>(height),
+                                 measure, paint);
 
     renderer.BeginFrame(static_cast<int>(width), static_cast<int>(height));
     if (painted) {

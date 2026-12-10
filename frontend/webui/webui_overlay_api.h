@@ -18,7 +18,7 @@
 //      or one that is not a decimal number, is `400 {"error":"invalid_size"}`. The runtime clamps to its own
 //      maximum edge, so the answer's own headers are the size the page must use rather than the one it asked for.
 //      `draft` is the open edit the preview must show: a JSON object of "Section.key" to the text the page would
-//      store, exactly the `values` member of a settings draft body. Only the [Overlay] section reaches the
+//      store, exactly the `values` member of a settings draft body. Only the [Overlay] and [HardwareSensors] sections reach the
 //      renderer, which is the C API's own rule; a malformed document is
 //      `400 {"error":"invalid_draft"}`. Without it the preview shows the saved settings. The draft travels in the
 //      query string, so the server's 8 KiB request line is what bounds it - a limit of its own would describe a

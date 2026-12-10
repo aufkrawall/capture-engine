@@ -299,6 +299,13 @@
         return origin(key) === 'global' ? 'global' : 'default';
     }
 
+    // The keys the profile on screen stores for itself; none for the global settings.
+    function overrides() {
+        const profiles = snapshot && Array.isArray(snapshot.profiles) ? snapshot.profiles : [];
+        const own = profiles.filter(function (profile) { return profile && profile.name === scope; })[0];
+        return own && own.overrides ? Object.keys(own.overrides).map(canonical) : [];
+    }
+
     function overridden(key) {
         return scope !== GLOBAL_SCOPE && origin(key) === 'profile';
     }
@@ -724,6 +731,7 @@
         origin: origin,
         inherited: inherited,
         inheritedFrom: inheritedFrom,
+        overrides: overrides,
         overridden: overridden,
         canReset: canReset,
         set: set,

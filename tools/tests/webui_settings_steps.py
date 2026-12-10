@@ -1,7 +1,7 @@
-"""Browser steps for the Audio routing matrix, the Games page's find tabs, the Backup and logs tab and hotkey capture.
+"""Browser steps for the overlay preview's scope, the Audio routing matrix, the Games page's find tabs, the Backup and logs tab and hotkey capture.
 
 A mixin for ``tools/tests/test_webui_e2e.py``'s browser class, like ``webui_library_steps.py``: the class owns the page,
-the fixture server and the CDP session, and this module owns four steps so the suite stays under the 800-line ceiling.
+the fixture server and the CDP session, and this module owns the steps so the suite stays under the 800-line ceiling.
 
 What it pins: the matrix draws the fixture's routing with its same-track warning and turns a tick into an unsaved
 change; Recently detected and Running now list the runtime's and the agent's games and fill the Add game form; the
@@ -15,12 +15,17 @@ import json
 import os
 from typing import Any
 
+try:  # the self-test runner imports these modules as `tools.tests.<name>`
+    from tools.tests.webui_cdp import STEP_TIMEOUT_S, wait_until
+except ModuleNotFoundError:  # a direct run puts this file's own directory on sys.path instead
+    from webui_cdp import STEP_TIMEOUT_S, wait_until  # type: ignore[no-redef]
+
 TAB_JS = "(text => [...document.querySelectorAll('.tabs__tab, .games__tabs button')].find(b => b.textContent === text))"
 BUTTON_JS = "(text => [...document.querySelectorAll('button')].find(b => b.textContent === text))"
 
 
 class SettingsPageSteps:
-    """Four browser steps. Mixed into the class that owns the page and the fixture; deliberately not a TestCase, so
+    """Browser steps. Mixed into the class that owns the page and the fixture; deliberately not a TestCase, so
     unittest's loader does not run them a second time with no page (see LibraryPageSteps)."""
 
     page: Any
@@ -40,6 +45,32 @@ class SettingsPageSteps:
         pressed = self.page.evaluate(
             f"(() => {{ const b = {TAB_JS}({json.dumps(text)}); if (!b) return false; b.click(); return true; }})()")
         self.assertTrue(pressed, f"the page offers a {text!r} tab")
+
+    def test_7d2_the_overlay_preview_shows_the_profile_on_screen(self) -> None:
+        # The renderer reads the saved global settings, so everything a profile says differently travels with the request:
+        # here the fixture profile's stored layout, then a change on top of it, and a reset that falls back to the
+        # global value instead of a default.
+        self.page.evaluate("ce.store.setScope('Racing Game'); location.hash = '#overlay'")
+        self.page.wait_for("Boolean(document.querySelector('.preview__canvas'))", "the preview pane")
+
+        def draft(expected: str) -> None:
+            wait_until(lambda: self.send("preview").split()[5] == expected, STEP_TIMEOUT_S, f"the draft {expected}")
+
+        try:
+            draft("Overlay.layout=list")
+            self.page.evaluate("ce.store.set('Overlay.position', 'TopRight'); ce.store.set('HardwareSensors.enabled', 'off')")
+            wait_until(lambda: sorted(self.send("preview").split()[5].split(",")) == [
+                "HardwareSensors.enabled=off", "Overlay.layout=list", "Overlay.position=TopRight"],
+                STEP_TIMEOUT_S, "the changes over the profile's own values")
+            self.page.evaluate("ce.store.resetAll(); ce.store.reset('Overlay.layout')")
+            draft("-")
+        finally:
+            self.page.evaluate("ce.store.resetAll(); ce.store.setScope('global')")
+        # The pane is nearly half the column and the window around the overlay only a little wider than the pane.
+        width = self.page.evaluate("document.querySelector('.preview__frame').clientWidth")
+        self.assertTrue(width > 450, f"the preview is {width} px wide")
+        self.page.evaluate("location.hash = '#home'")
+        self.page.wait_for("Boolean(document.querySelector('.hero__title'))", "Home again")
 
     def test_8i_the_audio_routing_matrix_draws_and_edits_the_routing(self) -> None:
         self.page.evaluate("location.hash = '#audio'")

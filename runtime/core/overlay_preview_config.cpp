@@ -313,4 +313,32 @@ void ResolveOverlayPreviewConfig(const OverlayConfig& saved, const std::vector<c
     }
 }
 
+void ResolveSensorPreviewConfig(const HardwareSensorsConfig& saved,
+                                const std::vector<ce::runtime::SettingsEdit>& pending, HardwareSensorsConfig& out) {
+    out = saved;
+    // Every value here is a word or a sensor's identifier; the preview only asks whether it says "off", and an absent
+    // key's default is "auto" for all of them.
+    const struct {
+        const char* key;
+        std::string HardwareSensorsConfig::* value;
+    } keys[] = {{"enabled", &HardwareSensorsConfig::enabled},
+                {"cpu_temperature", &HardwareSensorsConfig::cpuTemperature},
+                {"gpu_temperature", &HardwareSensorsConfig::gpuTemperature},
+                {"cpu_package_power", &HardwareSensorsConfig::cpuPackagePower},
+                {"gpu_package_power", &HardwareSensorsConfig::gpuPackagePower},
+                {"gpu_fan", &HardwareSensorsConfig::gpuFan},
+                {"cpu_core_clock", &HardwareSensorsConfig::cpuCoreClock},
+                {"gpu_core_clock", &HardwareSensorsConfig::gpuCoreClock},
+                {"gpu_memory_clock", &HardwareSensorsConfig::gpuMemoryClock},
+                {"gpu_voltage", &HardwareSensorsConfig::gpuVoltage}};
+    for (const ce::runtime::SettingsEdit& edit : pending) {
+        if (!ce::config_text::IniNamesEqual(edit.section, "HardwareSensors"))
+            continue;
+        for (const auto& entry : keys) {
+            if (ce::config_text::IniNamesEqual(edit.key, entry.key))
+                out.*entry.value = edit.value ? SettingText(*edit.value) : std::string("auto");
+        }
+    }
+}
+
 }  // namespace ce::engine

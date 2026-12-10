@@ -18,6 +18,7 @@
 
 #include <cstdint>
 
+struct HardwareSensorsConfig;
 struct OverlayConfig;
 
 namespace ce::engine {
@@ -42,7 +43,7 @@ struct OverlayPreviewPaint {
 // Fills `paint` for a canvas of `canvasWidth` x `canvasHeight`. `measure` is the text measure of the renderer that
 // will draw the list, because the panel's width depends on the font. False when the settings show no overlay or the
 // scene came out empty: nothing is painted and the canvas stays transparent.
-bool BuildOverlayPreviewPaint(const OverlayConfig& overlay, OverlayPreviewSample sample, int canvasWidth,
+bool BuildOverlayPreviewPaint(const OverlayPreviewSettings& settings, OverlayPreviewSample sample, int canvasWidth,
                               int canvasHeight, const ce::overlay_panel::TextMeasure& measure,
                               OverlayPreviewPaint& paint);
 

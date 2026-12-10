@@ -24,6 +24,7 @@
 #include <cstdint>
 #include <vector>
 
+struct HardwareSensorsConfig;
 struct OverlayConfig;
 
 namespace ce::engine {
@@ -37,6 +38,12 @@ enum class OverlayPreviewSample : uint8_t { Normal = 0, FrameGeneration = 1, Enc
 // caller reads back from `width`/`height`.
 inline constexpr uint32_t kOverlayPreviewMaxEdge = 4096;
 
+// What the preview draws from: the overlay's own settings, and the sensors that decide which readings its rows have.
+struct OverlayPreviewSettings {
+    const OverlayConfig& overlay;
+    const HardwareSensorsConfig& sensors;
+};
+
 // The saved [Overlay] settings with the pending values of an open edit applied - what a page must see before it
 // commits. `pending` holds copies of the edit's own entries (runtime/api/settings_edit.h); only keys of the [Overlay]
 // section are read, and only the ones the renderer draws, so a pending key that no preview element shows (an update
@@ -44,6 +51,9 @@ inline constexpr uint32_t kOverlayPreviewMaxEdge = 4096;
 // read for a missing key, because that is what the commit would publish.
 void ResolveOverlayPreviewConfig(const OverlayConfig& saved, const std::vector<ce::runtime::SettingsEdit>& pending,
                                  OverlayConfig& out);
+// The same for [HardwareSensors]: which sensors are off. Which device a selector names changes no picture.
+void ResolveSensorPreviewConfig(const HardwareSensorsConfig& saved,
+                                const std::vector<ce::runtime::SettingsEdit>& pending, HardwareSensorsConfig& out);
 
 // Renders one sample as the overlay would appear over a game of `gameWidth` x `gameHeight`, into the caller's buffer.
 //
@@ -56,7 +66,8 @@ void ResolveOverlayPreviewConfig(const OverlayConfig& saved, const std::vector<c
 //
 // Returns CE_E_UNSUPPORTED when no font at all can be rasterized (a system without any of the fallback faces), and
 // CE_E_INVALID_ARGUMENT for a zero canvas: every other answer is CE_OK.
-ce_status_t RenderOverlayPreview(const OverlayConfig& saved, const std::vector<ce::runtime::SettingsEdit>& pending,
-                                 OverlayPreviewSample sample, uint32_t gameWidth, uint32_t gameHeight, ce_image_t* out);
+ce_status_t RenderOverlayPreview(const OverlayPreviewSettings& saved,
+                                 const std::vector<ce::runtime::SettingsEdit>& pending, OverlayPreviewSample sample,
+                                 uint32_t gameWidth, uint32_t gameHeight, ce_image_t* out);
 
 }  // namespace ce::engine
