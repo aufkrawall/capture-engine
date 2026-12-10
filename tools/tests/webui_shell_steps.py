@@ -32,6 +32,7 @@ class ShellPageSteps:
     assertFalse: Any
     assertEqual: Any
     assertIn: Any
+    assertNotIn: Any
 
     def open_page(self, page: str) -> None:
         self.page.evaluate(f"location.hash = '#{page}'")
@@ -159,4 +160,42 @@ class ShellPageSteps:
         self.page.screenshot("7c2_encoder")
         self.page.evaluate("ce.store.set('Video.encoder', 'auto')")
         self.page.wait_for("!ce.store.anyDirty()", "the encoder put back")
+        self.open_page("home")
+
+    def test_7c3_the_record_menu_offers_every_other_action(self) -> None:
+        self.open_page("audio")
+        menu = "document.querySelector('.record__menu')"
+        self.send("recording idle")
+        self.send("target off")
+        self.page.wait_for("!ce.chrome.status()?.target", "no hooked game")
+        self.click_node("document.querySelector('.record__more')")
+        self.page.wait_for(f"!{menu}.hidden", "the open menu")
+        self.page.screenshot("7c3_menu")
+        usable = ("JSON.stringify([...document.querySelectorAll('.record__item:not(:disabled)')].map("
+                  "b => b.dataset.action))")
+        self.assertEqual(json.loads(self.page.evaluate(usable)), ["screenshot", "replay", "audio"],
+                         "without a game the benchmark and the overlay have nothing to act on")
+        self.send("target on")
+        self.page.wait_for(f"{usable} === '[\"screenshot\",\"replay\",\"audio\",\"benchmark\",\"overlay\"]'",
+                           "the game's own actions once one is hooked")
+        self.mouse_click(700, 500)
+        self.page.wait_for(f"{menu}.hidden", "the menu closed by a press beside it")
+        # The keyboard opens, walks and leaves it; the focus goes back to the button that opened it.
+        self.page.evaluate("document.querySelector('.record__more').click()")
+        self.assertEqual(self.page.evaluate("document.activeElement.dataset.action"), "screenshot")
+        for key in ("ArrowUp", "Escape"):
+            self.page.evaluate(f"document.activeElement.dispatchEvent(new KeyboardEvent('keydown', "
+                               f"{{ key: '{key}', bubbles: true, cancelable: true }}))")
+        self.assertTrue(self.page.evaluate(f"{menu}.hidden"))
+        self.assertTrue(self.page.evaluate("document.activeElement.classList.contains('record__more')"))
+        # An entry does what its hotkey does, from the menu and from the search.
+        self.page.evaluate("document.querySelector('.record__more').click()")
+        self.page.evaluate("document.querySelector('[data-action=\"replay\"]').click()")
+        self.page.wait_for("ce.chrome.status().recording.mode === 'replay_buffer'", "the replay buffer")
+        self.assertNotIn("Start the replay buffer", self.search("replay buffer"), "it runs already")
+        self.page.evaluate("ce.palette.close()")
+        self.send("recording idle")
+        self.page.wait_for("ce.chrome.status().recording.state === 'idle'", "the buffer stopped")
+        self.assertIn("Take a screenshot", self.search("screenshot"))
+        self.page.evaluate("ce.palette.close()")
         self.open_page("home")

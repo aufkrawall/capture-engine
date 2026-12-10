@@ -398,6 +398,84 @@ a.nav-item {
     max-width: min(400px, calc(100vw - 2 * var(--space-4)));
 }
 
+/* The Record button and the menu beside it (js/record_menu.js): one control in two halves. */
+
+.record {
+    position: relative;
+    display: inline-flex;
+    gap: 1px;
+}
+
+.record > .button--record:first-child {
+    border-radius: var(--radius-md) 0 0 var(--radius-md);
+}
+
+.record__more {
+    width: 34px;
+    padding: 0;
+    justify-content: center;
+    border-radius: 0 var(--radius-md) var(--radius-md) 0;
+}
+
+.record__more .icon {
+    width: 14px;
+    height: 14px;
+    transform: rotate(90deg);
+}
+
+.record__menu {
+    position: absolute;
+    top: calc(100% + var(--space-2));
+    right: 0;
+    z-index: 30;
+    display: grid;
+    gap: 2px;
+    min-width: 300px;
+    padding: var(--space-2);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-lg);
+    background: var(--elevated);
+    box-shadow: var(--shadow-pop);
+}
+
+.record__menu[hidden] {
+    display: none;
+}
+
+.record__item {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    min-height: 38px;
+    padding: 0 var(--space-3);
+    border: 0;
+    border-radius: var(--radius-md);
+    background: transparent;
+    color: var(--text);
+    font-size: var(--text-body);
+    text-align: left;
+    white-space: nowrap;
+}
+
+.record__item .icon {
+    flex: none;
+    color: var(--text-muted);
+}
+
+.record__item:hover:not(:disabled),
+.record__item:focus-visible {
+    background: var(--elevated-strong);
+}
+
+.record__item:disabled {
+    color: var(--text-faint);
+}
+
+.record__keys {
+    margin-left: auto;
+    padding-left: var(--space-4);
+}
+
 /* Keyboard entry point and the no-script fallback */
 
 .skip-link {

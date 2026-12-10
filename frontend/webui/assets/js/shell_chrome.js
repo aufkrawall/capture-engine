@@ -9,7 +9,8 @@
 // the payload does not carry is left out of the chip rather than guessed.
 //
 // The Record button sends the same commands the Home page sends (recording/start with mode video, recording/stop),
-// and names the hotkey the settings hold for it, so the page teaches the in-game key while it offers the click.
+// and names the hotkey the settings hold for it, so the page teaches the in-game key while it offers the click. The
+// other actions - screenshot, replay buffer, audio only, benchmark, overlay - are the menu beside it (js/record_menu.js).
 // js/boot.js mounts this once the shell exists; it owns no page state and survives every page change.
 
 (function (ce) {
@@ -143,6 +144,7 @@
             recording.state === 'stopping' || status.state !== 'ready';
         els.saveReplay.hidden = !(live && recording.mode === 'replay_buffer');
         els.saveReplay.disabled = busy || finalizing > 0;
+        els.menu.render(status, connection);
     }
 
     function run(name, body) {
@@ -181,9 +183,11 @@
             run(running(recording) ? 'recording/stop' : 'recording/start',
                 running(recording) ? {} : { mode: 'video' });
         });
+        els.menu = ce.recordMenu.build(run);
+        ce.palette.register('record', els.menu.items);
         host.appendChild(search);
         host.appendChild(els.saveReplay);
-        host.appendChild(els.record);
+        host.appendChild(dom.el('div', { class: 'record' }, [els.record, els.menu.toggle, els.menu.menu]));
     }
 
     // Lifecycle --------------------------------------------------------------------------------------------------
