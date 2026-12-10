@@ -63,8 +63,8 @@ which is not a user-path action in the sense of invariant 4.
 | `frontend/webui/webui_runtime_facade_capi.cpp`, `webui_runtime_facade_settings.cpp`, `webui_runtime_facade_internal.h` | the production facade split under the 800-line ceiling: status, target, launch, profile removal (`ce_settings_remove_section`) and `EnumerateDevices` (`ce_enumerate_monitors`, `ce_enumerate_audio_endpoints`, `ce_enumerate_cameras`, `ce_enumerate_encoders`) in `_capi.cpp`; settings schema/snapshot/apply, overlay preview and camera preview in `_settings.cpp`. Links into `unit_tests.exe` |
 | `frontend/webui/webui_layout.cpp` | the settings layout loader: bounded JSON through `webui_json`, a refused unknown widget or duplicate key, and a bundle asset found by its content-hashed stem |
 | `frontend/webui/assets/layout/settings_layout.json` | pages, tabs, cards and rows: every schema key placed once or listed in `hidden` with a reason |
-| `frontend/webui/assets/js/store.js`, `devices.js`, `rows.js`, `row_binding.js`, `settings_view.js`, `apply_bar.js`, `palette.js` | the editor: per-scope drafts, live device inventory (`GET /api/v1/devices`) for monitor/camera/audio/encoder pickers, the ten widgets (with masked `secret` inputs + Show/Hide, live `UI.show_config_keys` chips, and `path` Browse buttons via `pick_folder`), live row binding, scope switcher, apply bar with 409 banner, and global `Ctrl+K` palette searching all pages, help text and INI keys |
-| `frontend/webui/assets/js/home.js`, `home_summary.js`, `styles/home.css` | Home page: the hero (one headline per runtime state, Start/Stop recording with its in-game key beside it, and `home_summary.js`'s "what a recording will be" lines - encoder/fps/bitrate/container from `ce.store.value` worded through the layout's `value_labels`, the output folder with free space and hours left at the measured or configured bitrate, replay buffer, hotkeys - each a link to its tab), "This session" stat tiles, Hooked game, Setup health with a verdict chip, Quick launch, and **Recent captures** tiles (6 newest Library items refreshed on capture events) |
+| `frontend/webui/assets/js/store.js`, `devices.js`, `rows.js`, `row_binding.js`, `settings_view.js`, `apply_bar.js`, `palette.js` | the editor: per-scope drafts, live device inventory (`GET /api/v1/devices`) for monitor/camera/audio/encoder pickers, the eleven widgets (with masked `secret` inputs + Show/Hide, live `UI.show_config_keys` chips, and `path` Browse buttons via `pick_folder`), live row binding, scope switcher, apply bar with 409 banner, and global `Ctrl+K` palette searching all pages, help text and INI keys |
+| `frontend/webui/assets/js/home.js`, `home_summary.js`, `styles/home.css` | Home page: the hero (one headline per runtime state, Start/Stop recording with its in-game key beside it, and `home_summary.js`'s "what a recording will be" lines - encoder/fps/bitrate/container from `ce.store.value` worded through the layout's `value_labels`, the output folder with free space and hours left at the measured or configured bitrate, replay buffer, hotkeys - each a link to its tab; live numbers only while recording), Hooked game, Setup health with a verdict chip, and **Recent captures** tiles (6 newest Library items refreshed on capture events) |
 | `frontend/webui/assets/js/shell_chrome.js` | the shell's live chrome on every page: the state chip under the brand (Connecting / Ready + hooked process / recording clock), the top bar's settings search button (opens the palette) and Record / Save replay buttons, from the same `status` document Home reads; `ce.chrome.keys`/`hotkeyKeys`/`hotkeyText` spell a stored chord as key caps (`Hotkeys.start_stop` falls back to F9 like the loader) |
 | `frontend/webui/assets/js/wizard.js` | the first-run wizard (slice 1C, item 8): recordings folder (with Browse), encoder, read-only hotkeys, platform offers, and `UI.first_run_done` marker |
 | `frontend/webui/assets/js/card_sources.js`, `overlay_preview.js`, `camera_preview.js`, `replay_estimator.js`, `enhancements_views.js` | page-built card sources besides `prefs`/`file`/`backup`: overlay preview pane, camera preview pane, live replay buffer size estimator (`replay_estimator`), DLSS preset grid and third-party load order |
@@ -360,7 +360,7 @@ of the file as it was (`tests/test_settings_store.cpp`, `CommitCreatesAMissingPr
   exposes `pages()`, `FindRow`, `FindHidden` to the route layer. `LoadSettingsLayout` matches the asset by the
   name's stem because the bundle content-hashes it.
 - The editor is `js/store.js` (layout, schema, snapshot, one draft per scope, base revision, deferred live preview,
-  diagnostics), `js/rows.js` (the ten widgets), `js/row_binding.js` (one live row: the value, what it inherits, what is
+  diagnostics), `js/rows.js` (the eleven widgets), `js/row_binding.js` (one live row: the value, what it inherits, what is
   unsaved, what the runtime refused, and whether `depends_on` applies), `js/settings_view.js` (pages, section tabs,
   the scope switcher and the **Advanced** switch it puts in the top bar's `#page-actions`, and the two-column layout a
   tab with a pane gets), `js/apply_bar.js` (a floating bar shown only while something is unsaved, refused, in conflict
@@ -466,6 +466,23 @@ of the file as it was (`tests/test_settings_store.cpp`, `CommitCreatesAMissingPr
   relative under the settings file's folder, `benchmarks` when empty - `ResolveBenchmarksDirectory` in
   `hook/metrics/benchmark_html_report.cpp`); it used to pass the stored text on, so a default install's Benchmarks page
   had no folder to list. The installer creates `<package>\benchmarks` (`installer/install_policy.h` kDataDirectories).
+
+### Shell, Home and preview changes of 2026-12-10/11
+
+- **Record menu** (`js/record_menu.js`): the top bar's Record and Home's hero share one split button; the menu lists
+  screenshot, replay, audio only, benchmark and overlay with their hotkeys and disables what cannot work right now.
+- **Home**: the "This session" card is gone. While something records, the hero carries `.hero__live` (time, size, bitrate,
+  dropped/repeated frames); a value the runtime has not measured is left out, never shown as a dash. The numbers come from
+  `runtime/core/session_readings.{h,cpp}` (`CaptureState::sessionBytes`, published by every capture mode) and
+  `runtime/core/output_volume.{h,cpp}` (free space on a worker, `CancelSynchronousIo` on shutdown, so a dead network path
+  cannot hold the app loop). Quick launch is the last Games card (`js/quick_launch.js`).
+- **Search** closes on a click outside, Esc or its X, and lists game profiles (opens the profile's scope).
+- **One scrollbar**: only `#content` scrolls; the sidebar never moves with a page.
+- **Thumbnails** (`js/thumbnails.js`, pref `thumbnails` = `all|local|off`, Settings > Appearance): one request at a time,
+  visible tiles only, held while the lightbox is open. Each listing item says `"network":true` for a remote folder.
+- **Overlay preview** (`js/overlay_preview.js`): the pane is `clamp(400px, 46%, 640px)`; the request carries the profile's
+  stored overrides plus the draft for the `Overlay` and `HardwareSensors` sections. `tests/test_overlay_settings_applied.cpp`
+  walks the schema and fails when an overlay key changes no pixel.
 
 ## The Games page (slice 1C, item 8)
 
@@ -644,17 +661,28 @@ no bare token reaches the document.
 
 The last three user-visible rows of the plan's section 10:
 
-- **Audio -> Sources and tracks** opens with the routing matrix (`js/audio_routing.js` draws, `js/audio_routing_model.js`
-  decides; card source `audio_routing`, a view of the two main track rows, which have no other home). Rows come from the
-  snapshot's `audio` list - the loader's own resolved routing (`common/config/config_audio_routes.h`,
-  `AppConfig::audioRoutes`: every source section, state `recorded|disabled|superseded|no_target`, tracks after the
-  loader's defaults N+10/N+20/profile position) - with the editor's draft layered over it, so the page never re-derives a
-  default. Global edits every device and `[AppAudio.N]`; a profile's scope edits only its own `audio_enabled` /
-  `audio_track`. A source keeps at least one track (switch it off instead). Adding the first `[SystemAudio.N]` writes the
-  main output's switch, because the loader drops a main source without an explicit `enabled` once a numbered output
-  exists (`superseded`, offered back as "Keep recording it"). The warning is the template's: a game's own audio and
-  system audio on one track is heard twice. Root fix underneath: global addresses split at the first dot, so a numbered
-  member was rebuilt as `[SystemAudio] 1.track`; `ini_names::SplitSettingAddress` keeps `<family>.<digits>` together.
+- **Audio -> Sources and tracks** (2026-12-11; before that a source-by-track grid): System audio and Microphone are plain
+  cards whose second row is the `tracks` widget (`rows.js` over `js/track_picker.js`: one button per track any source uses
+  and a dashed one for a new track). Three page-built cards follow (`js/audio_cards.js`): `audio_apps` (a line per game
+  profile: switch and tracks), `audio_tracks` (what each track of the finished file holds) and `audio_devices`
+  (`[SystemAudio.N]`, `[Microphone.N]`). `js/audio_routing_model.js` decides, without DOM. Its rows come from the snapshot's
+  `audio` list - the loader's own resolved routing (`common/config/config_audio_routes.h`, `AppConfig::audioRoutes`: every
+  source section, state `recorded|disabled|superseded|no_target`, tracks after the loader's defaults N+10/N+20/profile
+  position) - with the drafts layered over it, so the page never re-derives a default.
+  - A game's audio is `audio_enabled`/`audio_track` in its profile. Global lists every game and writes into that profile's
+    draft (`ce.store.at(scope)`); device rows in a profile's scope are ordinary overrides. These bare profile keys are in
+    the snapshot's `values` only, never in `overrides`; `store_documents.js` files them under their profile.
+  - Switching a game on without a track gives it the track the other games use, unless system audio is on that one, else a
+    new track. A source keeps at least one track (switch it off instead).
+  - Adding the first `[SystemAudio.N]` writes the main output's switch, because the loader drops a main source without an
+    explicit `enabled` once a numbered output exists (`superseded`, offered back as "Record it too").
+  - The warning is the template's: a game's own audio and system audio on one track is heard twice. It is judged by the
+    game's own routing, so a profile that moves system audio elsewhere raises no false alarm.
+  - Root fix underneath (2026-12-09): global addresses split at the first dot, so a numbered member was rebuilt as
+    `[SystemAudio] 1.track`; `ini_names::SplitSettingAddress` keeps `<family>.<digits>` together.
+- **Unsaved edits of several scopes**: `js/pending_changes.js` is the apply bar's view of every scope with a draft - it
+  names the other profiles that hold one, applies them one after another (one change set per scope) and discards them all.
+  `js/store_import.js` is the settings import, split out of `store.js`.
 - **Games -> Find a game** has Installed / Recently detected / Running now tabs (`js/games_sources.js`), all filling the
   one Add game form. `GET api/v1/games/recent` is `RuntimeFacade::RecentTargets` (`ce_runtime_get_recent_targets`, image
   name only - an add then writes no `launch` line); `GET api/v1/games/running` is the agent's `list_windows`
@@ -672,7 +700,7 @@ Tests: `test_capi_settings_introspect` (resolved routing), `test_webui_ini_names
 (numbered split), `test_webui_games_sources` (both routes, the agent op, marker walk, bare-name add),
 `test_webui_diagnostics` (routes over a temp tree, redaction, read-only admission), `test_webui_settings_layout` (the
 new cards), Node harnesses in `tools/tests/webui_routing_harness.py`, and browser steps 8i-8l in
-`tools/tests/webui_settings_steps.py` (matrix, find tabs, redacted summary, hotkey capture).
+`tools/tests/webui_settings_steps.py` (audio tracks, find tabs, redacted summary, hotkey capture).
 
 ## State of the plan (2026-12-08)
 

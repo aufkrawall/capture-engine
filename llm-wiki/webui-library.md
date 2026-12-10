@@ -119,6 +119,11 @@ all: one PNG, which is what a screenshot shows today. Nothing here invents a sec
 
 ## Library thumbnails (slice 2, item 4)
 
+Which tiles ask, and when, is `js/thumbnails.js` (2026-12-11): the preference `thumbnails` (`all`, `local` = not for items
+the listing marks `"network":true`, `off`), one request at a time, visible tiles first, and none while the lightbox plays.
+Several at once had let one slow share occupy both workers of `WebUiWorkerPool`, which the listing and the player need too.
+`agent_file_ops` keeps one folder reading per page walk instead of re-reading the folder for every page.
+
 The Library grid draws one picture per tile, and that picture is what this section is about. `webui_thumbnail_api.h`
 is the contract, `frontend/webui/webui_thumbnail_routes.{h,cpp}` is the route, and the picture itself is made by the
 desktop-user agent (`llm-wiki/webui-agent.md`, "The thumbnail operation and its cache"): this process never reads a

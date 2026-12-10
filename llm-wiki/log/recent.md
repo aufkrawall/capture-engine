@@ -1,5 +1,16 @@
 # llm-wiki Log
 
+### 2026-12-11 - Web UI: fifteen points of user feedback
+
+- `a18c631a`..`02358e2e`, one commit per area: search, scrollbars, advanced rows, record menu, Home's live strip, thumbnails,
+  overlay settings and preview, Audio page. Current state: `webui.md` ("Shell, Home and preview changes", "Audio routing"),
+  `webui-library.md`, `overlay-rendering.md`.
+- Root causes worth keeping: session size and bitrate were only measured in one capture mode (Home's card was empty in the
+  others); free space was asked on the app loop and never for UNC paths; nine overlay keys were parsed, saved and drawn by
+  nothing since the layout rewrite; a profile's bare keys (`audio_enabled`) never reached the page's per-profile index.
+- An existing `config.ini` that still spells the old overlay colours now shows them; `auto` is the neutral look.
+- Pending: no recording, game or real installation has run on it yet.
+
 ### 2026-12-09 - Idle CPU and timer-wakeup reduction in elevation service and helpers
 
 - Live idle WMI perf sampling on Windows 11 showed the two dominant idle costs were the brokered LHM `.NET` sensor
