@@ -1,0 +1,147 @@
+"""Browser steps for the shell every page shares: one scrollbar, controls that stay put, and the search.
+
+A mixin for ``tools/tests/test_webui_e2e.py``'s browser class, like ``webui_library_steps.py``: the class owns the page,
+the fixture server and the CDP session, and this module owns the steps so the suite stays under the 800-line ceiling.
+
+What it pins: only the content column scrolls, on every page; a switch does not move the page when it is clicked; and
+the search closes on a press beside it or on its X, finds a game profile by its name or program, lists each group once
+and focuses the row it names.
+
+Clicks that a person makes with a mouse are dispatched as mouse events: ``element.click()`` neither moves the focus nor
+lands beside a dialog, which are exactly the two behaviours these steps are about.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Any, List
+
+PAGES = ("home", "games", "library", "recording", "audio", "overlay", "enhancements", "benchmarks", "settings")
+SCROLL_JS = ("(() => { const d = document.documentElement; const c = document.getElementById('content');"
+             " return [d.scrollTop, c.scrollTop, d.scrollHeight - d.clientHeight]; })()")
+LABELS_JS = "[...document.querySelectorAll('.palette__label')].map(n => n.textContent)"
+
+
+class ShellPageSteps:
+    """Mixed into the class that owns the page and the fixture; deliberately not a TestCase, so unittest's loader does
+    not run these a second time with no page (see LibraryPageSteps)."""
+
+    page: Any
+    send: Any
+    assertTrue: Any
+    assertFalse: Any
+    assertEqual: Any
+    assertIn: Any
+
+    def open_page(self, page: str) -> None:
+        self.page.evaluate(f"location.hash = '#{page}'")
+        self.page.wait_for(f"document.querySelector('.main').dataset.page === {json.dumps(page)}", f"the {page} page")
+
+    def mouse_click(self, x: float, y: float) -> None:
+        for kind in ("mousePressed", "mouseReleased"):
+            self.page.call("Input.dispatchMouseEvent", type=kind, x=x, y=y, button="left", clickCount=1)
+
+    def click_node(self, expression: str) -> None:
+        """A mouse click on the middle of one element, named by a script expression."""
+        x, y = self.page.evaluate(
+            f"(() => {{ const r = ({expression}).getBoundingClientRect();"
+            " return [r.left + r.width / 2, r.top + r.height / 2]; })()")
+        self.mouse_click(x, y)
+
+    def search(self, text: str) -> List[str]:
+        """Opens the search, types, and answers the labels it offers."""
+        self.page.evaluate("ce.palette.open()")
+        self.page.evaluate(f"""(() => {{
+            const input = document.querySelector('.palette__input');
+            input.value = {json.dumps(text)};
+            input.dispatchEvent(new Event('input'));
+        }})()""")
+        return self.page.evaluate(LABELS_JS)
+
+    def choose(self, label: str) -> None:
+        chosen = self.page.evaluate(f"""(() => {{
+            const option = [...document.querySelectorAll('.palette__item')].find(
+                item => item.querySelector('.palette__label').textContent === {json.dumps(label)});
+            if (!option) return false;
+            option.click();
+            return true;
+        }})()""")
+        self.assertTrue(chosen, f"the search offers {label!r}")
+
+    def test_7a1_only_the_content_column_scrolls(self) -> None:
+        for page in PAGES:
+            self.open_page(page)
+            # The advanced rows make the settings pages as long as they get.
+            self.page.evaluate("document.querySelector('.detail-switch[aria-pressed=\"false\"]')?.click()")
+            self.assertEqual(self.page.evaluate(SCROLL_JS)[2], 0, f"{page} scrolls the window itself")
+        self.open_page("recording")
+        self.page.evaluate("document.querySelector('.detail-switch[aria-pressed=\"true\"]')?.click()")
+
+    def test_7a2_a_switch_far_down_the_page_does_not_move_it(self) -> None:
+        self.open_page("overlay")
+        row = "document.querySelector('.setting[data-key=\"Overlay.warn_not_recording\"]')"
+        self.page.evaluate(f"{row}.scrollIntoView({{ block: 'center' }})")
+        before = self.page.evaluate(SCROLL_JS)
+        self.assertTrue(before[1] > 0, "the row is below the fold, or this step proves nothing")
+        was = self.page.evaluate(f"{row}.querySelector('.switch__input').checked")
+        self.click_node(f"{row}.querySelector('.switch__track')")
+        self.page.wait_for(f"{row}.querySelector('.switch__input').checked !== {json.dumps(was)}", "the toggled switch")
+        self.page.evaluate("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
+        self.assertEqual(self.page.evaluate(SCROLL_JS), before, "the click moved the page")
+        self.page.evaluate("ce.store.reset('Overlay.warn_not_recording')")
+        self.page.wait_for("!ce.store.anyDirty()", "the switch put back")
+
+    def test_7b1_the_search_closes_beside_it_and_on_its_x(self) -> None:
+        opened = "document.querySelector('.palette').open"
+        self.assertEqual(self.search("")[:2], ["Home", "Games"], "an empty search starts with the pages")
+        self.click_node("document.querySelector('.palette__input')")
+        self.assertTrue(self.page.evaluate(opened), "a click in the field keeps the search open")
+        self.page.screenshot("7b_search")
+        self.mouse_click(8, 8)
+        self.page.wait_for(f"!{opened}", "the search closed by a press beside it")
+        self.page.evaluate("ce.palette.open()")
+        self.click_node("document.querySelector('.palette__close')")
+        self.page.wait_for(f"!{opened}", "the search closed by its X")
+
+    def test_7b2_the_search_finds_a_game_profile(self) -> None:
+        self.open_page("home")
+        self.assertIn("Racing Game", self.search("racing"))
+        self.assertIn("Racing Game", self.search("racing.exe"), "a profile is found by its program")
+        self.choose("Racing Game")
+        self.page.wait_for("document.querySelector('.main').dataset.page === 'recording'", "the profile's settings")
+        self.assertEqual(self.page.evaluate("document.getElementById('scope-select').value"), "Racing Game")
+        # On a page a profile overrides, the search switches the scope in place.
+        self.page.evaluate("ce.store.setScope('global')")
+        self.open_page("audio")
+        self.search("racing")
+        self.choose("Racing Game")
+        self.assertEqual(self.page.evaluate("document.querySelector('.main').dataset.page"), "audio")
+        self.assertEqual(self.page.evaluate("ce.store.scope()"), "Racing Game")
+        self.page.evaluate("ce.store.setScope('global')")
+
+    def test_7b3_the_search_names_each_group_once(self) -> None:
+        self.search("re")
+        groups = self.page.evaluate("[...document.querySelectorAll('.palette__group')].map(n => n.textContent)")
+        self.assertTrue(len(groups) > 1, "the query meets more than one group, or this step proves nothing")
+        self.assertEqual(len(groups), len(set(groups)), f"a heading repeats: {groups}")
+        self.page.evaluate("ce.palette.close()")
+
+    def test_7c_the_palette_focuses_a_row_inside_a_built_view(self) -> None:
+        self.open_page("enhancements")
+        # The search lists every settings row, including those of the two cards a page module builds; choosing one opens
+        # its tab and puts the focus on that row's control.
+        for label, card, key, tab in (
+                ("Quality preset", ".preset-matrix", "DLSS.dlss_preset_quality", "DLSS and Streamline"),
+                ("Special K", ".load-order", "ThirdParty.specialk_dll_path", "Third-party tools")):
+            self.search(label)
+            self.choose(label)
+            self.page.wait_for(
+                f"Boolean(document.activeElement && document.activeElement.closest('{card}'))",
+                f"the focus on the {label} row")
+            self.assertEqual(self.page.evaluate("document.activeElement.closest('.setting').dataset.key"), key,
+                             "the search focused the row it named")
+            self.assertEqual(
+                self.page.evaluate("document.querySelector('.tabs__tab[aria-selected=\"true\"]').textContent"), tab,
+                "the row's tab is the one that opened")
+        self.assertEqual(self.page.evaluate("window.__ceErrors"), [], "no script error on the search's focus")
+        self.open_page("home")

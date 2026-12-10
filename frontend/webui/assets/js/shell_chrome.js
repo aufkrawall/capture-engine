@@ -158,10 +158,10 @@
     function buildActions(host) {
         const search = dom.el('button', {
             class: 'searchbox',
-            attrs: { type: 'button', 'aria-label': 'Search settings and pages', title: 'Search settings and pages' }
+            attrs: { type: 'button', 'aria-label': 'Search settings, games and pages', title: 'Search settings, games and pages' }
         }, [
             ce.icons.create('search'),
-            dom.el('span', { text: 'Search settings' }),
+            dom.el('span', { text: 'Search' }),
             keys('Ctrl+K')
         ]);
         search.addEventListener('click', function () {

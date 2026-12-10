@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 aufkrawall
 
-// The command palette behind Ctrl+K (the web UI plan, section 9.3): one search field over the pages, the actions
-// the shell can perform, and the settings rows of the page that is open - the row's own words and its help text,
-// so a person who remembers a sentence finds the setting.
+// The command palette behind Ctrl+K (the web UI plan, section 9.3): one search field over the pages, the game profiles,
+// the actions the shell can perform, and every settings row - the row's own words and its help text, so a person who
+// remembers a sentence finds the setting.
 //
 // The palette owns no items of its own. A module registers a source (`ce.palette.register(name, provider)`), the
 // provider answers the items it currently offers, and the palette asks every source when it opens. That keeps the
 // settings page able to add three hundred rows and every other page free of them, and it means a row can only be
 // offered while the page that shows it is mounted.
 //
-// A dialog element carries the focus trap and Escape; nothing here invents either.
+// A dialog element carries the focus trap and Escape; nothing here invents either. A press outside the box and the X
+// beside the field close it too, because a search that only Escape ends reads as a mode the page is stuck in.
 
 (function (ce) {
     'use strict';
@@ -67,18 +68,27 @@
         return 0;
     }
 
+    // The best results first, kept together by group: the group of the best match leads, so every heading appears once
+    // and the first row is still the best match of all. Nothing typed yet is no ranking: the sources' own order stands -
+    // pages, games, actions - with the settings after them.
     function matches(query) {
         const folded = query.trim().toLowerCase();
-        return collect().map(function (item) {
+        const ranked = collect().map(function (item) {
             return { item: item, rank: score(item, folded) };
         }).filter(function (entry) {
             return entry.rank > 0;
         }).sort(function (left, right) {
+            if (folded === '') return 0;
             if (left.rank !== right.rank) return right.rank - left.rank;
             return left.item.label < right.item.label ? -1 : (left.item.label > right.item.label ? 1 : 0);
-        }).slice(0, MAX_RESULTS).map(function (entry) {
-            return entry.item;
+        }).slice(0, MAX_RESULTS);
+        const groups = new Map();
+        ranked.forEach(function (entry) {
+            const group = entry.item.group || '';
+            if (!groups.has(group)) groups.set(group, []);
+            groups.get(group).push(entry.item);
         });
+        return Array.prototype.concat.apply([], Array.from(groups.values()));
     }
 
     function paint() {
@@ -152,6 +162,14 @@
         else dialog.removeAttribute('open');
     }
 
+    // True for a pointer event outside the box: the backdrop belongs to the dialog element, so the target alone cannot
+    // tell a press beside the box from one on its edge.
+    function outside(event) {
+        const box = dialog.getBoundingClientRect();
+        return event.clientX < box.left || event.clientX > box.right || event.clientY < box.top ||
+            event.clientY > box.bottom;
+    }
+
     function isOpen() {
         return Boolean(dialog) && (dialog.open === true || dialog.hasAttribute('open'));
     }
@@ -162,8 +180,8 @@
             class: 'input palette__input',
             attrs: {
                 type: 'text',
-                placeholder: 'Search settings, pages and actions',
-                'aria-label': 'Search settings, pages and actions',
+                placeholder: 'Search settings, games, pages and actions',
+                'aria-label': 'Search settings, games, pages and actions',
                 'aria-controls': 'palette-list',
                 autocomplete: 'off',
                 spellcheck: 'false',
@@ -176,10 +194,26 @@
             attrs: { role: 'listbox', id: 'palette-list', 'aria-label': 'Results' }
         });
         status = dom.el('p', { class: 'palette__status', attrs: { role: 'status' } });
+        const dismiss = dom.el('button', {
+            class: 'palette__close',
+            attrs: { type: 'button', 'aria-label': 'Close the search', title: 'Close (Esc)' }
+        }, [ce.icons.create('close')]);
+        dismiss.addEventListener('click', close);
         dialog = dom.el('dialog', { class: 'palette', attrs: { 'aria-label': 'Command palette' } },
-            [input, list, status]);
+            [dom.el('div', { class: 'palette__head' }, [ce.icons.create('search'), input, dismiss]), list, status]);
         document.body.appendChild(dialog);
         state = { results: [], active: 0 };
+
+        // The press decides, not the release: a selection dragged out of the field ends outside the box and is no wish
+        // to leave.
+        let pressedOutside = false;
+        dialog.addEventListener('pointerdown', function (event) {
+            pressedOutside = outside(event);
+        });
+        dialog.addEventListener('click', function (event) {
+            if (pressedOutside && outside(event)) close();
+            pressedOutside = false;
+        });
 
         input.addEventListener('input', function () {
             state.active = 0;

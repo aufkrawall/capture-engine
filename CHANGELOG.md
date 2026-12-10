@@ -80,6 +80,7 @@ Changes since [v0.1.7162](https://github.com/aufkrawall/capture-engine/releases/
 
 ### Improved
 
+- **Web UI search: closes when you click beside it, and finds your games:** the search (Ctrl+K) now has an X and also closes on a click outside of it, finds a game profile by its name or program and opens its settings, lists each group of results once, and starts with pages, games and actions before you type.
 - **Lower idle CPU and timer wakeups in the elevation service:** when Windows confirms the ETW session's built-in millisecond flush timer is active, the elevation service (and local display-timing sessions) skip the redundant 8 ms `FlushTraceW` polling thread while preserving sub-millisecond early process-start delivery for hooks, overrides, and NGX OTA blocking. The logger helper now also sleeps event-driven without periodic wakeups once attached to an idle session, and warm-started media helpers wait on their IPC command doorbell at 50 ms instead of polling every 5 ms while not recording.
 - **On-demand hardware sensors when idle:** Capture Engine now starts native hardware sensor polling (NVML/PDH) and the elevated LibreHardwareMonitor sensor bridge only once a game or capture target is active, and stops them cleanly after 15 seconds without an active target, eliminating idle background CPU usage, memory footprint, and sensor wakeups on the desktop.
 - **Library groups your media by day:** recordings, replays and screenshots are listed newest first under day headings (Today, Yesterday, the weekday, then the date). A file whose name carries no capture time, such as one you renamed, is dated by when it was last written instead of being left undated.
@@ -96,6 +97,7 @@ Changes since [v0.1.7162](https://github.com/aufkrawall/capture-engine/releases/
 
 ### Fixed
 
+- **Web UI: one scrollbar, and switches that stay where they are:** long settings pages such as Recording showed two scrollbars and could scroll the sidebar away, and clicking a switch far down the Overlay page jumped the whole window by hundreds of pixels. Only the content scrolls now, and a switch stays under the pointer.
 - **A folder created after Capture Engine started could not be opened from the page:** the desktop-user agent only admitted the recordings, replay, screenshot and benchmarks folders that existed when it started, so the benchmarks folder made by your first report, or a recordings folder made by your first recording, was refused for the rest of the session. A configured folder that does not exist yet is now admitted as soon as it does, checked the same way as at startup.
 - **Benchmarks showed a Windows error for a benchmarks folder that does not exist yet:** the page now shows an empty state that says how to run a benchmark, names the hotkey, and says the folder is created with the first report.
 - **Home kept offering Start recording after the page was closed:** once Capture Engine exited or restarted, Home still showed its last state with a working-looking button. It now says the page was closed, how to open it again, and disables the recording buttons.

@@ -230,11 +230,15 @@
     }
 
     function scopes() {
-        const list = [{ name: GLOBAL_SCOPE, label: 'Global' }];
+        const list = [{ name: GLOBAL_SCOPE, label: 'Global', selectors: [] }];
         const profiles = snapshot && Array.isArray(snapshot.profiles) ? snapshot.profiles : [];
         profiles.forEach(function (profile) {
             if (profile && typeof profile.name === 'string' && profile.name !== GLOBAL_SCOPE) {
-                list.push({ name: profile.name, label: profile.name });
+                list.push({
+                    name: profile.name,
+                    label: profile.name,
+                    selectors: Array.isArray(profile.selectors) ? profile.selectors : []
+                });
             }
         });
         return list;

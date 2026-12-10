@@ -26,10 +26,12 @@ try:  # the self-test runner imports this module as `tools.tests.test_webui_e2e`
     from tools.tests.webui_cdp import Page, STEP_TIMEOUT_S, find_browser, wait_until
     from tools.tests.webui_library_steps import LibraryPageSteps
     from tools.tests.webui_settings_steps import SettingsPageSteps
+    from tools.tests.webui_shell_steps import ShellPageSteps
 except ModuleNotFoundError:  # a direct run puts this file's own directory on sys.path instead
     from webui_cdp import Page, STEP_TIMEOUT_S, find_browser, wait_until  # type: ignore[no-redef]
     from webui_library_steps import LibraryPageSteps  # type: ignore[no-redef]
     from webui_settings_steps import SettingsPageSteps  # type: ignore[no-redef]
+    from webui_shell_steps import ShellPageSteps  # type: ignore[no-redef]
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 UNIT_TESTS = os.path.join(ROOT, "tests", "unit_tests.exe")
@@ -92,7 +94,7 @@ GEOMETRY_JS = """(() => {
 
 
 @unittest.skipUnless(os.name == "nt", "the fixture server is a Windows test binary")
-class WebUiInTheBrowser(LibraryPageSteps, SettingsPageSteps, unittest.TestCase):
+class WebUiInTheBrowser(LibraryPageSteps, SettingsPageSteps, ShellPageSteps, unittest.TestCase):
     fixture: subprocess.Popen
     browser: subprocess.Popen
     profile: str
@@ -361,41 +363,6 @@ class WebUiInTheBrowser(LibraryPageSteps, SettingsPageSteps, unittest.TestCase):
                                ".content .setting button')].every(e => !e.disabled)"),
             "the preview disabled a row while it rendered")
         self.assertEqual(self.page.evaluate("window.__ceErrors"), [], "no script error on the preview")
-        self.page.evaluate("location.hash = '#home'")
-        self.page.wait_for("Boolean(document.querySelector('.hero__title'))", "Home again")
-
-    def test_7c_the_palette_focuses_a_row_inside_a_built_view(self) -> None:
-        self.page.evaluate("location.hash = '#enhancements'")
-        self.page.wait_for("Boolean(document.querySelector('.tabs__tab'))", "the Enhancements tabs")
-        # The palette lists every row of the page, including the two cards a page module builds; choosing one opens
-        # its tab and puts the focus on that row's control. `ce.palette.open()` is the entry point the Ctrl+K handler
-        # calls, so this drives the palette itself rather than a copy of it.
-        for label, card, key, tab in (
-                ("Quality preset", ".preset-matrix", "DLSS.dlss_preset_quality", "DLSS and Streamline"),
-                ("Special K", ".load-order", "ThirdParty.specialk_dll_path", "Third-party tools")):
-            self.page.evaluate("ce.palette.open()")
-            self.page.evaluate(f"""(() => {{
-                const input = document.querySelector('.palette__input');
-                input.value = {json.dumps(label)};
-                input.dispatchEvent(new Event('input'));
-            }})()""")
-            chosen = self.page.evaluate(f"""(() => {{
-                const option = [...document.querySelectorAll('.palette__item')].find(
-                    item => item.querySelector('.palette__label').textContent === {json.dumps(label)});
-                if (!option) return false;
-                option.click();
-                return true;
-            }})()""")
-            self.assertTrue(chosen, f"the palette offers the row {label!r}")
-            self.page.wait_for(
-                f"Boolean(document.activeElement && document.activeElement.closest('{card}'))",
-                f"the focus on the {label} row")
-            self.assertEqual(self.page.evaluate("document.activeElement.closest('.setting').dataset.key"), key,
-                             "the palette focused the row it named")
-            self.assertEqual(
-                self.page.evaluate("document.querySelector('.tabs__tab[aria-selected=\"true\"]').textContent"), tab,
-                "the row's tab is the one that opened")
-        self.assertEqual(self.page.evaluate("window.__ceErrors"), [], "no script error on the palette focus")
         self.page.evaluate("location.hash = '#home'")
         self.page.wait_for("Boolean(document.querySelector('.hero__title'))", "Home again")
 
@@ -689,11 +656,12 @@ class WebUiInTheBrowser(LibraryPageSteps, SettingsPageSteps, unittest.TestCase):
         # The fixture's scripted agent answers the installed-game scan, the folder picker and the ranking, so the whole
         # Games page - including Add game, whose real folder dialog cannot be driven from a browser - is reachable here.
         self.page.evaluate("location.hash = '#games'")
-        self.page.wait_for("document.querySelectorAll('.games__row').length === 2", "the two installed games")
+        self.page.wait_for("document.querySelectorAll('.games__row:not(.games__row--tile)').length === 2",
+                           "the two installed games")
         self.page.screenshot("8e_games")
         rows = self.page.evaluate("""(() => {
             const rows = [];
-            for (const row of document.querySelectorAll('.games__row')) {
+            for (const row of document.querySelectorAll('.games__row:not(.games__row--tile)')) {
                 rows.push({
                     name: row.querySelector('.games__name').textContent,
                     meta: [...row.querySelectorAll('.games__meta')].map(item => item.textContent).join('|'),

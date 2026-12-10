@@ -539,9 +539,31 @@
         return items;
     }
 
+    // A game profile by its name or by the program it selects. Choosing one edits it: on a page whose rows a profile can
+    // override the scope switches in place, anywhere else the Recording page opens on it, as the Games page's Edit does.
+    function paletteProfiles() {
+        return (ce.store && typeof ce.store.scopes === 'function' ? ce.store.scopes() : []).filter(function (scope) {
+            return scope.name !== 'global';
+        }).map(function (scope) {
+            return {
+                id: 'profile:' + scope.name,
+                label: scope.label,
+                key: scope.selectors.join(' '),
+                hint: scope.selectors.length > 0 ? scope.selectors[0] : 'Game profile',
+                icon: 'games',
+                group: 'Game profiles',
+                run: function () {
+                    ce.store.setScope(scope.name);
+                    if (currentPage === 'settings' || !settingsPage(currentPage)) navigate('recording');
+                }
+            };
+        });
+    }
+
     function startPalette() {
         ce.palette.create();
         ce.palette.register('pages', palettePages);
+        ce.palette.register('profiles', paletteProfiles);
         ce.palette.register('actions', paletteActions);
         ce.palette.register('settings', paletteAllSettings);
     }

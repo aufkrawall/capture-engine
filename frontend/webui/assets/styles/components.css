@@ -663,20 +663,48 @@
     backdrop-filter: blur(6px);
 }
 
-.palette__input {
-    width: 100%;
-    height: 56px;
-    padding: 0 var(--space-5);
-    border: 0;
+.palette__head {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    padding: 0 var(--space-3) 0 var(--space-5);
     border-bottom: 1px solid var(--border);
-    border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+    color: var(--text-faint);
+}
+
+.palette__close {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text-muted);
+}
+
+.palette__close:hover {
+    background: var(--hover);
+    color: var(--text);
+}
+
+.palette__input {
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 56px;
+    padding: 0;
+    border: 0;
     background: transparent;
     color: var(--text);
     font-size: 16px;
 }
 
+/* The field is the only thing a search can be in, so the caret says enough and a ring inside the box says nothing. */
 .palette__input:focus {
     outline: none;
+    box-shadow: none;
 }
 
 .palette__input::placeholder {

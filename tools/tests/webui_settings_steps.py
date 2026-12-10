@@ -47,15 +47,15 @@ class SettingsPageSteps:
         self.page.screenshot("8i_routing")
         rows = self.page.evaluate(
             "[...document.querySelectorAll('.routing__table tbody .routing__name')].map(n => n.textContent)")
-        self.assertEqual(rows, ["System audio", "Microphone", "Scripted Game (game audio)"])
+        self.assertEqual(rows, ["System audio", "Microphone", "Racing Game (game audio)"])
         heads = self.page.evaluate("[...document.querySelectorAll('.routing__table thead th')].map(n => n.textContent)")
         self.assertEqual(heads, ["Source", "Track 1", "Track 2", "New track 3"])
         warning = self.page.evaluate("document.querySelector('.routing__warning')?.textContent || ''")
         self.assertIn("Track 1", warning)
-        self.assertIn("Scripted Game", warning)
+        self.assertIn("Racing Game", warning)
         # The game's own audio is edited in its profile, so its cells are read-only here; a device's are not.
         self.assertTrue(self.page.evaluate(
-            "document.querySelector('input[data-section=\"Profile.Scripted Game\"][data-track=\"1\"]').disabled"))
+            "document.querySelector('input[data-section=\"Profile.Racing Game\"][data-track=\"1\"]').disabled"))
         self.assertTrue(self.page.evaluate(
             "document.querySelector('input[data-section=\"SystemAudio\"][data-track=\"1\"]').disabled"),
             "the last track of a source is never taken away")

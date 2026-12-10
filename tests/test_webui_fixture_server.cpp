@@ -216,19 +216,24 @@ public:
                         R"("values":{"Overlay.enabled":"false","Overlay.show_fps":"false",)" +
                         R"("Video.encoder":"auto","Hotkeys.start_stop":"F9","Hotkeys.save_replay":"CTRL+5",)" +
                         R"("FaceCamera.device":"TestCamera")" + stored_marker + R"(},)" +
-                        R"("profiles":[],"effective":{"global":{)" +
+                        // One profile with one override: what the scope switcher, the search and the preview of a
+                        // profile's own overlay have to find.
+                        R"("profiles":[{"name":"Racing Game","selectors":["racing.exe"],"process":"racing.exe",)" +
+                        R"("launch":"","injection":"safe","overrides":{"Overlay.layout":"list"}}],)" +
+                        R"("effective":{"Racing Game":{"Overlay.layout":{"value":"list","origin":"profile"}},)" +
+                        R"("global":{)" +
                         R"("Overlay.enabled":{"value":"false","origin":"global"},)" +
                         R"("Overlay.show_fps":{"value":"false","origin":"global"},)" +
                         R"("Video.encoder":{"value":"auto","origin":"default"},)" +
                         R"("Hotkeys.start_stop":{"value":"F9","origin":"default"},)" +
                         R"("Hotkeys.save_replay":{"value":"CTRL+5","origin":"default"},)" +
                         R"("FaceCamera.device":{"value":"TestCamera","origin":"global"},)" + marker_reading + R"(}},)" +
-                        // The routing the Audio page's matrix draws: system audio and the scripted game's own audio
+                        // The routing the Audio page's matrix draws: system audio and the racing game's own audio
                         // share track 1, which is the same-track warning the browser step reads.
                         R"("audio":[{"kind":"system","state":"recorded","section":"SystemAudio","process":"","tracks":[1]},)" +
                         R"({"kind":"microphone","state":"disabled","section":"Microphone","process":"","tracks":[2]},)" +
-                        R"({"kind":"application","state":"recorded","section":"Profile.Scripted Game",)" +
-                        R"("process":"game.exe","tracks":[1]}]})";
+                        R"({"kind":"application","state":"recorded","section":"Profile.Racing Game",)" +
+                        R"("process":"racing.exe","tracks":[1]}]})";
         return document;
     }
     SettingsDocument ParseSettingsImport(std::string_view ini) override {

@@ -353,13 +353,16 @@
 }
 
 .switch {
+    position: relative;
     display: inline-flex;
     align-items: center;
     gap: var(--space-2);
     cursor: pointer;
 }
 
-/* The input stays in the tab order and carries the label; the track is only what it looks like. */
+/* The input stays in the tab order and carries the label; the track is only what it looks like. `.switch` is its
+   containing block, so the hidden input sits on its own track: a click focuses it, and a browser that scrolled to an
+   input placed anywhere else would move the page under the pointer. */
 .switch__input {
     position: absolute;
     width: 1px;

@@ -306,8 +306,12 @@ a.nav-item {
     display: none;
 }
 
+/* The one scrolling element of the window. It is the containing block of everything inside it: an absolutely placed
+   descendant without a nearer one would otherwise hang off `.main`, grow the document past the window and give the page
+   a second scrollbar that moves the sidebar. */
 .content {
     grid-area: content;
+    position: relative;
     min-width: 0;
     padding: var(--space-2) var(--inline) 120px;
     overflow: auto;
