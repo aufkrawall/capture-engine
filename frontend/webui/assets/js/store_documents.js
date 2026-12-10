@@ -133,8 +133,18 @@
         });
         const profiles = Array.isArray(document.profiles) ? document.profiles : [];
         profiles.forEach(function (profile) {
-            if (!profile || typeof profile.name !== 'string' || !profile.overrides) return;
-            Object.keys(profile.overrides).forEach(function (key) {
+            if (!profile || typeof profile.name !== 'string') return;
+            // A setting of the profile itself ("audio_track") overrides nothing, so the document carries it only among the
+            // file's values, as "Profile.<name>.audio_track" or in the legacy section's spelling.
+            const sections = ['profile.', 'app.'].map(function (family) { return family + folded(profile.name) + '.'; });
+            Object.keys(values).forEach(function (key) {
+                const name = folded(key);
+                const section = sections.filter(function (prefix) { return name.indexOf(prefix) === 0; })[0];
+                if (section === undefined || typeof values[key] !== 'string') return;
+                const own = name.slice(section.length);
+                if (own.indexOf('.') < 0) answer.stored.set(folded(profile.name) + '\u0000' + own, values[key]);
+            });
+            Object.keys(profile.overrides || {}).forEach(function (key) {
                 if (typeof profile.overrides[key] === 'string') {
                     answer.stored.set(folded(profile.name) + '\u0000' + folded(key), profile.overrides[key]);
                 }

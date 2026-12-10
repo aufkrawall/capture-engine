@@ -95,6 +95,10 @@ class SettingsPageSteps:
         # The last track of a source does not let go.
         self.page.evaluate(track(game, 1) + ".click()")
         self.assertEqual(self.page.evaluate("ce.store.dirtyScopes()"), [])
+        # Off and on again is no change at all: the page knows what the profile's own section stores.
+        for expected in (["Racing Game"], []):
+            self.page.evaluate(f"document.querySelector('{game} .switch__input').click()")
+            self.assertEqual(self.page.evaluate("ce.store.dirtyScopes()"), expected)
 
         # A game's own audio is moved to a new track from the global page; the edit is its profile's, and the bar says so.
         self.page.evaluate(track(game, 3) + ".click()")

@@ -215,7 +215,8 @@ public:
         document.json = std::string(R"({"revision":)") + std::to_string(revision_) + R"(,)" +
                         R"("values":{"Overlay.enabled":"false","Overlay.show_fps":"false",)" +
                         R"("Video.encoder":"auto","Hotkeys.start_stop":"F9","Hotkeys.save_replay":"CTRL+5",)" +
-                        R"("FaceCamera.device":"TestCamera")" + stored_marker + R"(},)" +
+                        R"("FaceCamera.device":"TestCamera","Profile.Racing Game.audio_enabled":"true",)" +
+                        R"("Profile.Racing Game.audio_track":"1")" + stored_marker + R"(},)" +
                         // One profile with one override: what the scope switcher, the search and the preview of a
                         // profile's own overlay have to find.
                         R"("profiles":[{"name":"Racing Game","selectors":["racing.exe"],"process":"racing.exe",)" +
