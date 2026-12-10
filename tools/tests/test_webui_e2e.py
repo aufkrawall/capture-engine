@@ -39,18 +39,13 @@ DASH = "—"
 CLOSED_MESSAGE = "Capture Engine closed this page. Click the tray icon to open it again."
 
 
-# The texts the Home page shows for one stat, looked up by its label.
-STAT_JS = ("(label => { for (const s of document.querySelectorAll('.stat')) {"
-           " if (s.querySelector('.stat__label').textContent === label)"
-           " return s.querySelector('.stat__value').textContent;"
-           " } return null; })")
 ERROR_COLLECTOR_JS = """window.__ceErrors = [];
 addEventListener('error', e => window.__ceErrors.push(String(e.message)));
 addEventListener('unhandledrejection', e => window.__ceErrors.push(String(e.reason)));"""
 # Every page of the navigation is a module of its own (boot.js PAGES and its mount branches), and each builds one
 # element nothing else does. A page whose branch is missing falls back to the shell's placeholder, which carries none.
 PAGE_SELECTORS = {
-    "home": ".stat",
+    "home": ".hero",
     "games": ".games__list",
     "library": ".library__days",
     "benchmarks": ".benchmarks__table",
@@ -207,12 +202,6 @@ class WebUiInTheBrowser(LibraryPageSteps, SettingsPageSteps, ShellPageSteps, uni
             " return true; })()")
         self.assertTrue(clicked, f"the wizard offers a {text!r} button")
 
-    def stat(self, label: str) -> Optional[str]:
-        return self.page.evaluate(f"{STAT_JS}({json.dumps(label)})")
-
-    def wait_stat(self, label: str, value: str) -> None:
-        self.page.wait_for(f"{STAT_JS}({json.dumps(label)}) === {json.dumps(value)}", f"{label} = {value}")
-
     # The tests run in name order and share one page; test_9 closes the session.
 
     def test_1_the_shell_fills_the_window(self) -> None:
@@ -230,45 +219,6 @@ class WebUiInTheBrowser(LibraryPageSteps, SettingsPageSteps, ShellPageSteps, uni
         left_gap = g["page"]["left"] - g["content"]["left"]
         right_gap = g["content"]["left"] + g["contentClient"] - g["page"]["right"]
         self.assertAlmostEqual(left_gap, right_gap, delta=2, msg="the page is centred in its column")
-
-    def test_2_unmeasured_values_are_a_dash_not_zero(self) -> None:
-        self.assertEqual(self.stat("State"), "Ready")
-        self.assertEqual(self.stat("Recording"), "Idle")
-        for label in ("Elapsed", "File size", "Bitrate", "Output free space", "Time left", "Dropped / repeated"):
-            self.assertEqual(self.stat(label), DASH, f"{label} shows a value nobody measured")
-        self.assertTrue(self.page.evaluate("document.querySelector('.meter-row').hidden"),
-                        "no replay meter without a replay buffer")
-        tops = self.page.evaluate(
-            "[...document.querySelectorAll('.stat__value')].map(v => v.getBoundingClientRect().top)")
-        self.assertLessEqual(len(set(round(t) for t in tops)), 2, "stat values sit on at most two lines")
-        self.assertEqual(self.page.evaluate("document.querySelector('.health__label').textContent"), "Capture ready")
-
-    def test_3_telemetry_and_a_hooked_game_appear_when_reported(self) -> None:
-        self.send("telemetry on")
-        self.send("target on")
-        self.wait_stat("Output free space", "512 GB")
-        self.page.wait_for("document.querySelector('.rows__value')?.textContent === 'Game-Win64-Shipping.exe'",
-                           "the hooked game")
-        self.page.screenshot("3_telemetry_target")
-        self.assertEqual(self.stat("File size"), "700 MB")
-        self.assertEqual(self.stat("Time left"), "23h 42m")
-        self.assertIn("Direct3D 12", self.page.evaluate("document.querySelector('.rows').textContent"))
-
-    def test_4_start_and_stop_recording(self) -> None:
-        self.click("Start recording")
-        self.wait_stat("Recording", "Live")
-        self.page.wait_for("[...document.querySelectorAll('button')].some(b => b.textContent === 'Stop recording')",
-                           "the stop button")
-        self.page.screenshot("4_recording")
-        self.click("Stop recording")
-        self.wait_stat("Recording", "Idle")
-        self.send("recording live replay")
-        self.page.wait_for("!document.querySelector('.meter-row').hidden && "
-                           "document.querySelector('.meter__value').textContent === '38%'", "the replay meter")
-        self.page.wait_for(f"{BUTTON_JS}('Save replay')?.hidden === false", "the save replay button")
-        self.page.screenshot("4_replay")
-        self.send("recording idle")
-        self.wait_stat("Recording", "Idle")
 
     def test_5_a_toast_reaches_the_page(self) -> None:
         self.send("toast Replay saved: clip.mp4")

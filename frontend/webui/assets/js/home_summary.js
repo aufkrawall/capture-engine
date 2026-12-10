@@ -131,10 +131,13 @@
             ? recording.bitrateKbps : null;
         const left = timeLeft(output.freeBytes, measured !== null ? measured : bitrateKbps(bitrate));
         const folder = setting('Output.output_dir');
-        lines.output.set(folder !== '' ? 'Saving to ' + folder : 'Recordings folder', join([
+        const room = join([
             fmt.bytes(output.freeBytes) !== fmt.DASH ? fmt.bytes(output.freeBytes) + ' free' : '',
             left !== fmt.DASH ? 'about ' + left + ' of video' : ''
-        ]));
+        ]);
+        // Free space nobody measured leaves the folder itself as the line's value instead of a dash.
+        if (room !== '') lines.output.set(folder !== '' ? 'Saving to ' + folder : 'Recordings folder', room);
+        else lines.output.set('Recordings folder', folder !== '' ? folder : 'Default folder');
 
         const length = seconds(setting('ReplayBuffer.duration_seconds'));
         const always = setting('ReplayBuffer.auto_start') === 'true';

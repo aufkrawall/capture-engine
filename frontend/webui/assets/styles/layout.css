@@ -442,6 +442,23 @@ a.nav-item {
     display: none;
 }
 
+/* Beside Home's large button, which sits at the left of its card, the menu opens to the right. */
+
+.record--large > .button--record:first-child {
+    border-radius: var(--radius-lg) 0 0 var(--radius-lg);
+}
+
+.record--large .record__more {
+    width: 46px;
+    height: auto;
+    border-radius: 0 var(--radius-lg) var(--radius-lg) 0;
+}
+
+.record--large .record__menu {
+    right: auto;
+    left: 0;
+}
+
 .record__item {
     display: flex;
     align-items: center;

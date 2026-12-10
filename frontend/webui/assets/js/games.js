@@ -612,7 +612,8 @@
         const page = dom.el('div', { class: 'page' }, [
             profiles.root,
             installed.root,
-            add.root
+            add.root,
+            ce.quickLaunch.build()
         ]);
         dom.append(host, [page]);
 

@@ -89,6 +89,22 @@
     min-width: 0;
 }
 
+/* The running recording's figures, a strip across the card's foot that exists only while something records. */
+
+.hero__live {
+    display: grid;
+    gap: var(--space-4);
+    grid-column: 1 / -1;
+}
+
+.hero__live[hidden] {
+    display: none;
+}
+
+.hero__live .stats {
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+}
+
 /* What a recording will be: one line per fact, each a link to the tab it comes from. */
 
 .recipe {
@@ -241,8 +257,8 @@
     }
 }
 
-/* On Home the hero is the recording control, so the top bar's copy of it would only repeat it. */
-.main[data-page="home"] .topbar__shell .button--record,
-.main[data-page="home"] .topbar__shell .button:not(.button--record) {
+/* On Home the hero is the recording control with the same menu, so the top bar's copy of both would only repeat it. */
+.main[data-page="home"] .topbar__shell > .record,
+.main[data-page="home"] .topbar__shell > .button {
     display: none;
 }

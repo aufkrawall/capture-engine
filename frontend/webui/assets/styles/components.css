@@ -65,6 +65,12 @@
     font-size: var(--text-meta);
 }
 
+/* Inside a body that pads its content already, the hint lines up with it. */
+.card__body > .card__hint,
+.hero .card__hint {
+    padding: 0;
+}
+
 /* Telemetry: label above value, values aligned on the digits. */
 
 .stats {
@@ -781,10 +787,6 @@
 .replay-estimate {
     display: grid;
     gap: var(--space-3);
-}
-
-.replay-estimate .card__hint {
-    padding: 0;
 }
 
 .replay-estimate__warn {

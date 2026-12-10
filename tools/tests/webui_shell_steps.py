@@ -3,7 +3,7 @@
 A mixin for ``tools/tests/test_webui_e2e.py``'s browser class, like ``webui_library_steps.py``: the class owns the page,
 the fixture server and the CDP session, and this module owns the steps so the suite stays under the 800-line ceiling.
 
-What it pins: only the content column scrolls, on every page; a switch does not move the page when it is clicked; and
+What it pins: Home's live strip and the menu beside its button; only the content column scrolls, on every page; a switch does not move the page when it is clicked; and
 the search closes on a press beside it or on its X, finds a game profile by its name or program, lists each group once
 and focuses the row it names.
 
@@ -14,11 +14,15 @@ lands beside a dialog, which are exactly the two behaviours these steps are abou
 from __future__ import annotations
 
 import json
-from typing import Any, List
+from typing import Any, Dict, List
 
 PAGES = ("home", "games", "library", "recording", "audio", "overlay", "enhancements", "benchmarks", "settings")
 SCROLL_JS = ("(() => { const d = document.documentElement; const c = document.getElementById('content');"
              " return [d.scrollTop, c.scrollTop, d.scrollHeight - d.clientHeight]; })()")
+# Home's live strip: the figures it shows right now, label to value. A hidden strip or figure is not in it.
+LIVE_JS = ("JSON.stringify([...document.querySelectorAll('.hero__live:not([hidden]) .stat:not([hidden])')].map("
+           "s => [s.querySelector('.stat__label').textContent, s.querySelector('.stat__value').textContent]))")
+BUTTON_JS = "(text => [...document.querySelectorAll('button')].find(b => b.textContent === text))"
 LABELS_JS = "[...document.querySelectorAll('.palette__label')].map(n => n.textContent)"
 
 
@@ -33,6 +37,10 @@ class ShellPageSteps:
     assertEqual: Any
     assertIn: Any
     assertNotIn: Any
+    click: Any
+
+    def live(self) -> Dict[str, str]:
+        return dict(json.loads(self.page.evaluate(LIVE_JS)))
 
     def open_page(self, page: str) -> None:
         self.page.evaluate(f"location.hash = '#{page}'")
@@ -68,6 +76,79 @@ class ShellPageSteps:
             return true;
         }})()""")
         self.assertTrue(chosen, f"the search offers {label!r}")
+
+    def test_2_home_shows_no_figures_without_a_recording(self) -> None:
+        self.page.wait_for("document.querySelector('.hero__title').textContent === 'Ready to record'", "Ready")
+        self.assertEqual(self.live(), {}, "figures of a recording that does not exist")
+        self.assertNotIn("\u2014", self.page.evaluate("document.querySelector('.hero').innerText"),
+                         "a dash where nobody measured anything")
+        self.assertEqual(self.page.evaluate("document.querySelector('.health__label').textContent"), "Capture ready")
+
+    def test_3_free_space_and_a_hooked_game_appear_when_reported(self) -> None:
+        self.send("telemetry on")
+        self.send("target on")
+        self.page.wait_for("document.querySelector('.recipe').textContent.includes('512 GB free')", "the free space")
+        self.page.wait_for("document.querySelector('.rows__value')?.textContent === 'Game-Win64-Shipping.exe'",
+                           "the hooked game")
+        self.page.screenshot("3_telemetry_target")
+        self.assertIn("Direct3D 12", self.page.evaluate("document.querySelector('.rows').textContent"))
+
+    def test_4_start_and_stop_recording(self) -> None:
+        # What the runtime did not measure takes no place; what it did measure appears while the recording runs.
+        self.send("telemetry off")
+        self.click("Start recording")
+        self.page.wait_for(f"Boolean({BUTTON_JS}('Stop recording'))", "the stop button")
+        self.assertEqual(self.live(), {})
+        self.send("telemetry on")
+        self.page.wait_for(f"{LIVE_JS} !== '[]'", "the live figures")
+        live = self.live()
+        self.assertEqual(list(live), ["Elapsed", "File size", "Bitrate", "Dropped / repeated"])
+        self.assertEqual((live["File size"], live["Bitrate"], live["Dropped / repeated"]),
+                         ("700 MB", "48 Mb/s", "2 / 1"))
+        self.assertTrue(self.page.evaluate("document.querySelector('.meter-row').hidden"),
+                        "no buffer level without a replay buffer")
+        self.page.screenshot("4_recording")
+        self.click("Stop recording")
+        self.page.wait_for(f"Boolean({BUTTON_JS}('Start recording'))", "the recording stopped")
+        self.assertEqual(self.live(), {}, "the figures leave with the recording")
+        self.send("recording live replay")
+        self.page.wait_for("!document.querySelector('.meter-row').hidden && "
+                           "document.querySelector('.meter__value').textContent === '38%'", "the replay meter")
+        self.page.wait_for(f"{BUTTON_JS}('Save replay')?.hidden === false", "the save replay button")
+        self.assertIn("Buffer size", self.live())
+        self.page.screenshot("4_replay")
+        self.send("recording live audio")
+        self.page.wait_for("document.querySelector('.hero__title').textContent === 'Recording audio'", "audio only")
+        self.assertNotIn("Dropped / repeated", self.live(), "an audio recording has no frames")
+        self.send("recording idle")
+        self.page.wait_for(f"Boolean({BUTTON_JS}('Start recording'))", "idle")
+
+    def test_4b_home_offers_the_other_actions_beside_its_button(self) -> None:
+        self.assertFalse(self.page.evaluate("Boolean(document.querySelector('.topbar .record').offsetParent)"),
+                         "one Record control on Home, not two")
+        self.click_node("document.querySelector('.hero .record__more')")
+        self.page.wait_for("!document.querySelector('.hero .record__menu').hidden", "the open menu")
+        self.page.screenshot("4b_home_menu")
+        self.page.evaluate("document.querySelector('.hero [data-action=\"replay\"]').click()")
+        self.page.wait_for("ce.chrome.status().recording.mode === 'replay_buffer'", "the replay buffer")
+        self.send("recording idle")
+        self.page.wait_for(f"Boolean({BUTTON_JS}('Start recording'))", "idle")
+
+    def test_4c_quick_launch_is_the_last_card_of_games(self) -> None:
+        self.assertEqual(self.page.evaluate("document.getElementById('launch-command')"), None, "not on Home")
+        self.open_page("games")
+        self.assertTrue(self.page.evaluate("document.querySelector('.page').lastElementChild.matches('.quick-launch')"))
+        self.assertTrue(self.page.evaluate("document.querySelector('.quick-launch button').disabled"))
+        self.page.evaluate("""(() => {
+            const input = document.getElementById('launch-command');
+            input.value = 'steam://run/1';
+            input.dispatchEvent(new Event('input'));
+            document.querySelector('.quick-launch button').click();
+        })()""")
+        self.page.wait_for("document.getElementById('launch-command').value === '' || "
+                           "document.querySelector('.quick-launch .field__hint').textContent !== ''", "the answer")
+        self.page.screenshot("4c_quick_launch")
+        self.open_page("home")
 
     def test_7a1_only_the_content_column_scrolls(self) -> None:
         for page in PAGES:
@@ -164,7 +245,7 @@ class ShellPageSteps:
 
     def test_7c3_the_record_menu_offers_every_other_action(self) -> None:
         self.open_page("audio")
-        menu = "document.querySelector('.record__menu')"
+        menu = "document.querySelector('.topbar .record__menu')"
         self.send("recording idle")
         self.send("target off")
         self.page.wait_for("!ce.chrome.status()?.target", "no hooked game")

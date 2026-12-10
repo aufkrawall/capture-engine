@@ -17,28 +17,6 @@
     const dom = ce.dom;
     const fmt = ce.format;
 
-    const RUNTIME_LABELS = Object.freeze({
-        starting: 'Starting',
-        ready: 'Ready',
-        stopping: 'Stopping',
-        stopped: 'Stopped',
-        failed: 'Failed'
-    });
-
-    const RECORDING_LABELS = Object.freeze({
-        idle: 'Idle',
-        starting: 'Starting',
-        live: 'Live',
-        stopping: 'Stopping'
-    });
-
-    const MODE_LABELS = Object.freeze({
-        none: 'No recording',
-        video: 'Video',
-        replay_buffer: 'Replay buffer',
-        audio: 'Audio only'
-    });
-
     const GRAPHICS_LABELS = Object.freeze({
         d3d8: 'Direct3D 8',
         d3d9: 'Direct3D 9',
@@ -121,15 +99,18 @@
     }
 
     function stat(label) {
+        const name = dom.el('span', { class: 'stat__label', text: label });
         const value = dom.el('span', { class: 'stat__value', text: fmt.DASH });
-        const root = dom.el('div', { class: 'stat' }, [
-            dom.el('span', { class: 'stat__label', text: label }),
-            value
-        ]);
+        const root = dom.el('div', { class: 'stat' }, [name, value]);
         return {
             root: root,
-            set: function (next) {
+            label: function (next) {
+                dom.set(name, next);
+            },
+            // Shows the value, or takes the whole figure away while nobody measured it.
+            measured: function (next) {
                 dom.set(value, next);
+                dom.show(root, next !== fmt.DASH);
             }
         };
     }
@@ -156,24 +137,13 @@
         if (ce.shell && typeof ce.shell.banner === 'function') ce.shell.banner(message);
     }
 
-    // Hero: what Capture Engine is doing in one headline, the big Start/Stop button with the in-game key beside it, and
-    // the summary of what a recording will be (js/home_summary.js). The readouts of the running session are a card of
-    // their own below it; a value nobody measured stays an em dash there.
+    // Hero: what Capture Engine is doing in one headline, the big Start/Stop button with the other actions and the in-game
+    // key beside it, and the summary of what a recording will be (js/home_summary.js). While something records, a strip
+    // at its foot carries the running figures; a figure nobody measured takes no place there.
 
     const START_STOP_KEY = 'Hotkeys.start_stop';
 
-    function buildHero() {
-        const state = stat('State');
-        const recording = stat('Recording');
-        const mode = stat('Mode');
-        const elapsed = stat('Elapsed');
-        const size = stat('File size');
-        const bitrate = stat('Bitrate');
-        const free = stat('Output free space');
-        const timeLeft = stat('Time left');
-        // Short enough for one line in a stat column: a two-line label pushed its value below the others.
-        const frames = stat('Dropped / repeated');
-
+    function buildHero(run) {
         const eyebrowDot = dom.el('span', { class: 'dot dot--amber', attrs: { 'aria-hidden': 'true' } });
         const eyebrowText = dom.el('span', { text: 'Connecting' });
         const title = dom.el('h2', { class: 'hero__title', text: 'Connecting to Capture Engine' });
@@ -209,11 +179,20 @@
 
         // Only while the replay buffer runs: a fill level of a buffer that does not exist is noise.
         const meterRow = dom.el('div', { class: 'meter-row', hidden: true }, [
-            dom.el('span', { class: 'stat__label', text: 'Replay buffer' }),
+            dom.el('span', { class: 'stat__label', text: 'Buffer filled' }),
             meter,
             meterValue
         ]);
+        const elapsed = stat('Elapsed');
+        const size = stat('File size');
+        const bitrate = stat('Bitrate');
+        const frames = stat('Dropped / repeated');
+        const live = dom.el('div', { class: 'hero__live', hidden: true }, [
+            dom.el('div', { class: 'stats' }, [elapsed.root, size.root, bitrate.root, frames.root]),
+            meterRow
+        ]);
 
+        const menu = ce.recordMenu.build(run);
         const hint = dom.el('p', { class: 'card__hint', hidden: true });
         const summary = ce.homeSummary.build();
         const hero = dom.el('article', { class: 'card hero' }, [
@@ -221,39 +200,28 @@
                 dom.el('span', { class: 'hero__eyebrow' }, [eyebrowDot, eyebrowText]),
                 title,
                 lead,
-                dom.el('div', { class: 'hero__actions' }, [startStop, saveReplay, keyHint]),
+                dom.el('div', { class: 'hero__actions' }, [
+                    dom.el('div', { class: 'record record--large' }, [startStop, menu.toggle, menu.menu]), saveReplay, keyHint
+                ]),
                 hint
             ]),
-            dom.el('div', { class: 'hero__side' }, [summary.root])
-        ]);
-        const session = dom.el('article', { class: 'card' }, [
-            dom.el('header', { class: 'card__head' }, [dom.el('h2', { class: 'card__title', text: 'This session' })]),
-            dom.el('div', { class: 'card__body' }, [
-                dom.el('div', { class: 'stats' }, [
-                    state.root, recording.root, mode.root, elapsed.root, size.root, bitrate.root, free.root,
-                    timeLeft.root, frames.root
-                ]),
-                meterRow
-            ])
+            dom.el('div', { class: 'hero__side' }, [summary.root]),
+            live
         ]);
 
         return {
             root: hero,
-            session: session,
             summary: summary,
             eyebrowDot: eyebrowDot,
             eyebrowText: eyebrowText,
             title: title,
             lead: lead,
             keyHint: keyHint,
-            state: state,
-            recording: recording,
-            mode: mode,
+            menu: menu,
+            live: live,
             elapsed: elapsed,
             size: size,
             bitrate: bitrate,
-            free: free,
-            timeLeft: timeLeft,
             frames: frames,
             startStop: startStop,
             startStopIcon: startStopIcon,
@@ -342,7 +310,6 @@
 
     function renderHero(hero, status, busy, closed) {
         const recording = status && status.recording ? status.recording : {};
-        const output = status && status.output ? status.output : {};
         const finalizing = status && Number.isFinite(status.finalizing) ? status.finalizing : 0;
         const running = recording.state === 'live' || recording.state === 'starting';
         const fill = fmt.ratio(recording.replayFillPermille);
@@ -354,19 +321,18 @@
         hero.lead.textContent = words.lead;
         dom.show(hero.lead, words.lead !== '');
 
-        hero.state.set(pick(RUNTIME_LABELS, status ? status.state : null));
-        hero.recording.set(pick(RECORDING_LABELS, recording.state));
-        hero.mode.set(pick(MODE_LABELS, recording.mode));
-        // A reading the runtime did not measure arrives as null, and these formatters answer null with an em dash:
-        // formatting a zero nobody measured would show a recording that is not running.
-        hero.elapsed.set(fmt.duration(recording.elapsedMs));
-        hero.size.set(fmt.bytes(recording.bytes));
-        hero.bitrate.set(fmt.bitrate(recording.bitrateKbps));
-        hero.frames.set(fmt.framePair(recording.droppedFrames, recording.repeatedFrames));
-        hero.free.set(fmt.bytes(output.freeBytes));
-        hero.timeLeft.set(ce.homeSummary.timeLeft(output.freeBytes, recording.bitrateKbps));
+        const replay = recording.mode === 'replay_buffer';
+        dom.show(hero.live, running && !closed);
+        // A reading the runtime did not measure arrives as null, which the formatters answer with an em dash; the strip
+        // leaves such a figure out, so it shows what is known instead of a row of dashes.
+        hero.elapsed.measured(fmt.duration(recording.elapsedMs));
+        hero.size.label(replay ? 'Buffer size' : 'File size');
+        hero.size.measured(fmt.bytes(recording.bytes));
+        hero.bitrate.measured(fmt.bitrate(recording.bitrateKbps));
+        hero.frames.measured(recording.mode === 'audio' ? fmt.DASH
+            : fmt.framePair(recording.droppedFrames, recording.repeatedFrames));
 
-        dom.show(hero.meterRow, recording.mode === 'replay_buffer');
+        dom.show(hero.meterRow, replay && fmt.percent(recording.replayFillPermille) !== fmt.DASH);
         hero.fill.style.setProperty('--fill', (fill * 100).toFixed(1) + '%');
         hero.meter.setAttribute('aria-valuenow', String(Math.round(fill * 100)));
         dom.set(hero.meterValue, fmt.percent(recording.replayFillPermille));
@@ -379,6 +345,8 @@
         hero.saveReplay.disabled = busy || closed || finalizing > 0;
         dom.show(hero.hint, finalizing > 0);
         hero.hint.textContent = finalizing > 0 ? 'Finishing the file' : '';
+
+        hero.menu.render(status, closed ? 'closed' : ce.api.connection());
 
         dom.clear(hero.keyHint);
         const keys = !running && ce.chrome ? ce.chrome.hotkeyKeys(START_STOP_KEY) : null;
@@ -450,43 +418,6 @@
     function multiplier(value) {
         if (!Number.isFinite(value) || value <= 0) return fmt.DASH;
         return String(Math.round(value * 10) / 10) + 'x';
-    }
-
-    // Quick launch: one input and one button, disabled while the input is empty.
-
-    function buildLaunch() {
-        const input = dom.el('input', {
-            class: 'input',
-            attrs: {
-                type: 'text',
-                id: 'launch-command',
-                placeholder: 'Path or command line',
-                autocomplete: 'off',
-                spellcheck: 'false'
-            }
-        });
-        const button = dom.el('button', {
-            class: 'button button--primary',
-            attrs: { type: 'submit' },
-            text: 'Launch'
-        });
-        button.disabled = true;
-        const hint = dom.el('p', { class: 'field__hint' });
-        const form = dom.el('form', { class: 'field' }, [
-            dom.el('label', { class: 'field__label', attrs: { for: 'launch-command' }, text: 'Game or launcher' }),
-            dom.el('div', { class: 'field__row' }, [input, button]),
-            hint
-        ]);
-        const head = dom.el('header', { class: 'card__head' }, [
-            dom.el('h2', { class: 'card__title', text: 'Quick launch' })
-        ]);
-        return {
-            root: dom.el('article', { class: 'card' }, [head, dom.el('div', { class: 'card__body' }, [form])]),
-            form: form,
-            input: input,
-            button: button,
-            hint: hint
-        };
     }
 
     // Recent captures: up to four newest files from the library, each jumping to the Library page.
@@ -608,19 +539,14 @@
     // Mount -------------------------------------------------------------------------------------------------
 
     function mount(host) {
-        const hero = buildHero();
+        const hero = buildHero(runCommand);
         const target = buildTarget();
-        const launch = buildLaunch();
         const recent = buildRecent();
         const health = buildHealth();
 
         const page = dom.el('div', { class: 'page' }, [
             hero.root,
-            hero.session,
-            dom.el('div', { class: 'page__pair' }, [
-                target.root,
-                dom.el('div', { class: 'page__column' }, [health.root, launch.root])
-            ]),
+            dom.el('div', { class: 'page__pair' }, [target.root, health.root]),
             recent.root
         ]);
         dom.append(host, [page]);
@@ -629,7 +555,6 @@
         let busy = false;
         // The session ended (CaptureEngine exited or restarted): the page keeps its last readings but offers no action.
         let closed = ce.api.connection() === 'closed';
-        let launching = false;
         let destroyed = false;
 
         function refresh() {
@@ -677,31 +602,6 @@
 
         hero.saveReplay.addEventListener('click', function () {
             runCommand('replay/save', {});
-        });
-
-        launch.input.addEventListener('input', function () {
-            launch.button.disabled = launching || launch.input.value.trim() === '';
-        });
-
-        launch.form.addEventListener('submit', function (event) {
-            event.preventDefault();
-            const commandLine = launch.input.value.trim();
-            if (commandLine === '' || launching) return;
-            launching = true;
-            launch.button.disabled = true;
-            launch.hint.textContent = '';
-            launch.hint.removeAttribute('data-tone');
-            ce.api.command('target/launch', { command: commandLine }).then(function (result) {
-                launching = false;
-                if (result.ok) {
-                    launch.input.value = '';
-                    launch.button.disabled = true;
-                    return;
-                }
-                launch.hint.setAttribute('data-tone', 'error');
-                dom.set(launch.hint, result.message);
-                launch.button.disabled = launch.input.value.trim() === '';
-            });
         });
 
         const offStatus = ce.api.on('status', function (payload) {
