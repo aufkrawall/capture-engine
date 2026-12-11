@@ -49,8 +49,7 @@
                   "help": "What automatic capture uses for a fullscreen game.",
                   "value_labels": {
                     "dxgi_dup": "Desktop Duplication",
-                    "wgc_window": "Windows capture",
-                    "wgc": "Windows Graphics Capture"
+                    "wgc_window": "Windows capture"
                   }
                 },
                 {
@@ -2017,8 +2016,7 @@
                   "value_labels": {
                     "auto": "Automatic",
                     "basic": "Capture Engine pacing",
-                    "reflex": "Reflex",
-                    "native": "Capture Engine limiter"
+                    "reflex": "NVIDIA Reflex"
                   }
                 },
                 {
@@ -2045,8 +2043,7 @@
                   "value_labels": {
                     "auto": "Automatic",
                     "basic": "Capture Engine pacing",
-                    "reflex": "Reflex",
-                    "native": "Capture Engine limiter"
+                    "reflex": "NVIDIA Reflex"
                   }
                 }
               ]

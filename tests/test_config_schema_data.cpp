@@ -223,3 +223,22 @@ TEST(ConfigSchemaData, EveryValueReaderNamesASchemaKey) {
     EXPECT_TRUE(problems.empty()) << "value readers without a schema entry: " << problems;
     EXPECT_GE(values::Readers().size(), 300u);
 }
+
+// Canonical enum values exclude duplicate loader aliases so UI pickers only show distinct choices.
+TEST(ConfigSchemaData, CanonicalEnumsExcludeDuplicateAliases) {
+    const auto valuesOf = [](const char* section, const char* key) {
+        std::vector<std::string> out;
+        const SchemaEntry* entry = Find(section, key);
+        if (entry && entry->values) {
+            for (size_t i = 0; i < entry->value_count; ++i)
+                out.emplace_back(entry->values[i]);
+        }
+        return out;
+    };
+    EXPECT_EQ(valuesOf("Capture", "auto_fullscreen_capture"),
+              (std::vector<std::string>{"dxgi_dup", "wgc_window"}));
+    EXPECT_EQ(valuesOf("FpsLimiter", "capture_sync_limiter_mode"),
+              (std::vector<std::string>{"auto", "basic", "reflex"}));
+    EXPECT_EQ(valuesOf("FpsLimiter", "general_limiter_mode"),
+              (std::vector<std::string>{"auto", "basic", "reflex"}));
+}

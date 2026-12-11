@@ -15,9 +15,9 @@ using namespace ce::config::defaults;
 // A capture method is normalized by NormalizeCaptureMethod, which rejects anything else. `none` is what an
 // application profile uses to state that it deliberately has no video route.
 constexpr const char* kCaptureMethodValues[] = {"auto", "inject", "wgc", "dxgi_dup", "none"};
-// The two backends for an unhooked fullscreen-like target; the bare `wgc` spelling means the same as
-// `wgc_window`, and `true`/`false` are the boolean spellings an older file may carry.
-constexpr const char* kAutoFullscreenValues[] = {"dxgi_dup", "wgc_window", "wgc"};
+// The two backends for an unhooked fullscreen-like target (`wgc` remains an accepted alias for
+// `wgc_window` in the loader, and `true`/`false` are the boolean spellings an older file may carry).
+constexpr const char* kAutoFullscreenValues[] = {"dxgi_dup", "wgc_window"};
 constexpr const char* kRateControlValues[] = {"VBR", "CBR", "CQ", "CQP"};
 constexpr const char* kEncoderProfileValues[] = {"auto", "main", "high", "high10", "main10", "rext"};
 constexpr const char* kBitDepthValues[] = {"auto", "8", "10"};
@@ -25,7 +25,8 @@ constexpr const char* kColorSpaceValues[] = {"auto", "bt709", "bt2020"};
 constexpr const char* kColorRangeValues[] = {"auto", "full", "limited"};
 // 422 and 444 are not supported yet, so a page offers only what the encoder path accepts.
 constexpr const char* kChromaSubsamplingValues[] = {"auto", "420"};
-constexpr const char* kLimiterModeValues[] = {"auto", "basic", "native"};
+// Canonical limiter modes (`native` and `nvidia_reflex` remain accepted aliases for `reflex` in ParseLimiterMode).
+constexpr const char* kLimiterModeValues[] = {"auto", "basic", "reflex"};
 constexpr const char* kScalingQualityValues[] = {"normal", "best"};
 constexpr const char* kSplitEncodeValues[] = {"0", "1", "2", "3", "4"};
 

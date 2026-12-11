@@ -11,7 +11,7 @@
 ; =============================================================================
 
 [Capture]
-; Choose how video is captured: auto, inject, wgc, or dxgi_dup.
+; Choose how video is captured: auto, inject, wgc, dxgi_dup, or none.
 ; auto follows the application profiles at the end of this file. Applications
 ; allowed to use injected capture use it; other windows use WGC, with the
 ; fullscreen fallback selected below.
@@ -595,9 +595,9 @@ backend=auto
 ; while at least one of their sensors is readable. [Overlay] show_cpu/show_gpu
 ; remain the display toggles.
 ; A metric the driver cannot read is reported as unavailable, not as zero: CPU
-; temperature, package power and core clock need the PawnIO kernel driver and
-; stay blank unless the elevation service is installed (tray menu) or
-; CaptureEngine runs as administrator.
+; temperature and package power need the PawnIO kernel driver and stay blank
+; unless the elevation service is installed (tray menu) or CaptureEngine runs
+; as administrator.
 cpu_temperature=auto
 gpu_temperature=auto
 cpu_package_power=auto
@@ -731,7 +731,7 @@ backbuffer_count=-1
 ; sharpen: off, cas, or rcas. Applies AMD FidelityFX CAS or its RCAS variant to
 ; each presented frame before CaptureEngine's overlay is drawn: the game's own HUD
 ; is sharpened with the frame, the overlay is not. cas (3x3) is the more visible;
-; rcas, the sharpener DLSS and FSR use, rings less. With frame generation every
+; rcas (Robust CAS, used by AMD FSR) rings less. With frame generation every
 ; displayed frame is sharpened, so the cost grows with the generation factor.
 ; Where a frame cannot be read and written (the frame-generation UI-resource
 ; route), the pass is skipped and the log says why.
@@ -1239,11 +1239,10 @@ display_stall_trace=false
 ;window_title=My Game
 ;window_match=contains
 ;
-; The command that starts this game. The line belongs to this profile alone:
-; there is no global launch command it could override. It is kept as written,
-; quotes included, and nothing starts a process from it today; when something
-; does, it reads one command line and never a shell, so quote a path with
-; spaces, and only the path when arguments follow it.
+; The command that starts this game from the Games page. The line belongs to
+; this profile alone: there is no global launch command it could override. It
+; runs as one command line and never through a shell, so quote a path with
+; spaces, and quote only the path when arguments follow it.
 ;launch="C:\Games\My Game\game.exe" -novid
 ;
 ; Choose the video source for this application:
