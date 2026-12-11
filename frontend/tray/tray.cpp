@@ -1,4 +1,5 @@
 #include "frontend/tray/tray.h"
+#include "frontend/tray/tray_menu_theme.h"
 #include "include/cengine/cengine.h"
 #include <shellapi.h>
 
@@ -193,6 +194,18 @@ void TrayIcon::OpenUi() {
         callbacks.onOpenConfig();
 }
 
+// Asked again for every menu, so a Windows theme changed while the tray runs is right on the next one. Logged when the
+// answer changes.
+void TrayIcon::ApplyMenuTheme() {
+    const ce::frontend::MenuThemeApi api = ce::frontend::QueryMenuThemeApi();
+    const ce::frontend::MenuThemeResult result = ce::frontend::FollowWindowsAppTheme(api);
+    if (loggedMenuTheme == static_cast<int>(result))
+        return;
+    loggedMenuTheme = static_cast<int>(result);
+    Log(CE_LOG_INFO, "[Tray] Menu theme: %s (Windows build %u)", ce::frontend::MenuThemeResultName(result),
+        api.windowsBuild);
+}
+
 void TrayIcon::ShowContextMenu() {
     if (shuttingDown || !hWnd)
         return;
@@ -266,6 +279,7 @@ void TrayIcon::ShowContextMenu() {
         SetWindowPos(hWnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     }
 
+    ApplyMenuTheme();
     HMENU hMenu = CreatePopupMenu();
     if (!hMenu) {
         ShowWindow(hWnd, SW_HIDE);

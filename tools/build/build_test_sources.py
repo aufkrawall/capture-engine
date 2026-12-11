@@ -131,6 +131,8 @@ FRONTEND_TEST_SOURCES = (
     "frontend/app/instance_wake.cpp",
     "frontend/app/runtime_notice.cpp",
     "frontend/app/setup_model.cpp",
+    # The tray menu's light/dark opt-in: the uxtheme calls are injected; one row sets the mode on this Windows and reads it back.
+    "frontend/tray/tray_menu_theme.cpp",
     # The session's one desktop-user agent: a start-once and stop rule over an injected factory, so the lifetime rows
     # start no process, and the roots the agent may act on (ResolveAgentRoots over an injected read of the runtime's
     # folders, so the empty filter, the dedupe and the config_path exclusion have rows of their own). The server's own

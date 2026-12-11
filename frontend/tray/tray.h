@@ -80,6 +80,7 @@ private:
     bool iconInitialized = false;
     bool iconRemovalRequested = false;
     UINT_PTR blinkTimerId = 0;
+    int loggedMenuTheme = -1;  // the last MenuThemeResult written to the log
 
     static LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam);
     void InitWindow();
@@ -93,5 +94,6 @@ private:
     void RefreshIconAndTooltip();
     void UpdateBlinkState();
     void OpenUi();
+    void ApplyMenuTheme();
     void ShowContextMenu();
 };

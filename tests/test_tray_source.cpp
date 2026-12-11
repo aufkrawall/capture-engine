@@ -60,6 +60,11 @@ TEST(TrayIconSourceTest, EnsuresContextMenuOpensOnTopOfTaskbar) {
     EXPECT_NE(showMenuBody.find("AttachThreadInput(currentThreadId, foregroundThreadId, TRUE);"), std::string::npos);
     EXPECT_NE(showMenuBody.find("SetForegroundWindow(hWnd);"), std::string::npos);
 
+    // The light/dark theme is applied before the menu exists; a menu window opened earlier keeps the old one
+    const size_t applyTheme = showMenuBody.find("ApplyMenuTheme();");
+    ASSERT_NE(applyTheme, std::string::npos);
+    EXPECT_LT(applyTheme, showMenuBody.find("CreatePopupMenu()"));
+
     // Must use TrackPopupMenuEx with exclusion rect to avoid taskbar occlusion
     EXPECT_NE(showMenuBody.find("TrackPopupMenuEx(hMenu, uFlags, pt.x, menuY, hWnd, &tpm)"), std::string::npos);
     EXPECT_NE(showMenuBody.find("TPMPARAMS tpm = {sizeof(TPMPARAMS), rcExclude};"), std::string::npos);
