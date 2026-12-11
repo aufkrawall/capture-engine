@@ -364,7 +364,8 @@ CE_API void ce_settings_discard(ce_settings_edit_t* edit);
  *  "values":["TopLeft","TopRight"],"flags":["profile","live"],
  *  "depends_on":{"key":"Overlay.enabled","values":["true"]}}
  * Fields that do not apply are omitted (min/max/values/aliases/depends_on). "type" is one of
- * bool|int|float_text|string|enum|path|hotkey|list; "default" is the text config.ini holds. No runtime needed. */
+ * bool|int|float_text|string|enum|path|hotkey|list; "default" is what a missing key means, and "initial" the text a
+ * newly created config.ini holds where that differs from it. No runtime needed. */
 CE_API ce_status_t ce_settings_describe(char* json, size_t capacity, size_t* needed);
 /* The settings as stored plus what they resolve to:
  * {"revision":N,
@@ -393,9 +394,10 @@ typedef struct ce_resolved_paths {
     char benchmark_dir[1024];
     char session_log_dir[1024];
 } ce_resolved_paths_t;
-/* Copies the fields that fit in out->struct_size, like ce_runtime_get_status. A capture folder the settings leave
- * empty stays "" (the runtime then uses its default). benchmark_dir is always where reports are written: an absolute
- * [Benchmark] output_dir as it is, an empty or relative one under the settings file's folder ("benchmarks" when empty). */
+/* Copies the fields that fit in out->struct_size, like ce_runtime_get_status. Every folder is the absolute one
+ * its files are written to: %VIDEOS%, %DOCUMENTS% and environment references expanded, an empty capture folder as the
+ * package's "captures", an empty or relative [Benchmark] output_dir under the settings file's folder ("benchmarks" when
+ * empty). No folder is created. An output_dir that is a live-stream target stays the text it is. */
 CE_API ce_status_t ce_settings_get_resolved_paths(const ce_runtime_t* rt, ce_resolved_paths_t* out);
 /* ---- Platform setup ----------------------------------------------------------------- */
 /* Each action is admitted only when the runtime is READY and completes with exactly one COMMAND_COMPLETED: CE_OK,
@@ -478,9 +480,9 @@ typedef struct ce_encoder_info {
     int32_t  codec;     /* CE_ENCODER_CODEC_* */
     uint32_t hardware;  /* 0/1: runs on a fixed-function encoder */
     uint32_t available; /* 0/1: this machine can run it, as far as one cheap lookup can say. A fixed-function encoder
-                         * is 0 when no adapter of its vendor is present, and no more than that is claimed: whether
-                         * that GPU generation has this particular codec is not tested, so 1 means the vendor is
-                         * there and the recording start decides. A vendor-neutral encoder is 0 when Windows has no
+                         * is 0 when no adapter of its vendor is present, or when that vendor's driver lists its
+                         * encoders to Windows and this codec is not among them. 1 is no promise: no encoder is
+                         * opened here, the recording start decides. A vendor-neutral encoder is 0 when Windows has no
                          * transform for it (the mf rows need the HEVC Video Extensions or the AV1 Video Extension),
                          * and an encoder compiled into this build is always 1. */
 } ce_encoder_info_t;

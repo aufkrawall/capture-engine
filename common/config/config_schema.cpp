@@ -116,7 +116,7 @@ constexpr FlagName kFlagNames[] = {
     {kNeedsInjection, "needs_injection"},
 };
 
-void AppendEntry(std::string& out, const SchemaEntry& entry) {
+void AppendEntry(std::string& out, const SchemaEntry& entry, const std::string* initial) {
     out += "{\"section\":";
     AppendJsonString(out, entry.section ? entry.section : "");
     out += ",\"key\":";
@@ -125,6 +125,10 @@ void AppendEntry(std::string& out, const SchemaEntry& entry) {
     out += SchemaTypeName(entry.type);
     out += "\",\"default\":";
     AppendJsonString(out, entry.default_text ? entry.default_text : "");
+    if (initial && *initial != (entry.default_text ? entry.default_text : "")) {
+        out += ",\"initial\":";
+        AppendJsonString(out, *initial);
+    }
     if (entry.min_text) {
         out += ",\"min\":";
         AppendJsonString(out, entry.min_text);
@@ -248,7 +252,7 @@ bool IsSchemaSectionPattern(std::string_view section) {
     return false;
 }
 
-std::string DescribeSchemaJson() {
+std::string DescribeSchemaJson(const std::vector<ce::config_text::IniStoredValue>& initial) {
     std::string out;
     const std::vector<SchemaEntry>& entries = SchemaEntries();
     out.reserve(entries.size() * 96 + 2);
@@ -256,7 +260,12 @@ std::string DescribeSchemaJson() {
     for (size_t index = 0; index < entries.size(); ++index) {
         if (index != 0)
             out.push_back(',');
-        AppendEntry(out, entries[index]);
+        const SchemaEntry& entry = entries[index];
+        const auto carried = std::find_if(initial.begin(), initial.end(), [&entry](const auto& line) {
+            return EqualsFolded(line.section, entry.section ? entry.section : "") &&
+                   EqualsFolded(line.key, entry.key ? entry.key : "");
+        });
+        AppendEntry(out, entry, carried == initial.end() ? nullptr : &carried->value);
     }
     out.push_back(']');
     return out;

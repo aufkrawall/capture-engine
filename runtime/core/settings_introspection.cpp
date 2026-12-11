@@ -22,13 +22,16 @@
 
 #include "runtime/settings/settings_store.h"
 
+#include "common/capture/reserved_capture_output.h"
 #include "common/config/config.h"
 #include "common/config/config_diagnostics.h"
 #include "common/config/config_ini_reader.h"
 #include "common/config/config_json.h"
 #include "common/config/config_schema.h"
+#include "common/config/live_stream_config.h"
 
 #include <algorithm>
+#include <filesystem>
 #include <map>
 #include <memory>
 #include <optional>
@@ -490,9 +493,27 @@ std::string SessionLogsFolder(std::string_view config_path) {
     return folder;
 }
 
-bool IsAbsoluteDrivePath(std::string_view path) {
-    const bool letter = path.size() >= 3 && ((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z'));
-    return letter && path[1] == ':' && (path[2] == '\\' || path[2] == '/');
+// A folder of the settings as an absolute path: %VIDEOS%, %DOCUMENTS% and environment references expanded the way the
+// capture path expands them (ResolveCaptureDirectory), a relative one put under `base`. Handing the stored text on made
+// the Library and Benchmarks pages of a default install look for a folder literally named "%VIDEOS%". Nothing is created,
+// and a mapped drive letter stays, because the desktop-user agent that opens the folder has it.
+std::string ResolvedFolder(const std::string& configured, const std::filesystem::path& base) {
+    const std::wstring expanded = ce::capture_output::ExpandConfiguredPathReferences(
+        ce::config_text::CodePageToWide(configured, CP_UTF8));
+    std::filesystem::path folder(expanded);
+    if (folder.is_relative() && !base.empty())
+        folder = base / folder;
+    folder.make_preferred();
+    return ce::config_text::WideToCodePage(folder.wstring(), CP_UTF8);
+}
+
+// A capture folder as the media engine resolves it, including its default for an empty one. A live-stream target is no
+// folder and stays the text it is.
+std::string CaptureFolder(const std::string& configured) {
+    if (ce::live_stream::IsLiveStreamTarget(configured))
+        return configured;
+    return ResolvedFolder(configured.empty() ? std::string("captures") : configured,
+                          ce::capture_output::GetPackageDirectory());
 }
 
 // The benchmarks folder as the report writer resolves it (hook/metrics/benchmark_html_report.cpp,
@@ -501,21 +522,16 @@ bool IsAbsoluteDrivePath(std::string_view path) {
 // on unresolved made the Benchmarks page answer a default install with "does not know where your benchmark reports
 // are" (empty) or "The path is not an absolute drive path." (relative) while the reports sat in <package>\benchmarks.
 std::string BenchmarkFolder(std::string_view config_path, const std::string& configured) {
-    if (IsAbsoluteDrivePath(configured) || configured.rfind("\\\\", 0) == 0)
-        return configured;
     const size_t separator = config_path.find_last_of("\\/");
-    if (separator == std::string_view::npos)
-        return configured;
-    std::string folder(config_path.substr(0, separator));
-    folder += '\\';
-    folder += configured.empty() ? std::string("benchmarks") : configured;
-    return folder;
+    const std::string base(separator == std::string_view::npos ? std::string_view() : config_path.substr(0, separator));
+    return ResolvedFolder(configured.empty() ? std::string("benchmarks") : configured,
+                          std::filesystem::path(ce::config_text::CodePageToWide(base, CP_UTF8)));
 }
 
 }  // namespace
 
 bool DescribeSettingsSchemaJson(std::string& out) {
-    out = ce::config::DescribeSchemaJson();
+    out = ce::config::DescribeSchemaJson(DefaultConfigValues());
     return true;
 }
 
@@ -554,10 +570,8 @@ bool SettingsResolvedPaths(const SettingsReader& settings, std::vector<std::stri
     if (!settings.Current())
         return false;
     const std::string config_path = settings.Path();
-    // Empty stays empty for the capture folders: the runtime then uses its own default (the captures folder beside the
-    // executable). The replay folder inherits the video output folder, which is what the replay buffer's own
-    // documentation says an empty value means. The benchmarks folder is resolved here, because its writer runs inside
-    // the game and a page has no other way to learn where the reports went (BenchmarkFolder).
+    // Every folder is the one its writer uses. The replay folder inherits the video output folder, which is what the
+    // replay buffer's own documentation says an empty value means.
     const std::string output_dir = StoredOrAlias(settings, "Output", "output_dir", "Video", "output_dir");
     std::string replay_dir = settings.Value("ReplayBuffer", "output_dir").value_or(std::string());
     if (replay_dir.empty())
@@ -568,9 +582,9 @@ bool SettingsResolvedPaths(const SettingsReader& settings, std::vector<std::stri
         BenchmarkFolder(config_path, settings.Value("Benchmark", "output_dir").value_or(std::string()));
     out.clear();
     out.push_back(config_path);
-    out.push_back(output_dir);
-    out.push_back(replay_dir);
-    out.push_back(screenshot_dir);
+    out.push_back(CaptureFolder(output_dir));
+    out.push_back(CaptureFolder(replay_dir));
+    out.push_back(CaptureFolder(screenshot_dir));
     out.push_back(benchmark_dir);
     out.push_back(SessionLogsFolder(config_path));
     return true;

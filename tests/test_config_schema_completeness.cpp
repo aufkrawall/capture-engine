@@ -265,6 +265,24 @@ TEST(ConfigSchemaCompleteness, SettingsOnlyTheGamesDllReadsSaySo) {
     EXPECT_NE(ce::config::DescribeSchemaJson().find("\"needs_injection\""), std::string::npos);
 }
 
+// A reset goes back to what a new settings file holds, which the template spells out where it differs from what a
+// missing key means.
+TEST(ConfigSchemaInitial, TheSchemaNamesWhatANewFileHoldsWhereItDiffers) {
+    const std::vector<ce::config_text::IniStoredValue> fresh = DefaultConfigValues();
+    ASSERT_FALSE(fresh.empty()) << "the embedded template must be readable";
+    const std::string described = ce::config::DescribeSchemaJson(fresh);
+    const auto entry = [&described](const std::string& section, const std::string& key) {
+        const size_t begin = described.find("{\"section\":\"" + section + "\",\"key\":\"" + key + "\"");
+        EXPECT_NE(begin, std::string::npos) << section << '.' << key;
+        return begin == std::string::npos ? std::string() : described.substr(begin, described.find('}', begin) - begin);
+    };
+    EXPECT_NE(entry("Output", "output_dir").find("\"initial\":\"%VIDEOS%"), std::string::npos)
+        << entry("Output", "output_dir");
+    EXPECT_NE(entry("DesktopOverlay", "mode").find("\"initial\":\"2\""), std::string::npos);
+    EXPECT_EQ(entry("DesktopOverlay", "pad").find("\"initial\""), std::string::npos) << "equal to the default";
+    EXPECT_EQ(ce::config::DescribeSchemaJson().find("\"initial\""), std::string::npos);
+}
+
 TEST(ConfigSchemaCompleteness, TheShippedTemplateAgreesWithTheSchema) {
     // The fresh profile is not the parser's fallback list: where these differ, config.ini says so on purpose and the
     // reason is the one a user reads on a fresh install. A new divergence has to be added here knowingly.

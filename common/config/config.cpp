@@ -504,6 +504,13 @@ bool LoadDefaultConfigTemplate(AppConfig& config, const std::string& overridePro
     return true;
 }
 
+std::vector<ce::config_text::IniStoredValue> DefaultConfigValues() {
+    std::string contents;
+    if (!LoadDefaultConfigResource(contents))
+        return {};
+    return ce::config_text::IniStoredValues(ce::config_text::ParseUtf8Ini(contents));
+}
+
 // Parse hotkey string (e.g., "Ctrl+Shift+F9", "Alt+R", "F10")
 AppConfig::HotkeyConfig ParseHotkey(const std::string& val, const char* configKey, const char* fallbackName) {
     AppConfig::HotkeyConfig hk;

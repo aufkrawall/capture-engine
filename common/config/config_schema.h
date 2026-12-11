@@ -14,8 +14,11 @@
 // test_config_schema_completeness.cpp fails when the two drift (an empty config must load every value equal to its
 // schema default), so neither side can move alone.
 
+#include "common/config/config_ini_reader.h"
+
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -74,6 +77,8 @@ const SchemaEntry* FindSchemaEntry(std::string_view section, std::string_view ke
 bool IsSchemaSectionPattern(std::string_view section);
 
 // The schema as the JSON array ce_settings_describe writes; exposed so the C API and the tests share one writer.
-std::string DescribeSchemaJson();
+// `default` is what a missing key means. `initial` is written beside it where a new config.ini carries another text
+// (DefaultConfigValues), because that is the value a person calls the default and the one a reset goes back to.
+std::string DescribeSchemaJson(const std::vector<ce::config_text::IniStoredValue>& initial = {});
 
 }  // namespace ce::config

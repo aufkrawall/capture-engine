@@ -295,7 +295,8 @@ parser and without reading the file itself. `ce_settings_describe` needs no runt
   contract `ce_settings_get` documents.
 - `ce_settings_describe` writes the schema array: `{"section","key","type","default"}` plus whichever of `min`, `max`,
   `values`, `aliases`, `flags` and `depends_on` apply. `type` is one of the eight names above, `flags` are the six
-  names above, and `default` is the text `config.ini` holds.
+  names above, and `default` is the text a missing key means. `initial` stands beside it where the template, and so a new
+  `config.ini`, holds another text: that is what a person calls the default.
 - `ce_settings_snapshot` reads one published state, so the profiles, the keys and the revision of one document belong to
   one revision. `values` holds what the file stores, addressed as `"Section.key"`; `profiles` holds what the loader
   resolved per `[Profile.*]` (`selectors`, `injection` as `safe|injected`, the section's qualified `overrides`, and

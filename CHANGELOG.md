@@ -115,6 +115,7 @@ Changes since [v0.1.7162](https://github.com/aufkrawall/capture-engine/releases/
 
 ### Fixed
 
+- **Library and Benchmarks: the default folders work:** folders written with `%VIDEOS%`, `%DOCUMENTS%` or another Windows folder name, as a new settings file has them, were looked up by that literal text, so the Library, the Benchmarks page and the folder window of a default installation found nothing. They now use the folder your files are really saved to.
 - **Games: no more claims about anti-cheat software:** the Games page said "No anti-cheat marker found" for games whose folder held no known file, which proves nothing. It now warns about injection for every game instead, and asks before it is turned on.
 - **Games: added games record video:** a game added from the page without an anti-cheat file in its folder got no capture method and recorded no video. New games always get one; a game added earlier shows "No video" in the list, where you can choose a method.
 - **Games: Epic and Battle.net games start through their launcher:** "Launch" used to start the program directly, which many of these games refuse.

@@ -734,6 +734,9 @@ bool LoadDefaultConfigTemplate(AppConfig& config, const std::string& overridePro
                                ConfigDiagnostics* diagnostics = nullptr,
                                const std::string& overrideProcessPath = "");
 
+// Every key the same template stores, as a lookup answers it; empty when the module embeds no template.
+std::vector<ce::config_text::IniStoredValue> DefaultConfigValues();
+
 // The same load from an already parsed document (ParseUtf8Ini, or an edit of one), so a candidate
 // text can be validated before it is written anywhere. The document is read with the UTF-8 grammar
 // of config_ini_reader.h: a file that LoadConfig reads through the ANSI profile API (non-UTF-8 text

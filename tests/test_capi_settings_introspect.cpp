@@ -641,9 +641,43 @@ TEST_F(CapiSettingsIntrospectTest, AnEmptyReplayFolderInheritsTheVideoOutputFold
     ASSERT_EQ(ce_settings_get_resolved_paths(rt, &paths), CE_OK);
     EXPECT_EQ(std::string(paths.replay_dir), "D:\\Out") << "the replay buffer's own documentation says an empty"
                                                            " folder inherits [Output] output_dir";
-    EXPECT_EQ(std::string(paths.screenshot_dir), "") << "an unset folder stays empty: the runtime has its own default";
+    const std::string shots(paths.screenshot_dir);
+    EXPECT_TRUE(std::filesystem::path(shots).is_absolute()) << shots;
+    EXPECT_EQ(std::filesystem::path(shots).filename(), "captures") << "an unset folder is the one the writer uses";
     EXPECT_EQ(std::string(paths.benchmark_dir), Utf8Path(directory_.path()) + "\\benchmarks")
         << "the report writer's default is the package's benchmarks folder, and the page has to find it there";
+}
+
+// The template's own values. The stored text went out as it was, so the Library and Benchmarks pages of a default install
+// looked for a folder literally named "%VIDEOS%".
+TEST_F(CapiSettingsIntrospectTest, TheWindowsFolderNamesAreExpanded) {
+    ce_runtime_t* rt = Start(
+        "[Output]\r\noutput_dir=%VIDEOS%\\CE\r\nscreenshot_dir=%DOCUMENTS%/CE Shots\r\n\r\n"
+        "[Benchmark]\r\noutput_dir=%DOCUMENTS%\\CE Bench\r\n");
+    ASSERT_NE(rt, nullptr);
+    ce_resolved_paths_t paths{};
+    paths.struct_size = sizeof(paths);
+    ASSERT_EQ(ce_settings_get_resolved_paths(rt, &paths), CE_OK);
+    const std::pair<const char*, const char*> expected[] = {{paths.output_dir, "CE"},
+                                                            {paths.replay_dir, "CE"},
+                                                            {paths.screenshot_dir, "CE Shots"},
+                                                            {paths.benchmark_dir, "CE Bench"}};
+    for (const auto& [folder, name] : expected) {
+        const std::string text(folder);
+        EXPECT_EQ(text.find('%'), std::string::npos) << text;
+        EXPECT_EQ(text.find('/'), std::string::npos) << text;
+        EXPECT_TRUE(std::filesystem::path(text).is_absolute()) << text;
+        EXPECT_EQ(std::filesystem::path(text).filename(), name) << text;
+    }
+}
+
+TEST_F(CapiSettingsIntrospectTest, ALiveStreamTargetIsNoFolder) {
+    ce_runtime_t* rt = Start("[Output]\r\noutput_dir=rtmp://127.0.0.1/live\r\n");
+    ASSERT_NE(rt, nullptr);
+    ce_resolved_paths_t paths{};
+    paths.struct_size = sizeof(paths);
+    ASSERT_EQ(ce_settings_get_resolved_paths(rt, &paths), CE_OK);
+    EXPECT_EQ(std::string(paths.output_dir), "rtmp://127.0.0.1/live");
 }
 
 // The report writer resolves a relative [Benchmark] output_dir under the package folder (benchmark_html_report.cpp), so

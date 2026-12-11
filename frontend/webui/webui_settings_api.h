@@ -14,7 +14,7 @@
 //      The runtime's schema (ce_settings_describe) plus what the page needs to render it:
 //      {"revision":N,"schema":[<entry>...]}
 //      An entry is what ce_settings_describe writes: section, key, type
-//      (bool|int|float_text|string|enum|path|hotkey|list), default, and the optional min, max, values, aliases,
+//      (bool|int|float_text|string|enum|path|hotkey|list), default, and the optional initial, min, max, values, aliases,
 //      flags (profile|anticheat|secret|live|app_restart|game_restart|needs_injection) and depends_on {key, values}.
 //
 //  GET  /api/v1/settings/snapshot
