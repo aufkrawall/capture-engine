@@ -122,8 +122,9 @@ inline constexpr MINIDUMP_TYPE ExternalHelperDumpType(ExternalDumpScope scope) {
 // FG runtime closing down) still gets the rich dump, where process state can
 // still explain the exit.
 inline constexpr ExternalDumpScope PreTerminationDumpScope(bool crashLikeExit, bool followsFault = false,
-                                                           bool armed = false) {
-    return crashLikeExit || followsFault || armed ? ExternalDumpScope::kFatalAssert : ExternalDumpScope::kRich;
+                                                           bool armed = false, bool followsDeviceRemoval = false) {
+    return crashLikeExit || followsFault || armed || followsDeviceRemoval ? ExternalDumpScope::kFatalAssert
+                                                                          : ExternalDumpScope::kRich;
 }
 
 // `--dump-helper-scope=` value; nullptr means the rich default, which predates
@@ -555,12 +556,18 @@ inline bool ShouldDumpWithRecordedFault(DWORD exitCode, bool insideExceptionDisp
 // watchdog's TerminationFollowsRenderThreadDialog). That is the one case where
 // exit code 0 is not a clean quit - it is how a title ends after reporting its
 // own fatal error - so it qualifies whatever the code.
+//
+// `terminationFollowsDeviceRemoval`: the game's D3D12 device is removed and no
+// dump of this process exists yet. An application that loses its GPU device ends
+// itself from its own image with an ordinary code - Talos Reawakened with 3,
+// session 20261211_092313 - which is otherwise a game quitting.
 inline bool ShouldCapturePreTerminationDump(bool targetIsCurrentProcess, DWORD exitCode, bool alreadyAttempted,
                                             bool frameGenerationRuntimeActiveOrRecent = false,
                                             TerminationOrigin origin = TerminationOrigin::kUnknown,
                                             bool terminationFollowsUnresolvedFault = false,
                                             bool terminationFollowsApplicationErrorDialog = false,
-                                            bool diagnosticArmActive = false) {
+                                            bool diagnosticArmActive = false,
+                                            bool terminationFollowsDeviceRemoval = false) {
     // STATUS_PROCESS_IS_TERMINATING is the runtime's own "the process is
     // already exiting" sentinel; it never represents a genuine abnormal exit,
     // so it must also skip the active-FG fallback below.
@@ -568,7 +575,7 @@ inline bool ShouldCapturePreTerminationDump(bool targetIsCurrentProcess, DWORD e
         exitCode == kProcessIsTerminatingExitCode) {
         return false;
     }
-    if (diagnosticArmActive && exitCode != 0) {
+    if ((diagnosticArmActive || terminationFollowsDeviceRemoval) && exitCode != 0) {
         return true;
     }
     if (IsCrashLikeProcessExitCode(exitCode) || terminationFollowsUnresolvedFault ||
@@ -599,6 +606,16 @@ inline bool ShouldCapturePreTerminationDump(bool targetIsCurrentProcess, DWORD e
 // was followed by "appError called: Fatal error" in the game's own log. The
 // filter answers it with its own assert dump instead of the worker path.
 inline constexpr DWORD kUe5AssertExceptionCode = 0x00004000;
+
+// Unreal's GPU crash exception: the engine found its GPU device removed or hung and raises this instead of the
+// assertion, on the same fatal path - its crash reporter runs next and the process ends itself with exit code 3. The
+// exception stream of every GPU crash Talos Reawakened recorded names it; unknown here until 20261211_092313, it was
+// ignored as a success-severity code and no CE dump existed.
+inline constexpr DWORD kUe5GpuCrashExceptionCode = 0x00008000;
+
+inline constexpr bool IsUnrealFatalExceptionCode(DWORD code) {
+    return code == kUe5AssertExceptionCode || code == kUe5GpuCrashExceptionCode;
+}
 
 // Every Windows exception code carries NTSTATUS severity in its top two bits.
 // Only severity 0b11 (error) codes are faults that terminate a thread when
@@ -668,7 +685,7 @@ enum class FirstChanceAction : uint8_t {
     kIgnore,
     kRecordFault,      // remember the context; dump only if the process dies of it
     kDumpNow,          // inherently fatal, or the unhandled filter asked for it
-    kQuickAssertDump,  // Unreal assertion (0x4000): the assert dump, then the engine's own reporter
+    kQuickAssertDump,  // Unreal assertion or GPU crash: the assert dump, then the engine's own reporter
 };
 
 inline FirstChanceAction ClassifyFirstChanceException(DWORD code, bool forceDump, bool debuggerPresent,
@@ -692,6 +709,7 @@ inline FirstChanceAction ClassifyFirstChanceException(DWORD code, bool forceDump
         case 0x20474343UL:  // GCC/clang C++ EH (" GCC")
             return FirstChanceAction::kIgnore;
         case kUe5AssertExceptionCode:
+        case kUe5GpuCrashExceptionCode:
             return FirstChanceAction::kQuickAssertDump;
         case static_cast<DWORD>(EXCEPTION_BREAKPOINT):
             // A first-chance STATUS_BREAKPOINT is recorded first, exactly like a

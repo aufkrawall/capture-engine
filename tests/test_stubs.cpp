@@ -178,6 +178,9 @@ bool DX12_TryInvokePostSLStartupActivationCallback(const char*, bool, bool) {
 DWORD DX12_GetGamePresentThreadId() {
     return 0;
 }
+HRESULT DX12_RemovedDeviceReason() {
+    return S_OK;
+}
 void DX12_DumpDredIfDeviceRemoved(const char*) {}
 void DX12_LogOverlayGpuBreadcrumbs(const char*) {}
 void DX12_NoteFfxConfigureForward(uint64_t) {}

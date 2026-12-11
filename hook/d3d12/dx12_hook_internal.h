@@ -150,6 +150,9 @@ bool DX12_ShouldKeepPreSLOverlayLiveThroughDLSSToggleOn();
 
 ID3D12CommandQueue* DX12_AcquireOriginalGameQueueForOverlay();
 
+// Why the game's D3D12 device was removed; S_OK while it is live or none is known.
+HRESULT DX12_RemovedDeviceReason();
+
 void DX12_DumpDredIfDeviceRemoved(const char* reason);
 
 void DX12_LogFFXUiCompositeFreezeDiagnostics(const char* reason); // forward decl — defined near UI-composite globals;

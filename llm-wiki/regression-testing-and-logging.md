@@ -490,8 +490,9 @@ Measured volume and the families fixed on 2026-10-02 are in `refactor-roadmap.md
     the immutable module range is cached before VEH registration, with no loader walk on the exception path. CE
     does not use those faults as control flow. A game can consume a CE fault in its own SEH handler and then
     hang or exit cleanly, so waiting for an unhandled filter, crash exit or foreground freeze loses the dump
-    (Witcher 3/ReShade startup, 20261009_093652). Foreign hardware faults retain record-only handling, UE5
-    `ensure` gets its quick assert dump (capped per process), an undebugged `STATUS_BREAKPOINT` is recorded
+    (Witcher 3/ReShade startup, 20261009_093652). Foreign hardware faults retain record-only handling,
+    Unreal's fatal path (assertion `0x4000`, GPU crash `0x8000`) gets its quick assert dump (capped per process,
+    `gpu_crash_*` for the latter; unknown until Talos `20261211_092313`, which left no CE dump), an undebugged `STATUS_BREAKPOINT` is recorded
     like a hardware fault (handled anti-cheat/hook-race int3s are the common case, and an immediate dump there
     latched `g_DumpSuccessfullyWritten`, so the real crash that followed got no dump; an escaped breakpoint
     still dumps via `forceDump`, the termination hooks - `kBreakpointExceptionExitCode` is crash-like - or WER
@@ -502,7 +503,9 @@ Measured volume and the families fixed on 2026-10-02 are in `refactor-roadmap.md
     `forceDump`, and the pre-termination hooks dump a non-zero exit that follows an unresolved fault
     (`IsTerminationFollowingUnresolvedFault`: the terminating thread is still inside exception dispatch - a
     KiUserExceptionDispatcher/RtlRaiseException frame on its stack), using the recorded context. A saved
-    record alone cannot prove an ordinary non-zero exit is crash-associated after handled SEH unwind. Wukong `20260817_052857` is the older regression (RPC_S_CALL_CANCELLED
+    record alone cannot prove an ordinary non-zero exit is crash-associated after handled SEH unwind. A non-zero exit
+    with the game's D3D12 device removed and no dump captured yet dumps too (`follows_device_removal`; the device is asked
+    once, at the first termination hook, never on exit code 0; D3D11 is not asked). Wukong `20260817_052857` is the older regression (RPC_S_CALL_CANCELLED
     dumped twice); the 2026-09-23 audit is the newer one (each handled AV cost a dump stall, the dump budget
     and three crash.log writes). The duplicate last-position registration is gone.
   - **`STATUS_ASSERTION_FAILURE` (`0xC0000420`) is recorded, not dumped: an assertion is control flow for its

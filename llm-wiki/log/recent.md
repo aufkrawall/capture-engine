@@ -7,6 +7,9 @@
   released its texture, list and allocator in flight. Now one owner with the readback prepared first; see `screenshots.md`
   ("Held D3D12 screenshot"). Vulkan, D3D11, D3D9 and OpenGL holds were checked: their present sites honour the frame's
   capture marks, and Vulkan fences its slot whether or not the readback was taken.
+- No CE dump existed: UE reports a lost device with exception `0x8000` (the exception stream of every GPU crash Talos
+  recorded), CE knew only the assertion `0x4000`, and the exit with code 3 from the game's own image read as quitting with
+  FG on. Both the exception and an exit that follows device removal dump now; see `regression-testing-and-logging.md`.
 - New log line: `Screenshot request N read from back buffer` names the direct route, so a shot's route is never inferred.
 - Pending: a hardware run of the same stack. Expect `CE's overlay drawn onto the clean pre-third-party screenshot ... queued=1`.
 

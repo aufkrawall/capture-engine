@@ -58,6 +58,14 @@ static DumpParams g_DumpParamsSlot;
 // Consumed before dump creation so a concurrent storm cannot observe it as
 // unconsumed.
 static std::atomic<uint32_t> g_QuickAssertDumpsWritten{0};
+// One of them reached the disk. Separate from g_DumpSuccessfullyWritten, which
+// ends the crash dump budget: a real crash after an assert still gets its own.
+static std::atomic<bool> g_QuickAssertDumpCaptured{false};
+
+bool HasCapturedCrashDump() {
+    return g_DumpSuccessfullyWritten.load(std::memory_order_acquire) ||
+           g_QuickAssertDumpCaptured.load(std::memory_order_acquire);
+}
 
 // Worker thread to write minidump safely away from the crashed stack
 DWORD WINAPI DumpWorker(LPVOID lpParam) {
@@ -370,12 +378,13 @@ LONG WINAPI CrashHandlerExceptionFilter(EXCEPTION_POINTERS* pExceptionPointers) 
              callCount);
     TraceCrash(codeStr);
 
-    // Unreal assertion (0x4000): check()/appError. The engine's own crash
-    // reporter runs next and the process terminates itself with a non-crash
-    // exit code, which the pre-termination hooks deliberately do not dump, so
-    // this is the only CE dump of the failure. Write it, then let the engine's
-    // handler continue.
+    // Unreal assertion (0x4000: check()/appError) or GPU crash (0x8000). The
+    // engine's own crash reporter runs next and the process terminates itself
+    // with a non-crash exit code, which the pre-termination hooks deliberately
+    // do not dump, so this is the only CE dump of the failure. Write it, then
+    // let the engine's handler continue.
     if (action == ce::crash_dump_policy::FirstChanceAction::kQuickAssertDump) {
+        const bool gpuCrash = code == ce::crash_dump_policy::kUe5GpuCrashExceptionCode;
         // Read the dump directory with try_lock: the crashed thread may own the mutex.
         std::string dumpDir;
         {
@@ -392,8 +401,8 @@ LONG WINAPI CrashHandlerExceptionFilter(EXCEPTION_POINTERS* pExceptionPointers) 
             char* baseName = strrchr(modName, '\\');
             baseName = baseName ? baseName + 1 : modName;
             char loc[512];
-            snprintf(loc, sizeof(loc), "Unreal assertion (fatal error path) raised in %s at 0x%p (offset 0x%llX)",
-                     baseName,
+            snprintf(loc, sizeof(loc), "Unreal %s raised in %s at 0x%p (offset 0x%llX)",
+                     gpuCrash ? "GPU crash (device removed or hung)" : "assertion (fatal error path)", baseName,
                      pExceptionPointers->ExceptionRecord->ExceptionAddress,
                      hMod ? (unsigned long long)((uintptr_t)pExceptionPointers->ExceptionRecord->ExceptionAddress -
                                                  (uintptr_t)hMod)
@@ -414,8 +423,9 @@ LONG WINAPI CrashHandlerExceptionFilter(EXCEPTION_POINTERS* pExceptionPointers) 
         SYSTEMTIME st;
         GetLocalTime(&st);
         char dumpFileName[MAX_PATH];
-        snprintf(dumpFileName, sizeof(dumpFileName), "assert_%04u%02u%02u_%02u%02u%02u_%03u_pid%lu.dmp", st.wYear,
-                 st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, st.wMilliseconds, GetCurrentProcessId());
+        snprintf(dumpFileName, sizeof(dumpFileName), "%s_%04u%02u%02u_%02u%02u%02u_%03u_pid%lu.dmp",
+                 gpuCrash ? "gpu_crash" : "assert", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond,
+                 st.wMilliseconds, GetCurrentProcessId());
         char dumpPath[MAX_PATH];
         snprintf(dumpPath, sizeof(dumpPath), "%s\\%s", dumpDir.c_str(), dumpFileName);
 
@@ -435,6 +445,7 @@ LONG WINAPI CrashHandlerExceptionFilter(EXCEPTION_POINTERS* pExceptionPointers) 
             if (CaptureCrashDumpWithExternalHelper(dumpFileName, ce::crash_dump_policy::kExternalQuickAssertDumpScope,
                                                    &exception)) {
                 TraceCrash("External helper captured the quick assert dump");
+                g_QuickAssertDumpCaptured.store(true, std::memory_order_release);
                 return EXCEPTION_CONTINUE_SEARCH;
             }
             TraceCrash("External helper quick assert dump failed");
@@ -459,6 +470,7 @@ LONG WINAPI CrashHandlerExceptionFilter(EXCEPTION_POINTERS* pExceptionPointers) 
                 if (g_pMiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), hFile,
                                          ce::crash_dump_policy::kQuickAssertDumpType, &mdei, NULL, NULL)) {
                     TraceCrash("Quick assert dump written");
+                    g_QuickAssertDumpCaptured.store(true, std::memory_order_release);
                     char msg[256];
                     snprintf(msg, sizeof(msg), "Assert dump: %s", ce::privacy::CollapsePathForLog(dumpPath).c_str());
                     TraceCrash(msg);

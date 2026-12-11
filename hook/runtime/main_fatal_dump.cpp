@@ -157,6 +157,24 @@ static const char* DescribeTerminationOrigin(ce::crash_dump_policy::TerminationO
   return "unknown";
 }
 
+// The removal reason of the game's D3D12 device, S_OK while it is live, asked once: the first termination hook a
+// request passes through runs before the teardown stops other threads, which may hold a lock the device needs.
+// No function-local static: its guard is a lock too.
+static HRESULT RemovedDeviceReasonAtTermination() {
+  static std::atomic<bool> s_asked{false};
+  static std::atomic<HRESULT> s_reason{S_OK};
+  if (!s_asked.exchange(true, std::memory_order_acq_rel)) {
+    const HRESULT removed = DX12_RemovedDeviceReason();
+    s_reason.store(removed, std::memory_order_release);
+    if (FAILED(removed)) {
+      HookLogImportant(
+          "FatalExitDump: The game's D3D12 device is removed at termination (reason=0x%08lX dumpCaptured=%d)",
+          static_cast<unsigned long>(removed), HasCapturedCrashDump() ? 1 : 0);
+    }
+  }
+  return s_reason.load(std::memory_order_acquire);
+}
+
 static void LogSuppressedPreTerminationDump(const char* source, DWORD exitCode, const void* callerAddress,
                                            const void* requesterAddress) {
   if (g_SuppressedTerminationDumpLogged.exchange(true, std::memory_order_acq_rel)) {
@@ -498,10 +516,13 @@ bool CapturePreTerminationDumpIfNeeded(const char* source, DWORD exitCode, bool 
       ce::crash_dump_policy::IsTerminationFollowingUnresolvedFault(exitCode, insideExceptionDispatch, pendingFault);
   const bool followsRenderThreadDialog = g_RenderWatchdog.TerminationFollowsRenderThreadDialog();
   const bool diagnosticArmed = ce::crash_first_chance::IsDiagnosticArmEnabled();
+  // A clean exit (0) never asks the device anything.
+  const HRESULT removedDeviceReason = exitCode != 0 ? RemovedDeviceReasonAtTermination() : S_OK;
+  const bool followsDeviceRemoval = FAILED(removedDeviceReason) && !HasCapturedCrashDump();
   if (!ce::crash_dump_policy::ShouldCapturePreTerminationDump(true, exitCode, false,
                                                               frameGenerationRuntimeActiveOrRecent, origin,
                                                               followsUnresolvedFault, followsRenderThreadDialog,
-                                                              diagnosticArmed)) {
+                                                              diagnosticArmed, followsDeviceRemoval)) {
     // Only the FG fallback can suppress a dump the old policy would have taken,
     // so record that decision once instead of leaving a silent gap.
     if (frameGenerationRuntimeActiveOrRecent && exitCode != 0 &&
@@ -584,6 +605,10 @@ bool CapturePreTerminationDumpIfNeeded(const char* source, DWORD exitCode, bool 
   } else if (followsUnresolvedFault) {
     snprintf(captureReason, sizeof(captureReason), "follows_unresolved_fault(code=0x%08lX,source=%s)",
              static_cast<unsigned long>(exitCode), source ? source : "unknown");
+  } else if (followsDeviceRemoval) {
+    snprintf(captureReason, sizeof(captureReason), "follows_device_removal(code=0x%08lX,source=%s,reason=0x%08lX)",
+             static_cast<unsigned long>(exitCode), source ? source : "unknown",
+             static_cast<unsigned long>(removedDeviceReason));
   } else {
     snprintf(captureReason, sizeof(captureReason), "fg_runtime_exit(code=0x%08lX,source=%s)",
              static_cast<unsigned long>(exitCode), source ? source : "unknown");
@@ -605,17 +630,18 @@ bool CapturePreTerminationDumpIfNeeded(const char* source, DWORD exitCode, bool 
         faultCandidate.threadId, faultCandidate.exceptionCode, reinterpret_cast<void*>(faultCandidate.instructionAddress),
         faultCandidate.onTerminatingThread ? 1 : 0, GetCurrentThreadId(), static_cast<unsigned long>(exitCode));
   }
+  const ce::crash_dump_policy::ExternalDumpScope dumpScope = ce::crash_dump_policy::PreTerminationDumpScope(
+      crashLikeExit, followsUnresolvedFault, diagnosticArmed, followsDeviceRemoval);
   HookLogImportant("FatalExitDump: Using minimal-first pre-termination dump attempt (source=%s hint=%s scope=%s)",
-                   source ? source : "unknown", dumpHint, diagnosticArmed || crashLikeExit || followsUnresolvedFault ? "assert" : "rich");
+                   source ? source : "unknown", dumpHint,
+                   dumpScope == ce::crash_dump_policy::ExternalDumpScope::kFatalAssert ? "assert" : "rich");
   // This thread waits for the helper, so `pointers` (on this stack) stays valid
   // for the helper's ClientPointers read.
   ExternalDumpException externalException;
   externalException.pointers = &pointers;
   externalException.threadId = GetCurrentThreadId();
   const ExternalPreTerminationDumpResult externalDumpResult = TryCapturePreTerminationDumpWithExternalHelper(
-      source, dumpHint,
-      ce::crash_dump_policy::PreTerminationDumpScope(crashLikeExit, followsUnresolvedFault, diagnosticArmed),
-      &externalException);
+      source, dumpHint, dumpScope, &externalException);
   bool wroteDump = externalDumpResult == ExternalPreTerminationDumpResult::kCaptured;
   if (!wroteDump && externalDumpResult != ExternalPreTerminationDumpResult::kTimedOut &&
       ce::crash_dump_policy::ShouldUseInProcessMiniDumpFallbackAfterExternalHelperFailure(

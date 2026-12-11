@@ -239,21 +239,26 @@ TEST_F(CrashOutputTruthTest, QuickAssertDumpsRespectTheForeignOverlayGuardAndPer
     for (uint32_t i = 0; i < kEvents; ++i) {
         EXCEPTION_RECORD record = {};
         CONTEXT context = {};
-        EXCEPTION_POINTERS pointers = MakeSyntheticException(record, context, policy::kUe5AssertExceptionCode);
+        // The first is Unreal's GPU crash: ignored until 20261211_092313, so a hung device left no CE dump at all.
+        const DWORD code = i == 0 ? policy::kUe5GpuCrashExceptionCode : policy::kUe5AssertExceptionCode;
+        EXCEPTION_POINTERS pointers = MakeSyntheticException(record, context, code);
         EXPECT_EQ(CrashHandlerExceptionFilterForTesting(&pointers), EXCEPTION_CONTINUE_SEARCH);
+        EXPECT_TRUE(HasCapturedCrashDump()) << "the termination that follows must not dump the same failure again";
     }
 
     // Every allowed assert dump left the process through the helper; the events
     // past the cap logged only. Nothing may run MiniDumpWriteDump in-process
     // while a foreign overlay is loaded.
     EXPECT_EQ(g_ExternalCaptureCalls, static_cast<int>(policy::kQuickAssertDumpPerProcessLimit));
-    for (const std::string& hint : g_ExternalCaptureHints) {
-        EXPECT_EQ(hint.rfind("assert_", 0), 0u) << hint;
+    for (size_t i = 0; i < g_ExternalCaptureHints.size(); ++i) {
+        const std::string& hint = g_ExternalCaptureHints[i];
+        EXPECT_EQ(hint.rfind(i == 0 ? "gpu_crash_" : "assert_", 0), 0u) << hint;
     }
     for (const policy::ExternalDumpScope scope : g_ExternalCaptureScopes) {
         EXPECT_EQ(scope, policy::ExternalDumpScope::kFatalAssert);
     }
     EXPECT_EQ(CountFilesWithPrefix(dir_, "assert_"), 0);
+    EXPECT_EQ(CountFilesWithPrefix(dir_, "gpu_crash_"), 0);
 
     const std::string log = ReadCrashLog(dir_);
     EXPECT_NE(log.find("captured the quick assert dump"), std::string::npos) << log;

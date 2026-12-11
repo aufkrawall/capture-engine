@@ -310,6 +310,24 @@ TEST(CrashDumpPolicyTest, OnlyTerminationForwardersCountAsPlumbing) {
 // code is dump-worthy on its own, wherever the request came from, so a game
 // whose statically linked CRT calls abort() from inside the executable still
 // produces its dump.
+// Talos Reawakened, 20261211_092313: the device was removed and the game ended itself from its own image with exit
+// code 3, which is otherwise an application quitting with frame generation on.
+TEST(CrashDumpPolicyTest, AnApplicationEndingItselfAfterLosingItsDeviceIsDumped) {
+    const auto captures = [](DWORD exitCode, bool deviceRemoved) {
+        return policy::ShouldCapturePreTerminationDump(
+            /*targetIsCurrentProcess=*/true, exitCode, /*alreadyAttempted=*/false,
+            /*frameGenerationRuntimeActiveOrRecent=*/true, policy::TerminationOrigin::kPrimaryModule,
+            /*terminationFollowsUnresolvedFault=*/false, /*terminationFollowsApplicationErrorDialog=*/false,
+            /*diagnosticArmActive=*/false, deviceRemoved);
+    };
+    EXPECT_TRUE(captures(3, true));
+    EXPECT_FALSE(captures(3, false)) << "quitting with frame generation on stays without a dump";
+    EXPECT_FALSE(captures(0, true)) << "a clean exit code is a clean quit";
+    EXPECT_FALSE(captures(policy::kProcessIsTerminatingExitCode, true));
+    EXPECT_EQ(policy::PreTerminationDumpScope(false, false, false, /*followsDeviceRemoval=*/true),
+              policy::ExternalDumpScope::kFatalAssert);
+}
+
 TEST(CrashDumpPolicyTest, TerminationOriginNeverSuppressesACrashLikeExit) {
     for (const policy::TerminationOrigin origin : {policy::TerminationOrigin::kUnknown,
                                                    policy::TerminationOrigin::kPrimaryModule,
@@ -399,6 +417,8 @@ TEST(CrashDumpPolicyTest, InherentlyFatalCodesStillDumpImmediately) {
     EXPECT_EQ(policy::ClassifyFirstChanceException(0xC0000602UL, false, false), Action::kDumpNow);
     EXPECT_EQ(policy::ClassifyFirstChanceException(policy::kUe5AssertExceptionCode, false, false),
               Action::kQuickAssertDump);
+    // The GPU crash code in the exception stream of the game's own minidump (20261211_092313).
+    EXPECT_EQ(policy::ClassifyFirstChanceException(0x00008000UL, false, false), Action::kQuickAssertDump);
     EXPECT_EQ(policy::ClassifyFirstChanceException(EXCEPTION_BREAKPOINT, false, true), Action::kIgnore);
 }
 

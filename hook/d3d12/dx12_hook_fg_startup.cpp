@@ -88,6 +88,10 @@ ID3D12CommandQueue* DX12_AcquireOriginalGameQueueForOverlay() {
     }
     return queue;
 }
+HRESULT DX12_RemovedDeviceReason() {
+    ID3D12Device* dev = g_Device.load(std::memory_order_acquire);
+    return dev ? dev->GetDeviceRemovedReason() : S_OK;
+}
 void DX12_DumpDredIfDeviceRemoved(const char* reason) {
     ID3D12Device* dev = g_Device.load(std::memory_order_acquire);
     if (dev && FAILED(dev->GetDeviceRemovedReason())) {

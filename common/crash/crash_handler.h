@@ -103,6 +103,10 @@ bool CaptureCrashDumpWithExternalHelper(
     const ExternalDumpException* exception = nullptr);
 bool IsForeignOverlayLoadedForCrashDump();
 
+// True once the crash handler captured a dump of this process: a crash dump or
+// an Unreal fatal-path dump. A termination that follows needs no second one.
+bool HasCapturedCrashDump();
+
 // Writes an additional CE-owned dump for externally handled crashes when we still
 // have a live process handle and want a session-local artifact with CE's naming.
 bool WriteSupplementalCrashDump(const char* fileNameHint, HANDLE hProcess, DWORD processId,
