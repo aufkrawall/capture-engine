@@ -26,7 +26,7 @@ std::wstring Usage() {
            L"  /S, --silent    Remove Capture Engine without a window.\n"
            L"  --remove-data   Also delete config.ini, its backups and the logs folder.\n"
            L"  /?, --help      Show this text.\n\n"
-           L"Exit codes: 0 success, 1 failure, 2 cancelled, 3 bad arguments.";
+           L"Exit codes: 0 success, 1 failure, 2 canceled, 3 bad arguments.";
 }
 #else
 constexpr wchar_t kLogName[] = L"CaptureEngine-Setup.log";
@@ -36,7 +36,7 @@ std::wstring Usage() {
            L"  /S, --silent               Install or update without a window.\n"
            L"  /D=<path>, --dir=<path>    Install into <path> (the Capture Engine folder itself).\n"
            L"  --desktop, --no-desktop    Desktop shortcut.\n"
-           L"  --start-menu, --no-start-menu\n"
+           L"  --start-menu, --no-start-menu  Start menu shortcut.\n"
            L"  --autostart, --no-autostart  Start when signing in.\n"
            L"  --service, --no-service    Elevation service.\n"
            L"  --admin, --no-admin        Always run as administrator.\n"
@@ -48,7 +48,7 @@ std::wstring Usage() {
            L"  --extract=<new folder>     Unpack the files only; nothing is registered.\n"
            L"  --verify-payload           Check this setup file's integrity.\n"
            L"  /?, --help                 Show this text.\n\n"
-           L"Exit codes: 0 success, 1 failure, 2 cancelled, 3 bad arguments.";
+           L"Exit codes: 0 success, 1 failure, 2 canceled, 3 bad arguments.";
 }
 #endif
 

@@ -142,7 +142,7 @@ void RefreshDirectoryNote(Wizard& wizard) {
         ULARGE_INTEGER freeBytes{};
         const std::wstring anchor = NearestExistingDirectory(directory);
         if (!anchor.empty() && GetDiskFreeSpaceExW(anchor.c_str(), &freeBytes, nullptr, nullptr)) {
-            note += L"Free space on " + anchor.substr(0, 2) + L" " + FormatSize(freeBytes.QuadPart) + L"\n";
+            note += L"Free space (" + anchor.substr(0, 2) + L"): " + FormatSize(freeBytes.QuadPart) + L"\n";
             if (needed && freeBytes.QuadPart < needed + (64ull << 20)) {
                 wizard.directoryValid = false;
                 note += L"\nThere is not enough free space on that drive.";
@@ -151,7 +151,7 @@ void RefreshDirectoryNote(Wizard& wizard) {
         if (wizard.directoryValid) {
             if (PathExists(JoinPath(directory, kAppExe)))
                 note += L"\nCapture Engine is already installed in this folder. It will be updated and your "
-                        L"settings are kept, unless you choose to reset them on the next page.";
+                        L"settings will be kept, unless you choose to reset them on the next page.";
             else if (wizard.existing.registered &&
                      !EqualsNoCase(NormalizeDirectory(wizard.existing.directory), directory))
                 note += L"\nCapture Engine is currently installed in " + wizard.existing.directory +

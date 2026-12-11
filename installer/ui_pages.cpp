@@ -45,8 +45,7 @@ std::wstring PageSubtitle(const Wizard& wizard) {
     case Page::Location:
         return L"Capture Engine will be installed in this folder.";
     case Page::Options:
-        return wizard.resetOffered ? L"All but the reset can be changed later from the Capture Engine tray menu."
-                                   : L"All of these can be changed later from the Capture Engine tray menu.";
+        return L"Startup, service, admin, and driver options can be changed in the tray menu.";
     case Page::ConfirmRemove:
         return std::wstring(L"Version ") + kVersion;
     case Page::Progress:
@@ -299,8 +298,8 @@ void PaintWizard(Wizard& wizard, HDC dc, const RECT& client) {
         break;
     case Page::ConfirmRemove: {
         std::wstring text = L"Capture Engine will be removed from\n" + wizard.directory +
-                            L"\n\nThe elevation service, the startup entry and the shortcuts are removed too. "
-                            L"Your recordings, screenshots and benchmark reports are never deleted.";
+                            L"\n\nThe elevation service, startup entry, and shortcuts will be removed too. "
+                            L"Your recordings, screenshots, and benchmark reports are never deleted.";
         ui::DrawLabel(dc, ui::g_fonts.body, ui::kText, text, {content.left, content.top, content.right, content.top + S(wizard, 140)},
                       DT_LEFT | DT_TOP | DT_WORDBREAK);
         break;

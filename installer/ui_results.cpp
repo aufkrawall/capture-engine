@@ -57,10 +57,10 @@ void BuildUninstallResult(Wizard& wizard) {
                     : L"The program, its service, startup entry and shortcuts were removed.");
         AddResultLine(wizard, ui::kTextSecondary,
                 wizard.options & kOptRemoveData
-                    ? L"Recordings, screenshots and benchmark reports in the install folder were not touched."
-                    : L"Your config.ini, logs, recordings and screenshots were kept in the install folder.");
+                    ? L"Recordings, screenshots, and benchmark reports in the install folder were not touched."
+                    : L"Your config.ini, logs, recordings, screenshots, and benchmark reports were kept in the install folder.");
         if (result.rebootRecommended)
-            AddResultLine(wizard, ui::kTextSecondary, L"A few files were in use and are deleted at the next restart.");
+            AddResultLine(wizard, ui::kTextSecondary, L"A few files were in use and will be deleted at the next restart.");
         for (const std::wstring& warning : result.warnings)
             AddResultLine(wizard, ui::kCaution, warning);
     } else {
