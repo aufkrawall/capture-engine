@@ -652,9 +652,12 @@ class BuildFlagPolicyTest(unittest.TestCase):
 
     def test_vulkan_manifests_use_build_specific_layer_identity(self) -> None:
         cpp_path = Path(build.PROJECT_ROOT) / "common" / "graphics" / "vulkan_layer_registration.cpp"
+        identity_path = Path(build.PROJECT_ROOT) / "common" / "graphics" / "vulkan_layer_identity.h"
         cpp = cpp_path.read_text(encoding="utf-8")
+        identity = identity_path.read_text(encoding="utf-8")
         self.assertIn('return std::wstring(baseName) + L"_b" + std::to_wstring(GetCurrentBuildNumber());', cpp)
-        self.assertIn('implementation_version', cpp)
+        self.assertIn('BuildStagedManifestJson(', cpp)
+        self.assertIn('implementation_version', identity)
 
     def test_failed_unit_tests_capture_diagnostics_on_linux(self) -> None:
         previous_context = build.VERIFICATION_CONTEXT
