@@ -47,7 +47,7 @@ struct ScreenshotDx12Readback {
     uint64_t bufferSize = 0;
     bool submitted = false;
     // What the copy reads that its producer does not keep: a held source texture and the list that filled it
-    // (dx12_held_screenshot.cpp). Released with the rest, once the GPU is done with them.
+    // (PreparedDx12Screenshot::Prepare). Released with the rest, once the GPU is done with them.
     static constexpr size_t kMaxRetained = 4;
     IUnknown* retained[kMaxRetained] = {};
 };

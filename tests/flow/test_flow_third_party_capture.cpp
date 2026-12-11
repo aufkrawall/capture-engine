@@ -170,38 +170,6 @@ void RecordGameWithOverlayOsd(bool throughD3D11On12, bool includeOwnOverlay, int
     ExpectNoDebugLayerErrors();
 }
 
-// What a screenshot holds besides the game's flat frame: pixels that differ from its background (the bottom-right
-// pixel, which no overlay covers) inside the OSD's box and outside it.
-struct ScreenshotOverlays {
-    bool osd = false;
-    bool outsideOsd = false;
-};
-
-ScreenshotOverlays JudgeScreenshot(const ScreenshotResult& shot) {
-    ScreenshotOverlays found;
-    const uint32_t width = shot.header.width;
-    const uint32_t height = shot.header.height;
-    const uint32_t pitch = shot.header.rowPitch;
-    if (width == 0 || height == 0 || shot.pixels.size() < static_cast<size_t>(pitch) * height)
-        return found;
-    const uint8_t* background = shot.pixels.data() + static_cast<size_t>(height - 1) * pitch + (width - 1) * 4;
-    for (uint32_t y = 0; y < height; ++y) {
-        for (uint32_t x = 0; x < width; ++x) {
-            const uint8_t* pixel = shot.pixels.data() + static_cast<size_t>(y) * pitch + x * 4;
-            bool changed = false;
-            for (int channel = 0; channel < 3; ++channel)
-                changed = changed || std::abs(static_cast<int>(pixel[channel]) - background[channel]) > 3;
-            if (!changed)
-                continue;
-            const bool inOsd = static_cast<LONG>(x) >= kStandInOsd.left && static_cast<LONG>(x) < kStandInOsd.right &&
-                               static_cast<LONG>(y) >= kStandInOsd.top && static_cast<LONG>(y) < kStandInOsd.bottom;
-            found.osd = found.osd || inOsd;
-            found.outsideOsd = found.outsideOsd || !inOsd;
-        }
-    }
-    return found;
-}
-
 // screenshot_include_third_party_overlays=false under the same overlay: the screenshot is the frame before the OSD
 // drew, and with screenshot_include_overlay=true CE's own overlay is in it - drawn onto the clean copy on the GPU
 // before the readback (dx12_held_screenshot.cpp). Until 2026-12-02 the exclusion took CE's overlay with it.
@@ -214,9 +182,9 @@ void ScreenshotGameWithOverlayOsd(bool throughD3D11On12, bool includeOwnOverlay)
             << "error " << shot.error << "; logs: " << scenario.game.LogDirectory();
         ASSERT_EQ(shot.header.width, 640u);
         ASSERT_EQ(shot.header.height, 400u);
-        const ScreenshotOverlays found = JudgeScreenshot(shot);
-        EXPECT_FALSE(found.osd) << "the screenshot carries the overlay's OSD; logs: " << scenario.game.LogDirectory();
-        EXPECT_EQ(found.outsideOsd, includeOwnOverlay)
+        const ScreenshotOverlays found = JudgeScreenshot(shot, kStandInOsd);
+        EXPECT_FALSE(found.foreign) << "the screenshot carries the overlay's OSD; logs: " << scenario.game.LogDirectory();
+        EXPECT_EQ(found.outsideForeign, includeOwnOverlay)
             << (includeOwnOverlay ? "CE's own overlay is missing from" : "an overlay is in")
             << " screenshot " << requestId << "; logs: " << scenario.game.LogDirectory();
     }

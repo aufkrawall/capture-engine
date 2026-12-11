@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <limits>
+#include <memory>
 #include <new>
 #include <string>
 #include <utility>
@@ -333,15 +334,25 @@ bool SaveD3D11TextureAsScreenshotRaw(ID3D11Device* device, ID3D11DeviceContext* 
     return queued;
 }
 
-bool SaveDX12TextureAsScreenshotRaw(ID3D12Device* device, ID3D12CommandQueue* queue, ID3D12Resource* backBuffer,
-                                    SharedMemoryLayout* sharedMemory, uint64_t requestId,
-                                    ce::presentation_color::Encoding presentationEncoding,
-                                    IUnknown* const* keepAlive, size_t keepAliveCount) {
-    if (!device || !queue || !backBuffer || !sharedMemory || requestId == 0 ||
+PreparedDx12Screenshot::PreparedDx12Screenshot() = default;
+
+PreparedDx12Screenshot::~PreparedDx12Screenshot() {
+    if (!task_)
+        return;
+    ReleaseScreenshotDx12Readback(task_->readback);
+    ReleaseScreenshotWorkerSlot();
+    CompleteScreenshotRequest(task_->sharedMemory, task_->requestId, ScreenshotRequestStatus::Failed,
+                              ERROR_READ_FAULT);
+}
+
+bool PreparedDx12Screenshot::Prepare(ID3D12Device* device, ID3D12Resource* source, SharedMemoryLayout* sharedMemory,
+                                     uint64_t requestId, ce::presentation_color::Encoding presentationEncoding,
+                                     IUnknown* const* keepAlive, size_t keepAliveCount) {
+    if (task_ || !device || !source || !sharedMemory || requestId == 0 ||
         keepAliveCount > ScreenshotDx12Readback::kMaxRetained)
         return false;
 
-    const D3D12_RESOURCE_DESC sourceDesc = backBuffer->GetDesc();
+    const D3D12_RESOURCE_DESC sourceDesc = source->GetDesc();
     if (sourceDesc.Width == 0 || sourceDesc.Width > std::numeric_limits<uint32_t>::max())
         return false;
     // NOLINTNEXTLINE(bugprone-invalid-enum-default-initialization) - zero-initialized placeholder; enum fields are assigned before use
@@ -379,18 +390,24 @@ bool SaveDX12TextureAsScreenshotRaw(ID3D12Device* device, ID3D12CommandQueue* qu
     // releasing resources the GPU still reads - are a freeze and a
     // use-after-free respectively.
     if (!ReserveScreenshotWorkerSlot()) {
+        HookLogImportant("[Screenshot] D3D12 readback refused for request %llu: an earlier screenshot still holds the "
+                         "worker",
+                         static_cast<unsigned long long>(requestId));
         CompleteScreenshotRequest(sharedMemory, requestId, ScreenshotRequestStatus::Busy, ERROR_BUSY);
         return false;
     }
 
-    ScreenshotTask task;
-    if (!BuildScreenshotTask(sharedMemory, requestId, static_cast<uint32_t>(sourceDesc.Width), sourceDesc.Height,
-                             footprint.Footprint.RowPitch, pixelFormat, colorEncoding, task)) {
+    std::unique_ptr<ScreenshotTask> task(new (std::nothrow) ScreenshotTask);
+    if (!task || !BuildScreenshotTask(sharedMemory, requestId, static_cast<uint32_t>(sourceDesc.Width),
+                                      sourceDesc.Height, footprint.Footprint.RowPitch, pixelFormat, colorEncoding,
+                                      *task)) {
         ReleaseScreenshotWorkerSlot();
         return false;
     }
+    // Claimed: from here on every way out that does not submit returns the slot and completes the request.
+    task_ = std::move(task);
 
-    ScreenshotDx12Readback readback;
+    ScreenshotDx12Readback& readback = task_->readback;
     // The worker polls it for removal after this frame, and a caller's device view may not outlive the frame otherwise.
     device->AddRef();
     readback.device = device;
@@ -401,6 +418,16 @@ bool SaveDX12TextureAsScreenshotRaw(ID3D12Device* device, ID3D12CommandQueue* qu
             readback.retained[i] = keepAlive[i];
         }
     }
+    const auto refuse = [this](const char* stage, HRESULT hr) {
+        // Nothing was submitted yet, so releasing here cannot race the GPU.
+        HookLogImportant("[Screenshot] D3D12 readback %s failed: hr=0x%08X", stage, static_cast<unsigned>(hr));
+        ReleaseScreenshotDx12Readback(task_->readback);
+        ReleaseScreenshotWorkerSlot();
+        CompleteScreenshotRequest(task_->sharedMemory, task_->requestId, ScreenshotRequestStatus::Failed,
+                                  ERROR_READ_FAULT);
+        task_.reset();
+        return false;
+    };
     HRESULT hr = device->CreateCommittedResource(&heapProps, D3D12_HEAP_FLAG_NONE, &bufferDesc,
                                                  D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
                                                  IID_PPV_ARGS(&readback.buffer));
@@ -412,42 +439,37 @@ bool SaveDX12TextureAsScreenshotRaw(ID3D12Device* device, ID3D12CommandQueue* qu
     }
     if (SUCCEEDED(hr))
         hr = device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&readback.fence));
-    if (FAILED(hr)) {
-        // Nothing was submitted yet, so releasing here cannot race the GPU.
-        ReleaseScreenshotDx12Readback(readback);
-        ReleaseScreenshotWorkerSlot();
-        HookLog("[Screenshot] D3D12 readback resource creation failed: hr=0x%08X", static_cast<unsigned>(hr));
-        CompleteScreenshotRequest(sharedMemory, requestId, ScreenshotRequestStatus::Failed, ERROR_READ_FAULT);
-        return false;
-    }
+    if (FAILED(hr))
+        return refuse("resource creation", hr);
 
     D3D12_RESOURCE_BARRIER barrier{};
     barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-    barrier.Transition.pResource = backBuffer;
+    barrier.Transition.pResource = source;
     barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_PRESENT;
     barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
     barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
     readback.commandList->ResourceBarrier(1, &barrier);
 
-    D3D12_TEXTURE_COPY_LOCATION source{};
-    source.pResource = backBuffer;
-    source.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    D3D12_TEXTURE_COPY_LOCATION from{};
+    from.pResource = source;
+    from.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
     D3D12_TEXTURE_COPY_LOCATION destination{};
     destination.pResource = readback.buffer;
     destination.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
     destination.PlacedFootprint = footprint;
-    readback.commandList->CopyTextureRegion(&destination, 0, 0, 0, &source, nullptr);
+    readback.commandList->CopyTextureRegion(&destination, 0, 0, 0, &from, nullptr);
 
     std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);
     readback.commandList->ResourceBarrier(1, &barrier);
     hr = readback.commandList->Close();
-    if (FAILED(hr)) {
-        ReleaseScreenshotDx12Readback(readback);
-        ReleaseScreenshotWorkerSlot();
-        HookLog("[Screenshot] D3D12 readback command list close failed: hr=0x%08X", static_cast<unsigned>(hr));
-        CompleteScreenshotRequest(sharedMemory, requestId, ScreenshotRequestStatus::Failed, ERROR_READ_FAULT);
+    return SUCCEEDED(hr) || refuse("command list close", hr);
+}
+
+bool PreparedDx12Screenshot::Submit(ID3D12CommandQueue* queue) {
+    if (!task_ || !queue)
         return false;
-    }
+    const std::unique_ptr<ScreenshotTask> task = std::move(task_);
+    ScreenshotDx12Readback& readback = task->readback;
 
     // The copy rides the queue the caller already presents on, so it is ordered
     // against the game's own work without any cross-queue wait - adding one here
@@ -460,13 +482,20 @@ bool SaveDX12TextureAsScreenshotRaw(ID3D12Device* device, ID3D12CommandQueue* qu
         // stay alive rather than being released under in-flight GPU work.
         readback.Disown();
         ReleaseScreenshotWorkerSlot();
-        HookLog("[Screenshot] D3D12 readback fence signal failed; abandoning the request");
-        CompleteScreenshotRequest(sharedMemory, requestId, ScreenshotRequestStatus::Failed, ERROR_READ_FAULT);
+        HookLogImportant("[Screenshot] D3D12 readback fence signal failed; abandoning the request");
+        CompleteScreenshotRequest(task->sharedMemory, task->requestId, ScreenshotRequestStatus::Failed,
+                                  ERROR_READ_FAULT);
         return false;
     }
     readback.submitted = true;
-
-    task.readback = std::move(readback);
-    SubmitReservedScreenshotTask(std::move(task));
+    SubmitReservedScreenshotTask(std::move(*task));
     return true;
+}
+
+bool SaveDX12TextureAsScreenshotRaw(ID3D12Device* device, ID3D12CommandQueue* queue, ID3D12Resource* backBuffer,
+                                    SharedMemoryLayout* sharedMemory, uint64_t requestId,
+                                    ce::presentation_color::Encoding presentationEncoding) {
+    PreparedDx12Screenshot readback;
+    return queue && readback.Prepare(device, backBuffer, sharedMemory, requestId, presentationEncoding) &&
+           readback.Submit(queue);
 }

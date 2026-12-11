@@ -1,5 +1,15 @@
 # llm-wiki Log
 
+### 2026-12-11 - Talos: a screenshot under DLSS frame generation hung the GPU
+
+- Session `20261211_092313` (0.1.7668): inject recording, Steam, ReShade, OptiScaler, both third-party exclusions on. The
+  held clean screenshot left its request pending, PostSL served it too and took the readback slot, and the refused hold
+  released its texture, list and allocator in flight. Now one owner with the readback prepared first; see `screenshots.md`
+  ("Held D3D12 screenshot"). Vulkan, D3D11, D3D9 and OpenGL holds were checked: their present sites honour the frame's
+  capture marks, and Vulkan fences its slot whether or not the readback was taken.
+- New log line: `Screenshot request N read from back buffer` names the direct route, so a shot's route is never inferred.
+- Pending: a hardware run of the same stack. Expect `CE's overlay drawn onto the clean pre-third-party screenshot ... queued=1`.
+
 ### 2026-12-11 - Reduced non-whitelisted game footprint (Vulkan gate, process identity, sensors)
 
 - `1b18f8e2`..`b415fd3e`: Five targeted reductions with zero UX regression:

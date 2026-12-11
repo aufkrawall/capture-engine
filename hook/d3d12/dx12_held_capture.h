@@ -47,13 +47,15 @@ enum class DX12HeldCaptureMoment : uint8_t { kAfterOverlayList, kPresentExit };
 void DX12_ReleaseHeldCapture(DX12HeldCaptureMoment moment, const char* reasonWithoutOverlay);
 
 // A screenshot taken before a third-party overlay drew, held for CE's own overlay (dx12_held_screenshot.cpp): the
-// back buffer is copied on `queue` now and read back after this Present's overlay list. False leaves the request
-// to the caller's own screenshot.
+// back buffer is copied on `queue` now and read back after this Present's overlay list. True claims the request: it
+// is no longer pending, and no other route serves it. False leaves it to the caller's own screenshot, unless it was
+// completed as refused.
 bool DX12_HoldScreenshotForOwnOverlay(IDXGISwapChain* swapChain, SharedMemoryLayout* shm, uint64_t requestId,
                                       ID3D12CommandQueue* queue, ExecuteCommandListsPtr executeCommandLists);
 bool DX12_HeldScreenshotOverlayTarget(ID3D12CommandQueue* queue, IDXGISwapChain* swapChain,
                                       DX12HeldCaptureTarget* target);
 void DX12_NoteHeldScreenshotOverlayRecorded();
+// The end of this thread's Present, or of its overlay pass; another thread's held screenshot stays held.
 void DX12_ReleaseHeldScreenshot(const char* reasonWithoutOverlay);
 
 // An output copied inside a frame generation runtime's own composition batch (no-callback FSR) is composed before

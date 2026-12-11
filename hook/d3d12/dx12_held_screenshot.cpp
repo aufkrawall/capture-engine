@@ -1,13 +1,17 @@
 #include "dx12_hook_internal.h"
 
 #include "common/logging/log_meter.h"
+#include "hook/capture/screenshot_hook.h"
 
 // A screenshot taken before a third-party overlay drew (screenshot_include_third_party_overlays=false) while CE's own
 // overlay belongs in it (screenshot_include_overlay=true). CE presents below the foreign chain, so its overlay pass
 // comes after that moment: the clean back buffer is copied into a render-target texture on the overlay's queue, the
 // same Present's overlay pass repeats its draws onto it (RendererBackend::SetMirrorRenderTargets), and the readback
-// is queued after that list. Nothing leaves the GPU before CE's overlay is on the image; the texture lives as long
-// as the readback (ScreenshotDx12Readback::retained).
+// is queued after that list. Nothing leaves the GPU before CE's overlay is on the image.
+//
+// The readback is prepared before the copy is submitted (PreparedDx12Screenshot): the hold owns the request from then
+// on - the Streamline route draws CE's overlay and would otherwise serve the same request from the back buffer, third-
+// party overlay included - and the readback keeps the texture, its list and allocator until the GPU is done with them.
 
 namespace {
 
@@ -23,31 +27,37 @@ struct HeldScreenshot {
     const void* swapChain = nullptr;  // for the log only
     SharedMemoryLayout* shm = nullptr;
     uint64_t requestId = 0;
-    ce::presentation_color::Encoding encoding = ce::presentation_color::Encoding::Unsupported;
+    // The presenting thread: the overlay pass that draws onto the copy and the release after it run there.
+    DWORD thread = 0;
+    PreparedDx12Screenshot readback;
     bool overlayRecorded = false;
 };
 
 std::mutex g_mutex;
-std::unique_ptr<HeldScreenshot> g_held;
+// Owned. Not a smart pointer: one still held at process exit must not reach D3D12 from loader-lock destruction.
+HeldScreenshot* g_held = nullptr;
 // The Present path's only cost while nothing is held.
 std::atomic<bool> g_anyHeld{false};
 
+// The held screenshot, when the calling thread may end it: it belongs to this thread's Present, or nobody waits for
+// its request any more (the requester timed out, or asked again). Another thread's Present leaves it alone - its
+// overlay pass may be recording onto the copy right now.
 std::unique_ptr<HeldScreenshot> TakeHeld() {
     std::lock_guard<std::mutex> lock(g_mutex);
+    if (!g_held ||
+        (g_held->thread != GetCurrentThreadId() &&
+         g_held->shm->runtimeState.screenshotRequestId.load(std::memory_order_acquire) == g_held->requestId)) {
+        return nullptr;
+    }
     g_anyHeld.store(false, std::memory_order_relaxed);
-    return std::move(g_held);
+    return std::unique_ptr<HeldScreenshot>(std::exchange(g_held, nullptr));
 }
 
 // Queues the readback after everything submitted to the held copy's queue so far: the overlay list included, when
-// one drew onto it. A request whose pixels cannot be queued is completed as failed.
+// one drew onto it.
 void ReadBack(HeldScreenshot& held, const char* reasonWithoutOverlay) {
     ScopedCEOverlayECLSubmission submission("held screenshot readback");
-    IUnknown* const keepAlive[] = {held.texture.Get(), held.rtvHeap.Get(), held.allocator.Get(), held.list.Get()};
-    const bool queued =
-        SaveDX12TextureAsScreenshotRaw(held.device.Get(), held.queue.Get(), held.texture.Get(), held.shm,
-                                       held.requestId, held.encoding, keepAlive, std::size(keepAlive));
-    if (!queued && GetPendingScreenshotRequestId(held.shm) == held.requestId)
-        CompleteScreenshotRequest(held.shm, held.requestId, ScreenshotRequestStatus::Failed, ERROR_READ_FAULT);
+    const bool queued = held.readback.Submit(held.queue.Get());
     if (held.overlayRecorded) {
         static ce::log_meter::ChangeGate s_gate;
         if (const auto verdict = s_gate.Observe(ce::log_meter::FieldKey(held.swapChain, queued))) {
@@ -127,13 +137,20 @@ bool CopyIntoHolder(IDXGISwapChain* swapChain, ID3D12CommandQueue* queue, Execut
     *failure = "copy list close";
     if (FAILED(held.list->Close()))
         return false;
+    // Last, with nothing submitted yet: a refusal leaves nothing behind for the GPU to use.
+    *failure = "readback preparation";
+    IUnknown* const keepAlive[] = {held.texture.Get(), held.rtvHeap.Get(), held.allocator.Get(), held.list.Get()};
+    if (!held.readback.Prepare(held.device.Get(), held.texture.Get(), held.shm, held.requestId,
+                               DXGIShared::ResolveSwapChainPresentationEncoding(swapChain, backBufferDesc.Format),
+                               keepAlive, std::size(keepAlive))) {
+        return false;
+    }
     ID3D12CommandList* lists[] = {held.list.Get()};
     if (executeCommandLists) {
         executeCommandLists(queue, 1, lists);
     } else {
         queue->ExecuteCommandLists(1, lists);
     }
-    held.encoding = DXGIShared::ResolveSwapChainPresentationEncoding(swapChain, backBufferDesc.Format);
     return true;
 }
 
@@ -143,7 +160,8 @@ bool DX12_HoldScreenshotForOwnOverlay(IDXGISwapChain* swapChain, SharedMemoryLay
                                       ID3D12CommandQueue* queue, ExecuteCommandListsPtr executeCommandLists) {
     if (!swapChain || !shm || !queue || requestId == 0)
         return false;
-    // One that never met an overlay pass - its Present did not reach CE - is read back as it is first.
+    // One that never met an overlay pass - its Present did not reach CE - is read back as it is first. This request
+    // replaced its request, so it is taken whichever thread held it.
     if (std::unique_ptr<HeldScreenshot> stale = TakeHeld())
         ReadBack(*stale, "its Present never reached CE's overlay pass");
 
@@ -153,6 +171,7 @@ bool DX12_HoldScreenshotForOwnOverlay(IDXGISwapChain* swapChain, SharedMemoryLay
     held->swapChain = swapChain;
     held->shm = shm;
     held->requestId = requestId;
+    held->thread = GetCurrentThreadId();
     const char* failure = "unknown";
     if (!CopyIntoHolder(swapChain, queue, executeCommandLists, *held, &failure)) {
         static ce::log_meter::ChangeGate s_refusedGate;
@@ -165,7 +184,7 @@ bool DX12_HoldScreenshotForOwnOverlay(IDXGISwapChain* swapChain, SharedMemoryLay
         return false;
     }
     std::lock_guard<std::mutex> lock(g_mutex);
-    g_held = std::move(held);
+    g_held = held.release();
     g_anyHeld.store(true, std::memory_order_relaxed);
     return true;
 }

@@ -117,8 +117,12 @@ void CaptureRequestedDX12Screenshot(IDXGISwapChain* swapChain, SharedMemoryLayou
         // The readback's command list goes to this queue, so it comes from the device view this queue belongs to.
         queued = SaveDX12TextureAsScreenshotRaw(queueDevice.Get(), queue.Get(), backBuffer.Get(), shm, requestId,
                                                 presentationEncoding);
-        if (!queued)
+        if (queued) {
+            HookLogImportant("DX12: Screenshot request %llu read from back buffer %u (sc=%p queue=%p)",
+                             static_cast<unsigned long long>(requestId), backBufferIndex, swapChain, queue.Get());
+        } else {
             failureHr = E_FAIL;
+        }
     }
 
     if (!queued && GetPendingScreenshotRequestId(shm) == requestId) {

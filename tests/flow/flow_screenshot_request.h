@@ -8,6 +8,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -79,6 +80,39 @@ inline ScreenshotResult TakeScreenshot(FlowGame& game, uint64_t requestId) {
         file.read(reinterpret_cast<char*>(result.pixels.data()), static_cast<std::streamsize>(result.pixels.size()));
     }
     return result;
+}
+
+// What a screenshot holds besides the game's flat frame: pixels that differ from its background (the bottom-right
+// pixel, which no overlay covers) inside a third-party overlay's box and outside it.
+struct ScreenshotOverlays {
+    bool foreign = false;
+    bool outsideForeign = false;
+};
+
+inline ScreenshotOverlays JudgeScreenshot(const ScreenshotResult& shot, const D3D12_RECT& foreignBox) {
+    ScreenshotOverlays found;
+    const uint32_t width = shot.header.width;
+    const uint32_t height = shot.header.height;
+    const uint32_t pitch = shot.header.rowPitch;
+    if (width == 0 || height == 0 || shot.pixels.size() < static_cast<size_t>(pitch) * height)
+        return found;
+    const uint8_t* background = shot.pixels.data() + static_cast<size_t>(height - 1) * pitch + (width - 1) * 4;
+    for (uint32_t y = 0; y < height; ++y) {
+        for (uint32_t x = 0; x < width; ++x) {
+            const uint8_t* pixel = shot.pixels.data() + static_cast<size_t>(y) * pitch + x * 4;
+            bool changed = false;
+            for (int channel = 0; channel < 3; ++channel)
+                changed = changed || std::abs(static_cast<int>(pixel[channel]) - background[channel]) > 3;
+            if (!changed)
+                continue;
+            const bool inForeignBox =
+                static_cast<LONG>(x) >= foreignBox.left && static_cast<LONG>(x) < foreignBox.right &&
+                static_cast<LONG>(y) >= foreignBox.top && static_cast<LONG>(y) < foreignBox.bottom;
+            found.foreign = found.foreign || inForeignBox;
+            found.outsideForeign = found.outsideForeign || !inForeignBox;
+        }
+    }
+    return found;
 }
 
 }  // namespace ce::flow

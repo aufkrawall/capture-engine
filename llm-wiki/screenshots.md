@@ -75,6 +75,21 @@ DLSS-G suspension changes who owns a particular Present without immediately reti
 
 Injected overlay pixels must already obey the captured swapchain contract. Session `20260719_214733` showed the CPU screenshot tone map correctly retained the game while a secondary DX12 adapter had written sRGB endpoints directly into the PQ target; those nominal 10,000-nit saturated pixels were necessarily gamut-compressed toward white. Synchronizing that adapter's HDR/format state fixes the producer. A deterministic packed-RGB10 fixture proves correctly encoded 320-nit Rec.709 green returns as saturated SDR green with opaque PNG alpha.
 
+**Held D3D12 screenshot: one owner of the request, prepared before any GPU work** (`dx12_held_screenshot.cpp`,
+`PreparedDx12Screenshot` in `hook/capture/screenshot_hook.h`). With CE's overlay included and foreign ones excluded, the
+clean back buffer is copied at the foreign overlay's submit and read back after CE's overlay pass drew onto the copy.
+`Prepare()` claims the worker slot and the request (status `Writing`, so `GetPendingScreenshotRequestId` is 0 for every
+other route) and records the readback *before* the copy is submitted; `Submit()` only queues it. The readback retains
+the texture, its list, allocator and RTV heap until its fence completes. Only the holding thread's Present ends the hold;
+another thread may take it once its request is no longer current.
+Until 2026-12-11 the request stayed `Pending` while held. PostSL submits CE's overlay under DLSS-G and serves an
+overlay-included request right after it, without consulting the frame's capture marks, so it read the back buffer - foreign
+overlay included - and took the only slot. The held readback was refused `Busy` (`Hook request 1 failed (wait=0 status=4
+error=170)`, hook log `req=1 queued=0`) and the held objects were released under the GPU: `DXGI_ERROR_DEVICE_HUNG` on the
+next work of `nv.sl.dlss_g.cmdQ.pacer` (Talos, DLSS-G 4x, Steam + ReShade + OptiScaler, session `20261211_092313`). No
+recording is needed to reach it. `FlowThirdPartyCaptureFG.AScreenshot*` covers every FG route; on the old code the DLSS
+ones die on the debug layer's in-flight final-release (id 921) and allocator-reset (id 552) errors.
+
 PNG/AVIF encoding occurs in an owned `.part` reservation. After flush and close, that exact file is moved atomically to a fresh collision-safe `.png`/`.avif` name without ever exposing a zero-byte final-extension placeholder. A destination collision is preserved and retried under a suffixed name; no existing output is replaced. Success notification occurs only after publication, while a failed capture now produces an explicit red `Screenshot failed!` notification in both pseudo and inject overlays instead of looking like an ignored hotkey.
 
 ## Native FSR No-Callback Route

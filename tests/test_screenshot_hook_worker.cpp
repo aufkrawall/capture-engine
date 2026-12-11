@@ -2,7 +2,13 @@
 
 #include "hook/capture/screenshot_hook.h"
 
+#include "hook/capture/screenshot_worker.h"
+
 #include <windows.h>
+
+#include <d3d12.h>
+#include <dxgi1_4.h>
+#include <wrl/client.h>
 
 #include <array>
 #include <atomic>
@@ -165,4 +171,109 @@ TEST_F(ScreenshotWorkerTest, ReportsWorkerPublicationFailureWithoutLeavingPartFi
     EXPECT_EQ(shared_.runtimeState.screenshotPayloadKind.load(std::memory_order_acquire),
               static_cast<uint32_t>(ScreenshotPayloadKind::None));
     EXPECT_FALSE(std::filesystem::exists(partPath));
+}
+
+namespace {
+
+using Microsoft::WRL::ComPtr;
+
+constexpr UINT kSourceWidth = 4;
+constexpr UINT kSourceHeight = 2;
+
+// A 4x2 BGRA8 render target on WARP and the direct queue it is read back on.
+class PreparedDx12ScreenshotTest : public ScreenshotWorkerTest {
+protected:
+    void SetUp() override {
+        ComPtr<IDXGIFactory4> factory;
+        ComPtr<IDXGIAdapter> warp;
+        ASSERT_EQ(CreateDXGIFactory2(0, IID_PPV_ARGS(&factory)), S_OK);
+        ASSERT_EQ(factory->EnumWarpAdapter(IID_PPV_ARGS(&warp)), S_OK);
+        ASSERT_EQ(D3D12CreateDevice(warp.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device_)), S_OK);
+        D3D12_COMMAND_QUEUE_DESC queueDesc{};
+        ASSERT_EQ(device_->CreateCommandQueue(&queueDesc, IID_PPV_ARGS(&queue_)), S_OK);
+        const D3D12_HEAP_PROPERTIES heap{D3D12_HEAP_TYPE_DEFAULT, D3D12_CPU_PAGE_PROPERTY_UNKNOWN,
+                                         D3D12_MEMORY_POOL_UNKNOWN, 0, 0};
+        D3D12_RESOURCE_DESC desc{};
+        desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+        desc.Width = kSourceWidth;
+        desc.Height = kSourceHeight;
+        desc.DepthOrArraySize = 1;
+        desc.MipLevels = 1;
+        desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        desc.SampleDesc.Count = 1;
+        desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+        ASSERT_EQ(device_->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COMMON,
+                                                   nullptr, IID_PPV_ARGS(&source_)),
+                  S_OK);
+        directory_ = UniqueDirectory();
+        ASSERT_TRUE(std::filesystem::create_directories(directory_));
+    }
+
+    bool Prepare(PreparedDx12Screenshot& screenshot, uint64_t requestId) {
+        IUnknown* const keepAlive[] = {source_.Get()};
+        return screenshot.Prepare(device_.Get(), source_.Get(), &shared_, requestId,
+                                  ce::presentation_color::Encoding::Sdr709, keepAlive, std::size(keepAlive));
+    }
+
+    ScreenshotRequestStatus Status() const {
+        return static_cast<ScreenshotRequestStatus>(
+            shared_.runtimeState.screenshotStatus.load(std::memory_order_acquire));
+    }
+
+    ComPtr<ID3D12Device> device_;
+    ComPtr<ID3D12CommandQueue> queue_;
+    ComPtr<ID3D12Resource> source_;
+};
+
+}  // namespace
+
+// Talos, 20261211_092313: a second route found the held screenshot's request still pending, served it and took the
+// worker slot, and the held copy's readback was refused with its GPU work already submitted.
+TEST_F(PreparedDx12ScreenshotTest, APreparedRequestIsServedByNobodyElseAndItsReadbackIsNotRefused) {
+    constexpr uint64_t requestId = 31;
+    ASSERT_TRUE(PrepareRequest(directory_ / L"held.part", requestId));
+    PreparedDx12Screenshot held;
+    ASSERT_TRUE(Prepare(held, requestId));
+    EXPECT_EQ(GetPendingScreenshotRequestId(&shared_), 0u) << "another route would serve the request as well";
+    EXPECT_FALSE(ReserveScreenshotWorkerSlot()) << "another producer could take the slot the held copy needs";
+
+    // The producer lets go of the source right after submitting, as the held screenshot does.
+    ASSERT_TRUE(held.Submit(queue_.Get()));
+    source_.Reset();
+    ASSERT_EQ(WaitForSingleObject(event_.get(), 20000), WAIT_OBJECT_0);
+    EXPECT_EQ(Status(), ScreenshotRequestStatus::Succeeded);
+    EXPECT_TRUE(std::filesystem::exists(directory_ / L"held.ready"));
+    EXPECT_FALSE(held.Submit(queue_.Get())) << "submitted once";
+}
+
+TEST_F(PreparedDx12ScreenshotTest, ABusyWorkerRefusesBeforeAnyGpuWorkAndKeepsNoReference) {
+    constexpr uint64_t requestId = 37;
+    ASSERT_TRUE(PrepareRequest(directory_ / L"busy.part", requestId));
+    ASSERT_TRUE(ReserveScreenshotWorkerSlot());
+    source_->AddRef();
+    const ULONG references = source_->Release();
+    PreparedDx12Screenshot refused;
+    EXPECT_FALSE(Prepare(refused, requestId));
+    EXPECT_FALSE(refused.Submit(queue_.Get()));
+    EXPECT_EQ(Status(), ScreenshotRequestStatus::Busy);
+    source_->AddRef();
+    EXPECT_EQ(source_->Release(), references);
+    ReleaseScreenshotWorkerSlot();
+}
+
+TEST_F(PreparedDx12ScreenshotTest, OneNeverSubmittedReturnsTheSlotAndFailsItsRequest) {
+    constexpr uint64_t requestId = 41;
+    ASSERT_TRUE(PrepareRequest(directory_ / L"dropped.part", requestId));
+    source_->AddRef();
+    const ULONG references = source_->Release();
+    {
+        PreparedDx12Screenshot dropped;
+        ASSERT_TRUE(Prepare(dropped, requestId));
+    }
+    EXPECT_EQ(WaitForSingleObject(event_.get(), 0), WAIT_OBJECT_0);
+    EXPECT_EQ(Status(), ScreenshotRequestStatus::Failed);
+    source_->AddRef();
+    EXPECT_EQ(source_->Release(), references);
+    EXPECT_TRUE(ReserveScreenshotWorkerSlot());
+    ReleaseScreenshotWorkerSlot();
 }

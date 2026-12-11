@@ -2,6 +2,7 @@
 
 #include <stdint.h>
 
+#include <memory>
 #include <vector>
 
 #include "common/ipc/shared_defs.h"
@@ -14,6 +15,7 @@ struct ID3D12Device;
 struct ID3D12CommandQueue;
 struct ID3D12Resource;
 struct IUnknown;
+struct ScreenshotTask;
 
 uint64_t GetPendingScreenshotRequestId(SharedMemoryLayout* sharedMemory);
 
@@ -32,11 +34,34 @@ bool SaveD3D11TextureAsScreenshotRaw(ID3D11Device* device, ID3D11DeviceContext* 
                                      SharedMemoryLayout* sharedMemory, uint64_t requestId,
                                      ce::presentation_color::Encoding presentationEncoding);
 
-// `keepAlive` (up to ScreenshotDx12Readback::kMaxRetained objects) stays referenced until the readback completed:
-// what the copy reads that the caller releases right after this call.
+// The readback of a D3D12 texture for one screenshot request, in two steps. Prepare() does everything that can be
+// refused while nothing is on the GPU: it claims the worker slot and the request - which is no longer pending from
+// then on, so no other route serves it as well - and records the copy. Submit() queues it and hands it to the worker.
+// A producer that fills `source` with GPU work of its own prepares before it submits that work: refused afterwards,
+// the objects the GPU still uses would have no owner that outlives it (Talos with DLSS frame generation,
+// 20261211_092313: device hung).
+class PreparedDx12Screenshot {
+public:
+    PreparedDx12Screenshot();
+    // Prepared and never submitted: the slot is returned and the request completed as failed.
+    ~PreparedDx12Screenshot();
+    PreparedDx12Screenshot(const PreparedDx12Screenshot&) = delete;
+    PreparedDx12Screenshot& operator=(const PreparedDx12Screenshot&) = delete;
+
+    // `source` is read from and returned to COMMON. `keepAlive` (up to ScreenshotDx12Readback::kMaxRetained objects)
+    // stays referenced until the GPU finished the copy: what `source` and the work filling it need.
+    bool Prepare(ID3D12Device* device, ID3D12Resource* source, SharedMemoryLayout* sharedMemory, uint64_t requestId,
+                 ce::presentation_color::Encoding presentationEncoding, IUnknown* const* keepAlive = nullptr,
+                 size_t keepAliveCount = 0);
+    bool Submit(ID3D12CommandQueue* queue);
+
+private:
+    std::unique_ptr<ScreenshotTask> task_;
+};
+
+// Both steps at once, for a source that is already complete on `queue`.
 bool SaveDX12TextureAsScreenshotRaw(ID3D12Device* device, ID3D12CommandQueue* queue, ID3D12Resource* backBuffer,
                                     SharedMemoryLayout* sharedMemory, uint64_t requestId,
-                                    ce::presentation_color::Encoding presentationEncoding,
-                                    IUnknown* const* keepAlive = nullptr, size_t keepAliveCount = 0);
+                                    ce::presentation_color::Encoding presentationEncoding);
 
 void ShutdownScreenshotWorker();

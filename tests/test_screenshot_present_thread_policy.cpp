@@ -170,14 +170,14 @@ TEST(ScreenshotPresentThreadPolicyTest, TheD3D12ProducerSubmitsTheCopyWithoutWai
     const std::string source = ReadSource(std::filesystem::path("hook") / "capture" / "screenshot_hook.cpp");
     ASSERT_FALSE(source.empty());
 
-    const size_t function = source.find("bool SaveDX12TextureAsScreenshotRaw(");
+    const size_t function = source.find("bool PreparedDx12Screenshot::Prepare(");
     ASSERT_NE(function, std::string::npos);
     const std::string body = source.substr(function);
 
     // The copy is recorded, submitted and signalled here...
     EXPECT_NE(body.find("queue->ExecuteCommandLists(1, lists)"), std::string::npos);
     EXPECT_NE(body.find("queue->Signal(readback.fence, readback.fenceValue)"), std::string::npos);
-    EXPECT_NE(body.find("SubmitReservedScreenshotTask(std::move(task))"), std::string::npos);
+    EXPECT_NE(body.find("SubmitReservedScreenshotTask(std::move(*task))"), std::string::npos);
 
     // ...and never collected here. A blocking wait on this thread froze the game
     // outright under DLSS frame generation.
