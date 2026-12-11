@@ -61,4 +61,32 @@ TEST(VulkanLayerParticipationTest, MostSpecificChildDecisionStillWins) {
     EXPECT_EQ(result.inheritedParentPid, 0u);
 }
 
+TEST(VulkanLayerParticipationTest, EmptyAndDenyOnlyPoliciesShortCircuitWithoutParentInheritance) {
+    DiscoveryInfo discovery{};
+    ce::selector_policy::Publisher publisher;
+    const auto current = ce::process::QueryProcessIdentity(GetCurrentProcessId());
+    ASSERT_TRUE(current);
+    DWORD parentPid = 0;
+    ASSERT_TRUE(ce::process_parent::QueryParentProcessId(GetCurrentProcess(), &parentPid));
+
+    discovery.SetInjectPid(GetCurrentProcessId());
+    discovery.SetProfileTargetPid(parentPid);
+    discovery.SetMagic(DISCOVERY_MAGIC);
+    discovery.SetAbiSignature(SHARED_MEMORY_ABI_SIGNATURE);
+
+    ASSERT_TRUE(publisher.Publish(GetCurrentProcessId(), {}, discovery.selectorPolicyGeneration));
+    const auto emptyResult = participation::EvaluateHostEligibility(&discovery, current.imageName.c_str());
+    EXPECT_FALSE(emptyResult.eligible);
+    EXPECT_FALSE(emptyResult.explicitlyDenied);
+    EXPECT_EQ(emptyResult.inheritedParentPid, 0u);
+
+    ASSERT_TRUE(publisher.Publish(GetCurrentProcessId(),
+                                  {ce::config::EncodeProcessSelector("unrelated_other.exe", false)},
+                                  discovery.selectorPolicyGeneration));
+    const auto denyOnlyResult = participation::EvaluateHostEligibility(&discovery, current.imageName.c_str());
+    EXPECT_FALSE(denyOnlyResult.eligible);
+    EXPECT_FALSE(denyOnlyResult.explicitlyDenied);
+    EXPECT_EQ(denyOnlyResult.inheritedParentPid, 0u);
+}
+
 }  // namespace

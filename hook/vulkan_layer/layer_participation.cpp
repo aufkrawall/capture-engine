@@ -3,6 +3,7 @@
 
 #include <tlhelp32.h>
 
+#include <cstddef>
 #include <cstring>
 #include <string>
 #include <string_view>
@@ -100,7 +101,19 @@ uint32_t ReadActiveSourcePid(const DiscoveryInfo* info) {
     if (!mapping)
         return 0;
 
-    auto* sharedMemory = static_cast<SharedMemoryLayout*>(MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, 0));
+    // ValidateSharedMemory() and GetSourcePid() only read the prefix before
+    // runtimeState; avoid mapping the full multi-megabyte ring/log layout inside
+    // an unrelated Vulkan process.
+#if defined(__clang__)
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Winvalid-offsetof"
+#endif
+    constexpr size_t kSourcePidPrefixBytes = offsetof(SharedMemoryLayout, runtimeState);
+#if defined(__clang__)
+#pragma clang diagnostic pop
+#endif
+    auto* sharedMemory =
+        static_cast<SharedMemoryLayout*>(MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, kSourcePidPrefixBytes));
     const uint32_t sourcePid = ValidateSharedMemory(sharedMemory) ? sharedMemory->GetSourcePid() : 0;
     if (sharedMemory)
         UnmapViewOfFile(sharedMemory);
@@ -146,17 +159,44 @@ std::wstring CurrentProcessImagePath() {
     return path;
 }
 
-static ce::config::ProcessSelectorVerdict EvaluatePublishedProcess(
-    const DiscoveryInfo* info, const wchar_t* processName, const wchar_t* processPath = nullptr) {
+struct PublishedSelectorScan {
+    ce::config::ProcessSelectorVerdict verdict = ce::config::ProcessSelectorVerdict::kNoMatch;
+    bool hasAllowSelector = false;
+};
+
+static bool SelectorListHasAnyAllow(std::string_view list) {
+    size_t start = 0;
+    while (start < list.size()) {
+        size_t end = list.find('\0', start);
+        if (end == std::string_view::npos)
+            end = list.size();
+        if (end == start)
+            break;
+        std::string_view selector = list.substr(start, end - start);
+        if (ce::config::DecodeProcessSelectorDecision(selector) && !selector.empty())
+            return true;
+        start = end + 1;
+    }
+    return false;
+}
+
+static PublishedSelectorScan ScanPublishedProcess(const DiscoveryInfo* info, const wchar_t* processName,
+                                                  const wchar_t* processPath = nullptr) {
+    PublishedSelectorScan scan;
     if (!info || !processName)
-        return ce::config::ProcessSelectorVerdict::kNoMatch;
+        return scan;
     const std::wstring currentPath = processPath ? std::wstring{} : CurrentProcessImagePath();
-    auto verdict = ce::config::ProcessSelectorVerdict::kNoMatch;
     ce::selector_policy::Read(info->GetInjectPid(), info->selectorPolicyGeneration, [&](std::string_view list) {
-        verdict = ce::vulkan_layer_targets::EvaluateProcessSelectorsUtf8(
+        scan.hasAllowSelector = SelectorListHasAnyAllow(list);
+        scan.verdict = ce::vulkan_layer_targets::EvaluateProcessSelectorsUtf8(
             list, processName, processPath ? std::wstring_view(processPath) : std::wstring_view(currentPath));
     });
-    return verdict;
+    return scan;
+}
+
+static ce::config::ProcessSelectorVerdict EvaluatePublishedProcess(
+    const DiscoveryInfo* info, const wchar_t* processName, const wchar_t* processPath = nullptr) {
+    return ScanPublishedProcess(info, processName, processPath).verdict;
 }
 
 HostEligibility EvaluateHostEligibility(const DiscoveryInfo* info, const char* processName) {
@@ -171,11 +211,15 @@ HostEligibility EvaluateHostEligibility(const DiscoveryInfo* info, const char* p
 HostEligibility EvaluateHostEligibility(const DiscoveryInfo* info, const wchar_t* processName) {
     if (!ValidateDiscoveryInfo(info))
         return {};
-    const auto verdict = EvaluatePublishedProcess(info, processName);
-    if (verdict == ce::config::ProcessSelectorVerdict::kDeny)
+    const PublishedSelectorScan scan = ScanPublishedProcess(info, processName);
+    if (scan.verdict == ce::config::ProcessSelectorVerdict::kDeny)
         return {false, true, 0};
-    if (verdict == ce::config::ProcessSelectorVerdict::kAllow)
+    if (scan.verdict == ce::config::ProcessSelectorVerdict::kAllow)
         return {true, false, 0};
+    // Without any positive selector published, no parent can qualify either.
+    // Stop here without querying our parent PID or mapping SharedMemoryLayout.
+    if (!scan.hasAllowSelector)
+        return {};
 
     // Only a parent whose PID is a published identity can make this process
     // eligible. Every other Vulkan process on the machine stops here, having

@@ -41,6 +41,24 @@ constexpr wchar_t kLayerLibraryName[] = L"VK_LAYER_CE_overlay.dll";
 constexpr wchar_t kLayerLibraryName[] = L"VK_LAYER_CE_overlay_x86.dll";
 #endif
 
+// Decline logging is opt-in only: a declined process must not open CE's shared
+// memory a second time or write files to disk under the default trace log level.
+bool ShouldLogDeclinedGate() {
+    wchar_t value[8] = {};
+    const DWORD length = GetEnvironmentVariableW(L"CE_VULKAN_GATE_LOG", value, _countof(value));
+    return length == 1 && value[0] == L'1';
+}
+
+void FormatProcessNameUtf8(const wchar_t* wideName, char* out, size_t outSize) {
+    if (!out || outSize == 0)
+        return;
+    out[0] = '\0';
+    if (!wideName || wideName[0] == L'\0')
+        return;
+    WideCharToMultiByte(CP_UTF8, 0, wideName, -1, out, static_cast<int>(outSize), nullptr, nullptr);
+    out[outSize - 1] = '\0';
+}
+
 // Appends one line to the running host's session vulkan_layer_early.log, only
 // when that host has debug logging on - the same rule the full layer's early log
 // follows. Without a host there is no log location to write to, so a no-host
@@ -112,17 +130,24 @@ vkNegotiateLoaderLayerInterfaceVersion(VkNegotiateLayerInterface* pVersionStruct
 
     wchar_t processName[MAX_PATH] = {};
     ce::vulkan_layer_participation::GetCurrentProcessBaseNameWide(processName, _countof(processName));
-    // Matching is UTF-16 end to end; the log keeps a UTF-8 spelling.
-    char processNameUtf8[MAX_PATH * 4] = {};
-    ce::vulkan_layer_participation::GetCurrentProcessBaseName(processNameUtf8, sizeof(processNameUtf8));
     const ce::vulkan_layer_participation::Decision decision =
         ce::vulkan_layer_participation::DecideParticipation(processName);
     if (!decision.participate) {
-        GateLog("Declined '%s' (hostPublished=%d eligibleByHost=%d listedTarget=%d denied=%d); the full layer is not loaded",
+        if (ShouldLogDeclinedGate()) {
+            char processNameUtf8[MAX_PATH * 4] = {};
+            FormatProcessNameUtf8(processName, processNameUtf8, sizeof(processNameUtf8));
+            GateLog(
+                "Declined '%s' (hostPublished=%d eligibleByHost=%d listedTarget=%d denied=%d); the full layer is not "
+                "loaded",
                 processNameUtf8, decision.hostPublished ? 1 : 0, decision.eligibleByHost ? 1 : 0,
                 decision.listedTarget ? 1 : 0, decision.explicitlyDeniedByHost ? 1 : 0);
+        }
         return VK_ERROR_INITIALIZATION_FAILED;
     }
+
+    // Matching is UTF-16 end to end; only admitted diagnostics need UTF-8.
+    char processNameUtf8[MAX_PATH * 4] = {};
+    FormatProcessNameUtf8(processName, processNameUtf8, sizeof(processNameUtf8));
 
     DWORD error = 0;
     HMODULE layer = LoadLayerBesideGate(&error);

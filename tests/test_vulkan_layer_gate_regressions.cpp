@@ -301,3 +301,38 @@ TEST(VulkanLayerGateRegression, NonTargetProcessesNeverSnapshotTheMachine) {
     EXPECT_NE(eligible.find("ParentNameLookup::PidReused"), std::string::npos);
     EXPECT_NE(participation.find("ParentPredatesChild("), std::string::npos);
 }
+
+TEST(VulkanLayerGateRegression, DeclinedGateNeverLogsOrMapsFullSharedMemoryByDefault) {
+    const std::string gate = ReadLayerSource("layer_gate.cpp");
+    const std::string participation = ReadLayerSource("layer_participation.cpp");
+    ASSERT_FALSE(gate.empty());
+    ASSERT_FALSE(participation.empty());
+
+    const std::string negotiate =
+        FunctionBody(gate, "vkNegotiateLoaderLayerInterfaceVersion(VkNegotiateLayerInterface* pVersionStruct) {");
+    ASSERT_FALSE(negotiate.empty());
+    const size_t declineBranch = negotiate.find("if (!decision.participate) {");
+    const size_t declineReturn = negotiate.find("return VK_ERROR_INITIALIZATION_FAILED;", declineBranch);
+    ASSERT_NE(declineBranch, std::string::npos);
+    ASSERT_NE(declineReturn, std::string::npos);
+    const std::string declineBody = negotiate.substr(declineBranch, declineReturn - declineBranch);
+    EXPECT_NE(declineBody.find("ShouldLogDeclinedGate()"), std::string::npos)
+        << "declined processes must not write vulkan_layer_early.log under default trace logging";
+    EXPECT_NE(gate.find("CE_VULKAN_GATE_LOG"), std::string::npos);
+
+    const std::string eligible = FunctionBody(
+        participation,
+        "HostEligibility EvaluateHostEligibility(const DiscoveryInfo* info, const wchar_t* processName) {");
+    ASSERT_FALSE(eligible.empty());
+    const size_t allowShortCircuit = eligible.find("if (!scan.hasAllowSelector)");
+    const size_t ownPid = eligible.find("QueryCurrentParentPid(&parentPid)");
+    ASSERT_NE(allowShortCircuit, std::string::npos);
+    ASSERT_NE(ownPid, std::string::npos);
+    EXPECT_LT(allowShortCircuit, ownPid)
+        << "an empty or deny-only selector policy must short-circuit before parent queries or SharedMemoryLayout maps";
+
+    const std::string activeSource = FunctionBody(participation, "uint32_t ReadActiveSourcePid(const DiscoveryInfo* info) {");
+    ASSERT_FALSE(activeSource.empty());
+    EXPECT_NE(activeSource.find("offsetof(SharedMemoryLayout, runtimeState)"), std::string::npos)
+        << "ReadActiveSourcePid should map only the header/source-PID prefix, not the full ring/log layout";
+}
