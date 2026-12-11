@@ -140,11 +140,13 @@ void ScriptGamesAgent(Agent& agent) {
     agent.Answer(AgentOp::DiscoverGames, [reply_with](const AgentFrame& request) {
         // One page: a second request ends the list, as the agent's cache answers a cursor past it.
         if (!request.fields.empty() && request.fields[0] != 0)
-            return reply_with({0, 0, 0, 0, 3, 1}, {});
-        return reply_with({0, 3, 0, 0, 3, 1},
+            return reply_with({0, 0, 0, 0, 4, 1}, {});
+        return reply_with({0, 4, 0, 0, 4, 1},
                           {"C:\\Games\\Scripted Game\\game.exe|game.exe|steam|", "Scripted Game",
                            "C:\\Games\\Other Game\\other.exe|other.exe|epic|com.epicgames.launcher://apps/other",
-                           "Other Game", "C:\\Games\\Racing Game\\racing.exe|racing.exe|gog|", "Racing Game"});
+                           "Other Game", "C:\\Games\\Racing Game\\racing.exe|racing.exe|gog|", "Racing Game",
+                           "C:\\Games\\Puzzle Game\\puzzle.exe|puzzle.exe|ubisoft|uplay://launch/635/0",
+                           "Puzzle Game"});
     });
     agent.Answer(AgentOp::PickFolder, [reply_with](const AgentFrame& request) {
         const bool program = !request.fields.empty() && request.fields[0] == frontend::agent::kPickProgram;

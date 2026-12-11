@@ -518,10 +518,16 @@ preference (`gamesView`, `gamesSort`, `findSort` in `webui_prefs.h`; the page as
   place, and the order is only made again when a game comes or goes, so a line never jumps from under the pointer.
 - **Find games** (`js/games_sources.js`) - Installed (the agent's cached scan; the first one is started by opening the
   list, "Scan again" walks again), Recently detected (`games/recent`, known by name only) and Running now
-  (`games/running`, read on open and on Refresh, never because something else changed).
+  (`games/running`, read on open and on Refresh, never because something else changed). Rows not set up yet carry a
+  box; each list keeps its own ticks (at most `kMaxAddGames` = 64, what one 64 KiB body holds), and the bar above the
+  list ticks every row the filter shows and opens `ce.gameAdd.openMany` with them in the list's order.
 - **Add a game** (`js/game_add.js`) - the one dialog every way ends in. Browse picks the program *file* (`games/choose`);
   when the scan's ranking would have taken another program of that folder it is offered, never swapped in. Nothing is
-  preselected between "Without injection" and "With injection", and Add stays disabled until one is chosen.
+  preselected between "Without injection" and "With injection", and Add stays disabled until one is chosen. The
+  several-games dialog asks the same question once (`routeChoice`, shared) and posts `games/add_many`: every game
+  becomes the profile a single add writes, all in one settings commit (`RuntimeFacade::ApplySettingsTogether`, one
+  `ce_settings_begin/commit`), so a refused or conflicting request writes none of them. Games a profile already names,
+  or that the same request names twice by process, are skipped and counted rather than refusing the batch.
 
 Injection, decided with the user on 2026-12-11:
 

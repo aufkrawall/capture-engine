@@ -4,9 +4,10 @@ A mixin for ``tools/tests/test_webui_e2e.py``'s browser class, like ``webui_sett
 (``tests/webui_games_browser_fixture.h``) keeps the profiles an add, a capture switch and a removal write, so every step
 reads both what the page sent (``change``) and what it shows afterwards.
 
-What it pins: injection is never turned on without a question and never preselected when a game is added; the two facts
-of a game are saved from its line at once; a program is chosen as a file, with the game's own program offered beside it;
-and a game without injection has everything only the in-game DLL reads grayed out and unreachable.
+What it pins: injection is never turned on without a question and never preselected when a game is added, one at a time
+or several ticked together; the two facts of a game are saved from its line at once; a program is chosen as a file, with
+the game's own program offered beside it; and a game without injection has everything only the in-game DLL reads grayed
+out and unreachable.
 """
 
 from __future__ import annotations
@@ -46,6 +47,16 @@ class GamesPageSteps:
     def _add_button(self, game: str) -> str:
         return (f"[...document.querySelectorAll('.games__row--find')].find(row => "
                 f"row.querySelector('.games__name').textContent === {json.dumps(game)}).querySelector('button')")
+
+    def _pick(self, game: str) -> str:
+        return (f"[...document.querySelectorAll('.games__row--find')].find(row => "
+                f"row.querySelector('.games__name').textContent === {json.dumps(game)}).querySelector('.games__pick')")
+
+    def _sheet_open(self, text: str) -> None:
+        button = (f"[...document.querySelectorAll('.games__view:not([hidden]) .games__selection button')]"
+                  f".find(b => b.textContent === {json.dumps(text)})")
+        self.page.evaluate(button + ".click()")
+        self.page.wait_for("Boolean(document.querySelector('.sheet[open] .choice'))", "the dialog")
 
     def _change(self, expected: str) -> None:
         wait_until(lambda: self.send("change") == "OK change " + expected, STEP_TIMEOUT_S, f"the change {expected}")
@@ -105,13 +116,14 @@ class GamesPageSteps:
 
     def test_8e2_found_games_are_added_with_an_explicit_choice(self) -> None:
         self._view("find")
-        self.page.wait_for(f"({ROWS_JS}).length === 3", "the installed games")
-        self.assertEqual(self.page.evaluate(ROWS_JS), ["Other Game", "Racing Game", "Scripted Game"], "sorted by name")
+        self.page.wait_for(f"({ROWS_JS}).length === 4", "the installed games")
+        self.assertEqual(self.page.evaluate(ROWS_JS), ["Other Game", "Puzzle Game", "Racing Game", "Scripted Game"],
+                         "sorted by name")
         self.page.screenshot("8e_find")
         self.assertTrue(self.page.evaluate(self._add_button("Racing Game") + ".disabled"), "it is set up already")
         sort = "document.querySelector('.games__view:not([hidden]) .games__toolbar select')"
         self.page.evaluate(f"(s => {{ s.value = 'new'; s.dispatchEvent(new Event('change')); }})({sort})")
-        self.assertEqual(self.page.evaluate(ROWS_JS), ["Other Game", "Scripted Game", "Racing Game"])
+        self.assertEqual(self.page.evaluate(ROWS_JS), ["Other Game", "Puzzle Game", "Scripted Game", "Racing Game"])
         self.page.evaluate("(f => { f.value = 'epic'; f.dispatchEvent(new Event('input')); })"
                            "(document.querySelector('.games__view:not([hidden]) .games__filter'))")
         self.assertEqual(self.page.evaluate(ROWS_JS), ["Other Game"], "the filter reads the store as well")
@@ -133,6 +145,56 @@ class GamesPageSteps:
         self.page.wait_for(self._add_button("Other Game") + ".disabled", "the row says Added")
         self.page.evaluate("(f => { f.value = ''; f.dispatchEvent(new Event('input')); })"
                            "(document.querySelector('.games__view:not([hidden]) .games__filter'))")
+
+    def test_8e2b_ticked_games_are_added_together_with_one_choice(self) -> None:
+        self._view("find")
+        bar = "document.querySelector('.games__view:not([hidden]) .games__selection')"
+        every = bar + ".querySelector('.games__pick')"
+        self.page.wait_for(f"!{bar}.hidden", "the selection bar")
+        self.assertEqual(self.page.evaluate(bar + ".querySelector('.games__chosen').textContent"),
+                         "Tick games to add several at once.")
+        self.assertTrue(self.page.evaluate(self._pick("Racing Game") + ".disabled"), "a game that is set up has no box")
+
+        # The box above the list ticks every game not set up yet; one box takes a game back out.
+        self.page.evaluate(every + ".click()")
+        self.assertEqual(self.page.evaluate(bar + ".querySelector('.games__chosen').textContent"), "2 chosen")
+        self.page.evaluate(self._pick("Scripted Game") + ".click()")
+        self.assertTrue(self.page.evaluate(every + ".indeterminate"), "some, not all")
+        self.page.evaluate(self._pick("Scripted Game") + ".click()")
+        self.assertTrue(self.page.evaluate(every + ".checked"))
+        self.page.screenshot("8e_find_ticked")
+
+        self._sheet_open("Add 2 games")
+        self.assertEqual(self.page.evaluate("[...document.querySelectorAll('.sheet[open] .sheet__games li')]"
+                                            ".map(li => li.textContent)"), ["Puzzle Game", "Scripted Game"],
+                         "as the list shows them")
+        self.assertEqual(self.page.evaluate("document.querySelectorAll('.choice__input:checked').length"), 0,
+                         "nothing is preselected for several games either")
+        self.assertTrue(self.page.evaluate(f"{SHEET_BUTTON_JS}('Add 2 games').disabled"), "no choice, no add")
+        self.page.evaluate("document.querySelector('.sheet[open] .choice--with input').click()")
+        self.assertEqual(self.page.evaluate("document.getElementById('game-capture').value"), "inject")
+        self.page.screenshot("8e_add_many")
+        self._sheet("Add 2 games")
+        self._toast("Added 2 games.")
+        self._change("Puzzle Game 4 process=puzzle.exe;launch=uplay://launch/635/0;"
+                     "video_capture=inject;dll_injection=always | "
+                     'Scripted Game 4 process=game.exe;launch="C:\\Games\\Scripted Game\\game.exe";'
+                     "video_capture=inject;dll_injection=always")
+        both = f"{self._add_button('Puzzle Game')}.disabled && {self._add_button('Scripted Game')}.disabled"
+        self.page.wait_for(both, "both rows say Added")
+        self.page.wait_for(bar + ".hidden", "nothing is left to tick")
+
+        # Back to the games the later steps expect.
+        self._view("mine")
+        for game in ("Scripted Game", "Puzzle Game"):
+            button = f"[...document.querySelectorAll('[data-game={json.dumps(game)}] .games__actions button')].pop()"
+            self.page.wait_for(f"Boolean({button})", f"the line of {game}")
+            self.page.evaluate(button + ".click()")
+            self.page.evaluate(button + ".click()")
+            self._toast(f"Removed {game}.")
+        self.page.wait_for(f"({ROWS_JS}).length === 2", "the two games added one at a time")
+        self._view("find")
+        self.assertEqual(self.page.evaluate("window.__ceErrors"), [], "no script error on the Games page")
 
     def test_8e3_a_program_is_chosen_as_a_file(self) -> None:
         self.page.evaluate("document.querySelector('.games__head .button--primary').click()")

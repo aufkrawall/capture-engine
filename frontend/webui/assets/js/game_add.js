@@ -6,8 +6,9 @@
 //
 // Every way to a game ends here: a row of the Find games lists arrives with its program and name filled in, and "Add a
 // program" opens it empty, with Browse for the program file itself (`POST api/v1/games/choose`, the desktop-user
-// agent's file dialog). Neither injection choice is preselected and Add stays disabled until one is made, so a game is
-// never injected into because somebody pressed Enter. The rules and the words of the choice are js/game_profile.js's.
+// agent's file dialog). Several games chosen in those lists open `openMany`: the names, and the same one question for
+// all of them. Neither injection choice is preselected and Add stays disabled until one is made, so a game is never
+// injected into because somebody pressed Enter. The rules and the words of the choice are js/game_profile.js's.
 
 (function (ce) {
     'use strict';
@@ -33,13 +34,68 @@
         ]);
     }
 
+    // The question both dialogs ask: with or without injection (nothing preselected), the warning, and the capture
+    // method once a choice is made. `onChange()` runs after every change; `route()` is null until a choice is made.
+    function routeChoice(question, onChange) {
+        let route = null;
+        const method = dom.el('select', { class: 'select', attrs: { id: 'game-capture' } });
+        const methodHelp = dom.el('p', { class: 'field__hint' });
+        const methodField = labelled('game-capture', 'Capture method', method);
+        methodField.appendChild(methodHelp);
+        methodField.hidden = true;
+        const risk = ce.gameProfile.warning();
+        const cards = CHOICES.map(function (choice) {
+            const input = dom.el('input', {
+                class: 'choice__input', attrs: { type: 'radio', name: 'game-injection', value: choice.id }
+            });
+            input.addEventListener('change', function () {
+                route = ce.gameProfile.withInjection(route || { injection: false, capture: 'inject' }, choice.injection);
+                paint();
+                onChange();
+            });
+            return dom.el('label', { class: 'choice choice--' + choice.id }, [
+                input,
+                ce.icons.create(choice.icon),
+                dom.el('span', { class: 'choice__words' }, [
+                    dom.el('span', { class: 'choice__title', text: choice.title }),
+                    dom.el('span', { class: 'choice__text', text: choice.text })
+                ])
+            ]);
+        });
+        method.addEventListener('change', function () {
+            route = { injection: route.injection, capture: method.value };
+            paint();
+            onChange();
+        });
+
+        function paint() {
+            risk.hidden = route !== null && !route.injection;
+            methodField.hidden = route === null;
+            if (route === null) return;
+            ce.gameProfile.fillMethods(method, route);
+            methodHelp.textContent = ce.gameProfile.method(route.capture).help;
+        }
+
+        return {
+            nodes: [
+                dom.el('fieldset', { class: 'choices' }, [
+                    dom.el('legend', { class: 'field__label', text: question }),
+                    dom.el('div', { class: 'choices__cards' }, cards)
+                ]),
+                risk,
+                methodField
+            ],
+            route: function () { return route; },
+            focus: function () { cards[0].querySelector('input').focus(); }
+        };
+    }
+
     // `found` is what the caller knows about the game: `{ executable, name, launch, hint }`, all optional. `add(body)`
     // sends the profile and resolves `{ ok, message }`; the dialog stays open with the message when it was refused.
     function open(found, add) {
         const known = found || {};
         let launch = known.launch || '';
         let suggested = '';
-        let route = null;
         let busy = false;
 
         const program = dom.el('input', {
@@ -57,34 +113,11 @@
         const suggestedText = dom.el('span');
         const suggestion = dom.el('p', { class: 'sheet__suggestion', hidden: true }, [suggestedText, useSuggested]);
         const hint = dom.el('p', { class: 'field__hint' });
-        const method = dom.el('select', { class: 'select', attrs: { id: 'game-capture' } });
-        const methodHelp = dom.el('p', { class: 'field__hint' });
-        const methodField = labelled('game-capture', 'Capture method', method);
-        methodField.appendChild(methodHelp);
-        methodField.hidden = true;
-        const risk = ce.gameProfile.warning();
+        const choice = routeChoice('How may Capture Engine record this game?', paint);
         const refusal = dom.el('p', { class: 'field__hint', attrs: { role: 'alert', 'data-tone': 'error' } });
         const cancel = dom.el('button', { class: 'button', attrs: { type: 'button' }, text: 'Cancel' });
         const submit = dom.el('button', {
             class: 'button button--primary', attrs: { type: 'submit' }, text: 'Add game'
-        });
-
-        const choices = CHOICES.map(function (choice) {
-            const input = dom.el('input', {
-                class: 'choice__input', attrs: { type: 'radio', name: 'game-injection', value: choice.id }
-            });
-            input.addEventListener('change', function () {
-                route = ce.gameProfile.withInjection(route || { injection: false, capture: 'inject' }, choice.injection);
-                paint();
-            });
-            return dom.el('label', { class: 'choice choice--' + choice.id }, [
-                input,
-                ce.icons.create(choice.icon),
-                dom.el('span', { class: 'choice__words' }, [
-                    dom.el('span', { class: 'choice__title', text: choice.title }),
-                    dom.el('span', { class: 'choice__text', text: choice.text })
-                ])
-            ]);
         });
 
         const form = dom.el('form', { class: 'sheet__form' }, [
@@ -95,27 +128,18 @@
                 suggestion,
                 hint
             ]),
-            labelled('game-name', 'Name', name),
-            dom.el('fieldset', { class: 'choices' }, [
-                dom.el('legend', { class: 'field__label', text: 'How may Capture Engine record this game?' }),
-                dom.el('div', { class: 'choices__cards' }, choices)
-            ]),
-            risk,
-            methodField,
+            labelled('game-name', 'Name', name)
+        ].concat(choice.nodes, [
             refusal,
             dom.el('footer', { class: 'sheet__actions' }, [cancel, submit])
-        ]);
+        ]));
         const dialog = dom.el('dialog', { class: 'sheet', attrs: { 'aria-label': 'Add a game' } }, [form]);
 
         function paint() {
+            const route = choice.route();
             submit.disabled = busy || route === null || program.value.trim() === '';
             submit.setAttribute('title', route === null ? 'Choose with or without injection first' : '');
             browse.disabled = busy;
-            risk.hidden = route !== null && !route.injection;
-            methodField.hidden = route === null;
-            if (route === null) return;
-            ce.gameProfile.fillMethods(method, route);
-            methodHelp.textContent = ce.gameProfile.method(route.capture).help;
         }
 
         // `suggested` is another program of the same folder that looks more like the game than the chosen one.
@@ -163,10 +187,6 @@
             suggest('');
             paint();
         });
-        method.addEventListener('change', function () {
-            route = { injection: route.injection, capture: method.value };
-            paint();
-        });
         cancel.addEventListener('click', function () { dialog.close(); });
         dialog.addEventListener('close', function () { dialog.remove(); });
         form.addEventListener('submit', function (event) {
@@ -175,6 +195,7 @@
             busy = true;
             refusal.textContent = '';
             paint();
+            const route = choice.route();
             const body = {
                 name: name.value.trim(), executable: program.value.trim(), injection: route.injection,
                 capture: route.capture
@@ -198,8 +219,66 @@
         document.body.appendChild(dialog);
         dialog.showModal();
         if (program.value === '') browse.focus();
-        else choices[0].querySelector('input').focus();
+        else choice.focus();
     }
 
-    ce.gameAdd = { open: open };
+    // Several games at once: `founds` are the rows' `found` objects (js/games_sources.js), each added under the name it
+    // came with. `add(body)` sends `{ games, injection, capture }` and resolves `{ ok, message }`; the dialog stays open
+    // with the message when it was refused, and nothing of a refused request was written.
+    function openMany(founds, add) {
+        let busy = false;
+        const count = founds.length;
+        const what = count + (count === 1 ? ' game' : ' games');
+        const names = dom.el('ul', { class: 'sheet__games' }, founds.map(function (found) {
+            return dom.el('li', { attrs: { title: found.executable || '' }, text: found.name || found.executable });
+        }));
+        const choice = routeChoice('How may Capture Engine record these games?', paint);
+        const refusal = dom.el('p', { class: 'field__hint', attrs: { role: 'alert', 'data-tone': 'error' } });
+        const cancel = dom.el('button', { class: 'button', attrs: { type: 'button' }, text: 'Cancel' });
+        const submit = dom.el('button', { class: 'button button--primary', attrs: { type: 'submit' }, text: 'Add ' + what });
+        const form = dom.el('form', { class: 'sheet__form' }, [
+            dom.el('h2', { class: 'sheet__title', text: 'Add ' + what }),
+            dom.el('p', { class: 'sheet__text', text: 'Each game gets its own profile, named as listed. The answer below is ' +
+                'the same for all of them; a game can be changed on its own line afterwards.' }),
+            names
+        ].concat(choice.nodes, [refusal, dom.el('footer', { class: 'sheet__actions' }, [cancel, submit])]));
+        const dialog = dom.el('dialog', { class: 'sheet', attrs: { 'aria-label': 'Add ' + what } }, [form]);
+
+        function paint() {
+            submit.disabled = busy || choice.route() === null;
+            submit.setAttribute('title', choice.route() === null ? 'Choose with or without injection first' : '');
+        }
+
+        cancel.addEventListener('click', function () { dialog.close(); });
+        dialog.addEventListener('close', function () { dialog.remove(); });
+        form.addEventListener('submit', function (event) {
+            event.preventDefault();
+            if (submit.disabled) return;
+            busy = true;
+            refusal.textContent = '';
+            paint();
+            const route = choice.route();
+            const games = founds.map(function (found) {
+                const game = { name: found.name || '', executable: found.executable || '' };
+                if (found.launch) game.launch = found.launch;
+                return game;
+            });
+            add({ games: games, injection: route.injection, capture: route.capture }).then(function (result) {
+                busy = false;
+                if (result.ok) {
+                    dialog.close();
+                    return;
+                }
+                refusal.textContent = result.message;
+                paint();
+            });
+        });
+
+        paint();
+        document.body.appendChild(dialog);
+        dialog.showModal();
+        choice.focus();
+    }
+
+    ce.gameAdd = { open: open, openMany: openMany };
 }(window.ce = window.ce || {}));

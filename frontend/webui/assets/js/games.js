@@ -5,7 +5,7 @@
 // could be ("Find games", js/games_sources.js), one press apart.
 //
 // The wire is frontend/webui/webui_games_api.h's: `GET api/v1/games` answers the cached scan and the profiles in one
-// document, and every write - add, capture, remove - goes through the settings editor's own apply on the server. A
+// document, and every write - an add of one game or several, capture, remove - goes through the settings editor's own apply on the server. A
 // game's line shows the two facts that decide what happens to it, injection and capture method, and changes them in
 // place; everything else a profile says is edited on the settings pages, which Settings opens in that game's scope.
 //
@@ -18,8 +18,8 @@
     const dom = ce.dom;
 
     const ROUTES = {
-        list: 'api/v1/games', add: 'api/v1/games/add', capture: 'api/v1/games/capture', remove: 'api/v1/games/remove',
-        settings: 'api/v1/settings/apply'
+        list: 'api/v1/games', add: 'api/v1/games/add', addMany: 'api/v1/games/add_many', capture: 'api/v1/games/capture',
+        remove: 'api/v1/games/remove', settings: 'api/v1/settings/apply'
     };
     const VIEWS = [{ id: 'mine', label: 'My games' }, { id: 'find', label: 'Find games' }];
     const SORTS = [
@@ -57,7 +57,7 @@
         const saved = await ce.commands.wait(result.data && result.data.request, SAVE_MS);
         await ce.store.refresh();
         if (!saved || !saved.ok) return { ok: false, message: (saved && saved.message) || UNCONFIRMED };
-        return { ok: true, name: pick(result.data, 'name') };
+        return { ok: true, name: pick(result.data, 'name'), data: result.data || {} };
     }
 
     // My games -----------------------------------------------------------------------------------------------
@@ -272,13 +272,27 @@
             sort: ce.shell.pref('findSort'),
             onSort: function (id) { ce.shell.setPref('findSort', id); },
             onListing: show,
-            onAdd: add
+            onAdd: add,
+            onAddMany: addMany
         });
 
         function add(found) {
             ce.gameAdd.open(found, async function (body) {
                 const result = await save(ROUTES.add, body, function (answer) { return 'Added ' + answer.name + '.'; });
-                if (result.ok) find.added(body.executable, result.name);
+                if (result.ok) find.added([{ executable: body.executable, name: result.name }]);
+                return result;
+            });
+        }
+
+        function addMany(founds) {
+            ce.gameAdd.openMany(founds, async function (body) {
+                const result = await save(ROUTES.addMany, body, function (answer) {
+                    const count = list(answer.data, 'added').length;
+                    const skipped = typeof answer.data.skipped === 'number' ? answer.data.skipped : 0;
+                    return 'Added ' + count + (count === 1 ? ' game' : ' games') + '.' +
+                        (skipped === 0 ? '' : ' ' + skipped + ' already set up.');
+                });
+                if (result.ok) find.added(list(result.data, 'added'));
                 return result;
             });
         }

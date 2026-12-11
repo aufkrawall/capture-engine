@@ -10,8 +10,10 @@
 // - Running now: the programs with a window open (`GET api/v1/games/running`), largest window first. It is read when
 //   the list opens and when Refresh is pressed, never on a timer: what a person has open is looked at only when they ask.
 //
-// A row's Add hands the game to the one Add game dialog (js/game_add.js). Nothing here says whether a game has anti-cheat
-// software: no scan can know that.
+// A row's Add hands the game to the one Add game dialog (js/game_add.js). Rows that are not set up yet also have a box:
+// the games ticked in a list are added together (`onAddMany`, the dialog's `openMany`), with one answer to the
+// injection question for all of them, at most MAX_PICK at once. Each list keeps its own ticks. Nothing here says whether
+// a game has anti-cheat software: no scan can know that.
 
 (function (ce) {
     'use strict';
@@ -25,6 +27,8 @@
         { id: 'recent', label: 'Recently detected', action: '' },
         { id: 'running', label: 'Running now', action: 'Refresh' }
     ];
+    // webui_games_api.h's kMaxAddGames: what one add_many carries.
+    const MAX_PICK = 64;
     const SORTS = [
         { id: 'name', label: 'Name' }, { id: 'store', label: 'Store' }, { id: 'new', label: 'Not added first' }
     ];
@@ -80,8 +84,26 @@
         }
     };
 
-    function row(item, onAdd) {
+    // Whether the filter's `words` (lower case) appear in what a row shows.
+    function matches(item, words) {
+        return words === '' || (item.name + ' ' + item.detail + ' ' + item.tag).toLowerCase().indexOf(words) >= 0;
+    }
+
+    // A row that is not set up yet and names a program can be ticked.
+    function pickable(item) {
+        return item.profile === '' && item.found.executable !== '';
+    }
+
+    // `pick`: `{ chosen, full, onToggle(on) }` for a row that can be ticked, null for one that cannot.
+    function row(item, onAdd, pick) {
         const added = item.profile !== '';
+        const box = dom.el('input', {
+            class: 'games__pick', attrs: { type: 'checkbox', 'aria-label': 'Choose ' + item.name }
+        });
+        box.checked = pick !== null && pick.chosen;
+        box.disabled = pick === null || (!pick.chosen && pick.full);
+        box.title = pick !== null && box.disabled ? 'At most ' + MAX_PICK + ' games at once' : '';
+        if (pick !== null) box.addEventListener('change', function () { pick.onToggle(box.checked); });
         const action = dom.el('button', {
             class: added ? 'button button--quiet button--small' : 'button button--small',
             attrs: { type: 'button', title: added ? 'Set up as "' + item.profile + '"' : 'Add ' + item.name }
@@ -89,6 +111,7 @@
         action.disabled = added;
         action.addEventListener('click', function () { onAdd(item.found); });
         return dom.el('li', { class: 'games__row games__row--find' }, [
+            box,
             ce.gameProfile.monogram(item.name),
             dom.el('div', { class: 'games__words' }, [
                 dom.el('span', { class: 'games__name', text: item.name }),
@@ -111,7 +134,7 @@
         return items.slice().sort(rules[sort] || byName);
     }
 
-    // `spec`: onAdd(found), onListing(document) for what a rescan answered, sort and onSort(id).
+    // `spec`: onAdd(found), onAddMany(founds), onListing(document) for what a rescan answered, sort and onSort(id).
     function build(spec) {
         const strip = dom.el('div', { class: 'segmented games__tabs', attrs: { role: 'tablist' } });
         const buttons = {};
@@ -126,26 +149,77 @@
         const action = dom.el('button', { class: 'button', attrs: { type: 'button' } });
         const note = dom.el('p', { class: 'card__hint', attrs: { role: 'status' } });
         const listNode = dom.el('ul', { class: 'games__list' });
+        const all = dom.el('input', {
+            class: 'games__pick', attrs: { type: 'checkbox', 'aria-label': 'Choose every game listed' }
+        });
+        const chosenText = dom.el('span', { class: 'games__chosen' });
+        const clearButton = dom.el('button', {
+            class: 'button button--quiet button--small', attrs: { type: 'button' }, text: 'Clear'
+        });
+        const addChosen = dom.el('button', { class: 'button button--primary button--small', attrs: { type: 'button' } },
+            [ce.icons.create('plus'), dom.el('span')]);
+        const bar = dom.el('div', { class: 'games__selection' }, [all, chosenText, clearButton, addChosen]);
         const root = dom.el('div', { class: 'games__view' }, [
-            dom.el('div', { class: 'games__toolbar' }, [strip, filter, sort, action]), note, listNode
+            dom.el('div', { class: 'games__toolbar' }, [strip, filter, sort, action]), note, bar, listNode
         ]);
-        // What each source answered last: its entries and the sentence beside them.
+        // What each source answered last: its entries, the sentence beside them and the programs ticked in it.
         const answers = {
-            installed: { items: [], note: '', busy: false }, recent: { items: [], note: '', busy: false },
-            running: { items: [], note: '', busy: false }
+            installed: { items: [], note: '', busy: false, chosen: [] },
+            recent: { items: [], note: '', busy: false, chosen: [] },
+            running: { items: [], note: '', busy: false, chosen: [] }
         };
         let active = 'installed';
         let scanned = false;
+
+        // The items behind the ticks, in the list's order. A tick whose game was set up meanwhile, or left the list, is
+        // dropped here, so the count never names a game the add would skip.
+        function chosenItems(answer) {
+            const items = answer.items.filter(function (item) {
+                return pickable(item) && answer.chosen.indexOf(item.found.executable) >= 0;
+            });
+            answer.chosen = items.map(function (item) { return item.found.executable; });
+            return items;
+        }
+
+        function toggle(answer, item, on) {
+            const at = answer.chosen.indexOf(item.found.executable);
+            if (on && at < 0 && answer.chosen.length < MAX_PICK) answer.chosen.push(item.found.executable);
+            if (!on && at >= 0) answer.chosen.splice(at, 1);
+        }
+
+        function paintSelection(answer, shown) {
+            const count = chosenItems(answer).length;
+            const open = shown.filter(pickable);
+            const ticked = open.filter(function (item) { return answer.chosen.indexOf(item.found.executable) >= 0; });
+            bar.hidden = answer.items.filter(pickable).length === 0;
+            all.disabled = open.length === 0;
+            all.checked = open.length !== 0 && ticked.length === open.length;
+            all.indeterminate = ticked.length !== 0 && ticked.length !== open.length;
+            chosenText.textContent = count === 0 ? 'Tick games to add several at once.'
+                : count + ' chosen' + (count >= MAX_PICK ? ' (at most ' + MAX_PICK + ' at once)' : '');
+            clearButton.hidden = count === 0;
+            addChosen.hidden = count === 0;
+            addChosen.lastChild.textContent = 'Add ' + count + (count === 1 ? ' game' : ' games');
+        }
 
         function paint() {
             const answer = answers[active];
             const words = filter.value.trim().toLowerCase();
             const shown = (active === 'installed' ? ordered(answer.items, sort.value) : answer.items)
-                .filter(function (item) {
-                    return words === '' || (item.name + ' ' + item.detail + ' ' + item.tag).toLowerCase().indexOf(words) >= 0;
-                });
+                .filter(function (item) { return matches(item, words); });
+            paintSelection(answer, shown);
+            const full = answer.chosen.length >= MAX_PICK;
             dom.clear(listNode);
-            shown.forEach(function (item) { listNode.appendChild(row(item, spec.onAdd)); });
+            shown.forEach(function (item) {
+                const pick = !pickable(item) ? null : {
+                    chosen: answer.chosen.indexOf(item.found.executable) >= 0, full: full,
+                    onToggle: function (on) {
+                        toggle(answer, item, on);
+                        paint();
+                    }
+                };
+                listNode.appendChild(row(item, spec.onAdd, pick));
+            });
             listNode.hidden = shown.length === 0;
             const missed = shown.length === 0 && answer.items.length !== 0 ? 'No game matches the filter.' : '';
             note.textContent = missed || answer.note;
@@ -216,6 +290,27 @@
             strip.appendChild(buttons[tab.id]);
         });
         filter.addEventListener('input', paint);
+        // The box above the list ticks every game the filter shows (up to the cap), or clears them when all are ticked.
+        all.addEventListener('change', function () {
+            const answer = answers[active];
+            const words = filter.value.trim().toLowerCase();
+            const open = answer.items.filter(function (item) { return pickable(item) && matches(item, words); });
+            const every = open.every(function (item) { return answer.chosen.indexOf(item.found.executable) >= 0; });
+            (active === 'installed' ? ordered(open, sort.value) : open).forEach(function (item) {
+                toggle(answer, item, !every);
+            });
+            paint();
+        });
+        clearButton.addEventListener('click', function () {
+            answers[active].chosen = [];
+            paint();
+        });
+        // In the order the list shows them, which is the order the dialog names them and the profiles are written.
+        addChosen.addEventListener('click', function () {
+            const items = chosenItems(answers[active]);
+            spec.onAddMany((active === 'installed' ? ordered(items, sort.value) : items)
+                .map(function (item) { return item.found; }));
+        });
         sort.addEventListener('change', function () {
             spec.onSort(sort.value);
             paint();
@@ -241,11 +336,14 @@
                 fill('installed', list(listing, 'games'), pick(listing, 'state') === 'no_agent'
                     ? words + ' You can still add a game by its program.' : words);
             },
-            // The game behind `executable` just became the profile `name`.
-            added: function (executable, name) {
-                [answers.recent, answers.running].forEach(function (answer) {
+            // The games behind `added` (`[{ executable, name }]`) just became profiles: the rows say Added, and their
+            // ticks go. The installed list follows with the next listing.
+            added: function (added) {
+                [answers.installed, answers.recent, answers.running].forEach(function (answer) {
                     answer.items.forEach(function (item) {
-                        if (item.found.executable === executable) item.profile = name;
+                        added.forEach(function (game) {
+                            if (item.found.executable === game.executable) item.profile = game.name;
+                        });
                     });
                 });
                 paint();

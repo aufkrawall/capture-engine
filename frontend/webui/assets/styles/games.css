@@ -117,7 +117,31 @@
 }
 
 .games__row--find {
-    grid-template-columns: 36px minmax(0, 1fr) minmax(0, 130px) 92px;
+    grid-template-columns: 18px 36px minmax(0, 1fr) minmax(0, 130px) 92px;
+}
+
+/* The box of a found game, and the bar above the list that adds the ticked ones together. */
+
+.games__pick {
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    accent-color: var(--accent-fill);
+}
+
+.games__selection {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-3);
+    min-height: 36px;
+    padding: 0 var(--space-2);
+}
+
+.games__chosen {
+    flex: 1 1 auto;
+    color: var(--text-muted);
+    font-size: var(--text-meta);
 }
 
 /* The "not recording" warning's switches, below the games it is about. */
@@ -278,6 +302,24 @@
     gap: var(--space-2);
     color: var(--text-muted);
     font-size: var(--text-meta);
+}
+
+.sheet__games {
+    display: grid;
+    gap: var(--space-1);
+    max-height: 180px;
+    margin: 0;
+    padding: var(--space-2) var(--space-3);
+    overflow: auto;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    list-style: none;
+}
+
+.sheet__games > li {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .sheet__actions {

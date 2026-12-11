@@ -83,7 +83,7 @@ TEST(WebUiGamesRoutes, ThePageModuleNamesEveryPathTheContractDeclares) {
     ASSERT_FALSE(page.empty()) << "the Games page is missing at " << kPagePath;
     page += ReadRepositoryFile("frontend/webui/assets/js/games_sources.js");
     page += ReadRepositoryFile("frontend/webui/assets/js/game_add.js");
-    const char* names[] = {"kListPath", "kRescanPath", "kChoosePath", "kAddPath",
+    const char* names[] = {"kListPath",    "kRescanPath", "kChoosePath", "kAddPath",    "kAddManyPath",
                            "kCapturePath", "kRemovePath", "kRecentPath", "kRunningPath"};
     for (const char* name : names) {
         const std::string declaration = std::string(name) + " = \"";
