@@ -6,6 +6,7 @@
 #include <string>
 #include "frontend/tray/tray_resources.h"
 #include "frontend/tray/tray_icon_state.h"
+#include "frontend/tray/tray_recording_items.h"
 #include "frontend/app/setup_model.h"
 
 #define WM_TRAYICON (WM_USER + 1)
@@ -21,6 +22,13 @@ public:
         // Another process asked for the window by posting the wake message. Without it the tray calls onOpenUi.
         std::function<void()> onWake;
         std::function<void()> onOpenConfig;
+        // The recording and streaming items. recordingInputs supplies the runtime's side (ready, streaming set up);
+        // the tray adds the activity it was told. Start and stop are explicit commands, so a menu that was still
+        // open when a recording ended cannot start a new one by its Stop item.
+        std::function<ce::frontend::TrayRecordingInputs()> recordingInputs;
+        std::function<void()> onStartRecording;
+        std::function<void()> onStartStreaming;
+        std::function<void()> onStopRecording;
         // The Replay Buffer items: start/stop the buffer, and save the buffered tail as a clip.
         std::function<void()> onToggleReplay;
         std::function<void()> onSaveReplay;
@@ -38,10 +46,9 @@ public:
     void Update();  // Run message loop step or loop
     void Run();     // Blocking message loop
 
-    void SetRecordingState(bool recording);
-    // Whether a Replay Buffer is running (buffering without a regular recording). It names the state in the icon and
-    // the tooltip and checks the menu item; the "Save Replay" item is grayed while no buffer is active.
-    void SetReplayBufferState(bool active);
+    // What the runtime runs. It decides the icon, the tooltip and the recording items of the menu; the "Save Replay"
+    // item is grayed while no buffer is active.
+    void SetActivity(ce::frontend::TrayActivity activity);
 
     // A balloon notification from the tray icon (UTF-8 title and text). Ignored before the icon exists and while
     // shutting down.
@@ -75,8 +82,7 @@ private:
 
     bool shuttingDown = false;
     bool blinkState = false;
-    bool recordingActive = false;
-    bool replayBufferActive = false;
+    ce::frontend::TrayActivity activity = ce::frontend::TrayActivity::Idle;
     bool iconInitialized = false;
     bool iconRemovalRequested = false;
     UINT_PTR blinkTimerId = 0;

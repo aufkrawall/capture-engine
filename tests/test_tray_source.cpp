@@ -30,10 +30,10 @@ TEST(TrayIconSourceTest, RestoresCurrentIconStateWhenExplorerRecreatesTaskbar) {
     EXPECT_NE(source.find("pThis->RestoreAfterTaskbarCreated();", handler), std::string::npos);
 
     const size_t recovery = source.find("void TrayIcon::RestoreAfterTaskbarCreated()");
-    const size_t recordingState = source.find("void TrayIcon::SetRecordingState", recovery);
+    const size_t activity = source.find("void TrayIcon::SetActivity", recovery);
     ASSERT_NE(recovery, std::string::npos);
-    ASSERT_NE(recordingState, std::string::npos);
-    const std::string recoveryBody = source.substr(recovery, recordingState - recovery);
+    ASSERT_NE(activity, std::string::npos);
+    const std::string recoveryBody = source.substr(recovery, activity - recovery);
     EXPECT_NE(recoveryBody.find("iconRemovalRequested || !iconInitialized"), std::string::npos);
     EXPECT_NE(recoveryBody.find("Shell_NotifyIconA(NIM_ADD, &nid)"), std::string::npos);
     EXPECT_EQ(recoveryBody.find("nid.hIcon ="), std::string::npos);

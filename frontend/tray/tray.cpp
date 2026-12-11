@@ -117,25 +117,21 @@ void TrayIcon::RestoreAfterTaskbarCreated() {
     Log(CE_LOG_INFO, "[Tray] Tray icon restored after taskbar recreation");
 }
 
-void TrayIcon::SetRecordingState(bool recording) {
-    recordingActive = recording;
-    RefreshIconAndTooltip();
-}
-
-void TrayIcon::SetReplayBufferState(bool active) {
-    replayBufferActive = active;
+void TrayIcon::SetActivity(ce::frontend::TrayActivity current) {
+    activity = current;
     RefreshIconAndTooltip();
 }
 
 // One selection answers both questions: the state decides the icon and the tooltip text, so the tray can never
-// show the recording drawing next to the buffer's name. Called from the setters, which run on the tray's own
+// show the recording drawing next to the buffer's name. Called from SetActivity, which runs on the tray's own
 // thread, and never from a capture callback.
 void TrayIcon::RefreshIconAndTooltip() {
     const ce::frontend::TrayIconState state = CurrentIconState();
     nid.hIcon = IconForState(state);
     switch (state) {
         case ce::frontend::TrayIconState::Recording:
-            strcpy_s(nid.szTip, "Capture Engine (Recording...)");
+            strcpy_s(nid.szTip, activity == ce::frontend::TrayActivity::Streaming ? "Capture Engine (Streaming...)"
+                                                                                  : "Capture Engine (Recording...)");
             break;
         case ce::frontend::TrayIconState::ReplayBuffer:
             strcpy_s(nid.szTip, "Capture Engine (Replay Buffer)");
@@ -155,8 +151,9 @@ ce::frontend::TrayIconState TrayIcon::CurrentIconState() const {
     // Assigned by name: three adjacent bools in one braced list would silently swap the recording and buffer flags
     // if TrayIconInputs ever reordered them.
     ce::frontend::TrayIconInputs inputs;
-    inputs.recording = recordingActive;
-    inputs.replayBuffer = replayBufferActive;
+    inputs.recording = activity == ce::frontend::TrayActivity::Recording ||
+                       activity == ce::frontend::TrayActivity::Streaming;  // both are on the record: one icon
+    inputs.replayBuffer = activity == ce::frontend::TrayActivity::ReplayBuffer;
     inputs.shuttingDown = shuttingDown;
     return ce::frontend::SelectTrayIconState(inputs);
 }
@@ -297,17 +294,26 @@ void TrayIcon::ShowContextMenu() {
     constexpr UINT kIdToggleReplay = 1008;
     constexpr UINT kIdSaveReplay = 1009;
     constexpr UINT kIdOpenUi = 1010;
+    constexpr UINT kIdRecord = 1011;
+    constexpr UINT kIdStream = 1012;
 
     // The window first, as the default item: MF_DEFAULT is the append-time spelling of the MFS_DEFAULT state,
     // which draws the item bold. The ini stays reachable below for the users who edit it.
     AppendMenuW(hMenu, MF_STRING | MF_DEFAULT, kIdOpenUi, L"Open Capture Engine");
     AppendMenuW(hMenu, MF_STRING, kIdOpenConfig, L"Open config");
+    AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
+    ce::frontend::TrayRecordingInputs recordingInputs =
+        callbacks.recordingInputs ? callbacks.recordingInputs() : ce::frontend::TrayRecordingInputs{};
+    recordingInputs.activity = activity;
+    const ce::frontend::TrayRecordingItems items = ce::frontend::SelectTrayRecordingItems(recordingInputs);
+    AppendMenuW(hMenu, MF_STRING | (items.record.enabled ? 0 : MF_GRAYED), kIdRecord, items.record.text);
+    AppendMenuW(hMenu, MF_STRING | (items.stream.enabled ? 0 : MF_GRAYED), kIdStream, items.stream.text);
     // A regular recording owns the endpoints: the buffer cannot start until it ends, so the item is grayed instead of
     // silently failing (the runtime refuses a replay toggle while a recording is live).
-    const UINT replayToggleFlags = MF_STRING | (replayBufferActive ? MF_CHECKED : MF_UNCHECKED) |
-                                   (recordingActive ? MF_GRAYED : 0);
+    const UINT replayToggleFlags = MF_STRING | (items.replayActive ? MF_CHECKED : MF_UNCHECKED) |
+                                   (items.replayToggleEnabled ? 0 : MF_GRAYED);
     AppendMenuW(hMenu, replayToggleFlags, kIdToggleReplay, L"Replay Buffer");
-    AppendMenuW(hMenu, MF_STRING | (replayBufferActive ? 0 : MF_GRAYED), kIdSaveReplay, L"Save Replay");
+    AppendMenuW(hMenu, MF_STRING | (items.replayActive ? 0 : MF_GRAYED), kIdSaveReplay, L"Save Replay");
     AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
 
     const ce::frontend::TraySetupState setup = callbacks.setupState ? callbacks.setupState() : ce::frontend::TraySetupState{};
@@ -368,6 +374,14 @@ void TrayIcon::ShowContextMenu() {
     } else if (cmd == kIdOpenConfig) {
         if (callbacks.onOpenConfig)
             callbacks.onOpenConfig();
+    } else if (cmd == kIdRecord || cmd == kIdStream) {
+        // What the clicked item said, not what runs by now: the runtime refuses a command that no longer fits.
+        const ce::frontend::TrayRecordingItem& item = cmd == kIdRecord ? items.record : items.stream;
+        const std::function<void()>& action = item.stops          ? callbacks.onStopRecording
+                                              : cmd == kIdRecord ? callbacks.onStartRecording
+                                                                 : callbacks.onStartStreaming;
+        if (action)
+            action();
     } else if (cmd == kIdToggleReplay) {
         if (callbacks.onToggleReplay)
             callbacks.onToggleReplay();

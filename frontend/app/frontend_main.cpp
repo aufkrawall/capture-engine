@@ -302,6 +302,24 @@ int FrontendMain(HINSTANCE hInstance) {
         frontendLog.Write(opened.opened ? cengine::LogLevel::Info : cengine::LogLevel::Warning,
                           "[Controller] Open config: " + opened.description);
     };
+    trayCallbacks.recordingInputs = [&]() {
+        ce::frontend::TrayRecordingInputs inputs;
+        inputs.ready = runtimeReady;
+        inputs.streamingAvailable = runtimeReady && runtime.status().value.streaming_available != 0;
+        return inputs;
+    };
+    trayCallbacks.onStartRecording = [&]() {
+        if (runtime)
+            (void)runtime.startRecording(cengine::Mode::Video, "tray start recording");
+    };
+    trayCallbacks.onStartStreaming = [&]() {
+        if (runtime)
+            (void)runtime.startRecording(cengine::Mode::Stream, "tray start streaming");
+    };
+    trayCallbacks.onStopRecording = [&]() {
+        if (runtime)
+            (void)runtime.stopRecording("tray stop");
+    };
     // The Replay Buffer items drive the same commands the hotkeys do; the runtime owns what they mean.
     trayCallbacks.onToggleReplay = [&]() {
         if (runtime)
@@ -444,13 +462,11 @@ int FrontendMain(HINSTANCE hInstance) {
                     const int32_t state = raw->data.recording.state;
                     const bool active = state == CE_RECORDING_STARTING || state == CE_RECORDING_LIVE;
                     // A replay buffer is not a recording: it buffers without an indicator, and the menu names it.
-                    if (raw->data.recording.mode == CE_MODE_REPLAY_BUFFER) {
-                        tray->SetReplayBufferState(active);
-                        tray->SetRecordingState(false);
-                    } else {
-                        tray->SetRecordingState(active);
-                        tray->SetReplayBufferState(false);
-                    }
+                    const int32_t mode = raw->data.recording.mode;
+                    tray->SetActivity(!active                        ? ce::frontend::TrayActivity::Idle
+                                      : mode == CE_MODE_REPLAY_BUFFER ? ce::frontend::TrayActivity::ReplayBuffer
+                                      : mode == CE_MODE_STREAM        ? ce::frontend::TrayActivity::Streaming
+                                                                      : ce::frontend::TrayActivity::Recording);
                     if (autoRecord.OnRecordingState(state, raw->data.recording.failure))
                         frontendLog.Write(cengine::LogLevel::Error,
                                           "[Controller] Auto-record disabled after a recording-integrity failure");
