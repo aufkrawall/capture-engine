@@ -11,7 +11,7 @@
 
 // What a hotkey press asks the host to do. The component only decides which action a press means;
 // recording, screenshot and overlay code stays with the caller.
-enum class HotkeyAction { Record, AudioOnly, Screenshot, Overlay, Benchmark, SaveReplay, ToggleReplay };
+enum class HotkeyAction { Record, AudioOnly, Screenshot, Overlay, Benchmark, SaveReplay, ToggleReplay, Stream };
 
 // The operating-system side of the hotkeys, behind one seam so tests never register a real hotkey or
 // install a real keyboard hook. SystemHotkeys() is the production implementation.

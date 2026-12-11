@@ -27,6 +27,8 @@ RecordingMode ParseMode(std::string_view text) {
         return RecordingMode::ReplayBuffer;
     if (text == "audio")
         return RecordingMode::Audio;
+    if (text == "stream")
+        return RecordingMode::Stream;
     return RecordingMode::None;
 }
 
@@ -102,6 +104,11 @@ std::string WebUiRouter::BuildStatusJson(int64_t now_ms, std::optional<uint64_t>
     writer.Key("folder");
     writer.String(status.output_folder);
     WriteOptional(writer, "freeBytes", status.output_free_bytes);
+    writer.EndObject();
+    writer.Key("streaming");
+    writer.BeginObject();
+    writer.Key("available");
+    writer.Bool(status.streaming_available);
     writer.EndObject();
     writer.Key("finalizing");
     writer.Unsigned(status.finalizing_count);
@@ -436,7 +443,7 @@ RouteOutcome WebUiRouter::HandleCommands(const HttpRequest& request, std::string
     if (name == "recording/start") {
         const RecordingMode mode = mode_text.empty() ? RecordingMode::Video : ParseMode(mode_text);
         if (mode == RecordingMode::None) {
-            WriteError(out, 400, "invalid_mode", "Choose video, replay buffer or audio.");
+            WriteError(out, 400, "invalid_mode", "Choose video, stream, replay buffer or audio.");
             return RouteOutcome::Handled;
         }
         result = runtime_.StartRecording(mode);
@@ -445,7 +452,7 @@ RouteOutcome WebUiRouter::HandleCommands(const HttpRequest& request, std::string
     } else if (name == "recording/toggle") {
         const RecordingMode mode = mode_text.empty() ? RecordingMode::Video : ParseMode(mode_text);
         if (mode == RecordingMode::None) {
-            WriteError(out, 400, "invalid_mode", "Choose video, replay buffer or audio.");
+            WriteError(out, 400, "invalid_mode", "Choose video, stream, replay buffer or audio.");
             return RouteOutcome::Handled;
         }
         result = runtime_.ToggleRecording(mode);

@@ -228,6 +228,7 @@ HotkeyOwnership OwnsEverything() {
     ownership.benchmark = true;
     ownership.saveReplay = true;
     ownership.toggleReplay = true;
+    ownership.stream = true;
     return ownership;
 }
 

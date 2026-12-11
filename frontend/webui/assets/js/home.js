@@ -149,6 +149,12 @@
             class: 'button button--record button--large',
             attrs: { type: 'button' }
         }, [startStopIcon, startStopText]);
+        // Only once streaming is set up, and only while nothing runs: then the big button is the one that stops it.
+        const stream = dom.el('button', {
+            class: 'button button--large',
+            attrs: { type: 'button', 'data-action': 'start-stream' },
+            hidden: true
+        }, [ce.icons.create('stream'), dom.el('span', { text: 'Start streaming' })]);
         const saveReplay = dom.el('button', {
             class: 'button button--large',
             attrs: { type: 'button' },
@@ -193,7 +199,8 @@
                 title,
                 lead,
                 dom.el('div', { class: 'hero__actions' }, [
-                    dom.el('div', { class: 'record record--large' }, [startStop, menu.toggle, menu.menu]), saveReplay, keyHint
+                    dom.el('div', { class: 'record record--large' }, [startStop, menu.toggle, menu.menu]), keyHint,
+                    stream, saveReplay
                 ]),
                 hint
             ]),
@@ -218,6 +225,7 @@
             startStop: startStop,
             startStopIcon: startStopIcon,
             startStopText: startStopText,
+            stream: stream,
             saveReplay: saveReplay,
             fill: fill,
             meter: meter,
@@ -274,6 +282,16 @@
                         : 'Save replay keeps what just happened.'
                 };
             }
+            if (recording.mode === 'stream') {
+                const stop = hotkeyText('Hotkeys.stream');
+                return {
+                    tone: 'dot--live',
+                    eyebrow: clock === fmt.DASH ? 'Streaming' : 'Streaming ' + clock,
+                    title: 'Streaming',
+                    lead: (stop !== '' ? 'Press ' + stop + ' in the game or click' : 'Click') +
+                        ' Stop streaming to end the stream.'
+                };
+            }
             return {
                 tone: 'dot--live',
                 eyebrow: clock === fmt.DASH ? 'Recording' : 'Recording ' + clock,
@@ -282,7 +300,9 @@
             };
         }
         if (finalizing > 0) {
-            return { tone: 'dot--amber', eyebrow: 'Saving', title: 'Finishing the file', lead: '' };
+            return recording.mode === 'stream'
+                ? { tone: 'dot--amber', eyebrow: 'Streaming', title: 'Ending the stream', lead: '' }
+                : { tone: 'dot--amber', eyebrow: 'Saving', title: 'Finishing the file', lead: '' };
         }
         if (target !== '') {
             return {
@@ -314,11 +334,12 @@
         dom.show(hero.lead, words.lead !== '');
 
         const replay = recording.mode === 'replay_buffer';
+        const streaming = recording.mode === 'stream';
         dom.show(hero.live, running && !closed);
         // A reading the runtime did not measure arrives as null, which the formatters answer with an em dash; the strip
         // leaves such a figure out, so it shows what is known instead of a row of dashes.
         hero.elapsed.measured(fmt.duration(recording.elapsedMs));
-        hero.size.label(replay ? 'Buffer size' : 'File size');
+        hero.size.label(replay ? 'Buffer size' : streaming ? 'Sent' : 'File size');
         hero.size.measured(fmt.bytes(recording.bytes));
         hero.bitrate.measured(fmt.bitrate(recording.bitrateKbps));
         hero.frames.measured(recording.mode === 'audio' ? fmt.DASH
@@ -329,14 +350,17 @@
         hero.meter.setAttribute('aria-valuenow', String(Math.round(fill * 100)));
         dom.set(hero.meterValue, fmt.percent(recording.replayFillPermille));
 
-        hero.startStopText.textContent = running ? 'Stop recording' : 'Start recording';
+        const stopText = streaming ? 'Stop streaming' : 'Stop recording';
+        hero.startStopText.textContent = running ? stopText : 'Start recording';
         dom.clear(hero.startStopIcon);
         hero.startStopIcon.appendChild(ce.icons.create(running ? 'stop' : 'record'));
         hero.startStop.disabled = busy || closed || !status || finalizing > 0;
+        dom.show(hero.stream, !running && !closed && Boolean(status && status.streaming && status.streaming.available));
+        hero.stream.disabled = busy || finalizing > 0;
         dom.show(hero.saveReplay, recording.mode === 'replay_buffer');
         hero.saveReplay.disabled = busy || closed || finalizing > 0;
         dom.show(hero.hint, finalizing > 0);
-        hero.hint.textContent = finalizing > 0 ? 'Finishing the file' : '';
+        hero.hint.textContent = finalizing > 0 ? (streaming ? 'Ending the stream' : 'Finishing the file') : '';
 
         hero.menu.render(status, closed ? 'closed' : ce.api.connection());
 
@@ -586,6 +610,10 @@
             const recording = status && status.recording ? status.recording : {};
             const running = recording.state === 'live' || recording.state === 'starting';
             runCommand(running ? 'recording/stop' : 'recording/start', running ? {} : { mode: 'video' });
+        });
+
+        hero.stream.addEventListener('click', function () {
+            runCommand('recording/start', { mode: 'stream' });
         });
 
         hero.saveReplay.addEventListener('click', function () {

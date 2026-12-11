@@ -1,15 +1,39 @@
 # Live streaming
 
-Last verified: 2026-08-31
+Last verified: 2026-12-11 (start path; no live run of the separate mode yet)
 
 ## Summary
 
 CaptureEngine has an opt-in, stream-only RTMP/RTMPS output mode for YouTube,
 Twitch, and custom services. It deliberately reuses the normal video encoder,
 CFR scheduler, audio capture/mixing, packet timestamping, and mux writer rather
-than maintaining a second timing implementation. `[Streaming] enabled=true`
-changes the normal recording hotkey into start/stop streaming; it does not also
-produce a local video file. The audio-only hotkey remains local.
+than maintaining a second timing implementation. It does not also produce a
+local video file.
+
+## A stream is its own start
+
+Until 2026-12-11 `[Streaming] enabled=true` rewrote the recording settings while the
+file was loaded, so every recording start went live and the UI still said "Start
+recording". Now:
+
+- `enabled` only offers streaming. `AppConfig::streaming` (`streaming_config.h`) keeps the
+  settings beside the recording ones, and a recording never reads them.
+- `CE_MODE_STREAM` / `RecordingStartIntent::Streaming` is the only way to go live: the
+  `[Hotkeys] stream` hotkey (unassigned by default), the tray, the web UI, the API.
+- The intent travels in the shared runtime flags (ABI 80). `RecordingSession` refuses a
+  stream whose intent could not be published: the helpers would take it for a recording.
+- `SelectStreamOutput` turns a session's copy of the settings into the stream. The media
+  helper calls it last in `refreshActiveConfig` (`MediaProcessSession::selectSessionOutput`),
+  after the profile is resolved, so a profile's own destination wins. It resolves again when
+  a warm helper changes between file and stream, in both directions.
+- The inject helper publishes the stream's frame rate while one runs
+  (`SetPublicationStreamOutput`): capture sync and capture pacing read it in the hook.
+- The engine (`engine_recording.cpp`) refuses a start that cannot work before it stops a
+  running replay buffer, and a toggle never crosses between a stream and a recording
+  (`CE_E_BUSY`): a habitual Ctrl+9 must not end a broadcast.
+- `StreamingOffered` is what `ce_status_info_t.streaming_available` reports. A profile that
+  sets `Streaming.enabled=true` by itself counts; only the media helper knows whether that
+  profile's destination is valid, and an invalid one fails the start.
 
 The service value selects defaults, not a hard-coded provider endpoint. The user
 copies an ingest `server` and `stream_key`, or supplies one complete `url` which
@@ -76,7 +100,8 @@ overlay notifications say `Stream ended`, `Stream ended - video degraded`, or
 ## Privacy and diagnostics
 
 The publishing URL contains the stream key and is sensitive. It is held in
-`VideoConfig::outputDir` only as the runtime destination. Every output log goes
+`AppConfig::streaming` and, in a stream's own copy of the settings, in
+`VideoConfig::outputDir` as the runtime destination. Every output log goes
 through `VideoEncoder::OutputTargetForLog`, which emits
 `<live-stream-endpoint>` for live mode. Configuration logs use
 `endpoint=<redacted>` and never echo `url`, `server`, or `stream_key` values.
@@ -107,14 +132,16 @@ protocol/configure change requires a
 
 - `common/config/live_stream_config.{h,cpp}`: URL validation, service defaults,
   backend-preserving profile, queue-budget policy.
-- `common/config/config_load_streaming.cpp`: `[Streaming]` load and fail-closed policy.
+- `common/config/config_load_streaming.cpp`: `[Streaming]` load into `AppConfig::streaming`.
+- `runtime/core/engine_recording.cpp`: which mode may start, stop or replace which.
+- `frontend/tray/tray_recording_items.h`: what the tray offers for each activity.
 - `mediaengine/video/video_encoder_streaming.cpp`: I/O deadline/interrupt, redaction,
   terminal failure publication.
 - `mediaengine/video/video_encoder_{encode,write,lifecycle,finalize}.cpp`: open/mux,
   queue behavior, stop/finalize, live result selection.
 - `mediaengine/engine/mediaengine_config.cpp`: local fallback for audio-only output.
 - `tools/build/build_ffmpeg.py`: minimal native RTMP/RTMPS protocol closure.
-- `tests/test_live_stream_config.cpp` and
+- `tests/test_live_stream_config.cpp`, `tests/test_stream_runtime.cpp`, `tests/test_tray_recording_items.cpp` and
   `tools/tests/test_ffmpeg_dependencies.py`: regression coverage.
 
 ## Open questions / stale risk

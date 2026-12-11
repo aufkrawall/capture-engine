@@ -61,6 +61,7 @@ void MediaProcessSession::Loop() {
                                                     std::memory_order_release);
                     if (MediaState().replayBuffer.load(std::memory_order_acquire))
                         MediaState().audioOnly = false;  // replay buffering needs the video pipeline
+                    selectSessionOutput(false);  // a stream start arrives only with the shared-memory intent
                     if (!ensureMediaEngineReady()) {
                         LogError("[Media] Failed to reinitialize MediaEngine for recording start");
                         PublishRecordingStartFailure(RecordingFailureCode::RecordingStartFailed,
@@ -219,13 +220,15 @@ void MediaProcessSession::Loop() {
                     MediaState().audioOnly = LoadAcquire(MediaState().pSharedMem->runtimeState.audioOnly);
                     // Always clear after consuming to prevent stale carry-over
                     StoreRelease(MediaState().pSharedMem->runtimeState.audioOnly, false);
-                    // The controller publishes the replay-buffer intent next to the start command.
-                    MediaState().replayBuffer.store(
-                        MediaState().pSharedMem->runtimeState.GetRecordingStartIntent() ==
-                            RecordingStartIntent::ReplayBuffer,
-                        std::memory_order_release);
-                    if (MediaState().replayBuffer.load(std::memory_order_acquire))
-                        MediaState().audioOnly = false;  // replay buffering needs the video pipeline
+                    // The controller publishes the replay-buffer and the stream intent next to the start command.
+                    const RecordingStartIntent startIntent =
+                        MediaState().pSharedMem->runtimeState.GetRecordingStartIntent();
+                    MediaState().replayBuffer.store(startIntent == RecordingStartIntent::ReplayBuffer,
+                                                    std::memory_order_release);
+                    if (startIntent == RecordingStartIntent::ReplayBuffer ||
+                        startIntent == RecordingStartIntent::Streaming)
+                        MediaState().audioOnly = false;  // both need the video pipeline
+                    selectSessionOutput(startIntent == RecordingStartIntent::Streaming);
                     if (!ensureMediaEngineReady()) {
                         LogError("[Media] Failed to reinitialize MediaEngine for shared-memory recording start");
                         PublishRecordingStartFailure(RecordingFailureCode::RecordingStartFailed,

@@ -229,6 +229,13 @@ stream_key=test_secret_key
     AppConfig config;
     LoadConfig(tempConfigFile, config);
 
+    // Setting streaming up changes nothing about a recording.
+    EXPECT_FALSE(ce::live_stream::IsLiveStreamTarget(config.video.outputDir));
+    EXPECT_NE(config.video.container, "flv");
+    EXPECT_EQ(config.video.bitDepth, "10");
+    EXPECT_TRUE(ce::live_stream::CanStream(config));
+
+    ASSERT_TRUE(ce::live_stream::SelectStreamOutput(config));
     EXPECT_EQ(config.video.encoder, "h264_nvenc");
     EXPECT_EQ(config.video.fps, 60);
     EXPECT_EQ(config.video.container, "flv");
@@ -262,6 +269,8 @@ stream_key=ignored_key
 
     AppConfig config;
     LoadConfig(tempConfigFile, config);
+    EXPECT_EQ(config.video.encoder, "hevc_amf");
+    ASSERT_TRUE(ce::live_stream::SelectStreamOutput(config));
 
     EXPECT_EQ(config.video.encoder, "h264_amf");
     EXPECT_EQ(config.video.fps, 30);
@@ -288,9 +297,48 @@ stream_key=secret_that_must_not_become_a_path
 
     AppConfig config;
     LoadConfig(tempConfigFile, config);
+    EXPECT_FALSE(ce::live_stream::IsLiveStreamTarget(config.video.outputDir)) << "a recording still works";
+
+    std::string error;
+    EXPECT_FALSE(ce::live_stream::CanStream(config, &error));
+    EXPECT_FALSE(error.empty());
+    EXPECT_EQ(error.find("secret_that_must"), std::string::npos);
+    EXPECT_FALSE(ce::live_stream::SelectStreamOutput(config, &error));
 
     EXPECT_EQ(config.video.container, "flv");
     EXPECT_EQ(config.video.outputDir, std::string(ce::live_stream::kInvalidTarget));
     EXPECT_TRUE(ce::live_stream::IsLiveStreamTarget(config.video.outputDir));
     EXPECT_FALSE(ce::live_stream::IsValidLiveStreamTarget(config.video.outputDir));
+}
+
+TEST_F(ConfigTest, AStreamIsOnlyOfferedOnceStreamingIsTurnedOn) {
+    WriteConfig("[Streaming]\nenabled=false\nserver=rtmps://ingest.example/app\nstream_key=k\n");
+    AppConfig config;
+    LoadConfig(tempConfigFile, config);
+    std::string error;
+    EXPECT_FALSE(ce::live_stream::StreamingOffered(config, &error));
+    EXPECT_EQ(error, "streaming is not set up");
+}
+
+// One game may stream while the global settings do not: the start is offered, and the game's own resolved settings
+// carry the destination.
+TEST_F(ConfigTest, AProfileCanOfferStreamingByItself) {
+    WriteConfig(R"ini(
+[Video]
+encoder=h264_nvenc
+
+[Profile.Game]
+process=game.exe
+Streaming.enabled=true
+Streaming.server=rtmps://ingest.example/app
+Streaming.stream_key=k
+)ini");
+    AppConfig global;
+    LoadConfig(tempConfigFile, global);
+    EXPECT_FALSE(ce::live_stream::CanStream(global));
+    EXPECT_TRUE(ce::live_stream::StreamingOffered(global));
+
+    AppConfig game;
+    LoadConfig(tempConfigFile, game, "game.exe");
+    EXPECT_TRUE(ce::live_stream::CanStream(game));
 }

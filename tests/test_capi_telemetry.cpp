@@ -61,6 +61,7 @@ TEST_F(CapiTelemetryTest, TheStatusReportsTheSampledReadings) {
     EXPECT_EQ(info.video_frames_repeated, 11u);
     EXPECT_EQ(info.replay_fill_permille, 250u);
     EXPECT_EQ(info.output_free_bytes, 3ULL * 1024ULL * 1024ULL * 1024ULL);
+    EXPECT_EQ(info.streaming_available, 0u) << "streaming is not set up in these settings";
 }
 
 TEST_F(CapiTelemetryTest, AnApi22ExtentSeesOnlyTheApi22Fields) {

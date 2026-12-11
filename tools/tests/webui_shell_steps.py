@@ -134,6 +134,28 @@ class ShellPageSteps:
         self.send("recording idle")
         self.page.wait_for(f"Boolean({BUTTON_JS}('Start recording'))", "idle")
 
+    def test_4b2_streaming_has_its_own_button_once_it_is_set_up(self) -> None:
+        stream = "document.querySelector('[data-action=\"start-stream\"]')"
+        entry = "document.querySelector('.hero .record__menu [data-action=\"stream\"]')"
+        self.assertTrue(self.page.evaluate(f"{stream}.hidden"), "nothing to stream to yet")
+        self.click_node("document.querySelector('.hero .record__more')")
+        self.assertTrue(self.page.evaluate(f"{entry}.disabled"))
+        self.assertIn("Set it up", self.page.evaluate(f"{entry}.title"))
+        self.page.evaluate("document.activeElement.dispatchEvent(new KeyboardEvent('keydown', "
+                           "{ key: 'Escape', bubbles: true, cancelable: true }))")
+        self.send("streaming on")
+        self.page.wait_for(f"!{stream}.hidden", "the streaming button")
+        self.page.screenshot("4b2_home_streaming")
+        self.page.evaluate(f"{stream}.click()")
+        self.page.wait_for("ce.chrome.status().recording.mode === 'stream'", "the stream")
+        self.page.wait_for(f"Boolean({BUTTON_JS}('Stop streaming'))", "the button that ends it")
+        self.assertEqual(self.page.evaluate("document.querySelector('.hero__title').textContent"), "Streaming")
+        self.assertTrue(self.page.evaluate(f"{stream}.hidden"))
+        self.page.screenshot("4b3_home_live")
+        self.send("recording idle")
+        self.send("streaming off")
+        self.page.wait_for(f"{stream}.hidden && Boolean({BUTTON_JS}('Start recording'))", "idle")
+
     def test_4c_quick_launch_is_the_last_card_of_games(self) -> None:
         self.assertEqual(self.page.evaluate("document.getElementById('launch-command')"), None, "not on Home")
         self.open_page("games")

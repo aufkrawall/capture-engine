@@ -27,7 +27,7 @@ namespace ce::frontend::webui {
 
 // Mirrors CE_RECORDING_* / CE_MODE_* as a small closed set so the JSON keeps stable string names.
 enum class RecordingState { Idle, Starting, Live, Stopping };
-enum class RecordingMode { None, Video, ReplayBuffer, Audio };
+enum class RecordingMode { None, Video, ReplayBuffer, Audio, Stream };
 
 // Every reading is optional: an absent one is a value the runtime did not measure (no recording, or a runtime that
 // does not report it), and the status document sends it as null so the page shows an em dash instead of a zero.
@@ -79,6 +79,7 @@ struct StatusSnapshot {
     TargetSnapshot target;
     std::optional<uint64_t> output_free_bytes;  // the output folder's volume; absent = not known
     std::string output_folder;
+    bool streaming_available = false;  // streaming is set up, so a stream can start
     // The Home page's setup list, read from the same status call as everything above so the two cannot disagree.
     std::vector<HealthEntry> health;
 };

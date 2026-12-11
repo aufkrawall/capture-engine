@@ -24,6 +24,9 @@ void StopPublicationWarmup();
 // Whether the prewarm worker exists (tests).
 bool PublicationWarmupRunningForTesting();
 void PublishResolvedConfig(SharedMemoryLayout* sharedMemory, const char* reason);
+// Whether the session about to start is a live stream. The hook paces capture at the published rate, and a stream may
+// run at a lower one than a recording: this publishes the matching cadence, and every later publication keeps it.
+void SetPublicationStreamOutput(SharedMemoryLayout* sharedMemory, bool stream);
 void PublishResolvedConfigForTarget(SharedMemoryLayout* sharedMemory, const std::string& targetProcessName,
                                     const char* reason);
 void PublishResolvedConfigForTarget(SharedMemoryLayout* sharedMemory, const std::string& targetProcessName,

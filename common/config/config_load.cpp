@@ -351,6 +351,7 @@ void LoadConfigFromSource(const ConfigSource& untracked, AppConfig& config, cons
     for (ApplicationProfile& profile : config.applicationProfiles) {
         profile.windowHeartbeatEnabled = profile.target.HasProcess() &&
             reader.GetLiteralBool(profile.section.c_str(), "WindowHeartbeat.enabled", heartbeatDefault);
+        profile.streamingEnabled = reader.GetLiteralBool(profile.section.c_str(), "Streaming.enabled", false);
     }
     reader.ReportBareOverrideFanOut();
 

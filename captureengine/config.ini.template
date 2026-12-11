@@ -133,10 +133,10 @@ clear_after_save=false
 resume_after_recording=true
 
 [Streaming]
-; Stream-only mode for YouTube, Twitch, or a custom RTMP service. It is disabled
-; by default. When enabled, the normal recording hotkey starts/stops the stream;
-; no local video file is written at the same time. Audio-only capture remains a
-; local MKA recording.
+; Live streaming to YouTube, Twitch, or a custom RTMP service. true offers
+; "Start streaming" in the app and the tray menu, and the stream hotkey below in
+; [Hotkeys]. It changes nothing about recordings: the recording hotkey always
+; writes a file. A stream writes no local file, and only one of them runs at a time.
 enabled=false
 ; youtube, twitch, or custom. The service selects conservative bitrate defaults.
 service=twitch
@@ -473,6 +473,9 @@ benchmark=CTRL+7
 save_replay=CTRL+5
 ; Starts or stops replay buffering.
 toggle_replay=CTRL+6
+; Starts or stops a live stream; needs [Streaming] enabled=true. Not assigned by
+; default, so that nobody goes live by accident.
+stream=
 
 [Benchmark]
 ; Optional start delay in seconds after pressing the benchmark hotkey before recording begins.

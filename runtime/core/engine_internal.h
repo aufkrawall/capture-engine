@@ -88,7 +88,7 @@ private:
     void ExecutePendingCommands();
     ce_status_t Execute(const Command& command, std::string& message, ce::runtime::ScreenshotOutcome* shot,
                         std::optional<AppConfig>& replaced);
-    ce_status_t RunRecordingCommand(const Command& command, std::string& message);
+    ce_status_t RunRecordingCommand(const Command& command, std::string& message);  // engine_recording.cpp
     void ServiceOnce(int64_t& healthUs, int64_t& configUs);
     // Replay Buffer lifecycle (engine_lifecycle.cpp): the media's clip publications, the smart-mode restart, and the
     // start of the buffer itself (startup auto_start, resume, handoff).

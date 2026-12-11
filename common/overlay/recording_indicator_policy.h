@@ -12,6 +12,7 @@ enum class State : uint8_t {
     RecordingAudio,
     StartingReplay,
     ReplayBuffering,
+    StartingStream,
 };
 
 inline State SelectState(bool recordingActive, bool recordingAudioOnly, RecordingStartIntent startIntent,
@@ -27,6 +28,9 @@ inline State SelectState(bool recordingActive, bool recordingAudioOnly, Recordin
     if (startIntent == RecordingStartIntent::AudioOnly) {
         return State::StartingAudio;
     }
+    if (startIntent == RecordingStartIntent::Streaming) {
+        return State::StartingStream;
+    }
     if (startIntent == RecordingStartIntent::Video) {
         return State::StartingVideo;
     }
@@ -34,7 +38,8 @@ inline State SelectState(bool recordingActive, bool recordingAudioOnly, Recordin
 }
 
 inline bool IsStarting(State state) {
-    return state == State::StartingVideo || state == State::StartingAudio || state == State::StartingReplay;
+    return state == State::StartingVideo || state == State::StartingAudio || state == State::StartingReplay ||
+           state == State::StartingStream;
 }
 
 inline bool IsReplayBuffering(State state) {
@@ -52,6 +57,8 @@ inline bool IsVisible(State state) {
 inline const char* GetStartingText(State state) {
     if (state == State::StartingReplay)
         return "STARTING REPLAY...";
+    if (state == State::StartingStream)
+        return "STARTING STREAM...";
     return state == State::StartingAudio ? "STARTING AUDIO..." : "STARTING RECORDING...";
 }
 

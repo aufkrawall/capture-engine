@@ -201,7 +201,7 @@ TEST(FinalOutputCaptureSourceTest, VideoRecordingStartsDisplayTimingWithoutSenso
     EXPECT_NE(sensorPolicy.find("recordingRequested;"), std::string::npos)
         << "a config reload must not stop display timing during an active recording";
     EXPECT_NE(engine.find("ShouldStartSensorProcess(config, recording_->Snapshot().requested)"), std::string::npos);
-    EXPECT_NE(sensor.find("GetRecordingStartIntent() == RecordingStartIntent::Video"), std::string::npos)
+    EXPECT_NE(sensor.find("startIntent == RecordingStartIntent::Video ||"), std::string::npos)
         << "the collector must arm from intent before inject capture becomes live";
     EXPECT_NE(engine.find("children_->Service("), std::string::npos)
         << "the exact-timing child must recover during a live recording";

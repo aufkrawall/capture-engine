@@ -22,6 +22,7 @@
 #include "common/ipc/selector_policy_mapping.h"
 #include "common/graphics/vulkan_layer_target_list.h"
 #include "inject_config.h"
+#include "common/config/live_stream_config.h"
 
 namespace {
 
@@ -51,6 +52,7 @@ struct PublicationState {
     std::string targetProcess;
     std::string targetPath;
     OverlayVisibilityOverride overlayVisibility;
+    bool streamOutput = false;  // the current or next session is a live stream (SetPublicationStreamOutput)
     std::unordered_map<std::string, ResolvedTargetConfig> resolvedTargetConfigs;
 
     // Prewarming state. Bumped by every SetPublicationBaseConfig so a resolve
@@ -144,6 +146,8 @@ void PublishResolvedConfigLocked(SharedMemoryLayout* sharedMemory, const char* r
     std::string targetProcess;
     AppConfig resolved = ResolveActiveConfigLocked(sharedMemory, targetProcess);
     ApplyOverlayVisibility(Publication().overlayVisibility, resolved);
+    if (Publication().streamOutput)
+        ce::live_stream::SelectStreamOutput(resolved);
     PublishConfigLocked(sharedMemory, resolved, targetProcess, reason);
 }
 
@@ -332,6 +336,26 @@ bool PublicationWarmupRunningForTesting() {
 void PublishResolvedConfig(SharedMemoryLayout* sharedMemory, const char* reason) {
     std::lock_guard<std::mutex> lock(Publication().mutex);
     PublishResolvedConfigLocked(sharedMemory, reason);
+}
+
+void SetPublicationStreamOutput(SharedMemoryLayout* sharedMemory, bool stream) {
+    PublicationState& publication = Publication();
+    std::lock_guard<std::mutex> lock(publication.mutex);
+    if (publication.streamOutput == stream)
+        return;
+    publication.streamOutput = stream;
+    if (!sharedMemory)
+        return;
+    std::string targetProcess;
+    AppConfig resolved = ResolveActiveConfigLocked(sharedMemory, targetProcess);
+    if (stream)
+        ce::live_stream::SelectStreamOutput(resolved);
+    // Only the cadence differs between the two outputs: a full publication would make the hook re-apply every
+    // graphics override at a recording start.
+    sharedMemory->fpsLimiter.SetCaptureFps(resolved.video.fps);
+    sharedMemory->fpsLimiter.SetUseVFR(resolved.video.useVFR);
+    LogInfo("[Inject] Capture cadence published for a %s: fps=%d vfr=%d", stream ? "stream" : "recording",
+            resolved.video.fps, resolved.video.useVFR ? 1 : 0);
 }
 
 void PublishResolvedConfigForTarget(SharedMemoryLayout* sharedMemory, const std::string& targetProcessName,

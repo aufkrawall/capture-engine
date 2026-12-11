@@ -412,6 +412,8 @@ int RunInjectRole(RoleContext& context, const AppConfig& config) {
                             pSharedMem->runtimeState.SetRecordingStartIntent(
                                 audioOnly ? RecordingStartIntent::AudioOnly : RecordingStartIntent::Video);
                         }
+                        SetPublicationStreamOutput(pSharedMem, pSharedMem->runtimeState.GetRecordingStartIntent() ==
+                                                                   RecordingStartIntent::Streaming);
                         // Set command flag for media process to poll (use atomic store)
                         // Note: audioOnly flag is managed by the controller — do NOT clear
                         // it here — the controller may have set it for audio-only recording.

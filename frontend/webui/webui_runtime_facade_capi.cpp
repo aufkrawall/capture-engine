@@ -54,6 +54,8 @@ RecordingMode MapRecordingMode(int32_t mode) {
             return RecordingMode::Audio;
         case CE_MODE_REPLAY_BUFFER:
             return RecordingMode::ReplayBuffer;
+        case CE_MODE_STREAM:
+            return RecordingMode::Stream;
         default:
             return RecordingMode::None;
     }
@@ -123,6 +125,7 @@ public:
             out.recording.replay_fill_permille = info.replay_fill_permille;
         if (info.output_free_bytes != 0)
             out.output_free_bytes = info.output_free_bytes;
+        out.streaming_available = info.streaming_available != 0;
         HealthFacts facts;
         facts.helpers_ready = info.helpers_ready;
         facts.runtime_ready = info.runtime_state == CE_RUNTIME_READY;
@@ -385,6 +388,8 @@ private:
                 return CE_MODE_AUDIO_ONLY;
             case RecordingMode::ReplayBuffer:
                 return CE_MODE_REPLAY_BUFFER;
+            case RecordingMode::Stream:
+                return CE_MODE_STREAM;
             case RecordingMode::None:
                 break;
         }

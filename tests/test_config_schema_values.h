@@ -411,6 +411,7 @@ inline const std::vector<ValueReader>& Readers() {
         {"Hotkeys", "save_replay", [](const AppConfig& c) { return HotkeyText(c.hotkeySaveReplay); }},
         {"Hotkeys", "screenshot", [](const AppConfig& c) { return HotkeyText(c.hotkeyScreenshot); }},
         {"Hotkeys", "start_stop", [](const AppConfig& c) { return HotkeyText(c.hotkeyStartStop); }},
+        {"Hotkeys", "stream", [](const AppConfig& c) { return HotkeyText(c.hotkeyStream); }},
         {"Hotkeys", "toggle_overlay", [](const AppConfig& c) { return HotkeyText(c.hotkeyToggleOverlay); }},
         {"Hotkeys", "toggle_replay", [](const AppConfig& c) { return HotkeyText(c.hotkeyToggleReplay); }},
         {"Injection", "overlay_whitelist", [](const AppConfig& c) { return Number(c.overlayWhitelist.size()); }},

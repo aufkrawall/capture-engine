@@ -37,7 +37,7 @@
     // The one word the wizard needs for an encoder value when the settings layout did not load: a stored spelling is
     // never shown to a person (the web UI plan, section 9.6).
     const ENCODER_WORDS = { auto: 'Automatic' };
-    // The seven hotkeys of the settings file, in the order the Settings page lists them. Their words come from the
+    // The eight hotkeys of the settings file, in the order the Settings page lists them. Their words come from the
     // layout's own rows, so the wizard and the settings page cannot name one key two ways.
     const HOTKEYS = [
         'Hotkeys.start_stop',
@@ -46,7 +46,8 @@
         'Hotkeys.audio_only',
         'Hotkeys.benchmark',
         'Hotkeys.save_replay',
-        'Hotkeys.toggle_replay'
+        'Hotkeys.toggle_replay',
+        'Hotkeys.stream'
     ];
     // What the platform step offers: the id webui_health.cpp answers for each one, what it is for, and what to call it.
     const SETUP_OFFERS = [

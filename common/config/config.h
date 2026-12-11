@@ -16,6 +16,7 @@
 #include "face_camera_config.h"
 #include "pseudo_overlay_config.h"
 #include "replay_buffer_config.h"
+#include "streaming_config.h"
 #include "common/ipc/shared_defs.h"
 
 static constexpr int kMaxAudioSections = 8;
@@ -558,11 +559,10 @@ struct AppConfig {
     HotkeyConfig hotkeyBenchmark;
     HotkeyConfig hotkeySaveReplay;
     HotkeyConfig hotkeyToggleReplay;
+    HotkeyConfig hotkeyStream;
 
-    // Replay Buffer
     ce::replay::Config replayBuffer;
-
-    // Benchmark
+    ce::live_stream::StreamingConfig streaming;
     BenchmarkConfig benchmark;
 
     // Screenshot

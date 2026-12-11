@@ -41,9 +41,15 @@ TEST(CaptureStateTest, RecordingStartIntentUpdatesAtomicallyAndPreservesUnrelate
     EXPECT_TRUE(state.HasRuntimeFlag(kCaptureRuntimeFlagRecordingStartAudioOnly));
     EXPECT_TRUE(state.HasRuntimeFlag(kCaptureRuntimeFlagInjectOverlayActive));
 
+    state.SetRecordingStartIntent(RecordingStartIntent::Streaming);
+    EXPECT_EQ(state.GetRecordingStartIntent(), RecordingStartIntent::Streaming);
+    EXPECT_TRUE(state.HasRuntimeFlag(kCaptureRuntimeFlagRecordingStartPending));
+    EXPECT_FALSE(state.HasRuntimeFlag(kCaptureRuntimeFlagRecordingStartAudioOnly));
+
     state.SetRecordingStartIntent(RecordingStartIntent::Idle);
     EXPECT_EQ(state.GetRecordingStartIntent(), RecordingStartIntent::Idle);
     EXPECT_FALSE(state.HasRuntimeFlag(kCaptureRuntimeFlagRecordingStartPending));
+    EXPECT_FALSE(state.HasRuntimeFlag(kCaptureRuntimeFlagRecordingStartStream));
     EXPECT_FALSE(state.HasRuntimeFlag(kCaptureRuntimeFlagRecordingStartAudioOnly));
     EXPECT_TRUE(state.HasRuntimeFlag(kCaptureRuntimeFlagInjectOverlayActive));
 }
@@ -97,6 +103,9 @@ TEST(RecordingIndicatorPolicyTest, LiveRecordingTakesPrecedenceOverStaleStartInt
     EXPECT_EQ(SelectState(true, true, RecordingStartIntent::Video), State::RecordingAudio);
     EXPECT_STREQ(ce::recording_indicator::GetStartingText(State::StartingVideo), "STARTING RECORDING...");
     EXPECT_STREQ(ce::recording_indicator::GetStartingText(State::StartingAudio), "STARTING AUDIO...");
+    EXPECT_EQ(SelectState(false, false, RecordingStartIntent::Streaming), State::StartingStream);
+    EXPECT_TRUE(ce::recording_indicator::IsStarting(State::StartingStream));
+    EXPECT_STREQ(ce::recording_indicator::GetStartingText(State::StartingStream), "STARTING STREAM...");
 }
 
 TEST(CaptureStateTest, CaptureRequestAndRecordingVisibilityAreIndependent) {
@@ -215,21 +224,21 @@ TEST(SharedDefsTest, NameGeneratorsIncludeExpectedPidFormatting) {
     GenerateVulkanDormantEventName(vulkanDormantEventName, std::size(vulkanDormantEventName), 0x1234ABCDu);
 
     // Generated names live in the build's session namespace (session_namespace.h).
-    EXPECT_EQ(std::wcscmp(sharedMemName, CE_SESSION_NAMESPACE L"SM_79_1234ABCD"), 0);
-    EXPECT_EQ(std::wcscmp(SHARED_MEM_DISCOVERY, CE_SESSION_NAMESPACE L"Disc_79"), 0);
+    EXPECT_EQ(std::wcscmp(sharedMemName, CE_SESSION_NAMESPACE L"SM_80_1234ABCD"), 0);
+    EXPECT_EQ(std::wcscmp(SHARED_MEM_DISCOVERY, CE_SESSION_NAMESPACE L"Disc_80"), 0);
     EXPECT_EQ(std::wcscmp(shutdownEventName, CE_SESSION_NAMESPACE L"Shutdown_89ABCDEF"), 0);
     EXPECT_EQ(std::wcscmp(shmemName, CE_SESSION_NAMESPACE L"SHM_00ABCDEF"), 0);
-    EXPECT_EQ(std::wcscmp(hostStoppingEventName, CE_SESSION_NAMESPACE L"InjectHostStopping_79"), 0);
-    EXPECT_EQ(std::wcscmp(injectReactivateEventName, CE_SESSION_NAMESPACE L"InjectReactivate_79_1234ABCD"), 0);
-    EXPECT_EQ(std::wcscmp(vulkanReactivateEventName, CE_SESSION_NAMESPACE L"VulkanReactivate_79_1234ABCD"), 0);
-    EXPECT_EQ(std::wcscmp(injectDormantEventName, CE_SESSION_NAMESPACE L"InjectDormant_79_1234ABCD"), 0);
-    EXPECT_EQ(std::wcscmp(vulkanDormantEventName, CE_SESSION_NAMESPACE L"VulkanDormant_79_1234ABCD"), 0);
+    EXPECT_EQ(std::wcscmp(hostStoppingEventName, CE_SESSION_NAMESPACE L"InjectHostStopping_80"), 0);
+    EXPECT_EQ(std::wcscmp(injectReactivateEventName, CE_SESSION_NAMESPACE L"InjectReactivate_80_1234ABCD"), 0);
+    EXPECT_EQ(std::wcscmp(vulkanReactivateEventName, CE_SESSION_NAMESPACE L"VulkanReactivate_80_1234ABCD"), 0);
+    EXPECT_EQ(std::wcscmp(injectDormantEventName, CE_SESSION_NAMESPACE L"InjectDormant_80_1234ABCD"), 0);
+    EXPECT_EQ(std::wcscmp(vulkanDormantEventName, CE_SESSION_NAMESPACE L"VulkanDormant_80_1234ABCD"), 0);
 }
 
 // The shipped spellings that games, the Vulkan layer and installed peers open.
 TEST(SharedDefsTest, ProductSessionNamesKeepTheirShippedSpelling) {
-    EXPECT_STREQ(CE_PRODUCT_SESSION_NAMESPACE L"SM_79_", L"Local\\CE_SM_79_");
-    EXPECT_STREQ(CE_PRODUCT_SESSION_NAMESPACE L"Disc_79", L"Local\\CE_Disc_79");
+    EXPECT_STREQ(CE_PRODUCT_SESSION_NAMESPACE L"SM_80_", L"Local\\CE_SM_80_");
+    EXPECT_STREQ(CE_PRODUCT_SESSION_NAMESPACE L"Disc_80", L"Local\\CE_Disc_80");
     EXPECT_STREQ(CE_PRODUCT_SESSION_CLAIM_NAME, L"Local\\CaptureEngine_Instance_Mutex");
 }
 
@@ -237,8 +246,8 @@ TEST(SharedDefsTest, ProductSessionNamesKeepTheirShippedSpelling) {
 TEST(SharedDefsTest, TestBuildsNameSessionObjectsOutsideTheShippedNamespace) {
     wchar_t hostStopping[64]{};
     GenerateInjectHostStoppingEventName(hostStopping, std::size(hostStopping));
-    EXPECT_STRNE(SHARED_MEM_DISCOVERY, L"Local\\CE_Disc_79");
-    EXPECT_STRNE(hostStopping, L"Local\\CE_InjectHostStopping_79");
+    EXPECT_STRNE(SHARED_MEM_DISCOVERY, L"Local\\CE_Disc_80");
+    EXPECT_STRNE(hostStopping, L"Local\\CE_InjectHostStopping_80");
     EXPECT_STRNE(CE_SESSION_CLAIM_NAME, CE_PRODUCT_SESSION_CLAIM_NAME);
 }
 

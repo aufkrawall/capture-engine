@@ -23,16 +23,25 @@
         return !state.running && !state.finalizing;
     }
 
-    // `needs` is the sentence an unavailable entry shows as its tooltip and in the search.
+    const STOP_FIRST = 'Stop what is running first.';
+
+    // `needs` is the sentence an unavailable entry shows as its tooltip and in the search; a function where it depends
+    // on the state.
     const ACTIONS = [
+        { id: 'stream', label: 'Start streaming', icon: 'stream', hotkey: 'Hotkeys.stream',
+          command: 'recording/start', body: { mode: 'stream' },
+          ready: function (state) { return state.streaming && idle(state); },
+          needs: function (state) {
+              return state.streaming ? STOP_FIRST : 'Set it up in Recording > Streaming first.';
+          } },
         { id: 'screenshot', label: 'Take a screenshot', icon: 'camera', hotkey: 'Hotkeys.screenshot',
           command: 'screenshot', body: {}, ready: function () { return true; }, needs: '' },
         { id: 'replay', label: 'Start the replay buffer', icon: 'replay', hotkey: 'Hotkeys.toggle_replay',
           command: 'recording/start', body: { mode: 'replay_buffer' }, ready: idle,
-          needs: 'Stop the running recording first.' },
+          needs: STOP_FIRST },
         { id: 'audio', label: 'Record audio only', icon: 'audio', hotkey: 'Hotkeys.audio_only',
           command: 'recording/start', body: { mode: 'audio' }, ready: idle,
-          needs: 'Stop the running recording first.' },
+          needs: STOP_FIRST },
         { id: 'benchmark', label: 'Start or stop a benchmark', icon: 'benchmarks', hotkey: 'Hotkeys.benchmark',
           command: 'benchmark/toggle', body: {}, ready: hooked, needs: 'Needs a hooked game.' },
         { id: 'overlay', label: 'Show or hide the overlay', icon: 'overlay', hotkey: 'Hotkeys.toggle_overlay',
@@ -46,6 +55,7 @@
             usable: Boolean(status) && connection === 'live' && status.state === 'ready',
             running: recording.state === 'live' || recording.state === 'starting' || recording.state === 'stopping',
             finalizing: Boolean(status) && Number.isFinite(status.finalizing) && status.finalizing > 0,
+            streaming: Boolean(status && status.streaming && status.streaming.available === true),
             target: status && status.target && typeof status.target.process === 'string' ? status.target.process : ''
         };
     }
@@ -60,7 +70,7 @@
         const toggle = dom.el('button', {
             class: 'button button--record record__more',
             attrs: { type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-label': 'More actions',
-                title: 'Screenshot, replay buffer, benchmark and more' }
+                title: 'Streaming, screenshot, replay buffer and more' }
         }, [ce.icons.create('chevron')]);
         const menu = dom.el('div', { class: 'record__menu', attrs: { role: 'menu', 'aria-label': 'More actions' },
             hidden: true });
@@ -86,7 +96,8 @@
             entries.forEach(function (entry) {
                 const ready = available(entry.action, state);
                 entry.button.disabled = !ready;
-                entry.button.setAttribute('title', ready || !state.usable ? '' : entry.action.needs);
+                const needs = typeof entry.action.needs === 'function' ? entry.action.needs(state) : entry.action.needs;
+                entry.button.setAttribute('title', ready || !state.usable ? '' : needs);
                 dom.clear(entry.keys);
                 const chord = ce.chrome.hotkeyKeys(entry.action.hotkey);
                 if (chord) entry.keys.appendChild(chord);

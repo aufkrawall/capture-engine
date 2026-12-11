@@ -63,9 +63,9 @@ public:
 
     RecordingSnapshot Snapshot() const { return state_; }
     uint32_t NextDiagnosticSerial() { return ++diagnosticSerial_; }
-    CommandOutcome Start(RecordingStartIntent intent, bool streaming, uint64_t now, const char* reason);
+    CommandOutcome Start(RecordingStartIntent intent, uint64_t now, const char* reason);
     CommandOutcome Stop(const char* reason, uint64_t now);
-    CommandOutcome Toggle(RecordingStartIntent intent, bool streaming, uint64_t now, const char* reason);
+    CommandOutcome Toggle(RecordingStartIntent intent, uint64_t now, const char* reason);
     void Observe(const RecordingObservation& observation);
     void Shutdown(const char* reason);
 

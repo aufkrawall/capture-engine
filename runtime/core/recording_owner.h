@@ -4,7 +4,6 @@
 
 #include "runtime/children/host_children.h"
 #include "runtime/core/clock.h"
-#include "runtime/core/settings_source.h"
 #include "runtime/recording/recording_session.h"
 
 #include <optional>
@@ -40,13 +39,11 @@ struct ChildReadiness {
 // Engine-thread object; the effects stay private so only the session drives them.
 class RecordingOwner final : private ce::controller::RecordingEffects {
 public:
-    RecordingOwner(ce::runtime::HostChildren& children, RecordingObserver& observer, const SettingsSource& settings,
-                   const Clock& clock);
+    RecordingOwner(ce::runtime::HostChildren& children, RecordingObserver& observer, const Clock& clock);
     RecordingOwner(const RecordingOwner&) = delete;
     RecordingOwner& operator=(const RecordingOwner&) = delete;
 
     ce::controller::RecordingSnapshot Snapshot() const { return session_.Snapshot(); }
-    // The live-stream target is read from the settings at the moment of the call.
     ce::controller::CommandOutcome Start(RecordingStartIntent intent, const char* reason);
     ce::controller::CommandOutcome Toggle(RecordingStartIntent intent, const char* reason);
     bool Stop(const char* reason);
@@ -85,7 +82,6 @@ private:
 
     ce::runtime::HostChildren& children_;
     RecordingObserver& observer_;
-    const SettingsSource& settings_;
     Clock clock_;
     ce::controller::RecordingSession session_;
     // The intent of the recording that is running. The session clears its own pendingIntent before it reports

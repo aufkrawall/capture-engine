@@ -272,13 +272,15 @@ void Engine::PublishStatus() {
     TelemetrySample sample;
     if (telemetry_)
         telemetry_->Sample(parts_.settings->Current(), sample);
+    const bool streamingAvailable = ce::live_stream::StreamingOffered(parts_.settings->Current());
     std::lock_guard<std::mutex> lock(shared_.mutex);
     StatusSnapshot& status = shared_.status;
     const bool targetChanged = !SameTarget(shared_.target, sample.target);
     if (!targetChanged && status.recordingState == publishedRecordingState_ &&
         status.recordingMode == publishedRecordingMode_ && status.recordingId == publishedRecordingId_ &&
         status.helpersReady == helpers && status.settingsRevision == settingsRevision_ &&
-        status.finalizingCount == finalizing && SameReadings(status.recording, sample.recordings))
+        status.finalizingCount == finalizing && status.streamingAvailable == streamingAvailable &&
+        SameReadings(status.recording, sample.recordings))
         return;
     status.recordingState = publishedRecordingState_;
     status.recordingMode = publishedRecordingMode_;
@@ -287,6 +289,7 @@ void Engine::PublishStatus() {
     status.settingsRevision = settingsRevision_;
     status.finalizingCount = finalizing;
     status.recording = sample.recordings;
+    status.streamingAvailable = streamingAvailable;
     if (targetChanged)
         PublishTarget(shared_, sample.target);
     ++status.publication;

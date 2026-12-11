@@ -1136,8 +1136,8 @@
                   "key": "Streaming.enabled",
                   "tier": "basic",
                   "widget": "toggle",
-                  "label": "Stream instead of recording",
-                  "help": "While streaming is on, the recording hotkey starts and stops the stream and no video file is written. Audio-only capture still records a local audio file."
+                  "label": "Offer streaming",
+                  "help": "Adds Start streaming to Home, the Record menu and the tray. It changes nothing about recordings: the recording hotkey always writes a file. A stream writes none, and only one of the two runs at a time."
                 },
                 {
                   "key": "Streaming.service",
@@ -2938,6 +2938,13 @@
                   "widget": "hotkey",
                   "label": "Turn replay buffering on or off",
                   "help": "The buffer only holds footage while it is running."
+                },
+                {
+                  "key": "Hotkeys.stream",
+                  "tier": "basic",
+                  "widget": "hotkey",
+                  "label": "Start and stop streaming",
+                  "help": "Needs streaming to be set up under Recording > Streaming. Empty by default, so nobody goes live by accident."
                 }
               ]
             },

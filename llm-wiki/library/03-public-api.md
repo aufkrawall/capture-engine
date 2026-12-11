@@ -163,6 +163,8 @@ CE_API ce_status_t ce_runtime_destroy(ce_runtime_t* runtime);
 
 #define CE_MODE_VIDEO      1
 #define CE_MODE_AUDIO_ONLY 2
+#define CE_MODE_REPLAY_BUFFER 3
+#define CE_MODE_STREAM     4
 
 #define CE_HELPER_INJECT  (1u << 0)
 #define CE_HELPER_MEDIA   (1u << 1)
@@ -392,8 +394,9 @@ FAILED/STOPPED ──destroy──► (handle invalid)
   finalizer, verified behavior of `HostChildrenSession`). Implemented (M6): the media helper's coded
   exit code plus an inherited result slot (DR-23), attributed to the request that started it.
 - Toggle semantics are exactly `RecordingSession::Toggle`. Clients never reimplement them.
-- Live streaming is selected by settings (`IsLiveStreamTarget(video.outputDir)`, verified). There is
-  no separate API mode.
+- Live streaming is its own mode, `CE_MODE_STREAM`; the settings only make it available
+  (`ce_status_info_t.streaming_available`). Toggles do not cross between a stream and a recording
+  (`CE_E_BUSY`), see `../live-streaming.md`.
 
 ### Events
 

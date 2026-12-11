@@ -267,6 +267,13 @@ TEST(WebUiServer, StatusSessionAndAssetsAreServed) {
     response = Exchange(fixture, 23, fixture.Request("GET", "/api/v1/status", auth));
     EXPECT_NE(response.find("\"state\":\"live\""), std::string::npos) << response;
     EXPECT_NE(response.find("\"mode\":\"replay_buffer\""), std::string::npos) << response;
+    EXPECT_NE(response.find("\"streaming\":{\"available\":false}"), std::string::npos) << response;
+    fixture.runtime.status.streaming_available = true;
+    fixture.runtime.status.recording.mode = RecordingMode::Stream;
+    response = Exchange(fixture, 23, fixture.Request("GET", "/api/v1/status", auth));
+    EXPECT_NE(response.find("\"streaming\":{\"available\":true}"), std::string::npos) << response;
+    EXPECT_NE(response.find("\"mode\":\"stream\""), std::string::npos) << response;
+    fixture.runtime.status.recording.mode = RecordingMode::ReplayBuffer;
     EXPECT_NE(response.find("\"target\":null"), std::string::npos);
     // A reading the runtime did not report is null, not 0: a zero would show a recording that is not running.
     EXPECT_NE(response.find("\"bytes\":null"), std::string::npos) << response;

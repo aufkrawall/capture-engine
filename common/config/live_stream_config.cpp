@@ -231,6 +231,41 @@ bool ApplyProfile(const ProfileSettings& settings, VideoConfig* video, std::vect
     return true;
 }
 
+namespace {
+
+bool ApplyStreaming(const StreamingConfig& streaming, VideoConfig* video, std::vector<AudioConfig>* audioSources,
+                    std::string* error) {
+    if (error)
+        error->clear();
+    if (streaming.enabled)
+        return ApplyProfile(streaming.profile, video, audioSources, error);
+    if (error)
+        *error = "streaming is not set up";
+    return false;
+}
+
+}  // namespace
+
+bool SelectStreamOutput(AppConfig& config, std::string* error) {
+    if (ApplyStreaming(config.streaming, &config.video, &config.audioSources, error))
+        return true;
+    config.video.container = "flv";
+    config.video.outputDir = std::string(kInvalidTarget);
+    return false;
+}
+
+bool CanStream(const AppConfig& config, std::string* error) {
+    VideoConfig video = config.video;  // a scratch copy: the recording settings stay as they are
+    std::vector<AudioConfig> audioSources;
+    return ApplyStreaming(config.streaming, &video, &audioSources, error);
+}
+
+bool StreamingOffered(const AppConfig& config, std::string* error) {
+    return CanStream(config, error) ||
+           std::any_of(config.applicationProfiles.begin(), config.applicationProfiles.end(),
+                       [](const ApplicationProfile& profile) { return profile.streamingEnabled; });
+}
+
 OverlayNotificationType SelectOutputCompletionNotification(bool liveStream, bool canceled, bool outputPublished,
                                                             bool videoDegraded, bool audioDegraded) {
     if (canceled)

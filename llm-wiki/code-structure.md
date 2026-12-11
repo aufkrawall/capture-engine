@@ -98,7 +98,7 @@ interface by describing its implementation.
 ## Files and units
 
 - File size: AGENTS.md (working target 750 lines, ceiling 800, lint-enforced). Split by logical unit
-  (`engine.cpp`, `engine_lifecycle.cpp`, `engine_setup.cpp`), never by packing lines.
+  (`engine.cpp`, `engine_lifecycle.cpp`, `engine_setup.cpp`, `engine_recording.cpp`), never by packing lines.
 - Module-private headers end in `_internal.h`; lint reports their includer counts (the depth metric).
 - A new runtime unit is registered in the tests-only build lists (`tools/build/build_compile_db.py`); the
   product build picks up `runtime/**` automatically.

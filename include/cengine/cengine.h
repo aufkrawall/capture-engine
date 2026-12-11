@@ -117,6 +117,10 @@ CE_API ce_status_t ce_runtime_destroy(ce_runtime_t* runtime);
 #define CE_MODE_VIDEO 1
 #define CE_MODE_AUDIO_ONLY 2
 #define CE_MODE_REPLAY_BUFFER 3
+/* A live stream to the [Streaming] destination; it writes no file. The other modes always write one. Starting it
+ * while ce_status_info_t.streaming_available is 0 is CE_E_INVALID_STATE. A toggle never crosses between a stream and
+ * a recording: it answers CE_E_BUSY while the other one runs. */
+#define CE_MODE_STREAM 4
 
 #define CE_HELPER_INJECT (1u << 0)
 #define CE_HELPER_MEDIA (1u << 1)
@@ -161,6 +165,8 @@ typedef struct ce_status_info {
     uint32_t video_frames_repeated;
     uint32_t replay_fill_permille;   /* 0..1000 of the configured replay buffer length */
     uint64_t output_free_bytes;      /* free space of the volume holding the active output folder */
+    uint32_t streaming_available;    /* 0/1: streaming is set up, so CE_MODE_STREAM can start */
+    uint32_t reserved0;
 } ce_status_info_t;
 
 /* Copies the fields that fit in out->struct_size (the caller's extent); out->struct_size itself is never written.
@@ -253,6 +259,7 @@ CE_API ce_status_t ce_hotkey_capture_cancel(ce_runtime_t* rt);
 #define CE_HOTKEY_BENCHMARK 5
 #define CE_HOTKEY_SAVE_REPLAY 6
 #define CE_HOTKEY_TOGGLE_REPLAY 7
+#define CE_HOTKEY_STREAM 8
 
 typedef struct ce_event {
     uint32_t struct_size; /* runtime-allocated; >= what the client compiled against */

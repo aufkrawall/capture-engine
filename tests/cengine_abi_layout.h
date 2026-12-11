@@ -38,7 +38,7 @@ CE_ABI_ASSERT(CE_FEATURE_ISOLATED_HELPERS == (1u << 4), "CE_FEATURE_ISOLATED_HEL
 CE_ABI_ASSERT(CE_FEATURE_PROCESS_TUNING == (1u << 5), "CE_FEATURE_PROCESS_TUNING value");
 CE_ABI_ASSERT(CE_FEATURE_SELF_ROLE_HOST == (1u << 6), "CE_FEATURE_SELF_ROLE_HOST value");
 
-CE_ABI_TYPE(ce_status_info_t, 80, 8);
+CE_ABI_TYPE(ce_status_info_t, 88, 8);
 CE_ABI_FIELD(ce_status_info_t, struct_size, 0, 4);
 CE_ABI_FIELD(ce_status_info_t, runtime_state, 4, 4);
 CE_ABI_FIELD(ce_status_info_t, recording_state, 8, 4);
@@ -55,6 +55,8 @@ CE_ABI_FIELD(ce_status_info_t, video_frames_dropped, 60, 4);
 CE_ABI_FIELD(ce_status_info_t, video_frames_repeated, 64, 4);
 CE_ABI_FIELD(ce_status_info_t, replay_fill_permille, 68, 4);
 CE_ABI_FIELD(ce_status_info_t, output_free_bytes, 72, 8);
+CE_ABI_FIELD(ce_status_info_t, streaming_available, 80, 4);
+CE_ABI_FIELD(ce_status_info_t, reserved0, 84, 4);
 
 CE_ABI_TYPE(ce_target_info_t, 548, 4);
 CE_ABI_FIELD(ce_target_info_t, struct_size, 0, 4);

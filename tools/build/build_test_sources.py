@@ -31,7 +31,7 @@ TESTS_ONLY_RUNTIME_SOURCES = (
     "session_claim.cpp", "diagnostics_session.cpp",
     "engine_setup.cpp",
     "engine_telemetry.cpp", "session_readings.cpp", "output_volume.cpp",
-    "engine_capture.cpp",
+    "engine_capture.cpp", "engine_recording.cpp",
 )
 
 # libcengine foundations (llm-wiki/library, M4): the runtime event queue and the C ABI shim's entry

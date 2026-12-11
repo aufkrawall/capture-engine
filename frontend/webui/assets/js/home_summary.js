@@ -121,7 +121,9 @@
     // estimate jump; the average of the file so far settles, and until there is enough of it the configured one counts.
     const ENOUGH_MS = 10000;
     function expectedKbps(recording, configured) {
-        const average = recording.mode !== 'replay_buffer' && recording.elapsedMs >= ENOUGH_MS && recording.bytes > 0
+        // Neither the buffer nor a stream says how fast a recording fills the disk.
+        const file = recording.mode !== 'replay_buffer' && recording.mode !== 'stream';
+        const average = file && recording.elapsedMs >= ENOUGH_MS && recording.bytes > 0
             ? (recording.bytes * 8) / recording.elapsedMs : 0;
         return average > 0 ? { kbps: average, basis: 'measured' } : { kbps: configured, basis: 'configured' };
     }
@@ -194,7 +196,8 @@
             ['Record', 'Hotkeys.start_stop'],
             ['Screenshot', 'Hotkeys.screenshot'],
             ['Save replay', 'Hotkeys.save_replay'],
-            ['Overlay', 'Hotkeys.toggle_overlay']
+            ['Overlay', 'Hotkeys.toggle_overlay'],
+            ['Stream', 'Hotkeys.stream']
         ].map(function (entry) {
             const text = hotkeyText(entry[1]);
             return text !== '' ? entry[0] + ' ' + text : '';

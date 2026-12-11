@@ -90,7 +90,7 @@ protected:
     Effects effects;
     RecordingSession session{effects};
     CommandOutcome Start(RecordingStartIntent intent = RecordingStartIntent::Video) {
-        return session.Start(intent, true, 100, "test start");
+        return session.Start(intent, 100, "test start");
     }
     RecordingObservation Observation() {
         RecordingObservation result;
@@ -122,7 +122,7 @@ TEST_F(RecordingSessionTest, PendingStopClearsOwnershipBeforeChildAcceptanceAndA
     EXPECT_EQ(session.Stop("repeat", 251), CommandOutcome::Accepted);
     EXPECT_EQ(effects.finalizing, 1);
     EXPECT_EQ(effects.stops, 1);
-    EXPECT_EQ(session.Start(RecordingStartIntent::AudioOnly, false, 300, "next"), CommandOutcome::Accepted);
+    EXPECT_EQ(session.Start(RecordingStartIntent::AudioOnly, 300, "next"), CommandOutcome::Accepted);
     EXPECT_EQ(session.Snapshot().request, 2u);
 }
 
@@ -147,7 +147,7 @@ TEST_F(RecordingSessionTest, MediaStampCommitsLiveExactlyOnceAndStaleRequestsCan
     EXPECT_EQ(effects.liveMs, 200u);
     EXPECT_TRUE(effects.exact);
     session.Stop("stop", 550);
-    session.Start(RecordingStartIntent::Video, false, 600, "next");
+    session.Start(RecordingStartIntent::Video, 600, "next");
     session.Observe(old);
     EXPECT_EQ(effects.lives, 1);
     auto staleStamp = Observation();
@@ -171,7 +171,7 @@ TEST_F(RecordingSessionTest, ReadinessAndStartFailuresRollbackAndPublishOneFailu
     effects.ready = false;
     EXPECT_EQ(Start(), CommandOutcome::Rejected);
     EXPECT_EQ(effects.failures, 1);
-    EXPECT_TRUE(effects.streamingFailure);
+    EXPECT_FALSE(effects.streamingFailure) << "a recording never reports a failed stream";
     EXPECT_FALSE(session.Snapshot().requested);
     effects.ready = true;
     effects.start = CommandOutcome::AcknowledgementUnknown;
@@ -188,7 +188,7 @@ TEST_F(RecordingSessionTest, AudioOnlyCanStartWithoutInjectAndDoesNotUseStreamin
     EXPECT_FALSE(session.Snapshot().streaming);
     EXPECT_EQ(effects.starts, 0);
     EXPECT_EQ(effects.events, (std::vector<std::string>{"identity", "intent", "requested", "ready", "intent", "audio"}));
-    EXPECT_EQ(session.Toggle(RecordingStartIntent::Video, false, 250, "toggle"), CommandOutcome::Accepted);
+    EXPECT_EQ(session.Toggle(RecordingStartIntent::Video, 250, "toggle"), CommandOutcome::Accepted);
     EXPECT_EQ(effects.stops, 1);
 }
 
@@ -274,7 +274,7 @@ TEST_F(RecordingSessionTest, MediaEndedNoticeBeforeControllerObservesLiveStillRe
 TEST_F(RecordingSessionTest, StaleMediaEndedNoticeFromEarlierRecordingDoesNotEndNewRequest) {
     Start();
     session.Stop("stop first", 250);
-    ASSERT_EQ(session.Start(RecordingStartIntent::Video, false, 600, "second"), CommandOutcome::Accepted);
+    ASSERT_EQ(session.Start(RecordingStartIntent::Video, 600, "second"), CommandOutcome::Accepted);
 
     auto observation = Observation();
     observation.mediaEnded = ce::media_end::Encode(ce::media_end::Reason::OutputFailed, 300);
@@ -325,7 +325,7 @@ TEST_F(RecordingSessionTest, ShutdownDisarmsPendingStartWithoutClaimingFinalizat
 
 TEST_F(RecordingSessionTest, ReentrantStopDuringReadinessCancelsTheInFlightStartWithoutSendingStart) {
     effects.onReady = [&] {
-        EXPECT_EQ(session.Start(RecordingStartIntent::AudioOnly, false, 120, "nested"), CommandOutcome::Rejected);
+        EXPECT_EQ(session.Start(RecordingStartIntent::AudioOnly, 120, "nested"), CommandOutcome::Rejected);
         EXPECT_EQ(session.Stop("cancel during readiness", 150), CommandOutcome::Accepted);
     };
     EXPECT_EQ(Start(), CommandOutcome::Rejected);
@@ -360,7 +360,7 @@ TEST_F(RecordingSessionTest, StopOwnerClassifiesEveryEndpointCombinationAndRelea
             effects.onStop = [&] {
                 EXPECT_FALSE(session.Snapshot().requested);
                 EXPECT_EQ(session.Snapshot().pendingIntent, RecordingStartIntent::Idle);
-                EXPECT_EQ(session.Start(RecordingStartIntent::AudioOnly, false, 200, "reentry"), CommandOutcome::Rejected);
+                EXPECT_EQ(session.Start(RecordingStartIntent::AudioOnly, 200, "reentry"), CommandOutcome::Rejected);
             };
             const auto expected = media == CommandOutcome::Accepted || inject == CommandOutcome::Accepted
                 ? CommandOutcome::Accepted
@@ -394,13 +394,6 @@ struct ObserverProbe final : ce::engine::RecordingObserver {
     void OnRequestedChanged(bool requested) override { events.emplace_back(requested ? "requested" : "released"); }
     void OnFinalizing() override { events.emplace_back("finalizing"); }
     void OnFailed(bool integrity) override { events.emplace_back(integrity ? "integrity-failure" : "failure"); }
-};
-
-struct FixedSettings final : ce::engine::SettingsSource {
-    AppConfig config;
-    const AppConfig& Current() const override { return config; }
-    std::optional<AppConfig> Poll() override { return std::nullopt; }
-    uint32_t WaitMs() const override { return 2000; }
 };
 
 uint64_t FixedNowMs() noexcept {
@@ -444,9 +437,8 @@ struct PaperChildren final : ce::runtime::HostChildren {
 class RecordingObserverTest : public testing::Test {
 protected:
     ObserverProbe probe;
-    FixedSettings settings;
     PaperChildren children;
-    ce::engine::RecordingOwner owner{children, probe, settings, ce::engine::Clock{&FixedNowMs, &FixedNowUs}};
+    ce::engine::RecordingOwner owner{children, probe, ce::engine::Clock{&FixedNowMs, &FixedNowUs}};
     RecordingEffects& effects = owner.EffectsForTesting();
 };
 }  // namespace
@@ -458,6 +450,28 @@ TEST_F(RecordingObserverTest, StartIntentReachesTheObserverBeforeMediaReadinessA
     EXPECT_EQ(probe.events,
               (std::vector<std::string>{"intent-video", "requested", "intent-idle", "released", "failure"}));
     EXPECT_FALSE(owner.Snapshot().requested);
+}
+
+TEST_F(RecordingSessionTest, AStreamStartCapturesVideoAndFailsAsAStream) {
+    EXPECT_EQ(Start(RecordingStartIntent::Streaming), CommandOutcome::Accepted);
+    EXPECT_EQ(effects.events, (std::vector<std::string>{"identity", "intent", "requested", "sensor", "ready"}));
+    EXPECT_TRUE(session.Snapshot().streaming);
+    // Like a recording, a stream that is not live yet needs the inject endpoint.
+    auto observation = Observation();
+    observation.mediaAvailable = true;
+    observation.injectAvailable = false;
+    session.Observe(observation);
+    EXPECT_EQ(effects.failures, 1);
+    EXPECT_TRUE(effects.streamingFailure) << "the overlay says the stream failed, not a recording";
+}
+
+// Without the published intent the helpers would take the start for a recording and write a local file.
+TEST_F(RecordingSessionTest, AStreamWhoseIntentCannotBePublishedNeverReachesTheHelpers) {
+    effects.publication = false;
+    EXPECT_EQ(Start(RecordingStartIntent::Streaming), CommandOutcome::Rejected);
+    EXPECT_EQ(effects.starts, 0);
+    EXPECT_TRUE(effects.streamingFailure);
+    EXPECT_FALSE(session.Snapshot().requested);
 }
 
 TEST_F(RecordingObserverTest, AudioOnlyStartReportsItsOwnIntent) {

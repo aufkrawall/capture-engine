@@ -31,6 +31,8 @@ const char* RecordingModeName(RecordingMode mode) {
             return "replay_buffer";
         case RecordingMode::Audio:
             return "audio";
+        case RecordingMode::Stream:
+            return "stream";
     }
     return "none";
 }

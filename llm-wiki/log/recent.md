@@ -1,5 +1,12 @@
 # llm-wiki Log
 
+### 2026-12-11 - Streaming became its own start; recording and streaming in the tray menu
+
+- `[Streaming] enabled=true` used to turn every recording start into a broadcast while the UI said "Start recording".
+  Current state: `live-streaming.md` ("A stream is its own start").
+- The recording commands moved from `engine.cpp` (over 800 lines) to `engine_recording.cpp`.
+- Pending: a real stream from a game, switching stream -> recording -> stream, and the tray items.
+
 ### 2026-12-11 - Library playback jumped at every piece; a benchmark started itself
 
 - Sound that led a piece's picture by the pre-roll made Chromium delete the previous piece's last 26 pictures

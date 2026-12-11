@@ -652,16 +652,22 @@
         });
         // A recording that ends is worth a toast; started and stopped only say what the 4 Hz status frame carries, and
         // the Home page re-reads its snapshot from those (home.js owns the timer).
+        // A stream leaves no file: its state events, which always come first, say which id was one.
+        let streamId = null;
         ce.api.on('recording', function (payload) {
             const data = payloadOf(payload);
             const phase = typeof data.phase === 'string' ? data.phase : '';
-            if (phase === 'finalized') {
+            if (data.mode === 'stream') streamId = data.recordingId;
+            const streamed = streamId !== null && data.recordingId === streamId;
+            if (phase === 'finalized' && streamed) {
+                toast('Stream ended', 'info');
+            } else if (phase === 'finalized') {
                 toast(fileLine('Recording saved', payload), 'info', fileActions('recordings', payload));
             } else if (phase === 'recovered') {
                 toast(fileLine('Recovered an interrupted recording', payload), 'info',
                       fileActions('recordings', payload));
             } else if (phase === 'failed') {
-                toast(fileFailed('Recording', payload), 'error');
+                toast(fileFailed(streamed ? 'Stream' : 'Recording', payload), 'error');
             }
         });
         // A settings revision the page did not write means someone else saved: the editor reloads so it cannot

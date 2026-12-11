@@ -29,6 +29,7 @@ constexpr HotkeySlot kSlots[] = {
      HotkeyAction::SaveReplay},
     {HOTKEY_ID_TOGGLE_REPLAY, "toggle replay buffer", &AppConfig::hotkeyToggleReplay,
      &HotkeyOwnership::toggleReplay, HotkeyAction::ToggleReplay},
+    {HOTKEY_ID_STREAM, "stream", &AppConfig::hotkeyStream, &HotkeyOwnership::stream, HotkeyAction::Stream},
 };
 
 bool SameBinding(const AppConfig::HotkeyConfig& a, const AppConfig::HotkeyConfig& b) {
@@ -76,11 +77,11 @@ bool GlobalHotkeys::Start(const AppConfig& config, HotkeyDeliveryTarget engineTh
     thread_ = GetCurrentThreadId();
     hookMessage_ = engineThread.Message();
     LogInfo("[Hotkey] Global hotkeys started (owned=%d/%d record=%d screenshot=%d audio-only=%d overlay=%d "
-            "benchmark=%d save-replay=%d toggle-replay=%d hook=%d)",
+            "benchmark=%d save-replay=%d toggle-replay=%d stream=%d hook=%d)",
             OwnedCount(ownership_), static_cast<int>(std::size(kSlots)), ownership_.record ? 1 : 0,
             ownership_.screenshot ? 1 : 0, ownership_.audioOnly ? 1 : 0, ownership_.toggleOverlay ? 1 : 0,
             ownership_.benchmark ? 1 : 0, ownership_.saveReplay ? 1 : 0, ownership_.toggleReplay ? 1 : 0,
-            hook ? 1 : 0);
+            ownership_.stream ? 1 : 0, hook ? 1 : 0);
     return hook;
 }
 

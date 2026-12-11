@@ -11,22 +11,6 @@ namespace ce::live_stream {
 
 inline constexpr std::string_view kInvalidTarget = "captureengine-live-invalid:";
 
-enum class Service {
-    kYouTube,
-    kTwitch,
-    kCustom,
-    kInvalid,
-};
-
-struct ProfileSettings {
-    Service service = Service::kInvalid;
-    std::string destination;
-    int videoBitrateKbps = 0;
-    int audioBitrateKbps = 0;
-    int maximumFps = 60;
-    int bFrames = 0;
-};
-
 Service ParseService(std::string_view value);
 const char* ServiceName(Service service);
 
@@ -36,6 +20,17 @@ bool BuildLiveStreamTarget(std::string_view server, std::string_view streamKey, 
 
 bool ApplyProfile(const ProfileSettings& settings, VideoConfig* video, std::vector<AudioConfig>* audioSources,
                   std::string* error);
+
+// Turns a session's copy of the settings into the stream it starts. False when no stream can start from them; the
+// output is then kInvalidTarget, so the start fails instead of writing a local file. `error` never names the endpoint.
+bool SelectStreamOutput(AppConfig& config, std::string* error = nullptr);
+
+// Whether these settings can start a stream, and why not. `error` never names the endpoint.
+bool CanStream(const AppConfig& config, std::string* error = nullptr);
+
+// CanStream, or an application profile that turns streaming on by itself. Only a resolved profile knows its own
+// destination, so the media helper has the last word there (SelectStreamOutput).
+bool StreamingOffered(const AppConfig& config, std::string* error = nullptr);
 
 // The degraded completions name the affected track(s): video and audio loss are reported apart.
 OverlayNotificationType SelectOutputCompletionNotification(bool liveStream, bool canceled, bool outputPublished,

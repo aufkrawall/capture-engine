@@ -151,6 +151,10 @@ void LoadDesktopOverlayAndHotkeys(ConfigReader& reader, AppConfig& config, bool 
     std::string toggleReplayKey = reader.GetStr("Hotkeys", "toggle_replay", "CTRL+6");
     config.hotkeyToggleReplay = ParseHotkey(toggleReplayKey, "toggle_replay", "none");
 
+    // Unassigned by default: going live is public, so nobody gets a key for it without choosing one.
+    std::string streamHotkey = reader.GetStr("Hotkeys", "stream", "");
+    config.hotkeyStream = ParseHotkey(streamHotkey, "stream", "none");
+
     // Benchmark configuration
     config.benchmark.startDelaySeconds =
         static_cast<uint32_t>(reader.GetBoundedInt("Benchmark", "start_delay_seconds", 0, 0, 3600));

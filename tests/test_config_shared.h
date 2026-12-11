@@ -136,6 +136,8 @@ namespace {
     ExpectHotkey(config.hotkeyBenchmark, '7', "benchmark");
     ExpectHotkey(config.hotkeySaveReplay, '5', "save_replay");
     ExpectHotkey(config.hotkeyToggleReplay, '6', "toggle_replay");
+    EXPECT_EQ(config.hotkeyStream.vkey, 0) << "nobody goes live by a key they did not choose";
+    EXPECT_FALSE(config.streaming.enabled);
     EXPECT_EQ(config.video.outputDir, "%VIDEOS%\\Capture Engine");
     EXPECT_EQ(config.screenshotDir, "%VIDEOS%\\Capture Engine\\Screenshots");
     EXPECT_EQ(config.video.encoder, "auto");

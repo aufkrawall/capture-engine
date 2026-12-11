@@ -99,6 +99,7 @@ std::vector<SchemaEntry> BuildOutputSchema() {
     entries.push_back(Hotkey("Hotkeys", "benchmark", kHotkeyBenchmark, kProfileOverridable | kAppliesLive));
     entries.push_back(Hotkey("Hotkeys", "save_replay", kHotkeySaveReplay, kProfileOverridable | kAppliesLive));
     entries.push_back(Hotkey("Hotkeys", "toggle_replay", kHotkeyToggleReplay, kProfileOverridable | kAppliesLive));
+    entries.push_back(Hotkey("Hotkeys", "stream", kHotkeyStream, kProfileOverridable | kAppliesLive));
 
     return entries;
 }

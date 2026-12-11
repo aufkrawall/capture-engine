@@ -75,6 +75,7 @@ AppConfig Config() {
     config.hotkeyBenchmark = {VK_F8, true, false, false, false};
     config.hotkeySaveReplay = {'5', true, false, false, false};
     config.hotkeyToggleReplay = {'6', true, false, false, false};
+    config.hotkeyStream = {'4', true, false, false, false};
     return config;
 }
 
@@ -93,7 +94,7 @@ MSG Message(UINT message, int id, int vkey = 0, HWND window = nullptr) {
 
 using Events = std::vector<std::string>;
 
-TEST(GlobalHotkeysTest, StartRegistersAllSevenThenPublishesThenStartsTheHook) {
+TEST(GlobalHotkeysTest, StartRegistersEveryHotkeyThenPublishesThenStartsTheHook) {
     FakeHotkeySystem system;
     GlobalHotkeys hotkeys(system);
     EXPECT_TRUE(hotkeys.Start(Config(), Target()));
@@ -105,12 +106,13 @@ TEST(GlobalHotkeysTest, StartRegistersAllSevenThenPublishesThenStartsTheHook) {
                                  "register 5 vk=119 benchmark owned",
                                  "register 6 vk=53 save replay owned",
                                  "register 7 vk=54 toggle replay buffer owned",
-                                 "publish 1 2 3 4 5 6 7",
+                                 "register 8 vk=52 stream owned",
+                                 "publish 1 2 3 4 5 6 7 8",
                                  "hook-start msg=" + std::to_string(kHookMessage),
                              }));
     const HotkeyOwnership& owned = hotkeys.Ownership();
     EXPECT_TRUE(owned.record && owned.screenshot && owned.audioOnly && owned.toggleOverlay && owned.benchmark);
-    EXPECT_TRUE(owned.saveReplay && owned.toggleReplay);
+    EXPECT_TRUE(owned.saveReplay && owned.toggleReplay && owned.stream);
     EXPECT_TRUE(hotkeys.Started());
     EXPECT_TRUE(hotkeys.HookActive());
 }
@@ -125,7 +127,7 @@ TEST(GlobalHotkeysTest, ACombinationAnotherApplicationOwnsIsNeverServedByTheHook
     EXPECT_FALSE(hotkeys.Ownership().screenshot);
     EXPECT_FALSE(hotkeys.Ownership().audioOnly);
     EXPECT_TRUE(hotkeys.Ownership().record);
-    ASSERT_EQ(system.lastBindings.size(), 5u);
+    ASSERT_EQ(system.lastBindings.size(), 6u);
     for (const HotkeyBinding& binding : system.lastBindings) {
         EXPECT_NE(binding.id, HOTKEY_ID_SCREENSHOT);
         EXPECT_NE(binding.id, HOTKEY_ID_AUDIO_ONLY);
@@ -177,11 +179,11 @@ TEST(GlobalHotkeysTest, ReloadReRegistersOnlyChangedBindingsAndAlwaysRepublishes
                                  "register 1 vk=116 recording owned",
                                  "unregister 5",
                                  "register 5 vk=119 benchmark owned",
-                                 "publish 1 2 3 4 5 6 7",
+                                 "publish 1 2 3 4 5 6 7 8",
                              }));
 
     hotkeys.Apply(after, after);  // nothing changed: no registration traffic, but the hook is still told
-    EXPECT_EQ(system.Take(), (Events{"publish 1 2 3 4 5 6 7"}));
+    EXPECT_EQ(system.Take(), (Events{"publish 1 2 3 4 5 6 7 8"}));
 }
 
 TEST(GlobalHotkeysTest, ReloadThatOnlyDisablesAHotkeyStillTakesEffectOnTheHook) {
@@ -197,7 +199,7 @@ TEST(GlobalHotkeysTest, ReloadThatOnlyDisablesAHotkeyStillTakesEffectOnTheHook) 
     EXPECT_EQ(system.Take(), (Events{
                                  "unregister 4",
                                  "register 4 vk=0 overlay toggle not-owned",
-                                 "publish 1 2 3 5 6 7",
+                                 "publish 1 2 3 5 6 7 8",
                              }));
     EXPECT_FALSE(hotkeys.Ownership().toggleOverlay);
     EXPECT_TRUE(hotkeys.Ownership().record);
@@ -215,7 +217,7 @@ TEST(GlobalHotkeysTest, ReboundCombinationLostToAnotherApplicationLeavesTheHookW
     after.hotkeyStartStop = {VK_F6, false, false, false, false};
     hotkeys.Apply(before, after);
     EXPECT_FALSE(hotkeys.Ownership().record);
-    EXPECT_EQ(system.Take().back(), "publish 2 3 4 5 6 7");
+    EXPECT_EQ(system.Take().back(), "publish 2 3 4 5 6 7 8");
     for (const HotkeyBinding& binding : system.lastBindings)
         EXPECT_NE(binding.id, HOTKEY_ID_RECORD);
 }
@@ -256,7 +258,7 @@ TEST(GlobalHotkeysTest, StopRemovesTheHookBeforeUnregisteringAndIsIdempotent) {
 
     hotkeys.Stop();
     EXPECT_EQ(system.Take(), (Events{"hook-stop", "unregister 1", "unregister 2", "unregister 3", "unregister 4",
-                                     "unregister 5", "unregister 6", "unregister 7"}));
+                                     "unregister 5", "unregister 6", "unregister 7", "unregister 8"}));
     EXPECT_FALSE(hotkeys.Started());
     EXPECT_FALSE(hotkeys.Ownership().record);
 
@@ -277,7 +279,7 @@ TEST(GlobalHotkeysTest, DestructionStopsARunningComponentAndANeverStartedOneIsQu
     }
     ASSERT_FALSE(system.events.empty());
     EXPECT_EQ(system.events.front(), "hook-stop");
-    EXPECT_EQ(system.events.size(), 8u);
+    EXPECT_EQ(system.events.size(), 9u);
 }
 
 TEST(GlobalHotkeysTest, StopFromAnotherThreadStillStopsTheHookButCannotUnregister) {
@@ -298,7 +300,7 @@ TEST(GlobalHotkeysTest, CanStartAgainAfterStop) {
     hotkeys.Stop();
     system.events.clear();
     EXPECT_TRUE(hotkeys.Start(Config(), Target()));
-    EXPECT_EQ(system.events.size(), 9u);  // seven registrations, one publication, one hook start
+    EXPECT_EQ(system.events.size(), 10u);  // eight registrations, one publication, one hook start
 }
 
 TEST(GlobalHotkeysTest, DispatchMapsBothDeliveryPathsToTheSameActions) {
@@ -314,7 +316,8 @@ TEST(GlobalHotkeysTest, DispatchMapsBothDeliveryPathsToTheSameActions) {
                  {HOTKEY_ID_TOGGLE_OVERLAY, HotkeyAction::Overlay},
                  {HOTKEY_ID_BENCHMARK, HotkeyAction::Benchmark},
                  {HOTKEY_ID_SAVE_REPLAY, HotkeyAction::SaveReplay},
-                 {HOTKEY_ID_TOGGLE_REPLAY, HotkeyAction::ToggleReplay}};
+                 {HOTKEY_ID_TOGGLE_REPLAY, HotkeyAction::ToggleReplay},
+                 {HOTKEY_ID_STREAM, HotkeyAction::Stream}};
     for (const auto& entry : cases) {
         SCOPED_TRACE(entry.id);
         const auto viaRegisterHotKey = hotkeys.Dispatch(Message(WM_HOTKEY, entry.id, MAKELONG(0, VK_F9)));
@@ -334,7 +337,7 @@ TEST(GlobalHotkeysTest, DispatchIgnoresUnknownIdsOtherMessagesAndWindowMessages)
     FakeHotkeySystem system;
     GlobalHotkeys hotkeys(system);
     ASSERT_TRUE(hotkeys.Start(Config(), Target()));
-    for (const int id : {0, 8, 99, -1}) {
+    for (const int id : {0, 9, 99, -1}) {
         EXPECT_FALSE(hotkeys.Dispatch(Message(WM_HOTKEY, id)).has_value()) << id;
         EXPECT_FALSE(hotkeys.Dispatch(Message(kHookMessage, id, VK_F9)).has_value()) << id;
     }

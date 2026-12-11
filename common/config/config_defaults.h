@@ -129,6 +129,7 @@ inline constexpr const char* kHotkeyAudioOnly = "";
 inline constexpr const char* kHotkeyBenchmark = "CTRL+7";
 inline constexpr const char* kHotkeySaveReplay = "CTRL+5";
 inline constexpr const char* kHotkeyToggleReplay = "CTRL+6";
+inline constexpr const char* kHotkeyStream = "";
 
 // ---- [FpsLimiter] (config_load_core.cpp LoadFpsLimiter) ----
 inline constexpr const char* kFpsLimiterCaptureSyncEnabled = "false";

@@ -96,6 +96,11 @@
         record: [
             { tag: 'circle', cx: 8, cy: 8, r: 4.4, fill: 'currentColor', stroke: 'none' }
         ],
+        stream: [
+            { tag: 'circle', cx: 8, cy: 8, r: 1.7, fill: 'currentColor', stroke: 'none' },
+            { tag: 'path', d: 'M5.2 10.8a4 4 0 0 1 0-5.6M10.8 5.2a4 4 0 0 1 0 5.6' },
+            { tag: 'path', d: 'M3.2 12.8a6.8 6.8 0 0 1 0-9.6M12.8 3.2a6.8 6.8 0 0 1 0 9.6' }
+        ],
         stop: [
             { tag: 'rect', x: 4, y: 4, width: 8, height: 8, rx: 1.6, fill: 'currentColor', stroke: 'none' }
         ],

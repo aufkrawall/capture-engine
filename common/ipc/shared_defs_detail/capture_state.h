@@ -377,6 +377,9 @@ struct alignas(8) CaptureState {
         if ((flags & kCaptureRuntimeFlagRecordingStartReplay) != 0) {
             return RecordingStartIntent::ReplayBuffer;
         }
+        if ((flags & kCaptureRuntimeFlagRecordingStartStream) != 0) {
+            return RecordingStartIntent::Streaming;
+        }
         return (flags & kCaptureRuntimeFlagRecordingStartAudioOnly) != 0 ? RecordingStartIntent::AudioOnly
                                                                         : RecordingStartIntent::Video;
     }
@@ -384,7 +387,8 @@ struct alignas(8) CaptureState {
     void SetRecordingStartIntent(RecordingStartIntent intent) {
         constexpr uint32_t intentMask = kCaptureRuntimeFlagRecordingStartPending |
                                         kCaptureRuntimeFlagRecordingStartAudioOnly |
-                                        kCaptureRuntimeFlagRecordingStartReplay;
+                                        kCaptureRuntimeFlagRecordingStartReplay |
+                                        kCaptureRuntimeFlagRecordingStartStream;
         uint32_t intentFlags = 0;
         if (intent != RecordingStartIntent::Idle) {
             intentFlags |= kCaptureRuntimeFlagRecordingStartPending;
@@ -392,6 +396,8 @@ struct alignas(8) CaptureState {
                 intentFlags |= kCaptureRuntimeFlagRecordingStartAudioOnly;
             } else if (intent == RecordingStartIntent::ReplayBuffer) {
                 intentFlags |= kCaptureRuntimeFlagRecordingStartReplay;
+            } else if (intent == RecordingStartIntent::Streaming) {
+                intentFlags |= kCaptureRuntimeFlagRecordingStartStream;
             }
         }
 

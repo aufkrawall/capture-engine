@@ -29,6 +29,7 @@ inline constexpr int HOTKEY_ID_TOGGLE_OVERLAY = 4;
 inline constexpr int HOTKEY_ID_BENCHMARK = 5;
 inline constexpr int HOTKEY_ID_SAVE_REPLAY = 6;
 inline constexpr int HOTKEY_ID_TOGGLE_REPLAY = 7;
+inline constexpr int HOTKEY_ID_STREAM = 8;
 
 struct HotkeyBinding {
     int id = 0;    // HOTKEY_ID_* the controller acts on; 0 means unused
@@ -58,10 +59,10 @@ struct HotkeyMatchResult {
 // a hotkey's own key, and consuming one would break every other application.
 bool IsHotkeyModifierKey(int vkey);
 
-// Maximum bindings the controller publishes (record, screenshot, audio-only,
-// overlay toggle). Kept as a compile-time bound so the hook path needs no
-// allocation while it holds a lock.
+// Maximum bindings the controller publishes: one per HOTKEY_ID_*. Kept as a
+// compile-time bound so the hook path needs no allocation while it holds a lock.
 constexpr size_t kMaxHotkeyBindings = 8;
+static_assert(HOTKEY_ID_STREAM <= kMaxHotkeyBindings, "every hotkey needs a binding slot");
 
 // Which hotkeys the controller actually owns. RegisterHotKey is exclusive per
 // combination, so a registration that lost to another application has to stay
@@ -75,6 +76,7 @@ struct HotkeyOwnership {
     bool benchmark = false;
     bool saveReplay = false;
     bool toggleReplay = false;
+    bool stream = false;
 };
 
 // Fills the binding table from the configured hotkeys. A hotkey without a key,

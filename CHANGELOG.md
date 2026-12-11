@@ -6,6 +6,8 @@ Changes since [v0.1.7162](https://github.com/aufkrawall/capture-engine/releases/
 
 ### New
 
+- **Streaming has its own button, tray item and hotkey:** once streaming is set up under Recording > Streaming, "Start streaming" stands beside "Start recording" on Home and in the menu of the Record button. A new hotkey, `[Hotkeys] stream`, starts and stops a stream in a game; it is empty until you choose a key, so nobody goes live by accident. While a stream is live, the page and the tray say "Streaming" instead of "Recording", and neither the recording hotkey nor the stream hotkey can end the other one's session.
+- **API: a stream is its own recording mode:** `CE_MODE_STREAM` starts a live stream, `ce_status_info_t.streaming_available` says whether one can start, and `CE_HOTKEY_STREAM` reports its hotkey.
 - **Games: a switch for the "not recording" warning:** below your games stands whether a warning blinks while one of them is in front and nothing is being recorded - in a screen corner for every game, in the in-game overlay for the injected ones. It was always on for every game you added, and nothing on the page said so.
 - **Benchmarks: a run on its own, with everything its report holds:** click a run to see its computer, statistics, hardware sensors and a chart of any recorded value - frame rate, frame time, loads, clocks, temperatures, power, memory. "Open report" opens the original file in your browser.
 - **Library: screenshots in full size:** a click on a screenshot shows it over the whole window, with the arrow keys for the next one, its real pixels on another click and a link to open it in a tab of its own. "Open in your image viewer" hands it to your own program.
@@ -119,6 +121,10 @@ Changes since [v0.1.7162](https://github.com/aufkrawall/capture-engine/releases/
 - **Masked stream key, working Show config keys toggle, and folder Browse buttons:** secret-flagged settings such as `Streaming.stream_key` now render masked with a Show/Hide toggle, enabling **Show config keys** displays each row's `Section.key` chip live (with key tooltips always available), and every folder setting row (including the first-run wizard) now offers a **Browse** button backed by the desktop-user agent's folder picker.
 - **Non-blocking Web UI server worker threads:** slow and interactive routes (game folder picker, game discovery, media segmenting, thumbnails, library/benchmark reads, and overlay/camera previews) now run on a bounded pool of below-normal-priority worker threads instead of blocking the main HTTP/SSE poll loop, keeping live status updates and fast controls responsive even while a folder dialog or audio mix is open.
 - **Consistent "Capture Engine" naming:** updated user-visible product copy across the Web UI, settings descriptions, setup wizard, tray menu, and dialogs to spell the name consistently as "Capture Engine" (with a space).
+
+### Changed
+
+- **The recording hotkey always records to a file:** with `[Streaming] enabled=true`, every recording start used to go live instead, and the Record button still said "Start recording". `enabled` now only makes streaming available. If you stream with Ctrl+9 today, assign a key to `[Hotkeys] stream` or use "Start streaming".
 
 ### Fixed
 

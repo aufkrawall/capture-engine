@@ -84,12 +84,11 @@
     }
 
     // Annotates unavailable encoders on Video.encoder without hiding options, and names the codec an automatic choice
-    // ends up with on this machine. A live stream is H.264 whatever the GPU could do.
+    // ends up with on this machine. It names the recording's codec; a live stream is always H.264.
     function encoderLabel(id, baseLabel) {
         if (!loaded || typeof id !== 'string') return baseLabel;
         if (id === 'auto') {
-            const codec = ce.store && ce.store.value('Streaming.enabled') === 'true'
-                ? 'H.264' : ce.encoderRows.automaticCodec(inventory.encoders);
+            const codec = ce.encoderRows.automaticCodec(inventory.encoders);
             return codec === '' ? baseLabel : baseLabel + ' (' + codec + ')';
         }
         for (let i = 0; i < inventory.encoders.length; i += 1) {

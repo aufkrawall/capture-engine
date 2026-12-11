@@ -124,13 +124,14 @@ profile](#application-profiles), but read [Anti-cheat safety](#anti-cheat-safety
 
 | Default | Action |
 | --- | --- |
-| Ctrl+9 | Start or stop a recording (or a stream, when streaming is enabled). If this hotkey is cleared, F9 is used. |
+| Ctrl+9 | Start or stop a recording. If this hotkey is cleared, F9 is used. |
 | Ctrl+8 | Show or hide the in-game overlay |
 | Ctrl+0 | Take a screenshot |
 | Ctrl+Minus | Start or stop an audio-only recording |
 | Ctrl+7 | Start, stop, or clear an in-game benchmark |
 | Ctrl+5 | Save the last seconds of gameplay from the Replay Buffer |
 | Ctrl+6 | Start or stop Replay Buffer buffering |
+| not assigned | Start or stop a live stream (`stream`) |
 
 Change them under `[Hotkeys]`; combinations such as `Ctrl+Shift+F10` work.
 
@@ -347,8 +348,11 @@ key from the service's encoder setup page into `server` and `stream_key`. A comp
 publishing URL can instead go into `url`, which takes precedence. Prefer RTMPS whenever the service offers it. The
 stream key is stored in `config.ini` like a password, and logs always redact the publishing destination.
 
-The recording hotkey then starts and stops a stream instead of a local video file; no archival file is written in
-parallel, while the audio-only hotkey still writes a local MKA file. Streams use the configured hardware backend's
+"Start streaming" then appears on the Home page, in the menu beside the Record button and in the tray menu. To start
+and stop a stream from a game, assign a key to `[Hotkeys] stream`; it has none by default. Recordings are not
+affected: the recording hotkey always writes a file. A stream writes none, and only one of the two runs at a time.
+
+Streams use the configured hardware backend's
 H.264 encoder with CBR, a two-second keyframe interval, 8-bit BT.709 4:2:0, and low-latency settings, run at no more
 than 60 fps (`max_fps` can lower that), and mix all enabled audio sources into one 48 kHz stereo AAC track. For the
 lowest viewer latency, also select the service's low- or ultra-low-latency mode in its creator dashboard; that buffer

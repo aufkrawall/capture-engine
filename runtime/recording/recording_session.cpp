@@ -11,6 +11,11 @@ struct CommandGuard {
     explicit CommandGuard(bool& value) : flag(value), previous(value) { flag = true; }
     ~CommandGuard() { flag = previous; }
 };
+
+bool CapturesVideo(RecordingStartIntent intent) {
+    return intent == RecordingStartIntent::Video || intent == RecordingStartIntent::ReplayBuffer ||
+           intent == RecordingStartIntent::Streaming;
+}
 }  // namespace
 
 void RecordingSession::ClearIntent(const char* reason) {
@@ -46,14 +51,13 @@ void RecordingSession::EndByMedia(const char* reason) {
     effects_.ReleaseMedia();
 }
 
-CommandOutcome RecordingSession::Start(RecordingStartIntent intent, bool streaming, uint64_t now,
-                                       const char* reason) {
+CommandOutcome RecordingSession::Start(RecordingStartIntent intent, uint64_t now, const char* reason) {
     if (commandInFlight_ || state_.requested || intent == RecordingStartIntent::Idle)
         return CommandOutcome::Rejected;
     CommandGuard command(commandInFlight_);
     state_.requested = true;
     state_.observedLive = false;
-    state_.streaming = streaming && intent == RecordingStartIntent::Video;
+    state_.streaming = intent == RecordingStartIntent::Streaming;
     state_.pendingIntent = intent;
     state_.pendingSince = now;
     state_.requestedSince = now;
@@ -63,9 +67,9 @@ CommandOutcome RecordingSession::Start(RecordingStartIntent intent, bool streami
     effects_.Notice(RecordingNotice::Clear, state_, reason);
     const bool published = effects_.PublishIntent(intent, reason);
     effects_.Notice(RecordingNotice::Requested, state_, reason);
-    // The Replay Buffer shares the video capture path: the media needs the display-timing sensor exactly as a
-    // regular video recording does.
-    if (intent == RecordingStartIntent::Video || intent == RecordingStartIntent::ReplayBuffer)
+    // The Replay Buffer and a stream share the video capture path: the media needs the display-timing sensor exactly
+    // as a regular video recording does.
+    if (CapturesVideo(intent))
         effects_.EnsureSensor();
     if (!state_.requested || state_.request != request)
         return CommandOutcome::Rejected;
@@ -77,6 +81,13 @@ CommandOutcome RecordingSession::Start(RecordingStartIntent intent, bool streami
             Fail("audio-only media readiness failure", 0, false, false, false);
         else
             Fail("media readiness failure", 0, false, false, false);
+        return CommandOutcome::Rejected;
+    }
+    // Only the published intent tells the media that this start is a stream. Without it the helpers would take the
+    // start for a recording and write a file nobody asked for.
+    if (intent == RecordingStartIntent::Streaming && !published &&
+        !effects_.PublishIntent(intent, "stream shared-state retry")) {
+        Fail("stream intent not published", 0, false, false, false);
         return CommandOutcome::Rejected;
     }
     CommandOutcome outcome = CommandOutcome::Rejected;
@@ -140,9 +151,8 @@ CommandOutcome RecordingSession::StopChildEndpoints(const char* reason, uint32_t
     return outcome;
 }
 
-CommandOutcome RecordingSession::Toggle(RecordingStartIntent intent, bool streaming, uint64_t now,
-                                        const char* reason) {
-    return state_.requested ? Stop(reason, now) : Start(intent, streaming, now, reason);
+CommandOutcome RecordingSession::Toggle(RecordingStartIntent intent, uint64_t now, const char* reason) {
+    return state_.requested ? Stop(reason, now) : Start(intent, now, reason);
 }
 
 void RecordingSession::Observe(const RecordingObservation& observation) {
@@ -160,9 +170,9 @@ void RecordingSession::Observe(const RecordingObservation& observation) {
         state_.pendingIntent = RecordingStartIntent::Idle;
     }
     const ce::media_end::Notice ended = ce::media_end::Decode(observation.mediaEnded);
-    // The Replay Buffer captures video exactly as a regular recording does, so both need the inject endpoint.
-    const bool needsInject = state_.pendingIntent == RecordingStartIntent::Video ||
-                             state_.pendingIntent == RecordingStartIntent::ReplayBuffer;
+    // The Replay Buffer and a stream capture video exactly as a regular recording does, so all need the inject
+    // endpoint.
+    const bool needsInject = CapturesVideo(state_.pendingIntent);
     if (observation.failure != 0) {
         Fail("recording failure", observation.failure, false, true, true);
     } else if (ce::media_end::EndsRequest(ended, state_.requestedSince)) {

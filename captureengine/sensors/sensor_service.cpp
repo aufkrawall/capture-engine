@@ -382,9 +382,10 @@ int SensorProcessMain(const AppConfig& config) {
                 rendererPid = luidSourcePid;
             }
             const OverlayConfig overlayConfig = s.shm->ReadOverlayConfig();
-            const bool injectVideoTimingNeeded =
-                s.shm->runtimeState.IsInjectVideoCaptureRequested() ||
-                s.shm->runtimeState.GetRecordingStartIntent() == RecordingStartIntent::Video;
+            const RecordingStartIntent startIntent = s.shm->runtimeState.GetRecordingStartIntent();
+            const bool injectVideoTimingNeeded = s.shm->runtimeState.IsInjectVideoCaptureRequested() ||
+                                                 startIntent == RecordingStartIntent::Video ||
+                                                 startIntent == RecordingStartIntent::Streaming;
             if (!DisplayTimingSuppressedByCostProbe() &&
                 ShouldCollectDisplayTiming(
                     useScreenGrabTarget, overlayConfig.frameTimeSource,

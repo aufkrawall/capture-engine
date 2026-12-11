@@ -6,7 +6,6 @@
 
 #include <cstdio>
 
-#include "common/config/live_stream_config.h"
 #include "common/ipc/inject_control_channel.h"
 #include "common/ipc/process_ipc.h"
 #include "common/ipc/shared_defs.h"
@@ -15,18 +14,15 @@
 namespace ce::engine {
 using namespace ce::controller;
 
-RecordingOwner::RecordingOwner(ce::runtime::HostChildren& children, RecordingObserver& observer,
-                               const SettingsSource& settings, const Clock& clock)
-    : children_(children), observer_(observer), settings_(settings), clock_(clock), session_(*this) {}
+RecordingOwner::RecordingOwner(ce::runtime::HostChildren& children, RecordingObserver& observer, const Clock& clock)
+    : children_(children), observer_(observer), clock_(clock), session_(*this) {}
 
 CommandOutcome RecordingOwner::Start(RecordingStartIntent intent, const char* reason) {
-    return session_.Start(intent, ce::live_stream::IsLiveStreamTarget(settings_.Current().video.outputDir),
-                          clock_.nowMs(), reason);
+    return session_.Start(intent, clock_.nowMs(), reason);
 }
 
 CommandOutcome RecordingOwner::Toggle(RecordingStartIntent intent, const char* reason) {
-    return session_.Toggle(intent, ce::live_stream::IsLiveStreamTarget(settings_.Current().video.outputDir),
-                           clock_.nowMs(), reason);
+    return session_.Toggle(intent, clock_.nowMs(), reason);
 }
 
 bool RecordingOwner::Stop(const char* reason) {
@@ -203,6 +199,8 @@ void RecordingOwner::Notice(RecordingNotice notice, const RecordingSnapshot& sna
                 kind = "audio-only";
             else if (snapshot.pendingIntent == RecordingStartIntent::ReplayBuffer)
                 kind = "replay-buffer";
+            else if (snapshot.pendingIntent == RecordingStartIntent::Streaming)
+                kind = "stream";
             LogInfo("[Controller] Recording is live (%s, %llu ms after the start request; liveStamp=%s request=%llu)",
                     kind, static_cast<unsigned long long>(elapsedMs), exact ? "media" : "unavailable",
                     static_cast<unsigned long long>(snapshot.request));

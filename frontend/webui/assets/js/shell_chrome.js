@@ -10,7 +10,8 @@
 //
 // The Record button sends the same commands the Home page sends (recording/start with mode video, recording/stop),
 // and names the hotkey the settings hold for it, so the page teaches the in-game key while it offers the click. The
-// other actions - screenshot, replay buffer, audio only, benchmark, overlay - are the menu beside it (js/record_menu.js).
+// other actions - streaming, screenshot, replay buffer, audio only, benchmark, overlay - are the menu beside it
+// (js/record_menu.js).
 // js/boot.js mounts this once the shell exists; it owns no page state and survives every page change.
 
 (function (ce) {
@@ -26,7 +27,8 @@
     const MODE_DETAIL = Object.freeze({
         video: 'REC',
         replay_buffer: 'Replay buffer',
-        audio: 'Audio only'
+        audio: 'Audio only',
+        stream: 'Streaming'
     });
 
     const MODIFIER_NAMES = Object.freeze({
@@ -137,7 +139,8 @@
         const chord = live ? null : keys(hotkey(START_STOP_KEY));
         if (chord) els.record.appendChild(chord);
         const hint = hotkeyText(START_STOP_KEY);
-        const label = live ? 'Stop recording' : 'Start recording' + (hint ? ' (in game: ' + hint + ')' : '');
+        const stop = recording.mode === 'stream' ? 'Stop streaming' : 'Stop recording';
+        const label = live ? stop : 'Start recording' + (hint ? ' (in game: ' + hint + ')' : '');
         els.record.setAttribute('title', label);
         els.record.setAttribute('aria-label', label);
         els.record.disabled = busy || !status || connection !== 'live' || finalizing > 0 ||

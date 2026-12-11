@@ -38,6 +38,7 @@ enum class Mode : int32_t {
     Video = CE_MODE_VIDEO,
     AudioOnly = CE_MODE_AUDIO_ONLY,
     ReplayBuffer = CE_MODE_REPLAY_BUFFER,
+    Stream = CE_MODE_STREAM,
 };
 enum class LogLevel : int32_t { Error = CE_LOG_ERROR, Warning = CE_LOG_WARN, Info = CE_LOG_INFO, Debug = CE_LOG_DEBUG };
 

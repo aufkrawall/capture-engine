@@ -443,6 +443,10 @@ public:
             live_since_ms_ = WebUiNowMs();
         return CommandResult{CommandOutcome::Accepted, ++request_, "", 0, ""};
     }
+    void SetStreamingAvailable(bool on) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        status_.streaming_available = on;
+    }
     void SetTelemetry(bool on) {
         std::lock_guard<std::mutex> lock(mutex_);
         telemetry_ = on;
@@ -641,10 +645,14 @@ TEST(WebUiFixtureServer, Serve) {
                 mode = RecordingMode::ReplayBuffer;
             else if (second == "audio")
                 mode = RecordingMode::Audio;
+            else if (second == "stream")
+                mode = RecordingMode::Stream;
             if (first == "live")
                 runtime.SetRecording(RecordingState::Live, mode);
             else
                 runtime.SetRecording(RecordingState::Idle, RecordingMode::None);
+        } else if (command == "streaming") {
+            runtime.SetStreamingAvailable(first == "on");
         } else if (command == "telemetry") {
             runtime.SetTelemetry(first == "on");
         } else if (command == "hotkey") {

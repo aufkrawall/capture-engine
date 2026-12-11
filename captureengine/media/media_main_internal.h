@@ -462,6 +462,7 @@ private:
     bool currentTargetPrefersInject = false;
     WgcRetargetRequest pendingWgcRetarget;
     uint32_t lastSourcePid = 0;
+    bool streamOutput = false;  // `config` describes the live stream, not the recording (selectSessionOutput)
     uint32_t activeConfigSourcePid = 0;
     std::string activeConfigProcessName;
     std::string activeConfigProcessPath;
@@ -488,6 +489,9 @@ private:
     void clearCurrentWgcTarget();
     void discardCurrentWgcTarget(const char* reason);
     void queueWgcRetarget(HWND targetWindow, HMONITOR targetMonitor, bool preferMonitor, const char* reason);
+    // What the session about to start produces. The settings are resolved again only when it changes from a file to a
+    // stream or back; a later config or profile refresh keeps the choice.
+    void selectSessionOutput(bool stream);
     std::string refreshActiveConfig(bool forceReload, HWND targetWindow = NULL, uint32_t confirmedPid = 0,
                                    const std::string& confirmedProcessName = std::string{},
                                    const std::string& confirmedProcessPath = std::string{},

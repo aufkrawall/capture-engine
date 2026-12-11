@@ -1,6 +1,16 @@
 #include "media_main_internal.h"
 #include "profile_window_policy.h"
 
+#include "common/config/live_stream_config.h"
+
+void MediaProcessSession::selectSessionOutput(bool stream) {
+    if (stream == streamOutput)
+        return;
+    streamOutput = stream;
+    LogInfo("[Media] Session output changed to %s", stream ? "live stream" : "recording");
+    refreshActiveConfig(true);
+}
+
 std::string MediaProcessSession::refreshActiveConfig(bool forceReload, HWND targetWindow, uint32_t confirmedPid,
                                                      const std::string& confirmedProcessName,
                                                      const std::string& confirmedProcessPath,
@@ -63,6 +73,12 @@ std::string MediaProcessSession::refreshActiveConfig(bool forceReload, HWND targ
     if (selectedWindowTarget) {
         ce::profile_window::ApplyRecordingOutputProfile(
             resolvedConfig, *selectedWindowTarget, ProcessTargetIdentity{processName, processPath});
+    }
+    // After every profile choice: the stream takes its destination and limits from the profile that applies here.
+    if (streamOutput) {
+        std::string error;
+        if (!ce::live_stream::SelectStreamOutput(resolvedConfig, &error))
+            LogError("[LiveStream] No stream can start from the active settings: %s", error.c_str());
     }
     // Normalize runtime-only sync state before comparing with the active config. Otherwise a
     // config.ini reload with no real media changes would compare file defaults (usually 0 ms)

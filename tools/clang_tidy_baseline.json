@@ -49,7 +49,7 @@
   "total": 155,
   "clang_tidy_version": "22.1.8",
   "scope": {
-    "entries": 1806,
+    "entries": 1809,
     "translation_units": [
       "captureengine/app/gpu_load_sampler.cpp",
       "captureengine/app/host_metrics.cpp",
@@ -945,6 +945,7 @@
       "runtime/core/engine.cpp",
       "runtime/core/engine_capture.cpp",
       "runtime/core/engine_lifecycle.cpp",
+      "runtime/core/engine_recording.cpp",
       "runtime/core/engine_recovery.cpp",
       "runtime/core/engine_setup.cpp",
       "runtime/core/engine_telemetry.cpp",
@@ -1716,6 +1717,7 @@
       "tests/test_startup_stall_hazards.cpp",
       "tests/test_status_overlay_sync.cpp",
       "tests/test_steam_null_callback_recovery.cpp",
+      "tests/test_stream_runtime.cpp",
       "tests/test_streamline_api_generation.cpp",
       "tests/test_streamline_bridge_activation.cpp",
       "tests/test_streamline_bridge_debug_layer.cpp",
@@ -1763,6 +1765,7 @@
       "tests/test_translated_swapchain_owner.cpp",
       "tests/test_tray_icon_state.cpp",
       "tests/test_tray_menu_theme.cpp",
+      "tests/test_tray_recording_items.cpp",
       "tests/test_tray_source.cpp",
       "tests/test_ue5_console_layout.cpp",
       "tests/test_ue5_console_registry.cpp",

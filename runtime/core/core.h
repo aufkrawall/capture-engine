@@ -104,6 +104,7 @@ struct StatusSnapshot {
     uint32_t finalizingCount = 0;
     uint64_t settingsRevision = 0;
     RecordingReadings recording;
+    bool streamingAvailable = false;  // CE_MODE_STREAM can start from the current settings
     uint64_t publication = 0;  // increases with every publication
 };
 

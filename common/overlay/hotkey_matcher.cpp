@@ -60,6 +60,7 @@ size_t BuildHotkeyBindings(const AppConfig& config, const HotkeyOwnership& owner
                   ownership.saveReplay);
     AppendBinding(bindings, count, capacity, HOTKEY_ID_TOGGLE_REPLAY, config.hotkeyToggleReplay,
                   ownership.toggleReplay);
+    AppendBinding(bindings, count, capacity, HOTKEY_ID_STREAM, config.hotkeyStream, ownership.stream);
     return count;
 }
 
