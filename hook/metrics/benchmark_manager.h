@@ -118,6 +118,27 @@ struct BenchmarkResults {
     std::vector<BenchmarkFrameRecord> records;
 };
 
+// The hotkey's press counter as one game process reads it. The counter lives in shared memory and outlives the game, so
+// the value a process finds there counts presses that were meant for an earlier one: it is where this process starts
+// counting, never a press. A counter that went back is a new Capture Engine session's, and is adopted the same way.
+class BenchmarkTogglePresses {
+public:
+    // True while Observe() has something to learn from `sequence`, so an idle frame costs one comparison.
+    bool Unread(uint64_t sequence) const { return !m_known || sequence != m_last; }
+
+    // Takes the counter's current value and answers whether the hotkey was pressed since the last one.
+    bool Observe(uint64_t sequence) {
+        const bool pressed = m_known && sequence > m_last;
+        m_known = true;
+        m_last = sequence;
+        return pressed;
+    }
+
+private:
+    uint64_t m_last = 0;
+    bool m_known = false;
+};
+
 class BenchmarkManager {
 public:
     static BenchmarkManager& Get();
@@ -146,6 +167,7 @@ public:
     const BenchmarkResults& GetResults() const;
     BenchmarkStats GetRunningStats(bool displayCadence = false) const;
 
+    // Frames without a measured time (not a number, or not above zero) belong to no statistic.
     static BenchmarkStats CalculateStats(const std::vector<float>& frameTimesMs);
     static void ComputeSensorSummary(const std::vector<BenchmarkFrameRecord>& records,
                                      BenchmarkSensorSummary& summary,
@@ -165,7 +187,7 @@ private:
     BenchmarkConfig m_config;
     std::string m_profileName;
     std::string m_executableName;
-    uint64_t m_lastObservedToggleSeq = 0;
+    BenchmarkTogglePresses m_togglePresses;
 
     int64_t m_delayStartQpcUs = 0;
     int64_t m_recordingStartQpcUs = 0;

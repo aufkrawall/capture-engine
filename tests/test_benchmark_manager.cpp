@@ -1,7 +1,9 @@
 #include <gtest/gtest.h>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -16,6 +18,9 @@ TEST(BenchmarkManagerTest, IdleFramesNeedNoSensorSnapshotButToggleAndDelayDo) {
     config.startDelaySeconds = 5;
     manager.Init(config, "TestGame");
     ASSERT_EQ(manager.GetState(), BenchmarkState::Idle);
+    auto shared = std::make_unique<SharedMemoryLayout>();
+    shared->benchmark.startDelaySeconds = config.startDelaySeconds;
+    manager.OnFrame(0, 10.0f, 10.0f, SystemMetrics{}, shared.get());  // the process learns where the counter stands
     EXPECT_FALSE(manager.NeedsFrame(0));
     EXPECT_TRUE(manager.NeedsFrame(1));
     manager.Toggle();
@@ -24,6 +29,34 @@ TEST(BenchmarkManagerTest, IdleFramesNeedNoSensorSnapshotButToggleAndDelayDo) {
     manager.Toggle();
     EXPECT_EQ(manager.GetState(), BenchmarkState::Idle);
     EXPECT_FALSE(manager.NeedsFrame(0));
+}
+
+TEST(BenchmarkTogglePressesTest, PressesOfAnEarlierGameStartNothing) {
+    // The counter is the session's, not the game's: a game started after three benchmarks finds 6 there, and a run that
+    // began with its first frame would measure its loading screen.
+    BenchmarkTogglePresses presses;
+    EXPECT_TRUE(presses.Unread(6)) << "the first frame has to look, or the first real press would be taken for this";
+    EXPECT_FALSE(presses.Observe(6));
+    EXPECT_FALSE(presses.Unread(6));
+    EXPECT_TRUE(presses.Unread(7));
+    EXPECT_TRUE(presses.Observe(7)) << "the first press after that is one";
+    EXPECT_FALSE(presses.Observe(7));
+}
+
+TEST(BenchmarkTogglePressesTest, ANewSessionsCounterStartsNothing) {
+    BenchmarkTogglePresses presses;
+    EXPECT_FALSE(presses.Observe(4));
+    EXPECT_FALSE(presses.Observe(0)) << "Capture Engine restarted under a running game";
+    EXPECT_TRUE(presses.Observe(1));
+}
+
+TEST(BenchmarkStatsTest, FramesWithoutAMeasuredTimeCountForNothing) {
+    const float unmeasured = std::numeric_limits<float>::quiet_NaN();
+    const BenchmarkStats stats = BenchmarkManager::CalculateStats({unmeasured, 0.0f, 10.0f, 20.0f});
+    EXPECT_NEAR(stats.maxFps, 100.0f, 0.1f);
+    EXPECT_NEAR(stats.minFps, 50.0f, 0.1f);
+    EXPECT_NEAR(stats.avgFrameTimeMs, 15.0f, 0.01f);
+    EXPECT_FLOAT_EQ(BenchmarkManager::CalculateStats({unmeasured}).maxFps, 0.0f);
 }
 
 TEST(BenchmarkStatsTest, EmptyVectorReturnsZeroes) {
@@ -362,7 +395,8 @@ TEST(BenchmarkHtmlReportTest, NonFiniteStatsAreWrittenAsNull) {
     EXPECT_NE(content.find("fmt(DATA.cpu[idx],"), std::string::npos);
     EXPECT_NE(content.find("fmt(fpsVal,"), std::string::npos);
     // And a frame with no value is a gap in the curve, never a point at zero frames per second.
-    EXPECT_NE(content.find("if (!isFinite(fps[i])) continue;"), std::string::npos);
+    // isFinite(null) is true in JavaScript, so the test for a gap has to be one for the type.
+    EXPECT_NE(content.find("if (typeof fps[i] !== 'number') continue;"), std::string::npos);
     EXPECT_NE(content.find("points.push({ x, y, frame: i })"), std::string::npos)
         << "the crosshair follows the frame it names, not the index of a point with gaps";
 }
@@ -423,6 +457,7 @@ TEST(BenchmarkManagerTest, RunningStatsComputedDuringRecording) {
     EXPECT_EQ(mgr.GetState(), BenchmarkState::Recording);
 
     SystemMetrics metrics = {};
+    mgr.OnFrame(0, 0.0f, 0.0f, metrics, nullptr);  // a frame nobody could time
     for (int i = 0; i < 20; ++i) {
         mgr.OnFrame(i * 16666, 16.666f, 16.666f, metrics, nullptr);
     }
@@ -435,6 +470,10 @@ TEST(BenchmarkManagerTest, RunningStatsComputedDuringRecording) {
 
     BenchmarkStats finalStats = mgr.GetRunningStats(false);
     EXPECT_NEAR(finalStats.avgFps, 60.0f, 1.0f);
+    EXPECT_NEAR(finalStats.maxFps, 60.0f, 1.0f);
+    ASSERT_EQ(mgr.GetResults().records.size(), 21u);
+    EXPECT_TRUE(std::isnan(mgr.GetResults().records[0].presentationFps)) << "a gap, not a million frames per second";
+    EXPECT_TRUE(std::isnan(mgr.GetResults().records[0].displayFrameTimeMs));
 
     mgr.Toggle();
     EXPECT_EQ(mgr.GetState(), BenchmarkState::Idle);

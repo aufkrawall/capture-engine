@@ -548,7 +548,7 @@ function renderChart() {
   const points = [];
   for (let i = 0; i < len; i++) {
     const t = DATA.times[i];
-    if (!isFinite(fps[i])) continue;  // a frame the writer could not measure is a gap, never a 0-fps point
+    if (typeof fps[i] !== 'number') continue;  // a frame the writer could not measure is a gap, never a 0-fps point
     const x = padLeft + (plotW * (t / totalTime));
     const y = padTop + plotH - (plotH * (Math.min(fps[i], maxFpsVal) / maxFpsVal));
     points.push({ x, y, frame: i });

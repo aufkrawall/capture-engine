@@ -6,6 +6,7 @@
 #include <cmath>
 #include <ctime>
 #include <iomanip>
+#include <limits>
 #include <sstream>
 
 #include "benchmark_html_report.h"
@@ -231,7 +232,7 @@ bool BenchmarkManager::IsActiveOrShowingResults() const {
 
 bool BenchmarkManager::NeedsFrame(uint64_t toggleSequence) const {
     std::lock_guard<std::mutex> lock(m_mutex);
-    return m_state != BenchmarkState::Idle || toggleSequence != m_lastObservedToggleSeq;
+    return m_state != BenchmarkState::Idle || m_togglePresses.Unread(toggleSequence);
 }
 
 float BenchmarkManager::GetDelayRemainingSeconds() const {
@@ -285,9 +286,7 @@ void BenchmarkManager::OnFrame(int64_t currentQpcUs, float presentationFrameTime
 
     // Synchronize toggle trigger from shared memory
     if (sharedMem) {
-        const uint64_t seq = sharedMem->benchmark.toggleSeq.load(std::memory_order_acquire);
-        if (seq != m_lastObservedToggleSeq) {
-            m_lastObservedToggleSeq = seq;
+        if (m_togglePresses.Observe(sharedMem->benchmark.toggleSeq.load(std::memory_order_acquire))) {
             // Execute toggle state transition
             switch (m_state) {
                 case BenchmarkState::Idle:
@@ -339,7 +338,10 @@ void BenchmarkManager::OnFrame(int64_t currentQpcUs, float presentationFrameTime
     // Benchmark frame recording
     BenchmarkFrameRecord record = {};
     record.timeSeconds = static_cast<float>(static_cast<double>(currentQpcUs - m_recordingStartQpcUs) / 1'000'000.0);
-    record.presentationFrameTimeMs = presentationFrameTimeMs > 0.0f ? presentationFrameTimeMs : 0.001f;
+    // A frame nobody could time yet - a game's first one has no frame before it - is not a very fast frame: it stays in
+    // the run as a gap.
+    record.presentationFrameTimeMs =
+        presentationFrameTimeMs > 0.0f ? presentationFrameTimeMs : std::numeric_limits<float>::quiet_NaN();
     record.displayFrameTimeMs = displayFrameTimeMs > 0.0f ? displayFrameTimeMs : record.presentationFrameTimeMs;
     record.presentationFps = 1000.0f / record.presentationFrameTimeMs;
     record.displayFps = 1000.0f / record.displayFrameTimeMs;
@@ -429,31 +431,28 @@ void BenchmarkManager::OnFrame(int64_t currentQpcUs, float presentationFrameTime
 
 BenchmarkStats BenchmarkManager::CalculateStats(const std::vector<float>& frameTimesMs) {
     BenchmarkStats stats = {};
-    if (frameTimesMs.empty())
-        return stats;
-
+    // Worst (longest) frame times first: what the percentiles below read, and the extremes at its ends.
+    std::vector<float> sortedTimes;
+    sortedTimes.reserve(frameTimesMs.size());
     double sumMs = 0.0;
-    float minMs = frameTimesMs[0];
-    float maxMs = frameTimesMs[0];
-
-    for (float ft : frameTimesMs) {
+    for (const float ft : frameTimesMs) {
+        if (!std::isfinite(ft) || ft <= 0.0f)
+            continue;
+        sortedTimes.push_back(ft);
         sumMs += ft;
-        if (ft < minMs)
-            minMs = ft;
-        if (ft > maxMs)
-            maxMs = ft;
     }
+    if (sortedTimes.empty())
+        return stats;
+    std::sort(sortedTimes.begin(), sortedTimes.end(), std::greater<float>());
+    const float maxMs = sortedTimes.front();
+    const float minMs = sortedTimes.back();
 
-    const size_t n = frameTimesMs.size();
+    const size_t n = sortedTimes.size();
     const double nDbl = static_cast<double>(n);
     stats.avgFrameTimeMs = static_cast<float>(sumMs / nDbl);
     stats.avgFps = sumMs > 0.0 ? static_cast<float>((1000.0 * nDbl) / sumMs) : 0.0f;
     stats.maxFps = minMs > 0.001f ? (1000.0f / minMs) : 0.0f;
     stats.minFps = maxMs > 0.001f ? (1000.0f / maxMs) : 0.0f;
-
-    // Percentile calculations (descending sort: worst/longest frame times first)
-    std::vector<float> sortedTimes = frameTimesMs;
-    std::sort(sortedTimes.begin(), sortedTimes.end(), std::greater<float>());
 
     // 1% Low FPS
     const size_t count1Pct = std::max<size_t>(1, static_cast<size_t>(std::round(nDbl * 0.01)));

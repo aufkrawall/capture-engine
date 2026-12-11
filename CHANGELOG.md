@@ -36,9 +36,8 @@ Changes since [v0.1.7162](https://github.com/aufkrawall/capture-engine/releases/
   states that track instead of offering a switch that would change nothing. The audio the file already holds is copied
   as it stands when the browser plays it or this build cannot convert it, and converted like any other track when it is
   ALAC or PCM. Neighbouring pieces' sound overlaps by a tenth of a second on one shared AAC frame grid, so a piece
-  boundary never plays the encoder's fade-in or a gap, and each piece's sound starts at or before its first picture -
-  the encoder warms up on the fifth of a second before it - so the start of a recording and a seek play sound from the
-  first frame. Every piece keeps the recording's own times and ends where the next begins, so
+  boundary never plays the encoder's fade-in or a gap, and each piece's sound starts with its picture - the encoder warms
+  up on the fifth of a second before it. Every piece keeps the recording's own times and ends where the next begins, so
   the pieces play as one recording, and the player opens its buffer for the codecs the recording really holds - an
   H.264, HEVC or AV1 picture with AAC, Opus or FLAC sound. An elevated tray reads a piece back only after proving it is a
   file inside your own segment cache, so a link planted there cannot make it read anything else. A folder you change in
@@ -123,6 +122,7 @@ Changes since [v0.1.7162](https://github.com/aufkrawall/capture-engine/releases/
 
 ### Fixed
 
+- **A game no longer starts a benchmark by itself:** after a benchmark in one game, the next game you started began one with its first frame - its loading screen - and your hotkey then stopped that run instead of starting yours. Only presses made while the game runs count now.
 - **Library: 4K recordings with a high bitrate play:** pieces of a video are cut by their size and wait until the browser has room, so a 4K recording at 120 fps in 10-bit AV1 plays and seeks in the page. A video the browser cannot play shows its picture, the reason and a button for your own player instead of an empty one.
 - **Settings: reset only where something changed:** most settings offered a reset although they were at their default.
 - **Home: the time left for video no longer jumps:** it follows the average of the recording instead of its last second.
