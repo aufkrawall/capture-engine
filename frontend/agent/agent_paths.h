@@ -93,7 +93,8 @@ enum class AgentPathRefusal {
     None = 0,
     Empty,               // the wire carried no path at all
     NotAbsolute,         // not "X:\..." - a drive-relative or relative path names no fixed object
-    Unc,                 // \\server\share: a network location, which is no drive path at all
+    Unc,                 // \\server\share named as a program to start (ResolveLaunchTarget)
+    NoShare,             // \\server without a shared folder behind it
     DevicePrefix,        // \\?\ or \\.\ written out on the wire
     ParentSegment,       // a ".." component: the request climbs out of its folder
     CurrentSegment,      // a "." component
@@ -156,7 +157,9 @@ public:
     // found") is the one exception that is kept, as a deferred root: the runtime creates the recordings folder at the
     // first recording and the benchmarks folder at the first report, long after this agent started, and a deferred
     // root is resolved through its own handle - by exactly the rules of this call - the first time an admission needs
-    // it, so it admits nothing until a real folder stands at that spelling. `deferred` says whether that happened.
+    // it, so it admits nothing until a real folder stands at that spelling. A folder on the network, written as a share
+    // or through a mapped drive, is always deferred and never opened here: `refusal` is then None, because nothing is
+    // wrong with it. `deferred` says whether the folder was kept that way.
     bool Add(std::wstring_view folder, AgentPathRefusal& refusal, bool* deferred = nullptr);
     // Admits one existing, non-reparse file for reading only - the settings file, whose folder is deliberately not a
     // root (it may be the install folder, where a rename or a recycle has no business). A file admitted here is
@@ -170,6 +173,10 @@ public:
     // True when `canonical` is a root itself or lies below one, ignoring case on a separator boundary. A path under no
     // resolved root first gives each deferred root its chance to resolve.
     bool Contains(const std::wstring_view canonical) const;
+    // True when a "\\server\share" text may be opened at all, which is decided before the open: it names something in a
+    // configured folder, spelled as the settings spell the share or as the server answered. What the open then finds is
+    // still checked with Contains.
+    bool MayContainNetworkPath(const std::wstring_view normalized) const;
     // True when `canonical` is exactly one of the files AddFile admitted, ignoring case.
     bool ContainsFile(const std::wstring_view canonical) const;
 
@@ -181,8 +188,8 @@ private:
     std::shared_ptr<State> state_;
 };
 
-// The rules that need no file system, applied to one wire path: it must be drive-absolute, must not be UNC or a
-// device path, must not contain a "." or ".." component, and no component may be a name Windows would rewrite.
+// The rules that need no file system, applied to one wire path: it must be drive-absolute or start with a server and a
+// share, must not be a device path, must not contain a "." or ".." component, and no component may be a name Windows would rewrite.
 // Exposed so the table of refused spellings is pinned by name rather than inferred from a failed open. A caller that
 // needs the text these rules ran on - the rename destination, which splits it - gets it from the same normalization
 // instead of repeating it, so the rule and the step after it cannot disagree about where a separator is.
@@ -219,8 +226,13 @@ AgentPathAnswer AdmitNewPath(const AgentRoots& roots, std::string_view wire);
 // The folder a picker returned, as the dialog reported it. It is deliberately not root-confined: the roots come from
 // the settings and the picker exists to change those settings, so requiring its answer to be an existing root would
 // make the op useless. The answer is still canonicalized and still refuses a link, because the page must never be
-// handed a spelling that means something else later.
+// handed a spelling that means something else later. A folder on a mapped drive is the one answer that keeps the
+// spelling the person chose instead of the share the kernel names.
 AgentPathAnswer ResolvePickedFolder(std::wstring_view path);
+
+// The folder `path` names, or the closest one above it that exists, resolved the way a picked folder is. It decides where
+// a folder dialog opens, so a path that names nothing usable is an answer the caller goes on without.
+AgentPathAnswer NearestExistingFolder(std::wstring_view path);
 
 // The program a launch names (slice 1C item 5). Admitted by its shape, never against the roots: a launch starts the
 // program the person configured - a profile's `launch=` line or its executable - and not a file the page invents, so

@@ -325,7 +325,7 @@ TEST_F(AgentLaunchTest, APathTheRulesRefuseNeverReachesTheStart) {
         const char* sentence;
     };
     const std::vector<Row> rows = {
-        {"game.exe", "not an absolute drive path"},
+        {"game.exe", "not a full path"},
         {"\\\\server\\share\\game.exe", "network location"},
         {"\\\\?\\C:\\Games\\game.exe", "device path"},
         {Wire(base_ / "folder") + "\\..\\game.exe", "climbs out of its folder"},

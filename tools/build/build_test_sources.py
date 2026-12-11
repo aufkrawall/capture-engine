@@ -82,6 +82,7 @@ FRONTEND_TEST_SOURCES = (
     "frontend/agent/agent_windows.cpp",
     "frontend/agent/agent_discovery_ops.cpp",
     "frontend/agent/agent_file_ops.cpp",
+    "frontend/agent/agent_folder_dialog.cpp",
     # The launch body: the process creation is injected, so unit_tests.exe links it and never starts a program.
     "frontend/agent/agent_launch.cpp",
     # The media segmenter (plan slice 2 item 2): a time range of one recording, re-muxed into the fragmented MP4 the

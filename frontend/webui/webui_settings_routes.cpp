@@ -703,8 +703,7 @@ void WebUiSettingsRoutes::HandlePickFolder(const HttpRequest& request, HttpRespo
     }
     agent::AgentFrame pick = agent::MakeAgentRequest(agent::AgentOp::PickFolder, 0);
     pick.fields.push_back(0);
-    if (!start.empty())
-        pick.strings.push_back(start);
+    pick.strings.push_back(start);  // empty is the dialog's own starting place
     agent::AgentFrame reply;
     if (agent::AgentLink* link = runtime_.Agent()) {
         reply = link->Call(pick);

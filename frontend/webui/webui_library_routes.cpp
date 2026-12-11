@@ -8,6 +8,7 @@
 #include <windows.h>
 
 #include <cstddef>
+#include <algorithm>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -136,12 +137,14 @@ struct Item {
 // One page of the agent's folder listing, read and validated: the entries, whether the folder is on the network, and
 // where the next page starts.
 bool AskPage(agent::AgentLink& link, uint32_t request_id, const std::string& folder, int64_t cursor,
-             std::vector<agent::AgentListEntry>& entries, bool& network, bool& more, int64_t& next, HttpResponse& out) {
+             std::vector<agent::AgentListEntry>& entries, bool& network, bool& more, int64_t& next, bool& refused,
+             HttpResponse& out) {
     agent::AgentFrame request = agent::MakeAgentRequest(agent::AgentOp::ListFolder, request_id);
     request.fields.push_back(cursor);
     request.fields.push_back(kFolderPageEntries);
     request.strings.push_back(folder);
     const agent::AgentFrame reply = link.Call(request);
+    refused = reply.status == agent::AgentStatus::Refused;
     // A folder the settings name but the agent refuses is the page's sentence to show: the agent's refusal names the
     // rule (usually a folder the settings changed after the session started, since the roots travel on its launch
     // line).
@@ -179,6 +182,9 @@ bool AskPage(agent::AgentLink& link, uint32_t request_id, const std::string& fol
     next = page_next;
     return true;
 }
+
+// The moment an item stands for, which is also how the page dates it: its capture time, else its last write.
+int64_t MomentOf(const Item& item) { return item.has_capture ? item.captured : item.modified; }
 
 // One capture's two variants, joined: `screenshot_encoding.cpp` publishes the HDR AVIF and the SDR PNG under one shared
 // name seed, so the pair differs only by its extension. The SDR PNG carries the pair, because it is the one every
@@ -371,6 +377,10 @@ void WebUiLibraryRoutes::HandleList(HttpResponse& out) {
     std::vector<Item> items;
     std::vector<Item> pictures;
     bool truncated = false;
+    // A folder that cannot be read - a server that is off, most often - leaves the files of the others on the page, and
+    // its sentence goes with them. Only when no folder answered is the refusal the whole answer.
+    size_t unread = 0;
+    std::string problem;
     for (const FolderPlan& plan : plans) {
         const std::string leaf = LeafOf(plan.folder);
         int64_t cursor = 0;
@@ -379,8 +389,18 @@ void WebUiLibraryRoutes::HandleList(HttpResponse& out) {
         for (int page = 0; page < kMaxFolderPages; ++page) {
             std::vector<agent::AgentListEntry> entries;
             int64_t next = 0;
-            if (!AskPage(*link, NextRequestId(), plan.folder, cursor, entries, network, more, next, out))
-                return;
+            bool refused = false;
+            HttpResponse failure;
+            if (!AskPage(*link, NextRequestId(), plan.folder, cursor, entries, network, more, next, refused, failure)) {
+                ++unread;
+                if (!refused || unread == plans.size()) {
+                    out = std::move(failure);
+                    return;
+                }
+                problem = "The folder \"" + leaf + "\" could not be read, so its files are missing here.";
+                more = false;
+                break;
+            }
             for (const agent::AgentListEntry& entry : entries) {
                 // A folder entry, a name longer than the wire can carry or a name this build cannot hand back are all
                 // left out: the page lists media, and a name it cannot word is one a mutation could not name either.
@@ -438,6 +458,8 @@ void WebUiLibraryRoutes::HandleList(HttpResponse& out) {
         if (!picture.consumed)
             items.push_back(std::move(picture));
     }
+    std::stable_sort(items.begin(), items.end(),
+                     [](const Item& left, const Item& right) { return MomentOf(left) > MomentOf(right); });
     if (items.size() > kMaxItems) {
         items.resize(kMaxItems);
         truncated = true;
@@ -449,6 +471,10 @@ void WebUiLibraryRoutes::HandleList(HttpResponse& out) {
     writer.Bool(true);
     writer.Key("truncated");
     writer.Bool(truncated);
+    if (!problem.empty()) {
+        writer.Key("problem");
+        writer.String(problem);
+    }
     writer.Key("items");
     writer.BeginArray();
     for (const Item& item : items)

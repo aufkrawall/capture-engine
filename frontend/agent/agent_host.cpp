@@ -15,6 +15,7 @@ using ::ce::frontend::webui::ToHex;
 
 constexpr size_t kReadChunkBytes = 16 * 1024;
 constexpr size_t kPipeSuffixBytes = 16;
+constexpr size_t kMaxLoggedSentenceBytes = 160;
 
 std::string Win32Text(DWORD code) {
     return "Win32 " + std::to_string(code);
@@ -584,9 +585,13 @@ AgentFrame AgentHost::Call(const AgentFrame& request) {
     }
     if (!AgentStatusIsOk(static_cast<uint16_t>(reply.status))) {
         const std::string key = op_name + "/" + AgentStatusName(reply.status);
-        const auto gate = failure_gate_.Observe(key, key, now);
+        // The agent's sentence is the only record of why: its own log goes to a debugger, not to the session's files.
+        std::string line = key;
+        if (!reply.strings.empty())
+            line += ": " + reply.strings.front().substr(0, kMaxLoggedSentenceBytes);
+        const auto gate = failure_gate_.Observe(key, line, now);
         if (gate)
-            Log(1, key + ::ce::frontend::SuppressedNote(gate.suppressed));
+            Log(1, line + ::ce::frontend::SuppressedNote(gate.suppressed));
     }
     return reply;
 }

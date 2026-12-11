@@ -10,6 +10,7 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <chrono>
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -249,7 +250,7 @@ TEST_F(AgentFileOpsTest, OpenForReadRefusesWhatTheConfinementRefuses) {
         ops->OpenForRead(Request(AgentOp::OpenForRead, {0}, {Wire(out_ / ".." / "outside" / "secret.txt")})),
         "climbs out of its folder");
     ExpectRefused(ops->OpenForRead(Request(AgentOp::OpenForRead, {0}, {"\\\\localhost\\share\\x.txt"})),
-                  "network location");
+                  "not inside");
     ExpectRefused(ops->OpenForRead(Request(AgentOp::OpenForRead, {0}, {Wire(out_ / "note.txt.")})),
                   "ending in a dot");
     ExpectRefused(ops->OpenForRead(Request(AgentOp::OpenForRead, {0}, {Wire(out_ / "sub")})), "is a folder");
@@ -266,6 +267,17 @@ TEST_F(AgentFileOpsTest, OpenForReadRefusesAnOpenFlagItDoesNotPerform) {
 
 // One list_folder record, read the way every route reads it, with the write time the listing must now carry: a file
 // or a folder this test just made was written after 1970, so 0 here means the time was dropped.
+// Files of one age, so a listing orders them by name.
+void WriteFilesOfOneAge(const std::filesystem::path& folder, std::initializer_list<const char*> names) {
+    const auto age = std::filesystem::file_time_type::clock::now() - std::chrono::hours(24);
+    for (const char* name : names) {
+        ASSERT_TRUE(WriteBytes(folder / name, "abc"));
+        std::error_code error;
+        std::filesystem::last_write_time(folder / name, age, error);
+        ASSERT_FALSE(error) << error.message();
+    }
+}
+
 void ExpectEntry(const std::string& record, const char* name, uint64_t size, bool file) {
     ce::frontend::agent::AgentListEntry entry;
     ASSERT_TRUE(ce::frontend::agent::ReadListEntryRecord(record, entry)) << record;
@@ -280,8 +292,7 @@ TEST_F(AgentFileOpsTest, ListFolderPagesTheEntriesInAStableOrder) {
     std::error_code ignored;
     std::filesystem::remove(out_ / "note.txt", ignored);
     std::filesystem::remove_all(out_ / "sub", ignored);
-    for (const char* name : {"a.txt", "b.txt", "c.txt"})
-        ASSERT_TRUE(WriteBytes(out_ / name, "abc"));
+    WriteFilesOfOneAge(out_, {"a.txt", "b.txt", "c.txt"});
     for (const char* name : {"delta", "echo", "foxtrot"})
         ASSERT_TRUE(std::filesystem::create_directories(out_ / name));
     const auto ops = MakeOps();
@@ -311,17 +322,36 @@ TEST_F(AgentFileOpsTest, ListFolderPagesTheEntriesInAStableOrder) {
     EXPECT_EQ(second.strings[0].find('|'), std::string::npos);
 }
 
+TEST_F(AgentFileOpsTest, ListFolderStartsWithTheNewestFile) {
+    // Callers read a bounded number of pages, so the first page has to hold the files a person looks for.
+    const auto age = [this](const char* name, int64_t days) {
+        ASSERT_TRUE(WriteBytes(out_ / name, "abc"));
+        std::error_code error;
+        std::filesystem::last_write_time(
+            out_ / name, std::filesystem::file_time_type::clock::now() - std::chrono::hours(24 * days), error);
+        ASSERT_FALSE(error) << error.message();
+    };
+    age("a-old.txt", 30);
+    age("z-new.txt", 1);
+    const auto ops = MakeOps();
+    const AgentFrame reply = ops->ListFolder(Request(AgentOp::ListFolder, {0, 8}, {Wire(out_)}));
+    ExpectOk(reply);
+    ASSERT_GE(reply.strings.size(), 5u);  // the folder, note.txt written just now, the two above and the sub folder
+    ExpectEntry(reply.strings[2], "z-new.txt", 3, true);
+    ExpectEntry(reply.strings[3], "a-old.txt", 3, true);
+    ExpectEntry(reply.strings[4], "sub", 0, false);
+}
+
 TEST_F(AgentFileOpsTest, AFileThatAppearsDuringAWalkDoesNotShiftItsPages) {
     std::error_code ignored;
     std::filesystem::remove(out_ / "note.txt", ignored);
     std::filesystem::remove_all(out_ / "sub", ignored);
-    for (const char* name : {"b.txt", "c.txt", "d.txt"})
-        ASSERT_TRUE(WriteBytes(out_ / name, "abc"));
+    WriteFilesOfOneAge(out_, {"b.txt", "c.txt", "d.txt"});
     const auto ops = MakeOps();
     const AgentFrame first = ops->ListFolder(Request(AgentOp::ListFolder, {0, 2}, {Wire(out_)}));
     ExpectOk(first);
     ASSERT_EQ(first.fields[2], 1);
-    // A name that sorts first: a second reading of the folder would put "c.txt" on both pages.
+    // A newer file sorts first: a second reading of the folder would put "c.txt" on both pages.
     ASSERT_TRUE(WriteBytes(out_ / "a.txt", "abc"));
     const AgentFrame second = ops->ListFolder(Request(AgentOp::ListFolder, {first.fields[0], 2}, {Wire(out_)}));
     ExpectOk(second);
@@ -557,11 +587,18 @@ TEST_F(AgentFileOpsTest, TheProductsSeamNamesTheShellsOwnErrorCode) {
     EXPECT_TRUE(why.find("gone.txt") == std::string::npos) << why;
 }
 
-TEST_F(AgentFileOpsTest, PickFolderRefusesAnUnadmittedStartWithoutOpeningThePicker) {
+TEST_F(AgentFileOpsTest, PickFolderOpensWhateverTheRowHeldBefore) {
+    // Browse hands over the text of its row, which the person may just have typed: a folder the settings do not name
+    // yet, one that does not exist, or no path at all. None of them may keep the dialog from opening.
     const auto ops = MakeOps();
-    ExpectRefused(ops->PickFolder(Request(AgentOp::PickFolder, {0}, {Wire(outside_)})), "not inside");
-    ExpectRefused(ops->PickFolder(Request(AgentOp::PickFolder, {0}, {Wire(out_ / "note.txt")})), "is a file");
-    EXPECT_TRUE(pick_starts.empty());
+    picked.clear();
+    ExpectOk(ops->PickFolder(Request(AgentOp::PickFolder, {0}, {Wire(outside_)})));
+    ExpectOk(ops->PickFolder(Request(AgentOp::PickFolder, {0}, {Wire(outside_ / "new" / "folder")})));
+    ExpectOk(ops->PickFolder(Request(AgentOp::PickFolder, {0}, {"Captures"})));
+    ASSERT_EQ(pick_starts.size(), 3u);
+    EXPECT_EQ(pick_starts[0], canonical_base_ + L"\\outside");
+    EXPECT_EQ(pick_starts[1], canonical_base_ + L"\\outside");
+    EXPECT_EQ(pick_starts[2], std::wstring());
 }
 
 TEST_F(AgentFileOpsTest, PickFolderAnswersTheChosenFolderCanonicalizedAndOutsideTheRoots) {

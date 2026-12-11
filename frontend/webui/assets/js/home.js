@@ -412,7 +412,7 @@
         return String(Math.round(value * 10) / 10) + 'x';
     }
 
-    // Recent captures: up to four newest files from the library, each jumping to the Library page.
+    // Recent captures: the newest files of the library, each jumping to the Library page.
 
     function buildRecent() {
         const openLibrary = dom.el('button', {
@@ -540,6 +540,7 @@
         // The session ended (CaptureEngine exited or restarted): the page keeps its last readings but offers no action.
         let closed = ce.api.connection() === 'closed';
         let destroyed = false;
+        let recentRequest = 0;
 
         function refresh() {
             renderHero(hero, status, busy, closed);
@@ -547,10 +548,13 @@
             renderHealth(health, status);
         }
 
+        // The route answers newest first. A listing asked for later replaces one that is still on its way: a recording
+        // ends with two events, and the answer to the first would otherwise take the new file off the page again.
         function loadRecent() {
-            if (!ce.api || typeof ce.api.send !== 'function') return;
+            recentRequest += 1;
+            const request = recentRequest;
             ce.api.send('GET', 'api/v1/library').then(function (result) {
-                if (destroyed || !result.ok) return;
+                if (destroyed || !result.ok || request !== recentRequest) return;
                 const items = result.data && Array.isArray(result.data.items) ? result.data.items : [];
                 renderRecent(recent, items);
             });
@@ -618,6 +622,12 @@
             }
         });
 
+        // A file another program wrote or removed announces nothing, so coming back to the tab looks again.
+        function onVisible() {
+            if (!document.hidden) loadRecent();
+        }
+        document.addEventListener('visibilitychange', onVisible);
+
         refresh();
         load();
         loadRecent();
@@ -625,6 +635,7 @@
         return {
             destroy: function () {
                 destroyed = true;
+                document.removeEventListener('visibilitychange', onVisible);
                 offStatus();
                 offRecording();
                 offReplay();

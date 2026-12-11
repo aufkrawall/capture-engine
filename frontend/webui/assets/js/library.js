@@ -204,6 +204,7 @@
             return { filter: filter, button: button };
         });
         const count = dom.el('p', { class: 'library__count' });
+        const problem = dom.el('p', { class: 'settings__notice', attrs: { role: 'status' }, hidden: true });
         const grid = dom.el('div', { class: 'library__days' });
         const empty = dom.el('p', { class: 'empty' });
         const refresh = dom.el('button', {
@@ -217,7 +218,7 @@
         ]);
         const root = dom.el('article', { class: 'card library' }, [
             head,
-            dom.el('div', { class: 'card__body' }, [filters, count, empty, grid])
+            dom.el('div', { class: 'card__body' }, [filters, count, problem, empty, grid])
         ]);
         return {
             root: root,
@@ -225,6 +226,7 @@
             grid: grid,
             empty: empty,
             count: count,
+            problem: problem,
             refresh: refresh
         };
     }
@@ -630,7 +632,9 @@
             dom.show(grid.empty, shown.length === 0);
             dom.show(grid.grid, shown.length > 0);
             grid.count.textContent = shown.length + (shown.length === 1 ? ' file' : ' files') +
-                (truncated ? ' - the folders hold more than this page lists' : '');
+                (truncated ? ' - older files are not listed' : '');
+            grid.problem.textContent = pick(listing, 'problem');
+            dom.show(grid.problem, grid.problem.textContent !== '');
             if (shown.length > 0) {
                 // One section per calendar day, newest first: the heading is what a person scans for ("yesterday's
                 // clip"), and a file without any time is listed last under its own heading.

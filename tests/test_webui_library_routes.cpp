@@ -82,7 +82,8 @@ TEST_F(LibraryFixture, TheListingCarriesEachFoldersItemsAndTheirOwnFacts) {
     const JsonValue* items = body.Member("items");
     ASSERT_NE(items, nullptr);
     ASSERT_EQ(items->items.size(), 3u) << "a note, a folder and the HDR variant of a pair are not items of their own";
-    const JsonValue& recording = items->items[0];
+    // Newest first: the screenshot, then the replay taken a millisecond after the recording.
+    const JsonValue& recording = items->items[2];
     EXPECT_EQ(TextOf(recording, "kind"), "recordings");
     EXPECT_EQ(TextOf(recording, "folder"), "Videos");
     EXPECT_EQ(TextOf(recording, "name"), kRecording);
@@ -92,7 +93,7 @@ TEST_F(LibraryFixture, TheListingCarriesEachFoldersItemsAndTheirOwnFacts) {
     EXPECT_EQ(TextOf(items->items[1], "kind"), "replays");
     EXPECT_EQ(IntOf(items->items[1], "capturedMs"), kRecordingMs + 1);
     // The pair: the SDR PNG is the item, because it is the one every machine can picture, and the AVIF rides along.
-    const JsonValue& picture = items->items[2];
+    const JsonValue& picture = items->items[0];
     EXPECT_EQ(TextOf(picture, "kind"), "screenshots");
     EXPECT_EQ(TextOf(picture, "folder"), "Pictures");
     EXPECT_EQ(TextOf(picture, "name"), kScreenshot);
@@ -113,9 +114,9 @@ TEST_F(LibraryFixture, AHdrOnlyCaptureIsItsOwnRecordAndTheLastFolderMayHoldOnlyP
     const JsonValue* items = body.Member("items");
     ASSERT_NE(items, nullptr);
     ASSERT_EQ(items->items.size(), 2u);
-    EXPECT_EQ(TextOf(items->items[0], "name"), kRecording);
-    EXPECT_EQ(TextOf(items->items[1], "name"), kScreenshotHdr);
-    EXPECT_EQ(items->items[1].Member("pair"), nullptr) << "a pair was promised where no second variant exists";
+    EXPECT_EQ(TextOf(items->items[0], "name"), kScreenshotHdr);
+    EXPECT_EQ(TextOf(items->items[1], "name"), kRecording);
+    EXPECT_EQ(items->items[0].Member("pair"), nullptr) << "a pair was promised where no second variant exists";
 }
 
 TEST_F(LibraryFixture, OneFolderServesBothVideoKindsAndTheNameDecides) {
@@ -126,8 +127,8 @@ TEST_F(LibraryFixture, OneFolderServesBothVideoKindsAndTheNameDecides) {
     const JsonValue* items = body.Member("items");
     ASSERT_NE(items, nullptr);
     ASSERT_EQ(items->items.size(), 2u);
-    EXPECT_EQ(TextOf(items->items[0], "kind"), "recordings");
-    EXPECT_EQ(TextOf(items->items[1], "kind"), "replays");
+    EXPECT_EQ(TextOf(items->items[0], "kind"), "replays");
+    EXPECT_EQ(TextOf(items->items[1], "kind"), "recordings");
     // The settings name the output folder twice (the replay folder is it) and the pictures folder once, so the agent is
     // asked for two folders - and the one named twice only once.
     size_t videos_asked = 0;
@@ -147,11 +148,11 @@ TEST_F(LibraryFixture, TheListingCarriesTheWriteTimeTheAgentListed) {
     const JsonValue* items = body.Member("items");
     ASSERT_NE(items, nullptr);
     ASSERT_EQ(items->items.size(), 2u);
-    EXPECT_EQ(TextOf(items->items[0], "name"), "opening.mp4");
-    EXPECT_EQ(IntOf(items->items[0], "modifiedMs"), kWrittenMs);
-    EXPECT_EQ(items->items[0].Member("capturedMs"), nullptr);
-    EXPECT_EQ(items->items[1].Member("modifiedMs"), nullptr) << "a record without a write time was given one";
-    EXPECT_EQ(IntOf(items->items[1], "capturedMs"), kRecordingMs);
+    EXPECT_EQ(TextOf(items->items[1], "name"), "opening.mp4");
+    EXPECT_EQ(IntOf(items->items[1], "modifiedMs"), kWrittenMs);
+    EXPECT_EQ(items->items[1].Member("capturedMs"), nullptr);
+    EXPECT_EQ(items->items[0].Member("modifiedMs"), nullptr) << "a record without a write time was given one";
+    EXPECT_EQ(IntOf(items->items[0], "capturedMs"), kRecordingMs);
 }
 
 TEST_F(LibraryFixture, TheListingMarksTheFilesOnANetworkDrive) {
@@ -164,10 +165,40 @@ TEST_F(LibraryFixture, TheListingMarksTheFilesOnANetworkDrive) {
     const JsonValue* items = body.Member("items");
     ASSERT_NE(items, nullptr);
     ASSERT_EQ(items->items.size(), 2u);
-    ASSERT_NE(items->items[0].Member("network"), nullptr);
-    EXPECT_TRUE(items->items[0].Member("network")->boolean);
-    EXPECT_EQ(TextOf(items->items[0], "path").rfind(Folder("Videos"), 0), 0u);
-    EXPECT_EQ(items->items[1].Member("network"), nullptr) << "a local file says nothing about the network";
+    ASSERT_NE(items->items[1].Member("network"), nullptr);
+    EXPECT_TRUE(items->items[1].Member("network")->boolean);
+    EXPECT_EQ(TextOf(items->items[1], "path").rfind(Folder("Videos"), 0), 0u);
+    EXPECT_EQ(items->items[0].Member("network"), nullptr) << "a local file says nothing about the network";
+}
+
+TEST_F(LibraryFixture, TheListingIsNewestFirstAcrossItsFolders) {
+    // Home shows the front of this list. Revert: in folder and name order it showed the six oldest files of a folder
+    // whose names start with their date.
+    constexpr int64_t kOlder = kRecordingMs - 86400000;
+    constexpr int64_t kNewer = kRecordingMs + 86400000;
+    Script("Videos", {{Record("2026-11-29 15-51-34.mkv", 10, true, kOlder), Record(kRecording, 10, true, kNewer)}});
+    Script("Pictures", {{Record("shot.png", 10, true, kNewer)}});
+    const JsonValue body = ParseBody(Get(kListRoute));
+    const JsonValue* items = body.Member("items");
+    ASSERT_NE(items, nullptr);
+    ASSERT_EQ(items->items.size(), 3u);
+    EXPECT_EQ(TextOf(items->items[0], "name"), "shot.png");
+    EXPECT_EQ(TextOf(items->items[1], "name"), kRecording) << "the name's capture time outranks the write time";
+    EXPECT_EQ(TextOf(items->items[2], "name"), "2026-11-29 15-51-34.mkv");
+}
+
+TEST_F(LibraryFixture, AFolderThatCannotBeReadLeavesTheOthersOnThePage) {
+    // A server that is off must not empty the whole page, and Home's recent captures with it.
+    Script("Pictures", {{Record(kScreenshot, 10)}});
+    agent.refused_folders.insert(Folder("Videos"));
+    const auto response = Get(kListRoute);
+    ASSERT_EQ(response.status, 200);
+    const JsonValue body = ParseBody(response);
+    const JsonValue* items = body.Member("items");
+    ASSERT_NE(items, nullptr);
+    ASSERT_EQ(items->items.size(), 1u);
+    EXPECT_EQ(TextOf(items->items[0], "kind"), "screenshots");
+    EXPECT_NE(TextOf(body, "problem").find("Videos"), std::string::npos);
 }
 
 TEST_F(LibraryFixture, TheListingSendsATimeOnlyWhenTheNameCarriesOne) {

@@ -13,6 +13,8 @@
 #include <cstdio>
 #include <utility>
 
+#include "frontend/agent/agent_folder_dialog.h"
+
 namespace ce::frontend::agent {
 namespace {
 
@@ -129,8 +131,13 @@ struct FolderEntry {
 };
 
 bool CompareEntries(const FolderEntry& left, const FolderEntry& right) {
-    // The order has to be the page's order, not the file system's: a page asks for a cursor and expects the entries it
-    // has not seen yet, which only holds if two listings of the same folder agree.
+    // Newest file first, folders last: a caller reads a bounded number of pages, and what it leaves out has to be the
+    // oldest files rather than the ones whose names happen to sort late. Equal times fall back to the name, so two
+    // listings of an unchanged folder agree on every cursor.
+    if (left.is_folder != right.is_folder)
+        return right.is_folder;
+    if (!left.is_folder && left.modified_unix_ms != right.modified_unix_ms)
+        return left.modified_unix_ms > right.modified_unix_ms;
     return CompareStringOrdinal(left.name.data(), static_cast<int>(left.name.size()), right.name.data(),
                                 static_cast<int>(right.name.size()), TRUE) == CSTR_LESS_THAN;
 }
@@ -274,56 +281,7 @@ bool OpenWithShellAssociation(const std::wstring& path, std::string& why) {
 }
 
 bool PickFolderWithDialog(const std::wstring& start, std::wstring& chosen, std::string& why) {
-    chosen.clear();
-    ComRef<IFileOpenDialog> dialog;
-    HRESULT result =
-        CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(dialog.PutTyped()));
-    if (FAILED(result)) {
-        why = "The folder picker could not be created (" + HexResult(result) + ").";
-        return false;
-    }
-    FILEOPENDIALOGOPTIONS flags = 0;
-    if (FAILED(dialog->GetOptions(&flags))) {
-        why = "The folder picker refused its own options.";
-        return false;
-    }
-    // FOS_PICKFOLDERS is the whole point - the settings editor needs a folder, not a file - and FOS_FORCEFILESYSTEM
-    // keeps a virtual folder out, because the answer has to be a path this build can open later.
-    result = dialog->SetOptions(flags | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
-    if (FAILED(result)) {
-        why = "The folder picker refused its settings (" + HexResult(result) + ").";
-        return false;
-    }
-    if (!start.empty()) {
-        ComRef<IShellItem> folder;
-        if (SUCCEEDED(SHCreateItemFromParsingName(start.c_str(), nullptr, IID_PPV_ARGS(folder.PutTyped())))) {
-            // A start folder the person moved away is no reason to fail the pick: the dialog simply opens where it
-            // would have opened on its own.
-            dialog->SetFolder(folder.get());
-        }
-    }
-    // The dialog is shown with no owner window: the tray may be another process at another integrity level, and the
-    // agent is the desktop user, so its own top-level window is the only owner that is guaranteed reachable.
-    result = dialog->Show(nullptr);
-    if (result == HRESULT_FROM_WIN32(ERROR_CANCELLED))
-        return true;
-    if (FAILED(result)) {
-        why = "The folder picker failed (" + HexResult(result) + ").";
-        return false;
-    }
-    ComRef<IShellItem> picked;
-    if (FAILED(dialog->GetResult(picked.PutTyped()))) {
-        why = "The folder picker returned nothing.";
-        return false;
-    }
-    PWSTR text = nullptr;
-    if (FAILED(picked->GetDisplayName(SIGDN_FILESYSPATH, &text)) || text == nullptr) {
-        why = "The folder picker returned no file system path.";
-        return false;
-    }
-    chosen.assign(text);
-    CoTaskMemFree(text);
-    return true;
+    return ShowFolderDialog(start, chosen, why);
 }
 
 bool HasArguments(const AgentFrame& request, size_t fields, size_t strings) {
@@ -587,12 +545,16 @@ AgentFrame AgentFileOps::PickFolder(const AgentFrame& request) {
         return Refuse(request, "flags", "This build has no picker flags; 0 is the only value it performs.");
     std::wstring start;
     if (!request.strings[0].empty()) {
-        // The start folder came off the wire, so it is admitted like any other path: it decides where the dialog
-        // opens, and an unadmitted one could point the person at a folder this build must not offer.
-        AgentPathAnswer answer = AdmitExistingPath(options_.roots, request.strings[0], AgentPathKind::Folder);
-        if (!answer.ok())
-            return Refuse(request, answer);
-        start = answer.canonical;
+        // Only where the dialog opens, so it is a wish and not a condition: the text of a Browse row may name a folder
+        // the settings do not have yet, or one that does not exist, and the dialog is how a person corrects that.
+        std::wstring wish;
+        if (Utf8ToWide(request.strings[0], wish)) {
+            const AgentPathAnswer answer = NearestExistingFolder(wish);
+            if (answer.ok())
+                start = answer.canonical;
+            else
+                LogRefusal(request, "start_folder", answer.win32);
+        }
     }
     if (!options_.pick_folder)
         return Refuse(request, "no_picker", "This build has no folder picker.");

@@ -32,6 +32,7 @@ using ce::frontend::agent::AgentPathRefusalSentence;
 using ce::frontend::agent::AgentRootArgument;
 using ce::frontend::agent::AgentRoots;
 using ce::frontend::agent::CheckWirePath;
+using ce::frontend::agent::NearestExistingFolder;
 using ce::frontend::agent::ResolvePickedFolder;
 using ce::frontend::agent::Utf8ToWide;
 using ce::frontend::agent::WideToUtf8;
@@ -197,6 +198,15 @@ protected:
 
 // A refused answer must be something the page can render and the session can send: the handle is gone, the canonical
 // text is gone, and the answer names exactly one rule.
+std::string NetworkFolderForTest() {
+    wchar_t value[1024] = {};
+    const DWORD length = GetEnvironmentVariableW(L"CE_TEST_NETWORK_FOLDER", value, 1024);
+    std::string folder;
+    if (length != 0 && length < 1024)
+        WideToUtf8(value, folder);
+    return folder;
+}
+
 void ExpectRefused(const AgentPathAnswer& answer, AgentPathRefusal expected) {
     EXPECT_EQ(answer.refusal, expected) << AgentPathRefusalName(answer.refusal);
     EXPECT_FALSE(answer.ok());
@@ -247,11 +257,79 @@ TEST_F(AgentPathsTest, RefusesANameWithATrailingSpace) {
     ExpectRefused(Admit(spaced, AgentPathKind::File), AgentPathRefusal::TrailingDotOrSpace);
 }
 
-TEST_F(AgentPathsTest, RefusesAUncPath) {
-    // A network location is refused by its form alone, so this row needs no server and no name resolution.
-    ExpectRefused(AdmitExistingPath(roots_, "\\\\localhost\\C$\\Windows\\win.ini", AgentPathKind::File),
-                  AgentPathRefusal::Unc);
-    ExpectRefused(AdmitExistingPath(roots_, "//localhost/share/file.txt", AgentPathKind::File), AgentPathRefusal::Unc);
+TEST_F(AgentPathsTest, RefusesAShareNobodyConfiguredBeforeOpeningIt) {
+    // Opening a share signs this account in to the server it names, so one the settings do not hold is refused by its
+    // text: no Win32 code, because nothing was opened.
+    for (const char* text : {"\\\\localhost\\C$\\Windows\\win.ini", "//localhost/share/file.txt"}) {
+        const AgentPathAnswer answer = AdmitExistingPath(roots_, text, AgentPathKind::File);
+        ExpectRefused(answer, AgentPathRefusal::OutsideRoots);
+        EXPECT_EQ(answer.win32, 0u) << text;
+    }
+}
+
+TEST_F(AgentPathsTest, ReadsTheTextOfANetworkPath) {
+    EXPECT_EQ(CheckWirePath(L"\\\\nas\\media\\Captures"), AgentPathRefusal::None);
+    EXPECT_EQ(CheckWirePath(L"//nas/media"), AgentPathRefusal::None);
+    EXPECT_EQ(CheckWirePath(L"\\\\nas"), AgentPathRefusal::NoShare);
+    EXPECT_EQ(CheckWirePath(L"\\\\nas\\"), AgentPathRefusal::NoShare);
+    EXPECT_EQ(CheckWirePath(L"\\\\"), AgentPathRefusal::NoShare);
+    // Share names that are Win32 objects and no folders, and the rules every path goes through.
+    EXPECT_EQ(CheckWirePath(L"\\\\nas\\pipe\\CE_WebUiAgent_x"), AgentPathRefusal::DevicePrefix);
+    EXPECT_EQ(CheckWirePath(L"\\\\nas\\IPC$"), AgentPathRefusal::DevicePrefix);
+    EXPECT_EQ(CheckWirePath(L"\\\\nas\\media\\..\\other"), AgentPathRefusal::ParentSegment);
+    EXPECT_EQ(CheckWirePath(L"\\\\nas\\media\\NUL"), AgentPathRefusal::ReservedDeviceName);
+}
+
+TEST_F(AgentPathsTest, ANetworkRootIsKeptWithoutOpeningItAndAdmitsOnlyItsOwnShare) {
+    // A name that cannot exist (RFC 6761 reserves .invalid), so a row that opened it would wait for the network.
+    AgentRoots roots;
+    AgentPathRefusal refusal = AgentPathRefusal::Empty;
+    bool deferred = false;
+    EXPECT_FALSE(roots.Add(L"\\\\nas.invalid\\media\\Captures\\", refusal, &deferred));
+    EXPECT_EQ(refusal, AgentPathRefusal::None) << "nothing is wrong with it";
+    EXPECT_TRUE(deferred);
+    EXPECT_EQ(roots.deferred(), 1u);
+    EXPECT_FALSE(roots.empty());
+    EXPECT_TRUE(roots.MayContainNetworkPath(L"\\\\nas.invalid\\media\\Captures"));
+    EXPECT_TRUE(roots.MayContainNetworkPath(L"\\\\NAS.invalid\\Media\\captures\\clip.mkv"));
+    // A path on a local drive is answered without asking the server, and leaves the root waiting.
+    EXPECT_FALSE(roots.Contains(CanonicalInTest(outside_)));
+    EXPECT_EQ(roots.deferred(), 1u);
+}
+
+TEST_F(AgentPathsTest, WorksInANetworkFolderWhenOneIsNamed) {
+    // Needs a real folder on a share, as a drive letter or as "\\\\server\\share\\...": CE_TEST_NETWORK_FOLDER. It is only read.
+    const std::string folder = NetworkFolderForTest();
+    if (folder.empty())
+        GTEST_SKIP() << "CE_TEST_NETWORK_FOLDER names no folder";
+    AgentRoots roots;
+    std::vector<AgentRootArgument> refused;
+    AddAgentRoots({folder}, roots, refused);
+    ASSERT_EQ(refused.size(), 1u);
+    EXPECT_TRUE(refused[0].deferred);
+    const AgentPathAnswer named = AdmitExistingPath(roots, folder, AgentPathKind::Folder);
+    ASSERT_TRUE(named.ok()) << AgentPathRefusalName(named.refusal) << " " << named.win32;
+    EXPECT_EQ(named.canonical.rfind(L"\\\\", 0), 0u) << "the kernel names the share";
+    EXPECT_EQ(roots.size(), 1u);
+    // The share's own spelling, which is what a reply carries back to the page, is admitted too.
+    std::string share;
+    ASSERT_TRUE(WideToUtf8(named.canonical, share));
+    EXPECT_TRUE(AdmitExistingPath(roots, share, AgentPathKind::Folder).ok());
+    // A picked folder keeps the spelling the person chose.
+    std::wstring chosen;
+    ASSERT_TRUE(Utf8ToWide(folder, chosen));
+    const AgentPathAnswer picked = ResolvePickedFolder(chosen);
+    ASSERT_TRUE(picked.ok()) << AgentPathRefusalName(picked.refusal);
+    EXPECT_EQ(picked.canonical, chosen);
+}
+
+TEST_F(AgentPathsTest, NearestExistingFolderClimbsToAFolderThatExists) {
+    EXPECT_EQ(NearestExistingFolder(outside_.wstring()).canonical, CanonicalInTest(outside_));
+    EXPECT_EQ(NearestExistingFolder((outside_ / "not" / "yet").wstring()).canonical, CanonicalInTest(outside_));
+    // A file is no folder, so its own folder is the answer.
+    EXPECT_EQ(NearestExistingFolder((out_ / "note.txt").wstring()).canonical, CanonicalInTest(out_));
+    EXPECT_FALSE(NearestExistingFolder(L"Captures").ok());
+    EXPECT_FALSE(NearestExistingFolder(L"").ok());
 }
 
 TEST_F(AgentPathsTest, RefusesADevicePrefix) {
@@ -438,15 +516,13 @@ TEST_F(AgentPathsTest, ResolvesAPickedFolderWithoutRootConfinement) {
     EXPECT_EQ(linked.refusal, AgentPathRefusal::ReparsePoint);
 }
 
-TEST_F(AgentPathsTest, RefusesARootThatIsAFileALinkOrANetworkPath) {
+TEST_F(AgentPathsTest, RefusesARootThatIsAFileOrALink) {
     AgentRoots roots;
     AgentPathRefusal refusal = AgentPathRefusal::None;
     EXPECT_FALSE(roots.Add((out_ / "note.txt").wstring(), refusal));
     EXPECT_EQ(refusal, AgentPathRefusal::NotAFolder);
     EXPECT_FALSE(roots.Add((out_ / "link-in").wstring(), refusal));
     EXPECT_EQ(refusal, AgentPathRefusal::ReparsePoint);
-    EXPECT_FALSE(roots.Add(L"\\\\localhost\\share", refusal));
-    EXPECT_EQ(refusal, AgentPathRefusal::Unc);
     EXPECT_TRUE(roots.empty());
 }
 
@@ -476,7 +552,8 @@ TEST_F(AgentPathsTest, KeepsTheRootsItCanResolveAndReportsTheRest) {
     EXPECT_FALSE(refused[1].deferred);
     EXPECT_EQ(refused[1].refusal, AgentPathRefusal::NotAFolder);
     EXPECT_EQ(refused[2].refusal, AgentPathRefusal::ReparsePoint);
-    EXPECT_EQ(refused[3].refusal, AgentPathRefusal::Unc);
+    EXPECT_EQ(refused[3].refusal, AgentPathRefusal::None);
+    EXPECT_TRUE(refused[3].deferred) << "a share is resolved by the first path that asks for it";
     EXPECT_EQ(refused[4].refusal, AgentPathRefusal::Empty);
     EXPECT_EQ(refused[4].text, "\xFF\xFE");
 }
@@ -542,6 +619,7 @@ TEST(AgentPathRefusalTest, EveryRefusalIsNamedAndCarriesASentence) {
         AgentPathRefusal::Empty,
         AgentPathRefusal::NotAbsolute,
         AgentPathRefusal::Unc,
+        AgentPathRefusal::NoShare,
         AgentPathRefusal::DevicePrefix,
         AgentPathRefusal::ParentSegment,
         AgentPathRefusal::CurrentSegment,

@@ -36,13 +36,14 @@
 //      so the two files differ only by extension. The item's own name is the SDR PNG when both exist - it is the one
 //      every machine can picture - and the HDR AVIF is `pair`. A capture that published only the AVIF (the "preserve
 //      source" policy) is the item's own name and has no pair. `truncated` true means at least one folder holds more
-//      files than one document carries (`kMaxItems`) or than the agent's listing was read for (`kMaxFolderPages`), and
-//      this answer is the start of its alphabetical order.
+//      files than one document carries (`kMaxItems`) or than the agent's listing was read for (`kMaxFolderPages`); the
+//      files left out are the oldest ones. `items` are newest first, by `capturedMs` or else `modifiedMs`, so a page
+//      that shows only a few takes the front of the list. `problem` is present when one folder could not be read and
+//      the files of the others are listed without it: a sentence for the page.
 //      -> 501 {"error":"not_implemented"}       this build's agent has no folder listing
 //      -> 502 {"error":"library_unreadable"}    the agent answered a frame this route cannot read
 //      -> 503 {"error":"no_agent"}              no desktop-user agent is running to list it
-//      -> 409 {"error":"folder_refused"}        the agent refused one of the three folders (its sentence says which
-//      rule)
+//      -> 409 {"error":"folder_refused"}        the agent refused every folder (its sentence says which rule)
 //
 //  GET /api/v1/library/info?path=<utf-8 path>
 //      What the file is, out of the agent's `probe_media`: the container it reports, its duration, the frame size,

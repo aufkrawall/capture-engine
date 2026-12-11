@@ -16,6 +16,7 @@
 #include <gtest/gtest.h>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -162,6 +163,7 @@ public:
     std::map<std::string, std::vector<std::vector<std::string>>> pages;
     // Folder path -> the canonical name the agent answers for it, when the two differ (a mapped drive letter).
     std::map<std::string, std::string> canonical_folders;
+    std::set<std::string> refused_folders;  // the folders that cannot be read while the others can
     AgentStatus list_status = AgentStatus::Ok;
     std::string list_sentence = "Your media folder could not be read (Win32 5).";
     // The probe's own answer, in the op's six fields and its two strings plus one record per audio track.
@@ -198,6 +200,8 @@ private:
         if (list_status != AgentStatus::Ok)
             return MakeAgentRefusal(HeaderOf(request), list_status, list_sentence);
         const std::string folder = request.strings.empty() ? std::string() : request.strings.front();
+        if (refused_folders.count(folder) != 0)
+            return MakeAgentRefusal(HeaderOf(request), AgentStatus::Refused, list_sentence);
         const auto found = pages.find(folder);
         const size_t page = request.fields.empty() ? 0 : static_cast<size_t>(request.fields[0]);
         if (found == pages.end()) {

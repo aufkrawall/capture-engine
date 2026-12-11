@@ -163,6 +163,28 @@ AgentPathRefusal CanonicalExisting(const std::wstring& absolute, AgentPathKind k
     return AgentPathRefusal::None;
 }
 
+bool IsNetworkPath(std::wstring_view normalized) {
+    return normalized.size() >= 2 && normalized[0] == L'\\' && normalized[1] == L'\\';
+}
+
+// The rules of the two names a "\\server\share\..." path starts with: both have to be there, because a server alone is
+// no folder, and the share must not be one of the names Win32 resolves to its own objects ("pipe", "mailslot", "IPC$")
+// whatever server stands in front of them. The component rules every path goes through run over both names as well.
+AgentPathRefusal CheckServerAndShare(std::wstring_view text) {
+    const size_t server_end = text.find(L'\\', 2);
+    if (server_end == std::wstring_view::npos || server_end == 2)
+        return AgentPathRefusal::NoShare;
+    const size_t share_end = text.find(L'\\', server_end + 1);
+    const std::wstring_view share = text.substr(
+        server_end + 1, share_end == std::wstring_view::npos ? std::wstring_view::npos : share_end - server_end - 1);
+    if (share.empty())
+        return AgentPathRefusal::NoShare;
+    if (EqualsIgnoringCase(share, L"pipe") || EqualsIgnoringCase(share, L"mailslot") ||
+        EqualsIgnoringCase(share, L"IPC$"))
+        return AgentPathRefusal::DevicePrefix;
+    return AgentPathRefusal::None;
+}
+
 // The text rules, applied to one wire path, with the text they were applied to written out. Every caller acts on
 // `normalized` rather than on the bytes that arrived: a rule and a later step that each normalize their own copy can
 // disagree about where a separator is, and the rename destination split is exactly such a step - it split on "\" while
@@ -182,14 +204,17 @@ AgentPathRefusal NormalizeWirePath(std::wstring_view path, std::wstring& normali
             character = L'\\';
     }
     const std::wstring_view text(normalized);
-    if (text.size() >= 2 && text[0] == L'\\' && text[1] == L'\\') {
+    size_t start = 3;
+    if (IsNetworkPath(text)) {
         if (text.size() >= 4 && (text[2] == L'?' || text[2] == L'.') && text[3] == L'\\')
             return AgentPathRefusal::DevicePrefix;
-        return AgentPathRefusal::Unc;
-    }
-    if (text.size() < 3 || !IsAsciiLetter(text[0]) || text[1] != L':' || text[2] != L'\\')
+        const AgentPathRefusal refusal = CheckServerAndShare(text);
+        if (refusal != AgentPathRefusal::None)
+            return refusal;
+        start = 2;
+    } else if (text.size() < 3 || !IsAsciiLetter(text[0]) || text[1] != L':' || text[2] != L'\\') {
         return AgentPathRefusal::NotAbsolute;
-    size_t start = 3;
+    }
     while (start < text.size()) {
         const size_t separator = text.find(L'\\', start);
         const std::wstring_view component =
@@ -218,6 +243,12 @@ AgentPathRefusal NormalizeWirePath(std::wstring_view path, std::wstring& normali
 // exactly the string the rules saw.
 AgentPathAnswer AdmitAbsolute(const AgentRoots& roots, const std::wstring& absolute, AgentPathKind kind) {
     AgentPathAnswer answer;
+    // Opening a network path makes Windows sign in to the server it names, so a share nobody configured is refused by
+    // its text, before the open: the page must not be able to send this account's sign-in to a server of its choice.
+    if (IsNetworkPath(absolute) && !roots.MayContainNetworkPath(absolute)) {
+        answer.refusal = AgentPathRefusal::OutsideRoots;
+        return answer;
+    }
     answer.refusal = CanonicalExisting(absolute, kind, answer);
     if (answer.refusal != AgentPathRefusal::None)
         return answer;
@@ -300,6 +331,8 @@ const char* AgentPathRefusalName(AgentPathRefusal refusal) {
             return "not_absolute";
         case AgentPathRefusal::Unc:
             return "unc";
+        case AgentPathRefusal::NoShare:
+            return "no_share";
         case AgentPathRefusal::DevicePrefix:
             return "device_prefix";
         case AgentPathRefusal::ParentSegment:
@@ -341,9 +374,11 @@ const char* AgentPathRefusalSentence(AgentPathRefusal refusal) {
         case AgentPathRefusal::Empty:
             return "No path was given.";
         case AgentPathRefusal::NotAbsolute:
-            return "The path is not an absolute drive path.";
+            return "The path is not a full path that starts with a drive or a server.";
         case AgentPathRefusal::Unc:
-            return "A network location is not a local drive path, so it was refused.";
+            return "A program on a network location cannot be started from here unless it has a drive letter.";
+        case AgentPathRefusal::NoShare:
+            return "A network location needs a server and a shared folder, such as \\\\server\\share.";
         case AgentPathRefusal::DevicePrefix:
             return "A device path is not an ordinary drive path, so it was refused.";
         case AgentPathRefusal::ParentSegment:
@@ -382,11 +417,25 @@ bool IsMissingTarget(AgentPathRefusal refusal, unsigned long win32) {
     return refusal == AgentPathRefusal::OpenFailed && (win32 == ERROR_FILE_NOT_FOUND || win32 == ERROR_PATH_NOT_FOUND);
 }
 
+namespace {
+
+// A root that is resolved when an admission first needs it, as its normalized text: a folder that did not exist when it
+// was added, or one on the network.
+struct DeferredRoot {
+    std::wstring text;
+    bool network = false;
+};
+
+}  // namespace
+
 struct AgentRoots::State {
     std::mutex mutex;
     std::vector<std::wstring> roots;
     std::vector<std::wstring> files;
-    std::vector<std::wstring> deferred;  // normalized text of folders that did not exist when they were added
+    std::vector<DeferredRoot> deferred;
+    // The network roots as the settings spell them. A server can answer under another name than the one it was asked
+    // by, so the text check in front of an open knows both spellings.
+    std::vector<std::wstring> network_texts;
 };
 
 namespace {
@@ -402,6 +451,12 @@ AgentPathRefusal ResolveRoot(const std::wstring& text, std::wstring& canonical, 
         return AgentPathRefusal::NotAFolder;
     canonical = std::move(answer.canonical);
     return AgentPathRefusal::None;
+}
+
+std::wstring TrimSeparators(std::wstring text) {
+    while (text.size() > 3 && text.back() == L'\\')
+        text.pop_back();
+    return text;
 }
 
 bool RootContains(const std::wstring& root, std::wstring_view canonical) {
@@ -422,6 +477,28 @@ void AddUnique(std::vector<std::wstring>& list, std::wstring value) {
         list.push_back(std::move(value));
 }
 
+void AddDeferred(std::vector<DeferredRoot>& list, std::wstring text, bool network) {
+    const bool known = std::any_of(list.begin(), list.end(),
+                                   [&text](const DeferredRoot& root) { return root.text == text; });
+    if (!known)
+        list.push_back({std::move(text), network});
+}
+
+// True for a share and for a drive letter that stands for one. GetDriveTypeW answers from the drive table, so asking
+// does not touch the network.
+bool IsNetworkRoot(const std::wstring& text) {
+    if (IsNetworkPath(text))
+        return true;
+    return GetDriveTypeW(text.substr(0, 3).c_str()) == DRIVE_REMOTE;
+}
+
+// Whether resolving `root` could make `canonical` an admitted path at all. A folder on the network resolves to its
+// share, so a path on a local drive never waits for a server to answer.
+bool MayResolveTo(const DeferredRoot& root, std::wstring_view canonical) {
+    return !root.network || IsNetworkPath(canonical) ||
+           EqualsIgnoringCase(canonical.substr(0, 2), std::wstring_view(root.text).substr(0, 2));
+}
+
 }  // namespace
 
 AgentRoots::AgentRoots() : state_(std::make_shared<State>()) {}
@@ -430,19 +507,29 @@ bool AgentRoots::Add(std::wstring_view folder, AgentPathRefusal& refusal, bool* 
     if (deferred != nullptr)
         *deferred = false;
     std::wstring text;
-    // A root goes through the same text rules as a wire path: a UNC or device root could never admit anything,
-    // because a path that arrives on the wire has to be drive-absolute, so accepting one would configure a folder
-    // that silently admits nothing. The open below then asks for the normalized text of those rules.
+    // A root goes through the same text rules as a wire path, and the open below asks for the normalized text of those
+    // rules.
     refusal = NormalizeWirePath(folder, text);
     if (refusal != AgentPathRefusal::None)
         return false;
+    // Opening a folder of a server that is off or asleep takes Windows many seconds, and this runs before the agent
+    // answers the tray's handshake. Such a root is therefore resolved by the first path that asks for it.
+    if (IsNetworkRoot(text)) {
+        std::lock_guard<std::mutex> lock(state_->mutex);
+        if (IsNetworkPath(text))
+            AddUnique(state_->network_texts, text);
+        AddDeferred(state_->deferred, std::move(text), true);
+        if (deferred != nullptr)
+            *deferred = true;
+        return false;
+    }
     std::wstring canonical;
     DWORD win32 = 0;
     refusal = ResolveRoot(text, canonical, win32);
     std::lock_guard<std::mutex> lock(state_->mutex);
     if (refusal != AgentPathRefusal::None) {
         if (IsMissingTarget(refusal, win32)) {
-            AddUnique(state_->deferred, std::move(text));
+            AddDeferred(state_->deferred, std::move(text), false);
             if (deferred != nullptr)
                 *deferred = true;
         }
@@ -501,22 +588,39 @@ bool AgentRoots::Contains(const std::wstring_view canonical) const {
     }
     // Only a miss pays for the deferred roots, and each is opened once per miss until it resolves: a folder that came
     // into existence becomes a root through its own handle, one that turned out to be a link or a file is dropped for
-    // good, and one that is still missing stays deferred.
+    // good, and one that is still missing stays deferred. One on the network stays deferred whatever kept it from
+    // opening, because a server can come back and a sign-in can succeed later.
     bool contained = false;
-    std::vector<std::wstring> still_deferred;
-    for (std::wstring& text : state_->deferred) {
+    std::vector<DeferredRoot> still_deferred;
+    for (DeferredRoot& root : state_->deferred) {
+        if (!MayResolveTo(root, canonical)) {
+            still_deferred.push_back(std::move(root));
+            continue;
+        }
         std::wstring resolved;
         DWORD win32 = 0;
-        const AgentPathRefusal refusal = ResolveRoot(text, resolved, win32);
+        const AgentPathRefusal refusal = ResolveRoot(root.text, resolved, win32);
         if (refusal == AgentPathRefusal::None) {
             contained = contained || RootContains(resolved, canonical);
             AddUnique(state_->roots, std::move(resolved));
-        } else if (IsMissingTarget(refusal, win32)) {
-            still_deferred.push_back(std::move(text));
+        } else if (IsMissingTarget(refusal, win32) || (root.network && refusal == AgentPathRefusal::OpenFailed)) {
+            still_deferred.push_back(std::move(root));
         }
     }
     state_->deferred = std::move(still_deferred);
     return contained;
+}
+
+bool AgentRoots::MayContainNetworkPath(const std::wstring_view normalized) const {
+    {
+        std::lock_guard<std::mutex> lock(state_->mutex);
+        for (const std::wstring& text : state_->network_texts) {
+            if (RootContains(TrimSeparators(text), normalized))
+                return true;
+        }
+    }
+    // A drive letter's root knows its share only once it has been resolved, which Contains does for it.
+    return Contains(normalized);
 }
 
 AgentPathRefusal CheckWirePath(std::wstring_view path) {
@@ -622,6 +726,33 @@ AgentPathAnswer ResolvePickedFolder(std::wstring_view path) {
         answer.refusal = AgentPathRefusal::NotAFolder;
         answer.handle.Reset();
         answer.canonical.clear();
+        return answer;
+    }
+    // The kernel names a folder on a mapped drive by its share. The person chose the drive, and Windows signs in to the
+    // share with what it keeps for that drive, so the drive is what the settings get.
+    if (IsNetworkPath(answer.canonical) && !IsNetworkPath(text))
+        answer.canonical = TrimSeparators(std::move(text));
+    return answer;
+}
+
+AgentPathAnswer NearestExistingFolder(std::wstring_view path) {
+    AgentPathAnswer answer;
+    std::wstring text;
+    answer.refusal = path.empty() ? AgentPathRefusal::Empty : NormalizeWirePath(path, text);
+    while (answer.refusal == AgentPathRefusal::None) {
+        AgentPathAnswer folder = ResolvePickedFolder(text);
+        if (folder.ok())
+            return folder;
+        text = TrimSeparators(std::move(text));
+        const size_t separator = text.rfind(L'\\');
+        // Only a name that is not there is climbed past. A parent has to be left to climb to: the drive's own folder,
+        // or at least the share.
+        if ((!folder.missing() && folder.refusal != AgentPathRefusal::NotAFolder) ||
+            separator == std::wstring::npos || text.size() <= 3)
+            return folder;
+        text.resize(separator == 2 ? 3 : separator);
+        if (NormalizeWirePath(std::wstring(text), text) != AgentPathRefusal::None)
+            return folder;
     }
     return answer;
 }
@@ -636,6 +767,10 @@ AgentPathAnswer ResolveLaunchTarget(std::wstring_view path) {
     answer.refusal = NormalizeWirePath(path, text);
     if (answer.refusal != AgentPathRefusal::None)
         return answer;
+    if (IsNetworkPath(text)) {
+        answer.refusal = AgentPathRefusal::Unc;
+        return answer;
+    }
     // Attributes, not content: a launch reads nothing of the program, so it never needs the right to read its bytes.
     answer.refusal = CanonicalExisting(text, AgentPathKind::Any, answer);
     if (answer.refusal != AgentPathRefusal::None)
