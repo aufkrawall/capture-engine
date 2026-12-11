@@ -526,7 +526,8 @@ void DrawMemoryParts(Composer& c, float x, float baseline, const MemoryParts& pa
         c.Text(x + parts.usedSlot + parts.spaceWidth, baseline, parts.rest.c(), size, Tone::Unit);
 }
 
-float DrawWrappedMemory(Composer& c, float y, float width, const char* label, Tone labelTone, const MemoryValue& memory) {
+float DrawWrappedMemory(Composer& c, float y, float width, const char* label, Tone labelTone,
+                        const MemoryValue& memory) {
     const MemoryParts parts = MakeMemoryParts(c, memory, Size::Base);
     Line line;
     line.Add(Fmt("%s", label), labelTone);

@@ -166,7 +166,8 @@ class LibraryPageSteps:
         # tile inside one day's section with its heading - the three captures are of one day.
         self.assertEqual([tile.split("|")[0] for tile in tiles], ["screenshot", "Scripted_replay", "capture"], tiles)
         days = self.page.evaluate("""(() => [...document.querySelectorAll('.library__day')].map(day =>
-            day.querySelector('.library__day-title').textContent + '|' + day.querySelectorAll('.library__tile').length))()""")
+            day.querySelector('.library__day-title').textContent + '|' +
+            day.querySelectorAll('.library__tile').length))()""")
         self.assertEqual(len(days), 1, days)
         # The heading is in the page's language whatever the browser's is: a German Windows once put "Montag" here.
         self.assertRegex(days[0], r"^(Today|Yesterday|[A-Z][a-z]+day|[A-Z][a-z]{2},? \d{1,2} [A-Z][a-z]+( \d{4})?)\|3$")

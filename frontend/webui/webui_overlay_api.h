@@ -12,14 +12,14 @@
 //         The runtime writes 16-byte aligned rows (ce_image_t), and the route repacks them here rather than
 //         publishing a stride: a page that had to honour a stride would carry a second layout rule for a picture
 //         it only ever shows.
-//      `sample` is required: 0 normal, 1 frame generation, 2 encoder overload, 3 a game nobody records (CE_OVERLAY_SAMPLE_*).
-//      Anything else is `400 {"error":"invalid_sample"}`.
+//      `sample` is required (CE_OVERLAY_SAMPLE_*): 0 normal, 1 frame generation, 2 encoder overload, 3 a game nobody
+//      records. Anything else is `400 {"error":"invalid_sample"}`.
 //      `width` and `height` default to the constants below and are bounded by them; a value outside the range,
 //      or one that is not a decimal number, is `400 {"error":"invalid_size"}`. The runtime clamps to its own
 //      maximum edge, so the answer's own headers are the size the page must use rather than the one it asked for.
 //      `draft` is the open edit the preview must show: a JSON object of "Section.key" to the text the page would
-//      store, exactly the `values` member of a settings draft body. Only the [Overlay] and [HardwareSensors] sections reach the
-//      renderer, which is the C API's own rule; a malformed document is
+//      store, exactly the `values` member of a settings draft body. Only the [Overlay] and [HardwareSensors] sections
+//      reach the renderer, which is the C API's own rule; a malformed document is
 //      `400 {"error":"invalid_draft"}`. Without it the preview shows the saved settings. The draft travels in the
 //      query string, so the server's 8 KiB request line is what bounds it - a limit of its own would describe a
 //      request no client can send.

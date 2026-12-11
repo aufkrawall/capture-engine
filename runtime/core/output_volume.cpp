@@ -28,7 +28,7 @@ constexpr DWORD kCancelRetryMs = 20;
 // creating anything: a runtime that never records leaves no folder behind. The drive letter of a mapped share becomes
 // its UNC path, because an elevated process does not see the user's drive letters.
 std::filesystem::path OutputDirectory(const std::string& configuredDirectory) {
-    const std::filesystem::path package = ce::capture_output::GetPackageDirectory();
+    std::filesystem::path package = ce::capture_output::GetPackageDirectory();
     if (configuredDirectory.empty())
         return package;
     std::filesystem::path directory(

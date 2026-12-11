@@ -207,7 +207,8 @@ bool FontAtlas::Initialize(const char* fontName, int fontSize, float scale, int 
     }
 
     const std::wstring wideName = WideFromUtf8(fontName);
-    if (wideName.empty() || !Rasterize(wideName.c_str(), fontSize, scale, resolvedWeight, acceptSubstitute, outlineThickness))
+    if (wideName.empty() ||
+        !Rasterize(wideName.c_str(), fontSize, scale, resolvedWeight, acceptSubstitute, outlineThickness))
         return false;
 
     initialized = true;

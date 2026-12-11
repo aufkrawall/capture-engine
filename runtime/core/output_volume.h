@@ -4,9 +4,9 @@
 
 // The free space of the volume recordings are written to, for the status publication.
 //
-// The answer comes from a worker, never from the caller: a share whose server went away holds a disk query for the whole
-// SMB timeout, and the caller is the engine thread, where that wait would stall recording, commands and shutdown. So a
-// network drive is measured like any other, and a caller that asks before the first answer gets 0 ("not known").
+// The answer comes from a worker, never from the caller: a share whose server went away holds a disk query for the
+// whole SMB timeout, and the caller is the engine thread, where that wait would stall recording, commands and shutdown.
+// So a network drive is measured like any other, and a caller that asks before the first answer gets 0 ("not known").
 
 #include <atomic>
 #include <condition_variable>

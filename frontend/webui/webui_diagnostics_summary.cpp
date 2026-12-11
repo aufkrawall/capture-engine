@@ -73,7 +73,10 @@ std::set<std::string> SecretKeys(const std::string& schema_json, bool& known) {
         std::string key;
         if (!secret || !entry.GetString("section", section) || !entry.GetString("key", key))
             continue;
-        keys.insert(Folded(section.empty() ? key : section + "." + key));
+        if (!section.empty())
+            section += '.';
+        section += key;
+        keys.insert(Folded(section));
     }
     return keys;
 }

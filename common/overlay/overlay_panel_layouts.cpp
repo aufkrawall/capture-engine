@@ -328,7 +328,8 @@ float MemoryCellWidth(const Composer& c, const char* label, const MemoryValue& m
     return c.W(label) + c.W(" ") + MemoryPartsWidth(c, MakeMemoryParts(c, memory, Size::Base), Size::Base);
 }
 
-void DrawMemoryCell(Composer& c, float x, float baseline, const char* label, Tone labelTone, const MemoryValue& memory) {
+void DrawMemoryCell(Composer& c, float x, float baseline, const char* label, Tone labelTone,
+                    const MemoryValue& memory) {
     c.Text(x, baseline, label, Size::Base, labelTone);
     DrawMemoryParts(c, x + c.W(label) + c.W(" "), baseline, MakeMemoryParts(c, memory, Size::Base), Size::Base);
 }
@@ -601,8 +602,8 @@ float DrawMetersHw(Composer& c, float y, float width) {
     const SensorColumns columns = MeasureSensorColumns(c, false, false);
     const Edges edges = ComputeEdges(c, right, columns);
 
-    const auto chip = [&](const char* name, Tone nameTone, const Reading& load, const Reading& temperature, const Reading& power,
-                          float mark, const Line& detail) {
+    const auto chip = [&](const char* name, Tone nameTone, const Reading& load, const Reading& temperature,
+                          const Reading& power, float mark, const Line& detail) {
         const float baseline = c.Baseline(y, pitch);
         c.Text(c.left, baseline, name, Size::Base, nameTone);
         DrawBar(c, barX, baseline, barWidth, load.valid ? load.value : 0.0f, LoadReadingTone(load), mark);

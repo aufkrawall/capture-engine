@@ -3,9 +3,9 @@
 A mixin for ``tools/tests/test_webui_e2e.py``'s browser class, like ``webui_library_steps.py``: the class owns the page,
 the fixture server and the CDP session, and this module owns the steps so the suite stays under the 800-line ceiling.
 
-What it pins: Home's live strip and the menu beside its button; only the content column scrolls, on every page; a switch does not move the page when it is clicked; and
-the search closes on a press beside it or on its X, finds a game profile by its name or program, lists each group once
-and focuses the row it names.
+What it pins: Home's live strip and the menu beside its button; only the content column scrolls, on every page; a switch
+does not move the page when it is clicked; and the search closes on a press beside it or on its X, finds a game profile
+by its name or program, lists each group once and focuses the row it names.
 
 Clicks that a person makes with a mouse are dispatched as mouse events: ``element.click()`` neither moves the focus nor
 lands beside a dialog, which are exactly the two behaviours these steps are about.

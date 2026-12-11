@@ -2,8 +2,8 @@
 
 #include <cstdint>
 
-// The dark border behind overlay text, as coverage: the glyph's own shape grown in every direction. Baked into the atlas
-// once, so an outline of any width costs a draw one extra quad per glyph.
+// The dark border behind overlay text, as coverage: the glyph's own shape grown in every direction. Baked into the
+// atlas once, so an outline of any width costs a draw one extra quad per glyph.
 namespace ce::glyph_outline {
 
 // How far the border reaches in physical pixels, for one text size. `thickness` is the setting's, in pixels at 100%

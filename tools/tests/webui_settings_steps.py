@@ -1,4 +1,4 @@
-"""Browser steps for the overlay preview's scope, the Audio routing matrix, the Games page's find tabs, the Backup and logs tab and hotkey capture.
+"""Browser steps for the overlay preview's scope, the Audio page, the find tabs, Backup and logs, and hotkey capture.
 
 A mixin for ``tools/tests/test_webui_e2e.py``'s browser class, like ``webui_library_steps.py``: the class owns the page,
 the fixture server and the CDP session, and this module owns the steps so the suite stays under the 800-line ceiling.
@@ -47,9 +47,9 @@ class SettingsPageSteps:
         self.assertTrue(pressed, f"the page offers a {text!r} tab")
 
     def test_7d2_the_overlay_preview_shows_the_profile_on_screen(self) -> None:
-        # The renderer reads the saved global settings, so everything a profile says differently travels with the request:
-        # here the fixture profile's stored layout, then a change on top of it, and a reset that falls back to the
-        # global value instead of a default.
+        # The renderer reads the saved global settings, so everything a profile says differently travels with the
+        # request: here the fixture profile's stored layout, then a change on top of it, and a reset that falls back to
+        # the global value instead of a default.
         self.page.evaluate("ce.store.setScope('Racing Game'); location.hash = '#overlay'")
         self.page.wait_for("Boolean(document.querySelector('.preview__canvas'))", "the preview pane")
 
@@ -58,7 +58,8 @@ class SettingsPageSteps:
 
         try:
             draft("Overlay.layout=list")
-            self.page.evaluate("ce.store.set('Overlay.position', 'TopRight'); ce.store.set('HardwareSensors.enabled', 'off')")
+            self.page.evaluate("ce.store.set('Overlay.position', 'TopRight'); "
+                               "ce.store.set('HardwareSensors.enabled', 'off')")
             wait_until(lambda: sorted(self.send("preview").split()[5].split(",")) == [
                 "HardwareSensors.enabled=off", "Overlay.layout=list", "Overlay.position=TopRight"],
                 STEP_TIMEOUT_S, "the changes over the profile's own values")
@@ -100,12 +101,14 @@ class SettingsPageSteps:
             self.page.evaluate(f"document.querySelector('{game} .switch__input').click()")
             self.assertEqual(self.page.evaluate("ce.store.dirtyScopes()"), expected)
 
-        # A game's own audio is moved to a new track from the global page; the edit is its profile's, and the bar says so.
+        # A game's own audio is moved to a new track from the global page; the edit is its profile's, and the bar says
+        # so.
         self.page.evaluate(track(game, 3) + ".click()")
         self.page.evaluate(track(game, 1) + ".click()")
         self.assertEqual(self.page.evaluate("ce.store.at('Racing Game').value('audio_track')"), "3")
         self.page.wait_for("document.querySelectorAll('.audio-tracks__warning').length === 0", "nothing is heard twice")
-        self.page.wait_for("document.querySelector('.applybar').textContent.includes('1 unsaved change in Racing Game.')",
+        self.page.wait_for("document.querySelector('.applybar').textContent.includes("
+                           "'1 unsaved change in Racing Game.')",
                            "the bar names the profile that holds the edit")
         self.page.evaluate(track(microphone, 3) + ".click()")
         self.page.wait_for("ce.store.value('Microphone.track') === '2,3'", "the press became the draft")
@@ -121,9 +124,11 @@ class SettingsPageSteps:
 
         # The game's own page of the same tab: its audio alone, and no adding or removing of devices.
         self.page.evaluate("ce.store.setScope('Racing Game')")
-        self.page.wait_for(f"{track(game, 3)}?.getAttribute('aria-pressed') === 'true'", "the same edit in its own scope")
+        self.page.wait_for(f"{track(game, 3)}?.getAttribute('aria-pressed') === 'true'",
+                           "the same edit in its own scope")
         self.assertFalse(self.page.evaluate(
-            "[...document.querySelectorAll('button')].some(b => b.textContent === 'Add output device' && b.offsetParent)"))
+            "[...document.querySelectorAll('button')].some("
+            "b => b.textContent === 'Add output device' && b.offsetParent)"))
         self.page.evaluate("ce.store.setScope('global')")
 
         # One press applies every scope that holds an edit, the one on screen first.

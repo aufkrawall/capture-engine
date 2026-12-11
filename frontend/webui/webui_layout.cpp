@@ -37,8 +37,9 @@ static_assert(kWidgetCount == 11, "the editor implements eleven widgets");
 // from the current settings draft, and the Audio page's games, track overview and further devices
 // (assets/js/audio_cards.js), whose sources are families and profiles rather than keys a layout can name. The second
 // group is a presentation of the rows the card names, so those cards do carry rows and the page lays them out its own
-// way (assets/js/enhancements_views.js): a grid of presets and an ordered load list. The Unreal Engine 5 ladder needs no
-// source of its own: it is the "ladder" widget, one row rendered as an ordered list of the levels the schema accepts.
+// way (assets/js/enhancements_views.js): a grid of presets and an ordered load list. The Unreal Engine 5 ladder needs
+// no source of its own: it is the "ladder" widget, one row rendered as an ordered list of the levels the schema
+// accepts.
 constexpr const char* kShellPageSources[] = {"prefs",           "file",           "backup",
                                              "overlay_preview", "camera_preview", "replay_estimator",
                                              "settings_text",   "session_logs",   "redacted_summary",

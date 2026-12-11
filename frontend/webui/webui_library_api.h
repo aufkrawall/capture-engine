@@ -30,8 +30,8 @@
 //      for a name that does not carry one (a file renamed by hand, a file copied in from elsewhere). It is a fact of
 //      the name and not of the file. `modifiedMs` is the file's last write time out of the agent's own listing
 //      (FindFirstFileW, so no file is opened to learn it), absent when the file system named none; the page dates a
-//      name without a capture time by it. `network` is true for a file on a network drive and absent otherwise: the page
-//      can leave those without a picture. `pair` is the HDR variant of the same capture:
+//      name without a capture time by it. `network` is true for a file on a network drive and absent otherwise: the
+//      page can leave those without a picture. `pair` is the HDR variant of the same capture:
 //      `screenshot_encoding.cpp`'s combined policy publishes the HDR AVIF and the SDR PNG under one shared name seed,
 //      so the two files differ only by extension. The item's own name is the SDR PNG when both exist - it is the one
 //      every machine can picture - and the HDR AVIF is `pair`. A capture that published only the AVIF (the "preserve
@@ -60,8 +60,8 @@
 //      `audioTracks` is what the segment route's `audio` parameter selects from: `index` is the ordinal that parameter
 //      takes, and the records come in the file's own order. A file with more tracks than the op reports says so by
 //      listing fewer than it holds - the op truncates at its own bound rather than refusing - and a file with one track
-//      is listed as one, which is what lets the page draw a switcher only where a choice exists. The record itself is the
-//      agent's (agent_protocol.h, ReadAudioTrackRecord), so this route cannot refuse a track the op would answer: a
+//      is listed as one, which is what lets the page draw a switcher only where a choice exists. The record itself is
+//      the agent's (agent_protocol.h, ReadAudioTrackRecord), so this route cannot refuse a track the op would answer: a
 //      `channels` or a `sampleRate` of 0 is the file naming none, and `language` is the file's own tag or "und".
 //
 //  GET /api/v1/library/image?path=<utf-8 path>

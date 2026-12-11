@@ -187,7 +187,8 @@ struct MemoryParts {
 MemoryParts MakeMemoryParts(const Composer& c, const MemoryValue& memory, Size size);
 float MemoryPartsWidth(const Composer& c, const MemoryParts& parts, Size size);
 void DrawMemoryParts(Composer& c, float x, float baseline, const MemoryParts& parts, Size size);
-float DrawWrappedMemory(Composer& c, float y, float width, const char* label, Tone labelTone, const MemoryValue& memory);
+float DrawWrappedMemory(Composer& c, float y, float width, const char* label, Tone labelTone,
+                        const MemoryValue& memory);
 float DrawWrappedHardware(Composer& c, float y, float width, bool gpu, Layout layout);
 float DrawWrappedFrame(Composer& c, float y, float width, bool list);
 void DrawBar(Composer& c, float x, float baseline, float width, float percent, Tone tone, float mark = -1.0f);

@@ -53,10 +53,11 @@ bool Renderer::Initialize(RendererBackend* backendPtr, float scale, const FontRe
     if (faceRequested && !fontReady)
         ce::overlay_renderer_seams::LogLine("[Overlay] Font '%s' is not installed; using the default", font.face);
     if (!fontReady)
-        fontReady = fontAtlas.Initialize(overlay_font::AutomaticFace(font.weight), basePixels, scale, font.weight, false,
-                                         font.outlineThickness);
+        fontReady = fontAtlas.Initialize(overlay_font::AutomaticFace(font.weight), basePixels, scale, font.weight,
+                                         false, font.outlineThickness);
     for (const char* face : overlay_font::kDefaultFaces) {
-        fontReady = fontReady || fontAtlas.Initialize(face, basePixels, scale, font.weight, false, font.outlineThickness);
+        fontReady =
+            fontReady || fontAtlas.Initialize(face, basePixels, scale, font.weight, false, font.outlineThickness);
     }
     // Nothing the chain names exists (a system without Windows' fonts): whatever GDI substitutes beats no text.
     if (!fontReady && !fontAtlas.Initialize("Arial", basePixels, scale, font.weight, true, font.outlineThickness))
@@ -463,7 +464,8 @@ void Renderer::DrawRoundedRectFilled(float x, float y, float w, float h, float r
         return;
     }
 
-    // The outline as a ring of points, each with its outward normal. A chord stays within a tenth of a pixel of the arc.
+    // The outline as a ring of points, each with its outward normal. A chord stays within a tenth of a pixel of the
+    // arc.
     constexpr float kQuarterTurn = 1.57079632679f;
     constexpr float kChordError = 0.1f;
     constexpr int kMaxSegments = 24;

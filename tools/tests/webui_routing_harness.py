@@ -10,9 +10,9 @@ from __future__ import annotations
 # harness loads it under node and drives it with the runtime's resolved routing plus a scripted draft per scope. It pins
 # the rules a person relies on: the draft's tracks and switches over the runtime's answer, a superseded main output that
 # an explicit switch brings back, every game as a line of its own whose edits go to its profile, the track a game gets
-# when it is switched on, the heard-twice warning the settings template documents (judged by the game's own routing), the
-# tracks a new device writes, the refusal to leave a source on no track, and which keys a removed device takes with it -
-# its legacy [Audio.N] spelling included, and never a device whose number merely starts the same way.
+# when it is switched on, the heard-twice warning the settings template documents (judged by the game's own routing),
+# the tracks a new device writes, the refusal to leave a source on no track, and which keys a removed device takes with
+# it - its legacy [Audio.N] spelling included, and never a device whose number merely starts the same way.
 ROUTING_HARNESS = r"""
 const fs = require('node:fs');
 const vm = require('node:vm');
@@ -74,7 +74,8 @@ function main() {
 
     equal(model.parseTracks(' 3, 1,x,3,0,256,12 '), [1, 3, 12], 'a track list is read the way the loader reads it');
 
-    // The runtime's answer alone, in Global: the sources in the file's order, and a line for the game that records nothing.
+    // The runtime's answer alone, in Global: the sources in the file's order, and a line for the game that records
+    // nothing.
     const plain = build('global');
     equal(labels(plain.rows), ['System audio', 'Output device 2', 'Microphone', 'Game', 'Other'], 'every source');
     equal(labels(plain.games), ['Game', 'Other'], 'one line per game, whether or not it records anything');
@@ -87,8 +88,8 @@ function main() {
     equal(plain.tracks.map(function (item) { return [item.track, labels(item.sources), item.warning]; }),
           [[2, ['Microphone'], ''], [3, ['Game'], ''], [12, ['Output device 2'], '']], 'what ends up on each track');
 
-    // Switching a game on gives it the track the other games use, because only one is played at a time; a game that would
-    // share system audio's track gets a track of its own instead.
+    // Switching a game on gives it the track the other games use, because only one is played at a time; a game that
+    // would share system audio's track gets a track of its own instead.
     equal(model.gameSwitch(plain, plain.games[1], true),
           [{ key: 'audio_enabled', value: 'true' }, { key: 'audio_track', value: '3' }], 'the games\' shared track');
     equal(model.gameSwitch(plain, plain.games[0], false), [{ key: 'audio_enabled', value: 'false' }],
@@ -96,8 +97,8 @@ function main() {
     const mixed = build('global', { global: { 'SystemAudio.2.track': draft('3') } });
     equal(model.gameSwitch(mixed, mixed.games[1], true)[1].value, '4', 'never the track system audio is on');
 
-    // The draft over it: the main output's switch written down, the numbered output moved onto the game's track, a second
-    // microphone added and not applied, and the other game switched on in its profile's draft.
+    // The draft over it: the main output's switch written down, the numbered output moved onto the game's track, a
+    // second microphone added and not applied, and the other game switched on in its profile's draft.
     const drafted = build('global', {
         global: {
             'SystemAudio.enabled': draft('true'),
@@ -175,9 +176,9 @@ main();
 """
 
 
-# The settings-file viewer's mask (js/diagnostics.js `maskSecrets`), run rather than read: a value the schema flags secret
-# is masked in its own section and in a profile's override of it, comments and other values stay as they are, "Show
-# secret values" shows the file as it stands, and without a schema every value is masked.
+# The settings-file viewer's mask (js/diagnostics.js `maskSecrets`), run rather than read: a value the schema flags
+# secret is masked in its own section and in a profile's override of it, comments and other values stay as they are,
+# "Show secret values" shows the file as it stands, and without a schema every value is masked.
 DIAGNOSTICS_HARNESS = r"""
 const fs = require('node:fs');
 const vm = require('node:vm');

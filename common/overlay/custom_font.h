@@ -58,8 +58,8 @@ public:
 
     // Rasterizes a system font with Windows GDI. False when the font is not installed, because GDI would
     // silently substitute another one; acceptSubstitute takes whatever GDI selects instead. A weight of 0
-    // applies ce::overlay_font::ResolveWeight. A border thickness above 0 (pixels at 100% scale) adds a second shape per
-    // glyph, grown by that much, to be drawn under it.
+    // applies ce::overlay_font::ResolveWeight. A border thickness above 0 (pixels at 100% scale) adds a second shape
+    // per glyph, grown by that much, to be drawn under it.
     bool Initialize(const char* fontName = "Segoe UI", int fontSize = 14, float dpiScale = 1.0f, int weight = 0,
                     bool acceptSubstitute = false, float outlineThickness = 0.0f);
     void Shutdown();

@@ -46,7 +46,10 @@ const OverlayPreviewSample kSamples[] = {OverlayPreviewSample::Normal, OverlayPr
                                          OverlayPreviewSample::EncoderOverload, OverlayPreviewSample::Idle};
 
 // Every sensor on its default, auto.
-const HardwareSensorsConfig kSensors;
+const HardwareSensorsConfig& DefaultSensors() {
+    static const HardwareSensorsConfig sensors;
+    return sensors;
+}
 
 // The [Overlay] settings the loader resolves from `overlayIni`, so the test never states a default the loader owns.
 OverlayConfig LoaderOverlay(const std::string& overlayIni) {
@@ -91,7 +94,8 @@ ce_status_t Render(const OverlayConfig& saved, const std::vector<SettingsEdit>& 
                    uint32_t width, uint32_t height, Rendition& out) {
     ce_image_t query{};
     query.struct_size = sizeof(ce_image_t);
-    const ce_status_t status = ce::engine::RenderOverlayPreview({saved, kSensors}, draft, sample, width, height, &query);
+    const ce_status_t status =
+        ce::engine::RenderOverlayPreview({saved, DefaultSensors()}, draft, sample, width, height, &query);
     if (status != CE_OK)
         return status;
     out.image = ce_image_t{};
@@ -99,7 +103,7 @@ ce_status_t Render(const OverlayConfig& saved, const std::vector<SettingsEdit>& 
     out.bytes.assign(query.needed, 0);
     out.image.pixels = out.bytes.data();
     out.image.capacity = out.bytes.size();
-    return ce::engine::RenderOverlayPreview({saved, kSensors}, draft, sample, width, height, &out.image);
+    return ce::engine::RenderOverlayPreview({saved, DefaultSensors()}, draft, sample, width, height, &out.image);
 }
 
 // The straight-alpha form of a premultiplied canvas, written here rather than shared with the renderer: the
@@ -153,9 +157,9 @@ TEST(OverlayPreviewBuffer, TheBufferContractIsTheHeadersContract) {
     // A NULL buffer with no capacity is the size query, and it has to answer everything a retry needs.
     ce_image_t query{};
     query.struct_size = sizeof(ce_image_t);
-    ASSERT_EQ(
-        ce::engine::RenderOverlayPreview({saved, kSensors}, {}, OverlayPreviewSample::Normal, kCanvasWidth, kCanvasHeight, &query),
-        CE_OK);
+    ASSERT_EQ(ce::engine::RenderOverlayPreview({saved, DefaultSensors()}, {}, OverlayPreviewSample::Normal,
+                                               kCanvasWidth, kCanvasHeight, &query),
+              CE_OK);
     const uint32_t expectedStride = (kCanvasWidth * 4u + 15u) & ~15u;
     EXPECT_EQ(query.width, kCanvasWidth);
     EXPECT_EQ(query.height, kCanvasHeight);
@@ -169,9 +173,9 @@ TEST(OverlayPreviewBuffer, TheBufferContractIsTheHeadersContract) {
     small.struct_size = sizeof(ce_image_t);
     small.pixels = tooSmall.data();
     small.capacity = tooSmall.size();
-    EXPECT_EQ(
-        ce::engine::RenderOverlayPreview({saved, kSensors}, {}, OverlayPreviewSample::Normal, kCanvasWidth, kCanvasHeight, &small),
-        CE_E_BUFFER_TOO_SMALL);
+    EXPECT_EQ(ce::engine::RenderOverlayPreview({saved, DefaultSensors()}, {}, OverlayPreviewSample::Normal,
+                                               kCanvasWidth, kCanvasHeight, &small),
+              CE_E_BUFFER_TOO_SMALL);
     EXPECT_EQ(small.needed, query.needed);
     EXPECT_EQ(small.stride, expectedStride);
     EXPECT_EQ(tooSmall, std::vector<uint8_t>(query.needed - 1, 0xAB));
@@ -193,9 +197,9 @@ TEST(OverlayPreviewBuffer, TheBufferContractIsTheHeadersContract) {
     roomy.struct_size = sizeof(ce_image_t);
     roomy.pixels = larger.data();
     roomy.capacity = larger.size();
-    ASSERT_EQ(
-        ce::engine::RenderOverlayPreview({saved, kSensors}, {}, OverlayPreviewSample::Normal, kCanvasWidth, kCanvasHeight, &roomy),
-        CE_OK);
+    ASSERT_EQ(ce::engine::RenderOverlayPreview({saved, DefaultSensors()}, {}, OverlayPreviewSample::Normal,
+                                               kCanvasWidth, kCanvasHeight, &roomy),
+              CE_OK);
     EXPECT_EQ(std::vector<uint8_t>(larger.begin(), larger.begin() + static_cast<ptrdiff_t>(query.needed)), exact.bytes);
     EXPECT_EQ(std::vector<uint8_t>(larger.begin() + static_cast<ptrdiff_t>(query.needed), larger.end()),
               std::vector<uint8_t>(96, 0xCD));
@@ -203,7 +207,9 @@ TEST(OverlayPreviewBuffer, TheBufferContractIsTheHeadersContract) {
     // A canvas a page must not be able to ask for: clamped per edge, and the size a page then has to provide.
     ce_image_t huge{};
     huge.struct_size = sizeof(ce_image_t);
-    ASSERT_EQ(ce::engine::RenderOverlayPreview({saved, kSensors}, {}, OverlayPreviewSample::Normal, 65536, 65536, &huge), CE_OK);
+    ASSERT_EQ(ce::engine::RenderOverlayPreview({saved, DefaultSensors()}, {}, OverlayPreviewSample::Normal, 65536,
+                                               65536, &huge),
+              CE_OK);
     EXPECT_EQ(huge.width, ce::engine::kOverlayPreviewMaxEdge);
     EXPECT_EQ(huge.height, ce::engine::kOverlayPreviewMaxEdge);
     EXPECT_EQ(huge.needed, static_cast<size_t>(huge.stride) * huge.height);
@@ -211,7 +217,8 @@ TEST(OverlayPreviewBuffer, TheBufferContractIsTheHeadersContract) {
     // No canvas at all is an argument error, not an empty image.
     ce_image_t none{};
     none.struct_size = sizeof(ce_image_t);
-    EXPECT_EQ(ce::engine::RenderOverlayPreview({saved, kSensors}, {}, OverlayPreviewSample::Normal, 0, kCanvasHeight, &none),
+    EXPECT_EQ(ce::engine::RenderOverlayPreview({saved, DefaultSensors()}, {}, OverlayPreviewSample::Normal, 0,
+                                               kCanvasHeight, &none),
               CE_E_INVALID_ARGUMENT);
 }
 
@@ -367,7 +374,8 @@ TEST(OverlayPreviewComposite, TheHookRoutePaintsTheSamePixels) {
         ASSERT_TRUE(renderer.Initialize(&backend, 1.0f, ce::overlay_panel::FontFrom(saved)));
         const ce::overlay_panel::RendererMeasure measure(renderer);
         ce::engine::OverlayPreviewPaint paint;
-        ASSERT_TRUE(ce::engine::BuildOverlayPreviewPaint({saved, kSensors}, sample, static_cast<int>(kCanvasWidth),
+        ASSERT_TRUE(ce::engine::BuildOverlayPreviewPaint({saved, DefaultSensors()}, sample,
+                                                         static_cast<int>(kCanvasWidth),
                                                          static_cast<int>(kCanvasHeight), measure, paint));
 
         renderer.BeginFrame(static_cast<int>(kCanvasWidth), static_cast<int>(kCanvasHeight));

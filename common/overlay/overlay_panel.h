@@ -20,8 +20,8 @@ enum class Layout : uint8_t { Hero, List, Meters, Strip };
 enum class Size : uint8_t { Base, Small, Hero };
 // Replay is its own tone: a buffered session has to be readable at a glance as something
 // other than red REC, which keeps meaning "a recording the user started".
-// GpuName through VramName and the three load steps are roles with a color setting of their own; without one a name reads
-// like the text around it and only a high load stands out (overlay_panel_draw.h).
+// GpuName through VramName and the three load steps are roles with a color setting of their own; without one a name
+// reads like the text around it and only a high load stands out (overlay_panel_draw.h).
 enum class Tone : uint8_t {
     Value, Label, Unit, Fps, FgStatus, Good, Warn, Crit, OnChip, Replay,
     GpuName, CpuName, RamName, VramName, LoadLow, LoadMedium, LoadHigh

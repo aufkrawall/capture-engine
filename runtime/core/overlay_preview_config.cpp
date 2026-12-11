@@ -334,9 +334,11 @@ void ResolveSensorPreviewConfig(const HardwareSensorsConfig& saved,
     for (const ce::runtime::SettingsEdit& edit : pending) {
         if (!ce::config_text::IniNamesEqual(edit.section, "HardwareSensors"))
             continue;
+        // A key taken back is its default again.
+        const std::string text = edit.value.has_value() ? SettingText(*edit.value) : std::string("auto");
         for (const auto& entry : keys) {
             if (ce::config_text::IniNamesEqual(edit.key, entry.key))
-                out.*entry.value = edit.value ? SettingText(*edit.value) : std::string("auto");
+                out.*entry.value = text;
         }
     }
 }

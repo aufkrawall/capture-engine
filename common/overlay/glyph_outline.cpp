@@ -55,7 +55,8 @@ void Grow(const uint8_t* glyph, int width, int height, int glyphStride, float ra
     };
     for (int y = 0; y < height + padding * 2; ++y) {
         for (int x = 0; x < width + padding * 2; ++x)
-            out[(static_cast<size_t>(y) * outStride + x) * channels] = static_cast<uint8_t>(covered(x - padding, y - padding));
+            out[(static_cast<size_t>(y) * outStride + x) * channels] =
+                static_cast<uint8_t>(covered(x - padding, y - padding));
     }
     for (int y = 0; y < height; ++y) {
         for (int x = 0; x < width; ++x) {

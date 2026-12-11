@@ -20,7 +20,7 @@ import subprocess
 import tempfile
 import unittest
 import urllib.request
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 try:  # the self-test runner imports this module as `tools.tests.test_webui_e2e`
     from tools.tests.webui_cdp import Page, STEP_TIMEOUT_S, find_browser, wait_until

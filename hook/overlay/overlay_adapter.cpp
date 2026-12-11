@@ -147,8 +147,9 @@ bool OverlayAdapter::InitializeBackendLocked(CustomOverlay::RendererBackend* new
         return true;
     }
 
-    // The font and the width of the text's border are resolved once, like the DPI scale: the atlas is uploaded with the backend. Most routes
-    // initialize before they call SetIPCClient, so the process' own client stands in for a missing one.
+    // The font and the width of the text's border are resolved once, like the DPI scale: the atlas is uploaded with the
+    // backend. Most routes initialize before they call SetIPCClient, so the process' own client stands in for a missing
+    // one.
     CustomOverlay::FontRequest font;
     OverlayConfig fontConfig{};
     if (IPCClient* configSource = ipc ? ipc : g_IPC; configSource && configSource->GetSharedMem()) {

@@ -48,8 +48,8 @@ extern "C" ce_status_t ce_overlay_render_preview(ce_runtime_t* runtime, const ce
         if (game_width == 0 || game_height == 0)
             return CE_E_INVALID_ARGUMENT;
         // A page previews a change before it commits it: an open edit's pending [Overlay] and [HardwareSensors] values
-        // stand in for the saved ones. This file never sees the edit's storage - the accessor hands over copies - so a preview cannot
-        // outlive the edit, and the edit cannot be written to by a render.
+        // stand in for the saved ones. This file never sees the edit's storage - the accessor hands over copies - so a
+        // preview cannot outlive the edit, and the edit cannot be written to by a render.
         std::vector<ce::runtime::SettingsEdit> pending;
         if (draft) {
             pending = ce::capi::PendingSectionEdits(*draft, "Overlay");

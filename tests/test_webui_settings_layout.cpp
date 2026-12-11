@@ -46,6 +46,7 @@ constexpr const char* kLayoutPath = "frontend/webui/assets/layout/settings_layou
 constexpr const char* kTemplatePath = "captureengine/config.ini.template";
 constexpr const char* kEditorPath = "frontend/webui/assets/js/rows.js";
 constexpr const char* kStorePath = "frontend/webui/assets/js/store.js";
+constexpr const char* kStoreImportPath = "frontend/webui/assets/js/store_import.js";
 constexpr const char* kWireHeaderPath = "frontend/webui/webui_settings_api.h";
 
 std::string ReadRepositoryFile(const char* relative) {
@@ -761,6 +762,8 @@ TEST(SettingsWireContract, ThePageSpeaksThePathsTheHeaderDeclares) {
     ASSERT_FALSE(header.empty()) << "the wire header is missing at " << kWireHeaderPath;
     const std::string store = ReadRepositoryFile(kStorePath);
     ASSERT_FALSE(store.empty()) << "the editor's store is missing at " << kStorePath;
+    const std::string importer = ReadRepositoryFile(kStoreImportPath);
+    ASSERT_FALSE(importer.empty()) << "the store's import half is missing at " << kStoreImportPath;
 
     const std::set<std::string> declared = NamedSettingsPaths(header, "Path = \"");
     ASSERT_EQ(7u, declared.size()) << "the header declares seven settings paths";
@@ -768,7 +771,7 @@ TEST(SettingsWireContract, ThePageSpeaksThePathsTheHeaderDeclares) {
     // Seven on both sides: the import preview is the backup card's, pick_folder is the path row's Browse button, and
     // every path the header declares is one the page asks for, so a route the editor no longer calls cannot keep
     // looking like part of the contract.
-    const std::set<std::string> spoken = NamedSettingsPaths(store, "api/v1/settings/");
+    const std::set<std::string> spoken = NamedSettingsPaths(store + importer, "api/v1/settings/");
     ASSERT_EQ(7u, spoken.size()) << "the page speaks seven settings paths";
     EXPECT_EQ(declared, spoken) << "the page and the wire header disagree about the settings paths";
 }

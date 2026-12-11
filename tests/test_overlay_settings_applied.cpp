@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 aufkrawall
-// Every [Overlay] setting that is about the picture changes the picture. Nine of them - the corner radius, the outline's
-// width, the colors of the hardware names and of the load steps - were read, shown on the settings page and drawn
-// nowhere (found 2026-12-10), because no test asked the question for all of them at once.
+// Every [Overlay] setting that is about the picture changes the picture. Nine of them - the corner radius, the
+// outline's width, the colors of the hardware names and of the load steps - were read, shown on the settings page and
+// drawn nowhere (found 2026-12-10), because no test asked the question for all of them at once.
 #include "common/config/config.h"
 #include "common/config/config_schema.h"
 #include "common/overlay/custom_overlay_cpu_raster_backend.h"
@@ -29,7 +29,11 @@ using ce::runtime::SettingsEdit;
 constexpr uint32_t kWidth = 640;
 constexpr uint32_t kHeight = 360;
 
-const HardwareSensorsConfig kSensors;  // every sensor on its default, auto
+// Every sensor on its default, auto.
+const HardwareSensorsConfig& DefaultSensors() {
+    static const HardwareSensorsConfig sensors;
+    return sensors;
+}
 
 OverlayConfig LoaderOverlay(const std::string& overlayIni) {
     AppConfig config;
@@ -56,64 +60,72 @@ struct Picture {
 Picture Preview(const OverlayConfig& saved, const std::vector<SettingsEdit>& draft, OverlayPreviewSample sample) {
     ce_image_t image{};
     image.struct_size = sizeof(image);
-    EXPECT_EQ(ce::engine::RenderOverlayPreview({saved, kSensors}, draft, sample, kWidth, kHeight, &image), CE_OK);
+    EXPECT_EQ(ce::engine::RenderOverlayPreview({saved, DefaultSensors()}, draft, sample, kWidth, kHeight, &image),
+              CE_OK);
     Picture picture;
     picture.bytes.assign(image.needed, 0);
     picture.stride = image.stride;
     image.pixels = picture.bytes.data();
     image.capacity = picture.bytes.size();
-    EXPECT_EQ(ce::engine::RenderOverlayPreview({saved, kSensors}, draft, sample, kWidth, kHeight, &image), CE_OK);
+    EXPECT_EQ(ce::engine::RenderOverlayPreview({saved, DefaultSensors()}, draft, sample, kWidth, kHeight, &image),
+              CE_OK);
     return picture;
 }
 
 // A value other than the default for every key that is about the picture.
-const std::map<std::string, std::string> kOtherValue = {
-    {"enabled", "false"},
-    {"position", "BottomRight"},
-    {"padding", "40"},
-    {"layout", "list"},
-    {"font", "Consolas"},
-    {"font_weight", "900"},
-    {"font_size", "20"},
-    {"rounded_corners", "0"},
-    {"frametime_source", "presentation"},
-    {"text_color", "FF00FF"},
-    {"text_outline", "false"},
-    {"text_outline_color", "FF0000"},
-    {"text_outline_thickness", "4"},
-    {"bg_color", "0000FF"},
-    {"bg_alpha", "0.2"},
-    {"fps_color", "FF0000"},
-    {"frametime_color", "FF0000"},
-    {"cpu_color", "FF0000"},
-    {"gpu_color", "FF0000"},
-    {"ram_color", "FF0000"},
-    {"vram_color", "FF0000"},
-    {"load_color_low", "FF0000"},
-    {"load_color_med", "FF0000"},
-    {"load_color_high", "FF0000"},
-    {"show_fps", "false"},
-    {"show_frametime", "false"},
-    {"show_cpu", "false"},
-    {"show_gpu", "false"},
-    {"show_ram", "false"},
-    {"show_vram", "false"},
-    {"show_recording", "false"},
-    {"show_fg", "false"},
-    {"show_system_latency", "false"},
-    {"warn_not_recording", "true"},
-};
+const std::map<std::string, std::string>& OtherValues() {
+    static const std::map<std::string, std::string> values = {
+        {"enabled", "false"},
+        {"position", "BottomRight"},
+        {"padding", "40"},
+        {"layout", "list"},
+        {"font", "Consolas"},
+        {"font_weight", "900"},
+        {"font_size", "20"},
+        {"rounded_corners", "0"},
+        {"frametime_source", "presentation"},
+        {"text_color", "FF00FF"},
+        {"text_outline", "false"},
+        {"text_outline_color", "FF0000"},
+        {"text_outline_thickness", "4"},
+        {"bg_color", "0000FF"},
+        {"bg_alpha", "0.2"},
+        {"fps_color", "FF0000"},
+        {"frametime_color", "FF0000"},
+        {"cpu_color", "FF0000"},
+        {"gpu_color", "FF0000"},
+        {"ram_color", "FF0000"},
+        {"vram_color", "FF0000"},
+        {"load_color_low", "FF0000"},
+        {"load_color_med", "FF0000"},
+        {"load_color_high", "FF0000"},
+        {"show_fps", "false"},
+        {"show_frametime", "false"},
+        {"show_cpu", "false"},
+        {"show_gpu", "false"},
+        {"show_ram", "false"},
+        {"show_vram", "false"},
+        {"show_recording", "false"},
+        {"show_fg", "false"},
+        {"show_system_latency", "false"},
+        {"warn_not_recording", "true"},
+    };
+    return values;
+}
 
 // What the preview cannot show, and why.
-const std::set<std::string> kNotInThePicture = {
-    "capture_include_overlay",                 // which frame a recording takes
-    "screenshot_include_overlay",              // which frame a screenshot takes
-    "capture_include_third_party_overlays",    // other programs' drawing
-    "screenshot_include_third_party_overlays",
-    "text_update_interval",  // when the text changes
-    "hdr_paper_white",       // the brightness on an HDR display
-    "copy_queue_priority",   // a D3D12 queue
-};
+const std::set<std::string>& NotInThePicture() {
+    static const std::set<std::string> keys = {
+        "capture_include_overlay",               // which frame a recording takes
+        "screenshot_include_overlay",            // which frame a screenshot takes
+        "capture_include_third_party_overlays",  // other programs' drawing
+        "screenshot_include_third_party_overlays",
+        "text_update_interval",  // when the text changes
+        "hdr_paper_white",       // the brightness on an HDR display
+        "copy_queue_priority",   // a D3D12 queue
+    };
+    return keys;
+}
 
 TEST(OverlaySettingsApplied, EverySettingAboutThePictureChangesIt) {
     const OverlayConfig defaults = LoaderOverlay("");
@@ -124,18 +136,18 @@ TEST(OverlaySettingsApplied, EverySettingAboutThePictureChangesIt) {
         before.push_back(Preview(defaults, {}, sample));
     size_t checked = 0;
     for (const ce::config::SchemaEntry& entry : ce::config::SchemaEntries()) {
-        if (std::strcmp(entry.section, "Overlay") != 0 || kNotInThePicture.count(entry.key) != 0)
+        if (std::strcmp(entry.section, "Overlay") != 0 || NotInThePicture().count(entry.key) != 0)
             continue;
         SCOPED_TRACE(entry.key);
-        const auto other = kOtherValue.find(entry.key);
-        ASSERT_NE(other, kOtherValue.end()) << "a new setting: give it a value here, or say why no picture shows it";
+        const auto other = OtherValues().find(entry.key);
+        ASSERT_NE(other, OtherValues().end()) << "a new setting: give it a value here, or say why no picture shows it";
         bool changed = false;
         for (size_t i = 0; i < std::size(samples) && !changed; ++i)
             changed = Preview(defaults, {{"Overlay", entry.key, other->second}}, samples[i]).bytes != before[i].bytes;
         EXPECT_TRUE(changed) << "this setting does nothing";
         ++checked;
     }
-    EXPECT_EQ(checked, kOtherValue.size()) << "a value above names a key the schema does not have";
+    EXPECT_EQ(checked, OtherValues().size()) << "a value above names a key the schema does not have";
 }
 
 // The sensors decide which readings the rows have, so a switched-off one leaves the picture like it leaves the game's.
@@ -149,7 +161,8 @@ TEST(OverlaySettingsApplied, ASwitchedOffSensorLeavesThePicture) {
             continue;
         SCOPED_TRACE(entry.key);
         const std::string off = "Off";
-        EXPECT_NE(Preview(overlay, {{"HardwareSensors", entry.key, off}}, OverlayPreviewSample::Normal).bytes, all.bytes);
+        EXPECT_NE(Preview(overlay, {{"HardwareSensors", entry.key, off}}, OverlayPreviewSample::Normal).bytes,
+                  all.bytes);
         EXPECT_EQ(Preview(overlay, {{"HardwareSensors", entry.key, off}, {"HardwareSensors", entry.key, std::nullopt}},
                           OverlayPreviewSample::Normal)
                       .bytes,
@@ -193,7 +206,8 @@ TEST(OverlaySettingsApplied, AutomaticColorsFollowTheText) {
     EXPECT_EQ(spelled.loadColorLow, 0u);
     EXPECT_EQ(spelled.ramColor, 0u) << "a value that is no color is the default, like everywhere";
     EXPECT_EQ(LoaderOverlay("cpu_color=000000\n").cpuColor, 0xFF000000u) << "black is a color, not automatic";
-    const Picture pink = Preview(defaults, {{"Overlay", "text_color", std::string("FF66CC")}}, OverlayPreviewSample::Idle);
+    const Picture pink =
+        Preview(defaults, {{"Overlay", "text_color", std::string("FF66CC")}}, OverlayPreviewSample::Idle);
     EXPECT_FALSE(pink.Holds(0xFFFFFF)) << "a name or a load kept the old text color";
 }
 
