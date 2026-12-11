@@ -13,6 +13,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -76,8 +77,11 @@ class NativeInstallerTest(unittest.TestCase):
         self.assertEqual(completed.returncode, expect, f"{arguments} exited {completed.returncode}")
         return completed
 
-    def install(self, version=1, expect=0):
-        return self.run_setup(version, "--files-only", f"--dir={self.target}", "/S", expect=expect)
+    def install(self, version=1, *extra, expect=0):
+        return self.run_setup(version, "--files-only", f"--dir={self.target}", "/S", *extra, expect=expect)
+
+    def config_backups(self):
+        return sorted(p.name for p in self.target.glob("config-backup-*"))
 
     def uninstall(self, *extra, expect=0):
         return self.run_setup(1, "--files-only", "--uninstall", f"--dir={self.target}", "/S", *extra, expect=expect)
@@ -167,6 +171,78 @@ class NativeInstallerTest(unittest.TestCase):
         self.assertEqual(self.content("config.ini"), b"[Mine]\r\n")
         self.assertEqual(self.content("config.ini.new"), CONFIG_V1)
         self.assertEqual(self.content("extra.dll"), b"third party")
+
+    # -- resetting the settings ----------------------------------------------------
+
+    def test_a_reset_writes_the_defaults_and_keeps_the_old_config_as_a_backup(self):
+        self.install(1)
+        self.install(2)
+        config = self.target / "config.ini"
+        config.write_bytes(b"[Mine]\r\n")
+        # Long before the reset, as a real config.ini; the reset file must not inherit this creation time.
+        before = time.time_ns()
+        self.install(2, "--reset-settings")
+        self.assertEqual(self.content("config.ini"), CONFIG_V2)
+        self.assertFalse((self.target / "config.ini.new").exists())
+        backups = self.config_backups()
+        self.assertEqual(len(backups), 1)
+        self.assertRegex(backups[0], r"^config-backup-\d{8}-\d{6}\.ini$")
+        self.assertEqual(self.content(backups[0]), b"[Mine]\r\n")
+        self.assertGreaterEqual(config.stat().st_birthtime_ns, before - 20_000_000)
+        users = "*S-1-5-32-545"
+        for relative in ("config.ini", backups[0]):
+            self.assertIn(relative, self.icacls_findsid(self.target / relative, users).lower(), relative)
+        self.assertNotIn("config-backup", self.content("captureengine_install.manifest").decode())
+
+        # The next ordinary update neither resets again nor touches the backup.
+        config.write_bytes(b"[Mine2]\r\n")
+        self.install(2)
+        self.assertEqual(self.content("config.ini"), b"[Mine2]\r\n")
+        self.assertEqual(self.config_backups(), backups)
+
+    def test_every_reset_keeps_its_own_backup(self):
+        self.install(1)
+        contents = [b"[First]\r\n", b"[Second]\r\n", b"[Third]\r\n"]
+        for text in contents:
+            (self.target / "config.ini").write_bytes(text)
+            self.install(1, "--reset-settings")
+        self.assertEqual(sorted(self.content(name) for name in self.config_backups()), sorted(contents))
+
+    def test_a_reset_without_a_config_just_creates_it(self):
+        self.install(1, "--reset-settings")
+        self.assertEqual(self.content("config.ini"), CONFIG_V1)
+        self.assertEqual(self.config_backups(), [])
+
+    def test_a_config_that_cannot_be_backed_up_is_kept(self):
+        self.install(1)
+        config = self.target / "config.ini"
+        config.write_bytes(b"[Mine]\r\n")
+        # Python opens files without FILE_SHARE_DELETE, so the rename to the backup fails.
+        with open(config, "rb"):
+            self.install(2, "--reset-settings")
+        self.assertEqual(self.content("config.ini"), b"[Mine]\r\n")
+        self.assertEqual(self.content("config.ini.new"), CONFIG_V2)
+        self.assertEqual(self.config_backups(), [])
+
+    def test_a_failed_update_does_not_reset_the_settings(self):
+        self.install(1)
+        (self.target / "config.ini").write_bytes(b"[Mine]\r\n")
+        with open(self.target / "mediaengine.dll", "rb"):
+            self.install(2, "--reset-settings", expect=1)
+        self.assertEqual(self.content("config.ini"), b"[Mine]\r\n")
+        self.assertEqual(self.config_backups(), [])
+
+    def test_uninstall_deletes_config_backups_only_with_the_settings(self):
+        self.install(1)
+        self.install(1, "--reset-settings")
+        own = self.config_backups()
+        self.assertEqual(len(own), 1)
+        (self.target / "config-backup-mine.ini").write_bytes(b"a name setup never uses")
+        self.uninstall()
+        self.assertEqual(self.config_backups(), sorted([*own, "config-backup-mine.ini"]))
+        self.install(1)
+        self.uninstall("--remove-data")
+        self.assertEqual(self.config_backups(), ["config-backup-mine.ini"])
 
     # -- failure and in-use files ----------------------------------------------------
 

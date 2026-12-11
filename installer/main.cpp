@@ -24,7 +24,7 @@ std::wstring Usage() {
     return std::wstring(L"Capture Engine ") + kVersion +
            L" uninstaller\n\n"
            L"  /S, --silent    Remove Capture Engine without a window.\n"
-           L"  --remove-data   Also delete config.ini and the logs folder.\n"
+           L"  --remove-data   Also delete config.ini, its backups and the logs folder.\n"
            L"  /?, --help      Show this text.\n\n"
            L"Exit codes: 0 success, 1 failure, 2 cancelled, 3 bad arguments.";
 }
@@ -42,6 +42,7 @@ std::wstring Usage() {
            L"  --admin, --no-admin        Always run as administrator.\n"
            L"  --pawnio, --no-pawnio      PawnIO driver.\n"
            L"  --launch, --no-launch      Start Capture Engine afterwards.\n"
+           L"  --reset-settings           Replace config.ini with the defaults; the old file is kept as a backup.\n"
            L"  --uninstall                Remove an existing installation.\n"
            L"  --remove-data              With --uninstall: also delete config.ini and logs.\n"
            L"  --extract=<new folder>     Unpack the files only; nothing is registered.\n"
@@ -363,6 +364,7 @@ int RunFilesOnly(const CommandLine& command) {
     }
     InstallRequest request;
     request.directory = command.directory;
+    request.options = ApplyOverrides(0, command);
     request.filesOnly = true;
     request.closeTimeoutSeconds = command.closeTimeoutSeconds;
     const InstallResult result = RunInstall(payload, request, {});

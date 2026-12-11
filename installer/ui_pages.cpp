@@ -45,7 +45,8 @@ std::wstring PageSubtitle(const Wizard& wizard) {
     case Page::Location:
         return L"Capture Engine will be installed in this folder.";
     case Page::Options:
-        return L"All of these can be changed later from the Capture Engine tray menu.";
+        return wizard.resetOffered ? L"All but the reset can be changed later from the Capture Engine tray menu."
+                                   : L"All of these can be changed later from the Capture Engine tray menu.";
     case Page::ConfirmRemove:
         return std::wstring(L"Version ") + kVersion;
     case Page::Progress:
@@ -134,14 +135,21 @@ void LayoutControls(Wizard& wizard) {
         MoveWindow(wizard.browse, content.right - browseWidth, fieldTop, browseWidth, fieldHeight, TRUE);
     }
 
-    HWND options[] = {wizard.optDesktop, wizard.optStartMenu, wizard.optAutostart,
-                      wizard.optService, wizard.optAdmin,     wizard.optPawnIo};
-    const int pitch = S(wizard, 49);
-    int row = 0;
-    for (HWND option : options) {
-        if (option)
-            MoveWindow(option, content.left, content.top + row * pitch, contentWidth, S(wizard, 46), TRUE);
-        ++row;
+    // The two shortcut rows have no second line; their shorter pitch leaves room for the reset row.
+    struct Row {
+        HWND control;
+        int height;
+        int pitch;
+    };
+    const Row rows[] = {{wizard.optDesktop, 30, 36},   {wizard.optStartMenu, 30, 36}, {wizard.optAutostart, 46, 49},
+                        {wizard.optService, 46, 49},   {wizard.optAdmin, 46, 49},     {wizard.optPawnIo, 46, 49},
+                        {wizard.optReset, 46, 49}};
+    int rowTop = 0;
+    for (const Row& row : rows) {
+        if (row.control)
+            MoveWindow(row.control, content.left, content.top + S(wizard, rowTop), contentWidth, S(wizard, row.height),
+                       TRUE);
+        rowTop += row.pitch;
     }
     if (wizard.removeData)
         MoveWindow(wizard.removeData, content.left, content.top + S(wizard, 150), contentWidth, S(wizard, 46), TRUE);
@@ -156,6 +164,7 @@ void UpdatePageControls(Wizard& wizard) {
     for (HWND option : {wizard.optDesktop, wizard.optStartMenu, wizard.optAutostart, wizard.optService, wizard.optAdmin,
                         wizard.optPawnIo})
         Show(option, page == Page::Options);
+    Show(wizard.optReset, page == Page::Options && wizard.resetOffered);
     Show(wizard.removeData, page == Page::ConfirmRemove);
     Show(wizard.launch, page == Page::Finish && !wizard.uninstall && wizard.workSucceeded);
 
@@ -257,7 +266,7 @@ void PaintWizard(Wizard& wizard, HDC dc, const RECT& client) {
             notice += L" is already installed";
             if (!wizard.existing.directory.empty())
                 notice += L" in " + wizard.existing.directory;
-            notice += L". Setup will update it and keep your config.ini.";
+            notice += L". Setup will update it and keep your settings unless you choose to reset them.";
             ui::DrawLabel(dc, ui::g_fonts.body, ui::kTextSecondary, notice,
                           {content.left, content.top, content.right, content.top + S(wizard, 44)},
                           DT_LEFT | DT_TOP | DT_WORDBREAK | DT_END_ELLIPSIS);

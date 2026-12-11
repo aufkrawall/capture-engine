@@ -151,7 +151,7 @@ void RefreshDirectoryNote(Wizard& wizard) {
         if (wizard.directoryValid) {
             if (PathExists(JoinPath(directory, kAppExe)))
                 note += L"\nCapture Engine is already installed in this folder. It will be updated and your "
-                        L"config.ini stays untouched.";
+                        L"settings are kept, unless you choose to reset them on the next page.";
             else if (wizard.existing.registered &&
                      !EqualsNoCase(NormalizeDirectory(wizard.existing.directory), directory))
                 note += L"\nCapture Engine is currently installed in " + wizard.existing.directory +
@@ -287,7 +287,10 @@ void GoNext(Wizard& wizard) {
                 ApplyOptionChecks(wizard);
             }
             wizard.defaultsDirectory = wizard.directory;
+            // A reset was meant for the other folder's settings; only the command line asks for any folder.
+            SetChecked(wizard.optReset, (wizard.overrideOn & kOptResetConfig) != 0);
         }
+        wizard.resetOffered = PathExists(JoinPath(wizard.directory, L"config.ini"));
         wizard.page = Page::Options;
         break;
     case Page::Options: {
@@ -296,6 +299,8 @@ void GoNext(Wizard& wizard) {
             if (Checked(wizard.*row.control))
                 options |= row.bit;
         }
+        if (wizard.resetOffered && Checked(wizard.optReset))
+            options |= kOptResetConfig;
         wizard.options = options;
         StartWork(wizard);
         return;
@@ -526,6 +531,11 @@ void CreateSetupControls(Wizard& wizard, const std::wstring& licenseText) {
         SetChecked(wizard.optPawnIo, true);
         EnableWindow(wizard.optPawnIo, FALSE);
     }
+    wizard.optReset = CreateButton(wizard,
+                                   L"Reset all settings to the defaults\nGame profiles too. Your current config.ini "
+                                   L"is kept as a backup in the same folder.",
+                                   kIdOptReset, BS_AUTOCHECKBOX);
+    SetChecked(wizard.optReset, (wizard.options & kOptResetConfig) != 0);
     wizard.launch = CreateButton(wizard, L"Start Capture Engine now", kIdLaunch, BS_AUTOCHECKBOX);
     ApplyFonts(wizard);
 }
@@ -650,8 +660,8 @@ int RunUninstallWizard(HINSTANCE instance, const std::wstring& directory, bool r
     if (!CreateWizardWindow(wizard, instance, L"Uninstall Capture Engine", filesOnly))
         return kExitFailed;
     wizard.removeData = CreateButton(wizard,
-                                     L"Also delete my settings and logs\nRemoves config.ini and the logs folder. "
-                                     L"Recordings are never deleted.",
+                                     L"Also delete my settings and logs\nRemoves config.ini, its backups and the "
+                                     L"logs folder. Recordings are never deleted.",
                                      kIdRemoveData, BS_AUTOCHECKBOX);
     SetChecked(wizard.removeData, removeDataDefault);
     wizard.page = Page::ConfirmRemove;

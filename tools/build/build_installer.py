@@ -27,7 +27,7 @@ INSTALLER_COMMON_SOURCES = (
     "ui_results.cpp",
     "ui_wizard.cpp",
 )
-INSTALLER_SETUP_ONLY_SOURCES = ("payload.cpp", "engine_install.cpp", "ui_preview.cpp")
+INSTALLER_SETUP_ONLY_SOURCES = ("payload.cpp", "engine_install.cpp", "config_files.cpp", "ui_preview.cpp")
 # dwmapi, uxtheme and cabinet are loaded at run time; nothing else is imported.
 INSTALLER_LINK_LIBS = ["-luser32", "-lgdi32", "-ladvapi32", "-lshell32", "-lole32", "-luuid", "-luserenv"]
 

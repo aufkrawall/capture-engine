@@ -8,9 +8,8 @@
 // files are committed and reports problems as warnings: the program is already
 // usable by then.
 //
-// config.ini is never part of that unit. It is created when missing; when it
-// exists it is left byte-for-byte alone and the shipped defaults are written to
-// config.ini.new beside it.
+// config.ini is never part of that unit; config_files.cpp handles it once the
+// files are committed, so a failed installation never touches the settings.
 
 #include "setup.h"
 #include "filesystem_guard.h"
@@ -309,36 +308,7 @@ InstallResult RunInstall(PayloadReader& payload, const InstallRequest& request, 
     if (const FileEntry* config = payload.Find("config.ini")) {
         std::string contents;
         if (payload.ReadContents(*config, &contents, &error) == PayloadStatus::Ok) {
-            const std::wstring configPath = JoinPath(directory, L"config.ini");
-            const ConfigPlan plan = PlanConfig(PathExists(configPath));
-            if (plan.writeConfig) {
-                result.configWritten = WriteFileAtomically(configPath, contents.data(), contents.size(), false, &error);
-                if (!result.configWritten)
-                    result.warnings.push_back(L"The default config.ini could not be written: " + ErrorText(error));
-            }
-            if (plan.writeTemplate) {
-                const std::wstring templatePath = JoinPath(directory, L"config.ini.new");
-                result.templateWritten =
-                    WriteFileAtomically(templatePath, contents.data(), contents.size(), true, &error);
-                if (!result.templateWritten)
-                    result.warnings.push_back(L"config.ini.new could not be written: " + ErrorText(error));
-            }
-            // On every run, not only the one that created the file: a config.ini from an older setup or an
-            // unmanaged copy, or one an elevated editor replaced through a rename, has only the folder's read-only
-            // inheritance, and every edit would ask for administrator rights.
-            int opened = 0;
-            for (const wchar_t* name : {L"config.ini", L"config.ini.new"}) {
-                const std::wstring path = JoinPath(directory, name);
-                if (!PathExists(path))
-                    continue;
-                if (GrantUsersModify(path, false, &error))
-                    ++opened;
-                else
-                    result.warnings.push_back(std::wstring(name) + L" may need administrator rights to edit: " +
-                                              ErrorText(error));
-            }
-            Log("config: created=%d template=%d opened_to_users=%d", result.configWritten ? 1 : 0,
-                result.templateWritten ? 1 : 0, opened);
+            InstallConfigFiles(directory, contents, (request.options & kOptResetConfig) != 0, &result);
         } else {
             result.warnings.push_back(L"The default configuration could not be read from the setup file.");
         }

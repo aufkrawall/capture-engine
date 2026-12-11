@@ -231,6 +231,21 @@ unsigned RemoveStagedLayerDirectories(const wchar_t* environmentName, const char
     return removed;
 }
 
+// The copies a settings reset kept (config_files.cpp): settings like config.ini itself, stream keys included.
+void RemoveConfigBackups(const std::wstring& directory, const std::function<void(const std::wstring&)>& warn) {
+    WIN32_FIND_DATAW data{};
+    HANDLE search = FindFirstFileW(JoinPath(directory, Widen(kConfigBackupPrefix) + L"*").c_str(), &data);
+    if (search == INVALID_HANDLE_VALUE)
+        return;
+    do {
+        if ((data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || !IsConfigBackupName(Narrow(data.cFileName)))
+            continue;
+        if (!RemoveOrRenameAway(JoinPath(directory, data.cFileName), nullptr))
+            warn(std::wstring(data.cFileName) + L" could not be removed.");
+    } while (FindNextFileW(search, &data));
+    FindClose(search);
+}
+
 }  // namespace
 
 UninstallResult RunUninstall(const UninstallRequest& request, const ProgressFn& progress) {
@@ -363,6 +378,7 @@ UninstallResult RunUninstall(const UninstallRequest& request, const ProgressFn& 
         bool deferred = false;
         if (!RemoveOrRenameAway(JoinPath(directory, L"config.ini"), &deferred))
             warn(L"config.ini could not be removed.");
+        RemoveConfigBackups(directory, warn);
         RemoveTreeNoFollow(JoinPath(directory, L"logs"));
         if (!request.filesOnly) {
             DeleteUserRegistry(interactiveSid);

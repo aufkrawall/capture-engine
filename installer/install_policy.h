@@ -29,6 +29,9 @@ enum Option : uint32_t {
     kOptPawnIo = 1u << 5,
     kOptLaunch = 1u << 6,
     kOptRemoveData = 1u << 7,  // uninstall only: also delete config.ini and logs
+    // Replace an existing config.ini with the defaults, keeping it as a backup. Never a
+    // default and never carried over: it happens only in the run it was asked for.
+    kOptResetConfig = 1u << 8,
 };
 
 // Offered on a first installation. Autostart, the elevation service and the
@@ -140,7 +143,7 @@ inline CommandLine ParseCommandLine(const std::vector<std::wstring>& arguments) 
     static constexpr Toggle kToggles[] = {
         {L"desktop", kOptDesktopShortcut}, {L"start-menu", kOptStartMenuShortcut}, {L"service", kOptService},
         {L"autostart", kOptAutostart},     {L"admin", kOptElevated},               {L"pawnio", kOptPawnIo},
-        {L"launch", kOptLaunch},
+        {L"launch", kOptLaunch},           {L"reset-settings", kOptResetConfig},
     };
     CommandLine result;
     const auto fail = [&](const std::string& message) {
@@ -358,13 +361,48 @@ inline constexpr char kConfigTemplateName[] = "config.ini.new";
 struct ConfigPlan {
     bool writeConfig = false;
     bool writeTemplate = false;
+    bool resetConfig = false;  // rename the existing file to a backup, then write the defaults
 };
 
 // The user's file is never overwritten or merged. A missing one is created; an
 // existing one stays exactly as it is and the shipped defaults are written next
-// to it so new options can be compared and copied over by hand.
-inline ConfigPlan PlanConfig(bool configExists) {
-    return {!configExists, configExists};
+// to it so new options can be compared and copied over by hand. A reset the user
+// asked for moves the file to a backup instead; there is nothing to reset without one.
+inline ConfigPlan PlanConfig(bool configExists, bool reset) {
+    return {!configExists, configExists && !reset, configExists && reset};
+}
+
+// "config-backup-20261211-143005.ini": sorts by date, opens in the user's editor and
+// is restored by renaming it. Resets within one second get "-2", "-3", ...
+inline constexpr char kConfigBackupPrefix[] = "config-backup-";
+inline constexpr unsigned kMaxConfigBackupsPerSecond = 9;
+
+inline std::string ConfigBackupName(unsigned year, unsigned month, unsigned day, unsigned hour, unsigned minute,
+                                    unsigned second, unsigned attempt) {
+    const auto digits = [](unsigned value, size_t width) {
+        std::string text = std::to_string(value);
+        return text.size() < width ? std::string(width - text.size(), '0') + text : text;
+    };
+    std::string name = kConfigBackupPrefix + digits(year, 4) + digits(month, 2) + digits(day, 2) + "-" +
+                       digits(hour, 2) + digits(minute, 2) + digits(second, 2);
+    if (attempt > 1)
+        name += "-" + std::to_string(attempt);
+    return name + ".ini";
+}
+
+// Exactly the names ConfigBackupName makes; a file the user named themselves is not ours to delete.
+inline bool IsConfigBackupName(std::string_view name) {
+    static constexpr std::string_view kShape = "config-backup-########-######";
+    const std::string lower = AsciiLowerCopy(name);
+    if (lower.size() != kShape.size() + 4 && lower.size() != kShape.size() + 6)
+        return false;
+    for (size_t index = 0; index < kShape.size(); ++index) {
+        const bool digit = lower[index] >= '0' && lower[index] <= '9';
+        if (kShape[index] == '#' ? !digit : lower[index] != kShape[index])
+            return false;
+    }
+    const std::string_view tail = std::string_view(lower).substr(kShape.size());
+    return tail == ".ini" || (tail[0] == '-' && tail[1] >= '2' && tail[1] <= '9' && tail.substr(2) == ".ini");
 }
 
 // ---------------------------------------------------------------------------
@@ -375,7 +413,7 @@ inline constexpr const char* kDataDirectories[] = {"logs", "captures", "screensh
 
 inline bool IsUserDataPath(std::string_view relative) {
     const std::string lower = AsciiLowerCopy(relative);
-    if (lower == "config.ini")
+    if (lower == "config.ini" || IsConfigBackupName(lower))
         return true;
     for (const char* directory : kDataDirectories) {
         const std::string name(directory);

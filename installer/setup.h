@@ -212,6 +212,8 @@ struct InstallResult {
     std::wstring error;
     bool configWritten = false;
     bool templateWritten = false;
+    bool configReset = false;
+    std::wstring configBackup;  // the file name the previous config.ini was kept under; empty without a backup
     bool rebootRecommended = false;
     bool pawnIoInstalled = false;
     bool serviceEnabled = false;
@@ -220,6 +222,10 @@ struct InstallResult {
 };
 
 InstallResult RunInstall(PayloadReader& payload, const InstallRequest& request, const ProgressFn& progress);
+
+// config.ini and config.ini.new of one installation (config_files.cpp); `defaults` is the shipped config.ini.
+// Problems become warnings in `result`, and the user's previous settings stay on disk in every case.
+void InstallConfigFiles(const std::wstring& directory, const std::string& defaults, bool reset, InstallResult* result);
 
 struct UninstallRequest {
     std::wstring directory;

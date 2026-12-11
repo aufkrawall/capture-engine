@@ -72,7 +72,7 @@ autostart, administrator, and PawnIO choices can be changed later from the tray 
 
 `captureengine-setup-<version>.exe --help` lists the command-line options, including `/S` for a silent installation,
 `--dir=<folder>`, and `--<option>` / `--no-<option>` for `desktop`, `start-menu`, `service`, `autostart`, `admin`,
-`pawnio`, and `launch`.
+`pawnio`, and `launch`. `--reset-settings` replaces `config.ini` with the defaults (see [Updating](#updating)).
 
 ### Portable archive
 
@@ -87,9 +87,13 @@ merged or replaced: the installer writes the new defaults next to it as `config.
 current [template](captureengine/config.ini.template)) for newly added settings and examples. For the portable
 archive, unpack the new version into a fresh folder and copy your `config.ini` across.
 
+To start over, tick "Reset all settings to the defaults" on the installer's options page (off by default). It replaces
+`config.ini`, game profiles included, and keeps the old file beside it as `config-backup-<date>-<time>.ini`; rename that
+to `config.ini` to undo the reset.
+
 ### Uninstalling
 
-Remove "Capture Engine" from Windows Installed Apps. `config.ini` and the logs are kept unless "delete my settings and
+Remove "Capture Engine" from Windows Installed Apps. `config.ini`, its backups and the logs are kept unless "delete my settings and
 logs" is ticked; recordings are never deleted.
 
 ### Verifying a download

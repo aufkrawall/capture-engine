@@ -26,6 +26,7 @@ ID_ACCEPT, ID_PATH, ID_BROWSE = 1001, 1002, 1003
 ID_DESKTOP = 1004
 ID_REMOVE_DATA, ID_BACK, ID_NEXT, ID_CANCEL = 1011, 1012, 1013, 1014
 ID_LICENSE = 1015
+ID_RESET = 1016
 
 WM_NULL, WM_GETTEXT, WM_GETTEXTLENGTH, WM_SETTEXT = 0x0000, 0x000D, 0x000E, 0x000C
 WM_LBUTTONDOWN, WM_LBUTTONUP = 0x0201, 0x0202
@@ -244,6 +245,47 @@ class SetupWindowTest(unittest.TestCase):
         self.assertEqual(self.process.wait(timeout=20), 0)
         for path, expected in payload_files(1):
             self.assertEqual((self.target / path).read_bytes(), expected, path)
+
+    def finish(self, window):
+        self.wait_until(lambda: self.text(self.control(window, ID_NEXT)) == "Finish", "no result page")
+        self.click(window, ID_NEXT)
+        self.assertEqual(self.process.wait(timeout=20), 0)
+
+    def test_the_settings_reset_is_offered_only_for_an_existing_config_and_never_preselected(self):
+        config = self.target / "config.ini"
+        window = self.launch()
+        self.to_options_page(window)
+        self.assertFalse(self.visible(window, ID_RESET))
+        self.click(window, ID_NEXT)
+        self.finish(window)
+        default = dict(payload_files(1))["config.ini"]
+        self.assertEqual(config.read_bytes(), default)
+
+        config.write_bytes(b"[Mine]\r\n")
+        window = self.launch()
+        self.to_options_page(window)
+        self.assertTrue(self.visible(window, ID_RESET))
+        self.assertFalse(self.checked(self.control(window, ID_RESET)))
+        self.click(window, ID_RESET)
+        # Choosing another folder drops the choice: it was about the settings in this one.
+        other = self.work / "reset_other"
+        other.mkdir()
+        (other / "config.ini").write_bytes(b"[Other]\r\n")
+        self.click(window, ID_BACK)
+        self.set_text(self.control(window, ID_PATH), str(other))
+        self.click(window, ID_NEXT)
+        self.assertTrue(self.visible(window, ID_RESET))
+        self.assertFalse(self.checked(self.control(window, ID_RESET)))
+        self.click(window, ID_BACK)
+        self.set_text(self.control(window, ID_PATH), str(self.target))
+        self.click(window, ID_NEXT)
+        self.click(window, ID_RESET)
+        self.click(window, ID_NEXT)
+        self.finish(window)
+        self.assertEqual(config.read_bytes(), default)
+        backups = list(self.target.glob("config-backup-*.ini"))
+        self.assertEqual([p.read_bytes() for p in backups], [b"[Mine]\r\n"])
+        self.assertEqual((other / "config.ini").read_bytes(), b"[Other]\r\n")
 
     def test_a_failed_install_ends_with_a_failure_exit_code(self):
         # A file where the install folder should be makes the install fail on the options page.

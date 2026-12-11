@@ -1,6 +1,6 @@
 # Installer and uninstaller
 
-Last verified: source/unit tests 2026-10-21 (config ACE); native `--files-only` and off-screen UI tests 2026-10-02. Interactive
+Last verified: source/unit tests, native `--files-only` and off-screen UI tests 2026-12-11 (settings reset). Interactive
 runs that touch the machine - UAC prompt, service/startup registration, PawnIO, Installed Apps, shortcuts, launch as
 the user - are **unverified** and need a manual run. Stale-risk: medium.
 
@@ -16,6 +16,7 @@ nothing with this one.
   user-data and temp-name predicates, shortcut ownership.
 - `installer/payload.cpp`: footer/index read, streamed block decode (LZMS via `cabinet.dll`, resolved at run time).
 - `installer/engine_install.cpp`, `engine_uninstall.cpp`, `files.cpp`: the file transaction, registration, removal.
+- `installer/config_files.cpp`: config.ini, config.ini.new, the settings reset with its backup, their ACEs.
 - `installer/filesystem_guard.h`: directory leases, resolved paths and filesystem-identity comparison.
 - `installer/process_control.cpp`: close a running Capture Engine, stop the elevation service.
 - `installer/registration.cpp`, `shortcuts.cpp`, `integration.cpp`: Installed Apps record, shortcuts, ACLs, the program's own roles.
@@ -48,6 +49,15 @@ Integrity (CRC-32 per file, footer and index) only; there is no publisher signat
   place; any failure restores the backups and removes what the run created. `config.ini` is outside the unit.
 - **config.ini.** Missing: created. Existing: never read for merging, never written; defaults go to `config.ini.new`.
   Uninstall keeps `config.ini` unless "delete my settings and logs" is ticked; recordings are never deleted.
+- **Settings reset** (`kOptResetConfig`, 2026-12-11). Offered on the options page only when the chosen folder holds a
+  `config.ini`, never preselected, dropped when the user picks another folder; `--reset-settings` on the command line.
+  It runs after the file commit, so a failed installation never resets. `config.ini` is renamed (never copied over) to
+  `config-backup-YYYYMMDD-HHMMSS[-N].ini`, then the defaults are written; if either step fails the old file is back and
+  a warning says so. A stale `config.ini.new` is removed. Backups are user data: an update never touches them, only
+  `--remove-data` deletes them, and only names `IsConfigBackupName` recognises exactly (they can hold stream keys).
+  The new file gets an explicit creation time: NTFS name tunnelling would give it the old file's, and the runtime's
+  undo journal (`settings_file_writer.cpp`) drops itself only when config.ini was created after the journal was written;
+  otherwise a rewrite interrupted before setup ran would bring the old settings back at the next start.
 - **Manifest** (`captureengine_install.manifest`) lists exactly the files written. Updates delete only files the old
   manifest listed and the new payload no longer ships; uninstall deletes only manifest files. User data paths are
   never removable through it. Cleanup and rollback resolve the root once and hold read-access directory handles

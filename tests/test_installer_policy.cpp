@@ -417,21 +417,56 @@ TEST(InstallerDirectoryTest, EveryIssueHasAnExplanation) {
 // ---------------------------------------------------------------------------
 
 TEST(InstallerConfigTest, AMissingConfigIsCreated) {
-    const ConfigPlan plan = PlanConfig(false);
+    const ConfigPlan plan = PlanConfig(false, false);
     EXPECT_TRUE(plan.writeConfig);
     EXPECT_FALSE(plan.writeTemplate);
+    EXPECT_FALSE(plan.resetConfig);
 }
 
 TEST(InstallerConfigTest, AnExistingConfigIsNeverOverwrittenAndGetsANewFileBesideIt) {
-    const ConfigPlan plan = PlanConfig(true);
+    const ConfigPlan plan = PlanConfig(true, false);
     EXPECT_FALSE(plan.writeConfig);
+    EXPECT_FALSE(plan.resetConfig);
     EXPECT_TRUE(plan.writeTemplate);
     EXPECT_STREQ(kConfigName, "config.ini");
     EXPECT_STREQ(kConfigTemplateName, "config.ini.new");
 }
 
+TEST(InstallerConfigTest, AResetReplacesOnlyAFileThatExists) {
+    const ConfigPlan reset = PlanConfig(true, true);
+    EXPECT_TRUE(reset.resetConfig);
+    EXPECT_FALSE(reset.writeConfig);
+    EXPECT_FALSE(reset.writeTemplate);
+    const ConfigPlan fresh = PlanConfig(false, true);
+    EXPECT_FALSE(fresh.resetConfig);
+    EXPECT_TRUE(fresh.writeConfig);
+}
+
+TEST(InstallerConfigTest, AResetIsNeverADefaultAndOnlyTheCommandLineOrTheBoxAsksForIt) {
+    EXPECT_FALSE(kFreshDefaults & kOptResetConfig);
+    ExistingState existing;
+    existing.installed = true;
+    EXPECT_FALSE(DefaultOptions(existing) & kOptResetConfig);
+    EXPECT_TRUE(ApplyOverrides(0, ParseCommandLine({L"--reset-settings"})) & kOptResetConfig);
+    EXPECT_FALSE(ApplyOverrides(0, ParseCommandLine({L"--reset-settings", L"--no-reset-settings"})) & kOptResetConfig);
+}
+
+TEST(InstallerConfigTest, BackupNamesSortByDateAndAreRecognisedExactly) {
+    EXPECT_EQ(ConfigBackupName(2026, 2, 1, 4, 5, 6, 1), "config-backup-20260201-040506.ini");
+    EXPECT_EQ(ConfigBackupName(2026, 12, 31, 23, 59, 58, 2), "config-backup-20261231-235958-2.ini");
+    for (unsigned attempt = 1; attempt <= kMaxConfigBackupsPerSecond; ++attempt)
+        EXPECT_TRUE(IsConfigBackupName(ConfigBackupName(2026, 12, 11, 1, 2, 3, attempt))) << attempt;
+    EXPECT_TRUE(IsConfigBackupName("CONFIG-BACKUP-20261211-010203.INI"));
+    for (const char* other : {"config.ini", "config-backup-.ini", "config-backup-mine.ini",
+                              "config-backup-20261211-010203.txt", "config-backup-20261211-010203-1.ini",
+                              "config-backup-20261211-010203-x.ini", "config-backup-2026121a-010203.ini",
+                              "config-backup-20261211-010203.ini.new", "my-config-backup-20261211-010203.ini", ""})
+        EXPECT_FALSE(IsConfigBackupName(other)) << other;
+}
+
 TEST(InstallerUserDataTest, ConfigAndRuntimeFoldersAreUserData) {
     EXPECT_TRUE(IsUserDataPath("config.ini"));
+    EXPECT_TRUE(IsUserDataPath("config-backup-20261211-010203.ini"));
     EXPECT_TRUE(IsUserDataPath("CONFIG.INI"));
     EXPECT_TRUE(IsUserDataPath("logs"));
     EXPECT_TRUE(IsUserDataPath("logs/20261001_063906/hook_debug.log"));

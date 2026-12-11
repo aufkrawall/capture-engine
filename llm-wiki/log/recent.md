@@ -1,5 +1,14 @@
 # llm-wiki Log
 
+### 2026-12-11 - Tray menu theme, settings reset in setup
+
+- Tray: Win32 popup menus are light unless the process opts in through uxtheme; see `process-ipc.md`. Verified with a
+  rendered menu in the dark theme; light theme, a live switch and contrast themes are covered by the injected tests only.
+- Setup: "Reset all settings to the defaults" with a dated backup; see `installer.md` ("Settings reset").
+- Found on the way: the settings undo journal was applied to whatever `config.ini` existed at the next start, so it could
+  overwrite a file that had replaced the torn one. It now compares creation time with the journal's last write.
+- Pending: a real elevated update with the reset ticked.
+
 ### 2026-12-11 - Web UI: fifteen points of user feedback
 
 - `a18c631a`..`02358e2e`, one commit per area: search, scrollbars, advanced rows, record menu, Home's live strip, thumbnails,

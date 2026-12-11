@@ -71,12 +71,13 @@ int RunPreview(HINSTANCE instance, const std::wstring& directory) {
     wizard.existing.state.installed = true;
     wizard.directory = wizard.existing.directory;
     wizard.options = kFreshDefaults;
+    wizard.resetOffered = true;
     if (!CreateWizardWindow(wizard, instance, L"Capture Engine Setup", true))
         return kExitFailed;
     CreateSetupControls(wizard, LicenseText(nullptr));
     wizard.removeData = CreateButton(wizard,
-                                     L"Also delete my settings and logs\nRemoves config.ini and the logs folder. "
-                                     L"Recordings are never deleted.",
+                                     L"Also delete my settings and logs\nRemoves config.ini, its backups and the "
+                                     L"logs folder. Recordings are never deleted.",
                                      kIdRemoveData, BS_AUTOCHECKBOX);
     ShowWindow(wizard.window, SW_SHOWNOACTIVATE);
 

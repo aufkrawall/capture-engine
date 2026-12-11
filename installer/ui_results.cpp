@@ -19,6 +19,10 @@ void BuildInstallResult(Wizard& wizard) {
         AddResultLine(wizard, ui::kText, std::wstring(L"Version ") + kVersion + L" is installed in " + wizard.directory + L".");
         if (result.configWritten)
             AddResultLine(wizard, ui::kTextSecondary, L"A default config.ini was created.");
+        if (result.configReset)
+            AddResultLine(wizard, ui::kTextSecondary,
+                    L"Your settings were reset to the defaults of this version. The previous ones are in " +
+                        result.configBackup + L" in the same folder; rename it to config.ini to get them back.");
         if (result.templateWritten)
             AddResultLine(wizard, ui::kTextSecondary,
                     L"Your config.ini was kept as it was. The defaults of this version are in config.ini.new in "
@@ -49,7 +53,7 @@ void BuildUninstallResult(Wizard& wizard) {
         wizard.resultColor = result.warnings.empty() ? ui::kSuccess : ui::kCaution;
         AddResultLine(wizard, ui::kText,
                 wizard.options & kOptRemoveData
-                    ? L"The program, its service, startup entry and shortcuts, your config.ini and the logs were removed."
+                    ? L"The program, its service, startup entry and shortcuts, your settings and the logs were removed."
                     : L"The program, its service, startup entry and shortcuts were removed.");
         AddResultLine(wizard, ui::kTextSecondary,
                 wizard.options & kOptRemoveData

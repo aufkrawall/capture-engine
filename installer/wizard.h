@@ -25,6 +25,7 @@ enum ControlId {
     kIdNext,
     kIdCancel,
     kIdLicense,
+    kIdOptReset,
 };
 
 inline constexpr UINT kMsgProgress = WM_APP + 1;
@@ -63,6 +64,7 @@ struct Wizard {
     HWND optService = nullptr;
     HWND optAdmin = nullptr;
     HWND optPawnIo = nullptr;
+    HWND optReset = nullptr;
     HWND launch = nullptr;
     HWND removeData = nullptr;
     HWND back = nullptr;
@@ -82,6 +84,8 @@ struct Wizard {
     // folder page until the user has touched an option themselves.
     std::wstring defaultsDirectory;
     bool optionsTouched = false;
+    // The chosen folder holds a config.ini, so the options page offers to reset it.
+    bool resetOffered = false;
     uint32_t overrideOn = 0;
     uint32_t overrideOff = 0;
 
