@@ -16,6 +16,8 @@
 #include <mmdeviceapi.h>
 #include <propsys.h>
 
+#include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <utility>
 #include <vector>
@@ -65,6 +67,9 @@ using RegisterTypeInfo = MFT_REGISTER_TYPE_INFO;
 // belongs to the legacy MFTEnum. Seven parameters against the export's six put the out-array in the wrong slot, so
 // every Media Foundation row answered unavailable on every machine - or mfplat wrote through a null pointer.
 using MftEnumExFn = decltype(&MFTEnumEx);
+
+// MFT_ENUM_HARDWARE_VENDOR_ID_Attribute: "VEN_10DE" on a transform a graphics driver registered.
+constexpr GUID kHardwareVendorAttribute = {0x3aecb0cc, 0x035b, 0x4bcc, {0x81, 0x85, 0x2b, 0x8d, 0x55, 0x1e, 0xf3, 0xaf}};
 
 // MFT_ENUM_FLAG_ALL | MFT_ENUM_FLAG_SORTANDFILTER: every registered encoder transform, hardware MFTs included, sorted
 // and filtered the way MFTEnumEx documents.
@@ -222,8 +227,9 @@ bool EnumerateVideoCaptureSources(const MfCreateAttributesFn& createAttributes,
 
 // Whether an encoder transform for `outputSubtype` is registered: the transform the mf wrapper would activate for that
 // codec. False when the enumeration itself failed, which the caller reports as unavailable - a transform this unit
-// could not look up is not one a recording may rely on.
-bool EncoderTransformRegistered(const MfPlatform& platform, const GUID& outputSubtype) {
+// could not look up is not one a recording may rely on. The drivers' own transforms among them go to `hardware`.
+bool EncoderTransformRegistered(const MfPlatform& platform, const GUID& outputSubtype, ce::devices::EncoderCodec codec,
+                                std::vector<ce::devices::MediaFoundationEncoders::Hardware>& hardware) {
     const RegisterTypeInfo output{kMediaTypeVideo, outputSubtype};
     IMFActivate** transforms = nullptr;
     UINT32 count = 0;
@@ -231,8 +237,12 @@ bool EncoderTransformRegistered(const MfPlatform& platform, const GUID& outputSu
                                                  &transforms, &count);
     if (transforms) {
         for (UINT32 index = 0; index < count; ++index) {
-            if (transforms[index])
-                transforms[index]->Release();
+            if (!transforms[index])
+                continue;
+            const std::string vendor = AttributeText(transforms[index], kHardwareVendorAttribute);
+            if (vendor.rfind("VEN_", 0) == 0)
+                hardware.push_back({static_cast<uint32_t>(std::strtoul(vendor.c_str() + 4, nullptr, 16)), codec});
+            transforms[index]->Release();
         }
         CoTaskMemFree(static_cast<void*>(transforms));
     }
@@ -322,11 +332,19 @@ bool ListMediaFoundationEncoders(MediaFoundationEncoders& encoders) {
                 static_cast<unsigned long>(platform.startupResult()));
         return false;
     }
-    encoders.h264 = EncoderTransformRegistered(platform, kVideoFormatH264);
-    encoders.hevc = EncoderTransformRegistered(platform, kVideoFormatHevc);
-    encoders.av1 = EncoderTransformRegistered(platform, kVideoFormatAv1);
-    LogDebug("[Devices] Media Foundation encoder transforms: h264=%d hevc=%d av1=%d", encoders.h264 ? 1 : 0,
-             encoders.hevc ? 1 : 0, encoders.av1 ? 1 : 0);
+    encoders.h264 = EncoderTransformRegistered(platform, kVideoFormatH264, EncoderCodec::kH264, encoders.hardware);
+    encoders.hevc = EncoderTransformRegistered(platform, kVideoFormatHevc, EncoderCodec::kHevc, encoders.hardware);
+    encoders.av1 = EncoderTransformRegistered(platform, kVideoFormatAv1, EncoderCodec::kAv1, encoders.hardware);
+    std::string drivers;
+    for (const MediaFoundationEncoders::Hardware& entry : encoders.hardware) {
+        char text[32];
+        snprintf(text, sizeof(text), " %04X:%d", entry.vendor, static_cast<int>(entry.codec));
+        if (drivers.size() < 128)
+            drivers += text;
+    }
+    LogDebug("[Devices] Media Foundation encoder transforms: h264=%d hevc=%d av1=%d drivers(vendor:codec)=%s",
+             encoders.h264 ? 1 : 0, encoders.hevc ? 1 : 0, encoders.av1 ? 1 : 0,
+             drivers.empty() ? " none" : drivers.c_str());
     return true;
 }
 

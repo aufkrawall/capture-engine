@@ -48,10 +48,19 @@ enum class EncoderCodec : int32_t { kH264 = 1, kHevc = 2, kAv1 = 3 };
 // Which Media Foundation video encoders Windows has registered: the transforms MFTEnumEx reports for the video encoder
 // category filtered by the codec's output subtype. Windows 10 and 11 ship the H.264 encoder MFT, HEVC arrives with the
 // HEVC Video Extensions and AV1 with the AV1 Video Extension, so a machine without them has no such encoder at all.
+//
+// `hardware` holds the transforms a graphics driver registered for its own fixed-function encoder, by the PCI vendor the
+// transform names: a driver registers one per codec its GPU encodes, so this tells a GPU that encodes AV1 from an older
+// one of the same vendor without opening an encoder.
 struct MediaFoundationEncoders {
+    struct Hardware {
+        uint32_t vendor = 0;
+        EncoderCodec codec = EncoderCodec::kH264;
+    };
     bool h264 = false;
     bool hevc = false;
     bool av1 = false;
+    std::vector<Hardware> hardware{};
 };
 
 // The flag of one codec.

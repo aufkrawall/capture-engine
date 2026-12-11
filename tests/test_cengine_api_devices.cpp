@@ -142,7 +142,7 @@ struct FakeDevices {
     static FakeDevices FullyEquipped() {
         FakeDevices devices;
         devices.vendors = {kNvidiaVendorId, kAmdVendorId, kIntelVendorId};
-        devices.encoders = MediaFoundationEncoders{true, true, true};
+        devices.encoders = MediaFoundationEncoders{true, true, true, {}};
         return devices;
     }
 };
@@ -344,15 +344,33 @@ TEST(CengineApiDevicesTest, EveryRowIsAnEncoderNameTheMediaPathResolves) {
     EXPECT_EQ(FindEncoderById(rows, "svt_av1"), nullptr);
 }
 
-TEST(CengineApiDevicesTest, AFixedFunctionRowAnswersFromItsVendorAlone) {
+TEST(CengineApiDevicesTest, AFixedFunctionRowFollowsTheCodecsItsDriverRegistered) {
+    FakeDevices devices;
+    devices.vendors = {kNvidiaVendorId, 0x8086};
+    devices.encoders = MediaFoundationEncoders{true, true, true, {}};
+    using ce::devices::EncoderCodec;
+    // A GTX 1080: the driver registered H.264 and HEVC and no AV1. The Intel driver beside it registered nothing.
+    devices.encoders.hardware = {{kNvidiaVendorId, EncoderCodec::kH264}, {kNvidiaVendorId, EncoderCodec::kHevc}};
+    const std::vector<ce_encoder_info_t> rows = EncoderList(devices);
+    const struct {
+        const char* id;
+        uint32_t available;
+    } expected[] = {{"h264_nvenc", 1u}, {"hevc_nvenc", 1u}, {"av1_nvenc", 0u}, {"av1_qsv", 1u}, {"av1_amf", 0u}};
+    for (const auto& want : expected) {
+        const ce_encoder_info_t* row = FindEncoderById(rows, want.id);
+        ASSERT_NE(row, nullptr) << want.id;
+        EXPECT_EQ(row->available, want.available) << want.id;
+    }
+}
+
+TEST(CengineApiDevicesTest, AFixedFunctionRowOfASilentDriverAnswersFromItsVendor) {
     FakeDevices devices;
     devices.vendors = {kNvidiaVendorId};
-    devices.encoders = MediaFoundationEncoders{true, true, true};
+    devices.encoders = MediaFoundationEncoders{true, true, true, {}};
     const std::vector<ce_encoder_info_t> rows = EncoderList(devices);
 
-    // A Pascal GTX 1080 owns the NVIDIA vendor exactly like an Ada card, so every NVENC row answers 1 here. That is the
-    // whole promise of the cheap check include/cengine/cengine.h documents; which codec a GPU really encodes is
-    // decided when a recording starts (mediaengine/video/encoder_auto_select.cpp).
+    // This driver registered no transform of its own, so nothing speaks against any codec; what really opens is decided
+    // when a recording starts (mediaengine/video/encoder_auto_select.cpp).
     for (const char* id : {"h264_nvenc", "hevc_nvenc", "av1_nvenc"}) {
         const ce_encoder_info_t* row = FindEncoderById(rows, id);
         ASSERT_NE(row, nullptr) << id;
@@ -369,7 +387,7 @@ TEST(CengineApiDevicesTest, AFixedFunctionRowAnswersFromItsVendorAlone) {
 
 TEST(CengineApiDevicesTest, AVendorNeutralRowNeverAnswersFromAnAdapter) {
     FakeDevices devices;
-    devices.encoders = MediaFoundationEncoders{true, true, true};  // no adapter of any vendor
+    devices.encoders = MediaFoundationEncoders{true, true, true, {}};  // no adapter of any vendor
     const std::vector<ce_encoder_info_t> rows = EncoderList(devices);
     for (const char* id : {"h264_mf", "hevc_mf", "av1_mf", "libsvtav1"}) {
         const ce_encoder_info_t* row = FindEncoderById(rows, id);
@@ -388,7 +406,7 @@ TEST(CengineApiDevicesTest, AMediaFoundationRowFollowsItsRegisteredTransform) {
     // Windows 10 without the HEVC Video Extensions and without the AV1 Video Extension has the H.264 encoder MFT and
     // nothing else, so two of the three mf rows must be off on that machine.
     FakeDevices devices;
-    devices.encoders = MediaFoundationEncoders{true, false, false};
+    devices.encoders = MediaFoundationEncoders{true, false, false, {}};
     const std::vector<ce_encoder_info_t> rows = EncoderList(devices);
     const ce_encoder_info_t* h264 = FindEncoder(rows, "h264_mf", CE_ENCODER_CODEC_H264);
     ASSERT_NE(h264, nullptr);
@@ -414,7 +432,7 @@ TEST(CengineApiDevicesTest, AMediaFoundationRowFollowsItsRegisteredTransform) {
 TEST(CengineApiDevicesTest, AStalledAdapterReadKeepsTheRowsThatDoNotNeedIt) {
     FakeDevices devices;
     devices.vendorsFail = true;
-    devices.encoders = MediaFoundationEncoders{true, false, false};
+    devices.encoders = MediaFoundationEncoders{true, false, false, {}};
     const std::vector<ce_encoder_info_t> rows = EncoderList(devices);
     ASSERT_FALSE(rows.empty()) << "a machine without DXGI still gets the encoders Windows provides";
     for (const ce_encoder_info_t& row : rows) {

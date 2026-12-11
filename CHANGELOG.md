@@ -85,6 +85,7 @@ Changes since [v0.1.7162](https://github.com/aufkrawall/capture-engine/releases/
 
 ### Improved
 
+- **Encoder list: only codecs your graphics card has:** the list of video encoders now asks the graphics driver which codecs its hardware encodes instead of offering every codec of a vendor whose card is present.
 - **Settings file: 0 turns the general frame rate limit off, and the desktop indicator can stay without its warning:** `[FpsLimiter] general_fps=0` means no limit, and `[DesktopOverlay] mode=3` shows neither the recording dot nor the "not recording" warning, only messages such as a saved clip.
 - **Skip hardware sensor polling during non-injected screen-grab recordings:** Capture Engine's hardware sensor sources (NVML/PDH and the optional LibreHardwareMonitor bridge) now start only for injected overlay targets and stay idle during WGC/DXGI screen-grab recordings.
 - **Read-only Vulkan layer staging for installed copies:** the installer now pre-stages the versioned Vulkan gate and layer folder inside the installation directory (`vulkan_layers\b<build>`), and unelevated installed runs register directly from that read-only folder instead of copying DLLs into user-writable `%LOCALAPPDATA%` (portable runs keep the `%LOCALAPPDATA%` fallback). Uninstall and installation relocations clean up the install-folder `vulkan_layers\b<build>` directories safely without traversing links, remove CE's `ImplicitLayers` entries across `HKCU`, `HKLM`, and the signed-in user's hive under cross-account UAC elevation, and clear `VulkanLayerTargets`.

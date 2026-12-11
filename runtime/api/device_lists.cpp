@@ -93,14 +93,29 @@ bool HasVendor(const AdapterVendors& vendors, uint32_t vendor) {
     return std::find(vendors.begin(), vendors.end(), vendor) != vendors.end();
 }
 
-// What the list may claim about one row. A fixed-function encoder answers from its vendor alone: a Pascal GTX 1080
-// owns the NVIDIA vendor exactly like an Ada card, and telling one chip's codecs from another's would mean trying them
-// on the GPU, which is what a recording start does (mediaengine/video/encoder_auto_select.cpp, and the promise
-// include/cengine/cengine.h documents for available). A vendor-neutral row answers from the encoder transforms Windows
+// Whether a vendor's GPU has this codec, as far as its driver says without opening an encoder: a driver that registered
+// any encoder transform registered one per codec its GPU encodes, so a missing one is a no (AV1 on a GTX 1080). A driver
+// that registered none says nothing, and the vendor alone answers.
+bool DriverHasCodec(const MediaFoundationEncoders& registered, uint32_t vendor, EncoderCodec codec) {
+    bool any = false;
+    for (const MediaFoundationEncoders::Hardware& entry : registered.hardware) {
+        if (entry.vendor != vendor)
+            continue;
+        if (entry.codec == codec)
+            return true;
+        any = true;
+    }
+    return !any;
+}
+
+// What the list may claim about one row. A fixed-function encoder needs an adapter of its vendor and no word against the
+// codec from that vendor's driver; whether it really opens is what a recording start finds out
+// (mediaengine/video/encoder_auto_select.cpp, and the promise include/cengine/cengine.h documents for available). A
+// vendor-neutral row answers from the encoder transforms Windows
 // registered, and a compiled-in encoder is always there.
 bool RowAvailable(const EncoderEntry& entry, const AdapterVendors& vendors, const MediaFoundationEncoders& registered) {
     if (entry.vendor != 0)
-        return HasVendor(vendors, entry.vendor);
+        return HasVendor(vendors, entry.vendor) && DriverHasCodec(registered, entry.vendor, entry.codec);
     if (entry.mediaFoundation)
         return ce::devices::Registered(registered, entry.codec);
     return true;
