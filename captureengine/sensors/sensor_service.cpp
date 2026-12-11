@@ -283,18 +283,23 @@ int SensorProcessMain(const AppConfig& config) {
         }
 
         const bool anyTargetActive = !activeTargets.empty();
-        switch (sensorLifecycle.Step(anyTargetActive, GetTickCount64())) {
+        const bool anyHardwareSensorTargetActive = std::any_of(
+            activeTargets.begin(), activeTargets.end(), [](const ActiveSessionTarget& target) {
+                return ce::hardware_sensors::idle_policy::TargetNeedsHardwareSensors(
+                    target.sourcePid != 0 && !target.useScreenGrabTarget, target.useScreenGrabTarget);
+            });
+        switch (sensorLifecycle.Step(anyHardwareSensorTargetActive, GetTickCount64())) {
             case ce::hardware_sensors::idle_policy::LifecycleAction::Start:
                 hardwareSensorPlugin =
                     std::make_unique<ce::hardware_sensors::HardwareSensorSources>(effectiveHardwareSensors);
                 hardwareSensorPluginActive = hardwareSensorPlugin->Start();
-                LogInfo("[Sensors] Active target detected; hardware sensor sources started (active=%d)",
+                LogInfo("[Sensors] Active injected target detected; hardware sensor sources started (active=%d)",
                         hardwareSensorPluginActive ? 1 : 0);
                 break;
             case ce::hardware_sensors::idle_policy::LifecycleAction::Stop:
                 hardwareSensorPlugin.reset();
                 hardwareSensorPluginActive = false;
-                LogInfo("[Sensors] No active target for %llums; stopped idle hardware sensor sources",
+                LogInfo("[Sensors] No active injected target for %llums; stopped idle hardware sensor sources",
                         static_cast<unsigned long long>(sensorLifecycle.RetentionMs()));
                 break;
             case ce::hardware_sensors::idle_policy::LifecycleAction::None:
@@ -302,7 +307,7 @@ int SensorProcessMain(const AppConfig& config) {
         }
 
         ce::hardware_sensors::HardwareSensorSnapshot hardwareSensors;
-        if (sensorLifecycle.ShouldSample(anyTargetActive) && hardwareSensorPlugin) {
+        if (sensorLifecycle.ShouldSample(anyHardwareSensorTargetActive) && hardwareSensorPlugin) {
             hardwareSensorPlugin->Poll();
             hardwareSensors = hardwareSensorPlugin->GetSnapshot();
         }

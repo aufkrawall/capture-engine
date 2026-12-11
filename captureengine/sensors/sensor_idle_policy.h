@@ -13,6 +13,13 @@ namespace ce::hardware_sensors::idle_policy {
 inline constexpr uint64_t kIdleRetentionMs = 15'000;
 inline constexpr uint32_t kIdleServiceWaitMs = 1000;
 
+// Hardware sensor polling (NVML/PDH/LHM/PawnIO) feeds the in-game injected
+// overlay and benchmark log; non-injected WGC/DXGI screen-grab recordings have
+// no in-game overlay and do not need to spin up hardware sensor backends.
+inline bool TargetNeedsHardwareSensors(bool hasInjectedHookSource, bool useScreenGrabTarget) {
+    return hasInjectedHookSource && !useScreenGrabTarget;
+}
+
 enum class LifecycleAction { None, Start, Stop };
 
 class IdleLifecycle {

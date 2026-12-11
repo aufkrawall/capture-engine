@@ -91,6 +91,15 @@ TEST(SensorIdlePolicyTest, SensorServicePollsHardwareSensorsOnlyAfterConfirmingA
     ASSERT_NE(activeCheck, std::string::npos);
     ASSERT_NE(pollCall, std::string::npos);
     EXPECT_LT(activeCheck, pollCall) << "hardware sensor polling must not run before active-target discovery";
-    EXPECT_NE(source.find("sensorLifecycle.Step("), std::string::npos);
-    EXPECT_NE(source.find("sensorLifecycle.ShouldSample("), std::string::npos);
+    EXPECT_NE(source.find("sensorLifecycle.Step(anyHardwareSensorTargetActive"), std::string::npos);
+    EXPECT_NE(source.find("sensorLifecycle.ShouldSample(anyHardwareSensorTargetActive)"), std::string::npos);
+    EXPECT_NE(source.find("TargetNeedsHardwareSensors("), std::string::npos);
+}
+
+TEST(SensorIdlePolicyTest, ScreenGrabTargetsDoNotActivateHardwareSensors) {
+    using ce::hardware_sensors::idle_policy::TargetNeedsHardwareSensors;
+    EXPECT_FALSE(TargetNeedsHardwareSensors(false, false));
+    EXPECT_FALSE(TargetNeedsHardwareSensors(false, true));
+    EXPECT_FALSE(TargetNeedsHardwareSensors(true, true));
+    EXPECT_TRUE(TargetNeedsHardwareSensors(true, false));
 }
