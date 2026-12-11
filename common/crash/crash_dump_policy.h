@@ -613,10 +613,6 @@ inline constexpr DWORD kUe5AssertExceptionCode = 0x00004000;
 // ignored as a success-severity code and no CE dump existed.
 inline constexpr DWORD kUe5GpuCrashExceptionCode = 0x00008000;
 
-inline constexpr bool IsUnrealFatalExceptionCode(DWORD code) {
-    return code == kUe5AssertExceptionCode || code == kUe5GpuCrashExceptionCode;
-}
-
 // Every Windows exception code carries NTSTATUS severity in its top two bits.
 // Only severity 0b11 (error) codes are faults that terminate a thread when
 // nobody handles them. Severity 0b00 (success), 0b01 (informational) and 0b10
