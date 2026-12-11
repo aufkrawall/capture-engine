@@ -201,16 +201,17 @@ bool ResolveSettingsPathsCapi(ce_runtime_t* runtime, SettingsPaths& out) {
     return true;
 }
 
-SettingsApplyResult ApplySettingsCapi(ce_runtime_t* runtime, const SettingsChange& change) {
+SettingsApplyResult ApplySettingsCapi(ce_runtime_t* runtime, uint64_t base_revision,
+                                      const std::vector<SettingsChange>& changes) {
     SettingsApplyResult result;
-    if (!runtime)
+    if (!runtime || changes.empty())
         return result;
     uint64_t revision = 0;
     if (!ReadSettingsRevision(runtime, revision)) {
         result.message = "The settings are not available right now.";
         return result;
     }
-    if (revision != change.base_revision) {
+    if (revision != base_revision) {
         result.outcome = SettingsApplyOutcome::Conflict;
         result.revision = revision;
         return result;
@@ -220,11 +221,14 @@ SettingsApplyResult ApplySettingsCapi(ce_runtime_t* runtime, const SettingsChang
         result.message = "The settings are not available right now.";
         return result;
     }
+    // One edit for all of them: the commit below validates and writes the whole set, or nothing of it.
     bool queued = true;
-    for (const SettingEdit& item : change.values)
-        queued = queued && QueueSetting(edit, change.profile, item, /*remove=*/false);
-    for (const std::string& address : change.removed)
-        queued = queued && QueueSetting(edit, change.profile, SettingEdit{address, std::string()}, /*remove=*/true);
+    for (const SettingsChange& change : changes) {
+        for (const SettingEdit& item : change.values)
+            queued = queued && QueueSetting(edit, change.profile, item, /*remove=*/false);
+        for (const std::string& address : change.removed)
+            queued = queued && QueueSetting(edit, change.profile, SettingEdit{address, std::string()}, /*remove=*/true);
+    }
     if (!queued) {
         result.diagnostics = ReadDiagnostics(edit);
         ce_settings_discard(edit);
@@ -241,7 +245,7 @@ SettingsApplyResult ApplySettingsCapi(ce_runtime_t* runtime, const SettingsChang
     if (status == CE_OK) {
         result.outcome = SettingsApplyOutcome::Applied;
         result.request = request;
-        result.revision = change.base_revision;
+        result.revision = base_revision;
         uint64_t published = 0;
         if (ReadSettingsRevision(runtime, published))
             result.revision = published;

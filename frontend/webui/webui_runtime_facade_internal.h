@@ -18,7 +18,9 @@ SettingsDocument DescribeSettingsCapi(ce_runtime_t* runtime);
 SettingsDocument SnapshotSettingsCapi(ce_runtime_t* runtime);
 SettingsDocument ParseSettingsImportCapi(ce_runtime_t* runtime, std::string_view ini);
 bool ResolveSettingsPathsCapi(ce_runtime_t* runtime, SettingsPaths& out);
-SettingsApplyResult ApplySettingsCapi(ce_runtime_t* runtime, const SettingsChange& change);
+// Every change in `changes` (at least one) queued on one edit and committed once, against `base_revision`.
+SettingsApplyResult ApplySettingsCapi(ce_runtime_t* runtime, uint64_t base_revision,
+                                      const std::vector<SettingsChange>& changes);
 SettingsApplyResult RemoveProfileCapi(ce_runtime_t* runtime, std::string_view name, uint64_t base_revision);
 PreviewImage RenderOverlayPreviewCapi(ce_runtime_t* runtime, uint32_t sample, uint32_t width, uint32_t height,
                                       const std::vector<SettingEdit>& draft);

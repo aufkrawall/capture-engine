@@ -217,6 +217,13 @@ public:
         ++applies;
         return apply_result;
     }
+    SettingsApplyResult ApplySettingsTogether(uint64_t base_revision,
+                                              const std::vector<SettingsChange>& changes) override {
+        last_together_revision = base_revision;
+        last_changes = changes;
+        ++together_applies;
+        return apply_result;
+    }
     SettingsApplyResult RemoveProfile(std::string_view name, uint64_t base_revision) override {
         last_removed_profile.assign(name);
         last_removed_revision = base_revision;
@@ -308,6 +315,10 @@ public:
     bool paths_known = false;
     SettingsApplyResult apply_result;
     SettingsChange last_change;
+    // What the last ApplySettingsTogether carried, and how often it was called.
+    std::vector<SettingsChange> last_changes;
+    uint64_t last_together_revision = 0;
+    int together_applies = 0;
     std::string last_import_text;  // the document a draft preview handed to the runtime
     int snapshot_reads = 0;
     int import_reads = 0;

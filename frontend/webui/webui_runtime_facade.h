@@ -302,6 +302,10 @@ public:
     // validated exactly as an API client's is. `base_revision` is compared first: a page that edited a stale document
     // is told to reload instead of silently overwriting a change it never saw.
     virtual SettingsApplyResult ApplySettings(const SettingsChange& change) = 0;
+    // Applies several change sets - one per profile, typically - as one commit: every one is written, or none is.
+    // `base_revision` is compared once, as ApplySettings compares its own; each change's own `base_revision` is ignored.
+    virtual SettingsApplyResult ApplySettingsTogether(uint64_t base_revision,
+                                                      const std::vector<SettingsChange>& changes) = 0;
     // Removes one [Profile.<name>] section through ce_settings_remove_section + ce_settings_commit.
     virtual SettingsApplyResult RemoveProfile(std::string_view name, uint64_t base_revision) {
         (void)name;

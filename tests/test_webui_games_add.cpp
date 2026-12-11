@@ -224,3 +224,148 @@ TEST(WebUiGamesRoutes, TheCaptureSwitchRefusesWhatItCannotWrite) {
     EXPECT_EQ(post("\"name\":\"Mine\",\"injection\":false,\"capture\":\"inject\""), 400);
     EXPECT_EQ(fixture.runtime.applies, 0);
 }
+
+// ---- several games at once -------------------------------------------------------------------------------------
+
+namespace {
+
+std::string Game(const std::string& name, const std::string& executable, const std::string& extra = std::string()) {
+    return "{\"name\":\"" + Escaped(name) + "\",\"executable\":\"" + Escaped(executable) + "\"" + extra + "}";
+}
+
+std::string ManyBody(const std::vector<std::string>& games, const std::string& route = kWithout) {
+    std::string body = "{\"base_revision\":7,\"games\":[";
+    for (size_t index = 0; index < games.size(); ++index)
+        body += (index == 0 ? "" : ",") + games[index];
+    return body + "]" + route;
+}
+
+Edits WrittenOf(const SettingsChange& change) {
+    Edits written;
+    for (const auto& edit : change.values)
+        written.emplace_back(edit.key, edit.value);
+    return written;
+}
+
+}  // namespace
+
+TEST(WebUiGamesRoutes, AddManyWritesEveryGameInOneCommit) {
+    Fixture fixture;
+    fixture.WithProfiles({});
+    fixture.Applied(8);
+
+    const HttpResponse response = fixture.Post(
+        games_api::kAddManyPath,
+        ManyBody({Game("One", "C:\\Games\\One\\one.exe"),
+                  Game("Two", "C:\\Games\\Two\\two.exe", ",\"launch\":\"steam://rungameid/2\"")}));
+    ASSERT_EQ(response.status, 200) << response.body;
+    EXPECT_EQ(fixture.runtime.together_applies, 1) << "one commit, so the games are written all or none";
+    EXPECT_EQ(fixture.runtime.applies, 0);
+    EXPECT_EQ(fixture.runtime.last_together_revision, 7u);
+    const std::vector<SettingsChange>& changes = fixture.runtime.last_changes;
+    ASSERT_EQ(changes.size(), 2u);
+    EXPECT_EQ(changes[0].profile, "One");
+    // Each game becomes exactly what a single add writes, the one answer to the question included.
+    EXPECT_EQ(WrittenOf(changes[0]), (Edits{{"process", "one.exe"},
+                                            {"launch", "\"C:\\Games\\One\\one.exe\""},
+                                            {"video_capture", "dxgi_dup"},
+                                            {"dll_injection", "never"}}));
+    EXPECT_EQ(changes[1].profile, "Two");
+    EXPECT_EQ(WrittenOf(changes[1]), (Edits{{"process", "two.exe"},
+                                            {"launch", "steam://rungameid/2"},
+                                            {"video_capture", "dxgi_dup"},
+                                            {"dll_injection", "never"}}));
+
+    JsonValue document;
+    ASSERT_TRUE(ParseJson(response.body, document, JsonLimits{}).ok()) << response.body;
+    const JsonValue* added = document.Member("added");
+    ASSERT_NE(added, nullptr);
+    ASSERT_EQ(added->items.size(), 2u);
+    EXPECT_EQ(Text(added->items[1], "executable"), "C:\\Games\\Two\\two.exe");
+    EXPECT_EQ(Text(added->items[1], "name"), "Two");
+    EXPECT_EQ(Number(document, "skipped"), 0);
+    EXPECT_EQ(Number(document, "revision"), 8);
+    EXPECT_EQ(Number(document, "request"), 77);
+    ASSERT_EQ(fixture.lines.size(), 1u);
+    EXPECT_NE(fixture.lines[0].find("added 2 profiles at once (skipped=0, capture=dxgi_dup, injection=off)"),
+              std::string::npos)
+        << fixture.lines[0];
+    EXPECT_EQ(fixture.lines[0].find("One"), std::string::npos) << "no log line carries a profile's name";
+}
+
+TEST(WebUiGamesRoutes, AddManySkipsGamesThatAreSetUpAndKeepsNamesApart) {
+    Fixture fixture;
+    fixture.WithProfiles({ProfileJson("Half-Life 2", "C:\\Games\\HL2\\hl2.exe", "", "safe", 0),
+                          ProfileJson("Game", "taken.exe", "", "safe", 0)});
+    fixture.Applied();
+
+    const HttpResponse response = fixture.Post(
+        games_api::kAddManyPath,
+        ManyBody({Game("Again", "C:\\Games\\HL2\\hl2.exe"), Game("Game", "C:\\Games\\A\\a.exe"),
+                  Game("Game", "C:\\Games\\B\\b.exe"), Game("Twice", "D:\\Other\\A.EXE")},
+                 ",\"injection\":true,\"capture\":\"inject\"}"));
+    ASSERT_EQ(response.status, 200) << response.body;
+    const std::vector<SettingsChange>& changes = fixture.runtime.last_changes;
+    ASSERT_EQ(changes.size(), 2u) << "a set-up game and a second program of one name are skipped, not refused";
+    EXPECT_EQ(changes[0].profile, "Game 2") << "unique against the profiles";
+    EXPECT_EQ(changes[1].profile, "Game 3") << "and against the games of the same request";
+    EXPECT_EQ(WrittenOf(changes[1]).back(), (std::pair<std::string, std::string>{"dll_injection", "always"}));
+    JsonValue document;
+    ASSERT_TRUE(ParseJson(response.body, document, JsonLimits{}).ok()) << response.body;
+    EXPECT_EQ(Number(document, "skipped"), 2);
+    EXPECT_NE(fixture.lines[0].find("added 2 profiles at once (skipped=2"), std::string::npos) << fixture.lines[0];
+}
+
+TEST(WebUiGamesRoutes, AddManyOfOnlySetUpGamesWritesNothing) {
+    Fixture fixture;
+    fixture.WithProfiles({ProfileJson("Half-Life 2", "C:\\Games\\HL2\\hl2.exe", "", "safe", 0)});
+    const HttpResponse response =
+        fixture.Post(games_api::kAddManyPath, ManyBody({Game("Again", "C:\\Games\\HL2\\hl2.exe")}));
+    EXPECT_EQ(response.status, 409);
+    EXPECT_EQ(ErrorCode(response), games_api::kAlreadyAddedCode);
+    EXPECT_EQ(fixture.runtime.together_applies, 0);
+}
+
+TEST(WebUiGamesRoutes, AddManyRefusesTheWholeRequestForOneBadGame) {
+    Fixture fixture;
+    fixture.WithProfiles({});
+    fixture.Applied();
+    std::vector<std::string> too_many;
+    for (size_t index = 0; index <= games_api::kMaxAddGames; ++index)
+        too_many.push_back(Game("G", "C:\\G\\g" + std::to_string(index) + ".exe"));
+    struct Row {
+        std::string body;
+        const char* message;
+    };
+    const Row rows[] = {
+        {ManyBody({}), "at least one game"},
+        {"{\"base_revision\":7" + std::string(kWithout), "at least one game"},
+        {ManyBody({Game("A", "C:\\A\\a.exe"), Game("B", "C:\\B\\")}), "program file, not its folder"},
+        {ManyBody({Game("A", "C:\\A\\a.exe"), "5"}), "has to be an object"},
+        {ManyBody({Game("A", "C:\\A\\a.exe")}, "}"), "with or without injection"},
+        {ManyBody({Game("A", "C:\\A\\a.exe")}, ",\"injection\":false,\"capture\":\"inject\"}"), "needs injection"},
+        {ManyBody(too_many), "At most 64 games"},
+    };
+    for (const Row& row : rows) {
+        const HttpResponse response = fixture.Post(games_api::kAddManyPath, row.body);
+        EXPECT_EQ(response.status, 400) << row.body.substr(0, 120);
+        EXPECT_NE(ErrorMessage(response).find(row.message), std::string::npos)
+            << row.body.substr(0, 120) << " -> " << ErrorMessage(response);
+    }
+    EXPECT_EQ(fixture.runtime.together_applies, 0) << "nothing of a refused request is written";
+}
+
+TEST(WebUiGamesRoutes, AddManyPassesTheEditorsAnswersThrough) {
+    Fixture fixture;
+    fixture.WithProfiles({});
+    fixture.runtime.apply_result.outcome = SettingsApplyOutcome::Conflict;
+    fixture.runtime.apply_result.revision = 9;
+    HttpResponse response = fixture.Post(games_api::kAddManyPath, ManyBody({Game("A", "C:\\A\\a.exe")}));
+    EXPECT_EQ(response.status, 409);
+    EXPECT_EQ(ErrorCode(response), games_api::kConflictCode);
+    fixture.runtime.apply_result.outcome = SettingsApplyOutcome::Refused;
+    response = fixture.Post(games_api::kAddManyPath, ManyBody({Game("A", "C:\\A\\a.exe")}));
+    EXPECT_EQ(response.status, 422);
+    ASSERT_FALSE(fixture.lines.empty());
+    EXPECT_NE(fixture.lines.back().find("refused: add_many/refused"), std::string::npos) << fixture.lines.back();
+}

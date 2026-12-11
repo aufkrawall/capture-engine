@@ -26,7 +26,8 @@
 //                                              page's Face camera tab asked the camera route for, so a test can count
 //                                              the requests a settled pane makes and read what it named
 //   change                                     "OK change <profile> <count> <key>=<value>;...": the change set the last
-//                                              apply carried, which is how a step pins what Add game wrote
+//                                              apply carried, which is how a step pins what Add game wrote; an
+//                                              apply of several (Add selected) joins them with " | "
 //   library                                    "OK library <reveals> <recycles> <renames> <segments> <audio>
 //                                              <opens>": what the Library page's four actions and its player
 //                                              carried
@@ -244,6 +245,10 @@ public:
     // Only the marker is recorded: it is the one key a browser step proves reached the settings, and a scripted
     // runtime that silently kept a typed path would be answering a question no step asks.
     SettingsApplyResult ApplySettings(const SettingsChange& change) override {
+        return ApplySettingsTogether(change.base_revision, {change});
+    }
+    // Several change sets as one write (the Games page's Add selected): one revision step, as the runtime's one commit.
+    SettingsApplyResult ApplySettingsTogether(uint64_t base_revision, const std::vector<SettingsChange>& changes) override {
         std::lock_guard<std::mutex> lock(mutex_);
         SettingsApplyResult result;
         // `refuse on` is a runtime that will not write: one diagnostic about the marker, nothing changed, so a browser
@@ -255,22 +260,26 @@ public:
                 SettingsDiagnostic{true, "UI.first_run_done", "The settings file is read-only right now."});
             return result;
         }
-        if (change.base_revision != revision_) {
+        if (base_revision != revision_) {
             result.outcome = SettingsApplyOutcome::Conflict;
             result.revision = revision_;
             return result;
         }
-        // What the change set carried, before anything is kept: the Games page's add is the one caller a browser step
-        // reads this for, and a refused apply still says what it tried to write.
-        last_change_profile_ = change.profile;
-        last_change_entries_.clear();
-        for (const SettingEdit& edit : change.values)
-            last_change_entries_.push_back(edit.key + "=" + edit.value);
-        for (const SettingEdit& edit : change.values) {
-            if (edit.key == "UI.first_run_done")
-                first_run_done_ = edit.value == "true" || edit.value == "1";
+        // What the change sets carried, before anything is kept: the Games page's adds are the callers a browser step
+        // reads this for. Several sets are joined by " | ", in the order they were written.
+        last_change_report_.clear();
+        for (const SettingsChange& change : changes) {
+            if (!last_change_report_.empty())
+                last_change_report_ += " | ";
+            last_change_report_ += change.profile + " " + std::to_string(change.values.size()) + " ";
+            for (size_t index = 0; index < change.values.size(); ++index) {
+                const SettingEdit& edit = change.values[index];
+                last_change_report_ += (index != 0 ? ";" : "") + edit.key + "=" + edit.value;
+                if (edit.key == "UI.first_run_done")
+                    first_run_done_ = edit.value == "true" || edit.value == "1";
+            }
+            profiles_.Apply(change);
         }
-        profiles_.Apply(change);
         return Applied();
     }
     SettingsApplyResult RemoveProfile(std::string_view name, uint64_t base_revision) override {
@@ -409,17 +418,12 @@ public:
         return std::to_string(preview_renders_) + " " + std::to_string(preview_sample_) + " " +
                std::to_string(preview_draft_entries_) + " " + preview_draft_;
     }
-    // The last change set an apply carried: `<profile> <count> <key>=<value>;...`, the one document a browser step reads
-    // to pin exactly what Add game wrote. No `;` ever appears in the scripted values, so the pairs stay unambiguous.
+    // The last change sets an apply carried: `<profile> <count> <key>=<value>;...`, several joined by " | ", the one
+    // document a browser step reads to pin exactly what Add game wrote. No `;` or `|` ever appears in the scripted
+    // values, so the pairs stay unambiguous.
     std::string change_report() {
         std::lock_guard<std::mutex> lock(mutex_);
-        std::string report = last_change_profile_ + " " + std::to_string(last_change_entries_.size()) + " ";
-        for (size_t index = 0; index < last_change_entries_.size(); ++index) {
-            if (index != 0)
-                report += ";";
-            report += last_change_entries_[index];
-        }
-        return report;
+        return last_change_report_;
     }
 
     // What the Library page's four actions carried: `<reveals> <recycles> <renames> <segments> <audio> <opens>`, so a
@@ -546,9 +550,8 @@ private:
     uint32_t camera_width_ = 0;
     uint32_t camera_height_ = 0;
     std::string camera_device_;
-    // The last change set an apply carried, for the `change` command (the browser test's Games step).
-    std::string last_change_profile_;
-    std::vector<std::string> last_change_entries_;
+    // The last change sets an apply carried, for the `change` command (the browser test's Games step).
+    std::string last_change_report_;
     ce::test_webui_games::ScriptedProfiles profiles_;
     // The folders the settings resolve, and the scripted agent.
     SettingsPaths paths_ = [] {

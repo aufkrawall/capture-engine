@@ -90,8 +90,10 @@ void RefuseBody(HttpResponse& response, const std::string& sentence) {
 }
 
 // The body every write carries: an object with the revision the page read, because a change set over a document that
-// moved is the editor's own 409 and not a silent write. False with a written refusal.
-bool ReadWriteBody(const HttpRequest& request, JsonValue& body, uint64_t& base_revision, HttpResponse& response) {
+// moved is the editor's own 409 and not a silent write. False with a written refusal. `max_values` bounds the parse: a
+// single write's body is a handful of fields, add_many's a list of games.
+bool ReadWriteBody(const HttpRequest& request, JsonValue& body, uint64_t& base_revision, HttpResponse& response,
+                   size_t max_values = 64) {
     if (request.body.size() > games_api::kMaxBodyBytes) {
         WebUiRouter::WriteError(response, 413, "body_too_large", "That request is larger than this address accepts.");
         return false;
@@ -99,7 +101,7 @@ bool ReadWriteBody(const HttpRequest& request, JsonValue& body, uint64_t& base_r
     JsonLimits limits;
     limits.max_bytes = games_api::kMaxBodyBytes;
     limits.max_depth = 4;
-    limits.max_values = 64;
+    limits.max_values = max_values;
     if (!ParseJson(request.body, body, limits).ok() || body.kind != JsonKind::Object) {
         RefuseBody(response, "The request body was not valid JSON.");
         return false;
@@ -150,25 +152,32 @@ bool ReadLine(const std::string& text, const char* what, HttpResponse& response)
     return true;
 }
 
-struct AddRequest {
-    uint64_t base_revision = 0;
+// One game an add writes: what the person chose or a list found. add_many reads one of these per entry.
+struct AddedGame {
     std::string name;
     std::string executable;
     std::string launch;
+};
+
+struct AddRequest {
+    uint64_t base_revision = 0;
+    AddedGame game;
     CaptureRoute route;
 };
 
-bool ReadAddRequest(const HttpRequest& request, AddRequest& out, HttpResponse& response) {
-    JsonValue body;
-    if (!ReadWriteBody(request, body, out.base_revision, response))
+// The game fields of `object` (an add's body or one entry of add_many's list). False with a written refusal.
+bool ReadGame(const JsonValue& object, AddedGame& out, HttpResponse& response) {
+    if (object.kind != JsonKind::Object) {
+        RefuseBody(response, "Each game has to be an object.");
         return false;
+    }
     for (const auto& field : {std::pair{"name", &out.name}, std::pair{"launch", &out.launch}}) {
-        if (body.Member(field.first) && !body.GetString(field.first, *field.second)) {
+        if (object.Member(field.first) && !object.GetString(field.first, *field.second)) {
             RefuseBody(response, std::string("\"") + field.first + "\" must be text.");
             return false;
         }
     }
-    if (!body.GetString("executable", out.executable) || out.executable.empty()) {
+    if (!object.GetString("executable", out.executable) || out.executable.empty()) {
         RefuseBody(response, "Enter the game's program, for example C:\\Games\\Game\\game.exe.");
         return false;
     }
@@ -189,7 +198,28 @@ bool ReadAddRequest(const HttpRequest& request, AddRequest& out, HttpResponse& r
     // so the profile then carries no launch line: it still captures the game.
     if (out.launch.empty() && program != out.executable)
         out.launch = "\"" + out.executable + "\"";
-    return ReadRoute(body, out.route, response);
+    return true;
+}
+
+bool ReadAddRequest(const HttpRequest& request, AddRequest& out, HttpResponse& response) {
+    JsonValue body;
+    return ReadWriteBody(request, body, out.base_revision, response) && ReadGame(body, out.game, response) &&
+           ReadRoute(body, out.route, response);
+}
+
+// The profile change set one game becomes, under `name`. The selector a profile matches its game by is the
+// executable's own file name (discovery_scan.h's DiscoveredGame), so it is derived from the path rather than carried
+// beside it: one fact, one source.
+SettingsChange ProfileChange(const AddedGame& game, const std::string& name, const CaptureRoute& route,
+                             uint64_t base_revision) {
+    SettingsChange change;
+    change.base_revision = base_revision;
+    change.profile = name;
+    change.values.push_back(SettingEdit{"process", LastComponent(game.executable)});
+    if (!game.launch.empty())
+        change.values.push_back(SettingEdit{"launch", game.launch});
+    AppendRoute(change, route);
+    return change;
 }
 
 // The names the profiles that exist already hold, which is what makes a new profile's name unique.
@@ -338,30 +368,121 @@ void WebUiGamesRoutes::HandleAdd(const HttpRequest& request, HttpResponse& out) 
         LogRefusal("add/no_settings");
         return;
     }
-    if (const ProfileEntry* existing = ProfileFor(profiles, add.executable)) {
+    if (const ProfileEntry* existing = ProfileFor(profiles, add.game.executable)) {
         WebUiRouter::WriteError(out, 409, games_api::kAlreadyAddedCode,
                                 "The profile \"" + existing->name + "\" already names this game.");
         LogRefusal("add/already_added");
         return;
     }
-    // The selector a profile matches its game by is the executable's own file name (discovery_scan.h's DiscoveredGame),
-    // so it is derived from the path rather than carried beside it: one fact, one source.
-    const std::string name = ini_names::UniqueProfileName(add.name, ProfileNames(profiles));
-    SettingsChange change;
-    change.base_revision = add.base_revision;
-    change.profile = name;
-    change.values.push_back(SettingEdit{"process", LastComponent(add.executable)});
-    if (!add.launch.empty())
-        change.values.push_back(SettingEdit{"launch", add.launch});
-    AppendRoute(change, add.route);
+    const std::string name = ini_names::UniqueProfileName(add.game.name, ProfileNames(profiles));
     std::string refusal;
-    if (!WriteApplyAnswer(out, runtime_.ApplySettings(change), name, refusal)) {
+    if (!WriteApplyAnswer(out, runtime_.ApplySettings(ProfileChange(add.game, name, add.route, add.base_revision)),
+                          name, refusal)) {
         LogRefusal("add/" + refusal);
         return;
     }
     // A press, so one line: how the profile captures, never the profile's name.
     LogLine(0, "[WebUI.Games] added a profile (capture=" + add.route.capture +
                    ", injection=" + (add.route.injection ? "on" : "off") + ")");
+}
+
+void WebUiGamesRoutes::HandleAddMany(const HttpRequest& request, HttpResponse& out) {
+    JsonValue body;
+    uint64_t base_revision = 0;
+    CaptureRoute route;
+    // The body's byte cap is what bounds the parse (every value costs at least two bytes), so a list over the game cap
+    // still parses and is told that cap below instead of "not valid JSON".
+    if (!ReadWriteBody(request, body, base_revision, out, games_api::kMaxBodyBytes / 2) ||
+        !ReadRoute(body, route, out)) {
+        LogRefusal("add_many/invalid_body");
+        return;
+    }
+    const JsonValue* list = body.Member("games");
+    if (!list || list->kind != JsonKind::Array || list->items.empty()) {
+        RefuseBody(out, "Choose at least one game to add.");
+        LogRefusal("add_many/invalid_body");
+        return;
+    }
+    if (list->items.size() > games_api::kMaxAddGames) {
+        RefuseBody(out, "At most " + std::to_string(games_api::kMaxAddGames) + " games can be added at once.");
+        LogRefusal("add_many/too_many");
+        return;
+    }
+    // Every game is read before anything is decided, so one an add would refuse refuses the whole request.
+    std::vector<AddedGame> games(list->items.size());
+    for (size_t index = 0; index < games.size(); ++index) {
+        if (!ReadGame(list->items[index], games[index], out)) {
+            LogRefusal("add_many/invalid_body");
+            return;
+        }
+    }
+    ProfileView profiles;
+    if (!ReadProfiles(runtime_, profiles)) {
+        WebUiRouter::WriteError(out, 503, games_api::kUnavailableCode, "Settings storage is unavailable right now.");
+        LogRefusal("add_many/no_settings");
+        return;
+    }
+    // A game a profile already names - or one this request named earlier, because two profiles for one process would
+    // leave which one applies to the file's order - is skipped: the list the person chose from may be older than the
+    // settings, and that is no reason to add none of the others.
+    std::vector<std::string> names = ProfileNames(profiles);
+    std::vector<std::string> processes;
+    std::vector<SettingsChange> changes;
+    std::vector<std::pair<std::string, std::string>> added;  // executable, profile name
+    for (const AddedGame& game : games) {
+        const std::string process = LastComponent(game.executable);
+        bool repeated = ProfileFor(profiles, game.executable) != nullptr;
+        for (const std::string& earlier : processes)
+            repeated = repeated || EqualIgnoringCase(earlier, process);
+        if (repeated)
+            continue;
+        processes.push_back(process);
+        const std::string name = ini_names::UniqueProfileName(game.name, names);
+        names.push_back(name);
+        changes.push_back(ProfileChange(game, name, route, base_revision));
+        added.emplace_back(game.executable, name);
+    }
+    const size_t skipped = games.size() - added.size();
+    if (changes.empty()) {
+        WebUiRouter::WriteError(out, 409, games_api::kAlreadyAddedCode, "Every chosen game is set up already.");
+        LogRefusal("add_many/already_added");
+        return;
+    }
+    const SettingsApplyResult result = runtime_.ApplySettingsTogether(base_revision, changes);
+    if (result.outcome != SettingsApplyOutcome::Applied) {
+        std::string refusal;
+        WriteApplyAnswer(out, result, std::string(), refusal);
+        LogRefusal("add_many/" + refusal);
+        return;
+    }
+    size_t capacity = 128;
+    for (const auto& [executable, name] : added)
+        capacity += 32 + 2 * (executable.size() + name.size());
+    JsonWriter writer(capacity);
+    writer.BeginObject();
+    writer.Key("added");
+    writer.BeginArray();
+    for (const auto& [executable, name] : added) {
+        writer.BeginObject();
+        writer.Key("executable");
+        writer.String(executable);
+        writer.Key("name");
+        writer.String(name);
+        writer.EndObject();
+    }
+    writer.EndArray();
+    writer.Key("skipped");
+    writer.Unsigned(skipped);
+    writer.Key("revision");
+    writer.Unsigned(result.revision);
+    writer.Key("request");
+    writer.Unsigned(result.request);
+    writer.EndObject();
+    WriteAnswer(out, writer);
+    // A press, so one line: how many and how they capture, never a name.
+    LogLine(0, "[WebUI.Games] added " + std::to_string(added.size()) + " profiles at once (skipped=" +
+                   std::to_string(skipped) + ", capture=" + route.capture +
+                   ", injection=" + (route.injection ? "on" : "off") + ")");
 }
 
 void WebUiGamesRoutes::HandleCapture(const HttpRequest& request, HttpResponse& out) {

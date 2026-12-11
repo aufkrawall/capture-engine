@@ -278,7 +278,11 @@ public:
     }
     bool ResolveSettingsPaths(SettingsPaths& out) override { return detail::ResolveSettingsPathsCapi(runtime_, out); }
     SettingsApplyResult ApplySettings(const SettingsChange& change) override {
-        return detail::ApplySettingsCapi(runtime_, change);
+        return detail::ApplySettingsCapi(runtime_, change.base_revision, {change});
+    }
+    SettingsApplyResult ApplySettingsTogether(uint64_t base_revision,
+                                              const std::vector<SettingsChange>& changes) override {
+        return detail::ApplySettingsCapi(runtime_, base_revision, changes);
     }
     SettingsApplyResult RemoveProfile(std::string_view name, uint64_t base_revision) override {
         return detail::RemoveProfileCapi(runtime_, name, base_revision);

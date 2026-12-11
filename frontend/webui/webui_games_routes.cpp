@@ -23,11 +23,12 @@ namespace {
 
 using namespace games_detail;
 
-// The four paths as the router hands them over: relative to the session prefix and without the leading '/'.
+// The paths as the router hands them over: relative to the session prefix and without the leading '/'.
 constexpr std::string_view kListPath = games_api::kListPath.substr(1);
 constexpr std::string_view kRescanPath = games_api::kRescanPath.substr(1);
 constexpr std::string_view kChoosePath = games_api::kChoosePath.substr(1);
 constexpr std::string_view kAddPath = games_api::kAddPath.substr(1);
+constexpr std::string_view kAddManyPath = games_api::kAddManyPath.substr(1);
 constexpr std::string_view kRemovePath = games_api::kRemovePath.substr(1);
 constexpr std::string_view kCapturePath = games_api::kCapturePath.substr(1);
 constexpr std::string_view kRecentPath = games_api::kRecentPath.substr(1);
@@ -370,11 +371,12 @@ bool WebUiGamesRoutes::Handle(const HttpRequest& request, std::string_view path,
     const bool rescan = path == kRescanPath;
     const bool choose = path == kChoosePath;
     const bool add = path == kAddPath;
+    const bool add_many = path == kAddManyPath;
     const bool capture = path == kCapturePath;
     const bool remove = path == kRemovePath;
     const bool recent = path == kRecentPath;
     const bool running = path == kRunningPath;
-    if (!list && !rescan && !choose && !add && !capture && !remove && !recent && !running)
+    if (!list && !rescan && !choose && !add && !add_many && !capture && !remove && !recent && !running)
         return false;
     if (list || recent || running) {
         // A read, and the only method that could be made to compute a document for a request with no body. HEAD is
@@ -403,6 +405,8 @@ bool WebUiGamesRoutes::Handle(const HttpRequest& request, std::string_view path,
         HandleCapture(request, out);
     else if (remove)
         HandleRemove(request, out);
+    else if (add_many)
+        HandleAddMany(request, out);
     else
         HandleAdd(request, out);
     return true;

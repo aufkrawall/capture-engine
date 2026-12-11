@@ -19,7 +19,8 @@
 //     single. A null link is answered with the seam's own `NoAgentLink` sentence, so a session whose agent refused to
 //     start shows that reason instead of a second copy of it.
 //   - **It writes no settings itself.** A write composes the change set the settings editor posts - the profile's
-//     `process` and `launch` lines, and the two lines that say how it captures - and hands it to `RuntimeFacade::ApplySettings`, which is the runtime's own `ce_settings_begin/set/commit`. No
+//     `process` and `launch` lines, and the two lines that say how it captures - and hands it to `RuntimeFacade::ApplySettings`
+//     (several games at once: `ApplySettingsTogether`, one commit), which is the runtime's own `ce_settings_begin/set/commit`. No
 //     second way to the settings file appears, the commit validates the change as an API client's does, and the base
 //     revision is the page's, so an add over a settings file that moved is the same 409 the editor knows.
 //
@@ -68,6 +69,7 @@ private:
     void HandleScan(bool walk, HttpResponse& out);
     void HandleChoose(HttpResponse& out);
     void HandleAdd(const HttpRequest& request, HttpResponse& out);
+    void HandleAddMany(const HttpRequest& request, HttpResponse& out);
     void HandleCapture(const HttpRequest& request, HttpResponse& out);
     void HandleRemove(const HttpRequest& request, HttpResponse& out);
     // The profile a write's body names, in the file's own spelling, with the profiles it was found among. False with a

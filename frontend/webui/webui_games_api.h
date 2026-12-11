@@ -70,6 +70,18 @@
 //      rules and made unique, so a name that is taken becomes "<name> 2" instead of a refusal, and the answer carries
 //      the name that was written. Nothing here starts a program.
 //
+//  POST /api/v1/games/add_many
+//      The Find games lists' "Add selected": several games with one answer to the injection question, written as one
+//      settings commit (`RuntimeFacade::ApplySettingsTogether`), so either every profile is written or none is.
+//      {"base_revision":N,"injection":true|false,"capture":"<one of kCaptureMethods>",
+//       "games":[{"name":"...","executable":"...","launch":"<optional>"}, ...]}       1 to kMaxAddGames games
+//      -> 200 {"added":[{"executable":"...","name":"<the profile written>"}],"skipped":N,"revision":R,"request":Q}
+//      -> 400 invalid_body   a body or any one game an add would refuse (nothing is written)
+//      -> 409 already_added  every game is set up already;  409 conflict, 422 refused, 503 unavailable as for add
+//      Each game becomes exactly the profile POST add would write. A game whose process a profile already names, or that
+//      an earlier game of the same request names, is skipped rather than refused (`skipped` counts them): the list a
+//      person chose from may be older than the settings. Names are made unique against the profiles and each other.
+//
 //  POST /api/v1/games/capture
 //      Switches how an existing profile captures, with the add's answers (404 "not_found" for an unknown profile):
 //      {"base_revision":N,"name":"<profile>","injection":true|false,"capture":"<one of kCaptureMethods>"}
@@ -118,6 +130,7 @@ inline constexpr std::string_view kListPath = "/api/v1/games";
 inline constexpr std::string_view kRescanPath = "/api/v1/games/rescan";
 inline constexpr std::string_view kChoosePath = "/api/v1/games/choose";
 inline constexpr std::string_view kAddPath = "/api/v1/games/add";
+inline constexpr std::string_view kAddManyPath = "/api/v1/games/add_many";
 inline constexpr std::string_view kCapturePath = "/api/v1/games/capture";
 inline constexpr std::string_view kRemovePath = "/api/v1/games/remove";
 inline constexpr std::string_view kRecentPath = "/api/v1/games/recent";
@@ -135,6 +148,9 @@ inline constexpr size_t kMaxPages = kMaxGames + 16;
 // Body limits: an add carries a name, a program path and one word. The value bound is the settings API's own, because
 // the change set it builds must fit that contract.
 inline constexpr size_t kMaxBodyBytes = 64 * 1024;
+// How many games one add_many carries: what the transport's 64 KiB body (webui_http.h) holds at the paths a store
+// writes, so the page caps its selection at the same number rather than meeting a 413.
+inline constexpr size_t kMaxAddGames = 64;
 inline constexpr size_t kMaxValueBytes = settings_api::kMaxValueBytes;
 
 // How a profile's video can be captured: the settings' own words for `video_capture`. `inject` needs injection.
