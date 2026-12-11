@@ -548,7 +548,7 @@ TEST_F(WebUiBenchmarksRoutesTest, TheReportReadMapsEveryAgentAnswer) {
     EXPECT_EQ(ErrorCode(refused), "report_unavailable");
     // The agent's facts about the path stay in its log: a page shows the route's own sentence, which names no folder.
     EXPECT_EQ(ErrorMessage(refused).find(agent.folder), std::string::npos);
-    EXPECT_EQ(ErrorMessage(refused), "That report could not be opened as the person at the desktop.");
+    EXPECT_EQ(ErrorMessage(refused), "That report could not be opened (access denied or unavailable).");
 
     agent.open_status = AgentStatus::Internal;
     const HttpResponse failed = Get(kReportRoute, "name=a.html");

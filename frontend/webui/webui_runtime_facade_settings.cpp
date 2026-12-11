@@ -359,7 +359,7 @@ PreviewImage RenderOverlayPreviewCapi(ce_runtime_t* runtime, uint32_t sample, ui
         ce_settings_discard(draft_edit);
     if (!image.available && image.message.empty()) {
         const char* text = ce_status_string(status);
-        image.message = text ? text : "This runtime has no overlay to preview.";
+        image.message = text ? text : "Overlay preview is unavailable right now.";
     }
     return image;
 }

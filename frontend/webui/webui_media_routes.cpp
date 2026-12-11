@@ -410,7 +410,7 @@ void WebUiMediaRoutes::HandleMedia(const HttpRequest& request, HttpResponse& out
             // The route's own sentence, and the one place a path could leak: the agent's refusal facts are about the
             // file the person picked, so nothing it said about the path travels into an answer a page could show.
             WriteAgentFailure(out, 404, kMediaUnavailableCode,
-                              "That file could not be opened as the person at the desktop.");
+                              "That file could not be opened (access denied or unavailable).");
             return;
         case agent::AgentStatus::Internal:
             WriteAgentFailure(out, 502, kMediaReadFailedCode, "The desktop-user agent could not open that file.");

@@ -397,7 +397,7 @@ void WebUiBenchmarksRoutes::HandleReport(const HttpRequest& request, HttpRespons
     // The route's own sentence for a refusal: a report's name is a desktop file name, and a refusal's facts about it
     // stay in the agent's own log.
     const FailureAnswers answers = {
-        404, kReportUnavailableCode, "That report could not be opened as the person at the desktop.",
+        404, kReportUnavailableCode, "That report could not be opened (access denied or unavailable).",
         502, kReportReadFailedCode,  "The desktop-user agent could not open that report.", false};
     if (!Answered(open_reply, answers, out))
         return;

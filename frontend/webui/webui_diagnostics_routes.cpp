@@ -160,7 +160,7 @@ bool WebUiDiagnosticsRoutes::Handle(const HttpRequest& request, std::string_view
 void WebUiDiagnosticsRoutes::HandleConfig(HttpResponse& out) {
     SettingsPaths paths;
     if (!runtime_.ResolveSettingsPaths(paths) || paths.config_path.empty()) {
-        WebUiRouter::WriteError(out, 503, kUnavailableCode, "Capture Engine does not name a settings file.");
+        WebUiRouter::WriteError(out, 503, kUnavailableCode, "No settings file is configured.");
         return;
     }
     std::string body;
@@ -170,7 +170,7 @@ void WebUiDiagnosticsRoutes::HandleConfig(HttpResponse& out) {
     const AgentReadResult result = ReadAgentFileTail(runtime_.Agent(), paths.config_path, kMaxConfigBytes + 1, body,
                                                      size, cut);
     if (result.outcome != AgentReadOutcome::Ok) {
-        WriteReadFailure(out, result, "The settings file could not be opened as the person at the desktop.");
+        WriteReadFailure(out, result, "The settings file could not be opened (access denied or unavailable).");
         return;
     }
     if (size > kMaxConfigBytes) {
@@ -189,7 +189,7 @@ void WebUiDiagnosticsRoutes::HandleSessions(HttpResponse& out) {
         writer.Key("available");
         writer.Bool(false);
         writer.Key("message");
-        writer.String("Capture Engine does not name a folder for its session logs.");
+        writer.String("No session log folder is configured.");
         writer.EndObject();
         WriteJson(out, writer);
         return;
@@ -199,7 +199,7 @@ void WebUiDiagnosticsRoutes::HandleSessions(HttpResponse& out) {
     // Every entry is read, so the newest sessions are found wherever the agent's order puts them.
     const AgentReadResult result = ListAgentFolder(runtime_.Agent(), paths.session_log_dir, 1024, entries, truncated);
     if (result.outcome != AgentReadOutcome::Ok) {
-        WriteReadFailure(out, result, "The session-log folder could not be read as the person at the desktop.");
+        WriteReadFailure(out, result, "The session log folder could not be read (access denied or unavailable).");
         return;
     }
     std::vector<std::string> sessions;
@@ -246,7 +246,7 @@ void WebUiDiagnosticsRoutes::HandleFiles(const HttpRequest& request, HttpRespons
     }
     SettingsPaths paths;
     if (!runtime_.ResolveSettingsPaths(paths) || paths.session_log_dir.empty()) {
-        WebUiRouter::WriteError(out, 503, kUnavailableCode, "Capture Engine does not name a folder for its logs.");
+        WebUiRouter::WriteError(out, 503, kUnavailableCode, "No session log folder is configured.");
         return;
     }
     std::vector<agent::AgentListEntry> entries;
@@ -254,7 +254,7 @@ void WebUiDiagnosticsRoutes::HandleFiles(const HttpRequest& request, HttpRespons
     const AgentReadResult result =
         ListAgentFolder(runtime_.Agent(), JoinFolder(paths.session_log_dir, *session), 256, entries, truncated);
     if (result.outcome != AgentReadOutcome::Ok) {
-        WriteReadFailure(out, result, "That session's folder could not be read as the person at the desktop.");
+        WriteReadFailure(out, result, "That session folder could not be read (access denied or unavailable).");
         return;
     }
     JsonWriter writer(256 + entries.size() * 64);
@@ -288,7 +288,7 @@ void WebUiDiagnosticsRoutes::HandleTail(const HttpRequest& request, HttpResponse
     }
     SettingsPaths paths;
     if (!runtime_.ResolveSettingsPaths(paths) || paths.session_log_dir.empty()) {
-        WebUiRouter::WriteError(out, 503, kUnavailableCode, "Capture Engine does not name a folder for its logs.");
+        WebUiRouter::WriteError(out, 503, kUnavailableCode, "No session log folder is configured.");
         return;
     }
     std::string body;
@@ -297,7 +297,7 @@ void WebUiDiagnosticsRoutes::HandleTail(const HttpRequest& request, HttpResponse
     const AgentReadResult result = ReadAgentFileTail(
         runtime_.Agent(), JoinFolder(JoinFolder(paths.session_log_dir, *session), *file), kMaxTailBytes, body, size, cut);
     if (result.outcome != AgentReadOutcome::Ok) {
-        WriteReadFailure(out, result, "That log could not be opened as the person at the desktop.");
+        WriteReadFailure(out, result, "That log file could not be opened (access denied or unavailable).");
         return;
     }
     WriteText(out, std::move(body));

@@ -71,7 +71,7 @@ void WriteAnswer(HttpResponse& out, const JsonWriter& writer) {
 
 // What a runtime without a settings store answers: the uniform refusal with the contract's status.
 void WriteUnavailable(HttpResponse& out) {
-    WebUiRouter::WriteError(out, 503, "unavailable", "This runtime has no settings store.");
+    WebUiRouter::WriteError(out, 503, "unavailable", "Settings storage is unavailable right now.");
 }
 
 void WriteDocument(HttpResponse& out, const SettingsDocument& document) {

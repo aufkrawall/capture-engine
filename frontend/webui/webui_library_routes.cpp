@@ -475,7 +475,7 @@ void WebUiLibraryRoutes::HandleInfo(const HttpRequest& request, HttpResponse& ou
     probe.strings.push_back(*path);
     const agent::AgentFrame reply = link->Call(probe);
     // Every refusal this op words is about the file, so it reaches the page as a 404 with the agent's own sentence.
-    if (!Answered(reply, 404, kMediaUnavailableCode, "That file could not be read as the person at the desktop.", out))
+    if (!Answered(reply, 404, kMediaUnavailableCode, "That file could not be read (access denied or unavailable).", out))
         return;
     if (reply.fields.size() != 6 || reply.strings.size() < 2 ||
         reply.strings.size() > 2 + agent::kMaxAudioTracks) {

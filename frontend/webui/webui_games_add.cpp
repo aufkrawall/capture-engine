@@ -263,7 +263,7 @@ void WebUiGamesRoutes::HandleAdd(const HttpRequest& request, HttpResponse& out) 
     }
     ProfileView profiles;
     if (!ReadProfiles(runtime_, profiles)) {
-        WebUiRouter::WriteError(out, 503, games_api::kUnavailableCode, "This runtime has no settings store.");
+        WebUiRouter::WriteError(out, 503, games_api::kUnavailableCode, "Settings storage is unavailable right now.");
         LogRefusal("add/no_settings");
         return;
     }
@@ -373,7 +373,7 @@ void WebUiGamesRoutes::HandleRemove(const HttpRequest& request, HttpResponse& ou
     }
     ProfileView profiles;
     if (!ReadProfiles(runtime_, profiles)) {
-        WebUiRouter::WriteError(out, 503, games_api::kUnavailableCode, "This runtime has no settings store.");
+        WebUiRouter::WriteError(out, 503, games_api::kUnavailableCode, "Settings storage is unavailable right now.");
         LogRefusal("remove/no_store");
         return;
     }
