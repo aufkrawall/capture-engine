@@ -100,6 +100,7 @@ struct RepairScope {
 std::vector<RepairScope> BuildRepairScopes(const RegistrationPlan& plan);
 
 bool RepairOwnedRegistrations(const RegistrationPlan& plan);
+bool RemoveAllOwnedRegistrations(bool processElevated);
 bool ApplyRegistrationPlan(const RegistrationPlan& plan, bool install);
 bool CleanupStaleStagingDirectories(const RegistrationPlan& plan);
 bool IsRegistrationActive(const RegistrationPlan& plan);

@@ -8,6 +8,7 @@
 
 #include "common/logging/logging.h"
 #include "common/graphics/vulkan_layer_registration.h"
+#include "common/graphics/vulkan_layer_target_list.h"
 #include "common/platform/package_module.h"
 
 // The layer manifest and DLL are in the package: cengine.dll's folder, wherever the client executable lives.
@@ -48,24 +49,59 @@ inline ce::vulkan_layer::RegistrationPlan BuildControllerVulkanRegistrationPlan(
 // `layer_register.exe --unregister` removes it entirely.
 class VulkanLayerResidency {
 public:
-    VulkanLayerResidency() : plan_(BuildControllerVulkanRegistrationPlan()) {
-        ce::vulkan_layer::LogRegistrationPlan(plan_);
-        // Prune only superseded CE entries (previous install directories, wrong
-        // HKLM registry view, manifests no longer on disk) while leaving this
-        // instance's own entries in place, so the live registration is never
-        // momentarily absent for a title starting right now. The shared HKCU key
-        // holds both architectures' live entries (BuildRepairScopes).
-        if (!ce::vulkan_layer::RepairOwnedRegistrations(plan_)) {
-            LogWarn("[Controller] Vulkan layer registration repair was incomplete");
+    explicit VulkanLayerResidency(bool hasInjectableTargets = true) : plan_(BuildControllerVulkanRegistrationPlan()) {
+        Sync(hasInjectableTargets, "startup");
+    }
+
+    // Registers the resident implicit layer when at least one injectable target
+    // is configured, or prunes CE-owned registrations when the configuration has
+    // no injectable targets at all (e.g. a pure WGC/non-injected setup). Once
+    // registered for a whitelisted setup, there is no shutdown teardown so late
+    // injection still works across controller restarts.
+    void Sync(bool hasInjectableTargets, const char* reason = "config reload") {
+        if (hasInjectableTargets) {
+            syncedOnce_ = true;
+            if (active_)
+                return;
+            ce::vulkan_layer::LogRegistrationPlan(plan_);
+            // Prune only superseded CE entries (previous install directories, wrong
+            // HKLM registry view, manifests no longer on disk) while leaving this
+            // instance's own entries in place, so the live registration is never
+            // momentarily absent for a title starting right now. The shared HKCU key
+            // holds both architectures' live entries (BuildRepairScopes).
+            if (!ce::vulkan_layer::RepairOwnedRegistrations(plan_)) {
+                LogWarn("[Controller] Vulkan layer registration repair was incomplete");
+            }
+            active_ = ce::vulkan_layer::ApplyRegistrationPlan(plan_, true);
+            if (!active_) {
+                LogError("[Controller] Vulkan layer registration failed");
+            } else {
+                LogInfo(
+                    "[Controller] Vulkan layer registration is resident (%s); it survives this process so Vulkan "
+                    "titles started before CaptureEngine can still be injected late",
+                    reason ? reason : "unknown");
+            }
+            return;
         }
-        active_ = ce::vulkan_layer::ApplyRegistrationPlan(plan_, true);
-        if (!active_) {
-            LogError("[Controller] Vulkan layer registration failed");
-        } else {
-            LogInfo(
-                "[Controller] Vulkan layer registration is resident; it survives this process so Vulkan titles "
-                "started before CaptureEngine can still be injected late");
+
+        const bool wasActive = active_;
+        if (!ce::vulkan_layer::RemoveAllOwnedRegistrations(plan_.processElevated)) {
+            LogWarn("[Controller] Vulkan layer unregistration was incomplete while no injectable targets are configured");
         }
+        ce::vulkan_layer_targets::DeletePersistedTargetList();
+        active_ = false;
+        if (wasActive || !syncedOnce_) {
+            LogInfo("[Controller] No injectable targets configured (%s); Vulkan implicit layer left unregistered",
+                    reason ? reason : "unknown");
+        }
+        syncedOnce_ = true;
+    }
+
+    // Direct --launch starts an injected game even when config.ini has no
+    // persistent whitelist entries, so ensure the implicit layer is registered
+    // before spawning the target process.
+    void EnsureRegisteredForLaunch() {
+        Sync(true, "launch");
     }
 
     bool IsActive() const {
@@ -75,4 +111,5 @@ public:
 private:
     ce::vulkan_layer::RegistrationPlan plan_;
     bool active_ = false;
+    bool syncedOnce_ = false;
 };

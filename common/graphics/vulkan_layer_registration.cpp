@@ -411,6 +411,12 @@ bool RepairOwnedRegistrations(const RegistrationPlan& plan) {
     return success;
 }
 
+bool RemoveAllOwnedRegistrations(bool processElevated) {
+    RegistrationPlan emptyPlan;
+    emptyPlan.processElevated = processElevated;
+    return RepairOwnedRegistrations(emptyPlan);
+}
+
 static bool StageFileIfChanged(const std::filesystem::path& source, const std::filesystem::path& target) {
     if (source == target) {
         return true;

@@ -12,6 +12,7 @@
 #include "common/platform/build_identity.h"
 #include "common/graphics/vulkan_layer_registration.h"
 #include "common/graphics/vulkan_layer_registration_registry.h"
+#include "common/overlay/inject_overlay_policy.h"
 #include "hook/vulkan_layer/vulkan_presentation_color.h"
 
 namespace {
@@ -342,16 +343,20 @@ TEST(VulkanLayerRegistrationSourceTest, ControllerKeepsLayerRegistrationResident
     const std::string residency = ce::test_source::ReadFile(residencySource);
     ASSERT_FALSE(residency.empty()) << residencySource.string();
 
-    EXPECT_NE(residency.find("VulkanLayerResidency() : plan_("), std::string::npos);
+    EXPECT_NE(residency.find("VulkanLayerResidency(bool hasInjectableTargets = true) : plan_("), std::string::npos);
     EXPECT_NE(residency.find("BuildControllerVulkanRegistrationPlan())"), std::string::npos);
     const size_t repair = residency.find("RepairOwnedRegistrations(plan_)");
     const size_t apply = residency.find("ApplyRegistrationPlan(plan_, true)");
     ASSERT_NE(repair, std::string::npos);
     ASSERT_NE(apply, std::string::npos);
     EXPECT_LT(repair, apply);
+    EXPECT_NE(residency.find("RemoveAllOwnedRegistrations(plan_.processElevated)"), std::string::npos)
+        << "an empty whitelist must prune CE-owned implicit-layer entries";
+    EXPECT_NE(residency.find("EnsureRegisteredForLaunch()"), std::string::npos);
 
-    // The owner must have no teardown path at all: no destructor, no unregister
-    // call, nothing that can put ApplyRegistrationPlan into uninstall mode.
+    // The owner must have no shutdown teardown path at all: no destructor, no
+    // ApplyRegistrationPlan(plan_, false) on exit so whitelisted titles keep
+    // late injection across controller restarts.
     EXPECT_EQ(residency.find("ApplyRegistrationPlan(plan_, false)"), std::string::npos);
     EXPECT_EQ(residency.find("~VulkanLayerResidency"), std::string::npos);
 
@@ -361,8 +366,12 @@ TEST(VulkanLayerRegistrationSourceTest, ControllerKeepsLayerRegistrationResident
                                                                 "engine_lifecycle.cpp");
     ASSERT_FALSE(text.empty()) << source.string();
 
-    // Neither the console handler nor the engine's shutdown sequence may drop it.
-    EXPECT_NE(text.find("residency_ = std::make_unique<VulkanLayerResidency>()"), std::string::npos);
+    // Neither the console handler nor the engine's shutdown sequence may drop it,
+    // while startup, config reload and --launch keep it synchronized with injectable targets.
+    EXPECT_NE(text.find("residency_ = std::make_unique<VulkanLayerResidency>(hasInjectableTargets)"),
+              std::string::npos);
+    EXPECT_NE(text.find("residency_->Sync(HasInjectableTargets(current), \"config reload\")"), std::string::npos);
+    EXPECT_NE(text.find("residency_->EnsureRegisteredForLaunch()"), std::string::npos);
     EXPECT_EQ(text.find("ApplyRegistrationPlan(plan_, false)"), std::string::npos);
     EXPECT_EQ(text.find("vulkanReg.Unregister();"), std::string::npos);
     EXPECT_EQ(text.find("g_VulkanReg->Unregister()"), std::string::npos);
@@ -541,4 +550,59 @@ TEST(VulkanLayerRegistrationTest, HKCUSoftwareIsSharedBetweenRegistryViews) {
 
     ASSERT_EQ(openResult, ERROR_SUCCESS);
     EXPECT_EQ(read, written);
+}
+
+TEST(VulkanLayerRegistrationTest, HasInjectableTargetsFollowsInjectionWhitelistsOnly) {
+    AppConfig empty;
+    EXPECT_FALSE(HasInjectableTargets(empty));
+
+    AppConfig wgcOnly;
+    ApplicationProfile online;
+    online.section = "Profile.Online";
+    online.target.pattern = "OnlineGame.exe";
+    online.videoCapture = ApplicationVideoCapture::kWgc;
+    online.dllInjection = ApplicationDllInjection::kNever;
+    online.injectionMode = ApplicationInjectionMode::kNone;
+    wgcOnly.applicationProfiles.push_back(online);
+    EXPECT_FALSE(HasInjectableTargets(wgcOnly));
+
+    AppConfig withGameWhitelist;
+    withGameWhitelist.gameWhitelist.push_back(WhitelistEntry{"SinglePlayer.exe", "", MatchMode::kExact});
+    EXPECT_TRUE(HasInjectableTargets(withGameWhitelist));
+
+    AppConfig withOverlayWhitelist;
+    withOverlayWhitelist.overlayWhitelist.push_back(WhitelistEntry{"OverlayOnly.exe", "", MatchMode::kExact});
+    EXPECT_TRUE(HasInjectableTargets(withOverlayWhitelist));
+}
+
+TEST(VulkanLayerRegistrationTest, RemoveAllOwnedRegistrationsPrunesOnlyCeEntries) {
+    CE_SKIP_IF_USER_HIVE_IS_NOT_WRITABLE();
+    const std::filesystem::path testRoot = std::filesystem::current_path() / "vk_reg_remove_owned_test";
+    const std::filesystem::path baseDir = testRoot / "base";
+    const std::filesystem::path stagingDir = testRoot / "staged";
+    std::filesystem::create_directories(baseDir);
+    TouchFile(baseDir / L"VK_LAYER_CE_overlay.dll");
+    TouchFile(baseDir / L"VK_LAYER_CE_gate.dll");
+
+    const auto plan = BuildRegistrationPlan(baseDir, RegistrationMode::CurrentUser, false, stagingDir);
+    ASSERT_TRUE(ce::vulkan_layer::ApplyRegistrationPlan(plan, true));
+    ASSERT_TRUE(ce::vulkan_layer::IsRegistrationActive(plan));
+
+    constexpr wchar_t kForeignManifest[] = L"C:\\ForeignOverlay\\VK_LAYER_FOREIGN_test.json";
+    HKEY key = nullptr;
+    ASSERT_EQ(RegOpenKeyExW(HKEY_CURRENT_USER, ce::vulkan_layer::kImplicitLayersKey, 0, KEY_SET_VALUE | KEY_QUERY_VALUE,
+                            &key),
+              ERROR_SUCCESS);
+    const DWORD zero = 0;
+    ASSERT_EQ(RegSetValueExW(key, kForeignManifest, 0, REG_DWORD, reinterpret_cast<const BYTE*>(&zero), sizeof(zero)),
+              ERROR_SUCCESS);
+
+    EXPECT_TRUE(ce::vulkan_layer::RemoveAllOwnedRegistrations(false));
+    EXPECT_FALSE(ce::vulkan_layer::IsRegistrationActive(plan));
+    EXPECT_EQ(RegQueryValueExW(key, kForeignManifest, nullptr, nullptr, nullptr, nullptr), ERROR_SUCCESS)
+        << "foreign implicit layer entries must never be removed";
+
+    RegDeleteValueW(key, kForeignManifest);
+    RegCloseKey(key);
+    std::filesystem::remove_all(testRoot);
 }

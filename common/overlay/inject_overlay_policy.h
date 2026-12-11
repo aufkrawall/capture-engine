@@ -20,6 +20,7 @@ struct OverlayVisibilityOverride {
     bool showOverlay = false;
 };
 
+bool HasInjectableTargets(const AppConfig& config);
 InjectorConfigState BuildInjectorConfigState(const AppConfig& config);
 bool ShouldRescanForConfigChange(const AppConfig& oldBaseConfig, const InjectorConfigState& oldState,
                                  const AppConfig& newBaseConfig, const InjectorConfigState& newState);

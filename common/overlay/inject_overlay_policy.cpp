@@ -1,10 +1,14 @@
 #include "inject_overlay_policy.h"
 
+bool HasInjectableTargets(const AppConfig& config) {
+    return !config.gameWhitelist.empty() || !config.overlayWhitelist.empty();
+}
+
 InjectorConfigState BuildInjectorConfigState(const AppConfig& config) {
     // Injection is an independent capability. capture_method selects the video
     // acquisition backend; it must not suppress the injected overlay or graphics
     // overrides requested by the normal whitelist.
-    const bool hasInjectionTargets = !config.gameWhitelist.empty() || !config.overlayWhitelist.empty();
+    const bool hasInjectionTargets = HasInjectableTargets(config);
 
     InjectorConfigState state;
     state.config = config;

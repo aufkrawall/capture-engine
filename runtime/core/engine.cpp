@@ -5,6 +5,7 @@
 #include "common/ipc/media_finalization.h"
 #include "common/ipc/shared_defs.h"
 #include "common/logging/logging.h"
+#include "common/overlay/inject_overlay_policy.h"
 #include "runtime/core/service_policy.h"
 #include "runtime/desktop/hotkey_input_hook.h"
 
@@ -173,12 +174,16 @@ void Engine::Run() {
     settingsRevision_ = parts_.settings->Revision();
     PublishSensorSettings();
     if (parts_.vulkanResidency) {
-        // Resident registration: intentionally outlives this process so a Vulkan title started before
-        // CaptureEngine still carries the layer and can be injected late.
+        // Resident registration when at least one injectable target is configured:
+        // intentionally outlives this process so a whitelisted Vulkan title started before
+        // CaptureEngine still carries the layer and can be injected late. With no injectable
+        // targets configured, CE leaves ImplicitLayers unregistered so non-whitelisted Vulkan
+        // applications never map the gate DLL.
         const int64_t startUs = clock_.nowUs();
-        residency_ = std::make_unique<VulkanLayerResidency>();
+        const bool hasInjectableTargets = HasInjectableTargets(config);
+        residency_ = std::make_unique<VulkanLayerResidency>(hasInjectableTargets);
         vulkanRegUs_ = clock_.nowUs() - startUs;
-        if (!residency_->IsActive()) {
+        if (hasInjectableTargets && !residency_->IsActive()) {
             LogWarn("[Controller] Vulkan layer registration is inactive; Vulkan capture may be unavailable for this "
                     "session");
         }
@@ -439,6 +444,8 @@ ce_status_t Engine::Execute(const Command& command, std::string& message, ce::ru
             return CE_E_IO;
         }
         case CommandKind::LaunchTarget: {
+            if (residency_)
+                residency_->EnsureRegisteredForLaunch();
             if (!launcher_ && parts_.makeLauncher)
                 launcher_ = parts_.makeLauncher(parts_.settings->Current());
             if (!launcher_) {

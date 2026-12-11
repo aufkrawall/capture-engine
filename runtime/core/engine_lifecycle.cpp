@@ -4,6 +4,7 @@
 
 #include "common/ipc/av_sync_latency_channel.h"
 #include "common/logging/logging.h"
+#include "common/overlay/inject_overlay_policy.h"
 #include "runtime/core/block_timer.h"
 #include "runtime/core/service_policy.h"
 #include "runtime/desktop/hotkey_input_hook.h"
@@ -186,6 +187,8 @@ void Engine::ApplySettings(const AppConfig& previous, int32_t source) {
     Log_SetLevel(current.logLevel);
     if (heartbeat_)
         heartbeat_->UpdateProfiles(current.applicationProfiles);
+    if (residency_)
+        residency_->Sync(HasInjectableTargets(current), "config reload");
     if (hotkeys_)
         hotkeys_->Apply(previous, current);
     {
