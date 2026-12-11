@@ -113,6 +113,7 @@ constexpr FlagName kFlagNames[] = {
     {kAppliesLive, "live"},
     {kRequiresAppRestart, "app_restart"},
     {kRequiresGameRestart, "game_restart"},
+    {kNeedsInjection, "needs_injection"},
 };
 
 void AppendEntry(std::string& out, const SchemaEntry& entry) {

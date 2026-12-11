@@ -335,6 +335,11 @@ TEST_F(CapiSettingsIntrospectTest, TheSnapshotReportsEachProfileAndWhereAValueCo
     ASSERT_NE(injected, nullptr);
     EXPECT_EQ(ProfileSummary(*injected), "injected InjectedGame.exe") << "video_capture=inject routes through the DLL";
     EXPECT_EQ(ProfileOf(document, "missing"), nullptr);
+    std::string capture;
+    ASSERT_TRUE(hots->GetString("capture", capture));
+    EXPECT_EQ(capture, "dxgi_dup");
+    ASSERT_TRUE(injected->GetString("capture", capture));
+    EXPECT_EQ(capture, "inject");
 
     // A stored key is "global"; a profile's qualified key is its own override, and the profile inherits nothing it
     // cannot override.
@@ -430,6 +435,9 @@ TEST_F(CapiSettingsIntrospectTest, TheSnapshotReportsTheCommandEachProfileNames)
     ASSERT_NE(plain, nullptr);
     ASSERT_TRUE(plain->GetString("launch", launch));
     EXPECT_EQ(launch, "") << "a profile that names no command reports the empty text";
+    std::string capture;
+    ASSERT_TRUE(plain->GetString("capture", capture));
+    EXPECT_EQ(capture, "none") << "a profile without video_capture records no video, and a page has to be able to say so";
 
     const JsonValue* overrides = named->Member("overrides");
     ASSERT_NE(overrides, nullptr);

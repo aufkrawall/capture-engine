@@ -5,7 +5,7 @@
 // One document shape serves both the snapshot and the import preview:
 //   {"revision":N,"values":{"Section.key":"stored text"},
 //    "profiles":[{"name":"..","selectors":[".."],"process":"..","window_title":"..","launch":"..",
-//                 "injection":"safe|injected","overrides":{..}}],
+//                 "injection":"safe|injected","capture":"..","overrides":{..}}],
 //    "effective":{"global":{"Section.key":{"value":"..","origin":"default|global|profile"}}, "<profile>":{..}},
 //    "audio":[{"kind":"system|microphone|application","state":"..","section":"..","process":"..","tracks":[N]}]}
 // The import preview adds "diagnostics". Everything a document says about the file comes from the settings store:
@@ -123,6 +123,7 @@ struct ProfileView {
     std::string window_title;
     std::string launch;  // the command the section's `launch=` line holds, empty when it holds none
     bool injected = false;
+    ApplicationVideoCapture capture = ApplicationVideoCapture::kNone;
 };
 
 struct SettingsView {
@@ -160,6 +161,23 @@ const ApplicationProfile* FindResolvedProfile(const AppConfig* config, std::stri
 // loader decides it (injectionMode); an unresolved profile injects nothing.
 bool ProfileInjects(const ApplicationProfile* profile) {
     return profile != nullptr && profile->injectionMode != ApplicationInjectionMode::kNone;
+}
+
+// The settings' word for a profile's own video source, as `video_capture=` takes it.
+const char* VideoCaptureName(ApplicationVideoCapture capture) {
+    switch (capture) {
+        case ApplicationVideoCapture::kInherit:
+            return "inherit";
+        case ApplicationVideoCapture::kInject:
+            return "inject";
+        case ApplicationVideoCapture::kWgc:
+            return "wgc";
+        case ApplicationVideoCapture::kDxgiDup:
+            return "dxgi_dup";
+        case ApplicationVideoCapture::kNone:
+            break;
+    }
+    return "none";
 }
 
 // The selectors a profile matches with, in the order the loader combines them: the process name or path, then the
@@ -228,6 +246,8 @@ void CollectSections(const SettingsView& view, std::vector<StoredSetting>& globa
         // The section, not the name: only the section the loader made a profile of describes this entry.
         const ApplicationProfile* resolved = FindResolvedProfile(view.config, profile.section);
         profile.injected = ProfileInjects(resolved);
+        if (resolved)
+            profile.capture = resolved->videoCapture;
         FillProfileSelectors(resolved, view.stored, profile.section, profile);
         profile.launch = ProfileLaunch(resolved, view.stored, profile.section);
     }
@@ -273,6 +293,9 @@ void AppendProfiles(std::string& out, const std::vector<ProfileView>& profiles) 
         ce::config::AppendJsonString(out, profile.launch);
         out += ",\"injection\":";
         ce::config::AppendJsonString(out, profile.injected ? "injected" : "safe");
+        out += ",\"capture\":";
+        // What the profile asks for, which is not what it records with: "inherit" follows the global capture method.
+        ce::config::AppendJsonString(out, VideoCaptureName(profile.capture));
         out += ",\"overrides\":{";
         for (size_t override_index = 0; override_index < profile.overrides.size(); ++override_index) {
             if (override_index != 0)

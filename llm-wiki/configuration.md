@@ -210,7 +210,7 @@ loosening an assertion to reach green would remove the only thing that keeps the
 
 ### The flags
 
-Six bits, and each names what a consumer owes rather than what the loader does. `ce_settings_describe` publishes them as
+Seven bits, and each names what a consumer owes rather than what the loader does. `ce_settings_describe` publishes them as
 the strings a page reads.
 
 - `profile` (`kProfileOverridable`, the builders' default) - the loader honours an override in `[Profile.<name>]`,
@@ -220,7 +220,9 @@ the strings a page reads.
   that both spellings reach it. `kGlobalOnly` (0) marks the exceptions: the line-oriented compatibility lists, whose
   entries are lines of their own, and the `[Profile.*]` family's own keys, which have no global counterpart.
   `ce_settings_snapshot` carries in a profile's `effective` map only what that profile itself overrides, so a key
-  absent from it is one the global answer applies to.
+  absent from it is one the global answer applies to. Beside it a profile carries the loader's own decisions:
+  `injection` (`safe`/`injected`, from `injectionMode`) and `capture` (its video source, `none` without a
+  `video_capture` line).
 - `anticheat` (`kAntiCheatSensitive`) - the key changes what is hooked or injected, so a consumer warns before it
   applies one. Today: the `[Injection]` compatibility lists, the `[ThirdParty]` DLL paths and custom list, the `[DLSS]`
   runtime path overrides with `streamline_upgrade`, and in a profile the `process` selector, `dll_injection`,
@@ -239,6 +241,9 @@ the strings a page reads.
   `[Runtime] isolated_helpers`.
 - `game_restart` (`kRequiresGameRestart`) - read by the next hooked process: the `[ThirdParty]` DLL paths and custom
   list, and the `[DLSS]` runtime path overrides with `streamline_upgrade`.
+- `needs_injection` (`kNeedsInjection`) - only the DLL inside the game reads it. A fact of the section, set by the
+  builders' own `Make` for `[Overlay]`, `[FpsLimiter]`, `[Graphics]`, `[DLSS]`, `[UE5]`, `[ThirdParty]` and
+  `[Benchmark]`; the settings page grays those rows out in a profile whose injection is off.
 - A key with neither timing bit takes effect at its next use - the next recording, the next capture start - which is
   also why most keys carry neither.
 

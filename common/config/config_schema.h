@@ -33,6 +33,7 @@ enum SchemaFlags : uint32_t {
     kAppliesLive = 1u << 3,         // takes effect without restarting a recording
     kRequiresAppRestart = 1u << 4,  // applied when the tray process starts again
     kRequiresGameRestart = 1u << 5, // applied to the next hooked process
+    kNeedsInjection = 1u << 6,      // read by the DLL in the game: without it the setting does nothing
 };
 
 // The key a row only applies while another key has one of `values` ("Overlay.enabled" in {"true"}).

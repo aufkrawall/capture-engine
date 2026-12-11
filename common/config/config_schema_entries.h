@@ -29,6 +29,9 @@
 #include "common/config/config_schema.h"
 
 #include <cstddef>
+#include <cstdint>
+#include <initializer_list>
+#include <string_view>
 
 namespace ce::config::detail {
 
@@ -37,6 +40,19 @@ inline constexpr uint32_t kGlobalOnly = 0;
 
 namespace entry_detail {
 
+// The sections only the DLL inside the game reads. It is a fact of the section, not of one key, so no entry has to
+// remember it: a key added to one of them carries kNeedsInjection by itself.
+constexpr bool IsInGameSection(std::string_view section) {
+    for (const std::string_view in_game : {std::string_view("Benchmark"), std::string_view("DLSS"),
+                                           std::string_view("FpsLimiter"), std::string_view("Graphics"),
+                                           std::string_view("Overlay"), std::string_view("ThirdParty"),
+                                           std::string_view("UE5")}) {
+        if (section == in_game)
+            return true;
+    }
+    return false;
+}
+
 inline SchemaEntry Make(const char* section, const char* key, SchemaType type, const char* defaultValue,
                         uint32_t flags) {
     SchemaEntry entry;
@@ -44,7 +60,7 @@ inline SchemaEntry Make(const char* section, const char* key, SchemaType type, c
     entry.key = key;
     entry.type = type;
     entry.default_text = defaultValue;
-    entry.flags = flags;
+    entry.flags = flags | (IsInGameSection(section) ? uint32_t{kNeedsInjection} : 0u);
     return entry;
 }
 

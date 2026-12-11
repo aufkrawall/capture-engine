@@ -245,6 +245,26 @@ TEST(ConfigSchemaCompleteness, EveryDefaultIsWhatAnAbsentKeyResolvesTo) {
 
 // 4. The shipped template is what a fresh install runs with. Every key line in it - active or commented - is a key
 // the schema knows, and an active line states the schema default unless the fresh profile deliberately differs.
+TEST(ConfigSchemaCompleteness, SettingsOnlyTheGamesDllReadsSaySo) {
+    // The settings page grays these out in a profile without injection, so a flag on a key that works without the DLL
+    // would take a working setting away, and a missing one leaves a row that does nothing.
+    const auto needs_injection = [](const char* section, const char* key) {
+        const ce::config::SchemaEntry* entry = ce::config::FindSchemaEntry(section, key);
+        EXPECT_NE(entry, nullptr) << section << "." << key;
+        return entry && (entry->flags & ce::config::kNeedsInjection) != 0;
+    };
+    EXPECT_TRUE(needs_injection("Overlay", "position"));
+    EXPECT_TRUE(needs_injection("FpsLimiter", "general_fps"));
+    EXPECT_TRUE(needs_injection("Graphics", "vsync_mode"));
+    EXPECT_TRUE(needs_injection("ThirdParty", "reshade_dll_path"));
+    EXPECT_TRUE(needs_injection("Benchmark", "duration_seconds"));
+    EXPECT_FALSE(needs_injection("Video", "encoder"));
+    EXPECT_FALSE(needs_injection("DesktopOverlay", "enabled"));
+    EXPECT_FALSE(needs_injection("FaceCamera", "enabled"));
+    EXPECT_FALSE(needs_injection("Performance", "process_priority"));
+    EXPECT_NE(ce::config::DescribeSchemaJson().find("\"needs_injection\""), std::string::npos);
+}
+
 TEST(ConfigSchemaCompleteness, TheShippedTemplateAgreesWithTheSchema) {
     // The fresh profile is not the parser's fallback list: where these differ, config.ini says so on purpose and the
     // reason is the one a user reads on a fresh install. A new divergence has to be added here knowingly.

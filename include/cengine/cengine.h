@@ -369,7 +369,8 @@ CE_API ce_status_t ce_settings_describe(char* json, size_t capacity, size_t* nee
 /* The settings as stored plus what they resolve to:
  * {"revision":N,
  *  "values":{"Section.key":"stored text"},                        // keys present in the file
- *  "profiles":[{"name":"...","selectors":["..."],"launch":"...","injection":"safe|injected","overrides":{...}}],
+ *  "profiles":[{"name":"...","selectors":["..."],"launch":"...","injection":"safe|injected",
+ *               "capture":"inherit|inject|wgc|dxgi_dup|none","overrides":{...}}],
  *  "effective":{"<profile or "global">":{"Section.key":{"value":"...","origin":"default|global|profile"}}},
  *  "audio":[{"kind":"system|microphone|application","state":"recorded|disabled|superseded|no_target",
  *            "section":"SystemAudio.2","process":"...","tracks":[12]}]}   // every audio source, as loaded */

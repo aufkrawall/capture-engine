@@ -15,14 +15,14 @@
 //      {"revision":N,"schema":[<entry>...]}
 //      An entry is what ce_settings_describe writes: section, key, type
 //      (bool|int|float_text|string|enum|path|hotkey|list), default, and the optional min, max, values, aliases,
-//      flags (profile|anticheat|secret|live|app_restart|game_restart) and depends_on {key, values}.
+//      flags (profile|anticheat|secret|live|app_restart|game_restart|needs_injection) and depends_on {key, values}.
 //
 //  GET  /api/v1/settings/snapshot
 //      The stored settings and what they resolve to (ce_settings_snapshot):
 //      {"revision":N,
 //       "values":{"Section.key":"stored text"},
 //       "profiles":[{"name":"...","selectors":["..."],"launch":"...","injection":"safe|injected",
-//                    "overrides":{"Section.key":"text"}}],
+//                    "capture":"inherit|inject|wgc|dxgi_dup|none","overrides":{"Section.key":"text"}}],
 //       "effective":{"global":{"Section.key":{"value":"...","origin":"default|global|profile"}}, "<profile>":{...}},
 //       "audio":[{"kind":"system|microphone|application","state":"recorded|disabled|superseded|no_target",
 //                 "section":"SystemAudio.2","process":"...","tracks":[12]}]}
