@@ -2,6 +2,7 @@
 // Copyright (c) 2026 aufkrawall
 #include "frontend/agent/discovery_scan.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -57,7 +58,9 @@ void ScanLauncher(Launcher launcher, DiscoveryAccess& access, DiscoveryLimiter& 
     std::vector<DiscoveryInstall> installs;
     kReaders[static_cast<size_t>(launcher)](access, limiter, tally, installs);
 
-    for (const DiscoveryInstall& install : installs) {
+    for (DiscoveryInstall& install : installs) {
+        // Stores write either separator; the paths a person sees and a profile keeps have Windows' own.
+        std::replace(install.folder.begin(), install.folder.end(), L'/', L'\\');
         if (!limiter.Continue()) {
             // A bound is not a refused record, so the report says the launcher was cut short rather than adding a
             // skip the page would read as a game the launcher declined to offer.

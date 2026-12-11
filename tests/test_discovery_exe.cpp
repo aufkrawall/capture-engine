@@ -3,7 +3,7 @@
 
 // Tests for the executable ranking (frontend/agent/discovery_exe.h). Every rule the plan states has a test of its own
 // and one that proves it does not outrank a rule before it: the manifest's own name first, then Unreal's shipping
-// shape, then Blizzard's Support64 client, then the largest file that carries a PE signature. The bound tests are the
+// shape, then the largest file that carries a PE signature. The bound tests are the
 // other half: three levels below the install folder, no junction followed, no uninstaller or redistributable chosen,
 // and a budget that a hostile tree cannot spend more of than it was given.
 
@@ -44,12 +44,10 @@ TEST_F(DiscoveryFixture, ThePeTestAcceptsAnImageAndRefusesEverythingElse) {
     EXPECT_FALSE(LooksLikePe(beyond));
 }
 
-TEST_F(DiscoveryFixture, TheManifestNameWinsOverEveryRuleBehindIt) {
-    // The shipping-shaped file and the Support64 client are both bigger than the named one: the launcher's own answer
-    // still wins, because the store wrote it and nothing here knows better.
+TEST_F(DiscoveryFixture, TheManifestNameWinsOverALargerProgramBesideIt) {
+    // Larger, but not so much larger that the named one could only be a starter.
     access().WritePeImage(L"F:\\Game\\launcher.exe", 4000);
-    access().WritePeImage(L"F:\\Game\\Binaries\\Win64\\Game-Win64-Shipping.exe", 9000);
-    access().WritePeImage(L"F:\\Game\\Support64\\Game_x64.exe", 8000);
+    access().WritePeImage(L"F:\\Game\\tools\\editor.exe", 9000);
     agent::DiscoveryLimiter limiter;
     const agent::ExeChoice choice = agent::ChooseGameExecutable(L"F:\\Game", L"launcher.exe", access(), limiter);
     ASSERT_EQ(choice.rule, agent::ExeRule::ManifestName)
@@ -76,24 +74,57 @@ TEST_F(DiscoveryFixture, TheShippingNameBeatsABiggerOrdinaryFile) {
     EXPECT_EQ(choice.path, L"F:\\Game\\Binaries\\Win64\\Game-Win64-Shipping.exe");
 }
 
-TEST_F(DiscoveryFixture, TheSupport64ClientBeatsABiggerOrdinaryFile) {
-    // Blizzard's layout: a small 64-bit client beside the launcher, and the launcher is the bigger file.
-    access().WritePeImage(L"F:\\Heroes\\Support64\\Game_x64.exe", 1000);
-    access().WritePeImage(L"F:\\Heroes\\Game.exe", 3000);
+TEST_F(DiscoveryFixture, AStarterTheManifestNamesIsNotTheGame) {
+    // Epic names what it starts. A profile is matched by process name, so one made for the starter never met the game.
+    access().WritePeImage(L"F:\\Crime\\PlayCrime.exe", 1000);
+    access().WritePeImage(L"F:\\Crime\\Crime_Enhanced.exe", 60000);
+    access().WritePeImage(L"F:\\Royale\\Game\\Binaries\\Win64\\RoyaleBootstrapper.exe", 3000);
+    access().WritePeImage(L"F:\\Royale\\Game\\Binaries\\Win64\\RoyaleClient-Win64-Shipping.exe", 9000);
     agent::DiscoveryLimiter limiter;
-    const agent::ExeChoice choice = agent::ChooseGameExecutable(L"F:\\Heroes", L"", access(), limiter);
-    ASSERT_EQ(choice.rule, agent::ExeRule::Support64);
-    EXPECT_EQ(choice.path, L"F:\\Heroes\\Support64\\Game_x64.exe");
+    const agent::ExeChoice crime = agent::ChooseGameExecutable(L"F:\\Crime", L"PlayCrime.exe", access(), limiter);
+    EXPECT_EQ(crime.rule, agent::ExeRule::GameName);
+    EXPECT_EQ(crime.path, L"F:\\Crime\\Crime_Enhanced.exe");
+    const agent::ExeChoice royale = agent::ChooseGameExecutable(
+        L"F:\\Royale", L"Game/Binaries/Win64/RoyaleBootstrapper.exe", access(), limiter);
+    EXPECT_EQ(royale.rule, agent::ExeRule::Shipping);
+    EXPECT_EQ(royale.path, L"F:\\Royale\\Game\\Binaries\\Win64\\RoyaleClient-Win64-Shipping.exe");
 }
 
-TEST_F(DiscoveryFixture, AnX64NamedFileOutsideSupport64IsNotTheSupport64Rule) {
-    access().WritePeImage(L"F:\\Game\\bin\\Game_x64.exe", 5000);
-    access().WritePeImage(L"F:\\Game\\small.exe", 1000);
+TEST_F(DiscoveryFixture, ABlizzardGameIsItsVersionedClientAndNotTheSwitcher) {
+    // The files of a real install. Support64 holds the switcher that starts the game, not the game.
+    access().WritePeImage(L"F:\\Heroes of the Storm\\Heroes of the Storm.exe", 5000);
+    access().WritePeImage(L"F:\\Heroes of the Storm\\Support64\\HeroesSwitcher_x64.exe", 1000);
+    access().WritePeImage(L"F:\\Heroes of the Storm\\Versions\\Base98858\\HeroesOfTheStorm_x64.exe", 50000);
     agent::DiscoveryLimiter limiter;
-    const agent::ExeChoice choice = agent::ChooseGameExecutable(L"F:\\Game", L"", access(), limiter);
-    // No Support64 folder, so the largest image is the answer even though the file is named `_x64`.
-    ASSERT_EQ(choice.rule, agent::ExeRule::LargestImage);
-    EXPECT_EQ(choice.path, L"F:\\Game\\bin\\Game_x64.exe");
+    const agent::ExeChoice choice = agent::ChooseGameExecutable(L"F:\\Heroes of the Storm", L"", access(), limiter);
+    ASSERT_EQ(choice.rule, agent::ExeRule::GameName);
+    EXPECT_EQ(choice.path, L"F:\\Heroes of the Storm\\Versions\\Base98858\\HeroesOfTheStorm_x64.exe");
+}
+
+TEST_F(DiscoveryFixture, AProgramNamedAfterTheGameBeatsALargerTool) {
+    // The files of real installs, where the largest program is an installer, a Unity game's helper, the launcher of the
+    // engine or a modding tool.
+    struct Row {
+        const wchar_t* folder;
+        const wchar_t* game;
+        const wchar_t* other;
+    };
+    const Row rows[] = {
+        {L"F:\\mirrors edge", L"Binaries\\MirrorsEdge.exe", L"PhysX\\PhysX_SystemSoftware.exe"},
+        {L"F:\\Aim Lab", L"AimLab_tb.exe", L"AimLab_tb_Data\\StreamingAssets\\AimLabLinksHandler.exe"},
+        {L"F:\\DOOMEternal", L"DOOMEternalx64vk.exe", L"doomSandBox\\DOOMSandBox64vk.exe"},
+        {L"F:\\Half-Life 2 RTX", L"hl2.exe", L"bin\\studiomdl.exe"},
+        {L"F:\\Gothic II", L"system\\Gothic2.exe", L"system\\editor.exe"},
+    };
+    for (const Row& row : rows) {
+        const std::wstring folder(row.folder);
+        access().WritePeImage(folder + L"\\" + row.game, 1000);
+        access().WritePeImage(folder + L"\\" + row.other, 60000);
+        agent::DiscoveryLimiter limiter;
+        const agent::ExeChoice choice = agent::ChooseGameExecutable(folder, L"", access(), limiter);
+        EXPECT_EQ(choice.rule, agent::ExeRule::GameName) << agent::ExeRuleName(choice.rule);
+        EXPECT_EQ(choice.path, folder + L"\\" + row.game);
+    }
 }
 
 TEST_F(DiscoveryFixture, TheLargestImageIsTheLastResort) {
@@ -125,7 +156,7 @@ TEST_F(DiscoveryFixture, AnUninstallerAndARedistributableAreNeverChosen) {
     access().WritePeImage(L"F:\\Game\\Game.exe", 1000);
     agent::DiscoveryLimiter limiter;
     const agent::ExeChoice choice = agent::ChooseGameExecutable(L"F:\\Game", L"", access(), limiter);
-    ASSERT_EQ(choice.rule, agent::ExeRule::LargestImage);
+    ASSERT_EQ(choice.rule, agent::ExeRule::GameName);
     EXPECT_EQ(choice.path, L"F:\\Game\\Game.exe");
     // Every refused name is gone before the ranking sees it, including the folders that hold them, so the only
     // candidate left is the game.
@@ -139,7 +170,7 @@ TEST_F(DiscoveryFixture, TheThirdLevelFolderIsStillWalked) {
     const agent::ExeChoice choice = agent::ChooseGameExecutable(L"F:\\Game", L"", access(), limiter);
     // Three levels below the install folder is the deepest a candidate may sit, and a file there is found and wins.
     EXPECT_EQ(choice.candidates, 2u);
-    ASSERT_EQ(choice.rule, agent::ExeRule::LargestImage);
+    ASSERT_EQ(choice.rule, agent::ExeRule::GameName);
     EXPECT_EQ(choice.path, L"F:\\Game\\a\\b\\c\\game.exe");
 }
 
@@ -161,7 +192,7 @@ TEST_F(DiscoveryFixture, AJunctionIsNeverFollowed) {
     ASSERT_TRUE(access().MakeJunction(L"F:\\Game\\linked", L"F:\\Elsewhere"));
     agent::DiscoveryLimiter limiter;
     const agent::ExeChoice choice = agent::ChooseGameExecutable(L"F:\\Game", L"", access(), limiter);
-    ASSERT_EQ(choice.rule, agent::ExeRule::LargestImage);
+    ASSERT_EQ(choice.rule, agent::ExeRule::GameName);
     EXPECT_EQ(choice.path, L"F:\\Game\\Game.exe");
     EXPECT_EQ(choice.candidates, 1u);
 }

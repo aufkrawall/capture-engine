@@ -19,6 +19,7 @@
 
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "frontend/agent/discovery_manifest.h"
 
@@ -38,5 +39,32 @@ struct EpicDiscovery {
 // Parses one `.item` manifest. The outcome is a refusal when the bytes are not a JSON object carrying at least one
 // of the three fields.
 EpicDiscovery DiscoverEpicItem(std::string_view bytes);
+
+// One app the rewritten launcher of 2026 has installed. It writes no `.item` files: its installs are the lines of
+// `<LocalAppData>/com.epicgames.eglv2/installations.jsonl`, one JSON object each, appended on every change, so the
+// newest line of an `installationId` is the one that holds.
+struct EpicInstall {
+    std::string folder;             // absolute
+    std::string launch_executable;  // relative to `folder`
+    // The store's ids of the app. Together they name it in a launcher link, and the last one names its entry in
+    // Windows' list of installed apps.
+    std::string store_namespace;
+    std::string item;
+    std::string artifact;
+};
+
+struct EpicJournal {
+    ManifestOutcome outcome;
+    std::vector<EpicInstall> installs;
+
+    bool ok() const { return outcome.ok(); }
+};
+
+// The lines one journal may hold. The launcher writes a few per update and starts the file over from time to time.
+inline constexpr size_t kMaxEpicJournalLines = 4096;
+
+// Parses that file. A line that is no install is left out; the outcome refuses only what no launcher writes, an empty
+// file or one over the caps.
+EpicJournal DiscoverEpicJournal(std::string_view bytes);
 
 }  // namespace ce::frontend::agent

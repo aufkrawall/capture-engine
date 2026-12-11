@@ -10,10 +10,10 @@
 // with a million empty files. Three counters and one deadline are the answer, and they are checked at every file
 // read, every directory listing and every directory entry, so no step can be the one that ignores the bound.
 //
-// The numbers are part of the contract rather than tunables a caller would sensibly raise: 512 files read, 1024
-// directories listed, 32768 entries visited, 3 directory levels below a game's install folder and 5000 ms of wall
-// clock. A real machine's launcher metadata is a few hundred small files, so a scan that approaches any of these has
-// already met a tree no store writes, and giving up is the correct answer - the log line names the bound.
+// The deadline is what a person waits for at most, so it is the bound that matters: 5000 ms of wall clock. The counters
+// only stop a tree that answers fast and never ends, and they are shared by every launcher, so they have to leave room
+// for a large library: a PC with 20 games was measured at 800 directories and 35000 entries in 0.2 s (2026-12-11), and
+// the bounds are twenty times that and more. The log line names the bound a scan stopped at.
 //
 // The stop probe is separate from the counters because the two questions differ: a cancel or the parent's exit is a
 // decision made outside the scan, while a spent counter is the scan's own budget. Both end the scan at the same
@@ -44,9 +44,9 @@ const char* LimitReasonName(LimitReason reason);
 // The budget of one scan. `max_depth` is counted in directory levels below a game's install folder, so a file next to
 // the executable is level 0 and a file in `<install>\bin\x64` is level 2.
 struct DiscoveryBudget {
-    size_t max_files = 512;
-    size_t max_directories = 1024;
-    size_t max_entries = 32768;
+    size_t max_files = 4096;
+    size_t max_directories = 16384;
+    size_t max_entries = 1048576;
     size_t max_depth = 3;
     int64_t max_ms = 5000;
 };

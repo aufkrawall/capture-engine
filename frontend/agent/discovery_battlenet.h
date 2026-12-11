@@ -7,8 +7,9 @@
 //
 // Battle.net keeps the products it installed in `<ProgramData>/Battle.net/Agent/product.db`, a protobuf document with
 // no published schema. This unit therefore reads the wire format itself, bounded like the other three parsers, and
-// walks only the two fields the discovery agent needs per installed product: the product token of a record and the
-// directory it is installed in. Nothing else in the file is interpreted, so a schema change on Blizzard's side costs
+// walks only the two fields the discovery agent needs per installed product. A record (top-level field 1) holds the
+// install's uid in field 1, the product code in field 2 and its user settings in field 3, whose own field 1 is the
+// install directory, written with forward slashes. Nothing else in the file is interpreted, so a schema change on Blizzard's side costs
 // a product instead of producing a wrong path, and the plausibility checks on both values mean a random binary that
 // happens to decode as a message is refused rather than reported as an installation.
 //
@@ -29,8 +30,9 @@
 namespace ce::frontend::agent {
 
 struct BattleNetProduct {
-    // The store's token for the product ("wow", "d3", "cod"), printable ASCII as read from the record.
-    std::string code;
+    // The store's name for the install ("heroes", "battle.net", "agent"), printable ASCII as read from the record. The
+    // launcher and its updater are records like every game's.
+    std::string uid;
     // An absolute Windows directory, as read from the record.
     std::string install_path;
 };
@@ -43,7 +45,7 @@ struct BattleNetDiscovery {
 };
 
 // Parses a product.db. The outcome is a refusal when the bytes are not a protobuf message carrying at least one
-// record with both a plausible product token and a plausible install directory.
+// record with both a plausible uid and a plausible install directory.
 BattleNetDiscovery DiscoverBattleNetProducts(std::string_view bytes);
 
 }  // namespace ce::frontend::agent

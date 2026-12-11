@@ -123,4 +123,27 @@ TEST(DiscoveryEpic, IgnoresAFieldThatIsNotAString) {
     EXPECT_EQ(epic.install_location, "D:\\Epic\\R");
 }
 
+TEST(DiscoveryEpicJournal, TheNewestLineOfAnInstallHolds) {
+    const std::string bytes = R"({"version":1,"entries":6}
+{"installationId":"A","complete":true,"dir":"D:\\Old","artifactId":"aa","launchExecutable":"Start.exe"}
+{"installationId":"B","complete":true,"dir":"D:\\Removed","artifactId":"bb"}
+{"installationId":"A","complete":false,"dir":"D:\\Game","artifactId":"aa","launchExecutable":"Bin/Start.exe"}
+{"installationId":"B","deleted":true}
+{"installationId":"C","dir":"D:\\Cut)";
+    const agent::EpicJournal journal = agent::DiscoverEpicJournal(bytes);
+    ASSERT_TRUE(journal.ok()) << agent::ManifestStatusName(journal.outcome.status);
+    ASSERT_EQ(journal.installs.size(), 1u) << "a removed install and a line cut off mid-write are no games";
+    EXPECT_EQ(journal.installs[0].folder, "D:\\Game");
+    EXPECT_EQ(journal.installs[0].launch_executable, "Bin/Start.exe");
+    EXPECT_EQ(journal.installs[0].artifact, "aa");
+}
+
+TEST(DiscoveryEpicJournal, RefusesWhatIsOverTheCaps) {
+    EXPECT_EQ(agent::DiscoverEpicJournal(std::string_view{}).outcome.status, agent::ManifestStatus::EmptyInput);
+    EXPECT_EQ(agent::DiscoverEpicJournal(std::string(agent::kMaxManifestBytes + 1, ' ')).outcome.status,
+              agent::ManifestStatus::TooLarge);
+    EXPECT_EQ(agent::DiscoverEpicJournal(std::string(agent::kMaxEpicJournalLines + 1, '\n')).outcome.status,
+              agent::ManifestStatus::LimitExceeded);
+}
+
 }  // namespace

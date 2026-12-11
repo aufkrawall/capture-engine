@@ -76,7 +76,15 @@ void ReadUbisoftInstalls(DiscoveryAccess& access, DiscoveryLimiter& limiter, Lau
         const bool numeric = !name.empty() && std::all_of(name.begin(), name.end(), [](char character) {
             return character >= '0' && character <= '9';
         });
-        if (numeric)
+        if (!numeric)
+            continue;
+        // The name is in the entry Ubisoft Connect writes for Windows' list of installed apps.
+        std::wstring title;
+        const std::wstring entry = L"SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Uplay Install " +
+                                   WideFromUtf8(name);
+        if (access.ReadRegistryString(DiscoveryHive::LocalMachine, entry, L"DisplayName", title) && !title.empty())
+            install.display_name = Utf8FromWide(title);
+        else
             install.display_name = Utf8FromWide(LastPathComponent(install.folder));
     }
 }

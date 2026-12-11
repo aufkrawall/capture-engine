@@ -16,10 +16,13 @@
 // is never followed, which is what keeps a scan inside the folder a launcher named. And the scan budget, which is
 // what keeps a hostile tree from turning the walk itself into the cost.
 //
-// The preference order is the plan's, and each step is a fact rather than a heuristic: a name the launcher's own
-// manifest carried is the launcher's answer; `*-Win64-Shipping.exe` is the shape Unreal's packager produces for a
-// shipping build; `*_x64.exe` under a `Support64` folder is how Blizzard ships a 64-bit client beside a 32-bit one;
-// and the largest PE is the last resort, checked by signature so a 200 MB video file named `.exe` is not chosen.
+// The preference order: `*-Win64-Shipping.exe`, the shape Unreal's packager gives the game itself, comes before the
+// name a launcher's manifest carries, because a store names the program it has to start, which for such a game is a
+// small bootstrapper. The manifest's name is the answer for every other game, again unless it is only a starter beside
+// a program many times its size. Then comes the program named after the install folder, because the largest file is
+// often an installer, a modding tool or an engine's helper, and the largest is the last resort. Both are checked by PE
+// signature, so a 200 MB video file named `.exe` is not chosen. What a person adds here is matched by process name, so a starter would be a profile that never
+// meets its game.
 //
 // Ties are broken ordinally by path, so the same tree always yields the same answer - which is what makes the tests
 // deterministic and what makes a second scan of an unchanged folder report the same game.
@@ -40,9 +43,9 @@ namespace ce::frontend::agent {
 // preference order.
 enum class ExeRule : uint8_t {
     None = 0,        // no executable was found
-    ManifestName,    // the launcher's manifest named it
     Shipping,        // *-Win64-Shipping.exe
-    Support64,       // *_x64.exe below a Support64 folder
+    ManifestName,    // the launcher's manifest named it
+    GameName,        // named after the install folder
     LargestImage,    // the largest file that carries a PE signature
 };
 

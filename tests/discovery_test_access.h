@@ -159,6 +159,7 @@ public:
     }
 
     void SetProgramData(const std::wstring& path) { program_data_ = path; }
+    void SetLocalAppData(const std::wstring& path) { local_app_data_ = path; }
 
     bool ListDirectory(const std::wstring& path, std::vector<ce::frontend::agent::DiscoveryEntry>& entries) override {
         const std::filesystem::path mapped = MapPath(path);
@@ -204,8 +205,7 @@ public:
     }
 
     std::wstring KnownFolder(ce::frontend::agent::DiscoveryFolder folder) override {
-        (void)folder;
-        return program_data_;
+        return folder == ce::frontend::agent::DiscoveryFolder::LocalAppData ? local_app_data_ : program_data_;
     }
 
 private:
@@ -229,6 +229,7 @@ private:
     std::map<RegistryKey, std::map<std::wstring, std::wstring>> values_;
     std::map<RegistryKey, std::vector<std::wstring>> subkeys_;
     std::wstring program_data_;
+    std::wstring local_app_data_;
 };
 
 // A scratch machine with its own directory, removed when the test ends.
@@ -238,6 +239,7 @@ protected:
         directory_ = std::make_unique<ce::test_support::ScopedTestDirectory>("discovery");
         access_ = std::make_unique<FakeDiscoveryAccess>(directory_->path());
         access_->SetProgramData(L"C:\\ProgramData");
+        access_->SetLocalAppData(L"C:\\LocalAppData");
     }
 
     FakeDiscoveryAccess& access() { return *access_; }

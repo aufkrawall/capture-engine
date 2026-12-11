@@ -22,6 +22,11 @@ constexpr size_t kPeHeadBytes = 1024;
 // which is where a large game keeps the most files and no executable.
 constexpr size_t kMaxDepth = 3;
 
+// How many times larger another program has to be before the one a launcher names counts as its starter. Starters are
+// a few hundred kilobytes beside games of tens of megabytes; tools beside a small engine stub (a Unity game's own
+// executable is about 0.6 MB) stay well below the ratio.
+constexpr uint64_t kStarterSizeRatio = 8;
+
 wchar_t FoldAscii(wchar_t value) {
     if (value >= L'A' && value <= L'Z')
         return static_cast<wchar_t>(value - L'A' + L'a');
@@ -62,6 +67,52 @@ bool IsRefusedName(std::wstring_view name) {
             return true;
     }
     return false;
+}
+
+// A folder that holds parts of a game and never the game: `<Name>_Data`, which every Unity game keeps beside its
+// executable, and a name with a leading dot, by which tools hide what they ship along.
+bool IsDataFolder(std::wstring_view name) {
+    return EndsWithoutCase(name, L"_Data") || (!name.empty() && name.front() == L'.');
+}
+
+// Letters and digits only, folded, so "Mirror's Edge", "mirrors edge" and "MirrorsEdge" are one name.
+std::wstring NameKey(std::wstring_view text) {
+    std::wstring key;
+    for (const wchar_t character : text) {
+        const wchar_t folded = FoldAscii(character);
+        if ((folded >= L'a' && folded <= L'z') || (folded >= L'0' && folded <= L'9') || folded > 0x7F)
+            key.push_back(folded);
+    }
+    return key;
+}
+
+// The first letter of every word, which is how many games name their program ("Half-Life 2" -> "hl2").
+std::wstring Initials(std::wstring_view text) {
+    std::wstring initials;
+    bool inside = false;
+    for (const wchar_t character : text) {
+        const bool letter = !NameKey(std::wstring_view(&character, 1)).empty();
+        if (letter && !inside)
+            initials.push_back(FoldAscii(character));
+        inside = letter;
+    }
+    return initials;
+}
+
+// How much of the game's name a program's file name carries, in characters; 0 when it is not named after the game.
+size_t NameMatch(std::wstring_view file_name, std::wstring_view game_name) {
+    constexpr size_t kLeastSharedStart = 4;
+    constexpr size_t kLeastInitials = 3;
+    const std::wstring stem = NameKey(file_name.substr(0, file_name.find_last_of(L'.')));
+    const std::wstring game = NameKey(game_name);
+    if (stem.size() >= kLeastSharedStart && game.find(stem) != std::wstring::npos)
+        return stem.size();
+    size_t shared = 0;
+    while (shared < stem.size() && shared < game.size() && stem[shared] == game[shared])
+        ++shared;
+    if (shared >= kLeastSharedStart)
+        return shared;
+    return stem.size() >= kLeastInitials && Initials(game_name).rfind(stem, 0) == 0 ? stem.size() : 0;
 }
 
 // A path component that would leave the folder a launcher named. Refused rather than normalized: a manifest naming
@@ -109,12 +160,24 @@ std::wstring NormalizeRelative(std::wstring_view value) {
     return out;
 }
 
+// `*-Win64-Shipping.exe`, the name Unreal's packager gives the game itself.
+bool IsShippingName(std::wstring_view name) {
+    return EndsWithoutCase(name, L"-Win64-Shipping.exe");
+}
+
+// The install folder's own name, which is the game's in every store's layout.
+std::wstring FolderName(std::wstring_view folder) {
+    while (!folder.empty() && (folder.back() == L'\\' || folder.back() == L'/'))
+        folder.remove_suffix(1);
+    const size_t separator = folder.find_last_of(L"\\/");
+    return std::wstring(separator == std::wstring_view::npos ? folder : folder.substr(separator + 1));
+}
+
 struct Candidate {
     std::wstring path;       // absolute
     std::wstring name;       // the file name
     std::wstring relative;   // below the install folder
     uint64_t size = 0;
-    bool support64 = false;  // the relative path has a Support64 component
 };
 
 // The ordinal tie-break: smaller path wins. It exists so two candidates of equal rank cannot make the answer depend on
@@ -144,8 +207,8 @@ const char* ExeRuleName(ExeRule rule) {
             return "manifest";
         case ExeRule::Shipping:
             return "shipping";
-        case ExeRule::Support64:
-            return "support64";
+        case ExeRule::GameName:
+            return "game name";
         case ExeRule::LargestImage:
             return "largest image";
     }
@@ -209,7 +272,7 @@ ExeChoice ChooseGameExecutable(const std::wstring& install_folder, std::wstring_
             // reason. That is the one rule that keeps the walk inside the folder a launcher named.
             if (entry.reparse)
                 continue;
-            if (IsRefusedName(entry.name))
+            if (IsRefusedName(entry.name) || (entry.directory && IsDataFolder(entry.name)))
                 continue;
             const std::wstring relative = current.relative.empty() ? entry.name : current.relative + L"\\" + entry.name;
             if (entry.directory) {
@@ -239,21 +302,6 @@ ExeChoice ChooseGameExecutable(const std::wstring& install_folder, std::wstring_
             candidate.name = entry.name;
             candidate.relative = relative;
             candidate.size = entry.size;
-            // `Support64` as any component of the relative path, which is how Blizzard's own layout spells it
-            // (`Support64\HeroesOfTheStorm_x64.exe`) and how the plan states the rule.
-            size_t start = 0;
-            while (start <= relative.size()) {
-                const size_t end = relative.find(L'\\', start);
-                const std::wstring_view component =
-                    relative.substr(start, end == std::wstring::npos ? std::wstring::npos : end - start);
-                if (EqualsWithoutCase(component, L"Support64")) {
-                    candidate.support64 = true;
-                    break;
-                }
-                if (end == std::wstring::npos)
-                    break;
-                start = end + 1;
-            }
             candidates.push_back(std::move(candidate));
         }
         if (!limiter.Continue())
@@ -272,40 +320,40 @@ ExeChoice ChooseGameExecutable(const std::wstring& install_folder, std::wstring_
         return choice;
     }
 
-    // 1. The launcher's own answer. It is honoured only when it is a candidate this walk found, which means it is a
-    // real file, inside the folder, within the depth limit and not one of the refused names.
-    const std::wstring named = NormalizeRelative(manifest_exe);
-    if (!named.empty() && !EscapesFolder(named)) {
+    const auto choose = [&choice](ExeRule rule, const Candidate& candidate) {
+        choice.rule = rule;
+        choice.path = candidate.path;
+        return choice;
+    };
+    // The launcher's own answer counts only when it is a candidate this walk found, which means it is a real file,
+    // inside the folder, within the depth limit and not one of the refused names.
+    const Candidate* named = nullptr;
+    const std::wstring manifest_name = NormalizeRelative(manifest_exe);
+    if (!manifest_name.empty() && !EscapesFolder(manifest_name)) {
         for (const Candidate& candidate : candidates) {
-            if (EqualsWithoutCase(candidate.relative, named)) {
-                choice.rule = ExeRule::ManifestName;
-                choice.path = candidate.path;
-                return choice;
-            }
+            if (EqualsWithoutCase(candidate.relative, manifest_name))
+                named = &candidate;
         }
     }
-
     std::vector<size_t> shipping;
-    std::vector<size_t> support64;
     for (size_t index = 0; index < candidates.size(); ++index) {
-        if (EndsWithoutCase(candidates[index].name, L"-Win64-Shipping.exe"))
+        if (IsShippingName(candidates[index].name))
             shipping.push_back(index);
-        else if (candidates[index].support64 && EndsWithoutCase(candidates[index].name, L"_x64.exe"))
-            support64.push_back(index);
     }
-    if (const Candidate* best = Largest(candidates, shipping); best != nullptr) {
-        choice.rule = ExeRule::Shipping;
-        choice.path = best->path;
-        return choice;
-    }
-    if (const Candidate* best = Largest(candidates, support64); best != nullptr) {
-        choice.rule = ExeRule::Support64;
-        choice.path = best->path;
-        return choice;
-    }
+    // 1. A shipping build: the named one when the launcher names one, else the largest.
+    if (named != nullptr && IsShippingName(named->name))
+        return choose(ExeRule::ManifestName, *named);
+    if (const Candidate* best = Largest(candidates, shipping); best != nullptr)
+        return choose(ExeRule::Shipping, *best);
 
-    // 4. The largest image. Sizes descend and ties go to the ordinal winner, so the first file that carries a PE
-    // signature is the answer; the signature read is charged to the file budget like any other read.
+    // A file that cannot be read is passed over rather than ending the walk: a locked executable is a game that moved
+    // on, not a scan that failed. The read is charged to the file budget like any other.
+    const auto is_image = [&](const Candidate& candidate) {
+        std::string head;
+        return limiter.TakeFile() &&
+               access.ReadFilePrefix(candidate.path, kPeHeadBytes, head) == DiscoveryRead::Ok && LooksLikePeImage(head);
+    };
+    // Sizes descend and ties go to the ordinal winner.
     std::vector<size_t> by_size(candidates.size());
     for (size_t index = 0; index < by_size.size(); ++index)
         by_size[index] = index;
@@ -314,20 +362,40 @@ ExeChoice ChooseGameExecutable(const std::wstring& install_folder, std::wstring_
             return candidates[left].size > candidates[right].size;
         return candidates[left].path < candidates[right].path;
     });
+
+    // 2. The launcher's answer, unless it is only the program that starts the game: a store names what it has to run,
+    // and that is often a small starter beside the real binary (`PlayGTAV.exe`, 0.5 MB, beside a 53 MB game).
+    const Candidate* largest = nullptr;
     for (const size_t index : by_size) {
-        if (!limiter.TakeFile())
+        if (named != nullptr && candidates[index].size / kStarterSizeRatio <= named->size)
+            return choose(ExeRule::ManifestName, *named);
+        if (limiter.reason() != LimitReason::None)
             break;
-        std::string head;
-        // A file that cannot be read is passed over rather than ending the walk: a locked executable is a game that
-        // moved on, not a scan that failed.
-        if (access.ReadFilePrefix(candidates[index].path, kPeHeadBytes, head) != DiscoveryRead::Ok)
-            continue;
-        if (!LooksLikePeImage(head))
-            continue;
-        choice.rule = ExeRule::LargestImage;
-        choice.path = candidates[index].path;
-        return choice;
+        if (is_image(candidates[index])) {
+            largest = &candidates[index];
+            break;
+        }
     }
+    // 3. The program named after the game, the closest name first and the largest of equals: the largest file of an
+    // install is often an installer, a tool or an engine's helper.
+    const std::wstring game_name = FolderName(install_folder);
+    std::vector<std::pair<size_t, size_t>> by_name;  // the length of the match, and the place in `by_size`
+    for (size_t place = 0; place < by_size.size(); ++place) {
+        if (const size_t match = NameMatch(candidates[by_size[place]].name, game_name); match != 0)
+            by_name.emplace_back(match, place);
+    }
+    std::stable_sort(by_name.begin(), by_name.end(),
+                     [](const auto& left, const auto& right) { return left.first > right.first; });
+    for (const auto& match : by_name) {
+        const Candidate& candidate = candidates[by_size[match.second]];
+        if (&candidate == largest || is_image(candidate))
+            return choose(ExeRule::GameName, candidate);
+    }
+    // 4. The largest image.
+    if (largest != nullptr)
+        return choose(ExeRule::LargestImage, *largest);
+    if (named != nullptr)
+        return choose(ExeRule::ManifestName, *named);
     choice.reason = limiter.reason() == LimitReason::None ? "no candidate in the install folder carries a PE signature"
                                                          : "the scan stopped before a candidate could be read";
     return choice;

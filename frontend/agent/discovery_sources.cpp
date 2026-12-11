@@ -202,6 +202,9 @@ void ReadSteamInstalls(DiscoveryAccess& access, DiscoveryLimiter& limiter, Launc
         tally.Skip(SkipReason::NotInstalled);
         return;
     }
+    // The client writes its own root as "c:/program files (x86)/steam" and the same folder as "C:\\Program Files..." in
+    // its list.
+    std::replace(root.begin(), root.end(), L'/', L'\\');
     // The root is a library whether or not the list names it: a client that has never opened its settings page has
     // the folder and no libraryfolders.vdf at all.
     std::vector<std::wstring> libraries{root};
@@ -215,7 +218,10 @@ void ReadSteamInstalls(DiscoveryAccess& access, DiscoveryLimiter& limiter, Launc
                     const std::wstring wide = WideFromUtf8(path);
                     if (wide.empty())
                         continue;
-                    if (std::find(libraries.begin(), libraries.end(), wide) == libraries.end())
+                    const bool known = std::any_of(libraries.begin(), libraries.end(), [&wide](const auto& library) {
+                        return library.size() == wide.size() && StartsWithoutCase(library, wide);
+                    });
+                    if (!known)
                         libraries.push_back(wide);
                 }
             } else {
@@ -266,28 +272,25 @@ void ReadSteamInstalls(DiscoveryAccess& access, DiscoveryLimiter& limiter, Launc
     }
 }
 
-void ReadEpicInstalls(DiscoveryAccess& access, DiscoveryLimiter& limiter, LauncherTally& tally,
-                      std::vector<DiscoveryInstall>& installs) {
+namespace {
+
+// The `.item` files of the older launcher. False when the machine has no folder of them.
+bool ReadEpicItems(DiscoveryAccess& access, DiscoveryLimiter& limiter, LauncherTally& tally,
+                   std::vector<DiscoveryInstall>& installs) {
     const std::wstring program_data = access.KnownFolder(DiscoveryFolder::ProgramData);
-    if (program_data.empty()) {
-        tally.Skip(SkipReason::NotInstalled);
-        return;
-    }
+    if (program_data.empty() || !limiter.TakeDirectory())
+        return false;
     const std::wstring manifests = Join(program_data, L"Epic\\EpicGamesLauncher\\Data\\Manifests");
-    if (!limiter.TakeDirectory())
-        return;
     std::vector<DiscoveryEntry> entries;
-    if (!access.ListDirectory(manifests, entries)) {
-        tally.Skip(SkipReason::NotInstalled);
-        return;
-    }
+    if (!access.ListDirectory(manifests, entries))
+        return false;
     if (!limiter.TakeEntries(entries.size()))
-        return;
+        return true;
     for (const DiscoveryEntry& entry : entries) {
         if (entry.directory || entry.reparse || !EndsWithoutCase(entry.name, L".item"))
             continue;
         if (!limiter.TakeFile())
-            return;
+            return true;
         std::string bytes;
         if (!ReadMetadata(access, Join(manifests, entry.name), bytes, tally))
             continue;
@@ -307,6 +310,60 @@ void ReadEpicInstalls(DiscoveryAccess& access, DiscoveryLimiter& limiter, Launch
         install.manifest_exe = WideFromUtf8(item.launch_executable);
         installs.push_back(std::move(install));
     }
+    return true;
+}
+
+// The journal of the launcher that replaced it in 2026. False when the machine has none.
+bool ReadEpicJournal(DiscoveryAccess& access, DiscoveryLimiter& limiter, LauncherTally& tally,
+                     std::vector<DiscoveryInstall>& installs) {
+    const std::wstring local = access.KnownFolder(DiscoveryFolder::LocalAppData);
+    if (local.empty() || !limiter.TakeFile())
+        return false;
+    std::string bytes;
+    const DiscoveryRead read = access.ReadFile(Join(local, L"com.epicgames.eglv2\\installations.jsonl"), bytes);
+    if (read == DiscoveryRead::Missing)
+        return false;
+    if (read != DiscoveryRead::Ok) {
+        tally.Skip(read == DiscoveryRead::TooLarge ? SkipReason::MetadataRefused : SkipReason::MetadataUnreadable);
+        return true;
+    }
+    const EpicJournal journal = DiscoverEpicJournal(bytes);
+    if (!journal.ok()) {
+        tally.Skip(SkipReason::MetadataRefused);
+        return true;
+    }
+    for (const EpicInstall& entry : journal.installs) {
+        DiscoveryInstall install;
+        install.folder = WideFromUtf8(entry.folder);
+        // A game the old launcher installed keeps its `.item` after the new one took it over.
+        const bool known = std::any_of(installs.begin(), installs.end(), [&install](const DiscoveryInstall& other) {
+            return other.folder.size() == install.folder.size() && StartsWithoutCase(other.folder, install.folder);
+        });
+        if (known)
+            continue;
+        install.manifest_exe = WideFromUtf8(entry.launch_executable);
+        // The journal knows ids and folders; the name a person reads is in the entry the launcher writes for Windows'
+        // list of installed apps.
+        std::wstring name;
+        const std::wstring key =
+            L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\EpicGames-" + WideFromUtf8(entry.artifact);
+        if (access.ReadRegistryString(DiscoveryHive::CurrentUser, key, L"DisplayName", name))
+            install.display_name = Utf8FromWide(name);
+        if (install.display_name.empty())
+            install.display_name = Utf8FromWide(LastPathComponent(install.folder));
+        installs.push_back(std::move(install));
+    }
+    return true;
+}
+
+}  // namespace
+
+void ReadEpicInstalls(DiscoveryAccess& access, DiscoveryLimiter& limiter, LauncherTally& tally,
+                      std::vector<DiscoveryInstall>& installs) {
+    const bool items = ReadEpicItems(access, limiter, tally, installs);
+    const bool journal = ReadEpicJournal(access, limiter, tally, installs);
+    if (!items && !journal)
+        tally.Skip(SkipReason::NotInstalled);
 }
 
 void ReadBattleNetInstalls(DiscoveryAccess& access, DiscoveryLimiter& limiter, LauncherTally& tally,
@@ -335,13 +392,16 @@ void ReadBattleNetInstalls(DiscoveryAccess& access, DiscoveryLimiter& limiter, L
         return;
     }
     for (const BattleNetProduct& product : products.products) {
-        const std::wstring folder = WideFromUtf8(product.install_path);
+        if (product.uid == "agent" || product.uid == "battle.net")
+            continue;  // the store's updater and its launcher
+        std::wstring folder = WideFromUtf8(product.install_path);
+        std::replace(folder.begin(), folder.end(), L'/', L'\\');
         if (folder.empty()) {
             tally.Skip(SkipReason::NoInstallFolder);
             continue;
         }
         DiscoveryInstall install;
-        // The product token is Blizzard's identifier ("wow", "d3"), not a name a person reads, so the folder's own
+        // The uid is Blizzard's identifier ("wow", "heroes"), not a name a person reads, so the folder's own
         // name is the display name; it is the one the store shows in its installed list too.
         install.display_name = Utf8FromWide(LastPathComponent(folder));
         install.folder = folder;
@@ -376,10 +436,12 @@ void ReadXboxInstalls(DiscoveryAccess& access, DiscoveryLimiter& limiter, Launch
         // A packaged app names its executable in `MicrosoftGame.config`; a game's root element is `Game`, and an
         // `AppxManifest.xml` on its own names an application, which every Store entry has. So the game document is
         // the one required here, and its absence is what "not a game" means in this unit.
-        if (!limiter.TakeFile())
-            return;
         std::string bytes;
         const DiscoveryRead read = access.ReadFile(Join(folder, L"MicrosoftGame.config"), bytes);
+        // Windows has hundreds of packages and next to none is a game, so a document that is not there costs no file
+        // of the budget: charging it ended the scan before the launchers after this one had their turn.
+        if (read != DiscoveryRead::Missing && !limiter.TakeFile())
+            return;
         if (read != DiscoveryRead::Ok) {
             tally.Skip(read == DiscoveryRead::Missing ? SkipReason::NotAGame : SkipReason::MetadataUnreadable);
             continue;

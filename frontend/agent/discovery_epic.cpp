@@ -2,10 +2,12 @@
 // Copyright (c) 2026 aufkrawall
 #include "frontend/agent/discovery_epic.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "frontend/webui/webui_json.h"
 
@@ -106,6 +108,66 @@ EpicDiscovery DiscoverEpicItem(std::string_view bytes) {
         return result;
     }
     result.outcome = ManifestOutcome{ManifestStatus::Ok, parsed.offset};
+    return result;
+}
+
+EpicJournal DiscoverEpicJournal(std::string_view bytes) {
+    EpicJournal result;
+    if (bytes.empty()) {
+        result.outcome = ManifestOutcome{ManifestStatus::EmptyInput, 0};
+        return result;
+    }
+    if (bytes.size() > kMaxManifestBytes) {
+        result.outcome = ManifestOutcome{ManifestStatus::TooLarge, kMaxManifestBytes};
+        return result;
+    }
+    JsonLimits limits;
+    limits.max_bytes = kMaxManifestBytes;
+    limits.max_depth = kMaxManifestDepth + 1;
+    limits.max_values = kMaxManifestEntries;
+    limits.max_string_bytes = kMaxManifestStringBytes;
+
+    // In the order each install was first written, with what its newest line says.
+    std::vector<std::pair<std::string, EpicInstall>> installs;
+    size_t lines = 0;
+    size_t start = 0;
+    while (start < bytes.size()) {
+        const size_t end = bytes.find('\n', start);
+        const std::string_view line =
+            bytes.substr(start, end == std::string_view::npos ? std::string_view::npos : end - start);
+        start = end == std::string_view::npos ? bytes.size() : end + 1;
+        if (++lines > kMaxEpicJournalLines) {
+            result.outcome = ManifestOutcome{ManifestStatus::LimitExceeded, start};
+            return result;
+        }
+        JsonValue entry;
+        std::string id;
+        // The launcher appends while this reads, so a line that was cut off or is no object is left out on its own.
+        if (!ParseJson(line, entry, limits).ok() || entry.kind != webui::JsonKind::Object ||
+            !entry.GetString("installationId", id) || id.empty())
+            continue;
+        const auto known = std::find_if(installs.begin(), installs.end(),
+                                        [&id](const auto& install) { return install.first == id; });
+        EpicInstall install;
+        ReadStringMember(entry, "dir", install.folder);
+        // The last line of an install that was removed names it and nothing else ("deleted": true).
+        if (install.folder.empty()) {
+            if (known != installs.end())
+                installs.erase(known);
+            continue;
+        }
+        ReadStringMember(entry, "launchExecutable", install.launch_executable);
+        ReadStringMember(entry, "namespace", install.store_namespace);
+        ReadStringMember(entry, "itemId", install.item);
+        ReadStringMember(entry, "artifactId", install.artifact);
+        if (known != installs.end())
+            known->second = std::move(install);
+        else
+            installs.emplace_back(std::move(id), std::move(install));
+    }
+    for (auto& install : installs)
+        result.installs.push_back(std::move(install.second));
+    result.outcome = ManifestOutcome{ManifestStatus::Ok, bytes.size()};
     return result;
 }
 

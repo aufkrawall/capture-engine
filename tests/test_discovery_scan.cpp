@@ -8,8 +8,11 @@
 
 #include <gtest/gtest.h>
 
+#include <windows.h>
+
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -56,7 +59,7 @@ std::string EpicItem(std::string_view display_name, std::string_view install_loc
            "\"\n}";
 }
 
-// Battle.net's product.db with one record: field one is the product token, field two the install directory.
+// Battle.net's product.db with one record: the uid, and the user settings whose first field is the install directory.
 std::string Varint(uint64_t value) {
     std::string out;
     while (true) {
@@ -72,8 +75,8 @@ std::string Varint(uint64_t value) {
 
 std::string BattleNetDatabase(std::string_view code, std::string_view install_path) {
     const std::string token = std::string("\x0a", 1) + Varint(code.size()) + std::string(code);
-    const std::string directory = std::string("\x12", 1) + Varint(install_path.size()) + std::string(install_path);
-    const std::string record = token + directory;
+    const std::string directory = std::string("\x0a", 1) + Varint(install_path.size()) + std::string(install_path);
+    const std::string record = token + std::string("\x1a", 1) + Varint(directory.size()) + directory;
     return std::string("\x0a", 1) + Varint(record.size()) + record;
 }
 
@@ -156,6 +159,43 @@ TEST_F(DiscoveryFixture, EpicIsReadFromItsProgramDataItem) {
     EXPECT_EQ(result.launchers[1].found, 1u);
 }
 
+TEST_F(DiscoveryFixture, EpicsLauncherOf2026IsReadFromItsJournal) {
+    access().Write(L"C:\\LocalAppData\\com.epicgames.eglv2\\installations.jsonl", R"({"version":1}
+{"installationId":"A","dir":"F:\\Games\\Crime","artifactId":"8769","launchExecutable":"PlayCrime.exe"}
+{"installationId":"B","dir":"f:\\games\\fortnite","artifactId":"Fortnite","launchExecutable":"Bootstrapper.exe"}
+)");
+    access().SetRegistryValue(agent::DiscoveryHive::CurrentUser,
+                              L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\EpicGames-8769",
+                              L"DisplayName", L"Grand Crime Enhanced");
+    // The item the older launcher left behind for a game both know.
+    access().Write(L"C:\\ProgramData\\Epic\\EpicGamesLauncher\\Data\\Manifests\\Fortnite.item",
+                   EpicItem("Fortnite", "F:\\Games\\Fortnite", "Bootstrapper.exe"));
+    access().WritePeImage(L"F:\\Games\\Crime\\PlayCrime.exe", 1000);
+    access().WritePeImage(L"F:\\Games\\Crime\\Crime_Enhanced.exe", 50000);
+    access().WritePeImage(L"F:\\Games\\Fortnite\\Bootstrapper.exe", 4000);
+
+    const agent::DiscoveryResult result = agent::RunDiscoveryScan(access(), Options());
+    ASSERT_EQ(result.games.size(), 2u);
+    EXPECT_EQ(result.games[0].display_name, "Fortnite");
+    EXPECT_EQ(result.games[1].launcher, agent::Launcher::Epic);
+    EXPECT_EQ(result.games[1].display_name, "Grand Crime Enhanced");
+    EXPECT_EQ(result.games[1].selector, "Crime_Enhanced.exe");
+    EXPECT_TRUE(result.launchers[1].skips.empty());
+}
+
+TEST(DiscoveryOnThisPc, ListsTheInstalledGamesWhenAsked) {
+    // A look at the machine the tests run on, for checking a reader against what a store really writes: it prints what
+    // the scan finds. Only with CE_TEST_DISCOVERY set.
+    if (GetEnvironmentVariableW(L"CE_TEST_DISCOVERY", nullptr, 0) == 0)
+        GTEST_SKIP() << "CE_TEST_DISCOVERY is not set";
+    agent::Win32DiscoveryAccess machine;
+    agent::DiscoveryScanOptions options;
+    options.log = [](int32_t, const std::string& line) { std::printf("%s\n", line.c_str()); };
+    for (const agent::DiscoveredGame& game : agent::RunDiscoveryScan(machine, options).games)
+        std::printf("  %s: %s -> %s\n", agent::LauncherName(game.launcher), game.display_name.c_str(),
+                    agent::Utf8FromWide(game.executable).c_str());
+}
+
 TEST_F(DiscoveryFixture, UbisoftIsReadFromItsInstallKey) {
     constexpr std::wstring_view kInstalls = L"SOFTWARE\\WOW6432Node\\Ubisoft\\Launcher\\Installs";
     access().AddRegistrySubkey(agent::DiscoveryHive::LocalMachine, std::wstring(kInstalls), L"635");
@@ -233,16 +273,35 @@ TEST_F(DiscoveryFixture, APackagedAppWithoutAGameManifestIsNotAGame) {
     EXPECT_EQ(xbox.skips[0].reason, agent::SkipReason::NotAGame);
 }
 
+TEST_F(DiscoveryFixture, HundredsOfStoreAppsDoNotEndTheScanBeforeBattleNet) {
+    // Revert: charging a file for every package without a game document spent the whole budget on Windows' own apps.
+    for (int index = 0; index < 20; ++index) {
+        const std::wstring name = L"Microsoft.App" + std::to_wstring(index);
+        AddPackage(access(), name, L"F:\\WindowsApps\\" + name);
+    }
+    access().Write(L"C:\\ProgramData\\Battle.net\\Agent\\product.db", BattleNetDatabase("wow", "F:/Games/WoW"));
+    access().WritePeImage(L"F:\\Games\\WoW\\Wow.exe", 6000);
+    agent::DiscoveryScanOptions options;
+    options.budget.max_files = 10;
+    const agent::DiscoveryResult result = agent::RunDiscoveryScan(access(), options);
+    EXPECT_EQ(result.stop_reason, agent::LimitReason::None);
+    ASSERT_EQ(result.games.size(), 1u);
+    EXPECT_EQ(result.games[0].launcher, agent::Launcher::BattleNet);
+}
+
 TEST_F(DiscoveryFixture, BattleNetIsReadFromItsProductDatabase) {
     access().Write(L"C:\\ProgramData\\Battle.net\\Agent\\product.db",
-                   BattleNetDatabase("wow", "F:\\Games\\World of Warcraft"));
+                   BattleNetDatabase("battle.net", "F:/Battle.net") +
+                       BattleNetDatabase("wow", "F:/Games/World of Warcraft"));
     access().WritePeImage(L"F:\\Games\\World of Warcraft\\Wow.exe", 6000);
+    access().WritePeImage(L"F:\\Battle.net\\Battle.net.exe", 6000);
 
     const agent::DiscoveryResult result = agent::RunDiscoveryScan(access(), Options());
     ASSERT_EQ(result.games.size(), 1u);
     EXPECT_EQ(result.games[0].launcher, agent::Launcher::BattleNet);
     EXPECT_EQ(result.games[0].display_name, "World of Warcraft");
     EXPECT_EQ(result.games[0].selector, "Wow.exe");
+    EXPECT_EQ(result.games[0].executable, L"F:\\Games\\World of Warcraft\\Wow.exe");
 }
 
 TEST_F(DiscoveryFixture, ALauncherThatIsNotInstalledIsALineAndNotAFailure) {

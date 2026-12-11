@@ -237,16 +237,22 @@ BattleNetDiscovery DiscoverBattleNetProducts(std::string_view bytes) {
         if (!record_reader.Parse(record, 1).ok()) {
             continue;
         }
-        const Field* code = FindStringField(record, 1);
-        const Field* path = FindStringField(record, 2);
-        if (code == nullptr || path == nullptr) {
+        const Field* uid = FindStringField(record, 1);
+        const Field* settings = FindStringField(record, 3);
+        if (uid == nullptr || settings == nullptr || !IsProductCode(uid->data)) {
             continue;
         }
-        if (!IsProductCode(code->data) || !LooksLikeWindowsPath(path->data)) {
+        WireReader settings_reader(settings->data);
+        std::vector<Field> values;
+        if (!settings_reader.Parse(values, 2).ok()) {
+            continue;
+        }
+        const Field* path = FindStringField(values, 1);
+        if (path == nullptr || !LooksLikeWindowsPath(path->data)) {
             continue;
         }
         BattleNetProduct product;
-        product.code = code->data;
+        product.uid = uid->data;
         product.install_path = path->data;
         result.products.push_back(std::move(product));
     }

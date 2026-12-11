@@ -63,10 +63,12 @@ enum class DiscoveryHive : uint8_t {
     ClassesRoot,
 };
 
-// The known folders the scan needs. ProgramData is where Epic and Battle.net keep their metadata; the Xbox package
+// The known folders the scan needs. ProgramData is where Epic and Battle.net keep their metadata, and LocalAppData
+// where Epic's launcher of 2026 does; the Xbox package
 // repository is reached through the registry, so it needs no folder of its own.
 enum class DiscoveryFolder : uint8_t {
     ProgramData = 0,
+    LocalAppData,
 };
 
 class DiscoveryAccess {

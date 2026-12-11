@@ -94,6 +94,8 @@ void CheckSteam(const std::string_view bytes) {
 }
 
 void CheckEpic(const std::string_view bytes) {
+    const EpicJournal journal = DiscoverEpicJournal(bytes);
+    CheckOutcome(journal.outcome, bytes.size());
     const EpicDiscovery epic = DiscoverEpicItem(bytes);
     CheckOutcome(epic.outcome, bytes.size());
     if (!epic.ok()) {
@@ -130,8 +132,8 @@ void CheckBattleNet(const std::string_view bytes) {
         __builtin_trap();
     }
     for (const BattleNetProduct& product : battle_net.products) {
-        if (product.code.empty() || product.install_path.empty() ||
-            !ce::frontend::webui::IsValidUtf8(product.code) ||
+        if (product.uid.empty() || product.install_path.empty() ||
+            !ce::frontend::webui::IsValidUtf8(product.uid) ||
             !ce::frontend::webui::IsValidUtf8(product.install_path)) {
             __builtin_trap();
         }

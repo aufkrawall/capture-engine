@@ -10,7 +10,8 @@
 // metadata and can be tested against that store's real shapes alone.
 //
 // Steam is two documents: the library list a client writes once, and one small app manifest per installed app. Epic
-// writes one JSON item per app under ProgramData. Ubisoft, EA/Origin and GOG write registry keys under their own
+// writes one JSON item per app under ProgramData, or with its launcher of 2026 one journal of all installs under the
+// person's LocalAppData. Ubisoft, EA/Origin and GOG write registry keys under their own
 // vendor name. Xbox packages are declared to the shell and live under a package root, where a GDK game carries the
 // `MicrosoftGame.config` that names it. Battle.net keeps a protobuf of its products under ProgramData.
 //

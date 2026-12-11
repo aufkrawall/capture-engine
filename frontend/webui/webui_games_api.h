@@ -121,8 +121,7 @@ inline constexpr std::string_view kRecentPath = "/api/v1/games/recent";
 inline constexpr std::string_view kRunningPath = "/api/v1/games/running";
 inline constexpr std::string_view kStateListed = "listed";
 
-// How many games one document carries. The scan itself is bounded (discovery_budget.h: 512 files, 1024 directories,
-// 32768 entries), so a list longer than this is a machine whose stores name more games than a page shows at once; the
+// How many games one document carries. The scan itself is bounded (discovery_budget.h), so a list longer than this is a machine whose stores name more games than a page shows at once; the
 // answer says `truncated` rather than leaving the page to believe it has the whole list. Each game costs at most
 // 8 * kMaxStrings bytes of write buffer below, and the loop that fills it asks the agent at most kMaxPages times.
 inline constexpr size_t kMaxGames = 512;

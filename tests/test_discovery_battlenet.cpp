@@ -53,9 +53,11 @@ std::string LengthDelimited(uint32_t field, std::string_view payload) {
     return Tag(field, 2) + Varint(payload.size()) + std::string(payload);
 }
 
-// One record as the walk reads it: the product code at field one and the install directory at field two.
-std::string Record(std::string_view code, std::string_view install_path) {
-    return LengthDelimited(1, code) + LengthDelimited(2, install_path);
+// One record as Battle.net writes it: the uid, the product code, and the user settings whose first field is the install
+// directory and whose second is the region.
+std::string Record(std::string_view uid, std::string_view install_path) {
+    return LengthDelimited(1, uid) + LengthDelimited(2, "code") +
+           LengthDelimited(3, LengthDelimited(1, install_path) + LengthDelimited(2, "eu") + VarintField(3, 2));
 }
 
 std::string Database(std::initializer_list<std::string> records) {
@@ -71,11 +73,13 @@ TEST(DiscoveryBattleNet, ReadsEveryProductInDocumentOrder) {
     const agent::BattleNetDiscovery battle_net = agent::DiscoverBattleNetProducts(bytes);
     ASSERT_TRUE(battle_net.ok()) << agent::ManifestStatusName(battle_net.outcome.status)
                                  << " at " << battle_net.outcome.offset;
-    ASSERT_EQ(battle_net.products.size(), 2u);
-    EXPECT_EQ(battle_net.products[0].code, "wow");
-    EXPECT_EQ(battle_net.products[0].install_path, "C:\\Program Files (x86)\\Battle.net\\World of Warcraft");
-    EXPECT_EQ(battle_net.products[1].code, "d3");
-    EXPECT_EQ(battle_net.products[1].install_path, "D:\\Games\\Diablo III");
+    // The fixture has the shape of a real file: the updater and the launcher come first, and paths use "/".
+    ASSERT_EQ(battle_net.products.size(), 3u);
+    EXPECT_EQ(battle_net.products[0].uid, "agent");
+    EXPECT_EQ(battle_net.products[1].uid, "battle.net");
+    EXPECT_EQ(battle_net.products[1].install_path, "C:/Program Files (x86)/Battle.net");
+    EXPECT_EQ(battle_net.products[2].uid, "heroes");
+    EXPECT_EQ(battle_net.products[2].install_path, "D:/Games/Heroes of the Storm");
 }
 
 TEST(DiscoveryBattleNet, RefusesADeclaredLengthLargerThanTheBuffer) {
@@ -132,7 +136,7 @@ TEST(DiscoveryBattleNet, RefusesAFixedFieldThatRunsPastTheEnd) {
     const agent::BattleNetDiscovery battle_net = agent::DiscoverBattleNetProducts(complete);
     ASSERT_TRUE(battle_net.ok()) << agent::ManifestStatusName(battle_net.outcome.status);
     ASSERT_EQ(battle_net.products.size(), 1u);
-    EXPECT_EQ(battle_net.products[0].code, "wow");
+    EXPECT_EQ(battle_net.products[0].uid, "wow");
 }
 
 TEST(DiscoveryBattleNet, RefusesADocumentWithoutAUsableRecord) {
@@ -142,7 +146,7 @@ TEST(DiscoveryBattleNet, RefusesADocumentWithoutAUsableRecord) {
     // A record without the install directory.
     EXPECT_EQ(agent::DiscoverBattleNetProducts(Database({LengthDelimited(1, "wow")})).outcome.status,
               agent::ManifestStatus::NotThisManifest);
-    // A record whose second field is not a path the store could have written.
+    // A record whose install directory is not a path the store could have written.
     EXPECT_EQ(agent::DiscoverBattleNetProducts(Database({Record("wow", "not a path")})).outcome.status,
               agent::ManifestStatus::NotThisManifest);
     // A UNC path is an install directory this walk does not report, because the plausibility check asks for a drive.
@@ -161,7 +165,7 @@ TEST(DiscoveryBattleNet, SkipsUnusableRecordsAndKeepsTheRest) {
     const agent::BattleNetDiscovery battle_net = agent::DiscoverBattleNetProducts(bytes);
     ASSERT_TRUE(battle_net.ok()) << agent::ManifestStatusName(battle_net.outcome.status);
     ASSERT_EQ(battle_net.products.size(), 1u);
-    EXPECT_EQ(battle_net.products[0].code, "d3");
+    EXPECT_EQ(battle_net.products[0].uid, "d3");
 }
 
 TEST(DiscoveryBattleNet, KeepsANonAsciiInstallPathAsUtf8) {

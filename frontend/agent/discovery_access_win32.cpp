@@ -257,25 +257,22 @@ bool Win32DiscoveryAccess::ListRegistrySubkeys(DiscoveryHive hive, std::wstring_
 }
 
 std::wstring Win32DiscoveryAccess::KnownFolder(DiscoveryFolder folder) {
-    // One folder today, and the switch keeps a second one from being added with a default that silently answers
-    // ProgramData for it.
-    switch (folder) {
-        case DiscoveryFolder::ProgramData:
-            break;
-    }
     // The environment value rather than SHGetKnownFolderPath: the agent is started by the tray with the desktop user's
     // own environment, so this is the folder that user's installers wrote into, and it avoids a shell32 dependency in
     // a unit that otherwise needs only kernel32 and advapi32. A machine whose ProgramData is relocated advertises the
     // moved folder in this value too, which is why the value is preferred over joining a drive.
-    DWORD length = GetEnvironmentVariableW(L"ProgramData", nullptr, 0);
+    const wchar_t* variable = folder == DiscoveryFolder::LocalAppData ? L"LOCALAPPDATA" : L"ProgramData";
+    const DWORD length = GetEnvironmentVariableW(variable, nullptr, 0);
     if (length > 1) {
         std::wstring value(length, L'\0');
-        const DWORD copied = GetEnvironmentVariableW(L"ProgramData", value.data(), length);
+        const DWORD copied = GetEnvironmentVariableW(variable, value.data(), length);
         if (copied > 0 && copied < length) {
             value.resize(copied);
             return value;
         }
     }
+    if (folder != DiscoveryFolder::ProgramData)
+        return {};
     wchar_t windows[MAX_PATH] = {};
     const UINT written = GetWindowsDirectoryW(windows, MAX_PATH);
     if (written == 0 || written >= MAX_PATH)
