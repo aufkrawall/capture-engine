@@ -31,9 +31,9 @@ std::wstring TranslateNtDevicePathToWin32(
 // record without opening a handle to the target process.
 ProcessIdentityResult QueryProcessIdentityBySystemProcessId(uint32_t processId);
 
-// Resolve the executable path and basename using Windows' documented
-// limited-query process interface, falling back to the kernel per-PID image
-// query when handle access is denied.
+// Resolve the executable path and basename from the kernel's per-PID image
+// record without opening a handle to the target process, falling back to
+// Windows' limited-query process interface only if the handle-less query fails.
 ProcessIdentityResult QueryProcessIdentity(uint32_t processId);
 
 }  // namespace ce::process

@@ -144,6 +144,14 @@ ProcessIdentityResult QueryProcessIdentity(uint32_t processId) {
         return result;
     }
 
+    // Prefer the handle-less kernel per-PID image query so looking up an
+    // unrelated or anti-cheat-protected process does not open a handle to it.
+    result = QueryProcessIdentityBySystemProcessId(processId);
+    if (result)
+        return result;
+
+    const unsigned long primaryError = result.error;
+    ProcessIdentityResult fallback;
     HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, processId);
     if (process) {
         std::vector<wchar_t> path(32768, L'\0');
@@ -153,23 +161,19 @@ ProcessIdentityResult QueryProcessIdentity(uint32_t processId) {
         CloseHandle(process);
         if (queried && pathLength > 0 && pathLength < path.size()) {
             const std::wstring_view widePath(path.data(), pathLength);
-            if (PopulateIdentityFromWidePath(widePath, result))
-                return result;
+            if (PopulateIdentityFromWidePath(widePath, fallback))
+                return fallback;
         } else {
-            result.error = queryError != ERROR_SUCCESS ? queryError : ERROR_GEN_FAILURE;
+            fallback.error = queryError != ERROR_SUCCESS ? queryError : ERROR_GEN_FAILURE;
         }
     } else {
-        result.error = GetLastError();
+        fallback.error = GetLastError();
     }
 
-    const unsigned long primaryError = result.error;
-    ProcessIdentityResult fallback = QueryProcessIdentityBySystemProcessId(processId);
-    if (fallback)
-        return fallback;
-    if (primaryError != ERROR_SUCCESS)
-        result.error = primaryError;
-    else
+    if (fallback.error != ERROR_SUCCESS)
         result.error = fallback.error;
+    else if (primaryError != ERROR_SUCCESS)
+        result.error = primaryError;
     return result;
 }
 

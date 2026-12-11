@@ -7,6 +7,7 @@
 #include <iterator>
 #include <string>
 
+#include "common/config/application_profile.h"
 #include "common/platform/process_identity.h"
 
 namespace {
@@ -63,15 +64,48 @@ TEST(ProcessIdentityTest, FailureCannotReturnAPartiallyOverwrittenSentinel) {
     EXPECT_NE(fallback.error, ERROR_SUCCESS);
 }
 
-TEST(ProcessIdentityTest, ProductionIdentityQueryDoesNotRequestTargetMemoryAccess) {
+TEST(ProcessIdentityTest, ProductionIdentityQueryPrefersHandleLessLookupWithoutMemoryAccess) {
     const std::string source = ReadSource("common/platform/process_identity.cpp");
     const std::string inject = ReadSource("captureengine/injection/inject_main.cpp");
     ASSERT_FALSE(source.empty());
     ASSERT_FALSE(inject.empty());
-    EXPECT_NE(source.find("PROCESS_QUERY_LIMITED_INFORMATION"), std::string::npos);
+    const size_t queryFn = source.find("ProcessIdentityResult QueryProcessIdentity(uint32_t processId)");
+    ASSERT_NE(queryFn, std::string::npos);
+    const size_t sysIdCall = source.find("QueryProcessIdentityBySystemProcessId(processId)", queryFn);
+    const size_t openProcCall = source.find("OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION", queryFn);
+    ASSERT_NE(sysIdCall, std::string::npos);
+    ASSERT_NE(openProcCall, std::string::npos);
+    EXPECT_LT(sysIdCall, openProcCall);
     EXPECT_NE(source.find("QueryFullProcessImageNameW"), std::string::npos);
     EXPECT_NE(source.find("ce::utf8::FromWide"), std::string::npos);
     EXPECT_EQ(source.find("PROCESS_VM_READ"), std::string::npos);
     EXPECT_EQ(inject.find("GetModuleBaseNameA"), std::string::npos);
     EXPECT_EQ(inject.find("PROCESS_VM_READ"), std::string::npos);
+}
+
+TEST(ProcessIdentityTest, PathSelectorPreFilterSkipsUnrelatedProcessNames) {
+    ApplicationProfile moddedProfile;
+    moddedProfile.section = "Profile.Modded";
+    moddedProfile.target.pattern = R"(Modded\game.exe)";
+
+    ApplicationProfile bareProfile;
+    bareProfile.section = "Profile.Bare";
+    bareProfile.target.pattern = "other.exe";
+
+    WhitelistEntry slashWhitelist;
+    slashWhitelist.pattern = "SteamApps/common/Title/launcher.exe";
+
+    WhitelistEntry overlayPath;
+    overlayPath.pattern = R"(C:\Tools\overlay_app.exe)";
+
+    const std::vector<ApplicationProfile> profiles = {moddedProfile, bareProfile};
+    const std::vector<WhitelistEntry> gameWhitelist = {slashWhitelist};
+    const std::vector<WhitelistEntry> overlayWhitelist = {overlayPath};
+
+    EXPECT_FALSE(NeedsProcessPathForProcessName(profiles, gameWhitelist, overlayWhitelist, "anticheat_game.exe"));
+    EXPECT_FALSE(NeedsProcessPathForProcessName(profiles, gameWhitelist, overlayWhitelist, "other.exe"));
+    EXPECT_FALSE(NeedsProcessPathForProcessName(profiles, gameWhitelist, overlayWhitelist, ""));
+    EXPECT_TRUE(NeedsProcessPathForProcessName(profiles, gameWhitelist, overlayWhitelist, "GAME.EXE"));
+    EXPECT_TRUE(NeedsProcessPathForProcessName(profiles, gameWhitelist, overlayWhitelist, "launcher.exe"));
+    EXPECT_TRUE(NeedsProcessPathForProcessName(profiles, gameWhitelist, overlayWhitelist, "Overlay_App.exe"));
 }

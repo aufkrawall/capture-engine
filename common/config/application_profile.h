@@ -94,6 +94,19 @@ inline bool IsProcessPathSelector(const WhitelistEntry& entry) {
     return entry.HasProcess() && ce::config::ProcessSelectorIsPath(std::wstring_view(ce::utf8::ToWide(entry.pattern)));
 }
 
+inline bool ProcessPathSelectorCouldMatchProcessName(const WhitelistEntry& entry, std::string_view processName) {
+    if (!entry.HasProcess() || processName.empty())
+        return false;
+    const std::wstring wideSelector = ce::utf8::ToWide(entry.pattern);
+    if (wideSelector.empty())
+        return false;
+    const std::wstring wideName = ce::utf8::ToWide(processName);
+    if (wideName.empty())
+        return false;
+    return ce::config::ProcessPathSelectorCouldMatchBaseName(std::wstring_view(wideSelector),
+                                                             std::wstring_view(wideName));
+}
+
 enum class ApplicationVideoCapture : uint8_t {
     kInherit = 0,
     kInject,
@@ -170,4 +183,25 @@ inline const ApplicationProfile* FindApplicationProfileForProcessIdentity(
         }
     }
     return selected;
+}
+
+inline bool NeedsProcessPathForProcessName(const std::vector<ApplicationProfile>& profiles,
+                                           const std::vector<WhitelistEntry>& gameWhitelist,
+                                           const std::vector<WhitelistEntry>& overlayWhitelist,
+                                           std::string_view processName) {
+    if (processName.empty())
+        return false;
+    for (const ApplicationProfile& profile : profiles) {
+        if (ProcessPathSelectorCouldMatchProcessName(profile.target, processName))
+            return true;
+    }
+    for (const WhitelistEntry& entry : gameWhitelist) {
+        if (ProcessPathSelectorCouldMatchProcessName(entry, processName))
+            return true;
+    }
+    for (const WhitelistEntry& entry : overlayWhitelist) {
+        if (ProcessPathSelectorCouldMatchProcessName(entry, processName))
+            return true;
+    }
+    return false;
 }

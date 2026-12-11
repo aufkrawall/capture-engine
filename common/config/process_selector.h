@@ -122,6 +122,21 @@ inline bool ProcessPathSelectorMatches(std::basic_string_view<CharT> selector,
 }
 
 template <typename CharT>
+inline bool ProcessPathSelectorCouldMatchBaseName(std::basic_string_view<CharT> selector,
+                                                  std::basic_string_view<CharT> processName) {
+    if (!ProcessSelectorIsPath(selector) || processName.empty())
+        return false;
+    const CharT separators[2] = {static_cast<CharT>('\\'), static_cast<CharT>('/')};
+    const size_t separator = selector.find_last_of(std::basic_string_view<CharT>(separators, 2));
+    if (separator == std::basic_string_view<CharT>::npos)
+        return false;
+    const std::basic_string_view<CharT> baseName = selector.substr(separator + 1);
+    if (baseName.empty())
+        return true;
+    return SelectorEqualsInsensitive(baseName, processName);
+}
+
+template <typename CharT>
 inline bool ProcessSelectorMatches(std::basic_string_view<CharT> selector, std::basic_string_view<CharT> processName,
                                    std::basic_string_view<CharT> processPath, bool requireExactName = true) {
     if (ProcessSelectorIsPath(selector))

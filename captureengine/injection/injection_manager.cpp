@@ -10,8 +10,11 @@ bool InjectionManager::IsWhitelisted(DWORD pid, const std::string& processName) 
     std::lock_guard<std::mutex> configLock(configMutex);
 
     std::string processPath;
-    if (config.hasProcessPathSelectors && pid != 0)
+    if (config.hasProcessPathSelectors && pid != 0 &&
+        NeedsProcessPathForProcessName(config.applicationProfiles, config.gameWhitelist, config.overlayWhitelist,
+                                       processName)) {
         processPath = GetProcessPathFromPID(pid);
+    }
     const ProcessTargetIdentity identity{processName, processPath};
 
     // Canonical/legacy profiles are a complete policy, not an additive list.
