@@ -24,7 +24,7 @@ struct SceneStyle {
     uint32_t fps = 0;
     uint32_t outline = 0;       // 0 draws no border around the text; its width is the font atlas' (FontRequest).
     float cornerRadius = 0.0f;  // Physical pixels.
-    // 0 keeps the layout's own scheme: names like the text around them, and amber for a high load only.
+    // 0 keeps the layout's own scheme: one hue per hardware name, and amber for a high load only.
     uint32_t gpu = 0;
     uint32_t cpu = 0;
     uint32_t ram = 0;

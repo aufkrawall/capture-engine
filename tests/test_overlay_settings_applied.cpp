@@ -196,7 +196,7 @@ TEST(OverlaySettingsApplied, AColorReachesItsOwnTextInEveryLayout) {
     }
 }
 
-// auto keeps the overlay's own scheme: names like the text around them, and a load that speaks up only when it is high.
+// auto keeps the overlay's own scheme: one hue per hardware name, and a load that speaks up only when it is high.
 TEST(OverlaySettingsApplied, AutomaticColorsFollowTheText) {
     const OverlayConfig defaults = LoaderOverlay("");
     EXPECT_EQ(defaults.gpuColor, 0u);
@@ -208,7 +208,25 @@ TEST(OverlaySettingsApplied, AutomaticColorsFollowTheText) {
     EXPECT_EQ(LoaderOverlay("cpu_color=000000\n").cpuColor, 0xFF000000u) << "black is a color, not automatic";
     const Picture pink =
         Preview(defaults, {{"Overlay", "text_color", std::string("FF66CC")}}, OverlayPreviewSample::Idle);
-    EXPECT_FALSE(pink.Holds(0xFFFFFF)) << "a name or a load kept the old text color";
+    EXPECT_FALSE(pink.Holds(0xFFFFFF)) << "a value or a load kept the old text color";
+}
+
+TEST(OverlaySettingsApplied, EveryHardwareNameHasItsOwnAutomaticColorInEveryLayout) {
+    const struct {
+        const char* key;
+        uint32_t color;
+    } names[] = {{"gpu_color", 0x76E094}, {"cpu_color", 0x8CC4FF}, {"vram_color", 0xFFA366}, {"ram_color", 0xE0B0FF}};
+    for (const char* layout : {"hero", "list", "meters", "strip"}) {
+        const OverlayConfig saved = LoaderOverlay(std::string("layout=") + layout + "\n");
+        const Picture automatic = Preview(saved, {}, OverlayPreviewSample::Normal);
+        for (const auto& name : names) {
+            SCOPED_TRACE(std::string(layout) + " " + name.key);
+            EXPECT_TRUE(automatic.Holds(name.color));
+            EXPECT_FALSE(Preview(saved, {{"Overlay", name.key, std::string("12F0E7")}}, OverlayPreviewSample::Normal)
+                             .Holds(name.color))
+                << "a color of its own replaces the automatic one";
+        }
+    }
 }
 
 TEST(OverlaySettingsApplied, TheScaleGrowsTheCornersWithTheText) {

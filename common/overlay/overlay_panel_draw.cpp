@@ -19,8 +19,9 @@ TextSize ToTextSize(Size size) {
     return TextSize::Base;
 }
 
-// The colors were chosen for contrast on the darkest and brightest scenes under the default panel: the
-// labels keep 5:1 and the warning colors at least 3:1 over a white scene at 72%. Pure red would not.
+// The colors were chosen for contrast on the darkest and brightest scenes under the default panel: over a white scene at
+// 60% the labels and the four hardware names keep 3:1 before the text border adds to it. Pure red would not. Each piece of
+// hardware has a hue of its own, so a value is found by color, and none of them is a hue a state uses.
 uint32_t ToneColor(Tone tone, const SceneStyle& style) {
     switch (tone) {
         case Tone::Value:
@@ -46,13 +47,13 @@ uint32_t ToneColor(Tone tone, const SceneStyle& style) {
             // buffered session cannot be mistaken for either.
             return ColorRGBA(0x35, 0xD6, 0xC4);
         case Tone::GpuName:
-            return style.gpu ? style.gpu : style.value;
+            return style.gpu ? style.gpu : ColorRGBA(0x76, 0xE0, 0x94);
         case Tone::CpuName:
-            return style.cpu ? style.cpu : style.value;
+            return style.cpu ? style.cpu : ColorRGBA(0x8C, 0xC4, 0xFF);
         case Tone::RamName:
-            return style.ram ? style.ram : ToneColor(Tone::Label, style);
+            return style.ram ? style.ram : ColorRGBA(0xE0, 0xB0, 0xFF);
         case Tone::VramName:
-            return style.vram ? style.vram : ToneColor(Tone::Label, style);
+            return style.vram ? style.vram : ColorRGBA(0xFF, 0xA3, 0x66);
         case Tone::LoadLow:
             return style.loadLow ? style.loadLow : style.value;
         case Tone::LoadMedium:
