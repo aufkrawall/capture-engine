@@ -85,6 +85,16 @@ Rewrite RewriteInPlace(const std::wstring& path, std::string_view text, DWORD& e
     return ok ? Rewrite::Done : Rewrite::Torn;
 }
 
+// True when the target was created after the journal was last written: the file the interrupted rewrite tore is gone
+// and another one took its name (setup's settings reset, a copy the user put there), so there is nothing to undo.
+bool TargetReplacedSince(const std::wstring& journal, const std::wstring& target) {
+    WIN32_FILE_ATTRIBUTE_DATA journalData{};
+    WIN32_FILE_ATTRIBUTE_DATA targetData{};
+    return GetFileAttributesExW(journal.c_str(), GetFileExInfoStandard, &journalData) &&
+           GetFileAttributesExW(target.c_str(), GetFileExInfoStandard, &targetData) &&
+           CompareFileTime(&targetData.ftCreationTime, &journalData.ftLastWriteTime) > 0;
+}
+
 bool ReadJournal(const std::wstring& path, std::string& bytes, DWORD& error) {
     bytes.clear();
     const HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
@@ -185,6 +195,10 @@ SettingsRecovery SettingsFileWriter::RecoverInterrupted() const {
     if (journal_.empty() || GetFileAttributesW(journal_.c_str()) == INVALID_FILE_ATTRIBUTES)
         return recovery;
     recovery.found = true;
+    if (TargetReplacedSince(journal_, target_)) {
+        DeleteFileW(journal_.c_str());
+        return recovery;
+    }
     std::string previous;
     DWORD error = ERROR_SUCCESS;
     if (!ReadJournal(journal_, previous, error)) {

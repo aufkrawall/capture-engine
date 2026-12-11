@@ -160,6 +160,36 @@ TEST_F(SettingsFileWriterTest, AJournalForAFileThatIsGoneIsDropped) {
     EXPECT_FALSE(std::filesystem::exists(path_));
 }
 
+TEST_F(SettingsFileWriterTest, AJournalNeverUndoesAFileThatReplacedTheTornOne) {
+    // Setup's settings reset writes a new config.ini; the undo of a rewrite cut short before it must not bring the
+    // old settings back.
+    SettingsFileWriter writer(path_.wstring(), journal_.wstring());
+    std::filesystem::create_directories(journal_);
+    WriteAll(writer.JournalPath(), "[Video]\r\nfps=60\r\n");
+    WriteAll(path_, "[Video]\r\nfps=auto\r\n");
+    // The creation time setup stamps, an hour after the journal so that no clock granularity matters.
+    const HANDLE file = CreateFileW(path_.c_str(), FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0,
+                                    nullptr);
+    ASSERT_NE(file, INVALID_HANDLE_VALUE);
+    FILETIME created{};
+    GetSystemTimeAsFileTime(&created);
+    ULARGE_INTEGER later{};
+    later.LowPart = created.dwLowDateTime;
+    later.HighPart = created.dwHighDateTime;
+    later.QuadPart += 36'000'000'000ull;
+    created.dwLowDateTime = later.LowPart;
+    created.dwHighDateTime = later.HighPart;
+    EXPECT_TRUE(SetFileTime(file, &created, nullptr, nullptr));
+    CloseHandle(file);
+
+    const auto recovery = writer.RecoverInterrupted();
+    EXPECT_TRUE(recovery.found);
+    EXPECT_FALSE(recovery.restored);
+    EXPECT_EQ(recovery.error, 0u);
+    EXPECT_EQ(ReadAll(path_), "[Video]\r\nfps=auto\r\n");
+    EXPECT_FALSE(std::filesystem::exists(writer.JournalPath()));
+}
+
 TEST_F(SettingsFileWriterTest, OneJournalPerTargetWhateverTheSpelling) {
     const SettingsFileWriter lower(L"C:\\Program Files\\Capture Engine\\config.ini", journal_.wstring());
     const SettingsFileWriter upper(L"c:/PROGRAM FILES/capture engine/CONFIG.INI", journal_.wstring());

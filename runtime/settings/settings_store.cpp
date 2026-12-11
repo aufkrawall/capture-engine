@@ -349,7 +349,8 @@ public:
     void ReportCreationFailure() {
         if (recovery_.found) {
             if (recovery_.error == 0)
-                LogWarn("[Settings] an interrupted config.ini rewrite was rolled back (restored=%d)", recovery_.restored);
+                LogWarn("[Settings] an interrupted config.ini rewrite was found: %s",
+                        recovery_.restored ? "rolled back" : "dropped, that config.ini is gone or was replaced");
             else
                 LogError("[Settings] an interrupted config.ini rewrite could not be rolled back (error=%lu); the "
                          "journal stays for the next start",
