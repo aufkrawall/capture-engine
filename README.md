@@ -188,10 +188,13 @@ guarantee.
   official DLL-override feature and do not inherit its anti-cheat safety; the upgrade is the more invasive of the two.
 - `[Graphics] nv_lod_spread_fix=on` patches the NVIDIA driver in memory inside the game. Leave it off for competitive
   online games.
-- CaptureEngine registers a Vulkan layer that stays registered after it exits. The Vulkan loader therefore maps its
-  small gate DLL into every Vulkan application to ask whether it should take part; the gate declines in any process
-  that is not an injection target, including games whose profile sets `dll_injection=never`, and is unloaded again.
-  The environment variable `DISABLE_CE_VULKAN_LAYER=1` keeps it out of a process entirely.
+- CaptureEngine registers its Vulkan implicit layer only when at least one profile or whitelist entry allows injection
+  (or when using `--launch`); on a default or WGC/DXGI-only setup with no injectable targets, the layer stays
+  unregistered. Once registered for an injectable setup, it stays resident after CaptureEngine exits so late injection
+  works: the Vulkan loader maps the small gate DLL (pre-staged in the read-only installation folder when installed) into
+  Vulkan applications, where it declines silently in any process that is not an injection target — including games whose
+  profile sets `dll_injection=never` — and is unloaded again. The environment variable `DISABLE_CE_VULKAN_LAYER=1` keeps
+  it out of a process entirely.
 
 ## Application profiles
 

@@ -1,5 +1,14 @@
 # llm-wiki Log
 
+### 2026-12-11 - Reduced non-whitelisted game footprint (Vulkan gate, process identity, sensors)
+
+- `1b18f8e2`..`b415fd3e`: Five targeted reductions with zero UX regression:
+  - `QueryProcessIdentity()` now tries handle-less `SystemProcessIdInformation` before `OpenProcess`, and `InjectionManager::IsWhitelisted()` pre-filters path selectors by executable basename before querying full paths.
+  - `VK_LAYER_CE_gate` no longer calls `GateLog()` / writes `vulkan_layer_early.log` on decline under default `log_level=trace` (opt-in via `CE_VULKAN_GATE_LOG=1`); empty/deny-only policies short-circuit before parent/shared-memory lookups; `ReadActiveSourcePid()` maps only the header prefix before `runtimeState`.
+  - `VulkanLayerResidency` registers `ImplicitLayers` only when `HasInjectableTargets(config)` is true (or on `--launch`), and prunes CE-owned entries on startup/reload when zero injectable targets remain while staying resident across shutdown when targets exist.
+  - Installer pre-stages `<installDir>\vulkan_layers\b<build>` (read-only Program Files ACLs); `BuildRegistrationPlan` reuses it when complete instead of copying unsigned DLLs into `%LOCALAPPDATA%` (portable builds retain `%LOCALAPPDATA%` fallback; uninstall cleans both).
+  - `sensor_service.cpp` activates `HardwareSensorSources` only for injected targets (`TargetNeedsHardwareSensors`), leaving WGC/DXGI screen-grab recordings free of hardware sensor bridge wakeups without touching the system PawnIO driver.
+
 ### 2026-12-11 - Tray menu theme, settings reset in setup
 
 - Tray: Win32 popup menus are light unless the process opts in through uxtheme; see `process-ipc.md`. Verified with a
