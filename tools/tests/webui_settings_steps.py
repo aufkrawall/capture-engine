@@ -4,8 +4,8 @@ A mixin for ``tools/tests/test_webui_e2e.py``'s browser class, like ``webui_libr
 the fixture server and the CDP session, and this module owns the steps so the suite stays under the 800-line ceiling.
 
 What it pins: the matrix draws the fixture's routing with its same-track warning and turns a tick into an unsaved
-change; the diagnostic summary arrives without the machine's name; and a hotkey row's capture ends with the chord the runtime
-reported, as an unsaved change.
+change; the diagnostic summary arrives without the machine's name; and a hotkey row's capture ends with the chord the
+runtime reported, as an unsaved change.
 """
 
 from __future__ import annotations

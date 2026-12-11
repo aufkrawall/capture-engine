@@ -170,7 +170,8 @@ class LibraryPageSteps:
             day.querySelectorAll('.library__tile').length))()""")
         self.assertEqual(len(days), 1, days)
         # The heading is in the page's language whatever the browser's is: a German Windows once put "Montag" here.
-        self.assertRegex(days[0], r"^(Today|Yesterday|[A-Z][a-z]+day|[A-Z][a-z]{2},? [A-Z][a-z]+ \d{1,2}(, \d{4})?)\|3$")
+        self.assertRegex(
+            days[0], r"^(Today|Yesterday|[A-Z][a-z]+day|[A-Z][a-z]{2},? [A-Z][a-z]+ \d{1,2}(, \d{4})?)\|3$")
         tiles = [tiles[2], tiles[1], tiles[0]]  # the assertions below read recording, replay, screenshot
         # The name the runtime wrote is `<prefix>_<seed>`, so a tile names the prefix and the facts carry the rest.
         self.assertTrue(tiles[0].startswith("capture|"), tiles[0])

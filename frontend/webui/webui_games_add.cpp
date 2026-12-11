@@ -65,7 +65,7 @@ std::string ProfileNameOf(const std::string& executable) {
     std::string folder = FolderOf(executable);
     while (folder.size() > 3 && IsProgramFolder(LastComponent(folder)))
         folder = FolderOf(folder);
-    const std::string name = LastComponent(folder);
+    std::string name = LastComponent(folder);
     if (folder.size() > 3 && !name.empty() && !IsProgramFolder(name))
         return name;
     const std::string program = LastComponent(executable);

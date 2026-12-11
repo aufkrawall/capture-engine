@@ -130,7 +130,8 @@ class GamesPageSteps:
                          "C:\\Games\\Chosen Game\\start.exe", "the choice itself, not a guess")
         self.assertEqual(self.page.evaluate("document.getElementById('game-name').value"), "Chosen Game")
         self.page.evaluate("document.querySelector('.choice--with input').click()")
-        self.assertTrue(self.page.evaluate("document.querySelector('.sheet[open] .inject-warning').offsetParent !== null"))
+        self.assertTrue(self.page.evaluate(
+            "document.querySelector('.sheet[open] .inject-warning').offsetParent !== null"))
         self.assertEqual(self.page.evaluate("document.getElementById('game-capture').value"), "inject")
         self.page.screenshot("8e_add_program")
         self._sheet("Use chosen.exe")

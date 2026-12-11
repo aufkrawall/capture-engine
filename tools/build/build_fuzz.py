@@ -130,11 +130,15 @@ def run_fuzz_targets(env, max_total_time: int) -> None:
 
     # The frontend units a harness names are compiled from the same source the product build uses.
     extra_objs_by_harness = {}
+    extra_objs = set()
     for name, sources in FUZZ_TARGET_EXTRA_SOURCES.items():
         objs = []
         for rel_path in sources:
             obj = os.path.join(obj_dir, os.path.splitext(rel_path)[0] + ".fuzz.o").replace("\\", "/")
-            compile_tasks.append((base_cflags, os.path.join(PROJECT_ROOT, rel_path), obj))
+            # Two harnesses may name one unit (the JSON reader): it is compiled once and linked into both.
+            if obj not in extra_objs:
+                extra_objs.add(obj)
+                compile_tasks.append((base_cflags, os.path.join(PROJECT_ROOT, rel_path), obj))
             objs.append(obj)
         extra_objs_by_harness[name] = objs
 

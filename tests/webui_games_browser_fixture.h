@@ -83,10 +83,16 @@ public:
         for (const Profile& profile : profiles_) {
             const std::string process = Value(profile, "process", "");
             json += json.size() > 1 ? ",{" : "{";
-            json += "\"name\":\"" + profile.name + "\",\"selectors\":[\"" + process + "\"],\"process\":\"" + process +
-                    "\",\"launch\":\"" + Escaped(Value(profile, "launch", "")) + "\",\"injection\":\"" +
-                    (Value(profile, "dll_injection", "never") == "always" ? "injected" : "safe") + "\",\"capture\":\"" +
-                    Value(profile, "video_capture", "none") + "\",\"overrides\":{" + profile.overrides + "}}";
+            const auto member = [&json](const char* key, const std::string& value) {
+                json.append("\"").append(key).append("\":\"").append(value).append("\",");
+            };
+            member("name", profile.name);
+            member("process", process);
+            member("launch", Escaped(Value(profile, "launch", "")));
+            member("injection", Value(profile, "dll_injection", "never") == "always" ? "injected" : "safe");
+            member("capture", Value(profile, "video_capture", "none"));
+            json.append("\"selectors\":[\"").append(process).append("\"],\"overrides\":{");
+            json.append(profile.overrides).append("}}");
         }
         return json + "]";
     }
