@@ -653,7 +653,9 @@ The last three user-visible rows of the plan's section 10:
 
 - **Audio -> Sources and tracks** (2026-12-11; before that a source-by-track grid): System audio and Microphone are plain
   cards whose second row is the `tracks` widget (`rows.js` over `js/track_picker.js`: one button per track any source uses
-  and a dashed one for a new track). Three page-built cards follow (`js/audio_cards.js`): `audio_apps` (a line per game
+  and a dashed one per unused track on offer: the next new one, and with N tracks in use the gaps in 1..N - so a track
+  everything moved off stays reachable, without twenty buttons for a device on track 21).
+  Three page-built cards follow (`js/audio_cards.js`): `audio_apps` (a line per game
   profile: switch and tracks), `audio_tracks` (what each track of the finished file holds) and `audio_devices`
   (`[SystemAudio.N]`, `[Microphone.N]`). `js/audio_routing_model.js` decides, without DOM. Its rows come from the snapshot's
   `audio` list - the loader's own resolved routing (`common/config/config_audio_routes.h`, `AppConfig::audioRoutes`: every

@@ -209,8 +209,8 @@
 
     // The whole routing. `input`: routes (the snapshot's `audio`), scope, profiles ([{ name, process }], the games the
     // settings hold), read(scope, key), drafted (the global scope's drafted keys). Answers the rows, the game rows alone
-    // (one per profile, whether or not it records anything yet), the tracks in use, the next free one, and what ends up on
-    // each track with its warning.
+    // (one per profile, whether or not it records anything yet), the tracks in use, the next free one, every unused one a
+    // source can be put on, and what ends up on each track with its warning.
     function build(input) {
         const scope = input && typeof input.scope === 'string' ? input.scope : GLOBAL_SCOPE;
         const read = input && typeof input.read === 'function' ? input.read : function () {
@@ -260,6 +260,13 @@
                 }
             }
         }
+        // The unused tracks a source can be put on: the new one, and the numbers left free below. Moving the last source off
+        // track 1 must not take track 1 away from the others. With N tracks in use only 1..N is searched: that always
+        // holds a gap when there is one, and a numbered device on track 21 does not bring twenty buttons with it.
+        const free = next === 0 ? [] : [next];
+        for (let track = columns.length; track >= 1; track -= 1) {
+            if (columns.indexOf(track) < 0 && free.indexOf(track) < 0) free.unshift(track);
+        }
 
         // Whether `game` is heard through an output device on `track` as well. A game may route its devices its own way, so
         // the answer is its profile's, whichever scope is on screen.
@@ -297,6 +304,7 @@
             games: rows.filter(function (row) { return row.kind === 'application'; }),
             columns: columns,
             next: next,
+            free: free,
             tracks: tracks
         };
     }

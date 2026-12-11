@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 aufkrawall
 
-// The track buttons of an audio source: one per track any source uses, pressed where this one is recorded, and one more
-// that starts a new track. System audio, the microphone, every extra device and every game carry the same control, so
-// "put the game on its own track" is one press wherever it is done.
+// The track buttons of an audio source: one per track any source uses, pressed where this one is recorded, and one for
+// each unused track it can start: the next new one and the numbers left free below. System audio, the
+// microphone, every extra device and every game carry the same control, so "put the game on its own track" is one press
+// wherever it is done.
 //
 // A source records to at least one track: it is switched off with its switch, not by emptying its tracks, which the
 // loader would read as its default. So the last pressed button does not let go, and says why.
@@ -66,12 +67,14 @@
                 const focused = node.contains(document.activeElement)
                     ? document.activeElement.getAttribute('data-track') : null;
                 tracks = list.slice();
-                const shown = offered.columns.concat(tracks.filter(function (track) {
+                const used = offered.columns.concat(tracks.filter(function (track) {
                     return offered.columns.indexOf(track) < 0;
-                })).sort(function (left, right) { return left - right; });
+                }));
+                const unused = offered.free.filter(function (track) { return used.indexOf(track) < 0; });
                 dom.clear(node);
-                shown.forEach(function (track) { node.appendChild(button(track, false, disabled)); });
-                if (offered.next !== 0) node.appendChild(button(offered.next, true, disabled));
+                used.concat(unused).sort(function (left, right) { return left - right; }).forEach(function (track) {
+                    node.appendChild(button(track, unused.indexOf(track) >= 0, disabled));
+                });
                 if (focused === null) return;
                 const again = node.querySelector('[data-track="' + focused + '"]');
                 if (again) again.focus();

@@ -81,6 +81,7 @@ function main() {
     equal(labels(plain.games), ['Game', 'Other'], 'one line per game, whether or not it records anything');
     equal(plain.columns, [1, 2, 3, 12], 'the tracks in use');
     equal(plain.next, 13, 'the track a new one gets');
+    equal(plain.free, [4, 13], 'the lowest gap and the new one, not every number up to a device on track 12');
     equal(plain.rows[0].enabled, false, 'a superseded main output is not recorded');
     equal(plain.games[0].keys, { scope: 'Game', enabled: 'audio_enabled', track: 'audio_track', device: '' },
           'a game is edited through its own profile, from Global too');
@@ -117,6 +118,30 @@ function main() {
     const shared = drafted.tracks.filter(function (item) { return item.warning !== ''; });
     equal(shared.map(function (item) { return item.track; }), [3], 'a game beside system audio is warned about');
     equal(shared[0].warning.indexOf('Game would be heard twice'), 0, 'by name');
+
+    // Moving everything off track 1 leaves it on offer, so a game can be put there alone with system audio and the
+    // microphone mixed on track 2.
+    const freed = function (system, microphone, game) {
+        return model.build({
+            routes: [
+                { kind: 'system', state: 'recorded', section: 'SystemAudio', process: '', tracks: [1] },
+                { kind: 'microphone', state: 'recorded', section: 'Microphone', process: '', tracks: [2] },
+                { kind: 'application', state: 'recorded', section: 'Profile.Game', process: 'Game.exe', tracks: [3] }
+            ],
+            scope: 'global', profiles: PROFILES, drafted: ['SystemAudio.track', 'Microphone.track'],
+            read: reader({
+                global: { 'SystemAudio.track': draft(system), 'Microphone.track': draft(microphone) },
+                Game: { 'audio_track': draft(game) }
+            })
+        });
+    };
+    equal(freed('2', '2', '3').free, [1, 4], 'a track nobody uses any more is still offered');
+    equal(freed('2', '2', '2').free, [1, 3], 'with every source on one track too');
+    equal(freed('3', '3', '3').free, [1, 4], 'a gap below is always reachable');
+    equal(freed('1', '2', '3').free, [4], 'without a gap there is only the new track');
+    equal(freed('1', '2', '255').free, [3], 'and only the gap once the last number is taken');
+    equal(freed('2', '2', '1').tracks.map(function (item) { return [item.track, labels(item.sources), item.warning]; }),
+          [[1, ['Game'], ''], [2, ['System audio', 'Microphone'], '']], 'the game alone on track 1');
 
     // A game whose profile routes the devices its own way is judged by that, not by the global settings.
     const elsewhere = build('global', {

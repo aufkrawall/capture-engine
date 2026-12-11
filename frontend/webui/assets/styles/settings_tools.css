@@ -286,7 +286,7 @@
 }
 
 /* The Audio page's track buttons (js/track_picker.js): one per track any source uses, filled where this source is
-   recorded, and a dashed one that starts a new track. */
+   recorded, and a dashed one for each unused track it can start. */
 .tracks {
     display: flex;
     flex-wrap: wrap;

@@ -87,7 +87,7 @@ class SettingsPageSteps:
         self.assertEqual(texts(".settings__content .card__title")[:5] or texts(".card__title")[:5],
                          ["System audio", "Microphone", "Application audio", "What ends up on each track",
                           "More devices"])
-        # Every source offers the same tracks: the ones in use, and one more.
+        # Every source offers the same tracks: the ones in use, the gaps below them, and one more.
         self.assertEqual(texts(f"{microphone} .tracks__option"), ["Track 1", "Track 2", "+ Track 3"])
         self.assertEqual(texts(f"{game} .tracks__option"), ["Track 1", "Track 2", "+ Track 3"])
         self.assertEqual(texts(".audio-tracks__row .audio-tracks__source"), ["System audio", "Racing Game"])
@@ -112,6 +112,19 @@ class SettingsPageSteps:
         self.page.evaluate(track(microphone, 3) + ".click()")
         self.page.wait_for("ce.store.value('Microphone.track') === '2,3'", "the press became the draft")
         self.assertEqual(texts(f"{microphone} .tracks__option"), ["Track 1", "Track 2", "Track 3", "+ Track 4"])
+
+        # System audio moved off track 1 leaves track 1 to the others: the game alone there, the rest mixed on track 2.
+        system = "[data-key=\"SystemAudio.track\"]"
+        self.page.evaluate(track(system, 2) + ".click()")
+        self.page.evaluate(track(system, 1) + ".click()")
+        self.page.wait_for("ce.store.value('SystemAudio.track') === '2'", "system audio on track 2 alone")
+        for owner in (system, microphone, game):
+            self.assertEqual(texts(f"{owner} .tracks__option"), ["+ Track 1", "Track 2", "Track 3", "+ Track 4"])
+        self.page.evaluate(track(game, 1) + ".click()")
+        self.page.evaluate(track(game, 3) + ".click()")
+        self.assertEqual(self.page.evaluate("ce.store.at('Racing Game').value('audio_track')"), "1")
+        self.page.evaluate("ce.store.reset('SystemAudio.track'); "
+                           "ce.store.at('Racing Game').set('audio_track', '3')")
 
         self._press("Add output device")
         self.page.wait_for("document.querySelector('.audio-devices__title')?.textContent === 'Output device 1'",
