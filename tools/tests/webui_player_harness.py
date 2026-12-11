@@ -211,7 +211,9 @@ async function runWalk(fetchHandler, options) {
             Promise.resolve().then(function () { fns.forEach(function (fn) { fn(); }); });
         }
         remove(from, to) {
-            this.spans = this.spans.map(function (span) { return [span[0] < to ? Math.max(span[0], to) : span[0], span[1]]; });
+            this.spans = this.spans.map(function (span) {
+                return [span[0] < to ? Math.max(span[0], to) : span[0], span[1]];
+            });
             const fns = (this.listeners.updateend || []).slice();
             Promise.resolve().then(function () { fns.forEach(function (fn) { fn(); }); });
         }
@@ -314,7 +316,7 @@ async function runAsyncChecks() {
     refused.instance.destroy();
 
     // A heavy recording: the pieces are cut by what they weigh, from the file's average before the first one is in. The
-    // browser has room for 12 s here; the piece it has no room for is kept, and the walk goes on as the playhead moves -
+    // browser has room for 12 s here; the piece it has no room for is kept, and the walk goes on as the playhead moves,
     // without a failure and without asking for that piece twice.
     const heavy = await runWalk(function (req) {
         return req.index === 0 ? okInit() : okPiece(req.start, req.end);

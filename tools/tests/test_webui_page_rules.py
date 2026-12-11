@@ -65,7 +65,8 @@ const ce = load({
     ce.store.restore('Overlay.enabled');
     ce.store.restore('Overlay.size');
     answer({
-        before: before, edited: edited, enabled: ce.store.value('Overlay.enabled'), size: ce.store.value('Overlay.size'),
+        before: before, edited: edited,
+        enabled: ce.store.value('Overlay.enabled'), size: ce.store.value('Overlay.size'),
         after: ce.store.canReset('Overlay.size'), changes: ce.store.dirtyCount()
     });
 }());
@@ -155,7 +156,8 @@ class PageRulesTest(unittest.TestCase):
         self.assertTrue(seen["shipped"], "a new settings file warns, and the switch has to show that")
         self.assertEqual(seen["off"], [{"state": ["true", "0"], "on": False}, {"state": ["true", "3"], "on": False}])
         self.assertEqual(seen["on"], [{"state": ["true", "1"], "on": True}, {"state": ["true", "2"], "on": True}])
-        self.assertEqual(seen["closed"], {"state": ["true", "2"], "on": True}, "a closed window comes back as a warning")
+        self.assertEqual(seen["closed"], {"state": ["true", "2"], "on": True},
+                         "a closed window comes back as a warning")
         self.assertFalse(seen["hidden"], "a window that is off warns of nothing")
 
     def test_a_run_shows_what_its_report_holds(self) -> None:
