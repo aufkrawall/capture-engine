@@ -1,5 +1,13 @@
 # llm-wiki Log
 
+### 2026-12-11 - Library playback jumped at every piece; a benchmark started itself
+
+- Sound that led a piece's picture by the pre-roll made Chromium delete the previous piece's last 26 pictures
+  (`webui-agent.md`). The rows that pinned the lead were wrong about what a seek needs, and are turned around.
+- The player never named the length on its `MediaSource`; a stale press counter started a benchmark in the next game;
+  an untimed first frame flattened its chart (`webui-library.md`, `webui.md`).
+- Pending: the installed build in the person's own browser window, native HDR output, the benchmark hotkey in a game.
+
 ### 2026-12-11 - Web UI: a 23-point round, and real 10-bit AV1 captures in the browser
 
 - Current state: `webui.md` ("The 23-point round"), `webui-library.md` (player), `webui-agent.md` (bodies, segment size),

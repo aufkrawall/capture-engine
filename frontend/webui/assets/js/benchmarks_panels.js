@@ -183,19 +183,36 @@
         const box = single ? SINGLE_CHART_BOX : CHART_BOX;
         const series = runs.map(function (run) { return report.metricSeries(run.report, metric, mode); });
         let maxTime = 0;
-        let top = 0;
         series.forEach(function (one) {
             const last = one.times.length > 0 ? one.times[one.times.length - 1] : 0;
             if (typeof last === 'number' && last > maxTime) maxTime = last;
-            one.values.forEach(function (value) {
-                if (value !== null && value > top) top = value;
-            });
         });
-        top = metric.unit === '%' ? 100 : niceTop(top);
+        const reach = report.chartReach(series, metric);
+        const topFor = function (value) { return metric.unit === '%' ? 100 : niceTop(value); };
+        let top = topFor(reach.typical);
         maxTime = maxTime > 0 ? maxTime : 1;
         let hoverSeconds = null;
 
         const readout = dom.el('div', { class: 'benchmarks__readout' });
+        // Only a chart that leaves something out offers the choice.
+        const rangeWords = dom.el('span');
+        const rangeButton = dom.el('button', { class: 'benchmarks__mode', attrs: { type: 'button' } });
+        const range = dom.el('div', { class: 'benchmarks__readout benchmarks__range' }, [rangeWords, rangeButton]);
+        let whole = false;
+        function describeRange() {
+            const highest = numberText(reach.highest, metric.digits) + ' ' + metric.unit;
+            dom.set(rangeWords, whole ? 'Showing everything, up to ' + highest + '.'
+                : 'Peaks reach ' + highest + ' and are cut off at the top so the rest stays readable.');
+            dom.set(rangeButton, whole ? 'Show the usual range' : 'Show full peaks');
+        }
+        rangeButton.addEventListener('click', function () {
+            whole = !whole;
+            top = topFor(whole ? reach.highest : reach.typical);
+            describeRange();
+            draw();
+        });
+        describeRange();
+        dom.show(range, reach.highest > top);
         const canvases = [];
 
         function drawOne(entry, index) {
@@ -368,7 +385,7 @@
                 ])
             ]));
         });
-        return { root: dom.el('div', { class: 'benchmarks__chart-host' }, [list, readout]), draw: draw };
+        return { root: dom.el('div', { class: 'benchmarks__chart-host' }, [list, range, readout]), draw: draw };
     }
 
     ce.benchmarksPanels = {

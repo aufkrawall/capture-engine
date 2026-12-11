@@ -124,6 +124,27 @@ answer({
 });
 """
 
+# A run recorded from a game's first frame: that frame has no time (older reports wrote it as 0 ms and a million frames
+# per second, and 0 as the maximum), and the loading that follows holds one long stall.
+UNTIMED = r"""
+const ce = load({}, ['benchmarks_report.js']);
+const rules = ce.benchmarksReport;
+const ms = [0, 500].concat(new Array(20).fill(10));
+const run = { data: { times: ms.map(function (value, at) { return at; }), presMs: ms,
+    presFps: ms.map(function (value) { return value === 0 ? 999999.9 : 1000 / value; }),
+    stats: { pres: { avg: 30, max: 0, min: 2 } } } };
+const metric = function (key) { return rules.metrics.filter(function (item) { return item.key === key; })[0]; };
+const reach = function (key) { return rules.chartReach([rules.metricSeries(run, metric(key), 'pres')], metric(key)); };
+answer({
+    first: [rules.seriesFor(run, 'pres').ms[0], rules.seriesFor(run, 'pres').fps[0]],
+    max: rules.statsFor(run, 'pres').max,
+    ms: reach('ms'),
+    fps: reach('fps'),
+    sensor: rules.chartReach([{ values: [1, 1, 90] }], metric('gpuPower')),
+    empty: rules.chartReach([{ values: [null] }], metric('ms'))
+});
+"""
+
 
 class PageRulesTest(unittest.TestCase):
     def run_rules(self, body: str) -> dict:
@@ -141,6 +162,15 @@ class PageRulesTest(unittest.TestCase):
         self.assertEqual(seen["enabled"].lower(), "true", "back to what a new settings file holds")
         self.assertEqual(seen["size"], "3", "a key the template does not differ on goes back to the schema's default")
         self.assertFalse(seen["after"], "nothing is left to reset")
+
+    def test_one_untimed_frame_and_one_stall_leave_a_readable_chart(self) -> None:
+        seen = self.run_rules(UNTIMED)
+        self.assertEqual(seen["first"], [None, None], "an untimed frame is a gap")
+        self.assertEqual(seen["max"], 100, "the fastest frame that was timed")
+        self.assertEqual(seen["ms"], {"typical": 40, "highest": 500})
+        self.assertEqual(seen["fps"], {"typical": 100, "highest": 100})
+        self.assertEqual(seen["sensor"], {"typical": 90, "highest": 90}, "a sensor is always shown whole")
+        self.assertEqual(seen["empty"], {"typical": 0, "highest": 0})
 
     def test_the_room_for_video_does_not_jump(self) -> None:
         seen = self.run_rules(ESTIMATE)

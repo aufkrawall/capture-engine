@@ -292,6 +292,11 @@ bool SegmentAudio::Feed(const AVPacket& packet, SegmentAudioFailure& failure) {
     if (copied_stream_ >= 0) {
         if (packet.stream_index != copied_stream_)
             return true;
+        const AVStream* source = input_->streams[copied_stream_];
+        // The pre-roll in front of the piece's picture is the previous piece's sound (SetStart).
+        if (start_position_ != INT64_MIN && packet.pts != AV_NOPTS_VALUE &&
+            av_rescale_q(packet.pts, source->time_base, AVRational{1, kSegmentAudioSampleRate}) < start_position_)
+            return true;
         // The copy keeps the source's own payload: the packet is referenced rather than cloned, and the muxer takes the
         // reference when the write succeeds.
         Packet copy(av_packet_alloc());
@@ -299,7 +304,6 @@ bool SegmentAudio::Feed(const AVPacket& packet, SegmentAudioFailure& failure) {
             failure.outcome = SegmentAudioOutcome::Encoder;
             return false;
         }
-        const AVStream* source = input_->streams[copied_stream_];
         av_packet_rescale_ts(copy.get(), source->time_base, output_->streams[output_index_]->time_base);
         copy->stream_index = output_index_;
         const int written = av_interleaved_write_frame(output_, copy.get());
@@ -616,7 +620,7 @@ bool SegmentAudio::Write(const SampleRun& run, SegmentAudioFailure& failure) {
         // The encoder starts on the frame grid - the multiples of its frame size from the file's zero - so two pieces
         // that cover the same time encode the same frames and the player's SourceBuffer replaces one with the other
         // exactly. A piece whose picture start is known starts at the grid sample at or before the earlier of that
-        // start and this run, padding silence up to the run, and keeps from the frame before the one holding the
+        // start and this run, padding silence up to the run, and keeps from the first frame that begins at or after the
         // picture's start: the pre-roll in front of it is what the encoder primed on. A piece without one starts at the
         // first grid sample this run reaches and keeps from the frame after it. A jump no capture makes (past a whole
         // window) drops the half frame in the buffer and re-anchors on the next grid sample rather than writing seconds
@@ -631,7 +635,7 @@ bool SegmentAudio::Write(const SampleRun& run, SegmentAudioFailure& failure) {
         int64_t grid = ceil_grid(run.position);
         if (!encoder_.started && start_position_ != INT64_MIN) {
             grid = floor_grid(std::min(run.position, start_position_));
-            keep_from_ = std::max(grid, floor_grid(start_position_) - size);
+            keep_from_ = ceil_grid(start_position_);
         } else if (!encoder_.started) {
             keep_from_ = grid + size;
         }

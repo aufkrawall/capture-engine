@@ -277,6 +277,14 @@ doubles: the native path when the container is playable, the fragmented path whe
 neither is, halving only on `422 segment_too_large` with `pieceMs` restored on seek restart, and immediate failure on
 `422 segment_refused` / `502`.
 
+The player names the recording's length on the `MediaSource` (`source.duration`) as soon as the buffer is open: a piece
+says nothing about what follows it, and without it the seek bar ends where the buffer does. A seek that restarts the walk
+also forgets the last piece's weight, because a light place's 10 s pieces are refused as too large at a heavy one.
+
+HDR (checked 2026-12-11 with a synthetic AV1 PQ/BT.2020 clip in Brave, Windows HDR off): the piece keeps the color
+description and the browser tone-maps it (100/203/1000 nits became 134/187/248 of 255). Native output on an HDR desktop
+is untested.
+
 `CE_WEBUI_FIXTURE_REPLAY=<path>` makes the fixture's replay a real recording of this PC, read where it lies, for a look at
 what a browser does with it.
 

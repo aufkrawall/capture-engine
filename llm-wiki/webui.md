@@ -304,6 +304,12 @@ Tokens, cookies, CSRF values and full links with a token never reach a log line.
 - **A second double click starts a second runtime.** The wake is a posted message; `[WebUI] the running instance
   did not answer the wake` means the message was filtered (UIPI on an elevated tray) or the window class was not
   found.
+- **A benchmark began without a press, or a chart is flat.** Fixed 2026-12-11. The hotkey's counter
+  (`SharedMemoryLayout::benchmark.toggleSeq`) outlives a game, and a new process took the value it found for a press
+  (`BenchmarkTogglePresses` now starts counting there; compare `[Benchmark] Recording started` in `hook_debug.log` with
+  `Benchmark toggle signaled` in `inject.log`). A game's first frame has no time and was written as 0.001 ms; it is a
+  `null` now, and `benchmarks_report.js` reads the old 0.00 ms the same way. `chartReach` caps a frame chart at four
+  medians unless the person asks for the full peaks.
 - **The Benchmarks page lists nothing.** Read the sentence above the table: "No benchmark reports yet" is a folder
   with no `.html` file in it (the reports are the ones the benchmark hotkey wrote, in the folder `[Benchmarks]
   output_dir` names or next to the executable); a folder that does not exist yet shows the same empty state and says the

@@ -220,18 +220,40 @@
         STAT_KEYS.forEach(function (key) {
             values[key] = isObject(stats) ? finiteOrNull(stats[key]) : null;
         });
+        // A report whose run held an untimed frame (seriesFor) names 0 as its maximum: the frames that were timed know it.
+        if (values.max === 0) {
+            const measured = summaryOf(seriesFor(report, mode).fps);
+            values.max = measured === null ? null : measured.max;
+        }
         return values;
     }
 
     // The series one mode plots: the time axis and its frame rate and frame time. A value the report did not measure is
-    // null, and the chart skips it rather than drawing it as zero.
+    // null, and the chart skips it rather than drawing it as zero. A frame nobody could time - a game's first one - was
+    // written as 0.00 ms and a million frames per second by reports up to 0.1.7675; it is a null here like today's.
     function seriesFor(report, mode) {
         const data = report && isObject(report.data) ? report.data : {};
+        const ms = numbersOf(mode === 'disp' ? data.dispMs : data.presMs);
+        const timed = function (value, at) { return ms[at] === 0 ? null : value; };
         return {
             times: numbersOf(data.times),
-            fps: numbersOf(mode === 'disp' ? data.dispFps : data.presFps),
-            ms: numbersOf(mode === 'disp' ? data.dispMs : data.presMs)
+            fps: numbersOf(mode === 'disp' ? data.dispFps : data.presFps).map(timed),
+            ms: ms.map(timed)
         };
+    }
+
+    // The highest value a chart of these series has to reach, and the highest they hold. One loading stall of half a
+    // second would press every other frame of a run flat onto the axis, so a chart of frames reaches four times the
+    // median, and what lies above runs along its top.
+    const CHART_MEDIANS = 4;
+    function chartReach(series, metric) {
+        const values = [].concat.apply([], series.map(function (one) { return one.values; })).filter(function (value) {
+            return value !== null;
+        }).sort(function (a, b) { return a - b; });
+        if (values.length === 0) return { typical: 0, highest: 0 };
+        const highest = values[values.length - 1];
+        const limit = values[Math.floor(values.length / 2)] * CHART_MEDIANS;
+        return { typical: metric.frame === true && limit > 0 ? Math.min(highest, limit) : highest, highest: highest };
     }
 
     // The moment the report was recorded, from its own file name: "2026-12-01 10:00:00", or "" for a name that carries
@@ -383,6 +405,7 @@
         metaFields: metaFields,
         metrics: METRICS,
         metricSeries: metricSeries,
+        chartReach: chartReach,
         summaryOf: summaryOf,
         lengthOf: lengthOf,
         deltaOf: deltaOf,

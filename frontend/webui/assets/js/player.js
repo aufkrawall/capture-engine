@@ -519,6 +519,9 @@
             if (!supported) throw new Error('This browser cannot decode the codecs this recording holds.');
             if (stopped || !source || source.readyState !== 'open') return false;
             buffer = source.addSourceBuffer(type);
+            // The pieces say nothing about what follows them, so the recording's length is this player's to name: without
+            // it the element knows only what is buffered, and its seek bar ends there.
+            source.duration = duration / 1000;
             await append(init);
             return true;
         }
@@ -653,6 +656,8 @@
             walk += 1;
             nextMs = plan.nextMs;
             ceilingMs = PIECE_MS;
+            // What the last piece weighed says nothing about the place the seek went to.
+            weight = 0;
             held = null;
             pump();
         });

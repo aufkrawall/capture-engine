@@ -123,6 +123,9 @@ Changes since [v0.1.7162](https://github.com/aufkrawall/capture-engine/releases/
 ### Fixed
 
 - **A game no longer starts a benchmark by itself:** after a benchmark in one game, the next game you started began one with its first frame - its loading screen - and your hotkey then stopped that run instead of starting yours. Only presses made while the game runs count now.
+- **Benchmark charts stay readable:** one frame without a measured time was written as a million frames per second, which flattened the chart and left the maximum at 0. Such a frame is a gap now, also in reports you already have. When a few long stalls would squeeze the rest of the line, the chart is cut off above them and offers "Show full peaks".
+- **Library: smooth playback of recordings played in pieces:** the picture jumped by about a fifth of a second at almost every piece, every two to three seconds, because each piece's sound began before its picture and made the browser throw the pictures in between away.
+- **Library: the seek bar covers the whole recording:** you could only jump within the part that was already loaded.
 - **Library: 4K recordings with a high bitrate play:** pieces of a video are cut by their size and wait until the browser has room, so a 4K recording at 120 fps in 10-bit AV1 plays and seeks in the page. A video the browser cannot play shows its picture, the reason and a button for your own player instead of an empty one.
 - **Settings: reset only where something changed:** most settings offered a reset although they were at their default.
 - **Home: the time left for video no longer jumps:** it follows the average of the recording instead of its last second.

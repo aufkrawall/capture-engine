@@ -410,15 +410,18 @@ first run that arrived moves the window back to it while nothing has been emitte
 track's first sound, `MixIn` refuses the piece (`SegmentAudioOutcome::Mix`) instead of silently dropping that track's
 head. The window is allocated once per piece and stays open.
 
-Encoded pieces fit together on one grid and sound from their first picture (2026-12-08): the segmenter finds the piece's
+Encoded pieces fit together on one grid and sound from their first picture (2026-12-11): the segmenter finds the piece's
 first keyframe (`FirstKeyframeStamp`), re-seeks `kSegmentAudioPrerollMs` (200 ms) earlier so the encoder warms up on
 real audio, anchors on the 1024-sample grid at or before `min(first run, picture start)` (`SegmentAudio::SetStart`), and
-keeps packets from `max(anchor, floor(start) - 1024)` - the frame immediately before the picture's start, never the
-encoder's priming packet - so the first piece and every seek target sound from their first frame without a 21-42 ms
-audio gap. The sound runs `kSegmentAudioOverlapMs` (100 ms) past the slice's end, the resamplers' delay and the
+keeps packets from `ceil(start)` - the first frame that does not begin before the picture. A copied track drops its
+packets before the picture the same way. **No sound may lead a piece's picture:** Chromium begins a coded frame group at
+the earliest packet of any track and removes what every track holds from there to its own first frame, so 200 ms of
+leading sound took 26 pictures of a 120 fps recording off the previous piece's end at every boundary (measured with
+`requestVideoFrameCallback` on a real 4K capture; none after the fix). The frame or less of sound missing at a seek
+target is inside the gap a browser plays across. The sound runs `kSegmentAudioOverlapMs` (100 ms) past the slice's end, the resamplers' delay and the
 encoder's tail flushed and trimmed there, so neighbouring pieces overlap frame for frame on the shared grid. A gap
-inside a track is padded with silence; only a jump past a whole window re-anchors the encoder. Copied tracks carry the
-pre-roll and overlap the same way.
+inside a track is padded with silence; only a jump past a whole window re-anchors the encoder. Copied tracks overlap the
+same way.
 A count, an index or a range this body cannot honour is refused with the number in the sentence (1..32 segments, index
 0..count, a range that ends after it starts, at most 600000 milliseconds per slice). The path is admitted exactly as
 the file operations and the probe admit theirs (`agent_paths.h`), so no path rule is duplicated here and a folder, a

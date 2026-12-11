@@ -229,6 +229,7 @@ async function runWalk(fetchHandler, options) {
         addEventListener(name, fn) { (this.listeners[name] = this.listeners[name] || []).push(fn); }
         addSourceBuffer() {
             activeBuffer = new FakeSourceBuffer();
+            states.source = this;
             return activeBuffer;
         }
         endOfStream() { this.readyState = 'ended'; }
@@ -292,7 +293,8 @@ async function runAsyncChecks() {
     const firstMedia = split.calls.filter(function (c) { return c.index === 1; });
     equal(firstMedia[0], { start: 0, end: 10000, index: 1 }, 'first attempt asks for 10 s');
     equal(firstMedia[1], { start: 0, end: 5000, index: 1 }, 'segment_too_large halves to 5 s and retries');
-    equal(split.states, [], 'successful split leaves no error state');
+    equal(split.states.length, 0, 'successful split leaves no error state');
+    equal(split.states.source.duration, 120, 'the element knows the whole length, so its seek bar reaches the end');
 
     // Seek into an unbuffered hole at 80 s: pieceMs must be restored to 10000 ms on walk restart.
     const beforeSeek = split.calls.length;

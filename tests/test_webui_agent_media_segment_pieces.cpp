@@ -22,7 +22,6 @@
 // keyframes, one per half second, so a slice boundary always has a keyframe to start from, which the other file's four-
 // packet fixture does not have.
 #include "frontend/agent/agent_media_segment.h"
-#include "frontend/agent/agent_segment_audio.h"
 
 #include <gtest/gtest.h>
 
@@ -48,7 +47,6 @@ namespace {
 using ce::frontend::agent::AgentFrame;
 using ce::frontend::agent::AgentMediaSegment;
 using ce::frontend::agent::AgentMediaSegmentOptions;
-using ce::frontend::agent::kSegmentAudioPrerollMs;
 using ce::frontend::agent::AgentOp;
 using ce::frontend::agent::AgentPathRefusal;
 using ce::frontend::agent::AgentStatus;
@@ -490,11 +488,9 @@ TEST_F(AgentMediaSegmentPiecesTest, ALaterSliceKeepsTheRecordingsOwnTimes) {
     FirstTimes times;
     ASSERT_TRUE(ReadFirstTimes(init, third, base_ / "third.mp4", times));
     EXPECT_NEAR(times.video_ms, 2000.0, 1.0) << "the piece for [2 s, 3 s) begins at its keyframe at 2 s, not at 0";
-    // A copied track carries the pre-roll as it stands - the same packets the previous piece holds - so a decoder that
-    // starts on this piece after a seek has settled by the time its picture begins.
-    EXPECT_LE(times.audio_ms, times.video_ms) << "its sound begins no later than its picture";
-    EXPECT_GE(times.audio_ms, times.video_ms - kSegmentAudioPrerollMs - 1000.0 * kAacFrame / kRate)
-        << "and no earlier than the pre-roll";
+    // Sound that leads would have the player remove the previous piece's pictures from there on.
+    EXPECT_GE(times.audio_ms, times.video_ms) << "its sound begins no earlier than its picture";
+    EXPECT_LT(times.audio_ms, times.video_ms + 1000.0 * kAacFrame / kRate) << "and within one frame of it";
 }
 
 TEST_F(AgentMediaSegmentPiecesTest, TwoNeighbouringSlicesDoNotOverlap) {
