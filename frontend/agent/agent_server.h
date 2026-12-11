@@ -49,9 +49,8 @@ public:
     virtual bool Write(std::string_view bytes, std::string& error) = 0;
 };
 
-// The op table a session serves. A missing or empty handler means "not implemented in this build", which is what
-// thumbnail, probe_media and media_segment still answer this build; installing a handler is the only way
-// to change that, so an op can never appear implemented by accident.
+// The op table a session serves. A missing or empty handler means "not implemented in this build"; installing a handler
+// is the only way to change that, so an op can never appear implemented by accident. agent_bodies.h installs them all.
 class AgentService {
 public:
     using Handler = std::function<AgentFrame(const AgentFrame&)>;

@@ -119,7 +119,7 @@ constexpr int64_t kMaxSegmentCount = 32;
 constexpr int64_t kMaxSegmentSpanMs = 10 * 60 * 1000;
 // The largest segment body this route reads from the agent's file. The agent refuses a segment longer than this, so a
 // file past it is a disagreement between the two builds rather than a request a page can make.
-constexpr uint64_t kMaxSegmentBytes = 32ull * 1024ull * 1024ull;
+constexpr uint64_t kMaxSegmentBytes = 128ull * 1024ull * 1024ull;
 
 // The stable error codes, one per answer in the contract above.
 constexpr std::string_view kInvalidPathCode = "invalid_path";

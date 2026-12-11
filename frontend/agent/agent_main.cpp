@@ -27,51 +27,30 @@
 #include <utility>
 #include <vector>
 
-#include "frontend/agent/agent_discovery_ops.h"
-#include "frontend/agent/agent_file_ops.h"
-#include "frontend/agent/agent_launch.h"
-#include "frontend/agent/agent_media_segment.h"
+#include "frontend/agent/agent_bodies.h"
+#include "frontend/agent/agent_paths.h"
 #include "frontend/agent/agent_protocol.h"
 #include "frontend/agent/agent_server.h"
-#include "frontend/agent/agent_thumbnail.h"
-#include "frontend/agent/agent_windows.h"
 #include "frontend/app/desktop_user_open.h"
 #include "frontend/webui/webui_auth.h"
 
 namespace {
 
+using ce::frontend::agent::AgentBodies;
+using ce::frontend::agent::AgentBodiesOptions;
 using ce::frontend::agent::AgentChannel;
-using ce::frontend::agent::AgentDiscoveryOps;
-using ce::frontend::agent::AgentDiscoveryOpsOptions;
 using ce::frontend::agent::AgentExitCode;
-using ce::frontend::agent::AgentFileOps;
-using ce::frontend::agent::AgentFileOpsDefaults;
-using ce::frontend::agent::AgentFileOpsOptions;
-using ce::frontend::agent::AgentLaunch;
-using ce::frontend::agent::AgentLaunchDefaults;
-using ce::frontend::agent::AgentLaunchOptions;
-using ce::frontend::agent::AgentMediaSegment;
-using ce::frontend::agent::AgentMediaSegmentOptions;
-using ce::frontend::agent::AgentOp;
 using ce::frontend::agent::AgentPathRefusalName;
 using ce::frontend::agent::AgentRootArgument;
 using ce::frontend::agent::AgentRoots;
 using ce::frontend::agent::AgentSession;
-using ce::frontend::agent::AgentThumbnail;
-using ce::frontend::agent::AgentThumbnailDefaults;
-using ce::frontend::agent::AgentThumbnailOptions;
 using ce::frontend::agent::AgentSessionEnd;
 using ce::frontend::agent::AgentSessionEndName;
 using ce::frontend::agent::AgentSessionOptions;
 using ce::frontend::agent::AgentWait;
 using ce::frontend::agent::AddAgentRoots;
-using ce::frontend::agent::DiscoveryBudget;
-using ce::frontend::agent::DiscoveryCache;
-using ce::frontend::agent::DiscoveryLimiter;
-using ce::frontend::agent::DiscoveryScanOptions;
 using ce::frontend::agent::MakeParentExitProbe;
 using ce::frontend::agent::ParentExitProbe;
-using ce::frontend::agent::Win32DiscoveryAccess;
 
 constexpr int64_t kWriteTimeoutMs = 5000;
 constexpr size_t kReadChunkBytes = 16 * 1024;
@@ -368,73 +347,15 @@ int RunWebUiAgent() {
     if (roots.empty())
         DebuggerLog(1, "no --root was admitted: every path the page asks for will be refused");
 
-    // The media segmenter (plan slice 2 item 2) re-muxes a time range into the fragmented MP4 the Library page's
-    // player appends. It admits the same folders the file operations do, copied into its own options before the move
-    // below, and writes its segments into the product's own cache under %LOCALAPPDATA%, never into a recording's folder.
-    // Declared before the service for the same reason every body is: its handler captures it.
-    AgentMediaSegmentOptions media_segment_options;
-    media_segment_options.roots = roots;  // a copy: the file operations take their own by value, next
-    media_segment_options.log = DebuggerLog;
-    AgentMediaSegment media_segment(std::move(media_segment_options));
-
-    // The file operations own the handles they lease to the tray and the service holds six bodies that capture this
-    // object, so they are declared before the service: the service is then destroyed first and no handler can outlive
-    // the body it calls.
-    // The roots are copied rather than moved: the thumbnail body reads the same folders, and both objects have to keep
-    // the admission they were given for the whole session.
-    AgentFileOpsOptions file_ops_options = AgentFileOpsDefaults(roots);
-    file_ops_options.log = DebuggerLog;
-    AgentFileOps file_ops(std::move(file_ops_options));
-
-    // The discovery bodies keep the scan's cache and the limiter their single-folder walk spends from, and both are
-    // declared before the service for the same reason the file operations are: the handlers capture this object, so
-    // everything they reach has to outlive the service they are installed into.
-    //
-    // The access is the Win32 one, unconfined by --root: this process is the desktop user, so a game folder it lists is
-    // that person's own read, and find_game_executable exists to describe a folder the picker just returned - which is
-    // the one answer the roots deliberately do not cover. What bounds it instead is the walk itself: three levels, no
-    // reparse point followed, and the budget below. The parent-exit probe is the same checked point a session uses, so
-    // a scan and a walk stop when the tray that started this process ends.
-    Win32DiscoveryAccess discovery_access;
-    DiscoveryScanOptions discovery_options;
-    discovery_options.stop_requested = parent_exited;
-    discovery_options.log = DebuggerLog;
-    DiscoveryCache discovery_cache(discovery_access, std::move(discovery_options));
-    DiscoveryLimiter discovery_limiter(DiscoveryBudget{}, parent_exited, {});
-    AgentDiscoveryOpsOptions discovery_ops_options;
-    discovery_ops_options.log = DebuggerLog;
-    AgentDiscoveryOps discovery_ops(discovery_access, discovery_cache, discovery_limiter,
-                                    std::move(discovery_ops_options));
-
-
-    // The launch body starts a program as this process's own user, which is the desktop user because this process
-    // refused to run with any other token. It owns no state beyond the log gate, and it is declared here for the same
-    // reason the file operations are.
-    AgentLaunchOptions launch_options = AgentLaunchDefaults();
-    launch_options.log = DebuggerLog;
-    AgentLaunch launch(std::move(launch_options));
-
-    // The thumbnail body owns the picture cache under this account's own %LOCALAPPDATA%, keyed by each file's identity
-    // and capped at 256 MiB (agent_thumbnail_cache.h). It is declared here, beside the other bodies and before the
-    // service, for the same reason: the handler captures it.
-    AgentThumbnailOptions thumbnail_options = AgentThumbnailDefaults(roots);
-    thumbnail_options.log = DebuggerLog;
-    AgentThumbnail thumbnails(std::move(thumbnail_options));
-
-    // The running-window list (agent_windows.h): the desktop as this user sees it, never a path from the wire. The tray
-    // that started this process is left out of it along with this process itself.
-    ce::frontend::agent::AgentWindowOpsOptions window_options =
-        ce::frontend::agent::AgentWindowDefaults(arguments.parent);
-    window_options.log = DebuggerLog;
-    ce::frontend::agent::AgentWindowOps windows(std::move(window_options));
-
+    // Declared before the service: the service is then destroyed first and no handler can outlive the body it calls.
+    AgentBodiesOptions bodies_options;
+    bodies_options.roots = roots;
+    bodies_options.parent = arguments.parent;
+    bodies_options.parent_exited = parent_exited;
+    bodies_options.log = DebuggerLog;
+    AgentBodies bodies(bodies_options);
     ce::frontend::agent::AgentService service;
-    file_ops.Install(service);
-    thumbnails.Install(service);
-    discovery_ops.Install(service);
-    launch.Install(service);
-    media_segment.Install(service);
-    windows.Install(service);
+    bodies.Install(service);
 
     AgentSessionOptions options;
     options.nonce_hex = arguments.nonce;

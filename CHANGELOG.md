@@ -116,6 +116,7 @@ Changes since [v0.1.7162](https://github.com/aufkrawall/capture-engine/releases/
 
 ### Fixed
 
+- **Library: videos load, and show their facts:** every recording answered "Reading media information as the desktop user is not implemented in this build", and one the browser cannot open directly, such as a Matroska file, stayed on loading for ever. The part that reads a video's length and tracks was never switched on in the shipped program.
 - **Overlay: colored names are back:** since the new layouts, the names of the graphics card, processor, memory and video memory were as white as their values. Each has its own color again, so you find a reading at a glance; your own colors still win.
 - **Library and Benchmarks: the default folders work:** folders written with `%VIDEOS%`, `%DOCUMENTS%` or another Windows folder name, as a new settings file has them, were looked up by that literal text, so the Library, the Benchmarks page and the folder window of a default installation found nothing. They now use the folder your files are really saved to.
 - **Games: no more claims about anti-cheat software:** the Games page said "No anti-cheat marker found" for games whose folder held no known file, which proves nothing. It now warns about injection for every game instead, and asks before it is turned on.

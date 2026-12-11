@@ -173,6 +173,22 @@ inline uint64_t SizeOf(const std::filesystem::path& path) {
     return error ? 0 : static_cast<uint64_t>(size);
 }
 
+// The replay the real probe and the real segmenter answer for. CE_WEBUI_FIXTURE_REPLAY=<path> names a recording of this
+// PC instead of the synthetic one, read where it lies: the way to see whether this browser plays what a real capture
+// holds (a 3840x2160 10-bit full-range AV1 file at 120 fps, say), without a codec the test binary would have to carry.
+inline std::filesystem::path ReplayPath() {
+    static const std::filesystem::path path = [] {
+        wchar_t named[1024] = {};
+        const DWORD length = GetEnvironmentVariableW(L"CE_WEBUI_FIXTURE_REPLAY", named, 1024);
+        return length > 0 && length < 1024 ? std::filesystem::path(named) : FixtureRoot() / "Replays" / kReplay;
+    }();
+    return path;
+}
+
+inline bool IsReplay(const std::string& path) {
+    return EndsWithName(path, Utf8(ReplayPath().filename()).c_str());
+}
+
 // Writes the fixture's media, scripts every op the Library page asks for, and answers the two folders it needs back.
 // `benchmark_folder` is the Benchmarks fixture's own folder: its listing is answered here so the two pages share one
 // agent without either losing its answers.
@@ -192,10 +208,10 @@ inline Folders PrepareFixture(FakeAgent& agent, const std::string& benchmark_fol
 
     Folders folders;
     folders.videos = Utf8(root / "Videos");
-    folders.replays = Utf8(root / "Replays");
+    folders.replays = Utf8(ReplayPath().parent_path());
     folders.pictures = Utf8(root / "Pictures");
     const uint64_t recording_size = SizeOf(root / "Videos" / kRecording);
-    const uint64_t replay_size = SizeOf(root / "Replays" / kReplay);
+    const uint64_t replay_size = SizeOf(ReplayPath());
     const uint64_t picture_size = SizeOf(root / "Pictures" / kScreenshot);
 
     agent.Answer(AgentOp::ListFolder, [folders, benchmark_folder, recording_size, replay_size,
@@ -209,7 +225,7 @@ inline Folders PrepareFixture(FakeAgent& agent, const std::string& benchmark_fol
             reply.strings = {folder, Record(kRecording, recording_size)};
         } else if (folder == folders.replays) {
             reply.fields = {0, 1, 0};
-            reply.strings = {folder, Record(kReplay, replay_size)};
+            reply.strings = {folder, Record(Utf8(ReplayPath().filename()), replay_size)};
         } else if (folder == folders.pictures) {
             reply.fields = {0, 2, 0};
             reply.strings = {folder, Record(kScreenshot, picture_size), Record(kScreenshotHdr, picture_size)};
@@ -264,11 +280,11 @@ inline Folders PrepareFixture(FakeAgent& agent, const std::string& benchmark_fol
     });
     ce::frontend::agent::AgentProbeMediaOptions probe_options;
     ce::frontend::agent::AgentPathRefusal probe_refusal = ce::frontend::agent::AgentPathRefusal::None;
-    (void)probe_options.roots.Add((root / "Replays").wstring(), probe_refusal);
+    (void)probe_options.roots.Add(ReplayPath().parent_path().wstring(), probe_refusal);
     auto real_probe = std::make_shared<ce::frontend::agent::AgentProbeMedia>(std::move(probe_options));
     agent.Answer(AgentOp::ProbeMedia, [real_probe](const AgentFrame& request) {
         const std::string path = request.strings.empty() ? std::string() : request.strings.front();
-        if (EndsWithName(path, kReplay))
+        if (IsReplay(path))
             return real_probe->ProbeMedia(request);
         AgentFrame reply;
         reply.status = AgentStatus::Ok;
@@ -299,7 +315,7 @@ inline void ScriptActions(FakeAgent& agent, const std::shared_ptr<Actions>& acti
     // the fallback path. Both record the audio selection requested.
     ce::frontend::agent::AgentMediaSegmentOptions segment_options;
     ce::frontend::agent::AgentPathRefusal segment_refusal = ce::frontend::agent::AgentPathRefusal::None;
-    (void)segment_options.roots.Add((FixtureRoot() / "Replays").wstring(), segment_refusal);
+    (void)segment_options.roots.Add(ReplayPath().parent_path().wstring(), segment_refusal);
     segment_options.cache_dir = SegmentCacheRoot().wstring();
     auto real_segment = std::make_shared<ce::frontend::agent::AgentMediaSegment>(std::move(segment_options));
     agent.Answer(AgentOp::MediaSegment, [actions, real_segment](const AgentFrame& request) {
@@ -308,7 +324,7 @@ inline void ScriptActions(FakeAgent& agent, const std::shared_ptr<Actions>& acti
             actions->segments.push_back(request.fields.size() > 4 ? std::to_string(request.fields[4]) : "-");
         }
         const std::string path = request.strings.empty() ? std::string() : request.strings.front();
-        if (EndsWithName(path, kReplay))
+        if (IsReplay(path))
             return real_segment->MediaSegment(request);
         return MakeAgentRefusal(HeaderOf(request), AgentStatus::NotImplementedInThisBuild,
                                 "Reading a media segment as the desktop user is not implemented in this build.");

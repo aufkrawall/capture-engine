@@ -11,7 +11,9 @@ documented here; `llm-wiki/webui.md` carries the server, the pages and their set
 Status: the process, the protocol, the pipe, the lifetime rules, the dispatcher, the seven file operations, the two
 discovery operations, the `launch` body, the `media_segment` body and the `thumbnail` body all exist, and the tray
 starts the process itself with the first page session (see "Lifetime" below). Every op the dispatcher advertises
-answers, `probe_media` included: its body is in `frontend/agent/agent_probe_media.cpp` and `agent_main.cpp` installs it.
+answers. `frontend/agent/agent_bodies.{h,cpp}` is the one place that creates and installs the bodies, and
+`tests/test_webui_agent_bodies.cpp` asks it for every op of the table: until 2026-12-11 `agent_main.cpp` installed them
+itself and had left `probe_media` out, so every recording answered "not implemented in this build".
 The launch route asks the seam (see "The launch operation" below), so an elevated launch now performs a real launch
 through an agent that exists by then; an ordinary tray never reaches the seam, because it launches through the
 runtime itself. That answer is reachable for every op: a
@@ -427,7 +429,8 @@ Refusals, each one sentence and a stable log reason: `shape` (fewer than four fi
 folder to write segments into), `open` (the demuxer could not read the container, with FFmpeg's code in the line and not
 in the sentence), `streams` (no video and no audio), `seek` (a container with no index to seek with - a Matroska whose
 trailer never landed, for instance), `mux`, `empty` (the recording ends before the range), `too_large` (a slice past
-`kMaxSegmentBytes` = 32 MiB, carrying `AgentRefusalCode::SegmentTooLarge` in field 0 so the route answers `422
+`kMaxSegmentBytes` = 128 MiB; a segment starts at the keyframe before its slice, so it is never shorter than one group
+of pictures, and the former 32 MiB refused a 160 Mbit/s recording whatever slice was asked, carrying `AgentRefusalCode::SegmentTooLarge` in field 0 so the route answers `422
 segment_too_large` and the player splits the range into more segments), `no_audio` (a track or a mix was
 named and the file holds no audio stream), `audio_track` (an ordinal past the last track, with the count in the
 sentence), `audio_encode` (this build cannot decode that track, or the encoder refused) and `audio_mix` (two tracks

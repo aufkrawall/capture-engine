@@ -77,8 +77,10 @@ namespace ce::frontend::agent {
 constexpr int64_t kMaxSegmentCount = 32;
 // The most media one slice may hold. A player that seeks asks for one slice at a time, and a slice is a request.
 constexpr int64_t kMaxSegmentSpanMs = 10 * 60 * 1000;
-// The largest segment this body writes. The route that streams it refuses a longer file, so the two bounds agree.
-constexpr uint64_t kMaxSegmentBytes = 32ull * 1024ull * 1024ull;
+// The largest segment this body writes. A segment starts at the keyframe before its slice, so it can never be shorter
+// than one group of pictures: two seconds of a 200 Mbit/s recording are 50 MB, and the 32 MiB this bound once was refused
+// such a file whatever slice the page asked for. The route that streams it refuses a longer file, so the two agree.
+constexpr uint64_t kMaxSegmentBytes = 128ull * 1024ull * 1024ull;
 // How long a segment file may stay in the cache before the next write sweeps it. The tray reads a segment immediately
 // after the reply, so an hour is two orders of magnitude of headroom over that read.
 constexpr int64_t kSegmentCacheLifetimeMs = 60 * 60 * 1000;
@@ -94,7 +96,7 @@ struct AgentMediaSegmentOptions {
     // The refusal gate's clock. Empty selects GetTickCount64; a test injects its own.
     std::function<int64_t()> now_ms;
     // Maximum bytes for one built media segment. 0 selects kMaxSegmentBytes; tests inject a smaller bound to exercise
-    // SegmentTooLarge without writing a 32 MiB recording.
+    // SegmentTooLarge without writing a recording that large.
     uint64_t max_segment_bytes = kMaxSegmentBytes;
 };
 

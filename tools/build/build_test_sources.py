@@ -77,6 +77,8 @@ FRONTEND_TEST_SOURCES = (
     # process's handle table, split out of agent_host.cpp to keep that unit under the size ceiling.
     "frontend/agent/agent_host_handles.cpp",
     "frontend/agent/agent_paths.cpp",
+    # The whole set of bodies as the agent process installs it: the test asks which op is left without a handler.
+    "frontend/agent/agent_bodies.cpp",
     # list_windows (Games page, "Running windows"): the enumeration is injected, so the ranking and the record format run
     # over doubles.
     "frontend/agent/agent_windows.cpp",

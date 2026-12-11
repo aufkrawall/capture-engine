@@ -481,7 +481,7 @@ TEST_F(WebUiMediaRoutesTest, ASegmentTheAgentRefusesIsItsOwnSentence) {
 TEST_F(WebUiMediaRoutesTest, AnOversizedSegmentRefusalCarriesSegmentTooLargeCode) {
     agent.segment_status = AgentStatus::Refused;
     agent.segment_refusal_code = ce::frontend::agent::AgentRefusalCode::SegmentTooLarge;
-    agent.segment_sentence = "One segment carries at most 33554432 bytes, so split the range into more segments.";
+    agent.segment_sentence = "One segment carries at most 134217728 bytes, so split the range into more segments.";
     const HttpResponse response =
         Exchange(Request("GET", kSegmentRoute, "path=D%3A%5Cclip.mp4&start=0&end=4000&index=1&count=1"));
 
