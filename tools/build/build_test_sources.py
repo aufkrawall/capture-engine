@@ -77,12 +77,12 @@ FRONTEND_TEST_SOURCES = (
     # process's handle table, split out of agent_host.cpp to keep that unit under the size ceiling.
     "frontend/agent/agent_host_handles.cpp",
     "frontend/agent/agent_paths.cpp",
-    # list_windows (Games page, "Running windows"): the enumeration and the folder listing are injected, so the ranking,
-    # the record format and the marker walk run over doubles.
+    # list_windows (Games page, "Running windows"): the enumeration is injected, so the ranking and the record format run
+    # over doubles.
     "frontend/agent/agent_windows.cpp",
     "frontend/agent/agent_discovery_ops.cpp",
     "frontend/agent/agent_file_ops.cpp",
-    "frontend/agent/agent_folder_dialog.cpp",
+    "frontend/agent/agent_pick_dialog.cpp",
     # The launch body: the process creation is injected, so unit_tests.exe links it and never starts a program.
     "frontend/agent/agent_launch.cpp",
     # The media segmenter (plan slice 2 item 2): a time range of one recording, re-muxed into the fragmented MP4 the
@@ -116,13 +116,12 @@ FRONTEND_TEST_SOURCES = (
     "frontend/agent/discovery_epic.cpp",
     "frontend/agent/discovery_xml.cpp",
     "frontend/agent/discovery_battlenet.cpp",
-    # The discovery scan: the budget, the access seam with its Win32 implementation, the marker table, the executable
+    # The discovery scan: the budget, the access seam with its Win32 implementation, the executable
     # ranking and the seven launcher readers (plan slice 1C, item 7). The scan itself reads only the injected access, so
     # unit_tests.exe links it over a synthetic machine with no real registry and no real game.
     "frontend/agent/discovery_access_win32.cpp",
     "frontend/agent/discovery_budget.cpp",
     "frontend/agent/discovery_exe.cpp",
-    "frontend/agent/discovery_markers.cpp",
     "frontend/agent/discovery_scan.cpp",
     "frontend/agent/discovery_sources.cpp",
     "frontend/agent/discovery_sources_registry.cpp",

@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <chrono>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -35,6 +36,7 @@ using ce::frontend::agent::AgentStatus;
 using ce::frontend::agent::EncodeAgentFrame;
 using ce::frontend::agent::kMaxFolderPageEntries;
 using ce::frontend::agent::kMaxOpenFileLeases;
+using ce::frontend::agent::PickTarget;
 using ce::frontend::agent::ResolvePickedFolder;
 using ce::frontend::agent::WideToUtf8;
 
@@ -166,7 +168,8 @@ protected:
             why = open_why;
             return false;
         };
-        options.pick_folder = [this](const std::wstring& start, std::wstring& chosen, std::string& why) {
+        options.pick = [this](PickTarget target, const std::wstring& start, std::wstring& chosen, std::string& why) {
+            pick_targets.push_back(target);
             pick_starts.push_back(start);
             if (!pick_result) {
                 why = pick_why;
@@ -188,6 +191,7 @@ protected:
     std::vector<std::wstring> recycle_calls;
     std::vector<std::wstring> reveal_calls;
     std::vector<std::wstring> open_calls;
+    std::vector<PickTarget> pick_targets;
     std::vector<std::wstring> pick_starts;
     std::vector<std::string> log_lines;
     bool recycle_result = true;
@@ -621,6 +625,28 @@ TEST_F(AgentFileOpsTest, PickFolderAnswersAnEmptyStringWhenThePersonCancels) {
     ExpectOk(reply);
     ASSERT_EQ(reply.strings.size(), 1u);
     EXPECT_TRUE(reply.strings[0].empty());
+}
+
+TEST_F(AgentFileOpsTest, PickFolderAnswersAProgramWhenThePageAsksForOne) {
+    const auto ops = MakeOps();
+    const std::filesystem::path program = outside_ / "game.exe";
+    std::ofstream(program) << "x";
+    picked = program.wstring();
+    const AgentFrame reply =
+        ops->PickFolder(Request(AgentOp::PickFolder, {ce::frontend::agent::kPickProgram}, {std::string()}));
+    ExpectOk(reply);
+    ASSERT_EQ(reply.strings.size(), 1u);
+    EXPECT_EQ(reply.strings[0], Wire(std::filesystem::path(canonical_base_ + L"\\outside\\game.exe")));
+    EXPECT_EQ(pick_targets, std::vector<PickTarget>{PickTarget::Program});
+
+    // Each dialog answers its own kind, whatever the shell handed back.
+    picked = outside_.wstring();
+    EXPECT_EQ(ops->PickFolder(Request(AgentOp::PickFolder, {ce::frontend::agent::kPickProgram}, {std::string()}))
+                  .status,
+              AgentStatus::Refused);
+    picked = program.wstring();
+    EXPECT_EQ(ops->PickFolder(Request(AgentOp::PickFolder, {0}, {std::string()})).status, AgentStatus::Refused);
+    EXPECT_EQ(ops->PickFolder(Request(AgentOp::PickFolder, {2}, {std::string()})).status, AgentStatus::Refused);
 }
 
 TEST_F(AgentFileOpsTest, PickFolderRefusesAFailureOfThePickerItself) {

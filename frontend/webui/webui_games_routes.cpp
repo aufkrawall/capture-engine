@@ -7,7 +7,6 @@
 
 #include "frontend/agent/agent_link.h"
 #include "frontend/agent/discovery_budget.h"
-#include "frontend/agent/discovery_markers.h"
 #include "frontend/agent/discovery_sources.h"
 #include "frontend/webui/webui_games_api.h"
 #include "frontend/webui/webui_games_internal.h"
@@ -30,6 +29,7 @@ constexpr std::string_view kRescanPath = games_api::kRescanPath.substr(1);
 constexpr std::string_view kChoosePath = games_api::kChoosePath.substr(1);
 constexpr std::string_view kAddPath = games_api::kAddPath.substr(1);
 constexpr std::string_view kRemovePath = games_api::kRemovePath.substr(1);
+constexpr std::string_view kCapturePath = games_api::kCapturePath.substr(1);
 constexpr std::string_view kRecentPath = games_api::kRecentPath.substr(1);
 constexpr std::string_view kRunningPath = games_api::kRunningPath.substr(1);
 
@@ -85,21 +85,19 @@ struct GameEntry {
     std::string executable;
     std::string selector;
     std::string launcher;
-    std::string safety;
-    std::string marker;
-    std::string sentence;
+    std::string launch;   // how its store starts it, empty when starting the executable is enough
     std::string profile;  // the profile whose selector names this game, empty for none
 };
 
-// One game from the two strings of one entry: the five-part record and the display name. A record with fewer than five
+// One game from the two strings of one entry: the four-part record and the display name. A record with fewer than four
 // parts is dropped rather than guessed at, which is the same rule the agent's own reader documents.
 bool ReadGame(const std::string& record, const std::string& name, GameEntry& out) {
-    std::string_view parts[5];
+    std::string_view parts[4];
     size_t begin = 0;
-    for (size_t index = 0; index < 5; ++index) {
+    for (size_t index = 0; index < 4; ++index) {
         const size_t bar = record.find('|', begin);
         if (bar == std::string::npos) {
-            if (index != 4)
+            if (index != 3)
                 return false;
             parts[index] = std::string_view(record).substr(begin);
             break;
@@ -111,27 +109,8 @@ bool ReadGame(const std::string& record, const std::string& name, GameEntry& out
     out.executable = std::string(parts[0]);
     out.selector = std::string(parts[1]);
     out.launcher = std::string(parts[2]);
-    out.safety = std::string(parts[3]);
-    out.marker = std::string(parts[4]);
-    if (out.executable.empty())
-        return false;
-    out.sentence.clear();
-    return true;
-}
-
-// The anti-cheat posture sentence the scan words for a marker, rebuilt from the table and the function the agent used
-// (discovery_markers.h), so the page shows one wording rather than a second copy of it. The record does not say whether
-// the marker was a file or a folder, and no name is in both halves of the table, so both halves are asked.
-std::string PostureSentence(std::string_view safety, std::string_view marker) {
-    if (marker.empty() || safety != games_api::kSafeSuggestion)
-        return {};
-    const std::wstring wide = agent::WideFromUtf8(marker);
-    const agent::AntiCheatMarker* entry = agent::FindAntiCheatMarker(wide, /*directory=*/false);
-    if (!entry)
-        entry = agent::FindAntiCheatMarker(wide, /*directory=*/true);
-    if (!entry)
-        return {};
-    return agent::SuggestSafety(entry, wide).reason;
+    out.launch = std::string(parts[3]);
+    return !out.executable.empty();
 }
 
 // What the document says about the scan besides the games themselves.
@@ -322,6 +301,8 @@ void WriteListing(HttpResponse& out, const ScanView& scan, const ProfileView& pr
         writer.String(profile.launch);
         writer.Key("injection");
         writer.String(profile.injection);
+        writer.Key("capture");
+        writer.String(profile.capture);
         writer.Key("overrides");
         writer.Unsigned(profile.overrides);
         writer.EndObject();
@@ -339,12 +320,8 @@ void WriteListing(HttpResponse& out, const ScanView& scan, const ProfileView& pr
         writer.String(game.selector);
         writer.Key("launcher");
         writer.String(game.launcher);
-        writer.Key("safety");
-        writer.String(game.safety);
-        writer.Key("marker");
-        writer.String(game.marker);
-        writer.Key("sentence");
-        writer.String(game.sentence);
+        writer.Key("launch");
+        writer.String(game.launch);
         writer.Key("profile");
         if (game.profile.empty())
             writer.Null();
@@ -393,10 +370,11 @@ bool WebUiGamesRoutes::Handle(const HttpRequest& request, std::string_view path,
     const bool rescan = path == kRescanPath;
     const bool choose = path == kChoosePath;
     const bool add = path == kAddPath;
+    const bool capture = path == kCapturePath;
     const bool remove = path == kRemovePath;
     const bool recent = path == kRecentPath;
     const bool running = path == kRunningPath;
-    if (!list && !rescan && !choose && !add && !remove && !recent && !running)
+    if (!list && !rescan && !choose && !add && !capture && !remove && !recent && !running)
         return false;
     if (list || recent || running) {
         // A read, and the only method that could be made to compute a document for a request with no body. HEAD is
@@ -421,6 +399,8 @@ bool WebUiGamesRoutes::Handle(const HttpRequest& request, std::string_view path,
         HandleScan(/*walk=*/true, out);
     else if (choose)
         HandleChoose(out);
+    else if (capture)
+        HandleCapture(request, out);
     else if (remove)
         HandleRemove(request, out);
     else
@@ -465,7 +445,6 @@ void WebUiGamesRoutes::HandleScan(bool walk, HttpResponse& out) {
     for (GameEntry& game : view.games) {
         if (const ProfileEntry* profile = ProfileFor(profiles, game.executable))
             game.profile = profile->name;
-        game.sentence = PostureSentence(game.safety, game.marker);
     }
     WriteListing(out, view, profiles);
     if (walk) {

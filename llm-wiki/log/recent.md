@@ -1,5 +1,20 @@
 # llm-wiki Log
 
+### 2026-12-11 - Web UI: network folders, game discovery, the Games page and injection per game
+
+- `3146dfd1`, `93a205a9` and the Games commit after them. Current state: `webui.md` ("The Games page"), `webui-agent.md`
+  (pick dialog, scan), `configuration.md` (`needs_injection`).
+- Root causes worth keeping: the agent refused every UNC path, and a mapped folder came back as UNC; a background
+  process's dialog needs a topmost owner to show in front of a browser; Home and the Library read the first files by name,
+  not the newest; Battle.net's `product.db` keeps the install path in field 3 -> 1; Epic's 2026 launcher writes a new
+  journal; the Xbox packages spent the scan's budget before Battle.net's turn.
+- Add game used to write no `video_capture` without an anti-cheat marker, and the loader reads a missing line as `none`:
+  such profiles recorded no video. Every add now writes both facts.
+- The Record button looked rough outside Home because `.button` (components.css) loads after layout.css and beat the
+  single-class rule for the arrow half: full padding and four rounded corners.
+- Pending: a recording into a network folder, the dialogs over a real browser, starting an Epic and a Battle.net game
+  from the page.
+
 ### 2026-12-11 - Talos: a screenshot under DLSS frame generation hung the GPU
 
 - Session `20261211_092313` (0.1.7668): inject recording, Steam, ReShade, OptiScaler, both third-party exclusions on. The
@@ -183,38 +198,3 @@
   an undefined `GetLastError` after `ShellExecuteW` (b7fd35a9, now `ShellExecuteExW`, "Win32 2" for a missing file); a
   one-track recording showed the switcher because the file's own audio became a third entry (2fdb8598).
 - Rotated this log: 2026-12-05..04 to `archive-2026-W49e.md`, 2026-12-03..02 to `archive-2026-W49d.md`.
-
-### 2026-12-08 - Web UI review fixes: segment confinement, piece timeline, MSE player, settings plumbing, agent roots
-
-- Verified a pasted external review against the tree; fixed what held (commits 53518054..ed771786): the segment
-  read-back was opened with the tray's token unconfined (now `webui_agent_cache_file.h`, shared with thumbnails); every
-  media segment started at t=0 because the mp4 muxer's `make_zero` default and a missing `frag_discont` (found while
-  fixing the player, not in the review; `test_webui_agent_media_segment_pieces.cpp` failed with 0 ms before the fix);
-  `player.js` mixed seconds and milliseconds, opened a video-only H.264 SourceBuffer for every file and lost seeks; the
-  INI import's 2 MiB bound was unreachable behind the parser's 64 KiB; draft diagnostics were dropped on 422; the error
-  pages carried CSP-blocked `<style>`; the agent's roots never followed a settings change.
-- Not done here, because another agent's branch `segmenter-audio-review-fixes` (d528222b..07b981c1, unmerged at the
-  time) rewrites `agent_segment_audio.cpp`, `agent_file_ops.cpp` and `library.js`: `av_frame_make_writable` before
-  refilling the AAC frame, the mix window re-allocated (3.8 MB) whenever it empties, a track whose sound starts before
-  the first-arriving track's (refused as `Mix` on that branch), PTS re-sync after the first frame and the clamp of a
-  negative start, `OpenTrack` returning false with an Ok outcome, `extended_data` indexing of packed formats, `EAGAIN`
-  on send, `av_packet_rescale_ts` on encoded packets, the AAC encoder's 1024-sample priming at every piece boundary of an
-  encoded or mixed track, and `open_external`'s `AgentPathKind::Any` / `GetLastError` after `ShellExecuteW`.
-- Checked and dropped: ETag/`If-None-Match` handling (immutable assets are never revalidated and the index is
-  `no-store`, so a 304 path would never run).
-
-### 2026-12-08 - Web UI slice 2 item 5: the Library page, its six routes and its player
-
-- The page (`js/library.js`, `styles/library.css`) and its transport (`js/player.js`) are the first UI that reads the three
-  media folders; `llm-wiki/webui-library.md` is the topic page it produced, and `llm-wiki/webui.md` keeps the shell,
-  the server and the other pages. The three new route units are `webui_library_routes.{h,cpp}` (listing, probe, picture
-  read) and `webui_library_actions.cpp` (rename, recycle, reveal), with the shared rules in `webui_library_internal.h`
-  and the contract in `webui_library_api.h`.
-- Two facts the plan assumed and the tree did not hold, both now recorded in the topic page: (1) the agent's `list_folder`
-  record carries no write time, so a tile's capture time is read out of the file name, which is where the runtime writes
-  it (`<prefix>_YYYYMMDDTHHMMSSmmmZ_p<pid>_s<seq>`); a hand-renamed file shows an em dash. (2) HDR AVIF + SDR PNG pairs
-  are real (`screenshot_encoding.cpp` publishes both under one name seed) and the listing joins them; a capture published
-  as AVIF alone has no pair.
-- Left out on purpose: a track switcher (`media_segment`'s row has no track field - it waits for a row revision) and
-  "open in the default player" as an action of its own (no op hands a document to its shell association as the desk user;
-  the page's fallback is the existing `reveal`). Both are stated in the page and in the topic page.

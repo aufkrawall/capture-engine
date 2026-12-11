@@ -229,6 +229,8 @@ AgentPathAnswer AdmitNewPath(const AgentRoots& roots, std::string_view wire);
 // handed a spelling that means something else later. A folder on a mapped drive is the one answer that keeps the
 // spelling the person chose instead of the share the kernel names.
 AgentPathAnswer ResolvePickedFolder(std::wstring_view path);
+// The same for the program file a person chose.
+AgentPathAnswer ResolvePickedProgram(std::wstring_view path);
 
 // The folder `path` names, or the closest one above it that exists, resolved the way a picked folder is. It decides where
 // a folder dialog opens, so a path that names nothing usable is an answer the caller goes on without.

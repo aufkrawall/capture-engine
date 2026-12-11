@@ -125,6 +125,24 @@ TEST_F(WebUiPreferencesFile, TheThumbnailChoiceIsStoredAndAnUnknownOneShowsAll) 
     EXPECT_EQ(edited.thumbnails, "all");
 }
 
+TEST_F(WebUiPreferencesFile, TheGamesPagesListAndItsOrdersAreStored) {
+    using ce::frontend::webui::MergeUiPreferences;
+    UiPreferences prefs;
+    bool valid = false;
+    ASSERT_TRUE(MergeUiPreferences(R"({"gamesView":"find","gamesSort":"capture","findSort":"new"})", prefs, valid));
+    EXPECT_TRUE(valid);
+    auto store = MakeFilePreferencesStore(Directory(), Sink());
+    ASSERT_TRUE(store->Save(prefs));
+    UiPreferences read_back;
+    ASSERT_TRUE(store->Load(read_back));
+    EXPECT_EQ(read_back.games_view, "find");
+    EXPECT_EQ(read_back.games_sort, "capture");
+    EXPECT_EQ(read_back.find_sort, "new");
+    ASSERT_TRUE(MergeUiPreferences(R"({"gamesSort":"size"})", read_back, valid));
+    EXPECT_FALSE(valid) << "an unknown order is refused";
+    EXPECT_EQ(read_back.games_sort, "capture") << "and the stored one stays";
+}
+
 // A folder the store cannot write to (here: a file where the folder should be) fails every save the same way: one
 // line names the step and the Win32 error, and the repeats are not logged one by one.
 TEST_F(WebUiPreferencesFile, AFailingSaveIsLoggedOnceWithItsStepAndError) {

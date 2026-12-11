@@ -55,10 +55,8 @@ exit code 4 instead of being answered.
 Ops: `hello` (the handshake), then `open_for_read`, `list_folder`, `rename`, `recycle`, `reveal`,
 `open_external`, `pick_folder`, `launch`, `thumbnail`, `probe_media`, `media_segment`, `discover_games`,
 `find_game_executable` and `list_windows` (row 14, `agent_windows.{h,cpp}`: the programs with a window on the desktop
-for the Games page's "Running now", one record "pid|safety|marker|executable|title" per process, largest window first,
-at most 16, with the anti-cheat marker of the program's folder and up to three parents - the walk stops before a drive
-root or a shared known folder such as Program Files, because Easy Anti-Cheat's own service sits in
-`Program Files (x86)\EasyAntiCheat_EOS`); the seven file operations have bodies (`agent_file_ops.cpp`), `launch` has one
+for the Games page's "Running now", one record "pid|executable|title" per process, largest window first, at most 16); the
+seven file operations have bodies (`agent_file_ops.cpp`), `launch` has one
 (`agent_launch.cpp`), `discover_games` and `find_game_executable` have theirs in `agent_discovery_ops.cpp`,
 `media_segment` has one (`agent_media_segment.cpp` + `agent_segment_build.cpp` + `agent_segment_audio.cpp`, "The media
 segment operation" below), `thumbnail` has one in `agent_thumbnail*.cpp` (the section at the end of this page), and
@@ -218,10 +216,14 @@ folder was never checked for while Win32 and the move accept it. The move runs w
 move across volumes is refused with its code instead of becoming an unbounded copy. `recycle` and `reveal` hand the
 canonical path to the injected shell step - `IFileOperation` with `FOFX_RECYCLEONDELETE` and `FOF_ALLOWUNDO` for the
 Recycle Bin's undo record, `SHOpenFolderAndSelectItems` for the Explorer window - and `pick_folder` runs
-`IFileOpenDialog` in `FOS_PICKFOLDERS` mode on the agent's own single-threaded apartment, shown with no owner window
-because the tray may be another process at another integrity level. Its *start* folder is admitted like any path; the
-*folder it returns* is canonicalized but deliberately not root-confined, since the roots come from the settings and
-this op exists to change them.
+`IFileOpenDialog` on the agent's own single-threaded apartment (`agent_pick_dialog.{h,cpp}`): field 0 says what is chosen,
+a folder (0) or an existing `*.exe` (`kPickProgram`, the Games page). The browser holds the foreground and Windows does not
+hand it over, so the dialog is owned by a zero-size topmost window on the pointer's monitor, which puts it in front and
+gives it a taskbar button; with no owner it opened behind the browser (2026-12-11). Its *start* folder is only a hint - the
+nearest existing folder of whatever the row held, or where Windows opens it - and the *choice* is canonicalized but
+deliberately not root-confined, since the roots come from the settings and this op exists to change them. A mapped drive
+keeps its letter. Network paths are accepted as roots and choices; a share no configured root lies on is refused before
+it is opened, so the page cannot make Windows sign in anywhere.
 
 Tests: `tests/test_webui_agent_paths.cpp` is the acceptance table - a `..` escape, a junction that points outside and
 one that points inside, a path that only shares a root's text prefix, a trailing dot and a trailing space (with the
@@ -487,18 +489,16 @@ shell reads for Xbox packages whose `MicrosoftGame.config` names a game, and Bat
 `<ProgramData>/Battle.net/Agent/product.db`. Every manifest goes through the parsers of item 6 and the same 2 MiB
 cap, so a document a store would not write is refused there rather than half-read.
 
-The executable is chosen by `ChooseGameExecutable` (`discovery_exe.cpp`) with the plan's order: the name the
-launcher's own manifest carried, then `*-Win64-Shipping.exe`, then `*_x64.exe` under a `Support64` folder, then the
-largest file that carries a PE signature. The walk stops three directory levels below the install folder, refuses
-`unins*`, `*redist*`, `crash*` and `dxsetup*` (and does not descend into a folder with one of those names), and never
-follows a reparse point: the Win32 listing reports the attribute and the access refuses a link even as the first
-folder. The same walk records the first anti-cheat marker it meets, from a fixed table of vendor file and folder
-names (`discovery_markers.cpp`), and that marker produces a `Safe` suggestion - a profile that never loads
-CaptureEngine into the game - with a reason that names the file and says the component is installed, not that the
-game uses it. A game without a marker gets no suggestion at all, which is not a claim that it is unprotected.
+The executable is chosen by `ChooseGameExecutable` (`discovery_exe.cpp`): `*-Win64-Shipping.exe`, then the name the
+launcher's manifest carried unless it is a starter (another program of the folder is at least eight times as large), then
+a program named like the game, then the largest file with a PE signature. The walk stops three directory levels below the
+install folder, refuses `unins*`, `*redist*`, `crash*` and `dxsetup*`, skips `*_Data` and dot folders, and never follows a
+reparse point. Epic's 2026 launcher is read from `%LOCALAPPDATA%\com.epicgames.eglv2\installations.jsonl` beside the old
+`.item` files, and Epic and Battle.net games carry the way their store starts them (`DiscoveredGame::launch`). The scan
+says nothing about anti-cheat software (`webui.md`, The Games page): its marker table was removed on 2026-12-11.
 
-The whole pass stays inside `DiscoveryBudget` (`discovery_budget.{h,cpp}`): 512 files read, 1024 directories listed,
-32768 directory entries visited, three levels of depth and 5000 ms of wall clock, checked at every read, listing and
+The whole pass stays inside `DiscoveryBudget` (`discovery_budget.{h,cpp}`): 4096 files read, 16384 directories listed,
+1048576 directory entries visited, three levels of depth and 5000 ms of wall clock, checked at every read, listing and
 entry. A cancel and the agent's parent-exit probe are the same checked point through `DiscoveryScanOptions::
 stop_requested`, and `LimitReason` names which one ended the pass, so the summary line says "stopped: file budget"
 or "stopped: stopped" rather than reporting a truncated machine as an empty one.
@@ -513,9 +513,8 @@ by itself.
 Tests: `tests/test_discovery_exe.cpp` (every ranking rule, the depth limit, a real junction inside the tree and at
 the install folder, the refused names, the entry budget and the stop probe),
 `tests/test_discovery_scan.cpp` (one synthetic tree per launcher, a refused manifest that leaves the rest of the scan
-intact, the report lines byte for byte, the budget, the deadline, a cancel, the 2 MiB cap and the cache with its
-rescan) and `tests/test_discovery_markers.cpp` (the table, the case-insensitive exact match, and the sentence's two
-limits). The machine they run against is `tests/discovery_test_access.h`: a scrub directory the fake access maps
+intact, the report lines byte for byte, the budget, the deadline, a cancel, the 2 MiB cap, the stores' start commands and
+the cache with its rescan). `CE_TEST_DISCOVERY=1` prints what the scan finds on the machine itself. The machine they run against is `tests/discovery_test_access.h`: a scrub directory the fake access maps
 `C:\...` into, and a scripted registry, so no test writes a real key and the file side - sizes, reparse points, the
 cap - is the production reader's own behaviour.
 
@@ -528,9 +527,9 @@ wanted. Reply {6,6}: field 0 = the next cursor (0 = done), field 1 = the entries
 more follow, field 3 = the `LimitReason` code that ended the pass (0..5), field 4 = how many entries are listable in
 total and field 5 = the scan generation (`DiscoveryCache::scans()`, 0 = no scan is cached: this process has never
 scanned, or a settings change dropped the result the count belongs to). Strings come in pairs: `strings[2i]` is the
-record `exe|selector|launcher|safety|marker` and `strings[2i+1]` is the display name verbatim. The name is the second
-string rather than a sixth part because it is free text a store wrote and may hold the record's own `|`; a reader
-splits the record on `|` and keeps the first five parts, and a record with fewer than five is dropped and counted.
+record `exe|selector|launcher|launch` and `strings[2i+1]` is the display name verbatim. The name is the second
+string rather than a fifth part because it is free text a store wrote and may hold the record's own `|`; a reader
+splits the record on `|` and keeps the first four parts, and a record with fewer than four is dropped and counted.
 
 A page is a slice of one list, and the list is derived from the cached result: deduped by executable with an ordinal
 case-insensitive compare - the scan appends in launcher order, so the first record is the lowest launcher's - and sorted
@@ -546,9 +545,8 @@ game at that bound is far inside `kMaxPayloadBytes`, so the string count is what
 `static_assert` beside `kMaxGamePageEntries`.
 
 `find_game_executable` (row 12, appended) is the ranking of one folder: request {1,1} is field 0 = flags (0 only),
-string 0 = the folder; reply {2,2} is field 0 = the `ExeRule` code, field 1 = the `SafetySuggestion`, and four strings -
-the executable, the selector a profile's `process=` line takes, the marker's name and the advice sentence, both empty
-when the walk met no marker. A folder no rule can name an executable in is a `Refused` reply carrying the ranking's own
+string 0 = the folder; reply {1,1} is field 0 = the `ExeRule` code and two strings - the executable and the selector a
+profile's `process=` line takes. A folder no rule can name an executable in is a `Refused` reply carrying the ranking's own
 reason ("the install folder holds no executable", "the install folder could not be listed"), which is the sentence the
 page shows. The walk spends a budget of its own, taken through `DiscoveryLimiter::Fresh()` over the limiter the agent
 passes in: a page that asks about a hundred folders spends a hundred short budgets rather than the scan's, and the cancel
@@ -562,7 +560,7 @@ cursor moves past it with one counted line saying so, flags 0 after a rescan not
 rescan whose set of games changed restarting the page at 0 for a cursor from the previous scan, an invalidated cache
 answering a page whose list, total and reason all describe the same empty state, a budget-stopped pass reporting its
 code and staying cached, an empty cache answering generation 0 and total 0, the dedupe and the order, and
-`find_game_executable` over a `*-Win64-Shipping.exe` folder, a marker folder, a missing folder, a junction and an
+`find_game_executable` over a `*-Win64-Shipping.exe` folder, a missing folder, a junction and an
 uninstaller-only folder - and every reply is re-encoded and decoded again through the codec.
 `tests/test_webui_agent_protocol.cpp` pins a full eight-entry/sixteen-string reply and refuses the ninth, and
 `tests/fuzz/corpus/webui_agent_protocol/discover_games_reply.bin` is a seed of that shape.
@@ -570,7 +568,7 @@ uninstaller-only folder - and every reply is re-encoded and decoded again throug
 ### What the Games page asks, and when
 
 The tray side of those two bodies is `frontend/webui/webui_games_routes.{h,cpp}` and `webui_games_add.cpp`: the page's
-four routes of `webui_games_api.h`, and the only traffic the agent sees besides the launch. Three of them ask it:
+routes of `webui_games_api.h`, and the only traffic the agent sees besides the launch. Three of them ask it:
 
 - `GET /api/v1/games` asks `discover_games` for the cached scan - cursor 0, page size `kMaxGamePageEntries` (8, which is
   what the frame's string bound allows) and **flags 0** on every page - and follows the cursor until the reply says no
@@ -585,20 +583,14 @@ four routes of `webui_games_api.h`, and the only traffic the agent sees besides 
   sentence under `agent_failed` rather than a loop.
 - `POST /api/v1/games/rescan` asks the same op with **flags 1** on its first request and 0 on the pages after it, so the
   machine is walked exactly once per press and the pages of that walk come from the cache it filled.
-- `POST /api/v1/games/choose` runs `pick_folder` with the first non-empty folder of `ce_settings_get_resolved_paths` as
-  its start folder - a start folder is admitted against the agent's roots, so a page cannot point the dialog anywhere by
-  asking - and then `find_game_executable` on the folder the person chose. An empty answer from the picker is the op's
-  documented "cancelled" and the route answers it as such; the ranking's refusal ("the install folder holds no
-  executable") is an answer about the folder the person picked, shown beside it, not an error.
+- `POST /api/v1/games/choose` runs `pick_folder` with `kPickProgram` and no start folder, and then `find_game_executable`
+  on the chosen program's folder: the program the ranking would have taken is answered as `suggested` when it is another
+  one. An empty answer from the dialog is the op's documented "cancelled"; a folder the ranking refuses only means that
+  there is no suggestion.
 
 The link is `RuntimeFacade::Agent()`, read per call and never kept: the session drops it when it ends, and a null one is
 answered with the seam's own `NoAgentLink` sentence, so a session whose agent refused to start shows that reason on the
-page instead of a second copy of it. No op, field or string was added for this page - it consumes the rows exactly as
-the two wire sections above describe - and one thing it does *not* ask the agent for: the posture sentence. The record
-carries the marker's name, so the tray rebuilds the sentence from the same table and the same `SuggestSafety` the agent
-used (`frontend/agent/discovery_markers.h`), which keeps one wording for one fact. The cost worth knowing is the folder
-dialog: the route waits for it on the server's loop thread, so the page (and every other page of that session) is served
-nothing until the person answers - `llm-wiki/webui.md`, invariant 7.
+page instead of a second copy of it.
 
 ## The thumbnail operation and its cache (slice 2, item 4)
 

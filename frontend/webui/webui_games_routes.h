@@ -2,9 +2,9 @@
 // Copyright (c) 2026 aufkrawall
 #pragma once
 
-// The Games page's four routes (llm-wiki/webui.md, plan section 13 slice 1C item 8): the cached installed-game scan
-// with the profiles the settings hold, the rescan that walks, the folder choice that previews an Add game, and the add
-// that creates one profile.
+// The Games page's routes (llm-wiki/webui.md): the cached installed-game scan with the profiles the settings hold, the
+// rescan that walks, the program choice that fills the Add game form, and the writes that create a profile, switch how
+// it captures and remove it.
 //
 // The routes own the envelope and nothing else: which status an answer maps to, the router's uniform
 // {"error":"<code>","message":"<sentence>"} refusal, and the bound on a request body. What a page reads is
@@ -18,19 +18,18 @@
 //     the session drops it when it ends; a route that kept it would be a second owner of a pointer the docs keep
 //     single. A null link is answered with the seam's own `NoAgentLink` sentence, so a session whose agent refused to
 //     start shows that reason instead of a second copy of it.
-//   - **It writes no settings itself.** The add composes the change set the settings editor posts - the profile's
-//     `process` and `launch` lines, and the conservative capture route when the preview carried the scan's suggestion -
-//     and hands it to `RuntimeFacade::ApplySettings`, which is the runtime's own `ce_settings_begin/set/commit`. No
+//   - **It writes no settings itself.** A write composes the change set the settings editor posts - the profile's
+//     `process` and `launch` lines, and the two lines that say how it captures - and hands it to `RuntimeFacade::ApplySettings`, which is the runtime's own `ce_settings_begin/set/commit`. No
 //     second way to the settings file appears, the commit validates the change as an API client's does, and the base
 //     revision is the page's, so an add over a settings file that moved is the same 409 the editor knows.
 //
-// The one security decision here is what a page may name: the folder picker's *start* folder is a folder the settings
-// already resolve (the agent admits it against its roots), and the program path an add writes is the program the person
-// chose or typed - the agent's launch admission, not this route, is what judges it as an executable. Nothing here reads
-// a file, starts a process, or logs a path or a name.
+// Whether Capture Engine loads into a game is the person's decision and never this module's: a body without it is
+// refused, for an add as for a change. The program path an add writes is the one the person chose or typed - the agent's
+// launch admission, not this route, is what judges it as an executable. Nothing here reads a file, starts a process, or
+// logs a path or a name.
 //
 // A refused request is one renderable sentence in every arm, and each refusal is logged through the frontend's
-// ChangeGate at most once per reason and minute; the actions a person presses (a rescan, an add, a folder choice) log
+// ChangeGate at most once per reason and minute; the actions a person presses (a rescan, an add, a program choice) log
 // one line each, because a press is the event.
 
 #include <cstdint>
@@ -42,9 +41,14 @@
 #include "frontend/agent/agent_protocol.h"
 #include "frontend/app/log_change_gate.h"
 #include "frontend/webui/webui_http.h"
+#include "frontend/webui/webui_json.h"
 #include "frontend/webui/webui_runtime_facade.h"
 
 namespace ce::frontend::webui {
+
+namespace games_detail {
+struct ProfileView;
+}
 
 class WebUiGamesRoutes {
 public:
@@ -54,7 +58,7 @@ public:
 
     explicit WebUiGamesRoutes(RuntimeFacade& runtime, LogSink log = {});
 
-    // True when `path` is one of the four Games paths (with or without the leading '/'); the answer is then in `out`,
+    // True when `path` is one of the Games paths (with or without the leading '/'); the answer is then in `out`,
     // whatever its status. False leaves `out` untouched for the router's own 404.
     bool Handle(const HttpRequest& request, std::string_view path, HttpResponse& out);
 
@@ -64,7 +68,12 @@ private:
     void HandleScan(bool walk, HttpResponse& out);
     void HandleChoose(HttpResponse& out);
     void HandleAdd(const HttpRequest& request, HttpResponse& out);
+    void HandleCapture(const HttpRequest& request, HttpResponse& out);
     void HandleRemove(const HttpRequest& request, HttpResponse& out);
+    // The profile a write's body names, in the file's own spelling, with the profiles it was found among. False with a
+    // written and logged refusal; `action` is the word that refusal is logged under.
+    bool ReadNamedProfile(const JsonValue& body, games_detail::ProfileView& profiles, std::string& name,
+                          const std::string& action, HttpResponse& out);
     // "Recently detected" and "Running windows" (webui_games_sources.cpp): two reads, the runtime's and the agent's.
     void HandleRecent(HttpResponse& out);
     void HandleRunning(HttpResponse& out);

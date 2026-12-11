@@ -102,6 +102,9 @@ EpicDiscovery DiscoverEpicItem(std::string_view bytes) {
     }
     ReadStringMember(document, "InstallLocation", result.install_location);
     ReadStringMember(document, "LaunchExecutable", result.launch_executable);
+    ReadStringMember(document, "CatalogNamespace", result.store_namespace);
+    ReadStringMember(document, "CatalogItemId", result.item);
+    ReadStringMember(document, "AppName", result.artifact);
 
     if (result.display_name.empty() && result.install_location.empty() && result.launch_executable.empty()) {
         result.outcome = ManifestOutcome{ManifestStatus::NotThisManifest, 0};

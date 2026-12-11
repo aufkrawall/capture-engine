@@ -59,11 +59,12 @@ constexpr AgentOpSpec kOpTable[] = {
      {0, 0, 1, 1, 1, kMaxPathBytes},
      {0, 0, 1, 1, 1, kMaxPathBytes},
      "Showing a file in Explorer as the desktop user is not implemented in this build."},
-    // PickFolder: field 0 = picker flags, string 0 = the folder to start in. Reply: string 0 = the chosen folder,
-    // empty when the person cancelled - which is why this reply's one string may be empty.
+    // PickFolder: field 0 = picker flags (kPickProgram = choose a program file instead of a folder), string 0 = the
+    // folder to start in, empty for the dialog's own choice. Reply: string 0 = what the person chose, empty when they
+    // cancelled - which is why this reply's one string may be empty.
     {AgentOp::PickFolder,
      "pick_folder",
-     {1, 1, 1, 1, 1, kMaxPathBytes},
+     {1, 1, 1, 1, 0, kMaxPathBytes},
      {0, 0, 1, 1, 0, kMaxPathBytes},
      "Choosing a folder as the desktop user is not implemented in this build."},
     // Launch: field 0 = launch flags (0 = a program, the only value this build performs), string 0 = its command line:
@@ -118,23 +119,21 @@ constexpr AgentOpSpec kOpTable[] = {
     // has not scanned, or the cache was invalidated - otherwise DiscoveryCache::scans(). A caller that sees a
     // generation it did not expect starts again at cursor 0 rather than trusting the entries beside it.
     //
-    // Each entry is two strings: "exe|selector|launcher|safety|marker" and then its display name verbatim. The name is
-    // the second string rather than a sixth part of the record because it is free text a store wrote and may hold the
-    // record's own "|"; the five parts before it cannot, since a path, a file name and the two codes never do.
+    // Each entry is two strings: "exe|selector|launcher|launch" and then its display name verbatim. The name is the
+    // second string rather than a fifth part of the record because it is free text a store wrote and may hold the
+    // record's own "|"; the four parts before it cannot, since a path, a file name, a code and a link never do.
     {AgentOp::DiscoverGames,
      "discover_games",
      {3, 3, 0, 0, 0, 0},
      {6, 6, 0, kMaxStrings, 0, kMaxGameRecordBytes},
      "Finding installed games as the desktop user is not implemented in this build."},
     // FindGameExecutable: field 0 = flags (0 for now), string 0 = the folder to rank. Reply: field 0 = the ExeRule
-    // code that chose the executable, field 1 = the SafetySuggestion the walk's marker supports, string 0 = the
-    // executable, string 1 = the selector a profile's `process=` line takes, string 2 = the marker's name and string 3
-    // = the advice sentence, both empty when the walk met no marker. A folder no rule can name an executable in is
-    // answered with a refusal carrying the ranking's own reason, which is the sentence the page shows.
+    // code that chose the executable, string 0 = the executable, string 1 = the selector a profile's `process=` line
+    // takes. A folder no rule can name an executable in is answered with a refusal carrying the ranking's own reason.
     {AgentOp::FindGameExecutable,
      "find_game_executable",
      {1, 1, 1, 1, 1, kMaxPathBytes},
-     {2, 2, 4, 4, 0, kMaxPathBytes},
+     {1, 1, 2, 2, 1, kMaxPathBytes},
      "Choosing a game's executable as the desktop user is not implemented in this build."},
     // OpenExternal: string 0 = the path. Reply: string 0 = the canonical path the shell was handed. No fields in either
     // direction, because the answer to "open this" is the path that was opened and not a number the page acts on - and
@@ -145,7 +144,7 @@ constexpr AgentOpSpec kOpTable[] = {
      {0, 0, 1, 1, 1, kMaxPathBytes},
      "Opening a file with its shell association as the desktop user is not implemented in this build."},
     // ListWindows: no field and no string. Reply: field 0 = the programs found, one string per listed program, the
-    // record agent_windows.h formats ("pid|safety|marker|executable|title"), at most kMaxStrings of them. The record
+    // record agent_windows.h formats ("pid|executable|title"), at most kMaxStrings of them. The record
     // bound is agent_windows.h's kMaxWindowRecordBytes, written out here because that header includes this one.
     {AgentOp::ListWindows,
      "list_windows",

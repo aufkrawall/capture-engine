@@ -35,7 +35,6 @@
 
 #include "frontend/agent/discovery_access.h"
 #include "frontend/agent/discovery_budget.h"
-#include "frontend/agent/discovery_markers.h"
 
 namespace ce::frontend::agent {
 
@@ -55,10 +54,6 @@ const char* ExeRuleName(ExeRule rule);
 struct ExeChoice {
     ExeRule rule = ExeRule::None;
     std::wstring path;  // absolute and inside the install folder; empty when rule is None
-    // The first anti-cheat marker the walk met, or NULL. The walk already visits the folder, so this costs nothing
-    // extra and never becomes a second reason to read the tree.
-    const AntiCheatMarker* marker = nullptr;
-    std::wstring marker_name;
     // Why nothing was chosen, in words: an empty install folder, a folder over the budget, or one whose every
     // executable is an uninstaller.
     std::string reason;

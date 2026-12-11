@@ -13,7 +13,7 @@
 #include <cstdio>
 #include <utility>
 
-#include "frontend/agent/agent_folder_dialog.h"
+#include "frontend/agent/agent_pick_dialog.h"
 
 namespace ce::frontend::agent {
 namespace {
@@ -280,10 +280,6 @@ bool OpenWithShellAssociation(const std::wstring& path, std::string& why) {
     return false;
 }
 
-bool PickFolderWithDialog(const std::wstring& start, std::wstring& chosen, std::string& why) {
-    return ShowFolderDialog(start, chosen, why);
-}
-
 bool HasArguments(const AgentFrame& request, size_t fields, size_t strings) {
     return request.fields.size() >= fields && request.strings.size() >= strings;
 }
@@ -296,7 +292,9 @@ AgentFileOpsOptions AgentFileOpsDefaults(AgentRoots roots) {
     options.recycle = RecycleThroughShell;
     options.reveal = RevealInExplorer;
     options.open_external = OpenWithShellAssociation;
-    options.pick_folder = PickFolderWithDialog;
+    options.pick = [](PickTarget target, const std::wstring& start, std::wstring& chosen, std::string& why) {
+        return ShowPickDialog(target, start, chosen, why);
+    };
     return options;
 }
 
@@ -541,8 +539,9 @@ AgentFrame AgentFileOps::OpenExternal(const AgentFrame& request) {
 AgentFrame AgentFileOps::PickFolder(const AgentFrame& request) {
     if (!HasArguments(request, 1, 1))
         return Refuse(request, "shape", "The request did not carry the start folder this operation needs.");
-    if (request.fields[0] != 0)
-        return Refuse(request, "flags", "This build has no picker flags; 0 is the only value it performs.");
+    if (request.fields[0] != 0 && request.fields[0] != kPickProgram)
+        return Refuse(request, "flags", "This build chooses a folder (0) or a program (1).");
+    const PickTarget target = request.fields[0] == kPickProgram ? PickTarget::Program : PickTarget::Folder;
     std::wstring start;
     if (!request.strings[0].empty()) {
         // Only where the dialog opens, so it is a wish and not a condition: the text of a Browse row may name a folder
@@ -556,23 +555,24 @@ AgentFrame AgentFileOps::PickFolder(const AgentFrame& request) {
                 LogRefusal(request, "start_folder", answer.win32);
         }
     }
-    if (!options_.pick_folder)
+    if (!options_.pick)
         return Refuse(request, "no_picker", "This build has no folder picker.");
     std::wstring chosen;
     std::string why;
-    if (!options_.pick_folder(start, chosen, why))
-        return Refuse(request, "picker", why.empty() ? "The folder picker could not be opened." : why);
+    if (!options_.pick(target, start, chosen, why))
+        return Refuse(request, "picker", why.empty() ? "The file dialog could not be opened." : why);
     // The person cancelled. An empty string is this op's documented answer, which is why its reply shape allows one.
     if (chosen.empty())
         return Reply(request, {}, {std::string()});
     // What the person chose is not root-confined - the roots come from the settings and this op exists to change them -
     // but it is canonicalized, so the page is handed the folder and never a link that could be repointed later.
-    AgentPathAnswer picked = ResolvePickedFolder(chosen);
+    AgentPathAnswer picked =
+        target == PickTarget::Program ? ResolvePickedProgram(chosen) : ResolvePickedFolder(chosen);
     if (!picked.ok())
         return Refuse(request, picked);
     std::string canonical;
     if (!WideToUtf8(picked.canonical, canonical))
-        return Refuse(request, "encode", "The chosen folder could not be described to the page.");
+        return Refuse(request, "encode", "The choice could not be described to the page.");
     return Reply(request, {}, {std::move(canonical)});
 }
 

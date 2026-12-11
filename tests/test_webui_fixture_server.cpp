@@ -37,10 +37,10 @@
 
 #include "common/config/config_defaults.h"
 #include "frontend/agent/agent_link.h"
-#include "frontend/agent/discovery_markers.h"
 #include "frontend/webui/webui_json.h"
 #include "include/cengine/cengine.h"
 #include "tests/webui_benchmarks_fixture.h"
+#include "tests/webui_games_browser_fixture.h"
 #include "tests/webui_library_browser_fixture.h"
 #include "tests/webui_fakes.h"
 
@@ -95,8 +95,7 @@ using ce::frontend::webui::WebUiServer;
 class ScriptedRuntime final : public RuntimeFacade {
 public:
     ScriptedRuntime() {
-        ScriptGames();
-        ScriptRunningWindows();
+        ce::test_webui_games::ScriptGamesAgent(agent_);
         // The Benchmarks page's folder and the agent answers over it: two reports and a note that is not one, in this
         // process's own temp folder (tests/webui_benchmarks_fixture.h).
         paths_.benchmark_dir = ce::test_webui_benchmarks::PrepareFixtureFolder(agent_.scripted);
@@ -166,9 +165,8 @@ public:
         return CommandResult{CommandOutcome::Accepted, 0, "", 0, ""};
     }
 
-    // The settings the pages edit. The fixture describes one [Overlay] key and stores two, which is the pair the
-    // browser test's draft assertions rest on: `Overlay.enabled` has a schema default the pane can send for a reset
-    // key, and `Overlay.show_fps` has none, so a reset of that one has nothing to send and must be left out. It also
+    // The settings the pages edit. The fixture stores two [Overlay] keys, which the browser test resets: each then has to
+    // travel as its schema default. The settings only the in-game DLL reads come from the real schema. The fixture also
     // stores the camera the Face camera tab's preview pane names its device from: a pane with no device asks for no
     // picture, which is a state a page must survive rather than the one this fixture is here to paint. The camera's
     // schema default is the real one (`default`, common/config/config_defaults.h), so a row reset sends the word the
@@ -186,10 +184,11 @@ public:
             return document;
         document.available = true;
         document.revision = revision_;
-        document.json = R"([{"section":"Overlay","key":"enabled","type":"bool","default":"true","values":[],)"
-                         R"("flags":[]},{"section":"FaceCamera","key":"device","type":"string","default":"default",)"
-                         R"("flags":[]},{"section":"UI","key":"first_run_done","type":"bool","default":"false",)"
-                         R"("values":[],"flags":[]}])";
+        document.json =
+            std::string(R"([{"section":"Overlay","key":"enabled","type":"bool","default":"true","values":[],)") +
+            R"("flags":["needs_injection"]},{"section":"FaceCamera","key":"device","type":"string",)" +
+            R"("default":"default","flags":[]},{"section":"UI","key":"first_run_done","type":"bool",)" +
+            R"("default":"false","values":[],"flags":[]})" + ce::test_webui_games::InGameSettings() + "]";
         return document;
     }
     SettingsDocument SnapshotSettings() override {
@@ -215,12 +214,8 @@ public:
         document.json = std::string(R"({"revision":)") + std::to_string(revision_) + R"(,)" +
                         R"("values":{"Overlay.enabled":"false","Overlay.show_fps":"false",)" +
                         R"("Video.encoder":"auto","Hotkeys.start_stop":"F9","Hotkeys.save_replay":"CTRL+5",)" +
-                        R"("FaceCamera.device":"TestCamera","Profile.Racing Game.audio_enabled":"true",)" +
-                        R"("Profile.Racing Game.audio_track":"1")" + stored_marker + R"(},)" +
-                        // One profile with one override: what the scope switcher, the search and the preview of a
-                        // profile's own overlay have to find.
-                        R"("profiles":[{"name":"Racing Game","selectors":["racing.exe"],"process":"racing.exe",)" +
-                        R"("launch":"","injection":"safe","overrides":{"Overlay.layout":"list"}}],)" +
+                        R"("FaceCamera.device":"TestCamera")" + profiles_.Values() + stored_marker + R"(},)" +
+                        R"("profiles":)" + profiles_.Profiles() + R"(,)" +
                         R"("effective":{"Racing Game":{"Overlay.layout":{"value":"list","origin":"profile"}},)" +
                         R"("global":{)" +
                         R"("Overlay.enabled":{"value":"false","origin":"global"},)" +
@@ -241,8 +236,6 @@ public:
         (void)ini;
         return SettingsDocument{};
     }
-    // The folders the settings resolve. The Games page's folder picker starts in the first of them - a start folder has to
-    // be one the agent admits against its roots - so a fixture without them could not open the dialog at all.
     bool ResolveSettingsPaths(SettingsPaths& out) override {
         std::lock_guard<std::mutex> lock(mutex_);
         out = paths_;
@@ -277,9 +270,20 @@ public:
             if (edit.key == "UI.first_run_done")
                 first_run_done_ = edit.value == "true" || edit.value == "1";
         }
-        ++revision_;
+        profiles_.Apply(change);
+        return Applied();
+    }
+    SettingsApplyResult RemoveProfile(std::string_view name, uint64_t base_revision) override {
+        (void)base_revision;
+        std::lock_guard<std::mutex> lock(mutex_);
+        profiles_.Remove(name);
+        return Applied();
+    }
+    // One accepted write; the caller holds the lock.
+    SettingsApplyResult Applied() {
+        SettingsApplyResult result;
         result.outcome = SettingsApplyOutcome::Applied;
-        result.revision = revision_;
+        result.revision = ++revision_;
         result.request = ++request_;
         // The engine's answer, as the app's loop hands it over: the page waits for it before it calls the apply saved
         // (js/command_wait.js). Queued directly, because this member already holds the lock QueueRuntimeEvent takes.
@@ -466,61 +470,6 @@ public:
         }
     }
 
-    // The scripted desktop-user agent: what the installed-game scan answers, the folder the picker returns and the
-    // executable the ranking names in it. Two games are what the Games page lists, one of them carrying an anti-cheat
-    // marker so the page has a posture to show, and the picked folder is one of them so Add game's preview and its change
-    // set describe the same game. Nothing here reads a folder or starts a process: the two bodies' answers are written out,
-    // which is what makes the whole Add game flow reachable from a browser.
-    void ScriptGames() {
-        agent_.Answer(ce::frontend::agent::AgentOp::DiscoverGames, [](const ce::frontend::agent::AgentFrame& request) {
-            ce::frontend::agent::AgentFrame reply;
-            reply.status = ce::frontend::agent::AgentStatus::Ok;
-            const int64_t cursor = request.fields.empty() ? 0 : request.fields[0];
-            if (cursor != 0) {
-                // One page: the second request ends the list, as the agent's cache answers a cursor past it.
-                reply.fields = {0, 0, 0, 0, 2, 1};
-                return reply;
-            }
-            reply.fields = {0, 2, 0, 0, 2, 1};
-            reply.strings = {"C:\\Games\\Scripted Game\\game.exe|game.exe|steam|safe|EasyAntiCheat.exe", "Scripted Game",
-                             "C:\\Games\\Other Game\\other.exe|other.exe|gog|none|", "Other Game"};
-            return reply;
-        });
-        agent_.Answer(ce::frontend::agent::AgentOp::PickFolder, [](const ce::frontend::agent::AgentFrame& request) {
-            (void)request;
-            ce::frontend::agent::AgentFrame reply;
-            reply.status = ce::frontend::agent::AgentStatus::Ok;
-            reply.strings = {"C:\\Games\\Scripted Game"};
-            return reply;
-        });
-        agent_.Answer(ce::frontend::agent::AgentOp::FindGameExecutable,
-                      [](const ce::frontend::agent::AgentFrame& request) {
-                          (void)request;
-                          ce::frontend::agent::AgentFrame reply;
-                          reply.status = ce::frontend::agent::AgentStatus::Ok;
-                          // Rule 1 = the launcher's manifest named it; safety 1 = the walk met a marker, which is what
-                          // makes Add game write the conservative capture route.
-                          reply.fields = {1, static_cast<int64_t>(ce::frontend::agent::SafetySuggestion::Safe)};
-                          reply.strings = {"C:\\Games\\Scripted Game\\game.exe", "game.exe", "EasyAntiCheat.exe",
-                                           "EasyAntiCheat.exe is Easy Anti-Cheat's own file in this game's folder, so a "
-                                           "profile that never loads Capture Engine into the game is suggested."};
-                          return reply;
-                      });
-    }
-
-    // The programs on the desktop for "Running now": one carrying an anti-cheat marker, one the scan does not know.
-    void ScriptRunningWindows() {
-        agent_.Answer(ce::frontend::agent::AgentOp::ListWindows, [](const ce::frontend::agent::AgentFrame& request) {
-            (void)request;
-            ce::frontend::agent::AgentFrame reply;
-            reply.status = ce::frontend::agent::AgentStatus::Ok;
-            reply.fields = {2};
-            reply.strings = {"77|safe|EasyAntiCheat|C:\\Games\\Running Game\\run.exe|Running Game",
-                             "78|none||C:\\Tools\\editor.exe|Notes - Editor"};
-            return reply;
-        });
-    }
-
     // A screenshot the runtime took: the event the app's own loop would hand over, so the browser test drives the whole
     // path - queue, drain on the server's thread, the `screenshot` event and the page's toast.
     void TakeScreenshotEvent(const std::string& file) {
@@ -596,8 +545,8 @@ private:
     // The last change set an apply carried, for the `change` command (the browser test's Games step).
     std::string last_change_profile_;
     std::vector<std::string> last_change_entries_;
-    // The folders a picker may start in, and the scripted agent: two games, a picked folder and the executable the ranking
-    // names in it.
+    ce::test_webui_games::ScriptedProfiles profiles_;
+    // The folders the settings resolve, and the scripted agent.
     SettingsPaths paths_ = [] {
         SettingsPaths paths;
         paths.output_dir = "C:\\Users\\Public\\Videos";

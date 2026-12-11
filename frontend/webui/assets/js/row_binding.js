@@ -27,8 +27,11 @@
     }
 
     // The setting a row waits for, or '' while the row applies: the schema's depends_on, and for one encoder's own
-    // settings the encoder that is used (js/encoder_rows.js).
+    // settings the encoder that is used (js/encoder_rows.js). In a game's profile the global capture method only counts
+    // while that profile follows it; the card on top of the page (js/game_profile.js) holds the game's own.
     function waitsFor(key) {
+        if (fold(key) === 'capture.capture_method' && ce.store.scope() !== 'global' &&
+            ce.gameProfile.editedRoute(ce.store.scope()).capture !== 'inherit') return 'video_capture';
         const entry = ce.store.entry(key);
         const gate = entry && entry.depends_on ? entry.depends_on : null;
         const values = gate && Array.isArray(gate.values) ? gate.values.map(fold) : [];

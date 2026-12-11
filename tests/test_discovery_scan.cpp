@@ -161,7 +161,7 @@ TEST_F(DiscoveryFixture, EpicIsReadFromItsProgramDataItem) {
 
 TEST_F(DiscoveryFixture, EpicsLauncherOf2026IsReadFromItsJournal) {
     access().Write(L"C:\\LocalAppData\\com.epicgames.eglv2\\installations.jsonl", R"({"version":1}
-{"installationId":"A","dir":"F:\\Games\\Crime","artifactId":"8769","launchExecutable":"PlayCrime.exe"}
+{"installationId":"A","dir":"F:\\Games\\Crime","artifactId":"8769","namespace":"ns-1","itemId":"item_2","launchExecutable":"PlayCrime.exe"}
 {"installationId":"B","dir":"f:\\games\\fortnite","artifactId":"Fortnite","launchExecutable":"Bootstrapper.exe"}
 )");
     access().SetRegistryValue(agent::DiscoveryHive::CurrentUser,
@@ -180,6 +180,10 @@ TEST_F(DiscoveryFixture, EpicsLauncherOf2026IsReadFromItsJournal) {
     EXPECT_EQ(result.games[1].launcher, agent::Launcher::Epic);
     EXPECT_EQ(result.games[1].display_name, "Grand Crime Enhanced");
     EXPECT_EQ(result.games[1].selector, "Crime_Enhanced.exe");
+    // The store starts its own games: started directly, many of them refuse to run or run without an account.
+    EXPECT_EQ(result.games[1].launch,
+              "com.epicgames.launcher://apps/ns-1%3Aitem_2%3A8769?action=launch&silent=true");
+    EXPECT_EQ(result.games[0].launch, "") << "no link without all three ids";
     EXPECT_TRUE(result.launchers[1].skips.empty());
 }
 
@@ -302,6 +306,19 @@ TEST_F(DiscoveryFixture, BattleNetIsReadFromItsProductDatabase) {
     EXPECT_EQ(result.games[0].display_name, "World of Warcraft");
     EXPECT_EQ(result.games[0].selector, "Wow.exe");
     EXPECT_EQ(result.games[0].executable, L"F:\\Games\\World of Warcraft\\Wow.exe");
+    EXPECT_EQ(result.games[0].launch, "") << "nothing beside the game's own program starts it";
+}
+
+TEST_F(DiscoveryFixture, ABattleNetGameInAVersionFolderStartsThroughItsStarter) {
+    // Heroes of the Storm keeps its program in Versions\Base<build>, which the next update replaces: a profile that
+    // started that path would break with it.
+    access().Write(L"C:\\ProgramData\\Battle.net\\Agent\\product.db", BattleNetDatabase("storm", "F:/Games/Storm"));
+    access().WritePeImage(L"F:\\Games\\Storm\\Storm.exe", 1000);
+    access().WritePeImage(L"F:\\Games\\Storm\\Versions\\Base1\\Storm_x64.exe", 90000);
+
+    const agent::DiscoveryResult result = agent::RunDiscoveryScan(access(), Options());
+    ASSERT_EQ(result.games.size(), 1u);
+    EXPECT_EQ(result.games[0].launch, "\"F:\\Games\\Storm\\Storm.exe\"");
 }
 
 TEST_F(DiscoveryFixture, ALauncherThatIsNotInstalledIsALineAndNotAFailure) {
@@ -467,30 +484,4 @@ TEST_F(DiscoveryFixture, InvalidateMakesTheNextRefreshWalkAgain) {
     EXPECT_FALSE(cache.cached());
     (void)cache.Refresh(false);
     EXPECT_EQ(cache.scans(), 2u);
-}
-
-TEST_F(DiscoveryFixture, AGameWithAnAntiCheatFolderIsSuggestedSafe) {
-    SetSteamRoot(access(), L"F:\\Steam");
-    access().Write(L"F:\\Steam\\steamapps\\appmanifest_1.acf", SteamAppManifest(1, "Guarded", "Guarded"));
-    access().WritePeImage(L"F:\\Steam\\steamapps\\common\\Guarded\\Game.exe", 3000);
-    access().WritePeImage(L"F:\\Steam\\steamapps\\common\\Guarded\\EasyAntiCheat\\EasyAntiCheat.exe", 2000);
-
-    const agent::DiscoveryResult result = agent::RunDiscoveryScan(access(), Options());
-    ASSERT_EQ(result.games.size(), 1u);
-    EXPECT_EQ(result.games[0].safety, agent::SafetySuggestion::Safe);
-    EXPECT_NE(result.games[0].safety_reason.find("EasyAntiCheat"), std::string::npos);
-    EXPECT_NE(result.games[0].safety_reason.find("Easy Anti-Cheat"), std::string::npos);
-    // The reason never claims a detection, which is the line this unit does not cross.
-    EXPECT_EQ(result.games[0].safety_reason.find("ban"), std::string::npos);
-}
-
-TEST_F(DiscoveryFixture, AQuietGameGetsNoSuggestionAtAll) {
-    SetSteamRoot(access(), L"F:\\Steam");
-    access().Write(L"F:\\Steam\\steamapps\\appmanifest_1.acf", SteamAppManifest(1, "Quiet", "Quiet"));
-    access().WritePeImage(L"F:\\Steam\\steamapps\\common\\Quiet\\Game.exe", 3000);
-
-    const agent::DiscoveryResult result = agent::RunDiscoveryScan(access(), Options());
-    ASSERT_EQ(result.games.size(), 1u);
-    EXPECT_EQ(result.games[0].safety, agent::SafetySuggestion::NoSuggestion);
-    EXPECT_TRUE(result.games[0].safety_reason.empty());
 }

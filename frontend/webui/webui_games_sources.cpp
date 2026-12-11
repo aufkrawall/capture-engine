@@ -19,14 +19,6 @@ namespace {
 
 using namespace games_detail;
 
-// The sentence a running program's posture gets: the marker the agent met and what the suggestion means, or nothing.
-std::string RunningPostureSentence(const agent::AgentWindowRecord& record) {
-    if (record.safety != games_api::kSafeSuggestion || record.marker.empty())
-        return {};
-    return "Its folder holds " + record.marker +
-           ", an anti-cheat file, so the profile captures without loading anything into the game.";
-}
-
 }  // namespace
 
 void WebUiGamesRoutes::HandleRecent(HttpResponse& out) {
@@ -127,12 +119,6 @@ void WebUiGamesRoutes::HandleRunning(HttpResponse& out) {
         writer.String(LastComponent(record.executable));
         writer.Key("pid");
         writer.Unsigned(record.pid);
-        writer.Key("safety");
-        writer.String(record.safety);
-        writer.Key("marker");
-        writer.String(record.marker);
-        writer.Key("sentence");
-        writer.String(RunningPostureSentence(record));
         writer.Key("profile");
         if (const ProfileEntry* profile = ProfileFor(profiles, record.executable))
             writer.String(profile->name);

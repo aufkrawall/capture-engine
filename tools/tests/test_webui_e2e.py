@@ -24,11 +24,13 @@ from typing import Any, Dict, List
 
 try:  # the self-test runner imports this module as `tools.tests.test_webui_e2e`
     from tools.tests.webui_cdp import Page, STEP_TIMEOUT_S, find_browser, wait_until
+    from tools.tests.webui_games_steps import GamesPageSteps
     from tools.tests.webui_library_steps import LibraryPageSteps
     from tools.tests.webui_settings_steps import SettingsPageSteps
     from tools.tests.webui_shell_steps import ShellPageSteps
 except ModuleNotFoundError:  # a direct run puts this file's own directory on sys.path instead
     from webui_cdp import Page, STEP_TIMEOUT_S, find_browser, wait_until  # type: ignore[no-redef]
+    from webui_games_steps import GamesPageSteps  # type: ignore[no-redef]
     from webui_library_steps import LibraryPageSteps  # type: ignore[no-redef]
     from webui_settings_steps import SettingsPageSteps  # type: ignore[no-redef]
     from webui_shell_steps import ShellPageSteps  # type: ignore[no-redef]
@@ -89,7 +91,7 @@ GEOMETRY_JS = """(() => {
 
 
 @unittest.skipUnless(os.name == "nt", "the fixture server is a Windows test binary")
-class WebUiInTheBrowser(LibraryPageSteps, SettingsPageSteps, ShellPageSteps, unittest.TestCase):
+class WebUiInTheBrowser(GamesPageSteps, LibraryPageSteps, SettingsPageSteps, ShellPageSteps, unittest.TestCase):
     fixture: subprocess.Popen
     browser: subprocess.Popen
     profile: str
@@ -322,8 +324,8 @@ class WebUiInTheBrowser(LibraryPageSteps, SettingsPageSteps, ShellPageSteps, uni
         # The pane's first answer is the saved settings: waiting for its painted pixels (not the blank 960x540
         # initial canvas) guarantees render #1 finished on the worker before we snapshot the render counter.
         self.wait_for_preview_pixel(200, 40, 20)
-        # The fixture stores Overlay.enabled=false and Overlay.show_fps=false and describes only the first of the two,
-        # with the default "true". Both reset buttons are offered only because the snapshot stores both keys.
+        # The fixture stores Overlay.enabled=false and Overlay.show_fps=false, and the default of both is "true". Both
+        # reset buttons are offered only because the snapshot stores both keys.
         ready = ("(() => { const a = document.querySelector('.setting[data-key=\"Overlay.enabled\"] .setting__reset');"
                  " const b = document.querySelector('.setting[data-key=\"Overlay.show_fps\"] .setting__reset');"
                  " return Boolean(a) && Boolean(b) && !a.hidden && !b.hidden; })()")
@@ -339,10 +341,10 @@ class WebUiInTheBrowser(LibraryPageSteps, SettingsPageSteps, ShellPageSteps, uni
         })()""")
         fields = wait_until(lambda: (lambda r: r if int(r[2]) > before else None)(report()), STEP_TIMEOUT_S,
                             "the pane to ask the route for the reset keys")
-        # The wire has no removal: the reset key the schema describes travels as its default text, and the one it does
-        # not describe is left out. A draft that carried the stored text would read "false" twice here.
-        self.assertEqual(fields[4], "1", "the draft carries exactly the described key")
-        self.assertEqual(fields[5], "Overlay.enabled=true",
+        # The wire has no removal: a reset key travels as its default text. A draft that carried the stored text would
+        # read "false" twice here.
+        self.assertEqual(fields[4], "2", "the draft carries exactly the two reset keys")
+        self.assertEqual(sorted(fields[5].split(",")), ["Overlay.enabled=true", "Overlay.show_fps=true"],
                          "a reset key travels as the schema's default text, not as the value it reset")
         self.assertEqual(self.page.evaluate("window.__ceErrors"), [], "no script error on the reset preview")
         self.page.evaluate("location.hash = '#home'")
@@ -403,8 +405,8 @@ class WebUiInTheBrowser(LibraryPageSteps, SettingsPageSteps, ShellPageSteps, uni
         flags = self.page.evaluate("""[ce.store.flags('Profile.Scripted Game.enabled'),
             ce.store.flags('Profile.Scripted Game.Overlay.enabled'),
             ce.store.flags('Profile.Scripted Game.no_such_setting')]""")
-        self.assertEqual(flags[0], [], "a bare key carries the flags of the setting it names")
-        self.assertEqual(flags[1], [], "a qualified key is found as before")
+        self.assertEqual(flags[0], ["needs_injection"], "a bare key carries the flags of the setting it names")
+        self.assertEqual(flags[1], ["needs_injection"], "a qualified key is found as before")
         self.assertEqual(flags[2], ["secret"], "a key the schema does not know still fails closed")
 
     def test_8_every_page_of_the_navigation_mounts_its_own_module(self) -> None:
@@ -601,69 +603,6 @@ class WebUiInTheBrowser(LibraryPageSteps, SettingsPageSteps, ShellPageSteps, uni
         self.page.wait_for("document.querySelector('.wizard') === null", "the closed wizard")
         self.assertEqual(self.send("firstrun"), "OK firstrun false", "closing without Done wrote nothing")
         self.page.wait_for("document.getElementById('connection-text')?.textContent === 'Connected'", "a live stream")
-
-    def test_8e_the_games_page_lists_the_scan_and_adds_a_profile(self) -> None:
-        # The fixture's scripted agent answers the installed-game scan, the folder picker and the ranking, so the whole
-        # Games page - including Add game, whose real folder dialog cannot be driven from a browser - is reachable here.
-        self.page.evaluate("location.hash = '#games'")
-        self.page.wait_for("document.querySelectorAll('.games__row:not(.games__row--tile)').length === 2",
-                           "the two installed games")
-        self.page.screenshot("8e_games")
-        rows = self.page.evaluate("""(() => {
-            const rows = [];
-            for (const row of document.querySelectorAll('.games__row:not(.games__row--tile)')) {
-                rows.push({
-                    name: row.querySelector('.games__name').textContent,
-                    meta: [...row.querySelectorAll('.games__meta')].map(item => item.textContent).join('|'),
-                    sentence: (row.querySelector('.games__sentence') || {}).textContent || '',
-                    action: row.querySelector('.games__actions button').textContent
-                });
-            }
-            return rows;
-        })()""")
-        self.assertEqual([row["name"] for row in rows], ["Scripted Game", "Other Game"],
-                         "the scan's list, in the order the route answers it")
-        self.assertIn("C:\\Games\\Scripted Game\\game.exe", rows[0]["meta"], "the program the scan named")
-        self.assertIn("Matches: game.exe", rows[0]["meta"], "the selector a profile would take")
-        # The posture sentence is the scan's own: the route rebuilds it from the marker table the agent used, so
-        # the page
-        # shows the vendor's file and what the suggestion means rather than a word the page made up.
-        self.assertIn("Easy Anti-Cheat", rows[0]["sentence"], "the anti-cheat posture of the marked game")
-        self.assertEqual(rows[1]["sentence"], "The scan found no anti-cheat marker in this game's folder.",
-                         "a game without a marker says exactly that")
-        self.assertEqual([row["action"] for row in rows], ["Use", "Use"], "neither game has a profile yet")
-
-        # Add game: the picker answers a folder and the ranking names its program, so the form shows the program, the
-        # suggested name and the posture before anybody commits.
-        self.click("Choose a folder")
-        self.page.wait_for("document.getElementById('game-program').value !== ''", "the ranked program")
-        self.assertEqual(self.page.evaluate("document.getElementById('game-program').value"),
-                         "C:\\Games\\Scripted Game\\game.exe", "the executable the ranking named")
-        self.assertEqual(self.page.evaluate("document.getElementById('game-name').value"), "Scripted Game",
-                         "the profile name the route suggested")
-        self.assertEqual(self.page.evaluate("document.querySelector('.games__folder').textContent"),
-                         "Folder: C:\\Games\\Scripted Game", "the folder the person chose")
-        self.assertIn("Easy Anti-Cheat", self.page.evaluate("document.querySelector('.games__posture').textContent"),
-                      "the posture the ranking reported")
-
-        # The commit is one apply through the settings editor's own write path, and the fixture reports exactly what it
-        # carried: the selector, the quoted program and the conservative capture route when the ranking suggested one.
-        self.click("Add game")
-        self.page.wait_for(
-            "[...document.querySelectorAll('.toast')].some(t => "
-            "t.textContent === 'Added the profile \"Scripted Game\".')",
-            "the added toast")
-        self.page.screenshot("8e_games_added")
-        self.assertEqual(
-            self.send("change"),
-            'OK change Scripted Game 4 process=game.exe;launch="C:\\Games\\Scripted Game\\game.exe";'
-            "video_capture=wgc;dll_injection=never",
-            "the change set Add game wrote")
-        # Nothing was left in the editor's draft: the add is its own apply, not an unsaved change of the page.
-        self.assertEqual(self.page.evaluate("ce.store.anyDirty()"), False, "the add left an unsaved change behind")
-        self.assertEqual(self.page.evaluate("window.__ceErrors"), [], "no script error on the Games page")
-        self.page.evaluate("location.hash = '#home'")
-        self.page.wait_for("Boolean(document.querySelector('.hero__title'))", "Home again")
 
     def test_8f_the_benchmarks_page_compares_two_runs(self) -> None:
         # The fixture writes two reports into a temporary folder it names in the settings - one with the meta element,

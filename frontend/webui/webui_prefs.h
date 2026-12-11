@@ -6,7 +6,7 @@
 //
 // The origin changes every launch (ephemeral port plus a per-launch path prefix), so localStorage would be
 // a different bucket each time: the preferences live in a file next to the cache instead, owned by the
-// server and read/written through the prefs route. Only five values are stored, and each has a closed set
+// server and read/written through the prefs route. Only a few values are stored, and each has a closed set
 // of accepted spellings - a file a user edited by hand must not be able to make the UI unusable.
 
 #include <cstddef>
@@ -24,6 +24,10 @@ struct UiPreferences {
     std::string settings_detail = "basic";
     // all|local|off: which captures get a picture in the Library and on Home; `local` leaves out network drives.
     std::string thumbnails = "all";
+    // The Games page: which of its two lists is open (mine|find), and how each is sorted.
+    std::string games_view = "mine";
+    std::string games_sort = "name";  // name|added|injection|capture
+    std::string find_sort = "name";   // name|store|new
 };
 
 // Reads a prefs document. Unknown fields are ignored, an unsupported value falls back to the default and

@@ -59,6 +59,13 @@
     const DEFAULT_PREFS = { theme: 'system', sidebar: 'auto', lastPage: 'home', settingsDetail: 'basic',
         thumbnails: 'all' };
     const DETAIL_LEVELS = ['basic', 'advanced'];
+    // The choices a page makes for itself and only stores here, the default first (webui_prefs.h): the page asks with
+    // `ce.shell.pref(name)`.
+    const PAGE_PREFS = {
+        gamesView: ['mine', 'find'],
+        gamesSort: ['name', 'added', 'injection', 'capture'],
+        findSort: ['name', 'store', 'new']
+    };
     const THUMBNAIL_ORDER = ['all', 'local', 'off'];
     const THUMBNAIL_LABELS = { all: 'All', local: 'This PC only', off: 'Off' };
     const CONNECTION_TEXT = { live: 'Connected', connecting: 'Connecting', reconnecting: 'Reconnecting' };
@@ -600,14 +607,18 @@
                 return Object.assign({}, DEFAULT_PREFS);
             }
             const data = result.data || {};
-            return {
+            const pages = {};
+            Object.keys(PAGE_PREFS).forEach(function (name) {
+                if (PAGE_PREFS[name].indexOf(data[name]) >= 0) pages[name] = data[name];
+            });
+            return Object.assign(pages, {
                 theme: THEME_LABELS[data.theme] ? data.theme : DEFAULT_PREFS.theme,
                 sidebar: SIDEBAR_LABELS[data.sidebar] ? data.sidebar : DEFAULT_PREFS.sidebar,
                 lastPage: findPage(data.lastPage) ? data.lastPage : DEFAULT_PREFS.lastPage,
                 settingsDetail: DETAIL_LEVELS.indexOf(data.settingsDetail) >= 0
                     ? data.settingsDetail : DEFAULT_PREFS.settingsDetail,
                 thumbnails: THUMBNAIL_LABELS[data.thumbnails] ? data.thumbnails : DEFAULT_PREFS.thumbnails
-            };
+            });
         });
     }
 
@@ -715,6 +726,12 @@
             // cleared on every page change.
             pageActions: function () {
                 return els.pageActions || null;
+            },
+            pref: function (name) {
+                return prefs[name] || PAGE_PREFS[name][0];
+            },
+            setPref: function (name, value) {
+                savePrefs({ [name]: value });
             },
             // Whether the settings pages show their advanced rows: a stored page preference, like the theme.
             advanced: function () {

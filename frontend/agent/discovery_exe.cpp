@@ -248,8 +248,6 @@ ExeChoice ChooseGameExecutable(const std::wstring& install_folder, std::wstring_
     };
     std::vector<Pending> queue{Pending{install_folder, {}, 0}};
     std::vector<Candidate> candidates;
-    const AntiCheatMarker* marker = nullptr;
-    std::wstring marker_name;
 
     for (size_t index = 0; index < queue.size(); ++index) {
         if (!limiter.TakeDirectory())
@@ -276,24 +274,10 @@ ExeChoice ChooseGameExecutable(const std::wstring& install_folder, std::wstring_
                 continue;
             const std::wstring relative = current.relative.empty() ? entry.name : current.relative + L"\\" + entry.name;
             if (entry.directory) {
-                // A marker is a name the vendor installs, so a folder can be one; the table decides whether this name
-                // is a folder entry.
-                if (marker == nullptr) {
-                    if (const AntiCheatMarker* found = FindAntiCheatMarker(entry.name, true); found != nullptr) {
-                        marker = found;
-                        marker_name = entry.name;
-                    }
-                }
                 if (current.depth >= kMaxDepth)
                     continue;
                 queue.push_back(Pending{Join(current.path, entry.name), relative, current.depth + 1});
                 continue;
-            }
-            if (marker == nullptr) {
-                if (const AntiCheatMarker* found = FindAntiCheatMarker(entry.name, false); found != nullptr) {
-                    marker = found;
-                    marker_name = entry.name;
-                }
             }
             if (!EndsWithoutCase(entry.name, L".exe"))
                 continue;
@@ -308,8 +292,6 @@ ExeChoice ChooseGameExecutable(const std::wstring& install_folder, std::wstring_
             break;
     }
 
-    choice.marker = marker;
-    choice.marker_name = marker_name;
     choice.candidates = candidates.size();
     if (choice.candidates == 0) {
         if (!choice.folder_readable)

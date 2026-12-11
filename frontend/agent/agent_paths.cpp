@@ -709,7 +709,9 @@ AgentPathAnswer AdmitNewPath(const AgentRoots& roots, std::string_view wire) {
     return answer;
 }
 
-AgentPathAnswer ResolvePickedFolder(std::wstring_view path) {
+namespace {
+
+AgentPathAnswer ResolvePicked(std::wstring_view path, bool folder) {
     AgentPathAnswer answer;
     if (path.empty()) {
         answer.refusal = AgentPathRefusal::Empty;
@@ -722,18 +724,24 @@ AgentPathAnswer ResolvePickedFolder(std::wstring_view path) {
     answer.refusal = CanonicalExisting(text, AgentPathKind::Any, answer);
     if (answer.refusal != AgentPathRefusal::None)
         return answer;
-    if (!answer.is_folder) {
-        answer.refusal = AgentPathRefusal::NotAFolder;
+    if (answer.is_folder != folder) {
+        answer.refusal = folder ? AgentPathRefusal::NotAFolder : AgentPathRefusal::NotAFile;
         answer.handle.Reset();
         answer.canonical.clear();
         return answer;
     }
-    // The kernel names a folder on a mapped drive by its share. The person chose the drive, and Windows signs in to the
+    // The kernel names a path on a mapped drive by its share. The person chose the drive, and Windows signs in to the
     // share with what it keeps for that drive, so the drive is what the settings get.
     if (IsNetworkPath(answer.canonical) && !IsNetworkPath(text))
         answer.canonical = TrimSeparators(std::move(text));
     return answer;
 }
+
+}  // namespace
+
+AgentPathAnswer ResolvePickedFolder(std::wstring_view path) { return ResolvePicked(path, /*folder=*/true); }
+
+AgentPathAnswer ResolvePickedProgram(std::wstring_view path) { return ResolvePicked(path, /*folder=*/false); }
 
 AgentPathAnswer NearestExistingFolder(std::wstring_view path) {
     AgentPathAnswer answer;

@@ -32,6 +32,10 @@ struct EpicDiscovery {
     std::string install_location;
     // Relative to `install_location` in the manifests Epic writes; the field is passed through as written.
     std::string launch_executable;
+    // The store's three ids of the app, which together name it in a launcher link.
+    std::string store_namespace;
+    std::string item;
+    std::string artifact;
 
     bool ok() const { return outcome.ok(); }
 };

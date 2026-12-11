@@ -69,6 +69,9 @@ struct DiscoveryInstall {
     std::string display_name;   // UTF-8, as the launcher wrote it
     std::wstring folder;        // absolute
     std::wstring manifest_exe;  // relative to `folder`, empty when the launcher named none
+    // The profile `launch=` line that starts the game the way its store does: a launcher link, or a quoted program.
+    // Empty where starting the game's own program works.
+    std::string launch;
 };
 
 // One reason with its count, so a launcher line can say "2 metadata refused" instead of only a total. The list is kept

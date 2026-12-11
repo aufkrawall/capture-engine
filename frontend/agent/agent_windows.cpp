@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 aufkrawall
-// list_windows (agent_windows.h): the record format, the ranking of program windows, the marker walk over a program's
-// folders and the Win32 reads behind them.
+// list_windows (agent_windows.h): the record format, the ranking of program windows and the Win32 reads behind them.
 #include "frontend/agent/agent_windows.h"
 
 #include <windows.h>
@@ -64,26 +63,10 @@ bool IsInside(std::wstring_view path, std::wstring_view folder) {
     return path.size() == folder.size() || folder.back() == L'\\' || path[folder.size()] == L'\\';
 }
 
-std::wstring ParentOf(std::wstring_view path) {
-    const size_t slash = path.find_last_of(L"\\/");
-    if (slash == std::wstring_view::npos)
-        return {};
-    return std::wstring(path.substr(0, slash));
-}
-
-// "C:" or "C:\": a drive root is the most shared folder of all, and its listing is not a game's.
-bool IsDriveRoot(std::wstring_view folder) {
-    return folder.size() <= 3 && folder.size() >= 2 && folder[1] == L':';
-}
-
 }  // namespace
 
 std::string FormatWindowRecord(const AgentWindowRecord& record) {
     std::string text = std::to_string(record.pid);
-    text.push_back(kSeparator);
-    text += record.safety == "safe" ? "safe" : "none";
-    text.push_back(kSeparator);
-    text += CutUtf8(record.marker, kMaxNameBytes);
     text.push_back(kSeparator);
     text += record.executable;
     text.push_back(kSeparator);
@@ -92,7 +75,7 @@ std::string FormatWindowRecord(const AgentWindowRecord& record) {
 }
 
 bool ReadWindowRecord(std::string_view text, AgentWindowRecord& out) {
-    std::string_view parts[4];
+    std::string_view parts[2];
     std::string_view rest = text;
     for (std::string_view& part : parts) {
         const size_t at = rest.find(kSeparator);
@@ -101,15 +84,13 @@ bool ReadWindowRecord(std::string_view text, AgentWindowRecord& out) {
         part = rest.substr(0, at);
         rest.remove_prefix(at + 1);
     }
-    if (!IsDecimal(parts[0]) || (parts[1] != "safe" && parts[1] != "none") || parts[3].empty())
+    if (!IsDecimal(parts[0]) || parts[1].empty())
         return false;
     const unsigned long long pid = std::stoull(std::string(parts[0]));
     if (pid > 0xFFFFFFFFull)
         return false;
     out.pid = static_cast<uint32_t>(pid);
-    out.safety = std::string(parts[1]);
-    out.marker = std::string(parts[2]);
-    out.executable = std::string(parts[3]);
+    out.executable = std::string(parts[1]);
     out.title = std::string(rest);
     return true;
 }
@@ -141,29 +122,6 @@ std::vector<WindowFact> RankProgramWindows(std::vector<WindowFact> facts, uint32
     return ranked;
 }
 
-AncestorMarker FindAncestorMarker(std::wstring_view image, const ListFolderNames& list, const IsSharedFolder& shared) {
-    AncestorMarker answer;
-    std::wstring folder = ParentOf(image);
-    for (size_t level = 0; level < kMarkerLevels && !folder.empty(); ++level) {
-        if (IsDriveRoot(folder) || (shared && shared(folder)))
-            break;
-        std::vector<std::wstring> names;
-        std::vector<bool> directories;
-        if (list && list(folder, names, directories)) {
-            for (size_t index = 0; index < names.size(); ++index) {
-                const bool directory = index < directories.size() && directories[index];
-                if (const AntiCheatMarker* marker = FindAntiCheatMarker(names[index], directory)) {
-                    answer.marker = marker;
-                    answer.matched = names[index];
-                    return answer;
-                }
-            }
-        }
-        folder = ParentOf(folder);
-    }
-    return answer;
-}
-
 AgentWindowOps::AgentWindowOps(AgentWindowOpsOptions options) : options_(std::move(options)) {}
 
 void AgentWindowOps::Install(AgentService& service) {
@@ -186,12 +144,6 @@ AgentFrame AgentWindowOps::ListWindows(const AgentFrame& request) {
         if (!WideToUtf8(fact.image, record.executable) || !WideToUtf8(fact.title, record.title)) {
             ++dropped;
             continue;
-        }
-        const AncestorMarker found = FindAncestorMarker(fact.image, options_.list_names, options_.shared_folder);
-        if (found.marker) {
-            const SafetyAdvice advice = SuggestSafety(found.marker, found.matched);
-            record.safety = SafetySuggestionName(advice.suggestion);
-            WideToUtf8(found.matched, record.marker);
         }
         std::string text = FormatWindowRecord(record);
         if (text.size() > kMaxWindowRecordBytes) {
@@ -264,26 +216,6 @@ BOOL CALLBACK CollectWindow(HWND window, LPARAM context) {
     return TRUE;
 }
 
-bool ListNamesWin32(const std::wstring& folder, std::vector<std::wstring>& names, std::vector<bool>& directories) {
-    WIN32_FIND_DATAW data{};
-    const std::wstring pattern = folder + L"\\*";
-    HANDLE find = FindFirstFileExW(pattern.c_str(), FindExInfoBasic, &data, FindExSearchNameMatch, nullptr,
-                                   FIND_FIRST_EX_LARGE_FETCH);
-    if (find == INVALID_HANDLE_VALUE)
-        return false;
-    // A folder holds few entries a marker could be; the cap only stops a pathological folder from costing a request.
-    constexpr size_t kMaxEntries = 4096;
-    do {
-        const std::wstring name = data.cFileName;
-        if (name == L"." || name == L"..")
-            continue;
-        names.push_back(name);
-        directories.push_back((data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0);
-    } while (names.size() < kMaxEntries && FindNextFileW(find, &data));
-    FindClose(find);
-    return true;
-}
-
 }  // namespace
 
 AgentWindowOpsOptions AgentWindowDefaults(uint32_t parent_pid) {
@@ -300,19 +232,6 @@ AgentWindowOpsOptions AgentWindowDefaults(uint32_t parent_pid) {
         if (dwm)
             FreeLibrary(dwm);
         return facts;
-    };
-    options.list_names = ListNamesWin32;
-    std::vector<std::wstring> shared;
-    for (REFKNOWNFOLDERID id : {FOLDERID_ProgramFiles, FOLDERID_ProgramFilesX86, FOLDERID_ProgramFilesCommon,
-                                FOLDERID_ProgramFilesCommonX86, FOLDERID_Windows, FOLDERID_Profile,
-                                FOLDERID_LocalAppData, FOLDERID_RoamingAppData, FOLDERID_ProgramData}) {
-        std::wstring path = KnownFolder(id);
-        if (!path.empty())
-            shared.push_back(Folded(path));
-    }
-    options.shared_folder = [shared](const std::wstring& folder) {
-        const std::wstring name = Folded(folder);
-        return std::find(shared.begin(), shared.end(), name) != shared.end();
     };
     options.self_pid = GetCurrentProcessId();
     options.parent_pid = parent_pid;

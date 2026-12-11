@@ -388,10 +388,10 @@ a.nav-item {
     display: none;
 }
 
-/* Top right, under the top bar's actions: the bottom of the window belongs to the floating apply bar. */
+/* Bottom right, above the floating apply bar: at the top they covered the top bar's menu and a card's own buttons. */
 .toasts {
     position: fixed;
-    top: 84px;
+    bottom: 92px;
     right: var(--space-6);
     z-index: 40;
     display: flex;
@@ -400,29 +400,45 @@ a.nav-item {
     max-width: min(400px, calc(100vw - 2 * var(--space-4)));
 }
 
-/* The Record button and the menu beside it (js/record_menu.js): one control in two halves. */
+/* The Record button and the menu beside it (js/record_menu.js): one control in two halves. The halves are named through
+   `.record`, because `.button` (components.css) loads later and would win against a single class: both halves then kept
+   all four rounded corners and a full button's padding everywhere but on Home. */
 
 .record {
     position: relative;
     display: inline-flex;
-    gap: 1px;
 }
 
 .record > .button--record:first-child {
     border-radius: var(--radius-md) 0 0 var(--radius-md);
 }
 
-.record__more {
+.record > .record__more {
     width: 34px;
     padding: 0;
-    justify-content: center;
+    border-width: 0 0 0 1px;
+    border-color: rgb(0 0 0 / 0.28);
     border-radius: 0 var(--radius-md) var(--radius-md) 0;
+}
+
+.record > .record__more:hover:not(:disabled) {
+    border-color: rgb(0 0 0 / 0.28);
+}
+
+/* Pressing one half must not shift it against the other. */
+.record > .button--record:active:not(:disabled) {
+    transform: none;
 }
 
 .record__more .icon {
     width: 14px;
     height: 14px;
     transform: rotate(90deg);
+    transition: transform var(--motion-base) var(--ease-out);
+}
+
+.record__more[aria-expanded="true"] .icon {
+    transform: rotate(-90deg);
 }
 
 .record__menu {
@@ -438,10 +454,19 @@ a.nav-item {
     border-radius: var(--radius-lg);
     background: var(--elevated);
     box-shadow: var(--shadow-pop);
+    transform-origin: top right;
+    animation: menu-in var(--motion-base) var(--ease-out);
 }
 
 .record__menu[hidden] {
     display: none;
+}
+
+@keyframes menu-in {
+    from {
+        opacity: 0;
+        transform: translateY(-6px) scale(0.98);
+    }
 }
 
 /* Beside Home's large button, which sits at the left of its card, the menu opens to the right. */
@@ -450,7 +475,7 @@ a.nav-item {
     border-radius: var(--radius-lg) 0 0 var(--radius-lg);
 }
 
-.record--large .record__more {
+.record--large > .record__more {
     width: 46px;
     height: auto;
     border-radius: 0 var(--radius-lg) var(--radius-lg) 0;
@@ -459,6 +484,7 @@ a.nav-item {
 .record--large .record__menu {
     right: auto;
     left: 0;
+    transform-origin: top left;
 }
 
 .record__item {

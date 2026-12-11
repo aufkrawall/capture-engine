@@ -237,7 +237,10 @@
                 list.push({
                     name: profile.name,
                     label: profile.name,
-                    selectors: Array.isArray(profile.selectors) ? profile.selectors : []
+                    selectors: Array.isArray(profile.selectors) ? profile.selectors : [],
+                    // How the loader decided this game is captured (js/game_profile.js reads both).
+                    injection: profile.injection,
+                    capture: profile.capture
                 });
             }
         });
@@ -520,6 +523,14 @@
         return false;
     }
 
+    // The stored settings again, after a write this page made through another route (the Games page's). Every draft stays:
+    // it is a change on top of what is stored, and the next apply is made against the revision read here.
+    async function refresh() {
+        const read = await refreshSnapshot();
+        notify('apply');
+        return read;
+    }
+
     async function apply(options) {
         // An apply names the scope it sends, because the answer to a conflict belongs to the scope that was refused
         // rather than to the one the select shows now.
@@ -714,6 +725,7 @@
         rejectConflict: function () { conflict = null; notify('conflict'); },
         pickFolder: function (start) { return ce.api.send('POST', ROUTES.pickFolder, { start: start || '' }); },
         reload: reload,
+        refresh: refresh,
         globalStored: globalStored,
         storedKeys: storedKeys,
         // The audio routing the runtime resolved for the stored settings (the snapshot's `audio`), for the Audio page; the

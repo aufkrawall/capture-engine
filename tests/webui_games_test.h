@@ -10,7 +10,6 @@
 #include "frontend/webui/webui_games_routes.h"
 
 #include "frontend/agent/agent_link.h"
-#include "frontend/agent/discovery_markers.h"
 #include "frontend/webui/webui_games_api.h"
 #include "frontend/webui/webui_http.h"
 #include "frontend/webui/webui_json.h"
@@ -94,7 +93,7 @@ inline std::string Escaped(std::string_view text) {
 // overrides itself.
 inline std::string ProfileJsonCore(std::string_view name, const std::vector<std::string>& selectors, std::string_view process,
                             std::string_view window_title, std::string_view launch, std::string_view injection,
-                            int overrides) {
+                            int overrides, std::string_view capture = "inherit") {
     std::string json = "{\"name\":\"" + Escaped(name) + "\",\"selectors\":[";
     for (size_t index = 0; index < selectors.size(); ++index) {
         if (index != 0)
@@ -102,7 +101,8 @@ inline std::string ProfileJsonCore(std::string_view name, const std::vector<std:
         json += "\"" + Escaped(selectors[index]) + "\"";
     }
     json += "],\"process\":\"" + Escaped(process) + "\",\"window_title\":\"" + Escaped(window_title) + "\"";
-    json += ",\"launch\":\"" + Escaped(launch) + "\",\"injection\":\"" + std::string(injection) + "\",\"overrides\":{";
+    json += ",\"launch\":\"" + Escaped(launch) + "\",\"injection\":\"" + std::string(injection) +
+            "\",\"capture\":\"" + std::string(capture) + "\",\"overrides\":{";
     for (int index = 0; index < overrides; ++index) {
         if (index != 0)
             json += ',';
@@ -115,11 +115,11 @@ inline std::string ProfileJsonCore(std::string_view name, const std::vector<std:
 // A profile that selects by its process selector, which is both the text a page lists and the one that decides which
 // profile a game is set up under.
 inline std::string ProfileJson(std::string_view name, std::string_view selector, std::string_view launch,
-                        std::string_view injection, int overrides) {
+                        std::string_view injection, int overrides, std::string_view capture = "inherit") {
     std::vector<std::string> selectors;
     if (!selector.empty())
         selectors.emplace_back(selector);
-    return ProfileJsonCore(name, selectors, selector, "", launch, injection, overrides);
+    return ProfileJsonCore(name, selectors, selector, "", launch, injection, overrides, capture);
 }
 
 // A profile that selects by its window title only: `process` is empty and `window_title` carries the text. The loader
@@ -140,11 +140,11 @@ inline std::string SnapshotWith(const std::vector<std::string>& profiles) {
     return json;
 }
 
-// One game as the agent's discover_games record carries it: "exe|selector|launcher|safety|marker".
+// One game as the agent's discover_games record carries it: "exe|selector|launcher|launch".
 inline std::string Record(std::string_view executable, std::string_view selector, std::string_view launcher,
-                   std::string_view safety, std::string_view marker) {
+                          std::string_view launch = {}) {
     return std::string(executable) + "|" + std::string(selector) + "|" + std::string(launcher) + "|" +
-           std::string(safety) + "|" + std::string(marker);
+           std::string(launch);
 }
 
 // The six fields of one page: next cursor, entries, more, stop reason, total, generation.
@@ -159,8 +159,9 @@ inline AgentFrame Page(std::vector<int64_t> fields, std::vector<std::string> str
 // Two games, one page: the answer a scan of two titles gives.
 inline AgentFrame TwoGames() {
     return Page({0, 2, 0, 0, 2, 3},
-                {Record("C:\\Games\\Half-Life 2\\hl2.exe", "hl2.exe", "steam", "safe", "EasyAntiCheat.exe"),
-                 "Half-Life 2", Record("C:\\Games\\Other\\other.exe", "other.exe", "gog", "none", ""), "Other"});
+                {Record("C:\\Games\\Half-Life 2\\hl2.exe", "hl2.exe", "steam"), "Half-Life 2",
+                 Record("C:\\Games\\Other\\other.exe", "other.exe", "epic", "com.epicgames.launcher://apps/other"),
+                 "Other"});
 }
 
 inline std::string Text(const JsonValue& document, std::string_view key) {
@@ -213,14 +214,6 @@ struct Fixture {
         runtime.snapshot_settings.json = SnapshotWith(profiles);
     }
 
-    // The folders the settings resolve. The output folder is one of the agent's roots, which is what a picker's start
-    // folder has to be.
-    void WithPaths(std::string_view output = "D:\\Recordings", std::string_view screenshots = "") {
-        runtime.paths_known = true;
-        runtime.settings_paths.output_dir = std::string(output);
-        runtime.settings_paths.screenshot_dir = std::string(screenshots);
-    }
-
     void Applied(uint64_t revision = 8) {
         runtime.apply_result.outcome = SettingsApplyOutcome::Applied;
         runtime.apply_result.revision = revision;
@@ -268,7 +261,7 @@ inline AgentFrame GamesPage(size_t count, const AgentFrame& request) {
          offset < count && carried < static_cast<size_t>(ce::frontend::agent::kMaxGamePageEntries);
          ++offset, ++carried) {
         strings.push_back(
-            Record("C:\\Games\\G" + std::to_string(offset) + "\\game.exe", "game.exe", "steam", "none", ""));
+            Record("C:\\Games\\G" + std::to_string(offset) + "\\game.exe", "game.exe", "steam"));
         strings.push_back("Game " + std::to_string(offset));
     }
     const size_t next = cursor + carried;

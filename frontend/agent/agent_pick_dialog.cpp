@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 aufkrawall
-#include "frontend/agent/agent_folder_dialog.h"
+#include "frontend/agent/agent_pick_dialog.h"
 
 #include <objbase.h>
 #include <shlobj.h>
@@ -11,7 +11,10 @@
 namespace ce::frontend::agent {
 namespace {
 
-constexpr wchar_t kOwnerTitle[] = L"Choose a folder - Capture Engine";
+// Windows remembers where a dialog was last used by this id, so the program dialog opens in the games' folder again and
+// the folder dialog where the last folder was chosen.
+constexpr GUID kFolderDialogId = {0x5e1c1c0b, 0x2c0f, 0x4d5d, {0x9c, 0x5b, 0x70, 0x0e, 0x6d, 0x4a, 0x1f, 0x01}};
+constexpr GUID kProgramDialogId = {0x5e1c1c0b, 0x2c0f, 0x4d5d, {0x9c, 0x5b, 0x70, 0x0e, 0x6d, 0x4a, 0x1f, 0x02}};
 
 template <typename T>
 class ComRef {
@@ -49,9 +52,9 @@ POINT WorkCenter() {
 // The topmost window the dialog belongs to. It has no size, so nothing of it is seen but its taskbar button.
 class DialogOwner {
 public:
-    DialogOwner() {
+    explicit DialogOwner(const wchar_t* title) {
         const POINT center = WorkCenter();
-        window_ = CreateWindowExW(WS_EX_TOPMOST | WS_EX_APPWINDOW, L"STATIC", kOwnerTitle, WS_POPUP | WS_VISIBLE,
+        window_ = CreateWindowExW(WS_EX_TOPMOST | WS_EX_APPWINDOW, L"STATIC", title, WS_POPUP | WS_VISIBLE,
                                   center.x, center.y, 0, 0, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
     }
     ~DialogOwner() {
@@ -82,7 +85,7 @@ void BringForward(HWND window, HWND owner) {
 // call that shows the dialog, so the reference count is not what ends it.
 class ShownEvents final : public IFileDialogEvents {
 public:
-    ShownEvents(HWND owner, const FolderDialogShown& shown) : owner_(owner), shown_(shown) {}
+    ShownEvents(HWND owner, const PickDialogShown& shown) : owner_(owner), shown_(shown) {}
 
     IFACEMETHODIMP QueryInterface(REFIID iid, void** object) override {
         if (!object)
@@ -119,39 +122,47 @@ public:
 
 private:
     HWND owner_;
-    const FolderDialogShown& shown_;
+    const PickDialogShown& shown_;
     bool raised_ = false;
 };
 
 }  // namespace
 
-bool ShowFolderDialog(const std::wstring& start, std::wstring& chosen, std::string& why,
-                      const FolderDialogShown& shown) {
+bool ShowPickDialog(PickTarget target, const std::wstring& start, std::wstring& chosen, std::string& why,
+                    const PickDialogShown& shown) {
+    const bool program = target == PickTarget::Program;
     chosen.clear();
     ComRef<IFileOpenDialog> dialog;
     HRESULT result = CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(dialog.Put()));
     if (FAILED(result)) {
-        why = "The folder picker could not be created (" + HexResult(result) + ").";
+        why = "The file dialog could not be created (" + HexResult(result) + ").";
         return false;
     }
     FILEOPENDIALOGOPTIONS flags = 0;
     if (FAILED(dialog->GetOptions(&flags))) {
-        why = "The folder picker refused its own options.";
+        why = "The file dialog refused its own options.";
         return false;
     }
-    // FOS_PICKFOLDERS is the whole point - the settings editor needs a folder, not a file - and FOS_FORCEFILESYSTEM
-    // keeps a virtual folder out, because the answer has to be a path this build can open later.
-    result = dialog->SetOptions(flags | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
+    // FOS_FORCEFILESYSTEM keeps a virtual folder out, because the answer has to be a path this build can open later.
+    result = dialog->SetOptions(flags | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST |
+                                (program ? FOS_FILEMUSTEXIST : FOS_PICKFOLDERS));
     if (FAILED(result)) {
-        why = "The folder picker refused its settings (" + HexResult(result) + ").";
+        why = "The file dialog refused its settings (" + HexResult(result) + ").";
         return false;
+    }
+    dialog->SetClientGuid(program ? kProgramDialogId : kFolderDialogId);
+    if (program) {
+        const COMDLG_FILTERSPEC programs[] = {{L"Programs", L"*.exe"}};
+        dialog->SetFileTypes(1, programs);
+        dialog->SetTitle(L"Choose the game's program");
     }
     if (!start.empty()) {
         ComRef<IShellItem> folder;
         if (SUCCEEDED(SHCreateItemFromParsingName(start.c_str(), nullptr, IID_PPV_ARGS(folder.Put()))))
             dialog->SetFolder(folder.get());
     }
-    const DialogOwner owner;
+    const DialogOwner owner(program ? L"Choose the game's program - Capture Engine"
+                                    : L"Choose a folder - Capture Engine");
     ShownEvents events(owner.get(), shown);
     DWORD cookie = 0;
     const bool advised = SUCCEEDED(dialog->Advise(&events, &cookie));
@@ -161,17 +172,17 @@ bool ShowFolderDialog(const std::wstring& start, std::wstring& chosen, std::stri
     if (result == HRESULT_FROM_WIN32(ERROR_CANCELLED))
         return true;
     if (FAILED(result)) {
-        why = "The folder picker failed (" + HexResult(result) + ").";
+        why = "The file dialog failed (" + HexResult(result) + ").";
         return false;
     }
     ComRef<IShellItem> picked;
     if (FAILED(dialog->GetResult(picked.Put()))) {
-        why = "The folder picker returned nothing.";
+        why = "The file dialog returned nothing.";
         return false;
     }
     PWSTR text = nullptr;
     if (FAILED(picked->GetDisplayName(SIGDN_FILESYSPATH, &text)) || text == nullptr) {
-        why = "The folder picker returned no file system path.";
+        why = "The file dialog returned no file system path.";
         return false;
     }
     chosen.assign(text);

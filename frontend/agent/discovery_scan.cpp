@@ -80,12 +80,7 @@ void ScanLauncher(Launcher launcher, DiscoveryAccess& access, DiscoveryLimiter& 
                                                         : install.display_name;
         game.executable = choice.path;
         game.selector = SelectorOf(choice.path);
-        if (const SafetyAdvice advice = SuggestSafety(choice.marker, choice.marker_name);
-            advice.suggestion != SafetySuggestion::NoSuggestion) {
-            game.safety = advice.suggestion;
-            game.safety_reason = advice.reason;
-            game.safety_marker = Utf8FromWide(choice.marker_name);
-        }
+        game.launch = install.launch;
         result.games.push_back(std::move(game));
         ++report.found;
     }

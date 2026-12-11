@@ -115,6 +115,8 @@ constexpr size_t kMaxStrings = 16;
 constexpr size_t kFieldBytes = 8;  // one field on the wire: a signed 64-bit value
 // 32767 UTF-16 code units - the longest Windows path - is at most 3 UTF-8 bytes each once it is UTF-8.
 constexpr uint32_t kMaxPathBytes = 3u * 32767u;
+// PickFolder's one flag: the person chooses a program file (*.exe) instead of a folder.
+constexpr int64_t kPickProgram = 1;
 constexpr uint32_t kMaxNameBytes = 1024;
 constexpr uint32_t kMaxNonceHexBytes = 64;
 constexpr uint32_t kMaxSentenceBytes = 1024;
@@ -147,10 +149,10 @@ static_assert(kMaxAudioTrackRecordBytes <= kMaxAudioTrackBytes,
 // probe_media's reply is the path, the container and one record per audio track, so the track bound - not the frame's
 // string count - is what fixes it: 2 + kMaxAudioTracks strings of at most kMaxPathBytes each are far inside one frame.
 static_assert(2 + kMaxAudioTracks <= kMaxStrings, "probe_media's reply must fit the frame's string count");
-// One record: the executable, the selector, the launcher's name, the safety code, the marker name and the four
-// separators between them. The two halves are bounded above, and the slack covers the separators and the numeric
-// codes, so a record that fits here always fits the frame that carries it.
-constexpr uint32_t kMaxGameRecordBytes = kMaxPathBytes + kMaxNameBytes + 64;
+// One record: the executable, the selector, the launcher's name, the start command and the three separators between
+// them. A start command is at most another quoted path, and the slack covers the launcher's name, the quotes and the
+// separators, so a record that fits here always fits the frame that carries it.
+constexpr uint32_t kMaxGameRecordBytes = 2 * kMaxPathBytes + kMaxNameBytes + 64;
 // A maximal page as arithmetic rather than as a check the body has to run: two strings per game, each a four-byte
 // length and at most kMaxGameRecordBytes of text, plus the envelope the reply's six fields need. Eight of those are far
 // inside kMaxPayloadBytes, so the string count - not the frame's cap - is what fixes a page, and no page this table
@@ -164,7 +166,7 @@ constexpr size_t kNonceBytes = 16;
 
 // One op's shape in one direction. Counts are exact bounds, not hints: a frame outside them is refused before any
 // of it is copied, and the string bounds apply to every string in that frame. `min_string_bytes` exists because an
-// empty string is data for one op (a cancelled folder picker) and a missing path for another.
+// empty string is data for one op (a cancelled dialog) and a missing path for another.
 struct AgentShape {
     uint16_t min_fields = 0;
     uint16_t max_fields = 0;

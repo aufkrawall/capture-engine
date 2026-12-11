@@ -17,7 +17,7 @@
 //   - reveal opens an Explorer window with the item selected (SHOpenFolderAndSelectItems);
 //   - open_external hands the item to the program Windows associates with it (ShellExecuteW with the "open" verb),
 //     which is the double-click and not the folder;
-//   - pick_folder runs IFileOpenDialog in folder-picking mode on the agent's own single-threaded apartment.
+//   - pick_folder runs IFileOpenDialog, for a folder or for a program file, on the agent's own single-threaded apartment.
 //
 // The agent process is the desktop user, so a dialog it shows belongs to that person's session. It is shown with no
 // owner window on purpose: the tray may be another process at another integrity level, and a dialog owned by a window
@@ -49,6 +49,7 @@
 #include <vector>
 
 #include "frontend/agent/agent_paths.h"
+#include "frontend/agent/agent_pick_dialog.h"
 #include "frontend/agent/agent_protocol.h"
 #include "frontend/agent/agent_server.h"
 #include "frontend/app/log_change_gate.h"
@@ -74,9 +75,9 @@ struct AgentFileOpsOptions {
     // Opens the item with the program Windows associates with it, the way a double-click does. False and `why` - which
     // names the shell's own code - when the shell would not start it.
     std::function<bool(const std::wstring& path, std::string& why)> open_external;
-    // Runs the folder picker; `start` may be empty. True with an empty `chosen` is the person cancelling, false with a
-    // `why` is the picker itself failing - the two are different answers for the page.
-    std::function<bool(const std::wstring& start, std::wstring& chosen, std::string& why)> pick_folder;
+    // Shows the folder or program dialog (agent_pick_dialog.h); `start` may be empty. True with an empty `chosen` is the
+    // person cancelling, false with a `why` is the dialog itself failing - the two are different answers for the page.
+    std::function<bool(PickTarget target, const std::wstring& start, std::wstring& chosen, std::string& why)> pick;
     std::function<void(int32_t, const std::string&)> log;  // 0 info, 1 warning, 2 error
 };
 

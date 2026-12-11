@@ -36,7 +36,6 @@
 
 #include "frontend/agent/discovery_access.h"
 #include "frontend/agent/discovery_budget.h"
-#include "frontend/agent/discovery_markers.h"
 #include "frontend/agent/discovery_sources.h"
 
 namespace ce::frontend::agent {
@@ -50,14 +49,7 @@ struct DiscoveredGame {
     std::string display_name;
     std::wstring executable;
     std::string selector;
-    // The anti-cheat suggestion and its reason; NoSuggestion means the walk met no marker, which is not a claim that
-    // the game is unprotected. `safety_marker` is the name the walk met - the file or folder as the folder spelled it -
-    // and is empty exactly when there is no suggestion: the wire's record carries the name separately from the sentence
-    // because a page shows the name in a column and the sentence behind it, and naming the file twice in one field
-    // would make a reader parse prose.
-    SafetySuggestion safety = SafetySuggestion::NoSuggestion;
-    std::string safety_reason;
-    std::string safety_marker;
+    std::string launch;  // DiscoveryInstall::launch, empty when starting the executable is the way to start the game
 };
 
 // What one launcher contributed, in the shape the log line prints and the page can show a breakdown from.

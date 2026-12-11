@@ -1,11 +1,10 @@
-"""Browser steps for the overlay preview's scope, the Audio page, the find tabs, Backup and logs, and hotkey capture.
+"""Browser steps for the overlay preview's scope, the Audio page, Backup and logs, and hotkey capture.
 
 A mixin for ``tools/tests/test_webui_e2e.py``'s browser class, like ``webui_library_steps.py``: the class owns the page,
 the fixture server and the CDP session, and this module owns the steps so the suite stays under the 800-line ceiling.
 
 What it pins: the matrix draws the fixture's routing with its same-track warning and turns a tick into an unsaved
-change; Recently detected and Running now list the runtime's and the agent's games and fill the Add game form; the
-diagnostic summary arrives without the machine's name; and a hotkey row's capture ends with the chord the runtime
+change; the diagnostic summary arrives without the machine's name; and a hotkey row's capture ends with the chord the runtime
 reported, as an unsaved change.
 """
 
@@ -20,7 +19,7 @@ try:  # the self-test runner imports these modules as `tools.tests.<name>`
 except ModuleNotFoundError:  # a direct run puts this file's own directory on sys.path instead
     from webui_cdp import STEP_TIMEOUT_S, wait_until  # type: ignore[no-redef]
 
-TAB_JS = "(text => [...document.querySelectorAll('.tabs__tab, .games__tabs button')].find(b => b.textContent === text))"
+TAB_JS = "(text => [...document.querySelectorAll('.tabs__tab')].find(b => b.textContent === text))"
 BUTTON_JS = "(text => [...document.querySelectorAll('button')].find(b => b.textContent === text))"
 
 
@@ -139,28 +138,6 @@ class SettingsPageSteps:
         self.page.wait_for("ce.store.dirtyScopes().length === 0", "both scopes applied")
         self.assertEqual(self.send("change").split(" ", 2)[2], "Racing Game 1 audio_track=3")
         self.assertEqual(self.page.evaluate("window.__ceErrors"), [], "no script error on the Audio page")
-
-    def test_8j_the_games_page_finds_recent_and_running_games(self) -> None:
-        self.page.evaluate("location.hash = '#games'")
-        self.page.wait_for("Boolean(document.querySelector('.games__tabs'))", "the find tabs")
-        self._tab("Recently detected")
-        self.page.wait_for("[...document.querySelectorAll('.games__panel:not([hidden]) .games__name')].some("
-                           "n => n.textContent === 'Recent.exe')", "the runtime's recently hooked game")
-        self._tab("Running now")
-        self.page.wait_for("[...document.querySelectorAll('.games__panel:not([hidden]) .games__name')].some("
-                           "n => n.textContent === 'Running Game')", "the agent's running programs")
-        self.page.screenshot("8j_running")
-        self.assertIn("Anti-cheat detected (no injection)", self.page.evaluate(
-            "document.querySelector('.games__panel:not([hidden]) .games__row').textContent"))
-        self.page.evaluate("document.querySelector('.games__panel:not([hidden]) .games__row button').click()")
-        self.assertEqual(self.page.evaluate("document.getElementById('game-program').value"),
-                         "C:\\Games\\Running Game\\run.exe", "Use filled the one Add game form")
-        self.assertEqual(self.page.evaluate("document.getElementById('game-name').value"), "Running Game")
-        self._tab("Installed")
-        self.page.wait_for("document.querySelectorAll('.games__list:not([hidden]) .games__row').length >= 2",
-                           "the installed list again")
-        self.page.evaluate("document.getElementById('game-program').value = ''")
-        self.assertEqual(self.page.evaluate("window.__ceErrors"), [], "no script error on the find tabs")
 
     def test_8k_the_backup_tab_shows_a_redacted_summary(self) -> None:
         self.page.evaluate("location.hash = '#settings'")

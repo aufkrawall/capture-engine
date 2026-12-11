@@ -3,7 +3,7 @@
 #pragma once
 
 // The vocabulary the Games routes share between their two translation units: webui_games_routes.cpp owns the dispatch,
-// the installed-game scan and the listing document, webui_games_add.cpp owns the folder choice and the add. Nothing
+// the installed-game scan and the listing document, webui_games_add.cpp owns the program choice and the writes. Nothing
 // here is part of the wire contract - webui_games_api.h is - and nothing outside this directory includes this header.
 //
 // Two pieces are here rather than in one of the two units because both answer with them:
@@ -167,6 +167,7 @@ struct ProfileEntry {
     std::string name;
     std::string launch;
     std::string injection;
+    std::string capture;  // the video source the profile chose, the settings' own word for it
     std::vector<std::string> selectors;
     // The selector that decides which profile a game is set up under: the process name or path, never the window
     // title. The snapshot keeps the two apart (`process`, `window_title`) because a title that reads like a file name
@@ -205,6 +206,7 @@ inline bool ReadProfiles(RuntimeFacade& runtime, ProfileView& out) {
             continue;
         item.GetString("launch", entry.launch);
         item.GetString("injection", entry.injection);
+        item.GetString("capture", entry.capture);
         item.GetString("process", entry.process);
         if (const JsonValue* selectors = item.Member("selectors")) {
             for (const JsonValue& value : selectors->items) {

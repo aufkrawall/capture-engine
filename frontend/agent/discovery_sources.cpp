@@ -274,6 +274,20 @@ void ReadSteamInstalls(DiscoveryAccess& access, DiscoveryLimiter& limiter, Launc
 
 namespace {
 
+// The link Epic's own shortcuts use. Its games refuse to run, or run without an account, when their program is started
+// directly. Empty when the metadata lacks one of the three ids.
+std::string EpicLaunchLink(const std::string& store_namespace, const std::string& item, const std::string& artifact) {
+    for (const std::string* id : {&store_namespace, &item, &artifact}) {
+        const bool plain = !id->empty() && std::all_of(id->begin(), id->end(), [](char c) {
+            return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '-' || c == '_';
+        });
+        if (!plain)
+            return {};
+    }
+    return "com.epicgames.launcher://apps/" + store_namespace + "%3A" + item + "%3A" + artifact +
+           "?action=launch&silent=true";
+}
+
 // The `.item` files of the older launcher. False when the machine has no folder of them.
 bool ReadEpicItems(DiscoveryAccess& access, DiscoveryLimiter& limiter, LauncherTally& tally,
                    std::vector<DiscoveryInstall>& installs) {
@@ -308,6 +322,7 @@ bool ReadEpicItems(DiscoveryAccess& access, DiscoveryLimiter& limiter, LauncherT
         install.display_name = item.display_name.empty() ? Utf8FromWide(LastPathComponent(folder)) : item.display_name;
         install.folder = folder;
         install.manifest_exe = WideFromUtf8(item.launch_executable);
+        install.launch = EpicLaunchLink(item.store_namespace, item.item, item.artifact);
         installs.push_back(std::move(install));
     }
     return true;
@@ -342,6 +357,7 @@ bool ReadEpicJournal(DiscoveryAccess& access, DiscoveryLimiter& limiter, Launche
         if (known)
             continue;
         install.manifest_exe = WideFromUtf8(entry.launch_executable);
+        install.launch = EpicLaunchLink(entry.store_namespace, entry.item, entry.artifact);
         // The journal knows ids and folders; the name a person reads is in the entry the launcher writes for Windows'
         // list of installed apps.
         std::wstring name;
@@ -405,6 +421,16 @@ void ReadBattleNetInstalls(DiscoveryAccess& access, DiscoveryLimiter& limiter, L
         // name is the display name; it is the one the store shows in its installed list too.
         install.display_name = Utf8FromWide(LastPathComponent(folder));
         install.folder = folder;
+        // The game's own program sits in a folder named after its version, which the next update replaces. What the
+        // store's shortcuts start is the program beside it that carries the folder's name.
+        const std::wstring starter = LastPathComponent(folder) + L".exe";
+        std::vector<DiscoveryEntry> entries;
+        if (limiter.TakeDirectory() && access.ListDirectory(folder, entries) && limiter.TakeEntries(entries.size()) &&
+            std::any_of(entries.begin(), entries.end(), [&starter](const DiscoveryEntry& entry) {
+                return !entry.directory && !entry.reparse && entry.name.size() == starter.size() &&
+                       StartsWithoutCase(entry.name, starter);
+            }))
+            install.launch = "\"" + Utf8FromWide(Join(folder, starter)) + "\"";
         installs.push_back(std::move(install));
     }
 }

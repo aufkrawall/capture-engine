@@ -20,10 +20,11 @@
 //   continue from, so a caller that asked for a cursor the list no longer has reads the restart off the reply instead
 //   of receiving a middle slice of a list it was never shown the beginning of.
 //
-//   The record for one entry is five parts joined by '|' - "exe|selector|launcher|safety|marker" - and its display
-//   name is the next string, verbatim. The name is not a sixth part because it is free text a store wrote and may
-//   hold the record's own '|'; the five parts before it cannot, since a path, a file name and the two codes never do
-//   (Windows forbids '|' in a file name). A reader splits the record on '|' and keeps the first five parts.
+//   The record for one entry is four parts joined by '|' - "exe|selector|launcher|launch", the last one empty when
+//   starting the executable is the way to start the game - and its display name is the next string, verbatim. The name
+//   is not a fifth part because it is free text a store wrote and may hold the record's own '|'; the four parts before
+//   it cannot, since a path, a file name, a code and a launcher link never do (Windows forbids '|' in a file name). A
+//   reader splits the record on '|' and keeps the first four parts.
 //
 //   An entry the wire cannot carry is left out instead of failing the page: an executable that is not text, a display
 //   name that is not UTF-8, holds a NUL or is longer than the record bound, or a record that is not UTF-8 or over that
@@ -34,7 +35,7 @@
 //   a frame: the string count is what bounds a page, and that arithmetic is the static_assert beside
 //   kMaxGamePageEntries.
 //
-// find_game_executable (request: flags, folder; reply: two codes and four strings)
+// find_game_executable (request: flags, folder; reply: the rule and two strings)
 //
 //   The ranking of discovery_exe.h applied to one folder, with the walk bounded by its own budget - a fresh limiter
 //   over the one this object was given (DiscoveryLimiter::Fresh), so a page that asks about a hundred folders spends a
@@ -86,7 +87,7 @@ private:
     struct PageEntry {
         std::wstring executable;
         std::wstring label;        // the display name as wide text, for the ordering
-        std::string record;        // "exe|selector|launcher|safety|marker"
+        std::string record;        // "exe|selector|launcher|launch"
         std::string display_name;  // verbatim, as the launcher wrote it
     };
 

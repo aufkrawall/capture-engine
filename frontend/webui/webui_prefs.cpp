@@ -62,6 +62,9 @@ bool MergeUiPreferences(std::string_view json, UiPreferences& out, bool& valid) 
                                        out.last_page, valid);
     const bool detail_ok = ReadEnumField(root, "settingsDetail", {"basic", "advanced"}, out.settings_detail, valid);
     const bool thumbnails_ok = ReadEnumField(root, "thumbnails", {"all", "local", "off"}, out.thumbnails, valid);
+    (void)ReadEnumField(root, "gamesView", {"mine", "find"}, out.games_view, valid);
+    (void)ReadEnumField(root, "gamesSort", {"name", "added", "injection", "capture"}, out.games_sort, valid);
+    (void)ReadEnumField(root, "findSort", {"name", "store", "new"}, out.find_sort, valid);
     (void)theme_ok;
     (void)sidebar_ok;
     (void)page_ok;
@@ -73,7 +76,7 @@ bool MergeUiPreferences(std::string_view json, UiPreferences& out, bool& valid) 
 }
 
 std::string SerializeUiPreferences(const UiPreferences& prefs) {
-    JsonWriter writer(160);
+    JsonWriter writer(256);
     writer.BeginObject();
     writer.Key("theme");
     writer.String(prefs.theme);
@@ -85,6 +88,12 @@ std::string SerializeUiPreferences(const UiPreferences& prefs) {
     writer.String(prefs.settings_detail);
     writer.Key("thumbnails");
     writer.String(prefs.thumbnails);
+    writer.Key("gamesView");
+    writer.String(prefs.games_view);
+    writer.Key("gamesSort");
+    writer.String(prefs.games_sort);
+    writer.Key("findSort");
+    writer.String(prefs.find_sort);
     writer.EndObject();
     return writer.complete() ? writer.str()
                              : std::string("{\"theme\":\"system\",\"sidebar\":\"auto\",\"lastPage\":\"home\","

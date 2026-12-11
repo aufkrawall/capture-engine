@@ -46,7 +46,6 @@ using agent::EncodeAgentFrame;
 using agent::ExeRule;
 using agent::kMaxGamePageEntries;
 using agent::LimitReason;
-using agent::SafetySuggestion;
 using ce::test_discovery::DiscoveryFixture;
 using ce::test_discovery::FakeDiscoveryAccess;
 
@@ -104,12 +103,12 @@ void ExpectRefused(const AgentFrame& reply, std::string_view sentence_part) {
     EXPECT_TRUE(EncodeAgentFrame(reply, AgentDirection::Response, bytes, error)) << AgentCodecErrorName(error);
 }
 
-// The five parts of one record, in the order the wire fixes. A reader splits on '|' and keeps 0..4; the display name
+// The four parts of one record, in the order the wire fixes. A reader splits on '|' and keeps 0..3; the display name
 // is the string beside the record and never part of it.
 std::vector<std::string> Parts(const std::string& record) {
     std::vector<std::string> parts;
     size_t start = 0;
-    while (parts.size() < 4) {
+    while (parts.size() < 3) {
         const size_t end = record.find('|', start);
         if (end == std::string::npos) {
             parts.push_back(record.substr(start));
@@ -118,7 +117,7 @@ std::vector<std::string> Parts(const std::string& record) {
         parts.push_back(record.substr(start, end - start));
         start = end + 1;
     }
-    parts.push_back(record.substr(start));  // the fifth part may itself hold no '|', so it is the rest of the string
+    parts.push_back(record.substr(start));  // the fourth part may itself hold no '|', so it is the rest of the string
     return parts;
 }
 
@@ -212,18 +211,18 @@ TEST_F(AgentDiscoveryOpsTest, PageOneOfTwoCarriesTheRecordsAndTheNameBesideThem)
     ExpectOk(first);
     EXPECT_EQ(first.fields, (std::vector<int64_t>{2, 2, 1, 0, 3, 1}));
     ASSERT_EQ(first.strings.size(), 4u);
-    EXPECT_EQ(first.strings[0], "C:\\Games\\Alpha\\alpha.exe|alpha.exe|gog|none|");
+    EXPECT_EQ(first.strings[0], "C:\\Games\\Alpha\\alpha.exe|alpha.exe|gog|");
     EXPECT_EQ(first.strings[1], "Alpha");
-    EXPECT_EQ(first.strings[2], "C:\\Games\\Mango\\mango.exe|mango.exe|gog|none|");
+    EXPECT_EQ(first.strings[2], "C:\\Games\\Mango\\mango.exe|mango.exe|gog|");
     EXPECT_EQ(first.strings[3], "Mango");
-    EXPECT_EQ(Parts(first.strings[0]).size(), 5u);
+    EXPECT_EQ(Parts(first.strings[0]).size(), 4u);
 
     // Page 2: the last entry, no more, and a cursor of 0 saying so. Flags 0 answers the cache the first page made.
     const AgentFrame second = ops.DiscoverGames(PageRequest(2, 2, 0));
     ExpectOk(second);
     EXPECT_EQ(second.fields, (std::vector<int64_t>{0, 1, 0, 0, 3, 1}));
     ASSERT_EQ(second.strings.size(), 2u);
-    EXPECT_EQ(second.strings[0], "C:\\Games\\Zulu\\zulu.exe|zulu.exe|gog|none|");
+    EXPECT_EQ(second.strings[0], "C:\\Games\\Zulu\\zulu.exe|zulu.exe|gog|");
     EXPECT_EQ(second.strings[1], "Zulu");
     EXPECT_EQ(scans(), 1u);
 
@@ -243,15 +242,14 @@ TEST_F(AgentDiscoveryOpsTest, ADisplayNameHoldingAPipeArrivesWhole) {
     ExpectOk(reply);
     ASSERT_EQ(reply.strings.size(), 2u);
     // The name is its own string, so its pipes are text and not structure: the record before it still splits into
-    // exactly the five parts the wire fixes, with nothing of the name inside them.
+    // exactly the four parts the wire fixes, with nothing of the name inside them.
     EXPECT_EQ(reply.strings[1], "Half|Life|Two");
     const std::vector<std::string> parts = Parts(reply.strings[0]);
-    ASSERT_EQ(parts.size(), 5u);
+    ASSERT_EQ(parts.size(), 4u);
     EXPECT_EQ(parts[0], "C:\\Games\\Pipes\\game.exe");
     EXPECT_EQ(parts[1], "game.exe");
     EXPECT_EQ(parts[2], "gog");
-    EXPECT_EQ(parts[3], "none");
-    EXPECT_TRUE(parts[4].empty());
+    EXPECT_TRUE(parts[3].empty());
 }
 
 TEST_F(AgentDiscoveryOpsTest, AnEntryThatCannotTravelIsLeftOutWhileTheCursorMovesPastIt) {
@@ -428,7 +426,7 @@ TEST_F(AgentDiscoveryOpsTest, DuplicateExecutablesKeepTheFirstLauncherAndTheOrde
     EXPECT_EQ(reply.strings[3], "Zulu");
     // The surviving record for the shared folder is EA's, which the record's launcher part says.
     const std::vector<std::string> parts = Parts(reply.strings[2]);
-    ASSERT_EQ(parts.size(), 5u);
+    ASSERT_EQ(parts.size(), 4u);
     EXPECT_EQ(parts[0], "C:\\Games\\Shared\\shared.exe");
     EXPECT_EQ(parts[2], "ea");
     // The dropped duplicate is not a skip in the scan: both launchers found their game, and the page simply shows it
@@ -444,32 +442,12 @@ TEST_F(AgentDiscoveryOpsTest, FindGameExecutableNamesTheShippingBuildAndItsSelec
     const AgentFrame reply = ops.FindGameExecutable(FindRequest("C:\\Game"));
     ExpectOk(reply);
     // Rule 2 is the plan's second step - the shape Unreal's packager produces - and it wins over the larger file,
-    // which is the whole point of the order. No marker was met, so both of its strings are empty rather than absent.
-    EXPECT_EQ(reply.fields.size(), 2u);
+    // which is the whole point of the order.
+    ASSERT_EQ(reply.fields.size(), 1u);
     EXPECT_EQ(reply.fields[0], static_cast<int64_t>(ExeRule::Shipping));
-    EXPECT_EQ(reply.fields[1], static_cast<int64_t>(SafetySuggestion::NoSuggestion));
-    ASSERT_EQ(reply.strings.size(), 4u);
+    ASSERT_EQ(reply.strings.size(), 2u);
     EXPECT_EQ(reply.strings[0], "C:\\Game\\Game-Win64-Shipping.exe");
     EXPECT_EQ(reply.strings[1], "Game-Win64-Shipping.exe");
-    EXPECT_TRUE(reply.strings[2].empty());
-    EXPECT_TRUE(reply.strings[3].empty());
-}
-
-TEST_F(AgentDiscoveryOpsTest, FindGameExecutableReportsTheMarkerItMetAndSuggestsSafe) {
-    access().WritePeImage(L"C:\\Game\\Game-Win64-Shipping.exe", 4096);
-    access().Write(L"C:\\Game\\EasyAntiCheat.exe", std::string(64, 'x'));
-    AgentDiscoveryOps& ops = Ops();
-
-    const AgentFrame reply = ops.FindGameExecutable(FindRequest("C:\\Game"));
-    ExpectOk(reply);
-    EXPECT_EQ(reply.fields[0], static_cast<int64_t>(ExeRule::Shipping));
-    EXPECT_EQ(reply.fields[1], static_cast<int64_t>(SafetySuggestion::Safe));
-    ASSERT_EQ(reply.strings.size(), 4u);
-    // The name as the folder spelled it, and the sentence the page shows beside it: the file is the vendor's and the
-    // profile it suggests never loads CaptureEngine into the game. It says nothing about the game using it.
-    EXPECT_EQ(reply.strings[2], "EasyAntiCheat.exe");
-    EXPECT_NE(reply.strings[3].find("Easy Anti-Cheat"), std::string::npos) << reply.strings[3];
-    EXPECT_NE(reply.strings[3].find("is suggested"), std::string::npos) << reply.strings[3];
 }
 
 TEST_F(AgentDiscoveryOpsTest, FindGameExecutableRefusesAFolderItCannotRead) {

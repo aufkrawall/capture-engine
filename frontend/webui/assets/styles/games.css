@@ -1,0 +1,411 @@
+/* SPDX-License-Identifier: MIT
+   Copyright (c) 2026 aufkrawall
+*/
+
+/* The Games page's two lists (js/games.js, js/games_sources.js), the Add game dialog (js/game_add.js), and the card that
+   says how a game is captured on top of its profile's settings pages (js/game_profile.js). */
+
+/* Injection, wherever it is named: the emblem and the sentence in amber, never a green "safe". */
+
+.inject-warning {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-3);
+    border-radius: var(--radius-md);
+    background: var(--status-amber-soft);
+    color: var(--text);
+    font-size: var(--text-meta);
+}
+
+.inject-warning .icon {
+    margin-top: 1px;
+    color: var(--status-amber);
+}
+
+.capture__switch {
+    gap: var(--space-2);
+}
+
+.capture__emblem {
+    color: var(--text-faint);
+}
+
+.capture__switch--on .capture__emblem,
+.capture__switch--on .switch__word {
+    color: var(--status-amber);
+}
+
+.capture__switch--on .switch__word {
+    font-weight: var(--weight-semibold);
+}
+
+.capture__switch .switch__word {
+    min-width: 3ch;
+}
+
+.capture__switch--on .switch__input:checked + .switch__track {
+    border-color: var(--status-amber);
+    background: var(--status-amber);
+}
+
+.switch__input:disabled + .switch__track,
+.select:disabled {
+    opacity: 0.5;
+}
+
+.capture__method {
+    width: 100%;
+}
+
+/* The page's one card: the two lists as a switch at its head, the open list below. */
+
+.games__head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding: var(--space-4) var(--space-5) 0;
+}
+
+.games__views .segmented__option {
+    height: 32px;
+    padding: 0 var(--space-4);
+    font-size: var(--text-body);
+}
+
+.games__view {
+    display: grid;
+    gap: var(--space-3);
+}
+
+.games__toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-3);
+}
+
+.games__filter {
+    flex: 1 1 180px;
+    max-width: 320px;
+}
+
+.games__list {
+    display: grid;
+}
+
+/* One line per game. The columns are the same in every row and in the heads above them, so the two facts that matter
+   read down the page. */
+
+.games__row {
+    display: grid;
+    align-items: center;
+    gap: var(--space-4);
+    min-height: 56px;
+    padding: var(--space-2) var(--space-2);
+    border-top: 1px solid var(--border);
+}
+
+.games__list > .games__row:hover {
+    background: var(--hover);
+}
+
+.games__row--mine {
+    grid-template-columns: 36px minmax(0, 1fr) 96px 190px 220px;
+}
+
+.games__row--find {
+    grid-template-columns: 36px minmax(0, 1fr) minmax(0, 130px) 92px;
+}
+
+.games__heads {
+    min-height: 0;
+    padding-top: 0;
+    padding-bottom: 0;
+    border-top: 0;
+    color: var(--text-faint);
+    font-size: var(--text-meta);
+}
+
+.games__words {
+    display: grid;
+    min-width: 0;
+}
+
+.games__name,
+.games__meta,
+.games__tag {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.games__name {
+    font-weight: var(--weight-semibold);
+}
+
+.games__meta,
+.games__tag {
+    color: var(--text-muted);
+    font-size: var(--text-meta);
+}
+
+.games__row > .games__injection {
+    display: flex;
+}
+
+.games__actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: var(--space-1);
+}
+
+.games__avatar {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    border-radius: var(--radius-sm);
+    background: linear-gradient(135deg, hsl(var(--hue, 220) 62% 52%), hsl(calc(var(--hue, 220) + 40) 62% 36%));
+    color: #FFFFFF;
+    font-family: var(--font-display);
+    font-size: 14px;
+    font-weight: var(--weight-semibold);
+}
+
+/* A narrow window gives the two controls and the buttons a second line instead of squeezing the name. */
+@media (max-width: 1080px) {
+    .games__heads {
+        display: none;
+    }
+
+    .games__row--mine {
+        grid-template-columns: 36px 96px minmax(0, 190px) minmax(0, 1fr);
+    }
+
+    .games__row--mine .games__words {
+        grid-column: 2 / -1;
+    }
+
+    .games__row--mine .games__injection {
+        grid-column: 2;
+    }
+}
+
+/* A dialog with a form or a question: Add game, and turning injection on. */
+
+.sheet {
+    width: min(620px, calc(100vw - 2 * var(--space-6)));
+    max-height: calc(100vh - 2 * var(--space-6));
+    padding: var(--space-6);
+    border: 0;
+    border-radius: var(--radius-xl);
+    background: var(--card);
+    color: var(--text);
+    box-shadow: var(--shadow-pop);
+    overflow: auto;
+}
+
+.sheet--small {
+    width: min(460px, calc(100vw - 2 * var(--space-6)));
+}
+
+.sheet--small[open],
+.sheet__form {
+    display: grid;
+    gap: var(--space-4);
+}
+
+.sheet::backdrop {
+    background: var(--scrim);
+}
+
+.sheet__title {
+    font-family: var(--font-display);
+    font-size: var(--text-h2);
+    font-weight: var(--weight-semibold);
+    line-height: var(--leading-tight);
+}
+
+.sheet__text {
+    color: var(--text-muted);
+}
+
+.sheet__suggestion {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    color: var(--text-muted);
+    font-size: var(--text-meta);
+}
+
+.sheet__actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: var(--space-2);
+}
+
+.choices {
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+}
+
+.choices > legend {
+    padding: 0;
+}
+
+.choices__cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: var(--space-3);
+    margin-top: var(--space-2);
+}
+
+/* The radio button itself stays visible: an empty one is what says that nothing has been chosen yet. */
+.choice {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-2);
+    padding: var(--space-3);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-md);
+    background: var(--elevated);
+    cursor: pointer;
+    transition: border-color var(--motion-fast) var(--ease-out), background var(--motion-fast) var(--ease-out);
+}
+
+.choice:hover {
+    background: var(--elevated-strong);
+}
+
+.choice .icon {
+    margin-top: 2px;
+    color: var(--text-muted);
+}
+
+.choice--with .icon {
+    color: var(--status-amber);
+}
+
+.choice:has(.choice__input:checked) {
+    border-color: var(--accent-fill);
+    background: var(--accent-soft);
+}
+
+.choice__input {
+    flex: none;
+    width: 15px;
+    height: 15px;
+    margin: 3px 0 0;
+    accent-color: var(--accent-fill);
+}
+
+.choice__words {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+}
+
+.choice__title {
+    font-weight: var(--weight-semibold);
+}
+
+.choice__text {
+    color: var(--text-muted);
+    font-size: var(--text-meta);
+}
+
+/* The card of the game whose profile the settings pages edit. */
+
+.this-game__host:not(:empty) {
+    margin-bottom: var(--space-4);
+}
+
+.this-game {
+    gap: var(--space-3);
+    padding: var(--space-4) var(--space-5);
+    border-color: var(--border-strong);
+}
+
+.this-game__head {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+}
+
+.this-game__words {
+    min-width: 0;
+}
+
+.this-game__name {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    font-family: var(--font-display);
+    font-size: var(--text-h3);
+    font-weight: var(--weight-semibold);
+}
+
+.this-game__hint,
+.this-game__help,
+.this-game__label {
+    color: var(--text-muted);
+    font-size: var(--text-meta);
+}
+
+.this-game__controls {
+    display: grid;
+    grid-template-columns: auto 220px minmax(0, 1fr);
+    align-items: end;
+    gap: var(--space-2) var(--space-6);
+}
+
+.this-game__control {
+    display: grid;
+    gap: var(--space-1);
+}
+
+.this-game__control .capture__switch {
+    height: var(--control-height);
+}
+
+.this-game__help {
+    align-self: center;
+    padding-top: var(--space-5);
+}
+
+.this-game__off {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    color: var(--text-muted);
+    font-size: var(--text-meta);
+}
+
+@media (max-width: 900px) {
+    .this-game__controls {
+        grid-template-columns: auto minmax(0, 220px);
+    }
+
+    .this-game__help {
+        grid-column: 1 / -1;
+        padding-top: 0;
+    }
+}
+
+/* What a game without injection cannot use: still readable, clearly not usable (js/settings_view.js, grayOut). */
+
+.card--off > .card__body,
+.card--off > .card__head,
+.setting--off {
+    opacity: 0.42;
+    filter: grayscale(1);
+}

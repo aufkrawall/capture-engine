@@ -6,7 +6,6 @@
 #include "frontend/webui/webui_games_routes.h"
 
 #include "frontend/agent/agent_link.h"
-#include "frontend/agent/discovery_markers.h"
 #include "frontend/webui/webui_games_api.h"
 #include "frontend/webui/webui_http.h"
 #include "frontend/webui/webui_json.h"
@@ -40,6 +39,7 @@ TEST(WebUiGamesRoutes, EveryAddressAnswersOnlyItsOwnMethod) {
     EXPECT_EQ(fixture.Get(games_api::kRescanPath).status, 405);
     EXPECT_EQ(fixture.Get(games_api::kChoosePath).status, 405);
     EXPECT_EQ(fixture.Get(games_api::kAddPath).status, 405);
+    EXPECT_EQ(fixture.Get(games_api::kCapturePath).status, 405);
     // A HEAD reads the listing like a GET and the serializer drops the body, as the camera route does.
     EXPECT_EQ(fixture.Exchange(Request("HEAD", games_api::kListPath)).status, 200);
     EXPECT_EQ(fixture.Calls(AgentOp::DiscoverGames), 1u) << "only the HEAD read the scan";
@@ -76,29 +76,15 @@ TEST(WebUiGamesRoutes, TheRouterServesTheGamesPaths) {
 
 // ---- the assumptions the page rests on ------------------------------------------------------------------------
 
-TEST(WebUiGamesRoutes, NoMarkerNameIsInBothHalvesOfTheTable) {
-    // The posture sentence asks the table without knowing whether the walk met a file or a folder (the wire's record
-    // carries only the name), so a name in both halves would make the sentence depend on the order the two asks happen
-    // in.
-    size_t count = 0;
-    const ce::frontend::agent::AntiCheatMarker* markers = ce::frontend::agent::AntiCheatMarkers(count);
-    ASSERT_GT(count, 0u);
-    for (size_t left = 0; left < count; ++left) {
-        for (size_t right = 0; right < count; ++right) {
-            if (left == right || markers[left].directory == markers[right].directory)
-                continue;
-            EXPECT_NE(std::wstring(markers[left].name), std::wstring(markers[right].name))
-                << "one name is both a file and a folder entry";
-        }
-    }
-}
-
 TEST(WebUiGamesRoutes, ThePageModuleNamesEveryPathTheContractDeclares) {
     const std::string header = ReadRepositoryFile(kWireHeaderPath);
     ASSERT_FALSE(header.empty()) << "the wire header is missing at " << kWireHeaderPath;
-    const std::string page = ReadRepositoryFile(kPagePath);
+    std::string page = ReadRepositoryFile(kPagePath);
     ASSERT_FALSE(page.empty()) << "the Games page is missing at " << kPagePath;
-    const char* names[] = {"kListPath", "kRescanPath", "kChoosePath", "kAddPath"};
+    page += ReadRepositoryFile("frontend/webui/assets/js/games_sources.js");
+    page += ReadRepositoryFile("frontend/webui/assets/js/game_add.js");
+    const char* names[] = {"kListPath", "kRescanPath", "kChoosePath", "kAddPath",
+                           "kCapturePath", "kRemovePath", "kRecentPath", "kRunningPath"};
     for (const char* name : names) {
         const std::string declaration = std::string(name) + " = \"";
         const size_t start = header.find(declaration);

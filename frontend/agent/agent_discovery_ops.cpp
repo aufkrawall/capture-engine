@@ -122,10 +122,9 @@ void AgentDiscoveryOps::BuildPage(const DiscoveryResult* result, int64_t generat
         entry.display_name =
             game.display_name.empty() ? Utf8FromWide(LastPathComponent(game.executable)) : game.display_name;
         entry.label = WideFromUtf8(entry.display_name);
-        // One entry, two strings: the five-part record and the name. The name may hold '|' and the five parts may not,
-        // which is why it is a string of its own rather than a sixth part a reader would have to guess the end of.
-        entry.record = executable + "|" + game.selector + "|" + LauncherName(game.launcher) + "|" +
-                       SafetySuggestionName(game.safety) + "|" + game.safety_marker;
+        // One entry, two strings: the four-part record and the name. The name may hold '|' and the four parts may not,
+        // which is why it is a string of its own rather than a fifth part a reader would have to guess the end of.
+        entry.record = executable + "|" + game.selector + "|" + LauncherName(game.launcher) + "|" + game.launch;
         // The one case this page cannot serve: a record the codec would refuse. An executable that is not text, a name
         // that is not UTF-8, holds a NUL or is over the row's per-string bound - each of them makes the whole reply a
         // frame the reader drops, so the entry goes and the rest of the page arrives.
@@ -251,13 +250,8 @@ AgentFrame AgentDiscoveryOps::FindGameExecutable(const AgentFrame& request) {
     std::string executable = Utf8FromWide(choice.path);
     if (executable.empty())
         return Refuse(request, "encode", "The executable could not be described to the page.");
-    const SafetyAdvice advice = SuggestSafety(choice.marker, choice.marker_name);
-    // Four strings even when the walk met no marker: the reply's shape is one shape, and an empty name and an empty
-    // sentence say "no suggestion" without the page having to read a missing string as a missing answer.
-    return Reply(request,
-                 {static_cast<int64_t>(choice.rule), static_cast<int64_t>(advice.suggestion)},
-                 {std::move(executable), Utf8FromWide(LastPathComponent(choice.path)),
-                  Utf8FromWide(choice.marker_name), advice.reason});
+    return Reply(request, {static_cast<int64_t>(choice.rule)},
+                 {std::move(executable), Utf8FromWide(LastPathComponent(choice.path))});
 }
 
 }  // namespace ce::frontend::agent

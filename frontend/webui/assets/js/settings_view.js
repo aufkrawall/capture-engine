@@ -14,6 +14,9 @@
 // overrides it, and an overridden row says so and offers to reset. A row that only applies while another setting has
 // one value is hidden until that setting has it, instead of offering a setting that would do nothing.
 //
+// A profile's pages start with the card that says how its game is captured (js/game_profile.js). While Capture Engine
+// does not load into that game, everything only the in-game DLL reads is grayed out and cannot be changed.
+//
 // Advanced rows (the layout's expert tier) sit in their cards after the everyday rows and show while the top bar's
 // "Advanced" switch is on; the switch is a stored page preference (ce.shell.advanced). With it off, an advanced row
 // that holds an unsaved edit or a profile override still shows, a card left with no row to show is hidden, and one
@@ -59,6 +62,11 @@
             tabButtons: new Map(),
             // Every card of plain rows, so `refresh` can hide one that has nothing left to show.
             plainCards: [],
+            // Every card on screen with the layout card it was built from: what a game without injection grays out.
+            shownCards: [],
+            // The card of the game whose profile is being edited, and that game's name.
+            game: null,
+            gameName: '',
             // The cards the page builds itself keep a subscription of their own, so the page holds their release.
             cards: []
         };
@@ -89,7 +97,7 @@
             setAdvanced(!advanced);
         });
         const actionHost = ce.shell && typeof ce.shell.pageActions === 'function' ? ce.shell.pageActions() : null;
-        const scopeBanner = dom.el('p', { class: 'scope-banner', attrs: { role: 'status' }, hidden: true });
+        const gameHost = dom.el('div', { class: 'this-game__host' });
         const content = dom.el('div', { class: 'settings' });
         const moreText = dom.el('span');
         const moreButton = dom.el('button', {
@@ -107,7 +115,7 @@
         } else {
             host.appendChild(dom.el('div', { class: 'topbar__page' }, [scopeField, detailSwitch]));
         }
-        host.appendChild(scopeBanner);
+        host.appendChild(gameHost);
         host.appendChild(content);
         host.appendChild(more);
 
@@ -160,6 +168,9 @@
         // The apply bar names a key as a person sees it, so the review reads like the page and not like the file.
         function labelsForApplyBar() {
             const labels = {};
+            ce.gameProfile.ROWS.forEach(function (row) {
+                labels[row.key] = { label: row.label, valueLabels: row.value_labels, widget: row.widget };
+            });
             layoutPages().forEach(function (page) {
                 page.tabs.forEach(function (tab) {
                     tab.cards.forEach(function (card) {
@@ -189,12 +200,13 @@
             const selected = scopes.filter(function (scope) {
                 return scope.name === ce.store.scope();
             })[0];
-            const profile = ce.store.scope() !== 'global';
-            scopeBanner.hidden = !profile;
-            scopeBanner.textContent = profile
-                ? 'You are editing the profile ' + (selected ? selected.label : ce.store.scope()) + '. A setting it ' +
-                  'does not change comes from the global settings; one it changes says "Changed here".'
-                : '';
+            const name = ce.store.scope() === 'global' ? '' : ce.store.scope();
+            if (name !== state.gameName) {
+                state.gameName = name;
+                state.game = name === '' ? null : ce.gameProfile.card(name);
+                dom.clear(gameHost);
+                if (state.game) gameHost.appendChild(state.game.node);
+            }
             scopeSelect.setAttribute('aria-label', 'Settings this page edits: ' +
                 (selected ? selected.label : 'Global settings'));
         }
@@ -293,6 +305,7 @@
             state.bindings = [];
             state.owners = new Map();
             state.plainCards = [];
+            state.shownCards = [];
             state.cards.forEach(function (release) {
                 release();
             });
@@ -337,6 +350,7 @@
                 dom.el('h2', { class: 'card__title', text: card.title })
             ]);
             const article = dom.el('article', { class: 'card', attrs: { 'data-card': card.id } }, [head]);
+            state.shownCards.push({ article: article, card: card });
             if (card.source === 'prefs') {
                 article.appendChild(dom.el('div', { class: 'card__body' }, [prefsCard()]));
                 return article;
@@ -449,6 +463,8 @@
             state.bindings.forEach(function (binding) {
                 binding.update();
             });
+            const grayed = grayOut();
+            if (state.game) state.game.update(grayed);
             let tucked = 0;
             state.plainCards.forEach(function (card) {
                 let shown = 0;
@@ -472,6 +488,39 @@
                 cards[index].classList.toggle('card--dirty', cards[index].querySelector('.setting--dirty') !== null);
             }
             markDirtyTabs();
+        }
+
+        // Takes the settings away that do nothing without injection, in the profile of a game that has none: whole cards
+        // where every row is one, single rows otherwise. A pane shows what the cards beside it say, so it goes with them.
+        // `inert` is what makes them unreachable for the pointer and the keyboard alike. Returns whether anything went.
+        function grayOut() {
+            let kept = 0;
+            let gone = 0;
+            const gray = function (node, off, name) {
+                node.inert = off;
+                node.classList.toggle(name, off);
+            };
+            state.shownCards.forEach(function (shown) {
+                const rows = shown.card.rows;
+                if (rows.length === 0) return;
+                const off = rows.filter(function (row) { return ce.gameProfile.blocked(row.key); });
+                const whole = off.length === rows.length;
+                if (whole) gone += 1;
+                else kept += 1;
+                gray(shown.article, whole, 'card--off');
+                rows.forEach(function (row) {
+                    const binding = state.owners.get(row.key);
+                    const node = binding && typeof binding.nodeFor === 'function' ? binding.nodeFor(row.key) : null;
+                    if (node) gray(node, !whole && off.indexOf(row) >= 0, 'setting--off');
+                });
+                if (!whole && off.length !== 0) gone += 1;
+            });
+            state.shownCards.forEach(function (shown) {
+                if (shown.card.rows.length === 0 && paneCard(shown.card)) {
+                    gray(shown.article, gone !== 0 && kept === 0, 'card--off');
+                }
+            });
+            return gone !== 0;
         }
 
         // A tab that holds an unsaved edit says so in the strip, so work on another tab is not forgotten.
@@ -502,6 +551,13 @@
         // does not apply right now is not on the page, so the focus goes to the setting it waits for and a toast says so.
         function focusKey(key) {
             const gate = ce.rowBinding.waitsFor(key);
+            if (state.game && (gate === 'video_capture' || ce.gameProfile.blocked(key))) {
+                ce.shell.toast(gate === 'video_capture' ? 'This game has its own capture method, on top of the page.'
+                    : '"' + ce.store.labelFor(key) + '" needs injection, which is off for this game.');
+                state.game.node.scrollIntoView({ block: 'start' });
+                state.game.focus();
+                return;
+            }
             if (gate !== '' && state.owners.has(gate)) {
                 ce.shell.toast('"' + ce.store.labelFor(key) + '" only applies with a different "' +
                     ce.store.labelFor(gate) + '" setting.');

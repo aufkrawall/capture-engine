@@ -228,29 +228,6 @@ TEST_F(DiscoveryFixture, AMissingInstallFolderIsReportedAsSuch) {
     EXPECT_EQ(choice.reason, "the install folder could not be listed");
 }
 
-TEST_F(DiscoveryFixture, TheWalkReportsTheAntiCheatFolderItMet) {
-    access().WritePeImage(L"F:\\Game\\Game.exe", 2000);
-    access().WritePeImage(L"F:\\Game\\EasyAntiCheat\\EasyAntiCheat.exe", 3000);
-    agent::DiscoveryLimiter limiter;
-    const agent::ExeChoice choice = agent::ChooseGameExecutable(L"F:\\Game", L"", access(), limiter);
-    ASSERT_NE(choice.marker, nullptr);
-    // Easy Anti-Cheat ships as a folder in most installs, and the folder name is the marker the walk meets first.
-    EXPECT_EQ(choice.marker_name, L"EasyAntiCheat");
-    EXPECT_TRUE(choice.marker->directory);
-    EXPECT_EQ(std::string(choice.marker->vendor), "Easy Anti-Cheat");
-}
-
-TEST_F(DiscoveryFixture, ABareMarkerFileIsReportedAsAFile) {
-    access().WritePeImage(L"F:\\Game\\Game.exe", 2000);
-    access().Write(L"F:\\Game\\BEService.exe", std::string(64, 'x'));
-    agent::DiscoveryLimiter limiter;
-    const agent::ExeChoice choice = agent::ChooseGameExecutable(L"F:\\Game", L"", access(), limiter);
-    ASSERT_NE(choice.marker, nullptr);
-    EXPECT_EQ(choice.marker_name, L"BEService.exe");
-    EXPECT_FALSE(choice.marker->directory);
-    EXPECT_EQ(std::string(choice.marker->vendor), "BattlEye");
-}
-
 TEST_F(DiscoveryFixture, TheEntryBudgetStopsTheWalkAndIsNamed) {
     for (int index = 0; index < 8; ++index)
         access().WritePeImage(L"F:\\Game\\Games\\Game" + std::to_wstring(index) + L".exe", 1000);
