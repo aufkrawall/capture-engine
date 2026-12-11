@@ -33,10 +33,10 @@
                   "tier": "expert",
                   "widget": "select",
                   "label": "Monitor",
-                  "help": "Which display a monitor recording follows. A specific display can be pinned in the settings file with an identifier from captureengine.exe --list-monitors.",
+                  "help": "Which display a monitor recording follows. Pick a detected display, or leave on Automatic.",
                   "value_labels": {
                     "auto": "Automatic",
-                    "primary": "Main display",
+                    "primary": "Primary display",
                     "window": "Display of the application window",
                     "cursor": "Display with the pointer"
                   }
@@ -174,7 +174,7 @@
                   "tier": "basic",
                   "widget": "text",
                   "label": "Bitrate",
-                  "help": "For example 125Mbps, or a number in bits per second. Lossless codecs ignore it."
+                  "help": "For example 125Mbps, or a number in bits per second. Constant quality, quantization, and lossless modes ignore it."
                 },
                 {
                   "key": "Video.max_bitrate",
@@ -247,8 +247,8 @@
                   "key": "Video.color_space",
                   "tier": "basic",
                   "widget": "segmented",
-                  "label": "Colour space",
-                  "help": "SDR tone-maps HDR footage into a normal SDR file; HDR keeps an HDR source as HDR.",
+                  "label": "Color space",
+                  "help": "Match the source keeps SDR as SDR and HDR as HDR. SDR tone-maps HDR footage to SDR; HDR preserves HDR footage as BT.2020/PQ.",
                   "value_labels": {
                     "auto": "Match the source",
                     "bt709": "SDR",
@@ -259,8 +259,8 @@
                   "key": "Video.color_range",
                   "tier": "expert",
                   "widget": "segmented",
-                  "label": "Colour range",
-                  "help": "Usually limited.",
+                  "label": "Color range",
+                  "help": "Limited is standard for video players and web platforms.",
                   "value_labels": {
                     "auto": "Automatic",
                     "full": "Full",
@@ -334,7 +334,7 @@
                   "tier": "basic",
                   "widget": "select",
                   "label": "Tuning",
-                  "help": "Quality, latency, or no compression at all.",
+                  "help": "Prioritize image quality, low latency, or mathematically lossless compression.",
                   "value_labels": {
                     "hq": "High quality",
                     "ll": "Low latency",
@@ -380,22 +380,22 @@
                   "key": "NVENC.spatial_aq",
                   "tier": "basic",
                   "widget": "toggle",
-                  "label": "Spatial adaptive quantisation",
+                  "label": "Spatial adaptive quantization",
                   "help": "Spends more bits on detailed parts of each frame."
                 },
                 {
                   "key": "NVENC.temporal_aq",
                   "tier": "basic",
                   "widget": "toggle",
-                  "label": "Temporal adaptive quantisation",
+                  "label": "Temporal adaptive quantization",
                   "help": "Shifts bits between frames according to motion."
                 },
                 {
                   "key": "NVENC.aq_strength",
                   "tier": "expert",
                   "widget": "number",
-                  "label": "Adaptive quantisation strength",
-                  "help": "0 lets the encoder choose; 1 is weak and 15 aggressive. It does nothing while spatial adaptive quantisation is off."
+                  "label": "Adaptive quantization strength",
+                  "help": "0 lets the encoder choose; 1 is weak and 15 aggressive. It does nothing while spatial adaptive quantization is off."
                 },
                 {
                   "key": "NVENC.b_ref_mode",
@@ -421,7 +421,7 @@
                   "tier": "basic",
                   "widget": "select",
                   "label": "Usage",
-                  "help": "Transcoding favours throughput and compression, which suits recording; the quality usages trade speed for quality.",
+                  "help": "Transcoding favors throughput and compression, which suits recording; the quality modes trade speed for quality.",
                   "value_labels": {
                     "transcoding": "Transcoding",
                     "ultralowlatency": "Ultra low latency",
@@ -462,22 +462,22 @@
                   "key": "AMF.spatial_aq",
                   "tier": "basic",
                   "widget": "toggle",
-                  "label": "Spatial adaptive quantisation",
+                  "label": "Spatial adaptive quantization",
                   "help": "Spends more bits on detailed parts of each frame."
                 },
                 {
                   "key": "AMF.temporal_aq",
                   "tier": "basic",
                   "widget": "toggle",
-                  "label": "Temporal adaptive quantisation",
+                  "label": "Temporal adaptive quantization",
                   "help": "Shifts bits between frames according to motion."
                 },
                 {
                   "key": "AMF.aq_strength",
                   "tier": "expert",
                   "widget": "number",
-                  "label": "Adaptive quantisation strength",
-                  "help": "0 is low, 1 medium and 2 high. It applies while spatial adaptive quantisation is on."
+                  "label": "Adaptive quantization strength",
+                  "help": "0 is low, 1 medium and 2 high. It applies while spatial adaptive quantization is on."
                 },
                 {
                   "key": "AMF.async_depth",
@@ -699,7 +699,7 @@
                   "tier": "basic",
                   "widget": "number",
                   "label": "Quality",
-                  "help": "Higher values favour image quality, 0 to 100."
+                  "help": "Higher values favor image quality, 0 to 100."
                 },
                 {
                   "key": "MediaFoundation.scenario",
@@ -726,8 +726,8 @@
                   "key": "MediaFoundation.quality_vs_speed",
                   "tier": "expert",
                   "widget": "number",
-                  "label": "Quality against speed",
-                  "help": "0 to 100, or -1 for the encoder's own choice."
+                  "label": "Quality vs. speed",
+                  "help": "0 favors speed and 100 favors quality, or -1 to let the encoder decide."
                 },
                 {
                   "key": "MediaFoundation.low_latency",
@@ -747,7 +747,7 @@
                   "tier": "basic",
                   "widget": "path",
                   "label": "Recordings folder",
-                  "help": "An empty folder uses the captures folder next to Capture Engine. Relative folders start at the installation folder."
+                  "help": "Leave blank to use the captures folder next to Capture Engine. Relative paths start at the installation folder."
                 },
                 {
                   "key": "Output.container",
@@ -773,13 +773,13 @@
                   "tier": "basic",
                   "widget": "path",
                   "label": "Screenshots folder",
-                  "help": "Independent of the recordings folder. An empty folder uses the captures folder."
+                  "help": "Independent of the recordings folder. Leave blank to use the captures folder."
                 },
                 {
                   "key": "Screenshot.color_space",
                   "tier": "basic",
                   "widget": "segmented",
-                  "label": "Screenshot colour",
+                  "label": "Screenshot color",
                   "help": "HDR and SDR copy saves an HDR source twice, as an HDR AVIF and a tone-mapped PNG.",
                   "value_labels": {
                     "both": "HDR and SDR copy",
@@ -798,7 +798,7 @@
                   "tier": "basic",
                   "widget": "toggle",
                   "label": "Scale recordings",
-                  "help": "Records at a smaller size than the game renders."
+                  "help": "Records at a different resolution than the game renders."
                 },
                 {
                   "key": "VideoScaling.output_resolution",
@@ -843,7 +843,7 @@
                   "tier": "basic",
                   "widget": "number",
                   "label": "Start delay",
-                  "help": "Waiting time after the benchmark hotkey before recording starts; 0 starts at once.",
+                  "help": "Waiting time after the benchmark hotkey before measurement starts; 0 starts immediately.",
                   "unit": "seconds"
                 },
                 {
@@ -851,7 +851,7 @@
                   "tier": "basic",
                   "widget": "number",
                   "label": "Run length",
-                  "help": "0 records until the benchmark hotkey is pressed again.",
+                  "help": "0 runs until the benchmark hotkey is pressed again.",
                   "unit": "seconds"
                 },
                 {
@@ -859,7 +859,7 @@
                   "tier": "basic",
                   "widget": "path",
                   "label": "Report folder",
-                  "help": "Where the HTML reports go. An empty folder uses a benchmarks folder next to Capture Engine."
+                  "help": "Where HTML reports are saved. Leave blank to use a benchmarks folder next to Capture Engine."
                 }
               ]
             }
@@ -904,14 +904,14 @@
                   "tier": "expert",
                   "widget": "path",
                   "label": "Buffer folder",
-                  "help": "Only used with disk storage. An empty folder uses a subfolder of the temporary files folder."
+                  "help": "Only used with disk storage. Leave blank to use a subfolder of the temporary files folder."
                 },
                 {
                   "key": "ReplayBuffer.output_dir",
                   "tier": "basic",
                   "widget": "path",
                   "label": "Saved clips folder",
-                  "help": "An empty folder uses the recordings folder."
+                  "help": "Leave blank to use the recordings folder."
                 },
                 {
                   "key": "ReplayBuffer.max_memory_mb",
@@ -971,7 +971,7 @@
                   "tier": "basic",
                   "widget": "text",
                   "label": "Camera",
-                  "help": "Automatic uses the first camera Windows reports; otherwise enter the camera's name as Windows lists it."
+                  "help": "Automatic uses the first camera Windows reports. Pick a detected camera, or enter its Windows device name."
                 },
                 {
                   "key": "FaceCamera.resolution",
@@ -1006,17 +1006,17 @@
                   "key": "FaceCamera.position",
                   "tier": "basic",
                   "widget": "select",
-                  "label": "Corner",
+                  "label": "Position",
                   "help": "Where the camera sits in the recorded frame.",
                   "value_labels": {
                     "top_left": "Top left",
-                    "top_center": "Top centre",
+                    "top_center": "Top center",
                     "top_right": "Top right",
                     "center_left": "Middle left",
-                    "center": "Centre",
+                    "center": "Center",
                     "center_right": "Middle right",
                     "bottom_left": "Bottom left",
-                    "bottom_center": "Bottom centre",
+                    "bottom_center": "Bottom center",
                     "bottom_right": "Bottom right",
                     "custom": "Custom position"
                   }
@@ -1096,7 +1096,7 @@
                   "tier": "basic",
                   "widget": "number",
                   "label": "Opacity",
-                  "help": "How much of what is behind the camera image stays visible.",
+                  "help": "How solid the camera image is: 100% is fully opaque and 0% is invisible.",
                   "unit": "%"
                 },
                 {
@@ -1111,7 +1111,7 @@
                   "key": "FaceCamera.border_color",
                   "tier": "expert",
                   "widget": "text",
-                  "label": "Border colour",
+                  "label": "Border color",
                   "help": "Six hexadecimal digits, for example #FFFFFF for white."
                 }
               ]
@@ -1241,14 +1241,14 @@
                   "tier": "basic",
                   "widget": "text",
                   "label": "Output device",
-                  "help": "Empty records the default output device. Otherwise enter a device name as Windows lists it."
+                  "help": "Leave blank (or pick Default output device) to record Windows' default output. Otherwise pick or enter a device name."
                 },
                 {
                   "key": "SystemAudio.capture_latency_ms",
                   "tier": "expert",
                   "widget": "number",
                   "label": "Delay",
-                  "help": "Only change this when the audio timing section below does not help.",
+                  "help": "Only change this when the Sync tab's audio timing settings do not help.",
                   "unit": "ms"
                 }
               ]
@@ -1276,14 +1276,14 @@
                   "tier": "basic",
                   "widget": "text",
                   "label": "Input device",
-                  "help": "Empty records the default input device. Otherwise enter a device name as Windows lists it."
+                  "help": "Leave blank (or pick Default input device) to record Windows' default microphone. Otherwise pick or enter a device name."
                 },
                 {
                   "key": "Microphone.capture_latency_ms",
                   "tier": "expert",
                   "widget": "number",
                   "label": "Delay",
-                  "help": "The microphone has its own timing; the audio timing section below adjusts it.",
+                  "help": "Manual delay for this microphone only; usually adjusted on the Sync tab instead.",
                   "unit": "ms"
                 }
               ]
@@ -1451,7 +1451,7 @@
                   "tier": "basic",
                   "widget": "select",
                   "label": "Corner",
-                  "help": "Where the overlay sits in the recorded picture.",
+                  "help": "Which corner of the game window the overlay sits in.",
                   "value_labels": {
                     "TopLeft": "Top left",
                     "TopRight": "Top right",
@@ -1532,7 +1532,7 @@
                   "key": "Overlay.text_color",
                   "tier": "expert",
                   "widget": "text",
-                  "label": "Text colour",
+                  "label": "Text color",
                   "help": "Six hexadecimal digits; a leading # is optional."
                 },
                 {
@@ -1546,7 +1546,7 @@
                   "key": "Overlay.text_outline_color",
                   "tier": "expert",
                   "widget": "text",
-                  "label": "Outline colour",
+                  "label": "Outline color",
                   "help": "Six hexadecimal digits; a leading # is optional."
                 },
                 {
@@ -1561,7 +1561,7 @@
                   "key": "Overlay.bg_color",
                   "tier": "expert",
                   "widget": "text",
-                  "label": "Background colour",
+                  "label": "Background color",
                   "help": "Six hexadecimal digits; a leading # is optional."
                 },
                 {
@@ -1692,70 +1692,70 @@
             },
             {
               "id": "overlay-colors",
-              "title": "Colours",
+              "title": "Colors",
               "rows": [
                 {
                   "key": "Overlay.fps_color",
                   "tier": "expert",
                   "widget": "text",
-                  "label": "Frame rate colour",
+                  "label": "Frame rate color",
                   "help": "Six hexadecimal digits; a leading # is optional."
                 },
                 {
                   "key": "Overlay.frametime_color",
                   "tier": "expert",
                   "widget": "text",
-                  "label": "Frame time colour",
+                  "label": "Frame time color",
                   "help": "Six hexadecimal digits; a leading # is optional."
                 },
                 {
                   "key": "Overlay.cpu_color",
                   "tier": "expert",
                   "widget": "text",
-                  "label": "Processor colour",
-                  "help": "Six hexadecimal digits, for the name; auto uses the overlay's own colour."
+                  "label": "Processor color",
+                  "help": "Six hexadecimal digits for the label, or \"auto\" to use the overlay's default color."
                 },
                 {
                   "key": "Overlay.gpu_color",
                   "tier": "expert",
                   "widget": "text",
-                  "label": "Graphics card colour",
-                  "help": "Six hexadecimal digits, for the name; auto uses the overlay's own colour."
+                  "label": "Graphics card color",
+                  "help": "Six hexadecimal digits for the label, or \"auto\" to use the overlay's default color."
                 },
                 {
                   "key": "Overlay.ram_color",
                   "tier": "expert",
                   "widget": "text",
-                  "label": "Memory colour",
-                  "help": "Six hexadecimal digits, for the name; auto uses the overlay's own colour."
+                  "label": "Memory color",
+                  "help": "Six hexadecimal digits for the label, or \"auto\" to use the overlay's default color."
                 },
                 {
                   "key": "Overlay.vram_color",
                   "tier": "expert",
                   "widget": "text",
-                  "label": "Video memory colour",
-                  "help": "Six hexadecimal digits, for the name; auto uses the overlay's own colour."
+                  "label": "Video memory color",
+                  "help": "Six hexadecimal digits for the label, or \"auto\" to use the overlay's default color."
                 },
                 {
                   "key": "Overlay.load_color_low",
                   "tier": "expert",
                   "widget": "text",
-                  "label": "Load colour, low",
-                  "help": "For processor and graphics card load below 50%. Six hexadecimal digits; auto uses the text colour."
+                  "label": "Load color, low",
+                  "help": "For processor and graphics card load below 50%. Six hexadecimal digits, or \"auto\" for the text color."
                 },
                 {
                   "key": "Overlay.load_color_med",
                   "tier": "expert",
                   "widget": "text",
-                  "label": "Load colour, medium",
-                  "help": "For a load from 50%. Six hexadecimal digits; auto uses the text colour."
+                  "label": "Load color, medium",
+                  "help": "For load from 50% to 84%. Six hexadecimal digits, or \"auto\" for the text color."
                 },
                 {
                   "key": "Overlay.load_color_high",
                   "tier": "expert",
                   "widget": "text",
-                  "label": "Load colour, high",
-                  "help": "For a load from 85%. Six hexadecimal digits; auto is amber."
+                  "label": "Load color, high",
+                  "help": "For load at or above 85%. Six hexadecimal digits, or \"auto\" for amber."
                 }
               ]
             }
@@ -1781,7 +1781,7 @@
                   "tier": "basic",
                   "widget": "segmented",
                   "label": "What it shows",
-                  "help": "The warning is the NOT RECORDING reminder for a hooked game that is idle.",
+                  "help": "The warning is the NOT RECORDING reminder when a configured game is active and not recording.",
                   "value_labels": {
                     "0": "Recording only",
                     "1": "Recording and warning",
@@ -2012,7 +2012,7 @@
                   "tier": "expert",
                   "widget": "select",
                   "label": "Limiting method",
-                  "help": "Automatic hands pacing to the game's own Reflex when it is on and uses Capture Engine's own pacing otherwise.",
+                  "help": "Automatic uses the game's NVIDIA Reflex when active and Capture Engine pacing otherwise. NVIDIA Reflex forces Reflex pacing on NVIDIA GPUs.",
                   "value_labels": {
                     "auto": "Automatic",
                     "basic": "Capture Engine pacing",
@@ -2039,7 +2039,7 @@
                   "tier": "expert",
                   "widget": "select",
                   "label": "Limiting method",
-                  "help": "Both methods limit the displayed frame rate when frame generation is active.",
+                  "help": "All modes limit the displayed frame rate when frame generation is active.",
                   "value_labels": {
                     "auto": "Automatic",
                     "basic": "Capture Engine pacing",
@@ -2057,7 +2057,7 @@
                   "tier": "basic",
                   "widget": "select",
                   "label": "Vertical sync",
-                  "help": "Default leaves the game's own setting alone. Mailbox never blocks waiting for the display.",
+                  "help": "Leave as it is keeps the game's own setting. Mailbox never blocks waiting for the display.",
                   "value_labels": {
                     "default": "Leave as it is",
                     "off": "Off",
@@ -2192,11 +2192,11 @@
                   "tier": "basic",
                   "widget": "segmented",
                   "label": "Sharpening",
-                  "help": "Sharpens each presented frame before the overlay is drawn, so the game's own picture gets sharper and the overlay does not. Ringing is lower with the variant DLSS and FSR use.",
+                  "help": "Sharpens each presented frame before the overlay is drawn, so the game gets sharper and the overlay does not. RCAS produces less edge ringing than CAS.",
                   "value_labels": {
                     "off": "Off",
-                    "cas": "Contrast adaptive",
-                    "rcas": "Contrast adaptive, reduced ringing"
+                    "cas": "CAS (Contrast Adaptive)",
+                    "rcas": "RCAS (Less ringing)"
                   }
                 },
                 {
@@ -2217,7 +2217,7 @@
                   "key": "Graphics.sharpen_color_space",
                   "tier": "expert",
                   "widget": "segmented",
-                  "label": "Sharpening colour space",
+                  "label": "Sharpening color space",
                   "help": "Automatic suits SDR and HDR output and is the safest choice.",
                   "value_labels": {
                     "auto": "Automatic",
@@ -2312,7 +2312,7 @@
                   "tier": "expert",
                   "widget": "segmented",
                   "label": "Automatic exposure",
-                  "help": "Default leaves the game's own choice alone.",
+                  "help": "Leave as it is keeps the game's own choice.",
                   "value_labels": {
                     "default": "Leave as it is",
                     "on": "On",
@@ -2324,7 +2324,7 @@
                   "tier": "expert",
                   "widget": "segmented",
                   "label": "Exposure normalization",
-                  "help": "Default leaves the game's own choice alone.",
+                  "help": "Leave as it is keeps the game's own choice.",
                   "value_labels": {
                     "default": "Leave as it is",
                     "on": "On",
@@ -2461,7 +2461,7 @@
                   "tier": "basic",
                   "widget": "segmented",
                   "label": "Multiplier",
-                  "help": "Rewrites the multiplier the game asks for on every evaluation.",
+                  "help": "Overrides the frame-generation multiplier the game requests (2x to 4x). Ignored when Forced mode is set to Dynamic cadence.",
                   "value_labels": {
                     "default": "Leave as it is",
                     "2x": "2x",
@@ -2474,7 +2474,7 @@
                   "tier": "expert",
                   "widget": "select",
                   "label": "Forced mode",
-                  "help": "Answers the frame generation runtime's own driver query inside the game; your driver profiles are never written.",
+                  "help": "Overrides the NVIDIA driver's frame-generation mode inside this game only, without modifying your driver profiles.",
                   "value_labels": {
                     "default": "Leave as it is",
                     "off": "Off",
@@ -2488,7 +2488,7 @@
                   "tier": "expert",
                   "widget": "select",
                   "label": "Fixed multiplier",
-                  "help": "Used in fixed mode.",
+                  "help": "Driver-level multiplier (2x to 6x) used when Forced mode is set to Fixed cadence.",
                   "value_labels": {
                     "default": "Leave as it is",
                     "2x": "2x",
@@ -2538,7 +2538,7 @@
                   "tier": "expert",
                   "widget": "segmented",
                   "label": "DLSS indicator",
-                  "help": "Answers the runtime's probe inside the game only; the machine's registry setting is never written.",
+                  "help": "Overrides NVIDIA's on-screen DLSS indicator inside this game only, without modifying the Windows registry.",
                   "value_labels": {
                     "default": "Leave as it is",
                     "on": "Show",
@@ -2550,7 +2550,7 @@
                   "tier": "expert",
                   "widget": "segmented",
                   "label": "Over-the-air updates",
-                  "help": "Refusing the update launch keeps the driver's downloaded plugins from replacing the ones below. It cannot help after the game has already started Streamline.",
+                  "help": "Refusing over-the-air updates prevents driver-downloaded plugins from replacing your custom runtime files below. Cannot prevent plugins loaded before injection.",
                   "value_labels": {
                     "default": "Leave as it is",
                     "off": "Refuse",
@@ -2562,9 +2562,9 @@
                   "tier": "expert",
                   "widget": "select",
                   "label": "Runtime log",
-                  "help": "Routes NVIDIA's own log into the session folder next to the other logs.",
+                  "help": "Routes NVIDIA's NGX diagnostic log into the session log folder next to the other logs.",
                   "value_labels": {
-                    "default": "Leave NGX alone",
+                    "default": "Leave as it is",
                     "off": "Off",
                     "on": "On",
                     "verbose": "Verbose"
@@ -2642,7 +2642,7 @@
                   "tier": "basic",
                   "widget": "toggle",
                   "label": "Remove post-processing effects",
-                  "help": "Disables the engine's own sharpening, film grain, vignette, motion blur and colour fringing without lowering its quality level. Custom effects a game adds itself are left alone."
+                  "help": "Disables Unreal Engine's built-in sharpening, film grain, vignette, motion blur, and chromatic aberration without lowering its quality level. Custom game effects are left alone."
                 },
                 {
                   "key": "UE5.tonemapper_sharpen",
@@ -2693,7 +2693,7 @@
                   "tier": "expert",
                   "widget": "segmented",
                   "label": "Depth of field",
-                  "help": "On only restores the engine's own depth of field; it cannot add blur a game does not configure.",
+                  "help": "Engine default restores Unreal Engine's built-in depth of field; it cannot add blur a game does not configure.",
                   "value_labels": {
                     "default": "Leave as it is",
                     "off": "Off",
@@ -2739,7 +2739,7 @@
                   "tier": "basic",
                   "widget": "ladder",
                   "label": "Ray reconstruction quality settings",
-                  "help": "A strict ladder: each level keeps everything the level below sets and adds settings that cost graphics time. Leave as it is and Off both keep the game's own preset.",
+                  "help": "Each level includes everything from the levels below it and adds higher-cost Ray Reconstruction settings. Leave as it is and Off both keep the game's own settings.",
                   "value_labels": {
                     "off": "Off",
                     "light": "Light",
@@ -2779,7 +2779,7 @@
                   "tier": "expert",
                   "widget": "text",
                   "label": "Paper white",
-                  "help": "The level the engine maps mid grey to: Default, or 20 to 1000 nits."
+                  "help": "The display brightness the engine maps 18% mid-gray to: Default, or 20 to 1000 nits."
                 },
                 {
                   "key": "UE5.hdr_ui_luminance",
@@ -2799,7 +2799,7 @@
                   "key": "UE5.hdr_color_gamut",
                   "tier": "expert",
                   "widget": "select",
-                  "label": "Colour gamut",
+                  "label": "Color gamut",
                   "help": "The gamut the engine reports to the display.",
                   "value_labels": {
                     "default": "Leave as it is",
@@ -2880,8 +2880,8 @@
                   "key": "UI.show_config_keys",
                   "tier": "expert",
                   "widget": "toggle",
-                  "label": "Show settings file names",
-                  "help": "Also lists the settings file section and key of every setting, for people who prefer to edit the file themselves."
+                  "label": "Show config keys",
+                  "help": "Shows each setting's config.ini section and key, for users who also edit the settings file directly."
                 }
               ]
             }
@@ -3004,14 +3004,14 @@
                   "tier": "basic",
                   "widget": "select",
                   "label": "How much to log",
-                  "help": "Trace also writes the most diagnostic data, which is what a report usually needs.",
+                  "help": "Trace writes the most diagnostic detail and is what bug reports usually need.",
                   "value_labels": {
                     "off": "Nothing",
                     "error": "Errors",
                     "warn": "Warnings",
                     "info": "Information",
                     "debug": "Debug detail",
-                    "trace": "Everything"
+                    "trace": "Trace (everything)"
                   }
                 },
                 {
@@ -3051,7 +3051,7 @@
                   "tier": "expert",
                   "widget": "toggle",
                   "label": "Trace display stalls",
-                  "help": "With everything-level logging, records the display pipeline while a game runs and saves it when the picture stops updating. Read when Capture Engine starts."
+                  "help": "When log level is set to Trace, records the display pipeline while a game runs and saves a trace if the picture stops updating. Read when Capture Engine starts."
                 }
               ]
             }
