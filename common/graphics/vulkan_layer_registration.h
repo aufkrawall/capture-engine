@@ -68,6 +68,8 @@ const char* ToString(RegistryView view);
 bool IsCurrentProcessElevated();
 bool GetCurrentExecutableDirectory(std::filesystem::path* outDir);
 bool ResolveDefaultStagingDirectory(RegistrationMode mode, std::filesystem::path* outDir);
+std::filesystem::path ResolveInstallPreStagedDirectory(const std::filesystem::path& baseDir);
+bool IsPreStagedDirectoryComplete(const std::filesystem::path& baseDir, const std::filesystem::path& candidateDir);
 
 RegistrationPlan BuildRegistrationPlan(const std::filesystem::path& baseDir, RegistrationMode requestedMode,
                                        bool processElevated,

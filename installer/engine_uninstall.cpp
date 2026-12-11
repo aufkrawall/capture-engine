@@ -14,11 +14,10 @@
 #include <vector>
 
 namespace ce::setup {
-namespace {
 
 // Deletes a folder tree without following links: a junction or symlink inside
 // is removed as a link, never traversed.
-void RemoveTreeNoFollow(const std::wstring& path, int depth = 0) {
+void RemoveTreeNoFollow(const std::wstring& path, int depth) {
     if (depth > 32)
         return;
     // Inspect the root without following it, and pin a real directory while
@@ -65,6 +64,8 @@ void RemoveTreeNoFollow(const std::wstring& path, int depth = 0) {
     folder.Reset();
     RemoveDirectoryW(path.c_str());
 }
+
+namespace {
 
 void DeleteUserRegistry(const std::wstring& sid) {
     if (sid.empty())
@@ -171,17 +172,8 @@ void ScheduleTreeForDeletionAtReboot(const std::wstring& directory) {
         Log("uninstall: could not schedule %s for deletion (error %lu)", Narrow(directory).c_str(), GetLastError());
 }
 
-unsigned RemoveStagedLayerDirectories(const wchar_t* environmentName, const char* scope, bool* deferred,
-                                      bool* incomplete) {
-    std::vector<wchar_t> buffer(MAX_PATH, L'\0');
-    DWORD written = GetEnvironmentVariableW(environmentName, buffer.data(), static_cast<DWORD>(buffer.size()));
-    if (written == 0 || written >= buffer.size()) {
-        Log("uninstall: could not resolve %s for the staged Vulkan layer", scope);
-        return 0;
-    }
-    const std::wstring root = JoinPath(std::wstring(buffer.data(), written),
-                                       ce::vulkan_layer_identity::kStagingSubdirectory);
-
+unsigned RemoveStagedLayerDirectoriesUnder(const std::wstring& root, bool removeParent, bool* deferred,
+                                           bool* incomplete) {
     unsigned removed = 0;
     WIN32_FIND_DATAW data{};
     HANDLE search = FindFirstFileW(JoinPath(root, L"*").c_str(), &data);
@@ -225,10 +217,24 @@ unsigned RemoveStagedLayerDirectories(const wchar_t* environmentName, const char
         } while (FindNextFileW(search, &data));
         FindClose(search);
     }
-    // Only when empty: the staging root is ours, the directory above it is not.
+    // Only when empty: the staging root is ours; its parent is ours only for CaptureEngine\vulkan_layers.
     RemoveDirectoryW(root.c_str());
-    RemoveDirectoryW(std::filesystem::path(root).parent_path().c_str());
+    if (removeParent)
+        RemoveDirectoryW(std::filesystem::path(root).parent_path().c_str());
     return removed;
+}
+
+unsigned RemoveStagedLayerDirectories(const wchar_t* environmentName, const char* scope, bool* deferred,
+                                      bool* incomplete) {
+    std::vector<wchar_t> buffer(MAX_PATH, L'\0');
+    DWORD written = GetEnvironmentVariableW(environmentName, buffer.data(), static_cast<DWORD>(buffer.size()));
+    if (written == 0 || written >= buffer.size()) {
+        Log("uninstall: could not resolve %s for the staged Vulkan layer", scope);
+        return 0;
+    }
+    const std::wstring root = JoinPath(std::wstring(buffer.data(), written),
+                                       ce::vulkan_layer_identity::kStagingSubdirectory);
+    return RemoveStagedLayerDirectoriesUnder(root, true, deferred, incomplete);
 }
 
 // The copies a settings reset kept (config_files.cpp): settings like config.ini itself, stream keys included.
@@ -347,6 +353,8 @@ UninstallResult RunUninstall(const UninstallRequest& request, const ProgressFn& 
         entries += RemoveOwnedImplicitLayerValues(HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY, "HKLM 32-bit", &incomplete);
         directories += RemoveStagedLayerDirectories(L"LOCALAPPDATA", "LOCALAPPDATA", &deferred, &incomplete);
         directories += RemoveStagedLayerDirectories(L"ProgramData", "ProgramData", &deferred, &incomplete);
+        directories += RemoveStagedLayerDirectoriesUnder(
+            JoinPath(directory, ce::vulkan_layer_identity::kInstallStagingSubdirectory), false, &deferred, &incomplete);
         Log("uninstall: Vulkan layer cleanup removed %u registry entr(ies) and %u staged director(ies)", entries,
             directories);
         // A staged gate held by another process is moved out of the loader's reach now and deleted at

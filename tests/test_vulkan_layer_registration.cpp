@@ -10,6 +10,8 @@
 #include "test_environment_prerequisite.h"
 
 #include "common/platform/build_identity.h"
+#include "common/graphics/vulkan_layer_host_directory.h"
+#include "common/graphics/vulkan_layer_identity.h"
 #include "common/graphics/vulkan_layer_registration.h"
 #include "common/graphics/vulkan_layer_registration_registry.h"
 #include "common/overlay/inject_overlay_policy.h"
@@ -604,5 +606,62 @@ TEST(VulkanLayerRegistrationTest, RemoveAllOwnedRegistrationsPrunesOnlyCeEntries
 
     RegDeleteValueW(key, kForeignManifest);
     RegCloseKey(key);
+    std::filesystem::remove_all(testRoot);
+}
+
+TEST(VulkanLayerRegistrationTest, BuildPlanPrefersCompletePreStagedInstallDirectoryOverLocalAppData) {
+    CE_SKIP_IF_USER_HIVE_IS_NOT_WRITABLE();
+    const std::filesystem::path testRoot = std::filesystem::current_path() / "vk_reg_prestage_test";
+    std::filesystem::remove_all(testRoot);
+    const std::filesystem::path baseDir = testRoot / "ProgramFilesCopy";
+    const std::filesystem::path preStaged = ce::vulkan_layer::ResolveInstallPreStagedDirectory(baseDir);
+    std::filesystem::create_directories(preStaged);
+
+    // Without pre-staged files yet, BuildRegistrationPlan falls back to %LOCALAPPDATA%.
+    TouchFile(baseDir / L"VK_LAYER_CE_overlay.dll");
+    TouchFile(baseDir / L"VK_LAYER_CE_gate.dll");
+    EXPECT_FALSE(ce::vulkan_layer::IsPreStagedDirectoryComplete(baseDir, preStaged));
+    const auto fallbackPlan = BuildRegistrationPlan(baseDir, RegistrationMode::CurrentUser, false);
+    EXPECT_NE(fallbackPlan.stagingDir, preStaged);
+
+    // Populate a complete pre-staged install directory (same shape the installer writes).
+    TouchFile(preStaged / L"VK_LAYER_CE_overlay.dll");
+    TouchFile(preStaged / L"VK_LAYER_CE_gate.dll");
+    const uint32_t buildNumber = GetCurrentBuildNumber();
+    const std::string manifestJson = ce::vulkan_layer_identity::BuildStagedManifestJson(
+        std::string(ce::vulkan_layer_identity::kLayer64BaseName) + "_b" + std::to_string(buildNumber),
+        ce::vulkan_layer_identity::kGate64FileNameUtf8, buildNumber);
+    {
+        std::ofstream out(PathToUtf8ForLogging(preStaged / L"VK_LAYER_CE_overlay.json"), std::ios::binary);
+        out << manifestJson;
+    }
+    const std::string pointer = ce::vulkan_layer_host_directory::Serialize(
+        std::filesystem::absolute(baseDir).lexically_normal().wstring());
+    {
+        std::ofstream out(PathToUtf8ForLogging(preStaged / ce::vulkan_layer_host_directory::kPointerFileName),
+                          std::ios::binary);
+        out << pointer;
+    }
+
+    ASSERT_TRUE(ce::vulkan_layer::IsPreStagedDirectoryComplete(baseDir, preStaged));
+    const auto preStagedPlan = BuildRegistrationPlan(baseDir, RegistrationMode::CurrentUser, false);
+    EXPECT_EQ(preStagedPlan.stagingDir, preStaged);
+
+    ASSERT_TRUE(ce::vulkan_layer::ApplyRegistrationPlan(preStagedPlan, true));
+    EXPECT_TRUE(ce::vulkan_layer::IsRegistrationActive(preStagedPlan));
+    ASSERT_TRUE(ce::vulkan_layer::ApplyRegistrationPlan(preStagedPlan, false));
+    EXPECT_FALSE(ce::vulkan_layer::IsRegistrationActive(preStagedPlan));
+    EXPECT_TRUE(std::filesystem::exists(preStaged / L"VK_LAYER_CE_gate.dll"))
+        << "unregistering must preserve the installer-owned pre-staged install directory";
+
+    // A size mismatch invalidates the pre-staged directory and restores fallback staging.
+    {
+        std::ofstream mismatch(PathToUtf8ForLogging(preStaged / L"VK_LAYER_CE_gate.dll"), std::ios::binary);
+        mismatch << "mismatch-size";
+    }
+    EXPECT_FALSE(ce::vulkan_layer::IsPreStagedDirectoryComplete(baseDir, preStaged));
+    const auto mismatchPlan = BuildRegistrationPlan(baseDir, RegistrationMode::CurrentUser, false);
+    EXPECT_NE(mismatchPlan.stagingDir, preStaged);
+
     std::filesystem::remove_all(testRoot);
 }

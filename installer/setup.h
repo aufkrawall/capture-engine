@@ -44,6 +44,7 @@ inline constexpr wchar_t kUninstallKey[] = L"SOFTWARE\\Microsoft\\Windows\\Curre
 // so a version bump recompiles one file instead of the whole installer.
 extern const wchar_t kVersion[];
 extern const char kVersionUtf8[];
+extern const uint32_t kBuildNumber;
 inline constexpr wchar_t kStagingSuffixWide[] = L".cenew";
 inline constexpr wchar_t kBackupSuffixWide[] = L".cebak";
 inline constexpr int kIconResource = 101;
@@ -176,6 +177,8 @@ void RemoveManifestFiles(const std::wstring& directory, const std::vector<std::s
 void RemoveEmptyDirectories(const std::wstring& directory, const std::vector<std::string>& files);
 // Deletes leftovers of an interrupted run (.cenew / .cebak) in the listed folders.
 void CleanTemporaryFiles(const std::wstring& directory, const std::vector<std::string>& files);
+// Deletes a folder tree without following junctions or symlinks.
+void RemoveTreeNoFollow(const std::wstring& path, int depth = 0);
 // Removes a relocated copy only after proving the two folders are distinct.
 void RemovePreviousInstallation(const std::wstring& previousDirectory, const std::wstring& directory,
                                 std::vector<std::wstring>* warnings, bool* rebootRecommended);

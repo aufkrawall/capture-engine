@@ -13,6 +13,8 @@
 
 #include "setup.h"
 #include "filesystem_guard.h"
+#include "common/graphics/vulkan_layer_host_directory.h"
+#include "common/graphics/vulkan_layer_identity.h"
 
 #include <algorithm>
 
@@ -83,6 +85,94 @@ bool CreateDirectoryTracked(const std::wstring& path, Rollback& rollback, DWORD*
     if (error)
         *error = GetLastError();
     return false;
+}
+
+// Pre-stages the versioned Vulkan gate/layer folder inside the read-only
+// installation directory (<installDir>\vulkan_layers\b<build>) so unelevated
+// runs do not copy unsigned DLLs into user-writable %LOCALAPPDATA%. Does not
+// register ImplicitLayers: Capture Engine only registers when injectable
+// targets exist. Best-effort: failures warn and leave %LOCALAPPDATA% fallback.
+void PreStageVulkanLayerDirectory(const std::wstring& directory, std::vector<std::wstring>* warnings) {
+    struct ArchPair {
+        const wchar_t* manifestName;
+        const wchar_t* libraryName;
+        const wchar_t* gateName;
+        const char* layerBaseName;
+        const char* gateNameUtf8;
+    };
+    static constexpr ArchPair kArches[] = {
+        {ce::vulkan_layer_identity::kManifest64FileName, ce::vulkan_layer_identity::kLibrary64FileName,
+         ce::vulkan_layer_identity::kGate64FileName, ce::vulkan_layer_identity::kLayer64BaseName,
+         ce::vulkan_layer_identity::kGate64FileNameUtf8},
+        {ce::vulkan_layer_identity::kManifest32FileName, ce::vulkan_layer_identity::kLibrary32FileName,
+         ce::vulkan_layer_identity::kGate32FileName, ce::vulkan_layer_identity::kLayer32BaseName,
+         ce::vulkan_layer_identity::kGate32FileNameUtf8},
+    };
+
+    bool anyArch = false;
+    for (const ArchPair& arch : kArches) {
+        if (PathExists(JoinPath(directory, arch.libraryName)) && PathExists(JoinPath(directory, arch.gateName)))
+            anyArch = true;
+    }
+    if (!anyArch)
+        return;
+
+    const std::wstring stagingRoot = JoinPath(directory, ce::vulkan_layer_identity::kInstallStagingSubdirectory);
+    const std::wstring buildFolder = L"b" + std::to_wstring(kBuildNumber);
+    const std::wstring buildDir = JoinPath(stagingRoot, buildFolder);
+    DWORD error = 0;
+    if (!CreateDirectoryTree(buildDir, &error)) {
+        Log("install: could not create pre-staged Vulkan layer directory %s (error %lu)", Narrow(buildDir).c_str(),
+            error);
+        if (warnings)
+            warnings->push_back(L"The pre-staged Vulkan layer folder could not be created: " + ErrorText(error));
+        return;
+    }
+
+    const std::string buildSuffix = "_b" + std::to_string(kBuildNumber);
+    bool ok = true;
+    for (const ArchPair& arch : kArches) {
+        const std::wstring srcLib = JoinPath(directory, arch.libraryName);
+        const std::wstring srcGate = JoinPath(directory, arch.gateName);
+        if (!PathExists(srcLib) || !PathExists(srcGate))
+            continue;
+        const std::wstring dstLib = JoinPath(buildDir, arch.libraryName);
+        const std::wstring dstGate = JoinPath(buildDir, arch.gateName);
+        if (!CopyFileW(srcLib.c_str(), dstLib.c_str(), FALSE) && !PathExists(dstLib))
+            ok = false;
+        if (!CopyFileW(srcGate.c_str(), dstGate.c_str(), FALSE) && !PathExists(dstGate))
+            ok = false;
+        const std::string json = ce::vulkan_layer_identity::BuildStagedManifestJson(
+            std::string(arch.layerBaseName) + buildSuffix, arch.gateNameUtf8, kBuildNumber);
+        if (!WriteFileAtomically(JoinPath(buildDir, arch.manifestName), json.data(), json.size(), true, &error))
+            ok = false;
+    }
+
+    const std::string pointer = ce::vulkan_layer_host_directory::Serialize(directory);
+    if (pointer.empty() || !WriteFileAtomically(JoinPath(buildDir, ce::vulkan_layer_host_directory::kPointerFileName),
+                                                pointer.data(), pointer.size(), true, &error)) {
+        ok = false;
+    }
+
+    // Prune older unlocked build directories under <installDir>\vulkan_layers\.
+    WIN32_FIND_DATAW data{};
+    HANDLE search = FindFirstFileW(JoinPath(stagingRoot, L"*").c_str(), &data);
+    if (search != INVALID_HANDLE_VALUE) {
+        do {
+            const std::wstring name = data.cFileName;
+            if ((data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) &&
+                ce::vulkan_layer_identity::IsStagingDirectoryName(name) && !EqualsNoCase(name, buildFolder)) {
+                RemoveTreeNoFollow(JoinPath(stagingRoot, name));
+            }
+        } while (FindNextFileW(search, &data));
+        FindClose(search);
+    }
+
+    if (ok) {
+        Log("install: pre-staged read-only Vulkan layer directory %s", Narrow(buildDir).c_str());
+    } else {
+        Log("install: pre-staging Vulkan layer directory %s was incomplete", Narrow(buildDir).c_str());
+    }
 }
 
 void Fail(InstallResult& result, const std::wstring& message) {
@@ -344,6 +434,7 @@ InstallResult RunInstall(PayloadReader& payload, const InstallRequest& request, 
     if (!WriteFileAtomically(JoinPath(directory, kManifestFile), manifest.data(), manifest.size(), true, &error))
         result.warnings.push_back(L"The file list could not be written, so Uninstall cannot remove every file: " +
                                   ErrorText(error));
+    PreStageVulkanLayerDirectory(directory, &result.warnings);
 
     // 8. Registration (warnings only) ----------------------------------------
     if (!request.filesOnly)

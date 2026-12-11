@@ -278,6 +278,9 @@ RegistrationPlan BuildRegistrationPlan(const std::filesystem::path& baseDir, Reg
 
     if (!explicitStagingDir.empty()) {
         plan.stagingDir = explicitStagingDir;
+    } else if (const std::filesystem::path preStaged = ResolveInstallPreStagedDirectory(baseDir);
+               IsPreStagedDirectoryComplete(baseDir, preStaged)) {
+        plan.stagingDir = preStaged;
     } else if (!ResolveDefaultStagingDirectory(plan.effectiveMode, &plan.stagingDir)) {
         LogWarn("[VulkanReg] Could not resolve default staging directory; falling back to source directory %s",
                 PathToUtf8(baseDir).c_str());
@@ -455,28 +458,11 @@ static bool WriteStagedManifest(const LayerManifest& manifest) {
         return false;
     }
 
-    const std::string buildStr = std::to_string(GetCurrentBuildNumber());
-    const std::string jsonContent =
-        "{\n"
-        "    \"file_format_version\": \"1.2.0\",\n"
-        "    \"layer\": {\n"
-        "        \"name\": \"" + WideToUtf8(manifest.layerName) + "\",\n"
-        "        \"type\": \"GLOBAL\",\n"
-        // The gate, never the full layer: the loader maps this library into
-        // every Vulkan process. Its only entry point is negotiation; the proc
-        // addresses come from the full layer through the negotiated struct.
-        "        \"library_path\": \".\\\\" + WideToUtf8(manifest.gatePath.filename().wstring()) + "\",\n"
-        "        \"api_version\": \"1.3.0\",\n"
-        "        \"implementation_version\": \"" + buildStr + "\",\n"
-        "        \"description\": \"CaptureEngine Overlay and Recording Layer\",\n"
-        "        \"functions\": {\n"
-        "            \"vkNegotiateLoaderLayerInterfaceVersion\": \"vkNegotiateLoaderLayerInterfaceVersion\"\n"
-        "        },\n"
-        "        \"disable_environment\": {\n"
-        "            \"DISABLE_CE_VULKAN_LAYER\": \"1\"\n"
-        "        }\n"
-        "    }\n"
-        "}\n";
+    // The gate, never the full layer: the loader maps this library into
+    // every Vulkan process. Its only entry point is negotiation; the proc
+    // addresses come from the full layer through the negotiated struct.
+    const std::string jsonContent = ce::vulkan_layer_identity::BuildStagedManifestJson(
+        WideToUtf8(manifest.layerName), WideToUtf8(manifest.gatePath.filename().wstring()), GetCurrentBuildNumber());
 
     std::error_code ec;
     if (std::filesystem::exists(manifest.manifestPath, ec)) {
@@ -574,6 +560,15 @@ static void WriteHostDirectoryPointer(const RegistrationPlan& plan) {
 
 static bool StagePlanArtifacts(const RegistrationPlan& plan) {
     if (plan.stagingDir.empty()) {
+        return true;
+    }
+
+    // An elevated installation pre-stages its own read-only b<build> folder inside
+    // the install directory; reuse it directly without writing to Program Files or %LOCALAPPDATA%.
+    if (plan.stagingDir == ResolveInstallPreStagedDirectory(plan.baseDir) &&
+        IsPreStagedDirectoryComplete(plan.baseDir, plan.stagingDir)) {
+        LogInfo("[VulkanReg] Reusing pre-staged install Vulkan layer directory: %s",
+                PathToUtf8(plan.stagingDir).c_str());
         return true;
     }
 
@@ -700,11 +695,14 @@ bool ApplyRegistrationPlan(const RegistrationPlan& plan, bool install) {
             std::filesystem::remove(plan.baseDir / kManifest32Name, rmEc);
         }
 
+        const bool usesInstallPreStage = plan.stagingDir == ResolveInstallPreStagedDirectory(plan.baseDir);
         bool success = true;
         for (const RegistryTarget& target : plan.installTargets) {
             success &= WriteRegistryTarget(target);
         }
-        CleanupStaleStagingDirectories(plan);
+        if (!usesInstallPreStage || plan.processElevated) {
+            CleanupStaleStagingDirectories(plan);
+        }
         return success;
     }
 
@@ -712,7 +710,8 @@ bool ApplyRegistrationPlan(const RegistrationPlan& plan, bool install) {
     for (const RegistryTarget& target : plan.installTargets) {
         success &= DeleteRegistryTarget(target);
     }
-    if (!plan.stagingDir.empty() && plan.stagingDir != plan.baseDir) {
+    const bool usesInstallPreStage = plan.stagingDir == ResolveInstallPreStagedDirectory(plan.baseDir);
+    if (!plan.stagingDir.empty() && plan.stagingDir != plan.baseDir && !usesInstallPreStage) {
         std::error_code ec;
         std::filesystem::remove_all(plan.stagingDir, ec);
     }
