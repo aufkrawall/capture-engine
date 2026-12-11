@@ -14,7 +14,7 @@
     const DAY_MS = 24 * 60 * 60 * 1000;
     const UNDATED = 'undated';
     // The page's own language, not the browser's: a German Windows must not put "Montag" over an English page.
-    const LOCALE = 'en-GB';
+    const LOCALE = 'en-US';
 
     function finite(value) {
         return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null;

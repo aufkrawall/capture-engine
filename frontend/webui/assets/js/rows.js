@@ -421,9 +421,14 @@
     // returns the setting to empty (the documented default).
     function buildPath(row, options) {
         const id = uniqueId('setting');
+        const key = row && typeof row.key === 'string' ? row.key : '';
+        const isDll = key.slice(-9) === '_dll_path';
+        const placeholder = isDll
+            ? (key.indexOf('ThirdParty.') === 0 ? 'None (not loaded)' : 'None (game default)')
+            : (key === 'Logging.crash_dump_dir' ? 'Default subfolder' : 'Default folder');
         const input = dom.el('input', {
             class: 'input path__input',
-            attrs: { type: 'text', id: id, spellcheck: 'false', placeholder: 'Default folder' }
+            attrs: { type: 'text', id: id, spellcheck: 'false', placeholder: placeholder }
         });
         const browse = dom.el('button', {
             class: 'button button--quiet path__browse',
@@ -432,8 +437,8 @@
         });
         const clear = dom.el('button', {
             class: 'button button--quiet path__clear',
-            attrs: { type: 'button', title: 'Use the default folder' },
-            text: 'Default'
+            attrs: { type: 'button', title: isDll ? 'Clear this path' : 'Use the default folder' },
+            text: isDll ? 'Clear' : 'Default'
         });
         const node = dom.el('div', { class: 'path' }, [ce.icons.create('folder'), input, browse, clear]);
         let picking = false;

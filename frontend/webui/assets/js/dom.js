@@ -110,8 +110,8 @@ const ON_ATTRIBUTE = /^on/i;
 
     function bitrate(kbps) {
         if (!Number.isFinite(kbps) || kbps < 0) return DASH;
-        if (kbps >= 1000) return trimZero(kbps / 1000) + ' Mb/s';
-        return Math.round(kbps) + ' kb/s';
+        if (kbps >= 1000) return trimZero(kbps / 1000) + ' Mbps';
+        return Math.round(kbps) + ' kbps';
     }
 
     function fps(value) {

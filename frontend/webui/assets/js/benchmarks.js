@@ -153,7 +153,7 @@
     function kpiHead(runs) {
         const row = dom.el('tr', {}, [dom.el('th', { attrs: { scope: 'col' }, text: 'Statistic' })]);
         runs.forEach(function (run, index) {
-            const text = index === 0 ? run.label + ' (baseline)' : run.label + ' to baseline';
+            const text = index === 0 ? run.label + ' (baseline)' : run.label + ' vs. baseline';
             row.appendChild(dom.el('th', { attrs: { scope: 'col' }, text: text }));
         });
         return row;
@@ -408,7 +408,9 @@
             const button = dom.el('button', {
                 class: 'benchmarks__mode',
                 attrs: { type: 'button', 'aria-pressed': mode === 'pres' ? 'true' : 'false' },
-                title: mode === 'pres' ? 'The frame start timing a game presents' : 'msBetweenDisplayChange timing',
+                title: mode === 'pres'
+                    ? 'Frame start timing as presented by the game'
+                    : 'Actual display refresh timing (includes frame generation)',
                 text: report.modeLabels[mode]
             });
             button.addEventListener('click', function () {
@@ -476,7 +478,7 @@
                         }).join(' - ') })]);
                 } else if (run.state === 'loaded') {
                     dom.append(words, [dom.el('span', { class: 'benchmarks__facts',
-                        text: 'Recorded before reports carried their details.' })]);
+                        text: 'Older report without run metadata.' })]);
                 }
                 if (run.message !== '') {
                     dom.append(words, [dom.el('span', { class: 'benchmarks__row-note', text: run.message })]);
@@ -488,7 +490,7 @@
                         download: run.name,
                         title: 'Saves the report file exactly as it is, so you can open it in your browser'
                     },
-                    text: 'Open original'
+                    text: 'Download report'
                 });
                 tableBody.appendChild(dom.el('tr', { class: 'benchmarks__row' }, [
                     dom.el('td', {}, [box]),
@@ -514,8 +516,8 @@
                 dom.set(compareHint, 'Pick one more run to compare it with "' + runs[0].label + '".');
             } else {
                 kpiTableHost.hidden = false;
-                dom.set(compareHint, runs.length + ' runs, the first one is the baseline. Frame rate higher is better, a '
-                    + 'frame time lower is better.');
+                dom.set(compareHint, runs.length + ' runs (first is baseline). Higher frame rate is better; lower '
+                    + 'frame time is better.');
                 kpiTableHost.firstChild.appendChild(kpiHead(runs));
                 kpiTable(runs, shell.mode).forEach(function (row) {
                     kpiBody.appendChild(row);
@@ -581,7 +583,7 @@
                 if (!parsed.ok) {
                     run.state = 'failed';
                     run.report = null;
-                    run.message = 'This file is not a benchmark report this page can read.';
+                    run.message = 'Could not read this benchmark report.';
                     drop(run);
                     return;
                 }

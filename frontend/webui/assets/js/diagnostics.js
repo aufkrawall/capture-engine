@@ -97,7 +97,7 @@
             note.textContent = 'Reading the settings file…';
             getText(ROUTES.config).then(function (result) {
                 load.disabled = false;
-                load.textContent = 'Read it again';
+                load.textContent = 'Refresh';
                 if (!result.ok) {
                     note.textContent = result.message;
                     return;
@@ -159,7 +159,7 @@
             note.textContent = 'Reading the session-log folder…';
             ce.api.send('GET', ROUTES.logs).then(function (result) {
                 load.disabled = false;
-                load.textContent = 'Read the list again';
+                load.textContent = 'Refresh';
                 dom.clear(sessions);
                 const data = result.ok && result.data ? result.data : {};
                 if (!result.ok || data.available === false) {
@@ -209,8 +209,8 @@
         });
         const note = dom.el('p', {
             class: 'card__hint',
-            text: 'A short text for a bug report: versions, Windows, what Capture Engine is doing and your stored ' +
-                'settings. Secret values, your user name, your computer\'s name and your profile folder are left out.'
+            text: 'A short summary for bug reports: versions, Windows info, current status, and stored settings. ' +
+                'Secret values, your username, your computer name, and your user profile folder are removed.'
         });
         const box = textBox('The diagnostic summary');
         box.hidden = true;

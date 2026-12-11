@@ -39,11 +39,11 @@
         { id: 'audio', label: 'Audio', icon: 'audio', group: 'Configure', measure: 'settings',
           subtitle: 'Which sounds are recorded, on which tracks, and in which format.' },
         { id: 'overlay', label: 'Overlay', icon: 'overlay', group: 'Configure', measure: 'settings',
-          subtitle: 'The in-game overlay, the desktop indicator and the sensors they show.' },
+          subtitle: 'The in-game overlay (including hardware sensors) and the desktop indicator.' },
         { id: 'enhancements', label: 'Enhancements', icon: 'enhancements', group: 'Configure', measure: 'settings',
-          subtitle: 'Frame pacing, upscaling and frame generation applied inside games.' },
+          subtitle: 'Frame pacing, graphics, DLSS, Unreal Engine 5, and injected tools.' },
         { id: 'benchmarks', label: 'Benchmarks', icon: 'benchmarks', group: 'Tools',
-          subtitle: 'Frame-time runs and the reports they leave.' },
+          subtitle: 'Frame-time benchmark runs and saved reports.' },
         { id: 'settings', label: 'Settings', icon: 'settings', group: 'foot', measure: 'settings',
           subtitle: 'Appearance, hotkeys, startup, backups and logs.' }
     ];
@@ -61,7 +61,7 @@
     const DETAIL_LEVELS = ['basic', 'advanced'];
     const THUMBNAIL_ORDER = ['all', 'local', 'off'];
     const THUMBNAIL_LABELS = { all: 'All', local: 'This PC only', off: 'Off' };
-    const CONNECTION_TEXT = { live: 'Live', connecting: 'Connecting', reconnecting: 'Reconnecting' };
+    const CONNECTION_TEXT = { live: 'Connected', connecting: 'Connecting', reconnecting: 'Reconnecting' };
     const CONNECTION_TONE = {
         live: 'dot--green',
         connecting: 'dot--amber',
@@ -209,7 +209,7 @@
 
     function fileFailed(subject, payload) {
         const data = payloadOf(payload);
-        const reason = typeof data.message === 'string' && data.message !== '' ? data.message : 'it did not finish';
+        const reason = typeof data.message === 'string' && data.message !== '' ? data.message : 'did not complete';
         return subject + ' failed: ' + reason;
     }
 
@@ -356,7 +356,7 @@
             segmentedField('Sidebar', 'Auto follows the width of the window.', SIDEBAR_ORDER, SIDEBAR_LABELS,
                 prefs.sidebar, pickSidebar),
             segmentedField('Thumbnails', 'The pictures of your captures on Home and in the Library. "This PC only" ' +
-                'leaves out files on network drives, where making them can take long.', THUMBNAIL_ORDER,
+                'leaves out files on network drives, where generating them can be slow.', THUMBNAIL_ORDER,
             THUMBNAIL_LABELS, prefs.thumbnails, pickThumbnails)
         ]);
     }
@@ -513,7 +513,7 @@
             {
                 id: 'action:settings-file',
                 label: 'Open the settings file',
-                hint: 'Every setting, as a file',
+                hint: 'Open config.ini in your editor',
                 icon: 'settings',
                 group: 'Actions',
                 run: function () {
@@ -754,13 +754,13 @@
             // not been done: js/wizard.js decides from [UI] first_run_done in the snapshot.
             if (ce.wizard && typeof ce.wizard.openIfNeeded === 'function') ce.wizard.openIfNeeded();
         }).catch(function () {
-            banner('The page could not be prepared. Open it again from the tray icon.');
+            banner('The page could not load. Open it again from the tray icon.');
         });
     }
 
     try {
         start();
     } catch (error) {
-        banner('The page could not be prepared. Open it again from the tray icon.');
+        banner('The page could not load. Open it again from the tray icon.');
     }
 }(window.ce = window.ce || {}));

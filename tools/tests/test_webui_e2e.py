@@ -137,7 +137,7 @@ class WebUiInTheBrowser(LibraryPageSteps, SettingsPageSteps, ShellPageSteps, uni
         cls.page.call("Page.addScriptToEvaluateOnNewDocument", source=ERROR_COLLECTOR_JS)
         cls.page.resize(1600, 1000)
         cls.page.call("Page.navigate", url=cls.url)
-        cls.page.wait_for("document.getElementById('connection-text')?.textContent === 'Live'", "a live stream")
+        cls.page.wait_for("document.getElementById('connection-text')?.textContent === 'Connected'", "a live stream")
 
     @classmethod
     def tearDownClass(cls) -> None:
@@ -247,7 +247,7 @@ class WebUiInTheBrowser(LibraryPageSteps, SettingsPageSteps, ShellPageSteps, uni
         self.page.reload()
         self.page.wait_for(f"[...document.querySelectorAll('button')].some(b => b.textContent === {json.dumps(label)})",
                            "the stored theme after a reload")
-        self.page.wait_for("document.getElementById('connection-text')?.textContent === 'Live'", "a live stream")
+        self.page.wait_for("document.getElementById('connection-text')?.textContent === 'Connected'", "a live stream")
         self.assertIsNotNone(before)
 
     def test_7_a_narrow_window_uses_the_rail(self) -> None:
@@ -431,7 +431,7 @@ class WebUiInTheBrowser(LibraryPageSteps, SettingsPageSteps, ShellPageSteps, uni
         # the first start this step tests.
         self.assertEqual(self.send("firstrun off"), "OK firstrun false")
         self.page.reload()
-        self.page.wait_for("document.getElementById('connection-text')?.textContent === 'Live'", "a live stream")
+        self.page.wait_for("document.getElementById('connection-text')?.textContent === 'Connected'", "a live stream")
         self.page.wait_for("Boolean(document.querySelector('.wizard'))", "the first-run wizard")
         self.page.screenshot("8b_wizard_folder")
         self.assertEqual(self.page.evaluate("document.querySelector('.wizard__step').textContent"), "Step 1 of 4")
@@ -504,7 +504,7 @@ class WebUiInTheBrowser(LibraryPageSteps, SettingsPageSteps, ShellPageSteps, uni
 
         # A second load reads the marker and does not ask again, and the wizard raised no script error on the way.
         self.page.reload()
-        self.page.wait_for("document.getElementById('connection-text')?.textContent === 'Live'", "a live stream")
+        self.page.wait_for("document.getElementById('connection-text')?.textContent === 'Connected'", "a live stream")
         self.page.wait_for("Boolean(document.querySelector('.card__title'))", "the page behind the wizard")
         self.page.wait_for("ce.store.ready() === true && ce.store.value('UI.first_run_done') === 'true'",
                            "the marker the wizard wrote, read back by the page")
@@ -526,7 +526,7 @@ class WebUiInTheBrowser(LibraryPageSteps, SettingsPageSteps, ShellPageSteps, uni
         self.wizard_click("Skip setup")
         self.page.wait_for("document.querySelector('.wizard') === null", "the skipped wizard")
         self.assertEqual(self.send("firstrun"), "OK firstrun true", "Skip wrote the same marker")
-        self.page.wait_for("document.getElementById('connection-text')?.textContent === 'Live'", "a live stream")
+        self.page.wait_for("document.getElementById('connection-text')?.textContent === 'Connected'", "a live stream")
 
     def test_8c_a_refused_marker_leaves_no_unsaved_change(self) -> None:
         # The marker is the wizard's only write, and a refusal writes nothing - so the draft must not keep it. A
@@ -549,7 +549,7 @@ class WebUiInTheBrowser(LibraryPageSteps, SettingsPageSteps, ShellPageSteps, uni
             "the refusal toast")
         self.assertEqual(
             failure,
-            "Capture Engine did not save the setup marker. The settings file is read-only right now.",
+            "Could not save setup completion. The settings file is read-only right now.",
             "the refusal names what failed and why",
         )
         # The write was the wizard's own, so it goes back out: no unsaved change is left, the whole global draft that a
@@ -600,7 +600,7 @@ class WebUiInTheBrowser(LibraryPageSteps, SettingsPageSteps, ShellPageSteps, uni
         self.page.evaluate("document.querySelector('.wizard').close()")
         self.page.wait_for("document.querySelector('.wizard') === null", "the closed wizard")
         self.assertEqual(self.send("firstrun"), "OK firstrun false", "closing without Done wrote nothing")
-        self.page.wait_for("document.getElementById('connection-text')?.textContent === 'Live'", "a live stream")
+        self.page.wait_for("document.getElementById('connection-text')?.textContent === 'Connected'", "a live stream")
 
     def test_8e_the_games_page_lists_the_scan_and_adds_a_profile(self) -> None:
         # The fixture's scripted agent answers the installed-game scan, the folder picker and the ranking, so the whole
@@ -631,7 +631,7 @@ class WebUiInTheBrowser(LibraryPageSteps, SettingsPageSteps, ShellPageSteps, uni
         self.assertIn("Easy Anti-Cheat", rows[0]["sentence"], "the anti-cheat posture of the marked game")
         self.assertEqual(rows[1]["sentence"], "The scan found no anti-cheat marker in this game's folder.",
                          "a game without a marker says exactly that")
-        self.assertEqual([row["action"] for row in rows], ["Add", "Add"], "neither game has a profile yet")
+        self.assertEqual([row["action"] for row in rows], ["Use", "Use"], "neither game has a profile yet")
 
         # Add game: the picker answers a folder and the ranking names its program, so the form shows the program, the
         # suggested name and the posture before anybody commits.
@@ -687,7 +687,7 @@ class WebUiInTheBrowser(LibraryPageSteps, SettingsPageSteps, ShellPageSteps, uni
         # The run beside it: a report written before the meta element existed, read through the `const DATA` fallback.
         self.page.evaluate("document.querySelectorAll('.benchmarks__row input')[0].click()")
         self.page.wait_for("document.querySelectorAll('.benchmarks__kpi tbody tr').length === 6", "the KPI table")
-        self.assertIn("Recorded before reports carried their details.",
+        self.assertIn("Older report without run metadata.",
                       self.page.evaluate("document.querySelectorAll('.benchmarks__row')[0].textContent"))
         rows = self.page.evaluate(BENCHMARK_KPI_JS)
         self.assertTrue(rows[0].startswith("Average|"), rows[0])

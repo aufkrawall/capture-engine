@@ -9,7 +9,7 @@
 // em dash, and an absent `target` renders the muted "No game hooked" state.
 //
 // Every string that reaches the DOM goes through textContent (see js/dom.js), so a process name or a server
-// message can never become markup. Units are always shown: "kb/s", "Mb/s", "fps", "B" through "TB", "mm:ss".
+// message can never become markup. Units are always shown: "kbps", "Mbps", "fps", "B" through "TB", "mm:ss".
 
 (function (ce) {
     'use strict';
@@ -32,10 +32,10 @@
 
     const FRAME_GENERATION_LABELS = Object.freeze({
         none: 'Off',
-        dlss: 'DLSS frame generation',
-        fsr: 'FSR frame generation',
-        xefg: 'Xe frame generation',
-        smooth_motion: 'Smooth motion'
+        dlss: 'DLSS Frame Generation',
+        fsr: 'FSR Frame Generation',
+        xefg: 'XeSS Frame Generation',
+        smooth_motion: 'Smooth Motion'
     });
 
     const TARGET_FIELDS = [
@@ -296,7 +296,7 @@
             tone: 'dot--green',
             eyebrow: 'Ready',
             title: 'Ready to record',
-            lead: 'Start a game: Capture Engine hooks it by itself and shows its overlay. ' + press + ' to record.'
+            lead: 'Start a game to begin. ' + press + ' to record, or click Start recording below.'
         };
     }
 
@@ -356,19 +356,19 @@
         const list = dom.el('dl', { class: 'rows', hidden: true }, TARGET_FIELDS.map(function (entry) {
             return rows[entry[0]].root;
         }));
-        const empty = dom.el('p', { class: 'empty', text: 'No game hooked' });
+        const empty = dom.el('p', { class: 'empty', text: 'No active game' });
 
         const injectedBadge = dom.el('span', { class: 'badge badge--info', hidden: true }, [
-            ce.icons.create('shield'),
+            ce.icons.create('overlay'),
             dom.el('span', { text: 'Injected' })
         ]);
         const safeBadge = dom.el('span', { class: 'badge badge--safe', hidden: true }, [
-            ce.icons.create('check'),
-            dom.el('span', { text: 'Safe' })
+            ce.icons.create('shield'),
+            dom.el('span', { text: 'Not injected' })
         ]);
 
         const head = dom.el('header', { class: 'card__head' }, [
-            dom.el('h2', { class: 'card__title', text: 'Hooked game' }),
+            dom.el('h2', { class: 'card__title', text: 'Active game' }),
             dom.el('div', { class: 'card__actions' }, [injectedBadge, safeBadge])
         ]);
         const body = dom.el('div', { class: 'card__body' }, [empty, list]);

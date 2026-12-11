@@ -170,7 +170,7 @@ class LibraryPageSteps:
             day.querySelectorAll('.library__tile').length))()""")
         self.assertEqual(len(days), 1, days)
         # The heading is in the page's language whatever the browser's is: a German Windows once put "Montag" here.
-        self.assertRegex(days[0], r"^(Today|Yesterday|[A-Z][a-z]+day|[A-Z][a-z]{2},? \d{1,2} [A-Z][a-z]+( \d{4})?)\|3$")
+        self.assertRegex(days[0], r"^(Today|Yesterday|[A-Z][a-z]+day|[A-Z][a-z]{2},? [A-Z][a-z]+ \d{1,2}(, \d{4})?)\|3$")
         tiles = [tiles[2], tiles[1], tiles[0]]  # the assertions below read recording, replay, screenshot
         # The name the runtime wrote is `<prefix>_<seed>`, so a tile names the prefix and the facts carry the rest.
         self.assertTrue(tiles[0].startswith("capture|"), tiles[0])
@@ -229,7 +229,7 @@ class LibraryPageSteps:
             # browser's business, not this row's.
             self.assertIn(sentence, ("",
                                      "Reading a media segment as the desktop user is not implemented in this build.",
-                                     "This browser cannot demux this container, so the recording plays in pieces.",
+                                     "Streaming in segments because this browser cannot play the container directly.",
                                      "This browser cannot decode the codecs this recording holds."),
                           "the player says what it is doing: " + sentence)
         elif mode == "mse":
@@ -247,7 +247,7 @@ class LibraryPageSteps:
         # The page always offers the probe's row; what the probe then says is pinned in C++ by
         # tests/test_webui_library_routes.cpp (TheProbesAnswerBecomesThePagesFacts), because in a browser run the
         # answer's timing is the fixture's, not the page's.
-        self.page.wait_for("document.querySelector('.library__facts').textContent.indexOf('Streams') >= 0",
+        self.page.wait_for("document.querySelector('.library__facts').textContent.indexOf('Format') >= 0",
                            "the probe's row")
         # The audio switcher: 'the mixed track', one entry per track the probe reported and the audio the file already
         # holds - which is selected, because that is the selection the walk was started with.
@@ -257,10 +257,10 @@ class LibraryPageSteps:
                          "a file with two tracks offers the choice")
         options = self.page.evaluate("""(() => [...document.querySelectorAll('.library__track-select option')]
             .map(option => option.value + '=' + option.textContent))()""")
-        self.assertEqual(options[0], "-2=The mixed track", options)
+        self.assertEqual(options[0], "-2=All tracks mixed", options)
         self.assertTrue(options[1].startswith("0=Track 1 (aac, 2 channels, 48000 Hz)"), options[1])
         self.assertTrue(options[2].startswith("1=Track 2 (flac, 1 channel, 48000 Hz, eng)"), options[2])
-        self.assertEqual(options[3], "-1=The file's own audio", options[3])
+        self.assertEqual(options[3], "-1=Original track (direct)", options[3])
         self.assertEqual(self.page.evaluate("document.querySelector('.library__track-select').value"), "-1",
                          "the switcher names the selection the walk started with, not one it is guessing at")
         self.page.screenshot("8g_library_video")
@@ -327,10 +327,10 @@ class LibraryPageSteps:
                            "the real two-track audio switcher")
         options = self.page.evaluate("""(() => [...document.querySelectorAll('.library__track-select option')]
             .map(option => option.value + '=' + option.textContent))()""")
-        self.assertEqual(options[0], "-2=The mixed track", options)
+        self.assertEqual(options[0], "-2=All tracks mixed", options)
         self.assertIn("pcm_s16le, 1 channel, 48000 Hz", options[1])
         self.assertIn("pcm_s16le, 2 channels, 48000 Hz, eng", options[2])
-        self.assertEqual(options[3], "-1=The file's own audio", options)
+        self.assertEqual(options[3], "-1=Original track (direct)", options)
 
         # Wait for MSE fallback and real Chromium H.264 + AAC decode across both pieces ([0, 10 s) and [10 s, 12 s)).
         self.page.wait_for(

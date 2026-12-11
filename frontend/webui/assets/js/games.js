@@ -48,12 +48,12 @@
     // The runtime's own decision about a profile's injection (the snapshot's `injection`), in words that say what it
     // means for a game with anti-cheat software: `safe` loads nothing into the game.
     const INJECTION_LABELS = Object.freeze({
-        safe: 'Safe: no DLL in the game',
+        safe: 'No injection (anti-cheat safe)',
         injected: 'Injected: Capture Engine loads into the game'
     });
 
     const SAFETY_LABELS = Object.freeze({
-        safe: 'Safe to capture',
+        safe: 'Anti-cheat detected (no injection)',
         none: 'No anti-cheat marker found'
     });
 
@@ -150,7 +150,7 @@
                 dom.el('span', {
                     class: pick(profile, 'injection') === 'injected' ? 'badge badge--info' : 'badge badge--safe'
                 }, [
-                    ce.icons.create(pick(profile, 'injection') === 'injected' ? 'shield' : 'check'),
+                    ce.icons.create(pick(profile, 'injection') === 'injected' ? 'overlay' : 'shield'),
                     dom.el('span', { text: labelOf(INJECTION_LABELS, pick(profile, 'injection')) })
                 ]),
                 dom.el('span', {
@@ -158,7 +158,7 @@
                     text: overrides === 1 ? '1 setting overridden' : overrides + ' settings overridden'
                 })
             ]),
-            meta(selectors.length === 0 ? 'No selector: this profile matches nothing yet.' : 'Selects: ' +
+            meta(selectors.length === 0 ? 'No match rule: this profile matches nothing yet.' : 'Matches: ' +
                 selectors.join(', ')),
             meta(launch === '' ? 'No program or link to start.' : 'Starts: ' + launch)
         ];
@@ -265,14 +265,14 @@
                 marks.badge
             ]),
             meta(executable === '' ? 'No program found.' : executable),
-            meta(selector === '' ? 'No selector.' : 'Matches: ' + selector),
+            meta(selector === '' ? 'No match rule.' : 'Matches: ' + selector),
             marks.sentence
         ];
 
         const action = dom.el('button', {
             class: owner === '' ? 'button button--primary' : 'button button--quiet',
             attrs: { type: 'button' },
-            text: owner === '' ? 'Add' : 'Added: ' + owner
+            text: owner === '' ? 'Use' : 'Added: ' + owner
         });
         if (owner !== '') {
             // A game a profile already names is set up: the row says which profile, and there is nothing to add.

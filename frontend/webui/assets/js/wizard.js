@@ -53,14 +53,13 @@
         {
             id: 'elevation_service',
             title: 'Elevation service',
-            what: 'Runs Capture Engine\'s helpers with administrator rights, so a game that was started as ' +
-                'administrator can be recorded without a prompt every time.'
+            what: 'Reads CPU sensors and display timing without running Capture Engine as administrator.'
         },
         {
             id: 'sensor_driver',
             title: 'PawnIO sensor driver',
-            what: 'A separate driver that Microsoft signed. It is what lets Capture Engine report your ' +
-                'processor\'s temperature, power and clock.'
+            what: 'A Microsoft-signed driver that lets Capture Engine read your processor\'s temperature and ' +
+                'package power.'
         }
     ];
     const NOT_INSTALLED = 'Not installed';
@@ -173,7 +172,7 @@
         });
         const body = [
             stepHead('The keys you can press',
-                'These work while Capture Engine runs. Each one can be changed later on the Hotkeys and startup page.',
+                'These work while Capture Engine runs. Each one can be changed later in Settings > Hotkeys and startup.',
                 'keyboard')
         ];
         if (shown === 0) {
@@ -224,7 +223,11 @@
                 'Capture Engine tray menu.', 'shield'),
             list,
             status,
-            dom.el('p', { class: 'wizard__note', text: 'Everything else is in Capture Engine\'s settings file.' }),
+            dom.el('p', {
+                class: 'wizard__note',
+                text: 'You can adjust all other settings on the Recording, Audio, Overlay, Enhancements, and ' +
+                    'Settings pages, or edit config.ini directly.'
+            }),
             dom.el('div', { class: 'card__actions' }, [open])
         ];
     }
@@ -320,17 +323,17 @@
                 if (item && typeof item.message === 'string' && item.message !== '') said.push(item.message);
             });
         }
-        if (said.length !== 0) return 'Capture Engine did not save the setup marker. ' + said.join(' ');
+        if (said.length !== 0) return 'Could not save setup completion. ' + said.join(' ');
         if (result && result.conflict) {
-            return 'Capture Engine did not save the setup marker: the settings changed while this page was open. ' +
-                'It will ask again next time.';
+            return 'Could not save setup completion because settings changed while this page was open. ' +
+                'Setup will appear again next time.';
         }
         if (result && result.busy) {
-            return 'Capture Engine was still saving another change, so the setup marker was not saved. It will ask ' +
-                'again next time.';
+            return 'Capture Engine was busy saving another change, so setup completion was not saved. ' +
+                'Setup will appear again next time.';
         }
         if (result && typeof result.message === 'string' && result.message !== '') return result.message;
-        return 'Capture Engine did not save the setup marker. It will ask again next time.';
+        return 'Could not save setup completion. Setup will appear again next time.';
     }
 
     // The marker goes back out of the draft through the store's own two paths: the text the file already holds, spelled
@@ -376,7 +379,7 @@
             // The store could not even run the apply, so nothing was sent: the marker comes back out here too.
             withdrawMarker();
             destroy();
-            toast('Capture Engine did not save the setup marker. It will ask again next time.', 'error');
+            toast('Could not save setup completion. Setup will appear again next time.', 'error');
         });
     }
 
@@ -429,7 +432,7 @@
                 progress.map(function (item) {
                     return dom.el('li', {}, [item.button]);
                 })),
-            dom.el('p', { class: 'wizard__rail-note', text: 'Everything here can be changed later in Settings.' })
+            dom.el('p', { class: 'wizard__rail-note', text: 'Everything here can be changed later in Capture Engine.' })
         ]);
         const node = dom.el('dialog', { class: 'wizard', attrs: { 'aria-label': 'Set up Capture Engine' } }, [
             rail,

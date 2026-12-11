@@ -36,8 +36,8 @@
         // Export half
 
         const formatSelect = dom.el('select', { class: 'select', attrs: { id: 'backup-format' } }, [
-            dom.el('option', { attrs: { value: 'json' }, text: 'JSON, one document' }),
-            dom.el('option', { attrs: { value: 'ini' }, text: 'INI, the settings file text' })
+            dom.el('option', { attrs: { value: 'json' }, text: 'JSON (.json)' }),
+            dom.el('option', { attrs: { value: 'ini' }, text: 'INI (config.ini format)' })
         ]);
         const formatHint = dom.el('p', { class: 'field__hint' });
         const secretsInput = dom.el('input', {
@@ -143,8 +143,8 @@
                 dom.el('h3', { class: 'backup__heading', text: 'Restore from a document' }),
                 dom.el('p', {
                     class: 'card__hint',
-                    text: 'An import changes the global settings. A document written here keeps each profile in its own ' +
-                        '[Profile.<name>] section, and this screen does not apply those values.'
+                    text: 'Imports apply to global settings only. Documents with [Profile.<name>] sections are ' +
+                        'rejected on import; edit per-game profiles individually instead.'
                 }),
                 dropZone
             ])
@@ -159,8 +159,8 @@
                 secretsInput.checked = false;
                 secretsInput.disabled = true;
                 secretsWord.textContent = 'Off';
-                secretsHint.textContent = 'The runtime has not described its settings yet, so a stored value cannot ' +
-                    'be told from a secret one. Reload the page to try again.';
+                secretsHint.textContent = 'Settings metadata has not loaded yet, so secret values cannot be ' +
+                    'identified. Reload the page to try again.';
                 return;
             }
             const stored = docs.secretKeys();
@@ -225,14 +225,14 @@
         // value. It says why and what to do rather than writing the file.
         function exportBlocked() {
             if (ce.store.schemaLoaded()) return false;
-            exportWords('The runtime has not described its settings, so the page cannot tell a secret from an ordinary ' +
-                'value. Reload the page, then export again.', true);
+            exportWords('Settings metadata has not loaded yet, so secret values cannot be identified. ' +
+                'Reload the page, then export again.', true);
             return true;
         }
 
         function warningWords(count) {
             if (!count) return '';
-            return ' ' + count + ' ' + docs.plural(count, 'warning was', 'warnings were') + ' reported beside it.';
+            return ' ' + count + ' ' + docs.plural(count, 'warning was', 'warnings were') + ' also reported.';
         }
 
         function runExport(where) {
@@ -311,7 +311,7 @@
         function changeSentence(change, row) {
             if (change.value === undefined) return '';
             // Nothing is printed that the page cannot classify: a value whose flags never arrived stays out of the card.
-            if (!ce.store.schemaLoaded()) return 'Its value is not shown: the runtime has not described its settings.';
+            if (!ce.store.schemaLoaded()) return 'Value hidden: settings metadata has not loaded yet.';
             if (docs.isSecret(change.key)) {
                 return change.was === null ? 'A secret value would be added.' : 'Its secret value would be replaced.';
             }
@@ -410,7 +410,7 @@
 
             if (errors !== 0) {
                 previewSummary.textContent = errors + ' ' + docs.plural(errors, 'setting is', 'settings are') +
-                    ' refused by Capture Engine. Fix the sentences below in the document, then preview again.';
+                    ' refused by Capture Engine. Fix the errors below in the document, then preview again.';
             } else if (changes.length === 0) {
                 previewSummary.textContent = 'Nothing would change: the document holds the values already stored.';
             } else {
@@ -434,15 +434,14 @@
                     'or split it.';
             }
             if (result.code === 'unsupported_format') {
-                return 'Capture Engine reads INI documents here, and this document did not arrive as one. Convert it ' +
-                    'and try again.';
+                return 'Unsupported format. Paste or drop a valid JSON or INI settings document and try again.';
             }
             if (result.code === 'invalid_body') {
                 return 'Capture Engine could not read that request. Reload the page and try again.';
             }
             if (result.code === 'unavailable') {
-                return 'This runtime has no settings store, so nothing can be imported. Restart Capture Engine and ' +
-                    'open the page again.';
+                return 'Settings storage is unavailable right now, so nothing can be imported. Restart Capture Engine ' +
+                    'and open this page again.';
             }
             if (typeof result.message === 'string' && result.message !== '') return result.message;
             return 'Capture Engine did not read that document. Try again in a moment.';
@@ -507,9 +506,8 @@
                 if (result.conflict) {
                     // The apply bar has already raised the reload-or-keep question, and the preview carries the revision
                     // the runtime reported: this points at that question instead of posting a base already refused.
-                    failImport('The settings changed elsewhere while this preview was open. Answer the reload-or-keep ' +
-                        'question in the apply bar; the preview stays as it is, and Apply takes the revision ' +
-                        'Capture Engine reported.');
+                    failImport('Settings changed elsewhere while this preview was open. Choose Reload settings or ' +
+                        'Keep mine in the apply bar below before applying.');
                     return;
                 }
                 if (result.refused) {

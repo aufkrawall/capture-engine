@@ -62,9 +62,9 @@
     // is what an opened recording plays until somebody chooses otherwise, so the switcher has to be able to show it. A
     // file with one track needs no switcher, because there is nothing to choose between.
     const MIXED_VALUE = -2;
-    const MIXED_LABEL = 'The mixed track';
+    const MIXED_LABEL = 'All tracks mixed';
     const OWN_VALUE = -1;
-    const OWN_LABEL = "The file's own audio";
+    const OWN_LABEL = 'Original track (direct)';
     const TRACK_LABEL = 'Track ';
     const NO_TRACK_CHOICE =
         'This browser plays the file as it stands, so it cannot choose an audio track. Open it in your player to ' +
@@ -295,7 +295,7 @@
                     return;
                 }
                 if (next === '') {
-                    sentence.textContent = 'Enter the name the file becomes.';
+                    sentence.textContent = 'Enter a new file name.';
                     return;
                 }
                 busy = true;
@@ -463,7 +463,7 @@
                     dialog.stage.dataset.mode = transport;
                     if (transport === 'mse') {
                         dialog.sentence.textContent =
-                            'This browser cannot demux this container, so the recording plays in pieces.';
+                            'Streaming in segments because this browser cannot play the container directly.';
                     }
                 },
                 onState: function (text) {
@@ -567,7 +567,7 @@
         // it holds a video and an audio stream, and which audio tracks those are. It is asked once per file, when one is
         // opened - never on a timer, because the answer is a property of the file and not of the session.
         function probe(item) {
-            const row = factRow('Streams', 'Reading the file');
+            const row = factRow('Format', 'Reading file info...');
             addFacts([row]);
             const cell = row[1];
             ce.api.send('GET', ROUTES.info + '?path=' + encodeURIComponent(pick(item, 'path'))).then(function (result) {
@@ -596,10 +596,10 @@
                 const height = number(data, 'height');
                 const container = pick(data, 'container');
                 cell.textContent = [
-                    container === '' ? 'container not reported' : container,
+                    container === '' ? 'unknown container' : container,
                     number(data, 'durationMs') === null ? fmt.DASH : fmt.duration(number(data, 'durationMs')),
                     width === null || height === null || width === 0 || height === 0 ? fmt.DASH : width + 'x' + height,
-                    streams.length === 0 ? 'no stream reported' : streams.join(' and ')
+                    streams.length === 0 ? 'no streams reported' : streams.join(' and ')
                 ].join(' - ');
                 showTracks(tracks);
             }, function () {

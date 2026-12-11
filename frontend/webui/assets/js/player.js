@@ -447,7 +447,7 @@
                 } catch (error) {
                     sentence = '';
                 }
-                const refusal = new Error(sentence === '' ? 'The recording could not be read in pieces.' : sentence);
+                const refusal = new Error(sentence === '' ? 'Could not load the next video segment.' : sentence);
                 refusal.status = response.status;
                 refusal.code = code;
                 throw refusal;
@@ -538,7 +538,7 @@
                 // that pressed it would be autoplaying a recording nobody asked to hear.
             } catch (error) {
                 stop(error && typeof error.message === 'string' ? error.message
-                                                                : 'The recording could not be played in pieces.');
+                                                                : 'Could not stream this recording in the browser.');
             } finally {
                 busy = false;
                 // A seek during this walk moved it: the new one starts as soon as this one let go.

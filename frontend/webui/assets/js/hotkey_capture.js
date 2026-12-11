@@ -32,14 +32,14 @@
     };
     // How often an armed control repaints its countdown. The seconds are read from the clock, never counted down.
     const TICK_MS = 250;
-    const IDLE_LABEL = 'Record a combination';
+    const IDLE_LABEL = 'Set hotkey';
     const ARMED_LABEL = 'Cancel';
-    const IDLE_TITLE = 'Record the next combination you press';
-    const ARMED_TITLE = 'Stop recording this combination';
+    const IDLE_TITLE = 'Press a key combination to assign this hotkey';
+    const ARMED_TITLE = 'Cancel hotkey capture';
     // One sentence for every capture that recorded nothing: the empty chord a canceled or timed-out capture sends, and
     // the deadline the page gives a capture whose event never arrives.
-    const NOTHING_RECORDED = 'Nothing was recorded, so the combination is unchanged.';
-    const START_FAILED = 'Capture Engine did not start recording a combination. Try again in a moment.';
+    const NOTHING_RECORDED = 'No key pressed; hotkey unchanged.';
+    const START_FAILED = 'Could not start hotkey capture. Try again in a moment.';
 
     // The one capture this page may run ({ key, deadline, onChange }), the sentence a row has to say, and the repaints of
     // the rows that are mounted. Module state rather than row state: "one at a time" is a property of the page, and the
@@ -176,7 +176,7 @@
                 readonly: true,
                 autocomplete: 'off',
                 spellcheck: 'false',
-                placeholder: 'Press a combination'
+                placeholder: 'Not set'
             }
         });
         const button = dom.el('button', {
@@ -205,7 +205,7 @@
             if (armed) {
                 words = 'Press the keys, Esc cancels - ' + secondsLeft() + ' s left';
             } else if (busy) {
-                words = 'The other combination is being recorded.';
+                words = 'Another hotkey is being set.';
             } else {
                 words = notices.get(row.key) || '';
             }

@@ -64,9 +64,8 @@
             status,
             dom.el('p', {
                 class: 'card__hint',
-                text: 'A still frame from the camera the Camera row names, so a corner or a size can be judged ' +
-                    'before it is recorded. It is asked for when that row changes and when you press Refresh, ' +
-                    'never on a timer, and only one request is open at a time.'
+                text: 'A still frame from the selected camera so you can verify it works before recording. Updates ' +
+                    'when the Camera setting changes or when you click Refresh.'
             })
         ]);
 

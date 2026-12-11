@@ -558,12 +558,12 @@ const library = sandbox.ce.library;
 const single = library.audioChoices([{ index: 0, codec: 'aac', channels: 2, sampleRate: 48000, language: 'und' }]);
 equal(single.length, 3, 'one track means the mix, the track and the file own audio');
 equal(single[0].value, -2, 'the mix is the first entry, and -2 is what the route takes for it');
-equal(single[0].label, 'The mixed track', 'the mix is named in words a person reads');
+equal(single[0].label, 'All tracks mixed', 'the mix is named in words a person reads');
 equal(single[1].value, 0, 'a track is named by its ordinal');
 equal(single[1].label, 'Track 1 (aac, 2 channels, 48000 Hz)', 'a track names its own facts');
 equal(single[1].detail, 'aac, 2 channels, 48000 Hz', 'the facts of the track, for the row that names a lone one');
 equal(single[2].value, -1, 'the file own audio is its own choice, and -1 is what the route takes for it');
-equal(single[2].label, "The file's own audio", 'the entry the walk starts on is named too');
+equal(single[2].label, 'Original track (direct)', 'the entry the walk starts on is named too');
 
 // Three tracks, one of them mono with a language tag: the entries keep the file's own order, and the ordinal is the
 // value the segment route takes - not the position in this list.
@@ -580,7 +580,7 @@ ok(many[3].label.indexOf('und') < 0, 'an unknown language is not a word a person
 
 // Nothing reported: the switcher's model is the mix alone, which is how the page knows not to draw one - there is no
 // file audio to name either, because a file without a track has none.
-equal(library.audioChoices([]), [{ value: -2, label: 'The mixed track', detail: '' }], 'a file with no track');
+equal(library.audioChoices([]), [{ value: -2, label: 'All tracks mixed', detail: '' }], 'a file with no track');
 equal(library.audioChoices(null).length, 1, 'an answer that carried no list at all');
 
 // The switcher is drawn only where there is a choice: one track's three entries are one sound.

@@ -150,7 +150,7 @@ class SettingsPageSteps:
         self.page.wait_for("[...document.querySelectorAll('.games__panel:not([hidden]) .games__name')].some("
                            "n => n.textContent === 'Running Game')", "the agent's running programs")
         self.page.screenshot("8j_running")
-        self.assertIn("Safe to capture", self.page.evaluate(
+        self.assertIn("Anti-cheat detected (no injection)", self.page.evaluate(
             "document.querySelector('.games__panel:not([hidden]) .games__row').textContent"))
         self.page.evaluate("document.querySelector('.games__panel:not([hidden]) .games__row button').click()")
         self.assertEqual(self.page.evaluate("document.getElementById('game-program').value"),
@@ -189,11 +189,11 @@ class SettingsPageSteps:
                            "the screenshot hotkey row")
         self.page.evaluate("document.querySelector('[data-key=\"Hotkeys.screenshot\"] .hotkey__record').click()")
         self.page.wait_for("document.querySelector('[data-key=\"Hotkeys.screenshot\"] .hotkey__record').textContent"
-                           " !== 'Record a combination'", "the row armed")
+                           " !== 'Set hotkey'", "the row armed")
         self.send("hotkey CTRL+SHIFT+F11")
         self.page.wait_for("ce.store.value('Hotkeys.screenshot') === 'CTRL+SHIFT+F11'", "the chord as the row's draft")
         self.page.wait_for("document.querySelector('[data-key=\"Hotkeys.screenshot\"] .hotkey__record').textContent"
-                           " === 'Record a combination'", "the row disarmed")
+                           " === 'Set hotkey'", "the row disarmed")
         self.page.screenshot("8l_hotkey")
         self.assertEqual(self.page.evaluate("window.__ceErrors"), [], "no script error on the hotkey capture")
         self.page.evaluate("ce.store.resetAll()")

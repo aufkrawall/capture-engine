@@ -611,9 +611,9 @@
             const result = await ce.api.send('GET', ROUTES.layout);
             if (result.ok) {
                 layout = parseLayout(result.data);
-                if (!layout) layoutProblem = 'the settings layout could not be read';
+                if (!layout) layoutProblem = 'The settings layout could not be read.';
             } else {
-                layoutProblem = result.message || 'the settings layout could not be loaded';
+                layoutProblem = result.message || 'The settings layout could not be loaded.';
             }
             const schemaResult = await ce.api.send('GET', ROUTES.schema);
             if (schemaResult.ok) {
@@ -623,8 +623,8 @@
                 }
             } else if (!schemaLoaded) {
                 // Every flag comes from the schema, so without it no value can be classified and the export refuses.
-                loadMessage = 'Capture Engine did not describe its settings, so the page cannot tell a secret from an ' +
-                    'ordinary value. Reload the page to try again.';
+                loadMessage = 'Settings metadata could not be loaded, so secret values cannot be identified. ' +
+                    'Reload the page to try again.';
             }
         }
         const [snapshotOk, pathsResult] = await Promise.all([refreshSnapshot(), ce.api.send('GET', ROUTES.paths)]);

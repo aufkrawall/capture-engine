@@ -25,6 +25,16 @@
         { id: 'recent', label: 'Recently detected' },
         { id: 'running', label: 'Running now' }
     ];
+    const GRAPHICS_LABELS = Object.freeze({
+        d3d8: 'Direct3D 8',
+        d3d9: 'Direct3D 9',
+        d3d10: 'Direct3D 10',
+        d3d11: 'Direct3D 11',
+        d3d12: 'Direct3D 12',
+        vulkan: 'Vulkan',
+        opengl: 'OpenGL',
+        ddraw: 'DirectDraw'
+    });
 
     function pick(source, name) {
         return source && typeof source[name] === 'string' ? source[name] : '';
@@ -58,11 +68,13 @@
     function recentRow(target, onUse) {
         const process = pick(target, 'process');
         const owner = pick(target, 'profile');
-        const facts = [pick(target, 'graphicsApi'), target && target.injected ? 'injected' : 'not injected']
+        const rawApi = pick(target, 'graphicsApi');
+        const apiLabel = Object.prototype.hasOwnProperty.call(GRAPHICS_LABELS, rawApi) ? GRAPHICS_LABELS[rawApi] : rawApi;
+        const facts = [apiLabel, target && target.injected ? 'injected' : 'not injected']
             .filter(function (word) { return word !== '' && word !== 'none'; }).join(', ');
         return rowNode([
             dom.el('span', { class: 'games__name', text: process }),
-            dom.el('p', { class: 'games__meta', text: facts === '' ? 'Hooked recently' : 'Hooked recently: ' + facts })
+            dom.el('p', { class: 'games__meta', text: facts === '' ? 'Detected recently' : 'Detected recently: ' + facts })
         ], useButton(owner, function () {
             onUse({
                 executable: process,
@@ -87,8 +99,8 @@
         if (safe) {
             words.push(dom.el('div', { class: 'games__badges' }, [
                 dom.el('span', { class: 'badge badge--safe' }, [
-                    ce.icons.create('check'),
-                    dom.el('span', { text: 'Safe to capture' })
+                    ce.icons.create('shield'),
+                    dom.el('span', { text: 'Anti-cheat detected (no injection)' })
                 ])
             ]));
         }

@@ -35,11 +35,19 @@
         return label + ' changes from ' + describeStored(line.was, known) + ' to ' + after;
     }
 
-    // A stored value shown through the row's own words when it has them ("2x" rather than "2x", "true" rather than
-    // "On"), so the review reads like the page and not like the file.
+    const TRUE_WORDS = ['true', '1', 'yes', 'on'];
+    const FALSE_WORDS = ['false', '0', 'no', 'off'];
+
+    // A stored value shown through the row's own words when it has them ("On" rather than "true"), so the review
+    // reads like the page and not like the file.
     function describeStored(text, known) {
         if (text === null || text === undefined) return 'nothing';
         if (known && known.valueLabels && known.valueLabels[text] !== undefined) return known.valueLabels[text];
+        if (known && known.widget === 'toggle') {
+            const lower = String(text).toLowerCase();
+            if (TRUE_WORDS.indexOf(lower) >= 0) return 'On';
+            if (FALSE_WORDS.indexOf(lower) >= 0) return 'Off';
+        }
         if (text === '') return 'empty';
         return text;
     }
@@ -185,7 +193,8 @@
             }
             if (result && result.conflict) return;
             if (result && result.empty) {
-                const name = result.scope || ce.store.scope();
+                const rawScope = result.scope || ce.store.scope();
+                const name = rawScope === 'global' ? 'Global settings' : rawScope;
                 state.note = 'Nothing was applied: the conflict is about ' + name +
                     ', which has no unsaved edits to send.';
                 render();

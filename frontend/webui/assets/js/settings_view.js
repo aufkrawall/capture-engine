@@ -121,8 +121,9 @@
             onApplied: function (result) {
                 // A keep answers for the scope that held the edits, which is not always the one on screen.
                 const applied = result && result.scope ? result.scope : '';
+                const appliedName = applied === 'global' ? 'Global settings' : applied;
                 ce.shell.toast(applied !== '' && applied !== ce.store.scope()
-                    ? 'Your settings for ' + applied + ' were applied.'
+                    ? 'Your settings for ' + appliedName + ' were applied.'
                     : 'Your settings were applied.');
             },
             onFailed: function (result) {
@@ -163,7 +164,7 @@
                 page.tabs.forEach(function (tab) {
                     tab.cards.forEach(function (card) {
                         card.rows.forEach(function (row) {
-                            labels[row.key] = { label: row.label, valueLabels: row.value_labels };
+                            labels[row.key] = { label: row.label, valueLabels: row.value_labels, widget: row.widget };
                         });
                     });
                 });

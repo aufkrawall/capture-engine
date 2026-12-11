@@ -104,7 +104,7 @@ class ShellPageSteps:
         live = self.live()
         self.assertEqual(list(live), ["Elapsed", "File size", "Bitrate", "Dropped / repeated"])
         self.assertEqual((live["File size"], live["Bitrate"], live["Dropped / repeated"]),
-                         ("700 MB", "48 Mb/s", "2 / 1"))
+                         ("700 MB", "48 Mbps", "2 / 1"))
         self.assertTrue(self.page.evaluate("document.querySelector('.meter-row').hidden"),
                         "no buffer level without a replay buffer")
         self.page.screenshot("4_recording")

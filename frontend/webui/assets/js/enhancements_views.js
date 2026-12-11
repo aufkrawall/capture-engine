@@ -46,8 +46,8 @@
             list,
             dom.el('p', {
                 class: 'card__hint',
-                text: 'Every entry is loaded in this order when a game hooks in. Adding or removing one is a change ' +
-                    'like any other: apply it from the bar at the bottom of the page.'
+                text: 'Entries are loaded in this order when Capture Engine hooks a game. Adding or removing one ' +
+                    'takes effect after you apply changes below.'
             })
         ]);
         return {

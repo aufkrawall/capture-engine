@@ -149,7 +149,7 @@
         const keys = [
             ['Record', 'Hotkeys.start_stop'],
             ['Screenshot', 'Hotkeys.screenshot'],
-            ['Save clip', 'Hotkeys.save_replay'],
+            ['Save replay', 'Hotkeys.save_replay'],
             ['Overlay', 'Hotkeys.toggle_overlay']
         ].map(function (entry) {
             const text = hotkeyText(entry[1]);
