@@ -6,7 +6,9 @@
 
 #include "setup.h"
 #include "filesystem_guard.h"
+#include "common/graphics/vulkan_layer_identity.h"
 
+#include <filesystem>
 #include <set>
 #include <winternl.h>
 
@@ -262,6 +264,149 @@ void CleanTemporaryFiles(const std::wstring& directory, const std::vector<std::s
     }
 }
 
+void RemoveTreeNoFollow(const std::wstring& path, int depth) {
+    if (depth > 32)
+        return;
+    // Inspect the root without following it, and pin a real directory while
+    // enumerating so a planted junction cannot be traversed.
+    Handle folder(CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                              FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+    BY_HANDLE_FILE_INFORMATION information{};
+    if (!folder.Valid() || !GetFileInformationByHandle(folder.Get(), &information)) {
+        const DWORD error = GetLastError();
+        if (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND)
+            Log("files: could not safely open folder %s (error %lu)", Narrow(path).c_str(), error);
+        return;
+    }
+    if (information.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) {
+        folder.Reset();
+        RemoveDirectoryW(path.c_str());
+        Log("files: removed directory link without traversing its target: %s", Narrow(path).c_str());
+        return;
+    }
+    if (!(information.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+        return;
+    WIN32_FIND_DATAW data{};
+    HANDLE search = FindFirstFileW(JoinPath(path, L"*").c_str(), &data);
+    if (search != INVALID_HANDLE_VALUE) {
+        do {
+            const std::wstring name = data.cFileName;
+            if (name == L"." || name == L"..")
+                continue;
+            const std::wstring child = JoinPath(path, name);
+            const bool link = (data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+            if ((data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !link) {
+                RemoveTreeNoFollow(child, depth + 1);
+            } else {
+                if (data.dwFileAttributes & FILE_ATTRIBUTE_READONLY)
+                    SetFileAttributesW(child.c_str(), FILE_ATTRIBUTE_NORMAL);
+                if (link && (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+                    RemoveDirectoryW(child.c_str());
+                else
+                    DeleteFileW(child.c_str());
+            }
+        } while (FindNextFileW(search, &data));
+        FindClose(search);
+    }
+    folder.Reset();
+    RemoveDirectoryW(path.c_str());
+}
+
+namespace {
+
+// Schedules a directory tree for deletion at the next start, files before the directory that holds
+// them, which is the order the pending-rename list is applied in. Used for a staged layer that a
+// running image keeps locked.
+void ScheduleTreeForDeletionAtReboot(const std::wstring& directory) {
+    if (IsReparsePoint(directory)) {
+        if (!MoveFileExW(directory.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT))
+            Log("uninstall: could not schedule %s for deletion (error %lu)", Narrow(directory).c_str(), GetLastError());
+        return;
+    }
+    WIN32_FIND_DATAW data{};
+    HANDLE search = FindFirstFileW(JoinPath(directory, L"*").c_str(), &data);
+    if (search != INVALID_HANDLE_VALUE) {
+        do {
+            const std::wstring name = data.cFileName;
+            if (name == L"." || name == L"..")
+                continue;
+            const std::wstring path = JoinPath(directory, name);
+            const bool link = (data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+            if ((data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !link) {
+                ScheduleTreeForDeletionAtReboot(path);
+            } else if (!MoveFileExW(path.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT)) {
+                Log("uninstall: could not schedule %s for deletion (error %lu)", Narrow(path).c_str(), GetLastError());
+            }
+        } while (FindNextFileW(search, &data));
+        FindClose(search);
+    }
+    if (!MoveFileExW(directory.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT))
+        Log("uninstall: could not schedule %s for deletion (error %lu)", Narrow(directory).c_str(), GetLastError());
+}
+
+}  // namespace
+
+unsigned RemoveStagedLayerDirectoriesUnder(const std::wstring& root, bool removeParent, bool* deferred,
+                                           bool* incomplete) {
+    if (!PathExists(root))
+        return 0;
+    if (IsReparsePoint(root)) {
+        RemoveDirectoryW(root.c_str());
+        Log("uninstall: removed staged Vulkan layer root link without traversing its target: %s", Narrow(root).c_str());
+        return 0;
+    }
+
+    unsigned removed = 0;
+    WIN32_FIND_DATAW data{};
+    HANDLE search = FindFirstFileW(JoinPath(root, L"*").c_str(), &data);
+    if (search != INVALID_HANDLE_VALUE) {
+        do {
+            const std::wstring name = data.cFileName;
+            if (name == L"." || name == L"..")
+                continue;
+            if (!(data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+                continue;
+            if (!ce::vulkan_layer_identity::IsStagingDirectoryName(name))
+                continue;
+            const std::wstring child = JoinPath(root, name);
+            RemoveTreeNoFollow(child);
+            if (!PathExists(child)) {
+                ++removed;
+                continue;
+            }
+            // The gate library is mapped into every Vulkan-capable process that starts while the
+            // layer is registered, so an unrelated application can hold it for as long as it runs.
+            // A mapped image cannot be deleted, but its directory can be moved aside - which frees
+            // the only name the Vulkan loader would resolve - and Windows can delete it at restart.
+            std::wstring aside = child + L".deleted";
+            for (int attempt = 0; PathExists(aside) && attempt < 100; ++attempt) {
+                aside = child + L"." + std::to_wstring(GetTickCount64() + static_cast<ULONGLONG>(attempt)) +
+                        L".deleted";
+            }
+            if (!MoveFileExW(child.c_str(), aside.c_str(), 0)) {
+                Log("uninstall: staged Vulkan layer directory cannot be removed or moved aside: %s (error %lu)",
+                    Narrow(child).c_str(), GetLastError());
+                if (incomplete)
+                    *incomplete = true;
+                continue;
+            }
+            ScheduleTreeForDeletionAtReboot(aside);
+            Log("uninstall: staged Vulkan layer directory was in use; moved aside and scheduled for deletion at "
+                "restart: %s",
+                Narrow(aside).c_str());
+            if (deferred)
+                *deferred = true;
+            ++removed;
+        } while (FindNextFileW(search, &data));
+        FindClose(search);
+    }
+    // Only when empty: the staging root is ours; its parent is ours only for CaptureEngine\vulkan_layers.
+    RemoveDirectoryW(root.c_str());
+    if (removeParent)
+        RemoveDirectoryW(std::filesystem::path(root).parent_path().c_str());
+    return removed;
+}
+
 void RemovePreviousInstallation(const std::wstring& previousDirectory, const std::wstring& directory,
                                 std::vector<std::wstring>* warnings, bool* rebootRecommended) {
     InstallationPathGuard previousRoot(previousDirectory, "x");
@@ -282,6 +427,16 @@ void RemovePreviousInstallation(const std::wstring& previousDirectory, const std
         return;
     }
     const std::wstring previous = previousRoot.Directory();
+    bool vulkanDeferred = false;
+    bool vulkanIncomplete = false;
+    RemoveStagedLayerDirectoriesUnder(
+        JoinPath(previous, ce::vulkan_layer_identity::kInstallStagingSubdirectory), false, &vulkanDeferred,
+        &vulkanIncomplete);
+    if (vulkanDeferred && rebootRecommended)
+        *rebootRecommended = true;
+    if (vulkanIncomplete && warnings)
+        warnings->push_back(L"Part of the previous installation's staged Vulkan layer in " + previous +
+                            L" could not be removed.");
     RemoveManifestFiles(previous, old.files, warnings, rebootRecommended);
     RemoveEmptyDirectories(previous, old.files);
     RemoveOrRenameAway(JoinPath(previous, kManifestFile), nullptr, previousRoot.RootHandle());

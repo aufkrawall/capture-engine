@@ -278,4 +278,64 @@ TEST_F(InstallerFilesTest, ShortcutRemovalKeepsForeignLinksAndHandlesCurrentLink
     EXPECT_FALSE(PathExists(link));
 }
 
+TEST_F(InstallerFilesTest, StagedVulkanLayerCleanupRemovesOnlyBuildFoldersAndNeverFollowsJunctions) {
+    const auto installed = Folder(L"installed");
+    const auto vulkanRoot = JoinPath(installed, L"vulkan_layers");
+    const auto buildDir = JoinPath(vulkanRoot, L"b7667");
+    const auto userDir = JoinPath(vulkanRoot, L"custom_notes");
+    const auto external = Folder(L"external");
+    ASSERT_TRUE(CreateDirectoryW(vulkanRoot.c_str(), nullptr));
+    ASSERT_TRUE(CreateDirectoryW(buildDir.c_str(), nullptr));
+    ASSERT_TRUE(CreateDirectoryW(userDir.c_str(), nullptr));
+    Write(JoinPath(buildDir, L"VK_LAYER_CE_gate.dll"), "gate");
+    Write(JoinPath(buildDir, L"VK_LAYER_CE_overlay.json"), "{}");
+    Write(JoinPath(userDir, L"keep.txt"), "user file");
+    Write(JoinPath(external, L"canary.txt"), "outside");
+    Junction(JoinPath(vulkanRoot, L"b9999"), external);
+
+    bool deferred = false;
+    bool incomplete = false;
+    const unsigned removed = RemoveStagedLayerDirectoriesUnder(vulkanRoot, false, &deferred, &incomplete);
+    EXPECT_EQ(removed, 2u);
+    EXPECT_FALSE(deferred);
+    EXPECT_FALSE(incomplete);
+    EXPECT_FALSE(PathExists(buildDir));
+    EXPECT_FALSE(PathExists(JoinPath(vulkanRoot, L"b9999")));
+    EXPECT_TRUE(PathExists(JoinPath(external, L"canary.txt"))) << "junction target must never be traversed";
+    EXPECT_TRUE(PathExists(JoinPath(userDir, L"keep.txt"))) << "non-build directories must be preserved";
+
+    // A junction at the vulkan_layers root itself is unlinked without traversing its target.
+    const auto linkedInstall = Folder(L"linked_install");
+    const auto linkedRoot = JoinPath(linkedInstall, L"vulkan_layers");
+    Junction(linkedRoot, external);
+    EXPECT_EQ(RemoveStagedLayerDirectoriesUnder(linkedRoot, false, &deferred, &incomplete), 0u);
+    EXPECT_FALSE(PathExists(linkedRoot));
+    EXPECT_TRUE(PathExists(JoinPath(external, L"canary.txt")));
+}
+
+TEST_F(InstallerFilesTest, RelocationAlsoRemovesPreStagedInstallVulkanLayerDirectory) {
+    const auto previous = Folder(L"previous");
+    const auto installed = Folder(L"installed");
+    const auto previousVulkan = JoinPath(previous, L"vulkan_layers");
+    const auto previousBuild = JoinPath(previousVulkan, L"b7667");
+    ASSERT_TRUE(CreateDirectoryW(previousVulkan.c_str(), nullptr));
+    ASSERT_TRUE(CreateDirectoryW(previousBuild.c_str(), nullptr));
+    Write(JoinPath(previous, kAppExe), "old binary");
+    Write(JoinPath(previous, kManifestFile), SerializeManifest("old", {"captureengine.exe"}));
+    Write(JoinPath(previousBuild, L"VK_LAYER_CE_gate.dll"), "gate");
+    Write(JoinPath(previousBuild, L"VK_LAYER_CE_overlay.dll"), "layer");
+    Write(JoinPath(previousBuild, L"VK_LAYER_CE_overlay.json"), "{}");
+    Write(JoinPath(installed, kAppExe), "new binary");
+
+    std::vector<std::wstring> warnings;
+    bool reboot = false;
+    RemovePreviousInstallation(previous, installed, &warnings, &reboot);
+    EXPECT_FALSE(PathExists(previousBuild));
+    EXPECT_FALSE(PathExists(previousVulkan));
+    EXPECT_FALSE(PathExists(previous));
+    EXPECT_TRUE(PathExists(JoinPath(installed, kAppExe)));
+    EXPECT_TRUE(warnings.empty());
+    EXPECT_FALSE(reboot);
+}
+
 }  // namespace

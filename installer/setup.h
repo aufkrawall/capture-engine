@@ -179,6 +179,10 @@ void RemoveEmptyDirectories(const std::wstring& directory, const std::vector<std
 void CleanTemporaryFiles(const std::wstring& directory, const std::vector<std::string>& files);
 // Deletes a folder tree without following junctions or symlinks.
 void RemoveTreeNoFollow(const std::wstring& path, int depth = 0);
+// Removes owned "b<build>" staged Vulkan layer subdirectories under `root`
+// (moving locked directories aside for reboot deletion), never following links.
+unsigned RemoveStagedLayerDirectoriesUnder(const std::wstring& root, bool removeParent, bool* deferred,
+                                           bool* incomplete);
 // Removes a relocated copy only after proving the two folders are distinct.
 void RemovePreviousInstallation(const std::wstring& previousDirectory, const std::wstring& directory,
                                 std::vector<std::wstring>* warnings, bool* rebootRecommended);

@@ -120,6 +120,12 @@ void PreStageVulkanLayerDirectory(const std::wstring& directory, std::vector<std
     const std::wstring stagingRoot = JoinPath(directory, ce::vulkan_layer_identity::kInstallStagingSubdirectory);
     const std::wstring buildFolder = L"b" + std::to_wstring(kBuildNumber);
     const std::wstring buildDir = JoinPath(stagingRoot, buildFolder);
+    if (IsReparsePoint(stagingRoot) || IsReparsePoint(buildDir)) {
+        Log("install: refusing to pre-stage Vulkan layer through a directory link: %s", Narrow(stagingRoot).c_str());
+        if (warnings)
+            warnings->push_back(L"Skipped pre-staging the Vulkan layer folder because it is a directory link.");
+        return;
+    }
     DWORD error = 0;
     if (!CreateDirectoryTree(buildDir, &error)) {
         Log("install: could not create pre-staged Vulkan layer directory %s (error %lu)", Narrow(buildDir).c_str(),
