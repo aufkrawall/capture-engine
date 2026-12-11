@@ -48,7 +48,8 @@
         return {
             node: built.node,
             destroy: typeof built.destroy === 'function' ? built.destroy : function () {},
-            focus: typeof built.focus === 'function' ? built.focus : null
+            focus: typeof built.focus === 'function' ? built.focus : null,
+            nodeFor: typeof built.nodeFor === 'function' ? built.nodeFor : null
         };
     }
 

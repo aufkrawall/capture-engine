@@ -54,7 +54,7 @@
                 },
                 {
                   "key": "Capture.black_when_no_fullscreen_focus",
-                  "tier": "expert",
+                  "tier": "basic",
                   "widget": "toggle",
                   "label": "Hide unfocused windows",
                   "help": "Shows an opaque black frame unless the recorded window is focused and fullscreen. It is a best-effort privacy mask, not a guarantee, and it does not make hooking safe for games with anti-cheat."
@@ -1652,7 +1652,7 @@
                   "tier": "basic",
                   "widget": "toggle",
                   "label": "Warn when not recording",
-                  "help": "Blinks a warning inside a hooked game that is idle."
+                  "help": "Blinks NOT RECORDING in an injected game while nothing is being recorded. The desktop indicator below has its own warning for every other game."
                 }
               ]
             },
@@ -1773,19 +1773,20 @@
                   "key": "DesktopOverlay.enabled",
                   "tier": "basic",
                   "widget": "toggle",
-                  "label": "Show the desktop indicator",
+                  "label": "Desktop indicator",
                   "help": "A small screen-corner window that needs no hooking, which makes it useful with Windows capture and Desktop Duplication."
                 },
                 {
                   "key": "DesktopOverlay.mode",
                   "tier": "basic",
-                  "widget": "segmented",
+                  "widget": "select",
                   "label": "What it shows",
-                  "help": "The warning is the NOT RECORDING reminder when a configured game is active and not recording.",
+                  "help": "The dot shows that a recording runs. The \"not recording\" warning blinks while one of your games is in front and nothing is being recorded. Messages about saved clips and an overloaded encoder appear with every choice.",
                   "value_labels": {
-                    "0": "Recording only",
-                    "1": "Recording and warning",
-                    "2": "Warning only"
+                    "0": "Recording dot",
+                    "1": "Recording dot and \"not recording\" warning",
+                    "2": "\"Not recording\" warning",
+                    "3": "Messages only"
                   }
                 },
                 {
@@ -1993,26 +1994,20 @@
               "title": "Frame rate limiter",
               "rows": [
                 {
-                  "key": "FpsLimiter.capture_sync_enabled",
-                  "tier": "basic",
-                  "widget": "toggle",
-                  "label": "Limit the game while recording",
-                  "help": "Limits a hooked game to a multiple of the recording frame rate, which keeps the recording smooth."
-                },
-                {
-                  "key": "FpsLimiter.capture_sync_multiplier",
+                  "key": "FpsLimiter.general_fps",
                   "tier": "basic",
                   "widget": "number",
-                  "label": "Multiple",
-                  "help": "1 to 8. A multiple of 2 holds the game at 120 while recording at 60.",
-                  "unit": "x"
+                  "label": "General frame rate limit",
+                  "help": "Applies whenever Capture Engine is hooked into a game, recording or not. 1 to 1000; 0 means unlimited. With frame generation it limits the displayed frame rate.",
+                  "unit": "fps",
+                  "switch_key": "FpsLimiter.general_enabled"
                 },
                 {
-                  "key": "FpsLimiter.capture_sync_limiter_mode",
+                  "key": "FpsLimiter.general_limiter_mode",
                   "tier": "expert",
                   "widget": "select",
-                  "label": "Limiting method",
-                  "help": "Automatic uses the game's NVIDIA Reflex when active and Capture Engine pacing otherwise. NVIDIA Reflex forces Reflex pacing on NVIDIA GPUs.",
+                  "label": "General limiting method",
+                  "help": "How the general limit is held. Automatic uses the game's NVIDIA Reflex when active and Capture Engine pacing otherwise. NVIDIA Reflex forces Reflex pacing on NVIDIA GPUs.",
                   "value_labels": {
                     "auto": "Automatic",
                     "basic": "Capture Engine pacing",
@@ -2020,26 +2015,26 @@
                   }
                 },
                 {
-                  "key": "FpsLimiter.general_enabled",
+                  "key": "FpsLimiter.capture_sync_enabled",
                   "tier": "basic",
                   "widget": "toggle",
-                  "label": "Limit the game always",
-                  "help": "Applies whenever Capture Engine is hooked into a game, recording or not."
+                  "label": "Capture sync limit",
+                  "help": "Limits the game to a multiple of the recording frame rate, only while a recording runs. It keeps the recording smooth."
                 },
                 {
-                  "key": "FpsLimiter.general_fps",
+                  "key": "FpsLimiter.capture_sync_multiplier",
                   "tier": "basic",
                   "widget": "number",
-                  "label": "Limit",
-                  "help": "1 to 1000 frames per second.",
-                  "unit": "fps"
+                  "label": "Capture sync multiple",
+                  "help": "1 to 8. A multiple of 2 holds the game at 120 while recording at 60.",
+                  "unit": "x"
                 },
                 {
-                  "key": "FpsLimiter.general_limiter_mode",
+                  "key": "FpsLimiter.capture_sync_limiter_mode",
                   "tier": "expert",
                   "widget": "select",
-                  "label": "Limiting method",
-                  "help": "All modes limit the displayed frame rate when frame generation is active.",
+                  "label": "Capture sync limiting method",
+                  "help": "The same choices as the general limiting method, for the limit while recording.",
                   "value_labels": {
                     "auto": "Automatic",
                     "basic": "Capture Engine pacing",
@@ -2147,10 +2142,10 @@
                 },
                 {
                   "key": "Graphics.nv_lod_spread_fix",
-                  "tier": "expert",
+                  "tier": "basic",
                   "widget": "segmented",
-                  "label": "NVIDIA texture filtering fix",
-                  "help": "Forces NVIDIA's high-quality filtering on Vulkan and OpenGL. It patches the driver inside the game, which some anti-cheat systems object to: leave it off for competitive online games.",
+                  "label": "NVIDIA Vulkan HQ texture filtering fix",
+                  "help": "Makes the driver's High quality texture filtering setting work in Vulkan and OpenGL games, where NVIDIA's driver ignores part of it: less shimmer in distant textures.",
                   "value_labels": {
                     "off": "Off",
                     "on": "On"
@@ -2158,7 +2153,7 @@
                 },
                 {
                   "key": "Graphics.cpu_prerender_limit",
-                  "tier": "expert",
+                  "tier": "basic",
                   "widget": "number",
                   "label": "Frames queued before the graphics card",
                   "help": "-1 leaves the game alone; 0 to 6 sets it."
@@ -2201,14 +2196,14 @@
                 },
                 {
                   "key": "Graphics.sharpen_contrast",
-                  "tier": "expert",
+                  "tier": "basic",
                   "widget": "number",
                   "label": "Contrast response",
                   "help": "0 to 1. Higher values sharpen flat detail harder and ring more around edges."
                 },
                 {
                   "key": "Graphics.sharpen_amount",
-                  "tier": "expert",
+                  "tier": "basic",
                   "widget": "number",
                   "label": "Amount",
                   "help": "0 to 1. 0 skips the sharpening pass entirely."
@@ -2227,7 +2222,7 @@
                 },
                 {
                   "key": "Graphics.display_gamma",
-                  "tier": "expert",
+                  "tier": "basic",
                   "widget": "select",
                   "label": "Display curve",
                   "help": "Compensates the game's gamma for the curve your monitor is calibrated to.",
@@ -2240,7 +2235,7 @@
                 },
                 {
                   "key": "Graphics.gamma_source",
-                  "tier": "expert",
+                  "tier": "basic",
                   "widget": "segmented",
                   "label": "Game curve",
                   "help": "The curve the game itself expects. A verified Unreal Engine 5 gamma override supplies the same value automatically.",
@@ -2304,6 +2299,144 @@
           "label": "DLSS and Streamline",
           "cards": [
             {
+              "id": "dlss-letters",
+              "title": "DLSS presets",
+              "rows": [
+                {
+                  "key": "DLSS.dlss_sr_preset",
+                  "tier": "basic",
+                  "widget": "text",
+                  "label": "Super resolution preset",
+                  "help": "The model super resolution uses, for every quality mode. Default keeps what the game asks for; otherwise a preset letter from A to Z."
+                },
+                {
+                  "key": "DLSS.dlss_rr_preset",
+                  "tier": "basic",
+                  "widget": "text",
+                  "label": "Ray reconstruction preset",
+                  "help": "The model ray reconstruction uses, for every quality mode. Default keeps what the game asks for; otherwise a preset letter from A to Z."
+                },
+                {
+                  "key": "DLSS.dlss_fg_preset",
+                  "tier": "basic",
+                  "widget": "text",
+                  "label": "Frame generation preset",
+                  "help": "The model frame generation uses: Default, or a preset letter from A to Z. It needs a recent frame generation runtime."
+                }
+              ]
+            },
+            {
+              "id": "dlss-fg",
+              "title": "Frame generation",
+              "rows": [
+                {
+                  "key": "DLSS.dlss_fg_factor",
+                  "tier": "basic",
+                  "widget": "segmented",
+                  "label": "Multiplier",
+                  "help": "Overrides the frame-generation multiplier the game requests (2x to 4x). Ignored when Forced mode is set to Dynamic cadence.",
+                  "value_labels": {
+                    "default": "Leave as it is",
+                    "2x": "2x",
+                    "3x": "3x",
+                    "4x": "4x"
+                  }
+                },
+                {
+                  "key": "DLSS.dlss_fg_mode",
+                  "tier": "basic",
+                  "widget": "select",
+                  "label": "Forced mode",
+                  "help": "Overrides the NVIDIA driver's frame-generation mode inside this game only, without modifying your driver profiles.",
+                  "value_labels": {
+                    "default": "Leave as it is",
+                    "off": "Off",
+                    "fixed": "Fixed cadence",
+                    "auto": "Runtime decides",
+                    "dynamic": "Dynamic cadence"
+                  }
+                },
+                {
+                  "key": "DLSS.dlss_fg_fixed_count",
+                  "tier": "basic",
+                  "widget": "select",
+                  "label": "Fixed multiplier",
+                  "help": "Driver-level multiplier (2x to 6x) used when Forced mode is set to Fixed cadence.",
+                  "value_labels": {
+                    "default": "Leave as it is",
+                    "2x": "2x",
+                    "3x": "3x",
+                    "4x": "4x",
+                    "5x": "5x",
+                    "6x": "6x"
+                  }
+                },
+                {
+                  "key": "DLSS.dlss_fg_dynamic_max",
+                  "tier": "basic",
+                  "widget": "select",
+                  "label": "Dynamic ceiling",
+                  "help": "The most dynamic multi-frame generation may reach.",
+                  "value_labels": {
+                    "default": "Leave as it is",
+                    "2x": "Up to 2x",
+                    "3x": "Up to 3x",
+                    "4x": "Up to 4x",
+                    "5x": "Up to 5x",
+                    "6x": "Up to 6x"
+                  }
+                },
+                {
+                  "key": "DLSS.dlss_fg_target_fps",
+                  "tier": "basic",
+                  "widget": "text",
+                  "label": "Target frame rate",
+                  "help": "The rate dynamic mode aims for: Default, Max refresh for the display's maximum, or 1 to 1000."
+                }
+              ]
+            },
+            {
+              "id": "dlss-files",
+              "title": "Runtime files",
+              "rows": [
+                {
+                  "key": "DLSS.dlss_sr_dll_path",
+                  "tier": "basic",
+                  "widget": "path",
+                  "label": "Super resolution runtime",
+                  "help": "A DLL or folder that replaces the game's own. Empty uses the normal search path. This is not NVIDIA's official override."
+                },
+                {
+                  "key": "DLSS.dlss_rr_dll_path",
+                  "tier": "basic",
+                  "widget": "path",
+                  "label": "Ray reconstruction runtime",
+                  "help": "A DLL or folder that replaces the game's own. Empty uses the normal search path."
+                },
+                {
+                  "key": "DLSS.dlss_fg_dll_path",
+                  "tier": "basic",
+                  "widget": "path",
+                  "label": "Frame generation runtime",
+                  "help": "A DLL or folder that replaces the game's own. Empty uses the normal search path."
+                },
+                {
+                  "key": "DLSS.streamline_dll_path",
+                  "tier": "basic",
+                  "widget": "path",
+                  "label": "Streamline folder",
+                  "help": "Replaces the game's Streamline plugins within the same generation."
+                },
+                {
+                  "key": "DLSS.streamline_upgrade",
+                  "tier": "basic",
+                  "widget": "toggle",
+                  "label": "Upgrade Streamline 1.x games",
+                  "help": "Runs the newer Streamline set beside a game's own 1.x version and translates its calls, in memory only. It must take over before the game creates its graphics device."
+                }
+              ]
+            },
+            {
               "id": "dlss-sr",
               "title": "Super resolution",
               "rows": [
@@ -2342,192 +2475,101 @@
             },
             {
               "id": "dlss-presets",
-              "title": "Super resolution presets",
+              "title": "Super resolution presets per quality mode",
               "source": "dlss_matrix",
               "rows": [
                 {
-                  "key": "DLSS.dlss_sr_preset",
-                  "tier": "basic",
-                  "widget": "text",
-                  "label": "Super resolution preset",
-                  "help": "The fallback for every quality mode; a per-mode preset below takes precedence. Default keeps what the game asks for. Otherwise a preset letter from A to Z."
-                },
-                {
                   "key": "DLSS.dlss_preset_dlaa",
-                  "tier": "basic",
+                  "tier": "expert",
                   "widget": "text",
                   "label": "DLAA preset",
-                  "help": "Default keeps what the game asks for. Otherwise a preset letter from A to Z."
+                  "help": "Default follows the preset for every mode above. Otherwise a preset letter from A to Z."
                 },
                 {
                   "key": "DLSS.dlss_preset_quality",
-                  "tier": "basic",
+                  "tier": "expert",
                   "widget": "text",
                   "label": "Quality preset",
-                  "help": "Default keeps what the game asks for. Otherwise a preset letter from A to Z."
+                  "help": "Default follows the preset for every mode above. Otherwise a preset letter from A to Z."
                 },
                 {
                   "key": "DLSS.dlss_preset_balanced",
-                  "tier": "basic",
+                  "tier": "expert",
                   "widget": "text",
                   "label": "Balanced preset",
-                  "help": "Default keeps what the game asks for. Otherwise a preset letter from A to Z."
+                  "help": "Default follows the preset for every mode above. Otherwise a preset letter from A to Z."
                 },
                 {
                   "key": "DLSS.dlss_preset_performance",
-                  "tier": "basic",
+                  "tier": "expert",
                   "widget": "text",
                   "label": "Performance preset",
-                  "help": "Default keeps what the game asks for. Otherwise a preset letter from A to Z."
+                  "help": "Default follows the preset for every mode above. Otherwise a preset letter from A to Z."
                 },
                 {
                   "key": "DLSS.dlss_preset_ultra_performance",
-                  "tier": "basic",
+                  "tier": "expert",
                   "widget": "text",
                   "label": "Ultra performance preset",
-                  "help": "Default keeps what the game asks for. Otherwise a preset letter from A to Z."
+                  "help": "Default follows the preset for every mode above. Otherwise a preset letter from A to Z."
                 },
                 {
                   "key": "DLSS.dlss_preset_ultra_quality",
-                  "tier": "basic",
+                  "tier": "expert",
                   "widget": "text",
                   "label": "Ultra quality preset",
-                  "help": "Default keeps what the game asks for. Otherwise a preset letter from A to Z."
+                  "help": "Default follows the preset for every mode above. Otherwise a preset letter from A to Z."
                 }
               ]
             },
             {
               "id": "dlss-rr",
-              "title": "Ray reconstruction presets",
+              "title": "Ray reconstruction presets per quality mode",
               "rows": [
                 {
-                  "key": "DLSS.dlss_rr_preset",
-                  "tier": "basic",
-                  "widget": "text",
-                  "label": "Ray reconstruction preset",
-                  "help": "The fallback for every quality mode; a per-mode preset below takes precedence. Default keeps what the game asks for. Otherwise a preset letter from A to Z."
-                },
-                {
                   "key": "DLSS.dlss_rr_preset_dlaa",
-                  "tier": "basic",
+                  "tier": "expert",
                   "widget": "text",
                   "label": "DLAA preset",
-                  "help": "Default keeps what the game asks for. Otherwise a preset letter from A to Z."
+                  "help": "Default follows the preset for every mode above. Otherwise a preset letter from A to Z."
                 },
                 {
                   "key": "DLSS.dlss_rr_preset_quality",
-                  "tier": "basic",
+                  "tier": "expert",
                   "widget": "text",
                   "label": "Quality preset",
-                  "help": "Default keeps what the game asks for. Otherwise a preset letter from A to Z."
+                  "help": "Default follows the preset for every mode above. Otherwise a preset letter from A to Z."
                 },
                 {
                   "key": "DLSS.dlss_rr_preset_balanced",
-                  "tier": "basic",
+                  "tier": "expert",
                   "widget": "text",
                   "label": "Balanced preset",
-                  "help": "Default keeps what the game asks for. Otherwise a preset letter from A to Z."
+                  "help": "Default follows the preset for every mode above. Otherwise a preset letter from A to Z."
                 },
                 {
                   "key": "DLSS.dlss_rr_preset_performance",
-                  "tier": "basic",
+                  "tier": "expert",
                   "widget": "text",
                   "label": "Performance preset",
-                  "help": "Default keeps what the game asks for. Otherwise a preset letter from A to Z."
+                  "help": "Default follows the preset for every mode above. Otherwise a preset letter from A to Z."
                 },
                 {
                   "key": "DLSS.dlss_rr_preset_ultra_performance",
-                  "tier": "basic",
+                  "tier": "expert",
                   "widget": "text",
                   "label": "Ultra performance preset",
-                  "help": "Default keeps what the game asks for. Otherwise a preset letter from A to Z."
+                  "help": "Default follows the preset for every mode above. Otherwise a preset letter from A to Z."
                 },
                 {
                   "key": "DLSS.dlss_rr_preset_ultra_quality",
-                  "tier": "basic",
+                  "tier": "expert",
                   "widget": "text",
                   "label": "Ultra quality preset",
-                  "help": "Default keeps what the game asks for. Otherwise a preset letter from A to Z."
+                  "help": "Default follows the preset for every mode above. Otherwise a preset letter from A to Z."
                 }
               ],
               "source": "dlss_matrix"
-            },
-            {
-              "id": "dlss-fg",
-              "title": "Frame generation",
-              "rows": [
-                {
-                  "key": "DLSS.dlss_fg_factor",
-                  "tier": "basic",
-                  "widget": "segmented",
-                  "label": "Multiplier",
-                  "help": "Overrides the frame-generation multiplier the game requests (2x to 4x). Ignored when Forced mode is set to Dynamic cadence.",
-                  "value_labels": {
-                    "default": "Leave as it is",
-                    "2x": "2x",
-                    "3x": "3x",
-                    "4x": "4x"
-                  }
-                },
-                {
-                  "key": "DLSS.dlss_fg_mode",
-                  "tier": "expert",
-                  "widget": "select",
-                  "label": "Forced mode",
-                  "help": "Overrides the NVIDIA driver's frame-generation mode inside this game only, without modifying your driver profiles.",
-                  "value_labels": {
-                    "default": "Leave as it is",
-                    "off": "Off",
-                    "fixed": "Fixed cadence",
-                    "auto": "Runtime decides",
-                    "dynamic": "Dynamic cadence"
-                  }
-                },
-                {
-                  "key": "DLSS.dlss_fg_fixed_count",
-                  "tier": "expert",
-                  "widget": "select",
-                  "label": "Fixed multiplier",
-                  "help": "Driver-level multiplier (2x to 6x) used when Forced mode is set to Fixed cadence.",
-                  "value_labels": {
-                    "default": "Leave as it is",
-                    "2x": "2x",
-                    "3x": "3x",
-                    "4x": "4x",
-                    "5x": "5x",
-                    "6x": "6x"
-                  }
-                },
-                {
-                  "key": "DLSS.dlss_fg_dynamic_max",
-                  "tier": "expert",
-                  "widget": "select",
-                  "label": "Dynamic ceiling",
-                  "help": "The most dynamic multi-frame generation may reach.",
-                  "value_labels": {
-                    "default": "Leave as it is",
-                    "2x": "Up to 2x",
-                    "3x": "Up to 3x",
-                    "4x": "Up to 4x",
-                    "5x": "Up to 5x",
-                    "6x": "Up to 6x"
-                  }
-                },
-                {
-                  "key": "DLSS.dlss_fg_target_fps",
-                  "tier": "expert",
-                  "widget": "text",
-                  "label": "Target frame rate",
-                  "help": "The rate dynamic mode aims for: Default, Max refresh for the display's maximum, or 1 to 1000."
-                },
-                {
-                  "key": "DLSS.dlss_fg_preset",
-                  "tier": "expert",
-                  "widget": "text",
-                  "label": "Frame generation preset",
-                  "help": "Default, or a preset letter from A to Z. It needs a recent frame generation runtime."
-                }
-              ]
             },
             {
               "id": "dlss-ngx",
@@ -2571,47 +2613,6 @@
                   }
                 }
               ]
-            },
-            {
-              "id": "dlss-files",
-              "title": "Runtime files",
-              "rows": [
-                {
-                  "key": "DLSS.dlss_sr_dll_path",
-                  "tier": "expert",
-                  "widget": "path",
-                  "label": "Super resolution runtime",
-                  "help": "A DLL or folder that replaces the game's own. Empty uses the normal search path. This is not NVIDIA's official override and is not safe with anti-cheat."
-                },
-                {
-                  "key": "DLSS.dlss_rr_dll_path",
-                  "tier": "expert",
-                  "widget": "path",
-                  "label": "Ray reconstruction runtime",
-                  "help": "A DLL or folder that replaces the game's own. Empty uses the normal search path."
-                },
-                {
-                  "key": "DLSS.dlss_fg_dll_path",
-                  "tier": "expert",
-                  "widget": "path",
-                  "label": "Frame generation runtime",
-                  "help": "A DLL or folder that replaces the game's own. Empty uses the normal search path."
-                },
-                {
-                  "key": "DLSS.streamline_dll_path",
-                  "tier": "expert",
-                  "widget": "path",
-                  "label": "Streamline folder",
-                  "help": "Replaces the game's Streamline plugins within the same generation."
-                },
-                {
-                  "key": "DLSS.streamline_upgrade",
-                  "tier": "expert",
-                  "widget": "toggle",
-                  "label": "Upgrade Streamline 1.x games",
-                  "help": "Runs the newer Streamline set beside a game's own 1.x version and translates its calls, in memory only. It must take over before the game creates its graphics device, and it is not safe with anti-cheat."
-                }
-              ]
             }
           ]
         },
@@ -2627,8 +2628,23 @@
                   "key": "UE5.force_ray_reconstruction",
                   "tier": "basic",
                   "widget": "toggle",
-                  "label": "Ray reconstruction",
+                  "label": "Force Enable DLSS Ray Reconstruction",
                   "help": "Selects an existing NVIDIA ray reconstruction integration's denoiser. It cannot add missing render inputs or make unsupported hardware work."
+                },
+                {
+                  "key": "UE5.ray_reconstruction_optimal_settings",
+                  "tier": "basic",
+                  "widget": "ladder",
+                  "label": "Optimized settings level for DLSS Ray Reconstruction (works also with SR)",
+                  "help": "Each level includes everything from the levels below it and adds higher-cost engine settings. Leave as it is and Off both keep the game's own settings.",
+                  "value_labels": {
+                    "off": "Off",
+                    "light": "Light",
+                    "medium": "Medium",
+                    "high": "High",
+                    "full": "Full",
+                    "default": "Leave as it is"
+                  }
                 },
                 {
                   "key": "UE5.custom_cvar_overrides",
@@ -2641,26 +2657,26 @@
                   "key": "UE5.disable_post_processing_effects",
                   "tier": "basic",
                   "widget": "toggle",
-                  "label": "Remove post-processing effects",
+                  "label": "Disable questionable post-processing effects",
                   "help": "Disables Unreal Engine's built-in sharpening, film grain, vignette, motion blur, and chromatic aberration without lowering its quality level. Custom game effects are left alone."
                 },
                 {
                   "key": "UE5.tonemapper_sharpen",
-                  "tier": "expert",
+                  "tier": "basic",
                   "widget": "text",
                   "label": "Sharpening",
                   "help": "Default follows the game, except that removing effects selects 0. A number from 0 to 10 sets it and takes precedence."
                 },
                 {
                   "key": "UE5.internal_fps_limit",
-                  "tier": "expert",
+                  "tier": "basic",
                   "widget": "text",
                   "label": "Engine frame rate limiter",
                   "help": "Default leaves the engine alone, Off disables it, and 1 to 1000 caps it. It is separate from Capture Engine's own limiter and both may be active."
                 },
                 {
                   "key": "UE5.internal_anisotropic_filtering",
-                  "tier": "expert",
+                  "tier": "basic",
                   "widget": "select",
                   "label": "Engine anisotropic filtering",
                   "help": "One shared level for the engine's own texture samplers.",
@@ -2676,21 +2692,21 @@
                 },
                 {
                   "key": "UE5.internal_texture_mip_bias",
-                  "tier": "expert",
+                  "tier": "basic",
                   "widget": "text",
                   "label": "Engine texture mip bias",
                   "help": "Default leaves the engine alone. -15 to 15 adjusts which mip level all textures use."
                 },
                 {
                   "key": "UE5.display_gamma",
-                  "tier": "expert",
+                  "tier": "basic",
                   "widget": "text",
                   "label": "Engine display curve",
                   "help": "Default leaves the engine alone, sRGB selects the piecewise sRGB curve, or 1.0 to 3.0 selects a power curve."
                 },
                 {
                   "key": "UE5.depth_of_field",
-                  "tier": "expert",
+                  "tier": "basic",
                   "widget": "segmented",
                   "label": "Depth of field",
                   "help": "Engine default restores Unreal Engine's built-in depth of field; it cannot add blur a game does not configure.",
@@ -2702,10 +2718,10 @@
                 },
                 {
                   "key": "UE5.dlss_super_resolution",
-                  "tier": "basic",
+                  "tier": "expert",
                   "widget": "segmented",
                   "label": "Force DLSS super resolution",
-                  "help": "For a game that ships the NVIDIA plugin but never offers it. It cannot add the plugin or make unsupported hardware work.",
+                  "help": "Experimental: not confirmed in a real game yet. For a game that ships the NVIDIA plugin but never offers it. It cannot add the plugin or make unsupported hardware work.",
                   "value_labels": {
                     "default": "Leave as it is",
                     "off": "Off",
@@ -2714,7 +2730,7 @@
                 },
                 {
                   "key": "UE5.dlss_super_resolution_quality",
-                  "tier": "basic",
+                  "tier": "expert",
                   "widget": "select",
                   "label": "Super resolution quality",
                   "help": "Written only while super resolution is forced on.",
@@ -2726,27 +2742,6 @@
                     "balanced": "Balanced",
                     "performance": "Performance",
                     "ultra_performance": "Ultra performance"
-                  }
-                }
-              ]
-            },
-            {
-              "id": "ue5-ladder",
-              "title": "Ray reconstruction quality",
-              "rows": [
-                {
-                  "key": "UE5.ray_reconstruction_optimal_settings",
-                  "tier": "basic",
-                  "widget": "ladder",
-                  "label": "Ray reconstruction quality settings",
-                  "help": "Each level includes everything from the levels below it and adds higher-cost Ray Reconstruction settings. Leave as it is and Off both keep the game's own settings.",
-                  "value_labels": {
-                    "off": "Off",
-                    "light": "Light",
-                    "medium": "Medium",
-                    "high": "High",
-                    "full": "Full",
-                    "default": "Leave as it is"
                   }
                 }
               ]
@@ -3184,6 +3179,10 @@
     {
       "key": "SystemAudio.sample_rate",
       "reason": "An audio format field of this source, edited in the settings file; the page shows the format the first source uses."
+    },
+    {
+      "key": "FpsLimiter.general_enabled",
+      "reason": "The general frame rate limit row holds it: a limit of 0 switches it off."
     }
   ]
 }

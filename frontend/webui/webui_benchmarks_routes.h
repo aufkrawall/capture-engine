@@ -16,6 +16,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <string>
 #include <string_view>
 
 #include "frontend/webui/webui_http.h"
@@ -27,13 +28,16 @@ class WebUiBenchmarksRoutes {
 public:
     explicit WebUiBenchmarksRoutes(RuntimeFacade& runtime);
 
-    // True when `path` is one of the two serve paths (with or without the leading '/'); the answer is then in `out`,
+    // True when `path` is one of the three paths (with or without the leading '/'); the answer is then in `out`,
     // whatever its status. False leaves `out` untouched for the router's own 404.
     bool Handle(const HttpRequest& request, std::string_view path, HttpResponse& out);
 
 private:
     void HandleList(HttpResponse& out);
     void HandleReport(const HttpRequest& request, HttpResponse& out);
+    void HandleOpen(const HttpRequest& request, HttpResponse& out);
+    // The report the request names and the file it stands for; false when the answer is already written.
+    bool ReadReportName(const HttpRequest& request, std::string& name, std::string& path, HttpResponse& out);
     // Every request gets its own id, so the reply this route reads is the answer to the request it sent: the agent
     // echoes the id, and a frame that carries another one is a disagreement this route treats as unreadable.
     uint32_t NextRequestId() {

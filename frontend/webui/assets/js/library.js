@@ -16,8 +16,8 @@
 //
 // Handing a recording to the person at the desk is two actions, and the page keeps them apart: "Open in your player"
 // asks the agent's `open_external` for the program Windows associates with the file, and "Show in folder" asks `reveal`
-// for an Explorer window with it selected. A screenshot has no player - it is on screen already - so the first is
-// offered for the recordings and the replays alone.
+// for an Explorer window with it selected. For a screenshot the first reads "Open in your image viewer". A screenshot
+// is also one press away from its full size in the page itself (js/library_viewer.js).
 //
 // One thing this page states rather than fakes, because this build cannot do it: what a screenshot shows. A capture is
 // one SDR PNG, and an HDR source yields the 4:4:4 AVIF beside it under one name seed; the page shows the PNG and offers
@@ -330,21 +330,7 @@
                         toast('Shown in Explorer.');
                     });
             },
-            open: function (button, sentence) {
-                if (openItem === null || busy) return;
-                busy = true;
-                button.disabled = true;
-                ce.api.send('POST', ROUTES.open, { folder: pick(openItem, 'kind'), name: pick(openItem, 'name') })
-                    .then(function (result) {
-                        busy = false;
-                        button.disabled = false;
-                        if (!result.ok) {
-                            sentence.textContent = result.message;
-                            return;
-                        }
-                        toast('Opened in your player.');
-                    });
-            },
+            open: openOutside,
             recycle: function (button, sentence) {
                 if (openItem === null || busy) return;
                 if (button.dataset.confirmed !== 'true') {
@@ -373,6 +359,38 @@
                     });
             }
         });
+
+        // Hands the open file to the program Windows associates with it.
+        function openOutside(button, sentence) {
+            if (openItem === null || busy) return;
+            busy = true;
+            button.disabled = true;
+            ce.api.send('POST', ROUTES.open, { folder: pick(openItem, 'kind'), name: pick(openItem, 'name') })
+                .then(function (result) {
+                    busy = false;
+                    button.disabled = false;
+                    if (result.ok) toast('Opened in its own program.');
+                    else sentence.textContent = result.message;
+                });
+        }
+
+        // The screenshots the filter shows, in the order of the grid: what the full-size view walks through. Closing it
+        // leaves the lightbox on the picture that was last on screen.
+        const viewer = ce.libraryViewer.create({
+            address: function (item) { return imageUrl(pick(item, 'path')); },
+            title: titleOf,
+            // The view's close event is a task of its own, so another file may be open by the time it comes: that one
+            // stays. A listing read meanwhile holds new records, so a file is told by its path.
+            closed: function (item, from) {
+                const path = pick(item, 'path');
+                if (openItem === from && path !== '' && path !== pick(from, 'path')) open(item);
+            }
+        });
+
+        function shownItems() {
+            const shown = list(listing, 'items').filter(matches);
+            return ce.libraryDays.group(shown).reduce(function (all, day) { return all.concat(day.items); }, []);
+        }
 
         function close() {
             openItem = null;
@@ -412,7 +430,15 @@
             picture.addEventListener('error', function () {
                 dialog.sentence.textContent = 'That picture could not be shown.';
             });
-            dialog.stage.appendChild(picture);
+            dialog.stage.appendChild(dom.el('button', {
+                class: 'library__zoom',
+                attrs: { type: 'button', title: 'Show in full size', 'aria-label': 'Show in full size' },
+                on: { click: function () {
+                    const path = pick(item, 'path');
+                    const pictures = shownItems().filter(isPicture);
+                    viewer.open(pictures, item, pictures.findIndex(function (one) { return pick(one, 'path') === path; }));
+                } }
+            }, [picture]));
             dialog.saveCopy.hidden = false;
             dialog.saveCopy.setAttribute('href', imageUrl(pick(item, 'path')));
             dialog.saveCopy.setAttribute('download', pick(item, 'name'));
@@ -444,8 +470,7 @@
         function startVideo(item, atMs, preferSegments) {
             resetStage();
             if (!ce.player || typeof ce.player.create !== 'function') {
-                dialog.stage.appendChild(dom.el('p', { class: 'empty', text: NO_PLAYER }));
-                dialog.revealButton.hidden = false;
+                showUnplayable(item, NO_PLAYER);
                 return;
             }
             const video = dom.el('video', {
@@ -457,6 +482,7 @@
                 name: pick(item, 'name'),
                 container: pick(item, 'container'),
                 durationMs: openDurationMs === null ? number(item, 'durationMs') : openDurationMs,
+                sizeBytes: number(item, 'size'),
                 startMs: atMs,
                 preferSegments: preferSegments,
                 mediaUrl: MEDIA_ROUTE + encodeURIComponent(pick(item, 'path')),
@@ -468,18 +494,31 @@
                             'Streaming in segments because this browser cannot play the container directly.';
                     }
                 },
-                onState: function (text) {
-                    dialog.sentence.textContent = text;
+                onFailed: function (text) {
+                    // The player may give up while it is being built, so the answer waits until it is the page's.
+                    window.queueMicrotask(function () {
+                        if (openItem === item && player === controller) showUnplayable(item, text);
+                    });
                 }
             });
             player = controller;
+            const poster = ce.thumbnails.address(item);
+            if (poster !== '') video.setAttribute('poster', poster);
             // What this browser decided is on the stage, so the page can be read the way a person reads it and a test
             // can ask rather than assume: "native", "mse" or "none".
             dialog.stage.dataset.mode = controller.decision.mode;
-            if (controller.decision.mode === 'none') {
-                resetStage();
-                dialog.stage.appendChild(dom.el('p', { class: 'empty', text: NO_PLAYER }));
-            }
+        }
+
+        // The track switcher stays: what was refused may be the chosen track, and another one can still play.
+        function showUnplayable(item, reason) {
+            resetStage();
+            dialog.stage.dataset.mode = 'none';
+            dialog.sentence.textContent = '';
+            dialog.stage.appendChild(ce.library.dialog.unplayable({
+                reason: reason,
+                picture: ce.thumbnails.address(item),
+                open: function (button) { openOutside(button, dialog.sentence); }
+            }));
         }
 
         // The switcher, drawn from the tracks the probe reported: one entry for the mix of every track, one per track and
@@ -535,7 +574,7 @@
             dialog.recycleButton.hidden = false;
             dialog.renameButton.hidden = false;
             dialog.revealButton.hidden = false;
-            dialog.openButton.hidden = isPicture(item);
+            dialog.openWords(isPicture(item));
             dialog.saveCopy.hidden = true;
             // The previous picture's HDR toggle belongs to that picture, so it goes with it.
             const toggles = dialog.footer.querySelectorAll('.library__pair');
@@ -576,13 +615,15 @@
                 if (openItem !== item) return;
                 if (!result.ok) {
                     cell.textContent = result.message;
+                    // Without the file's length there is no first piece to ask for.
+                    if (player) player.giveUp('The file could not be read: ' + result.message);
                     return;
                 }
                 const data = result.data || {};
                 // The player needs the duration before it can ask for the first segment, and only the probe knows it - so
                 // it is remembered for every later player this file gets, which is what the track switcher re-opens.
                 openDurationMs = number(data, 'durationMs');
-                if (player && typeof player.setDuration === 'function') player.setDuration(openDurationMs);
+                if (player) player.setFacts(openDurationMs, data.video === true);
                 const tracks = list(data, 'audioTracks');
                 const streams = [];
                 if (data.video === true) streams.push('video');
@@ -609,6 +650,7 @@
                 // for ever: the file still plays, and the switcher simply is not offered.
                 if (openItem !== item) return;
                 cell.textContent = 'The file could not be read.';
+                if (player) player.giveUp('The file could not be read.');
             });
         }
 
@@ -699,7 +741,7 @@
         });
 
         const page = dom.el('div', { class: 'page' }, [grid.root]);
-        dom.append(host, [page, dialog.root]);
+        dom.append(host, [page, dialog.root, viewer.root]);
 
         // The runtime wrote a new file or finished one: the folders changed under the page, so the listing is re-read.
         const offScreenshot = ce.api.on('screenshot', load);
@@ -728,7 +770,8 @@
                 // The lightbox is a child of the document, not of this page's host, so clearing the page leaves it
                 // behind: a second mount would then answer document-wide lookups with the dead one. It goes with the
                 // page that opened it.
-                if (dialog.root.parentNode) dialog.root.parentNode.removeChild(dialog.root);
+                dialog.root.remove();
+                viewer.root.remove();
             }
         };
     }

@@ -77,6 +77,26 @@ const ON_ATTRIBUTE = /^on/i;
         return node;
     }
 
+    // Marks one element for a moment, so a jump from the search shows where it landed. The mark is a class the stylesheet
+    // draws; a timer takes it off, because a person who asked for less motion gets a still outline that fires no
+    // animation event.
+    const POINT_OUT_MS = 2600;
+    const pointed = new Map();
+    function pointOut(node) {
+        if (!node) return;
+        if (pointed.has(node)) {
+            window.clearTimeout(pointed.get(node));
+            node.classList.remove('pointed-out');
+            // Reading the layout is what lets the same animation start again.
+            node.getBoundingClientRect();
+        }
+        node.classList.add('pointed-out');
+        pointed.set(node, window.setTimeout(function () {
+            pointed.delete(node);
+            node.classList.remove('pointed-out');
+        }, POINT_OUT_MS));
+    }
+
     function formatText(value) {
         if (value === null || value === undefined) return DASH;
         if (typeof value === 'string') return value === '' ? DASH : value;
@@ -153,7 +173,8 @@ const ON_ATTRIBUTE = /^on/i;
         append: append,
         clear: clear,
         set: set,
-        show: show
+        show: show,
+        pointOut: pointOut
     };
 
     ce.format = {

@@ -615,6 +615,14 @@ class WebUiInTheBrowser(GamesPageSteps, LibraryPageSteps, SettingsPageSteps, She
                 "[...document.querySelectorAll('.benchmarks__row .benchmarks__run')].map(n => n.textContent)"),
             ["Benchmark_B", "Benchmark_A"], "the newest report first, and no note among them")
 
+        # A run's name opens it on its own, with what its report holds beyond the frame rates.
+        self.page.evaluate("document.querySelectorAll('.benchmarks__row .benchmarks__run')[1].click()")
+        self.page.wait_for("document.querySelectorAll('.benchmarks__kpi tbody tr').length === 6", "the run on its own")
+        self.page.evaluate("document.querySelector('.benchmarks__kpi').scrollIntoView()")
+        self.page.screenshot("8f_benchmarks_one")
+        self.page.evaluate("document.querySelectorAll('.benchmarks__row input')[1].click()")
+        self.page.wait_for("document.querySelector('.benchmarks__row input:checked') === null", "nothing picked")
+
         # The baseline: the older, current report, whose header the page reads out of its meta element.
         self.page.evaluate("document.querySelectorAll('.benchmarks__row input')[1].click()")
         self.page.wait_for("document.querySelectorAll('.benchmarks__row')[1].textContent.indexOf('DX12') >= 0",

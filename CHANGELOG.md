@@ -6,6 +6,9 @@ Changes since [v0.1.7162](https://github.com/aufkrawall/capture-engine/releases/
 
 ### New
 
+- **Games: a switch for the "not recording" warning:** below your games stands whether a warning blinks while one of them is in front and nothing is being recorded - in a screen corner for every game, in the in-game overlay for the injected ones. It was always on for every game you added, and nothing on the page said so.
+- **Benchmarks: a run on its own, with everything its report holds:** click a run to see its computer, statistics, hardware sensors and a chart of any recorded value - frame rate, frame time, loads, clocks, temperatures, power, memory. "Open report" opens the original file in your browser.
+- **Library: screenshots in full size:** a click on a screenshot shows it over the whole window, with the arrow keys for the next one, its real pixels on another click and a link to open it in a tab of its own. "Open in your image viewer" hands it to your own program.
 - **Settings API: how each game is captured:** `ce_settings_snapshot` reports every profile's `capture` (the video source the loader gave it) beside its injection, and `ce_settings_describe` flags each setting that only works with injection as `needs_injection`.
 - **Installer: reset all settings to the defaults:** when you install over an existing copy, the options page has a new checkbox, off by default, that replaces `config.ini` with this version's defaults, game profiles included. Your old file is kept beside it as `config-backup-<date>-<time>.ini`; rename it to `config.ini` to get your settings back. `--reset-settings` does the same for silent installations, and "delete my settings and logs" in the uninstaller removes these backups too.
 - **Web UI: every action next to Record:** an arrow beside the Record button opens a menu on every page with screenshot, replay buffer, audio-only recording, benchmark and overlay on/off, each with its hotkey. What cannot work right now - a benchmark without a hooked game, a second recording - is greyed out, and the search offers the same actions.
@@ -85,6 +88,9 @@ Changes since [v0.1.7162](https://github.com/aufkrawall/capture-engine/releases/
 
 ### Improved
 
+- **Settings: DLSS, frame generation and Unreal Engine 5 options are easier to find:** one DLSS preset letter each for super resolution, ray reconstruction and frame generation, with the settings per quality level under Advanced; all frame generation, runtime file, NVIDIA contrast and display curve options and most Unreal Engine 5 options without Advanced. Options that promised too little or too much have clearer names, and Force DLSS super resolution is marked as experimental.
+- **Settings: the two frame rate limiters are told apart:** the general limit is one number on top, where 0 means no limit, and the limit while recording has its own names below it.
+- **Web UI: the search shows where it led:** the setting you picked lights up briefly. The browser tab has an icon, and "Automatic" says which codec it records with; Home also names the audio codec.
 - **Encoder list: only codecs your graphics card has:** the list of video encoders now asks the graphics driver which codecs its hardware encodes instead of offering every codec of a vendor whose card is present.
 - **Settings file: 0 turns the general frame rate limit off, and the desktop indicator can stay without its warning:** `[FpsLimiter] general_fps=0` means no limit, and `[DesktopOverlay] mode=3` shows neither the recording dot nor the "not recording" warning, only messages such as a saved clip.
 - **Skip hardware sensor polling during non-injected screen-grab recordings:** Capture Engine's hardware sensor sources (NVML/PDH and the optional LibreHardwareMonitor bridge) now start only for injected overlay targets and stay idle during WGC/DXGI screen-grab recordings.
@@ -117,6 +123,9 @@ Changes since [v0.1.7162](https://github.com/aufkrawall/capture-engine/releases/
 
 ### Fixed
 
+- **Library: 4K recordings with a high bitrate play:** pieces of a video are cut by their size and wait until the browser has room, so a 4K recording at 120 fps in 10-bit AV1 plays and seeks in the page. A video the browser cannot play shows its picture, the reason and a button for your own player instead of an empty one.
+- **Settings: reset only where something changed:** most settings offered a reset although they were at their default.
+- **Home: the time left for video no longer jumps:** it follows the average of the recording instead of its last second.
 - **Library: videos load, and show their facts:** every recording answered "Reading media information as the desktop user is not implemented in this build", and one the browser cannot open directly, such as a Matroska file, stayed on loading for ever. The part that reads a video's length and tracks was never switched on in the shipped program.
 - **Overlay: colored names are back:** since the new layouts, the names of the graphics card, processor, memory and video memory were as white as their values. Each has its own color again, so you find a reading at a glance; your own colors still win.
 - **Library and Benchmarks: the default folders work:** folders written with `%VIDEOS%`, `%DOCUMENTS%` or another Windows folder name, as a new settings file has them, were looked up by that literal text, so the Library, the Benchmarks page and the folder window of a default installation found nothing. They now use the folder your files are really saved to.

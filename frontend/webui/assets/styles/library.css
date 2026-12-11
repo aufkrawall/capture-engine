@@ -180,6 +180,55 @@
     background: var(--canvas);
 }
 
+/* The picture is the press that opens it in full size. */
+.library__zoom {
+    display: grid;
+    max-width: 100%;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: none;
+    cursor: zoom-in;
+}
+
+/* A video this browser cannot play: its own picture, dimmed, behind the reason and the way out. */
+.library__unplayable {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 100%;
+    min-height: min(44vh, 320px);
+    border-radius: var(--radius-sm);
+    overflow: hidden;
+}
+
+.library__unplayable-picture {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    filter: blur(14px) brightness(0.35);
+    transform: scale(1.08);
+}
+
+.library__unplayable-words {
+    position: relative;
+    display: grid;
+    justify-items: center;
+    gap: var(--space-2);
+    max-width: 52ch;
+    padding: var(--space-5);
+    border-radius: var(--radius-md);
+    background: rgb(9 11 15 / 0.72);
+    color: #E9EDF5;
+    text-align: center;
+}
+
+.library__unplayable-words .button {
+    margin-top: var(--space-2);
+}
+
 .library__sentence {
     padding: 0 var(--space-4);
     color: var(--text-muted);
@@ -238,10 +287,6 @@
     font-variant-numeric: tabular-nums;
 }
 
-.library__pair {
-    margin-top: var(--space-2);
-}
-
 .library__rename {
     display: flex;
     flex-wrap: wrap;
@@ -285,4 +330,121 @@
     .library__actions .button {
         flex: 1 1 100%;
     }
+}
+
+/* The full-size view (js/library_viewer.js) -------------------------------- */
+
+.viewer {
+    width: 100vw;
+    max-width: none;
+    height: 100vh;
+    max-height: none;
+    padding: 0;
+    border: 0;
+    background: rgb(5 7 10 / 0.97);
+    color: #E9EDF5;
+    overflow: hidden;
+}
+
+.viewer__frame {
+    display: grid;
+    place-items: center;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    outline: none;
+}
+
+.viewer__picture {
+    max-width: 100vw;
+    max-height: 100vh;
+    cursor: zoom-in;
+}
+
+/* The picture's own pixels. `safe` keeps its top left corner reachable when it is larger than the window. */
+.viewer--actual .viewer__frame {
+    place-items: safe center;
+    overflow: auto;
+}
+
+.viewer--actual .viewer__picture {
+    max-width: none;
+    max-height: none;
+    cursor: zoom-out;
+}
+
+.viewer__bar {
+    position: absolute;
+    inset: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    padding: var(--space-3) var(--space-4);
+    background: linear-gradient(rgb(5 7 10 / 0.8), transparent);
+    font-size: var(--text-meta);
+    pointer-events: none;
+}
+
+.viewer__bar > * {
+    pointer-events: auto;
+}
+
+.viewer__title {
+    overflow: hidden;
+    font-weight: var(--weight-semibold);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.viewer__place {
+    margin-right: auto;
+    color: #AEB6C4;
+    white-space: nowrap;
+}
+
+.viewer__link {
+    color: inherit;
+    white-space: nowrap;
+}
+
+.viewer__button {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    border: 0;
+    border-radius: 50%;
+    background: rgb(9 11 15 / 0.6);
+    color: inherit;
+    cursor: pointer;
+}
+
+.viewer__button:hover:not(:disabled) {
+    background: rgb(255 255 255 / 0.18);
+}
+
+.viewer__button:disabled {
+    opacity: 0;
+}
+
+.viewer__button--before,
+.viewer__button--after {
+    position: absolute;
+    top: calc(50% - 20px);
+}
+
+.viewer__button--before {
+    left: var(--space-4);
+    transform: scaleX(-1);
+}
+
+.viewer__button--after {
+    right: var(--space-4);
+}
+
+.viewer__problem {
+    position: absolute;
+    inset: calc(50% - 1em) 0 auto;
+    text-align: center;
 }

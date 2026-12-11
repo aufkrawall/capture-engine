@@ -276,6 +276,39 @@
     font-size: var(--text-meta);
 }
 
+/* Where a jump from the search landed (js/dom.js pointOut): a ring and a tint that fade out. The ring is drawn outside
+   the box, so the row does not move. */
+.pointed-out {
+    border-radius: var(--radius-md);
+    animation: pointed-out 2.6s var(--ease-out) both;
+}
+
+@keyframes pointed-out {
+    0% {
+        background: transparent;
+        box-shadow: 0 0 0 22px transparent;
+    }
+
+    12%,
+    60% {
+        background: var(--accent-soft);
+        box-shadow: 0 0 0 8px var(--accent-soft), 0 0 0 10px var(--accent-fill);
+    }
+
+    100% {
+        background: transparent;
+        box-shadow: 0 0 0 10px transparent;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .pointed-out {
+        background: var(--accent-soft);
+        box-shadow: 0 0 0 8px var(--accent-soft), 0 0 0 10px var(--accent-fill);
+        animation: none;
+    }
+}
+
 /* An inherited value is readable but clearly not this scope's: editing a profile shows what the global value is. */
 .setting--inherited .setting__control,
 .setting--inherited .setting__label {

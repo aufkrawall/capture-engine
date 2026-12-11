@@ -678,6 +678,14 @@ TEST(SettingsLayoutDocument, RefusesADocumentItCannotRender) {
     EXPECT_FALSE(layout.Parse(unlabelled, error));
     EXPECT_NE(std::string::npos, error.find("value_labels")) << error;
 
+    // Only a number can stand for "off" with its zero.
+    const std::string switched_text = R"({"pages":[{"id":"recording","label":"Recording","icon":"recording",
+        "tabs":[{"id":"capture","label":"Capture","cards":[{"id":"video","title":"Video",
+        "rows":[{"key":"Video.encoder","tier":"basic","widget":"text","label":"Encoder","help":"The encoder.",
+        "switch_key":"Video.enabled"}]}]}]}]})";
+    EXPECT_FALSE(layout.Parse(switched_text, error));
+    EXPECT_NE(std::string::npos, error.find("switch")) << error;
+
     // A hidden key with no reason is a silent omission.
     const std::string unexplained = R"({"pages":[{"id":"recording","label":"Recording","icon":"recording",
         "tabs":[{"id":"capture","label":"Capture","cards":[{"id":"video","title":"Video",

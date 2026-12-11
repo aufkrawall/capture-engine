@@ -136,7 +136,75 @@
         const meta = extractMeta(source);
         const data = extractData(source);
         if (meta === null && data === null) return { ok: false, reason: 'unreadable' };
-        return { ok: true, meta: meta || {}, data: data || {}, legacy: meta === null };
+        return { ok: true, meta: meta || {}, data: data || {}, hardware: extractHardware(source), legacy: meta === null };
+    }
+
+    // The machine of the run, from the badges every report shows at its top: the only place that names it. The names a
+    // report prints while it knew none say nothing.
+    const BADGE = /<div class="badge">(CPU|GPU|RAM|VRAM): ([^<]*)<\/div>/g;
+    const UNKNOWN_HARDWARE = ['', 'System CPU', 'System GPU', '0.0 GB'];
+    function extractHardware(text) {
+        const found = [];
+        let match = BADGE.exec(text);
+        while (match !== null) {
+            const words = match[2].trim();
+            if (UNKNOWN_HARDWARE.indexOf(words) < 0) found.push({ key: match[1], label: match[1], text: words });
+            match = BADGE.exec(text);
+        }
+        return found;
+    }
+
+    // Everything a report recorded per frame, in the order the pages offer it: `key` is the report's own column, and the
+    // two frame columns follow the mode. A sensor whose column is nothing but zeros was never read.
+    const METRICS = Object.freeze([
+        { key: 'fps', label: 'Frame rate', unit: 'fps', digits: 1, frame: true },
+        { key: 'ms', label: 'Frame time', unit: 'ms', digits: 2, frame: true },
+        { key: 'gpu', label: 'Graphics card load', unit: '%', digits: 1 },
+        { key: 'gpuClock', label: 'Graphics core clock', unit: 'MHz', digits: 0 },
+        { key: 'gpuMemClock', label: 'Graphics memory clock', unit: 'MHz', digits: 0 },
+        { key: 'gpuTemp', label: 'Graphics card temperature', unit: '\u00b0C', digits: 0 },
+        { key: 'gpuPower', label: 'Graphics card power', unit: 'W', digits: 0 },
+        { key: 'gpuVoltage', label: 'Graphics core voltage', unit: 'V', digits: 3 },
+        { key: 'gpuFan', label: 'Graphics card fan', unit: 'rpm', digits: 0 },
+        { key: 'vram', label: 'Video memory', unit: 'GB', digits: 2 },
+        { key: 'cpu', label: 'Processor load', unit: '%', digits: 1 },
+        { key: 'cpuMax', label: 'Busiest processor core', unit: '%', digits: 1 },
+        { key: 'cpuClock', label: 'Processor clock', unit: 'MHz', digits: 0 },
+        { key: 'cpuTemp', label: 'Processor temperature', unit: '\u00b0C', digits: 0 },
+        { key: 'cpuPower', label: 'Processor power', unit: 'W', digits: 0 },
+        { key: 'ram', label: 'Memory', unit: 'GB', digits: 2 }
+    ].map(Object.freeze));
+
+    // One metric of one run over time: the time axis and the values, null where a frame has none.
+    function metricSeries(report, metric, mode) {
+        const series = seriesFor(report, mode);
+        if (metric.frame) return { times: series.times, values: series[metric.key] };
+        const data = report && isObject(report.data) ? report.data : {};
+        const values = numbersOf(data[metric.key]);
+        return { times: series.times, values: values.some(function (value) { return value !== null && value !== 0; }) ? values : [] };
+    }
+
+    // The average, the highest and the lowest value of one series, or null for one nobody measured.
+    function summaryOf(values) {
+        let count = 0;
+        let sum = 0;
+        let max = -Infinity;
+        let min = Infinity;
+        values.forEach(function (value) {
+            if (value === null) return;
+            count += 1;
+            sum += value;
+            if (value > max) max = value;
+            if (value < min) min = value;
+        });
+        return count === 0 ? null : { avg: sum / count, max: max, min: min };
+    }
+
+    // How long the run was and how many frames it holds: "60.0 s", "7,213 frames".
+    function lengthOf(report) {
+        const times = seriesFor(report, 'pres').times;
+        const last = times.length === 0 ? null : times[times.length - 1];
+        return { seconds: last, frames: times.length };
     }
 
     function numbersOf(value) {
@@ -313,6 +381,10 @@
         recordedOf: recordedOf,
         labelOf: labelOf,
         metaFields: metaFields,
+        metrics: METRICS,
+        metricSeries: metricSeries,
+        summaryOf: summaryOf,
+        lengthOf: lengthOf,
         deltaOf: deltaOf,
         toCsv: toCsv,
         toJson: toJson,

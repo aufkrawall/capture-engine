@@ -55,8 +55,27 @@
         return family === 'mf' ? vendors.length === 0 : vendors.indexOf(family) >= 0;
     }
 
+    // The codec an automatic encoder picks, as the media engine ranks them (mediaengine/video/encoder_auto_select.cpp):
+    // AV1, then HEVC, then H.264, with the vendor's encoder before Windows' own. '' when the list does not settle it: no
+    // list, or two graphics cards that would pick differently, where the game's card decides.
+    const CODECS = [['av1', 'AV1'], ['hevc', 'HEVC'], ['h264', 'H.264']];
+    function automaticCodec(encoders) {
+        const found = detected(encoders);
+        const vendors = found.filter(function (item) { return VENDOR_FAMILIES.indexOf(item) >= 0; });
+        const picks = (vendors.length !== 0 ? vendors : found).map(function (family) {
+            const codec = CODECS.filter(function (entry) {
+                return encoders.some(function (item) {
+                    return item && item.available !== false && fold(item.id) === entry[0] + '_' + family;
+                });
+            })[0];
+            return codec ? codec[1] : '';
+        });
+        return picks.length !== 0 && picks.every(function (codec) { return codec === picks[0]; }) ? picks[0] : '';
+    }
+
     ce.encoderRows = {
         ENCODER_KEY: ENCODER_KEY,
+        automaticCodec: automaticCodec,
         applies: applies
     };
 }(window.ce = window.ce || {}));

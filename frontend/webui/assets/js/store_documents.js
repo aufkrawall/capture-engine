@@ -62,10 +62,19 @@
                             unit: typeof rawRow.unit === 'string' ? rawRow.unit : '',
                             value_labels: rawRow.value_labels && typeof rawRow.value_labels === 'object'
                                 ? rawRow.value_labels
-                                : {}
+                                : {},
+                            // The on/off key a number row also stands for: 0 is off (js/row_binding.js).
+                            switch_key: typeof rawRow.switch_key === 'string' ? rawRow.switch_key : ''
                         };
                         rows.push(row);
                         placed.set(folded(row.key), row);
+                        if (row.switch_key !== '') {
+                            placed.set(folded(row.switch_key), {
+                                key: row.switch_key, expert: row.expert, widget: 'toggle',
+                                label: row.label + ' (on or off)', help: row.help, unit: '',
+                                value_labels: { 'true': 'On', 'false': 'Off' }, switch_key: ''
+                            });
+                        }
                     });
                     cards.push({
                         id: rawCard.id,
@@ -108,6 +117,8 @@
                 key: key,
                 type: typeof item.type === 'string' ? item.type : 'string',
                 default: typeof item.default === 'string' ? item.default : '',
+                // What a new config.ini holds where that is not the meaning of a missing key; null otherwise.
+                initial: typeof item.initial === 'string' ? item.initial : null,
                 min: typeof item.min === 'string' ? item.min : '',
                 max: typeof item.max === 'string' ? item.max : '',
                 values: Array.isArray(item.values) ? item.values : [],
@@ -117,6 +128,25 @@
             spelling.set(folded(key), key);
         });
         return { entries: entries, spelling: spelling };
+    }
+
+    // Whether two stored texts mean the same to the loader: "on" and "true", "1.0" and "1", "#FFFFFF" and "ffffff".
+    function sameValue(entry, left, right) {
+        const texts = [left, right].map(function (text) { return folded(String(text)).trim(); });
+        if (texts[0] === texts[1]) return true;
+        const type = entry ? entry.type : '';
+        if (type === 'bool') {
+            const words = texts.map(function (text) {
+                if (['true', '1', 'yes', 'on'].indexOf(text) >= 0) return true;
+                return ['false', '0', 'no', 'off'].indexOf(text) >= 0 ? false : null;
+            });
+            return words[0] !== null && words[0] === words[1];
+        }
+        if (type === 'int' || type === 'float_text') {
+            const numbers = texts.map(Number);
+            return texts.indexOf('') < 0 && Number.isFinite(numbers[0]) && numbers[0] === numbers[1];
+        }
+        return /^#?[0-9a-f]{6}$/.test(texts[0]) && texts[0].replace('#', '') === texts[1].replace('#', '');
     }
 
     // The snapshot as indexes: `stored` maps "<scope>\0<folded key>" to the text the file holds for that scope (the
@@ -190,6 +220,7 @@
         familyAddress: familyAddress,
         parseLayout: parseLayout,
         indexSchema: indexSchema,
-        indexSnapshot: indexSnapshot
+        indexSnapshot: indexSnapshot,
+        sameValue: sameValue
     };
 }(window.ce = window.ce || {}));

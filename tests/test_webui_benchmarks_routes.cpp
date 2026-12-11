@@ -60,6 +60,7 @@ constexpr const char* kIndexPath = "frontend/webui/assets/index.html";
 
 constexpr const char* kListRoute = "api/v1/benchmarks";
 constexpr const char* kReportRoute = "api/v1/benchmarks/report";
+constexpr const char* kOpenRoute = "api/v1/benchmarks/open";
 
 std::string ReadRepositoryFile(const char* relative) {
     return ce::test_source::ReadFile(std::filesystem::current_path() / relative);
@@ -563,6 +564,36 @@ TEST_F(WebUiBenchmarksRoutesTest, TheReportReadMapsEveryAgentAnswer) {
     const HttpResponse no_file = Get(kReportRoute, "name=a.html");
     EXPECT_EQ(no_file.status, 502);
     EXPECT_EQ(ErrorCode(no_file), "report_read_failed");
+}
+
+// ---- opening a report in the desktop user's browser -----------------------------------------------------------
+
+TEST_F(WebUiBenchmarksRoutesTest, AReportIsOpenedWithTheDesktopUsersProgram) {
+    agent.answer = [](const AgentFrame& request) {
+        AgentFrame reply;
+        reply.request_id = request.request_id;
+        reply.op = request.op;
+        reply.status = AgentStatus::Ok;
+        reply.strings = request.strings;
+        return reply;
+    };
+    const HttpResponse response = Exchange(Request("POST", kOpenRoute, "name=Game_2026-12-01_10-00-00.html"));
+    ASSERT_EQ(response.status, 200) << response.body;
+    EXPECT_EQ(TextOf(ParseBody(response), "name"), "Game_2026-12-01_10-00-00.html");
+    ASSERT_EQ(agent.requests.size(), 1u);
+    EXPECT_EQ(agent.requests.front().op, AgentOp::OpenExternal);
+    ASSERT_EQ(agent.requests.front().strings.size(), 1u);
+    EXPECT_EQ(agent.requests.front().strings.front(), agent.folder + "\\Game_2026-12-01_10-00-00.html");
+}
+
+TEST_F(WebUiBenchmarksRoutesTest, OpeningTakesOnlyAPostOfAReportName) {
+    EXPECT_EQ(Get(kOpenRoute, "name=a.html").status, 405);
+    EXPECT_EQ(Exchange(Request("POST", kOpenRoute)).status, 400);
+    EXPECT_EQ(Exchange(Request("POST", kOpenRoute, "name=..\\a.html")).status, 400);
+    EXPECT_EQ(Exchange(Request("POST", kOpenRoute, "name=run.exe")).status, 415);
+    EXPECT_TRUE(agent.requests.empty()) << "no refused name reaches the agent";
+    runtime.agent = nullptr;
+    EXPECT_EQ(ErrorCode(Exchange(Request("POST", kOpenRoute, "name=a.html"))), "no_agent");
 }
 
 // ---- the assumptions the page rests on ------------------------------------------------------------------------

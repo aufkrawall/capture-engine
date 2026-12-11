@@ -55,8 +55,14 @@ contract it speaks: seven addresses, one listing document, and one status per ag
   body), or in fragmented-MP4 pieces from `api/v1/library/segment` over Media Source Extensions, which is the path a
   Matroska recording needs, because the runtime's default container is Matroska and no browser demuxes it. The player
   asks `MediaSource.isTypeSupported` about every codec string this build can write before it appends anything, keeps a
-  bounded window of media ahead of the playhead, and halves its piece when the agent refuses one as too large; a file
-  neither path can play answers with a sentence and "Show in folder", never with a dead `<video>`.
+  bounded window of media ahead of the playhead, and cuts its pieces by weight (about 40 MB, from the file's average
+  first and the last piece's own weight after that); a piece the agent refuses as too large is halved. A browser keeps
+  about 150 MB of picture, six seconds at 200 Mbit/s: an append it has no room for (`QuotaExceededError`) is kept and
+  tried again as the playhead moves. The page never removes media close to the playhead itself, because a removal that
+  ends inside a group of pictures takes the whole group (the browser's own eviction knows where it begins). A file
+  neither path can play gets a placeholder with the reason and "Open in your player", never a dead `<video>`.
+  Proven with real captures on 2026-12-11: 3840x2160 10-bit full-range AV1 at 120 fps, 160 Mbit/s at its start, played
+  and seeked in Chromium at full rate.
 - **The tracks a file holds, and choosing between them.** `probe_media` reports the container, the duration, the frame
   size, whether a video and an audio stream are present, and one record per audio track (`index|codec|channels|rate|
   language`), which `GET .../info` carries as `audioTracks` - the record is read by the agent's own
@@ -270,6 +276,9 @@ assumptions the page rests on - the shell loads `js/library.js`, `js/library_dia
 doubles: the native path when the container is playable, the fragmented path when only the codecs are, `none` when
 neither is, halving only on `422 segment_too_large` with `pieceMs` restored on seek restart, and immediate failure on
 `422 segment_refused` / `502`.
+
+`CE_WEBUI_FIXTURE_REPLAY=<path>` makes the fixture's replay a real recording of this PC, read where it lies, for a look at
+what a browser does with it.
 
 `tools/tests/test_webui_e2e.py` drives the page in a browser over the fixture's own three folders
 (`tools/tests/webui_library_steps.py`): the grid and its facts, the filter row, the picture at its own size and its HDR

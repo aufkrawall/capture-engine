@@ -418,7 +418,7 @@
     }
 
     // A folder or file the runtime reads itself. Browse asks the desktop-user agent for a folder dialog, and Default
-    // returns the setting to empty (the documented default).
+    // returns the setting to the folder a new settings file names, or to empty where it names none.
     function buildPath(row, options) {
         const id = uniqueId('setting');
         const key = row && typeof row.key === 'string' ? row.key : '';
@@ -441,6 +441,8 @@
             text: isDll ? 'Clear' : 'Default'
         });
         const node = dom.el('div', { class: 'path' }, [ce.icons.create('folder'), input, browse, clear]);
+        // The folder a new settings file names ("%VIDEOS%\\Capture Engine"), or empty where it names none.
+        const initial = options.entry && typeof options.entry.initial === 'string' ? options.entry.initial : '';
         let picking = false;
         let rowDisabled = false;
         input.addEventListener('input', function () {
@@ -467,7 +469,8 @@
             });
         });
         clear.addEventListener('click', function () {
-            options.onChange('');
+            input.value = initial;
+            options.onChange(initial);
         });
         return {
             node: node,
@@ -477,7 +480,7 @@
                 if (document.activeElement !== input) input.value = String(text);
                 input.disabled = rowDisabled;
                 browse.disabled = rowDisabled || picking;
-                clear.disabled = rowDisabled || String(text) === '';
+                clear.disabled = rowDisabled || String(text) === initial;
             },
             focus: function () {
                 input.focus();

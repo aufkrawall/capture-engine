@@ -6,7 +6,7 @@
 // probe answered, which action a press becomes - and this module is the nodes alone, which is what keeps the page inside
 // the repository's line ceiling without a second place that decides anything.
 //
-// The footer carries four actions, and the two that are easy to confuse are named apart on purpose: "Open in your
+// The footer carries its actions, and the two that are easy to confuse are named apart on purpose: "Open in your
 // player" hands the file to the program Windows associates with it (the agent's `open_external`), and "Show in folder"
 // opens an Explorer window with the file selected (the agent's `reveal`). Neither is the other's fallback.
 
@@ -14,6 +14,8 @@
     'use strict';
 
     const dom = ce.dom;
+    const OPEN_VIDEO = 'Open in your player';
+    const OPEN_PICTURE = 'Open in your image viewer';
 
     // The dialog and its footer, wired to the actions the page passes in: rename, reveal, open and recycle.
     function build(actions) {
@@ -38,7 +40,7 @@
         const openButton = dom.el('button', {
             class: 'button',
             attrs: { type: 'button' },
-            text: 'Open in your player'
+            text: OPEN_VIDEO
         });
         const recycleButton = dom.el('button', {
             class: 'button button--quiet',
@@ -102,12 +104,36 @@
             renameButton: renameButton,
             revealButton: revealButton,
             openButton: openButton,
+            openWords: function (picture) { openButton.textContent = picture ? OPEN_PICTURE : OPEN_VIDEO; },
             recycleButton: recycleButton,
             saveCopy: saveCopy,
             footer: root.querySelector('.library__actions')
         };
     }
 
+    // What the stage shows instead of a video this browser cannot play: the recording's own picture behind the reason and
+    // the one press that does play it. Never an empty player that loads for ever.
+    function unplayable(options) {
+        const open = dom.el('button', {
+            class: 'button button--primary', attrs: { type: 'button' }, text: 'Open in your player'
+        });
+        open.addEventListener('click', function () { options.open(open); });
+        const root = dom.el('div', { class: 'library__unplayable', attrs: { role: 'status' } });
+        if (options.picture !== '') {
+            const picture = dom.el('img', { class: 'library__unplayable-picture', attrs: { alt: '' } });
+            picture.addEventListener('error', function () { picture.remove(); });
+            picture.src = options.picture;
+            root.appendChild(picture);
+        }
+        root.appendChild(dom.el('div', { class: 'library__unplayable-words' }, [
+            ce.icons.create('film'),
+            dom.el('strong', { text: 'This video cannot be played here' }),
+            dom.el('span', { text: options.reason }),
+            open
+        ]));
+        return root;
+    }
+
     ce.library = ce.library || {};
-    ce.library.dialog = { build: build };
+    ce.library.dialog = { build: build, unplayable: unplayable };
 }(window.ce = window.ce || {}));

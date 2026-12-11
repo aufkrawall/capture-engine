@@ -206,6 +206,19 @@ class LibraryPageSteps:
         self.assertIn("screenshot_20261207T112233456Z_p4242_s0.png", facts, "the file's own name")
         self.assertIn("screenshot_20261207T112233456Z_p4242_s0.avif", facts, "the HDR variant of the same capture")
         self.page.screenshot("8g_library_picture")
+        self.assertTrue(self.page.evaluate(
+            "[...document.querySelectorAll('.library__actions button')]"
+            ".some(b => !b.hidden && b.textContent === 'Open in your image viewer')"), "a picture opens outside too")
+        # A press on the picture shows it over the whole window; Escape leads back to the same picture.
+        self.page.evaluate("document.querySelector('.library__zoom').click()")
+        self.page.wait_for("document.querySelector('.viewer[open] .viewer__picture')?.naturalWidth === 2",
+                           "the full-size view")
+        frame = self.page.evaluate("(() => { const r = document.querySelector('.viewer').getBoundingClientRect();"
+                                   " return [r.width - innerWidth, r.height - innerHeight]; })()")
+        self.assertEqual(frame, [0, 0], "the view covers the window")
+        self.page.screenshot("8g_library_viewer")
+        self.page.evaluate("document.querySelector('.viewer').close()")
+        self.assertTrue(self.page.evaluate("document.querySelector('.library__dialog').open"), "back in the lightbox")
         self.library_click("Show the HDR version")
         self.page.wait_for("document.querySelector('.library__picture').src.indexOf('.avif') >= 0",
                            "the HDR version in place")
@@ -235,15 +248,15 @@ class LibraryPageSteps:
                           "the player says what it is doing: " + sentence)
         elif mode == "mse":
             # The fixture's agent answers what a build without the segmenter answers, and the page must say exactly
-            # that.
-            self.page.wait_for("Boolean(document.querySelector('.library__video'))", "the video element")
+            # that, in place of a player that could only load for ever.
             self.page.wait_for(
-                "document.querySelector('.library__sentence')?.textContent"
-                " === 'Reading a media segment as the desktop user is not implemented in this build.'",
+                "document.querySelector('.library__unplayable')?.textContent.includes("
+                "'Reading a media segment as the desktop user is not implemented in this build.')",
                 "the segmenter's own sentence")
         else:
             self.assertEqual(mode, "none")
-            self.assertIn("cannot play", self.page.evaluate("document.querySelector('.library__sentence').textContent"),
+            self.assertIn("cannot be played",
+                          self.page.evaluate("document.querySelector('.library__unplayable').textContent"),
                           "a container this browser cannot play is said, not drawn")
         # The page always offers the probe's row; what the probe then says is pinned in C++ by
         # tests/test_webui_library_routes.cpp (TheProbesAnswerBecomesThePagesFacts), because in a browser run the
@@ -285,10 +298,15 @@ class LibraryPageSteps:
         })()""")
         switched = self.library_wait_for_audio("1")
         self.assertGreater(int(switched[5]), int(before[5]), "the switch asked for a segment of its own")
-        self.assertTrue(self.page.evaluate("Boolean(document.querySelector('.library__video'))"),
-                        "the walk re-opened with a picture element")
-        self.assertEqual(self.page.evaluate("document.querySelector('.library__stage').dataset.mode"), "mse",
-                         "a chosen track is only carried by a segment, so the walk is the fragmented path")
+        # A recording that cannot be played leaves no dead player behind: the reason, and the one press that plays it.
+        self.page.wait_for("Boolean(document.querySelector('.library__unplayable'))", "the placeholder")
+        self.assertIn("not implemented in this build",
+                      self.page.evaluate("document.querySelector('.library__unplayable').textContent"))
+        self.assertFalse(self.page.evaluate("Boolean(document.querySelector('.library__video'))"), "no empty player")
+        self.assertEqual(self.page.evaluate("document.querySelector('.library__stage').dataset.mode"), "none",
+                         "the stage no longer claims a player")
+        self.assertFalse(self.page.evaluate("document.querySelector('.library__tracks').hidden"),
+                         "another track can still be chosen")
         self.page.screenshot("8g_library_video_track")
 
         # The fourth action, and the one the page used to answer with "Show in folder": "Open in your player" is the

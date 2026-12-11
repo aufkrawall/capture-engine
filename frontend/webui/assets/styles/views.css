@@ -200,13 +200,13 @@
 
 /* The Unreal Engine 5 ladder ---------------------------------------------- */
 
-/* An ordered list, so the browser numbers the levels: each one keeps everything the level below it sets, and that
-   order is the setting. The list restores the numbering tokens.css removes from every list. */
+/* An ordered list read from left to right: each level keeps everything the one before it sets, and that order is the
+   setting. It stands in a row like any other control, so its rungs sit side by side. */
 .ladder {
-    display: grid;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
     gap: var(--space-1);
-    padding-left: var(--space-5);
-    list-style: decimal;
 }
 
 .ladder__step {
@@ -267,7 +267,7 @@
 
 /* The Benchmarks page ----------------------------------------------------- */
 
-/* Two tables and one set of charts. The report table is the page's index: a run is picked there, read once, and stays
+/* The report list, the tables and the charts of the runs on screen. The report table is the page's index: a run is picked there, read once, and stays
    read, which is why a picked row is marked rather than the whole row rebuilt. Both tables are numeric, so their digits
    line up on the tabular figures and a column of runs reads down as a comparison. */
 
@@ -278,6 +278,7 @@
 }
 
 .benchmarks__table,
+.benchmarks__sensors,
 .benchmarks__kpi {
     width: 100%;
     border-collapse: collapse;
@@ -286,6 +287,8 @@
 
 .benchmarks__table th,
 .benchmarks__table td,
+.benchmarks__sensors th,
+.benchmarks__sensors td,
 .benchmarks__kpi th,
 .benchmarks__kpi td {
     padding: var(--space-2) var(--space-3);
@@ -295,6 +298,7 @@
 }
 
 .benchmarks__table thead th,
+.benchmarks__sensors thead th,
 .benchmarks__kpi thead th {
     color: var(--text-muted);
     font-size: var(--text-meta);
@@ -302,6 +306,8 @@
 }
 
 .benchmarks__table tbody tr:last-child td,
+.benchmarks__sensors tbody tr:last-child td,
+.benchmarks__sensors tbody tr:last-child th,
 .benchmarks__kpi tbody tr:last-child td,
 .benchmarks__kpi tbody tr:last-child th {
     border-bottom: 0;
@@ -317,9 +323,59 @@
     min-width: 0;
 }
 
+/* The run's name is the press that shows it. */
 .benchmarks__run {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--accent-text);
+    font: inherit;
     font-weight: var(--weight-semibold);
+    text-align: left;
     overflow-wrap: anywhere;
+    cursor: pointer;
+}
+
+.benchmarks__run:hover:not(:disabled) {
+    text-decoration: underline;
+}
+
+.benchmarks__run:disabled {
+    color: inherit;
+    cursor: default;
+}
+
+.benchmarks__row--shown {
+    background: var(--accent-soft);
+}
+
+.benchmarks__file {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: var(--space-2);
+}
+
+/* The facts a report file shows at its top: the run's length and the machine. */
+.benchmarks__machine {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+}
+
+.benchmarks__fact {
+    display: inline-flex;
+    gap: var(--space-2);
+    padding: 3px var(--space-3);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    color: var(--text-muted);
+    font-size: var(--text-meta);
+}
+
+.benchmarks__fact strong {
+    color: var(--text);
+    font-weight: var(--weight-medium);
 }
 
 /* The report's own header, one muted line: the API, frame generation, the resolution, the version and the profile. */
@@ -378,6 +434,7 @@
     font-size: var(--text-meta);
 }
 
+.benchmarks__sensors th[scope="row"],
 .benchmarks__kpi th[scope="row"] {
     font-weight: var(--weight-medium);
 }
@@ -426,6 +483,10 @@
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
     background: var(--canvas);
+}
+
+.benchmarks__chart--single {
+    height: 260px;
 }
 
 .benchmarks__caption {

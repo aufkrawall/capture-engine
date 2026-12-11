@@ -232,6 +232,8 @@ class ShellPageSteps:
                 f"the focus on the {label} row")
             self.assertEqual(self.page.evaluate("document.activeElement.closest('.setting').dataset.key"), key,
                              "the search focused the row it named")
+            self.page.wait_for("document.activeElement.closest('.setting').classList.contains('pointed-out')",
+                               f"the {label} row lit up")
             self.assertEqual(
                 self.page.evaluate("document.querySelector('.tabs__tab[aria-selected=\"true\"]').textContent"), tab,
                 "the row's tab is the one that opened")

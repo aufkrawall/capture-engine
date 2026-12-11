@@ -84,6 +84,10 @@
     }
 
     ce.thumbnails = {
+        // The address of one item's picture, or '' while the page shows none for it.
+        address: function (item) {
+            return wanted(item) ? url(item) : '';
+        },
         setMode: function (value) {
             mode = value;
         },

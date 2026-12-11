@@ -43,7 +43,17 @@
 //        -> 500 {"error":"report_read_failed"} the file changed under the read, or the kernel refused it
 //        -> 501/502/503                        as the listing above
 //
-// Neither address reads a settings file, opens an edit, starts a capture or walks a folder: the listing is one folder
+//  POST /api/v1/benchmarks/open?name=<file name>
+//      Opens the report file itself in the program Windows uses for it - the person's browser - through the desktop-user
+//      agent (open_external), so the standalone report is one press away while this server still never serves its markup.
+//      The name is held to the same rules as the read above.
+//
+//        -> 200 {"name":"<file name>"}         handed to the shell
+//        -> 400/415                             as the read above
+//        -> 409 {"error":"open_refused"}       the agent or the shell refused it
+//        -> 501/502/503                        as the listing above
+//
+// No address reads a settings file, opens an edit, starts a capture or walks a folder: the listing is one folder
 // read in the agent (at most kMaxFolderPages pages of the agent's own bound), the report is one ReadFile of at most
 // kMaxReportBytes from a handle the agent leased, and the request gate's per-session cookie is what admits both.
 
@@ -55,9 +65,10 @@
 
 namespace ce::frontend::webui::benchmarks_api {
 
-// The two paths, complete: the page builds its addresses from these and never from a literal of its own.
+// The three paths, complete: the page builds its addresses from these and never from a literal of its own.
 constexpr std::string_view kListPath = "/api/v1/benchmarks";
 constexpr std::string_view kReportPath = "/api/v1/benchmarks/report";
+constexpr std::string_view kOpenPath = "/api/v1/benchmarks/open";
 
 // The one query parameter the report address takes.
 constexpr std::string_view kNameParameter = "name";

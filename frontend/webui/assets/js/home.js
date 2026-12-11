@@ -76,7 +76,7 @@
         const days = Math.round((today.getTime() - day.getTime()) / 86400000);
         if (days === 0) return 'Today ' + time;
         if (days === 1) return 'Yesterday ' + time;
-        return date.toLocaleDateString([], { day: 'numeric', month: 'short' }) + ' ' + time;
+        return date.toLocaleDateString('en', { day: 'numeric', month: 'short' }) + ' ' + time;
     }
 
     function pick(map, value) {

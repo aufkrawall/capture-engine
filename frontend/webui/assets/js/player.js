@@ -57,6 +57,14 @@
     const MIN_PIECE_MS = 1250;
     const AHEAD_MS = 30000;
     const KEEP_BEHIND_MS = 20000;
+    // A piece is cut by what it weighs as well: a browser keeps about 150 MB of picture, and a 4K recording at 200 Mbit/s
+    // fills that in six seconds. Below COMFORT_MS a piece is mostly the group of pictures it has to repeat.
+    const PIECE_BYTES = 40 * 1024 * 1024;
+    const COMFORT_MS = 2500;
+    // Less than this ahead of the playhead and the picture stands still.
+    const STALLED_MS = 250;
+
+    const TOO_HEAVY = 'This recording\'s bitrate is too high for this browser.';
 
     function mimeOf(container, name) {
         const key = typeof container === 'string' && container !== '' ? container.toLowerCase() : '';
@@ -273,6 +281,12 @@
         return cut > start ? [start, cut] : null;
     }
 
+    // How long a piece may be so that it weighs about PIECE_BYTES, for media of `bytesPerMs`.
+    function pieceFor(bytesPerMs) {
+        if (!Number.isFinite(bytesPerMs) || bytesPerMs <= 0) return PIECE_MS;
+        return Math.min(PIECE_MS, Math.max(COMFORT_MS, Math.round(PIECE_BYTES / bytesPerMs)));
+    }
+
     // What a seek to `targetMs` means for a walk whose next piece begins at `nextMs`: a target inside a buffered range
     // continues from that range's end, a target in a hole restarts the walk there.
     function seekPlan(buffered, targetMs, nextMs) {
@@ -332,7 +346,7 @@
     // One player for one <video>. `options` carries the two addresses (mediaUrl and a segmentUrl(start, end, index) the
     // page builds from the route's parameters), the duration the probe reported, the position the walk starts at when
     // the page re-opens it (`startMs`, which is how an audio track is changed without losing the playhead) and two
-    // callbacks: `onState` for a sentence the page can show beside the picture and `onTransport` for "native" or "mse".
+    // callbacks: `onFailed` once, with the reason the file cannot be played here, and `onTransport` for "native" or "mse".
     function create(video, options) {
         const settings = options && typeof options === 'object' ? options : {};
         const choice = decide({
@@ -351,17 +365,18 @@
         // Where the playhead goes once the first piece is in: the position a re-opened walk (a track change) resumes
         // at. A <video> fed by Media Source starts at 0, so the walk alone would leave the picture there.
         let resumeMs = nextMs;
-        let pieceMs = PIECE_MS;
+        // The weight of a millisecond as the last piece showed it; before one, the whole file's average.
+        let weight = 0;
+        // What a refused piece leaves as the longest one worth asking for; it grows again with every piece that came.
+        let ceilingMs = PIECE_MS;
+        // A piece the browser had no room for yet, kept until the playhead has moved on.
+        let held = null;
         let initDone = false;
         let busy = false;
         let failed = false;
         // The walk's generation: a seek that moves the walk starts a new one, and a piece fetched for an older one is
         // dropped rather than appended or counted, so a slow fetch cannot move nextMs back over the seek.
         let walk = 0;
-
-        function report(text) {
-            if (typeof settings.onState === 'function') settings.onState(text);
-        }
 
         // The probe is what knows a file's duration, and it answers after this player exists, so the duration is state
         // rather than a fixed option: the segments are asked for once it is known.
@@ -380,9 +395,14 @@
             return buffer ? bufferedAheadMs(buffer.buffered, video.currentTime) : 0;
         }
 
-        function trim() {
+        function pieceMs() {
+            const average = Number(settings.sizeBytes) / mediaDuration();
+            return Math.min(ceilingMs, pieceFor(weight > 0 ? weight : average));
+        }
+
+        function trim(keepBehindMs) {
             if (!buffer || buffer.updating) return Promise.resolve();
-            const span = trimWindow(buffer.buffered, video.currentTime, KEEP_BEHIND_MS);
+            const span = trimWindow(buffer.buffered, video.currentTime, keepBehindMs);
             if (span === null) return Promise.resolve();
             return new Promise(function (resolve) {
                 const done = function () {
@@ -426,7 +446,15 @@
             if (stopped) return;
             stopped = true;
             failed = true;
-            report(text);
+            if (typeof settings.onFailed === 'function') settings.onFailed(text);
+        }
+
+        // A browser that has the container and the sound but not the picture's codec plays a black frame without an
+        // error: a file that holds a picture and shows none is one it cannot play.
+        let holdsPicture = false;
+        function checkPicture() {
+            if (!holdsPicture || video.readyState < 2 || video.videoWidth !== 0) return;
+            stop('This browser cannot decode the picture of this recording.');
         }
 
         async function fetchSegment(startMs, endMs, index) {
@@ -455,12 +483,13 @@
             return response.arrayBuffer();
         }
 
+        // Resolves to false when the browser has no room for the piece, which is a reason to wait and not a failure.
         function append(bytes) {
             return new Promise(function (resolve, reject) {
                 const onUpdate = function () {
                     buffer.removeEventListener('updateend', onUpdate);
                     buffer.removeEventListener('error', onError);
-                    resolve();
+                    resolve(true);
                 };
                 const onError = function () {
                     buffer.removeEventListener('updateend', onUpdate);
@@ -474,14 +503,15 @@
                 } catch (error) {
                     buffer.removeEventListener('updateend', onUpdate);
                     buffer.removeEventListener('error', onError);
-                    reject(new Error('This browser could not decode the recording.'));
+                    if (error && error.name === 'QuotaExceededError') resolve(false);
+                    else reject(new Error('This browser could not decode the recording.'));
                 }
             });
         }
 
         // The init segment names the codecs the SourceBuffer is opened for, so it is fetched before the buffer exists.
         async function openBuffer(duration) {
-            const head = Math.min(duration, Math.max(nextMs + pieceMs, nextMs + 1));
+            const head = Math.min(duration, nextMs + pieceMs());
             const init = await fetchSegment(nextMs, head, 0);
             const type = fragmentTypeOf(init);
             const supported = type !== '' && window.MediaSource && typeof window.MediaSource.isTypeSupported === 'function'
@@ -512,26 +542,43 @@
                     initDone = true;
                 }
                 while (!stopped && generation === walk && nextMs < duration && bufferedAhead() < AHEAD_MS) {
-                    const end = Math.min(duration, nextMs + pieceMs);
-                    let bytes;
-                    try {
-                        bytes = await fetchSegment(nextMs, end, 1);
-                    } catch (error) {
-                        // Only a piece refused for exceeding the agent's byte cap benefits from a finer split: halve
-                        // the piece and ask for the same position again. Every other refusal or failure stops at once.
-                        if (error.status === 422 && error.code === 'segment_too_large') {
-                            if (pieceMs <= MIN_PIECE_MS) throw error;
-                            pieceMs = Math.max(MIN_PIECE_MS, Math.floor(pieceMs / 2));
+                    const asked = pieceMs();
+                    let piece = held !== null && held.walk === walk ? held : null;
+                    held = null;
+                    if (piece === null) {
+                        const end = Math.min(duration, nextMs + asked);
+                        try {
+                            piece = { walk: walk, end: end, bytes: await fetchSegment(nextMs, end, 1) };
+                        } catch (error) {
+                            // Only a piece refused for exceeding the agent's byte cap benefits from a finer split: halve
+                            // it and ask for the same position again. Every other refusal or failure stops at once.
+                            if (error.status !== 422 || error.code !== 'segment_too_large') throw error;
+                            if (asked <= MIN_PIECE_MS) throw new Error(TOO_HEAVY);
+                            ceilingMs = Math.max(MIN_PIECE_MS, Math.floor(asked / 2));
                             continue;
                         }
-                        throw error;
+                        weight = piece.bytes.byteLength / (end - nextMs);
                     }
                     if (stopped || generation !== walk) break;
-                    await append(bytes);
+                    if (!(await append(piece.bytes))) {
+                        if (stopped || generation !== walk) break;
+                        // No room. The browser gives back what already played on its own, and it alone knows where the
+                        // group of pictures on screen begins: a removal that ends inside it would take the picture
+                        // away. So the piece waits for the playhead, which asks again with every step (timeupdate);
+                        // with nothing left to play, waiting would be for ever.
+                        if (bufferedAhead() > STALLED_MS) {
+                            held = piece;
+                            break;
+                        }
+                        if (asked <= MIN_PIECE_MS) throw new Error(TOO_HEAVY);
+                        ceilingMs = Math.max(MIN_PIECE_MS, Math.floor(asked / 2));
+                        continue;
+                    }
                     if (generation !== walk) break;
-                    nextMs = end;
+                    ceilingMs = Math.min(PIECE_MS, ceilingMs * 2);
+                    nextMs = piece.end;
                     resume();
-                    await trim();
+                    await trim(KEEP_BEHIND_MS);
                 }
                 if (!stopped && generation === walk && nextMs >= duration) finish();
                 // The first pieces are in: from here the person's own play press starts the picture, because a page
@@ -588,8 +635,14 @@
             stop('This browser cannot play that container.');
         }
 
+        video.addEventListener('loadeddata', checkPicture);
+        // A fragment the decoder refuses after it was accepted ends here; a native file falls back first (startNative).
+        video.addEventListener('error', function () {
+            if (transport === 'mse' && video.error) stop('This browser could not decode this recording.');
+        });
         video.addEventListener('timeupdate', pump);
         video.addEventListener('progress', pump);
+        video.addEventListener('waiting', pump);
         video.addEventListener('seeking', function () {
             if (transport !== 'mse' || stopped || !initDone || !buffer) return;
             // A seek inside a buffered range continues the walk from that range's end; one into a hole restarts it at
@@ -599,7 +652,8 @@
             if (!plan.restart) return;
             walk += 1;
             nextMs = plan.nextMs;
-            pieceMs = PIECE_MS;
+            ceilingMs = PIECE_MS;
+            held = null;
             pump();
         });
 
@@ -608,12 +662,22 @@
             transport: function () {
                 return transport;
             },
-            // The duration the probe reported for this file, which is what lets the segment walk begin.
-            setDuration: function (ms) {
+            // What the probe reported for this file: its duration, which is what lets the segment walk begin, and whether
+            // it holds a picture. A file without a duration has no first piece, so the walk could only wait for ever.
+            setFacts: function (ms, picture) {
+                holdsPicture = picture === true;
                 const value = Number(ms);
-                if (!Number.isFinite(value) || value <= 0) return;
-                probedMs = value;
-                pump();
+                if (Number.isFinite(value) && value > 0) {
+                    probedMs = value;
+                    pump();
+                } else if (transport === 'mse' && mediaDuration() <= 0) {
+                    stop('This recording does not say how long it is, so it cannot be played in pieces.');
+                }
+                checkPicture();
+            },
+            // The probe failed: a walk that still waits for its answer ends with the reason instead of loading for ever.
+            giveUp: function (text) {
+                if (transport === 'mse' && !initDone && mediaDuration() <= 0) stop(text);
             },
             start: function () {
                 const started = video.play();

@@ -286,14 +286,28 @@
     function value(key) {
         const name = canonical(key);
         if (draft.has(name)) return draft.get(name);
+        // A key on its way out already shows what takes its place: the global value in a profile, else the default.
+        if (removed.has(name)) return scope === GLOBAL_SCOPE ? defaultOf(name) : at(GLOBAL_SCOPE).value(name);
         const effective = effectiveValue(name);
         if (effective) return effective.value;
         // A snapshot without an effective reading (a runtime that reports only what is stored) still shows the
         // stored value rather than a default the file does not hold.
         const stored = storedValue(name);
         if (stored !== null) return stored;
+        return defaultOf(name);
+    }
+
+    // What a missing key means.
+    function defaultOf(name) {
         const known = entry(name);
         return known ? known.default : '';
+    }
+
+    // The value a person calls the default: what a new settings file holds.
+    function initialValue(key) {
+        const known = entry(key);
+        if (!known) return '';
+        return known.initial === null ? known.default : known.initial;
     }
 
     function origin(key) {
@@ -329,10 +343,17 @@
         return scope !== GLOBAL_SCOPE && origin(key) === 'profile';
     }
 
+    // Whether a reset would change what the row shows. The settings file spells out nearly every key, so being in the
+    // file says nothing: a global setting is compared with the default, and a profile's is the override itself.
     function canReset(key) {
         const name = canonical(key);
-        if (draft.has(name) || removed.has(name)) return true;
-        return storedValue(name) !== null;
+        if (removed.has(name)) return false;
+        if (scope !== GLOBAL_SCOPE) return draft.has(name) || storedValue(name) !== null;
+        const known = entry(name);
+        if (!known) return draft.has(name) || storedValue(name) !== null;
+        // A key the file leaves out already is at its default, whatever a new file would say.
+        if (!draft.has(name) && storedValue(name) === null) return false;
+        return !documents.sameValue(known, value(name), initialValue(name));
     }
 
     function write(key, text) {
@@ -351,6 +372,14 @@
         draft.delete(name);
         if (storedValue(name) !== null) removed.add(name);
         else removed.delete(name);
+    }
+
+    // The row's reset: the default for a global setting, the global value for a profile's. A default only a new settings
+    // file spells out is written, because taking the line away would mean something else.
+    function restore(key) {
+        const known = entry(key);
+        if (scope === GLOBAL_SCOPE && known && known.initial !== null) write(key, known.initial);
+        else unwrite(key);
     }
 
     function announceEdit() {
@@ -710,6 +739,11 @@
         canReset: canReset,
         set: function (key, text) { at(scope).set(key, text); },
         reset: function (key) { at(scope).reset(key); },
+        restore: function (key) {
+            restore(key);
+            announceEdit();
+        },
+        initialValue: initialValue,
         resetAll: function () { at(scope).resetAll(); },
         at: at,
         dirtyScopes: dirtyScopes,

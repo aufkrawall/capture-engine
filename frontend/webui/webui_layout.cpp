@@ -178,7 +178,7 @@ bool Bounded(const JsonValue& array, std::string_view path, size_t maximum, bool
 
 // One row of one card.
 bool ParseRow(const JsonValue& value, std::string_view path, LayoutRow& row, std::string& error) {
-    if (!CheckMembers(value, {"key", "tier", "widget", "label", "help", "unit", "value_labels"}, path, error))
+    if (!CheckMembers(value, {"key", "tier", "widget", "label", "help", "unit", "value_labels", "switch_key"}, path, error))
         return false;
     if (!RequiredString(value, "key", path, 128, row.key, error))
         return false;
@@ -210,6 +210,14 @@ bool ParseRow(const JsonValue& value, std::string_view path, LayoutRow& row, std
         return Fail(error, Where(path, "unit"), "must not be empty");
     if (has_unit && row.widget != LayoutWidget::kNumber)
         return Fail(error, Where(path, "unit"), "only a number row shows a unit");
+
+    bool has_switch = false;
+    if (!OptionalString(value, "switch_key", path, 128, row.switch_key, has_switch, error))
+        return false;
+    if (has_switch && row.widget != LayoutWidget::kNumber)
+        return Fail(error, Where(path, "switch_key"), "only a number row can stand for a switch");
+    if (has_switch && !IsSettingsKey(row.switch_key))
+        return Fail(error, Where(path, "switch_key"), "expected a settings key such as 'FpsLimiter.general_enabled'");
 
     const JsonValue* labels = value.Member("value_labels");
     if (labels != nullptr) {

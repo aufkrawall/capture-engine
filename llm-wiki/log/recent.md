@@ -1,5 +1,16 @@
 # llm-wiki Log
 
+### 2026-12-11 - Web UI: a 23-point round, and real 10-bit AV1 captures in the browser
+
+- Current state: `webui.md` ("The 23-point round"), `webui-library.md` (player), `webui-agent.md` (bodies, segment size),
+  `configuration.md` (`initial`), `overlay-rendering.md` (name colors), `pseudo-overlay.md` (mode 3).
+- Root causes worth keeping: the shipped agent never installed `probe_media` although body and tests existed, so the
+  player waited for a length for ever (tests now ask the installer, not the body); resolved paths were the stored text;
+  "stored" was taken for "changed" in the reset rule; a 32 MiB piece limit below one group of pictures at 160 Mbit/s; a
+  dialog's close event that arrives after the next file was opened put the old one back.
+- Force DLSS super resolution (UE5) is implemented but has never run in a game; its rows are marked experimental.
+- Pending: the installed build with a real agent, the desktop warning's mode 3 and the overlay's name colors in a game.
+
 ### 2026-12-11 - Web UI: network folders, game discovery, the Games page and injection per game
 
 - `3146dfd1`, `93a205a9` and the Games commit after them. Current state: `webui.md` ("The Games page"), `webui-agent.md`

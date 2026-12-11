@@ -120,6 +120,42 @@
     grid-template-columns: 36px minmax(0, 1fr) minmax(0, 130px) 92px;
 }
 
+/* The "not recording" warning's switches, below the games it is about. */
+
+.record-warning {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3) var(--space-5);
+    padding: var(--space-4) var(--space-2) var(--space-1);
+    border-top: 1px solid var(--border);
+}
+
+.record-warning__words {
+    display: grid;
+    flex: 1 1 320px;
+    gap: var(--space-1);
+}
+
+.record-warning__title {
+    margin: 0;
+    font-size: var(--text-body);
+    font-weight: var(--weight-semibold);
+}
+
+.record-warning__help {
+    margin: 0;
+    color: var(--text-muted);
+    font-size: var(--text-meta);
+}
+
+.record-warning__options {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-3) var(--space-5);
+}
+
 .games__heads {
     min-height: 0;
     padding-top: 0;

@@ -28,6 +28,7 @@
         return {
             node: grid,
             destroy: binding.destroy,
+            nodeFor: binding.nodeFor,
             // The card's rows stay reachable for the command palette, exactly as a card of plain rows is: the settings
             // view registers this in the same owner map it fills for its own bindings.
             focus: binding.focus
@@ -53,6 +54,7 @@
         return {
             node: node,
             destroy: binding.destroy,
+            nodeFor: binding.nodeFor,
             focus: binding.focus
         };
     }

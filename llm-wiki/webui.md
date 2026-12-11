@@ -462,10 +462,27 @@ of the file as it was (`tests/test_settings_store.cpp`, `CommitCreatesAMissingPr
 - Export secrecy (`store.flags`): a profile key written without its section (`[Profile.x] cpu_prerender_limit=`, which
   the loader applies to every section with that key name) carries the union of those entries' flags; only a key the
   schema does not know fails closed. Before 2026-12-09 every bare profile key read as secret.
-- `ce_settings_get_resolved_paths().benchmark_dir` is where reports are written (an absolute value as is, empty or
-  relative under the settings file's folder, `benchmarks` when empty - `ResolveBenchmarksDirectory` in
-  `hook/metrics/benchmark_html_report.cpp`); it used to pass the stored text on, so a default install's Benchmarks page
-  had no folder to list. The installer creates `<package>\benchmarks` (`installer/install_policy.h` kDataDirectories).
+- `ce_settings_get_resolved_paths` answers every folder as its writer uses it: `%VIDEOS%`, `%DOCUMENTS%` and environment
+  references expanded, a relative folder under the package (the settings file's folder for `benchmark_dir`,
+  `ResolveBenchmarksDirectory`), `captures` or `benchmarks` for an empty one. A live-stream target stays the text it is.
+  Until 2026-12-11 the capture folders were the stored text, so a default install's Library looked for "%VIDEOS%". The installer creates `<package>\benchmarks` (`installer/install_policy.h` kDataDirectories).
+
+### The 23-point round of 2026-12-11
+
+- **Reset**: the template spells out nearly every key, so "stored" never meant "changed". `ce_settings_describe` carries
+  `initial` where a new settings file holds another text than a missing key means (`DefaultConfigValues`), the store
+  compares with it (`canReset`, `sameValue`) and a reset writes it. A profile's reset still removes the override.
+- **One number for a switch and its value**: a layout row may name a `switch_key` (number rows only); 0 writes the switch
+  off, anything else on. The general frame rate limit uses it, and the loader reads `general_fps=0` as no limit.
+- **"Not recording" warning** (`js/record_warning.js`): its switches stand below My games, because every listed game that
+  captures video is a warning target (`ResolveDesktopOverlayProfiles`). The corner window's switch moves
+  `DesktopOverlay.mode` between 1/0 and 2/3; mode 3 is "messages only".
+- **Search** lights the row it led to (`dom.pointOut`). **Automatic encoder** names its codec where every graphics card
+  would pick the same one (`encoderRows.automaticCodec`); `ce_enumerate_encoders` reads what the drivers' hardware
+  transforms register, not only which vendor is present.
+- **Home**: the time left uses the average of the running file once there are 10 s of it, and keeps what it shows until a
+  reading is 10% away (`steadyTime`).
+- Pure rules of these pages run under node in `tools/tests/test_webui_page_rules.py`.
 
 ### Shell, Home and preview changes of 2026-12-10/11
 
@@ -621,6 +638,10 @@ recordings (`hook/metrics/benchmark_html_report.cpp`), and this page turns a fol
   bare JavaScript - so the module quotes those keys itself and reads the `nan`, `inf`, `infinity` and `-nan` tokens a run
   that never measured a statistic used to print as `null`, then calls `JSON.parse`. Nothing is evaluated: no `eval`, no
   `new Function`. A document with neither block is `{ok:false}`, which is what the row says instead of pretending.
+- **Opening** - `POST api/v1/benchmarks/open?name=` - hands the file to the desktop user's browser through the agent's
+  `open_external`, under the same name rules.
+- **One run** opens by its name, with everything its report holds: the machine, the statistics, a chart of any recorded
+  column (`METRICS`) and the sensor table (`js/benchmarks_panels.js`). Comparing is the same view with more runs.
 - **The page** keeps a report read once per selection, up to four: the first picked run is the baseline, every other
   run's KPI cell carries its change against that baseline (and a percentage of it, left out when the baseline is zero),
   and the frame time is the one row where a bigger number is worse. One canvas per picked run shares one time axis and

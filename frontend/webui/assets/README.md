@@ -38,6 +38,10 @@ and `src` here is relative.
 - `js/home.js` - the Home page: recording hero with its live strip, hooked game, setup health, recent captures.
   `ce.home.mount(host)` returns `{ destroy }`.
 - `js/thumbnails.js` - the pictures of the Library's and Home's tiles: one request at a time, visible tiles first.
+- `js/record_warning.js` - the Games page's switches for the "not recording" warning, and what they write.
+- `js/library_viewer.js` - a screenshot over the whole window, with the other ones a key away.
+- `js/benchmarks_panels.js` - the Benchmarks page's tables and its chart; `js/benchmarks.js` decides what they show.
+- `images/icon.svg` - the browser tab's icon.
 - `js/quick_launch.js` - the Games page's last card: starts a program once, without a profile.
 - `js/store.js` - the editor's state: the layout document, the schema, the snapshot, the draft of each scope, the
   deferred live preview, the diagnostics of a refusal and the apply. `ce.store`.

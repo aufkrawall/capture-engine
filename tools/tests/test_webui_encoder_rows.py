@@ -43,7 +43,9 @@ process.stdout.write(JSON.stringify({
     laptop: shown('auto', laptop),
     windowsOnly: shown('auto', windowsOnly),
     unknown: shown('auto', []),
-    broken: shown('auto', null)
+    broken: shown('auto', null),
+    codecs: [nvidia, laptop, windowsOnly, [], null,
+             [{ id: 'av1_nvenc', available: true }, { id: 'hevc_qsv', available: true }]].map(rules.automaticCodec)
 }));
 """
 
@@ -66,6 +68,8 @@ class EncoderRowsTest(unittest.TestCase):
         self.assertEqual(shown["windowsOnly"], ["MediaFoundation", "Video"])
         self.assertEqual(shown["unknown"], everything, "an unknown machine hides nothing")
         self.assertEqual(shown["broken"], everything)
+        self.assertEqual(shown["codecs"], ["AV1", "", "H.264", "", "", ""],
+                         "automatic names its codec only where every graphics card would pick the same one")
 
 
 if __name__ == "__main__":

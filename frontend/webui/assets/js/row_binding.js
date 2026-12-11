@@ -71,6 +71,32 @@
         };
     }
 
+    // A number that also stands for an on/off key (the layout's switch_key) reads 0 while that key is off, so one field
+    // says both. Everything about the row is then about both keys.
+    function switchedStateOf(row) {
+        const state = stateOf(row);
+        const gate = stateOf(Object.assign(fallbackRow(row.switch_key), { widget: 'toggle' }));
+        const off = !isTrue(gate.value);
+        if (off) {
+            state.value = '0';
+            state.diagnostics = ce.store.diagnosticsFor(row.key).slice();
+        }
+        state.inherited = state.inherited && gate.inherited;
+        if (gate.inheritedFrom === 'global') state.inheritedFrom = 'global';
+        state.overridden = state.overridden || gate.overridden;
+        state.dirty = state.dirty || gate.dirty;
+        // While it is off, the number behind it changes nothing, so only a profile's own copy of it is worth a reset.
+        state.canReset = gate.canReset || (state.canReset && (!off || ce.store.scope() !== 'global'));
+        state.diagnostics = state.diagnostics.concat(gate.diagnostics);
+        return state;
+    }
+
+    function writeSwitched(row, text) {
+        const off = String(text).trim() !== '' && Number(text) === 0;
+        ce.store.set(row.switch_key, off ? 'false' : 'true');
+        if (!off) ce.store.set(row.key, text);
+    }
+
     function fallbackRow(key) {
         return { key: key, widget: 'text', label: key, help: '', unit: '', value_labels: {}, expert: false };
     }
@@ -84,10 +110,12 @@
             const control = ce.rows.create(row, {
                 entry: ce.store.entry(row.key),
                 onChange: function (text) {
-                    ce.store.set(row.key, text);
+                    if (row.switch_key) writeSwitched(row, text);
+                    else ce.store.set(row.key, text);
                 },
                 onReset: function () {
-                    ce.store.reset(row.key);
+                    ce.store.restore(row.key);
+                    if (row.switch_key) ce.store.restore(row.switch_key);
                 }
             });
             controls.set(row.key, control);
@@ -97,7 +125,8 @@
 
         function update() {
             controls.forEach(function (control, key) {
-                control.update(stateOf(definitions.get(key) || fallbackRow(key)));
+                const row = definitions.get(key) || fallbackRow(key);
+                control.update(row.switch_key ? switchedStateOf(row) : stateOf(row));
                 control.node.hidden = !applies(key);
             });
         }
@@ -125,6 +154,7 @@
                 if (section) section.open = true;
                 control.node.scrollIntoView({ block: 'center' });
                 control.focus();
+                ce.dom.pointOut(control.node);
             },
             update: update,
             destroy: function () {

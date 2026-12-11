@@ -6,8 +6,8 @@
 //
 // Every value is the settings editor's own reading (ce.store.value, so an unsaved draft already shows) worded through
 // the layout's `value_labels`, the same words the settings rows show. The free space is the status payload's
-// `output.freeBytes`; the time it lasts uses the measured bitrate while a recording runs and the configured one
-// otherwise, and a bitrate this page cannot read (a quality-driven mode, an unknown unit) gives no estimate rather than
+// `output.freeBytes`; the time it lasts uses the average bitrate of the running recording once there is enough of it and
+// the configured one otherwise, and a bitrate this page cannot read (a quality-driven mode, an unknown unit) gives no estimate rather than
 // a guessed one.
 
 (function (ce) {
@@ -16,6 +16,7 @@
     const dom = ce.dom;
     const fmt = ce.format;
 
+    const TRUE_WORDS = ['true', '1', 'yes', 'on'];
     const UNIT_KBPS = Object.freeze({ k: 1, m: 1000, g: 1000000 });
 
     function setting(key) {
@@ -46,21 +47,17 @@
         return match[1] + ' ' + match[2].toUpperCase().replace('K', 'k') + 'bps';
     }
 
-    function timeLeft(freeBytes, kbps) {
-        if (!Number.isFinite(freeBytes) || freeBytes <= 0) return fmt.DASH;
-        if (!Number.isFinite(kbps) || kbps <= 0) return fmt.DASH;
-        const seconds = Math.floor((freeBytes * 8) / (kbps * 1000));
+    // An estimate in the one unit a person plans with: minutes, then hours, then days.
+    function timeLeft(seconds) {
         if (!Number.isFinite(seconds) || seconds < 0) return fmt.DASH;
-        if (seconds < 60) return '< 1 min';
-        const totalMinutes = Math.floor(seconds / 60);
-        if (totalMinutes < 60) return totalMinutes + ' min';
-        const totalHours = Math.floor(totalMinutes / 60);
-        const minutes = totalMinutes % 60;
-        if (totalHours < 24) return minutes > 0 ? totalHours + 'h ' + minutes + 'm' : totalHours + 'h';
-        const days = Math.floor(totalHours / 24);
-        const hours = totalHours % 24;
-        if (days > 99) return '> 99d';
-        return hours > 0 ? days + 'd ' + hours + 'h' : days + 'd';
+        const count = function (value, word) { return value + ' ' + word + (value === 1 ? '' : 's'); };
+        if (seconds < 60) return 'less than a minute';
+        const minutes = Math.round(seconds / 60);
+        if (minutes < 120) return count(minutes, 'minute');
+        const hours = Math.round(minutes / 60);
+        if (hours < 48) return count(hours, 'hour');
+        const days = Math.round(hours / 24);
+        return days > 99 ? 'more than 99 days' : count(days, 'day');
     }
 
     function seconds(text) {
@@ -102,14 +99,57 @@
     function build() {
         const lines = {
             video: item('film', '#recording/capture'),
+            audio: item('audio', '#audio/sources'),
             output: item('hdd', '#recording/capture'),
             replay: item('replay', '#recording/replay'),
             keys: item('keyboard', '#settings/hotkeys')
         };
         const root = dom.el('div', { class: 'recipe', attrs: { 'aria-label': 'What a recording will be' } }, [
-            lines.video.root, lines.output.root, lines.replay.root, lines.keys.root
+            lines.video.root, lines.audio.root, lines.output.root, lines.replay.root, lines.keys.root
         ]);
-        return { root: root, lines: lines };
+        // `room` is the estimate on screen, kept between two readings (steadyTime).
+        return { root: root, lines: lines, room: { seconds: null, basis: '' } };
+    }
+
+    // How long the space lasts, in seconds, or null when a reading is missing.
+    function secondsLeft(freeBytes, kbps) {
+        if (!Number.isFinite(freeBytes) || freeBytes <= 0 || !Number.isFinite(kbps) || kbps <= 0) return null;
+        return Math.floor((freeBytes * 8) / (kbps * 1000));
+    }
+
+    // The bitrate the estimate uses. A video's bitrate follows the picture, so the rate of the last second makes the
+    // estimate jump; the average of the file so far settles, and until there is enough of it the configured one counts.
+    const ENOUGH_MS = 10000;
+    function expectedKbps(recording, configured) {
+        const average = recording.mode !== 'replay_buffer' && recording.elapsedMs >= ENOUGH_MS && recording.bytes > 0
+            ? (recording.bytes * 8) / recording.elapsedMs : 0;
+        return average > 0 ? { kbps: average, basis: 'measured' } : { kbps: configured, basis: 'configured' };
+    }
+
+    // Keeps the shown estimate until a new one is far enough from it to be news: it is an "about", and one that changes
+    // with every reading cannot be read.
+    const NEWS = 0.1;
+    function steadyTime(room, next, basis) {
+        if (next === null || room.seconds === null || room.basis !== basis ||
+            Math.abs(next - room.seconds) > room.seconds * NEWS) {
+            room.seconds = next;
+            room.basis = basis;
+        }
+        return room.seconds;
+    }
+
+    // "AAC 320 kbps · system audio + microphone".
+    function audioText() {
+        const codec = setting('Audio.codec');
+        const lossy = codec === 'aac' || codec === 'opus';
+        const rate = setting('Audio.bitrate');
+        const sources = [['SystemAudio.enabled', 'system audio'], ['Microphone.enabled', 'microphone']].filter(function (one) {
+            return TRUE_WORDS.indexOf(setting(one[0]).toLowerCase()) >= 0;
+        }).map(function (one) { return one[1]; });
+        return join([
+            worded('Audio.codec', codec) + (lossy && rate !== '' ? ' ' + rate + ' kbps' : ''),
+            sources.join(' + ')
+        ]);
     }
 
     function render(summary, status) {
@@ -117,8 +157,10 @@
         const depth = setting('Video.bit_depth');
         const fps = setting('Video.fps');
         const bitrate = setting('Video.bitrate');
+        const encoder = setting('Video.encoder');
+        const named = worded('Video.encoder', encoder);
         lines.video.set('Video', join([
-            worded('Video.encoder', setting('Video.encoder')),
+            ce.devices && typeof ce.devices.encoderLabel === 'function' ? ce.devices.encoderLabel(encoder, named) : named,
             fps !== '' ? fps + ' fps' : '',
             bitrate !== '' && bitrate !== '0' ? bitrateText(bitrate) : '',
             depth !== '' && depth !== 'auto' ? worded('Video.bit_depth', depth) : '',
@@ -127,13 +169,15 @@
 
         const recording = status && status.recording ? status.recording : {};
         const output = status && status.output ? status.output : {};
-        const measured = Number.isFinite(recording.bitrateKbps) && recording.bitrateKbps > 0
-            ? recording.bitrateKbps : null;
-        const left = timeLeft(output.freeBytes, measured !== null ? measured : bitrateKbps(bitrate));
+        const expected = expectedKbps(recording, bitrateKbps(bitrate));
+        const time = steadyTime(summary.room, secondsLeft(output.freeBytes, expected.kbps), expected.basis);
+        const left = time === null ? fmt.DASH : timeLeft(time);
+        // Settings that could not be read leave a word rather than a dash, as the folder's line does.
+        lines.audio.set('Audio', audioText() || 'Default sources');
         const folder = setting('Output.output_dir');
         const room = join([
             fmt.bytes(output.freeBytes) !== fmt.DASH ? fmt.bytes(output.freeBytes) + ' free' : '',
-            left !== fmt.DASH ? 'about ' + left + ' of video' : ''
+            left !== fmt.DASH ? (/^[0-9]/.test(left) ? 'about ' : '') + left + ' of video' : ''
         ]);
         // Free space nobody measured leaves the folder itself as the line's value instead of a dash.
         if (room !== '') lines.output.set(folder !== '' ? 'Saving to ' + folder : 'Recordings folder', room);
@@ -161,6 +205,8 @@
     ce.homeSummary = {
         build: build,
         render: render,
-        timeLeft: timeLeft
+        timeLeft: timeLeft,
+        expectedKbps: expectedKbps,
+        steadyTime: steadyTime
     };
 }(window.ce = window.ce || {}));

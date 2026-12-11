@@ -60,7 +60,7 @@
             bindings: [],
             owners: new Map(),
             tabButtons: new Map(),
-            // Every card of plain rows, so `refresh` can hide one that has nothing left to show.
+            // Every card that shows its rows as rows, so `refresh` can hide one that has nothing left to show.
             plainCards: [],
             // Every card on screen with the layout card it was built from: what a game without injection grays out.
             shownCards: [],
@@ -176,6 +176,12 @@
                     tab.cards.forEach(function (card) {
                         card.rows.forEach(function (row) {
                             labels[row.key] = { label: row.label, valueLabels: row.value_labels, widget: row.widget };
+                            const gate = row.switch_key ? ce.store.rowFor(row.switch_key) : null;
+                            if (gate) {
+                                labels[gate.key] = {
+                                    label: gate.label, valueLabels: gate.value_labels, widget: gate.widget
+                                };
+                            }
                         });
                     });
                 });
@@ -397,6 +403,12 @@
                         state.owners.set(row.key, built);
                     });
                 }
+                // Its advanced rows tuck away like those of a plain card, and the card with them once none is left.
+                if (built.nodeFor) {
+                    state.plainCards.push({ article: article, nodes: card.rows.map(function (row) {
+                        return built.nodeFor(row.key);
+                    }) });
+                }
                 article.appendChild(dom.el('div', { class: 'card__body' }, [built.node]));
                 return article;
             }
@@ -556,6 +568,7 @@
                     : '"' + ce.store.labelFor(key) + '" needs injection, which is off for this game.');
                 state.game.node.scrollIntoView({ block: 'start' });
                 state.game.focus();
+                dom.pointOut(state.game.node);
                 return;
             }
             if (gate !== '' && state.owners.has(gate)) {

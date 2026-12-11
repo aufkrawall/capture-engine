@@ -24,6 +24,7 @@ using namespace benchmarks_api;
 
 constexpr std::string_view kListRoute = kListPath.substr(1);
 constexpr std::string_view kReportRoute = kReportPath.substr(1);
+constexpr std::string_view kOpenRoute = kOpenPath.substr(1);
 
 const std::string* FindParameter(const std::vector<std::pair<std::string, std::string>>& pairs, std::string_view name) {
     for (const auto& pair : pairs) {
@@ -241,10 +242,17 @@ WebUiBenchmarksRoutes::WebUiBenchmarksRoutes(RuntimeFacade& runtime) : runtime_(
 bool WebUiBenchmarksRoutes::Handle(const HttpRequest& request, std::string_view path, HttpResponse& out) {
     if (!path.empty() && path.front() == '/')
         path.remove_prefix(1);
+    if (path == kOpenRoute) {
+        if (request.method == "POST")
+            HandleOpen(request, out);
+        else
+            WriteFailure(out, 405, "method_not_allowed", "This address only accepts POST.");
+        return true;
+    }
     const bool listing = path == kListRoute;
     if (!listing && path != kReportRoute)
         return false;
-    // Both addresses answer GET only. HEAD is served like GET and the serializer drops the body, so a page can ask what
+    // The two reads answer GET only. HEAD is served like GET and the serializer drops the body, so a page can ask what
     // a report would cost without reading it.
     if (request.method != "GET" && request.method != "HEAD") {
         WriteFailure(out, 405, "method_not_allowed", "This address only answers GET.");
@@ -361,12 +369,13 @@ void WebUiBenchmarksRoutes::HandleList(HttpResponse& out) {
     out.status = 200;
 }
 
-void WebUiBenchmarksRoutes::HandleReport(const HttpRequest& request, HttpResponse& out) {
+bool WebUiBenchmarksRoutes::ReadReportName(const HttpRequest& request, std::string& report, std::string& path,
+                                           HttpResponse& out) {
     const std::vector<std::pair<std::string, std::string>> pairs = ParseQuery(request.query);
     const std::string* name = FindParameter(pairs, kNameParameter);
     if (name == nullptr || name->empty() || name->size() > kMaxNameBytes) {
         WriteFailure(out, 400, kInvalidPathCode, "The request did not name a report this address can read.");
-        return;
+        return false;
     }
     if (!IsPlainReportName(*name)) {
         // A separator, a "." or ".." or an ending Windows rewrites is a name this address will not join to a folder;
@@ -377,14 +386,50 @@ void WebUiBenchmarksRoutes::HandleReport(const HttpRequest& request, HttpRespons
         else
             WriteFailure(out, 415, kUnsupportedTypeCode,
                          "This address serves the .html files of your benchmarks folder.");
-        return;
+        return false;
     }
     SettingsPaths paths;
     if (!runtime_.ResolveSettingsPaths(paths) || paths.benchmark_dir.empty()) {
         WriteFailure(out, 503, kBenchmarksUnavailableCode,
                      "Capture Engine does not know where your benchmark reports are.");
+        return false;
+    }
+    report = *name;
+    path = JoinFolder(paths.benchmark_dir, *name);
+    return true;
+}
+
+void WebUiBenchmarksRoutes::HandleOpen(const HttpRequest& request, HttpResponse& out) {
+    std::string name;
+    std::string path;
+    if (!ReadReportName(request, name, path, out))
+        return;
+    agent::AgentLink* link = runtime_.Agent();
+    if (link == nullptr) {
+        WriteNoAgent(out, std::string());
         return;
     }
+    agent::AgentFrame open = agent::MakeAgentRequest(agent::AgentOp::OpenExternal, NextRequestId());
+    open.strings.push_back(path);
+    const FailureAnswers answers = {
+        409, "open_refused",        "That report could not be opened in your browser.",
+        502, kReportReadFailedCode, "The desktop-user agent could not open that report.", true};
+    if (!Answered(link->Call(open), answers, out))
+        return;
+    JsonWriter writer(160);
+    writer.BeginObject();
+    writer.Key("name");
+    writer.String(name);
+    writer.EndObject();
+    WriteJson(out, writer);
+    out.status = 200;
+}
+
+void WebUiBenchmarksRoutes::HandleReport(const HttpRequest& request, HttpResponse& out) {
+    std::string name;
+    std::string path;
+    if (!ReadReportName(request, name, path, out))
+        return;
     agent::AgentLink* link = runtime_.Agent();
     if (link == nullptr) {
         WriteNoAgent(out, std::string());
@@ -392,7 +437,7 @@ void WebUiBenchmarksRoutes::HandleReport(const HttpRequest& request, HttpRespons
     }
     agent::AgentFrame open_request = agent::MakeAgentRequest(agent::AgentOp::OpenForRead, NextRequestId());
     open_request.fields.push_back(0);
-    open_request.strings.push_back(JoinFolder(paths.benchmark_dir, *name));
+    open_request.strings.push_back(path);
     const agent::AgentFrame open_reply = link->Call(open_request);
     // The route's own sentence for a refusal: a report's name is a desktop file name, and a refusal's facts about it
     // stay in the agent's own log.

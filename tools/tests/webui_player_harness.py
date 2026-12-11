@@ -196,6 +196,11 @@ async function runWalk(fetchHandler, options) {
             this.listeners[name] = (this.listeners[name] || []).filter(function (f) { return f !== fn; });
         }
         appendBuffer(bytes) {
+            if (bytes && bytes._span && settings.room && !settings.room(video, activeBuffer)) {
+                const full = new Error('full');
+                full.name = 'QuotaExceededError';
+                throw full;
+            }
             if (bytes && bytes._span) {
                 const span = bytes._span;
                 const last = this.spans.length > 0 ? this.spans[this.spans.length - 1] : null;
@@ -205,7 +210,8 @@ async function runWalk(fetchHandler, options) {
             const fns = (this.listeners.updateend || []).slice();
             Promise.resolve().then(function () { fns.forEach(function (fn) { fn(); }); });
         }
-        remove() {
+        remove(from, to) {
+            this.spans = this.spans.map(function (span) { return [span[0] < to ? Math.max(span[0], to) : span[0], span[1]]; });
             const fns = (this.listeners.updateend || []).slice();
             Promise.resolve().then(function () { fns.forEach(function (fn) { fn(); }); });
         }
@@ -245,8 +251,9 @@ async function runWalk(fetchHandler, options) {
         container: 'matroska',
         name: 'clip.mkv',
         durationMs: settings.durationMs || 120000,
+        sizeBytes: settings.sizeBytes,
         segmentUrl: function (start, end, index) { return JSON.stringify({ start: start, end: end, index: index }); },
-        onState: function (text) { states.push(text); }
+        onFailed: function (text) { states.push(text); }
     });
     async function settle() {
         for (let turn = 0; turn < 30; turn += 1) await Promise.resolve();
@@ -305,6 +312,44 @@ async function runAsyncChecks() {
     equal(refusedMedia.length, 1, 'segment_refused is never retried with smaller pieces');
     equal(refused.states, ['tracks are too far apart'], 'the agent refusal sentence is surfaced');
     refused.instance.destroy();
+
+    // A heavy recording: the pieces are cut by what they weigh, from the file's average before the first one is in. The
+    // browser has room for 12 s here; the piece it has no room for is kept, and the walk goes on as the playhead moves -
+    // without a failure and without asking for that piece twice.
+    const heavy = await runWalk(function (req) {
+        return req.index === 0 ? okInit() : okPiece(req.start, req.end);
+    }, {
+        durationMs: 60000,
+        sizeBytes: 60 * 10 * 1024 * 1024,
+        room: function (video, buffer) {
+            const span = buffer.spans[0];
+            // What a browser does on its own: what already played gives way.
+            if (span !== undefined && span[1] - span[0] >= 12) span[0] = Math.max(span[0], video.currentTime);
+            return span === undefined || span[1] - span[0] < 12;
+        }
+    });
+    const media = function () { return heavy.calls.filter(function (c) { return c.index === 1; }); };
+    equal(media()[0], { start: 0, end: 4000, index: 1 }, '40 MB of a 10 MB/s recording');
+    equal(heavy.states, [], 'a full buffer is no failure');
+    const asked = media().length;
+    heavy.video.emit('timeupdate');
+    await heavy.settle();
+    equal(media().length, asked, 'the piece without room is kept rather than fetched again');
+    heavy.video.currentTime = 9;
+    heavy.video.emit('timeupdate');
+    await heavy.settle();
+    ok(media().length > asked, 'the walk goes on once the playhead moved');
+    equal(new Set(media().map(function (c) { return c.start; })).size, media().length, 'no piece is asked for twice');
+    heavy.instance.destroy();
+
+    // A browser that never has room for even the smallest piece says what is wrong.
+    const hopeless = await runWalk(function (req) {
+        return req.index === 0 ? okInit() : okPiece(req.start, req.end);
+    }, { durationMs: 60000, room: function () { return false; } });
+    await hopeless.settle();
+    await hopeless.settle();
+    equal(hopeless.states, ['This recording\'s bitrate is too high for this browser.'], 'the bitrate is named');
+    hopeless.instance.destroy();
 
     // 3. 502 segment_failed stops immediately on the first try without halving.
     const failed = await runWalk(function (req) {
