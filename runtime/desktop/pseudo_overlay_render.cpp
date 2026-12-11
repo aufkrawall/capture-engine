@@ -46,7 +46,7 @@ void PseudoOverlay::OnTimerTick() {
         UpdateOverlay();
     }
 
-    if (config_.mode == 1 || config_.mode == 2) {
+    if (ce::pseudo_overlay::ModeWarnsWhenNotRecording(config_.mode)) {
         bool warnTargetFocused = IsForegroundTarget();
         const bool isRecording = ce::recording_indicator::IsRecording(recordingIndicatorState_);
         const bool isStarting = ce::recording_indicator::IsStarting(recordingIndicatorState_);
@@ -168,7 +168,7 @@ void PseudoOverlay::OnTimerTick() {
         lastCaptureHealthFlags_ = captureHealthFlags;
     }
 
-    if (config_.mode == 0) {
+    if (config_.mode == ce::pseudo_overlay::kModeIndicator) {
         static ULONGLONG lastMode0Check = 0;
         if (now - lastMode0Check >= 500) {
             lastMode0Check = now;
@@ -420,8 +420,8 @@ void PseudoOverlay::UpdateOverlay() {
     // The amber pending circle is part of the startup status the capture-dark request
     // takes off screen; the live red indicator is unaffected because media releases the
     // request in the same publication that turns the state live.
-    if (ce::recording_indicator::IsVisible(recordingState) && config_.mode != 2 &&
-        !(statusDarkForCapture_ && isStarting))  // MODE_WARN_ONLY
+    if (ce::recording_indicator::IsVisible(recordingState) &&
+        ce::pseudo_overlay::ModeShowsIndicator(config_.mode) && !(statusDarkForCapture_ && isStarting))
         showInd = true;
 
     BYTE indAlpha = 0;

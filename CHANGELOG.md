@@ -85,6 +85,7 @@ Changes since [v0.1.7162](https://github.com/aufkrawall/capture-engine/releases/
 
 ### Improved
 
+- **Settings file: 0 turns the general frame rate limit off, and the desktop indicator can stay without its warning:** `[FpsLimiter] general_fps=0` means no limit, and `[DesktopOverlay] mode=3` shows neither the recording dot nor the "not recording" warning, only messages such as a saved clip.
 - **Skip hardware sensor polling during non-injected screen-grab recordings:** Capture Engine's hardware sensor sources (NVML/PDH and the optional LibreHardwareMonitor bridge) now start only for injected overlay targets and stay idle during WGC/DXGI screen-grab recordings.
 - **Read-only Vulkan layer staging for installed copies:** the installer now pre-stages the versioned Vulkan gate and layer folder inside the installation directory (`vulkan_layers\b<build>`), and unelevated installed runs register directly from that read-only folder instead of copying DLLs into user-writable `%LOCALAPPDATA%` (portable runs keep the `%LOCALAPPDATA%` fallback). Uninstall and installation relocations clean up the install-folder `vulkan_layers\b<build>` directories safely without traversing links, remove CE's `ImplicitLayers` entries across `HKCU`, `HKLM`, and the signed-in user's hive under cross-account UAC elevation, and clear `VulkanLayerTargets`.
 - **Vulkan implicit layer registered only when injectable targets exist:** Capture Engine no longer registers its Vulkan implicit layer on default or screen-grab-only setups with no injectable profiles, and automatically removes its owned `ImplicitLayers` entries if the last injectable target is removed while keeping resident late-injection behavior whenever at least one injectable target is configured (or when launching directly via `--launch`).
@@ -198,6 +199,7 @@ Changes since [v0.1.7161](https://github.com/aufkrawall/capture-engine/releases/
 
 ### Changed
 
+- **Overlay: more see-through by default:** the background's opacity is 0.60 instead of 0.72 in a new settings file. An existing file keeps its own value.
 - **FFmpeg 9.1 stable:** updated the bundled custom FFmpeg from the pre-release `release/9.1` snapshot to the upstream `n9.1` release tag (commit `74e4393595cf2b5857f0da925c4e0dd74ea306e5`). The stable branch retains native AAC NMR coding and the project's seven local patches, so encoder quality, CFR timing, and audio/video synchronization behavior remain on the validated 9.1 codec path.
 
 - **Cleaner default `[AMF]` config template:** `captureengine/config.ini.template` now keeps the core AMF controls (`usage`, `preset`, `qp`, `lookahead`, `spatial_aq`, `temporal_aq`, `aq_strength`) active with accurate compatibility notes, and comments out advanced or streaming-only knobs (`async_depth`, `preanalysis`, `preencode`, `high_motion_quality_boost`, `b_ref_mode`, `enforce_hrd`, `filler_data`) whose defaults are already managed automatically. Existing `config.ini` files continue to parse all keys unchanged.

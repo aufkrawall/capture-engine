@@ -240,7 +240,7 @@ private:
             const uint32_t candidate = pixels_[static_cast<size_t>(scanRow) * width_ + p];
             const int r = static_cast<int>(candidate & 255);
             const int b = static_cast<int>((candidate >> 16) & 255);
-            if (b <= (sceneB * 48) / 100 && r <= 15) {
+            if (b <= (sceneB * 55) / 100 && r <= 21) {
                 panelOrigin = p;
                 break;
             }
@@ -251,9 +251,9 @@ private:
         const UINT sampleInset = panelOrigin + 4u;
         obs.bgPixel = pixels_[static_cast<size_t>(scanRow) * width_ + sampleInset];
         const int bgB = static_cast<int>((obs.bgPixel >> 16) & 255);
-        // Single blend of bgAlpha=0.72 over B~77 produces B~22; double blend produces B~6; unblended ~77.
+        // Single blend of bgAlpha=0.60 over B~77 produces B~31; double blend produces B~12; unblended ~77.
         obs.hasPanel = 1;
-        obs.bgDoubleBlended = (bgB * 100 < sceneB * 17) ? 1 : 0;
+        obs.bgDoubleBlended = (bgB * 100 < sceneB * 27) ? 1 : 0;
 
         UINT panelRight = sampleInset;
         while (panelRight < (std::min)(width_, 700u)) {
@@ -315,8 +315,8 @@ private:
                 const int r = static_cast<int>(p & 255);
                 const int g = static_cast<int>((p >> 8) & 255);
                 const int b = static_cast<int>((p >> 16) & 255);
-                // Panel background with bgAlpha=0.72 stays <= 75; glyphs are brighter.
-                if ((std::max)({r, g, b}) > 105)
+                // Panel background with bgAlpha=0.60 stays <= 102; glyphs are brighter.
+                if ((std::max)({r, g, b}) > 125)
                     th = FnvMix(th, (static_cast<uint64_t>(x - left) << 16) | (y - textTop));
             }
         }

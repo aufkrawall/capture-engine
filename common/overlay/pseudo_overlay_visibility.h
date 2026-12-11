@@ -6,6 +6,23 @@
 
 namespace ce::pseudo_overlay {
 
+// What [DesktopOverlay] mode asks for: the recording dot, the "NOT RECORDING" warning, both, or neither of them - mode 3
+// keeps the startup text and every message (a saved clip, an overloaded encoder) without the reminder.
+enum Mode : int {
+    kModeIndicator = 0,
+    kModeWarningAndIndicator = 1,
+    kModeWarningOnly = 2,
+    kModeMessagesOnly = 3,
+};
+
+inline constexpr bool ModeShowsIndicator(int mode) {
+    return mode == kModeIndicator || mode == kModeWarningAndIndicator;
+}
+
+inline constexpr bool ModeWarnsWhenNotRecording(int mode) {
+    return mode == kModeWarningAndIndicator || mode == kModeWarningOnly;
+}
+
 enum class RecordingNotificationKind : uint8_t {
     None = 0,
     Finalizing,
@@ -41,7 +58,7 @@ enum class RecordingNotificationKind : uint8_t {
 // recording-health warning and screenshot feedback; finalization feedback is idle-only,
 // while pending startup text is shown before that established-recording contract begins.
 struct OverlayVisibilityInputs {
-    int mode = 0;  // 0=indicator, 1=warn+indicator, 2=warn-only
+    int mode = kModeIndicator;
     ce::recording_indicator::State recordingState = ce::recording_indicator::State::Idle;
     bool warnVisible = false;  // NOT-RECORDING blink phase currently "on"
     bool showEncoderOverloadWarn = true;
@@ -163,7 +180,7 @@ inline OverlayTextKind SelectPseudoOverlayText(const OverlayVisibilityInputs& in
         if (in.statusDarkForCapture) {
             return OverlayTextKind::None;
         }
-        return in.mode != 0 ? OverlayTextKind::Starting : OverlayTextKind::None;
+        return in.mode != kModeIndicator ? OverlayTextKind::Starting : OverlayTextKind::None;
     }
     if (in.screenshotNotifyUntilMs != 0 && in.nowMs < in.screenshotNotifyUntilMs) {
         return OverlayTextKind::Screenshot;
@@ -224,7 +241,8 @@ inline OverlayTextKind SelectPseudoOverlayText(const OverlayVisibilityInputs& in
 
 inline bool ShouldPseudoOverlayBeVisible(const OverlayVisibilityInputs& in) {
     const bool showIndicator =
-        ce::recording_indicator::IsVisible(in.recordingState) && in.mode != 2 && !IsStartupStatusDarkForCapture(in);
+        ce::recording_indicator::IsVisible(in.recordingState) && ModeShowsIndicator(in.mode) &&
+        !IsStartupStatusDarkForCapture(in);
     return showIndicator || SelectPseudoOverlayText(in) != OverlayTextKind::None || in.ghostActive;
 }
 

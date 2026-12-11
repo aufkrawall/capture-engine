@@ -403,8 +403,8 @@ warning; `mode=0` shows only the recording indicator and `mode=1` both.
 
 The FPS limiter needs injection and has two parts:
 
-- **General limiter:** `[FpsLimiter] general_enabled=true` caps an injected game at `general_fps`, whether or not it
-  is being recorded.
+- **General limiter:** `[FpsLimiter] general_enabled=true` caps an injected game at `general_fps` (0 = no limit),
+  whether or not it is being recorded.
 - **Capture sync:** `capture_sync_enabled=true` limits the game to `capture_sync_multiplier` times the recording frame
   rate while recording, so every recorded frame lines up with the video's frame grid.
 

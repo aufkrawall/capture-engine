@@ -548,11 +548,12 @@ text_update_interval=500
 
 ; Colors use six RGB hex digits. A leading # is optional. bg_alpha uses 0 for a
 ; transparent background and 1 for an opaque one.
-; cpu_color, gpu_color, ram_color and vram_color are the names' colors. The load
-; colors are for processor and graphics card load below 50%, from 50% and from
-; 85%. auto keeps these in the text's colors, with amber for a high load.
+; cpu_color, gpu_color, ram_color and vram_color are the names' colors; auto
+; gives each its own. The load colors are for processor and graphics card load
+; below 50%, from 50% and from 85%; auto is the text's color, and amber for a
+; high load.
 bg_color=000000
-bg_alpha=0.72
+bg_alpha=0.60
 fps_color=B8FA05
 cpu_color=auto
 gpu_color=auto
@@ -616,6 +617,8 @@ gpu_voltage=auto
 ; mode 0 shows a recording indicator.
 ; mode 1 also shows a NOT RECORDING warning.
 ; mode 2 shows only the warning.
+; mode 3 shows neither, only messages such as a saved clip.
+; The warning is about every game whose [Profile.*] section captures video.
 enabled=true
 ; Indicator size is 10-200 pixels. pad is its distance from the screen edges,
 ; from 0 to 100 pixels.
@@ -675,7 +678,7 @@ capture_sync_limiter_mode=auto
 ; The general limiter applies whenever CaptureEngine is injected, including while
 ; no recording is running.
 general_enabled=false
-; General limit from 1 to 1000 fps.
+; General limit from 1 to 1000 fps. 0 means no limit, like general_enabled=false.
 general_fps=60
 ; Accepts the same modes as capture_sync_limiter_mode.
 general_limiter_mode=auto

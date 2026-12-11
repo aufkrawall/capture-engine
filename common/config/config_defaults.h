@@ -138,7 +138,7 @@ inline constexpr const char* kFpsLimiterCaptureSyncMultiplierMax = "8";
 inline constexpr const char* kFpsLimiterCaptureSyncLimiterMode = "auto";
 inline constexpr const char* kFpsLimiterGeneralEnabled = "false";
 inline constexpr const char* kFpsLimiterGeneralFps = "120";
-inline constexpr const char* kFpsLimiterGeneralFpsMin = "1";
+inline constexpr const char* kFpsLimiterGeneralFpsMin = "0";
 inline constexpr const char* kFpsLimiterGeneralFpsMax = "1000";
 inline constexpr const char* kFpsLimiterGeneralLimiterMode = "auto";
 
@@ -330,12 +330,12 @@ inline constexpr const char* kOverlayTextOutlineThicknessMax = "32";
 inline constexpr const char* kOverlayTextUpdateInterval = "500";
 inline constexpr const char* kOverlayTextUpdateIntervalMin = "0";
 inline constexpr const char* kOverlayTextUpdateIntervalMax = "60000";
-inline constexpr const char* kOverlayBgAlpha = "0.72";
+inline constexpr const char* kOverlayBgAlpha = "0.60";
 inline constexpr const char* kOverlayBgAlphaMin = "0";
 inline constexpr const char* kOverlayBgAlphaMax = "1";
 inline constexpr const char* kOverlayHdrPaperWhite = "auto";
 // The palette the loader applies when a colour key is absent, as the six RGB digits the key expects.
-// auto keeps the overlay's own scheme: names in the text colour or the labels' grey, amber from 85% load.
+// auto keeps the overlay's own scheme: one hue per hardware name, values in the text colour, amber from 85% load.
 inline constexpr const char* kOverlayBgColor = "000000";
 inline constexpr const char* kOverlayFpsColor = "B8FA05";
 inline constexpr const char* kOverlayCpuColor = "auto";
@@ -371,7 +371,7 @@ inline constexpr const char* kDesktopOverlayPosMin = "0";
 inline constexpr const char* kDesktopOverlayPosMax = "3";
 inline constexpr const char* kDesktopOverlayMode = "0";
 inline constexpr const char* kDesktopOverlayModeMin = "0";
-inline constexpr const char* kDesktopOverlayModeMax = "2";
+inline constexpr const char* kDesktopOverlayModeMax = "3";
 inline constexpr const char* kDesktopOverlayAlwaysRender = "false";
 inline constexpr const char* kDesktopOverlayAlwaysRenderOnlyWhenGame = "false";
 inline constexpr const char* kDesktopOverlayShowEncoderOverloadWarnings = "true";

@@ -60,7 +60,7 @@ TEST_F(ConfigTest, LoadDefaultsWhenFileMissing) {
     EXPECT_TRUE(config.overlay.screenshotIncludeOverlay);
     EXPECT_EQ(config.overlay.frameTimeSource, FrameTimeSource::DisplayChange);
     EXPECT_TRUE(config.overlay.showSystemLatency);
-    EXPECT_FLOAT_EQ(config.overlay.bgAlpha, 0.72f);
+    EXPECT_FLOAT_EQ(config.overlay.bgAlpha, 0.60f);
     EXPECT_EQ(config.overlay.fpsColor, 0xFF05FAB8u);
     EXPECT_EQ(config.overlay.frametimeColor, 0xFF05FAB8u);
     EXPECT_EQ(config.overlay.layout, OverlayLayout::Hero);
@@ -103,7 +103,7 @@ TEST_F(ConfigTest, LoadDefaultsWhenFileMissing) {
     EXPECT_NE(generatedText.find("layout=hero"), std::string::npos);
     EXPECT_NE(generatedText.find("font=auto"), std::string::npos);
     EXPECT_NE(generatedText.find("font_weight=auto"), std::string::npos);
-    EXPECT_NE(generatedText.find("bg_alpha=0.72"), std::string::npos);
+    EXPECT_NE(generatedText.find("bg_alpha=0.60"), std::string::npos);
     EXPECT_EQ(generatedText.find("horizontal_mode"), std::string::npos);
     EXPECT_EQ(generatedText.find("compact_mode"), std::string::npos);
     EXPECT_NE(generatedText.find("gpu_scheduling_priority=auto"), std::string::npos);

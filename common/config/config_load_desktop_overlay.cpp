@@ -61,7 +61,7 @@ constexpr OverrideField kOverrideFields[] = {
     {"size", nullptr, &PseudoOverlayConfig::size, 10, 200, false},
     {"pad", nullptr, &PseudoOverlayConfig::pad, 0, 100, false},
     {"pos", nullptr, &PseudoOverlayConfig::pos, 0, 3, false},
-    {"mode", nullptr, &PseudoOverlayConfig::mode, 0, 2, false},
+    {"mode", nullptr, &PseudoOverlayConfig::mode, 0, 3, false},
     {"always_render", &PseudoOverlayConfig::alwaysRender, nullptr, 0, 0, true},
     {"always_render_only_when_game", &PseudoOverlayConfig::alwaysRenderOnlyWhenGame, nullptr, 0, 0, true},
     {"show_encoder_overload_warnings", &PseudoOverlayConfig::showEncoderOverloadWarn, nullptr, 0, 0, true},

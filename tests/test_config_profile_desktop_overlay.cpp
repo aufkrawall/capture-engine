@@ -260,7 +260,8 @@ TEST_F(ConfigProfileDesktopOverlayTest, Utf8ProfileNamesResolveLikeEveryOtherPro
 TEST_F(ConfigProfileDesktopOverlayTest, InvalidProfileValuesAreDiagnosedButLoadLikeTheOldParser) {
     const std::string source = std::string(kBaseSection) +
                                "[Profile.A]\nprocess=a.exe\nDesktopOverlay.size=500\nDesktopOverlay.mode=abc\n"
-                               "DesktopOverlay.enabled=maybe\nDesktopOverlay.pad=5\n";
+                               "DesktopOverlay.enabled=maybe\nDesktopOverlay.pad=5\n"
+                               "[Profile.B]\nprocess=b.exe\nDesktopOverlay.mode=3\n";
     const text::IniDocument document = text::ParseUtf8Ini(source);
     AppConfig config;
     ConfigDiagnostics diagnostics;
@@ -271,6 +272,9 @@ TEST_F(ConfigProfileDesktopOverlayTest, InvalidProfileValuesAreDiagnosedButLoadL
     EXPECT_EQ(profile->desktopOverlay.mode, 1);
     EXPECT_TRUE(profile->desktopOverlay.enabled);
     EXPECT_EQ(profile->desktopOverlay.pad, 5);
+    const ApplicationProfile* quiet = FindProfile(config, "Profile.B");
+    ASSERT_NE(quiet, nullptr);
+    EXPECT_EQ(quiet->desktopOverlay.mode, 3) << "one game without the warning";
 
     auto warned = [&](const char* key) {
         return std::any_of(diagnostics.entries.begin(), diagnostics.entries.end(), [&](const ConfigDiagnostic& entry) {

@@ -36,6 +36,7 @@ Both windows have `WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE` to p
 | `InformationIndicator` | 0 | Amber pending or red live indicator circle only |
 | `WarningAndIndicator` | 1 | Indicator plus amber startup text or `NOT RECORDING` warning |
 | `WarningOnly` | 2 | Amber startup text or `NOT RECORDING`; windowless during established recording except sanctioned notifications |
+| `MessagesOnly` | 3 | No dot and no warning; the startup text and every notification stay. The Games page's warning switch writes it |
 
 ## DPI Scaling
 

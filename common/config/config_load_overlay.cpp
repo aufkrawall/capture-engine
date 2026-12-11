@@ -158,7 +158,7 @@ void LoadOverlay(ConfigReader& reader, AppConfig& config) {
     // Background: black at 72 %. Over a white scene 50 % leaves a #808080 panel, where pure red text has
     // a contrast of 1.0:1 and white only 3.9:1; 72 % gives white 9.3:1 and the grey labels 5.0:1.
     config.overlay.bgColor = ParseColor("bg_color", reader.GetStr("Overlay", "bg_color", ""), 0xFF000000);
-    config.overlay.bgAlpha = reader.GetBoundedFloat("Overlay", "bg_alpha", 0.72f, 0.0f, 1.0f);
+    config.overlay.bgAlpha = reader.GetBoundedFloat("Overlay", "bg_alpha", 0.60f, 0.0f, 1.0f);
 
     // fps and frametime_color default to B8FA05. The colors of the hardware names and of the load steps are 0 for auto:
     // the overlay then keeps its own scheme (overlay_panel_draw.cpp).

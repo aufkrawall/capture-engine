@@ -190,6 +190,17 @@ TEST_F(ConfigTest, InvalidValuesFallBack) {
     EXPECT_EQ(config.audioSources.front().sourceType, AudioConfig::SystemAudio);
 }
 
+TEST_F(ConfigTest, AGeneralFrameRateLimitOfZeroIsNoLimit) {
+    AppConfig config;
+    WriteConfig("[FpsLimiter]\ngeneral_enabled=true\ngeneral_fps=0\n");
+    LoadConfig(tempConfigFile, config);
+    EXPECT_FALSE(config.fpsLimiter.generalEnabled);
+    WriteConfig("[FpsLimiter]\ngeneral_enabled=true\ngeneral_fps=60\n");
+    LoadConfig(tempConfigFile, config);
+    EXPECT_TRUE(config.fpsLimiter.generalEnabled);
+    EXPECT_EQ(config.fpsLimiter.generalFps, 60);
+}
+
 TEST_F(ConfigTest, HdrNominalPeakAcceptsDocumentedRange) {
     WriteConfig(
         "[Video]\n"
@@ -272,7 +283,7 @@ TEST_F(ConfigTest, OverlayAndPseudoOverlayValuesRespectDocumentedBounds) {
         "size=0\n"
         "pad=101\n"
         "pos=4\n"
-        "mode=3\n"
+        "mode=4\n"
         "foreground_acquire_grace_ms=10001\n");
 
     AppConfig config;
@@ -281,7 +292,7 @@ TEST_F(ConfigTest, OverlayAndPseudoOverlayValuesRespectDocumentedBounds) {
     EXPECT_EQ(config.overlay.padding, 10);
     EXPECT_FLOAT_EQ(config.overlay.fontSize, 0.0f);
     EXPECT_FLOAT_EQ(config.overlay.roundedCorners, 8.0f);
-    EXPECT_FLOAT_EQ(config.overlay.bgAlpha, 0.72f);
+    EXPECT_FLOAT_EQ(config.overlay.bgAlpha, 0.60f);
     EXPECT_EQ(config.overlay.bgColor, 0xFF000000u);
     EXPECT_EQ(config.overlay.fpsColor, 0xFF332211u);
     EXPECT_FLOAT_EQ(config.overlay.textOutlineThickness, 1.5f);

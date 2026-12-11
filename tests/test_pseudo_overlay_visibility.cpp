@@ -177,6 +177,24 @@ TEST(PseudoOverlayVisibilityTest, Mode2RecordingNoExceptionsIsInactive) {
     EXPECT_FALSE(pov::ShouldPseudoOverlayBeVisible(in));
 }
 
+// The reminder switched off on the Games page: no dot and no warning, but the messages a person waits for stay.
+TEST(PseudoOverlayVisibilityTest, MessagesOnlyModeShowsNeitherDotNorWarning) {
+    EXPECT_FALSE(pov::ModeWarnsWhenNotRecording(pov::kModeMessagesOnly));
+    EXPECT_FALSE(pov::ModeShowsIndicator(pov::kModeMessagesOnly));
+    EXPECT_TRUE(pov::ModeWarnsWhenNotRecording(pov::kModeWarningOnly));
+    EXPECT_TRUE(pov::ModeWarnsWhenNotRecording(pov::kModeWarningAndIndicator));
+    EXPECT_FALSE(pov::ModeWarnsWhenNotRecording(pov::kModeIndicator));
+    auto in = Base();
+    in.mode = pov::kModeMessagesOnly;
+    in.recordingState = ce::recording_indicator::State::RecordingVideo;
+    EXPECT_FALSE(pov::ShouldPseudoOverlayBeVisible(in));
+    in.recordingState = ce::recording_indicator::State::StartingVideo;
+    EXPECT_EQ(pov::SelectPseudoOverlayText(in), pov::OverlayTextKind::Starting);
+    in.recordingState = ce::recording_indicator::State::Idle;
+    in.screenshotNotifyUntilMs = in.nowMs + 1000;
+    EXPECT_EQ(pov::SelectPseudoOverlayText(in), pov::OverlayTextKind::Screenshot);
+}
+
 TEST(PseudoOverlayVisibilityTest, StartingVideoUsesIndicatorInMode0) {
     auto in = Base();
     in.mode = 0;

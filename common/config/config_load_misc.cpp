@@ -90,7 +90,7 @@ void LoadDesktopOverlayAndHotkeys(ConfigReader& reader, AppConfig& config, bool 
         reader.GetBoundedIntCompat("DesktopOverlay", "pad", "pseudo-overlay", "pad", 20, 0, 100);
     config.pseudoOverlay.pos = reader.GetBoundedIntCompat("DesktopOverlay", "pos", "pseudo-overlay", "pos", 0, 0, 3);
     config.pseudoOverlay.mode =
-        reader.GetBoundedIntCompat("DesktopOverlay", "mode", "pseudo-overlay", "mode", 0, 0, 2);
+        reader.GetBoundedIntCompat("DesktopOverlay", "mode", "pseudo-overlay", "mode", 0, 0, 3);
     config.pseudoOverlay.alwaysRender =
         reader.GetBoolCompat("DesktopOverlay", "always_render", "pseudo-overlay", "always_render", false);
     config.pseudoOverlay.alwaysRenderOnlyWhenGame = reader.GetBoolCompat(

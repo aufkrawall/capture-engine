@@ -11,7 +11,7 @@ struct PseudoOverlayConfig {
     int size = 30;              // Indicator circle diameter (10-200)
     int pad = 20;               // Padding from screen edge (0-100)
     int pos = 0;                // 0=BR, 1=BL, 2=TR, 3=TL
-    int mode = 0;               // 0=InformationIndicator, 1=WarningAndIndicator, 2=WarningOnly
+    int mode = 0;               // 0=indicator, 1=warning+indicator, 2=warning, 3=messages only
     bool alwaysRender = false;  // Keep indicator window alive with a 1x1 alpha=1 ghost pixel when idle
     bool alwaysRenderOnlyWhenGame = false;
     bool showEncoderOverloadWarn = true;

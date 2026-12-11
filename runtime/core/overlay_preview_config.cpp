@@ -238,7 +238,7 @@ void ApplyOverlayValue(std::string_view key, std::string_view raw, OverlayConfig
         return;
     }
     if (is("bg_alpha")) {
-        out.bgAlpha = FloatValue(text, 0.72f, 0.0f, 1.0f);
+        out.bgAlpha = FloatValue(text, 0.60f, 0.0f, 1.0f);
         return;
     }
     if (is("fps_color")) {

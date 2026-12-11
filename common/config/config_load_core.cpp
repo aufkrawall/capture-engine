@@ -519,8 +519,10 @@ void LoadFpsLimiter(ConfigReader& reader, AppConfig& config) {
     config.fpsLimiter.captureSyncLimiterMode =
         ParseLimiterMode(reader.GetStr("FpsLimiter", "capture_sync_limiter_mode", "auto"),
                          "capture_sync_limiter_mode");
-    config.fpsLimiter.generalEnabled = reader.GetBool("FpsLimiter", "general_enabled", false);
-    config.fpsLimiter.generalFps = reader.GetBoundedInt("FpsLimiter", "general_fps", 120, 1, 1000);
+    config.fpsLimiter.generalFps = reader.GetBoundedInt("FpsLimiter", "general_fps", 120, 0, 1000);
+    // A limit of 0 is no limit, whatever the switch says.
+    config.fpsLimiter.generalEnabled =
+        reader.GetBool("FpsLimiter", "general_enabled", false) && config.fpsLimiter.generalFps > 0;
     config.fpsLimiter.generalLimiterMode =
         ParseLimiterMode(reader.GetStr("FpsLimiter", "general_limiter_mode", "auto"), "general_limiter_mode");
 
