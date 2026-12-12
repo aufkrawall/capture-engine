@@ -1,5 +1,15 @@
 # llm-wiki Log
 
+### 2026-12-12 - Vulkan HDR game showed "DX12" and saved washed-out screenshots (late attach)
+
+- Session 20261212_092059: the game was added while running, so CE injected 65 s late and the Vulkan layer never
+  loaded. The DX12 hook took NVIDIA's DXGI transport (`module=nvoglv64.dll`); its HDR10 colour space was set before
+  the attach (`tracked=0`), so the screenshot was one SDR PNG. The normal start path (layer resident) is unchanged.
+- Fixes (`dx12-injection-bootstrap.md`, `screenshots.md`): driver-transport detection by ICD exports keeps CE's
+  pacing/latency/buffer overrides off it and labels "Vulkan (via DXGI)"; unknown vs default colour space with a WGC
+  retake on HDR displays; Games add `running` + restart hint; `[Scan] Late attach` warning; d3d12 log wording.
+- Pending: live late attach on an HDR Vulkan title; a Dota 2 Vulkan session log.
+
 ### 2026-12-12 - Finished recording kept its capture_stage_ name (rename error 32)
 
 - Session 20261212_100830: `output_renamed_to_staging error=32`. Our handles were closed; the thumbnail cache showed a
