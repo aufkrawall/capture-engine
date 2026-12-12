@@ -6,7 +6,8 @@
   name the desktop user", Browse opened nothing, Find games empty, Library empty. Root cause: `ResolveAgentUserSids`
   left the desktop SID empty both for an unreadable shell and for a shell of the *same* account, and an elevated tray
   refused on empty - i.e. in the ordinary UAC split-token case. Now `DecideAgentLaunchIdentity` (`webui-agent.md`, Pipe).
-- Pending: an elevated portable tray on hardware (the shell-token spawn itself is not exercised by unit tests).
+- VALIDATED 2026-12-12 on portable 0.1.7683: "launch identity: elevated tray, shell token of the same account", agent
+  started, admitted and replaced on a root change; Browse, discovery and Library worked for the user.
 
 ### 2026-12-11 - Streaming became its own start; recording and streaming in the tray menu
 
