@@ -98,7 +98,7 @@ TEST(DxgiColorSpaceKnowledgeTest, AnUntrackedChainKeepsTheSdrDefault) {
 
 TEST(DxgiColorSpaceKnowledgeTest, OnlyAChainMetMidStreamWithNothingTrackedIsUnknown) {
     EXPECT_EQ(pc::ClassifyColorSpaceKnowledge(/*tracked=*/true, true, 500), ColorSpaceKnowledge::kTracked);
-    EXPECT_EQ(pc::ClassifyColorSpaceKnowledge(false, /*firstSightRecorded=*/true, /*presentCount=*/0),
+    EXPECT_EQ(pc::ClassifyColorSpaceKnowledge(false, /*firstSightRecorded=*/true, /*presentCountAtFirstSight=*/0),
               ColorSpaceKnowledge::kDefault)
         << "CE saw its first Present: never set means DXGI's default for certain";
     EXPECT_EQ(pc::ClassifyColorSpaceKnowledge(false, true, 4000), ColorSpaceKnowledge::kUnknown);

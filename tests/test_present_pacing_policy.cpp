@@ -60,29 +60,29 @@ TEST(PresentPacingPolicyTest, VulkanLayerOwnedPresentationSuppressesFlipQueuePac
     // CE Vulkan layer owns presentation. Waiting here blocks the ICD's presenter
     // thread, which vkDestroySwapchainKHR joins.
     EXPECT_FALSE(ShouldWaitForFlipQueueRoom(/*backbufferCountOverrideActive=*/true,
-                                            /*vulkanLayerOwnsPresentation=*/true,
+                                            /*graphicsRuntimeOwnsPresentation=*/true,
                                             /*pacingLatchedOff=*/false, /*ceAddedWaitableObject=*/true));
-    EXPECT_FALSE(ShouldApplyCePresentationPolicy(/*vulkanLayerOwnsPresentation=*/true));
+    EXPECT_FALSE(ShouldApplyCePresentationPolicy(/*graphicsRuntimeOwnsPresentation=*/true));
 }
 
 TEST(PresentPacingPolicyTest, D3DPresentationStillPaced) {
     // The override must keep working for the games it was written for; the fix
     // may not turn backbuffer_count into a no-op.
     EXPECT_TRUE(ShouldWaitForFlipQueueRoom(/*backbufferCountOverrideActive=*/true,
-                                           /*vulkanLayerOwnsPresentation=*/false,
+                                           /*graphicsRuntimeOwnsPresentation=*/false,
                                            /*pacingLatchedOff=*/false, /*ceAddedWaitableObject=*/true));
-    EXPECT_TRUE(ShouldApplyCePresentationPolicy(/*vulkanLayerOwnsPresentation=*/false));
+    EXPECT_TRUE(ShouldApplyCePresentationPolicy(/*graphicsRuntimeOwnsPresentation=*/false));
 }
 
 TEST(PresentPacingPolicyTest, NoPacingWithoutTheOverride) {
     EXPECT_FALSE(ShouldWaitForFlipQueueRoom(/*backbufferCountOverrideActive=*/false,
-                                            /*vulkanLayerOwnsPresentation=*/false,
+                                            /*graphicsRuntimeOwnsPresentation=*/false,
                                             /*pacingLatchedOff=*/false, /*ceAddedWaitableObject=*/true));
 }
 
 TEST(PresentPacingPolicyTest, LatchedOffPacingStaysOff) {
     EXPECT_FALSE(ShouldWaitForFlipQueueRoom(/*backbufferCountOverrideActive=*/true,
-                                            /*vulkanLayerOwnsPresentation=*/false,
+                                            /*graphicsRuntimeOwnsPresentation=*/false,
                                             /*pacingLatchedOff=*/true, /*ceAddedWaitableObject=*/true));
 }
 

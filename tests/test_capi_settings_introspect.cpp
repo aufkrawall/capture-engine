@@ -618,6 +618,7 @@ TEST_F(CapiSettingsIntrospectTest, RemoveSectionDeletesAProfileTheLoaderWouldOth
     ASSERT_EQ(ce_settings_commit(edit, &request), CE_OK) << "the check must accept the file without the profile";
     const std::optional<ce_status_t> completed = WaitForCompletion(rt, request);
     ASSERT_TRUE(completed.has_value());
+    // NOLINTNEXTLINE(bugprone-unchecked-optional-access) - the ASSERT_TRUE above guarantees a value
     EXPECT_EQ(*completed, CE_OK);
     EXPECT_EQ(ReadConfig(), "[Video]\r\nfps=60\r\n") << "the text from before the profile was added";
 }
@@ -635,6 +636,7 @@ TEST_F(CapiSettingsIntrospectTest, RemoveSectionTakesAMultiLineListWithIt) {
     ASSERT_EQ(ce_settings_commit(edit, &request), CE_OK);
     const std::optional<ce_status_t> completed = WaitForCompletion(rt, request);
     ASSERT_TRUE(completed.has_value());
+    // NOLINTNEXTLINE(bugprone-unchecked-optional-access) - the ASSERT_TRUE above guarantees a value
     EXPECT_EQ(*completed, CE_OK);
     EXPECT_EQ(ReadConfig(), "[Video]\r\nfps=60\r\n");
 }

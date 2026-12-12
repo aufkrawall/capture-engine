@@ -150,10 +150,10 @@ size_t CountOccurrences(const std::string& text, const char* needle) {
 TEST(FrameLatencyWaitableOwnershipTest, CreatorOwnedWaitableIsNeverPacedByCe) {
     // Every other reason to pace holds; only the ownership differs.
     EXPECT_FALSE(ShouldWaitForFlipQueueRoom(/*backbufferCountOverrideActive=*/true,
-                                            /*vulkanLayerOwnsPresentation=*/false,
+                                            /*graphicsRuntimeOwnsPresentation=*/false,
                                             /*pacingLatchedOff=*/false, /*ceAddedWaitableObject=*/false));
     EXPECT_TRUE(ShouldWaitForFlipQueueRoom(/*backbufferCountOverrideActive=*/true,
-                                           /*vulkanLayerOwnsPresentation=*/false,
+                                           /*graphicsRuntimeOwnsPresentation=*/false,
                                            /*pacingLatchedOff=*/false, /*ceAddedWaitableObject=*/true));
 }
 

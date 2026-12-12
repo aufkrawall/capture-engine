@@ -412,6 +412,7 @@ ExeChoice ChooseGameExecutable(const std::wstring& install_folder, std::wstring_
                 continue;
             found.push_back(&candidate);
         }
+        // NOLINTNEXTLINE(bugprone-nondeterministic-pointer-iteration-order) - PreferOrdinal orders by path, not address
         std::sort(found.begin(), found.end(), [](const Candidate* left, const Candidate* right) {
             return PreferOrdinal(*left, *right);
         });
