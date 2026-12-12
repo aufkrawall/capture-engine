@@ -369,6 +369,8 @@ void NotePresentOrigin(IDXGISwapChain* swapchain, bool present1, const PresentOr
     if (origin.graphicsDriverIcdExports != 0) {
         NotePresentFromGraphicsDriver(swapchain, origin.graphicsDriverIcdExports, moduleName);
     }
+    // Every Present CE intercepts passes here: the first one on a swapchain says whether CE saw it from creation.
+    NoteSwapChainPresentedThroughCe(swapchain);
     MaybeLogSummary(nowMs);
     DX12_NoteOverlayPresentOriginator(static_cast<uint8_t>(origin.originator));
     // Whether Streamline presents the frames decides whether a foreign-served DLSS-G API is a front; CE's DLSS-G

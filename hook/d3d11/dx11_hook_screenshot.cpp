@@ -67,10 +67,9 @@ bool CaptureDX11Screenshot(IDXGISwapChain* pSwapChain,  SharedMemoryLayout* shm,
             if (context) {
                 D3D11_TEXTURE2D_DESC textureDesc{};
                 backbuffer->GetDesc(&textureDesc);
-                const auto presentationEncoding =
-                    DXGIShared::ResolveSwapChainPresentationEncoding(pSwapChain, textureDesc.Format);
-                queued = SaveD3D11TextureAsScreenshotRaw(device, context, backbuffer, shm, requestId,
-                                                         presentationEncoding);
+                const auto presentation =
+                    DXGIShared::ResolveSwapChainPresentationContract(pSwapChain, textureDesc.Format);
+                queued = SaveD3D11TextureAsScreenshotRaw(device, context, backbuffer, shm, requestId, presentation);
                 context->Release();
             }
             device->Release();
@@ -83,7 +82,8 @@ bool CaptureDX11Screenshot(IDXGISwapChain* pSwapChain,  SharedMemoryLayout* shm,
 
 }
 bool SaveD3D10TextureAsScreenshot(ID3D10Device* device, ID3D10Texture2D* texture, SharedMemoryLayout* shm,
-                                  uint64_t requestId, ce::presentation_color::Encoding presentationEncoding) {
+                                  uint64_t requestId, ce::presentation_color::PresentationContract presentation) {
+    const ce::presentation_color::Encoding presentationEncoding = presentation.encoding;
     if (!device || !texture || presentationEncoding == ce::presentation_color::Encoding::Unsupported)
         return false;
     D3D10_TEXTURE2D_DESC desc;
@@ -115,7 +115,8 @@ bool SaveD3D10TextureAsScreenshot(ID3D10Device* device, ID3D10Texture2D* texture
                 colorEncoding = ScreenshotColorEncoding::LinearScRGB;
             }
             queued = QueueScreenshotPixels(shm, requestId, static_cast<const uint8_t*>(mapped.pData), desc.Width,
-                                           desc.Height, mapped.RowPitch, pixelFormat, colorEncoding);
+                                           desc.Height, mapped.RowPitch, pixelFormat, colorEncoding,
+                                           ScreenshotHeaderFlagsFor(presentation));
             staging->Unmap(0);
         }
         staging->Release();
@@ -142,7 +143,7 @@ bool CaptureDX10Screenshot(IDXGISwapChain* pSwapChain,  SharedMemoryLayout* shm,
         D3D10_TEXTURE2D_DESC bbDesc;
         backbuffer->GetDesc(&bbDesc);
         queued = SaveD3D10TextureAsScreenshot(device, backbuffer, shm, requestId,
-                                              DXGIShared::ResolveSwapChainPresentationEncoding(pSwapChain, bbDesc.Format));
+                                              DXGIShared::ResolveSwapChainPresentationContract(pSwapChain, bbDesc.Format));
         backbuffer->Release();
     }
 

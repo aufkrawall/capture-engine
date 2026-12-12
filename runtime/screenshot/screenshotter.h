@@ -39,6 +39,7 @@ struct ScreenshotOutcome {
 struct ScreenshotCapture {
     bool saved = false;
     std::vector<std::string> paths;
+    bool colorUnverified = false;  // ScreenshotResult::colorUnverified
 };
 
 struct ScreenshotHooks {

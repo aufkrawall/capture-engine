@@ -212,3 +212,27 @@ TEST(ScreenshotterTest, AMissingCaptureIsAFailureNotACrash) {
     const std::vector<std::string> expected{"begin", "end(failed)", "notify(failed)"};
     EXPECT_EQ(fixture.events, expected) << "even then the overlay is restored";
 }
+
+// Session 20261212_092059: a late attach could not see the HDR10 colour space the game had set, and the screenshot
+// came out washed out with no word about it. When the retake from the composed desktop also fails, the saved image
+// is the hook's guess: the user is told so instead of reading a plain "Screenshot saved!".
+TEST(ScreenshotterTest, AnUnverifiedColourCaptureSaysSo) {
+    Fixture fixture;
+    fixture.result = {true, {"D:\\Shots\\e.png"}, /*colorUnverified=*/true};
+    Screenshotter screenshotter(fixture.Hooks());
+
+    const ScreenshotOutcome outcome = screenshotter.Take(ConfigWith("", "both"));
+    EXPECT_EQ(outcome.status, ScreenshotStatus::Saved) << "the file exists and is kept";
+    ASSERT_EQ(fixture.notified.size(), 1u);
+    EXPECT_EQ(fixture.notified[0].type, OverlayNotificationType::ScreenshotSavedColorUnverified);
+}
+
+TEST(ScreenshotterTest, AFailedCaptureStaysAFailureWhateverItsColour) {
+    Fixture fixture;
+    fixture.result = {false, {}, /*colorUnverified=*/true};
+    Screenshotter screenshotter(fixture.Hooks());
+
+    screenshotter.Take(ConfigWith("", "both"));
+    ASSERT_EQ(fixture.notified.size(), 1u);
+    EXPECT_EQ(fixture.notified[0].type, OverlayNotificationType::ScreenshotFailed);
+}

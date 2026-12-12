@@ -14,7 +14,8 @@ namespace {
 
 constexpr uint32_t kLastFinalizationNotificationType =
     static_cast<uint32_t>(OverlayNotificationType::StreamingEndedAudioVideoDegraded);
-constexpr uint32_t kLastNotificationType = static_cast<uint32_t>(OverlayNotificationType::ReplayBufferInactive);
+constexpr uint32_t kLastNotificationType =
+    static_cast<uint32_t>(OverlayNotificationType::ScreenshotSavedColorUnverified);
 
 }  // namespace
 
@@ -70,6 +71,7 @@ TEST(OutputCompletionNotificationTest, ScreenshotAndNoneAreNotCompletions) {
     EXPECT_EQ(oc::DescribeOutputCompletion(OverlayNotificationType::None).text, nullptr);
     EXPECT_EQ(oc::DescribeOutputCompletion(OverlayNotificationType::ScreenshotSaved).text, nullptr);
     EXPECT_EQ(oc::DescribeOutputCompletion(OverlayNotificationType::ScreenshotFailed).text, nullptr);
+    EXPECT_EQ(oc::DescribeOutputCompletion(OverlayNotificationType::ScreenshotSavedColorUnverified).text, nullptr);
     EXPECT_EQ(oc::DescribeOutputCompletion(OverlayNotificationType::RecordingFinalizing).text, nullptr);
 }
 

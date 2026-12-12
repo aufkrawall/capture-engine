@@ -225,6 +225,27 @@ TEST(ScreenshotRawHeaderTest, RejectsStaleMalformedAndTruncatedMetadata) {
     EXPECT_FALSE(ce::screenshot::ValidateRawHeader(header, header.totalSize, header.requestId));
 }
 
+// The hook marks a capture whose colour space it could not see (a late attach) in the header's flags; a flag this
+// build does not know is still a malformed header.
+TEST(ScreenshotRawHeaderTest, AcceptsTheColourSpaceUnknownFlagOnly) {
+    ScreenshotRawHeaderV2 header = ValidHeader();
+    header.flags = ScreenshotRawHeaderV2::kFlagColorSpaceUnknown;
+    EXPECT_TRUE(ce::screenshot::ValidateRawHeader(header, header.totalSize, header.requestId));
+    header.flags = 1u << 1;
+    EXPECT_FALSE(ce::screenshot::ValidateRawHeader(header, header.totalSize, header.requestId));
+}
+
+// Session 20261212_092059: HDR10 content the hook took for SDR was saved as a washed-out PNG. On an HDR display the
+// composed desktop has the true colours; on an SDR one the hook's default stands.
+TEST(ScreenshotRawHeaderTest, OnlyAnUnknownColourSpaceOnAnHdrDisplayIsRetaken) {
+    ScreenshotRawHeaderV2 header = ValidHeader();
+    EXPECT_FALSE(ce::screenshot::ShouldRetakeHookScreenshotFromComposedDesktop(header, /*sourceMonitorIsHdr=*/true))
+        << "a colour space the hook saw is trusted";
+    header.flags = ScreenshotRawHeaderV2::kFlagColorSpaceUnknown;
+    EXPECT_TRUE(ce::screenshot::ShouldRetakeHookScreenshotFromComposedDesktop(header, true));
+    EXPECT_FALSE(ce::screenshot::ShouldRetakeHookScreenshotFromComposedDesktop(header, false));
+}
+
 TEST(ScreenshotRawHeaderTest, RejectsInvalidDimensionsFormatsAndRowPitch) {
     ScreenshotRawHeaderV2 header = ValidHeader();
     header.width = ce::screenshot::kMaximumScreenshotDimension + 1;

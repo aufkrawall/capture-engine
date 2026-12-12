@@ -9,7 +9,9 @@ namespace ce::presentation_color {
 inline Encoding ResolveDXGI(DXGI_FORMAT format, bool hasColorSpace, DXGI_COLOR_SPACE_TYPE colorSpace) {
     // DXGI defines RGB_FULL_G22_NONE_P709 as the default swapchain color
     // space. Missing tracking therefore fails closed to SDR instead of treating
-    // an HDR-capable storage format as proof of HDR content.
+    // an HDR-capable storage format as proof of HDR content. (An untracked FP16
+    // chain stays out of the HDR contract on purpose: video capture records it
+    // as linear SDR, video_format_policy's SdrFp16 route.)
     if (!hasColorSpace) {
         colorSpace = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
     }
@@ -39,6 +41,43 @@ inline Encoding ResolveDXGI(DXGI_FORMAT format, bool hasColorSpace, DXGI_COLOR_S
 
         default:
             return Encoding::Unsupported;
+    }
+}
+
+// How much CE knows about a swapchain's colour space (DXGIShared::QuerySwapChainColorSpaceKnowledge).
+enum class ColorSpaceKnowledge {
+    kTracked,  // CE saw SetColorSpace1 (or the wrapper's forward) set it
+    kDefault,  // CE saw every Present since the first: never set, so DXGI's default is certain
+    kUnknown,  // presented before CE attached and never set since: whatever it was set to is invisible
+};
+
+// `presentCountAtFirstSight` is IDXGISwapChain::GetLastPresentCount() the first time CE intercepted a Present
+// on the swapchain; `firstSightRecorded` is false for a swapchain CE never intercepted (nothing to tell, the
+// default stands as it always did).
+inline ColorSpaceKnowledge ClassifyColorSpaceKnowledge(bool tracked, bool firstSightRecorded,
+                                                       unsigned presentCountAtFirstSight) {
+    if (tracked)
+        return ColorSpaceKnowledge::kTracked;
+    if (!firstSightRecorded || presentCountAtFirstSight == 0)
+        return ColorSpaceKnowledge::kDefault;
+    return ColorSpaceKnowledge::kUnknown;
+}
+
+// Only R10G10B10A2 carries either SDR or HDR10 depending on a colour space CE may not have seen. 8-bit
+// formats are SDR whatever was set, and FP16 is only ever scRGB (the one colour space DXGI accepts for it).
+inline bool IsColorSpaceAmbiguous(DXGI_FORMAT format, ColorSpaceKnowledge knowledge) {
+    return knowledge == ColorSpaceKnowledge::kUnknown && format == DXGI_FORMAT_R10G10B10A2_UNORM;
+}
+
+inline const char* DescribeColorSpaceKnowledge(ColorSpaceKnowledge knowledge) {
+    switch (knowledge) {
+        case ColorSpaceKnowledge::kTracked:
+            return "tracked";
+        case ColorSpaceKnowledge::kDefault:
+            return "default";
+        case ColorSpaceKnowledge::kUnknown:
+        default:
+            return "unknown";
     }
 }
 

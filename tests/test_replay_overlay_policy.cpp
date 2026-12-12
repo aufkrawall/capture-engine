@@ -25,7 +25,8 @@ using State = ri::State;
 
 // Every notification type the shared enum defines, so a value added later is covered here
 // instead of silently escaping the completeness checks.
-constexpr uint32_t kLastNotificationType = static_cast<uint32_t>(OverlayNotificationType::ReplayBufferInactive);
+constexpr uint32_t kLastNotificationType =
+    static_cast<uint32_t>(OverlayNotificationType::ScreenshotSavedColorUnverified);
 
 constexpr OverlayNotificationType kReplayNotificationTypes[] = {
     OverlayNotificationType::ReplaySaving,
@@ -159,6 +160,7 @@ TEST(ReplayOverlayPolicyTest, ReplayNotificationClassificationIsExact) {
     }
     for (const OverlayNotificationType type : {OverlayNotificationType::None, OverlayNotificationType::ScreenshotSaved,
                                                OverlayNotificationType::ScreenshotFailed,
+                                               OverlayNotificationType::ScreenshotSavedColorUnverified,
                                                OverlayNotificationType::RecordingFinalizing,
                                                OverlayNotificationType::RecordingSaved,
                                                OverlayNotificationType::RecordingCanceled,
@@ -263,7 +265,8 @@ TEST(ReplayOverlayPolicyTest, RecordingFinalizationStaysIdleOnly) {
 // Screenshots are neither a completion nor replay feedback, so a recording never hides them.
 TEST(ReplayOverlayPolicyTest, ScreenshotFeedbackIsNeverHeldBack) {
     for (const OverlayNotificationType type :
-         {OverlayNotificationType::ScreenshotSaved, OverlayNotificationType::ScreenshotFailed}) {
+         {OverlayNotificationType::ScreenshotSaved, OverlayNotificationType::ScreenshotFailed,
+          OverlayNotificationType::ScreenshotSavedColorUnverified}) {
         const auto value = static_cast<uint32_t>(type);
         for (const State state : {State::Idle, State::StartingVideo, State::RecordingVideo, State::RecordingAudio,
                                   State::StartingReplay, State::ReplayBuffering}) {

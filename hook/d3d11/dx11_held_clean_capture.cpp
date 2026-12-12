@@ -12,7 +12,7 @@ namespace {
 struct HeldScreenshot {
     SharedMemoryLayout* shm = nullptr;
     uint64_t requestId = 0;
-    ce::presentation_color::Encoding encoding = ce::presentation_color::Encoding::Unsupported;
+    ce::presentation_color::PresentationContract encoding{};
     ID3D11Device* device11 = nullptr;
     ID3D11DeviceContext* context11 = nullptr;
     ID3D11Texture2D* texture11 = nullptr;
@@ -113,7 +113,7 @@ bool HoldScreenshot11(IDXGISwapChain* swapChain, HeldScreenshot& held) {
         FAILED(held.device11->CreateRenderTargetView(held.texture11, nullptr, &held.view11))) {
         return false;
     }
-    held.encoding = DXGIShared::ResolveSwapChainPresentationEncoding(swapChain, desc.Format);
+    held.encoding = DXGIShared::ResolveSwapChainPresentationContract(swapChain, desc.Format);
     held.context11->CopyResource(held.texture11, backBuffer);
     return true;
 }
@@ -144,7 +144,7 @@ bool HoldScreenshot10(IDXGISwapChain* swapChain, HeldScreenshot& held) {
         FAILED(held.device10->CreateRenderTargetView(held.texture10, nullptr, &held.view10))) {
         return false;
     }
-    held.encoding = DXGIShared::ResolveSwapChainPresentationEncoding(swapChain, desc.Format);
+    held.encoding = DXGIShared::ResolveSwapChainPresentationContract(swapChain, desc.Format);
     held.device10->CopyResource(held.texture10, backBuffer);
     return true;
 }

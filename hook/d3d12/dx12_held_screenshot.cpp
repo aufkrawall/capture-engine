@@ -141,7 +141,7 @@ bool CopyIntoHolder(IDXGISwapChain* swapChain, ID3D12CommandQueue* queue, Execut
     *failure = "readback preparation";
     IUnknown* const keepAlive[] = {held.texture.Get(), held.rtvHeap.Get(), held.allocator.Get(), held.list.Get()};
     if (!held.readback.Prepare(held.device.Get(), held.texture.Get(), held.shm, held.requestId,
-                               DXGIShared::ResolveSwapChainPresentationEncoding(swapChain, backBufferDesc.Format),
+                               DXGIShared::ResolveSwapChainPresentationContract(swapChain, backBufferDesc.Format),
                                keepAlive, std::size(keepAlive))) {
         return false;
     }

@@ -480,9 +480,9 @@ CaptureOutcome CaptureLocked(IDXGISwapChain* proxy, SharedMemoryLayout* shm, uin
     }
     submitted = true;
 
-    const auto encoding = DXGIShared::ResolveSwapChainPresentationEncoding(proxy, backBufferDesc.Format);
+    const auto presentation = DXGIShared::ResolveSwapChainPresentationContract(proxy, backBufferDesc.Format);
     const bool queued = SaveDX12TextureAsScreenshotRaw(device.Get(), queue.Get(), target.Get(), shm, requestId,
-                                                       encoding);
+                                                       presentation);
     if (!queued) {
         return CaptureOutcome::kFailed;
     }

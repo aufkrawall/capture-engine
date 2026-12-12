@@ -619,16 +619,41 @@ ScreenshotResult TakeScreenshot(const std::string& screenshotDirectory, const st
             DescribeOutputColorSpace(outputColorSpace));
     HMONITOR hookSourceMonitor = nullptr;
     if (TryHookScreenshot(outputDirectory, screenshot, hookSourceMonitor)) {
-        const float sdrWhiteNits = toneMap ? QuerySdrWhiteNits(hookSourceMonitor ? hookSourceMonitor : desktopMonitor)
-                                           : kPreservedSourcePaperWhiteNits;
+        const HMONITOR hookMonitor = hookSourceMonitor ? hookSourceMonitor : desktopMonitor;
+        bool colorUnverified = false;
+        if (ce::screenshot::ShouldRetakeHookScreenshotFromComposedDesktop(screenshot.header, IsHdrMonitor(hookMonitor))) {
+            LogWarn("[Screenshot] The hook could not see the game's colour space (Capture Engine attached after the "
+                    "game set it; encoding=%u): retaking from the composed HDR desktop (WGC) instead of saving HDR "
+                    "content as SDR. The retake shows what is on screen, overlays included",
+                    screenshot.header.colorEncoding);
+            RawScreenshot desktopShot;
+            HMONITOR wgcMonitor = nullptr;
+            if (TryWgcScreenshot(desktopShot, wgcMonitor)) {
+                const float wgcWhiteNits = toneMap ? QuerySdrWhiteNits(wgcMonitor ? wgcMonitor : hookMonitor)
+                                                   : kPreservedSourcePaperWhiteNits;
+                if (SaveRawScreenshot(outputDirectory, desktopShot, published, outputColorSpace, wgcWhiteNits)) {
+                    LogPublication("WGC retake", published);
+                    return {true, PublishedScreenshotPaths(published)};
+                }
+                LogPublication("WGC retake", published);
+                if (published.Any()) {
+                    LogError("[Screenshot] WGC retake encoding failed after publishing part of its output");
+                    return {false, PublishedScreenshotPaths(published)};
+                }
+            }
+            LogWarn("[Screenshot] WGC retake failed; saving the hook's image as its default (SDR) encoding - its "
+                    "colours are unverified");
+            colorUnverified = true;
+        }
+        const float sdrWhiteNits = toneMap ? QuerySdrWhiteNits(hookMonitor) : kPreservedSourcePaperWhiteNits;
         if (SaveRawScreenshot(outputDirectory, screenshot, published, outputColorSpace, sdrWhiteNits)) {
             LogPublication("hook", published);
-            return {true, PublishedScreenshotPaths(published)};
+            return {true, PublishedScreenshotPaths(published), colorUnverified};
         }
         LogPublication("hook", published);
         LogError("[Screenshot] Hook capture encoding failed%s",
                  (!published.hdrPath.empty() || !published.sdrPath.empty()) ? "" : "; no partial output was published");
-        return {false, PublishedScreenshotPaths(published)};
+        return {false, PublishedScreenshotPaths(published), colorUnverified};
     }
 
     if (IsHdrDesktop()) {

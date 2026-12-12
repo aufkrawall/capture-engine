@@ -37,15 +37,20 @@ ScreenshotOutcome Screenshotter::Take(const AppConfig& config) {
     outcome.status = capture.saved ? ScreenshotStatus::Saved : ScreenshotStatus::Failed;
     outcome.paths = std::move(capture.paths);
 
-    LogInfo("[Controller] Screenshot %s (%zu file%s)", capture.saved ? "saved" : "failed", outcome.paths.size(),
-            outcome.paths.size() == 1 ? "" : "s");
+    LogInfo("[Controller] Screenshot %s (%zu file%s)%s", capture.saved ? "saved" : "failed", outcome.paths.size(),
+            outcome.paths.size() == 1 ? "" : "s",
+            capture.colorUnverified ? " - colours unverified: the game's colour space was set before Capture Engine "
+                                      "attached; restart the game with Capture Engine running for HDR screenshots"
+                                    : "");
     for (const std::string& path : outcome.paths)
         LogInfo("[Controller] Screenshot file: %s", ce::privacy::CollapsePathForLog(path).c_str());
 
     if (hooks_.notify) {
         const uint64_t now = hooks_.nowMs ? hooks_.nowMs() : GetTickCount64();
-        hooks_.notify(capture.saved ? OverlayNotificationType::ScreenshotSaved : OverlayNotificationType::ScreenshotFailed,
-                      now + kNotificationMs);
+        const OverlayNotificationType type = !capture.saved           ? OverlayNotificationType::ScreenshotFailed
+                                             : capture.colorUnverified ? OverlayNotificationType::ScreenshotSavedColorUnverified
+                                                                       : OverlayNotificationType::ScreenshotSaved;
+        hooks_.notify(type, now + kNotificationMs);
     }
     return outcome;
 }

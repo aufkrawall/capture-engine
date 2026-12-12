@@ -176,7 +176,7 @@ void CompleteScreenshotRequest(SharedMemoryLayout* sharedMemory, uint64_t reques
 // both share one description of what is being written.
 static bool BuildScreenshotTask(SharedMemoryLayout* sharedMemory, uint64_t requestId, uint32_t width, uint32_t height,
                                 uint32_t rowPitch, ScreenshotPixelFormat pixelFormat,
-                                ScreenshotColorEncoding colorEncoding, ScreenshotTask& task) {
+                                ScreenshotColorEncoding colorEncoding, uint32_t headerFlags, ScreenshotTask& task) {
     if (!sharedMemory || requestId == 0 || GetPendingScreenshotRequestId(sharedMemory) != requestId)
         return false;
 
@@ -211,6 +211,7 @@ static bool BuildScreenshotTask(SharedMemoryLayout* sharedMemory, uint64_t reque
     task.requestId = requestId;
     task.header.pixelFormat = static_cast<uint32_t>(pixelFormat);
     task.header.colorEncoding = static_cast<uint32_t>(colorEncoding);
+    task.header.flags = headerFlags & ScreenshotRawHeaderV2::kKnownFlags;
     task.header.width = width;
     task.header.height = height;
     task.header.rowPitch = rowPitch;
@@ -223,12 +224,13 @@ static bool BuildScreenshotTask(SharedMemoryLayout* sharedMemory, uint64_t reque
 
 bool QueueScreenshotPixels(SharedMemoryLayout* sharedMemory, uint64_t requestId, const uint8_t* pixels, uint32_t width,
                            uint32_t height, uint32_t rowPitch, ScreenshotPixelFormat pixelFormat,
-                           ScreenshotColorEncoding colorEncoding) {
+                           ScreenshotColorEncoding colorEncoding, uint32_t headerFlags) {
     if (!pixels)
         return false;
 
     ScreenshotTask task;
-    if (!BuildScreenshotTask(sharedMemory, requestId, width, height, rowPitch, pixelFormat, colorEncoding, task))
+    if (!BuildScreenshotTask(sharedMemory, requestId, width, height, rowPitch, pixelFormat, colorEncoding, headerFlags,
+                             task))
         return false;
 
     try {
@@ -247,9 +249,11 @@ bool QueueScreenshotPixels(SharedMemoryLayout* sharedMemory, uint64_t requestId,
 
 bool QueueOwnedScreenshotPixels(SharedMemoryLayout* sharedMemory, uint64_t requestId, std::vector<uint8_t>&& pixels,
                                 uint32_t width, uint32_t height, uint32_t rowPitch,
-                                ScreenshotPixelFormat pixelFormat, ScreenshotColorEncoding colorEncoding) {
+                                ScreenshotPixelFormat pixelFormat, ScreenshotColorEncoding colorEncoding,
+                                uint32_t headerFlags) {
     ScreenshotTask task;
-    if (!BuildScreenshotTask(sharedMemory, requestId, width, height, rowPitch, pixelFormat, colorEncoding, task))
+    if (!BuildScreenshotTask(sharedMemory, requestId, width, height, rowPitch, pixelFormat, colorEncoding, headerFlags,
+                             task))
         return false;
     if (pixels.size() != task.header.payloadSize) {
         CompleteScreenshotRequest(sharedMemory, requestId, ScreenshotRequestStatus::Failed, ERROR_INVALID_DATA);
@@ -264,9 +268,14 @@ bool QueueOwnedScreenshotPixels(SharedMemoryLayout* sharedMemory, uint64_t reque
     return true;
 }
 
+uint32_t ScreenshotHeaderFlagsFor(const ce::presentation_color::PresentationContract& contract) {
+    return contract.colorSpaceUnknown ? ScreenshotRawHeaderV2::kFlagColorSpaceUnknown : 0u;
+}
+
 bool SaveD3D11TextureAsScreenshotRaw(ID3D11Device* device, ID3D11DeviceContext* context, ID3D11Texture2D* texture,
                                      SharedMemoryLayout* sharedMemory, uint64_t requestId,
-                                     ce::presentation_color::Encoding presentationEncoding) {
+                                     ce::presentation_color::PresentationContract presentation) {
+    const ce::presentation_color::Encoding presentationEncoding = presentation.encoding;
     if (!device || !context || !texture || !sharedMemory || requestId == 0)
         return false;
 
@@ -323,7 +332,8 @@ bool SaveD3D11TextureAsScreenshotRaw(ID3D11Device* device, ID3D11DeviceContext* 
     if (SUCCEEDED(hr)) {
         queued =
             QueueScreenshotPixels(sharedMemory, requestId, static_cast<const uint8_t*>(mapped.pData), sourceDesc.Width,
-                                  sourceDesc.Height, mapped.RowPitch, pixelFormat, colorEncoding);
+                                  sourceDesc.Height, mapped.RowPitch, pixelFormat, colorEncoding,
+                                  ScreenshotHeaderFlagsFor(presentation));
         context->Unmap(staging, 0);
     } else {
         HookLog("[Screenshot] D3D11 staging map failed: hr=0x%08X", static_cast<unsigned>(hr));
@@ -346,8 +356,9 @@ PreparedDx12Screenshot::~PreparedDx12Screenshot() {
 }
 
 bool PreparedDx12Screenshot::Prepare(ID3D12Device* device, ID3D12Resource* source, SharedMemoryLayout* sharedMemory,
-                                     uint64_t requestId, ce::presentation_color::Encoding presentationEncoding,
+                                     uint64_t requestId, ce::presentation_color::PresentationContract presentation,
                                      IUnknown* const* keepAlive, size_t keepAliveCount) {
+    const ce::presentation_color::Encoding presentationEncoding = presentation.encoding;
     if (task_ || !device || !source || !sharedMemory || requestId == 0 ||
         keepAliveCount > ScreenshotDx12Readback::kMaxRetained)
         return false;
@@ -400,7 +411,7 @@ bool PreparedDx12Screenshot::Prepare(ID3D12Device* device, ID3D12Resource* sourc
     std::unique_ptr<ScreenshotTask> task(new (std::nothrow) ScreenshotTask);
     if (!task || !BuildScreenshotTask(sharedMemory, requestId, static_cast<uint32_t>(sourceDesc.Width),
                                       sourceDesc.Height, footprint.Footprint.RowPitch, pixelFormat, colorEncoding,
-                                      *task)) {
+                                      ScreenshotHeaderFlagsFor(presentation), *task)) {
         ReleaseScreenshotWorkerSlot();
         return false;
     }
@@ -494,8 +505,8 @@ bool PreparedDx12Screenshot::Submit(ID3D12CommandQueue* queue) {
 
 bool SaveDX12TextureAsScreenshotRaw(ID3D12Device* device, ID3D12CommandQueue* queue, ID3D12Resource* backBuffer,
                                     SharedMemoryLayout* sharedMemory, uint64_t requestId,
-                                    ce::presentation_color::Encoding presentationEncoding) {
+                                    ce::presentation_color::PresentationContract presentation) {
     PreparedDx12Screenshot readback;
-    return queue && readback.Prepare(device, backBuffer, sharedMemory, requestId, presentationEncoding) &&
+    return queue && readback.Prepare(device, backBuffer, sharedMemory, requestId, presentation) &&
            readback.Submit(queue);
 }

@@ -220,6 +220,16 @@ ce::presentation_color::Encoding ResolveSwapChainPresentationEncoding(IDXGISwapC
                                                                       DXGI_FORMAT format,
                                                                       DXGI_COLOR_SPACE_TYPE* trackedColorSpace = nullptr,
                                                                       bool* hasTrackedColorSpace = nullptr);
+// Records once per swapchain how many Presents it had made when CE first intercepted one (DXGI private data):
+// zero means CE saw every Present since creation, so an untracked colour space is DXGI's default for certain.
+// Every Present CE intercepts passes here (NotePresentOrigin); per-thread memo, so one private-data read per
+// swapchain switch.
+void NoteSwapChainPresentedThroughCe(IDXGISwapChain* swapChain);
+ce::presentation_color::ColorSpaceKnowledge QuerySwapChainColorSpaceKnowledge(IDXGISwapChain* swapChain);
+// The encoding and whether its colour space is unknown (a late attach): for screenshots, which can retake an
+// ambiguous image from the composed desktop instead.
+ce::presentation_color::PresentationContract ResolveSwapChainPresentationContract(IDXGISwapChain* swapChain,
+                                                                                  DXGI_FORMAT format);
 PerformanceMetrics* GetPerformanceMetrics();
 uint32_t GetLatestSourceFrameIndex();
 void SetLatestSourceFrameIndex(uint32_t frameIndex);

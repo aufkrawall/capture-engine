@@ -441,6 +441,9 @@ enum class OverlayNotificationType : uint32_t {
     ReplaySavedAudioVideoDegraded = 19,
     ReplayFailed = 20,
     ReplayBufferInactive = 21,
+    // Saved, but the image is a guess at a colour space the hook could not see (it attached after the game set
+    // it) on an HDR display: it may show HDR content as washed-out SDR (captureengine/media/screenshot.h).
+    ScreenshotSavedColorUnverified = 22,
 };
 
 enum class ScreenshotPixelFormat : uint32_t {
@@ -462,6 +465,10 @@ enum class ScreenshotColorEncoding : uint32_t {
 struct ScreenshotRawHeaderV2 {
     static constexpr uint32_t kMagic = 0x32525343;  // "CSR2"
     static constexpr uint16_t kVersion = 2;
+    // `flags`: the hook could not see how the presentation's colour space was set (it attached after the
+    // swapchain set it), so `colorEncoding` is DXGI's default for the format and may be wrong for HDR10.
+    static constexpr uint32_t kFlagColorSpaceUnknown = 1u << 0;
+    static constexpr uint32_t kKnownFlags = kFlagColorSpaceUnknown;
 
     uint32_t magic = kMagic;
     uint16_t version = kVersion;
@@ -471,7 +478,7 @@ struct ScreenshotRawHeaderV2 {
     uint32_t width = 0;
     uint32_t height = 0;
     uint32_t rowPitch = 0;
-    uint32_t reserved32 = 0;
+    uint32_t flags = 0;  // kFlag* above; was reserved and always 0, so earlier writers stay valid
     uint64_t payloadSize = 0;
     uint64_t totalSize = 0;
     uint64_t requestId = 0;

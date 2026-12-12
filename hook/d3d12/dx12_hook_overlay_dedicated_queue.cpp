@@ -247,9 +247,15 @@ if (outColorSpace && hasTrackedColorSpace)
 if (outSupported)
     *outSupported = supported;
 if (logPrefix) {
-    HookLogImportant("%s - format=%d tracked=%d colorSpace=%d encoding=%s isHDR=%d", logPrefix,
+    const auto knowledge = DXGIShared::QuerySwapChainColorSpaceKnowledge(swapchain);
+    const bool ambiguous = ce::presentation_color::IsColorSpaceAmbiguous(format, knowledge);
+    HookLogImportant("%s - format=%d tracked=%d colorSpace=%d knowledge=%s encoding=%s isHDR=%d%s", logPrefix,
                      static_cast<int>(format), hasTrackedColorSpace ? 1 : 0, static_cast<int>(colorSpace),
-                     ce::presentation_color::Describe(encoding), isActualHDR ? 1 : 0);
+                     ce::presentation_color::DescribeColorSpaceKnowledge(knowledge),
+                     ce::presentation_color::Describe(encoding), isActualHDR ? 1 : 0,
+                     ambiguous ? " - HDR UNKNOWN: CE attached after this swapchain set its colour space; the overlay "
+                                 "draws as SDR and screenshots retake from the composed desktop on an HDR display"
+                               : "");
 }
 return isActualHDR;
 }

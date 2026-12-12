@@ -22,17 +22,22 @@ uint64_t GetPendingScreenshotRequestId(SharedMemoryLayout* sharedMemory);
 void CompleteScreenshotRequest(SharedMemoryLayout* sharedMemory, uint64_t requestId, ScreenshotRequestStatus status,
                                uint32_t error, ScreenshotPayloadKind payloadKind = ScreenshotPayloadKind::None);
 
+// `headerFlags` are ScreenshotRawHeaderV2::kFlag* (a colour space the hook could not see, for one).
 bool QueueScreenshotPixels(SharedMemoryLayout* sharedMemory, uint64_t requestId, const uint8_t* pixels, uint32_t width,
                            uint32_t height, uint32_t rowPitch, ScreenshotPixelFormat pixelFormat,
-                           ScreenshotColorEncoding colorEncoding);
+                           ScreenshotColorEncoding colorEncoding, uint32_t headerFlags = 0);
 
 bool QueueOwnedScreenshotPixels(SharedMemoryLayout* sharedMemory, uint64_t requestId, std::vector<uint8_t>&& pixels,
                                 uint32_t width, uint32_t height, uint32_t rowPitch,
-                                ScreenshotPixelFormat pixelFormat, ScreenshotColorEncoding colorEncoding);
+                                ScreenshotPixelFormat pixelFormat, ScreenshotColorEncoding colorEncoding,
+                                uint32_t headerFlags = 0);
+
+// The header flags a presentation contract implies.
+uint32_t ScreenshotHeaderFlagsFor(const ce::presentation_color::PresentationContract& contract);
 
 bool SaveD3D11TextureAsScreenshotRaw(ID3D11Device* device, ID3D11DeviceContext* context, ID3D11Texture2D* texture,
                                      SharedMemoryLayout* sharedMemory, uint64_t requestId,
-                                     ce::presentation_color::Encoding presentationEncoding);
+                                     ce::presentation_color::PresentationContract presentation);
 
 // The readback of a D3D12 texture for one screenshot request, in two steps. Prepare() does everything that can be
 // refused while nothing is on the GPU: it claims the worker slot and the request - which is no longer pending from
@@ -51,7 +56,7 @@ public:
     // `source` is read from and returned to COMMON. `keepAlive` (up to ScreenshotDx12Readback::kMaxRetained objects)
     // stays referenced until the GPU finished the copy: what `source` and the work filling it need.
     bool Prepare(ID3D12Device* device, ID3D12Resource* source, SharedMemoryLayout* sharedMemory, uint64_t requestId,
-                 ce::presentation_color::Encoding presentationEncoding, IUnknown* const* keepAlive = nullptr,
+                 ce::presentation_color::PresentationContract presentation, IUnknown* const* keepAlive = nullptr,
                  size_t keepAliveCount = 0);
     bool Submit(ID3D12CommandQueue* queue);
 
@@ -62,6 +67,6 @@ private:
 // Both steps at once, for a source that is already complete on `queue`.
 bool SaveDX12TextureAsScreenshotRaw(ID3D12Device* device, ID3D12CommandQueue* queue, ID3D12Resource* backBuffer,
                                     SharedMemoryLayout* sharedMemory, uint64_t requestId,
-                                    ce::presentation_color::Encoding presentationEncoding);
+                                    ce::presentation_color::PresentationContract presentation);
 
 void ShutdownScreenshotWorker();

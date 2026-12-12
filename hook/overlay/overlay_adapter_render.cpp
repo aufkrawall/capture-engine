@@ -3,6 +3,9 @@
 
 namespace {
 
+// OverlayNotificationType::ScreenshotSavedColorUnverified: saved, from a colour space the hook could not see.
+constexpr const char* kScreenshotColorUnverifiedText = "Screenshot saved (colors unverified)";
+
 // How much gameplay the Replay Buffer currently holds, straight from the media publication.
 // Zero until media has buffered its first span, which is what makes the overlay say REPLAY
 // instead of a timer that has not started yet.
@@ -257,6 +260,9 @@ void OverlayAdapter::FillPanelInputs(const OverlayConfig& cfg, const FrameLayout
         const auto type = frameLayout.notificationType;
         if (type == static_cast<uint32_t>(OverlayNotificationType::ScreenshotSaved)) {
             in.notification = "Screenshot saved!";
+        } else if (type == static_cast<uint32_t>(OverlayNotificationType::ScreenshotSavedColorUnverified)) {
+            in.notification = kScreenshotColorUnverifiedText;
+            in.notificationTone = panel::Tone::Warn;
         } else if (type == static_cast<uint32_t>(OverlayNotificationType::ScreenshotFailed)) {
             in.notification = "Screenshot failed!";
             in.notificationTone = panel::Tone::Crit;
@@ -278,8 +284,8 @@ void OverlayAdapter::FillPanelInputs(const OverlayConfig& cfg, const FrameLayout
             }
         }
         // Reserved for every text it can become, so the panel does not jump between them.
-        for (const char* reserved : {"Screenshot saved!", "Screenshot failed!", "Finalizing recording...",
-                                     "Saving replay..."})
+        for (const char* reserved : {"Screenshot saved!", "Screenshot failed!", kScreenshotColorUnverifiedText,
+                                     "Finalizing recording...", "Saving replay..."})
             in.notificationMinWidth = (std::max)(in.notificationMinWidth, measure.Width(reserved, panel::Size::Base));
         for (const OverlayNotificationType completion : ce::output_completion::kOutputCompletionNotificationTypes) {
             const char* reserved = ce::output_completion::DescribeOutputCompletion(completion).text;

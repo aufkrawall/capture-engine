@@ -15,9 +15,12 @@
 // source and one for an SDR source. `paths` lists the files that exist after the call, UTF-8: empty
 // when nothing was published, and non-empty with saved == false when a combined capture published only
 // one of its variants (the published file is complete and is kept).
+// `colorUnverified`: the published image is the hook's guess at a colour space it could not see (it attached
+// after the game set it) on an HDR display, because retaking it from the composed desktop failed.
 struct ScreenshotResult {
     bool saved = false;
     std::vector<std::string> paths;
+    bool colorUnverified = false;
 };
 
 ScreenshotResult TakeScreenshot(const std::string& screenshotDir, const std::string& colorSpace = "both");

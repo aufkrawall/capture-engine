@@ -111,15 +111,16 @@ void CaptureRequestedDX12Screenshot(IDXGISwapChain* swapChain, SharedMemoryLayou
     }
     if (SUCCEEDED(failureHr)) {
         const D3D12_RESOURCE_DESC resourceDesc = backBuffer->GetDesc();
-        const auto presentationEncoding =
-            DXGIShared::ResolveSwapChainPresentationEncoding(swapChain, resourceDesc.Format);
+        const auto presentation = DXGIShared::ResolveSwapChainPresentationContract(swapChain, resourceDesc.Format);
         failureStage = "asynchronous readback submission";
         // The readback's command list goes to this queue, so it comes from the device view this queue belongs to.
         queued = SaveDX12TextureAsScreenshotRaw(queueDevice.Get(), queue.Get(), backBuffer.Get(), shm, requestId,
-                                                presentationEncoding);
+                                                presentation);
         if (queued) {
-            HookLogImportant("DX12: Screenshot request %llu read from back buffer %u (sc=%p queue=%p)",
-                             static_cast<unsigned long long>(requestId), backBufferIndex, swapChain, queue.Get());
+            HookLogImportant("DX12: Screenshot request %llu read from back buffer %u (sc=%p queue=%p encoding=%s%s)",
+                             static_cast<unsigned long long>(requestId), backBufferIndex, swapChain, queue.Get(),
+                             ce::presentation_color::Describe(presentation.encoding),
+                             presentation.colorSpaceUnknown ? " colorSpace=unknown" : "");
         } else {
             failureHr = E_FAIL;
         }

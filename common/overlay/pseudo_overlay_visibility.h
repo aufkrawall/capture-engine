@@ -144,6 +144,7 @@ inline bool AllowsReplayNotification(ce::recording_indicator::State state) {
 inline bool AllowsOverlayNotification(ce::recording_indicator::State state, OverlayNotificationType type) {
     switch (type) {
         case OverlayNotificationType::ScreenshotSaved:
+        case OverlayNotificationType::ScreenshotSavedColorUnverified:
         case OverlayNotificationType::ScreenshotFailed:
             return true;
         case OverlayNotificationType::None:

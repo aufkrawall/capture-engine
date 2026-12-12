@@ -322,6 +322,6 @@ bool CaptureDX11Screenshot(IDXGISwapChain* pSwapChain, SharedMemoryLayout* shm, 
 bool CaptureDX10Screenshot(IDXGISwapChain* pSwapChain, SharedMemoryLayout* shm, uint64_t requestId);
 // Reads `texture` back into the pending screenshot `requestId`; false when its pixels could not be queued.
 bool SaveD3D10TextureAsScreenshot(ID3D10Device* device, ID3D10Texture2D* texture, SharedMemoryLayout* shm,
-                                  uint64_t requestId, ce::presentation_color::Encoding presentationEncoding);
+                                  uint64_t requestId, ce::presentation_color::PresentationContract presentation);
 bool CaptureRequestedDX11Screenshot(IDXGISwapChain* pSwapChain, SharedMemoryLayout* shm, uint64_t requestId);
 void ProcessDX11FrameWithOverlayOrdering(IDXGISwapChain* pSwapChain);

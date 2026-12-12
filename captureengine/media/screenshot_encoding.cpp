@@ -508,7 +508,7 @@ bool ValidateRawHeader(const ScreenshotRawHeaderV2& header, uint64_t fileSize, u
     if (header.magic != ScreenshotRawHeaderV2::kMagic || header.version != ScreenshotRawHeaderV2::kVersion ||
         header.headerSize != sizeof(ScreenshotRawHeaderV2) || header.width == 0 || header.height == 0 ||
         header.width > kMaximumScreenshotDimension || header.height > kMaximumScreenshotDimension ||
-        header.reserved32 != 0 || header.reserved64 != 0 ||
+        (header.flags & ~ScreenshotRawHeaderV2::kKnownFlags) != 0 || header.reserved64 != 0 ||
         (expectedRequestId != 0 && header.requestId != expectedRequestId)) {
         return false;
     }

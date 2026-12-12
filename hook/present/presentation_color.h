@@ -12,6 +12,20 @@ enum class Encoding {
     Unsupported,
 };
 
+// A presentation's encoding and whether CE saw how it was established. `colorSpaceUnknown` means the
+// swapchain had presented before CE attached and never set its colour space since: whatever the game set
+// back then is invisible (DXGI has no getter), so `encoding` is DXGI's default for the format - for
+// R10G10B10A2 that is SDR, although the game may well be presenting HDR10 (session 20261212_092059).
+struct PresentationContract {
+    Encoding encoding = Encoding::Unsupported;
+    bool colorSpaceUnknown = false;
+
+    PresentationContract() = default;
+    // Implicit on purpose: an encoding a route knows for certain (Vulkan, D3D9, OpenGL) is a contract.
+    PresentationContract(Encoding knownEncoding, bool unknown = false)  // NOLINT(google-explicit-constructor)
+        : encoding(knownEncoding), colorSpaceUnknown(unknown) {}
+};
+
 inline bool IsHDR(Encoding encoding) {
     return encoding == Encoding::LinearScRgb || encoding == Encoding::Hdr10Pq;
 }
