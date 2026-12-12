@@ -9,6 +9,8 @@
 #include <string_view>
 #include <vector>
 
+#include "frontend/app/desktop_user_open.h"
+
 namespace ce::frontend::agent {
 namespace {
 
@@ -161,16 +163,38 @@ bool BuildAgentPipeSddl(std::string_view tray_sid, std::string_view desktop_sid,
     return !sddl.empty();
 }
 
-void ResolveAgentUserSids(std::wstring& tray_sid, std::wstring& desktop_sid) {
-    tray_sid.clear();
-    desktop_sid.clear();
-    const std::string tray = CurrentUserSid();
-    if (tray.empty())
-        return;
-    tray_sid = ToWide(tray);
-    const std::string desktop = ShellUserSid();
-    if (!desktop.empty() && desktop != tray)
-        desktop_sid = ToWide(desktop);
+AgentLaunchIdentity DecideAgentLaunchIdentity(bool elevated, std::string_view tray_sid, std::string_view shell_sid) {
+    AgentLaunchIdentity identity;
+    if (tray_sid.empty()) {
+        identity.reason = "this process's own user could not be read";
+        return identity;
+    }
+    identity.tray_sid = std::string(tray_sid);
+    // A shell of another account is granted the pipe whichever token starts the agent, because that account is the
+    // one the agent then runs as (elevated) or the one at the desk (an unelevated tray started through runas).
+    if (!shell_sid.empty() && shell_sid != tray_sid)
+        identity.desktop_sid = std::string(shell_sid);
+    if (!elevated) {
+        identity.token = AgentLaunchToken::Own;
+        identity.reason = "unelevated tray, own token";
+        return identity;
+    }
+    if (shell_sid.empty()) {
+        // Without the shell's token the agent could only start with our own elevated one, which is the one thing
+        // invariant 3 forbids.
+        identity.reason =
+            "an elevated tray cannot start the desktop-user agent: the desktop shell's user could not be read";
+        return identity;
+    }
+    identity.token = AgentLaunchToken::Shell;
+    // The same account is the ordinary UAC case: the shell holds the unelevated half of this user's split token.
+    identity.reason = identity.desktop_sid.empty() ? "elevated tray, shell token of the same account"
+                                                   : "elevated tray, shell token of another account";
+    return identity;
+}
+
+AgentLaunchIdentity ResolveAgentLaunchIdentity() {
+    return DecideAgentLaunchIdentity(::ce::frontend::IsProcessElevated(), CurrentUserSid(), ShellUserSid());
 }
 
 HANDLE CreateAgentPipe(const std::wstring& name, const std::wstring& sddl, std::string& error) {

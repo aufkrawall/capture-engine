@@ -6,8 +6,6 @@
 #include <chrono>
 #include <vector>
 
-#include "frontend/app/desktop_user_open.h"
-
 namespace ce::frontend::agent {
 namespace {
 
@@ -164,19 +162,19 @@ bool AgentHost::StartLocked(std::string& error) {
             return false;
         }
     }
-    std::wstring tray_sid;
-    std::wstring desktop_sid;
-    ResolveAgentUserSids(tray_sid, desktop_sid);
-    if (::ce::frontend::IsProcessElevated() && desktop_sid.empty()) {
-        // Without the desktop user's SID the agent could only be started with our own elevated token, which is the
-        // one thing this process must never do: refuse, and say so, instead of quietly becoming the problem.
-        error =
-            "an elevated tray cannot start the desktop-user agent: the desktop shell did not name the desktop user";
+    const AgentLaunchIdentity identity = ResolveAgentLaunchIdentity();
+    if (identity.token == AgentLaunchToken::Refused) {
+        // Refuse, and say so, rather than start the agent with our own elevated token.
+        error = identity.reason;
         Log(2, error);
         return false;
     }
+    // One line per start, and starts are throttled by the restart window: the identity is the first thing to read
+    // when an elevated tray's agent misbehaves.
+    Log(0, std::string("launch identity: ") + identity.reason +
+               (identity.desktop_sid.empty() ? std::string() : " (pipe also grants the shell's account)"));
     std::wstring sddl;
-    if (!BuildAgentPipeSddl(ToNarrow(tray_sid), ToNarrow(desktop_sid), sddl)) {
+    if (!BuildAgentPipeSddl(identity.tray_sid, identity.desktop_sid, sddl)) {
         error = "the agent pipe DACL could not be described: no user SID to grant it to";
         Log(2, error);
         return false;
@@ -221,7 +219,7 @@ bool AgentHost::StartLocked(std::string& error) {
         command_line += L" --root=" + QuoteAgentLaunchArgument(ToWide(root));
     for (const std::string& file : options_.files)
         command_line += L" --file=" + QuoteAgentLaunchArgument(ToWide(file));
-    if (!SpawnAgent(command_line, error) || !ConnectAndAdmit(error)) {
+    if (!SpawnAgent(command_line, identity.token, error) || !ConnectAndAdmit(error)) {
         Log(2, error);
         TeardownLocked();
         return false;
@@ -231,7 +229,7 @@ bool AgentHost::StartLocked(std::string& error) {
     return true;
 }
 
-bool AgentHost::SpawnAgent(const std::wstring& command_line, std::string& error) {
+bool AgentHost::SpawnAgent(const std::wstring& command_line, AgentLaunchToken token, std::string& error) {
     const std::wstring image = options_.executable.empty() ? OwnImagePath() : options_.executable;
     std::vector<wchar_t> mutable_command(command_line.begin(), command_line.end());
     mutable_command.push_back(L'\0');
@@ -244,16 +242,16 @@ bool AgentHost::SpawnAgent(const std::wstring& command_line, std::string& error)
     PROCESS_INFORMATION process = {};
     // Suspended, so the child cannot run a single instruction before it is inside the job that owns its lifetime.
     const DWORD flags = CREATE_SUSPENDED;
-    if (::ce::frontend::IsProcessElevated()) {
-        HANDLE token = DuplicateShellToken();
-        if (token == nullptr) {
+    if (token == AgentLaunchToken::Shell) {
+        HANDLE shell_token = DuplicateShellToken();
+        if (shell_token == nullptr) {
             error = "an elevated tray could not borrow the desktop shell's token to start the agent unelevated";
             return false;
         }
-        const BOOL created = CreateProcessWithTokenW(token, 0, image.c_str(), mutable_command.data(), flags, nullptr,
-                                                     nullptr, &startup, &process);
+        const BOOL created = CreateProcessWithTokenW(shell_token, 0, image.c_str(), mutable_command.data(), flags,
+                                                     nullptr, nullptr, &startup, &process);
         const DWORD code = created ? 0 : GetLastError();
-        CloseHandle(token);
+        CloseHandle(shell_token);
         if (!created) {
             error = "the agent could not be started as the desktop user (" + Win32Text(code) + ")";
             return false;

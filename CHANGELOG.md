@@ -4,6 +4,10 @@
 
 Changes since [v0.1.7163](https://github.com/aufkrawall/capture-engine/releases/tag/v0.1.7163).
 
+### Fixed
+
+- **Web UI: Browse, game detection and the Library failed when Capture Engine ran as administrator:** with the portable version, or any installation without the elevation service, the page said "The desktop-user agent could not be started", "Browse" opened no folder or file picker, "Find games" found nothing and the Library listed no media. Capture Engine refused to start its desktop-user helper whenever it ran elevated under your own account - the usual case - although your desktop's unelevated sign-in is exactly what the helper runs with. It now starts the helper that way; it only refuses when the desktop shell cannot be read at all, and it never starts the helper as administrator.
+
 ## v0.1.7163
 
 Changes since [v0.1.7162](https://github.com/aufkrawall/capture-engine/releases/tag/v0.1.7162).

@@ -74,8 +74,14 @@ missing body cannot read as a generic failure or as a dead process.
 Pipe, created by the tray before it starts the agent: `\\.\pipe\CE_WebUiAgent_<random>`, one instance
 (`FILE_FLAG_FIRST_PIPE_INSTANCE`), `PIPE_REJECT_REMOTE_CLIENTS`, and a protected DACL (`D:P`) whose only ACEs are the
 tray user's SID and - when it differs, which is the elevated-with-alternate-credentials case - the SID of the account
-that owns the shell window. An elevated tray whose desktop user cannot be named refuses to start an agent at all
-rather than start one with its own token. Admission order: the constant-time nonce comparison first, then
+that owns the shell window. Whose token starts the agent is one pure decision, `DecideAgentLaunchIdentity`
+(`agent_host_security.cpp`, tests `WebUiAgentHost.An*Tray*`): an unelevated tray uses its own token; an elevated tray
+always uses the shell's token (`DuplicateShellToken` + `CreateProcessWithTokenW`), both when the shell is the same
+account - the ordinary UAC split token, e.g. the portable build without the elevation service - and when it is another
+one; it refuses ("the desktop shell's user could not be read") only when the shell window, process or token cannot be
+read, never falling back to its own token. Until 2026-12-12 a same-account elevated tray was refused too (the SID
+resolver folded "same account" into "unknown"), which left an elevated portable tray with no pickers, no game discovery
+and no library. Each start logs `[WebUI.Agent] launch identity: <reason>`. Admission order: the constant-time nonce comparison first, then
 `GetNamedPipeClientProcessId`, then `QueryFullProcessImageName` against this executable (ordinal, case-insensitive);
 any mismatch answers a refusal and closes the pipe.
 

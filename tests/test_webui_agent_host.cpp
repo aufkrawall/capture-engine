@@ -22,6 +22,8 @@ using ce::frontend::agent::AgentAdmissionName;
 using ce::frontend::agent::AgentHost;
 using ce::frontend::agent::AgentHostOptions;
 using ce::frontend::agent::AgentJobLimits;
+using ce::frontend::agent::AgentLaunchIdentity;
+using ce::frontend::agent::AgentLaunchToken;
 using ce::frontend::agent::AgentOp;
 using ce::frontend::agent::AgentRestartPolicy;
 using ce::frontend::agent::AgentStatus;
@@ -29,8 +31,9 @@ using ce::frontend::agent::BuildAgentPipeName;
 using ce::frontend::agent::BuildAgentPipeSddl;
 using ce::frontend::agent::CreateAgentPipe;
 using ce::frontend::agent::DecideAgentAdmission;
+using ce::frontend::agent::DecideAgentLaunchIdentity;
 using ce::frontend::agent::QuoteAgentLaunchArgument;
-using ce::frontend::agent::ResolveAgentUserSids;
+using ce::frontend::agent::ResolveAgentLaunchIdentity;
 
 const std::string kTraySid = "S-1-5-21-1111-2222-3333-1001";
 const std::string kDesktopSid = "S-1-5-21-4444-5555-6666-1002";
@@ -132,6 +135,46 @@ TEST(WebUiAgentHost, TheDaclNamesTheTrayUserAndTheDesktopUserAndNobodyElse) {
     EXPECT_FALSE(BuildAgentPipeSddl(kTraySid, "S-1-5-21-9-9-9-1002(", sddl));
 }
 
+// The portable build without the elevation service runs elevated as the same administrator whose Explorer holds the
+// unelevated half of that account's split token. That shell token is the agent's token; refusing it left an elevated
+// tray with no folder picker, no game discovery and no library at all.
+TEST(WebUiAgentHost, AnElevatedTrayStartsTheAgentWithTheShellTokenOfTheSameAccount) {
+    const AgentLaunchIdentity same = DecideAgentLaunchIdentity(true, kTraySid, kTraySid);
+    EXPECT_EQ(same.token, AgentLaunchToken::Shell) << same.reason;
+    EXPECT_EQ(same.tray_sid, kTraySid);
+    EXPECT_TRUE(same.desktop_sid.empty()) << "one account needs one ACE";
+    EXPECT_STREQ(same.reason, "elevated tray, shell token of the same account");
+
+    // Elevation through another administrator's credentials: the shell's account is the agent's and gets the pipe.
+    const AgentLaunchIdentity other = DecideAgentLaunchIdentity(true, kTraySid, kDesktopSid);
+    EXPECT_EQ(other.token, AgentLaunchToken::Shell) << other.reason;
+    EXPECT_EQ(other.desktop_sid, kDesktopSid);
+    EXPECT_STREQ(other.reason, "elevated tray, shell token of another account");
+}
+
+TEST(WebUiAgentHost, AnElevatedTrayRefusesOnlyWhenTheShellCannotBeRead) {
+    // No shell token means the only token left is our own elevated one, which invariant 3 forbids.
+    const AgentLaunchIdentity unread = DecideAgentLaunchIdentity(true, kTraySid, "");
+    EXPECT_EQ(unread.token, AgentLaunchToken::Refused);
+    EXPECT_NE(std::string(unread.reason).find("the desktop shell's user could not be read"), std::string::npos)
+        << unread.reason;
+
+    const AgentLaunchIdentity no_self = DecideAgentLaunchIdentity(true, "", kTraySid);
+    EXPECT_EQ(no_self.token, AgentLaunchToken::Refused);
+    EXPECT_TRUE(no_self.tray_sid.empty());
+    EXPECT_EQ(DecideAgentLaunchIdentity(false, "", "").token, AgentLaunchToken::Refused);
+}
+
+TEST(WebUiAgentHost, AnUnelevatedTrayStartsTheAgentWithItsOwnToken) {
+    // Whether the shell could be read does not matter: our own token is already the desk user's.
+    for (const std::string& shell : {kTraySid, std::string(), kDesktopSid}) {
+        const AgentLaunchIdentity identity = DecideAgentLaunchIdentity(false, kTraySid, shell);
+        EXPECT_EQ(identity.token, AgentLaunchToken::Own) << shell;
+        EXPECT_EQ(identity.tray_sid, kTraySid);
+        EXPECT_EQ(identity.desktop_sid, shell == kDesktopSid ? kDesktopSid : std::string()) << shell;
+    }
+}
+
 TEST(WebUiAgentHost, AdmissionChecksTheNonceBeforeAnythingElse) {
     AgentAdmissionInput input;
     input.expected_nonce_hex = kNonce;
@@ -215,12 +258,11 @@ TEST(WebUiAgentHost, TheRestartWindowHoldsAtOncePerTenSeconds) {
 }
 
 TEST(WebUiAgentHost, ThePipeIsCreatedOnceAndItsDaclIsTheOneAskedFor) {
-    std::wstring tray_sid;
-    std::wstring desktop_sid;
-    ResolveAgentUserSids(tray_sid, desktop_sid);
-    ASSERT_FALSE(tray_sid.empty());
+    const AgentLaunchIdentity identity = ResolveAgentLaunchIdentity();
+    ASSERT_FALSE(identity.tray_sid.empty()) << identity.reason;
+    const std::wstring tray_sid(identity.tray_sid.begin(), identity.tray_sid.end());
     std::wstring sddl;
-    ASSERT_TRUE(BuildAgentPipeSddl(Narrow(tray_sid.c_str()), "", sddl));
+    ASSERT_TRUE(BuildAgentPipeSddl(identity.tray_sid, "", sddl));
 
     // The suffix carries this process's id so a parallel run cannot own the same name.
     std::wstring name;

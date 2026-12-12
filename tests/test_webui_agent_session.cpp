@@ -55,7 +55,7 @@ using ce::frontend::webui::testing::FakeTransport;
 using ce::frontend::webui::testing::PackBundleForTest;
 
 const char kRefusal[] =
-    "an elevated tray cannot start the desktop-user agent: the desktop shell did not name the desktop user";
+    "an elevated tray cannot start the desktop-user agent: the desktop shell's user could not be read";
 
 // What a spawn leaves behind for the test to read. The agent is a fake, so "running" and "stopped" are this record
 // rather than a handle: `alive` is the process the session believes it has, `destroyed` the one it released.
@@ -200,7 +200,7 @@ TEST(WebUiAgentSession, AFailedStartBecomesTheSentenceARouteAnswers) {
     EXPECT_EQ(result.outcome, CommandOutcome::Unavailable);
     EXPECT_NE(result.message, "The desktop-user agent is not running.") << "a refused start must say why it refused";
     EXPECT_NE(result.message.find("could not be started"), std::string::npos) << result.message;
-    EXPECT_NE(result.message.find("did not name the desktop user"), std::string::npos) << result.message;
+    EXPECT_NE(result.message.find("the desktop shell's user could not be read"), std::string::npos) << result.message;
 
     // A refusal with no reason at all still yields a sentence the page can show.
     AgentSession silent([](std::string&) -> std::unique_ptr<AgentLink> { return nullptr; });

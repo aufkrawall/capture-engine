@@ -1,5 +1,13 @@
 # llm-wiki Log
 
+### 2026-12-12 - Elevated tray refused its own desktop-user agent (portable build)
+
+- User report (portable, no elevation service): "desktop-user agent could not be started ... the desktop shell did not
+  name the desktop user", Browse opened nothing, Find games empty, Library empty. Root cause: `ResolveAgentUserSids`
+  left the desktop SID empty both for an unreadable shell and for a shell of the *same* account, and an elevated tray
+  refused on empty - i.e. in the ordinary UAC split-token case. Now `DecideAgentLaunchIdentity` (`webui-agent.md`, Pipe).
+- Pending: an elevated portable tray on hardware (the shell-token spawn itself is not exercised by unit tests).
+
 ### 2026-12-11 - Streaming became its own start; recording and streaming in the tray menu
 
 - `[Streaming] enabled=true` used to turn every recording start into a broadcast while the UI said "Start recording".
@@ -136,91 +144,3 @@
 - Evidence: the new browser step 8l failed before the `boot.js` fix and passed after; 25 browser steps pass.
 - Details: `webui.md` ("Audio routing, the Games find tabs and Backup and logs"), `webui-agent.md` (`list_windows`,
   read-only file admission).
-
-### 2026-12-08 - Web UI completion pass: schema 500 fix, branding, worker pool, UX/devices/URIs, replay estimator, Home recent captures, facade split
-
-- Landed nine focused commits (`81488109..48a5ee45`):
-  1. `81488109`: Fixed HTTP 500 on `GET /api/v1/settings/schema` (`JsonWriter::RawJson` scaled validation caps to the
-     full runtime schema document while keeping depth/UTF-8/syntax validation) and added `[WebUI.Settings]` logging +
-     full runtime `ce_settings_describe()` route regression test.
-  2. `25befce2`: Unified user-visible product naming to **Capture Engine** (with a space) across Web UI assets, HTTP
-     error pages, tray menu, and dialogs while preserving all technical identifiers.
-  3. `751f3fd2`: Added `WebUiWorkerPool` (2 below-normal threads, bounded queue) for blocking routes (`/api/v1/games/*`,
-     `/api/v1/library/*`, `/api/v1/benchmarks/*`, `/api/v1/overlay/preview`, `/api/v1/camera/preview`,
-     `/api/v1/commands/target/launch`, `/api/v1/settings/pick_folder`, `/api/v1/devices`); hardened route atomics/mutexes;
-     added `AgentHost::stop_event_` wakeup, op-aware timeouts, and split `agent_host_security.cpp` under 800 lines.
-  4. `90f40d01`: Masked secret-flagged settings with Show/Hide toggle, wired live `UI.show_config_keys` key chips, and
-     added `POST /api/v1/settings/pick_folder` + **Browse** buttons on all `path` rows (including wizard Step 1).
-  5. `78e43021`: Expanded `Ctrl+K` command palette to search settings across all pages (including help text and INI keys)
-     and added **Open** / **Show in folder** action buttons to recording, replay, and screenshot toasts.
-  6. `644c4f49`: Split `webui_runtime_facade_capi.cpp` (878 -> 461 lines) into `webui_runtime_facade_settings.cpp` +
-     `webui_runtime_facade_internal.h`.
-  7. `a6ec8fd4`: Added allowlisted game-launcher URI launch (`IsAllowedGameLaunchUri`, `ShellExecuteExW` as desktop user)
-     and inline-confirmed profile deletion (`POST /api/v1/games/remove`).
-  8. `f20384cf`: Added `GET /api/v1/devices` (`EnumerateDevices` over `ce_enumerate_*`) and live monitor/camera/audio/
-     encoder pickers (`js/devices.js`).
-  9. `48a5ee45`: Added live `replay_estimator` card on Recording -> Replay buffer, Home **Time left** stat + **Recent
-     captures** strip, aligned `SettingsWireContract` across all 7 settings paths, and fixed the latent `test_7d` E2E
-     race (`wait_for_preview_pixel` instead of truthy blank canvas readback).
-- Refreshed `llm-wiki/webui.md` and `llm-wiki/webui-agent.md`, and rotated 2026-12-06 entries into `archive-2026-W49f.md`.
-
-### 2026-12-08 - Web UI review follow-up complete: segmenter split, structured too_large retry, cache reparse hardening, mix sample checks, real-segmenter E2E
-
-- Closed every item from the previous handoff in five commits (`08f58435..321d9b1e`):
-  1. Split `frontend/agent/agent_media_segment.cpp` (773 lines) into `agent_segment_build.{h,cpp}` (FFmpeg container
-     I/O, seeking, pre-roll and fragmented MP4 output; 58 + 465 lines) and `agent_media_segment.cpp` (wire handler,
-     path admission, refusal gating and cache; 292 lines).
-  2. Extended `kFailedReplyShape` to 0..1 fields with optional `AgentRefusalCode` in field 0 (absent for existing
-     refusals, `SegmentTooLarge = 1` for oversized segments), mapped it to `422 segment_too_large` in
-     `webui_media_routes.cpp`, and updated `player.js` to halve `pieceMs` only on `422 segment_too_large`, restore
-     `pieceMs` on seek walk restarts, and widen `seekPlan` join tolerance to 500 ms with integer ms rounding. Split the
-     Node player harness into `tools/tests/webui_player_harness.py` (keeping `test_webui_assets.py` under 800 lines).
-  3. Hardened `ReadAgentCacheFile` (`webui_agent_cache_file.cpp`) with `FILE_FLAG_OPEN_REPARSE_POINT` and
-     `FILE_ATTRIBUTE_REPARSE_POINT` rejection before path resolution/reads, with symlink and junction tests.
-  4. Added decoded AAC waveform assertions in `tests/test_webui_agent_segment_audio_grid.cpp` (2x in-phase sum RMS,
-     opposite-phase cancellation <0.02 RMS, and full-scale clipping without integer wraparound).
-  5. Added real-segmenter Chromium E2E test `test_8h_the_library_player_plays_seeks_and_switches_tracks_over_real_segments`
-     (`tests/webui_library_real_media.h`, isolated `WebUiServerConfig::segment_cache_root`), and fixed `library.js`
-     `onTransport` to keep `dialog.stage.dataset.mode` synced on native-to-MSE fallback.
-- Refreshed `llm-wiki/webui-library.md` and `llm-wiki/webui-agent.md` to clear stale `ShellExecuteW` / root-restart /
-  mix-trim claims and document pre-roll, structured refusals, reparse hardening and the real-segmenter browser step.
-
-### 2026-12-08 - Second Web UI review: pre-roll, mix refusal, B-frame row; handoff state
-
-- Verified against code: (1) encoded pieces began 21-42 ms after their picture (keep_from_ assumed a predecessor), (2)
-  MixIn trimmed a track's first run behind the front instead of the audio_mix refusal, (3) player.js `seekPlan`'s +-1 ms
-  tolerance restarts the walk on nearly every in-range seek (buffered end sits up to a frame past nextMs) and 422/502 halve
-  `pieceMs` for every refusal, never restored. All real.
-- Fixed (2) in 8c84dca2 and (1) in the next commit: the segmenter reads the piece's keyframe (`FirstKeyframeStamp`),
-  re-seeks `kSegmentAudioPrerollMs` (200) earlier and feeds that sound; `SegmentAudio::SetStart` anchors the encoder at the
-  grid sample at or before min(first run, picture start) and keeps from `max(anchor, floor(start) - 1024)` - the frame
-  before the one holding the picture, never the priming packet. Copied tracks carry the whole pre-roll (identical packets).
-  New rows fail on the old code (5 rows incl. the exact first kept pts).
-- Claim (4) (release_held inflates a reordered picture's duration when dts is missing) NOT reproduced: with a real,
-  decodable High-profile stream (I_PCM IDRs + skip P/B slices, generated in
-  `tests/test_webui_agent_media_segment_pieces.cpp`; source video_delay 2) every output picture lasts 40 ms with and without
-  a frame-period fix, so no product change; the row stays as a pin. This build has the H.264 decoder but no H.264 parser:
-  a synthetic stream with an unparsable SPS gets dts = pts and the segment is refused ("mux") - real encodes decode in the
-  probe, so this only hits garbage bitstreams.
-- Left for the next agent: (3) needs the refusal reason on the wire - kFailedReplyShape allows 0 fields; plan was an
-  optional field 0 on failed replies (too_large), route code `segment_too_large`, player retries only that, `pieceMs`
-  restored on a walk restart, seek join tolerance ~500 ms. Also: `FILE_FLAG_OPEN_REPARSE_POINT` +
-  reparse-attribute refusal in `webui_agent_cache_file.cpp`; `llm-wiki/webui-library.md` still says `ShellExecuteW` and
-  (near L227) that root changes wait for the next agent start; `llm-wiki/webui-agent.md` needs the pre-roll and the mix
-  refusal; a real-segmenter Chromium E2E row (`webui_library_steps.py` still mocks media_segment); a sample-value
-  assertion for the mix. `agent_media_segment.cpp` is at 773 lines - split before growing it. No closing gate ran after
-  8c84dca2.
-
-### 2026-12-08 - Segment audio review fixes merged and pinned; three small Web UI fixes
-
-- `segmenter-audio-review-fixes` merged (b2b62861), then 8c79ae00 finished the audio unit: encoded pieces start on the
-  1024-sample grid, drop packets before `keep_from_` (grid + one frame: the encoder's priming), and run 100 ms
-  (`kSegmentAudioOverlapMs`) past the slice; the mix window opens once and moves back to an earlier-starting track while
-  nothing is emitted; `-1` encodes ALAC/PCM and copies only browser codecs or undecodable ones. Rows in
-  `tests/test_webui_agent_segment_audio_grid.cpp` (55a6648e); each check failed with its fix reverted (off-grid pts 704,
-  first pts 47104 < 48000 with priming kept, end 96256 < 100800 without overlap, mix start 4096 > 2048 without the move).
-  The frame-writability call has no row: this build's AAC encoder copies samples before `avcodec_send_frame` returns.
-- `fragmentTypeOf` answered a type without a track it could not name (458d86d8); `open_external` admitted folders and read
-  an undefined `GetLastError` after `ShellExecuteW` (b7fd35a9, now `ShellExecuteExW`, "Win32 2" for a missing file); a
-  one-track recording showed the switcher because the file's own audio became a third entry (2fdb8598).
-- Rotated this log: 2026-12-05..04 to `archive-2026-W49e.md`, 2026-12-03..02 to `archive-2026-W49d.md`.

@@ -54,10 +54,30 @@ std::wstring QuoteAgentLaunchArgument(std::wstring_view value);
 // text is parsed as SDDL and a SID carrying a parenthesis would rewrite the whole DACL.
 bool BuildAgentPipeSddl(std::string_view tray_sid, std::string_view desktop_sid, std::wstring& sddl);
 
-// The two accounts the pipe grants. `desktop_sid` is empty when there is no desktop shell to ask, which is the
-// case that makes an elevated tray refuse to start an agent at all: the agent would run elevated, and an elevated
-// agent is exactly what invariant 3 exists to prevent.
-void ResolveAgentUserSids(std::wstring& tray_sid, std::wstring& desktop_sid);
+// Whose token the agent starts with, and which accounts its pipe grants. An unelevated tray starts it with its own
+// token. An elevated tray always starts it with the desktop shell's token, never its own (invariant 3), whether the
+// shell runs as the same account - the ordinary UAC split token, an administrator whose Explorer is unelevated - or as
+// another one (elevation through alternate credentials). Only a shell that cannot be read at all, or a tray whose own
+// user cannot be read, leaves nothing to start the agent as, and that is a refusal with its reason.
+enum class AgentLaunchToken {
+    Own,      // unelevated tray: CreateProcess with this process's token
+    Shell,    // elevated tray: CreateProcessWithToken with the shell's token
+    Refused,  // nothing safe to start the agent as; `reason` says why
+};
+
+struct AgentLaunchIdentity {
+    AgentLaunchToken token = AgentLaunchToken::Refused;
+    std::string tray_sid;     // the pipe's first ACE; empty only when refused
+    std::string desktop_sid;  // the pipe's second ACE; empty when the shell is the tray's own account
+    const char* reason = "";  // a stable phrase for the log line and, when refused, the page's sentence
+};
+
+// The decision alone, from values: `shell_sid` is empty when the shell window, its process or its token could not be
+// read. Exposed so every branch is tested without an elevated test process.
+AgentLaunchIdentity DecideAgentLaunchIdentity(bool elevated, std::string_view tray_sid, std::string_view shell_sid);
+
+// The decision over this process: its elevation, its own user and the user of the process owning the shell window.
+AgentLaunchIdentity ResolveAgentLaunchIdentity();
 
 // Creates the one instance of `name` with the security descriptor `sddl` describes. False and `error` (with the
 // raw Win32 code) when that name already has an instance, when the DACL cannot be applied, or when the pipe
@@ -162,7 +182,7 @@ private:
     std::string NextNonceHex();
     // Start's body: the caller already holds mutex_, because Call's restart path shares it.
     bool StartLocked(std::string& error);
-    bool SpawnAgent(const std::wstring& command_line, std::string& error);
+    bool SpawnAgent(const std::wstring& command_line, AgentLaunchToken token, std::string& error);
     bool ConnectAndAdmit(std::string& error);
     // Logs the exit code of an instance that has ended and releases its handles, so the next Start begins clean.
     void ReapLocked();
