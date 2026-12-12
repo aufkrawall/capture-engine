@@ -9,11 +9,14 @@
 
 #include <atomic>
 #include <array>
+#include <cstddef>
+#include <cstring>
 #include <cwchar>
 #include <limits>
 #include <optional>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 namespace ce::capture_output {
 namespace {
@@ -316,11 +319,13 @@ ReservedCaptureOutput ReservedCaptureOutput::ReserveWithSeed(const std::filesyst
             return output;
         const std::filesystem::path candidate = directory / *filename;
         // A metadata-only (desiredAccess == 0) handle does not participate in
-        // Windows delete-share enforcement. Keep read access so the live
-        // reservation prevents DeleteFile/ReplaceFile while still allowing the
-        // muxer to reopen and write the placeholder through FILE_SHARE_WRITE.
-        HANDLE handle = CreateFileW(candidate.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
-                                    CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+        // Windows delete-share enforcement. Read access plus a share mode without
+        // FILE_SHARE_DELETE keeps DeleteFile/ReplaceFile/MoveFile of others out;
+        // holding DELETE ourselves admits only opens that share delete (the
+        // writer's kWriterShareMode among them), so the final rename and the
+        // cleanup through this handle cannot meet a sharing violation.
+        HANDLE handle = CreateFileW(candidate.c_str(), GENERIC_READ | DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                    nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
         if (handle != INVALID_HANDLE_VALUE) {
             output.path_ = candidate;
             output.reservationHandle_ = handle;
@@ -450,11 +455,6 @@ bool ReservedCaptureOutput::PublishToNewPathWithSeed(const std::filesystem::path
         SetLastError(ERROR_INVALID_STATE);
         return false;
     }
-    if (!CloseHandle(reservationHandle_)) {
-        reservationHandle_ = INVALID_HANDLE_VALUE;
-        return false;
-    }
-    reservationHandle_ = INVALID_HANDLE_VALUE;
 
     constexpr uint32_t kMaximumCollisionAttempts = 1024;
     for (uint32_t attempt = 0; attempt < kMaximumCollisionAttempts; ++attempt) {
@@ -464,9 +464,11 @@ bool ReservedCaptureOutput::PublishToNewPathWithSeed(const std::filesystem::path
             return false;
         }
         const std::filesystem::path candidate = directory / *filename;
-        if (MoveFileExW(path_.c_str(), candidate.c_str(), MOVEFILE_WRITE_THROUGH)) {
+        if (RenameThroughReservation(candidate)) {
             ForgetInFlight();
             path_ = candidate;
+            CloseHandle(reservationHandle_);
+            reservationHandle_ = INVALID_HANDLE_VALUE;
             published_ = true;
             return true;
         }
@@ -480,28 +482,49 @@ bool ReservedCaptureOutput::PublishToNewPathWithSeed(const std::filesystem::path
     return false;
 }
 
+bool ReservedCaptureOutput::RenameThroughReservation(const std::filesystem::path& target) const {
+    // MoveFileEx would open the file again with DELETE access, which any other open that does not share delete
+    // refuses; the reservation handle already holds that access, and every open the reservation admitted shares it.
+    const std::wstring name = target.wstring();
+    const size_t nameBytes = name.size() * sizeof(wchar_t);
+    std::vector<unsigned char> buffer(offsetof(FILE_RENAME_INFO, FileName) + nameBytes + sizeof(wchar_t), 0);
+    auto* rename = reinterpret_cast<FILE_RENAME_INFO*>(buffer.data());
+    rename->ReplaceIfExists = FALSE;
+    rename->RootDirectory = nullptr;
+    rename->FileNameLength = static_cast<DWORD>(nameBytes);
+    std::memcpy(rename->FileName, name.c_str(), nameBytes);
+    return SetFileInformationByHandle(reservationHandle_, FileRenameInfo, rename,
+                                      static_cast<DWORD>(buffer.size())) != FALSE;
+}
+
 bool ReservedCaptureOutput::CleanupOwnedFile() {
     if (published_ || path_.empty() || !identity_.valid) {
         return false;
     }
+    FILE_DISPOSITION_INFO disposition{TRUE};
+    bool removed = false;
     if (reservationHandle_ != INVALID_HANDLE_VALUE) {
+        // The reservation handle is the file itself and holds DELETE access: no identity check, no second open that
+        // a reader could refuse.
+        removed = SetFileInformationByHandle(reservationHandle_, FileDispositionInfo, &disposition,
+                                             sizeof(disposition)) != FALSE;
         CloseHandle(reservationHandle_);
         reservationHandle_ = INVALID_HANDLE_VALUE;
+    } else {
+        HANDLE handle = CreateFileW(path_.c_str(), DELETE | FILE_READ_ATTRIBUTES,
+                                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                                    FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+        if (handle == INVALID_HANDLE_VALUE) {
+            return false;
+        }
+        FileIdentity current{};
+        const bool matches = QueryIdentity(handle, current) && current.valid &&
+                             current.volumeSerial == identity_.volumeSerial &&
+                             current.fileIndex == identity_.fileIndex;
+        removed = matches &&
+                  SetFileInformationByHandle(handle, FileDispositionInfo, &disposition, sizeof(disposition)) != FALSE;
+        CloseHandle(handle);
     }
-
-    HANDLE handle = CreateFileW(path_.c_str(), DELETE | FILE_READ_ATTRIBUTES,
-                                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
-                                FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
-    if (handle == INVALID_HANDLE_VALUE) {
-        return false;
-    }
-    FileIdentity current{};
-    const bool matches = QueryIdentity(handle, current) && current.valid &&
-                         current.volumeSerial == identity_.volumeSerial && current.fileIndex == identity_.fileIndex;
-    FILE_DISPOSITION_INFO disposition{TRUE};
-    const bool removed =
-        matches && SetFileInformationByHandle(handle, FileDispositionInfo, &disposition, sizeof(disposition)) != FALSE;
-    CloseHandle(handle);
     if (removed) {
         // A file that could not be removed keeps its entry: the recovery decides about it once its writer is gone.
         ForgetInFlight();

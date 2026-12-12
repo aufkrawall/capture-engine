@@ -80,14 +80,43 @@ std::vector<std::string> PublishedScreenshotPaths(const ScreenshotPublication& p
 }
 
 bool FlushPath(const std::filesystem::path& path) {
-    HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
-                              FILE_ATTRIBUTE_NORMAL, nullptr);
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, ReservedCaptureOutput::kWriterShareMode, nullptr,
+                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (file == INVALID_HANDLE_VALUE)
         return false;
     const bool flushed = FlushFileBuffers(file) != FALSE;
     const bool closed = CloseHandle(file) != FALSE;
     return flushed && closed;
 }
+
+namespace {
+
+// Writes a whole encoded image into its reserved staging file and flushes it. WIC's own file stream opens without
+// FILE_SHARE_DELETE, which a capture reservation refuses, so the encoder writes into memory and this one handle carries
+// the bytes.
+bool WriteAndFlushReservedFile(const std::filesystem::path& path, const uint8_t* data, size_t size) {
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, ReservedCaptureOutput::kWriterShareMode, nullptr,
+                              TRUNCATE_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE)
+        return false;
+    bool written = true;
+    while (written && size > 0) {
+        const DWORD chunk = static_cast<DWORD>(std::min<size_t>(size, 64u * 1024u * 1024u));
+        DWORD wrote = 0;
+        written = WriteFile(file, data, chunk, &wrote, nullptr) != FALSE && wrote == chunk;
+        data += wrote;
+        size -= wrote;
+    }
+    const DWORD writeError = written ? ERROR_SUCCESS : GetLastError();
+    const bool flushed = written && FlushFileBuffers(file) != FALSE;
+    const DWORD flushError = flushed || !written ? writeError : GetLastError();
+    const bool closed = CloseHandle(file) != FALSE;
+    if (!flushed)
+        SetLastError(flushError);
+    return flushed && closed;
+}
+
+}  // namespace
 
 ReservedCaptureOutput ReserveScreenshotStaging(const std::filesystem::path& outputDirectory) {
     return ReservedCaptureOutput::Reserve(outputDirectory, L"screenshot_stage", L".part");
@@ -232,6 +261,7 @@ bool SavePixelsAsPng(const std::filesystem::path& outputDirectory, const RawScre
     }
 
     IWICImagingFactory* factory = nullptr;
+    IStream* memory = nullptr;
     IWICStream* stream = nullptr;
     IWICBitmapEncoder* encoder = nullptr;
     IWICBitmapFrameEncode* frame = nullptr;
@@ -250,8 +280,12 @@ bool SavePixelsAsPng(const std::filesystem::path& outputDirectory, const RawScre
         failureResult = factory->CreateStream(&stream);
         if (FAILED(failureResult))
             break;
-        failureStage = "open PNG staging stream";
-        failureResult = stream->InitializeFromFilename(staging.Path().c_str(), GENERIC_WRITE);
+        failureStage = "create PNG memory stream";
+        failureResult = CreateStreamOnHGlobal(nullptr, TRUE, &memory);
+        if (FAILED(failureResult))
+            break;
+        failureStage = "open PNG memory stream";
+        failureResult = stream->InitializeFromIStream(memory);
         if (FAILED(failureResult))
             break;
         failureStage = "create PNG encoder";
@@ -311,12 +345,26 @@ bool SavePixelsAsPng(const std::filesystem::path& outputDirectory, const RawScre
     SafeRelease(factory);
 
     if (!encoded) {
+        SafeRelease(memory);
         LogError("[Screenshot] PNG encode failed at '%s': 0x%08X", failureStage,
                  static_cast<unsigned>(failureResult));
         return false;
     }
-    if (!FlushPath(staging.Path())) {
-        LogError("[Screenshot] PNG staging flush failed: win32=%lu", static_cast<unsigned long>(GetLastError()));
+    STATSTG stat{};
+    HGLOBAL encodedBytes = nullptr;
+    const bool sized = SUCCEEDED(memory->Stat(&stat, STATFLAG_NONAME)) &&
+                       SUCCEEDED(GetHGlobalFromStream(memory, &encodedBytes)) && stat.cbSize.QuadPart > 0 &&
+                       stat.cbSize.QuadPart <= GlobalSize(encodedBytes);
+    const auto* png = sized ? static_cast<const uint8_t*>(GlobalLock(encodedBytes)) : nullptr;
+    const bool stored =
+        png && WriteAndFlushReservedFile(staging.Path(), png, static_cast<size_t>(stat.cbSize.QuadPart));
+    const DWORD storeError = stored ? ERROR_SUCCESS : GetLastError();
+    if (png)
+        GlobalUnlock(encodedBytes);
+    SafeRelease(memory);
+    if (!stored) {
+        LogError("[Screenshot] PNG staging write failed: bytes=%llu win32=%lu",
+                 static_cast<unsigned long long>(stat.cbSize.QuadPart), static_cast<unsigned long>(storeError));
         return false;
     }
     const bool publishedToNewPath =

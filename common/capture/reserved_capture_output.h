@@ -37,8 +37,16 @@ std::filesystem::path GetPackageDirectory();
 std::filesystem::path ResolveCaptureDirectory(const std::string& configuredDirectory,
                                               const std::filesystem::path& executableDirectory);
 
+// A reservation owns its file from CREATE_NEW to publication through one handle that holds DELETE access and shares
+// only read and write. Nothing else can delete, replace or rename the file meanwhile, and nothing that refuses to share
+// delete access can even open it - so no reader (Explorer, a thumbnailer, a scanner) can be holding the file in a way
+// that makes the final rename fail. The rename and the cleanup go through that same handle.
 class ReservedCaptureOutput {
 public:
+    // The share mode every writer of a reserved file opens it with: the reservation holds DELETE access, so an open
+    // that does not share delete fails with ERROR_SHARING_VIOLATION.
+    static constexpr DWORD kWriterShareMode = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+
     ReservedCaptureOutput() = default;
     ~ReservedCaptureOutput();
 
@@ -61,7 +69,7 @@ public:
     }
     std::string Utf8Path() const;
 
-    // Validate the CREATE_NEW placeholder before the writer opens it. The reservation
+    // Validate the CREATE_NEW placeholder before the writer opens it (with kWriterShareMode). The reservation
     // handle remains open for the writer's entire lifetime so the path cannot be
     // deleted or replaced between validation, open, and final publication.
     bool ReleaseToWriter();
@@ -83,6 +91,9 @@ public:
     // Atomically rename this completely written staging reservation to a fresh,
     // collision-safe output name. Unlike CommitStagingFile(), this does not expose a
     // zero-byte final-extension placeholder while a slow encoder is still running.
+    // The rename goes through the reservation handle, so another open of the file cannot
+    // make it fail. On failure the reservation still holds the file under its staging
+    // name; the caller decides with Publish() or KeepStagingForRecovery().
     bool PublishToNewPath(const std::filesystem::path& directory, const std::wstring& prefix,
                           const std::wstring& extension);
 
@@ -113,6 +124,7 @@ private:
                                                  const std::wstring& extension, const OutputNameSeed& seed);
     static bool QueryIdentity(HANDLE handle, FileIdentity& identity);
     bool CurrentPathMatchesReservation() const;
+    bool RenameThroughReservation(const std::filesystem::path& target) const;
     void ForgetInFlight();
     void Reset() noexcept;
 

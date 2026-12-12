@@ -2,6 +2,7 @@
 // Copyright (c) 2026 aufkrawall
 #include "resilient_output_sink.h"
 
+#include "common/capture/reserved_capture_output.h"
 #include "common/logging/log_privacy.h"
 #include "mediaengine/engine/mediaengine.h"
 
@@ -35,6 +36,8 @@ constexpr uint32_t kSpoolFileVersion = 1u;
 constexpr uint32_t kSpoolRecordMagic = 0x524C5053u;  // "SPLR"
 constexpr int kAvioBufferSize = 64 * 1024;
 constexpr size_t kReplayCopyChunkBytes = 256 * 1024;
+// The staging file is a capture reservation, which admits only writers that share delete access.
+constexpr DWORD kTargetShareMode = ce::capture_output::ReservedCaptureOutput::kWriterShareMode;
 
 struct SpoolFileHeader {
     uint32_t magic = kSpoolFileMagic;
@@ -432,8 +435,8 @@ int ResilientOutputSink::Open(const std::filesystem::path& stagingPath, AVIOCont
     spoolExhausted_ = false;
     pendingSpool_ = false;
 
-    targetHandle_ = CreateFileW(stagingPath_.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                                nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    targetHandle_ = CreateFileW(stagingPath_.c_str(), GENERIC_READ | GENERIC_WRITE, kTargetShareMode, nullptr,
+                                OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (targetHandle_ == INVALID_HANDLE_VALUE) {
         const DWORD openErr = GetLastError();
         if (!BeginSpooling("open_target", openErr)) {
@@ -491,8 +494,8 @@ int ResilientOutputSink::Close(AVIOContext** pbInOut) {
     }
     CloseHandles();
 
-    const SpoolReplayResult replay = ReplaySpoolInternal(stagingPath_, spoolPath_, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                                                         nullptr, options_.onRefreshDeadline);
+    const SpoolReplayResult replay = ReplaySpoolInternal(stagingPath_, spoolPath_, kTargetShareMode, nullptr,
+                                                         options_.onRefreshDeadline);
     spooling_ = false;
     open_ = false;
     if (replay.outcome == SpoolReplayOutcome::kReplayed) {
@@ -713,8 +716,8 @@ void ResilientOutputSink::TryReplayAndResumeDirect() {
     }
 
     HANDLE resumedTarget = INVALID_HANDLE_VALUE;
-    const SpoolReplayResult replay = ReplaySpoolInternal(stagingPath_, spoolPath_, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                                                         nullptr, options_.onRefreshDeadline, &resumedTarget, position_);
+    const SpoolReplayResult replay = ReplaySpoolInternal(stagingPath_, spoolPath_, kTargetShareMode, nullptr,
+                                                         options_.onRefreshDeadline, &resumedTarget, position_);
     if (replay.outcome == SpoolReplayOutcome::kReplayed) {
         CloseHandle(spoolHandle_);
         spoolHandle_ = INVALID_HANDLE_VALUE;
