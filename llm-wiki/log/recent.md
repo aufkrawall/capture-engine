@@ -1,5 +1,17 @@
 # llm-wiki Log
 
+### 2026-12-12 - Games: profile delete always refused; Strange Brigade's DX12 build not found
+
+- Delete said "[Profile.Strange Brigade] process/window_title='' is invalid": `ce_settings_remove_section` left the empty
+  header, an invalid profile, so the commit check refused every delete. Now the section goes (`configuration.md`,
+  settings introspection API).
+- Discovery offered only `StrangeBrigade_Vulkan.exe`: the three programs tie on the name rule. Builds beside the chosen
+  one are now listed as variants (`webui-agent.md`, the executable ranking).
+- "Adding sometimes fails silently": no evidence. Session 20261212_091918 has one add (succeeded); 20261212_090406 has two
+  Browse dialogs answered ERROR_CANCELLED by Windows. Every add outcome and refusal is logged, and the page turns every
+  failed request into a visible message.
+- Pending: delete, both Strange Brigade entries and adding the DX12 one on hardware.
+
 ### 2026-12-12 - Elevated tray refused its own desktop-user agent (portable build)
 
 - User report (portable, no elevation service): "desktop-user agent could not be started ... the desktop shell did not
