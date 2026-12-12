@@ -18,6 +18,8 @@
 //      -> 400 {"error":"invalid_request"}     no `path`, a `path` over the bound, a number that is not one, a width or
 //      a
 //                                             height above 4096 pixels
+//      -> 409 {"error":"in_progress"}         a file the runtime may still be writing (webui_library_api.h
+//                                             `inProgress`): no agent is asked, no picture is built
 //      -> 405 method_not_allowed              anything but GET or HEAD
 //      -> 501 {"error":"agent_not_implemented"}   this build has no thumbnail body
 //      -> 502 {"error":"agent_failed"}        the agent's own failure (a cache folder it could not create, a picture it

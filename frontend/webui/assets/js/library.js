@@ -248,19 +248,23 @@
                 }).join(' · ')
             })
         ]);
+        // A file Capture Engine is still writing opens nothing: the listing shows it again under its final name.
+        const writing = item.inProgress === true;
         return dom.el('button', {
             class: 'library__tile',
             attrs: { type: 'button', title: pick(item, 'name') },
             on: {
                 click: function () {
-                    open(item);
+                    if (writing) toast('Capture Engine is still writing this file. It opens here once it is saved.');
+                    else open(item);
                 }
             }
         }, [
             thumb,
             dom.el('span', { class: 'library__name', text: titleOf(item) }),
             meta,
-            dom.el('span', { class: 'badge' }, [ce.icons.create('folder'), dom.el('span', { text: kindWord(item) })])
+            dom.el('span', { class: 'badge' }, [ce.icons.create('folder'),
+                dom.el('span', { text: writing ? 'Being written' : kindWord(item) })])
         ]);
     }
 

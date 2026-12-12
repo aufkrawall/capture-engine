@@ -17,6 +17,8 @@
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
+#include <string>
 #include <string_view>
 
 #include "frontend/webui/webui_http.h"
@@ -27,7 +29,9 @@ namespace ce::frontend::webui {
 
 class WebUiLibraryRoutes {
 public:
-    explicit WebUiLibraryRoutes(RuntimeFacade& runtime);
+    using LogSink = std::function<void(int32_t, const std::string&)>;
+
+    explicit WebUiLibraryRoutes(RuntimeFacade& runtime, LogSink log = {});
 
     // True when `path` is one of the six routes (with or without the leading '/'); the answer is then in `out`,
     // whatever its status. False leaves `out` untouched for the router's own 404.
@@ -51,6 +55,7 @@ private:
     }
 
     RuntimeFacade& runtime_;
+    LogSink log_;
     std::atomic<uint32_t> request_id_{0};
 };
 

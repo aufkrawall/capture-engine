@@ -135,7 +135,7 @@ ce::capture_output::ReservedCaptureOutput ReserveOutputStagingFile(const VideoCo
     const fs::path exeDir = ce::capture_output::GetPackageDirectory();
     const fs::path outDir = ce::capture_output::ResolveCaptureDirectory(config.outputDir, exeDir);
     const std::wstring ext(config.container.begin(), config.container.end());
-    auto reservation = ce::capture_output::ReservedCaptureOutput::Reserve(outDir, L"capture_stage", ext);
+    auto reservation = ce::capture_output::ReservedCaptureOutput::Reserve(outDir, ce::capture_output::kRecordingStagingPrefix, ext);
     if (reservation) {
         // Until it is published, the journal names it: a crash leaves an entry the recording recovery repairs.
         reservation.TrackInFlight(ce::capture_output::InFlightJournal::ForThisUser());

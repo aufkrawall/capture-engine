@@ -19,6 +19,7 @@
 #include "frontend/agent/agent_thumbnail.h"
 #include "frontend/agent/agent_thumbnail_cache.h"
 #include "frontend/webui/webui_agent_cache_file.h"
+#include "frontend/webui/webui_library_internal.h"
 #include "frontend/webui/webui_router.h"
 #include "frontend/webui/webui_thumbnail_api.h"
 
@@ -137,9 +138,10 @@ bool ReadCachedPicture(const Picture& picture, const std::wstring& cache_root, s
 
 }  // namespace
 
-WebUiThumbnailRoutes::WebUiThumbnailRoutes(RuntimeFacade& runtime, std::wstring cache_root)
+WebUiThumbnailRoutes::WebUiThumbnailRoutes(RuntimeFacade& runtime, std::wstring cache_root, LogSink log)
     : runtime_(runtime),
-      cache_root_(cache_root.empty() ? DefaultThumbnailCacheRoot() : std::move(cache_root)) {}
+      cache_root_(cache_root.empty() ? DefaultThumbnailCacheRoot() : std::move(cache_root)),
+      log_(std::move(log)) {}
 
 bool WebUiThumbnailRoutes::Handle(const HttpRequest& request, std::string_view path, HttpResponse& out) {
     if (!path.empty() && path.front() == '/')
@@ -194,6 +196,12 @@ void WebUiThumbnailRoutes::Serve(const HttpRequest& request, HttpResponse& out) 
                                     "\"mtime\" must be a whole number of milliseconds.");
             return;
         }
+    }
+    // A picture of a file the runtime is still writing shows a frame that is not the recording's, and the open that
+    // builds it is the one a finished recording's rename met (the 2026-12-12 capture_stage_ file).
+    if (library_detail::IsCaptureBeingWritten(runtime_, *path)) {
+        library_detail::WriteInProgress(out, log_, "thumbnail", *path);
+        return;
     }
     AgentFrame reply;
     if (!AskAgent(*path, width, height, mtime, reply, out))

@@ -11,6 +11,7 @@
 #include "frontend/agent/agent_link.h"
 #include "frontend/agent/discovery_sources.h"
 #include "frontend/webui/webui_agent_cache_file.h"
+#include "frontend/webui/webui_library_internal.h"
 #include "frontend/webui/webui_router.h"
 
 #include <memory>
@@ -384,6 +385,10 @@ void WebUiMediaRoutes::HandleMedia(const HttpRequest& request, HttpResponse& out
         WebUiRouter::WriteError(out, 400, kInvalidPathCode, "The request did not carry a path this address can read.");
         return;
     }
+    if (library_detail::IsCaptureBeingWritten(runtime_, *path)) {
+        library_detail::WriteInProgress(out, log_, "media", *path);
+        return;
+    }
     // The file is the desktop user's to open, so the agent opens it and the tray takes the handle over: this route
     // never calls CreateFileW on a path a query named (invariant 3).
     agent::AgentLink* link = runtime_.Agent();
@@ -472,6 +477,10 @@ void WebUiMediaRoutes::HandleSegment(const HttpRequest& request, HttpResponse& o
     SegmentRequest segment;
     if (!ReadSegmentRequest(pairs, segment, out))
         return;
+    if (library_detail::IsCaptureBeingWritten(runtime_, segment.path)) {
+        library_detail::WriteInProgress(out, log_, "segment", segment.path);
+        return;
+    }
     agent::AgentLink* link = runtime_.Agent();
     if (link == nullptr) {
         WriteNoAgent(out, std::string());

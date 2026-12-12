@@ -39,7 +39,11 @@
 //      files than one document carries (`kMaxItems`) or than the agent's listing was read for (`kMaxFolderPages`); the
 //      files left out are the oldest ones. `items` are newest first, by `capturedMs` or else `modifiedMs`, so a page
 //      that shows only a few takes the front of the list. `problem` is present when one folder could not be read and
-//      the files of the others are listed without it: a sentence for the page.
+//      the files of the others are listed without it: a sentence for the page. `inProgress` is true for a file the
+//      runtime may still be writing - a staging name (`kStagingPrefixes`) while a recording is starting, live,
+//      stopping or being finalized - and absent otherwise: the page asks for no picture and no probe of it, and the
+//      file reappears under its final name once the runtime publishes it. A staging file found while nothing is being
+//      written is one a failed publication left behind, complete and listed like any other.
 //      -> 501 {"error":"not_implemented"}       this build's agent has no folder listing
 //      -> 502 {"error":"library_unreadable"}    the agent answered a frame this route cannot read
 //      -> 503 {"error":"no_agent"}              no desktop-user agent is running to list it
@@ -56,6 +60,8 @@
 //        -> 400 {"error":"invalid_request"}  no `path`, or one over kMaxPathBytes
 //        -> 404 {"error":"media_unavailable"} the agent refused the probe (not one of its folders, a link, a folder,
 //                                             gone) - the sentence names the rule and never the path
+//        -> 409 {"error":"in_progress"}      the file is one the runtime may still be writing (`inProgress` above);
+//                                             the thumbnail, media and segment routes answer it too
 //        -> 501/502/503                      as the listing above (502 also covers a frame this route cannot read)
 //
 //      `audioTracks` is what the segment route's `audio` parameter selects from: `index` is the ordinal that parameter
@@ -159,6 +165,9 @@ constexpr std::string_view kImageSuffixes[] = {".png", ".avif", ".jpg", ".jpeg"}
 // The one picture extension a capture publishes beside another: the HDR variant of an SDR PNG (screenshot_encoding.h).
 constexpr std::string_view kHdrSuffix = ".avif";
 constexpr std::string_view kSdrSuffix = ".png";
+// The prefixes a recording and a replay carry until the runtime publishes them under their final name
+// (common/capture/reserved_capture_output.h kRecordingStagingPrefix, kReplayStagingPrefix; a test keeps them equal).
+constexpr std::string_view kStagingPrefixes[] = {"capture_stage", "capture_replay_stage"};
 
 // The three Content-Types the picture address answers.
 constexpr std::string_view kPngContentType = "image/png";
@@ -210,6 +219,10 @@ constexpr std::string_view kRenameRefusedCode = "rename_refused";
 constexpr std::string_view kRecycleRefusedCode = "recycle_refused";
 constexpr std::string_view kRevealRefusedCode = "reveal_refused";
 constexpr std::string_view kOpenRefusedCode = "open_refused";
+// A file the runtime may still be writing: no picture, probe or piece of it is built until it is published.
+constexpr std::string_view kInProgressCode = "in_progress";
+constexpr std::string_view kInProgressSentence =
+    "Capture Engine is still writing this file. It opens here once it has been saved under its final name.";
 // Shared with the Library's serve paths, the Games page and the Benchmarks page: one code for "the agent is not
 // running", because a page reads that state the same way wherever it meets it.
 constexpr std::string_view kNoAgentCode = "no_agent";

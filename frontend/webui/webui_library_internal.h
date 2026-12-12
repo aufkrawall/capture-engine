@@ -4,7 +4,8 @@
 
 // What the two halves of the Library page's routes share (webui_library_routes.cpp's listing, probe and picture read,
 // and webui_library_actions.cpp's four mutations): the folder words, the name rules, the capture time the runtime
-// writes into every name it publishes, and the one answer each agent status becomes.
+// writes into every name it publishes, and the one answer each agent status becomes. The thumbnail and media routes
+// take one rule from here as well: which file the runtime may still be writing (IsCaptureBeingWritten).
 //
 // These are the rules that decide what a request may name, so they live in one place: a mutation joins a path only from
 // a name that passed all of them, and the listing leaves out a record whose name it could not hand back to one. Nothing
@@ -14,6 +15,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -331,6 +333,49 @@ inline bool IsReplayName(std::string_view name) {
     if (!detail::FindSeed(name, offset, unix_ms))
         return false;
     return HasSuffix(name.substr(0, offset), "_replay");
+}
+
+// True when the name is one the runtime writes a recording or a replay under before it publishes it
+// (library_api::kStagingPrefixes): the whole prefix in front of the seed, exactly, so a profile's own name that merely
+// ends the same way is not one.
+inline bool IsStagingName(std::string_view name) {
+    size_t offset = 0;
+    int64_t unix_ms = 0;
+    if (!detail::FindSeed(name, offset, unix_ms))
+        return false;
+    const std::string_view prefix = name.substr(0, offset);
+    for (const std::string_view staging : library_api::kStagingPrefixes) {
+        if (prefix == staging)
+            return true;
+    }
+    return false;
+}
+
+// True while the runtime may be writing a staging file: a recording starting, live or stopping, or one still being
+// finalized. A runtime that answers no status counts as writing, because the cost of a wrong "no" is a picture of a file
+// that is still growing, and of a wrong "yes" only a tile that waits for the next listing.
+inline bool RuntimeMayBeWritingCaptures(RuntimeFacade& runtime) {
+    StatusSnapshot status;
+    if (!runtime.GetStatus(status))
+        return true;
+    return status.recording.state != RecordingState::Idle || status.finalizing_count > 0;
+}
+
+// The one rule the listing, the probe, the thumbnail and the two media routes share: the file at `path` (a path or a
+// bare name) is a capture the runtime may still be writing, so nothing opens it to picture, probe or play it.
+inline bool IsCaptureBeingWritten(RuntimeFacade& runtime, std::string_view path) {
+    return IsStagingName(LeafOf(path)) && RuntimeMayBeWritingCaptures(runtime);
+}
+
+// The answer a read route gives a file IsCaptureBeingWritten names, and one diagnostic line per refusal. The listing
+// marks such a file, so a page asks for it only from a listing read just before the recording started: the lines are
+// bounded by what a person does, not by a timer.
+using RouteLogSink = std::function<void(int32_t, const std::string&)>;
+inline void WriteInProgress(HttpResponse& out, const RouteLogSink& log, std::string_view route,
+                            std::string_view path) {
+    WebUiRouter::WriteError(out, 409, library_api::kInProgressCode, std::string(library_api::kInProgressSentence));
+    if (log)
+        log(0, "[WebUI.Library] in_progress refused route=" + std::string(route) + " name=" + LeafOf(path).substr(0, 96));
 }
 
 // What one agent reply means for a route of this page, and the answer it writes when the reply is not Ok: "no agent" is

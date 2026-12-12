@@ -176,7 +176,8 @@ ReplayBuffer::SaveResult ReplayBuffer::WriteSnapshotToFile(std::unique_ptr<Repla
         }
     }
     ce::capture_output::ReservedCaptureOutput staging =
-        ce::capture_output::ReservedCaptureOutput::Reserve(outputDirectory, L"capture_replay_stage", extension);
+        ce::capture_output::ReservedCaptureOutput::Reserve(outputDirectory, ce::capture_output::kReplayStagingPrefix,
+                                                           extension);
     if (!staging || !staging.ReleaseToWriter()) {
         staging.CleanupOwnedFile();
         result.errorDetail = "cannot reserve the replay staging file";

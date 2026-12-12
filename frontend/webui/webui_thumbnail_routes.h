@@ -17,6 +17,8 @@
 // folder. A tray that runs as another account (over-the-shoulder elevation) computes another folder and refuses to
 // serve pictures from one it does not own, which is a 502 the page words rather than a read it should not make.
 
+#include <cstdint>
+#include <functional>
 #include <string>
 #include <string_view>
 
@@ -28,8 +30,10 @@ namespace ce::frontend::webui {
 
 class WebUiThumbnailRoutes {
 public:
+    using LogSink = std::function<void(int32_t, const std::string&)>;
+
     // `cache_root` empty selects DefaultThumbnailCacheRoot() at construction, as the agent does.
-    explicit WebUiThumbnailRoutes(RuntimeFacade& runtime, std::wstring cache_root = {});
+    explicit WebUiThumbnailRoutes(RuntimeFacade& runtime, std::wstring cache_root = {}, LogSink log = {});
 
     // True and `out` filled when `path` named this route's address, false when it did not.
     bool Handle(const HttpRequest& request, std::string_view path, HttpResponse& out);
@@ -42,6 +46,7 @@ private:
 
     RuntimeFacade& runtime_;
     std::wstring cache_root_;
+    LogSink log_;
 };
 
 }  // namespace ce::frontend::webui

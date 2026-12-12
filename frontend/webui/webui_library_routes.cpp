@@ -132,6 +132,7 @@ struct Item {
     std::string pair_path;
     uint64_t pair_size = 0;
     bool consumed = false;  // the HDR variant of a pair an SDR PNG already carries
+    bool in_progress = false;  // a staging file the runtime may still be writing (IsCaptureBeingWritten)
 };
 
 // One page of the agent's folder listing, read and validated: the entries, whether the folder is on the network, and
@@ -230,6 +231,10 @@ void WriteItem(JsonWriter& writer, const Item& item) {
         writer.Key("network");
         writer.Bool(true);
     }
+    if (item.in_progress) {
+        writer.Key("inProgress");
+        writer.Bool(true);
+    }
     if (item.has_pair) {
         writer.Key("pair");
         writer.BeginObject();
@@ -301,7 +306,8 @@ bool ReadOpenAnswer(const agent::AgentFrame& reply, int64_t& handle) {
 
 }  // namespace
 
-WebUiLibraryRoutes::WebUiLibraryRoutes(RuntimeFacade& runtime) : runtime_(runtime) {}
+WebUiLibraryRoutes::WebUiLibraryRoutes(RuntimeFacade& runtime, LogSink log)
+    : runtime_(runtime), log_(std::move(log)) {}
 
 bool WebUiLibraryRoutes::Handle(const HttpRequest& request, std::string_view path, HttpResponse& out) {
     if (!path.empty() && path.front() == '/')
@@ -381,6 +387,8 @@ void WebUiLibraryRoutes::HandleList(HttpResponse& out) {
     // its sentence goes with them. Only when no folder answered is the refusal the whole answer.
     size_t unread = 0;
     std::string problem;
+    int writing = -1;  // whether the runtime may be writing a staging file: -1 until a staging file asks
+    size_t staging = 0;
     for (const FolderPlan& plan : plans) {
         const std::string leaf = LeafOf(plan.folder);
         int64_t cursor = 0;
@@ -437,6 +445,13 @@ void WebUiLibraryRoutes::HandleList(HttpResponse& out) {
                 item.has_capture = ParseCaptureTime(entry.name, item.captured);
                 item.modified = entry.modified_unix_ms;
                 item.network = network;
+                if (IsStagingName(entry.name)) {
+                    // Asked once per listing, and only when a staging file is there at all.
+                    if (writing < 0)
+                        writing = RuntimeMayBeWritingCaptures(runtime_) ? 1 : 0;
+                    item.in_progress = writing == 1;
+                    ++staging;
+                }
                 items.push_back(std::move(item));
             }
             if (!more)
@@ -452,6 +467,12 @@ void WebUiLibraryRoutes::HandleList(HttpResponse& out) {
         // The page budget ended with pages left in this folder.
         if (more)
             truncated = true;
+    }
+    // A staging file while nothing is written is one a failed publication left behind: worth one line per listing that
+    // sees it, which is a person's action and never a timer.
+    if (staging > 0 && log_) {
+        log_(writing == 1 ? 0 : 1, "[WebUI.Library] listing staging_files=" + std::to_string(staging) +
+                                       (writing == 1 ? " in_progress" : " left_behind (nothing is being written)"));
     }
     PairHdrVariants(pictures);
     for (Item& picture : pictures) {
@@ -490,6 +511,10 @@ void WebUiLibraryRoutes::HandleInfo(const HttpRequest& request, HttpResponse& ou
     const std::string* path = FindParameter(pairs, kPathParameter);
     if (path == nullptr || path->empty() || path->size() > kMaxPathBytes) {
         WriteFailure(out, 400, kInvalidRequestCode, "Name the recording with a \"path\" that is an absolute path.");
+        return;
+    }
+    if (IsCaptureBeingWritten(runtime_, *path)) {
+        WriteInProgress(out, log_, "info", *path);
         return;
     }
     agent::AgentLink* link = runtime_.Agent();

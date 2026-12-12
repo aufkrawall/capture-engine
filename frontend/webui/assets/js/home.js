@@ -469,8 +469,10 @@
         dom.show(card.grid, list.length > 0);
         list.forEach(function (item) {
             if (!item || typeof item !== 'object') return;
-            const kind = typeof item.kind === 'string' && Object.prototype.hasOwnProperty.call(KIND_LABELS, item.kind)
+            const named = typeof item.kind === 'string' && Object.prototype.hasOwnProperty.call(KIND_LABELS, item.kind)
                 ? KIND_LABELS[item.kind] : 'File';
+            // A file Capture Engine is still writing gets no picture (js/thumbnails.js) and says so.
+            const kind = item.inProgress === true ? 'Being written' : named;
             const thumb = dom.el('span', { class: 'recent__thumb' }, [
                 ce.icons.create(item.kind === 'screenshots' ? 'library' : 'recording')
             ]);

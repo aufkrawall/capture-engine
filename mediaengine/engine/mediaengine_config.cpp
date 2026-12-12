@@ -59,7 +59,8 @@ void MediaEngine::InitAudioOnlyMuxer(const AppConfig* audioConfig) {
         audioOnlyOutputDirectory = outDir;
         audioOnlyPublishedPath.clear();
         audioOnlyOutputReservation =
-            ce::capture_output::ReservedCaptureOutput::Reserve(outDir, L"capture_stage", L"mka");
+            ce::capture_output::ReservedCaptureOutput::Reserve(outDir, ce::capture_output::kRecordingStagingPrefix,
+                                                               L"mka");
         if (audioOnlyOutputReservation)
             audioOnlyOutputReservation.TrackInFlight(ce::capture_output::InFlightJournal::ForThisUser());
         if (!audioOnlyOutputReservation) {

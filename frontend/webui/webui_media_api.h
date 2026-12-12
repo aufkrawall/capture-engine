@@ -28,6 +28,8 @@
 //           the one number that lets a page correct itself.
 //        -> 415 {"error":"unsupported_media_type"}   the container is not one this address plays
 //        -> 404 {"error":"media_unavailable"}        the agent refused the open: no path of it in the sentence
+//        -> 409 {"error":"in_progress"}              a file the runtime may still be writing (webui_library_api.h
+//                                                    `inProgress`); the segment address answers it too
 //        -> 503 {"error":"no_agent"}                 no desktop-user agent is running to open it
 //        -> 500 {"error":"media_read_failed"}        the file changed under the range, or the kernel refused the read
 //

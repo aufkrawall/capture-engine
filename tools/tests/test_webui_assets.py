@@ -592,6 +592,44 @@ console.log('all checks passed');
 """
 
 
+# The tile pictures of the Library and Home (js/thumbnails.js): a file the listing marks `inProgress` - a recording
+# Capture Engine is still writing - gets no picture address, so no page asks the agent to open it. On 2026-12-12 Home's
+# recent captures asked for one while the recording was being finalized, and that open made the final rename fail.
+THUMBNAIL_HARNESS = r"""
+const fs = require('node:fs');
+const vm = require('node:vm');
+const path = require('node:path');
+
+const ASSETS = EMPTY;
+const sandbox = { console: console };
+sandbox.window = sandbox;
+sandbox.ce = { dom: {} };
+const context = vm.createContext(sandbox);
+vm.runInContext(fs.readFileSync(path.join(ASSETS, 'js/thumbnails.js'), 'utf8'), context, { filename: 'thumbnails.js' });
+const thumbnails = sandbox.ce.thumbnails;
+
+const finished = { path: 'C:\\Videos\\capture_20261212T090852172Z_p6624_s1.mkv', modifiedMs: 1765530541000 };
+const writing = { path: 'C:\\Videos\\capture_stage_20261212T090852172Z_p6624_s1.mkv', inProgress: true };
+if (thumbnails.address(finished).indexOf('api/v1/library/thumbnail?path=') !== 0)
+    throw new Error('a finished recording lost its picture: ' + thumbnails.address(finished));
+if (thumbnails.address(writing) !== '')
+    throw new Error('a file still being written was given a picture: ' + thumbnails.address(writing));
+thumbnails.setMode('off');
+if (thumbnails.address(finished) !== '') throw new Error('the off preference still asked for a picture');
+console.log('all checks passed');
+"""
+
+
+class ThumbnailBehaviourTest(unittest.TestCase):
+    def test_a_file_still_being_written_gets_no_picture(self) -> None:
+        if NODE is None:
+            self.skipTest("node is not on PATH, so the browser modules cannot be run here")
+        script = THUMBNAIL_HARNESS.replace("const ASSETS = EMPTY;", "const ASSETS = " + json.dumps(ASSETS) + ";")
+        result = subprocess.run([NODE, "-e", script], capture_output=True, text=True, timeout=180)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("all checks passed", result.stdout)
+
+
 class LibraryPlayerBehaviourTest(unittest.TestCase):
     def test_the_player_decides_what_this_browser_can_play(self) -> None:
         if NODE is None:

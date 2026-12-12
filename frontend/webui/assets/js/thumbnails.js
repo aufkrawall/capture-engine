@@ -36,6 +36,8 @@
 
     function wanted(item) {
         if (!item || typeof item.path !== 'string' || item.path === '') return false;
+        // A file Capture Engine is still writing has no picture yet: it is listed again under its final name.
+        if (item.inProgress === true) return false;
         return mode === 'all' || (mode === 'local' && item.network !== true);
     }
 

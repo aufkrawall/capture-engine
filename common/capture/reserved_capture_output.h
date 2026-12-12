@@ -11,6 +11,12 @@
 
 namespace ce::capture_output {
 
+// The prefixes of the staging names a recording (video or audio-only) and a saved replay are written under until they
+// are published. A file still carrying one is not finished: the Library shows it as being written
+// (frontend/webui/webui_library_api.h kStagingPrefixes, which a test keeps equal to these).
+inline constexpr wchar_t kRecordingStagingPrefix[] = L"capture_stage";
+inline constexpr wchar_t kReplayStagingPrefix[] = L"capture_replay_stage";
+
 struct OutputNameSeed {
     uint64_t utcMilliseconds = 0;
     uint32_t processId = 0;
