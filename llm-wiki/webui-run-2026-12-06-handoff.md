@@ -35,8 +35,16 @@ says which integrations are allowed: squash or rebase, never a merge commit.
 4. The consolidation: `git merge --squash pre-squash` onto `origin/main` produced one commit
    (`1833c886`), which fast-forwards, so `main` stayed linear and no force-push was needed. The probe
    body followed as a second commit (`6fc3d911`) because its content applied without conflict.
-5. The run's own history is kept in two pushed tags: `pre-squash-2026-12-06` (the 141 commits, one per
-   unit and fix) and `pending-hotkey-capture` (the unit that did not merge, below).
+5. The run's own history was kept in two pushed tags, `pre-squash-2026-12-06` (the 141 commits, one per
+   unit and fix) and `pending-hotkey-capture` (the unit that did not merge, below), renamed to
+   `archive/2026-12-06-pre-squash` and `archive/2026-12-06-hotkey-unit` on 2026-12-12 and **retired the
+   same day**: they cluttered the repository's tag list, and by then nothing depended on them. The
+   squash carried the run's whole delta - 346 files changed, 47582 insertions, 634 deletions, the
+   squash commit's own diffstat - and the
+   one artifact the unit's port had dropped - its browser step - landed as `test_8m`, together with the
+   `js/boot.js` guard that step needs. The 1.3 MB bundle of both lines stays at
+   `build/webui-run-2026-12-06.bundle` (gitignored), and the commits also survive in this checkout's
+   `refs/t3/orchestration-v2/checkpoints/*`.
 
 ## The workflow to use instead
 
@@ -62,8 +70,12 @@ Both items this page listed were finished the same day, on the consolidated `mai
    conflicts had removed: the fixture's `BeginHotkeyCapture`/`CancelHotkeyCapture` overrides, without which its
    scripted runtime was abstract, and `webui_hotkey_routes.cpp` in the test source list, without which the link had
    nothing to resolve against. `WebUiHotkeyRoutes` passes its ten rows.
-   **Known gap:** the unit's browser step went with the conflicting `test_webui_e2e.py`, so the control is pinned by
-   the route tests and the row source, not by a browser run.
+   **Gap closed 2026-12-12.** The unit's browser step had gone with the conflicting `test_webui_e2e.py`; the suite now
+   carries it as `test_8l` (a row records the chord the runtime reports, as an unsaved change) and `test_8m` (a running
+   capture keeps the shell's Ctrl+K and the section tabs out of the chord, and a canceled one keeps the combination).
+   Restoring `test_8m` found the piece the thirteen kept files had dropped: `js/boot.js`'s `ce.hotkeyCapture.active()`
+   guard in `bindKeyboard`, without which Ctrl+K opened the palette during a capture. Both steps pass against the
+   browser fixture; removing that guard makes `test_8m` fail on the palette assertion.
 2. **The compile is verified.** `SetAgentLink`'s forward declaration and the probe body both build; the probe needed
    the FFmpeg headers wrapped in `extern "C"` (this build's copies carry no guard of their own, and the objects were
    referencing mangled names the import libraries do not export), a `avformat_find_stream_info` pass when a container
