@@ -74,15 +74,25 @@ void ScanLauncher(Launcher launcher, DiscoveryAccess& access, DiscoveryLimiter& 
             tally.Skip(choice.folder_readable ? SkipReason::NoExecutable : SkipReason::InstallFolderMissing);
             continue;
         }
-        DiscoveredGame game;
-        game.launcher = launcher;
-        game.display_name = install.display_name.empty() ? Utf8FromWide(LastPathComponent(install.folder))
-                                                        : install.display_name;
-        game.executable = choice.path;
-        game.selector = SelectorOf(choice.path);
-        game.launch = install.launch;
-        result.games.push_back(std::move(game));
-        ++report.found;
+        const std::string name = install.display_name.empty() ? Utf8FromWide(LastPathComponent(install.folder))
+                                                             : install.display_name;
+        // One game per build: a profile matches one process, so each build of a game that ships several is its own
+        // entry, named by what tells it apart. The store's launch command starts the game's own starter, which asks
+        // for the build, so it stays with every entry.
+        const auto add = [&](const std::wstring& executable, const std::wstring& label) {
+            DiscoveredGame game;
+            game.launcher = launcher;
+            game.display_name = label.empty() ? name : name + " (" + Utf8FromWide(label) + ")";
+            game.executable = executable;
+            game.selector = SelectorOf(executable);
+            game.launch = install.launch;
+            result.games.push_back(std::move(game));
+            ++report.found;
+        };
+        add(choice.path, choice.label);
+        for (const ExeVariant& variant : choice.variants)
+            add(variant.path, variant.label);
+        report.builds += choice.variants.size();
     }
 
     // The count is taken before the list is moved out of the tally, because a moved-from vector reports nothing. A
@@ -102,6 +112,11 @@ std::string FormatLauncherLine(const LauncherReport& report) {
     line += LauncherName(report.launcher);
     line += ": found ";
     line += Count(report.found);
+    if (report.builds != 0) {
+        line += " (";
+        line += Count(report.builds);
+        line += " further builds of a game)";
+    }
     line += ", skipped ";
     line += Count(report.skipped);
     if (!report.skips.empty()) {

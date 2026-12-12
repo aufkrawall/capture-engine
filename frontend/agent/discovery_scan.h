@@ -5,7 +5,7 @@
 // The installed-game scan and its cache (plan slice 1C, item 7).
 //
 // This is the unit the Games page's "Find installed games" asks for: one pass over the seven launchers the parsers
-// and readers already understand, one candidate per game, and one report line per launcher saying what it found, what
+// and readers already understand, one candidate per game (one per build for a game that ships several), and one report line per launcher saying what it found, what
 // it skipped and how long it took. It runs in the desktop-user agent and never in the tray, because reading a game
 // folder is the desk user's action rather than an elevated tray's (llm-wiki/webui.md, invariant 3), and because a
 // folder one of those readers cannot read must not be able to slow a process that owns the overlay.
@@ -55,7 +55,8 @@ struct DiscoveredGame {
 // What one launcher contributed, in the shape the log line prints and the page can show a breakdown from.
 struct LauncherReport {
     Launcher launcher = Launcher::Steam;
-    size_t found = 0;
+    size_t found = 0;   // entries, every build of a game counted (ExeChoice::variants)
+    size_t builds = 0;  // of `found`, the builds beside a game's chosen one
     size_t skipped = 0;
     std::vector<SkipTally> skips;
     int64_t elapsed_ms = 0;

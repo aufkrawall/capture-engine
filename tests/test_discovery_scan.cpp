@@ -132,6 +132,32 @@ TEST_F(DiscoveryFixture, SteamIsReadFromItsLibraryListAndItsAppManifest) {
     EXPECT_EQ(result.launchers[0].found, 1u);
 }
 
+TEST_F(DiscoveryFixture, AGameWithSeveralBuildsIsOneEntryPerBuild) {
+    SetSteamRoot(access(), L"F:\\Steam");
+    access().Write(L"F:\\Steam\\steamapps\\libraryfolders.vdf", SteamLibraries("F:\\Steam", "F:\\Empty Library"));
+    access().Write(L"F:\\Steam\\steamapps\\appmanifest_312670.acf",
+                   SteamAppManifest(312670, "Strange Brigade", "StrangeBrigade"));
+    const std::wstring bin = L"F:\\Steam\\steamapps\\common\\StrangeBrigade\\bin\\";
+    access().WritePeImage(bin + L"StrangeBrigade.exe", 1955);
+    access().WritePeImage(bin + L"StrangeBrigade_DX12.exe", 251478);
+    access().WritePeImage(bin + L"StrangeBrigade_Vulkan.exe", 251615);
+
+    std::vector<Logged> lines;
+    agent::DiscoveryScanOptions options = Options();
+    CaptureLog(options, lines);
+    const agent::DiscoveryResult result = agent::RunDiscoveryScan(access(), options);
+    ASSERT_EQ(result.games.size(), 2u);
+    EXPECT_EQ(result.games[0].display_name, "Strange Brigade (Vulkan)");
+    EXPECT_EQ(result.games[0].selector, "StrangeBrigade_Vulkan.exe");
+    EXPECT_EQ(result.games[1].display_name, "Strange Brigade (DX12)");
+    EXPECT_EQ(result.games[1].selector, "StrangeBrigade_DX12.exe");
+    EXPECT_EQ(result.games[1].launch, result.games[0].launch) << "the store starts the game's own starter for both";
+    EXPECT_EQ(result.launchers[0].found, 2u);
+    EXPECT_EQ(result.launchers[0].builds, 1u);
+    ASSERT_FALSE(lines.empty());
+    EXPECT_NE(lines[0].text.find("found 2 (1 further builds of a game)"), std::string::npos) << lines[0].text;
+}
+
 TEST_F(DiscoveryFixture, AnAppManifestThatDoesNotParseIsASkipAndTheRestStillScan) {
     SetSteamRoot(access(), L"F:\\Steam");
     access().Write(L"F:\\Steam\\steamapps\\appmanifest_1.acf", "\"AppState\"\n{\n\t\"appid\"\t\t\"1\"\n");

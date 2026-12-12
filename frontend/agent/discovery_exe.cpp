@@ -27,6 +27,11 @@ constexpr size_t kMaxDepth = 3;
 // executable is about 0.6 MB) stay well below the ratio.
 constexpr uint64_t kStarterSizeRatio = 8;
 
+// How far another build of the same game may differ in size from the chosen one, either way. The renderer builds of one
+// game are within a few percent of each other (Strange Brigade's DX12 and Vulkan programs: 251.5 and 251.6 MB); a
+// starter or a tool beside them is many times smaller.
+constexpr uint64_t kVariantSizeRatio = 2;
+
 wchar_t FoldAscii(wchar_t value) {
     if (value >= L'A' && value <= L'Z')
         return static_cast<wchar_t>(value - L'A' + L'a');
@@ -186,6 +191,87 @@ bool PreferOrdinal(const Candidate& left, const Candidate& right) {
     return left.path < right.path;
 }
 
+// The folder of a candidate below the install folder, empty for the install folder itself.
+std::wstring_view ParentOf(std::wstring_view relative) {
+    const size_t separator = relative.find_last_of(L'\\');
+    return separator == std::wstring_view::npos ? std::wstring_view() : relative.substr(0, separator);
+}
+
+std::wstring StemOf(std::wstring_view file_name) {
+    return std::wstring(file_name.substr(0, file_name.find_last_of(L'.')));
+}
+
+bool IsSeparator(wchar_t value) {
+    return value == L'_' || value == L'-' || value == L' ' || value == L'.';
+}
+
+// Whether a cut at `index` falls between two words of `stem`: at either end, beside a separator, or where a lowercase
+// letter meets an uppercase one ("Game|DX11"). Between two digits, or two capitals, is inside a word.
+bool IsWordBoundary(std::wstring_view stem, size_t index) {
+    if (index == 0 || index >= stem.size())
+        return true;
+    const wchar_t before = stem[index - 1];
+    const wchar_t after = stem[index];
+    const bool case_change = before >= L'a' && before <= L'z' && after >= L'A' && after <= L'Z';
+    return IsSeparator(before) || IsSeparator(after) || case_change;
+}
+
+bool BoundaryInAll(const std::vector<std::wstring>& stems, size_t index, bool from_end) {
+    for (const std::wstring& stem : stems) {
+        if (!IsWordBoundary(stem, from_end ? stem.size() - index : index))
+            return false;
+    }
+    return true;
+}
+
+// The part of each stem the others do not share, cut at word boundaries and trimmed of separators. When that leaves
+// two labels alike (or more than one empty), every label is its whole stem instead, which always tells them apart.
+std::vector<std::wstring> BuildLabels(const std::vector<std::wstring>& stems) {
+    size_t shortest = stems.front().size();
+    for (const std::wstring& stem : stems)
+        shortest = (std::min)(shortest, stem.size());
+    size_t prefix = 0;
+    while (prefix < shortest) {
+        bool same = true;
+        for (const std::wstring& stem : stems)
+            same = same && FoldAscii(stem[prefix]) == FoldAscii(stems.front()[prefix]);
+        if (!same)
+            break;
+        ++prefix;
+    }
+    while (prefix > 0 && !BoundaryInAll(stems, prefix, false))
+        --prefix;
+    size_t suffix = 0;
+    while (suffix < shortest - prefix) {
+        bool same = true;
+        for (const std::wstring& stem : stems)
+            same = same && FoldAscii(stem[stem.size() - 1 - suffix]) ==
+                               FoldAscii(stems.front()[stems.front().size() - 1 - suffix]);
+        if (!same)
+            break;
+        ++suffix;
+    }
+    while (suffix > 0 && !BoundaryInAll(stems, suffix, true))
+        --suffix;
+    std::vector<std::wstring> labels;
+    size_t empty = 0;
+    for (const std::wstring& stem : stems) {
+        std::wstring label = stem.substr(prefix, stem.size() - prefix - suffix);
+        while (!label.empty() && IsSeparator(label.front()))
+            label.erase(label.begin());
+        while (!label.empty() && IsSeparator(label.back()))
+            label.pop_back();
+        empty += label.empty() ? 1 : 0;
+        labels.push_back(std::move(label));
+    }
+    bool alike = empty > 1;
+    for (size_t left = 0; left < labels.size() && !alike; ++left) {
+        for (size_t right = left + 1; right < labels.size() && !alike; ++right)
+            alike = !labels[left].empty() && NameKey(labels[left]) == NameKey(labels[right]);
+    }
+    return alike ? stems : labels;
+}
+
 const Candidate* Largest(const std::vector<Candidate>& candidates, const std::vector<size_t>& indices) {
     const Candidate* best = nullptr;
     for (const size_t index : indices) {
@@ -302,9 +388,57 @@ ExeChoice ChooseGameExecutable(const std::wstring& install_folder, std::wstring_
         return choice;
     }
 
-    const auto choose = [&choice](ExeRule rule, const Candidate& candidate) {
+    // A file that cannot be read is passed over rather than ending the walk: a locked executable is a game that moved
+    // on, not a scan that failed. The read is charged to the file budget like any other.
+    const auto is_image = [&](const Candidate& candidate) {
+        std::string head;
+        return limiter.TakeFile() &&
+               access.ReadFilePrefix(candidate.path, kPeHeadBytes, head) == DiscoveryRead::Ok && LooksLikePeImage(head);
+    };
+    // The other builds of the chosen program (see the header): same folder, named alike, comparable in size, a PE.
+    const auto collect_variants = [&](const Candidate& chosen) {
+        const std::wstring chosen_key = NameKey(StemOf(chosen.name));
+        std::vector<const Candidate*> found;
+        for (const Candidate& candidate : candidates) {
+            if (&candidate == &chosen || !EqualsWithoutCase(ParentOf(candidate.relative), ParentOf(chosen.relative)))
+                continue;
+            if (candidate.size / kVariantSizeRatio > chosen.size || chosen.size / kVariantSizeRatio > candidate.size)
+                continue;
+            const std::wstring key = NameKey(StemOf(candidate.name));
+            size_t shared = 0;
+            while (shared < key.size() && shared < chosen_key.size() && key[shared] == chosen_key[shared])
+                ++shared;
+            if (shared < 4)
+                continue;
+            found.push_back(&candidate);
+        }
+        std::sort(found.begin(), found.end(), [](const Candidate* left, const Candidate* right) {
+            return PreferOrdinal(*left, *right);
+        });
+        std::vector<const Candidate*> builds;
+        for (const Candidate* candidate : found) {
+            if (builds.size() >= kMaxExeVariants || limiter.reason() != LimitReason::None)
+                break;
+            if (is_image(*candidate))
+                builds.push_back(candidate);
+        }
+        if (builds.empty())
+            return;
+        std::vector<std::wstring> stems{StemOf(chosen.name)};
+        for (const Candidate* build : builds)
+            stems.push_back(StemOf(build->name));
+        const std::vector<std::wstring> labels = BuildLabels(stems);
+        choice.label = labels[0];
+        for (size_t index = 0; index < builds.size(); ++index) {
+            // A variant always has a label: one whose name is what the builds share is named by its whole stem.
+            choice.variants.push_back(
+                ExeVariant{builds[index]->path, labels[index + 1].empty() ? stems[index + 1] : labels[index + 1]});
+        }
+    };
+    const auto choose = [&](ExeRule rule, const Candidate& candidate) {
         choice.rule = rule;
         choice.path = candidate.path;
+        collect_variants(candidate);
         return choice;
     };
     // The launcher's own answer counts only when it is a candidate this walk found, which means it is a real file,
@@ -328,13 +462,6 @@ ExeChoice ChooseGameExecutable(const std::wstring& install_folder, std::wstring_
     if (const Candidate* best = Largest(candidates, shipping); best != nullptr)
         return choose(ExeRule::Shipping, *best);
 
-    // A file that cannot be read is passed over rather than ending the walk: a locked executable is a game that moved
-    // on, not a scan that failed. The read is charged to the file budget like any other.
-    const auto is_image = [&](const Candidate& candidate) {
-        std::string head;
-        return limiter.TakeFile() &&
-               access.ReadFilePrefix(candidate.path, kPeHeadBytes, head) == DiscoveryRead::Ok && LooksLikePeImage(head);
-    };
     // Sizes descend and ties go to the ordinal winner.
     std::vector<size_t> by_size(candidates.size());
     for (size_t index = 0; index < by_size.size(); ++index)

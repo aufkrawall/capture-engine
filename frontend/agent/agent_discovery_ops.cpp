@@ -250,8 +250,13 @@ AgentFrame AgentDiscoveryOps::FindGameExecutable(const AgentFrame& request) {
     std::string executable = Utf8FromWide(choice.path);
     if (executable.empty())
         return Refuse(request, "encode", "The executable could not be described to the page.");
-    return Reply(request, {static_cast<int64_t>(choice.rule)},
-                 {std::move(executable), Utf8FromWide(LastPathComponent(choice.path))});
+    std::vector<std::string> strings{std::move(executable), Utf8FromWide(LastPathComponent(choice.path))};
+    for (const ExeVariant& variant : choice.variants) {
+        std::string build = Utf8FromWide(variant.path);
+        if (!build.empty())
+            strings.push_back(std::move(build));
+    }
+    return Reply(request, {static_cast<int64_t>(choice.rule)}, std::move(strings));
 }
 
 }  // namespace ce::frontend::agent

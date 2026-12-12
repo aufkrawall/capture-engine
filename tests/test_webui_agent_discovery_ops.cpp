@@ -450,6 +450,19 @@ TEST_F(AgentDiscoveryOpsTest, FindGameExecutableNamesTheShippingBuildAndItsSelec
     EXPECT_EQ(reply.strings[1], "Game-Win64-Shipping.exe");
 }
 
+TEST_F(AgentDiscoveryOpsTest, FindGameExecutableNamesTheOtherBuildsAfterTheSelector) {
+    access().WritePeImage(L"C:\\Game\\bin\\Game.exe", 1000);
+    access().WritePeImage(L"C:\\Game\\bin\\Game_DX12.exe", 40000);
+    access().WritePeImage(L"C:\\Game\\bin\\Game_Vulkan.exe", 40100);
+    AgentDiscoveryOps& ops = Ops();
+    const AgentFrame reply = ops.FindGameExecutable(FindRequest("C:\\Game"));
+    ExpectOk(reply);
+    ASSERT_EQ(reply.strings.size(), 3u);
+    EXPECT_EQ(reply.strings[0], "C:\\Game\\bin\\Game_Vulkan.exe");
+    EXPECT_EQ(reply.strings[1], "Game_Vulkan.exe");
+    EXPECT_EQ(reply.strings[2], "C:\\Game\\bin\\Game_DX12.exe");
+}
+
 TEST_F(AgentDiscoveryOpsTest, FindGameExecutableRefusesAFolderItCannotRead) {
     AgentDiscoveryOps& ops = Ops();
 

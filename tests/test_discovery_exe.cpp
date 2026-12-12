@@ -127,6 +127,62 @@ TEST_F(DiscoveryFixture, AProgramNamedAfterTheGameBeatsALargerTool) {
     }
 }
 
+// Strange Brigade ships StrangeBrigade_DX12.exe and StrangeBrigade_Vulkan.exe beside a small StrangeBrigade.exe that
+// asks which to start. All three carry the game's name, so the largest - the Vulkan build, by 0.1 MB - was the one
+// answer, and the DX12 build could not be added from the list at all.
+TEST_F(DiscoveryFixture, EveryBuildOfAGameThatShipsSeveralIsNamed) {
+    access().WritePeImage(L"F:\\StrangeBrigade\\bin\\StrangeBrigade.exe", 1955);
+    access().WritePeImage(L"F:\\StrangeBrigade\\bin\\StrangeBrigade_DX12.exe", 251478);
+    access().WritePeImage(L"F:\\StrangeBrigade\\bin\\StrangeBrigade_Vulkan.exe", 251615);
+    agent::DiscoveryLimiter limiter;
+    const agent::ExeChoice choice = agent::ChooseGameExecutable(L"F:\\StrangeBrigade", L"", access(), limiter);
+    ASSERT_EQ(choice.rule, agent::ExeRule::GameName);
+    EXPECT_EQ(choice.path, L"F:\\StrangeBrigade\\bin\\StrangeBrigade_Vulkan.exe");
+    EXPECT_EQ(choice.label, L"Vulkan");
+    ASSERT_EQ(choice.variants.size(), 1u) << "the starter is no build of its own";
+    EXPECT_EQ(choice.variants[0].path, L"F:\\StrangeBrigade\\bin\\StrangeBrigade_DX12.exe");
+    EXPECT_EQ(choice.variants[0].label, L"DX12");
+}
+
+TEST_F(DiscoveryFixture, BuildLabelsAreCutAtWordsAndNeverEmpty) {
+    struct Row {
+        const wchar_t* chosen;
+        const wchar_t* other;
+        const wchar_t* chosen_label;
+        const wchar_t* other_label;
+    };
+    const Row rows[] = {
+        {L"Game_DX12.exe", L"Game_DX11.exe", L"DX12", L"DX11"},           // not "2" and "1"
+        {L"GameDX12.exe", L"GameDX11.exe", L"DX12", L"DX11"},             // a capital after a lowercase letter
+        {L"RainbowSix_Vulkan.exe", L"RainbowSix.exe", L"Vulkan", L"RainbowSix"},  // the plain name is its whole stem
+        {L"Sniper_DX12_x64.exe", L"Sniper_DX11_x64.exe", L"DX12", L"DX11"},       // a shared ending goes too
+    };
+    int index = 0;
+    for (const Row& row : rows) {
+        const std::wstring folder = L"F:\\Labels" + std::to_wstring(index++);
+        access().WritePeImage(folder + L"\\" + row.chosen, 5000);
+        access().WritePeImage(folder + L"\\" + row.other, 4900);
+        agent::DiscoveryLimiter limiter;
+        const agent::ExeChoice choice = agent::ChooseGameExecutable(folder, L"", access(), limiter);
+        EXPECT_EQ(choice.path, folder + L"\\" + row.chosen);
+        EXPECT_EQ(choice.label, row.chosen_label) << row.chosen;
+        ASSERT_EQ(choice.variants.size(), 1u) << row.chosen;
+        EXPECT_EQ(choice.variants[0].label, row.other_label) << row.other;
+    }
+}
+
+TEST_F(DiscoveryFixture, ATwinThatIsElsewhereSmallOrNamedOtherwiseIsNoBuild) {
+    access().WritePeImage(L"F:\\Game\\Game.exe", 8000);
+    access().WritePeImage(L"F:\\Game\\tools\\Game_Editor.exe", 8000);  // another folder
+    access().WritePeImage(L"F:\\Game\\Game_Launcher.exe", 900);          // a starter's size
+    access().WritePeImage(L"F:\\Game\\Benchmark.exe", 7900);             // another name
+    agent::DiscoveryLimiter limiter;
+    const agent::ExeChoice choice = agent::ChooseGameExecutable(L"F:\\Game", L"", access(), limiter);
+    EXPECT_EQ(choice.path, L"F:\\Game\\Game.exe");
+    EXPECT_TRUE(choice.variants.empty());
+    EXPECT_TRUE(choice.label.empty());
+}
+
 TEST_F(DiscoveryFixture, TheLargestImageIsTheLastResort) {
     access().WritePeImage(L"F:\\Game\\small.exe", 2000);
     access().WritePeImage(L"F:\\Game\\big.exe", 6000);

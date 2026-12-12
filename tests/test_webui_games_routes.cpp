@@ -418,6 +418,25 @@ TEST(WebUiGamesRoutes, AChoiceTheRankingAgreesWithOrCannotRankSuggestsNothing) {
     EXPECT_EQ(document.Member("suggested")->kind, JsonKind::Null);
 }
 
+// Strange Brigade: the ranking chose StrangeBrigade_Vulkan.exe and names StrangeBrigade_DX12.exe as another build, so
+// choosing the DX12 program is a choice of build. It used to be told it "may only start the game".
+TEST(WebUiGamesRoutes, ChoosingAnotherBuildOfTheGameSuggestsNothing) {
+    Fixture fixture;
+    fixture.WithProfiles({});
+    fixture.agent.Succeed(AgentOp::PickFolder, {}, {"C:\\Games\\Brigade\\bin\\Brigade_DX12.exe"});
+    fixture.agent.Succeed(AgentOp::FindGameExecutable, {3},
+                          {"C:\\Games\\Brigade\\bin\\Brigade_Vulkan.exe", "Brigade_Vulkan.exe",
+                           "C:\\Games\\Brigade\\bin\\Brigade_DX12.exe"});
+    JsonValue document = Chosen(fixture);
+    EXPECT_EQ(Text(document, "executable"), "C:\\Games\\Brigade\\bin\\Brigade_DX12.exe");
+    EXPECT_EQ(document.Member("suggested")->kind, JsonKind::Null);
+
+    // The starter beside them is still told about the build the ranking chose.
+    fixture.agent.Succeed(AgentOp::PickFolder, {}, {"C:\\Games\\Brigade\\bin\\Brigade.exe"});
+    document = Chosen(fixture);
+    EXPECT_EQ(Text(document, "suggested"), "C:\\Games\\Brigade\\bin\\Brigade_Vulkan.exe");
+}
+
 TEST(WebUiGamesRoutes, TheSuggestedNameIsTheGamesFolderAndNotItsProgramFolder) {
     struct Row {
         const char* executable;

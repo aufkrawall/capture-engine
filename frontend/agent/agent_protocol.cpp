@@ -2,6 +2,8 @@
 // Copyright (c) 2026 aufkrawall
 #include "frontend/agent/agent_protocol.h"
 
+#include "frontend/agent/discovery_exe.h"
+
 #include <utility>
 
 namespace ce::frontend::agent {
@@ -129,11 +131,12 @@ constexpr AgentOpSpec kOpTable[] = {
      "Finding installed games as the desktop user is not implemented in this build."},
     // FindGameExecutable: field 0 = flags (0 for now), string 0 = the folder to rank. Reply: field 0 = the ExeRule
     // code that chose the executable, string 0 = the executable, string 1 = the selector a profile's `process=` line
-    // takes. A folder no rule can name an executable in is answered with a refusal carrying the ranking's own reason.
+    // takes, and every further string another build of the same game (ExeChoice::variants). A folder no rule can name
+    // an executable in is answered with a refusal carrying the ranking's own reason.
     {AgentOp::FindGameExecutable,
      "find_game_executable",
      {1, 1, 1, 1, 1, kMaxPathBytes},
-     {1, 1, 2, 2, 1, kMaxPathBytes},
+     {1, 1, 2, 2 + kMaxExeVariants, 1, kMaxPathBytes},
      "Choosing a game's executable as the desktop user is not implemented in this build."},
     // OpenExternal: string 0 = the path. Reply: string 0 = the canonical path the shell was handed. No fields in either
     // direction, because the answer to "open this" is the path that was opened and not a number the page acts on - and

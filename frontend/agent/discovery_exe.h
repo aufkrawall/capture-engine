@@ -26,6 +26,14 @@
 //
 // Ties are broken ordinally by path, so the same tree always yields the same answer - which is what makes the tests
 // deterministic and what makes a second scan of an unchanged folder report the same game.
+//
+// Some games ship one program per graphics API and let their starter ask which to run (Strange Brigade:
+// `StrangeBrigade_DX12.exe` and `StrangeBrigade_Vulkan.exe` beside a small `StrangeBrigade.exe`). A profile matches one
+// process name, so a scan that offered only the chosen build left the other one impossible to add. The other builds are
+// therefore reported beside the choice as variants: programs in the same folder as the chosen one, named like it (the
+// same first letters as the name rule counts them), of comparable size (within kVariantSizeRatio either way, which a
+// starter or a tool is not), and with a PE signature. Each carries a label, the part of its file name the builds do not
+// share ("DX12", "Vulkan"), cut at a word boundary so `Game_DX11`/`Game_DX12` read "DX11"/"DX12" and not "1"/"2".
 
 #include <cstddef>
 #include <cstdint>
@@ -51,9 +59,23 @@ enum class ExeRule : uint8_t {
 // A stable name for the log and a test's assertion; never NULL.
 const char* ExeRuleName(ExeRule rule);
 
+// At most this many variants per game: a folder of near-identical programs is not a list of builds, and every variant
+// costs a header read.
+constexpr size_t kMaxExeVariants = 4;
+
+// Another build of the chosen game (see above).
+struct ExeVariant {
+    std::wstring path;   // absolute and inside the install folder
+    std::wstring label;  // what tells it from the other builds, never empty
+};
+
 struct ExeChoice {
     ExeRule rule = ExeRule::None;
     std::wstring path;  // absolute and inside the install folder; empty when rule is None
+    // The other builds of the same game, ordinal by path, and the chosen build's own label among them: empty when
+    // there are no variants, and also when its name is what the builds share (`Game.exe` beside `Game_Vulkan.exe`).
+    std::vector<ExeVariant> variants;
+    std::wstring label;
     // Why nothing was chosen, in words: an empty install folder, a folder over the budget, or one whose every
     // executable is an uninstaller.
     std::string reason;

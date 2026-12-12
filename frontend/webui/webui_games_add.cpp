@@ -318,15 +318,21 @@ void WebUiGamesRoutes::HandleChoose(HttpResponse& out) {
     }
     // What a person finds in a game's folder is often a small program that only starts the game, and a profile is
     // matched by process name. The ranking the scan uses names the program it would have chosen there, as a suggestion:
-    // the choice stands until the person takes it. A folder it can say nothing about is no failure of the choice.
+    // the choice stands until the person takes it. A folder it can say nothing about is no failure of the choice, and
+    // neither is one of the game's other builds (strings 2 on): choosing the DX12 program of a game whose ranking
+    // chose its Vulkan one is a choice of build, not of a starter.
     std::string game;
     agent::AgentFrame find = agent::MakeAgentRequest(agent::AgentOp::FindGameExecutable, 0);
     find.fields.push_back(0);
     find.strings.push_back(FolderOf(executable));
     const agent::AgentFrame find_reply = CallAgent(find);
-    if (AnswerOf(find_reply, sentence) == AgentAnswer::Ok && !find_reply.strings.empty() &&
-        !EqualIgnoringCase(LastComponent(find_reply.strings[0]), LastComponent(executable)))
-        game = find_reply.strings[0];
+    if (AnswerOf(find_reply, sentence) == AgentAnswer::Ok && !find_reply.strings.empty()) {
+        bool known = EqualIgnoringCase(LastComponent(find_reply.strings[0]), LastComponent(executable));
+        for (size_t index = 2; index < find_reply.strings.size() && !known; ++index)
+            known = EqualIgnoringCase(LastComponent(find_reply.strings[index]), LastComponent(executable));
+        if (!known)
+            game = find_reply.strings[0];
+    }
 
     ProfileView profiles;
     ReadProfiles(runtime_, profiles);

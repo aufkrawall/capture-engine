@@ -505,7 +505,15 @@ The executable is chosen by `ChooseGameExecutable` (`discovery_exe.cpp`): `*-Win
 launcher's manifest carried unless it is a starter (another program of the folder is at least eight times as large), then
 a program named like the game, then the largest file with a PE signature. The walk stops three directory levels below the
 install folder, refuses `unins*`, `*redist*`, `crash*` and `dxsetup*`, skips `*_Data` and dot folders, and never follows a
-reparse point. Epic's 2026 launcher is read from `%LOCALAPPDATA%\com.epicgames.eglv2\installations.jsonl` beside the old
+reparse point. Since 2026-12-12 the choice also carries the game's other builds (`ExeChoice::variants`, at most
+`kMaxExeVariants` = 4): programs in the chosen one's folder whose name key shares its first four characters, within a
+factor of 2 in size either way (`kVariantSizeRatio`) and with a PE signature. Each gets a label, the part of the file names
+the builds do not share, cut at word boundaries (`Game_DX11`/`Game_DX12` -> `DX11`/`DX12`; a plain `Game.exe` beside
+`Game_Vulkan.exe` is labelled with its whole stem). The scan lists each build as its own game, `Name (label)`, with the
+store's launch command on every one, and the launcher line says `found N (M further builds of a game)`. Before, Strange
+Brigade offered only `StrangeBrigade_Vulkan.exe` (all three programs tie on the name rule, the largest won by 0.1 MB) and
+its DX12 build could not be added; on the development PC the same rule also surfaced THE FINALS' `Discovery-d`/`-e` and
+Avatar's `afop`/`afop_plus`, all real game binaries. Epic's 2026 launcher is read from `%LOCALAPPDATA%\com.epicgames.eglv2\installations.jsonl` beside the old
 `.item` files, and Epic and Battle.net games carry the way their store starts them (`DiscoveredGame::launch`). The scan
 says nothing about anti-cheat software (`webui.md`, The Games page): its marker table was removed on 2026-12-11.
 
@@ -558,7 +566,9 @@ game at that bound is far inside `kMaxPayloadBytes`, so the string count is what
 
 `find_game_executable` (row 12, appended) is the ranking of one folder: request {1,1} is field 0 = flags (0 only),
 string 0 = the folder; reply {1,1} is field 0 = the `ExeRule` code and two strings - the executable and the selector a
-profile's `process=` line takes. A folder no rule can name an executable in is a `Refused` reply carrying the ranking's own
+profile's `process=` line takes - followed by the path of every other build (`ExeChoice::variants`, so 2 to
+2 + `kMaxExeVariants` strings). `HandleChoose` suggests the ranked executable only when the person's choice is neither it
+nor one of those builds. A folder no rule can name an executable in is a `Refused` reply carrying the ranking's own
 reason ("the install folder holds no executable", "the install folder could not be listed"), which is the sentence the
 page shows. The walk spends a budget of its own, taken through `DiscoveryLimiter::Fresh()` over the limiter the agent
 passes in: a page that asks about a hundred folders spends a hundred short budgets rather than the scan's, and the cancel
