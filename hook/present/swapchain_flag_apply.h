@@ -1,6 +1,7 @@
 #pragma once
 
 #include "dxgi_shared.h"
+#include "graphics_driver_transport.h"
 #include "hook/runtime/hook_common.h"
 #include "swapchain_flag_policy.h"
 
@@ -17,10 +18,23 @@ namespace ce::swapchain_flag_policy {
 template <typename SwapChainDesc>
 inline Decision ApplyBackbufferCountOverrideToDesc(SwapChainDesc& desc, const GraphicsConfig& gfx,
                                                    const char* source) {
+    const char* label = source && source[0] ? source : "CreateSwapChain";
+    // A Vulkan/OpenGL driver creating its own DXGI transport (a late attach, so the CE Vulkan layer is not
+    // there to pass the create through): the driver joins that chain's presenter thread inside
+    // vkDestroySwapchainKHR, and a CE-added waitable object is what CE's pacing wait would block it on.
+    // The stack is walked only when there is an override to withhold.
+    if (HasBackbufferCountOverride(gfx.backbufferCount) && DXGIShared::IsSwapchainCreationRequestedByGraphicsDriver()) {
+        HookLogImportant("%s: graphics driver creates its own DXGI transport — backbuffer_count=%d not applied "
+                         "(BufferCount=%u flags=0x%X stay the driver's)",
+                         label, gfx.backbufferCount, desc.BufferCount, desc.Flags);
+        Decision unchanged;
+        unchanged.bufferCount = desc.BufferCount;
+        unchanged.flags = desc.Flags;
+        return unchanged;
+    }
     const bool reconciles = DXGIShared::ReconcilesApplicationResizeFlags();
     const Decision decision = DecideBackbufferCountOverride(desc.BufferCount, desc.Flags, desc.SwapEffect,
                                                            gfx.backbufferCount, reconciles);
-    const char* label = source && source[0] ? source : "CreateSwapChain";
 
     if (decision.bufferCountAction == BufferCountAction::Applied) {
         HookLogImportant("%s: Overriding BufferCount %u -> %u", label, desc.BufferCount, decision.bufferCount);

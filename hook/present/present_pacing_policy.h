@@ -27,14 +27,16 @@
 
 namespace ce::present_pacing_policy {
 
-// CE owns D3D presentation policy only while the CE Vulkan layer does not own
-// presentation for this process.  When it does, every DXGI swapchain CE can
-// reach belongs to the ICD's WSI implementation, not to the game, and the layer
-// has already applied vsync mode, image count, and prerender depth on the real
-// VkSwapchainKHR.  Pacing the ICD's transport on top is both a second
-// application of the same user setting and a block on a thread CE does not own.
-inline bool ShouldApplyCePresentationPolicy(bool vulkanLayerOwnsPresentation) {
-    return !vulkanLayerOwnsPresentation;
+// CE owns D3D presentation policy only while no other graphics runtime owns the
+// swapchain's presentation: the CE Vulkan layer owns the process, or the
+// swapchain is a Vulkan/OpenGL driver's own DXGI transport
+// (DXGIShared::IsPresentationOwnedByGraphicsRuntime, graphics_driver_transport.h).
+// Either way the swapchain belongs to the ICD's WSI implementation, not to the
+// game, and the user's settings belong on the real VkSwapchainKHR.  Pacing the
+// ICD's transport on top is both a second application of the same user setting
+// and a block on a thread CE does not own.
+inline bool ShouldApplyCePresentationPolicy(bool graphicsRuntimeOwnsPresentation) {
+    return !graphicsRuntimeOwnsPresentation;
 }
 
 // A hooked FFX source Present already applied user intent before AMD scheduled
@@ -95,9 +97,9 @@ inline bool ShouldDisablePacingAfterWait(DWORD waitResult) {
 // save load created sl.dlss_g's swapchain with the flag (0x842). CE waited on
 // it before the first present, stalled 1000 ms, and its startup-stall detector
 // read that as a hung startup and dumped the process.
-inline bool ShouldWaitForFlipQueueRoom(bool backbufferCountOverrideActive, bool vulkanLayerOwnsPresentation,
+inline bool ShouldWaitForFlipQueueRoom(bool backbufferCountOverrideActive, bool graphicsRuntimeOwnsPresentation,
                                        bool pacingLatchedOff, bool ceAddedWaitableObject) {
-    return backbufferCountOverrideActive && ShouldApplyCePresentationPolicy(vulkanLayerOwnsPresentation) &&
+    return backbufferCountOverrideActive && ShouldApplyCePresentationPolicy(graphicsRuntimeOwnsPresentation) &&
            !pacingLatchedOff && ceAddedWaitableObject;
 }
 

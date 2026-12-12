@@ -25,6 +25,9 @@ struct PresentOrigin {
     char module[MAX_PATH] = {};  // the originator's path, empty when unresolved
     // The originator's return address: its call into the layer below (a wrapped swapchain's Present), or null.
     const void* originatorFrame = nullptr;
+    // ce::graphics_driver_transport::IcdExports of the originator's module: non-zero when a Vulkan/OpenGL driver
+    // presents its own DXGI transport swapchain (graphics_driver_transport.h).
+    uint8_t graphicsDriverIcdExports = 0;
     // Base names of the modules walked up to and including the originator (consecutive repeats folded).
     uint8_t moduleCount = 0;
     char modules[kMaxModules][kModuleNameLength] = {};
@@ -51,6 +54,11 @@ void SeedPresentOriginatorModules();
 ce::present_originator::DispatchedCreationOwner ResolveOverlayBehindGraphicsDispatch(const void* immediateCaller,
                                                                                     char* overlayPathOut,
                                                                                     size_t overlayPathOutCount);
+
+// The ICD export bits (graphics_driver_transport_policy.h) of the module that made the current call: the first
+// stack frame that is not CE's, a tracked overlay's or a system dispatch module's. For creation paths, not
+// per-frame submission: it walks the stack.
+uint8_t ResolveIcdExportsOfCurrentCaller();
 
 // The same classification for the immediate caller (CE above or without a foreign chain).
 void ClassifyPresentCallerOrigin(const void* callerAddress, PresentOrigin* out);

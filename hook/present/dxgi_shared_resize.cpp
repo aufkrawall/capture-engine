@@ -1,5 +1,6 @@
 #include "dxgi_shared_internal.h"
 #include "present_pacing_policy.h"
+#include "graphics_driver_transport.h"
 #include "backbuffer_reference_trace.h"
 #include "resize_reference_holders.h"
 #include "resize_reference_probe.h"
@@ -106,9 +107,10 @@ void ReconcileApplicationResizeRequest(IDXGISwapChain* pSwapChain, UINT& BufferC
 
     const auto& cfg = GetActiveGraphicsConfig();
     // Same presentation-ownership rule as the pacing wait: while the CE Vulkan
-    // layer owns presentation this swapchain is the Vulkan runtime's transport,
-    // and the resize must forward the runtime's own BufferCount byte-for-byte.
-    if (!ce::present_pacing_policy::ShouldApplyCePresentationPolicy(IsVulkanActive()) ||
+    // layer owns presentation, or a Vulkan/OpenGL driver presents this swapchain
+    // itself, it is that runtime's transport, and the resize must forward the
+    // runtime's own BufferCount byte-for-byte.
+    if (!ce::present_pacing_policy::ShouldApplyCePresentationPolicy(IsPresentationOwnedByGraphicsRuntime(pSwapChain)) ||
         !HasBackbufferCountOverride(cfg.backbufferCount)) {
         return;
     }

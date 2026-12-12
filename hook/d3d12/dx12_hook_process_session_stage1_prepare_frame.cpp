@@ -1,5 +1,6 @@
 #include "dx12_hook_internal.h"
 #include "hook/fg/fg_presenter.h"
+#include "hook/present/graphics_driver_transport.h"
 #include "hook/metrics/perf_row_source_stats.h"
 #include "hook/runtime/hook_clock.h"
 #include "common/logging/log_meter.h"
@@ -15,7 +16,10 @@ ProcessFrameFlow FrameProcessSession::PrepareFrame() {
 
     // Performance metrics for this frame
     perfMetrics.qpcUs = PerfLogger::GetQpcUs();
-    strncpy(perfMetrics.api, "DX12", sizeof(perfMetrics.api) - 1);
+    // A Vulkan/OpenGL driver's DXGI transport (late attach) is recorded under the application's API.
+    const char* transportApi =
+        ce::graphics_driver_transport::PerfApiName(DXGIShared::ObservedGraphicsDriverTransportApi());
+    strncpy(perfMetrics.api, transportApi ? transportApi : "DX12", sizeof(perfMetrics.api) - 1);
     perfMetrics.api[sizeof(perfMetrics.api) - 1] = '\0';
     static uint64_t s_perfFrameNum = 0;
     perfMetrics.frameNum = ++s_perfFrameNum;

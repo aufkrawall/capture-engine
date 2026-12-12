@@ -1,6 +1,7 @@
 #include "present_origin.h"
 
 #include "dxgi_shared_internal.h"
+#include "graphics_driver_transport.h"
 #include "common/logging/log_meter.h"
 #include "common/platform/module_enumeration.h"
 #include "hook/fg/fg_presenter.h"
@@ -136,6 +137,7 @@ void MaybeLogSummary(uint64_t nowMs) {
 struct FrameVerdict {
     FrameKind kind = FrameKind::kNoImage;
     Originator originator = Originator::kUnresolved;
+    uint8_t graphicsDriverIcdExports = 0;  // what a Vulkan/OpenGL driver module exports (kOther frames only)
     char baseName[PresentOrigin::kModuleNameLength] = {};
 };
 
@@ -154,6 +156,7 @@ const FrameVerdict& ClassifyWalkedFrame(const void* address, bool moduleSetObser
         strncpy_s(fresh.baseName, sizeof(fresh.baseName), ce::overlay_compat::ExtractModuleBaseName(path), _TRUNCATE);
         if (fresh.kind == FrameKind::kOther) {
             fresh.originator = ce::present_originator::ClassifyOriginatorModule(path, IsStreamlineModuleHandle(module));
+            fresh.graphicsDriverIcdExports = ClassifyGraphicsDriverModule(module);
         }
         return true;
     });
@@ -183,6 +186,7 @@ void WalkPresentOriginator(PresentOrigin* out, bool moduleSetObservable, uint64_
             TryGetModulePathFromCodeAddress(stackFrames[i], path, sizeof(path));
             SetOriginator(out, path, frame.originator);
             out->originatorFrame = stackFrames[i];
+            out->graphicsDriverIcdExports = frame.graphicsDriverIcdExports;
             return;
         }
         if (frameCount < kBatchFrames) {
@@ -236,6 +240,22 @@ ce::present_originator::DispatchedCreationOwner ResolveOverlayBehindGraphicsDisp
     if (namesOverlay && ownerFrame >= 0 && overlayPathOut && overlayPathOutCount > 0)
         TryGetModulePathFromCodeAddress(frames[ownerFrame], overlayPathOut, overlayPathOutCount);
     return owner;
+}
+
+uint8_t ResolveIcdExportsOfCurrentCaller() {
+    constexpr USHORT kMaxFrames = 32;
+    void* frames[kMaxFrames] = {};
+    const USHORT frameCount = CaptureStackBackTrace(1, kMaxFrames, frames, nullptr);
+    for (USHORT i = 0; i < frameCount; ++i) {
+        char path[MAX_PATH] = {};
+        if (ClassifyCodeAddress(frames[i], path, sizeof(path)) != FrameKind::kOther)
+            continue;  // CE, a tracked overlay, a system dispatch module or a thunk: not the requester.
+        HMODULE module = nullptr;
+        if (!TryGetModulePathFromCodeAddress(frames[i], path, sizeof(path), &module) || !module)
+            return 0;
+        return ClassifyGraphicsDriverModule(module);
+    }
+    return 0;
 }
 
 const PresentOrigin& ResolvePresentOriginatorBelowForeignChain() {
@@ -302,6 +322,7 @@ void ClassifyPresentCallerOrigin(const void* callerAddress, PresentOrigin* out) 
     SetOriginator(out, callerPath,
                   ce::present_originator::ClassifyOriginatorModule(callerPath, IsStreamlineModuleHandle(callerModule)));
     out->originatorFrame = callerAddress;
+    out->graphicsDriverIcdExports = ClassifyGraphicsDriverModule(callerModule);
 }
 
 const PresentCallerVerdict& ClassifyPresentCaller(const void* callerAddress) {
@@ -330,16 +351,23 @@ void NotePresentOrigin(IDXGISwapChain* swapchain, bool present1, const PresentOr
         moduleHash ^= static_cast<uint64_t>(ce::overlay_compat::detail::ToLowerAscii(*cursor));
         moduleHash *= 1099511628211ull;
     }
-    const auto verdict = OriginGates().Observe(ce::log_meter::FieldKey(swapchain, threadId, present1),
-                                               ce::log_meter::FieldKey(origin.originator, moduleHash, origin.walked));
+    const auto verdict =
+        OriginGates().Observe(ce::log_meter::FieldKey(swapchain, threadId, present1),
+                              ce::log_meter::FieldKey(origin.originator, moduleHash, origin.walked,
+                                                      origin.graphicsDriverIcdExports));
     if (verdict) {
         char chain[PresentOrigin::kMaxModules * (PresentOrigin::kModuleNameLength + 1) + 1] = {};
         FormatChain(origin, chain, sizeof(chain));
-        HookLogImportant("[PRESENT ORIGIN] sc=%p tid=0x%04lX %s originator=%s module=%s via=%s walked=%s%s", swapchain,
-                         static_cast<unsigned long>(threadId), present1 ? "Present1" : "Present",
+        HookLogImportant("[PRESENT ORIGIN] sc=%p tid=0x%04lX %s originator=%s module=%s via=%s walked=%s "
+                         "graphicsDriver=%d%s",
+                         swapchain, static_cast<unsigned long>(threadId), present1 ? "Present1" : "Present",
                          ce::present_originator::OriginatorName(origin.originator), moduleName,
                          origin.walked ? "below-chain-walk" : "immediate-caller", chain[0] ? chain : "none",
+                         origin.graphicsDriverIcdExports != 0 ? 1 : 0,
                          ce::log_meter::SuppressedNote(verdict.suppressed).c_str());
+    }
+    if (origin.graphicsDriverIcdExports != 0) {
+        NotePresentFromGraphicsDriver(swapchain, origin.graphicsDriverIcdExports, moduleName);
     }
     MaybeLogSummary(nowMs);
     DX12_NoteOverlayPresentOriginator(static_cast<uint8_t>(origin.originator));

@@ -1,5 +1,6 @@
 #include "dxgi_shared_internal.h"
 #include "final_present_vsync_report.h"
+#include "graphics_driver_transport.h"
 #include "hook/runtime/hook_clock.h"
 #include "present_pacing_policy.h"
 #include "swapchain_flag_apply.h"
@@ -89,14 +90,14 @@ namespace DXGIShared {
 void WaitBackbufferFrameLatency(IDXGISwapChain* pSwapChain) {
     const auto& gfx = GetActiveGraphicsConfigCached();
     const bool overrideActive = HasBackbufferCountOverride(gfx.backbufferCount);
-    const bool vulkanOwnsPresentation = IsVulkanActive();
+    const bool graphicsRuntimeOwnsPresentation = IsPresentationOwnedByGraphicsRuntime(pSwapChain);
     const bool pacingLatchedOff = s_flipQueuePacingWedged.load(std::memory_order_relaxed);
     // Ownership is read only once every cheaper reason to skip is gone.
     const bool pacingOtherwiseDue = ce::present_pacing_policy::ShouldWaitForFlipQueueRoom(
-        overrideActive, vulkanOwnsPresentation, pacingLatchedOff, /*ceAddedWaitableObject=*/true);
+        overrideActive, graphicsRuntimeOwnsPresentation, pacingLatchedOff, /*ceAddedWaitableObject=*/true);
     const bool ceAddedWaitable =
         pacingOtherwiseDue && ce::swapchain_flag_policy::DidCeAddFrameLatencyWaitable(pSwapChain);
-    if (!ce::present_pacing_policy::ShouldWaitForFlipQueueRoom(overrideActive, vulkanOwnsPresentation,
+    if (!ce::present_pacing_policy::ShouldWaitForFlipQueueRoom(overrideActive, graphicsRuntimeOwnsPresentation,
                                                                pacingLatchedOff, ceAddedWaitable)) {
         if (pacingOtherwiseDue) {
             // Either the creator owns the waitable and waits on it itself, or the chain has none
@@ -139,19 +140,23 @@ void WaitBackbufferFrameLatency(IDXGISwapChain* pSwapChain) {
             static int s_logCount = 0;
             if (s_logCount++ < 3)
                 HookLog("WaitBackbufferFrameLatency: no override (count=%d)", gfx.backbufferCount);
-        } else if (vulkanOwnsPresentation) {
-            // The CE Vulkan layer owns presentation, so this DXGI swapchain is
-            // the Vulkan runtime's WSI transport and its presenter thread is
-            // joined inside vkDestroySwapchainKHR. Blocking it there wedges the
-            // game (DOOM Eternal session 20260819_020933).
+        } else if (graphicsRuntimeOwnsPresentation) {
+            // The CE Vulkan layer owns presentation, or a Vulkan/OpenGL driver
+            // presents this swapchain itself: either way it is the runtime's WSI
+            // transport and its presenter thread is joined inside
+            // vkDestroySwapchainKHR. Blocking it there wedges the game (DOOM
+            // Eternal session 20260819_020933).
             static std::atomic<int> s_vulkanSkipLogCount{0};
             const int skipNum = s_vulkanSkipLogCount.fetch_add(1, std::memory_order_relaxed) + 1;
             if (skipNum <= 3 || (skipNum % 5000) == 0)
                 HookLogImportant(
-                    "WaitBackbufferFrameLatency: skipping flip-queue pacing #%d for sc=%p - the CE Vulkan "
-                    "layer owns presentation, so this swapchain is the Vulkan runtime's transport and the "
-                    "layer already applies the configured queue depth on the real swapchain",
-                    skipNum, (void*)pSwapChain);
+                    "WaitBackbufferFrameLatency: skipping flip-queue pacing #%d for sc=%p - %s", skipNum,
+                    (void*)pSwapChain,
+                    IsVulkanActive() ? "the CE Vulkan layer owns presentation, so this swapchain is the Vulkan "
+                                       "runtime's transport and the layer already applies the configured queue "
+                                       "depth on the real swapchain"
+                                     : "a Vulkan/OpenGL driver presents this DXGI transport swapchain (no CE "
+                                       "Vulkan layer in this process)");
         }
         return;
     }
@@ -191,7 +196,7 @@ void ApplyPresentFrameLatencyOverrides(IDXGISwapChain* pSwapChain) {
     if (!pSwapChain)
         return;
 
-    if (!ce::present_pacing_policy::ShouldApplyCePresentationPolicy(IsVulkanActive())) {
+    if (!ce::present_pacing_policy::ShouldApplyCePresentationPolicy(IsPresentationOwnedByGraphicsRuntime(pSwapChain))) {
         // Same ownership rule as the pacing wait: reprogramming the Vulkan
         // runtime's transport swapchain is what shrinks its flip queue to the
         // depth that made the pacing wait blockable in the first place.
@@ -199,9 +204,11 @@ void ApplyPresentFrameLatencyOverrides(IDXGISwapChain* pSwapChain) {
         const int skipNum = s_vulkanSkipLogCount.fetch_add(1, std::memory_order_relaxed) + 1;
         if (skipNum <= 3 || (skipNum % 5000) == 0)
             HookLogImportant(
-                "ApplyPresentFrameLatencyOverrides: skipping #%d for sc=%p - the CE Vulkan layer owns "
-                "presentation and applies the configured prerender depth on the real Vulkan swapchain",
-                skipNum, (void*)pSwapChain);
+                "ApplyPresentFrameLatencyOverrides: skipping #%d for sc=%p - %s", skipNum, (void*)pSwapChain,
+                IsVulkanActive() ? "the CE Vulkan layer owns presentation and applies the configured prerender "
+                                   "depth on the real Vulkan swapchain"
+                                 : "a Vulkan/OpenGL driver presents this DXGI transport swapchain (no CE Vulkan "
+                                   "layer in this process), so its frame latency stays the driver's");
         return;
     }
 
