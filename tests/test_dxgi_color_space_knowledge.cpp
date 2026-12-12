@@ -154,3 +154,15 @@ TEST(DxgiColorSpaceKnowledgeTest, KnownEncodingsConvertToCertainContracts) {
     EXPECT_EQ(vulkan.encoding, Encoding::Hdr10Pq);
     EXPECT_FALSE(vulkan.colorSpaceUnknown) << "routes that know their encoding never raise the flag";
 }
+
+TEST(DxgiColorSpaceKnowledgeTest, DetectsDxgiSrgbRenderTargetFormatsForOverlayMode) {
+    EXPECT_TRUE(pc::IsDxgiSrgbFormat(DXGI_FORMAT_R8G8B8A8_UNORM_SRGB));
+    EXPECT_TRUE(pc::IsDxgiSrgbFormat(DXGI_FORMAT_B8G8R8A8_UNORM_SRGB));
+    EXPECT_TRUE(pc::IsDxgiSrgbFormat(DXGI_FORMAT_B8G8R8X8_UNORM_SRGB));
+    EXPECT_FALSE(pc::IsDxgiSrgbFormat(DXGI_FORMAT_R8G8B8A8_UNORM));
+    EXPECT_FALSE(pc::IsDxgiSrgbFormat(DXGI_FORMAT_B8G8R8A8_UNORM));
+    EXPECT_FALSE(pc::IsDxgiSrgbFormat(DXGI_FORMAT_B8G8R8X8_UNORM));
+    EXPECT_FALSE(pc::IsDxgiSrgbFormat(DXGI_FORMAT_R10G10B10A2_UNORM));
+    EXPECT_FALSE(pc::IsDxgiSrgbFormat(DXGI_FORMAT_R16G16B16A16_FLOAT));
+    EXPECT_FALSE(pc::IsDxgiSrgbFormat(DXGI_FORMAT_UNKNOWN));
+}

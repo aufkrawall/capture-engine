@@ -54,7 +54,7 @@ public:
 
     // Override to detect HDR10/PQ vs scRGB from render target format
     void SetHDRParams(int mode, float nits) override {
-        if (mode > 0 && rtvFormat == DXGI_FORMAT_R10G10B10A2_UNORM)
+        if (mode == 1 && rtvFormat == DXGI_FORMAT_R10G10B10A2_UNORM)
             mode = 2;  // HDR10/PQ
         RendererBackend::SetHDRParams(mode, nits);
     }

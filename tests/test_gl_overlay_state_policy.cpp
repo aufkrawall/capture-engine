@@ -191,6 +191,7 @@ gls::Capabilities FullCaps() {
     caps.pixelUnpackBuffer = true;
     caps.polygonMode = true;
     caps.fixedFunction = true;
+    caps.framebufferSrgb = true;
     caps.clientArrayPointers = true;
     return caps;
 }
@@ -198,7 +199,8 @@ gls::Capabilities FullCaps() {
 // An engine that set its state once and relies on it staying that way.
 FakeGl GameState() {
     FakeGl gl;
-    gl.enabled = {gls::kDepthTest, gls::kCullFace, gls::kScissorTest, gls::kStencilTest, gls::kLighting};
+    gl.enabled = {gls::kDepthTest, gls::kCullFace, gls::kScissorTest, gls::kStencilTest, gls::kLighting,
+                  gls::kFramebufferSrgb};
     gl.BlendFuncSeparate(1, 0x0301, 0, 1);
     gl.BlendEquationSeparate(0x8008, gls::kFuncAdd);  // GL_MAX
     gl.ColorMask(true, true, true, false);
@@ -244,6 +246,7 @@ TEST(GlOverlayStatePolicyTest, ModernDrawRestoresEveryStateItChanges) {
     EXPECT_FALSE(gl.IsEnabled(gls::kScissorTest));
     EXPECT_FALSE(gl.IsEnabled(gls::kStencilTest));
     EXPECT_FALSE(gl.IsEnabled(gls::kLighting));
+    EXPECT_FALSE(gl.IsEnabled(gls::kFramebufferSrgb));
     EXPECT_EQ(gl.colorMask[3], 1);
     EXPECT_EQ(gl.activeUnit, gls::kTexture0);
     EXPECT_EQ(gl.samplerByUnit[gls::kTexture0], 0);
@@ -258,6 +261,7 @@ TEST(GlOverlayStatePolicyTest, ModernDrawRestoresEveryStateItChanges) {
     // The regressions this pins, spelled out.
     EXPECT_TRUE(gl.IsEnabled(gls::kDepthTest));
     EXPECT_TRUE(gl.IsEnabled(gls::kCullFace));
+    EXPECT_TRUE(gl.IsEnabled(gls::kFramebufferSrgb));
     EXPECT_EQ(gl.arrayBuffer, 0) << "overlay VBO must not stay bound when the application had none";
     EXPECT_EQ(gl.activeUnit, gls::kTexture0 + 3);
     EXPECT_EQ(gl.textureByUnit[gls::kTexture0], 11) << "unit 0 must get unit 0's binding, not the active unit's";
@@ -283,6 +287,7 @@ TEST(GlOverlayStatePolicyTest, MissingCapabilitiesAreNeitherQueriedNorTouched) {
     EXPECT_EQ(gl.polygon[0], 0x1B01);
     EXPECT_EQ(gl.ints[gls::kBlendEquationRgb], 0x8008);
     EXPECT_TRUE(gl.IsEnabled(gls::kDepthTest));
+    EXPECT_TRUE(gl.IsEnabled(gls::kFramebufferSrgb));
     EXPECT_EQ(gl.viewport[2], 1280);
     // The legacy blend path round-trips the RGB pair it can express.
     EXPECT_EQ(gl.ints[gls::kBlendSrcRgb], before.ints.at(gls::kBlendSrcRgb));

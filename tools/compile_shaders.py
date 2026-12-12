@@ -124,7 +124,9 @@ float3 Rec709ToRec2020(float3 color) {
 }
 float3 ApplyHDR(float3 srgb) {
     float3 lin = float3(SRGBToLinear(srgb.r), SRGBToLinear(srgb.g), SRGBToLinear(srgb.b));
-    if (hdrMode < 1.5) {
+    if (hdrMode > 2.5) {
+        return lin;
+    } else if (hdrMode < 1.5) {
         return lin * (paperWhiteNits / 80.0);
     } else {
         float3 nits = Rec709ToRec2020(lin) * paperWhiteNits;
@@ -186,7 +188,9 @@ float3 Rec709ToRec2020(float3 color) {
 }
 float3 ApplyHDR(float3 srgb) {
     float3 lin = float3(SRGBToLinear(srgb.r), SRGBToLinear(srgb.g), SRGBToLinear(srgb.b));
-    if (hdrMode < 1.5) {
+    if (hdrMode > 2.5) {
+        return lin;
+    } else if (hdrMode < 1.5) {
         return lin * (paperWhiteNits / 80.0);
     } else {
         float3 nits = Rec709ToRec2020(lin) * paperWhiteNits;
@@ -239,7 +243,9 @@ float3 Rec709ToRec2020(float3 color) {
 }
 float3 ApplyHDR(float3 srgb) {
     float3 lin = float3(SRGBToLinear(srgb.r), SRGBToLinear(srgb.g), SRGBToLinear(srgb.b));
-    if (hdrMode < 1.5) {
+    if (hdrMode > 2.5) {
+        return lin;
+    } else if (hdrMode < 1.5) {
         return lin * (paperWhiteNits / 80.0);
     } else {
         float3 nits = Rec709ToRec2020(lin) * paperWhiteNits;
@@ -363,7 +369,7 @@ def main():
     umbrella = list(banner)
     umbrella.append("#pragma once")
     umbrella.append("")
-    umbrella.extend(f'#include "overlay_shader_bytecode/{part_file}"' for part_file in part_files)
+    umbrella.extend(f'#include "hook/overlay/overlay_shader_bytecode/{part_file}"' for part_file in part_files)
     umbrella.append("")
     out_path = os.path.join(common_dir, "overlay_shader_bytecode.h")
     with open(out_path, "w", encoding="utf-8", newline="\n") as f:

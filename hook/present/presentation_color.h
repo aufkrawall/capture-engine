@@ -30,14 +30,41 @@ inline bool IsHDR(Encoding encoding) {
     return encoding == Encoding::LinearScRgb || encoding == Encoding::Hdr10Pq;
 }
 
-inline int OverlayMode(Encoding encoding) {
+inline constexpr int kOverlayModeSdr = 0;            // sRGB values written to a UNORM target (no hardware OETF)
+inline constexpr int kOverlayModeLinearScRgb = 1;    // linear Rec.709 scaled to paperWhite / 80 (FP16 scRGB)
+inline constexpr int kOverlayModeHdr10Pq = 2;        // Rec.2020 + ST 2084 PQ (R10G10B10A2 HDR10)
+inline constexpr int kOverlayModeSdrSrgbTarget = 3;  // linear Rec.709 [0,1] for hardware _SRGB render targets
+
+inline int OverlayMode(Encoding encoding, bool srgbRenderTarget = false) {
     switch (encoding) {
         case Encoding::LinearScRgb:
-            return 1;
+            return kOverlayModeLinearScRgb;
         case Encoding::Hdr10Pq:
-            return 2;
+            return kOverlayModeHdr10Pq;
         default:
-            return 0;
+            return srgbRenderTarget ? kOverlayModeSdrSrgbTarget : kOverlayModeSdr;
+    }
+}
+
+inline int ResolveOverlayMode(bool isHDR, bool is10BitPqTarget, bool srgbRenderTarget) {
+    if (isHDR) {
+        return is10BitPqTarget ? kOverlayModeHdr10Pq : kOverlayModeLinearScRgb;
+    }
+    return srgbRenderTarget ? kOverlayModeSdrSrgbTarget : kOverlayModeSdr;
+}
+
+inline const char* DescribeOverlayMode(int mode) {
+    switch (mode) {
+        case kOverlayModeSdr:
+            return "SDR-UNORM";
+        case kOverlayModeLinearScRgb:
+            return "scRGB";
+        case kOverlayModeHdr10Pq:
+            return "HDR10-PQ";
+        case kOverlayModeSdrSrgbTarget:
+            return "SDR-sRGB";
+        default:
+            return "unknown";
     }
 }
 

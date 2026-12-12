@@ -425,6 +425,13 @@ void DrawDX11Overlay(IDXGISwapChain* pSwapChain) {
         context->OMGetRenderTargets(1, &overlayRTV, NULL);
         if (overlayRTV) {
             usingBoundRTV = true;
+            // A bound RTV can use an _SRGB view over a UNORM swapchain back buffer;
+            // pass the actual view format so the overlay shader matches its OETF.
+            D3D11_RENDER_TARGET_VIEW_DESC boundRtvDesc = {};
+            overlayRTV->GetDesc(&boundRtvDesc);
+            if (boundRtvDesc.Format != DXGI_FORMAT_UNKNOWN) {
+                g_OverlayAdapter.SetHDR(isHDR, static_cast<int>(boundRtvDesc.Format));
+            }
         }
     }
 

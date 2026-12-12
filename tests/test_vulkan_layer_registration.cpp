@@ -59,6 +59,30 @@ TEST(VulkanPresentationColorTest, UsesSwapchainColorSpaceInsteadOfTenBitFormat) 
                                                     VK_COLOR_SPACE_SRGB_NONLINEAR_KHR));
 }
 
+TEST(VulkanPresentationColorTest, DetectsVulkanSrgbRenderTargetsAndSelectsSrgbOverlayMode) {
+    namespace pc = ce::presentation_color;
+    // Hardware-sRGB swapchains (e.g. Dota 2 VK_FORMAT_R8G8B8A8_SRGB = 43) apply
+    // linear-to-sRGB OETF on write, so SDR overlay output must select mode 3
+    // (shader-side linearization) rather than writing sRGB bytes verbatim.
+    EXPECT_TRUE(pc::IsVulkanSrgbFormat(VK_FORMAT_R8G8B8A8_SRGB));
+    EXPECT_TRUE(pc::IsVulkanSrgbFormat(VK_FORMAT_B8G8R8A8_SRGB));
+    EXPECT_TRUE(pc::IsVulkanSrgbFormat(VK_FORMAT_A8B8G8R8_SRGB_PACK32));
+    EXPECT_FALSE(pc::IsVulkanSrgbFormat(VK_FORMAT_R8G8B8A8_UNORM));
+    EXPECT_FALSE(pc::IsVulkanSrgbFormat(VK_FORMAT_B8G8R8A8_UNORM));
+    EXPECT_FALSE(pc::IsVulkanSrgbFormat(VK_FORMAT_A2B10G10R10_UNORM_PACK32));
+    EXPECT_FALSE(pc::IsVulkanSrgbFormat(VK_FORMAT_R16G16B16A16_SFLOAT));
+
+    EXPECT_EQ(pc::OverlayMode(pc::Encoding::Sdr709, false), pc::kOverlayModeSdr);
+    EXPECT_EQ(pc::OverlayMode(pc::Encoding::Sdr709, true), pc::kOverlayModeSdrSrgbTarget);
+    EXPECT_EQ(pc::OverlayMode(pc::Encoding::LinearScRgb, true), pc::kOverlayModeLinearScRgb);
+    EXPECT_EQ(pc::OverlayMode(pc::Encoding::Hdr10Pq, true), pc::kOverlayModeHdr10Pq);
+
+    EXPECT_EQ(pc::ResolveOverlayMode(false, false, false), pc::kOverlayModeSdr);
+    EXPECT_EQ(pc::ResolveOverlayMode(false, false, true), pc::kOverlayModeSdrSrgbTarget);
+    EXPECT_EQ(pc::ResolveOverlayMode(true, false, true), pc::kOverlayModeLinearScRgb);
+    EXPECT_EQ(pc::ResolveOverlayMode(true, true, true), pc::kOverlayModeHdr10Pq);
+}
+
 TEST(VulkanLayerRegistrationTest, CurrentUserPlanSplitsHKCUViewsByArchitecture) {
     const std::filesystem::path baseDir = std::filesystem::current_path() / "vk_reg_plan_hkcu";
     const std::filesystem::path stagingDir = baseDir / "staging";

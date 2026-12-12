@@ -6,6 +6,11 @@
 
 namespace ce::presentation_color {
 
+inline bool IsDxgiSrgbFormat(DXGI_FORMAT format) {
+    return format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB || format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB ||
+           format == DXGI_FORMAT_B8G8R8X8_UNORM_SRGB;
+}
+
 inline Encoding ResolveDXGI(DXGI_FORMAT format, bool hasColorSpace, DXGI_COLOR_SPACE_TYPE colorSpace) {
     // DXGI defines RGB_FULL_G22_NONE_P709 as the default swapchain color
     // space. Missing tracking therefore fails closed to SDR instead of treating

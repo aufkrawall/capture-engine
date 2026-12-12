@@ -1,5 +1,17 @@
 # llm-wiki Log
 
+### 2026-12-12 - Dota 2 Vulkan SDR overlay colors washed out on `_SRGB` swapchains
+
+- Session `20261212_130144`: `vulkan_layer.log` showed `Render pass format=43` (`VK_FORMAT_R8G8B8A8_SRGB`) with
+  `encoding=SDR-G22-P709`. Because `hdrMode=0` wrote sRGB vertex colors verbatim to an `_SRGB` attachment, hardware
+  linear-to-sRGB OETF double-gamma-encoded every label (GPU/CPU/RAM/VRAM washed out toward white).
+- Fix (`overlay-rendering.md`): added `kOverlayModeSdrSrgbTarget = 3` in `presentation_color.h` + `IsVulkanSrgbFormat` /
+  `IsDxgiSrgbFormat`, linearized in both Vulkan SPIR-V and DirectX HLSL overlay shaders when `hdrMode > 2.5` (zero extra
+  passes/copies), inspected bound RTV desc format in `dx11_hook_overlay.cpp`, and saved/disabled/restored
+  `GL_FRAMEBUFFER_SRGB` on GL 3.0+ in `gl_overlay_state_policy.h`. Verified with unit tests and real WARP D3D11 sRGB
+  pixel readback (`DX11OverlayBackendTest.SrgbRenderTargetModePreservesSrgbOverlayColors`).
+- Pending: live Dota 2 Vulkan visual confirmation.
+
 ### 2026-12-12 - Vulkan HDR game showed "DX12" and saved washed-out screenshots (late attach)
 
 - Session 20261212_092059: the game was added while running, so CE injected 65 s late and the Vulkan layer never

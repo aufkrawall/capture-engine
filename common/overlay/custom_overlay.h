@@ -241,7 +241,7 @@ public:
     virtual void Shutdown() = 0;
 
     // Set HDR rendering parameters (call before Render)
-    // hdrMode: 0=SDR, 1=scRGB/FP16, 2=HDR10/PQ
+    // hdrMode: 0=SDR (UNORM), 1=scRGB/FP16, 2=HDR10/PQ, 3=SDR (sRGB render target)
     virtual void SetHDRParams(int mode, float paperWhite) {
         this->hdrMode = mode;
         this->paperWhiteNits = paperWhite;

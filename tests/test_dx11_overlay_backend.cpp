@@ -49,14 +49,14 @@ protected:
             backend_->Shutdown();
     }
 
-    Target MakeTarget() {
+    Target MakeTarget(DXGI_FORMAT format = DXGI_FORMAT_R8G8B8A8_UNORM) {
         Target target;
         D3D11_TEXTURE2D_DESC desc = {};
         desc.Width = kSize;
         desc.Height = kSize;
         desc.MipLevels = 1;
         desc.ArraySize = 1;
-        desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        desc.Format = format;
         desc.SampleDesc.Count = 1;
         desc.BindFlags = D3D11_BIND_RENDER_TARGET;
         EXPECT_EQ(device_->CreateTexture2D(&desc, nullptr, &target.texture), S_OK);
@@ -206,6 +206,57 @@ TEST_F(DX11OverlayBackendTest, ACachedFrameDrawsWithoutWritingItsBuffersAgain) {
     EXPECT_EQ(backend_->GetUploadCounts().constantUploads, 2u) << "paper white changed from the default";
     EXPECT_EQ(Pixel(overlay.texture.Get(), 9, 1), kRed);
     EXPECT_EQ(Pixel(overlay.texture.Get(), 1, 1), 0u) << "the new geometry, not the old";
+    backend_->SetExternalRenderTarget(nullptr);
+}
+
+// Rendering into an _UNORM_SRGB target applies the hardware linear-to-sRGB OETF
+// on write. Mode 0 leaves sRGB vertex colors un-linearized (double-gamma washout);
+// mode 3 linearizes in the pixel shader so both solid and textured draws land on
+// the original sRGB code values.
+TEST_F(DX11OverlayBackendTest, SrgbRenderTargetModePreservesSrgbOverlayColors) {
+    Target srgbTarget = MakeTarget(DXGI_FORMAT_R8G8B8A8_UNORM_SRGB);
+    // GPU green (0x76, 0xE0, 0x94) and VRAM orange (0xFF, 0xA3, 0x66) in R8G8B8A8.
+    constexpr uint32_t kGpuGreen = 0xFF94E076;
+    constexpr uint32_t kVramOrange = 0xFF66A3FF;
+    auto channel = [](uint32_t rgba, int shift) { return static_cast<int>((rgba >> shift) & 0xFFu); };
+
+    backend_->SetExternalRenderTarget(srgbTarget.view.Get());
+    for (DrawVertex& vertex : vertices_)
+        vertex.color = kGpuGreen;
+    commands_[0].useTexture = false;
+    backend_->OnDrawDataChanged();
+
+    // Mode 0 (UNORM SDR) double-gamma-encodes mid-tone channels toward white.
+    backend_->SetHDRParams(0, 203.0f);
+    Render();
+    const uint32_t washedOut = Pixel(srgbTarget.texture.Get(), 2, 2);
+    EXPECT_GT(channel(washedOut, 0), channel(kGpuGreen, 0) + 40)
+        << "hardware sRGB OETF on un-linearized sRGB should noticeably lift mid-tone red";
+
+    // Mode 3 (SDR sRGB target) preserves exact sRGB code values for solid quads.
+    const float clear[4] = {0, 0, 0, 0};
+    context_->ClearRenderTargetView(srgbTarget.view.Get(), clear);
+    backend_->SetHDRParams(3, 203.0f);
+    Render();
+    const uint32_t solidFixed = Pixel(srgbTarget.texture.Get(), 2, 2);
+    EXPECT_NEAR(channel(solidFixed, 0), channel(kGpuGreen, 0), 1);
+    EXPECT_NEAR(channel(solidFixed, 8), channel(kGpuGreen, 8), 1);
+    EXPECT_NEAR(channel(solidFixed, 16), channel(kGpuGreen, 16), 1);
+    EXPECT_EQ(channel(solidFixed, 24), 0xFF);
+
+    // Textured shader (opaque font atlas) must match the same sRGB target contract.
+    context_->ClearRenderTargetView(srgbTarget.view.Get(), clear);
+    for (DrawVertex& vertex : vertices_)
+        vertex.color = kVramOrange;
+    commands_[0].useTexture = true;
+    backend_->OnDrawDataChanged();
+    Render();
+    const uint32_t texturedFixed = Pixel(srgbTarget.texture.Get(), 2, 2);
+    EXPECT_NEAR(channel(texturedFixed, 0), channel(kVramOrange, 0), 1);
+    EXPECT_NEAR(channel(texturedFixed, 8), channel(kVramOrange, 8), 1);
+    EXPECT_NEAR(channel(texturedFixed, 16), channel(kVramOrange, 16), 1);
+    EXPECT_EQ(channel(texturedFixed, 24), 0xFF);
+
     backend_->SetExternalRenderTarget(nullptr);
 }
 

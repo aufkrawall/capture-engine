@@ -2,7 +2,7 @@
 
 layout(push_constant) uniform PushConstants {
     vec2 viewportSize;
-    float hdrMode;        // 0=SDR, 1=scRGB/FP16, 2=HDR10/PQ
+    float hdrMode;        // 0=SDR (UNORM), 1=scRGB/FP16, 2=HDR10/PQ, 3=SDR (sRGB RT)
     float paperWhiteNits; // SDR reference white in nits (default 200)
 } pc;
 
@@ -31,7 +31,11 @@ vec3 rec709ToRec2020(vec3 color) {
 
 vec3 applyHDR(vec3 srgb) {
     vec3 lin = vec3(sRGBToLinear(srgb.r), sRGBToLinear(srgb.g), sRGBToLinear(srgb.b));
-    if (pc.hdrMode < 1.5) {
+    if (pc.hdrMode > 2.5) {
+        // SDR on a hardware-sRGB render target: output linear Rec.709 so the
+        // hardware linear-to-sRGB OETF yields the original sRGB overlay colors.
+        return lin;
+    } else if (pc.hdrMode < 1.5) {
         // scRGB: 1.0 = 80 nits reference
         return lin * (pc.paperWhiteNits / 80.0);
     } else {

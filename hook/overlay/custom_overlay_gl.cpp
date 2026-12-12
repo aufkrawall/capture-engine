@@ -556,15 +556,16 @@ void OpenGLBackend::ResolveStateCapabilities(int major, int minor) {
     // where it can be read back.
     stateCaps.polygonMode = custom_overlay_gl_pglPolygonMode != nullptr && fixedFunction;
     stateCaps.fixedFunction = fixedFunction;
+    stateCaps.framebufferSrgb = versionAtLeast(3, 0);
     stateCaps.clientArrayPointers = custom_overlay_gl_pglGetPointerv != nullptr;
     HookLog(
-        "OpenGLBackend: State ownership (fixedFunction=%d profileMask=0x%X flags=0x%X blendSeparate=%d "
+        "OpenGLBackend: State ownership (fixedFunction=%d framebufferSrgb=%d profileMask=0x%X flags=0x%X blendSeparate=%d "
         "equationSeparate=%d activeTexture=%d samplers=%d programs=%d vao=%d buffers=%d unpackBuffer=%d "
         "polygonMode=%d colorMask=%d pointers=%d)",
-        fixedFunction ? 1 : 0, profileMask, contextFlags, stateCaps.blendFuncSeparate ? 1 : 0,
-        stateCaps.blendEquationSeparate ? 1 : 0, stateCaps.activeTexture ? 1 : 0, stateCaps.samplerObjects ? 1 : 0,
-        stateCaps.programs ? 1 : 0, stateCaps.vertexArrays ? 1 : 0, stateCaps.buffers ? 1 : 0,
-        stateCaps.pixelUnpackBuffer ? 1 : 0, stateCaps.polygonMode ? 1 : 0,
+        fixedFunction ? 1 : 0, stateCaps.framebufferSrgb ? 1 : 0, profileMask, contextFlags,
+        stateCaps.blendFuncSeparate ? 1 : 0, stateCaps.blendEquationSeparate ? 1 : 0, stateCaps.activeTexture ? 1 : 0,
+        stateCaps.samplerObjects ? 1 : 0, stateCaps.programs ? 1 : 0, stateCaps.vertexArrays ? 1 : 0,
+        stateCaps.buffers ? 1 : 0, stateCaps.pixelUnpackBuffer ? 1 : 0, stateCaps.polygonMode ? 1 : 0,
         custom_overlay_gl_pglColorMask != nullptr ? 1 : 0, custom_overlay_gl_pglGetPointerv != nullptr ? 1 : 0);
 }
 }

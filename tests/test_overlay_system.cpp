@@ -601,6 +601,26 @@ TEST(OverlayHdrSourceTest, DirectXAndVulkanApplyTheSameRec709ToRec2020Transform)
     EXPECT_NE(solid.find("rec709ToRec2020(lin) * pc.paperWhiteNits"), std::string::npos);
 }
 
+TEST(OverlayHdrSourceTest, SrgbRenderTargetLinearizationMatchesAcrossDirectXAndVulkan) {
+    const std::string hlsl = ReadOverlaySource("tools/compile_shaders.py");
+    const std::string textured = ReadOverlaySource("hook/vulkan_layer/shaders/overlay_textured.frag");
+    const std::string solid = ReadOverlaySource("hook/vulkan_layer/shaders/overlay_solid.frag");
+    const std::string vkOverlay = ReadOverlaySource("hook/vulkan_layer/layer_overlay.cpp");
+    ASSERT_FALSE(hlsl.empty());
+    ASSERT_FALSE(textured.empty());
+    ASSERT_FALSE(solid.empty());
+    ASSERT_FALSE(vkOverlay.empty());
+
+    // All three HLSL pixel shaders (textured, solid, desc-free) and both Vulkan
+    // fragment shaders must handle mode 3 (hdrMode > 2.5) by returning linear RGB
+    // so hardware _SRGB render targets do not double-gamma-encode overlay colors.
+    EXPECT_EQ(CountOccurrences(hlsl, "if (hdrMode > 2.5)"), 3u);
+    EXPECT_NE(textured.find("if (pc.hdrMode > 2.5)"), std::string::npos);
+    EXPECT_NE(solid.find("if (pc.hdrMode > 2.5)"), std::string::npos);
+    EXPECT_NE(vkOverlay.find("IsVulkanSrgbFormat(state.format)"), std::string::npos);
+    EXPECT_NE(vkOverlay.find("SetHDR(isHDR, rtvFormat, isSrgbTarget)"), std::string::npos);
+}
+
 TEST(OverlayHdrSourceTest, AutoPaperWhiteUsesWindowsPerMonitorCalibration) {
     const std::string source = ReadOverlaySource("hook/overlay/overlay_adapter.cpp");
     ASSERT_FALSE(source.empty());

@@ -100,10 +100,11 @@ public:
         std::lock_guard<std::mutex> lock(stateMutex);
         droppedFrames = count;
     }
-    void SetHDR(bool enabled, int rtvFormat = 0) {
+    void SetHDR(bool enabled, int rtvFormat = 0, bool srgbTarget = false) {
         std::lock_guard<std::mutex> lock(stateMutex);
         isHDR = enabled;
         renderTargetFormat = rtvFormat;
+        srgbRenderTarget = srgbTarget;
     }
 
     // DX12-specific: Set render target before RenderOverlay
@@ -231,6 +232,7 @@ private:
     char graphicsAPI[64] = "";
     uint32_t droppedFrames = 0;
     bool isHDR = false;
+    bool srgbRenderTarget = false;
     int renderTargetFormat = 0;
     void* hdrPaperWhiteMonitor = nullptr;
     float resolvedHdrPaperWhiteNits = 203.0f;
@@ -270,6 +272,7 @@ private:
     uint32_t panelSensorColumns = 0;
     uint32_t panelRowMask = 0;
     ce::log_meter::ChangeGate panelLogGate;
+    ce::log_meter::ChangeGate colorModeLogGate;
 
     // Throttled frame time display values (updated every 2 seconds)
     DWORD lastMaxFrameTimeUpdateTime = 0;

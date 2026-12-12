@@ -551,12 +551,14 @@ void InitializeOverlay(VkDevice device, VkSwapchainKHR swapchain, VkFormat forma
     state.overlayAdapter->SetGraphicsAPI(apiName);
 
     const bool isHDR = ce::presentation_color::IsHDR(presentationEncoding);
+    const bool isSrgbTarget = ce::presentation_color::IsVulkanSrgbFormat(state.format);
     int rtvFormat = 0;
     if (state.format == VK_FORMAT_A2B10G10R10_UNORM_PACK32 || state.format == VK_FORMAT_A2R10G10B10_UNORM_PACK32)
         rtvFormat = 24;  // Maps to DXGI_FORMAT_R10G10B10A2_UNORM for HDR10/PQ
-    state.overlayAdapter->SetHDR(isHDR, rtvFormat);
-    LayerLog("Vulkan Layer: Overlay presentation contract format=%d colorSpace=%d encoding=%s", state.format,
-             state.colorSpace, ce::presentation_color::Describe(presentationEncoding));
+    state.overlayAdapter->SetHDR(isHDR, rtvFormat, isSrgbTarget);
+    LayerLog("Vulkan Layer: Overlay presentation contract format=%d colorSpace=%d encoding=%s srgbTarget=%d",
+             state.format, state.colorSpace, ce::presentation_color::Describe(presentationEncoding),
+             isSrgbTarget ? 1 : 0);
 
     LayerLog("Vulkan Layer: InitializeOverlay - Graphics API set");
 

@@ -1,5 +1,6 @@
 #include "overlay_adapter_internal.h"
 #include "common/overlay/pseudo_overlay_visibility.h"
+#include "hook/present/dxgi_presentation_color.h"
 #include "hook/runtime/hook_clock.h"
 #include "hook/metrics/benchmark_manager.h"
 
@@ -549,11 +550,16 @@ void OverlayAdapter::RenderOverlay(int viewportWidth, int viewportHeight, GraphO
             }
             paperWhite = resolvedHdrPaperWhiteNits;
         }
-        int mode = 0;             // SDR
-        if (isHDR) {
-            // Detect HDR10/PQ (R10G10B10A2) vs scRGB (FP16) from render target format
-            // DXGI_FORMAT_R10G10B10A2_UNORM = 24
-            mode = (renderTargetFormat == 24) ? 2 : 1;
+        // Detect HDR10/PQ (DXGI_FORMAT_R10G10B10A2_UNORM = 24), scRGB (FP16), or
+        // SDR hardware-sRGB render targets (which apply linear-to-sRGB OETF on write).
+        const bool isSrgbTarget =
+            srgbRenderTarget || ce::presentation_color::IsDxgiSrgbFormat(static_cast<DXGI_FORMAT>(renderTargetFormat));
+        const int mode = ce::presentation_color::ResolveOverlayMode(isHDR, renderTargetFormat == 24, isSrgbTarget);
+        if (const auto verdict =
+                colorModeLogGate.Observe(ce::log_meter::FieldKey(mode, isHDR, isSrgbTarget, renderTargetFormat))) {
+            HookLogImportant("[Overlay] Color output mode=%d (%s) hdr=%d srgbTarget=%d fmt=%d%s", mode,
+                             ce::presentation_color::DescribeOverlayMode(mode), isHDR ? 1 : 0, isSrgbTarget ? 1 : 0,
+                             renderTargetFormat, ce::log_meter::SuppressedNote(verdict.suppressed).c_str());
         }
         backend->SetHDRParams(mode, paperWhite);
     }

@@ -44,6 +44,7 @@ inline constexpr uint32_t kAlphaTest = 0x0BC0;
 inline constexpr uint32_t kLighting = 0x0B50;
 inline constexpr uint32_t kFog = 0x0B60;
 inline constexpr uint32_t kTexture2D = 0x0DE1;
+inline constexpr uint32_t kFramebufferSrgb = 0x8DB9;
 inline constexpr uint32_t kViewport = 0x0BA2;
 inline constexpr uint32_t kBlendSrc = 0x0BE1;
 inline constexpr uint32_t kBlendDst = 0x0BE0;
@@ -95,6 +96,9 @@ struct Capabilities {
     // Fixed-function enables (alpha test, lighting, fog, GL_TEXTURE_2D) exist
     // only outside a core profile; querying them there is an error.
     bool fixedFunction = false;
+    // GL_FRAMEBUFFER_SRGB (GL 3.0+) applies hardware linear-to-sRGB OETF on sRGB
+    // framebuffers; disable while drawing sRGB overlay colors and restore after.
+    bool framebufferSrgb = false;
 };
 
 struct Snapshot {
@@ -108,6 +112,7 @@ struct Snapshot {
     bool lighting = false;
     bool fog = false;
     bool texture2D = false;
+    bool framebufferSrgb = false;
     int32_t blendSrcRgb = 1;
     int32_t blendDstRgb = 0;
     int32_t blendSrcAlpha = 1;
@@ -142,6 +147,9 @@ Snapshot Capture(Gl& gl, const Capabilities& caps) {
         s.alphaTest = gl.IsEnabled(kAlphaTest);
         s.lighting = gl.IsEnabled(kLighting);
         s.fog = gl.IsEnabled(kFog);
+    }
+    if (caps.framebufferSrgb) {
+        s.framebufferSrgb = gl.IsEnabled(kFramebufferSrgb);
     }
     if (caps.blendFuncSeparate) {
         gl.GetInteger(kBlendSrcRgb, &s.blendSrcRgb);
@@ -207,6 +215,9 @@ void PrepareOverlayDraw(Gl& gl, const Capabilities& caps, int32_t viewportWidth,
         gl.SetEnabled(kLighting, false);
         gl.SetEnabled(kFog, false);
     }
+    if (caps.framebufferSrgb) {
+        gl.SetEnabled(kFramebufferSrgb, false);
+    }
     gl.ColorMask(true, true, true, true);
     if (caps.polygonMode) {
         gl.PolygonMode(kFrontAndBack, kFill);
@@ -267,6 +278,9 @@ void Restore(Gl& gl, const Capabilities& caps, const Snapshot& s) {
         gl.SetEnabled(kAlphaTest, s.alphaTest);
         gl.SetEnabled(kLighting, s.lighting);
         gl.SetEnabled(kFog, s.fog);
+    }
+    if (caps.framebufferSrgb) {
+        gl.SetEnabled(kFramebufferSrgb, s.framebufferSrgb);
     }
     gl.Viewport(s.viewport[0], s.viewport[1], s.viewport[2], s.viewport[3]);
 }
