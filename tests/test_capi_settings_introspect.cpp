@@ -597,9 +597,46 @@ TEST_F(CapiSettingsIntrospectTest, RemoveSectionQueuesEveryStoredKeyOfTheSection
     const std::string text = ReadConfig();
     EXPECT_EQ(text.find("fps="), std::string::npos) << text;
     EXPECT_EQ(text.find("encoder="), std::string::npos) << text;
-    EXPECT_NE(text.find("[Video]"), std::string::npos) << "the section header stays, as an edit of keys does";
+    EXPECT_EQ(text.find("[Video]"), std::string::npos) << "the section itself goes: " << text;
     EXPECT_NE(text.find("output_dir=D:\\Out"), std::string::npos) << "another section is untouched";
     EXPECT_EQ(Get(rt, "Video", "fps"), "");
+}
+
+// The Games page's delete. The removal took the profile's keys and left "[Profile.Game]" behind, which the loader
+// refuses as a profile without a target ("process/window_title='' is invalid"), so the check refused every commit and
+// the profile could not be deleted at all.
+TEST_F(CapiSettingsIntrospectTest, RemoveSectionDeletesAProfileTheLoaderWouldOtherwiseRefuse) {
+    ce_runtime_t* rt = Start(
+        "[Video]\r\nfps=60\r\n\r\n[Profile.Game]\r\nprocess=Game_Vulkan.exe\r\n"
+        "launch=\"D:\\Games\\Game\\bin\\Game_Vulkan.exe\"\r\nvideo_capture=inject\r\ndll_injection=always\r\n");
+    ASSERT_NE(rt, nullptr);
+    ce_settings_edit_t* edit = nullptr;
+    ASSERT_EQ(ce_settings_begin(rt, &edit), CE_OK);
+    ASSERT_NE(edit, nullptr);
+    ASSERT_EQ(ce_settings_remove_section(edit, "Profile.Game"), CE_OK);
+    ce_request_t request = 0;
+    ASSERT_EQ(ce_settings_commit(edit, &request), CE_OK) << "the check must accept the file without the profile";
+    const std::optional<ce_status_t> completed = WaitForCompletion(rt, request);
+    ASSERT_TRUE(completed.has_value());
+    EXPECT_EQ(*completed, CE_OK);
+    EXPECT_EQ(ReadConfig(), "[Video]\r\nfps=60\r\n") << "the text from before the profile was added";
+}
+
+// A multi-line list is part of its section: removing the section takes its continuation lines with it, which a
+// key-by-key removal could never do (it refused such a section outright).
+TEST_F(CapiSettingsIntrospectTest, RemoveSectionTakesAMultiLineListWithIt) {
+    ce_runtime_t* rt = Start("[Video]\r\nfps=60\r\n\r\n[DesktopOverlay]\r\nprocess_list=(\r\ngame.exe\r\n)\r\n");
+    ASSERT_NE(rt, nullptr);
+    ce_settings_edit_t* edit = nullptr;
+    ASSERT_EQ(ce_settings_begin(rt, &edit), CE_OK);
+    ASSERT_NE(edit, nullptr);
+    ASSERT_EQ(ce_settings_remove_section(edit, "DesktopOverlay"), CE_OK);
+    ce_request_t request = 0;
+    ASSERT_EQ(ce_settings_commit(edit, &request), CE_OK);
+    const std::optional<ce_status_t> completed = WaitForCompletion(rt, request);
+    ASSERT_TRUE(completed.has_value());
+    EXPECT_EQ(*completed, CE_OK);
+    EXPECT_EQ(ReadConfig(), "[Video]\r\nfps=60\r\n");
 }
 
 TEST_F(CapiSettingsIntrospectTest, RemoveSectionAcceptsASectionTheFileDoesNotHave) {

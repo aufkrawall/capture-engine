@@ -271,4 +271,72 @@ IniEditStatus RemoveIniValue(IniDocument* document, std::string_view section, st
     return IniEditStatus::kChanged;
 }
 
+IniEditStatus RemoveIniSection(IniDocument* document, std::string_view section) {
+    section = TrimBytes(section);
+    if (!IsValidSectionName(section)) {
+        return IniEditStatus::kInvalidSection;
+    }
+    std::vector<IniSourceLine>& lines = document->sourceLines;
+    // Whether the text ended without a terminator, so the line that ends it afterwards can do the same.
+    const bool unterminatedTail = !lines.empty() && lines.back().eol.empty();
+    std::vector<bool> drop(lines.size(), false);
+    bool removed = false;
+    if (section.empty()) {
+        for (size_t i = 0; i < lines.size(); ++i) {
+            const LineKind kind = Classify(lines[i].text).kind;
+            if (kind == LineKind::kHeader) {
+                break;
+            }
+            if (kind == LineKind::kEntry || kind == LineKind::kBare) {
+                drop[i] = true;
+                removed = true;
+            }
+        }
+    } else {
+        // Every section of the name, not only the first a lookup reads: a second one would otherwise become the one
+        // that counts the moment the first is gone.
+        for (size_t i = 0; i < lines.size(); ++i) {
+            const LineInfo info = Classify(lines[i].text);
+            if (info.kind != LineKind::kHeader || !NamesEqual(info.name, section)) {
+                continue;
+            }
+            size_t end = i + 1;  // one past the last key or list line of the body
+            size_t next = i + 1;
+            for (; next < lines.size(); ++next) {
+                const LineKind kind = Classify(lines[next].text).kind;
+                if (kind == LineKind::kHeader) {
+                    break;
+                }
+                if (kind == LineKind::kEntry || kind == LineKind::kBare) {
+                    end = next + 1;
+                }
+            }
+            for (size_t j = i; j < end; ++j) {
+                drop[j] = true;
+            }
+            if (i > 0 && !drop[i - 1] && Classify(lines[i - 1].text).kind == LineKind::kBlank) {
+                drop[i - 1] = true;
+            }
+            removed = true;
+            i = next - 1;
+        }
+    }
+    if (!removed) {
+        return IniEditStatus::kNotFound;
+    }
+    std::vector<IniSourceLine> kept;
+    kept.reserve(lines.size());
+    for (size_t i = 0; i < lines.size(); ++i) {
+        if (!drop[i]) {
+            kept.push_back(std::move(lines[i]));
+        }
+    }
+    if (unterminatedTail && !kept.empty()) {
+        kept.back().eol.clear();
+    }
+    lines = std::move(kept);
+    RebuildIniSections(document);
+    return IniEditStatus::kChanged;
+}
+
 }  // namespace ce::config_text

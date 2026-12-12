@@ -10,13 +10,15 @@
 //
 // Properties, for every op of the sequence:
 //   - a rejected or unchanged edit leaves every source line byte-identical;
-//   - an edit touches at most one existing line (Set) or only removes lines (Remove): all other
-//     lines, their terminators and the BOM stay byte-identical;
+//   - an edit touches at most one existing line (Set) or only removes lines (Remove, RemoveSection):
+//     all other lines, their terminators and the BOM stay byte-identical - except that RemoveSection
+//     takes the terminator off the new last line when the text ended without one;
 //   - the parsed sections always equal a fresh parse of the serialized text, and the serialized
 //     text round-trips through ParseUtf8Ini unchanged;
 //   - after Set, a lookup of the key returns the value (blanks trimmed, one quote pair stripped);
-//     after Remove, a lookup finds nothing;
-//   - no other key of the original document changes its lookup result;
+//     after Remove, a lookup finds nothing; after RemoveSection, no section of that name is left;
+//   - no other key of the original document changes its lookup result (RemoveSection: no key of
+//     another section);
 //   - repeating a Set is reported as unchanged.
 
 #include <cstdint>
@@ -166,16 +168,24 @@ inline std::string CheckEditSequence(const uint8_t* data, size_t size) {
         }
         const std::string value = kValuePool[valueSel % Count(kValuePool)];
         const bool remove = kind == 2;
+        const bool removeSection = kind == 3;
+        const bool removes = remove || removeSection;
 
         const std::vector<config_text::IniSourceLine> before = document.sourceLines;
         const bool hadBom = document.hasBom;
         const config_text::IniDocument beforeDocument = document;
-        const IniEditStatus status = remove ? config_text::RemoveIniValue(&document, section, key)
-                                            : config_text::SetIniValue(&document, section, key, value);
+        const IniEditStatus status = removeSection ? config_text::RemoveIniSection(&document, section)
+                                     : remove      ? config_text::RemoveIniValue(&document, section, key)
+                                                   : config_text::SetIniValue(&document, section, key, value);
         std::string where = "op ";
-        where.append(std::to_string(op)).append(remove ? " remove" : " set").append(" [").append(section);
-        where.append("] ").append(key);
-        if (!remove)
+        where.append(std::to_string(op))
+            .append(removeSection ? " remove section" : remove ? " remove" : " set")
+            .append(" [")
+            .append(section);
+        where.append("] ");
+        if (!removeSection)
+            where.append(key);
+        if (!removes)
             where.append("=").append(value);
         where.append(": ");
 
@@ -188,11 +198,17 @@ inline std::string CheckEditSequence(const uint8_t* data, size_t size) {
         } else {
             if (SameLines(before, document.sourceLines))
                 return where + "kChanged but the text is identical";
-            if (remove) {
-                // Only deletions: what is left is the original lines, in order.
+            if (removes) {
+                // Only deletions: what is left is the original lines, in order. RemoveSection may take the
+                // terminator off the new last line, and only when the text ended without one.
+                const bool unterminated = !before.empty() && before.back().eol.empty();
                 size_t next = 0;
-                for (const config_text::IniSourceLine& line : document.sourceLines) {
-                    while (next < before.size() && (before[next].text != line.text || before[next].eol != line.eol))
+                for (size_t kept = 0; kept < document.sourceLines.size(); ++kept) {
+                    const config_text::IniSourceLine& line = document.sourceLines[kept];
+                    const bool lastMayLoseEol =
+                        removeSection && unterminated && kept + 1 == document.sourceLines.size() && line.eol.empty();
+                    while (next < before.size() &&
+                           (before[next].text != line.text || (before[next].eol != line.eol && !lastMayLoseEol)))
                         ++next;
                     if (next == before.size())
                         return where + "Remove changed a line it did not delete";
@@ -231,7 +247,17 @@ inline std::string CheckEditSequence(const uint8_t* data, size_t size) {
         const bool valid = status != IniEditStatus::kInvalidSection && status != IniEditStatus::kInvalidKey &&
                            status != IniEditStatus::kInvalidValue;
         // Section "" addresses the lines before the first header, which no lookup can reach.
-        if (valid && !section.empty()) {
+        if (valid && removeSection && !section.empty()) {
+            const std::wstring wanted = config_text::CodePageToWide(section, CP_UTF8);
+            const size_t begin = wanted.find_first_not_of(L" \t");
+            const std::wstring trimmed = begin == std::wstring::npos
+                                             ? std::wstring()
+                                             : wanted.substr(begin, wanted.find_last_not_of(L" \t") - begin + 1);
+            for (const config_text::IniSection& left : document.sections) {
+                if (FoldEqual(left.name, trimmed))
+                    return where + "a section of that name is still there";
+            }
+        } else if (valid && !section.empty()) {
             const Lookup lookup = LookupUtf8(document, section, key);
             if (remove) {
                 if (status != IniEditStatus::kNotFound && lookup.found)
@@ -243,7 +269,7 @@ inline std::string CheckEditSequence(const uint8_t* data, size_t size) {
                     return where + "Set stored '" + lookup.value + "'";
             }
         }
-        if (!remove && changed) {
+        if (!removes && changed) {
             const std::vector<config_text::IniSourceLine> afterFirst = document.sourceLines;
             if (config_text::SetIniValue(&document, section, key, value) != IniEditStatus::kUnchanged ||
                 !SameLines(afterFirst, document.sourceLines))
@@ -265,7 +291,7 @@ inline std::string CheckEditSequence(const uint8_t* data, size_t size) {
                 for (const config_text::IniLine& line : other.lines) {
                     if (!line.hasEquals)
                         continue;
-                    if (FoldEqual(other.name, editedSection) && FoldEqual(line.key, editedKey))
+                    if (FoldEqual(other.name, editedSection) && (removeSection || FoldEqual(line.key, editedKey)))
                         continue;
                     const Lookup oldLookup = LookupUtf8(beforeDocument, Utf8(other.name), Utf8(line.key));
                     const Lookup newLookup = LookupUtf8(document, Utf8(other.name), Utf8(line.key));

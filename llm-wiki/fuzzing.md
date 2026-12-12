@@ -21,7 +21,7 @@ so the validators stay covered without a fuzz run.
 | Target | Harness | Under test | Corpus |
 |---|---|---|---|
 | Config parser | `tests/fuzz/fuzz_config_parser.cpp` | `LoadConfig()` and `LoadConfigFromDocument()` (`common/config/config_load.cpp`), `ParseUtf8Ini`/`SerializeIni` | `tests/fuzz/corpus/config/` |
-| Settings edit | `tests/fuzz/fuzz_settings_edit.cpp` | `SetIniValue`/`RemoveIniValue` (`common/config/config_ini_edit.cpp`) via the shared property checker `tests/fuzz/settings_edit_checker.h` | `tests/fuzz/corpus/settings_edit/` |
+| Settings edit | `tests/fuzz/fuzz_settings_edit.cpp` | `SetIniValue`/`RemoveIniValue`/`RemoveIniSection` (`common/config/config_ini_edit.cpp`) via the shared property checker `tests/fuzz/settings_edit_checker.h` | `tests/fuzz/corpus/settings_edit/` |
 | Hardware-sensor protocol | `tests/fuzz/fuzz_hardware_sensor_protocol.cpp` | `ParseBridgeMessage()` (`captureengine/sensors/sensor_plugin.cpp`) | `tests/fuzz/corpus/hardware_sensor_protocol/` |
 | Elevation service | tests/fuzz/fuzz_elevation_protocol.cpp | Bounded privileged pipe request validator | tests/fuzz/corpus/elevation_protocol/ |
 | IPC validation | `tests/fuzz/fuzz_ipc_deserialize.cpp` | `ValidateProcessMessage()` (`common/ipc/process_ipc.cpp`) | `tests/fuzz/corpus/ipc/` |

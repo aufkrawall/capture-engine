@@ -28,11 +28,14 @@
 namespace ce::runtime {
 
 // One change to config.ini. Section and key match the way a lookup does (case-insensitive, blanks around
-// them ignored). An empty optional value removes the key; a value is one line of UTF-8 text.
+// them ignored). An empty optional value removes the key; a value is one line of UTF-8 text. `removeSection` removes
+// every section of that name instead, header and list lines included (config_ini_edit.h, RemoveIniSection); its key
+// and value are not read.
 struct SettingsEdit {
     std::string section;
     std::string key;
     std::optional<std::string> value;
+    bool removeSection = false;
 };
 
 enum class CommitStatus { Committed, Invalid, Conflict, IoError };

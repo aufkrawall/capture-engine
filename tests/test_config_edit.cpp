@@ -35,6 +35,13 @@ std::string Remove(const std::string& source, const char* section, const char* k
     return text::SerializeIni(document);
 }
 
+std::string RemoveSection(const std::string& source, const char* section,
+                          IniEditStatus expected = IniEditStatus::kChanged) {
+    text::IniDocument document = text::ParseUtf8Ini(source);
+    EXPECT_EQ(text::RemoveIniSection(&document, section), expected);
+    return text::SerializeIni(document);
+}
+
 std::filesystem::path CorpusDir() {
     const std::filesystem::path relative = std::filesystem::path("tests") / "fuzz" / "corpus" / "settings_edit";
     std::filesystem::path base = std::filesystem::current_path();
@@ -97,6 +104,34 @@ TEST(ConfigIniEditTest, RemoveDeletesEveryMatchingLineOfTheFirstSectionOnly) {
     Remove("[A]\nk=1\n", "Nope", "k", IniEditStatus::kNotFound);
     // A final unterminated line can be removed; the line before keeps its terminator.
     EXPECT_EQ(Remove("[A]\nx=1\nk=2", "A", "k"), "[A]\nx=1\n");
+}
+
+// The Games page's delete: removing a profile's keys one by one left "[Profile.X]" behind, a profile with no target
+// that the loader refuses, so every commit of that removal was refused and the profile could never be deleted.
+TEST(ConfigIniEditTest, RemoveSectionTakesTheHeaderAndGivesBackTheTextBeforeAnAppend) {
+    const std::string before = "[A]\r\nx=1\r\n";
+    const std::string appended = Set(Set(before, "Profile.Game", "process", "game.exe"), "Profile.Game", "launch",
+                                     "\"D:\\Game\\game.exe\"");
+    ASSERT_EQ(appended, "[A]\r\nx=1\r\n\r\n[Profile.Game]\r\nprocess=game.exe\r\nlaunch=\"D:\\Game\\game.exe\"\r\n");
+    EXPECT_EQ(RemoveSection(appended, " profile.game "), before) << "names match like a lookup";
+    // An unterminated text stays unterminated.
+    EXPECT_EQ(RemoveSection("[A]\nx=1\n\n[B]\ny=2", "B"), "[A]\nx=1");
+    EXPECT_EQ(RemoveSection("[B]\ny=2\n", "B"), "");
+}
+
+TEST(ConfigIniEditTest, RemoveSectionKeepsWhatDescribesTheNextSectionAndTakesEveryCopy) {
+    // Comments inside the body go; the comment block right before the next header belongs to that header and stays.
+    EXPECT_EQ(RemoveSection("[A]\nx=1\n\n[P]\n; mine\nk=1\n\n; about B\n[B]\ny=2\n", "P"),
+              "[A]\nx=1\n\n; about B\n[B]\ny=2\n");
+    // A second section of the name would become the one that counts, so it goes as well.
+    EXPECT_EQ(RemoveSection("[P]\nk=1\n[A]\nx=1\n\n[p]\nk=2\n", "P"), "[A]\nx=1\n");
+    // A multi-line list's continuation lines are part of the section.
+    EXPECT_EQ(RemoveSection("[A]\nx=1\n\n[D]\nprocess_list=(\ngame.exe\n)\n[B]\ny=2\n", "D"),
+              "[A]\nx=1\n[B]\ny=2\n");
+    // The global lines have no header: their keys go, their comments stay.
+    EXPECT_EQ(RemoveSection("; top\norphan=1\n[A]\nx=1\n", ""), "; top\n[A]\nx=1\n");
+    RemoveSection("[A]\nx=1\n", "Missing", IniEditStatus::kNotFound);
+    EXPECT_EQ(RemoveSection("[A]\nx=1\n", "A]", IniEditStatus::kInvalidSection), "[A]\nx=1\n");
 }
 
 TEST(ConfigIniEditTest, ByteOrderMarkAndMixedLineEndingsSurviveEdits) {

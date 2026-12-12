@@ -70,33 +70,26 @@ extern "C" ce_status_t ce_settings_remove_section(ce_settings_edit_t* edit, cons
         std::string name;
         if (ce::capi::ReadClientText(section, ce::capi::kMaxSettingNameBytes, name) != CE_OK)
             return CE_E_INVALID_ARGUMENT;
-        // Every key the file stores in the section is queued for removal, and a section the file does not have is not
-        // an error: it simply has nothing to remove. A multi-line list key is the one thing this cannot do. Its
-        // entries are the lines after the key, so the store refuses every edit that touches one, and a queued removal
-        // would leave an edit no commit can ever apply. That case refuses here, naming the key, instead of promising a
-        // removal that cannot happen.
+        // The section itself is what goes - its header, its keys and the lines of a multi-line list - so the file no
+        // longer holds an empty [Profile.*] header the loader refuses as a profile without a target. Every key it
+        // stores is queued as a removal ahead of that as well, except a list key, whose removal no commit can apply:
+        // what reads a pending edit (the overlay preview) sees each key go back to its default, which a whole-section
+        // entry, with no key, cannot tell it. A section the file does not have is not an error.
         std::vector<ce::runtime::SettingsEdit> removals;
         for (const auto& stored : live->engine->Settings().StoredValues()) {
-            if (!ce::config_text::IniNamesEqual(stored.section, name))
+            if (!ce::config_text::IniNamesEqual(stored.section, name) ||
+                ce::runtime::SettingsStore::IsListKey(stored.key))
                 continue;
-            if (ce::runtime::SettingsStore::IsListKey(stored.key)) {
-                ConfigDiagnostic refusal;
-                refusal.severity = ConfigDiagnosticSeverity::kError;
-                refusal.kind = ConfigDiagnosticKind::kInvalidValue;
-                refusal.section = stored.section;  // the section as the file spells it
-                refusal.key = stored.key;
-                refusal.message =
-                    "is a multi-line list (its continuation lines are not one value); edit config.ini directly";
-                edit->diagnostics = ConfigDiagnostics{};  // this call's reason, not the last commit's
-                edit->diagnostics.Add(std::move(refusal));
-                return CE_E_SETTINGS;
-            }
             ce::runtime::SettingsEdit removal;
             removal.section = stored.section;  // the section as the file spells it
             removal.key = stored.key;
             removal.value.reset();  // a nullopt value removes the key
             removals.push_back(std::move(removal));
         }
+        ce::runtime::SettingsEdit section_removal;
+        section_removal.section = name;
+        section_removal.removeSection = true;
+        removals.push_back(std::move(section_removal));
         // The section leaves the edit entirely: what it queued for that section goes, and the removals take its place
         // (a commit applies the list in order, so a later set of one of those keys in the same edit still wins).
         std::erase_if(edit->edits, [&name](const ce::runtime::SettingsEdit& item) {

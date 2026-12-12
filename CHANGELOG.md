@@ -6,6 +6,7 @@ Changes since [v0.1.7163](https://github.com/aufkrawall/capture-engine/releases/
 
 ### Fixed
 
+- **Games: a game could not be removed from your list:** pressing remove on a game said "'' is invalid; using documented default 'an application target'" and the game stayed. Removing a profile took its settings but left its empty `[Profile.<name>]` heading in `config.ini`, which counts as a profile without a game, so the change was refused every time. The whole section now goes, and `config.ini` reads as it did before the game was added. `ce_settings_remove_section` removes the section heading and a multi-line list such as `process_list` with it, which it used to refuse.
 - **Web UI: Browse, game detection and the Library failed when Capture Engine ran as administrator:** with the portable version, or any installation without the elevation service, the page said "The desktop-user agent could not be started", "Browse" opened no folder or file picker, "Find games" found nothing and the Library listed no media. Capture Engine refused to start its desktop-user helper whenever it ran elevated under your own account - the usual case - although your desktop's unelevated sign-in is exactly what the helper runs with. It now starts the helper that way; it only refuses when the desktop shell cannot be read at all, and it never starts the helper as administrator.
 
 ## v0.1.7163

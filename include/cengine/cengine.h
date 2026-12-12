@@ -383,9 +383,10 @@ CE_API ce_status_t ce_settings_describe(char* json, size_t capacity, size_t* nee
  *  "audio":[{"kind":"system|microphone|application","state":"recorded|disabled|superseded|no_target",
  *            "section":"SystemAudio.2","process":"...","tracks":[12]}]}   // every audio source, as loaded */
 CE_API ce_status_t ce_settings_snapshot(ce_runtime_t* rt, char* json, size_t capacity, size_t* needed);
-/* Removes every key of `section` from the open edit. Section "" is the global section. CE_E_SETTINGS when the
- * section holds a multi-line list key (such as process_list or whitelist): read the diagnostics, which name
- * that key, and nothing is queued. */
+/* Removes `section` from the open edit: its header, every key and the lines of a multi-line list key (such as
+ * process_list or whitelist), in every section of that name. Section "" is the global section, which has no
+ * header. A section the file does not have queues nothing to remove; a later ce_settings_set in the same edit
+ * writes the section anew. */
 CE_API ce_status_t ce_settings_remove_section(ce_settings_edit_t* edit, const char* section);
 /* Parses an INI document without touching the settings and reports what importing it would change: the same
  * document ce_settings_snapshot writes, with "values" holding the imported text, plus

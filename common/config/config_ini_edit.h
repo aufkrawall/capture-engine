@@ -29,6 +29,12 @@
 //   - Remove deletes every "key=value" line of that key in the first matching section, entire
 //     line including its terminator. Comments above it, the section header and an emptied
 //     section stay.
+//   - RemoveSection deletes EVERY section of that name: its header and its body up to the
+//     last key or list line, so a comment block that stands right before the next header
+//     (which describes that section) stays. The blank line above the header goes too,
+//     which is the separator an appended section brought, so removing a section that was
+//     appended gives back the text from before. A text that ended without a terminator
+//     still does. Section "" has no header: its key and list lines go, its comments stay.
 //
 // A key's value is one line. The loader also accepts multi-line lists for a few keys (a
 // parenthesized block of lines without '=' after "whitelist=", "overlay_whitelist=",
@@ -59,5 +65,7 @@ enum class IniEditStatus {
 IniEditStatus SetIniValue(IniDocument* document, std::string_view section, std::string_view key,
                           std::string_view value);
 IniEditStatus RemoveIniValue(IniDocument* document, std::string_view section, std::string_view key);
+// kChanged, kNotFound when no section of that name has a line to remove, or kInvalidSection.
+IniEditStatus RemoveIniSection(IniDocument* document, std::string_view section);
 
 }  // namespace ce::config_text

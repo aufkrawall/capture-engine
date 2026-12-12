@@ -569,7 +569,7 @@ private:
     CommitStatus Prepare(const std::vector<SettingsEdit>& edits, uint64_t baseRevision, CommitResult& result,
                          Candidate& out) const {
         for (const SettingsEdit& edit : edits) {
-            if (IsMultiLineListKey(edit.key)) {
+            if (!edit.removeSection && IsMultiLineListKey(edit.key)) {
                 AddError(result.diagnostics, ConfigDiagnosticKind::kInvalidValue, edit.section, edit.key,
                          "is a multi-line list (its continuation lines are not one value); edit config.ini directly");
                 return CommitStatus::Invalid;
@@ -643,8 +643,16 @@ private:
         return CommitStatus::Committed;
     }
 
-    // Set or remove one key of the candidate. False, with the reason in `diagnostics`, when the edit cannot be written.
+    // Set or remove one key of the candidate, or remove a whole section. False, with the reason in `diagnostics`, when
+    // the edit cannot be written.
     static bool ApplyEdit(IniDocument& candidate, const SettingsEdit& edit, ConfigDiagnostics& diagnostics) {
+        if (edit.removeSection) {
+            if (const char* reason = EditRejection(ce::config_text::RemoveIniSection(&candidate, edit.section))) {
+                AddError(diagnostics, ConfigDiagnosticKind::kInvalidValue, edit.section, "", reason);
+                return false;
+            }
+            return true;
+        }
         if (edit.value && !ce::config_text::LookupIniValue(candidate, edit.section, edit.key, CP_UTF8, nullptr) &&
             InsertionWouldSplitList(candidate, edit.section)) {
             AddError(diagnostics, ConfigDiagnosticKind::kInvalidValue, edit.section, edit.key,

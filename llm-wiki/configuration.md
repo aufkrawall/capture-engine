@@ -319,9 +319,14 @@ parser and without reading the file itself. `ce_settings_describe` needs no runt
 - `ce_settings_parse_import` takes INI and writes the same document with the pasted text in `values` plus
   `diagnostics`. It validates through the production loader with the promotion a commit applies, so a preview never
   promises a write the commit would refuse, and it writes nothing.
-- `ce_settings_remove_section` works on an open edit instead, and refuses a section that holds a multi-line list key
-  (`CE_E_SETTINGS`, the diagnostic naming that key), because the list's continuation lines are not one value and a
-  queued removal could never commit.
+- `ce_settings_remove_section` works on an open edit instead and removes the section itself: a `SettingsEdit` with
+  `removeSection` (`RemoveIniSection` in `common/config/config_ini_edit.cpp`) deletes the header, the keys and a
+  multi-line list's continuation lines of every section of that name, plus the blank separator above the header, so a
+  removed appended section gives back the earlier text. Per-key removals of the section's non-list keys are queued
+  ahead of it for readers of a pending edit (the overlay preview). Until 2026-12-12 it removed only the keys and left
+  the header: an empty `[Profile.*]` is a profile without a target, the commit check refused it
+  (`process/window_title='' is invalid`), and the Games page could never delete a profile. It used to refuse a section
+  with a list key; that refusal is gone because the whole section is removed.
 - `ce_settings_get_resolved_paths` returns the settings file and the folders the settings resolve to in a
   `struct_size`-prefixed struct, filling a field only when the caller's extent covers it and cutting text on a UTF-8
   boundary when it does not fit (a `struct_size` that does not even reach `config_path` is `CE_E_INVALID_ARGUMENT`).
