@@ -116,7 +116,10 @@ TEST(DxgiColorSpaceKnowledgeTest, OnlyTenBitStorageIsAmbiguous) {
 
 TEST(DxgiColorSpaceKnowledgeTest, ALateAttachMakesTheTenBitContractUnknown) {
     // The session's shape: 4000 Presents before CE's first one, no SetColorSpace1 seen.
+    // Evict any prior test's address from the fast-skip slot so stack-frame reuse cannot mask `&late`.
+    FakeCountingSwapChain prior(0);
     FakeCountingSwapChain late(4000);
+    DXGIShared::NoteSwapChainPresentedThroughCe(&prior);
     DXGIShared::NoteSwapChainPresentedThroughCe(&late);
     EXPECT_EQ(DXGIShared::QuerySwapChainColorSpaceKnowledge(&late), ColorSpaceKnowledge::kUnknown);
     const auto contract = DXGIShared::ResolveSwapChainPresentationContract(&late, DXGI_FORMAT_R10G10B10A2_UNORM);
@@ -132,10 +135,13 @@ TEST(DxgiColorSpaceKnowledgeTest, ALateAttachMakesTheTenBitContractUnknown) {
 }
 
 TEST(DxgiColorSpaceKnowledgeTest, AChainSeenFromItsFirstPresentKeepsItsDefault) {
+    FakeCountingSwapChain prior(0);
     FakeCountingSwapChain fresh(0);
+    DXGIShared::NoteSwapChainPresentedThroughCe(&prior);
     DXGIShared::NoteSwapChainPresentedThroughCe(&fresh);
-    // Later Presents never move the first-sight record.
+    // Later Presents never move the first-sight record, even across a swapchain switch.
     fresh.SetLastPresentCount(900);
+    DXGIShared::NoteSwapChainPresentedThroughCe(&prior);
     DXGIShared::NoteSwapChainPresentedThroughCe(&fresh);
     EXPECT_EQ(DXGIShared::QuerySwapChainColorSpaceKnowledge(&fresh), ColorSpaceKnowledge::kDefault);
     const auto contract = DXGIShared::ResolveSwapChainPresentationContract(&fresh, DXGI_FORMAT_R10G10B10A2_UNORM);

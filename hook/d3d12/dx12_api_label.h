@@ -23,12 +23,12 @@ inline std::string Dx12OverlayApiLabel() {
     thread_local unsigned long long t_modules = 0;
     thread_local unsigned t_minor = ~0u;
     thread_local unsigned long long t_evidence = ~0ull;
-    thread_local auto t_transport = ce::graphics_driver_transport::DriverApi::kNone;
     const unsigned long long modules = LoadedModuleSetGeneration();
-    const unsigned long long evidence = DxupLabelEvidence();
-    const unsigned minor = DX11Hook_HighestApplicationMinor();
     const auto transport = DXGIShared::ObservedGraphicsDriverTransportApi();
-    if (modules != 0 && modules == t_modules && minor == t_minor && evidence == t_evidence && transport == t_transport)
+    // DxupLabelEvidence() uses bits 0..31; pack `transport` above it instead of adding another thread_local.
+    const unsigned long long evidence = DxupLabelEvidence() | (static_cast<unsigned long long>(transport) << 32);
+    const unsigned minor = DX11Hook_HighestApplicationMinor();
+    if (modules != 0 && modules == t_modules && minor == t_minor && evidence == t_evidence)
         return t_label;
 
     std::string dxup = DxupOverlayApiLabel(minor, true);
@@ -44,7 +44,6 @@ inline std::string Dx12OverlayApiLabel() {
         t_label = transportLabel && !vkd3dProton && !vkd3dWine ? std::string(transportLabel)
                                                                : identity::D3D12Label(vkd3dProton, vkd3dWine);
     }
-    t_transport = transport;
     t_modules = modules;
     t_minor = minor;
     t_evidence = evidence;

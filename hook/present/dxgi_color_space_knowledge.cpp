@@ -29,20 +29,24 @@ bool QueryFirstSightPresentCount(IDXGISwapChain* swapChain, unsigned* presentCou
 void NoteSwapChainPresentedThroughCe(IDXGISwapChain* swapChain) {
     if (!swapChain)
         return;
-    // A new swapchain at a reused address on the same thread skips the record: it was created while CE was
-    // attached, and "not recorded" resolves to DXGI's default exactly as a zero count does.
-    thread_local IDXGISwapChain* t_lastSwapChain = nullptr;
-    if (swapChain == t_lastSwapChain)
+    // A new swapchain at a reused address skips the record: it was created while CE was attached, and "not
+    // recorded" resolves to DXGI's default exactly as a zero count does. Process-wide atomic rather than
+    // thread_local: capture_hook_x64.dll's per-thread TLS template is capped at 16 KiB, and almost every
+    // process presents one swapchain at a time.
+    static std::atomic<IDXGISwapChain*> s_lastSwapChain{nullptr};
+    if (s_lastSwapChain.load(std::memory_order_acquire) == swapChain)
         return;
-    t_lastSwapChain = swapChain;
     unsigned recorded = 0;
-    if (QueryFirstSightPresentCount(swapChain, &recorded))
+    if (QueryFirstSightPresentCount(swapChain, &recorded)) {
+        s_lastSwapChain.store(swapChain, std::memory_order_release);
         return;
+    }
     UINT presentCount = 0;
     if (FAILED(swapChain->GetLastPresentCount(&presentCount)))
         presentCount = 0;
     const uint32_t stored = static_cast<uint32_t>(presentCount) + 1u;
     swapChain->SetPrivateData(kCESwapChainFirstSightGuid, sizeof(stored), &stored);
+    s_lastSwapChain.store(swapChain, std::memory_order_release);
     DXGI_COLOR_SPACE_TYPE colorSpace = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
     if (presentCount != 0 && !QuerySwapChainColorSpace(swapChain, colorSpace)) {
         // One line per swapchain CE meets mid-stream: a late attach, or a swapchain created before CE's hooks.
