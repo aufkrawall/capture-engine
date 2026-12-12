@@ -4,8 +4,9 @@ A mixin for ``tools/tests/test_webui_e2e.py``'s browser class, like ``webui_libr
 the fixture server and the CDP session, and this module owns the steps so the suite stays under the 800-line ceiling.
 
 What it pins: the matrix draws the fixture's routing with its same-track warning and turns a tick into an unsaved
-change; the diagnostic summary arrives without the machine's name; and a hotkey row's capture ends with the chord the
-runtime reported, as an unsaved change.
+change; the diagnostic summary arrives without the machine's name; a hotkey row's capture ends with the chord the
+runtime reported, as an unsaved change; and a running capture keeps the shell's shortcuts and the section tabs out of
+a chord that still reaches the page.
 """
 
 from __future__ import annotations
@@ -185,6 +186,61 @@ class SettingsPageSteps:
         self.page.wait_for("document.querySelector('[data-key=\"Hotkeys.screenshot\"] .hotkey__record').textContent"
                            " === 'Set hotkey'", "the row disarmed")
         self.page.screenshot("8l_hotkey")
+        self.assertEqual(self.page.evaluate("window.__ceErrors"), [], "no script error on the hotkey capture")
+        self.page.evaluate("ce.store.resetAll()")
+        self.page.evaluate("location.hash = '#home'")
+
+    def test_8m_a_capture_keeps_the_shell_and_the_tabs_out_of_the_chord(self) -> None:
+        def press(key: str, ctrl: bool) -> None:
+            # The document's own listener is what the shell answers with: the key a runtime did not swallow.
+            self.page.evaluate(
+                "document.dispatchEvent(new KeyboardEvent('keydown', {key: " + json.dumps(key) +
+                ", ctrlKey: " + ("true" if ctrl else "false") + ", bubbles: true, cancelable: true}))")
+
+        row = '[data-key="Hotkeys.start_stop"]'
+        record = f"document.querySelector('{row} .hotkey__record')"
+        state = f"document.querySelector('{row} .hotkey__state')"
+        selected = ("[...document.querySelectorAll('.tabs__tab')]"
+                    ".find(b => b.getAttribute('aria-selected') === 'true')")
+        self.page.evaluate("location.hash = '#settings'")
+        self._tab("Hotkeys and startup")
+        self.page.wait_for(f"Boolean({record})", "the start/stop hotkey row")
+        self.assertEqual(self.page.evaluate(f"{record}.textContent"), "Set hotkey", "the row is idle")
+
+        # The shortcut the capture has to keep out, proven while nothing is armed: Ctrl+K is the palette's.
+        press("k", True)
+        self.page.wait_for("ce.palette.isOpen()", "the palette from an idle Ctrl+K")
+        self.page.evaluate("ce.palette.close()")
+        self.page.wait_for("!ce.palette.isOpen()", "the palette closed again")
+
+        self.page.evaluate(f"{record}.click()")
+        self.page.wait_for(f"{state}.textContent.startsWith('Press the keys, Esc cancels')", "the armed capture")
+        self.assertIn(" s left", self.page.evaluate(f"{state}.textContent"), "the armed state counts the seconds")
+        self.assertTrue(self.page.evaluate("ce.hotkeyCapture.active()"), "the page knows a capture runs")
+        self.assertEqual(self.page.evaluate(f"{record}.textContent"), "Cancel", "the armed row offers the cancel")
+
+        # Ctrl+K is a combination somebody may record, so it must not open the palette behind the capture.
+        press("k", True)
+        self.assertEqual(self.page.evaluate("ce.palette.isOpen()"), False, "a recorded Ctrl+K is not the palette")
+
+        # Nor may the section tabs take an arrow key as their own while the capture waits for a chord.
+        self.assertEqual(self.page.evaluate(f"{selected}.textContent"), "Hotkeys and startup",
+                         "the section the capture sits in")
+        self.page.evaluate(f"(() => {{ const tab = {selected}; tab.focus(); tab.dispatchEvent("
+                           "new KeyboardEvent('keydown', {key: 'ArrowRight', bubbles: true, cancelable: true})); })()")
+        self.assertEqual(self.page.evaluate(f"{selected}.textContent"), "Hotkeys and startup",
+                         "an arrow key during a capture is the chord's, not the tab strip's")
+
+        # A capture the runtime ends with no chord is a cancel: the row says so and keeps the combination it had.
+        self.assertEqual(self.page.evaluate("ce.store.value('Hotkeys.start_stop')"), "F9", "the fixture's chord")
+        self.send("hotkey")
+        self.page.wait_for(f"{state}.textContent === 'No key pressed; hotkey unchanged.'",
+                           "the empty chord's sentence")
+        self.assertEqual(self.page.evaluate("ce.store.value('Hotkeys.start_stop')"), "F9",
+                         "the draft keeps the combination it had")
+        self.assertEqual(self.page.evaluate(f"{record}.textContent"), "Set hotkey", "the row is idle again")
+        self.assertFalse(self.page.evaluate("ce.hotkeyCapture.active()"), "nothing is left armed")
+        self.page.screenshot("8m_hotkey_capture")
         self.assertEqual(self.page.evaluate("window.__ceErrors"), [], "no script error on the hotkey capture")
         self.page.evaluate("ce.store.resetAll()")
         self.page.evaluate("location.hash = '#home'")
