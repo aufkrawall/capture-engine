@@ -698,6 +698,10 @@
 
     function bindKeyboard() {
         document.addEventListener('keydown', function (event) {
+            // A capture owns the keyboard while it runs: one that still reaches the page is the combination being
+            // recorded, so the shell must not take Ctrl+K as its own shortcut (js/hotkey_capture.js's active(), which
+            // the tab strip and the apply bar ask too).
+            if (ce.hotkeyCapture && ce.hotkeyCapture.active()) return;
             const key = typeof event.key === 'string' ? event.key.toLowerCase() : '';
             if (key === 'k' && (event.ctrlKey || event.metaKey)) {
                 event.preventDefault();
