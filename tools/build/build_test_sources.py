@@ -166,6 +166,9 @@ FRONTEND_TEST_SOURCES = (
     "frontend/webui/webui_games_add.cpp",
     "frontend/webui/webui_games_routes.cpp",
     "frontend/webui/webui_games_sources.cpp",
+    # Whether a game an add names is running already (the restart hint for a late attach): the selector match is
+    # pure, the process listing reads only this machine's process table.
+    "frontend/webui/webui_running_programs.cpp",
     "frontend/webui/webui_health.cpp",
     # The hotkey capture routes (plan slice 1C item 8): two requests over the facade and the sentences each refusal
     # answers, tested without a socket.

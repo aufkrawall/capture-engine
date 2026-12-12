@@ -10,9 +10,12 @@
 #include "frontend/webui/webui_json.h"
 #include "frontend/webui/webui_prefs.h"
 #include "frontend/webui/webui_router.h"
+#include "frontend/webui/webui_running_programs.h"
 #include "tests/webui_fakes.h"
 
 #include <gtest/gtest.h>
+
+#include <windows.h>
 
 #include <cstdint>
 #include <filesystem>
@@ -74,7 +77,7 @@ TEST(WebUiGamesRoutes, TheAddWritesTheChangeSetAndNothingElse) {
                                        {"dll_injection", "never"}}));
     EXPECT_TRUE(change.removed.empty()) << "an add removes nothing";
     ASSERT_EQ(fixture.lines.size(), 1u);
-    EXPECT_NE(fixture.lines[0].find("added a profile (capture=dxgi_dup, injection=off)"), std::string::npos)
+    EXPECT_NE(fixture.lines[0].find("added a profile (capture=dxgi_dup, injection=off, running=no)"), std::string::npos)
         << fixture.lines[0];
     EXPECT_EQ(fixture.lines[0].find("Scripted Game"), std::string::npos) << "no log line carries a profile's name";
 }
@@ -287,7 +290,7 @@ TEST(WebUiGamesRoutes, AddManyWritesEveryGameInOneCommit) {
     EXPECT_EQ(Number(document, "revision"), 8);
     EXPECT_EQ(Number(document, "request"), 77);
     ASSERT_EQ(fixture.lines.size(), 1u);
-    EXPECT_NE(fixture.lines[0].find("added 2 profiles at once (skipped=0, capture=dxgi_dup, injection=off)"),
+    EXPECT_NE(fixture.lines[0].find("added 2 profiles at once (skipped=0, running=0, capture=dxgi_dup, injection=off)"),
               std::string::npos)
         << fixture.lines[0];
     EXPECT_EQ(fixture.lines[0].find("One"), std::string::npos) << "no log line carries a profile's name";
@@ -368,4 +371,47 @@ TEST(WebUiGamesRoutes, AddManyPassesTheEditorsAnswersThrough) {
     EXPECT_EQ(response.status, 422);
     ASSERT_FALSE(fixture.lines.empty());
     EXPECT_NE(fixture.lines.back().find("refused: add_many/refused"), std::string::npos) << fixture.lines.back();
+}
+
+// ---- a game that is running already --------------------------------------------------------------------------
+
+// Session 20261212_092059: a Vulkan game was added while it ran. Capture Engine attached late - no Vulkan layer, an
+// HDR colour space it could not see - and nothing told the person a restart would fix both. The add says so now.
+TEST(WebUiGamesRoutes, TheAddSaysWhetherTheGameIsRunningAlready) {
+    Fixture fixture;
+    fixture.WithProfiles({});
+    fixture.Applied(8);
+    const HttpResponse response =
+        fixture.Post(games_api::kAddPath, AddBody("Not Running", "C:\\Games\\Nowhere\\ce_not_a_running_game.exe"));
+    ASSERT_EQ(response.status, 200) << response.body;
+    JsonValue document;
+    ASSERT_TRUE(ParseJson(response.body, document, JsonLimits{}).ok()) << response.body;
+    const JsonValue* running = document.Member("running");
+    ASSERT_NE(running, nullptr) << response.body;
+    EXPECT_EQ(running->kind, JsonKind::Bool);
+    EXPECT_FALSE(running->boolean);
+}
+
+TEST(WebUiRunningPrograms, APathNamesOnlyThatFileAndABareNameAnyProcessOfIt) {
+    using ce::frontend::webui::ProgramMatchesProcessPath;
+    EXPECT_TRUE(ProgramMatchesProcessPath("F:\\Games\\Longshot\\longshot-game.exe",
+                                          "f:\\games\\longshot\\LONGSHOT-GAME.EXE"));
+    EXPECT_FALSE(ProgramMatchesProcessPath("F:\\Games\\Longshot\\longshot-game.exe",
+                                           "D:\\Other\\longshot-game.exe"))
+        << "another copy of the same program is another game";
+    EXPECT_FALSE(ProgramMatchesProcessPath("F:\\Games\\Longshot\\longshot-game.exe", "longshot-game.exe"))
+        << "a process known by name only cannot prove it is that file";
+    EXPECT_TRUE(ProgramMatchesProcessPath("longshot-game.exe", "F:\\Games\\Longshot\\longshot-game.exe"));
+    EXPECT_FALSE(ProgramMatchesProcessPath("longshot-game.exe", "F:\\Games\\Longshot\\longshot-launcher.exe"));
+}
+
+TEST(WebUiRunningPrograms, TheTestBinaryItselfIsRunning) {
+    wchar_t image[MAX_PATH * 2] = {};
+    const DWORD length = GetModuleFileNameW(nullptr, image, static_cast<DWORD>(std::size(image)));
+    ASSERT_GT(length, 0u);
+    const std::u8string utf8 = std::filesystem::path(std::wstring(image, length)).u8string();
+    const std::string self(reinterpret_cast<const char*>(utf8.data()), utf8.size());
+    const std::vector<std::string> processes = ce::frontend::webui::RunningProcessPaths();
+    EXPECT_TRUE(ce::frontend::webui::IsProgramRunning(self, processes)) << self;
+    EXPECT_FALSE(ce::frontend::webui::IsProgramRunning("C:\\Nowhere\\ce_not_a_running_game.exe", processes));
 }

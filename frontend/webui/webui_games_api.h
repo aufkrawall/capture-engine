@@ -56,7 +56,9 @@
 //      validates the change exactly as an API client's does.
 //      {"base_revision":N,"name":"<what the person typed>","executable":"<absolute program path>",
 //       "launch":"<start command, optional>","injection":true|false,"capture":"<one of kCaptureMethods>"}
-//      -> 200 {"name":"<the profile that was written>","revision":R,"request":Q}
+//      -> 200 {"name":"<the profile that was written>","revision":R,"request":Q,"running":B}
+//         `running`: the game is running already, so Capture Engine attaches to it now and misses what it set up
+//         before (a Vulkan game's Capture Engine layer, a colour space): the page asks for a restart of the game.
 //      -> 400 {"error":"invalid_body","message":"..."}      also for a body without `injection` or `capture`
 //      -> 409 {"error":"already_added","message":"..."}     a profile already names this game's process
 //      -> 409 {"error":"conflict","message":"...","revision":R}   the settings moved: reload and try again
@@ -75,7 +77,8 @@
 //      settings commit (`RuntimeFacade::ApplySettingsTogether`), so either every profile is written or none is.
 //      {"base_revision":N,"injection":true|false,"capture":"<one of kCaptureMethods>",
 //       "games":[{"name":"...","executable":"...","launch":"<optional>"}, ...]}       1 to kMaxAddGames games
-//      -> 200 {"added":[{"executable":"...","name":"<the profile written>"}],"skipped":N,"revision":R,"request":Q}
+//      -> 200 {"added":[{"executable":"...","name":"<the profile written>","running":B}],"skipped":N,"revision":R,
+//              "request":Q}   (`running` as for add)
 //      -> 400 invalid_body   a body or any one game an add would refuse (nothing is written)
 //      -> 409 already_added  every game is set up already;  409 conflict, 422 refused, 503 unavailable as for add
 //      Each game becomes exactly the profile POST add would write. A game whose process a profile already names, or that

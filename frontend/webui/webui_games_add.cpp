@@ -12,6 +12,7 @@
 #include "frontend/webui/webui_games_api.h"
 #include "frontend/webui/webui_games_internal.h"
 #include "frontend/webui/webui_ini_names.h"
+#include "frontend/webui/webui_running_programs.h"
 
 #include <cstddef>
 #include <string>
@@ -233,8 +234,9 @@ std::vector<std::string> ProfileNames(const ProfileView& profiles) {
 
 // The answer of one settings write, whichever action made it. `action` is the stable word its refusals are logged
 // under, and true means the change was accepted.
+// `running` (an add only): the game is running already, written as the answer's "running" (webui_running_programs.h).
 bool WriteApplyAnswer(HttpResponse& out, const SettingsApplyResult& result, const std::string& name,
-                      std::string& refusal) {
+                      std::string& refusal, const bool* running = nullptr) {
     const auto first_diagnostic = [&result](const char* otherwise) {
         return result.diagnostics.empty() || result.diagnostics.front().message.empty()
                    ? std::string(otherwise)
@@ -250,6 +252,10 @@ bool WriteApplyAnswer(HttpResponse& out, const SettingsApplyResult& result, cons
             writer.Unsigned(result.revision);
             writer.Key("request");
             writer.Unsigned(result.request);
+            if (running) {
+                writer.Key("running");
+                writer.Bool(*running);
+            }
             writer.EndObject();
             WriteAnswer(out, writer);
             return true;
@@ -382,14 +388,19 @@ void WebUiGamesRoutes::HandleAdd(const HttpRequest& request, HttpResponse& out) 
     }
     const std::string name = ini_names::UniqueProfileName(add.game.name, ProfileNames(profiles));
     std::string refusal;
-    if (!WriteApplyAnswer(out, runtime_.ApplySettings(ProfileChange(add.game, name, add.route, add.base_revision)),
-                          name, refusal)) {
+    const SettingsApplyResult applied =
+        runtime_.ApplySettings(ProfileChange(add.game, name, add.route, add.base_revision));
+    // Asked only once the profile exists: a running game is attached to now, so the page can say what that misses.
+    const bool running = applied.outcome == SettingsApplyOutcome::Applied &&
+                         IsProgramRunning(add.game.executable, RunningProcessPaths());
+    if (!WriteApplyAnswer(out, applied, name, refusal, &running)) {
         LogRefusal("add/" + refusal);
         return;
     }
     // A press, so one line: how the profile captures, never the profile's name.
     LogLine(0, "[WebUI.Games] added a profile (capture=" + add.route.capture +
-                   ", injection=" + (add.route.injection ? "on" : "off") + ")");
+                   ", injection=" + (add.route.injection ? "on" : "off") + ", running=" + (running ? "yes" : "no") +
+                   ")");
 }
 
 void WebUiGamesRoutes::HandleAddMany(const HttpRequest& request, HttpResponse& out) {
@@ -463,7 +474,9 @@ void WebUiGamesRoutes::HandleAddMany(const HttpRequest& request, HttpResponse& o
     }
     size_t capacity = 128;
     for (const auto& [executable, name] : added)
-        capacity += 32 + 2 * (executable.size() + name.size());
+        capacity += 48 + 2 * (executable.size() + name.size());
+    const std::vector<std::string> processPaths = RunningProcessPaths();
+    size_t running = 0;
     JsonWriter writer(capacity);
     writer.BeginObject();
     writer.Key("added");
@@ -474,6 +487,10 @@ void WebUiGamesRoutes::HandleAddMany(const HttpRequest& request, HttpResponse& o
         writer.String(executable);
         writer.Key("name");
         writer.String(name);
+        const bool isRunning = IsProgramRunning(executable, processPaths);
+        running += isRunning ? 1 : 0;
+        writer.Key("running");
+        writer.Bool(isRunning);
         writer.EndObject();
     }
     writer.EndArray();
@@ -487,7 +504,7 @@ void WebUiGamesRoutes::HandleAddMany(const HttpRequest& request, HttpResponse& o
     WriteAnswer(out, writer);
     // A press, so one line: how many and how they capture, never a name.
     LogLine(0, "[WebUI.Games] added " + std::to_string(added.size()) + " profiles at once (skipped=" +
-                   std::to_string(skipped) + ", capture=" + route.capture +
+                   std::to_string(skipped) + ", running=" + std::to_string(running) + ", capture=" + route.capture +
                    ", injection=" + (route.injection ? "on" : "off") + ")");
 }
 

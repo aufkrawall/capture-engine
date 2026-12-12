@@ -276,9 +276,18 @@
             onAddMany: addMany
         });
 
+        // A game added while it runs is attached to at once, but what it set up before Capture Engine joined stays
+        // out of reach until it restarts: a Vulkan game's Capture Engine layer, an HDR colour space. Only an
+        // injected game is attached to at all, so only its add asks for the restart.
+        const RESTART_HINT = ' It is already running: restart it once so Capture Engine sees it from the start ' +
+            '(Vulkan games and HDR screenshots need that).';
+
         function add(found) {
             ce.gameAdd.open(found, async function (body) {
-                const result = await save(ROUTES.add, body, function (answer) { return 'Added ' + answer.name + '.'; });
+                const result = await save(ROUTES.add, body, function (answer) {
+                    const late = body.injection === true && answer.data && answer.data.running === true;
+                    return 'Added ' + answer.name + '.' + (late ? RESTART_HINT : '');
+                });
                 if (result.ok) find.added([{ executable: body.executable, name: result.name }]);
                 return result;
             });
@@ -287,10 +296,18 @@
         function addMany(founds) {
             ce.gameAdd.openMany(founds, async function (body) {
                 const result = await save(ROUTES.addMany, body, function (answer) {
-                    const count = list(answer.data, 'added').length;
+                    const added = list(answer.data, 'added');
+                    const count = added.length;
                     const skipped = typeof answer.data.skipped === 'number' ? answer.data.skipped : 0;
+                    const running = body.injection !== true ? []
+                        : added.filter(function (game) { return game && game.running === true; });
                     return 'Added ' + count + (count === 1 ? ' game' : ' games') + '.' +
-                        (skipped === 0 ? '' : ' ' + skipped + ' already set up.');
+                        (skipped === 0 ? '' : ' ' + skipped + ' already set up.') +
+                        (running.length === 0 ? ''
+                            : running.length === 1 ? ' ' + running[0].name + ' is already running: restart it once so ' +
+                                'Capture Engine sees it from the start (Vulkan games and HDR screenshots need that).'
+                            : ' ' + running.length + ' of them are already running: restart them once so Capture Engine ' +
+                                'sees them from the start (Vulkan games and HDR screenshots need that).');
                 });
                 if (result.ok) find.added(list(result.data, 'added'));
                 return result;

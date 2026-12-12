@@ -681,8 +681,11 @@ void InjectionManager::LaunchDelayedInjectionThread(DWORD pid, const std::string
                                 if (GetModuleFileNameExA(hProcess, hMods[j], szModName, sizeof(szModName))) {
                                     if (strstr(szModName, "d3d12.dll")) {
                                         d3d12Loaded = true;
+                                        // Only a readiness signal: a Vulkan/OpenGL driver that presents through
+                                        // DXGI loads d3d12.dll too, so this names no API (the hook decides that).
                                         LogInfo(
-                                            "[%s] %s (PID: %lu) - D3D12.dll detected, injecting without fixed delay...",
+                                            "[%s] %s (PID: %lu) - d3d12.dll is loaded (the game's or its graphics "
+                                            "driver's), injecting without fixed delay...",
                                             source.c_str(), name.c_str(), (unsigned long)pid);
                                         break;
                                     }
