@@ -130,6 +130,21 @@ the listing marks `"network":true`, `off`), one request at a time, visible tiles
 Several at once had let one slow share occupy both workers of `WebUiWorkerPool`, which the listing and the player need too.
 `agent_file_ops` keeps one folder reading per page walk instead of re-reading the folder for every page.
 
+**A recording still being written (2026-12-12).** Home re-lists its recent captures on every `recording` event, so at a
+stop it listed the `capture_stage_` file and asked for its thumbnail while the media process finalized it; that read
+made the final rename fail (session `20261212_100830`, `recording-output-paths.md`). One rule now owns "being written":
+`library_detail::IsCaptureBeingWritten` (`webui_library_internal.h`) - a staging name (`library_api::kStagingPrefixes`,
+the whole prefix in front of the seed, kept equal to `reserved_capture_output.h` by a test) while the runtime's status
+says starting/live/stopping or `finalizing_count > 0` (no status counts as writing). The listing marks such a file
+`"inProgress":true`; `js/thumbnails.js` gives it no picture address, Library and Home show "Being written" and the tile
+opens nothing. The info, thumbnail, media and segment routes refuse it with `409 in_progress` before any agent call and
+log `[WebUI.Library] in_progress refused route=<route> name=<leaf>`; a listing that sees staging files logs
+`[WebUI.Library] listing staging_files=N in_progress|left_behind`. A staging file while nothing is written is a failed
+publication's leftover: listed, probed and played like any recording. Tests: `tests/test_webui_library_in_progress.cpp`
+and the node harness `ThumbnailBehaviourTest` in `tools/tests/test_webui_assets.py`. Since the same day the reservation
+also refuses every open that does not share delete, and FFmpeg's file opens share delete, so a read of a capture file can
+no longer block its rename at all; this rule keeps half-written files out of the page.
+
 The Library grid draws one picture per tile, and that picture is what this section is about. `webui_thumbnail_api.h`
 is the contract, `frontend/webui/webui_thumbnail_routes.{h,cpp}` is the route, and the picture itself is made by the
 desktop-user agent (`llm-wiki/webui-agent.md`, "The thumbnail operation and its cache"): this process never reads a

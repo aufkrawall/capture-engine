@@ -192,7 +192,11 @@ tray calls `DuplicateHandle(agent_process, value, own_process)` because it creat
 one request at a time under its own lock, so only the caller whose request produced the reply can duplicate it; the
 value never reaches the page. The agent leases at most four handles, oldest first, so a page cannot park handles in a
 process whose job caps its commit at 1 GiB. Every open shares read, write and delete: a preview must never stop the
-person from editing or deleting their own file.
+person from editing or deleting their own file. Until 2026-12-12 that held only for the agent's own `CreateFileW` opens:
+the probe, the thumbnail's keyframe fallback and the segmenter open by path through FFmpeg, whose `_wsopen` shares read
+and write only, and such an open made a finished recording's rename fail. FFmpeg patch 0008 now opens with every share
+flag (`recording-output-paths.md`); the shell's own thumbnail handler is outside our control, which is why a capture
+reservation refuses opens that do not share delete.
 
 `list_folder` enumerates, sorts and then pages, so two listings of one folder agree on what a cursor means: field 0 is
 the next cursor (`0` = done), field 1 the entry count, field 2 whether more follow, string 0 the canonical folder and

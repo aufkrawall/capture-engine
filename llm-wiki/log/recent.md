@@ -1,5 +1,15 @@
 # llm-wiki Log
 
+### 2026-12-12 - Finished recording kept its capture_stage_ name (rename error 32)
+
+- Session 20261212_100830: `output_renamed_to_staging error=32`. Our handles were closed; the thumbnail cache showed a
+  Web UI thumbnail of the staging file (pre-trailer size) at 10:09:01.300 against the rename at .283 - Home re-lists
+  recents on every recording event.
+- Three fixes (`recording-output-paths.md`, `webui-library.md`): FFmpeg patch 0008 (file opens share delete); the
+  reservation holds DELETE and renames/deletes through its own handle, writers use `kWriterShareMode`, PNG via memory
+  stream; the web UI marks staging files `inProgress` and refuses to picture, probe or play them while writing.
+- Pending: a hardware recording stopped from Home, a replay save, PNG/AVIF screenshots, audio-only.
+
 ### 2026-12-12 - Games: profile delete always refused; Strange Brigade's DX12 build not found
 
 - Delete said "[Profile.Strange Brigade] process/window_title='' is invalid": `ce_settings_remove_section` left the empty
