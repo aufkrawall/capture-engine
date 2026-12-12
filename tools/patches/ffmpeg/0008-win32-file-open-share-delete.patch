@@ -1,0 +1,98 @@
+diff --git a/libavutil/file_open.c b/libavutil/file_open.c
+index 121a562fcb..ffb476a4fa 100644
+--- a/libavutil/file_open.c
++++ b/libavutil/file_open.c
+@@ -40,6 +40,84 @@
+ #include <errno.h>
+ #include "wchar_filename.h"
+ 
++static int win32_errno_from_open_error(DWORD error)
++{
++    switch (error) {
++    case ERROR_FILE_NOT_FOUND:
++    case ERROR_PATH_NOT_FOUND:
++    case ERROR_INVALID_DRIVE:
++    case ERROR_BAD_NETPATH:
++    case ERROR_BAD_NET_NAME:
++        return ENOENT;
++    case ERROR_FILE_EXISTS:
++    case ERROR_ALREADY_EXISTS:
++        return EEXIST;
++    case ERROR_TOO_MANY_OPEN_FILES:
++        return EMFILE;
++    case ERROR_NOT_ENOUGH_MEMORY:
++    case ERROR_OUTOFMEMORY:
++        return ENOMEM;
++    case ERROR_DISK_FULL:
++    case ERROR_HANDLE_DISK_FULL:
++        return ENOSPC;
++    case ERROR_INVALID_NAME:
++    case ERROR_INVALID_PARAMETER:
++        return EINVAL;
++    default: /* access denied, sharing or lock violation, write protection */
++        return EACCES;
++    }
++}
++
++/* _wsopen() has no share mode that includes FILE_SHARE_DELETE, so while FFmpeg
++ * held a file open nobody else could rename or delete it, and a reader as brief
++ * as a probe made another program's rename of its own file fail with a sharing
++ * violation. Open through CreateFileW with every share flag and hand the handle
++ * to the CRT instead. Flags this does not translate keep the CRT open. */
++static int win32_wopen_share_delete(const wchar_t *filename_w, int oflag, int pmode)
++{
++    SECURITY_ATTRIBUTES security = { sizeof(security), NULL, !(oflag & O_NOINHERIT) };
++    DWORD access, disposition;
++    DWORD attributes = FILE_ATTRIBUTE_NORMAL;
++    HANDLE handle;
++    int fd;
++
++#if defined(_O_TEMPORARY) && defined(_O_SHORT_LIVED)
++    if (oflag & (_O_TEMPORARY | _O_SHORT_LIVED))
++        return _wsopen(filename_w, oflag, SH_DENYNO, pmode);
++#endif
++
++    switch (oflag & (O_RDONLY | O_WRONLY | O_RDWR)) {
++    case O_WRONLY: access = GENERIC_WRITE;                break;
++    case O_RDWR:   access = GENERIC_READ | GENERIC_WRITE; break;
++    default:       access = GENERIC_READ;                 break;
++    }
++
++    if ((oflag & (O_CREAT | O_EXCL)) == (O_CREAT | O_EXCL))
++        disposition = CREATE_NEW;
++    else if ((oflag & (O_CREAT | O_TRUNC)) == (O_CREAT | O_TRUNC))
++        disposition = CREATE_ALWAYS;
++    else if (oflag & O_CREAT)
++        disposition = OPEN_ALWAYS;
++    else if (oflag & O_TRUNC)
++        disposition = TRUNCATE_EXISTING;
++    else
++        disposition = OPEN_EXISTING;
++
++    if ((oflag & O_CREAT) && !(pmode & _S_IWRITE))
++        attributes = FILE_ATTRIBUTE_READONLY;
++
++    handle = CreateFileW(filename_w, access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
++                         &security, disposition, attributes, NULL);
++    if (handle == INVALID_HANDLE_VALUE) {
++        errno = win32_errno_from_open_error(GetLastError());
++        return -1;
++    }
++    fd = _open_osfhandle((intptr_t)handle, oflag & (O_APPEND | O_RDONLY | O_TEXT | O_NOINHERIT));
++    if (fd == -1)
++        CloseHandle(handle);
++    return fd;
++}
++
+ static int win32_open(const char *filename_utf8, int oflag, int pmode)
+ {
+     int fd;
+@@ -51,7 +129,7 @@ static int win32_open(const char *filename_utf8, int oflag, int pmode)
+     if (!filename_w)
+         goto fallback;
+ 
+-    fd = _wsopen(filename_w, oflag, SH_DENYNO, pmode);
++    fd = win32_wopen_share_delete(filename_w, oflag, pmode);
+     av_freep(&filename_w);
+ 
+     if (fd != -1 || (oflag & O_CREAT))
