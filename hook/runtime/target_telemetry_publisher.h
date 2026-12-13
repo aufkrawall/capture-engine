@@ -27,7 +27,7 @@ public:
     // One rendered frame. `apiLabel` is the overlay's label of the game's graphics API (empty while unknown), `fps` the
     // overlay's presented rate. Returns the API this call published for the first time or changed - the caller logs the
     // transition - and kNone otherwise.
-    GraphicsApi OnFrame(CaptureState& state, uint32_t pid, const char* apiLabel, double fps, uint32_t nowTickMs) {
+    GraphicsApi OnFrame(::CaptureState& state, uint32_t pid, const char* apiLabel, double fps, uint32_t nowTickMs) {
         if (pid == 0 || !Due(nowTickMs))
             return GraphicsApi::kNone;
         published_ = true;
