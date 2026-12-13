@@ -1,6 +1,8 @@
 # Late DXGI Overlay Injection
 
-Last cross-checked: 2026-10-12 (native x64 entry reservation and isolated late-entry regression;
+Last cross-checked: 2026-12-13 (FG proxy swapchain vtable/SetColorSpace1/inline refusal, vtable-scoped
+Present retry, non-cyclic nested vtable Present forwarding, and OptiScaler-hosted Streamline module
+classification; 2026-10-12: native x64 entry reservation and isolated late-entry regression;
 full closing gate passed on 0.1.7132; initial HOTS/DXUP/RTSS user retest reports the issue resolved; latency feed already unavailable before this fix).
 
 Primary sources:
@@ -121,3 +123,16 @@ For the wider hook-chain, shutdown, FG and interposer contracts, see
   same all-zero feed, and the user confirms latency was broken before this change.
   The independent ETW session fix restores latency in installed HOTS/DXUP session
   `20261013_000827` on 0.1.7133; see [display-change timing](display-change-timing.md).
+
+## Frame-generation proxy swapchains, vtable-scoped retry, and OptiScaler-hosted Streamline (2026-12-13)
+
+- **Symptom (Alan Wake 2 DX12 + OptiScaler `FG Input=DLSSG via Streamline`, `FG Output=DLSSG` / `FFX + Enabler` 3x MFG + RTSS, RX 9070 XT, build 0.1.7697):** OptiScaler showed `Status: OFF` in the graphics menu, and leaving the menu collapsed gameplay to 0.03-0.12 FPS frozen frames requiring Ctrl+Alt+Del (zero flips reaching DWM, `[SCANOUT STALL]`, `sl.dlss_g.dll` waiting 30 ms/Present in `KERNELBASE.dll`).
+- **Three interacting root causes:**
+  1. `DX12Hook::Init()` correctly rejected its temp swapchain (`sl.interposer.dll`), but `DX11Hook::Init()` ran next: its WARP `D3D11CreateDeviceAndSwapChain` went through OptiScaler's `dxgi.dll` -> `sl.interposer.dll` and returned a `sl::DXGISwapChain` proxy. `DXGIShared::InstallHooks(sc, true)` claimed `sl.interposer.dll`'s vtable (`dxgi_shared_s_hookedVTable`) and inline-hooked `sl.interposer.dll!SetColorSpace1`. When the real D3D12 system-DXGI swapchain arrived, `ShouldRetryPresentInlineHookInstall()` saw `swapchainVTableClaimed == true` (for the unrelated Streamline vtable) and skipped `InstallPresentInlineHooks`, while `InstallSwapchainPresentVTableHooks` refused the distinct vtable (`old != new`). With no deep-body hooks, `TakeStreamlineRuntimeSwapchainView` wrapped the real swapchain in `CWrapDXGISwapChain` (blocking `IID_IStreamlineBaseInterface` and OptiScaler/ReShade QI IIDs), and both outer and inner `sl.interposer.dll` proxies hit CE's vtable hook every frame (~39.9k swapchain ping-pong reinits in the menu).
+  2. When the user left the menu and `slDLSSGSetOptions(ON, generated=2)` set `g_StreamlineFGRunning=true`, `outer->Present()` entered `DetourVTablePresent` (`s_presentRecurseDepth=1`) and called `inner->Present()` on the same thread; `DetourPresent`'s early `isReentrant` guard had `oPresentTrampoline == nullptr && oPresentBypass == nullptr` and returned **`S_OK` without presenting**, stalling the pipeline until CE's front-signal detector timed out 240 frames later, flipped `SL FG` OFF for 1 frame, and repeated.
+  3. `IsFrameGenerationRuntimeModulePath` (`hook/overlay/overlay_compat_detail/module_table.h`) excluded XeFG and FFX modules from the `"optiscaler"` overlay folder token, but omitted `IsStreamlineFrameGenerationModulePath(baseName)`, so `OptiScaler\streamline\sl.dlss_g.dll` and `sl.interposer.dll` were classified as `foreignOverlay=1` (`FrameKind::kThirdPartyOverlay`) and skipped by below-chain originator walks.
+- **Fixes (`e24a7f75`, `33ead822`, `4c3e98ef`):**
+  - `IsFrameGenerationRuntimeModulePath` now includes `IsStreamlineFrameGenerationModulePath(baseName)` (`PresentOriginatorPolicyTest.OptiScalerHostedStreamlinePresentOriginatesInStreamlineBelowForeignChain`).
+  - `IsFrameGenerationProxySwapchainMethodPath` (`dxgi_present_hook_policy.h`) rejects Streamline/FFX/XeFG/NvPresent proxy swapchain methods in `InstallSwapchainPresentVTableHooks`, `InstallSetColorSpace1InlineHook`, and `InstallPresentInlineHooks`; `ScopePresentMethodViewsToVTable` scopes `ShouldRetryPresentInlineHookInstall(pSwapChain)` to `pSwapChain`'s own vtable (`DXGISharedTest.PresentCoverageAndRetryAreDecidedPerMethod`, `FrameGenerationProxySwapchainMethodPolicyRejectsRuntimeProxiesOnly`).
+  - `ScopedVTableCall::IsReceiverActiveInEnclosingCall` + `TryForwardReentrantPresent[1]VTableCall` (`present_vtable_call.h`, `dxgi_shared_hooks_present_vtable.cpp`) forward non-cyclic distinct nested swapchains (`outer -> inner`) in `DetourPresent` (early guard + `ExecuteStartupRouting`) and `HandleReentrantPresent1` instead of dropping them with `S_OK`, while still breaking same-swapchain (`A -> A`) and mutual (`A -> B -> A`) cycles with rate-limited logging (`PresentVTableFixture.ReentrantVTableForwarding*`).
+- **Pending:** live hardware retest on Alan Wake 2 + OptiScaler DLSS-G/MFG (RX 9070 XT).

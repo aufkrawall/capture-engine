@@ -1,0 +1,138 @@
+# llm-wiki Log Archive (2026-W50b)
+
+### 2026-12-11 - Streaming became its own start; recording and streaming in the tray menu
+
+- `[Streaming] enabled=true` used to turn every recording start into a broadcast while the UI said "Start recording".
+  Current state: `live-streaming.md` ("A stream is its own start").
+- The recording commands moved from `engine.cpp` (over 800 lines) to `engine_recording.cpp`.
+- Pending: a real stream from a game, switching stream -> recording -> stream, and the tray items.
+
+### 2026-12-11 - Library playback jumped at every piece; a benchmark started itself
+
+- Sound that led a piece's picture by the pre-roll made Chromium delete the previous piece's last 26 pictures
+  (`webui-agent.md`). The rows that pinned the lead were wrong about what a seek needs, and are turned around.
+- The player never named the length on its `MediaSource`; a stale press counter started a benchmark in the next game;
+  an untimed first frame flattened its chart (`webui-library.md`, `webui.md`).
+- Pending: the installed build in the person's own browser window, native HDR output, the benchmark hotkey in a game.
+
+### 2026-12-11 - Web UI: a 23-point round, and real 10-bit AV1 captures in the browser
+
+- Current state: `webui.md` ("The 23-point round"), `webui-library.md` (player), `webui-agent.md` (bodies, segment size),
+  `configuration.md` (`initial`), `overlay-rendering.md` (name colors), `pseudo-overlay.md` (mode 3).
+- Root causes worth keeping: the shipped agent never installed `probe_media` although body and tests existed, so the
+  player waited for a length for ever (tests now ask the installer, not the body); resolved paths were the stored text;
+  "stored" was taken for "changed" in the reset rule; a 32 MiB piece limit below one group of pictures at 160 Mbit/s; a
+  dialog's close event that arrives after the next file was opened put the old one back.
+- Force DLSS super resolution (UE5) is implemented but has never run in a game; its rows are marked experimental.
+- Pending: the installed build with a real agent, the desktop warning's mode 3 and the overlay's name colors in a game.
+
+### 2026-12-11 - Web UI: network folders, game discovery, the Games page and injection per game
+
+- `3146dfd1`, `93a205a9` and the Games commit after them. Current state: `webui.md` ("The Games page"), `webui-agent.md`
+  (pick dialog, scan), `configuration.md` (`needs_injection`).
+- Root causes worth keeping: the agent refused every UNC path, and a mapped folder came back as UNC; a background
+  process's dialog needs a topmost owner to show in front of a browser; Home and the Library read the first files by name,
+  not the newest; Battle.net's `product.db` keeps the install path in field 3 -> 1; Epic's 2026 launcher writes a new
+  journal; the Xbox packages spent the scan's budget before Battle.net's turn.
+- Add game used to write no `video_capture` without an anti-cheat marker, and the loader reads a missing line as `none`:
+  such profiles recorded no video. Every add now writes both facts.
+- The Record button looked rough outside Home because `.button` (components.css) loads after layout.css and beat the
+  single-class rule for the arrow half: full padding and four rounded corners.
+- Pending: a recording into a network folder, the dialogs over a real browser, starting an Epic and a Battle.net game
+  from the page.
+
+### 2026-12-11 - Talos: a screenshot under DLSS frame generation hung the GPU
+
+- Session `20261211_092313` (0.1.7668): inject recording, Steam, ReShade, OptiScaler, both third-party exclusions on. The
+  held clean screenshot left its request pending, PostSL served it too and took the readback slot, and the refused hold
+  released its texture, list and allocator in flight. Now one owner with the readback prepared first; see `screenshots.md`
+  ("Held D3D12 screenshot"). Vulkan, D3D11, D3D9 and OpenGL holds were checked: their present sites honour the frame's
+  capture marks, and Vulkan fences its slot whether or not the readback was taken.
+- No CE dump existed: UE reports a lost device with exception `0x8000` (the exception stream of every GPU crash Talos
+  recorded), CE knew only the assertion `0x4000`, and the exit with code 3 from the game's own image read as quitting with
+  FG on. Both the exception and an exit that follows device removal dump now; see `regression-testing-and-logging.md`.
+- New log line: `Screenshot request N read from back buffer` names the direct route, so a shot's route is never inferred.
+- Pending: a hardware run of the same stack. Expect `CE's overlay drawn onto the clean pre-third-party screenshot ... queued=1`.
+
+### 2026-12-11 - Reduced non-whitelisted game footprint (Vulkan gate, process identity, sensors)
+
+- `1b18f8e2`..`b415fd3e`: Five targeted reductions with zero UX regression:
+  - `QueryProcessIdentity()` now tries handle-less `SystemProcessIdInformation` before `OpenProcess`, and `InjectionManager::IsWhitelisted()` pre-filters path selectors by executable basename before querying full paths.
+  - `VK_LAYER_CE_gate` no longer calls `GateLog()` / writes `vulkan_layer_early.log` on decline under default `log_level=trace` (opt-in via `CE_VULKAN_GATE_LOG=1`); empty/deny-only policies short-circuit before parent/shared-memory lookups; `ReadActiveSourcePid()` maps only the header prefix before `runtimeState`.
+  - `VulkanLayerResidency` registers `ImplicitLayers` only when `HasInjectableTargets(config)` is true (or on `--launch`), and prunes CE-owned entries on startup/reload when zero injectable targets remain while staying resident across shutdown when targets exist.
+  - Installer pre-stages `<installDir>\vulkan_layers\b<build>` (read-only Program Files ACLs); `BuildRegistrationPlan` reuses it when complete instead of copying unsigned DLLs into `%LOCALAPPDATA%` (portable builds retain `%LOCALAPPDATA%` fallback; uninstall cleans both).
+  - `sensor_service.cpp` activates `HardwareSensorSources` only for injected targets (`TargetNeedsHardwareSensors`), leaving WGC/DXGI screen-grab recordings free of hardware sensor bridge wakeups without touching the system PawnIO driver.
+
+### 2026-12-11 - Tray menu theme, settings reset in setup
+
+- Tray: Win32 popup menus are light unless the process opts in through uxtheme; see `process-ipc.md`. Verified with a
+  rendered menu in the dark theme; light theme, a live switch and contrast themes are covered by the injected tests only.
+- Setup: "Reset all settings to the defaults" with a dated backup; see `installer.md` ("Settings reset").
+- Found on the way: the settings undo journal was applied to whatever `config.ini` existed at the next start, so it could
+  overwrite a file that had replaced the torn one. It now compares creation time with the journal's last write.
+- Pending: a real elevated update with the reset ticked.
+
+### 2026-12-11 - Web UI: fifteen points of user feedback
+
+- `a18c631a`..`02358e2e`, one commit per area: search, scrollbars, advanced rows, record menu, Home's live strip, thumbnails,
+  overlay settings and preview, Audio page. Current state: `webui.md` ("Shell, Home and preview changes", "Audio routing"),
+  `webui-library.md`, `overlay-rendering.md`.
+- Root causes worth keeping: session size and bitrate were only measured in one capture mode (Home's card was empty in the
+  others); free space was asked on the app loop and never for UNC paths; nine overlay keys were parsed, saved and drawn by
+  nothing since the layout rewrite; a profile's bare keys (`audio_enabled`) never reached the page's per-profile index.
+- An existing `config.ini` that still spells the old overlay colours now shows them; `auto` is the neutral look.
+- Pending: no recording, game or real installation has run on it yet.
+
+### 2026-12-09 - Idle CPU and timer-wakeup reduction in elevation service and helpers
+
+- Live idle WMI perf sampling on Windows 11 showed the two dominant idle costs were the brokered LHM `.NET` sensor
+  bridge (~2.78% of 1 core, 20.7 ctx/s, 68 MB RAM, continuously polling and discarding samples with no target) and
+  `elevationservice/service_trace.cpp`'s 8 ms `FlushTraceW` thread (~0.80% of 1 core, 151 ctx/s + 73.7 ctx/s on
+  `System` `nt!EtwpLogger`), while `ControlTraceW(EVENT_TRACE_CONTROL_QUERY)` confirmed Windows 11 already honored
+  `LogFileMode=0x18800110` (`EVENT_TRACE_USE_MS_FLUSH_TIMER`) with `FlushTimer=1` ms (`BuffersWritten` ~1/s).
+- `02ea4d81`: Added `captureengine/sensors/sensor_idle_policy.h` (`IdleLifecycle`, 15 s idle retention) and reordered
+  `sensor_service.cpp` so native NVML/PDH providers and the LHM bridge start only once a target is active, never sample
+  while idle, and tear down cleanly after 15 s idle (`SensorIdlePolicyTest.*`).
+- `a143c35e`: Added `HasKernelMillisecondFlushTimer` / `SessionUsesKernelMillisecondFlush` in
+  `common/platform/display_timing_etw.h`; `elevationservice/service_trace.cpp` and `display_timing_service.cpp` now skip
+  redundant 8 ms `FlushTraceW` polling when the kernel millisecond flush timer is confirmed active, retaining 8 ms as
+  a fallback (`DisplayTimingSessionModeTest.*`).
+- `449b5aba`: `logger_service` now waits indefinitely on `LogRingReadyEvent` once attached to an idle session
+  (`LoggerServicePolicyTest.*`), and warm-started `media` helpers wait on their IPC doorbell at 50 ms instead of
+  polling every 5 ms while not recording (`MediaRoleContextTest.*`).
+- Live post-install idle re-measurement on the newly packaged service remains pending user install.
+
+### 2026-12-09 - Web UI redesign, second part: Library day groups, deferred agent roots, wizard layout
+
+- `list_folder` records gained the write time (`name|size|F|modified`); one `FormatListEntryRecord`/
+  `ReadListEntryRecord` pair replaced three route-local parsers. Library items carry `modifiedMs` and the page groups by
+  day (`js/library_days.js`); thumbnails now send the real write time as `mtime`.
+- Root cause found on the way: `AgentRoots` dropped a configured folder that did not exist at agent start, so the
+  benchmarks folder made by the first report (or a recordings folder made by the first recording) stayed refused all
+  session - the session only restarts the agent when the roots' text changes. Deferred roots fix it
+  (`AgentPathsTest.ADeferredRoot*`); a missing listed folder now refuses with `AgentRefusalCode::NotFound`, which the
+  Benchmarks route answers as `missing:true` and the page as an empty state.
+- Wizard: two-pane layout in `styles/wizard.css` (out of `views.css`). Browser suite 26/26 with rail and day checks.
+- Not covered by a browser step: the Benchmarks empty state (the fixture always has reports); its route is unit-tested.
+
+### 2026-12-09 - Web UI redesign, first part: shell, Home, settings rows; settings saves under Program Files
+
+- `4c7e98e8`: `config.ini` saves rewrite in place (with an undo journal under `%LOCALAPPDATA%`) when its folder refuses
+  new files, which is every Program Files install - the cause of the first-run wizard reopening on every start.
+  `b490c93f`: the apply route's request id comes back as the `command` event, so the page reports the real write.
+- Redesign (approved via `temp/webui-redesign-preview/`): new tokens/shell, `shell_chrome.js`, Home hero +
+  `home_summary.js`, inline advanced rows behind a stored `settingsDetail` preference, floating apply bar.
+- Found while previewing: without `.app { grid-template-rows: minmax(0, 1fr) }` the document scrolled instead of
+  `#content`. 25 browser steps pass after the pinned geometry (no footer, 248/64 px sidebar) was updated.
+- Details: `webui.md` ("Shell and settings layout after the 2026-12-09 redesign").
+
+### 2026-12-09 - Web UI plan section 10 complete: audio routing matrix, Games find tabs, Backup and logs
+
+- Commits `c1105eb3..f3fccc70`: split `store.js`/`rows.js`/`settings.css` below 750; numbered audio addresses kept in
+  their own section (`ini_names::SplitSettingAddress`; the draft used to rebuild `[SystemAudio.1]` as `1.track`);
+  `AppConfig::audioRoutes` published as the snapshot's `audio`; the routing matrix; `list_windows` + recent targets on
+  the Games page; settings-file/log viewers through the agent (settings file admitted read-only via `--file=`) and the
+  server-redacted diagnostic summary; `boot.js` now hands the `hotkey` event to the armed row (capture never finished).
+- Evidence: the new browser step 8l failed before the `boot.js` fix and passed after; 25 browser steps pass.
+- Details: `webui.md` ("Audio routing, the Games find tabs and Backup and logs"), `webui-agent.md` (`list_windows`,
+  read-only file admission).
