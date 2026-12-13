@@ -26,7 +26,7 @@ using State = ri::State;
 // Every notification type the shared enum defines, so a value added later is covered here
 // instead of silently escaping the completeness checks.
 constexpr uint32_t kLastNotificationType =
-    static_cast<uint32_t>(OverlayNotificationType::ScreenshotSavedColorUnverified);
+    static_cast<uint32_t>(OverlayNotificationType::NoInjectTarget);
 
 constexpr OverlayNotificationType kReplayNotificationTypes[] = {
     OverlayNotificationType::ReplaySaving,
@@ -164,7 +164,8 @@ TEST(ReplayOverlayPolicyTest, ReplayNotificationClassificationIsExact) {
                                                OverlayNotificationType::RecordingFinalizing,
                                                OverlayNotificationType::RecordingSaved,
                                                OverlayNotificationType::RecordingCanceled,
-                                               OverlayNotificationType::StreamingFailed}) {
+                                               OverlayNotificationType::StreamingFailed,
+                                               OverlayNotificationType::NoInjectTarget}) {
         EXPECT_FALSE(oc::IsReplayNotification(static_cast<uint32_t>(type))) << static_cast<uint32_t>(type);
     }
 }

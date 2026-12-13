@@ -359,10 +359,23 @@ static void PublishLatchedSourceLossBeforeFinalization() {
         MediaState().pSharedMem ? &MediaState().pSharedMem->runtimeState.recordingHealthFlags : nullptr);
 }
 
+static bool IsInjectSourceProcessAlive(uint32_t processId) {
+    if (processId == 0)
+        return false;
+    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, processId);
+    if (!process)
+        return GetLastError() == ERROR_ACCESS_DENIED;
+    DWORD exitCode = 0;
+    const bool alive = GetExitCodeProcess(process, &exitCode) && exitCode == STILL_ACTIVE;
+    CloseHandle(process);
+    return alive;
+}
+
 bool StartRecording(const AppConfig& config) {
     if (MediaState().recording)
         return true;
 
+    MediaState().recordingStartFailureCode.store(0, std::memory_order_release);
     MediaState().liveStreamRecording.store(false, std::memory_order_release);
     MediaState().privacyFailClosedStopRequested.store(false, std::memory_order_release);
     ResetRecordingHealthPublication();
@@ -441,6 +454,42 @@ bool StartRecording(const AppConfig& config) {
         PublishRecordingStartFailure(RecordingFailureCode::RecordingStartFailed, "WGC target unavailable");
         timeEndPeriod(1);
         return false;
+    }
+
+    if (!useScreenGrab) {
+        const uint32_t sourcePid = MediaState().pSharedMem ? MediaState().pSharedMem->GetSourcePid() : 0;
+        const bool autoFallbackArmed = MediaState().autoWgcFallbackArmed.load(std::memory_order_acquire);
+        const bool sourceAlive = IsInjectSourceProcessAlive(sourcePid);
+        bool sourceAllowsInjectVideo = true;
+        std::string sourceName;
+        if (sourceAlive) {
+            const ce::process::ProcessIdentityResult identity = GetProcessIdentityFromPID(sourcePid);
+            sourceName = identity.imageName;
+            if (!identity.imageName.empty()) {
+                if (const ApplicationProfile* profile =
+                        FindApplicationProfileForProcess(config, identity.imageName, identity.imagePath)) {
+                    sourceAllowsInjectVideo = (profile->resolvedVideoCapture == ApplicationVideoCapture::kInject);
+                } else {
+                    const bool overlayOnly =
+                        MatchesProcessEntries(config.overlayWhitelist, identity.imageName, identity.imagePath) &&
+                        !MatchesProcessEntries(config.gameWhitelist, identity.imageName, identity.imagePath);
+                    sourceAllowsInjectVideo = !overlayOnly;
+                }
+            }
+        }
+        const auto readiness = ce::capture_policy::EvaluateInjectTargetReadiness(
+            autoFallbackArmed, sourcePid, sourceAlive, sourceAllowsInjectVideo);
+        if (readiness != ce::capture_policy::InjectTargetReadiness::kReady) {
+            LogWarn("[Media] Inject recording rejected before start: %s (pid=%u process=%s capture_method=%s)",
+                    ce::capture_policy::InjectTargetReadinessName(readiness), sourcePid,
+                    sourceName.empty() ? "<none>" : sourceName.c_str(), config.captureMethod.c_str());
+            SetCaptureRequestedState(false);
+            SetRecordingVisibleState(false);
+            PublishRecordingStartFailure(RecordingFailureCode::NoInjectTarget,
+                                         ce::capture_policy::InjectTargetReadinessName(readiness));
+            timeEndPeriod(1);
+            return false;
+        }
     }
 
     if (!useScreenGrab && MediaState().pSharedMem) {

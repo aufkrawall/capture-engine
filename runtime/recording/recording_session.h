@@ -18,6 +18,7 @@ struct RecordingSnapshot {
     uint64_t request = 0;
     uint64_t pendingSince = 0;
     uint64_t requestedSince = 0;  // the accepted start of the current request; kept until it ends
+    uint32_t lastFailure = 0;
     CommandOutcome lastStop = CommandOutcome::Accepted;
 };
 

@@ -15,7 +15,7 @@ namespace {
 constexpr uint32_t kLastFinalizationNotificationType =
     static_cast<uint32_t>(OverlayNotificationType::StreamingEndedAudioVideoDegraded);
 constexpr uint32_t kLastNotificationType =
-    static_cast<uint32_t>(OverlayNotificationType::ScreenshotSavedColorUnverified);
+    static_cast<uint32_t>(OverlayNotificationType::NoInjectTarget);
 
 }  // namespace
 
@@ -45,7 +45,8 @@ TEST(OutputCompletionNotificationTest, OnlyProblemCompletionsAreWarnings) {
         ASSERT_NE(completion.text, nullptr) << static_cast<uint32_t>(type);
         const std::string text = completion.text;
         const bool problem = text.find("degraded") != std::string::npos || text.find("failed") != std::string::npos ||
-                             text.find("inactive") != std::string::npos;
+                             text.find("inactive") != std::string::npos ||
+                             text.find("No injected game") != std::string::npos;
         EXPECT_EQ(completion.warning, problem) << text;
     }
 }
@@ -120,4 +121,22 @@ TEST(OutputCompletionNotificationTest, PseudoOverlayAudioDegradedSaveIsNotVideoD
     ASSERT_NE(completion.text, nullptr);
     EXPECT_EQ(std::strstr(completion.text, "video"), nullptr);
     EXPECT_TRUE(completion.warning);
+}
+
+TEST(OutputCompletionNotificationTest, NoInjectTargetFailureMapsToSpecificIdleWarningNotification) {
+    const auto completion = oc::DescribeOutputCompletion(OverlayNotificationType::NoInjectTarget);
+    ASSERT_NE(completion.text, nullptr);
+    EXPECT_STREQ(completion.text, "No injected game active");
+    EXPECT_TRUE(completion.warning);
+    EXPECT_FALSE(oc::IsReplayNotification(static_cast<uint32_t>(OverlayNotificationType::NoInjectTarget)));
+    EXPECT_TRUE(oc::IsRecordingFinalizationNotification(static_cast<uint32_t>(OverlayNotificationType::NoInjectTarget)));
+
+    EXPECT_EQ(oc::SelectStartFailureNotification(RecordingFailureCode::NoInjectTarget, false),
+              OverlayNotificationType::NoInjectTarget);
+    EXPECT_EQ(oc::SelectStartFailureNotification(RecordingFailureCode::NoInjectTarget, true),
+              OverlayNotificationType::NoInjectTarget);
+    EXPECT_EQ(oc::SelectStartFailureNotification(RecordingFailureCode::RecordingStartFailed, false),
+              OverlayNotificationType::RecordingFailed);
+    EXPECT_EQ(oc::SelectStartFailureNotification(RecordingFailureCode::RecordingStartFailed, true),
+              OverlayNotificationType::StreamingFailed);
 }

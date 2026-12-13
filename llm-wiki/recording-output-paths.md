@@ -1,12 +1,12 @@
 # Recording Output Paths
 
-Last cross-checked: 2026-12-12 (publication through the reservation handle, writer share mode, FFmpeg share-delete patch; unit tests run)
+Last cross-checked: 2026-12-13 (staging reservation deferred to `OpenOutputAndWriteHeader()`, explicit inject fast-fail `NoInjectTarget`; unit tests run)
 
 ## Summary
 
 All capture outputs use `ce::capture_output::ReservedCaptureOutput`:
 
-- Normal video recordings reserve at recording start and write through `VideoEncoder` to an unpublished same-directory file with the final container extension (`.mkv`, `.mp4`, etc.); idle media initialization creates no output. The file receives its final collision-safe name after valid mux finalization. When recording through an active `[Profile.<name>]`, the published name replaces the default `capture` prefix with the sanitized profile name (spaces preserved; invalid filesystem characters substituted; audio-only appends `_audio`).
+- Normal video recordings defer staging reservation until the first video frame opens the muxer (`VideoEncoder::OpenOutputAndWriteHeader()`) and write through `VideoEncoder` to an unpublished same-directory file with the final container extension (`.mkv`, `.mp4`, etc.); idle media initialization and pre-live cancellations create no output or in-flight journal entry. The file receives its final collision-safe name after valid mux finalization. When recording through an active `[Profile.<name>]`, the published name replaces the default `capture` prefix with the sanitized profile name (spaces preserved; invalid filesystem characters substituted; audio-only appends `_audio`).
 - Audio-only recordings reserve through `MediaEngine::InitAudioOnlyMuxer()` in `mediaengine/mediaengine_impl.cpp`.
 - SDR PNG and HDR AVIF screenshots reserve and atomically publish through `captureengine/media/screenshot_encoding.cpp`.
 

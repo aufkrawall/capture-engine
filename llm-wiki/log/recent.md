@@ -1,5 +1,10 @@
 # llm-wiki Log
 
+### 2026-12-13 - Explicit `capture_method=inject` without a running game & deferred staging reservation
+
+- User session `20261213_103112` (build 0.1.7698): starting a recording with global `capture_method=inject` and no whitelisted game running kept `PseudoOverlay` stuck on `STARTING RECORDING...`, reserved an empty `capture_stage_*.mkv` on the output share, and ran system/mic/app audio capture until stopped manually (pre-live cancel).
+- Fix (`recording-output-paths.md`): deferred `ReserveOutputStagingFile` from `VideoEncoder::Start()` to `VideoEncoder::OpenOutputAndWriteHeader()` (`VideoEncoderReinitTest`), and added `EvaluateInjectTargetReadiness` + `RecordingFailureCode::NoInjectTarget` / `OverlayNotificationType::NoInjectTarget` (`"No injected game active"`) in `StartRecording`, `RecordingSession`/`RecordingOwner`, and `CompleteAbortedRecordingStart` so explicit inject starts fail fast before audio/staging warm-up whenever no live capture-capable hooked process is active (including overlay-only hooks).
+
 ### 2026-12-13 - Missing DX12 overlay on AMD driver-delegated FFX (`amdxcffx64.dll`, Crimson Desert / RX 9070 XT)
 
 - User session `20261213_073638` (build 0.1.7165, Crimson Desert DX12 on RX 9070 XT, ReShade+RTSS+Steam loaded): 17,428 presents, `overlay_enabled=1`, `overlay_reset=0 / overlay_record=0 / overlay_submit=0` for the entire session (both FSR FG ON and OFF).

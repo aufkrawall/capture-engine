@@ -6,6 +6,7 @@
 
 #include <cstdio>
 
+#include "common/capture/output_completion_notification.h"
 #include "common/ipc/inject_control_channel.h"
 #include "common/ipc/process_ipc.h"
 #include "common/ipc/shared_defs.h"
@@ -94,12 +95,13 @@ CommandOutcome RecordingOwner::RequestChildRecordingStop(ce::runtime::HostChild 
     return outcome;
 }
 
-void RecordingOwner::PublishRecordingFailureOverlayNotification(const char* reason, bool streaming) {
-    children_.PublishNotification(
-        streaming ? OverlayNotificationType::StreamingFailed : OverlayNotificationType::RecordingFailed,
-        clock_.nowMs() + 7000ULL);
-    LogError("[ControllerSession] Recording failure (%s, streaming=%d request=%llu)", reason, streaming ? 1 : 0,
-             static_cast<unsigned long long>(session_.Snapshot().request));
+void RecordingOwner::PublishRecordingFailureOverlayNotification(const char* reason, bool streaming,
+                                                                uint32_t failure) {
+    const OverlayNotificationType notification = ce::output_completion::SelectStartFailureNotification(
+        static_cast<RecordingFailureCode>(failure), streaming);
+    children_.PublishNotification(notification, clock_.nowMs() + 7000ULL);
+    LogError("[ControllerSession] Recording failure (%s, streaming=%d failure=%u request=%llu)", reason,
+             streaming ? 1 : 0, failure, static_cast<unsigned long long>(session_.Snapshot().request));
 }
 
 void RecordingOwner::PrepareIdentity() { PrepareDiagnosticIdentity(); }
@@ -180,7 +182,7 @@ void RecordingOwner::Notice(RecordingNotice notice, const RecordingSnapshot& sna
             observer_.OnRequestedChanged(snapshot.requested);
             break;
         case RecordingNotice::Failed:
-            PublishRecordingFailureOverlayNotification(reason, snapshot.streaming);
+            PublishRecordingFailureOverlayNotification(reason, snapshot.streaming, snapshot.lastFailure);
             observer_.OnFailed(false);
             break;
         case RecordingNotice::Finalizing:

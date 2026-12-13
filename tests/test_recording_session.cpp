@@ -39,6 +39,7 @@ struct Effects final : RecordingEffects {
     uint64_t liveMs = 0;
     bool exact = false;
     bool streamingFailure = false;
+    uint32_t failureCode = 0;
     bool deadMediaCleared = false;
     std::function<void()> onReady;
 
@@ -72,7 +73,7 @@ struct Effects final : RecordingEffects {
         if (notice == RecordingNotice::StopResult) ++stopResults;
         if (notice == RecordingNotice::Requested)
             events.emplace_back(snapshot.requested ? "requested" : "released");
-        if (notice == RecordingNotice::Failed) { ++failures; streamingFailure = snapshot.streaming; }
+        if (notice == RecordingNotice::Failed) { ++failures; streamingFailure = snapshot.streaming; failureCode = snapshot.lastFailure; }
         if (notice == RecordingNotice::Finalizing) { ++finalizing; pendingMs = elapsed; }
         if (notice == RecordingNotice::Live) { ++lives; liveMs = elapsed; exact = mediaExact; }
         if (notice == RecordingNotice::EndedByMedia) {
@@ -424,7 +425,11 @@ struct PaperChildren final : ce::runtime::HostChildren {
     void ResumeSensorsAfterSetup() override {}
     bool Shutdown() override { return true; }
     ce::ipc::ControlResult PublishRecordingIntent(RecordingStartIntent) override { return {}; }
-    ce::ipc::ControlResult PublishNotification(OverlayNotificationType, uint64_t) override { return {}; }
+    OverlayNotificationType lastNotification = OverlayNotificationType::None;
+    ce::ipc::ControlResult PublishNotification(OverlayNotificationType type, uint64_t) override {
+        lastNotification = type;
+        return {};
+    }
     ce::ipc::ControlResult ReadRecordingHealth(ce::ipc::RecordingHealthObservation& observation) override {
         observation = {};
         return {};
@@ -508,4 +513,36 @@ TEST_F(RecordingObserverTest, NoticesWithoutAPresentationEffectDoNotReachTheObse
          {RecordingNotice::Clear, RecordingNotice::Live, RecordingNotice::StopResult, RecordingNotice::EndedByMedia})
         effects.Notice(notice, snapshot, "test", 10, true);
     EXPECT_TRUE(probe.events.empty());
+}
+
+TEST_F(RecordingSessionTest, MediaFailureCodeReachesFailedNoticeAndResetsOnNextStart) {
+    EXPECT_EQ(Start(), CommandOutcome::Accepted);
+    auto observation = Observation();
+    observation.failure = static_cast<uint32_t>(RecordingFailureCode::NoInjectTarget);
+    session.Observe(observation);
+    EXPECT_EQ(effects.failures, 1);
+    EXPECT_EQ(effects.failureCode, static_cast<uint32_t>(RecordingFailureCode::NoInjectTarget));
+    EXPECT_EQ(session.Snapshot().lastFailure, static_cast<uint32_t>(RecordingFailureCode::NoInjectTarget));
+
+    EXPECT_EQ(Start(), CommandOutcome::Accepted);
+    EXPECT_EQ(session.Snapshot().lastFailure, 0u);
+}
+
+TEST_F(RecordingObserverTest, NoInjectTargetFailurePublishesSpecificOverlayNotification) {
+    RecordingSnapshot snapshot;
+    snapshot.lastFailure = static_cast<uint32_t>(RecordingFailureCode::NoInjectTarget);
+    effects.Notice(RecordingNotice::Failed, snapshot, "no inject target");
+    EXPECT_EQ(children.lastNotification, OverlayNotificationType::NoInjectTarget);
+
+    snapshot.streaming = true;
+    effects.Notice(RecordingNotice::Failed, snapshot, "no inject target");
+    EXPECT_EQ(children.lastNotification, OverlayNotificationType::NoInjectTarget);
+
+    snapshot.lastFailure = static_cast<uint32_t>(RecordingFailureCode::RecordingStartFailed);
+    effects.Notice(RecordingNotice::Failed, snapshot, "generic stream failure");
+    EXPECT_EQ(children.lastNotification, OverlayNotificationType::StreamingFailed);
+
+    snapshot.streaming = false;
+    effects.Notice(RecordingNotice::Failed, snapshot, "generic recording failure");
+    EXPECT_EQ(children.lastNotification, OverlayNotificationType::RecordingFailed);
 }

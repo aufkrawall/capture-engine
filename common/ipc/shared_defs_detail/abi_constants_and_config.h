@@ -400,6 +400,7 @@ enum class RecordingFailureCode : uint32_t {
     SharedMemoryProtocolIntegrity = 2,
     RecordingStartFailed = 3,
     LiveStreamOutputFailed = 4,
+    NoInjectTarget = 5,
 };
 
 enum class ScreenshotRequestStatus : uint32_t {
@@ -444,6 +445,8 @@ enum class OverlayNotificationType : uint32_t {
     // Saved, but the image is a guess at a colour space the hook could not see (it attached after the game set
     // it) on an HDR display: it may show HDR content as washed-out SDR (captureengine/media/screenshot.h).
     ScreenshotSavedColorUnverified = 22,
+    // Explicit capture_method=inject started while no capture-capable hooked game is active.
+    NoInjectTarget = 23,
 };
 
 enum class ScreenshotPixelFormat : uint32_t {

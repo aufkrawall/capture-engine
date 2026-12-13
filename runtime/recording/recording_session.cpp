@@ -30,6 +30,7 @@ void RecordingSession::ClearIntent(const char* reason) {
 void RecordingSession::Fail(const char* reason, uint32_t failure, bool mediaGone, bool stopChild,
                             bool disableAutomatic) {
     CommandGuard command(commandInFlight_);
+    state_.lastFailure = failure;
     ClearIntent(reason);
     if (stopChild)
         StopChildEndpoints(reason, 1000);
@@ -57,6 +58,7 @@ CommandOutcome RecordingSession::Start(RecordingStartIntent intent, uint64_t now
     CommandGuard command(commandInFlight_);
     state_.requested = true;
     state_.observedLive = false;
+    state_.lastFailure = 0;
     state_.streaming = intent == RecordingStartIntent::Streaming;
     state_.pendingIntent = intent;
     state_.pendingSince = now;

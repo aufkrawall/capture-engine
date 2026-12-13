@@ -7,6 +7,7 @@
 #include <utility>
 #include <vector>
 
+#include "common/capture/capture_policy/encoder_priority_and_routing.h"
 #include "source_fragment_reader.h"
 
 // Controller lifecycle ordering/failure checks now exercise RecordingSession in test_recording_session.cpp.
@@ -204,9 +205,35 @@ TEST(RecordingStartFeedbackSourceTest, MediaPublishesFailureNotificationOnStartF
     ASSERT_FALSE(source.empty());
     const size_t publish = source.find("void PublishRecordingStartFailure(");
     ASSERT_NE(publish, std::string::npos);
-    EXPECT_NE(source.find("OverlayNotificationType::RecordingFailed", publish), std::string::npos);
-    EXPECT_NE(source.find("OverlayNotificationType::StreamingFailed", publish), std::string::npos);
+    EXPECT_NE(source.find("SelectStartFailureNotification(failureCode, liveStream)", publish), std::string::npos);
     EXPECT_NE(source.find("notificationExpiry.store(GetTickCount64() + 7000ULL", publish), std::string::npos);
+}
+
+TEST(RecordingStartFeedbackSourceTest, ExplicitInjectStartRejectsMissingOrOverlayOnlyTargetsBeforeWarmup) {
+    using ce::capture_policy::EvaluateInjectTargetReadiness;
+    using ce::capture_policy::InjectTargetReadiness;
+
+    EXPECT_EQ(EvaluateInjectTargetReadiness(false, 0, false, true), InjectTargetReadiness::kNoHookedProcess);
+    EXPECT_EQ(EvaluateInjectTargetReadiness(false, 1234, false, true), InjectTargetReadiness::kHookedProcessExited);
+    EXPECT_EQ(EvaluateInjectTargetReadiness(false, 1234, true, false), InjectTargetReadiness::kOverlayOnlyTarget);
+    EXPECT_EQ(EvaluateInjectTargetReadiness(false, 1234, true, true), InjectTargetReadiness::kReady);
+    // Auto mode with WGC standby armed may proceed even before inject reports a source PID.
+    EXPECT_EQ(EvaluateInjectTargetReadiness(true, 0, false, false), InjectTargetReadiness::kReady);
+
+    const std::string source = ReadSource("captureengine/media/media_main.cpp");
+    ASSERT_FALSE(source.empty());
+    const size_t startRecording = source.find("bool StartRecording(const AppConfig& config)");
+    const size_t videoBranch = source.find("bool useScreenGrab = IsPreferredScreenGrab();", startRecording);
+    const size_t readinessCheck = source.find("EvaluateInjectTargetReadiness(", videoBranch);
+    const size_t noInjectFail = source.find("PublishRecordingStartFailure(RecordingFailureCode::NoInjectTarget",
+                                            readinessCheck);
+    const size_t engineStart = source.find("MediaEngine_StartRecording(MediaState().engine)", videoBranch);
+    ASSERT_NE(startRecording, std::string::npos);
+    ASSERT_NE(videoBranch, std::string::npos);
+    ASSERT_NE(readinessCheck, std::string::npos);
+    ASSERT_NE(noInjectFail, std::string::npos);
+    ASSERT_NE(engineStart, std::string::npos);
+    EXPECT_LT(noInjectFail, engineStart) << "missing inject target must fail before audio/staging warmup starts";
 }
 
 

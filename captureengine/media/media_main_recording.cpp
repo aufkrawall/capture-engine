@@ -1,6 +1,7 @@
 #include "media_main_internal.h"
 
 #include "common/capture/detached_live_state.h"
+#include "common/capture/output_completion_notification.h"
 #include "common/config/live_stream_config.h"
 
 void StampAvSyncStatus(AppConfig& config, const char* confidence, const char* reason, float resolvedMs,
@@ -520,23 +521,28 @@ void CompleteRecordingFinalization(bool canceled, bool outputSaved) {
     }
 
     const bool degraded = videoDegraded || audioDegraded;
-    const OverlayNotificationType notification = ce::live_stream::SelectOutputCompletionNotification(
-        liveStream, canceled, outputSaved, videoDegraded, audioDegraded);
+    const auto startFailure = static_cast<RecordingFailureCode>(
+        MediaState().recordingStartFailureCode.load(std::memory_order_acquire));
+    const OverlayNotificationType notification =
+        (!canceled && !outputSaved && startFailure != RecordingFailureCode::None)
+            ? ce::output_completion::SelectStartFailureNotification(startFailure, liveStream)
+            : ce::live_stream::SelectOutputCompletionNotification(liveStream, canceled, outputSaved, videoDegraded,
+                                                                  audioDegraded);
     state.notificationType.store(static_cast<uint32_t>(notification), std::memory_order_release);
     state.notificationExpiry.store(GetTickCount64() + ((degraded || !outputSaved) ? 7000ULL : 3000ULL),
                                    std::memory_order_release);
 }
 
-// A stop that arrives before StartRecording ever ran. The media process is spawned on the
-// recording hotkey and needs several seconds to become live (render->loopback probe, MediaEngine
-// init, capture routing), so a recording stopped inside that window produces no file at all.
-//
-// The silent-exit version of this path was the bug: CompleteRecordingFinalization is the only
-// publisher of a terminal overlay notification, so the controller's "Finalizing recording..."
-// (60 s expiry) was never superseded, and the recording manifest kept no finalization record
-// either. Both overlays now learn the recording was canceled, and the manifest says so.
+// A stop that arrives before StartRecording ever ran (for example during AVSyncProbe/init, or the
+// controller's cleanup stop after PublishRecordingStartFailure). Both overlays and the manifest
+// still receive a terminal result instead of sitting on "Finalizing recording...".
 void CompleteAbortedRecordingStart(const char* reason) {
-    if (MediaState().recordingEverStarted.load(std::memory_order_acquire)) {
+    if (MediaState().recordingEverStarted.load(std::memory_order_acquire))
+        return;
+    if (MediaState().recordingStartFailureCode.load(std::memory_order_acquire) != 0) {
+        LogWarn("[RecordingLifecycle] Stop finalized after start failure (%s); preserving failure result",
+                reason ? reason : "unspecified");
+        CompleteRecordingFinalization(false /*canceled*/, false /*outputSaved*/);
         return;
     }
     LogWarn("[RecordingLifecycle] Stop accepted before the recording ever started (%s); nothing was captured",
@@ -720,20 +726,17 @@ void SetRecordingVisibleState(bool enabled) {
 
 void PublishRecordingStartFailure(RecordingFailureCode failureCode, const char* reason) {
     const bool liveStream = MediaState().liveStreamRecording.load(std::memory_order_acquire);
+    MediaState().recordingStartFailureCode.store(static_cast<uint32_t>(failureCode), std::memory_order_release);
     if (MediaState().pSharedMem) {
         ReleaseStatusOverlayDarkForCapture("recording start failure");
         MediaState().pSharedMem->runtimeState.SetRecordingStartIntent(RecordingStartIntent::Idle);
         MediaState().pSharedMem->runtimeState.isRecording.store(false, std::memory_order_release);
         MediaState().pSharedMem->runtimeState.recordingStartTime.store(0, std::memory_order_release);
         StoreRelease(MediaState().pSharedMem->runtimeState.recordingFailureCode, static_cast<uint32_t>(failureCode));
-        // Surface the failed start in the inject and pseudo overlays through the
-        // same transient notification channel finalization uses. Both overlays
-        // show the notification only in the idle state, which the intent and
-        // isRecording resets above have already established.
-        MediaState().pSharedMem->runtimeState.notificationType.store(
-            static_cast<uint32_t>(liveStream ? OverlayNotificationType::StreamingFailed
-                                             : OverlayNotificationType::RecordingFailed),
-            std::memory_order_release);
+        const OverlayNotificationType notification =
+            ce::output_completion::SelectStartFailureNotification(failureCode, liveStream);
+        MediaState().pSharedMem->runtimeState.notificationType.store(static_cast<uint32_t>(notification),
+                                                                     std::memory_order_release);
         MediaState().pSharedMem->runtimeState.notificationExpiry.store(GetTickCount64() + 7000ULL, std::memory_order_release);
         SignalStatusOverlaySync();
     }

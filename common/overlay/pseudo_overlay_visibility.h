@@ -45,6 +45,7 @@ enum class RecordingNotificationKind : uint8_t {
     ReplaySavedAudioVideoDegraded,
     ReplayFailed,
     ReplayBufferInactive,
+    NoInjectTarget,
 };
 
 // Pure, Windows-free decision for whether the controller-side pseudo-overlay should have
@@ -107,6 +108,7 @@ enum class OverlayTextKind : uint8_t {
     ReplaySavedAudioVideoDegraded,
     ReplayFailed,
     ReplayBufferInactive,
+    NoInjectTarget,
 };
 
 inline bool IsReplayNotificationKind(RecordingNotificationKind kind) {
@@ -170,7 +172,7 @@ inline bool AllowsOverlayNotification(ce::recording_indicator::State state, Reco
         return AllowsReplayNotification(state);
     }
     if (kind == RecordingNotificationKind::None ||
-        static_cast<uint32_t>(kind) > static_cast<uint32_t>(RecordingNotificationKind::ReplayBufferInactive)) {
+        static_cast<uint32_t>(kind) > static_cast<uint32_t>(RecordingNotificationKind::NoInjectTarget)) {
         return false;
     }
     return state == ce::recording_indicator::State::Idle;
@@ -227,6 +229,8 @@ inline OverlayTextKind SelectPseudoOverlayText(const OverlayVisibilityInputs& in
                 return OverlayTextKind::ReplayFailed;
             case RecordingNotificationKind::ReplayBufferInactive:
                 return OverlayTextKind::ReplayBufferInactive;
+            case RecordingNotificationKind::NoInjectTarget:
+                return OverlayTextKind::NoInjectTarget;
             default:
                 break;
         }

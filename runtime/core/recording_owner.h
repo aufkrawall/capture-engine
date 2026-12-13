@@ -78,7 +78,7 @@ private:
 
     ce::controller::CommandOutcome RequestChildRecordingStop(ce::runtime::HostChild child, const char* childName,
                                                              const char* reason, uint32_t timeoutMs);
-    void PublishRecordingFailureOverlayNotification(const char* reason, bool streaming);
+    void PublishRecordingFailureOverlayNotification(const char* reason, bool streaming, uint32_t failure);
 
     ce::runtime::HostChildren& children_;
     RecordingObserver& observer_;

@@ -92,6 +92,8 @@ struct MediaSessionState {
     // stopping and never reached a live recording" is exactly the aborted-start case that used to exit
     // silently and leave the overlay on "Finalizing recording...".
     std::atomic<bool> recordingEverStarted{false};
+    // Non-zero when PublishRecordingStartFailure rejected this session before it ever went live.
+    std::atomic<uint32_t> recordingStartFailureCode{0};
     std::atomic<bool> liveStreamRecording{false};
     std::atomic<bool> recordingUsesVfr{false};
     std::atomic<bool> drainOutstandingCfrTicks{false};

@@ -52,9 +52,21 @@ inline CompletionText DescribeOutputCompletion(OverlayNotificationType type) {
             return {"Replay save failed", true};
         case OverlayNotificationType::ReplayBufferInactive:
             return {"Replay buffer inactive", true};
+        case OverlayNotificationType::NoInjectTarget:
+            return {"No injected game active", true};
         default:
             return {};
     }
+}
+
+// One mapping from recording start failure code to the overlay notification both the media
+// helper and the controller publish, so they never overwrite a specific start rejection
+// (such as NoInjectTarget) with a generic failure notice.
+inline OverlayNotificationType SelectStartFailureNotification(RecordingFailureCode failureCode, bool streaming) {
+    if (failureCode == RecordingFailureCode::NoInjectTarget) {
+        return OverlayNotificationType::NoInjectTarget;
+    }
+    return streaming ? OverlayNotificationType::StreamingFailed : OverlayNotificationType::RecordingFailed;
 }
 
 // Replay clip save notifications may appear while ReplayBuffering stays active (unlike recording
@@ -107,6 +119,7 @@ inline constexpr OverlayNotificationType kOutputCompletionNotificationTypes[] = 
     OverlayNotificationType::ReplaySavedAudioVideoDegraded,
     OverlayNotificationType::ReplayFailed,
     OverlayNotificationType::ReplayBufferInactive,
+    OverlayNotificationType::NoInjectTarget,
 };
 
 }  // namespace ce::output_completion

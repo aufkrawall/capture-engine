@@ -212,4 +212,45 @@ inline bool ShouldPreferDxgiDuplicationForFullscreenAutoTarget(bool autoCaptureC
            fullscreenPrefersDuplication;
 }
 
+// Readiness check for starting an inject-capture recording (video, replay buffer, or stream).
+// Auto mode with an armed WGC standby may still warm up and hand off to screen grab, whereas an
+// explicit inject start with no live capture-capable hooked process would sit in warmup forever.
+enum class InjectTargetReadiness : uint8_t {
+    kReady = 0,
+    kNoHookedProcess,
+    kHookedProcessExited,
+    kOverlayOnlyTarget,
+};
+
+inline InjectTargetReadiness EvaluateInjectTargetReadiness(bool autoWgcFallbackArmed, uint32_t sourcePid,
+                                                           bool sourceProcessAlive, bool sourceAllowsInjectVideo) {
+    if (autoWgcFallbackArmed) {
+        return InjectTargetReadiness::kReady;
+    }
+    if (sourcePid == 0) {
+        return InjectTargetReadiness::kNoHookedProcess;
+    }
+    if (!sourceProcessAlive) {
+        return InjectTargetReadiness::kHookedProcessExited;
+    }
+    if (!sourceAllowsInjectVideo) {
+        return InjectTargetReadiness::kOverlayOnlyTarget;
+    }
+    return InjectTargetReadiness::kReady;
+}
+
+inline const char* InjectTargetReadinessName(InjectTargetReadiness readiness) {
+    switch (readiness) {
+        case InjectTargetReadiness::kReady:
+            return "ready";
+        case InjectTargetReadiness::kNoHookedProcess:
+            return "no hooked game process active";
+        case InjectTargetReadiness::kHookedProcessExited:
+            return "hooked game process is no longer running";
+        case InjectTargetReadiness::kOverlayOnlyTarget:
+            return "hooked process is overlay-only (inject video capture disabled)";
+    }
+    return "unknown";
+}
+
 }  // namespace ce::capture_policy

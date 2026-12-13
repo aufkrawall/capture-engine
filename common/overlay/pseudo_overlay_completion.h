@@ -51,6 +51,8 @@ inline ce::pseudo_overlay::RecordingNotificationKind ToPseudoRecordingNotificati
             return ce::pseudo_overlay::RecordingNotificationKind::ReplayFailed;
         case OverlayNotificationType::ReplayBufferInactive:
             return ce::pseudo_overlay::RecordingNotificationKind::ReplayBufferInactive;
+        case OverlayNotificationType::NoInjectTarget:
+            return ce::pseudo_overlay::RecordingNotificationKind::NoInjectTarget;
         default:
             return ce::pseudo_overlay::RecordingNotificationKind::None;
     }
@@ -95,6 +97,8 @@ inline OverlayNotificationType ToOutputCompletionNotification(ce::pseudo_overlay
             return OverlayNotificationType::ReplayFailed;
         case Kind::ReplayBufferInactive:
             return OverlayNotificationType::ReplayBufferInactive;
+        case Kind::NoInjectTarget:
+            return OverlayNotificationType::NoInjectTarget;
         default:
             return OverlayNotificationType::None;
     }
