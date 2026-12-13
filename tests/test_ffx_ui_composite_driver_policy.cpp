@@ -6,6 +6,7 @@ namespace {
 
 using ce::dx12_overlay_policy::ChooseFFXUiCompositeDriver;
 using ce::dx12_overlay_policy::FFXUiCompositeDriver;
+using ce::dx12_overlay_policy::IsFFXProxyPresentEntryInRuntime;
 using ce::dx12_overlay_policy::MayReassertSubstituteUiResource;
 using ce::dx12_overlay_policy::NativeFSROwnerQueueRoute;
 using ce::dx12_overlay_policy::ShouldInstallFFXProxyPresentHook;
@@ -42,6 +43,25 @@ TEST(FFXProxyPresentHookInstallPolicyTest, InstallsOnlyForFFXRuntimeModulePresen
                                                  /*presentEntryIsCEDetour=*/false,
                                                  /*alreadyInstalledOnThisVtableEntry=*/false));
     EXPECT_FALSE(ShouldInstallFFXProxyPresentHook(false, false, false));
+}
+
+// Regression for session 20261213_073638 (Crimson Desert on RX 9070 XT): amd_fidelityfx_framegeneration_dx12.dll
+// delegates the proxy swapchain implementation to AMD's DriverStore backend amdxcffx64.dll, so Present's
+// module differs from the FFX API export anchor. Accept a separate recognized FFX runtime module while
+// still rejecting non-FFX modules (dxgi.dll, sl.interposer.dll, capture_hook_x64.dll).
+TEST(FFXProxyPresentHookInstallPolicyTest, AcceptsDriverDelegatedFFXRuntimeSeparateFromApiLoader) {
+    EXPECT_TRUE(IsFFXProxyPresentEntryInRuntime(/*presentModuleMatchesFFXAnchor=*/true,
+                                                /*presentModuleIsRecognizedFFXRuntime=*/false));
+    EXPECT_TRUE(IsFFXProxyPresentEntryInRuntime(/*presentModuleMatchesFFXAnchor=*/false,
+                                                /*presentModuleIsRecognizedFFXRuntime=*/true));
+    EXPECT_TRUE(IsFFXProxyPresentEntryInRuntime(/*presentModuleMatchesFFXAnchor=*/true,
+                                                /*presentModuleIsRecognizedFFXRuntime=*/true));
+    EXPECT_FALSE(IsFFXProxyPresentEntryInRuntime(/*presentModuleMatchesFFXAnchor=*/false,
+                                                 /*presentModuleIsRecognizedFFXRuntime=*/false));
+
+    const bool delegatedEntryInRuntime = IsFFXProxyPresentEntryInRuntime(false, true);
+    EXPECT_TRUE(ShouldInstallFFXProxyPresentHook(delegatedEntryInRuntime, false, false));
+    EXPECT_FALSE(ShouldInstallFFXProxyPresentHook(delegatedEntryInRuntime, /*presentEntryIsCEDetour=*/true, false));
 }
 
 TEST(FFXProxyPresentHookInstallPolicyTest, NeverStacksCEDetours) {

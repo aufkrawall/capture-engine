@@ -659,9 +659,49 @@ TEST(OverlayCompatTest, FFXFrameGenerationModulePathsCoverLegacyAndGenericAMDNam
         ce::overlay_compat::IsFFXFrameGenerationModulePath("C:\\Games\\GTAV\\amd_fidelityfx_framegeneration_dx12.dll"));
     EXPECT_TRUE(ce::overlay_compat::IsFFXFrameGenerationModulePath("C:\\Games\\GTAV\\amd_fidelityfx_dx12.dll"));
     EXPECT_TRUE(ce::overlay_compat::IsFFXFrameGenerationModulePath(L"C:\\Games\\GTAV\\amd_fidelityfx_vk.dll"));
+    EXPECT_TRUE(ce::overlay_compat::IsFFXFrameGenerationModulePath(
+        "C:\\WINDOWS\\System32\\DriverStore\\FileRepository\\u0206168.inf_amd64_1fdbc918cb04eef5\\B026806\\amdxcffx64.dll"));
+    EXPECT_TRUE(ce::overlay_compat::IsFFXFrameGenerationModulePath(
+        L"C:\\WINDOWS\\System32\\DriverStore\\FileRepository\\u0206168.inf_amd64_1fdbc918cb04eef5\\B026806\\amdxcffx64.dll"));
 
+    EXPECT_TRUE(ce::overlay_compat::IsDriverDelegatedFFXBackendModulePath(
+        "C:\\WINDOWS\\System32\\DriverStore\\FileRepository\\u0206168.inf_amd64_1fdbc918cb04eef5\\B026806\\amdxcffx64.dll"));
+    EXPECT_FALSE(ce::overlay_compat::IsDriverDelegatedFFXBackendModulePath(
+        "C:\\Games\\CrimsonDesert\\amd_fidelityfx_framegeneration_dx12.dll"));
+    EXPECT_FALSE(ce::overlay_compat::IsDriverDelegatedFFXBackendModulePath(
+        "C:\\WINDOWS\\System32\\DriverStore\\FileRepository\\u0206168.inf_amd64_1fdbc918cb04eef5\\B026806\\amdxc64.dll"));
+
+    // Regular AMD D3D12 driver (amdxc64.dll) must never be misclassified as an FFX runtime.
+    EXPECT_FALSE(ce::overlay_compat::IsFFXFrameGenerationModulePath(
+        "C:\\WINDOWS\\System32\\DriverStore\\FileRepository\\u0206168.inf_amd64_1fdbc918cb04eef5\\B026806\\amdxc64.dll"));
     EXPECT_FALSE(ce::overlay_compat::IsFFXFrameGenerationModulePath("C:\\Program Files\\NVIDIA\\nvngx_dlssg.dll"));
     EXPECT_FALSE(ce::overlay_compat::IsFFXFrameGenerationModulePath("C:\\capture\\capture_hook_x64.dll"));
+}
+
+TEST(OverlayCompatTest, PreferredFFXStackModulePrefersLoaderOverDriverDelegatedBackend) {
+    const char* delegatedStack[] = {
+        "C:\\WINDOWS\\System32\\dxgi.dll",
+        "C:\\WINDOWS\\System32\\DriverStore\\B026806\\amdxcffx64.dll",
+        "C:\\WINDOWS\\System32\\DriverStore\\B026806\\amdxcffx64.dll",
+        "D:\\Games\\CrimsonDesert\\bin64\\amd_fidelityfx_framegeneration_dx12.dll",
+    };
+    const char* selected = ce::overlay_compat::SelectPreferredFFXStackModulePath(delegatedStack, 4);
+    ASSERT_NE(selected, nullptr);
+    EXPECT_STREQ(selected, "D:\\Games\\CrimsonDesert\\bin64\\amd_fidelityfx_framegeneration_dx12.dll");
+
+    const char* driverOnlyStack[] = {
+        "C:\\WINDOWS\\System32\\dxgi.dll",
+        "C:\\WINDOWS\\System32\\DriverStore\\B026806\\amdxcffx64.dll",
+    };
+    const char* fallback = ce::overlay_compat::SelectPreferredFFXStackModulePath(driverOnlyStack, 2);
+    ASSERT_NE(fallback, nullptr);
+    EXPECT_STREQ(fallback, "C:\\WINDOWS\\System32\\DriverStore\\B026806\\amdxcffx64.dll");
+
+    const char* nonFfxStack[] = {
+        "C:\\WINDOWS\\System32\\dxgi.dll",
+        "C:\\WINDOWS\\System32\\DriverStore\\B026806\\amdxc64.dll",
+    };
+    EXPECT_EQ(ce::overlay_compat::SelectPreferredFFXStackModulePath(nonFfxStack, 2), nullptr);
 }
 
 TEST(OverlayCompatTest, StreamlineFrameGenerationModulePathsCoverInterposerAndNVNGXNames) {

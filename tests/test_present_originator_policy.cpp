@@ -88,6 +88,14 @@ TEST_F(PresentOriginatorPolicyTest, OriginatorKindsAreResolvedFromTheModule) {
     EXPECT_EQ(ClassifyOriginatorModule("C:\\game\\renamed_runtime.dll", true), Originator::kStreamline);
     EXPECT_EQ(ClassifyOriginatorModule("C:\\game\\amd_fidelityfx_framegeneration_dx12.dll", false),
               Originator::kFFXFrameGeneration);
+    EXPECT_EQ(ClassifyOriginatorModule(
+                  "C:\\WINDOWS\\System32\\DriverStore\\FileRepository\\u0206168.inf_amd64_1fdbc918cb04eef5\\B026806\\amdxcffx64.dll",
+                  false),
+              Originator::kFFXFrameGeneration);
+    EXPECT_EQ(ClassifyOriginatorModule(
+                  "C:\\WINDOWS\\System32\\DriverStore\\FileRepository\\u0206168.inf_amd64_1fdbc918cb04eef5\\B026806\\amdxc64.dll",
+                  false),
+              Originator::kApplication);
     EXPECT_EQ(ClassifyOriginatorModule("C:\\WINDOWS\\System32\\NvPresent64.dll", false),
               Originator::kPresentInterposer);
     EXPECT_EQ(ClassifyOriginatorModule("C:\\game\\Talos1-Win64-Shipping.exe", false), Originator::kApplication);

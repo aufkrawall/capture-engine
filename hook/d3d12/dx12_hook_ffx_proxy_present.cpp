@@ -585,7 +585,11 @@ bool DX12_TryInstallFFXProxyPresentHook(void* swapChain, void* ffxRuntimeAnchor,
     const HMODULE ffxModule = ModuleFromAddress(ffxRuntimeAnchor);
     const HMODULE presentModule = ModuleFromAddress(presentEntry);
     const HMODULE ceModule = ModuleFromAddress(reinterpret_cast<const void*>(&DX12_TryInstallFFXProxyPresentHook));
-    const bool presentEntryInFFXRuntimeModule = ffxModule != nullptr && presentModule == ffxModule;
+    const bool presentModuleMatchesFFXAnchor = ffxModule != nullptr && presentModule == ffxModule;
+    const bool presentModuleIsRecognizedFFXRuntime =
+        presentModule != nullptr && ce::overlay_compat::IsFFXFrameGenerationModuleHandle(presentModule);
+    const bool presentEntryInFFXRuntimeModule = ce::dx12_overlay_policy::IsFFXProxyPresentEntryInRuntime(
+        presentModuleMatchesFFXAnchor, presentModuleIsRecognizedFFXRuntime);
     const bool presentEntryIsCEDetour = presentModule != nullptr && presentModule == ceModule;
     // "Already installed" requires the tracked ENTRY ADDRESS *and* the live entry VALUE to match CE's
     // detour: an FFX module unload+reload at the same base leaves the address equal but the fresh vtable
@@ -644,9 +648,11 @@ bool DX12_TryInstallFFXProxyPresentHook(void* swapChain, void* ffxRuntimeAnchor,
     }
     g_FFXProxyPresentOriginal.store(reinterpret_cast<PFN_FFXProxyPresent>(originalPresent), std::memory_order_release);
     g_FFXProxyPresentVtableEntry = &vtable[8];
-    // Present1 (IDXGISwapChain1 slot 22) — hook when the slot exists and also resolves into the FFX module.
+    // Present1 (IDXGISwapChain1 slot 22) — hook when the slot exists and resolves into the proxy's FFX module.
     g_FFXProxyPresent1VtableEntry = nullptr;
-    if (IsReadableSwapchainPointer(reinterpret_cast<const void*>(&vtable[22])) && ModuleFromAddress(vtable[22]) == ffxModule) {
+    const HMODULE present1Module =
+        IsReadableSwapchainPointer(reinterpret_cast<const void*>(&vtable[22])) ? ModuleFromAddress(vtable[22]) : nullptr;
+    if (present1Module != nullptr && (present1Module == presentModule || present1Module == ffxModule)) {
         g_FFXProxyPresent1Original.store(reinterpret_cast<PFN_FFXProxyPresent1>(vtable[22]), std::memory_order_release);
         void* originalPresent1 = nullptr;
         if (VTableHook::Create(reinterpret_cast<void*>(&vtable[22]), reinterpret_cast<void*>(&DX12_FFXProxyDetourPresent1), &originalPresent1) ==
@@ -658,7 +664,7 @@ bool DX12_TryInstallFFXProxyPresentHook(void* swapChain, void* ffxRuntimeAnchor,
         }
     }
     g_FFXProxySwapchain = swapChain;
-    DX12_PublishFFXProxyRuntimeImage(ffxModule);
+    DX12_PublishFFXProxyRuntimeImage(presentModule);
     LARGE_INTEGER qpc;
     ce::hook_clock::QueryCounter(&qpc);
     g_FFXProxyPresentHookInstallQpc.store(static_cast<uint64_t>(qpc.QuadPart), std::memory_order_release);
@@ -667,11 +673,11 @@ bool DX12_TryInstallFFXProxyPresentHook(void* swapChain, void* ffxRuntimeAnchor,
     g_FFXProxyPresentHookInstalled.store(true, std::memory_order_release);
     g_FFXProxyPresentQuiescing.store(false, std::memory_order_release);
     HookLogImportant(
-        "DX12: FFX proxy-present hook INSTALLED (proxy=%p vtable[8]=%p->%p present1Hooked=%d ffxModule=%p "
-        "source=%s) — composite + substitute re-assert now run on the GAME thread before AMD's Present; "
-        "AMD's presenter thread stays untouched",
-        swapChain, (void*)&vtable[8], originalPresent, g_FFXProxyPresent1VtableEntry ? 1 : 0, (void*)ffxModule,
-        source ? source : "?");
+        "DX12: FFX proxy-present hook INSTALLED (proxy=%p vtable[8]=%p->%p present1Hooked=%d presentModule=%p "
+        "ffxModule=%p delegated=%d source=%s) — composite + substitute re-assert now run on the GAME thread before "
+        "AMD's Present; AMD's presenter thread stays untouched",
+        swapChain, (void*)&vtable[8], originalPresent, g_FFXProxyPresent1VtableEntry ? 1 : 0, (void*)presentModule,
+        (void*)ffxModule, presentModule != ffxModule ? 1 : 0, source ? source : "?");
     return true;
 }
 

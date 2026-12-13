@@ -326,7 +326,8 @@ inline bool IsOfficialAMDFFXRuntimeModuleName(const char* moduleNameOrPath) {
     return ContainsAsciiInsensitive(fileName, "amd_fidelityfx_framegeneration") ||
            ContainsAsciiInsensitive(fileName, "amd_fidelityfx_dx12") ||
            ContainsAsciiInsensitive(fileName, "amd_fidelityfx_vk") ||
-           ContainsAsciiInsensitive(fileName, "amd_fidelityfx_fg");
+           ContainsAsciiInsensitive(fileName, "amd_fidelityfx_fg") ||
+           ContainsAsciiInsensitive(fileName, "amdxcffx");
 }
 
 inline bool ShouldInlineHookFFXExportsForModule(const char* moduleNameOrPath) {

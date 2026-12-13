@@ -4,6 +4,10 @@
 
 Changes since [v0.1.7165](https://github.com/aufkrawall/capture-engine/releases/tag/v0.1.7165).
 
+### Fixed
+
+- **In-game overlay missing in DirectX 12 games using AMD driver-upgraded FSR Frame Generation (such as Crimson Desert on RX 9000-series GPUs):** when `amd_fidelityfx_framegeneration_dx12.dll` delegated proxy swapchain creation and presentation to AMD's driver-store backend (`amdxcffx64.dll`), Capture Engine rejected the FidelityFX proxy-present hook because the swapchain's `Present` entry lived outside the loader DLL. In games using no-callback FSR Frame Generation without registering a separate UI texture, that left the overlay blank both while FSR Frame Generation was enabled and while it was disabled/suspended. Capture Engine now recognizes `amdxcffx` as an official FidelityFX runtime module, hooks the driver-delegated proxy swapchain's `Present`/`Present1`, publishes the delegating backend as the presenting runtime image for topmost batch anchoring, and classifies its presents as FidelityFX frame generation rather than application presents.
+
 ## v0.1.7165
 
 Changes since [v0.1.7163](https://github.com/aufkrawall/capture-engine/releases/tag/v0.1.7163).

@@ -1,5 +1,12 @@
 # llm-wiki Log
 
+### 2026-12-13 - Missing DX12 overlay on AMD driver-delegated FFX (`amdxcffx64.dll`, Crimson Desert / RX 9070 XT)
+
+- User session `20261213_073638` (build 0.1.7165, Crimson Desert DX12 on RX 9070 XT, ReShade+RTSS+Steam loaded): 17,428 presents, `overlay_enabled=1`, `overlay_reset=0 / overlay_record=0 / overlay_submit=0` for the entire session (both FSR FG ON and OFF).
+- Root cause: `amd_fidelityfx_framegeneration_dx12.dll` delegated proxy swapchain creation/presentation to `DriverStore\...\amdxcffx64.dll`. `DX12_TryInstallFFXProxyPresentHook` required exact `presentModule == ffxModule` and rejected the hook 59 times. Because Crimson Desert uses no-callback FFX with zero `RegisterUiResource` calls and keeps the proxy swapchain alive while FG is OFF, the topmost route stayed `draw=0` (10,201 marker probes; ownership grant only runs from proxy prework) and `DetourPresent`'s fallback hit `g_CachedFFXUiTexture == nullptr` in both ON and suspended-OFF states; `[PRESENT ORIGIN]` also misclassified `amdxcffx64.dll` as `application`.
+- Fix (`frame-generation/guardrails.md`): added `amdxcffx` to `IsFFXFrameGenerationModulePath` and `IsOfficialAMDFFXRuntimeModuleName` (negative tests for `amdxc64.dll`), added `IsDriverDelegatedFFXBackendModulePath` / `SelectPreferredFFXStackModulePath` so swapchain-create stack discovery still prefers the API loader DLL when both appear, guarded `ServicePendingRuntimeRetarget` against export-less driver backends, and updated `DX12_TryInstallFFXProxyPresentHook` (`IsFFXProxyPresentEntryInRuntime`) to hook `Present`/`Present1` and publish `presentModule` (`amdxcffx64.dll`) as the presenting FFX runtime image.
+- Pending: user retest on Crimson Desert (RX 9070 XT) with FSR FG ON and OFF.
+
 ### 2026-12-13 - Elevated-host session IPC ACLs, resident Vulkan layer DX12 guard, and zero-target `VulkanLayerTargets` hygiene
 
 - Follow-up audit of elevated portable runs (`20261212_092059`) and Vulkan/DX12 startup found three unfixed gaps:

@@ -226,10 +226,15 @@ TEST(FFXApiParsingTest, OfficialAMDFFXRuntimeModulesSkipInlineJumpsButArmConfigu
     EXPECT_TRUE(
         ce::ffx_api::IsOfficialAMDFFXRuntimeModuleName("C:\\Games\\GTAV\\amd_fidelityfx_framegeneration_dx12.dll"));
     EXPECT_TRUE(ce::ffx_api::IsOfficialAMDFFXRuntimeModuleName("AMD_FidelityFX_FG.dll"));
+    EXPECT_TRUE(ce::ffx_api::IsOfficialAMDFFXRuntimeModuleName(
+        "C:\\WINDOWS\\System32\\DriverStore\\FileRepository\\u0206168.inf_amd64_1fdbc918cb04eef5\\B026806\\amdxcffx64.dll"));
+    EXPECT_FALSE(ce::ffx_api::IsOfficialAMDFFXRuntimeModuleName(
+        "C:\\WINDOWS\\System32\\DriverStore\\FileRepository\\u0206168.inf_amd64_1fdbc918cb04eef5\\B026806\\amdxc64.dll"));
 
     EXPECT_FALSE(ce::ffx_api::ShouldInlineHookFFXExportsForModule("amd_fidelityfx_dx12.dll"));
     EXPECT_FALSE(
         ce::ffx_api::ShouldInlineHookFFXExportsForModule("C:\\Games\\GTAV\\amd_fidelityfx_framegeneration_dx12.dll"));
+    EXPECT_FALSE(ce::ffx_api::ShouldInlineHookFFXExportsForModule("amdxcffx64.dll"));
     EXPECT_TRUE(ce::ffx_api::ShouldPatchFFXImportsForModule("amd_fidelityfx_dx12.dll"));
     EXPECT_TRUE(
         ce::ffx_api::ShouldPatchFFXImportsForModule("C:\\Games\\GTAV\\amd_fidelityfx_framegeneration_dx12.dll"));
@@ -237,6 +242,7 @@ TEST(FFXApiParsingTest, OfficialAMDFFXRuntimeModulesSkipInlineJumpsButArmConfigu
     EXPECT_TRUE(ce::ffx_api::ShouldArmProtectedOfficialFFXConfigureBreakpoint(
         "C:\\Games\\Talos\\amd_fidelityfx_framegeneration_dx12.dll"));
     EXPECT_TRUE(ce::ffx_api::ShouldArmProtectedOfficialFFXConfigureBreakpoint("AMD_FidelityFX_FG.dll"));
+    EXPECT_FALSE(ce::ffx_api::ShouldArmProtectedOfficialFFXConfigureBreakpoint("amdxcffx64.dll"));
     EXPECT_FALSE(ce::ffx_api::ShouldInlineHookFFXExportsForModule(nullptr));
     EXPECT_FALSE(ce::ffx_api::ShouldPatchFFXImportsForModule(nullptr));
     EXPECT_FALSE(ce::ffx_api::ShouldArmProtectedOfficialFFXConfigureBreakpoint(nullptr));

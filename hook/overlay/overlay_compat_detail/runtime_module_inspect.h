@@ -81,25 +81,69 @@ inline bool IsCodeAddressFromFFXFrameGenerationModule(const void* codeAddress, c
     return IsFFXFrameGenerationModulePath(modulePath);
 }
 
+// When a driver-delegated FFX backend (amdxcffx64.dll) sits beneath the game/loader FFX API DLL
+// (amd_fidelityfx_framegeneration_dx12.dll) on the swapchain-create stack, prefer reporting the API loader
+// so runtime retargeting still sees the loader image; fall back to the driver backend if it is alone.
+inline const char* SelectPreferredFFXStackModulePath(const char* const* modulePaths, size_t count) {
+    const char* fallbackDriverBackend = nullptr;
+    for (size_t i = 0; i < count; ++i) {
+        const char* candidate = modulePaths ? modulePaths[i] : nullptr;
+        if (!candidate || !candidate[0] || !IsFFXFrameGenerationModulePath(candidate)) {
+            continue;
+        }
+        if (IsDriverDelegatedFFXBackendModulePath(candidate)) {
+            if (!fallbackDriverBackend) {
+                fallbackDriverBackend = candidate;
+            }
+            continue;
+        }
+        return candidate;
+    }
+    return fallbackDriverBackend;
+}
+
 inline bool HasFFXFrameGenerationModuleInStack(char* modulePathOut = nullptr, size_t modulePathOutCount = 0) {
     if (modulePathOut && modulePathOutCount > 0) {
         modulePathOut[0] = '\0';
     }
 
-    constexpr USHORT kMaxFrames = 16;
+    constexpr USHORT kMaxFrames = 24;
     void* stackFrames[kMaxFrames] = {};
     const USHORT frameCount = CaptureStackBackTrace(0, kMaxFrames, stackFrames, nullptr);
+    char matchedPaths[2][MAX_PATH] = {};
+    const char* matchedPtrs[2] = {};
+    size_t matchedCount = 0;
+    bool recordedDriverBackend = false;
     for (USHORT i = 0; i < frameCount; ++i) {
         char candidatePath[MAX_PATH] = {};
-        if (IsCodeAddressFromFFXFrameGenerationModule(stackFrames[i], candidatePath, sizeof(candidatePath))) {
-            if (modulePathOut && modulePathOutCount > 0) {
-                strncpy_s(modulePathOut, modulePathOutCount, candidatePath, _TRUNCATE);
+        if (!IsCodeAddressFromFFXFrameGenerationModule(stackFrames[i], candidatePath, sizeof(candidatePath))) {
+            continue;
+        }
+        const bool isDriverBackend = IsDriverDelegatedFFXBackendModulePath(candidatePath);
+        if (isDriverBackend && recordedDriverBackend) {
+            continue;
+        }
+        strncpy_s(matchedPaths[matchedCount], sizeof(matchedPaths[matchedCount]), candidatePath, _TRUNCATE);
+        matchedPtrs[matchedCount] = matchedPaths[matchedCount];
+        ++matchedCount;
+        if (isDriverBackend) {
+            recordedDriverBackend = true;
+            if (matchedCount == 2) {
+                break;
             }
-            return true;
+        } else {
+            break;
         }
     }
 
-    return false;
+    const char* selected = SelectPreferredFFXStackModulePath(matchedPtrs, matchedCount);
+    if (!selected) {
+        return false;
+    }
+    if (modulePathOut && modulePathOutCount > 0) {
+        strncpy_s(modulePathOut, modulePathOutCount, selected, _TRUNCATE);
+    }
+    return true;
 }
 
 inline bool IsCodeAddressFromStreamlineFrameGenerationModule(const void* codeAddress, char* modulePathOut = nullptr,

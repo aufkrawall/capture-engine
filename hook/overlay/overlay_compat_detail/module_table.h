@@ -487,6 +487,10 @@ inline bool IsStartupBlockingOverlayModulePath(const wchar_t* path) {
     return false;
 }
 
+inline bool IsDriverDelegatedFFXBackendModulePath(const char* path) {
+    return detail::ContainsInsensitive(detail::ExtractBaseName(path), "amdxcffx");
+}
+
 inline bool IsFFXFrameGenerationModulePath(const char* path) {
     static constexpr const char* kFFXFrameGenerationTokens[] = {
         "amd_fidelityfx_framegeneration_dx12",
@@ -496,6 +500,9 @@ inline bool IsFFXFrameGenerationModulePath(const char* path) {
         "amd_fidelityfx_dx12",
         "amd_fidelityfx_vk",
         "amd_fidelityfx_fg",
+        // AMD driver-shipped FidelityFX backend (e.g. amdxcffx64.dll in DriverStore on RDNA 4 / FSR 4),
+        // to which the game-shipped loader delegates proxy swapchain creation and presentation.
+        "amdxcffx",
         "ffx_frameinterpolation",
         "ffx_framegeneration",
         "fsr3fg",
@@ -543,6 +550,7 @@ inline bool IsFFXFrameGenerationModulePath(const wchar_t* path) {
         L"amd_fidelityfx_dx12",
         L"amd_fidelityfx_vk",
         L"amd_fidelityfx_fg",
+        L"amdxcffx",
         L"ffx_frameinterpolation",
         L"ffx_framegeneration",
         L"fsr3fg",

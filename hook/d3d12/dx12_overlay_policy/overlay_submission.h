@@ -703,12 +703,23 @@ inline bool MayReassertSubstituteUiResource(FFXUiCompositeDriver driver) {
     return driver == FFXUiCompositeDriver::kProxyPresentPrework;
 }
 
+// Whether a swapchain Present entry belongs to the FFX runtime that owns the game-facing proxy:
+// either the same module as the hooked FFX API export (classic single-DLL FFX 3.x), or a separate
+// recognized FFX runtime module such as AMD's driver-shipped backend (amdxcffx64.dll) when the
+// game-shipped loader (amd_fidelityfx_framegeneration_dx12.dll) delegates proxy swapchain creation
+// to the driver (RDNA 4 / FSR 4 / FidelityFX SDK 2.0).
+inline bool IsFFXProxyPresentEntryInRuntime(bool presentModuleMatchesFFXAnchor,
+                                            bool presentModuleIsRecognizedFFXRuntime) {
+    return presentModuleMatchesFFXAnchor || presentModuleIsRecognizedFFXRuntime;
+}
+
 // Whether the swapchain handed to CE in ffxConfigure(FrameGeneration).swapChain is the game-facing FFX
 // FrameInterpolation PROXY whose Present vtable entry CE may hook for the game-thread composite driver.
-// The proxy's Present implementation lives inside the FFX runtime module (amd_fidelityfx_dx12.dll et al);
-// a real DXGI swapchain resolves into dxgi.dll and an sl_interposer/CE-wrapped chain into those modules —
-// none of which are the proxy, so hooking them would run the prework on the WRONG thread (the deadlock
-// this driver exists to prevent) or double-hook CE's own detour.
+// The proxy's Present implementation lives inside the FFX runtime module (amd_fidelityfx_dx12.dll or
+// driver-delegated amdxcffx64.dll); a real DXGI swapchain resolves into dxgi.dll and an
+// sl_interposer/CE-wrapped chain into those modules — none of which are the proxy, so hooking them
+// would run the prework on the WRONG thread (the deadlock this driver exists to prevent) or double-hook
+// CE's own detour.
 inline bool ShouldInstallFFXProxyPresentHook(bool presentEntryInFFXRuntimeModule, bool presentEntryIsCEDetour,
                                              bool alreadyInstalledOnThisVtableEntry) {
     if (alreadyInstalledOnThisVtableEntry) {

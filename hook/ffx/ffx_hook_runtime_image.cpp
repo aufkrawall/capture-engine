@@ -100,6 +100,11 @@ void ServicePendingRuntimeRetarget() {
         HookLogImportant("FFX Hook: the frame-generation swapchain's creator %s is no loaded image any more", path);
         return;
     }
+    if (ce::overlay_compat::IsDriverDelegatedFFXBackendModulePath(path) &&
+        !GetProcAddress(creator, "ffxCreateContext") && !GetProcAddress(creator, "ffxConfigure") &&
+        !GetProcAddress(creator, "ffxDestroyContext")) {
+        return;
+    }
     HMODULE observed = nullptr;
     {
         std::lock_guard<std::mutex> lock(ffx_hook_g_InitMutex);
