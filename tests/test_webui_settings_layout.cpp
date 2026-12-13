@@ -657,14 +657,15 @@ TEST(SettingsLayoutDocument, RefusesADocumentItCannotRender) {
     EXPECT_EQ("10", layout.FindRow("video.FPS")->max);
     EXPECT_EQ("0.01", layout.FindRow("video.FPS")->step);
 
-    const std::string bad_step = R"({"pages":[{"id":"recording","label":"Recording","icon":"recording","tabs":[{"id":"c","label":"C","cards":[{"id":"v","title":"V","rows":[{"key":"Video.fps","tier":"basic","widget":"number","label":"Rate","help":"Rate.","step":"0"}]}]}]}]})";
-    EXPECT_FALSE(layout.Parse(bad_step, error));
+    auto one_row = [](const std::string& key, const std::string& widget, const std::string& extra) {
+        return R"({"pages":[{"id":"recording","label":"Recording","icon":"recording","tabs":[{"id":"c","label":"C","cards":[{"id":"v","title":"V",)"
+               R"("rows":[{"key":")" + key + R"(","tier":"basic","widget":")" + widget + R"(","label":"L","help":"H.",)" + extra + R"(}]}]}]}]})";
+    };
+    EXPECT_FALSE(layout.Parse(one_row("Video.fps", "number", R"("step":"0")"), error));
     EXPECT_NE(std::string::npos, error.find("step")) << error;
-    const std::string bad_min = R"({"pages":[{"id":"recording","label":"Recording","icon":"recording","tabs":[{"id":"c","label":"C","cards":[{"id":"v","title":"V","rows":[{"key":"Video.fps","tier":"basic","widget":"number","label":"Rate","help":"Rate.","min":"abc"}]}]}]}]})";
-    EXPECT_FALSE(layout.Parse(bad_min, error));
+    EXPECT_FALSE(layout.Parse(one_row("Video.fps", "number", R"("min":"abc")"), error));
     EXPECT_NE(std::string::npos, error.find("min")) << error;
-    const std::string text_step = R"({"pages":[{"id":"recording","label":"Recording","icon":"recording","tabs":[{"id":"c","label":"C","cards":[{"id":"v","title":"V","rows":[{"key":"Video.encoder","tier":"basic","widget":"text","label":"Enc","help":"Enc.","step":"0.1"}]}]}]}]})";
-    EXPECT_FALSE(layout.Parse(text_step, error));
+    EXPECT_FALSE(layout.Parse(one_row("Video.encoder", "text", R"("step":"0.1")"), error));
     EXPECT_NE(std::string::npos, error.find("step")) << error;
     // The same row twice: a person would edit one and wonder why nothing happened.
     const std::string duplicated = R"({"pages":[{"id":"recording","label":"Recording","icon":"recording",

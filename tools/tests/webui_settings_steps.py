@@ -248,8 +248,9 @@ class SettingsPageSteps:
     def test_8n_number_stepper_uses_dot_decimals_and_default_auto_selects(self) -> None:
         self.page.evaluate("location.hash = '#enhancements'")
         try:
-            self.page.wait_for("Boolean(document.querySelector('[data-key=\"Graphics.sharpen_contrast\"] .number__input'))",
-                               "the sharpening contrast input")
+            self.page.wait_for(
+                "Boolean(document.querySelector('[data-key=\"Graphics.sharpen_contrast\"] .number__input'))",
+                "the sharpening contrast input")
             row = '[data-key="Graphics.sharpen_contrast"]'
             self.assertEqual(self.page.evaluate(f"document.querySelector('{row} .number__input').type"), "text",
                              "numeric inputs use dot-decimal text fields rather than locale-dependent type=number")
@@ -265,8 +266,9 @@ class SettingsPageSteps:
 
             self.page.evaluate("ce.store.resetAll()")
             self._tab("Unreal Engine 5")
-            self.page.wait_for("Boolean(document.querySelector('[data-key=\"UE5.tonemapper_sharpen\"] .number__input'))",
-                               "the UE5 tonemapper sharpen stepper")
+            self.page.wait_for(
+                "Boolean(document.querySelector('[data-key=\"UE5.tonemapper_sharpen\"] .number__input'))",
+                "the UE5 tonemapper sharpen stepper")
             ue5_row = '[data-key="UE5.tonemapper_sharpen"]'
             ue5_sharpen = f'{ue5_row} .number__input'
             box = self.page.evaluate(f"(() => {{ const i = document.querySelector('{ue5_sharpen}'); "
@@ -325,12 +327,14 @@ class SettingsPageSteps:
             self.page.wait_for("Boolean(document.querySelector('[data-key=\"Hotkeys.save_replay\"] .hotkey__clear'))",
                                "the Clear button on an optional hotkey")
             self.assertFalse(
-                self.page.evaluate("Boolean(document.querySelector('[data-key=\"Hotkeys.start_stop\"] .hotkey__clear'))"),
+                self.page.evaluate(
+                    "Boolean(document.querySelector('[data-key=\"Hotkeys.start_stop\"] .hotkey__clear'))"),
                 "start/stop cannot be unbound")
             self.page.evaluate("document.querySelector('[data-key=\"Hotkeys.save_replay\"] .hotkey__clear').click()")
             self.page.wait_for("ce.store.value('Hotkeys.save_replay') === ''", "clicking Clear unbinds the hotkey")
             self.assertTrue(
-                self.page.evaluate("document.querySelector('[data-key=\"Hotkeys.save_replay\"] .hotkey__clear').hidden"),
+                self.page.evaluate(
+                    "document.querySelector('[data-key=\"Hotkeys.save_replay\"] .hotkey__clear').hidden"),
                 "Clear hides once the hotkey is already empty")
             self.page.evaluate("ce.store.resetAll()")
 
@@ -365,8 +369,9 @@ class SettingsPageSteps:
 
             # Hex color inputs render a live swatch that updates as the value changes.
             self.page.evaluate("location.hash = '#overlay'")
-            self.page.wait_for("Boolean(document.querySelector('[data-key=\"Overlay.text_color\"] .color-field__swatch'))",
-                               "the text color swatch")
+            self.page.wait_for(
+                "Boolean(document.querySelector('[data-key=\"Overlay.text_color\"] .color-field__swatch'))",
+                "the text color swatch")
             color_input = "[data-key='Overlay.text_color'] .color-field input"
             swatch = "[data-key='Overlay.text_color'] .color-field__swatch"
             self.page.evaluate(f"(i => {{ i.value = 'ff5500'; i.dispatchEvent(new Event('input')); }})"

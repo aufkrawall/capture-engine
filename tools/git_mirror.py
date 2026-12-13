@@ -117,7 +117,15 @@ class GitMirror:
     def _git_run(self, arguments: Sequence[str], cwd: Optional[str] = None, *,
                  checkout: bool = False) -> subprocess.CompletedProcess:
         git = self.checkout_git if checkout else self.mirror_git
-        return subprocess.run([git, *arguments], cwd=cwd, env=self.env, capture_output=True, text=True,
+        env = self.env
+        if checkout:
+            checkout_bin = os.path.dirname(self.checkout_git)
+            if checkout_bin:
+                env = dict(self.env)
+                path = env.get("PATH", "")
+                if checkout_bin not in path.split(os.pathsep):
+                    env["PATH"] = f"{checkout_bin}{os.pathsep}{path}" if path else checkout_bin
+        return subprocess.run([git, *arguments], cwd=cwd, env=env, capture_output=True, text=True,
                               stdin=subprocess.DEVNULL, encoding="utf-8", errors="replace")
 
     def _checked(self, arguments: Sequence[str], cwd: Optional[str] = None, *, checkout: bool = False) -> str:
