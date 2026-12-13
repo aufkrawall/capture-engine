@@ -1,7 +1,7 @@
 # Web UI (loopback page)
 
 Status: complete through Slices 1A–1D, 2 and 3 of the web UI plan (kept outside the repository); the sections below
-describe what exists in the tree. Last verified: 2026-12-13 (Games profile editing, Find games notice, dot-decimal steppers, sentinel auto-select) against the sources named here.
+describe what exists in the tree. Last verified: 2026-12-13 (Games profile editing, Find games notice, dot-decimal steppers, UE5 sharpen/gamma, technical terms, DLL picker, hotkey clear, color swatches) against the sources named here.
 
 ## What it is
 
@@ -483,9 +483,16 @@ of the file as it was (`tests/test_settings_store.cpp`, `CommitCreatesAMissingPr
 - **"Not recording" warning**: removed the duplicate switches (`js/record_warning.js`) from My games on 2026-12-13 so
   the Overlay / Desktop indicator settings page stays the single source of truth.
 - **Settings inputs (2026-12-13)**: numeric rows (`rows.js`, `rows_collections.js`) use dot-decimal text fields with
-  custom stepper buttons (normalizing typed/pasted `,` to `.`) and optional per-row positive decimal `step` metadata in
-  `settings_layout.json` (`0.1` on sharpening contrast/amount, overlay opacity/outline thickness, camera border width);
-  clicking text fields holding `default`, `auto` or `off` highlights the word for immediate replacement.
+  custom stepper buttons (normalizing typed/pasted `,` to `.`) and optional per-row `step`, `min`, `max` metadata in
+  `settings_layout.json` (`0.01` on `UE5.tonemapper_sharpen`, `0.05` on `DLSS.dlss_sharpening`, `0.1` on sharpening
+  contrast/amount, mip bias, overlay opacity/outline thickness, camera border width); `UE5.display_gamma` uses the same
+  preset dropdown as `Graphics.display_gamma`; clicking text or number fields holding `default`, `auto` or `off`
+  highlights the word for immediate replacement. Encoder, rate-control, capture-method, color-space and hardware rows
+  keep standard technical terms (`NVENC`/`AMF`/`QuickSync`/`WMF`, `VBR`/`CBR`/`CQ`/`CQP`, `WGC`/`DXGI`, `LHM`) beside
+  plain descriptions. Path rows omit the duplicate `Default`/`Clear` button (relying on the row reset icon), and
+  `POST /api/v1/settings/pick_folder` accepts optional `"kind": "folder" | "dll"` (`kPickDll` / `PickTarget::Dll`) so
+  `*_dll_path` rows (except folder-based `DLSS.streamline_dll_path`) open a `.dll` picker. Optional hotkeys (all except
+  `Hotkeys.start_stop`) offer a `Clear` button to unbind to `""`, and hex `*_color` inputs render a live swatch.
 - **Search** lights the row it led to (`dom.pointOut`). **Automatic encoder** names its codec where every graphics card
   would pick the same one (`encoderRows.automaticCodec`); `ce_enumerate_encoders` reads what the drivers' hardware
   transforms register, not only which vendor is present.
