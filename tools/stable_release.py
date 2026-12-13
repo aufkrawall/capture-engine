@@ -55,9 +55,10 @@ WORKFLOW_FILE = "release-stable.yml"
 RUNNER_NAME = "windows-release"
 VERSION_PATTERN = re.compile(r"^0\.1\.(\d+)$")
 REPORT_NAME = "release_preflight.json"
-# Self-test suites that drive build outputs (the freshly linked setup stub). Before the
-# release build they would test the previous release's binaries; the build reruns them.
-BUILD_OUTPUT_SUITES = ("installer_native", "installer_ui")
+# Self-test suites that drive build outputs (the freshly linked setup stub or
+# unit_tests.exe). Before the release build they would test the previous release's
+# binaries; the build reruns them.
+BUILD_OUTPUT_SUITES = ("installer_native", "installer_ui", "webui_e2e")
 DETAIL_LINES = 12
 
 

@@ -99,7 +99,7 @@ class PreflightCompositionTest(unittest.TestCase):
         with mock.patch("tools.python_tool_self_tests.run_tool_self_tests", side_effect=fake_run):
             result = Preflight(ci=True, version="0.1.1", build_module=_fake_build()).check_self_tests()
         self.assertEqual(result.status, "pass")
-        self.assertEqual(set(captured["exclude"]), {"installer_native", "installer_ui"})
+        self.assertEqual(set(captured["exclude"]), {"installer_native", "installer_ui", "webui_e2e"})
 
     def test_a_failing_check_fails_the_preflight_and_lands_in_the_report(self) -> None:
         with tempfile.TemporaryDirectory() as root:
