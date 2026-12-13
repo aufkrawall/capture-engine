@@ -293,13 +293,16 @@ inline bool IsXeSSUpscalerModulePath(const CharT* path) {
 
 inline bool IsFFXFrameGenerationModulePath(const char* path);
 inline bool IsFFXFrameGenerationModulePath(const wchar_t* path);
+inline bool IsStreamlineFrameGenerationModulePath(const char* path);
+inline bool IsStreamlineFrameGenerationModulePath(const wchar_t* path);
 
 // A frame-generation runtime's own module, by its base name, wherever it was installed. A tool that ships
-// one does not make it the tool's code: OptiScaler keeps libxess_fg.dll, libxell.dll and
-// amd_fidelityfx_framegeneration_dx12.dll in its own "OptiScaler" folder, and the folder name matched the
-// overlay token below - so CE skipped XeFG's frames as an overlay's in both originator walks, read the
-// game-thread XeFG present as Streamline's and XeFG's presenter-thread present as the application's own
-// (Talos + OptiScaler XeFG, 20261023_183119).
+// one does not make it the tool's code: OptiScaler keeps libxess_fg.dll, libxell.dll,
+// amd_fidelityfx_framegeneration_dx12.dll, and its own Streamline stack (OptiScaler\streamline\sl.*.dll,
+// nvngx_dlssg.dll) in its own "OptiScaler" folder, and the folder name matched the overlay token below -
+// so CE skipped those runtime frames as an overlay's in originator walks, misattributing XeFG presents
+// (Talos + OptiScaler XeFG, 20261023_183119) and skipping OptiScaler-hosted Streamline DLSS-G presents
+// (Alan Wake 2 + OptiScaler DLSS-G/MFG).
 template <typename CharT>
 inline bool IsFrameGenerationRuntimeModulePath(const CharT* path) {
     if (!path || !*path) {
@@ -307,7 +310,8 @@ inline bool IsFrameGenerationRuntimeModulePath(const CharT* path) {
     }
     const CharT* baseName = ExtractModuleBaseName(path);
     return IsXeFGFrameGenerationModulePath(baseName) || IsXeLLModulePath(baseName) ||
-           IsXeSSUpscalerModulePath(baseName) || IsFFXFrameGenerationModulePath(baseName);
+           IsXeSSUpscalerModulePath(baseName) || IsFFXFrameGenerationModulePath(baseName) ||
+           IsStreamlineFrameGenerationModulePath(baseName);
 }
 
 template <typename CharT>

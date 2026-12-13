@@ -51,7 +51,8 @@ TEST_F(PresentOriginatorPolicyTest, XeFGModulesAreIdentifiedByBaseNameWhereverTh
 TEST_F(PresentOriginatorPolicyTest, ARuntimeModuleInOptiScalersFolderIsNotAnOverlay) {
     const std::string folder = kOptiScalerFolder;
     for (const char* runtime : {"libxess_fg.dll", "libxell.dll", "libxess.dll", "amd_fidelityfx_framegeneration_dx12.dll",
-                                "amd_fidelityfx_dx12.dll"}) {
+                                "amd_fidelityfx_dx12.dll", "streamline\\sl.interposer.dll", "streamline\\sl.common.dll",
+                                "streamline\\sl.dlss_g.dll", "streamline\\sl.dlss.dll", "streamline\\nvngx_dlssg.dll"}) {
         const std::string path = folder + runtime;
         EXPECT_TRUE(IsFrameGenerationRuntimeModulePath(path.c_str())) << path;
         EXPECT_FALSE(IsThirdPartyOverlayModulePath(path.c_str())) << path;
@@ -60,8 +61,39 @@ TEST_F(PresentOriginatorPolicyTest, ARuntimeModuleInOptiScalersFolderIsNotAnOver
     }
     EXPECT_TRUE(IsThirdPartyOverlayModulePath((folder + "OptiScaler.dll").c_str()));
     EXPECT_TRUE(IsThirdPartyOverlayModulePath((folder + "fakenvapi.dll").c_str()));
+    EXPECT_TRUE(IsThirdPartyOverlayModulePath((folder + "streamline\\fakenvapi.dll").c_str()));
     EXPECT_TRUE(IsThirdPartyOverlayModulePath("C:\\Program Files (x86)\\Steam\\gameoverlayrenderer64.dll"));
     EXPECT_FALSE(IsFrameGenerationRuntimeModulePath("C:\\Program Files (x86)\\Steam\\gameoverlayrenderer64.dll"));
+}
+
+TEST_F(PresentOriginatorPolicyTest, OptiScalerHostedStreamlinePresentOriginatesInStreamlineBelowForeignChain) {
+    const std::string slDlssg = std::string(kOptiScalerFolder) + "streamline\\sl.dlss_g.dll";
+    const std::string slInterposer = std::string(kOptiScalerFolder) + "streamline\\sl.interposer.dll";
+    const std::string optiProxy = "D:\\Games\\Title\\dxgi.dll";
+    ASSERT_TRUE(PublishIdentifiedThirdPartyOverlayModulePath(optiProxy.c_str()));
+
+    struct Frame {
+        const char* path;
+        bool captureEngine;
+    } frames[] = {
+        {"C:\\Program Files\\Capture Engine\\capture_hook_x64.dll", true},
+        {"", false},
+        {"C:\\WINDOWS\\SYSTEM32\\dxgi.dll", false},
+        {"C:\\Program Files (x86)\\RivaTuner Statistics Server\\RTSSHooks64.dll", false},
+        {slDlssg.c_str(), false},
+        {slInterposer.c_str(), false},
+        {optiProxy.c_str(), false},
+        {"D:\\Games\\Title\\Game.exe", false},
+    };
+    FrameKind kinds[8] = {};
+    for (int i = 0; i < 8; ++i) {
+        kinds[i] = ClassifyFrame(frames[i].path, frames[i].captureEngine, kSystemDirectory);
+    }
+    EXPECT_EQ(kinds[3], FrameKind::kThirdPartyOverlay);
+    EXPECT_EQ(kinds[4], FrameKind::kOther);
+    const int originator = SelectOriginatorFrame(kinds, 8);
+    ASSERT_EQ(originator, 4);
+    EXPECT_EQ(ClassifyOriginatorModule(frames[originator].path, false), Originator::kStreamline);
 }
 
 TEST_F(PresentOriginatorPolicyTest, OnlyTheSystemsOwnCopiesAreDispatchModules) {
