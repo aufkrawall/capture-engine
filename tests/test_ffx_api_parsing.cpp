@@ -247,6 +247,8 @@ TEST(FFXApiParsingTest, OfficialAMDFFXRuntimeModulesSkipInlineJumpsButArmConfigu
     EXPECT_FALSE(ce::ffx_api::ShouldPatchFFXImportsForModule(nullptr));
     EXPECT_FALSE(ce::ffx_api::ShouldArmProtectedOfficialFFXConfigureBreakpoint(nullptr));
     EXPECT_FALSE(ce::ffx_api::ShouldArmProtectedOfficialFFXConfigureBreakpoint("amd_fidelityfx_vk.dll"));
+    EXPECT_FALSE(
+        ce::ffx_api::ShouldArmProtectedOfficialFFXConfigureBreakpoint("amd_fidelityfx_framegeneration_vk.dll"));
 }
 
 TEST(FFXApiParsingTest, ProxyAndLegacyFFXModulesCanStillUseInlineExportHooks) {
@@ -313,6 +315,29 @@ TEST(FFXApiParsingTest, VulkanRuntimeModuleNamesAreRecognizedByFileName) {
     EXPECT_FALSE(ce::ffx_api::IsVulkanFFXRuntimeModuleName("amd_fidelityfx_dx12.dll"));
     EXPECT_FALSE(ce::ffx_api::IsVulkanFFXRuntimeModuleName("D:\\vk_games\\amd_fidelityfx_dx12.dll"));
     EXPECT_FALSE(ce::ffx_api::IsVulkanFFXRuntimeModuleName(nullptr));
+
+    EXPECT_TRUE(ce::ffx_api::IsDX12FFXRuntimeModuleName("amd_fidelityfx_dx12.dll"));
+    EXPECT_TRUE(ce::ffx_api::IsDX12FFXRuntimeModuleName("C:\\Games\\X\\AMD_FidelityFX_FrameGeneration_DX12.dll"));
+    EXPECT_FALSE(ce::ffx_api::IsDX12FFXRuntimeModuleName("amd_fidelityfx_framegeneration_vk.dll"));
+    EXPECT_FALSE(ce::ffx_api::IsDX12FFXRuntimeModuleName("D:\\dx12_games\\amd_fidelityfx_vk.dll"));
+    EXPECT_FALSE(ce::ffx_api::IsDX12FFXRuntimeModuleName(nullptr));
+}
+
+TEST(FFXApiParsingTest, DualBackendFFXModulesSkipMismatchedGraphicsApi) {
+    using ce::ffx_api::ShouldSkipFFXModuleForActiveGraphicsApi;
+
+    // Non-Vulkan process with both DX12 and VK FFX DLLs loaded: hook DX12, skip VK.
+    EXPECT_FALSE(ShouldSkipFFXModuleForActiveGraphicsApi("amd_fidelityfx_framegeneration_dx12.dll", false, false));
+    EXPECT_TRUE(ShouldSkipFFXModuleForActiveGraphicsApi("amd_fidelityfx_framegeneration_vk.dll", false, true));
+    EXPECT_TRUE(ShouldSkipFFXModuleForActiveGraphicsApi("amd_fidelityfx_vk.dll", false, true));
+
+    // Vulkan-only process before VulkanActive latches still allows hooking VK when no DX12 module was hooked.
+    EXPECT_FALSE(ShouldSkipFFXModuleForActiveGraphicsApi("amd_fidelityfx_framegeneration_vk.dll", false, false));
+
+    // Active Vulkan process skips DX12 FFX modules and allows VK FFX modules.
+    EXPECT_TRUE(ShouldSkipFFXModuleForActiveGraphicsApi("amd_fidelityfx_framegeneration_dx12.dll", true, false));
+    EXPECT_TRUE(ShouldSkipFFXModuleForActiveGraphicsApi("amd_fidelityfx_dx12.dll", true, false));
+    EXPECT_FALSE(ShouldSkipFFXModuleForActiveGraphicsApi("amd_fidelityfx_framegeneration_vk.dll", true, false));
 }
 
 TEST(FFXHookValidationTest, ProbeRecognizesExpectedInlineDetourSnapshot) {

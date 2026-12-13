@@ -71,8 +71,14 @@ void Init() {
         "fsr3mod.dll",
     };
 
+    const bool vulkanActive = DXGIShared::IsVulkanActive();
     bool foundSupportedModule = false;
+    bool hookedNonVulkanModule = false;
     for (size_t i = 0; i < _countof(ffxModules); ++i) {
+        if (ce::ffx_api::ShouldSkipFFXModuleForActiveGraphicsApi(ffxModuleNames[i], vulkanActive,
+                                                                hookedNonVulkanModule)) {
+            continue;
+        }
         HMODULE hMod = GetModuleHandleW(ffxModules[i]);
         // A name finds the first image loaded under it; when a second, same-named image created the
         // frame-generation swapchain, that one is the runtime in use (ffx_hook_runtime_image.cpp).
@@ -100,6 +106,9 @@ void Init() {
             g_FGCompat.SetFSRFGSupportPresent(true);
             if (ffx_hook_InstallHooksForModule(hMod, ffxModuleNames[i])) {
                 foundSupportedModule = true;
+                if (!ce::ffx_api::IsVulkanFFXRuntimeModuleName(ffxModuleNames[i])) {
+                    hookedNonVulkanModule = true;
+                }
                 continue;
             }
             // Module exists but has no FFX exports (e.g. real nvngx_dlssg.dll)

@@ -348,9 +348,36 @@ inline bool ShouldPatchFFXImportsForModule(const char* moduleNameOrPath) {
     return true;
 }
 
+// amd_fidelityfx_vk.dll / amd_fidelityfx_framegeneration_vk.dll. Only a positively identified Vulkan runtime
+// changes the backend; everything else keeps the established DX12/legacy handling.
+inline bool IsVulkanFFXRuntimeModuleName(const char* moduleNameOrPath) {
+    const char* fileName = PathFileName(moduleNameOrPath);
+    return fileName && *fileName && ContainsAsciiInsensitive(fileName, "_vk.");
+}
+
+inline bool IsDX12FFXRuntimeModuleName(const char* moduleNameOrPath) {
+    const char* fileName = PathFileName(moduleNameOrPath);
+    return fileName && *fileName && ContainsAsciiInsensitive(fileName, "_dx12.");
+}
+
+// When both DX12 and Vulkan FFX DLLs are loaded in the same process (for example when a tool
+// preloads both amd_fidelityfx_framegeneration_dx12.dll and amd_fidelityfx_framegeneration_vk.dll),
+// prevent the mismatched backend from overwriting CE's single global FFX original pointers and
+// thrashing periodic rescans.
+inline bool ShouldSkipFFXModuleForActiveGraphicsApi(const char* moduleNameOrPath, bool vulkanActive,
+                                                    bool alreadyHookedNonVulkan) {
+    if (vulkanActive && IsDX12FFXRuntimeModuleName(moduleNameOrPath)) {
+        return true;
+    }
+    if (!vulkanActive && alreadyHookedNonVulkan && IsVulkanFFXRuntimeModuleName(moduleNameOrPath)) {
+        return true;
+    }
+    return false;
+}
+
 inline bool ShouldArmProtectedOfficialFFXConfigureBreakpoint(const char* moduleNameOrPath) {
     const char* fileName = PathFileName(moduleNameOrPath);
-    if (!fileName || !*fileName) {
+    if (!fileName || !*fileName || IsVulkanFFXRuntimeModuleName(fileName)) {
         return false;
     }
 
@@ -361,13 +388,6 @@ inline bool ShouldArmProtectedOfficialFFXConfigureBreakpoint(const char* moduleN
     return ContainsAsciiInsensitive(fileName, "amd_fidelityfx_framegeneration") ||
            ContainsAsciiInsensitive(fileName, "amd_fidelityfx_dx12") ||
            ContainsAsciiInsensitive(fileName, "amd_fidelityfx_fg");
-}
-
-// amd_fidelityfx_vk.dll / amd_fidelityfx_framegeneration_vk.dll. Only a positively identified Vulkan runtime
-// changes the backend; everything else keeps the established DX12/legacy handling.
-inline bool IsVulkanFFXRuntimeModuleName(const char* moduleNameOrPath) {
-    const char* fileName = PathFileName(moduleNameOrPath);
-    return fileName && *fileName && ContainsAsciiInsensitive(fileName, "_vk.");
 }
 
 struct UnobservedContextAdoption {
