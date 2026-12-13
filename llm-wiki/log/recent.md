@@ -1,5 +1,23 @@
 # llm-wiki Log
 
+### 2026-12-13 - Web UI agent timed out on UAC-disabled / elevated-shell systems ("did not connect to its pipe in time")
+
+- User session `20261212_154721` (build 0.1.7164, elevation service active): `elevated=true`,
+  `[WebUI.Agent] launch identity: elevated tray, shell token of the same account`, then 5.004 s later
+  `the agent did not connect to its pipe in time`, blocking Browse, Find games and Add a game (`refused: scan/no_agent`,
+  `choose/no_agent`).
+- Root cause: when UAC is disabled (`EnableLUA=0`) or the built-in Administrator runs the desktop without Admin Approval
+  Mode, `explorer.exe` itself has `TokenIsElevated=1` (`TokenElevationTypeDefault`). `DuplicateShellToken()` handed that
+  token to the agent, `agent_main.cpp` refused `IsProcessElevated()` unconditionally (`AgentExitCode::Elevated` = 7), and
+  `AgentHost::ConnectAndAdmit` waited only on `io_event_` (never `process_`), hiding exit code 7 behind a 5 s timeout.
+- Fix (`webui-agent.md`, Pipe): classified `AgentTokenElevation` (`Unelevated`, `SplitElevated`, `DefaultElevated`),
+  updated `DecideAgentLaunchIdentity` and `DecideAgentElevationAllowed` (UAC split-elevated still always refused;
+  same-account `DefaultElevated` matches an equally `DefaultElevated` desktop shell and uses `Own` without requiring
+  `seclogon`), added `S:(ML;;NW;;;ME)` to `BuildAgentPipeSddl`, passed `LOGON_WITH_PROFILE` / `winsta0\default` /
+  `CreateEnvironmentBlock` for `Shell` launches, and waited on `process_` in `ConnectAndAdmit` to surface early exit
+  codes immediately (`WebUiAgentHost.*`).
+- Pending: confirmation on an affected UAC-disabled / built-in Administrator user system.
+
 ### 2026-12-12 - Dota 2 Vulkan SDR overlay colors washed out on `_SRGB` swapchains
 
 - Session `20261212_130144`: `vulkan_layer.log` showed `Render pass format=43` (`VK_FORMAT_R8G8B8A8_SRGB`) with

@@ -72,16 +72,26 @@ while an op code lacks a row, and a test drives every op through a session and p
 missing body cannot read as a generic failure or as a dead process.
 
 Pipe, created by the tray before it starts the agent: `\\.\pipe\CE_WebUiAgent_<random>`, one instance
-(`FILE_FLAG_FIRST_PIPE_INSTANCE`), `PIPE_REJECT_REMOTE_CLIENTS`, and a protected DACL (`D:P`) whose only ACEs are the
+(`FILE_FLAG_FIRST_PIPE_INSTANCE`), `PIPE_REJECT_REMOTE_CLIENTS`, a protected DACL (`D:P`) whose only ACEs are the
 tray user's SID and - when it differs, which is the elevated-with-alternate-credentials case - the SID of the account
-that owns the shell window. Whose token starts the agent is one pure decision, `DecideAgentLaunchIdentity`
-(`agent_host_security.cpp`, tests `WebUiAgentHost.An*Tray*`): an unelevated tray uses its own token; an elevated tray
-always uses the shell's token (`DuplicateShellToken` + `CreateProcessWithTokenW`), both when the shell is the same
-account - the ordinary UAC split token, e.g. the portable build without the elevation service - and when it is another
-one; it refuses ("the desktop shell's user could not be read") only when the shell window, process or token cannot be
-read, never falling back to its own token. Until 2026-12-12 a same-account elevated tray was refused too (the SID
-resolver folded "same account" into "unknown"), which left an elevated portable tray with no pickers, no game discovery
-and no library. Each start logs `[WebUI.Agent] launch identity: <reason>`. Admission order: the constant-time nonce comparison first, then
+that owns the shell window, and a Medium No-Write-Up mandatory label (`S:(ML;;NW;;;ME)`, added 2026-12-13) so a
+medium-integrity agent can always connect to a pipe created by a high-integrity tray while low-integrity/AppContainer
+processes remain blocked. Whose token starts the agent is one pure decision, `DecideAgentLaunchIdentity`
+(`agent_host_security.cpp`, tests `WebUiAgentHost.*`), over both processes' `AgentTokenElevation` (`Unelevated`,
+`SplitElevated` = `TokenElevationTypeFull`, `DefaultElevated` = `TokenElevationTypeDefault` with `TokenIsElevated != 0`,
+or `Unknown`) and SIDs: an unelevated tray uses its own token; an elevated tray whose desktop shell is unelevated or
+belongs to another account uses the shell's token (`DuplicateShellToken` + `CreateProcessWithTokenW` with
+`LOGON_WITH_PROFILE`, `winsta0\default` and `CreateEnvironmentBlock`); when UAC is disabled (`EnableLUA=0`) or the
+desktop runs as the built-in Administrator without Admin Approval Mode (both tray and shell are `DefaultElevated` under
+the same account), there is no lower-privilege split token to drop to, so the tray uses its own token (`Own`, avoiding
+a dependency on `seclogon`); and it refuses when either identity cannot be read or when the shell itself is UAC
+`SplitElevated`. On startup `agent_main.cpp` enforces the matching pure check `DecideAgentElevationAllowed`: unelevated
+tokens always pass, UAC `SplitElevated` tokens are always refused (`AgentExitCode::Elevated`), and `DefaultElevated`
+passes only when the desktop shell is the exact same account with `DefaultElevated`. Until 2026-12-13 `agent_main.cpp`
+refused any `IsProcessElevated()` token unconditionally, so UAC-disabled / built-in Administrator sessions failed after
+a 5 s timeout because `ConnectAndAdmit` waited only on the pipe event and ignored child exit. `ConnectAndAdmit` now
+waits on `{io_event_, process_, stop_event_}` and reports early exits immediately with `FormatAgentExitCode`. Each start
+logs `[WebUI.Agent] launch identity: <reason>`. Admission order: the constant-time nonce comparison first, then
 `GetNamedPipeClientProcessId`, then `QueryFullProcessImageName` against this executable (ordinal, case-insensitive);
 any mismatch answers a refusal and closes the pipe.
 

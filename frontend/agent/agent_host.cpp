@@ -93,8 +93,49 @@ HANDLE DuplicateShellToken() {
     return duplicated ? primary : nullptr;
 }
 
+std::wstring ParentDirectoryOf(const std::wstring& path) {
+    const size_t separator = path.find_last_of(L"\\/");
+    if (separator == std::wstring::npos || separator == 0)
+        return {};
+    return path.substr(0, separator);
+}
+
+// Loads userenv.dll from System32 on demand so CreateProcessWithTokenW can pass the desktop user's own environment
+// block (USERPROFILE, LOCALAPPDATA, TEMP) instead of an elevated or alternate-account tray's environment.
+class ShellEnvironmentBlock {
+public:
+    explicit ShellEnvironmentBlock(HANDLE token) {
+        using CreateFn = BOOL(WINAPI*)(LPVOID*, HANDLE, BOOL);
+        module_ = LoadLibraryExW(L"userenv.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        if (module_ == nullptr)
+            return;
+        const auto create = reinterpret_cast<CreateFn>(GetProcAddress(module_, "CreateEnvironmentBlock"));
+        destroy_ = reinterpret_cast<DestroyFn>(GetProcAddress(module_, "DestroyEnvironmentBlock"));
+        if (create == nullptr || destroy_ == nullptr)
+            return;
+        if (!create(&block_, token, FALSE))
+            block_ = nullptr;
+    }
+    ~ShellEnvironmentBlock() {
+        if (block_ != nullptr && destroy_ != nullptr)
+            destroy_(block_);
+        if (module_ != nullptr)
+            FreeLibrary(module_);
+    }
+    ShellEnvironmentBlock(const ShellEnvironmentBlock&) = delete;
+    ShellEnvironmentBlock& operator=(const ShellEnvironmentBlock&) = delete;
+
+    LPVOID get() const { return block_; }
+
+private:
+    using DestroyFn = BOOL(WINAPI*)(LPVOID);
+    HMODULE module_ = nullptr;
+    DestroyFn destroy_ = nullptr;
+    LPVOID block_ = nullptr;
+};
+
 std::string ExitCodeText(DWORD code) {
-    return std::to_string(code) + " (" + AgentExitCodeName(static_cast<int>(code)) + ")";
+    return FormatAgentExitCode(code);
 }
 
 // A reply ready for the wire, or "" when it does not fit its op's reply shape. A refusal always fits: it is one
@@ -248,8 +289,16 @@ bool AgentHost::SpawnAgent(const std::wstring& command_line, AgentLaunchToken to
             error = "an elevated tray could not borrow the desktop shell's token to start the agent unelevated";
             return false;
         }
-        const BOOL created = CreateProcessWithTokenW(shell_token, 0, image.c_str(), mutable_command.data(), flags,
-                                                     nullptr, nullptr, &startup, &process);
+        // Explicitly target the interactive desktop and pass the desktop user's own environment block, matching
+        // installer/integration.cpp's LaunchAsInteractiveUser: without them, Secondary Logon can hand an alternate
+        // administrator's USERPROFILE/LOCALAPPDATA or miss desktop binding for interactive dialogs.
+        startup.lpDesktop = const_cast<LPWSTR>(L"winsta0\\default");
+        ShellEnvironmentBlock environment(shell_token);
+        const DWORD shell_flags = flags | (environment.get() != nullptr ? CREATE_UNICODE_ENVIRONMENT : 0);
+        const std::wstring work_dir = ParentDirectoryOf(image);
+        const BOOL created = CreateProcessWithTokenW(
+            shell_token, LOGON_WITH_PROFILE, image.c_str(), mutable_command.data(), shell_flags, environment.get(),
+            work_dir.empty() ? nullptr : work_dir.c_str(), &startup, &process);
         const DWORD code = created ? 0 : GetLastError();
         CloseHandle(shell_token);
         if (!created) {
@@ -308,11 +357,34 @@ bool AgentHost::ConnectAndAdmit(std::string& error) {
             error = "the agent pipe could not accept a connection (" + Win32Text(code) + ")";
             return false;
         }
-        if (WaitForSingleObject(io_event_, static_cast<DWORD>(options_.connect_timeout_ms)) != WAIT_OBJECT_0) {
+        HANDLE waits[3] = {io_event_, nullptr, nullptr};
+        DWORD count = 1;
+        DWORD process_index = WAIT_FAILED;
+        DWORD stop_index = WAIT_FAILED;
+        if (process_ != nullptr) {
+            process_index = count;
+            waits[count++] = process_;
+        }
+        if (stop_event_ != nullptr) {
+            stop_index = count;
+            waits[count++] = stop_event_;
+        }
+        const DWORD wait = WaitForMultipleObjects(count, waits, FALSE, static_cast<DWORD>(options_.connect_timeout_ms));
+        if (wait != WAIT_OBJECT_0) {
             // Cancel before the stack's OVERLAPPED goes away, and wait for the cancellation to complete.
             CancelIoEx(pipe_, &overlapped);
             WaitForSingleObject(io_event_, INFINITE);
-            error = "the agent did not connect to its pipe in time";
+            if (process_ != nullptr &&
+                (wait == WAIT_OBJECT_0 + process_index || WaitForSingleObject(process_, 0) == WAIT_OBJECT_0)) {
+                DWORD exit_code = 0;
+                const bool known = GetExitCodeProcess(process_, &exit_code) != FALSE;
+                error = "the agent exited before connecting to its pipe (code " +
+                        (known ? ExitCodeText(exit_code) : std::string("unknown")) + ")";
+            } else if (stop_event_ != nullptr && wait == WAIT_OBJECT_0 + stop_index) {
+                error = "the desktop-user agent is stopping";
+            } else {
+                error = "the agent did not connect to its pipe in time";
+            }
             return false;
         }
         DWORD transferred = 0;
@@ -324,8 +396,14 @@ bool AgentHost::ConnectAndAdmit(std::string& error) {
 
     AgentFrame hello;
     const int64_t deadline = now_ms() + options_.connect_timeout_ms;
-    if (!ReadFrameLocked(AgentDirection::Request, hello, deadline, error))
+    if (!ReadFrameLocked(AgentDirection::Request, hello, deadline, error)) {
+        if (process_ != nullptr && WaitForSingleObject(process_, 0) == WAIT_OBJECT_0) {
+            DWORD exit_code = 0;
+            if (GetExitCodeProcess(process_, &exit_code))
+                error += " (agent exited with code " + ExitCodeText(exit_code) + ")";
+        }
         return false;
+    }
     const std::wstring image = options_.executable.empty() ? OwnImagePath() : options_.executable;
     AgentAdmissionInput input;
     input.expected_nonce_hex = nonce_hex_;

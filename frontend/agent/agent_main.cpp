@@ -28,10 +28,10 @@
 #include <vector>
 
 #include "frontend/agent/agent_bodies.h"
+#include "frontend/agent/agent_host.h"
 #include "frontend/agent/agent_paths.h"
 #include "frontend/agent/agent_protocol.h"
 #include "frontend/agent/agent_server.h"
-#include "frontend/app/desktop_user_open.h"
 #include "frontend/webui/webui_auth.h"
 
 namespace {
@@ -278,14 +278,15 @@ private:
     bool closed_ = false;
 };
 
-HANDLE ConnectAgentPipe(const std::wstring& name) {
+HANDLE ConnectAgentPipe(const std::wstring& name, DWORD& last_error) {
+    last_error = ERROR_SUCCESS;
     for (int attempt = 0; attempt < kConnectAttempts; ++attempt) {
         const HANDLE pipe = CreateFileW(name.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
                                         FILE_FLAG_OVERLAPPED, nullptr);
         if (pipe != INVALID_HANDLE_VALUE)
             return pipe;
-        const DWORD code = GetLastError();
-        if (code != ERROR_PIPE_BUSY && code != ERROR_FILE_NOT_FOUND)
+        last_error = GetLastError();
+        if (last_error != ERROR_PIPE_BUSY && last_error != ERROR_FILE_NOT_FOUND)
             return INVALID_HANDLE_VALUE;
         // The tray creates the pipe before it starts this process, so a busy name means its own connect is not
         // waiting yet. Wait on it rather than sleeping: the wait ends as soon as the server is there.
@@ -297,9 +298,11 @@ HANDLE ConnectAgentPipe(const std::wstring& name) {
 }  // namespace
 
 int RunWebUiAgent() {
-    // An agent with an elevated token would perform exactly the user's actions as an administrator, which is the
-    // failure mode this process exists to prevent: refuse instead of doing it.
-    if (ce::frontend::IsProcessElevated()) {
+    // An agent with a UAC-elevated token (or an elevated token higher than the desktop shell's own identity) would
+    // perform the user's actions with higher privileges than the desktop user, which is the failure mode this process
+    // exists to prevent. Only an unelevated token, or a non-split elevated token matching an equally non-split
+    // elevated desktop shell (UAC disabled / built-in Administrator without Admin Approval Mode), is admitted.
+    if (!ce::frontend::agent::IsAgentElevationAllowed()) {
         DebuggerLog(2, "refusing to run with an elevated token: the agent must be the desktop user");
         return static_cast<int>(AgentExitCode::Elevated);
     }
@@ -318,10 +321,11 @@ int RunWebUiAgent() {
                            Win32Text(GetLastError()) + "); the tray's job ends this process");
     }
     const ParentExitProbe parent_exited = MakeParentExitProbe(parent);
-    const HANDLE pipe = ConnectAgentPipe(arguments.pipe);
+    DWORD connect_error = ERROR_SUCCESS;
+    const HANDLE pipe = ConnectAgentPipe(arguments.pipe, connect_error);
     if (pipe == INVALID_HANDLE_VALUE) {
         DebuggerLog(2, "the agent pipe " + ToNarrow(arguments.pipe) + " could not be opened (" +
-                           Win32Text(GetLastError()) + ")");
+                           Win32Text(connect_error) + ")");
         if (parent != nullptr)
             CloseHandle(parent);
         return static_cast<int>(AgentExitCode::PipeUnavailable);

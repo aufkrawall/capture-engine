@@ -19,6 +19,7 @@ namespace {
 using ce::frontend::agent::AgentAdmission;
 using ce::frontend::agent::AgentAdmissionInput;
 using ce::frontend::agent::AgentAdmissionName;
+using ce::frontend::agent::AgentExitCode;
 using ce::frontend::agent::AgentHost;
 using ce::frontend::agent::AgentHostOptions;
 using ce::frontend::agent::AgentJobLimits;
@@ -27,11 +28,14 @@ using ce::frontend::agent::AgentLaunchToken;
 using ce::frontend::agent::AgentOp;
 using ce::frontend::agent::AgentRestartPolicy;
 using ce::frontend::agent::AgentStatus;
+using ce::frontend::agent::AgentTokenElevation;
 using ce::frontend::agent::BuildAgentPipeName;
 using ce::frontend::agent::BuildAgentPipeSddl;
 using ce::frontend::agent::CreateAgentPipe;
 using ce::frontend::agent::DecideAgentAdmission;
+using ce::frontend::agent::DecideAgentElevationAllowed;
 using ce::frontend::agent::DecideAgentLaunchIdentity;
+using ce::frontend::agent::FormatAgentExitCode;
 using ce::frontend::agent::QuoteAgentLaunchArgument;
 using ce::frontend::agent::ResolveAgentLaunchIdentity;
 
@@ -82,6 +86,28 @@ size_t AceCount(PSECURITY_DESCRIPTOR descriptor) {
     return information.AceCount;
 }
 
+bool MandatoryLabelOf(PSECURITY_DESCRIPTOR descriptor, std::string& sid_out, DWORD& mask_out) {
+    sid_out.clear();
+    mask_out = 0;
+    BOOL present = FALSE;
+    BOOL defaulted = FALSE;
+    PACL sacl = nullptr;
+    if (GetSecurityDescriptorSacl(descriptor, &present, &sacl, &defaulted) == FALSE || present == FALSE ||
+        sacl == nullptr)
+        return false;
+    SYSTEM_MANDATORY_LABEL_ACE* ace = nullptr;
+    if (GetAce(sacl, 0, reinterpret_cast<LPVOID*>(&ace)) == FALSE || ace == nullptr ||
+        ace->Header.AceType != SYSTEM_MANDATORY_LABEL_ACE_TYPE)
+        return false;
+    LPWSTR text = nullptr;
+    if (ConvertSidToStringSidW(&ace->SidStart, &text) == FALSE || text == nullptr)
+        return false;
+    sid_out = Narrow(text);
+    mask_out = ace->Mask;
+    LocalFree(text);
+    return true;
+}
+
 TEST(WebUiAgentHost, ThePipeNameIsTheAgentsRendezvous) {
     std::wstring name;
     ASSERT_TRUE(BuildAgentPipeName("ab12", name));
@@ -117,14 +143,15 @@ TEST(WebUiAgentHost, AQuotedRootArrivesAsTheFolderTheAgentWillCheck) {
 TEST(WebUiAgentHost, TheDaclNamesTheTrayUserAndTheDesktopUserAndNobodyElse) {
     std::wstring sddl;
     ASSERT_TRUE(BuildAgentPipeSddl(kTraySid, kDesktopSid, sddl));
-    EXPECT_EQ(sddl, L"D:P(A;;GA;;;S-1-5-21-1111-2222-3333-1001)(A;;GA;;;S-1-5-21-4444-5555-6666-1002)");
+    EXPECT_EQ(sddl,
+              L"D:P(A;;GA;;;S-1-5-21-1111-2222-3333-1001)(A;;GA;;;S-1-5-21-4444-5555-6666-1002)S:(ML;;NW;;;ME)");
 
     // The ordinary unelevated launch: the tray user is the desktop user, so one ACE is the whole grant.
     ASSERT_TRUE(BuildAgentPipeSddl(kTraySid, kTraySid, sddl));
-    EXPECT_EQ(sddl, L"D:P(A;;GA;;;S-1-5-21-1111-2222-3333-1001)");
+    EXPECT_EQ(sddl, L"D:P(A;;GA;;;S-1-5-21-1111-2222-3333-1001)S:(ML;;NW;;;ME)");
 
     ASSERT_TRUE(BuildAgentPipeSddl(kTraySid, "", sddl));
-    EXPECT_EQ(sddl, L"D:P(A;;GA;;;S-1-5-21-1111-2222-3333-1001)");
+    EXPECT_EQ(sddl, L"D:P(A;;GA;;;S-1-5-21-1111-2222-3333-1001)S:(ML;;NW;;;ME)");
 
     // A SID is pasted into SDDL text, so anything that could end an ACE or add one is refused, not escaped.
     EXPECT_FALSE(BuildAgentPipeSddl("", "", sddl));
@@ -139,40 +166,126 @@ TEST(WebUiAgentHost, TheDaclNamesTheTrayUserAndTheDesktopUserAndNobodyElse) {
 // unelevated half of that account's split token. That shell token is the agent's token; refusing it left an elevated
 // tray with no folder picker, no game discovery and no library at all.
 TEST(WebUiAgentHost, AnElevatedTrayStartsTheAgentWithTheShellTokenOfTheSameAccount) {
-    const AgentLaunchIdentity same = DecideAgentLaunchIdentity(true, kTraySid, kTraySid);
+    const AgentLaunchIdentity same = DecideAgentLaunchIdentity(AgentTokenElevation::SplitElevated, kTraySid,
+                                                               AgentTokenElevation::Unelevated, kTraySid);
     EXPECT_EQ(same.token, AgentLaunchToken::Shell) << same.reason;
     EXPECT_EQ(same.tray_sid, kTraySid);
     EXPECT_TRUE(same.desktop_sid.empty()) << "one account needs one ACE";
     EXPECT_STREQ(same.reason, "elevated tray, shell token of the same account");
 
     // Elevation through another administrator's credentials: the shell's account is the agent's and gets the pipe.
-    const AgentLaunchIdentity other = DecideAgentLaunchIdentity(true, kTraySid, kDesktopSid);
+    const AgentLaunchIdentity other = DecideAgentLaunchIdentity(AgentTokenElevation::SplitElevated, kTraySid,
+                                                                AgentTokenElevation::Unelevated, kDesktopSid);
     EXPECT_EQ(other.token, AgentLaunchToken::Shell) << other.reason;
     EXPECT_EQ(other.desktop_sid, kDesktopSid);
     EXPECT_STREQ(other.reason, "elevated tray, shell token of another account");
+
+    // Built-in Administrator (no split token) elevated from a standard user's desktop still drops to the shell user.
+    const AgentLaunchIdentity builtin_other = DecideAgentLaunchIdentity(AgentTokenElevation::DefaultElevated, kTraySid,
+                                                                        AgentTokenElevation::Unelevated, kDesktopSid);
+    EXPECT_EQ(builtin_other.token, AgentLaunchToken::Shell) << builtin_other.reason;
+    EXPECT_EQ(builtin_other.desktop_sid, kDesktopSid);
+    EXPECT_STREQ(builtin_other.reason, "elevated tray, shell token of another account");
+
+    // Alternate account over an elevated desktop shell still drops to the shell's account.
+    const AgentLaunchIdentity other_default = DecideAgentLaunchIdentity(
+        AgentTokenElevation::DefaultElevated, kTraySid, AgentTokenElevation::DefaultElevated, kDesktopSid);
+    EXPECT_EQ(other_default.token, AgentLaunchToken::Shell) << other_default.reason;
+    EXPECT_EQ(other_default.desktop_sid, kDesktopSid);
 }
 
-TEST(WebUiAgentHost, AnElevatedTrayRefusesOnlyWhenTheShellCannotBeRead) {
+// UAC disabled (EnableLUA=0) or built-in Administrator without Admin Approval Mode: Explorer itself holds the exact
+// same non-split elevated token as the tray. There is no lower-privilege split token to drop to, and using Own avoids
+// depending on Secondary Logon.
+TEST(WebUiAgentHost, ADefaultElevatedDesktopShellOfTheSameAccountUsesOwnToken) {
+    const AgentLaunchIdentity same = DecideAgentLaunchIdentity(AgentTokenElevation::DefaultElevated, kTraySid,
+                                                               AgentTokenElevation::DefaultElevated, kTraySid);
+    EXPECT_EQ(same.token, AgentLaunchToken::Own) << same.reason;
+    EXPECT_EQ(same.tray_sid, kTraySid);
+    EXPECT_TRUE(same.desktop_sid.empty());
+    EXPECT_STREQ(same.reason, "elevated desktop shell of the same account (no UAC split token), own token");
+}
+
+TEST(WebUiAgentHost, AnElevatedTrayRefusesWhenTheShellCannotBeReadOrIsUacElevated) {
     // No shell token means the only token left is our own elevated one, which invariant 3 forbids.
-    const AgentLaunchIdentity unread = DecideAgentLaunchIdentity(true, kTraySid, "");
+    const AgentLaunchIdentity unread =
+        DecideAgentLaunchIdentity(AgentTokenElevation::SplitElevated, kTraySid, AgentTokenElevation::Unknown, "");
     EXPECT_EQ(unread.token, AgentLaunchToken::Refused);
     EXPECT_NE(std::string(unread.reason).find("the desktop shell's user could not be read"), std::string::npos)
         << unread.reason;
 
-    const AgentLaunchIdentity no_self = DecideAgentLaunchIdentity(true, "", kTraySid);
+    const AgentLaunchIdentity unread_default =
+        DecideAgentLaunchIdentity(AgentTokenElevation::DefaultElevated, kTraySid, AgentTokenElevation::Unknown, "");
+    EXPECT_EQ(unread_default.token, AgentLaunchToken::Refused);
+
+    // A desktop shell that is itself UAC split-elevated would hand the agent an elevated UAC token.
+    const AgentLaunchIdentity uac_shell = DecideAgentLaunchIdentity(AgentTokenElevation::SplitElevated, kTraySid,
+                                                                    AgentTokenElevation::SplitElevated, kTraySid);
+    EXPECT_EQ(uac_shell.token, AgentLaunchToken::Refused);
+    EXPECT_NE(std::string(uac_shell.reason).find("desktop shell itself is UAC-elevated"), std::string::npos)
+        << uac_shell.reason;
+
+    const AgentLaunchIdentity no_self =
+        DecideAgentLaunchIdentity(AgentTokenElevation::SplitElevated, "", AgentTokenElevation::Unelevated, kTraySid);
     EXPECT_EQ(no_self.token, AgentLaunchToken::Refused);
     EXPECT_TRUE(no_self.tray_sid.empty());
-    EXPECT_EQ(DecideAgentLaunchIdentity(false, "", "").token, AgentLaunchToken::Refused);
+    EXPECT_EQ(DecideAgentLaunchIdentity(AgentTokenElevation::Unknown, kTraySid, AgentTokenElevation::Unelevated, kTraySid)
+                  .token,
+              AgentLaunchToken::Refused);
+    EXPECT_EQ(DecideAgentLaunchIdentity(AgentTokenElevation::Unelevated, "", AgentTokenElevation::Unknown, "").token,
+              AgentLaunchToken::Refused);
 }
 
 TEST(WebUiAgentHost, AnUnelevatedTrayStartsTheAgentWithItsOwnToken) {
     // Whether the shell could be read does not matter: our own token is already the desk user's.
     for (const std::string& shell : {kTraySid, std::string(), kDesktopSid}) {
-        const AgentLaunchIdentity identity = DecideAgentLaunchIdentity(false, kTraySid, shell);
+        const AgentLaunchIdentity identity = DecideAgentLaunchIdentity(
+            AgentTokenElevation::Unelevated, kTraySid,
+            shell.empty() ? AgentTokenElevation::Unknown : AgentTokenElevation::Unelevated, shell);
         EXPECT_EQ(identity.token, AgentLaunchToken::Own) << shell;
         EXPECT_EQ(identity.tray_sid, kTraySid);
         EXPECT_EQ(identity.desktop_sid, shell == kDesktopSid ? kDesktopSid : std::string()) << shell;
     }
+}
+
+TEST(WebUiAgentHost, TheAgentAdmitsUnelevatedAndSameAccountNonSplitDesktopTokensOnly) {
+    // Unelevated is always allowed, even if the desktop shell could not be queried.
+    EXPECT_TRUE(DecideAgentElevationAllowed(AgentTokenElevation::Unelevated, kTraySid, AgentTokenElevation::Unknown, ""));
+    EXPECT_TRUE(DecideAgentElevationAllowed(AgentTokenElevation::Unelevated, kTraySid,
+                                            AgentTokenElevation::Unelevated, kDesktopSid));
+
+    // UAC disabled / built-in Administrator: allowed only when Explorer is the exact same account with the same
+    // non-split elevated token.
+    EXPECT_TRUE(DecideAgentElevationAllowed(AgentTokenElevation::DefaultElevated, kTraySid,
+                                            AgentTokenElevation::DefaultElevated, kTraySid));
+    EXPECT_FALSE(DecideAgentElevationAllowed(AgentTokenElevation::DefaultElevated, kTraySid,
+                                             AgentTokenElevation::Unelevated, kTraySid));
+    EXPECT_FALSE(DecideAgentElevationAllowed(AgentTokenElevation::DefaultElevated, kTraySid,
+                                             AgentTokenElevation::Unelevated, kDesktopSid));
+    EXPECT_FALSE(DecideAgentElevationAllowed(AgentTokenElevation::DefaultElevated, kTraySid,
+                                             AgentTokenElevation::DefaultElevated, kDesktopSid));
+    EXPECT_FALSE(DecideAgentElevationAllowed(AgentTokenElevation::DefaultElevated, kTraySid,
+                                             AgentTokenElevation::Unknown, ""));
+    EXPECT_FALSE(DecideAgentElevationAllowed(AgentTokenElevation::DefaultElevated, "",
+                                             AgentTokenElevation::DefaultElevated, ""));
+
+    // A UAC split-elevated token (TokenElevationTypeFull) is never allowed under any shell state.
+    EXPECT_FALSE(DecideAgentElevationAllowed(AgentTokenElevation::SplitElevated, kTraySid,
+                                             AgentTokenElevation::Unelevated, kTraySid));
+    EXPECT_FALSE(DecideAgentElevationAllowed(AgentTokenElevation::SplitElevated, kTraySid,
+                                             AgentTokenElevation::SplitElevated, kTraySid));
+    EXPECT_FALSE(DecideAgentElevationAllowed(AgentTokenElevation::SplitElevated, kTraySid,
+                                             AgentTokenElevation::DefaultElevated, kTraySid));
+
+    // Unknown elevation fails closed.
+    EXPECT_FALSE(DecideAgentElevationAllowed(AgentTokenElevation::Unknown, kTraySid,
+                                             AgentTokenElevation::Unelevated, kTraySid));
+}
+
+TEST(WebUiAgentHost, ExitCodeFormattingDistinguishesAgentCodesAndCrashStatus) {
+    EXPECT_EQ(FormatAgentExitCode(static_cast<DWORD>(AgentExitCode::Elevated)), "7 (started elevated)");
+    EXPECT_EQ(FormatAgentExitCode(static_cast<DWORD>(AgentExitCode::PipeUnavailable)), "3 (pipe unavailable)");
+    EXPECT_EQ(FormatAgentExitCode(0xC0000142u), "0xc0000142 (unknown)");
 }
 
 TEST(WebUiAgentHost, AdmissionChecksTheNonceBeforeAnythingElse) {
@@ -271,14 +384,20 @@ TEST(WebUiAgentHost, ThePipeIsCreatedOnceAndItsDaclIsTheOneAskedFor) {
     HANDLE pipe = CreateAgentPipe(name, sddl, error);
     ASSERT_NE(pipe, nullptr) << error;
 
-    // The DACL the kernel holds is the one the SDDL described: one ACE, for this process's own user.
+    // The DACL the kernel holds is the one the SDDL described: one ACE, for this process's own user,
+    // and the mandatory label is Medium No-Write-Up so a medium-IL agent can always connect to a high-IL tray's pipe.
     PSECURITY_DESCRIPTOR descriptor = nullptr;
-    ASSERT_EQ(GetSecurityInfo(pipe, SE_KERNEL_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, nullptr, nullptr,
-                              &descriptor),
+    ASSERT_EQ(GetSecurityInfo(pipe, SE_KERNEL_OBJECT, DACL_SECURITY_INFORMATION | LABEL_SECURITY_INFORMATION, nullptr,
+                              nullptr, nullptr, nullptr, &descriptor),
               static_cast<DWORD>(ERROR_SUCCESS));
     ASSERT_NE(descriptor, nullptr);
     EXPECT_EQ(AceCount(descriptor), 1u);
     EXPECT_EQ(SidOfFirstAce(descriptor), Narrow(tray_sid.c_str()));
+    std::string label_sid;
+    DWORD label_mask = 0;
+    ASSERT_TRUE(MandatoryLabelOf(descriptor, label_sid, label_mask));
+    EXPECT_EQ(label_sid, "S-1-16-8192");
+    EXPECT_EQ(label_mask, static_cast<DWORD>(SYSTEM_MANDATORY_LABEL_NO_WRITE_UP));
     LocalFree(descriptor);
 
     // FILE_FLAG_FIRST_PIPE_INSTANCE: a second creator of the same name is refused instead of joining it.

@@ -49,19 +49,36 @@ bool BuildAgentPipeName(std::string_view random_hex, std::wstring& name);
 // escape is needed. Exposed so the launch line is tested against the parser the agent itself uses.
 std::wstring QuoteAgentLaunchArgument(std::wstring_view value);
 
-// The DACL text of the agent pipe: a protected DACL granting generic access to the tray user and, when the desktop
-// user is a different account, to that account as well. False when either SID is not shaped like one, because this
+// The DACL and mandatory label text of the agent pipe: a protected DACL granting generic access to the tray user and,
+// when the desktop user is a different account, to that account as well, plus a Medium No-Write-Up mandatory label
+// ("S:(ML;;NW;;;ME)") so a medium-integrity agent can always connect to a pipe created by an elevated tray while
+// low-integrity / AppContainer processes remain blocked. False when either SID is not shaped like one, because this
 // text is parsed as SDDL and a SID carrying a parenthesis would rewrite the whole DACL.
 bool BuildAgentPipeSddl(std::string_view tray_sid, std::string_view desktop_sid, std::wstring& sddl);
 
+// How a Windows process token is elevated:
+//   - Unelevated: TokenIsElevated == 0 (standard user, or the limited half of a UAC split token).
+//   - SplitElevated: TokenIsElevated != 0 with TokenElevationTypeFull (the elevated half of a UAC split token;
+//     an unelevated desktop-user token exists for this account).
+//   - DefaultElevated: TokenIsElevated != 0 with TokenElevationTypeDefault (UAC disabled / EnableLUA=0, or the
+//     built-in Administrator without Admin Approval Mode; no lower-privilege split token exists for this account).
+enum class AgentTokenElevation {
+    Unknown,
+    Unelevated,
+    SplitElevated,
+    DefaultElevated,
+};
+
 // Whose token the agent starts with, and which accounts its pipe grants. An unelevated tray starts it with its own
-// token. An elevated tray always starts it with the desktop shell's token, never its own (invariant 3), whether the
-// shell runs as the same account - the ordinary UAC split token, an administrator whose Explorer is unelevated - or as
-// another one (elevation through alternate credentials). Only a shell that cannot be read at all, or a tray whose own
-// user cannot be read, leaves nothing to start the agent as, and that is a refusal with its reason.
+// token. An elevated tray with a UAC split token (or whose desktop shell runs as another account or unelevated) always
+// starts it with the desktop shell's token, never its own (invariant 3). When UAC is disabled or the desktop shell
+// itself runs as the built-in Administrator without a split token (both tray and shell are DefaultElevated under the
+// same account), the tray's own token already is the desktop user's identity, so Own avoids depending on Secondary
+// Logon. Only a shell that cannot be read, a shell that is itself UAC split-elevated, or a tray whose own identity
+// cannot be read is refused.
 enum class AgentLaunchToken {
-    Own,      // unelevated tray: CreateProcess with this process's token
-    Shell,    // elevated tray: CreateProcessWithToken with the shell's token
+    Own,      // CreateProcess with this process's token
+    Shell,    // CreateProcessWithToken with the shell's token
     Refused,  // nothing safe to start the agent as; `reason` says why
 };
 
@@ -74,10 +91,26 @@ struct AgentLaunchIdentity {
 
 // The decision alone, from values: `shell_sid` is empty when the shell window, its process or its token could not be
 // read. Exposed so every branch is tested without an elevated test process.
-AgentLaunchIdentity DecideAgentLaunchIdentity(bool elevated, std::string_view tray_sid, std::string_view shell_sid);
+AgentLaunchIdentity DecideAgentLaunchIdentity(AgentTokenElevation tray_elevation, std::string_view tray_sid,
+                                              AgentTokenElevation shell_elevation, std::string_view shell_sid);
 
-// The decision over this process: its elevation, its own user and the user of the process owning the shell window.
+// The decision over this process: its elevation, its own user and the desktop shell's elevation and user.
 AgentLaunchIdentity ResolveAgentLaunchIdentity();
+
+// Whether the agent process's own token is safe to serve desktop-user requests (invariant 3):
+//   - Unelevated is always allowed.
+//   - SplitElevated (UAC elevated half) is never allowed.
+//   - DefaultElevated (UAC disabled or built-in Administrator without split token) is allowed only when the desktop
+//     shell itself runs as the same user with DefaultElevated (so no lower-privilege desktop identity exists).
+bool DecideAgentElevationAllowed(AgentTokenElevation self_elevation, std::string_view self_sid,
+                                 AgentTokenElevation shell_elevation, std::string_view shell_sid);
+
+// The live check the agent process runs on startup (agent_main.cpp).
+bool IsAgentElevationAllowed();
+
+// Human-readable agent exit code for tray diagnostics: decimal plus name for AgentExitCode values, hex plus name for
+// Windows NTSTATUS / crash codes (>= 0x80000000).
+std::string FormatAgentExitCode(DWORD code);
 
 // Creates the one instance of `name` with the security descriptor `sddl` describes. False and `error` (with the
 // raw Win32 code) when that name already has an instance, when the DACL cannot be applied, or when the pipe
