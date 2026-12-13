@@ -41,6 +41,7 @@ extern void DX11Hook_OnSwapChainCreated(IDXGISwapChain* pSwapChain);
 #include "hook/runtime/hook_common.h"
 #include "hook/runtime/module_replacement.h"
 #include "hook/overlay/overlay_compat.h"
+#include "hook/present/dxgi_shared.h"
 #include "hook/streamline/streamline_runtime_policy.h"
 #include "d3d10_device_wrap.h"
 
@@ -285,6 +286,13 @@ static HMODULE ApplicationDXGI() {
     return ce::module_replacement::ApplicationModuleByName("dxgi.dll");
 }
 
+static HMODULE InternalProbeDXGIModule() {
+    HMODULE systemDXGI = DXGIShared::GetSystemDXGIModuleHandle();
+    return ce::dx12_overlay_policy::ShouldBypassThirdPartyDXGIProxyForInternalProbe(true, systemDXGI != nullptr)
+               ? systemDXGI
+               : ApplicationDXGI();
+}
+
 static void* GetLiveDXGIExport(const char* funcName) {
     HMODULE hDXGI = ApplicationDXGI();
     return hDXGI ? reinterpret_cast<void*>(GetProcAddress(hDXGI, funcName)) : nullptr;
@@ -334,6 +342,14 @@ static Fn SelectDXGIFactoryExportForCall(const char* functionName, Fn unhookedFn
 // These caches intentionally outlive static destruction: another DLL may create
 // a factory during its own process-detach path after CE's static destructors ran.
 HRESULT WINAPI Wrapped_CreateDXGIFactory(REFIID riid, void** ppFactory) {
+    if (DX12_IsInternalDXGISwapchainProbe()) {
+        static auto* const s_probeFn = new ce::module_export::CachedUnhookedExport("CreateDXGIFactory");
+        if (auto* probeFn = reinterpret_cast<PFN_CreateDXGIFactory>(s_probeFn->Get(InternalProbeDXGIModule()))) {
+            return probeFn(riid, ppFactory);
+        }
+        return E_FAIL;
+    }
+
     // Guard against mutual recursion with third-party overlay hooks (e.g., Steam).
     thread_local bool t_inFactory = false;
     if (t_inFactory) {
@@ -405,6 +421,14 @@ HRESULT WINAPI Wrapped_CreateDXGIFactory(REFIID riid, void** ppFactory) {
 }
 
 HRESULT WINAPI Wrapped_CreateDXGIFactory1(REFIID riid, void** ppFactory) {
+    if (DX12_IsInternalDXGISwapchainProbe()) {
+        static auto* const s_probeFn = new ce::module_export::CachedUnhookedExport("CreateDXGIFactory1");
+        if (auto* probeFn = reinterpret_cast<PFN_CreateDXGIFactory1>(s_probeFn->Get(InternalProbeDXGIModule()))) {
+            return probeFn(riid, ppFactory);
+        }
+        return E_FAIL;
+    }
+
     // Guard against mutual recursion with third-party overlay hooks (e.g., Steam).
     thread_local bool t_inFactory1 = false;
     if (t_inFactory1) {
@@ -463,6 +487,14 @@ HRESULT WINAPI Wrapped_CreateDXGIFactory1(REFIID riid, void** ppFactory) {
 }
 
 HRESULT WINAPI Wrapped_CreateDXGIFactory2(UINT Flags, REFIID riid, void** ppFactory) {
+    if (DX12_IsInternalDXGISwapchainProbe()) {
+        static auto* const s_probeFn = new ce::module_export::CachedUnhookedExport("CreateDXGIFactory2");
+        if (auto* probeFn = reinterpret_cast<PFN_CreateDXGIFactory2>(s_probeFn->Get(InternalProbeDXGIModule()))) {
+            return probeFn(Flags, riid, ppFactory);
+        }
+        return E_FAIL;
+    }
+
     // Guard against mutual recursion with third-party overlay hooks (e.g., Steam).
     // When Steam EAT-hooks dxgi.dll, oCreateDXGIFactory2 points to Steam's
     // trampoline (OverlayHookD3D3).  Calling it during SL's DllMain crashes

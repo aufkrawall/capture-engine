@@ -551,8 +551,8 @@ void STDMETHODCALLTYPE DetourExecuteCommandLists(ID3D12CommandQueue* pThis, UINT
         if (immediateCallerIsOverlay) {
             static ce::log_meter::StreamChangeGate<16> s_overlayCallerGate;
             if (const auto verdict = s_overlayCallerGate.Observe(
-                    ce::log_meter::FieldKey(pThis),
-                    ce::log_meter::FieldKey(currentQueueEntry, callerFromThirdPartyOverlay, forwardsApplicationLists))) {
+                    ce::log_meter::FieldKey(pThis, callerFromThirdPartyOverlay, forwardsApplicationLists),
+                    ce::log_meter::FieldKey(currentQueueEntry))) {
                 HookLogImportant("DX12: ExecuteCommandLists from %s: %s (queue=%p liveEntry=%p)%s", eclCallerModulePath,
                                  callerFromThirdPartyOverlay ? "overlay-owned"
                                  : forwardsApplicationLists

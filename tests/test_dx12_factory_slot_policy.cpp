@@ -4,6 +4,7 @@
 #include <string>
 
 #include "hook/d3d12/dx12_factory_slot_policy.h"
+#include "hook/d3d12/dx12_overlay_policy/overlay_submission.h"
 
 #include "source_fragment_reader.h"
 
@@ -371,6 +372,28 @@ TEST(Dx12FactorySlotPolicyTest, ColdNativeLoadRetriesCreationHooksBeforeBootstra
     ASSERT_NE(serviceRetry, std::string::npos);
     ASSERT_NE(presentReady, std::string::npos);
     EXPECT_LT(serviceRetry, presentReady);
+}
+
+TEST(Dx12FactorySlotPolicyTest, InternalSwapchainProbesBypassThirdPartyDxgiProxyForSystemDxgi) {
+    using ce::dx12_overlay_policy::ShouldBypassThirdPartyDXGIProxyForInternalProbe;
+
+    EXPECT_TRUE(ShouldBypassThirdPartyDXGIProxyForInternalProbe(/*internalSwapchainProbe=*/true,
+                                                                /*systemDXGIAvailable=*/true));
+    EXPECT_FALSE(ShouldBypassThirdPartyDXGIProxyForInternalProbe(/*internalSwapchainProbe=*/true,
+                                                                 /*systemDXGIAvailable=*/false));
+    EXPECT_FALSE(ShouldBypassThirdPartyDXGIProxyForInternalProbe(/*internalSwapchainProbe=*/false,
+                                                                 /*systemDXGIAvailable=*/true));
+    EXPECT_FALSE(ShouldBypassThirdPartyDXGIProxyForInternalProbe(/*internalSwapchainProbe=*/false,
+                                                                 /*systemDXGIAvailable=*/false));
+
+    const std::string install = ReadSource("hook/d3d12/dx12_hook_hook_install.cpp");
+    const size_t tempFn = install.find("void HookSwapchainVTableViaTempSwapchain(");
+    ASSERT_NE(tempFn, std::string::npos);
+    const size_t systemLookup = install.find("DXGIShared::GetSystemDXGIModuleHandle()", tempFn);
+    const size_t fallbackLookup = install.find("GetModuleHandleA(\"dxgi.dll\")", tempFn);
+    ASSERT_NE(systemLookup, std::string::npos);
+    ASSERT_NE(fallbackLookup, std::string::npos);
+    EXPECT_LT(systemLookup, fallbackLookup);
 }
 
 }  // namespace

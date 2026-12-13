@@ -530,6 +530,13 @@ inline bool ShouldUseLiveDXGIFactoryExportForFrameGenerationRuntime(bool bypassF
            !liveExportFromCaptureHookModule;
 }
 
+inline bool ShouldBypassThirdPartyDXGIProxyForInternalProbe(bool internalSwapchainProbe, bool systemDXGIAvailable) {
+    // CE's internal D3D11/D3D12 WARP hook-discovery probes must never create or destroy
+    // synthetic swapchains through a third-party dxgi.dll proxy (such as OptiScaler) or
+    // Streamline's interposer factory when system dxgi.dll is resident.
+    return internalSwapchainProbe && systemDXGIAvailable;
+}
+
 inline bool ShouldArmStreamlineStartupTransitionWindowForFreshAuthoritativeRuntimeQueue(
     bool authoritativeStreamlineRuntimeQueue, bool queueMatchesCurrentSwapchainQueue) {
     return authoritativeStreamlineRuntimeQueue && !queueMatchesCurrentSwapchainQueue;

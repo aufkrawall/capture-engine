@@ -414,7 +414,9 @@ bool TempSwapchainRefusedForLegacyPresentationProcess() {
 }
 
 void HookSwapchainVTableViaTempSwapchain(bool presentOnly, bool guardedSystemRouteOnly) {
-HMODULE hDXGI = GetModuleHandleA("dxgi.dll");
+HMODULE hDXGI = DXGIShared::GetSystemDXGIModuleHandle();
+if (!hDXGI)
+    hDXGI = GetModuleHandleA("dxgi.dll");
 HMODULE hD3D12 = GetModuleHandleA("d3d12.dll");
 if (!hDXGI || !hD3D12)
     return;
