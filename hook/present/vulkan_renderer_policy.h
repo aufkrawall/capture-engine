@@ -51,14 +51,18 @@ inline bool ShouldInstallEarlyD3DDXGIHooks(bool vulkanLayerModuleLoaded) {
     return !vulkanLayerModuleLoaded;
 }
 
-// Runtime DLL presence is not proof of D3D12 use. In particular, a legacy
-// client or translation front-end can load d3d12.dll through an overlay while
-// its non-system D3D9/D3D11 runtime owns rendering. Do not create a speculative
-// DX12 device/swapchain in that process; confirmed D3D12 device evidence wins.
+// Runtime DLL presence is not proof of D3D12 use. A legacy client, a translation
+// front-end, or a Vulkan title whose CE Vulkan layer has already negotiated into the
+// process (before its first vkCreateSwapchainKHR publishes vulkanLayerClaim) can load
+// d3d12.dll transitively or through the ICD's DXGI transport. Do not create a
+// speculative DX12 device/swapchain or start the DX12 watchdog in that window;
+// confirmed D3D12 device evidence wins.
 inline bool ShouldSuppressSpeculativeDX12Bootstrap(bool d3d12DeviceCreated,
                                                    bool nonSystemD3D11Runtime,
-                                                   bool nonSystemD3D9Runtime) {
-    return !d3d12DeviceCreated && (nonSystemD3D11Runtime || nonSystemD3D9Runtime);
+                                                   bool nonSystemD3D9Runtime,
+                                                   bool vulkanLayerModuleLoaded = false) {
+    return !d3d12DeviceCreated &&
+           (nonSystemD3D11Runtime || nonSystemD3D9Runtime || vulkanLayerModuleLoaded);
 }
 
 // Whether D3D11 hooks should be initialized.

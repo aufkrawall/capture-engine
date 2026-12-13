@@ -1,6 +1,8 @@
 #include "dx12_hook_internal.h"
 #include "dx12_hook_main_shared.h"
 #include "dx12_device_trace.h"
+#include "common/logging/log_meter.h"
+#include "hook/present/vulkan_renderer_policy.h"
 
 static void FillFGSessionLegacyStateView(ce::fg_session::DX12LegacyStateView* out);
 
@@ -47,6 +49,32 @@ void DX12Hook::Init() {
     std::lock_guard<std::recursive_mutex> lock(s_InitMutex);
     if (s_InitDone)
         return;
+
+    // CRITICAL FIX: Check if Vulkan owns rendering (or CE's Vulkan layer is already
+    // resident before its first swapchain publication) before latching s_InitDone or
+    // installing ANY DXGI hooks / WARP bootstrap / watchdog. A rare multi-API title
+    // that probes Vulkan and then creates a real D3D12 device can still initialize
+    // later once WasD3D12DeviceCreated() becomes true.
+    static ce::log_meter::ChangeGate s_skipGate;
+    if (DXGIShared::IsVulkanActive()) {
+        if (const auto verdict = s_skipGate.Observe(ce::log_meter::FieldKey(true, false))) {
+            HookLog("DX12: Vulkan active (evidence-based), deferring DX12Hook::Init%s",
+                    ce::log_meter::SuppressedNote(verdict.suppressed).c_str());
+        }
+        return;
+    }
+    const bool residentVulkanLayer =
+        GetModuleHandleW(L"VK_LAYER_CE_overlay.dll") != nullptr ||
+        GetModuleHandleW(L"VK_LAYER_CE_overlay_x86.dll") != nullptr;
+    if (ce::vulkan_renderer_policy::ShouldSuppressSpeculativeDX12Bootstrap(
+            WasD3D12DeviceCreated(), false, false, residentVulkanLayer)) {
+        if (const auto verdict = s_skipGate.Observe(ce::log_meter::FieldKey(false, true))) {
+            HookLog("DX12: Deferring speculative DX12Hook::Init while CE Vulkan layer is resident "
+                    "(awaiting real D3D12 device or Vulkan swapchain claim)%s",
+                    ce::log_meter::SuppressedNote(verdict.suppressed).c_str());
+        }
+        return;
+    }
     s_InitDone = true;
 
     ce::fg_session::RegisterDX12LegacyStateProvider(&FillFGSessionLegacyStateView);
@@ -54,18 +82,6 @@ void DX12Hook::Init() {
     DXGIShared::g_PostSLStartupActivationService.store(&DX12_TryInvokePostSLStartupActivationCallbackFromSharedService,
                                                        std::memory_order_release);
     ce::fg_session::EmitFGEvent(ce::fg_session::FGEventKind::kPresentObserved, "DX12Hook::Init");
-
-    // CRITICAL FIX: Check if Vulkan actually owns rendering before installing
-    // ANY DXGI hooks.  Vulkan games using WSI-to-DXGI mapping can freeze if we
-    // hook DXGI.  The decision is evidence-based and shared with
-    // CheckAndInstallHooks: a DX12 UE5 process that merely loads vulkan-1.dll
-    // as a transitive dependency must still receive the DX12 hooks.
-    if (DXGIShared::IsVulkanActive()) {
-        HookLog(
-            "DX12: Vulkan active (evidence-based), SKIPPING ALL DXGI hook "
-            "installation");
-        return;
-    }
 
     // Arm DRED auto-breadcrumbs + page-fault as early as possible. DRED is a
     // process-global setting that only affects devices created AFTER this call,

@@ -121,10 +121,10 @@ void CheckAndInstallHooks() {
   // they agree with hook installation (a DX12 UE5 process that merely loads
   // vulkan-1.dll keeps full DXGI processing and the overlay).
   DXGIShared::SetVulkanActiveForDXGIPresentPath(s_vulkanActive);
+  const bool vulkanLayerModuleLoaded =
+      GetModuleHandleW(L"VK_LAYER_CE_overlay.dll") != nullptr ||
+      GetModuleHandleW(L"VK_LAYER_CE_overlay_x86.dll") != nullptr;
   if (s_vulkanActive) {
-    const bool vulkanLayerModuleLoaded =
-        GetModuleHandleW(L"VK_LAYER_CE_overlay.dll") != nullptr ||
-        GetModuleHandleW(L"VK_LAYER_CE_overlay_x86.dll") != nullptr;
     ce::vulkan_dxgi_fifo::RegisterDynamicFactoryHooks(vulkanLayerModuleLoaded);
   }
 
@@ -175,7 +175,8 @@ void CheckAndInstallHooks() {
 #endif
     const bool suppressDX12HookForD3DTranslation =
         ce::vulkan_renderer_policy::ShouldSuppressSpeculativeDX12Bootstrap(
-            d3d12DeviceCreated, dxvkD3D11WrapperLoaded, nonSystemD3D9Runtime);
+            d3d12DeviceCreated, dxvkD3D11WrapperLoaded, nonSystemD3D9Runtime,
+            vulkanLayerModuleLoaded);
     if (!s_vulkanActive && !g_DX12Hook && hD3D12 && shouldInitDX12Hook &&
         !suppressDX12HookForD3DTranslation) {
       HookLogImportant(
@@ -195,12 +196,14 @@ void CheckAndInstallHooks() {
       g_DX12Hook->Init();
       HookLogImportant("DX12 hook instance ready");
     } else if (!s_vulkanActive && !g_DX12Hook && hD3D12 && suppressDX12HookForD3DTranslation) {
-      static bool s_loggedDX12SkipForD3DTranslation = false;
-      if (!s_loggedDX12SkipForD3DTranslation) {
-        HookLog("DX12 hook init deferred: d3d12.dll is present, but a non-system D3D translation runtime "
-                "owns rendering (d3d11=%d d3d9=%s)",
-                dxvkD3D11WrapperLoaded ? 1 : 0, d3d9RuntimeName);
-        s_loggedDX12SkipForD3DTranslation = true;
+      static ce::log_meter::ChangeGate s_dx12DeferGate;
+      const uint64_t deferKey = ce::log_meter::FieldKey(dxvkD3D11WrapperLoaded, nonSystemD3D9Runtime,
+                                                        vulkanLayerModuleLoaded);
+      if (const auto verdict = s_dx12DeferGate.Observe(deferKey)) {
+        HookLog("DX12 hook init deferred: d3d12.dll is present, but a Vulkan layer or non-system D3D "
+                "translation runtime is active (vkLayer=%d d3d11=%d d3d9=%s)%s",
+                vulkanLayerModuleLoaded ? 1 : 0, dxvkD3D11WrapperLoaded ? 1 : 0, d3d9RuntimeName,
+                ce::log_meter::SuppressedNote(verdict.suppressed).c_str());
       }
     } else if (!s_vulkanActive && !g_DX12Hook && hD3D12 && !shouldInitDX12Hook) {
       static bool s_loggedWaitingForRealDX12Use = false;

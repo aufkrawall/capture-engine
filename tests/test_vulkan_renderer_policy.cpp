@@ -391,8 +391,11 @@ TEST(VulkanRendererPolicyTest, D3D9BootstrapRejectsVulkanAndTranslationRuntimes)
 TEST(VulkanRendererPolicyTest, TranslationRuntimeSuppressesOnlyUnprovenDX12Bootstrap) {
     EXPECT_TRUE(ShouldSuppressSpeculativeDX12Bootstrap(false, /*nonSystemD3D11Runtime=*/true, false));
     EXPECT_TRUE(ShouldSuppressSpeculativeDX12Bootstrap(false, false, /*nonSystemD3D9Runtime=*/true));
-    EXPECT_FALSE(ShouldSuppressSpeculativeDX12Bootstrap(false, false, false));
-    EXPECT_FALSE(ShouldSuppressSpeculativeDX12Bootstrap(/*d3d12DeviceCreated=*/true, true, true));
+    EXPECT_TRUE(ShouldSuppressSpeculativeDX12Bootstrap(false, false, false, /*vulkanLayerModuleLoaded=*/true))
+        << "resident CE Vulkan layer must suppress speculative DX12 bootstrap before first vkCreateSwapchainKHR";
+    EXPECT_FALSE(ShouldSuppressSpeculativeDX12Bootstrap(false, false, false, /*vulkanLayerModuleLoaded=*/false));
+    EXPECT_FALSE(ShouldSuppressSpeculativeDX12Bootstrap(/*d3d12DeviceCreated=*/true, true, true, true))
+        << "confirmed D3D12 device creation wins over speculative suppression";
 }
 
 TEST(VulkanRendererPolicyTest, DirectChildRendererInheritsActiveProfileEligibility) {
