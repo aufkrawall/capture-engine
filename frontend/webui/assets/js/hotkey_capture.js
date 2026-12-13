@@ -36,6 +36,24 @@
     const ARMED_LABEL = 'Cancel';
     const IDLE_TITLE = 'Press a key combination to assign this hotkey';
     const ARMED_TITLE = 'Cancel hotkey capture';
+    // How a stored combination reads in the field.
+    const DISPLAY_WORDS = {
+        CTRL: 'Ctrl', CONTROL: 'Ctrl', ALT: 'Alt', SHIFT: 'Shift', WIN: 'Win', WINDOWS: 'Win',
+        MINUS: '-', PLUS: '=', EQUALS: '=', SPACE: 'Space',
+        PAGEUP: 'Page up', PGUP: 'Page up', PAGEDOWN: 'Page down', PGDN: 'Page down',
+        INSERT: 'Insert', INS: 'Insert', DELETE: 'Delete', DEL: 'Delete',
+        BACKSPACE: 'Backspace', BACK: 'Backspace', ENTER: 'Enter', RETURN: 'Enter',
+        TAB: 'Tab', ESC: 'Esc', ESCAPE: 'Esc', UP: 'Up', DOWN: 'Down', LEFT: 'Left', RIGHT: 'Right',
+        PRINTSCREEN: 'Print screen', PRTSC: 'Print screen', SCROLLLOCK: 'Scroll lock', PAUSE: 'Pause', BREAK: 'Pause'
+    };
+
+    function describeHotkey(text) {
+        if (typeof text !== 'string' || text === '') return '';
+        return text.split('+').map(function (part) {
+            const upper = part.trim().toUpperCase();
+            return DISPLAY_WORDS[upper] || part.trim();
+        }).join(' + ');
+    }
     // One sentence for every capture that recorded nothing: the empty chord a canceled or timed-out capture sends, and
     // the deadline the page gives a capture whose event never arrives.
     const NOTHING_RECORDED = 'No key pressed; hotkey unchanged.';
@@ -202,7 +220,7 @@
         function paint() {
             const armed = capture !== null && capture.key === row.key;
             const busy = capture !== null && !armed;
-            input.value = ce.rows.describeHotkey(text);
+            input.value = describeHotkey(text);
             input.disabled = disabled;
             input.setAttribute('aria-busy', armed ? 'true' : 'false');
             button.textContent = armed ? ARMED_LABEL : IDLE_LABEL;
@@ -268,6 +286,7 @@
             return capture !== null ? capture.key : '';
         },
         event: event,
+        describeHotkey: describeHotkey,
         createControl: createControl
     };
 }(window.ce = window.ce || {}));

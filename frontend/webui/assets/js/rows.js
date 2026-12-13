@@ -25,43 +25,6 @@
 
     const TRUE_WORDS = ['true', '1', 'yes', 'on'];
     const SENTINEL_WORDS = ['default', 'auto', 'off'];
-    // How a stored combination reads in the field.
-    const DISPLAY_WORDS = {
-        CTRL: 'Ctrl',
-        CONTROL: 'Ctrl',
-        ALT: 'Alt',
-        SHIFT: 'Shift',
-        WIN: 'Win',
-        WINDOWS: 'Win',
-        MINUS: '-',
-        PLUS: '=',
-        EQUALS: '=',
-        SPACE: 'Space',
-        PAGEUP: 'Page up',
-        PGUP: 'Page up',
-        PAGEDOWN: 'Page down',
-        PGDN: 'Page down',
-        INSERT: 'Insert',
-        INS: 'Insert',
-        DELETE: 'Delete',
-        DEL: 'Delete',
-        BACKSPACE: 'Backspace',
-        BACK: 'Backspace',
-        ENTER: 'Enter',
-        RETURN: 'Enter',
-        TAB: 'Tab',
-        ESC: 'Esc',
-        ESCAPE: 'Esc',
-        UP: 'Up',
-        DOWN: 'Down',
-        LEFT: 'Left',
-        RIGHT: 'Right',
-        PRINTSCREEN: 'Print screen',
-        PRTSC: 'Print screen',
-        SCROLLLOCK: 'Scroll lock',
-        PAUSE: 'Pause',
-        BREAK: 'Pause'
-    };
 
     let nextId = 0;
 
@@ -74,14 +37,9 @@
         return TRUE_WORDS.indexOf(String(text).toLowerCase()) >= 0;
     }
 
-    // The stored value as the field shows it: modifiers first, then the key. Anything the table does not name keeps
-    // its own spelling, so a value typed elsewhere still reads back as itself.
     function describeHotkey(text) {
-        if (typeof text !== 'string' || text === '') return '';
-        return text.split('+').map(function (part) {
-            const upper = part.trim().toUpperCase();
-            return DISPLAY_WORDS[upper] || part.trim();
-        }).join(' + ');
+        return ce.hotkeyCapture && typeof ce.hotkeyCapture.describeHotkey === 'function'
+            ? ce.hotkeyCapture.describeHotkey(text) : (typeof text === 'string' ? text : '');
     }
 
     function normalizeDecimal(text) {
@@ -327,14 +285,30 @@
         const id = uniqueId('setting');
         const select = dom.el('select', { class: 'select', attrs: { id: id } });
         const labels = row.value_labels || {};
-        const values = optionValues(row, options.entry);
-        values.forEach(function (value) {
-            let text = labels[value] || value;
-            if (row.key === 'Video.encoder' && ce.devices && typeof ce.devices.encoderLabel === 'function') {
-                text = ce.devices.encoderLabel(value, text);
-            }
-            select.appendChild(dom.el('option', { attrs: { value: value }, text: text }));
-        });
+        const rawValues = optionValues(row, options.entry);
+        const values = [];
+        function labelFor(value) {
+            const text = labels[value] || value;
+            return row.key === 'Video.encoder' && ce.devices && typeof ce.devices.encoderLabel === 'function'
+                ? ce.devices.encoderLabel(value, text) : text;
+        }
+        const groups = ce.devices && typeof ce.devices.selectGroups === 'function'
+            ? ce.devices.selectGroups(row.key, rawValues, labels) : null;
+        if (groups) {
+            groups.forEach(function (group) {
+                const target = group.label ? dom.el('optgroup', { attrs: { label: group.label } }) : select;
+                group.items.forEach(function (item) {
+                    values.push(item.value);
+                    target.appendChild(dom.el('option', { attrs: { value: item.value }, text: item.label }));
+                });
+                if (target !== select) select.appendChild(target);
+            });
+        } else {
+            rawValues.forEach(function (value) {
+                values.push(value);
+                select.appendChild(dom.el('option', { attrs: { value: value }, text: labelFor(value) }));
+            });
+        }
         if (ce.devices && typeof ce.devices.extraSelectOptions === 'function') {
             ce.devices.extraSelectOptions(row.key).forEach(function (extra) {
                 if (values.indexOf(extra.value) < 0) {
@@ -343,25 +317,20 @@
                 }
             });
         }
-        select.addEventListener('change', function () {
-            options.onChange(select.value);
-        });
+        select.addEventListener('change', function () { options.onChange(select.value); });
         return {
             node: select,
             id: id,
             set: function (text, state) {
                 const value = String(text);
                 if (value !== '' && values.indexOf(value) < 0) {
-                    // A value the layout has no words for yet still has to survive a save: keep it selectable.
                     values.push(value);
-                    select.appendChild(dom.el('option', { attrs: { value: value }, text: value }));
+                    select.appendChild(dom.el('option', { attrs: { value: value }, text: labelFor(value) }));
                 }
                 select.value = value;
                 select.disabled = state.disabled === true;
             },
-            focus: function () {
-                select.focus();
-            }
+            focus: function () { select.focus(); }
         };
     }
 

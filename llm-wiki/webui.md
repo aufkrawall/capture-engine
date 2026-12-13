@@ -496,7 +496,9 @@ of the file as it was (`tests/test_settings_store.cpp`, `CommitCreatesAMissingPr
   `Hotkeys.start_stop`) offer a `Clear` button to unbind to `""`, and hex `*_color` inputs render a live swatch.
 - **Search** lights the row it led to (`dom.pointOut`). **Automatic encoder** names both the codec and resolved encoder
   family (`encoderRows.automaticSummary`, e.g. `Automatic (AV1 NVENC)` on a single-family machine, or `NVENC / AMF`
-  across multi-GPU systems); `ce_enumerate_encoders` reads what the drivers' hardware transforms register, not only
+  across multi-GPU systems), and `encoderRows.selectGroups` omits the redundant `*_auto` aliases from the dropdown
+  (preserving them with friendly labels if already set in `config.ini`) while grouping **Detected on this PC** above
+  **Not detected on this PC**; `ce_enumerate_encoders` reads what the drivers' hardware transforms register, not only
   which vendor is present.
 - **Home**: the time left uses the average of the running file once there are 10 s of it, and keeps what it shows until a
   reading is 10% away (`steadyTime`).

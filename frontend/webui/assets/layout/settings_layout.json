@@ -144,9 +144,9 @@
                   "help": "Automatic picks the best encoder of the GPU that encodes. A named encoder is used as chosen and never switched behind your back.",
                   "value_labels": {
                     "auto": "Automatic",
-                    "av1_auto": "AV1, any encoder",
-                    "hevc_auto": "HEVC, any encoder",
-                    "h264_auto": "H.264, any encoder",
+                    "av1_auto": "AV1 (Auto)",
+                    "hevc_auto": "HEVC (Auto)",
+                    "h264_auto": "H.264 (Auto)",
                     "av1_nvenc": "AV1 (NVENC)",
                     "hevc_nvenc": "HEVC (NVENC)",
                     "h264_nvenc": "H.264 (NVENC)",

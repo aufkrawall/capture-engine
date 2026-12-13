@@ -38,6 +38,11 @@ const laptop = nvidia.concat([{ id: 'hevc_qsv', available: true }]);
 const windowsOnly = [{ id: 'h264_mf', available: true }, { id: 'h264_nvenc', available: false }];
 const rtx30WithAv1Mf = [{ id: 'hevc_nvenc', available: true }, { id: 'h264_nvenc', available: true },
                         { id: 'av1_mf', available: true }];
+const allValues = ['auto', 'av1_auto', 'hevc_auto', 'h264_auto', 'av1_nvenc', 'hevc_amf', 'h264_qsv', 'h264_mf'];
+const labels = {
+    auto: 'Automatic', av1_auto: 'AV1 (Auto)', hevc_auto: 'HEVC (Auto)', h264_auto: 'H.264 (Auto)',
+    av1_nvenc: 'AV1 (NVENC)', hevc_amf: 'HEVC (AMF)', h264_qsv: 'H.264 (QuickSync)', h264_mf: 'H.264 (WMF)'
+};
 process.stdout.write(JSON.stringify({
     named: shown('hevc_amf', nvidia),
     upper: shown(' AV1_NVENC ', []),
@@ -61,7 +66,14 @@ process.stdout.write(JSON.stringify({
         rules.automaticSummary(dualAv1, 'av1_auto'),
         rules.automaticSummary(rtx30WithAv1Mf, 'av1_auto'),
         rules.automaticSummary(rtx30WithAv1Mf, 'hevc_auto')
-    ]
+    ],
+    formatted: [
+        rules.formatLabel('auto', 'Automatic', nvidia),
+        rules.formatLabel('hevc_auto', 'HEVC (Auto)', rtx30WithAv1Mf),
+        rules.formatLabel('hevc_amf', 'HEVC (AMF)', nvidia)
+    ],
+    groupsWithInventory: rules.selectGroups(allValues, labels, nvidia),
+    groupsWithoutInventory: rules.selectGroups(allValues, labels, [])
 }));
 """
 
@@ -91,6 +103,26 @@ class EncoderRowsTest(unittest.TestCase):
             ["AV1 NVENC", "AV1, NVENC / AMF", "NVENC / QuickSync", "H.264 WMF", "", "",
              "NVENC", "NVENC / AMF", "WMF", "NVENC"],
             "automatic summary names the resolved encoder family alongside the codec")
+        self.assertEqual(shown["formatted"],
+                         ["Automatic (AV1 NVENC)", "HEVC (Auto: NVENC)", "HEVC (AMF) (not detected)"])
+        self.assertEqual(
+            shown["groupsWithInventory"],
+            [
+                {"label": "", "items": [{"value": "auto", "label": "Automatic (AV1 NVENC)"}]},
+                {"label": "Detected on this PC", "items": [
+                    {"value": "av1_nvenc", "label": "AV1 (NVENC)"},
+                    {"value": "h264_mf", "label": "H.264 (WMF)"}
+                ]},
+                {"label": "Not detected on this PC", "items": [
+                    {"value": "hevc_amf", "label": "HEVC (AMF)"},
+                    {"value": "h264_qsv", "label": "H.264 (QuickSync)"}
+                ]}
+            ],
+            "dropdown omits *_auto and separates detected encoders from undetected ones")
+        self.assertEqual(
+            [item["value"] for item in shown["groupsWithoutInventory"][0]["items"]],
+            ["auto", "av1_nvenc", "hevc_amf", "h264_qsv", "h264_mf"],
+            "without device inventory the list stays flat while still omitting *_auto")
 
 
 if __name__ == "__main__":

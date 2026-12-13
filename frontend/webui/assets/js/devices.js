@@ -83,23 +83,19 @@
         return null;
     }
 
-    // Annotates unavailable encoders on Video.encoder without hiding options, and names the codec and encoder an
-    // automatic choice resolves to on this machine. It names the recording's encoder; a live stream is always H.264.
+    // Annotates unavailable encoders on Video.encoder, and names the codec and encoder an automatic choice resolves to
+    // on this machine. It names the recording's encoder; a live stream is always H.264.
     function encoderLabel(id, baseLabel) {
         if (!loaded || typeof id !== 'string') return baseLabel;
-        if (id === 'auto' || /^(av1|hevc|h264)_auto$/.test(id)) {
-            const resolved = typeof ce.encoderRows.automaticSummary === 'function'
-                ? ce.encoderRows.automaticSummary(inventory.encoders, id)
-                : (id === 'auto' ? ce.encoderRows.automaticCodec(inventory.encoders) : '');
-            return resolved === '' ? baseLabel : baseLabel + ' (' + resolved + ')';
-        }
-        for (let i = 0; i < inventory.encoders.length; i += 1) {
-            const enc = inventory.encoders[i];
-            if (enc && enc.id === id) {
-                return enc.available === false ? baseLabel + ' (not detected)' : baseLabel;
-            }
+        if (ce.encoderRows && typeof ce.encoderRows.formatLabel === 'function') {
+            return ce.encoderRows.formatLabel(id, baseLabel, inventory.encoders);
         }
         return baseLabel;
+    }
+
+    function selectGroups(key, values, labels) {
+        if (key !== 'Video.encoder' || !ce.encoderRows || typeof ce.encoderRows.selectGroups !== 'function') return null;
+        return ce.encoderRows.selectGroups(values, labels, loaded ? inventory.encoders : []);
     }
 
     ce.devices = {
@@ -110,6 +106,7 @@
         },
         extraSelectOptions: extraSelectOptions,
         pickerOptions: pickerOptions,
-        encoderLabel: encoderLabel
+        encoderLabel: encoderLabel,
+        selectGroups: selectGroups
     };
 }(window.ce = window.ce || {}));

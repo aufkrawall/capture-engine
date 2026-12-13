@@ -114,10 +114,68 @@
         return hasEncoder(encoders, prefix + '_mf') ? FAMILY_LABELS.mf : '';
     }
 
+    function isCodecAuto(id) {
+        return /^(av1|hevc|h264)_auto$/.test(fold(id));
+    }
+
+    function formatLabel(id, baseLabel, encoders) {
+        const text = typeof baseLabel === 'string' && baseLabel !== '' ? baseLabel : String(id || '');
+        const key = fold(id);
+        if (key === 'auto') {
+            const summary = automaticSummary(encoders, 'auto');
+            return summary === '' ? text : text + ' (' + summary + ')';
+        }
+        if (isCodecAuto(key)) {
+            const summary = automaticSummary(encoders, key);
+            if (summary === '') return text;
+            return /\(Auto\)$/.test(text) ? text.replace(/\(Auto\)$/, '(Auto: ' + summary + ')') : text + ' (' + summary + ')';
+        }
+        const list = Array.isArray(encoders) ? encoders : [];
+        for (let i = 0; i < list.length; i += 1) {
+            if (list[i] && fold(list[i].id) === key && list[i].available === false) return text + ' (not detected)';
+        }
+        return text;
+    }
+
+    // Builds the Encoder dropdown groups: Automatic at top, omitting redundant *_auto aliases (which still work when
+    // set in config.ini), and separating detected encoders from unavailable ones when device inventory is present.
+    function selectGroups(values, labels, encoders) {
+        const words = labels && typeof labels === 'object' ? labels : {};
+        const list = Array.isArray(encoders) ? encoders : [];
+        const hasInventory = list.length > 0;
+        const availability = {};
+        list.forEach(function (item) {
+            if (item && typeof item.id === 'string') availability[fold(item.id)] = item.available !== false;
+        });
+        const top = [];
+        const detectedItems = [];
+        const unavailableItems = [];
+        (Array.isArray(values) ? values : []).forEach(function (raw) {
+            const key = fold(raw);
+            if (isCodecAuto(key)) return;
+            const base = words[raw] || raw;
+            if (key === 'auto') {
+                top.push({ value: raw, label: formatLabel(raw, base, list) });
+            } else if (hasInventory && availability[key] === false) {
+                unavailableItems.push({ value: raw, label: base });
+            } else {
+                detectedItems.push({ value: raw, label: base });
+            }
+        });
+        if (!hasInventory) return [{ label: '', items: top.concat(detectedItems) }];
+        const groups = [];
+        if (top.length !== 0) groups.push({ label: '', items: top });
+        if (detectedItems.length !== 0) groups.push({ label: 'Detected on this PC', items: detectedItems });
+        if (unavailableItems.length !== 0) groups.push({ label: 'Not detected on this PC', items: unavailableItems });
+        return groups;
+    }
+
     ce.encoderRows = {
         ENCODER_KEY: ENCODER_KEY,
         automaticCodec: automaticCodec,
         automaticSummary: automaticSummary,
+        formatLabel: formatLabel,
+        selectGroups: selectGroups,
         applies: applies
     };
 }(window.ce = window.ce || {}));

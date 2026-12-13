@@ -305,6 +305,18 @@ class SettingsPageSteps:
                                "the recordings folder row")
             self.assertEqual(self.page.evaluate("document.querySelectorAll('.path__clear').length"), 0,
                              "no redundant path Clear/Default button beside Browse")
+            # Encoder dropdown omits redundant *_auto aliases by default while preserving one if stored in config.ini.
+            enc_vals = self.page.evaluate(
+                "[...document.querySelectorAll('[data-key=\"Video.encoder\"] option')].map(o => o.value)")
+            for omitted in ("av1_auto", "hevc_auto", "h264_auto"):
+                self.assertNotIn(omitted, enc_vals)
+            self.assertIn("av1_nvenc", enc_vals)
+            self.page.evaluate("ce.store.set('Video.encoder', 'hevc_auto')")
+            self.assertEqual(
+                self.page.evaluate("(() => { const s = document.querySelector('[data-key=\"Video.encoder\"] select');"
+                                   " return s.value + '|' + s.selectedOptions[0].textContent; })()"),
+                "hevc_auto|HEVC (Auto)")
+            self.page.evaluate("ce.store.resetAll()")
 
             # Optional hotkeys expose Clear to unbind them; Hotkeys.start_stop never does.
             self.page.evaluate("location.hash = '#settings'")
