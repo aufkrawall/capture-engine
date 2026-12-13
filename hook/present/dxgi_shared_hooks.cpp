@@ -4,6 +4,7 @@
 #include "dxgi_color_space_hook_policy.h"
 #include "dxgi_present_hook_policy.h"
 #include "resize_reconcile_hook_policy.h"
+#include "common/logging/log_meter.h"
 
 #include <cstring>
 
@@ -226,6 +227,22 @@ bool InstallSetColorSpace1InlineHook(IDXGISwapChain* pSwapChain, const char* sou
     if (!colorSpaceAddress || colorSpaceAddress == reinterpret_cast<void*>(DetourSetColorSpace1)) {
         HookLogImportant("DXGI: Refusing unsafe SetColorSpace1 hook target source=%s sc=%p target=%p",
                          source ? source : "unknown", pSwapChain, colorSpaceAddress);
+        return false;
+    }
+
+    char colorSpaceModulePath[MAX_PATH] = {};
+    if (ce::overlay_compat::TryGetModulePathFromCodeAddress(colorSpaceAddress, colorSpaceModulePath,
+                                                            sizeof(colorSpaceModulePath)) &&
+        ce::dxgi_present_hook::IsFrameGenerationProxySwapchainMethodPath(colorSpaceModulePath)) {
+        static ce::log_meter::ChangeGate s_fgProxyColorSpaceGate;
+        if (const auto verdict =
+                s_fgProxyColorSpaceGate.Observe(ce::log_meter::FieldKey(colorSpaceAddress, source ? source : ""))) {
+            HookLogImportant(
+                "DXGI: Skipping SetColorSpace1 hook on frame-generation proxy method (source=%s sc=%p target=%p "
+                "module=%s) — waiting for the native DXGI swapchain%s",
+                source ? source : "unknown", pSwapChain, colorSpaceAddress, colorSpaceModulePath,
+                ce::log_meter::SuppressedNote(verdict.suppressed).c_str());
+        }
         return false;
     }
 

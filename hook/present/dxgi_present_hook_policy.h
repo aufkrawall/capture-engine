@@ -1,7 +1,23 @@
 #pragma once
 
+#include "hook/overlay/overlay_compat_detail/module_table.h"
+
 namespace ce::dxgi_present_hook {
 enum class PresentInlineHookRoute { kEntryPrepend, kReserveNativeEntry, kBelowForeignEntry };
+
+// A frame-generation runtime or present interposer (Streamline sl.interposer/sl.dlss_g,
+// FidelityFX, XeFG, NvPresent) wraps a real DXGI swapchain in a proxy class whose vtable
+// is shared across every proxy instance it creates. Claiming that proxy vtable or hooking
+// its Present/SetColorSpace1 entry intercepts nested outer+inner proxies instead of system
+// dxgi.dll and blocks deep-body installation on the real swapchain.
+inline bool IsFrameGenerationProxySwapchainMethodPath(const char* modulePath) {
+    if (!modulePath || !modulePath[0]) {
+        return false;
+    }
+    return ce::overlay_compat::IsFrameGenerationRuntimeModulePath(modulePath) ||
+           ce::overlay_compat::IsStreamlineFrameGenerationModulePath(modulePath) ||
+           ce::overlay_compat::IsPresentInterposerModulePath(modulePath);
+}
 
 // Present and Present1 share forwarding policy. Once either method has an entry prepend,
 // a retry must use that route for the other method even if another overlay has since loaded.

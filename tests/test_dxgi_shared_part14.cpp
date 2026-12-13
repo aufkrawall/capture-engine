@@ -1,4 +1,5 @@
 #include "test_dxgi_shared_shared.h"
+#include "hook/present/dxgi_present_hook_policy.h"
 
 // Regression (session 20260811_214252): late inject into a running Talos with
 // DLSS FG suspended missed the Streamline FG signal and the runtime-ownership
@@ -662,13 +663,53 @@ TEST(DXGISharedTest, PresentCoverageAndRetryAreDecidedPerMethod) {
     both.present1DeepBody = true;
     EXPECT_FALSE(ShouldRetryPresentHookInstall(both, true));
 
-    // A claimed swapchain vtable covers both slots.
+    // A claimed swapchain vtable covers both slots on swapchains that share that vtable.
     PresentMethodViews vtable;
     vtable.swapchainVTableClaimed = true;
     EXPECT_FALSE(ShouldRetryPresentHookInstall(vtable, true));
 
+    // A claimed vtable from a different swapchain class (for example an early DX11 proxy)
+    // does not cover a real swapchain with a distinct vtable, so inline/deep-body retry runs.
+    int proxyVTableSentinel = 0;
+    int nativeVTableSentinel = 0;
+    const PresentMethodViews mismatchedVTable =
+        DXGIShared::ScopePresentMethodViewsToVTable(vtable, &proxyVTableSentinel, &nativeVTableSentinel);
+    EXPECT_FALSE(mismatchedVTable.swapchainVTableClaimed);
+    EXPECT_TRUE(ShouldRetryPresentHookInstall(mismatchedVTable, true));
+    EXPECT_TRUE(ShouldRetryPresentHookInstall(mismatchedVTable, false));
+
+    const PresentMethodViews matchedVTable =
+        DXGIShared::ScopePresentMethodViewsToVTable(vtable, &nativeVTableSentinel, &nativeVTableSentinel);
+    EXPECT_TRUE(matchedVTable.swapchainVTableClaimed);
+    EXPECT_FALSE(ShouldRetryPresentHookInstall(matchedVTable, true));
+
+    // An existing deep-body view remains valid regardless of any earlier vtable claim.
+    PresentMethodViews deepAndMismatched = both;
+    deepAndMismatched.swapchainVTableClaimed = true;
+    const PresentMethodViews scopedDeep =
+        DXGIShared::ScopePresentMethodViewsToVTable(deepAndMismatched, &proxyVTableSentinel, &nativeVTableSentinel);
+    EXPECT_FALSE(ShouldRetryPresentHookInstall(scopedDeep, true));
+
     // Nothing at all (first attempt).
     EXPECT_TRUE(ShouldRetryPresentHookInstall(PresentMethodViews{}, false));
+}
+
+TEST(DXGISharedTest, FrameGenerationProxySwapchainMethodPolicyRejectsRuntimeProxiesOnly) {
+    using ce::dxgi_present_hook::IsFrameGenerationProxySwapchainMethodPath;
+
+    EXPECT_TRUE(IsFrameGenerationProxySwapchainMethodPath("D:\\Games\\Title\\sl.interposer.dll"));
+    EXPECT_TRUE(IsFrameGenerationProxySwapchainMethodPath("D:\\Games\\Title\\OptiScaler\\streamline\\sl.interposer.dll"));
+    EXPECT_TRUE(IsFrameGenerationProxySwapchainMethodPath("D:\\Games\\Title\\OptiScaler\\streamline\\sl.dlss_g.dll"));
+    EXPECT_TRUE(IsFrameGenerationProxySwapchainMethodPath("D:\\Games\\Title\\OptiScaler\\libxess_fg.dll"));
+    EXPECT_TRUE(IsFrameGenerationProxySwapchainMethodPath("D:\\Games\\Title\\amd_fidelityfx_framegeneration_dx12.dll"));
+    EXPECT_TRUE(IsFrameGenerationProxySwapchainMethodPath("C:\\Windows\\System32\\DriverStore\\amdxcffx64.dll"));
+    EXPECT_TRUE(IsFrameGenerationProxySwapchainMethodPath("C:\\Windows\\System32\\NvPresent64.dll"));
+
+    EXPECT_FALSE(IsFrameGenerationProxySwapchainMethodPath("C:\\Windows\\System32\\dxgi.dll"));
+    EXPECT_FALSE(IsFrameGenerationProxySwapchainMethodPath("D:\\Games\\Title\\dxgi.dll"));
+    EXPECT_FALSE(IsFrameGenerationProxySwapchainMethodPath("D:\\Games\\Title\\Game.exe"));
+    EXPECT_FALSE(IsFrameGenerationProxySwapchainMethodPath(""));
+    EXPECT_FALSE(IsFrameGenerationProxySwapchainMethodPath(nullptr));
 }
 
 TEST(DXGISharedTest, PartialPresentInstallStaysUnlatchedAndRetriesOnlyTheMissingMethod) {
@@ -691,7 +732,7 @@ TEST(DXGISharedTest, PartialPresentInstallStaysUnlatchedAndRetriesOnlyTheMissing
     ASSERT_NE(ensure, std::string::npos);
     const size_t ensureEnd = tracking.find("void RefreshPresentHooksForRealSwapchain(", ensure);
     const std::string ensureBody = tracking.substr(ensure, ensureEnd - ensure);
-    EXPECT_NE(ensureBody.find("!DXGIShared::ShouldRetryPresentInlineHookInstall()"), std::string::npos);
+    EXPECT_NE(ensureBody.find("!DXGIShared::ShouldRetryPresentInlineHookInstall(pSwapChain)"), std::string::npos);
     EXPECT_EQ(ensureBody.find("HasPresentDetourHooks()) {\n    return;"), std::string::npos);
 
     // The install latches only complete coverage, and a retry skips methods already covered.

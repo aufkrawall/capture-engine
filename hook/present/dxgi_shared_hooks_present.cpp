@@ -1,5 +1,6 @@
 #include "dxgi_shared_internal.h"
 #include "dxgi_present_hook_policy.h"
+#include "common/logging/log_meter.h"
 
 namespace {
 // Set only once every method the swapchain exposes has a CE view (see PresentMethodViews). A
@@ -179,6 +180,21 @@ bool InstallPresentInlineHooks(IDXGISwapChain* pSwapChain) {
 
     if (!presentAddr) {
         HookLog("InstallPresentInlineHooks: Failed to get Present address");
+        return false;
+    }
+
+    char presentTargetModulePath[MAX_PATH] = {};
+    if (ce::overlay_compat::TryGetModulePathFromCodeAddress(presentAddr, presentTargetModulePath,
+                                                            sizeof(presentTargetModulePath)) &&
+        ce::dxgi_present_hook::IsFrameGenerationProxySwapchainMethodPath(presentTargetModulePath)) {
+        static ce::log_meter::ChangeGate s_fgProxyInlineGate;
+        if (const auto verdict = s_fgProxyInlineGate.Observe(ce::log_meter::FieldKey(presentAddr))) {
+            HookLogImportant(
+                "InstallPresentInlineHooks: Refusing to hook frame-generation proxy Present entry %p (sc=%p "
+                "module=%s) — waiting for the native DXGI swapchain%s",
+                presentAddr, pSwapChain, presentTargetModulePath,
+                ce::log_meter::SuppressedNote(verdict.suppressed).c_str());
+        }
         return false;
     }
 
@@ -627,7 +643,7 @@ void MaybeTransitionPresentEntryToForeignChainForWrappedRuntimeSwapchain(IDXGISw
 }
 
 namespace DXGIShared {
-bool ShouldRetryPresentInlineHookInstall() {
+bool ShouldRetryPresentInlineHookInstall(IDXGISwapChain* pSwapChain) {
     if (s_presentInlineInstallComplete.load(std::memory_order_acquire) ||
         s_presentWrapperOnlyAfterRuntimeWrap.load(std::memory_order_acquire)) {
         return false;
@@ -637,7 +653,10 @@ bool ShouldRetryPresentInlineHookInstall() {
         s_presentWrapperOnlyAfterRuntimeWrap.load(std::memory_order_relaxed)) {
         return false;
     }
+    void** targetVTable = pSwapChain ? *reinterpret_cast<void***>(pSwapChain) : nullptr;
+    const PresentMethodViews views =
+        ScopePresentMethodViewsToVTable(GetPresentMethodViews(), dxgi_shared_s_hookedVTable, targetVTable);
     // Before the first attempt no entry is known and nothing is covered, so this retries too.
-    return ShouldRetryPresentHookInstall(GetPresentMethodViews(), dxgi_shared_s_present1EntryAddress != nullptr);
+    return ShouldRetryPresentHookInstall(views, dxgi_shared_s_present1EntryAddress != nullptr);
 }
 }

@@ -1,7 +1,9 @@
 #include "dxgi_shared_internal.h"
+#include "dxgi_present_hook_policy.h"
 #include "present_vtable_dispatch.h"
 #include "hook/present/dxgi_shared_detail/present_vtable_call.h"
 #include "hook/hooking/vtable_hook_policy.h"
+#include "common/logging/log_meter.h"
 #include "backbuffer_reference_trace.h"
 
 // Swapchain Present/Present1/ResizeBuffers vtable-slot ownership: claim repair, detach for a
@@ -145,6 +147,22 @@ bool InstallSwapchainPresentVTableHooks(IDXGISwapChain* swapchain) {
                              dxgi_shared_s_hookedVTable, vtable);
         }
         return true;
+    }
+    if (IsReadableMemory(reinterpret_cast<const void*>(&vtable[8]), sizeof(void*))) {
+        void* presentSlot = *reinterpret_cast<void* volatile*>(&vtable[8]);
+        char slotModulePath[MAX_PATH] = {};
+        if (presentSlot &&
+            ce::overlay_compat::TryGetModulePathFromCodeAddress(presentSlot, slotModulePath, sizeof(slotModulePath)) &&
+            ce::dxgi_present_hook::IsFrameGenerationProxySwapchainMethodPath(slotModulePath)) {
+            static ce::log_meter::ChangeGate s_fgProxyVTableGate;
+            if (const auto verdict = s_fgProxyVTableGate.Observe(ce::log_meter::FieldKey(vtable, presentSlot))) {
+                HookLogImportant(
+                    "DXGIShared: Refusing to claim frame-generation proxy Present vtable %p (slot8=%p module=%s) — "
+                    "waiting for the native DXGI swapchain%s",
+                    vtable, presentSlot, slotModulePath, ce::log_meter::SuppressedNote(verdict.suppressed).c_str());
+            }
+            return false;
+        }
     }
     DWORD oldProtect = 0;
     if (!VirtualProtect(static_cast<void*>(vtable), 40 * sizeof(void*), PAGE_READWRITE, &oldProtect)) {

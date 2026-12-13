@@ -388,13 +388,25 @@ inline bool ShouldRetryPresentHookInstall(const PresentMethodViews& views, bool 
     return !CoversPresentMethod(views) || (present1EntryKnown && !CoversPresent1Method(views));
 }
 
+// A claimed vtable only covers swapchains that actually share that vtable. When an earlier
+// swapchain (such as a DX11 hook-discovery proxy) claimed a different vtable, the real
+// swapchain still lacks vtable coverage and must retry inline/deep-body installation.
+inline PresentMethodViews ScopePresentMethodViewsToVTable(PresentMethodViews views, const void* claimedVTable,
+                                                          const void* targetVTable) {
+    if (targetVTable && claimedVTable != targetVTable) {
+        views.swapchainVTableClaimed = false;
+    }
+    return views;
+}
+
 // Live per-method views, from the published trampolines and the vtable claim.
 PresentMethodViews GetPresentMethodViews();
 // True when CE has a detour view of that one method (Present1 when `present1`).
 bool HasPresentMethodDetourHook(bool present1);
 // False once every exposed method has a view, or after CE deliberately moved to wrapper-only
 // interception (MaybeTransitionPresentEntryToForeignChainForWrappedRuntimeSwapchain).
-bool ShouldRetryPresentInlineHookInstall();
+// When `pSwapChain` is provided, a claimed vtable only satisfies coverage if it matches that swapchain.
+bool ShouldRetryPresentInlineHookInstall(IDXGISwapChain* pSwapChain = nullptr);
 
 inline bool ShouldRefreshLivePresentHooksForSwapchainPath(bool hasReadableVtable, bool trackedVtableMatchesCurrent,
                                                            bool presentHookInstalled, bool present1HookInstalled,
