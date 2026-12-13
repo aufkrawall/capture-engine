@@ -213,11 +213,9 @@ TEST_F(DiscoveryFixture, EpicsLauncherOf2026IsReadFromItsJournal) {
     EXPECT_TRUE(result.launchers[1].skips.empty());
 }
 
-TEST(DiscoveryOnThisPc, ListsTheInstalledGamesWhenAsked) {
-    // A look at the machine the tests run on, for checking a reader against what a store really writes: it prints what
-    // the scan finds. Only with CE_TEST_DISCOVERY set.
-    if (GetEnvironmentVariableW(L"CE_TEST_DISCOVERY", nullptr, 0) == 0)
-        GTEST_SKIP() << "CE_TEST_DISCOVERY is not set";
+TEST(DiscoveryOnThisPc, DISABLED_ListsTheInstalledGamesWhenAsked) {
+    // Manual machine-inspection probe for checking a reader against what a store really writes on this PC:
+    //   tests\unit_tests.exe --gtest_also_run_disabled_tests --gtest_filter=DiscoveryOnThisPc.DISABLED_*
     agent::Win32DiscoveryAccess machine;
     agent::DiscoveryScanOptions options;
     options.log = [](int32_t, const std::string& line) { std::printf("%s\n", line.c_str()); };

@@ -297,11 +297,11 @@ TEST_F(AgentPathsTest, ANetworkRootIsKeptWithoutOpeningItAndAdmitsOnlyItsOwnShar
     EXPECT_EQ(roots.deferred(), 1u);
 }
 
-TEST_F(AgentPathsTest, WorksInANetworkFolderWhenOneIsNamed) {
-    // Needs a real folder on a share, as a drive letter or as "\\\\server\\share\\...": CE_TEST_NETWORK_FOLDER. It is only read.
+TEST_F(AgentPathsTest, DISABLED_WorksInANetworkFolderWhenOneIsNamed) {
+    // Opt-in live-share check (read-only): set CE_TEST_NETWORK_FOLDER to a drive letter or "\\server\share\..." and run
+    //   tests\unit_tests.exe --gtest_also_run_disabled_tests --gtest_filter=AgentPathsTest.DISABLED_*
     const std::string folder = NetworkFolderForTest();
-    if (folder.empty())
-        GTEST_SKIP() << "CE_TEST_NETWORK_FOLDER names no folder";
+    ASSERT_FALSE(folder.empty()) << "set CE_TEST_NETWORK_FOLDER to a real share folder before running this test";
     AgentRoots roots;
     std::vector<AgentRootArgument> refused;
     AddAgentRoots({folder}, roots, refused);

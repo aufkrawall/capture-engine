@@ -548,7 +548,7 @@ Tests: `tests/test_discovery_exe.cpp` (every ranking rule, the depth limit, a re
 the install folder, the refused names, the entry budget and the stop probe),
 `tests/test_discovery_scan.cpp` (one synthetic tree per launcher, a refused manifest that leaves the rest of the scan
 intact, the report lines byte for byte, the budget, the deadline, a cancel, the 2 MiB cap, the stores' start commands and
-the cache with its rescan). `CE_TEST_DISCOVERY=1` prints what the scan finds on the machine itself. The machine they run against is `tests/discovery_test_access.h`: a scrub directory the fake access maps
+the cache with its rescan). `unit_tests.exe --gtest_also_run_disabled_tests --gtest_filter=DiscoveryOnThisPc.*` prints what the scan finds on the machine itself. The machine they run against is `tests/discovery_test_access.h`: a scrub directory the fake access maps
 `C:\...` into, and a scripted registry, so no test writes a real key and the file side - sizes, reparse points, the
 cap - is the production reader's own behaviour.
 

@@ -73,7 +73,7 @@ which is not a user-path action in the sense of invariant 4.
 | `frontend/webui/webui_asset_bundle.cpp`, `webui_assets_rcdata.cpp` | bundle format and the RCDATA reader |
 | `frontend/webui/webui_prefs.cpp`, `webui_prefs_file.cpp` | the four view preferences (theme, sidebar, last page, `settingsDetail` basic/advanced) and their atomic file write |
 | `frontend/webui/webui_health.cpp` | the Home page's "Setup health" rows from the helpers and `ce_setup_get_status` |
-| `tests/test_webui_fixture_server.cpp`, `tools/tests/test_webui_e2e.py` | the browser fixture (`CE_WEBUI_FIXTURE=1`) and the CDP browser test |
+| `tests/test_webui_fixture_server.cpp`, `tools/tests/test_webui_e2e.py` | the browser fixture (`unit_tests.exe --webui-fixture-server`) and the CDP browser test |
 | `frontend/webui/webui_controller.cpp` | the frontend's entry point: start on demand, open the page, offer a runtime event to it, stop |
 | `frontend/webui/webui_agent_session.{h,cpp}` | the one desktop-user agent a session owns: a start-once rule over an injected factory, the roots resolved through an injected source, the session-end link drop, and the sentence a refused start answers |
 | `frontend/agent/agent_protocol.{h,cpp}` | the agent's frame codec and op table: length prefix, request id, op, status, bounded fields and UTF-8 strings, 4 MiB cap, per-op string bounds, one implementation for both ends |

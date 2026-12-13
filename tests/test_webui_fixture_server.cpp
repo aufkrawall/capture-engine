@@ -2,8 +2,8 @@
 // Copyright (c) 2026 aufkrawall
 // The web UI fixture server (the web UI plan, section 12 "Browser E2E"): the real server, the real winsock
 // transport and the committed page bundle over a scripted runtime, so a browser can load the page without
-// CaptureEngine. It runs only when CE_WEBUI_FIXTURE=1 is set (tools/tests/test_webui_e2e.py sets it); otherwise it
-// is skipped, so the ordinary unit-test run never opens a port.
+// CaptureEngine. It runs only when invoked with --webui-fixture-server (tools/tests/test_webui_e2e.py starts it),
+// so the ordinary unit-test run never opens a port or registers a skipped test.
 //
 // Protocol: one line "READY url=<bootstrap url>" on stdout, then one command per stdin line, each answered with
 // "OK <command>" (or "READY url=..." for `token`):
@@ -50,6 +50,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -612,16 +613,18 @@ void Say(const std::string& line) {
     std::fflush(stdout);
 }
 
-TEST(WebUiFixtureServer, Serve) {
-    const char* enabled = std::getenv("CE_WEBUI_FIXTURE");
-    if (!enabled || std::string(enabled) != "1")
-        GTEST_SKIP() << "the browser fixture runs only under tools/tests/test_webui_e2e.py (CE_WEBUI_FIXTURE=1)";
-
+int ServeWebUiFixture() {
     std::ifstream file(CommittedBundlePath(), std::ios::binary);
-    ASSERT_TRUE(file.good()) << CommittedBundlePath().string();
+    if (!file.good()) {
+        std::fprintf(stderr, "WebUiFixtureServer: cannot open %s\n", CommittedBundlePath().string().c_str());
+        return 1;
+    }
     AssetBundle assets;
     std::string error;
-    ASSERT_TRUE(assets.Parse(std::string(std::istreambuf_iterator<char>(file), {}), error)) << error;
+    if (!assets.Parse(std::string(std::istreambuf_iterator<char>(file), {}), error)) {
+        std::fprintf(stderr, "WebUiFixtureServer: bundle parse failed: %s\n", error.c_str());
+        return 1;
+    }
 
     ScriptedRuntime runtime;
     MemoryPreferencesStore preferences;
@@ -631,7 +634,10 @@ TEST(WebUiFixtureServer, Serve) {
     WebUiServer server(*transport, runtime, preferences, assets, SystemRandomBytes,
                        [](int32_t, const std::string& line) { std::fputs((line + "\n").c_str(), stderr); },
                        std::move(server_config));
-    ASSERT_TRUE(server.Start(error)) << error;
+    if (!server.Start(error)) {
+        std::fprintf(stderr, "WebUiFixtureServer: server start failed: %s\n", error.c_str());
+        return 1;
+    }
     server.RunLoop();
     Say("READY url=" + server.BootstrapUrl(server.IssueBootstrapToken(WebUiNowMs())));
 
@@ -725,6 +731,7 @@ TEST(WebUiFixtureServer, Serve) {
         Say("OK " + command);
     }
     server.Stop();
+    return 0;
 }
 
 // The fixture's schema is the shape a page reads, so its camera row has to publish the word the product publishes: the
@@ -756,3 +763,11 @@ TEST(WebUiFixtureServer, TheCameraRowPublishesTheSchemasDefault) {
 }
 
 }  // namespace
+
+std::optional<int> RunWebUiFixtureServerProbe(int argc, char** argv) {
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--webui-fixture-server") == 0)
+            return ServeWebUiFixture();
+    }
+    return std::nullopt;
+}

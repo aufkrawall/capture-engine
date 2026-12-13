@@ -106,7 +106,7 @@ class WebUiInTheBrowser(GamesPageSteps, LibraryPageSteps, SettingsPageSteps, She
         if not os.path.isfile(UNIT_TESTS):
             raise unittest.SkipTest(f"{UNIT_TESTS} not built; run the tests build first")
         cls.fixture = subprocess.Popen(
-            [UNIT_TESTS, "--gtest_filter=WebUiFixtureServer.Serve"], cwd=os.path.dirname(UNIT_TESTS),
+            [UNIT_TESTS, "--webui-fixture-server"], cwd=os.path.dirname(UNIT_TESTS),
             env=dict(os.environ, CE_WEBUI_FIXTURE="1"), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL, text=True, bufsize=1)
         cls.url = cls._read_ready()

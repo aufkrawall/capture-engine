@@ -1,6 +1,8 @@
 #include <gtest/gtest.h>
 
+#include <cstring>
 #include <new>
+#include <optional>
 #include <string>
 
 #include "common/ipc/inject_control_channel.h"
@@ -116,21 +118,11 @@ TEST_F(InjectControlChannelTest, ReadsHealthAndConsumesOnlyTheObservedFailure) {
     EXPECT_EQ(observation.liveSince, 0);
 }
 
-TEST(InjectControlChannelProbe, ReadsAndPublishesInAnotherProcess) {
-    wchar_t name[128]{};
-    if (!GetEnvironmentVariableW(L"CE_CONTROL_UNIT_DISCOVERY", name, 128)) GTEST_SKIP();
-    InjectControlChannel channel(nullptr, name);
-    RecordingHealthObservation observation;
-    ASSERT_TRUE(channel.ReadRecordingHealth(observation));
-    EXPECT_EQ(observation.liveSince, 4321);
-    ASSERT_TRUE(channel.PublishNotification(OverlayNotificationType::ScreenshotSaved, 9876));
-}
-
 TEST_F(InjectControlChannelTest, ReleaseAcquirePublicationIsVisibleAcrossProcesses) {
     shared->runtimeState.recordingStartTime.store(4321, std::memory_order_release);
     wchar_t executable[32768]{};
     ASSERT_GT(GetModuleFileNameW(nullptr, executable, 32768), 0u);
-    std::wstring command = L"\"" + std::wstring(executable) + L"\" --gtest_filter=InjectControlChannelProbe.*";
+    std::wstring command = L"\"" + std::wstring(executable) + L"\" --inject-control-channel-probe";
     ASSERT_TRUE(SetEnvironmentVariableW(L"CE_CONTROL_UNIT_DISCOVERY", discoveryName.c_str()));
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
@@ -241,4 +233,28 @@ TEST_F(InjectControlChannelTest, AnOwnerWithAnotherPidOrWithoutAHandleBindsNothi
     EXPECT_EQ(noHandle.PublishRecordingIntent(RecordingStartIntent::Video).status, ControlStatus::StaleTarget);
     EXPECT_EQ(shared->runtimeState.GetRecordingStartIntent(), RecordingStartIntent::Idle);
     CloseHandle(owner);
+}
+
+std::optional<int> RunInjectControlChannelChildProbe(int argc, char** argv) {
+    bool isProbe = false;
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--inject-control-channel-probe") == 0) {
+            isProbe = true;
+            break;
+        }
+    }
+    if (!isProbe)
+        return std::nullopt;
+    wchar_t name[128]{};
+    if (!GetEnvironmentVariableW(L"CE_CONTROL_UNIT_DISCOVERY", name, 128))
+        return 2;
+    ce::ipc::InjectControlChannel channel(nullptr, name);
+    ce::ipc::RecordingHealthObservation observation;
+    if (!channel.ReadRecordingHealth(observation))
+        return 3;
+    if (observation.liveSince != 4321)
+        return 4;
+    if (!channel.PublishNotification(OverlayNotificationType::ScreenshotSaved, 9876))
+        return 5;
+    return 0;
 }
