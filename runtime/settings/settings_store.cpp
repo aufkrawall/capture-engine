@@ -627,17 +627,27 @@ private:
         const std::string& text = candidate.text;
         const SettingsWriteResult written = files_.Writer().Write(text, candidate.bytes);
         if (written.route == SettingsWriteRoute::None) {
+            LogWarn("[Settings] config.ini write failed (error=%lu, inPlaceAttempted=%d)", written.error,
+                    written.inPlaceAttempted ? 1 : 0);
             AddError(result.diagnostics, ConfigDiagnosticKind::kNotice, "", "",
                      "config.ini could not be written (Windows error " + std::to_string(written.error) + ")");
             return CommitStatus::IoError;
         }
         // The in-place route is the normal one for an unelevated runtime under Program Files: said once per distinct
         // outcome, with whether the undo journal was written first.
-        const auto verdict = route_.Observe(ce::log_meter::FieldKey(static_cast<int>(written.route), written.journaled));
+        const auto verdict = route_.Observe(ce::log_meter::FieldKey(
+            static_cast<int>(written.route), written.journaled, written.aclRepaired, written.aclError));
         if (verdict && written.route == SettingsWriteRoute::RewrittenInPlace)
             LogInfo("[Settings] config.ini rewritten in place: its folder takes no new file (error=%lu), journal=%s "
                     "(+%llu unchanged)",
                     written.error, written.journaled ? "written" : "unavailable",
+                    static_cast<unsigned long long>(verdict.suppressed));
+        else if (verdict && written.aclError != ERROR_SUCCESS)
+            LogWarn("[Settings] config.ini replaced, but preserving user-editable access failed (error=%lu, "
+                    "+%llu unchanged)",
+                    written.aclError, static_cast<unsigned long long>(verdict.suppressed));
+        else if (verdict && written.aclRepaired)
+            LogInfo("[Settings] config.ini replaced and restored Users Modify access (+%llu unchanged)",
                     static_cast<unsigned long long>(verdict.suppressed));
         PublishCommit(candidate.config, candidate.document, text, result);
         return CommitStatus::Committed;

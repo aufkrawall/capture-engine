@@ -1,7 +1,9 @@
 #include "runtime/settings/settings_file_writer.h"
 #include "runtime/settings/settings_store.h"
 #include "common/ipc/elevation_windows.h"
+#include "common/platform/user_editable_access.h"
 
+#include <aclapi.h>
 #include <gtest/gtest.h>
 #include <windows.h>
 
@@ -39,6 +41,88 @@ bool SetFolderDacl(const std::filesystem::path& folder, const std::wstring& sddl
     return security.Descriptor() &&
            SetFileSecurityW(folder.c_str(), DACL_SECURITY_INFORMATION,
                             security.Descriptor()) != FALSE;
+}
+
+enum class UsersEntry { None, Explicit, Inherited };
+
+UsersEntry UsersWriteEntry(const std::filesystem::path& path) {
+    PACL dacl = nullptr;
+    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    if (GetNamedSecurityInfoW(path.c_str(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, &dacl,
+                              nullptr, &descriptor) != ERROR_SUCCESS)
+        return UsersEntry::None;
+    UsersEntry entry = UsersEntry::None;
+    for (DWORD index = 0; dacl && index < dacl->AceCount && entry == UsersEntry::None; ++index) {
+        ACE_HEADER* header = nullptr;
+        if (!GetAce(dacl, index, reinterpret_cast<void**>(&header)) || header->AceType != ACCESS_ALLOWED_ACE_TYPE)
+            continue;
+        auto* allowed = reinterpret_cast<ACCESS_ALLOWED_ACE*>(header);
+        if (IsWellKnownSid(&allowed->SidStart, WinBuiltinUsersSid) &&
+            (allowed->Mask & FILE_GENERIC_WRITE) == FILE_GENERIC_WRITE)
+            entry = (header->AceFlags & INHERITED_ACE) ? UsersEntry::Inherited : UsersEntry::Explicit;
+    }
+    LocalFree(descriptor);
+    return entry;
+}
+
+bool HasInheritedUsersRead(const std::filesystem::path& path) {
+    PACL dacl = nullptr;
+    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    if (GetNamedSecurityInfoW(path.c_str(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, &dacl,
+                              nullptr, &descriptor) != ERROR_SUCCESS)
+        return false;
+    bool found = false;
+    for (DWORD index = 0; dacl && index < dacl->AceCount && !found; ++index) {
+        ACE_HEADER* header = nullptr;
+        if (!GetAce(dacl, index, reinterpret_cast<void**>(&header)) || header->AceType != ACCESS_ALLOWED_ACE_TYPE)
+            continue;
+        auto* allowed = reinterpret_cast<ACCESS_ALLOWED_ACE*>(header);
+        if (IsWellKnownSid(&allowed->SidStart, WinBuiltinUsersSid) &&
+            (header->AceFlags & INHERITED_ACE) != 0 &&
+            (allowed->Mask & FILE_GENERIC_READ) == FILE_GENERIC_READ)
+            found = true;
+    }
+    LocalFree(descriptor);
+    return found;
+}
+
+bool IsDaclProtected(const std::filesystem::path& path) {
+    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    if (GetNamedSecurityInfoW(path.c_str(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, nullptr,
+                              nullptr, &descriptor) != ERROR_SUCCESS)
+        return false;
+    SECURITY_DESCRIPTOR_CONTROL control = 0;
+    DWORD revision = 0;
+    const bool protectedDacl =
+        GetSecurityDescriptorControl(descriptor, &control, &revision) != FALSE && (control & SE_DACL_PROTECTED) != 0;
+    LocalFree(descriptor);
+    return protectedDacl;
+}
+
+bool HasExplicitUsersDeny(const std::filesystem::path& path) {
+    PACL dacl = nullptr;
+    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    if (GetNamedSecurityInfoW(path.c_str(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, &dacl,
+                              nullptr, &descriptor) != ERROR_SUCCESS)
+        return false;
+    bool found = false;
+    for (DWORD index = 0; dacl && index < dacl->AceCount && !found; ++index) {
+        ACE_HEADER* header = nullptr;
+        if (!GetAce(dacl, index, reinterpret_cast<void**>(&header)) || header->AceType != ACCESS_DENIED_ACE_TYPE)
+            continue;
+        auto* denied = reinterpret_cast<ACCESS_DENIED_ACE*>(header);
+        if (IsWellKnownSid(&denied->SidStart, WinBuiltinUsersSid) && (header->AceFlags & INHERITED_ACE) == 0)
+            found = true;
+    }
+    LocalFree(descriptor);
+    return found;
+}
+
+bool GrantUsersModifyOnFile(const std::filesystem::path& path) {
+    ce::elevation::Handle file(CreateFileW(path.c_str(), READ_CONTROL | WRITE_DAC,
+                                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                                           OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+    return file && ce::user_access::GrantUsersModify(file.Get(), false) == ERROR_SUCCESS;
 }
 
 class SettingsFileWriterTest : public ::testing::Test {
@@ -196,4 +280,115 @@ TEST_F(SettingsFileWriterTest, OneJournalPerTargetWhateverTheSpelling) {
     const SettingsFileWriter other(L"C:\\Program Files\\Capture Engine\\config.ini.new", journal_.wstring());
     EXPECT_EQ(lower.JournalPath(), upper.JournalPath());
     EXPECT_NE(lower.JournalPath(), other.JournalPath());
+}
+
+TEST_F(SettingsFileWriterTest, AtomicReplacePreservesExplicitUsersModifyAndInheritedFolderAccess) {
+    // Models an elevated process saving config.ini under Program Files: the folder grants Users read-only (0x1200a9)
+    // and the caller Full Access, while setup granted config.ini itself an explicit BUILTIN\Users Modify ACE.
+    ASSERT_TRUE(SetFolderDacl(folder_, L"D:P(A;OICI;FA;;;" + sid_ + L")(A;OICI;0x1200a9;;;BU)"));
+    WriteAll(path_, "[Video]\r\nfps=60\r\n");
+    ASSERT_TRUE(GrantUsersModifyOnFile(path_));
+    ASSERT_EQ(UsersWriteEntry(path_), UsersEntry::Explicit);
+    ASSERT_TRUE(HasInheritedUsersRead(path_));
+
+    SettingsFileWriter writer(path_.wstring(), journal_.wstring(), false);
+    const auto result = writer.Write("[Video]\r\nfps=120\r\n", ReadAll(path_));
+    EXPECT_EQ(result.route, SettingsWriteRoute::Replaced);
+    EXPECT_FALSE(result.aclRepaired);
+    EXPECT_EQ(result.aclError, 0u);
+    EXPECT_EQ(ReadAll(path_), "[Video]\r\nfps=120\r\n");
+    EXPECT_EQ(UsersWriteEntry(path_), UsersEntry::Explicit);
+    EXPECT_TRUE(HasInheritedUsersRead(path_));
+}
+
+TEST_F(SettingsFileWriterTest, ElevatedReplaceRestoresMissingUsersModifyInReadOnlyUsersFolder) {
+    // A Program Files config.ini whose explicit Users Modify ACE was previously dropped (for example by an earlier
+    // elevated replace) is self-healed on the next elevated write.
+    ASSERT_TRUE(SetFolderDacl(folder_, L"D:P(A;OICI;FA;;;" + sid_ + L")(A;OICI;0x1200a9;;;BU)"));
+    WriteAll(path_, "[Video]\r\nfps=60\r\n");
+    ASSERT_EQ(UsersWriteEntry(path_), UsersEntry::None);
+    ASSERT_TRUE(HasInheritedUsersRead(path_));
+
+    SettingsFileWriter writer(path_.wstring(), journal_.wstring(), true);
+    const auto result = writer.Write("[Video]\r\nfps=120\r\n", ReadAll(path_));
+    EXPECT_EQ(result.route, SettingsWriteRoute::Replaced);
+    EXPECT_TRUE(result.aclRepaired);
+    EXPECT_EQ(result.aclError, 0u);
+    EXPECT_EQ(ReadAll(path_), "[Video]\r\nfps=120\r\n");
+    EXPECT_EQ(UsersWriteEntry(path_), UsersEntry::Explicit);
+    EXPECT_TRUE(HasInheritedUsersRead(path_));
+}
+
+TEST_F(SettingsFileWriterTest, ElevatedReplaceDoesNotOpenPrivateFolderConfigToUsers) {
+    // A private user folder (no BUILTIN\Users ACE at all) must never be widened to BUILTIN\Users by an elevated save.
+    WriteAll(path_, "[Video]\r\nfps=60\r\n");
+    ASSERT_EQ(UsersWriteEntry(path_), UsersEntry::None);
+
+    SettingsFileWriter writer(path_.wstring(), journal_.wstring(), true);
+    const auto result = writer.Write("[Video]\r\nfps=120\r\n", ReadAll(path_));
+    EXPECT_EQ(result.route, SettingsWriteRoute::Replaced);
+    EXPECT_FALSE(result.aclRepaired);
+    EXPECT_EQ(result.aclError, 0u);
+    EXPECT_EQ(ReadAll(path_), "[Video]\r\nfps=120\r\n");
+    EXPECT_EQ(UsersWriteEntry(path_), UsersEntry::None);
+}
+
+TEST_F(SettingsFileWriterTest, AtomicReplacePreservesProtectedDaclAndDoesNotOverrideItWhenElevated) {
+    ASSERT_TRUE(SetFolderDacl(folder_, L"D:P(A;OICI;FA;;;" + sid_ + L")(A;OICI;0x1200a9;;;BU)"));
+    WriteAll(path_, "[Video]\r\nfps=60\r\n");
+    ASSERT_TRUE(SetFolderDacl(path_, L"D:P(A;;FA;;;" + sid_ + L")"));
+    ASSERT_TRUE(IsDaclProtected(path_));
+    ASSERT_EQ(UsersWriteEntry(path_), UsersEntry::None);
+
+    SettingsFileWriter writer(path_.wstring(), journal_.wstring(), true);
+    const auto result = writer.Write("[Video]\r\nfps=120\r\n", ReadAll(path_));
+    EXPECT_EQ(result.route, SettingsWriteRoute::Replaced);
+    EXPECT_FALSE(result.aclRepaired);
+    EXPECT_EQ(result.aclError, 0u);
+    EXPECT_TRUE(IsDaclProtected(path_));
+    EXPECT_EQ(UsersWriteEntry(path_), UsersEntry::None);
+    EXPECT_FALSE(HasInheritedUsersRead(path_));
+}
+
+TEST_F(SettingsFileWriterTest, ElevatedReplaceRespectsExplicitUsersDenyAce) {
+    ASSERT_TRUE(SetFolderDacl(folder_, L"D:P(A;OICI;FA;;;" + sid_ + L")(A;OICI;0x1200a9;;;BU)"));
+    WriteAll(path_, "[Video]\r\nfps=60\r\n");
+    // Explicit write-data/append/attributes deny for BUILTIN\Users (without blocking READ_CONTROL).
+    ASSERT_TRUE(SetFolderDacl(path_, L"D:AI(D;;0x00000116;;;BU)(A;ID;FA;;;" + sid_ + L")(A;ID;0x1200a9;;;BU)"));
+    ASSERT_FALSE(IsDaclProtected(path_));
+    ASSERT_TRUE(HasExplicitUsersDeny(path_));
+    ASSERT_EQ(UsersWriteEntry(path_), UsersEntry::None);
+
+    SettingsFileWriter writer(path_.wstring(), journal_.wstring(), true);
+    const auto result = writer.Write("[Video]\r\nfps=120\r\n", ReadAll(path_));
+    EXPECT_EQ(result.route, SettingsWriteRoute::Replaced);
+    EXPECT_FALSE(result.aclRepaired);
+    EXPECT_EQ(result.aclError, 0u);
+    EXPECT_TRUE(HasExplicitUsersDeny(path_));
+    EXPECT_EQ(UsersWriteEntry(path_), UsersEntry::None);
+}
+
+TEST_F(SettingsFileWriterTest, ElevatedReplaceDoesNotWidenWhenTargetRefusesReadControl) {
+    ASSERT_TRUE(SetFolderDacl(folder_, L"D:P(A;OICI;FA;;;" + sid_ + L")(A;OICI;0x1200a9;;;BU)"));
+    WriteAll(path_, "[Video]\r\nfps=60\r\n");
+    // FILE_GENERIC_WRITE includes STANDARD_RIGHTS_WRITE (READ_CONTROL), so denying FW blocks ReadTargetDacl.
+    ASSERT_TRUE(SetFolderDacl(path_, L"D:AI(D;;FW;;;BU)(A;ID;FA;;;" + sid_ + L")(A;ID;0x1200a9;;;BU)"));
+
+    SettingsFileWriter writer(path_.wstring(), journal_.wstring(), true);
+    const auto result = writer.Write("[Video]\r\nfps=120\r\n", ReadAll(path_));
+    EXPECT_EQ(result.route, SettingsWriteRoute::Replaced);
+    EXPECT_FALSE(result.aclRepaired);
+    EXPECT_EQ(UsersWriteEntry(path_), UsersEntry::None);
+}
+
+TEST_F(SettingsFileWriterTest, AtomicReplaceAvoidsPreexistingTempFileName) {
+    WriteAll(path_, "[Video]\r\nfps=60\r\n");
+    const std::filesystem::path collider = path_.wstring() + L".tmp-" + std::to_wstring(GetCurrentProcessId());
+    WriteAll(collider, "stale");
+
+    SettingsFileWriter writer(path_.wstring(), journal_.wstring(), false);
+    const auto result = writer.Write("[Video]\r\nfps=120\r\n", ReadAll(path_));
+    EXPECT_EQ(result.route, SettingsWriteRoute::Replaced);
+    EXPECT_EQ(ReadAll(path_), "[Video]\r\nfps=120\r\n");
+    EXPECT_EQ(ReadAll(collider), "stale");
 }

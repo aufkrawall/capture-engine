@@ -101,6 +101,16 @@ An existing `config.ini` is never merged or replaced automatically. Active value
   that saves by temp file + rename replaces `config.ini` and drops its Users ACE). Direct `ShellExecuteW` when not
   elevated, or as the logged fallback when no desktop shell answers. Log: `[Controller] Open config: ...`.
   Not covered by automated tests (it starts the user's editor); see `log/recent.md` 2026-10-21.
+- Writing `config.ini` through the Settings API (`runtime/settings/settings_file_writer.{h,cpp}`): atomic replacement
+  creates a `CREATE_NEW` + `FILE_FLAG_OPEN_REPARSE_POINT` temp file beside `config.ini` and renames it over the target,
+  falling back to an undo-journaled in-place rewrite when the folder denies new files (unelevated under Program Files).
+  Before `MoveFileExW`, atomic replacement copies any explicit ACEs or protected DACL from the target's no-follow handle
+  onto the replacement handle while retaining parent-inherited ACEs, so an elevated Web UI save under Program Files
+  never strips `config.ini`'s explicit `BUILTIN\Users` Modify ACE (`20261213_084545` -> `20261213_101002`, error 5 on
+  subsequent unelevated save). When elevated (`openToUsers`) and the target's DACL was readable (or absent) and not
+  protected/denied, if the replacement grants `BUILTIN\Users` read-only access without write (shared Program Files
+  layout), it also restores `Users` Modify via `GrantUsersModify` without widening private user folders. Tests:
+  `tests/test_settings_file_writer.cpp` (`AtomicReplacePreserves*`, `ElevatedReplace*`).
 - A partial/failed write is removed. A missing resource fails safely and leaves ordinary parser fallbacks available; it does not synthesize a second hardcoded template.
 - Any new or renamed documented option belongs in the template plus focused semantic tests. Do not reintroduce a raw config string in `common/config/config.cpp`.
 - Options deliberately kept out of the user-facing profile, including compatibility-only VFR paths, remain parser-supported only when there is a specific reason.
