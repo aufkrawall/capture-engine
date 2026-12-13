@@ -251,6 +251,14 @@ adapter change, retired view lifetime, release, producer timeline ownership and
 pixel readback, and detached route) and `MediaEngineHandleTest.EncoderTextureExportsDoNotWaitForTheCodecLock`.
 With `apiMutex` put back into the create export, that test hangs (verified 2026-11-07).
 
+### Cross-integrity session IPC security (2026-12-13)
+
+`common/ipc/session_ipc_security.{h,cpp}` owns the security descriptor applied to cross-process session mappings and events created by an elevated Capture Engine and opened by medium-integrity hooks or the Vulkan layer inside games:
+
+- `BuildSessionIpcSddl(ownerSid, desktopSid)` emits `D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;<ownerSid>)[(A;;GA;;;<desktopSid>)]S:(ML;;NW;;;ME)`, granting SYSTEM, Administrators, the host user, and (under alternate-account UAC) the interactive desktop shell user while keeping Low-IL / AppContainer blocked from writing. `QueryDesktopShellUserSid()` resolves `user32.dll` dynamically via `GetModuleHandleW` so headless binaries linking `common_sources()` gain no `user32` import.
+- Applied via `SharedSecurityAttributes()` to `SharedMemoryLayout`, `DiscoveryInfo`, `ShmemBuffer` (`inject_main.cpp`), `SelectorPolicy` (`selector_policy_mapping.h` / `inject_config_publication.cpp`), `CE_InjectHostStopping_*` (`inject_lifecycle.cpp`), per-PID reactivation events (`injection_internal.h`), `CE_InjectFrameReady_*` (`media_main_wgc.cpp`), `Local\CE_Screenshot_*` (`screenshot.cpp`), and `LogRingReady_1` (`logger_service.cpp`).
+- `GrantCurrentProcessSynchronizeForSessionPeers()` adds `SYNCHRONIZE`-only (`0x00100000`) ACEs for the session user SID(s) on the elevated inject process so medium-IL `IPCClient::ConnectLocked()` and `LayerHostLifecycleThread` can call `OpenProcess(SYNCHRONIZE, FALSE, hostPid)` without granting termination or mutation rights. Covered by `SessionIpcSecurityTest.*` (`tests/test_session_ipc_security.cpp`); live elevated-host + medium-IL Steam game verification remains pending.
+
 ## Open Questions / Stale-risk
 
 - Logger and sensor process behavior remains outside the private pipe-command set, but both are strict consumers of the shared-memory ABI.

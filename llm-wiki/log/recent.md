@@ -1,5 +1,13 @@
 # llm-wiki Log
 
+### 2026-12-13 - Elevated-host session IPC ACLs, resident Vulkan layer DX12 guard, and zero-target `VulkanLayerTargets` hygiene
+
+- Follow-up audit of elevated portable runs (`20261212_092059`) and Vulkan/DX12 startup found three unfixed gaps:
+  1. `inject` / `media` / `logger` created session shared-memory mappings and events with `NULL` `SECURITY_ATTRIBUTES` and left the elevated inject process DACL without `SYNCHRONIZE` for the user SID, risking `ERROR_ACCESS_DENIED` when a medium-IL game connects via `OpenFileMappingW` / `OpenProcess(SYNCHRONIZE)` (`e98ef076`; `process-ipc.md`, `SessionIpcSecurityTest.*`).
+  2. `CheckAndInstallHooks` and `DX12Hook::Init` ignored a resident `VK_LAYER_CE_overlay` before the first `vkCreateSwapchainKHR` published `vulkanLayerClaim`, allowing speculative DX12 WARP/watchdog/Present bootstrap when a Vulkan game loaded `d3d12.dll` early (`63aa2d1f`; `dx12-injection-bootstrap.md`, `VulkanRendererPolicyTest.*`).
+  3. Zero-target startups deleted `HKCU\Software\CaptureEngine\VulkanLayerTargets` in `VulkanLayerResidency(false)`, then `PopulateWhitelistCache` immediately re-wrote the 3 trace test exes under `log_level=trace` (`b205e4f8`; `dx12-injection-bootstrap.md`, `VulkanLayerTargetListTest.ZeroInjectableTargetsClearsPersistedListEvenUnderTraceLogging`).
+- Pending: live hardware run with elevated CE against a medium-IL Steam/Vulkan game (e.g. Dota 2 / Longshot).
+
 ### 2026-12-13 - Web UI agent timed out on UAC-disabled / elevated-shell systems ("did not connect to its pipe in time")
 
 - User session `20261212_154721` (build 0.1.7164, elevation service active): `elevated=true`,
