@@ -1,4 +1,5 @@
 #include "streamline_hook_internal.h"
+#include "streamline_core_reload_policy.h"
 
 void LogStaleStreamlineOriginalBlockedOnce(const char* streamline_hook_functionName,  void* original,  void* validationAddress, 
                                            const char* expectedModuleRole,  DWORD error) {
@@ -190,5 +191,119 @@ PFN_slReflexSetConstants GetCallableOriginalReflexSetConstants() {
                ? original
                : nullptr;
 
+}
+
+namespace {
+
+bool IsCoreModuleAlreadyInspected(HMODULE module) {
+    if (!module) {
+        return false;
+    }
+    for (const auto& slot : g_StreamlineHookState.inspectedCoreModules) {
+        if (slot.load(std::memory_order_acquire) == static_cast<void*>(module)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+}  // namespace
+
+void RecordInspectedCoreModule(HMODULE module) {
+    if (!module || IsCoreModuleAlreadyInspected(module)) {
+        return;
+    }
+    for (auto& slot : g_StreamlineHookState.inspectedCoreModules) {
+        void* expected = nullptr;
+        if (slot.compare_exchange_strong(expected, static_cast<void*>(module), std::memory_order_acq_rel)) {
+            return;
+        }
+    }
+}
+
+bool ShouldProceedWithInstalledCoreModuleInstall(HMODULE module, const char* moduleBaseName, uint32_t moduleBit) {
+    struct CoreSlotView {
+        const char* name;
+        std::atomic<void*>* target;
+        std::atomic<bool>* installed;
+        void* volatile* original;
+        bool inLoadedCoreModule = false;
+    };
+    CoreSlotView coreSlots[] = {
+        {"slGetFeatureFunction", &streamline_hook_g_SLGetFeatureFunctionTarget, &streamline_hook_g_SLGetFeatureFunctionHooked,
+         reinterpret_cast<void* volatile*>(&streamline_hook_g_Original_slGetFeatureFunction)},
+        {"slGetPluginFunction", &streamline_hook_g_SLGetPluginFunctionTarget, &streamline_hook_g_SLGetPluginFunctionHooked,
+         reinterpret_cast<void* volatile*>(&streamline_hook_g_Original_slGetPluginFunction)},
+        {"slSetD3DDevice", &streamline_hook_g_SLSetD3DDeviceTarget, &streamline_hook_g_SLSetD3DDeviceHooked,
+         reinterpret_cast<void* volatile*>(&streamline_hook_g_Original_slSetD3DDevice)},
+        {"slSetTag", &streamline_hook_g_SLSetTagTarget, &streamline_hook_g_SLSetTagHooked,
+         reinterpret_cast<void* volatile*>(&streamline_hook_g_Original_slSetTag)},
+        {"slSetTagForFrame", &streamline_hook_g_SLSetTagForFrameTarget, &streamline_hook_g_SLSetTagForFrameHooked,
+         reinterpret_cast<void* volatile*>(&streamline_hook_g_Original_slSetTagForFrame)},
+        {"slEvaluateFeature", &streamline_hook_g_SLEvaluateFeatureTarget, &streamline_hook_g_SLEvaluateFeatureHooked,
+         reinterpret_cast<void* volatile*>(&streamline_hook_g_Original_slEvaluateFeature)},
+        {"vkCreateSwapchainKHR", &streamline_hook_g_VulkanCreateSwapchainTarget, &streamline_hook_g_VulkanCreateSwapchainHooked,
+         reinterpret_cast<void* volatile*>(&streamline_hook_g_Original_vkCreateSwapchainKHR)},
+    };
+    const size_t moduleImageSize = GetModuleImageSizeBytes(module);
+    bool anyCoreHookTargetWithinModule = false;
+    bool anyCoreHookTargetStale = false;
+    bool anyLiveCoreHookForSameRole = false;
+    for (CoreSlotView& slot : coreSlots) {
+        void* target = slot.target->load(std::memory_order_acquire);
+        if (!target) {
+            continue;
+        }
+        if (ce::streamline_runtime_policy::IsStreamlineHookSlotInvalidatedByModuleUnload(
+                target, nullptr, reinterpret_cast<const void*>(module), moduleImageSize)) {
+            anyCoreHookTargetWithinModule = true;
+        }
+        char ownerPath[MAX_PATH] = {};
+        slot.inLoadedCoreModule =
+            DoesAddressBelongToLoadedModule(target, nullptr, ownerPath, sizeof(ownerPath), nullptr) &&
+            ce::streamline_runtime_policy::IsStreamlineCoreModuleName(ownerPath);
+        if (!slot.inLoadedCoreModule) {
+            anyCoreHookTargetStale = true;
+        } else if (GetModuleMaskBit(GetModuleBaseName(ownerPath)) == moduleBit) {
+            anyLiveCoreHookForSameRole = true;
+        }
+    }
+
+    const auto reloadAction = ce::streamline_core_reload_policy::ResolveCoreModuleReloadAction(
+        true, anyCoreHookTargetWithinModule, anyCoreHookTargetStale, anyLiveCoreHookForSameRole,
+        IsCoreModuleAlreadyInspected(module));
+    if (reloadAction == ce::streamline_core_reload_policy::CoreModuleReloadAction::kSkipAlreadyHooked) {
+        return false;
+    }
+    if (reloadAction == ce::streamline_core_reload_policy::CoreModuleReloadAction::kHealStaleGeneration) {
+        int healedSlots = 0;
+        int preservedSlots = 0;
+        for (CoreSlotView& slot : coreSlots) {
+            void* target = slot.target->load(std::memory_order_acquire);
+            if (!target) {
+                continue;
+            }
+            if (!ce::streamline_core_reload_policy::ShouldClearCoreHookSlotOnReload(true, slot.inLoadedCoreModule)) {
+                ++preservedSlots;
+                continue;
+            }
+            InterlockedExchangePointer(slot.original, nullptr);
+            slot.target->store(nullptr, std::memory_order_release);
+            slot.installed->store(false, std::memory_order_release);
+            ++healedSlots;
+        }
+        HookLogImportant(
+            "Streamline Hook: %s reloaded at %p — cleared %d stale core slot(s), preserved %d live core slot(s), "
+            "and re-hooking the fresh instance",
+            moduleBaseName, module, healedSlots, preservedSlots);
+        streamline_hook_g_InstalledModuleMask.fetch_and(~moduleBit, std::memory_order_acq_rel);
+        streamline_hook_g_IATPatchesMask.fetch_and(~moduleBit, std::memory_order_acq_rel);
+    } else {
+        HookLogImportant(
+            "Streamline Hook: Inspecting co-resident %s (%p) once without clearing live core hook slots or import "
+            "patches",
+            moduleBaseName, module);
+    }
+    return true;
 }
 

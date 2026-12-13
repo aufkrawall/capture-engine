@@ -635,7 +635,7 @@ slResult Hooked_slDLSSGSetOptions(const slViewportHandle& viewport,  const slDLS
         if (!pureObserverOnly && !streamlineSignalFront && requestedEnabled) {
             DX12_BeginStreamlineEnableCall();
         }
-        result = originalSetOptions(viewport, adjustedOptions);
+        result = originalSetOptions(viewport, overrideApplied ? adjustedOptions : streamline_hook_options);
         if (!pureObserverOnly && !streamlineSignalFront && requestedEnabled) {
             DX12_EndStreamlineEnableCall();
         }

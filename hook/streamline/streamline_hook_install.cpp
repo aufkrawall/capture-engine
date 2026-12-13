@@ -294,80 +294,9 @@ bool InstallHooksForModule(HMODULE module,  const char* moduleNameOrPath) {
         return false;
     }
 
-    if (moduleBit != 0 && (streamline_hook_g_InstalledModuleMask.load(std::memory_order_acquire) & moduleBit) != 0) {
-        // Self-heal for unload/reload generations when the unload notification
-        // was unavailable: the mask claims this core module is hooked, but the
-        // stored core targets must belong to the ARRIVING instance. If none
-        // do, the mask refers to a previous unloaded generation (whose address
-        // range may since have been re-mapped by a different module —
-        // 20260612_003407 crash) and the fresh instance must be re-hooked.
-        const auto targetWithinModule = [](std::atomic<void*>& targetSlot, HMODULE candidate) {
-            if (!candidate) {
-                return false;
-            }
-            void* target = targetSlot.load(std::memory_order_acquire);
-            return ce::streamline_runtime_policy::IsStreamlineHookSlotInvalidatedByModuleUnload(
-                target, nullptr, reinterpret_cast<const void*>(candidate), GetModuleImageSizeBytes(candidate));
-        };
-        const bool anyCoreHookTargetWithinModule = targetWithinModule(streamline_hook_g_SLGetFeatureFunctionTarget, module) ||
-                                                   targetWithinModule(streamline_hook_g_SLGetPluginFunctionTarget, module) ||
-                                                   targetWithinModule(streamline_hook_g_SLSetD3DDeviceTarget, module) ||
-                                                   targetWithinModule(streamline_hook_g_SLSetTagTarget, module) ||
-                                                   targetWithinModule(streamline_hook_g_SLSetTagForFrameTarget, module) ||
-                                                   targetWithinModule(streamline_hook_g_SLEvaluateFeatureTarget, module) ||
-                                                   targetWithinModule(streamline_hook_g_VulkanCreateSwapchainTarget, module);
-        if (!ce::streamline_runtime_policy::IsInstalledStreamlineModuleMaskStaleForReloadedModule(
-                true, anyCoreHookTargetWithinModule)) {
-            return false;
-        }
-
-        // Clear only the core slots that no longer belong to ANY live core
-        // module instance; a still-loaded sibling core module's valid slots
-        // must survive this self-heal.
-        const HMODULE liveInterposer =
-            ce::streamline_interposer_takeover::ActiveInterposerOr(GetModuleHandleA("sl.interposer.dll"));
-        const HMODULE liveCommon = GetModuleHandleA("sl.common.dll");
-        struct CoreSlotView {
-            const char* name;
-            std::atomic<void*>* target;
-            std::atomic<bool>* installed;
-            void* volatile* original;
-        };
-        CoreSlotView coreSlots[] = {
-            {"slGetFeatureFunction", &streamline_hook_g_SLGetFeatureFunctionTarget, &streamline_hook_g_SLGetFeatureFunctionHooked,
-             reinterpret_cast<void* volatile*>(&streamline_hook_g_Original_slGetFeatureFunction)},
-            {"slGetPluginFunction", &streamline_hook_g_SLGetPluginFunctionTarget, &streamline_hook_g_SLGetPluginFunctionHooked,
-             reinterpret_cast<void* volatile*>(&streamline_hook_g_Original_slGetPluginFunction)},
-            {"slSetD3DDevice", &streamline_hook_g_SLSetD3DDeviceTarget, &streamline_hook_g_SLSetD3DDeviceHooked,
-             reinterpret_cast<void* volatile*>(&streamline_hook_g_Original_slSetD3DDevice)},
-            {"slSetTag", &streamline_hook_g_SLSetTagTarget, &streamline_hook_g_SLSetTagHooked, reinterpret_cast<void* volatile*>(&streamline_hook_g_Original_slSetTag)},
-            {"slSetTagForFrame", &streamline_hook_g_SLSetTagForFrameTarget, &streamline_hook_g_SLSetTagForFrameHooked,
-             reinterpret_cast<void* volatile*>(&streamline_hook_g_Original_slSetTagForFrame)},
-            {"slEvaluateFeature", &streamline_hook_g_SLEvaluateFeatureTarget, &streamline_hook_g_SLEvaluateFeatureHooked,
-             reinterpret_cast<void* volatile*>(&streamline_hook_g_Original_slEvaluateFeature)},
-            {"vkCreateSwapchainKHR", &streamline_hook_g_VulkanCreateSwapchainTarget,
-             &streamline_hook_g_VulkanCreateSwapchainHooked,
-             reinterpret_cast<void* volatile*>(&streamline_hook_g_Original_vkCreateSwapchainKHR)},
-        };
-        int healedSlots = 0;
-        for (CoreSlotView& slot : coreSlots) {
-            void* target = slot.target->load(std::memory_order_acquire);
-            if (!target || targetWithinModule(*slot.target, module) ||
-                targetWithinModule(*slot.target, liveInterposer) || targetWithinModule(*slot.target, liveCommon)) {
-                continue;
-            }
-            InterlockedExchangePointer(slot.original, nullptr);
-            slot.target->store(nullptr, std::memory_order_release);
-            slot.installed->store(false, std::memory_order_release);
-            ++healedSlots;
-        }
-        HookLogImportant(
-            "Streamline Hook: %s reloaded at %p but the installed-module mask refers to a previous unloaded "
-            "generation — cleared %d stale core slot(s) and re-hooking the fresh instance (liveInterposer=%p "
-            "liveCommon=%p)",
-            moduleBaseName, module, healedSlots, liveInterposer, liveCommon);
-        streamline_hook_g_InstalledModuleMask.fetch_and(~moduleBit, std::memory_order_acq_rel);
-        streamline_hook_g_IATPatchesMask.fetch_and(~moduleBit, std::memory_order_acq_rel);
+    if (moduleBit != 0 && (streamline_hook_g_InstalledModuleMask.load(std::memory_order_acquire) & moduleBit) != 0 &&
+        !ShouldProceedWithInstalledCoreModuleInstall(module, moduleBaseName, moduleBit)) {
+        return false;
     }
 
     if (!shouldHookCoreExports && (originalGetFeatureFunction || originalGetPluginFunction || originalSetD3DDevice)) {
@@ -625,6 +554,7 @@ bool InstallHooksForModule(HMODULE module,  const char* moduleNameOrPath) {
 
     if (moduleBit != 0) {
         streamline_hook_g_InstalledModuleMask.fetch_or(moduleBit, std::memory_order_acq_rel);
+        RecordInspectedCoreModule(module);
     }
     if (hookedAnything) {
         HookLogImportant("Streamline Hook: Installed hooks for %s (%p)", moduleBaseName, module);

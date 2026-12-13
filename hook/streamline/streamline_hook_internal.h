@@ -19,6 +19,7 @@ struct ReflexSignalLogState;
 #include <tlhelp32.h>
 #include <windows.h>
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
@@ -345,6 +346,7 @@ struct StreamlineHookState {
     std::atomic<bool> moduleSnapshotRetrySuccessLogged{false};
     std::atomic<uint32_t> iatPatchesMask{0};
     std::atomic<uint32_t> installedModuleMask{0};
+    std::array<std::atomic<void*>, 8> inspectedCoreModules{};
 
     std::atomic<void*> slGetFeatureFunctionTarget{nullptr};
     std::atomic<void*> slGetPluginFunctionTarget{nullptr};
@@ -662,6 +664,8 @@ void LogStaleStreamlineOriginalBlockedOnce(const char* streamline_hook_functionN
                                            void* validationAddress, const char* expectedModuleRole, DWORD error);
 bool IsSavedStreamlineOriginalCallable(const char* streamline_hook_functionName, void* original,
                                        void* validationAddress, const char* expectedModuleRole);
+bool ShouldProceedWithInstalledCoreModuleInstall(HMODULE module, const char* moduleBaseName, uint32_t moduleBit);
+void RecordInspectedCoreModule(HMODULE module);
 PFN_slGetFeatureFunction GetCallableOriginalGetFeatureFunction();
 PFN_slGetPluginFunction GetCallableOriginalGetPluginFunction();
 PFN_slSetD3DDevice GetCallableOriginalSetD3DDevice();

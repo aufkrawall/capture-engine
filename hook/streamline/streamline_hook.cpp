@@ -222,6 +222,10 @@ void OnModuleUnloaded(const void* moduleBase, size_t moduleSizeBytes, const char
     }
 
     const uint32_t moduleBit = GetModuleMaskBit(moduleBaseName);
+    for (auto& inspected : g_StreamlineHookState.inspectedCoreModules) {
+        void* expected = const_cast<void*>(moduleBase);
+        inspected.compare_exchange_strong(expected, nullptr, std::memory_order_acq_rel);
+    }
     if (moduleBit != 0) {
         streamline_hook_g_InstalledModuleMask.fetch_and(~moduleBit, std::memory_order_acq_rel);
         streamline_hook_g_IATPatchesMask.fetch_and(~moduleBit, std::memory_order_acq_rel);

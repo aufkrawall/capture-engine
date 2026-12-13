@@ -544,7 +544,8 @@ slResult Hooked_slReflexSetOptions(const slReflexOptions& streamline_hook_option
     HandleStreamlineReflexPacingSignal("slReflexSetOptions", streamline_hook_options.mode, streamline_hook_options.frameLimitUs,
                                        adjustedOptions.frameLimitUs, targetIntervalUs);
 
-    const slResult result = originalReflexSetOptions(adjustedOptions);
+    const slResult result = originalReflexSetOptions(
+        frameLimitForwarding.overrideApplied ? adjustedOptions : streamline_hook_options);
     if (result == streamline_hook_kSlResultOk && frameLimitForwarding.overrideApplied) {
         HookLogImportant(
             "Streamline Hook: Overrode Reflex options frameLimitUs %u->%u (mode=%d incomingActive=%d)",
