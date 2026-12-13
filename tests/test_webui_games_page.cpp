@@ -40,6 +40,7 @@ TEST(WebUiGamesRoutes, EveryAddressAnswersOnlyItsOwnMethod) {
     EXPECT_EQ(fixture.Get(games_api::kChoosePath).status, 405);
     EXPECT_EQ(fixture.Get(games_api::kAddPath).status, 405);
     EXPECT_EQ(fixture.Get(games_api::kCapturePath).status, 405);
+    EXPECT_EQ(fixture.Get(games_api::kEditPath).status, 405);
     // A HEAD reads the listing like a GET and the serializer drops the body, as the camera route does.
     EXPECT_EQ(fixture.Exchange(Request("HEAD", games_api::kListPath)).status, 200);
     EXPECT_EQ(fixture.Calls(AgentOp::DiscoverGames), 1u) << "only the HEAD read the scan";
@@ -84,7 +85,7 @@ TEST(WebUiGamesRoutes, ThePageModuleNamesEveryPathTheContractDeclares) {
     page += ReadRepositoryFile("frontend/webui/assets/js/games_sources.js");
     page += ReadRepositoryFile("frontend/webui/assets/js/game_add.js");
     const char* names[] = {"kListPath",    "kRescanPath", "kChoosePath", "kAddPath",    "kAddManyPath",
-                           "kCapturePath", "kRemovePath", "kRecentPath", "kRunningPath"};
+                           "kCapturePath", "kEditPath",   "kRemovePath", "kRecentPath", "kRunningPath"};
     for (const char* name : names) {
         const std::string declaration = std::string(name) + " = \"";
         const size_t start = header.find(declaration);

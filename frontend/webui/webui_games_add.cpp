@@ -158,6 +158,7 @@ struct AddedGame {
     std::string name;
     std::string executable;
     std::string launch;
+    bool match_path = false;
 };
 
 struct AddRequest {
@@ -165,6 +166,57 @@ struct AddRequest {
     AddedGame game;
     CaptureRoute route;
 };
+
+std::string TrimBlanks(std::string_view text) {
+    size_t start = 0;
+    while (start < text.size() && (text[start] == ' ' || text[start] == '\t'))
+        ++start;
+    size_t end = text.size();
+    while (end > start && (text[end - 1] == ' ' || text[end - 1] == '\t'))
+        --end;
+    return std::string(text.substr(start, end - start));
+}
+
+// The `process=` selector written for an added game: the full/partial path when `match_path` is true or when the user
+// typed a relative path suffix (e.g. `SubDir\game.exe`), otherwise the executable's own file name.
+std::string SelectorFor(const AddedGame& game) {
+    if (game.match_path)
+        return game.executable;
+    if (game.executable.find_first_of("\\/") != std::string::npos && !IsAbsolutePath(game.executable))
+        return game.executable;
+    return LastComponent(game.executable);
+}
+
+const ProfileEntry* FindBySelector(const ProfileView& profiles, std::string_view selector,
+                                   std::string_view exclude_profile = {}) {
+    if (selector.empty())
+        return nullptr;
+    for (const ProfileEntry& profile : profiles.profiles) {
+        if (!exclude_profile.empty() && ini_names::NamesEqual(profile.name, exclude_profile))
+            continue;
+        if (!profile.process.empty() && SelectorsEqual(profile.process, selector))
+            return &profile;
+    }
+    return nullptr;
+}
+
+bool ValidateProcessSelector(const std::string& process, HttpResponse& response) {
+    if (process.empty()) {
+        RefuseBody(response, "Enter the game's program, for example game.exe or C:\\Games\\Game\\game.exe.");
+        return false;
+    }
+    if (!ReadLine(process, "A program path", response))
+        return false;
+    if (process.find('"') != std::string::npos) {
+        RefuseBody(response, "A program path cannot contain a quotation mark.");
+        return false;
+    }
+    if (LastComponent(process).empty()) {
+        RefuseBody(response, "Enter the game's program file, not its folder.");
+        return false;
+    }
+    return true;
+}
 
 // The game fields of `object` (an add's body or one entry of add_many's list). False with a written refusal.
 bool ReadGame(const JsonValue& object, AddedGame& out, HttpResponse& response) {
@@ -178,26 +230,19 @@ bool ReadGame(const JsonValue& object, AddedGame& out, HttpResponse& response) {
             return false;
         }
     }
+    if (object.Member("match_path") && !object.GetBool("match_path", out.match_path)) {
+        RefuseBody(response, "\"match_path\" must be true or false.");
+        return false;
+    }
     if (!object.GetString("executable", out.executable) || out.executable.empty()) {
         RefuseBody(response, "Enter the game's program, for example C:\\Games\\Game\\game.exe.");
         return false;
     }
-    if (!ReadLine(out.executable, "A program path", response) || !ReadLine(out.launch, "A start command", response))
+    if (!ValidateProcessSelector(out.executable, response) || !ReadLine(out.launch, "A start command", response))
         return false;
-    // The program is written as one quoted command, so a quotation mark in it would end the program token early: Windows
-    // forbids the character in a file name, which is why refusing is the honest answer rather than escaping it.
-    if (out.executable.find('"') != std::string::npos) {
-        RefuseBody(response, "A program path cannot contain a quotation mark.");
-        return false;
-    }
-    const std::string program = LastComponent(out.executable);
-    if (program.empty()) {
-        RefuseBody(response, "Enter the game's program file, not its folder.");
-        return false;
-    }
-    // A bare file name (a recently detected process the runtime knows only by name) is not a program Windows can start,
-    // so the profile then carries no launch line: it still captures the game.
-    if (out.launch.empty() && program != out.executable)
+    // Only an absolute path can be started directly by Windows; a bare name or partial path suffix carries no launch
+    // line unless the caller supplied one explicitly.
+    if (out.launch.empty() && IsAbsolutePath(out.executable))
         out.launch = "\"" + out.executable + "\"";
     return true;
 }
@@ -208,15 +253,13 @@ bool ReadAddRequest(const HttpRequest& request, AddRequest& out, HttpResponse& r
            ReadRoute(body, out.route, response);
 }
 
-// The profile change set one game becomes, under `name`. The selector a profile matches its game by is the
-// executable's own file name (discovery_scan.h's DiscoveredGame), so it is derived from the path rather than carried
-// beside it: one fact, one source.
+// The profile change set one game becomes, under `name`.
 SettingsChange ProfileChange(const AddedGame& game, const std::string& name, const CaptureRoute& route,
                              uint64_t base_revision) {
     SettingsChange change;
     change.base_revision = base_revision;
     change.profile = name;
-    change.values.push_back(SettingEdit{"process", LastComponent(game.executable)});
+    change.values.push_back(SettingEdit{"process", SelectorFor(game)});
     if (!game.launch.empty())
         change.values.push_back(SettingEdit{"launch", game.launch});
     AppendRoute(change, route);
@@ -380,7 +423,11 @@ void WebUiGamesRoutes::HandleAdd(const HttpRequest& request, HttpResponse& out) 
         LogRefusal("add/no_settings");
         return;
     }
-    if (const ProfileEntry* existing = ProfileFor(profiles, add.game.executable)) {
+    const std::string selector = SelectorFor(add.game);
+    const ProfileEntry* existing = FindBySelector(profiles, selector);
+    if (!existing && !add.game.match_path && selector.find_first_of("\\/") == std::string::npos)
+        existing = ProfileFor(profiles, add.game.executable);
+    if (existing) {
         WebUiRouter::WriteError(out, 409, games_api::kAlreadyAddedCode,
                                 "The profile \"" + existing->name + "\" already names this game.");
         LogRefusal("add/already_added");
@@ -531,6 +578,128 @@ void WebUiGamesRoutes::HandleCapture(const HttpRequest& request, HttpResponse& o
     }
     LogLine(0, "[WebUI.Games] changed a profile (capture=" + route.capture +
                    ", injection=" + (route.injection ? "on" : "off") + ")");
+}
+
+void WebUiGamesRoutes::HandleEdit(const HttpRequest& request, HttpResponse& out) {
+    JsonValue body;
+    uint64_t base_revision = 0;
+    std::string current_name;
+    ProfileView profiles;
+    if (!ReadWriteBody(request, body, base_revision, out)) {
+        LogRefusal("edit/invalid_body");
+        return;
+    }
+    if (!ReadNamedProfile(body, profiles, current_name, "edit", out))
+        return;
+    const ProfileEntry* current = nullptr;
+    for (const ProfileEntry& profile : profiles.profiles) {
+        if (ini_names::NamesEqual(profile.name, current_name)) {
+            current = &profile;
+            break;
+        }
+    }
+    if (!current) {
+        WebUiRouter::WriteError(out, 404, "not_found", "There is no profile called \"" + current_name + "\".");
+        LogRefusal("edit/not_found");
+        return;
+    }
+    std::string raw_new_name;
+    if (!body.GetString("new_name", raw_new_name)) {
+        RefuseBody(out, "Enter a name for this profile.");
+        LogRefusal("edit/invalid_body");
+        return;
+    }
+    const std::string new_name = TrimBlanks(raw_new_name);
+    if (new_name.empty() || new_name.size() > ini_names::kMaxProfileNameBytes || !ini_names::IsWritableName(new_name)) {
+        RefuseBody(out, "Enter a valid profile name without brackets, '=' or line breaks.");
+        LogRefusal("edit/invalid_body");
+        return;
+    }
+    for (const ProfileEntry& other : profiles.profiles) {
+        if (!ini_names::NamesEqual(other.name, current_name) && ini_names::NamesEqual(other.name, new_name)) {
+            WebUiRouter::WriteError(out, 409, games_api::kAlreadyAddedCode,
+                                    "A profile called \"" + other.name + "\" already exists.");
+            LogRefusal("edit/already_added");
+            return;
+        }
+    }
+    std::string raw_process;
+    if (!body.GetString("process", raw_process)) {
+        RefuseBody(out, "Enter the game's program, for example game.exe or C:\\Games\\Game\\game.exe.");
+        LogRefusal("edit/invalid_body");
+        return;
+    }
+    const std::string process = TrimBlanks(raw_process);
+    if (!ValidateProcessSelector(process, out)) {
+        LogRefusal("edit/invalid_body");
+        return;
+    }
+    if (const ProfileEntry* conflict = FindBySelector(profiles, process, current_name)) {
+        WebUiRouter::WriteError(out, 409, games_api::kAlreadyAddedCode,
+                                "The profile \"" + conflict->name + "\" already uses this program selector.");
+        LogRefusal("edit/already_added");
+        return;
+    }
+    const bool has_launch = body.Member("launch") != nullptr;
+    std::string launch;
+    if (has_launch) {
+        if (!body.GetString("launch", launch)) {
+            RefuseBody(out, "\"launch\" must be text.");
+            LogRefusal("edit/invalid_body");
+            return;
+        }
+        launch = TrimBlanks(launch);
+        if (!ReadLine(launch, "A start command", out)) {
+            LogRefusal("edit/invalid_body");
+            return;
+        }
+    }
+    const bool renamed = new_name != current_name;
+    SettingsApplyResult applied;
+    if (!renamed) {
+        SettingsChange change;
+        change.base_revision = base_revision;
+        change.profile = current_name;
+        change.values.push_back(SettingEdit{"process", process});
+        if (has_launch) {
+            if (launch.empty())
+                change.removed.push_back("launch");
+            else
+                change.values.push_back(SettingEdit{"launch", launch});
+        }
+        applied = runtime_.ApplySettings(change);
+    } else {
+        SettingsChange replacement;
+        replacement.base_revision = base_revision;
+        replacement.profile = new_name;
+        const std::string effective_launch = has_launch ? launch : current->launch;
+        if (!current->stored_values.empty()) {
+            for (const SettingEdit& item : current->stored_values) {
+                if (EqualIgnoringCase(item.key, "process") || EqualIgnoringCase(item.key, "launch"))
+                    continue;
+                replacement.values.push_back(item);
+            }
+        } else {
+            if (!current->window_title.empty())
+                replacement.values.push_back(SettingEdit{"window_title", current->window_title});
+            if (!current->capture.empty())
+                replacement.values.push_back(SettingEdit{"video_capture", current->capture});
+            replacement.values.push_back(
+                SettingEdit{"dll_injection", current->injection == "injected" ? "always" : "never"});
+            for (const SettingEdit& item : current->override_values)
+                replacement.values.push_back(item);
+        }
+        replacement.values.push_back(SettingEdit{"process", process});
+        if (!effective_launch.empty())
+            replacement.values.push_back(SettingEdit{"launch", effective_launch});
+        applied = runtime_.ReplaceProfile(current_name, replacement, base_revision);
+    }
+    std::string refusal;
+    if (!WriteApplyAnswer(out, applied, new_name, refusal)) {
+        LogRefusal("edit/" + refusal);
+        return;
+    }
+    LogLine(0, std::string("[WebUI.Games] edited a profile (renamed=") + (renamed ? "yes" : "no") + ")");
 }
 
 void WebUiGamesRoutes::HandleRemove(const HttpRequest& request, HttpResponse& out) {

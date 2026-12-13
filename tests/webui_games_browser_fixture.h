@@ -67,6 +67,18 @@ public:
         std::erase_if(profiles_, [name](const Profile& profile) { return profile.name == name; });
     }
 
+    void Replace(std::string_view old_name, const frontend::webui::SettingsChange& replacement) {
+        auto found = std::find_if(profiles_.begin(), profiles_.end(),
+                                  [old_name](const Profile& profile) { return profile.name == old_name; });
+        std::string overrides = found == profiles_.end() ? std::string() : found->overrides;
+        if (found != profiles_.end())
+            profiles_.erase(found);
+        Profile next{replacement.profile, {}, std::move(overrides)};
+        for (const auto& edit : replacement.values)
+            next.values[edit.key] = edit.value;
+        profiles_.push_back(std::move(next));
+    }
+
     // `"Profile.<name>.<key>":"<value>"` for every stored line, each with a leading comma.
     std::string Values() const {
         std::string json;
@@ -86,12 +98,12 @@ public:
             const auto member = [&json](const char* key, const std::string& value) {
                 json.append("\"").append(key).append("\":\"").append(value).append("\",");
             };
-            member("name", profile.name);
-            member("process", process);
+            member("name", Escaped(profile.name));
+            member("process", Escaped(process));
             member("launch", Escaped(Value(profile, "launch", "")));
             member("injection", Value(profile, "dll_injection", "never") == "always" ? "injected" : "safe");
             member("capture", Value(profile, "video_capture", "none"));
-            json.append("\"selectors\":[\"").append(process).append("\"],\"overrides\":{");
+            json.append("\"selectors\":[\"").append(Escaped(process)).append("\"],\"overrides\":{");
             json.append(profile.overrides).append("}}");
         }
         return json + "]";

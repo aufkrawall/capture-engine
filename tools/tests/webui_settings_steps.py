@@ -247,26 +247,41 @@ class SettingsPageSteps:
 
     def test_8n_number_stepper_uses_dot_decimals_and_default_auto_selects(self) -> None:
         self.page.evaluate("location.hash = '#enhancements'")
-        self.page.wait_for("Boolean(document.querySelector('[data-key=\"Graphics.sharpen_contrast\"] .number__input'))",
-                           "the sharpening contrast input")
-        row = '[data-key="Graphics.sharpen_contrast"]'
-        self.assertEqual(self.page.evaluate(f"document.querySelector('{row} .number__input').type"), "text",
-                         "numeric inputs use dot-decimal text fields rather than locale-dependent type=number")
-        self.assertEqual(self.page.evaluate(f"document.querySelector('{row} .number__input').value"), "0.5")
-        self.page.evaluate(f"document.querySelector('{row} .number__step--up').click()")
-        self.assertEqual(self.page.evaluate("ce.store.value('Graphics.sharpen_contrast')"), "0.6")
-        self.page.evaluate(f"document.querySelector('{row} .number__step--down').click()")
-        self.assertEqual(self.page.evaluate("ce.store.value('Graphics.sharpen_contrast')"), "0.5")
-        self.page.evaluate(f"(i => {{ i.value = '0,75'; i.dispatchEvent(new Event('input')); }})"
-                           f"(document.querySelector('{row} .number__input'))")
-        self.assertEqual(self.page.evaluate(f"document.querySelector('{row} .number__input').value"), "0.75")
-        self.assertEqual(self.page.evaluate("ce.store.value('Graphics.sharpen_contrast')"), "0.75")
+        try:
+            self.page.wait_for("Boolean(document.querySelector('[data-key=\"Graphics.sharpen_contrast\"] .number__input'))",
+                               "the sharpening contrast input")
+            row = '[data-key="Graphics.sharpen_contrast"]'
+            self.assertEqual(self.page.evaluate(f"document.querySelector('{row} .number__input').type"), "text",
+                             "numeric inputs use dot-decimal text fields rather than locale-dependent type=number")
+            self.assertEqual(self.page.evaluate(f"document.querySelector('{row} .number__input').value"), "0.5")
+            self.page.evaluate(f"document.querySelector('{row} .number__step--up').click()")
+            self.assertEqual(self.page.evaluate("ce.store.value('Graphics.sharpen_contrast')"), "0.6")
+            self.page.evaluate(f"document.querySelector('{row} .number__step--down').click()")
+            self.assertEqual(self.page.evaluate("ce.store.value('Graphics.sharpen_contrast')"), "0.5")
+            self.page.evaluate(f"(i => {{ i.value = '0,75'; i.dispatchEvent(new Event('input')); }})"
+                               f"(document.querySelector('{row} .number__input'))")
+            self.assertEqual(self.page.evaluate(f"document.querySelector('{row} .number__input').value"), "0.75")
+            self.assertEqual(self.page.evaluate("ce.store.value('Graphics.sharpen_contrast')"), "0.75")
 
-        mip = '[data-key="Graphics.mip_bias"] input'
-        selected = self.page.evaluate(f"(() => {{ const i = document.querySelector('{mip}'); "
-                                      "i.focus(); i.dispatchEvent(new MouseEvent('mouseup', {cancelable: true})); "
-                                      "return i.value.slice(i.selectionStart, i.selectionEnd); })()")
-        self.assertEqual(selected, "default", "focusing a field holding 'default' highlights it for direct replacement")
-        self.assertEqual(self.page.evaluate("window.__ceErrors"), [], "no script error on the Enhancements page")
-        self.page.evaluate("ce.store.resetAll()")
-        self.page.evaluate("location.hash = '#home'")
+            self._tab("Unreal Engine 5")
+            self.page.wait_for("Boolean(document.querySelector('[data-key=\"UE5.tonemapper_sharpen\"] input'))",
+                               "the UE5 sharpening input")
+            ue5_sharpen = '[data-key="UE5.tonemapper_sharpen"] input'
+            box = self.page.evaluate(f"(() => {{ const i = document.querySelector('{ue5_sharpen}'); "
+                                     "i.scrollIntoView({block: 'center'}); const r = i.getBoundingClientRect(); "
+                                     "return {x: r.left + r.width / 2, y: r.top + r.height / 2}; })()")
+            self.page.call("Page.bringToFront")
+            self.page.call("Input.dispatchMouseEvent", type="mousePressed", x=box["x"], y=box["y"],
+                           button="left", clickCount=1)
+            self.page.call("Input.dispatchMouseEvent", type="mouseReleased", x=box["x"], y=box["y"],
+                           button="left", clickCount=1)
+            selected = self.page.evaluate(f"(() => {{ const i = document.querySelector('{ue5_sharpen}'); "
+                                          "return i.value.slice(i.selectionStart, i.selectionEnd); })()")
+            self.assertEqual(selected, "default", "clicking a field holding 'default' highlights it for replacement")
+            self.page.call("Input.insertText", text="2")
+            self.assertEqual(self.page.evaluate(f"document.querySelector('{ue5_sharpen}').value"), "2",
+                             "typing after one click replaces 'default' directly")
+            self.assertEqual(self.page.evaluate("window.__ceErrors"), [], "no script error on the Enhancements page")
+        finally:
+            self.page.evaluate("ce.store.resetAll()")
+            self.page.evaluate("location.hash = '#home'")

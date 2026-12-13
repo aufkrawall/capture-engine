@@ -54,19 +54,20 @@
 //      Creates one profile through the settings editor's own write path - the runtime's `ce_settings_begin/set/commit`
 //      behind `RuntimeFacade::ApplySettings`, so no second way to write the settings file appears, and the commit
 //      validates the change exactly as an API client's does.
-//      {"base_revision":N,"name":"<what the person typed>","executable":"<absolute program path>",
-//       "launch":"<start command, optional>","injection":true|false,"capture":"<one of kCaptureMethods>"}
+//      {"base_revision":N,"name":"<what the person typed>","executable":"<program path or selector>",
+//       "launch":"<start command, optional>","match_path":false,"injection":true|false,
+//       "capture":"<one of kCaptureMethods>"}
 //      -> 200 {"name":"<the profile that was written>","revision":R,"request":Q,"running":B}
 //         `running`: the game is running already, so Capture Engine attaches to it now and misses what it set up
 //         before (a Vulkan game's Capture Engine layer, a colour space): the page asks for a restart of the game.
 //      -> 400 {"error":"invalid_body","message":"..."}      also for a body without `injection` or `capture`
-//      -> 409 {"error":"already_added","message":"..."}     a profile already names this game's process
+//      -> 409 {"error":"already_added","message":"..."}     a profile already names this game's selector
 //      -> 409 {"error":"conflict","message":"...","revision":R}   the settings moved: reload and try again
 //      -> 422 {"error":"refused","message":"<why nothing was written>"}
 //      -> 503 {"error":"unavailable","message":"..."}         the runtime has no settings store
-//      The profile is written as `[Profile.<name>]` with `process` (the executable's own file name, which is what the
-//      loader matches a target by), `launch` (the body's, else the executable as one quoted program - left out when
-//      `executable` is a bare file name, as a recently detected process is), `video_capture` and `dll_injection`.
+//      The profile is written as `[Profile.<name>]` with `process` (by default the executable's own file name, or the
+//      full/partial path when `match_path` is true or a relative path selector was entered), `launch` (the body's, else
+//      the executable as one quoted program when it is an absolute path), `video_capture` and `dll_injection`.
 //      The last two are always written: a profile without `video_capture` records no video at all, and whether Capture
 //      Engine loads into a game must not depend on a setting somewhere else. `name` is put through the profile-name
 //      rules and made unique, so a name that is taken becomes "<name> 2" instead of a refusal, and the answer carries
@@ -88,6 +89,13 @@
 //  POST /api/v1/games/capture
 //      Switches how an existing profile captures, with the add's answers (404 "not_found" for an unknown profile):
 //      {"base_revision":N,"name":"<profile>","injection":true|false,"capture":"<one of kCaptureMethods>"}
+//
+//  POST /api/v1/games/edit
+//      Updates an existing profile's name, `process` selector (bare `.exe`, partial path, or absolute path) and
+//      optional `launch` command (404 "not_found" for an unknown profile, 409 "already_added" for a duplicate target
+//      name or selector). When `new_name` differs from `name`, the section is replaced atomically while preserving all
+//      stored overrides and settings.
+//      {"base_revision":N,"name":"<profile>","new_name":"<profile>","process":"<selector>","launch":"<optional>"}
 //
 //  POST /api/v1/games/remove
 //      {"base_revision":N,"name":"<profile>"}, with the same answers.
@@ -135,6 +143,7 @@ inline constexpr std::string_view kChoosePath = "/api/v1/games/choose";
 inline constexpr std::string_view kAddPath = "/api/v1/games/add";
 inline constexpr std::string_view kAddManyPath = "/api/v1/games/add_many";
 inline constexpr std::string_view kCapturePath = "/api/v1/games/capture";
+inline constexpr std::string_view kEditPath = "/api/v1/games/edit";
 inline constexpr std::string_view kRemovePath = "/api/v1/games/remove";
 inline constexpr std::string_view kRecentPath = "/api/v1/games/recent";
 inline constexpr std::string_view kRunningPath = "/api/v1/games/running";

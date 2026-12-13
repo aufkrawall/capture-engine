@@ -287,6 +287,10 @@ public:
     SettingsApplyResult RemoveProfile(std::string_view name, uint64_t base_revision) override {
         return detail::RemoveProfileCapi(runtime_, name, base_revision);
     }
+    SettingsApplyResult ReplaceProfile(std::string_view old_name, const SettingsChange& replacement,
+                                       uint64_t base_revision) override {
+        return detail::ReplaceProfileCapi(runtime_, old_name, replacement, base_revision);
+    }
     PreviewImage RenderOverlayPreview(uint32_t sample, uint32_t width, uint32_t height,
                                       const std::vector<SettingEdit>& draft) override {
         return detail::RenderOverlayPreviewCapi(runtime_, sample, width, height, draft);

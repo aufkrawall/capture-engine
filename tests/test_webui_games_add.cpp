@@ -415,3 +415,133 @@ TEST(WebUiRunningPrograms, TheTestBinaryItselfIsRunning) {
     EXPECT_TRUE(ce::frontend::webui::IsProgramRunning(self, processes)) << self;
     EXPECT_FALSE(ce::frontend::webui::IsProgramRunning("C:\\Nowhere\\ce_not_a_running_game.exe", processes));
 }
+
+TEST(WebUiGamesRoutes, AddWithMatchPathWritesFullPathAndAllowsDisambiguatingSameExeName) {
+    Fixture fixture;
+    // Another profile already matches bare game.exe; adding a specific install with match_path=true is allowed.
+    fixture.WithProfiles({ProfileJson("Generic Game", "game.exe", "", "safe", 0)});
+    fixture.Applied(8);
+    const HttpResponse response = fixture.Post(
+        games_api::kAddPath,
+        AddBody("Modded Game", "D:\\Games\\Modded\\game.exe", ",\"match_path\":true,\"injection\":false,\"capture\":\"dxgi_dup\"}"));
+    ASSERT_EQ(response.status, 200) << response.body;
+    EXPECT_EQ(Written(fixture), (Edits{{"process", "D:\\Games\\Modded\\game.exe"},
+                                       {"launch", "\"D:\\Games\\Modded\\game.exe\""},
+                                       {"video_capture", "dxgi_dup"},
+                                       {"dll_injection", "never"}}));
+
+    // A second add targeting the exact same path selector is refused as already_added.
+    fixture.WithProfiles({ProfileJson("Modded Game", "D:\\Games\\Modded\\game.exe", "", "safe", 0)});
+    const HttpResponse dup = fixture.Post(
+        games_api::kAddPath,
+        AddBody("Copy", "d:/games/modded/game.exe", ",\"match_path\":true,\"injection\":false,\"capture\":\"dxgi_dup\"}"));
+    EXPECT_EQ(dup.status, 409);
+    EXPECT_EQ(ErrorCode(dup), games_api::kAlreadyAddedCode);
+}
+
+TEST(WebUiGamesRoutes, AddWithPartialPathKeepsRelativeSelectorWithoutBogusLaunch) {
+    Fixture fixture;
+    fixture.WithProfiles({});
+    fixture.Applied(8);
+    const HttpResponse response =
+        fixture.Post(games_api::kAddPath, AddBody("Partial", "MyGame\\Binaries\\game.exe"));
+    ASSERT_EQ(response.status, 200) << response.body;
+    EXPECT_EQ(Written(fixture),
+              (Edits{{"process", "MyGame\\Binaries\\game.exe"}, {"video_capture", "dxgi_dup"}, {"dll_injection", "never"}}));
+}
+
+TEST(WebUiGamesRoutes, EditProfileUpdatesProcessAndLaunchInPlace) {
+    Fixture fixture;
+    fixture.WithProfiles({ProfileJson("Racing Game", "racing.exe", "\"C:\\Games\\Racing\\racing.exe\"", "injected", 1, "inject")});
+    fixture.Applied(9);
+
+    const HttpResponse ok = fixture.Post(
+        games_api::kEditPath,
+        "{\"base_revision\":7,\"name\":\"Racing Game\",\"new_name\":\"Racing Game\","
+        "\"process\":\"Racing\\\\Bin\\\\racing.exe\",\"launch\":\"\"}");
+    ASSERT_EQ(ok.status, 200) << ok.body;
+    EXPECT_EQ(fixture.runtime.applies, 1);
+    EXPECT_EQ(fixture.runtime.profile_replacements, 0);
+    EXPECT_EQ(fixture.runtime.last_change.profile, "Racing Game");
+    EXPECT_EQ(Written(fixture), (Edits{{"process", "Racing\\Bin\\racing.exe"}}));
+    EXPECT_EQ(fixture.runtime.last_change.removed, (std::vector<std::string>{"launch"}));
+    ASSERT_EQ(fixture.lines.size(), 1u);
+    EXPECT_NE(fixture.lines[0].find("edited a profile (renamed=no)"), std::string::npos);
+    EXPECT_EQ(fixture.lines[0].find("Racing Game"), std::string::npos);
+}
+
+TEST(WebUiGamesRoutes, EditProfileRenamesAtomicallyAndPreservesStoredValues) {
+    Fixture fixture;
+    fixture.runtime.snapshot_settings.available = true;
+    fixture.runtime.snapshot_settings.json =
+        "{\"revision\":7,\"values\":{"
+        "\"Profile.Racing Game.process\":\"racing.exe\","
+        "\"Profile.Racing Game.video_capture\":\"inject\","
+        "\"Profile.Racing Game.dll_injection\":\"always\","
+        "\"Profile.Racing Game.Overlay.layout\":\"list\","
+        "\"Profile.Racing Game.audio_enabled\":\"true\""
+        "},\"profiles\":[" +
+        ProfileJson("Racing Game", "racing.exe", "", "injected", 1, "inject") +
+        "],\"effective\":{\"global\":{}}}";
+    fixture.runtime.replace_profile_result.outcome = SettingsApplyOutcome::Applied;
+    fixture.runtime.replace_profile_result.revision = 10;
+    fixture.runtime.replace_profile_result.request = 88;
+
+    const HttpResponse ok = fixture.Post(
+        games_api::kEditPath,
+        "{\"base_revision\":7,\"name\":\"Racing Game\",\"new_name\":\"My Racing\","
+        "\"process\":\"C:\\\\Games\\\\Racing\\\\racing.exe\",\"launch\":\"\\\"C:\\\\Games\\\\Racing\\\\racing.exe\\\"\"}");
+    ASSERT_EQ(ok.status, 200) << ok.body;
+    EXPECT_EQ(fixture.runtime.applies, 0);
+    EXPECT_EQ(fixture.runtime.profile_replacements, 1);
+    EXPECT_EQ(fixture.runtime.last_replaced_old, "Racing Game");
+    EXPECT_EQ(fixture.runtime.last_replacement.profile, "My Racing");
+    EXPECT_EQ(fixture.runtime.last_replaced_revision, 7u);
+    Edits copied;
+    for (const auto& edit : fixture.runtime.last_replacement.values)
+        copied.emplace_back(edit.key, edit.value);
+    EXPECT_EQ(copied, (Edits{{"video_capture", "inject"},
+                             {"dll_injection", "always"},
+                             {"Overlay.layout", "list"},
+                             {"audio_enabled", "true"},
+                             {"process", "C:\\Games\\Racing\\racing.exe"},
+                             {"launch", "\"C:\\Games\\Racing\\racing.exe\""}}));
+    ASSERT_EQ(fixture.lines.size(), 1u);
+    EXPECT_NE(fixture.lines[0].find("edited a profile (renamed=yes)"), std::string::npos);
+}
+
+TEST(WebUiGamesRoutes, EditProfileRefusesMissingInvalidAndConflictingInputs) {
+    Fixture fixture;
+    fixture.WithProfiles({ProfileJson("Game A", "a.exe", "", "safe", 0),
+                          ProfileJson("Game B", "b.exe", "", "safe", 0)});
+
+    // Unknown profile -> 404.
+    EXPECT_EQ(fixture.Post(games_api::kEditPath,
+                           "{\"base_revision\":7,\"name\":\"Missing\",\"new_name\":\"X\",\"process\":\"x.exe\"}")
+                  .status,
+              404);
+    // Invalid profile name (brackets) -> 400.
+    EXPECT_EQ(fixture.Post(games_api::kEditPath,
+                           "{\"base_revision\":7,\"name\":\"Game A\",\"new_name\":\"Bad [Name]\",\"process\":\"a.exe\"}")
+                  .status,
+              400);
+    // Folder path ending in separator -> 400.
+    EXPECT_EQ(fixture.Post(games_api::kEditPath,
+                           "{\"base_revision\":7,\"name\":\"Game A\",\"new_name\":\"Game A\",\"process\":\"C:\\\\Games\\\\\"}")
+                  .status,
+              400);
+    // Target name already taken by another profile -> 409.
+    const HttpResponse dup_name = fixture.Post(
+        games_api::kEditPath,
+        "{\"base_revision\":7,\"name\":\"Game A\",\"new_name\":\"game b\",\"process\":\"a.exe\"}");
+    EXPECT_EQ(dup_name.status, 409);
+    EXPECT_EQ(ErrorCode(dup_name), games_api::kAlreadyAddedCode);
+    // Target process selector already used by another profile -> 409.
+    const HttpResponse dup_proc = fixture.Post(
+        games_api::kEditPath,
+        "{\"base_revision\":7,\"name\":\"Game A\",\"new_name\":\"Game A\",\"process\":\"B.EXE\"}");
+    EXPECT_EQ(dup_proc.status, 409);
+    EXPECT_EQ(ErrorCode(dup_proc), games_api::kAlreadyAddedCode);
+    EXPECT_EQ(fixture.runtime.applies, 0);
+    EXPECT_EQ(fixture.runtime.profile_replacements, 0);
+}

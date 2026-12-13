@@ -4,6 +4,10 @@
 
 Changes since [v0.1.7163](https://github.com/aufkrawall/capture-engine/releases/tag/v0.1.7163).
 
+### New
+
+- **Web UI: edit existing game profiles and match by full path:** each game under My games now has an **Edit** button to rename the profile, change its `.exe` / partial path / absolute path selector, or update/clear its start command (atomically preserving all per-game overrides when renamed). The **Add a game** dialog also adds a **Match full path** checkbox so games that share a generic executable name can be disambiguated directly while adding.
+
 ### Improved
 
 - **Web UI: consistent dot-decimal inputs, 0.1 steppers for fractional settings, and one-click replacement of `default`:** numeric settings now always display and save `.` as the decimal separator regardless of Windows locale (still converting typed or pasted `,` to `.`), fine fractional settings such as sharpening contrast/amount, overlay background opacity, outline thickness, and camera border width step in `0.1` increments via their arrows and Up/Down keys, and clicking into text fields holding `default`, `auto`, or `off` automatically selects the word so typing a number replaces it directly.

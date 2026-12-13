@@ -246,6 +246,59 @@ class GamesPageSteps:
         self.assertEqual(self.page.evaluate("ce.shell.pref('gamesSort')"), "capture")
         self.assertEqual(self.page.evaluate("window.__ceErrors"), [], "no script error on the Games page")
 
+    def test_8e5_profile_can_be_edited_and_added_with_full_path(self) -> None:
+        self.page.evaluate("location.hash = '#games'")
+        self._view("mine")
+        self.page.wait_for("Boolean(document.querySelector('[data-game=\"Racing Game\"]'))", "the Racing Game row")
+        edit_btn = ("[...document.querySelectorAll('[data-game=\"Racing Game\"] .games__actions button')]"
+                    ".find(b => b.textContent === 'Edit')")
+        self.page.evaluate(edit_btn + ".click()")
+        self.page.wait_for("Boolean(document.getElementById('game-edit-name'))", "the Edit game profile dialog")
+        self.assertEqual(self.page.evaluate("document.getElementById('game-edit-name').value"), "Racing Game")
+        self.assertEqual(self.page.evaluate("document.getElementById('game-edit-process').value"), "racing.exe")
+        self.page.evaluate("(n => { n.value = 'Racing Renamed'; n.dispatchEvent(new Event('input')); })"
+                           "(document.getElementById('game-edit-name'))")
+        self.page.evaluate("(p => { p.value = 'Racing\\\\racing.exe'; p.dispatchEvent(new Event('input')); })"
+                           "(document.getElementById('game-edit-process'))")
+        self._sheet("Save changes")
+        self._toast("Updated Racing Renamed.")
+        self.page.wait_for("Boolean(document.querySelector('[data-game=\"Racing Renamed\"]'))", "renamed row")
+        self.assertIn("Racing\\racing.exe", self.page.evaluate(
+            "document.querySelector('[data-game=\"Racing Renamed\"] .games__meta').textContent"))
+
+        # Restore original name and selector so later tests find Racing Game unchanged.
+        edit_back = ("[...document.querySelectorAll('[data-game=\"Racing Renamed\"] .games__actions button')]"
+                     ".find(b => b.textContent === 'Edit')")
+        self.page.evaluate(edit_back + ".click()")
+        self.page.wait_for("Boolean(document.getElementById('game-edit-name'))", "the Edit dialog again")
+        self.page.evaluate("(n => { n.value = 'Racing Game'; n.dispatchEvent(new Event('input')); })"
+                           "(document.getElementById('game-edit-name'))")
+        self.page.evaluate("(p => { p.value = 'racing.exe'; p.dispatchEvent(new Event('input')); })"
+                           "(document.getElementById('game-edit-process'))")
+        self._sheet("Save changes")
+        self._toast("Updated Racing Game.")
+        self.page.wait_for("Boolean(document.querySelector('[data-game=\"Racing Game\"]'))", "restored row")
+
+        # Add a game using the full-path matching checkbox, then remove it cleanly.
+        self._view("find")
+        self.page.wait_for(f"({ROWS_JS}).includes('Scripted Game')", "Scripted Game in Find games")
+        self.page.evaluate(self._add_button("Scripted Game") + ".click()")
+        self.page.wait_for("Boolean(document.getElementById('game-match-path'))", "full-path checkbox")
+        self.page.evaluate("document.getElementById('game-match-path').click()")
+        self.page.evaluate("document.querySelector('.choice--without input').click()")
+        self._sheet("Add game")
+        self._toast("Added Scripted Game.")
+        self._change('Scripted Game 4 process=C:\\Games\\Scripted Game\\game.exe;'
+                     'launch="C:\\Games\\Scripted Game\\game.exe";video_capture=dxgi_dup;dll_injection=never')
+        self._view("mine")
+        rm = "[...document.querySelectorAll('[data-game=\"Scripted Game\"] .games__actions button')].pop()"
+        self.page.wait_for(f"Boolean({rm})", "Scripted Game row")
+        self.page.evaluate(rm + ".click()")
+        self.page.evaluate(rm + ".click()")
+        self._toast("Removed Scripted Game.")
+        self.page.wait_for(f"({ROWS_JS}).length === 1", "back to the one game")
+        self.assertEqual(self.page.evaluate("window.__ceErrors"), [], "no script error after profile edit")
+
     def test_8j_a_game_without_injection_has_its_settings_grayed_out(self) -> None:
         self.page.evaluate("ce.store.setScope('Racing Game'); location.hash = '#overlay'")
         self.page.wait_for("Boolean(document.querySelector('.this-game'))", "the card of the game")

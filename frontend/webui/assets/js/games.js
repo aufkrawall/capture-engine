@@ -19,7 +19,7 @@
 
     const ROUTES = {
         list: 'api/v1/games', add: 'api/v1/games/add', addMany: 'api/v1/games/add_many', capture: 'api/v1/games/capture',
-        remove: 'api/v1/games/remove'
+        edit: 'api/v1/games/edit', remove: 'api/v1/games/remove'
     };
     const VIEWS = [{ id: 'mine', label: 'My games' }, { id: 'find', label: 'Find games' }];
     const SORTS = [
@@ -79,11 +79,16 @@
             launch.disabled = true;
             act.launch(profile).then(function () { launch.disabled = pick(profile, 'launch') === ''; });
         });
-        const edit = dom.el('button', {
+        const editProfile = dom.el('button', {
+            class: 'button button--small',
+            attrs: { type: 'button', title: 'Edit this profile\'s name, program path, or start command' }, text: 'Edit'
+        });
+        editProfile.addEventListener('click', function () { act.editProfile(profile); });
+        const settings = dom.el('button', {
             class: 'button button--small',
             attrs: { type: 'button', title: 'Change this game\'s own settings' }, text: 'Settings'
         });
-        edit.addEventListener('click', function () { act.edit(name); });
+        settings.addEventListener('click', function () { act.settings(name); });
         const remove = dom.el('button', {
             class: 'button button--quiet button--small',
             attrs: { type: 'button', title: 'Remove this game from Capture Engine' }, text: 'Remove'
@@ -110,7 +115,7 @@
             dom.el('div', { class: 'games__words' }, [dom.el('span', { class: 'games__name', text: name }), detail]),
             dom.el('div', { class: 'games__injection' }, [controls.injection]),
             dom.el('div', { class: 'games__capture' }, [controls.capture]),
-            dom.el('div', { class: 'games__actions' }, [launch, edit, remove])
+            dom.el('div', { class: 'games__actions' }, [launch, editProfile, settings, remove])
         ]);
         return {
             node: node,
@@ -243,7 +248,18 @@
                 const result = await ce.api.command('target/launch', { command: pick(profile, 'launch') });
                 toast(result.ok ? 'Started ' + pick(profile, 'name') + '.' : result.message, result.ok ? 'info' : 'error');
             },
-            edit: function (name) {
+            editProfile: function (profile) {
+                ce.gameAdd.openEdit(profile, async function (body) {
+                    const result = await save(ROUTES.edit, body, function (answer) {
+                        return 'Updated ' + (answer.name || body.new_name) + '.';
+                    });
+                    if (result.ok && result.name && body.name !== result.name && ce.store.scope() === body.name) {
+                        ce.store.setScope(result.name);
+                    }
+                    return result;
+                });
+            },
+            settings: function (name) {
                 ce.store.setScope(name);
                 ce.shell.navigate(SETTINGS_PAGE);
             },

@@ -26,6 +26,7 @@
 #include "frontend/agent/agent_protocol.h"
 #include "frontend/webui/webui_games_api.h"
 #include "frontend/webui/webui_http.h"
+#include "frontend/webui/webui_ini_names.h"
 #include "frontend/webui/webui_json.h"
 #include "frontend/webui/webui_router.h"
 #include "frontend/webui/webui_runtime_facade.h"
@@ -116,6 +117,26 @@ inline bool EqualIgnoringCase(std::string_view left, std::string_view right) {
     return true;
 }
 
+// True when `left` and `right` spell the same process selector (case- and separator-insensitively).
+inline bool SelectorsEqual(std::string_view left, std::string_view right) {
+    if (left.size() != right.size())
+        return false;
+    for (size_t index = 0; index < left.size(); ++index) {
+        if (FoldSeparator(left[index]) != FoldSeparator(right[index]))
+            return false;
+    }
+    return true;
+}
+
+// True when `path` is an absolute Windows drive path (`C:\...`, `C:/...`) or UNC path (`\\...`).
+inline bool IsAbsolutePath(std::string_view path) {
+    if (path.size() >= 3 && ((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z')) &&
+        path[1] == ':' && Separator(path[2])) {
+        return true;
+    }
+    return path.size() >= 2 && path[0] == '\\' && path[1] == '\\';
+}
+
 // The text after the last separator: a file name for a program path, the folder's own name for a folder. Windows
 // forbids both separators inside a name and UTF-8 never puts either inside a multi-byte sequence, so this is exactly
 // what splitting the wide path would answer.
@@ -173,7 +194,10 @@ struct ProfileEntry {
     // title. The snapshot keeps the two apart (`process`, `window_title`) because a title that reads like a file name
     // would otherwise claim a game the loader routes elsewhere.
     std::string process;
+    std::string window_title;
     size_t overrides = 0;
+    std::vector<SettingEdit> stored_values;
+    std::vector<SettingEdit> override_values;
 };
 
 struct ProfileView {
@@ -208,15 +232,40 @@ inline bool ReadProfiles(RuntimeFacade& runtime, ProfileView& out) {
         item.GetString("injection", entry.injection);
         item.GetString("capture", entry.capture);
         item.GetString("process", entry.process);
+        item.GetString("window_title", entry.window_title);
         if (const JsonValue* selectors = item.Member("selectors")) {
             for (const JsonValue& value : selectors->items) {
                 if (value.kind == JsonKind::String && !value.text.empty())
                     entry.selectors.push_back(value.text);
             }
         }
-        if (const JsonValue* overrides = item.Member("overrides"))
+        if (const JsonValue* overrides = item.Member("overrides")) {
             entry.overrides = overrides->members.size();
+            for (const auto& [key, val] : overrides->members) {
+                if (val.kind == JsonKind::String)
+                    entry.override_values.push_back(SettingEdit{key, val.text});
+            }
+        }
         out.profiles.push_back(std::move(entry));
+    }
+    if (const JsonValue* values = root.Member("values"); values && values->kind == JsonKind::Object) {
+        for (const auto& [address, value] : values->members) {
+            if (value.kind != JsonKind::String)
+                continue;
+            ProfileEntry* owner = nullptr;
+            size_t best_prefix = 0;
+            for (ProfileEntry& profile : out.profiles) {
+                const std::string prefix = ini_names::ProfileSectionName(profile.name) + ".";
+                if (address.size() <= prefix.size() || prefix.size() <= best_prefix)
+                    continue;
+                if (ini_names::NamesEqual(std::string_view(address).substr(0, prefix.size()), prefix)) {
+                    owner = &profile;
+                    best_prefix = prefix.size();
+                }
+            }
+            if (owner)
+                owner->stored_values.push_back(SettingEdit{address.substr(best_prefix), value.text});
+        }
     }
     out.available = true;
     return true;

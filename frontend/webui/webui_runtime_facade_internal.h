@@ -22,6 +22,8 @@ bool ResolveSettingsPathsCapi(ce_runtime_t* runtime, SettingsPaths& out);
 SettingsApplyResult ApplySettingsCapi(ce_runtime_t* runtime, uint64_t base_revision,
                                       const std::vector<SettingsChange>& changes);
 SettingsApplyResult RemoveProfileCapi(ce_runtime_t* runtime, std::string_view name, uint64_t base_revision);
+SettingsApplyResult ReplaceProfileCapi(ce_runtime_t* runtime, std::string_view old_name,
+                                       const SettingsChange& replacement, uint64_t base_revision);
 PreviewImage RenderOverlayPreviewCapi(ce_runtime_t* runtime, uint32_t sample, uint32_t width, uint32_t height,
                                       const std::vector<SettingEdit>& draft);
 std::vector<CameraEntry> EnumerateCamerasCapi();

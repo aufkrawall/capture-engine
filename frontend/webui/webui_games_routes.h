@@ -71,6 +71,7 @@ private:
     void HandleAdd(const HttpRequest& request, HttpResponse& out);
     void HandleAddMany(const HttpRequest& request, HttpResponse& out);
     void HandleCapture(const HttpRequest& request, HttpResponse& out);
+    void HandleEdit(const HttpRequest& request, HttpResponse& out);
     void HandleRemove(const HttpRequest& request, HttpResponse& out);
     // The profile a write's body names, in the file's own spelling, with the profiles it was found among. False with a
     // written and logged refusal; `action` is the word that refusal is logged under.

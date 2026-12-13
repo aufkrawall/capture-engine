@@ -289,6 +289,24 @@ public:
         profiles_.Remove(name);
         return Applied();
     }
+    SettingsApplyResult ReplaceProfile(std::string_view old_name, const SettingsChange& replacement,
+                                       uint64_t base_revision) override {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (base_revision != revision_) {
+            SettingsApplyResult conflict;
+            conflict.outcome = SettingsApplyOutcome::Conflict;
+            conflict.revision = revision_;
+            return conflict;
+        }
+        last_change_report_ = std::string(old_name) + "->" + replacement.profile + " " +
+                              std::to_string(replacement.values.size()) + " ";
+        for (size_t index = 0; index < replacement.values.size(); ++index) {
+            const SettingEdit& edit = replacement.values[index];
+            last_change_report_ += (index != 0 ? ";" : "") + edit.key + "=" + edit.value;
+        }
+        profiles_.Replace(old_name, replacement);
+        return Applied();
+    }
     // One accepted write; the caller holds the lock.
     SettingsApplyResult Applied() {
         SettingsApplyResult result;

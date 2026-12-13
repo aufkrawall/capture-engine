@@ -60,6 +60,7 @@
                             label: rawRow.label,
                             help: typeof rawRow.help === 'string' ? rawRow.help : '',
                             unit: typeof rawRow.unit === 'string' ? rawRow.unit : '',
+                            step: typeof rawRow.step === 'string' ? rawRow.step : '',
                             value_labels: rawRow.value_labels && typeof rawRow.value_labels === 'object'
                                 ? rawRow.value_labels
                                 : {},

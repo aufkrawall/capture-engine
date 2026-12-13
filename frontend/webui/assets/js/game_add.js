@@ -28,6 +28,11 @@
         return String(path || '').split(/[\\/]/).pop() || '';
     }
 
+    function isAbsolutePath(path) {
+        const text = String(path || '').trim();
+        return /^[A-Za-z]:[\\/]/.test(text) || /^\\\\/.test(text);
+    }
+
     function labelled(id, label, node) {
         return dom.el('div', { class: 'field' }, [
             dom.el('label', { class: 'field__label', attrs: { for: id }, text: label }), node
@@ -112,6 +117,13 @@
         const useSuggested = dom.el('button', { class: 'button button--small', attrs: { type: 'button' } });
         const suggestedText = dom.el('span');
         const suggestion = dom.el('p', { class: 'sheet__suggestion', hidden: true }, [suggestedText, useSuggested]);
+        const matchPathInput = dom.el('input', {
+            class: 'sheet__check-input', attrs: { type: 'checkbox', id: 'game-match-path' }
+        });
+        const matchPathText = dom.el('span', { text: 'Match full path instead of file name only' });
+        const matchPath = dom.el('label', { class: 'sheet__check', attrs: { for: 'game-match-path' }, hidden: true }, [
+            matchPathInput, matchPathText
+        ]);
         const hint = dom.el('p', { class: 'field__hint' });
         const choice = routeChoice('How may Capture Engine record this game?', paint);
         const refusal = dom.el('p', { class: 'field__hint', attrs: { role: 'alert', 'data-tone': 'error' } });
@@ -125,6 +137,7 @@
             dom.el('div', { class: 'field' }, [
                 dom.el('label', { class: 'field__label', attrs: { for: 'game-program' }, text: 'Program' }),
                 dom.el('div', { class: 'field__row' }, [program, browse]),
+                matchPath,
                 suggestion,
                 hint
             ]),
@@ -137,7 +150,12 @@
 
         function paint() {
             const route = choice.route();
-            submit.disabled = busy || route === null || program.value.trim() === '';
+            const value = program.value.trim();
+            const absolute = isAbsolutePath(value);
+            matchPath.hidden = !absolute;
+            if (absolute) matchPathText.textContent = 'Match full path instead of only ' + fileName(value);
+            else matchPathInput.checked = false;
+            submit.disabled = busy || route === null || value === '';
             submit.setAttribute('title', route === null ? 'Choose with or without injection first' : '');
             browse.disabled = busy;
         }
@@ -200,6 +218,7 @@
                 name: name.value.trim(), executable: program.value.trim(), injection: route.injection,
                 capture: route.capture
             };
+            if (!matchPath.hidden && matchPathInput.checked) body.match_path = true;
             if (launch !== '') body.launch = launch;
             add(body).then(function (result) {
                 busy = false;
@@ -280,5 +299,129 @@
         choice.focus();
     }
 
-    ce.gameAdd = { open: open, openMany: openMany };
+    // Edits an existing profile's name, process selector (file name, partial path, or absolute path) and optional
+    // launch command. `save(body)` resolves `{ ok, message }`; the dialog stays open with the message when refused.
+    function openEdit(profile, save) {
+        const current = profile || {};
+        const originalName = typeof current.name === 'string' ? current.name : '';
+        const originalProcess = typeof current.process === 'string' && current.process !== ''
+            ? current.process
+            : (Array.isArray(current.selectors) && typeof current.selectors[0] === 'string' ? current.selectors[0] : '');
+        const originalLaunch = typeof current.launch === 'string' ? current.launch : '';
+        let busy = false;
+
+        const nameInput = dom.el('input', {
+            class: 'input', attrs: { type: 'text', id: 'game-edit-name', placeholder: 'The game\'s name',
+                autocomplete: 'off', spellcheck: 'false' }
+        });
+        const processInput = dom.el('input', {
+            class: 'input', attrs: { type: 'text', id: 'game-edit-process',
+                placeholder: 'game.exe or C:\\Games\\Game\\game.exe', autocomplete: 'off', spellcheck: 'false' }
+        });
+        const browse = dom.el('button', {
+            class: 'button', attrs: { type: 'button', title: 'Choose the game\'s program file' }, text: 'Browse'
+        });
+        const useNameOnly = dom.el('button', { class: 'button button--small', attrs: { type: 'button' } });
+        const shortenText = dom.el('span', { text: 'Matching the exact path.' });
+        const shortenRow = dom.el('p', { class: 'sheet__suggestion', hidden: true }, [shortenText, useNameOnly]);
+        const processHint = dom.el('p', {
+            class: 'field__hint',
+            text: 'Use a file name (game.exe), a partial path (Folder\\game.exe), or a full path.'
+        });
+        const launchInput = dom.el('input', {
+            class: 'input', attrs: { type: 'text', id: 'game-edit-launch',
+                placeholder: 'Optional start command (leave empty to disable Launch)', autocomplete: 'off',
+                spellcheck: 'false' }
+        });
+        const refusal = dom.el('p', { class: 'field__hint', attrs: { role: 'alert', 'data-tone': 'error' } });
+        const cancel = dom.el('button', { class: 'button', attrs: { type: 'button' }, text: 'Cancel' });
+        const submit = dom.el('button', {
+            class: 'button button--primary', attrs: { type: 'submit' }, text: 'Save changes'
+        });
+
+        const form = dom.el('form', { class: 'sheet__form' }, [
+            dom.el('h2', { class: 'sheet__title', text: 'Edit game profile' }),
+            labelled('game-edit-name', 'Profile name', nameInput),
+            dom.el('div', { class: 'field' }, [
+                dom.el('label', { class: 'field__label', attrs: { for: 'game-edit-process' }, text: 'Program (.exe or path)' }),
+                dom.el('div', { class: 'field__row' }, [processInput, browse]),
+                shortenRow,
+                processHint
+            ]),
+            labelled('game-edit-launch', 'Start command', launchInput),
+            refusal,
+            dom.el('footer', { class: 'sheet__actions' }, [cancel, submit])
+        ]);
+        const dialog = dom.el('dialog', { class: 'sheet', attrs: { 'aria-label': 'Edit game profile' } }, [form]);
+
+        function paint() {
+            const value = processInput.value.trim();
+            const hasPath = value.indexOf('\\') >= 0 || value.indexOf('/') >= 0;
+            const leaf = fileName(value);
+            shortenRow.hidden = !hasPath || leaf === '';
+            if (!shortenRow.hidden) useNameOnly.textContent = 'Use ' + leaf + ' only';
+            submit.disabled = busy || nameInput.value.trim() === '' || value === '';
+            browse.disabled = busy;
+        }
+
+        useNameOnly.addEventListener('click', function () {
+            processInput.value = fileName(processInput.value.trim());
+            refusal.textContent = '';
+            paint();
+        });
+        browse.addEventListener('click', function () {
+            busy = true;
+            refusal.textContent = '';
+            paint();
+            ce.api.send('POST', CHOOSE_ROUTE, {}).then(function (result) {
+                busy = false;
+                const answer = result.data || {};
+                if (!result.ok) refusal.textContent = result.message;
+                else if (answer.cancelled !== true && answer.executable) {
+                    processInput.value = answer.executable;
+                    if (launchInput.value.trim() === '') launchInput.value = '"' + answer.executable + '"';
+                }
+                paint();
+            });
+        });
+        [nameInput, processInput, launchInput].forEach(function (field) {
+            field.addEventListener('input', function () {
+                refusal.textContent = '';
+                paint();
+            });
+        });
+        cancel.addEventListener('click', function () { dialog.close(); });
+        dialog.addEventListener('close', function () { dialog.remove(); });
+        form.addEventListener('submit', function (event) {
+            event.preventDefault();
+            if (submit.disabled) return;
+            busy = true;
+            refusal.textContent = '';
+            paint();
+            save({
+                name: originalName,
+                new_name: nameInput.value.trim(),
+                process: processInput.value.trim(),
+                launch: launchInput.value.trim()
+            }).then(function (result) {
+                busy = false;
+                if (result.ok) {
+                    dialog.close();
+                    return;
+                }
+                refusal.textContent = result.message;
+                paint();
+            });
+        });
+
+        nameInput.value = originalName;
+        processInput.value = originalProcess;
+        launchInput.value = originalLaunch;
+        paint();
+        document.body.appendChild(dialog);
+        dialog.showModal();
+        nameInput.focus();
+    }
+
+    ce.gameAdd = { open: open, openMany: openMany, openEdit: openEdit };
 }(window.ce = window.ce || {}));

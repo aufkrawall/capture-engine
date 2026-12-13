@@ -312,6 +312,15 @@ public:
         (void)base_revision;
         return {};
     }
+    // Atomically removes [Profile.<old_name>] and writes `replacement` ([Profile.<replacement.profile>]) in one
+    // ce_settings_edit_t commit.
+    virtual SettingsApplyResult ReplaceProfile(std::string_view old_name, const SettingsChange& replacement,
+                                               uint64_t base_revision) {
+        (void)old_name;
+        (void)replacement;
+        (void)base_revision;
+        return {};
+    }
 
     // Renders one overlay preview sample over a `width` x `height` game canvas (ce_overlay_render_preview, the Overlay
     // page's pane). `draft` holds the open edit's pending values as "Section.key" addresses, which stand in for the

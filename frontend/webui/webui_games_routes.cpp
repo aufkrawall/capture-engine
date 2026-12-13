@@ -31,6 +31,7 @@ constexpr std::string_view kAddPath = games_api::kAddPath.substr(1);
 constexpr std::string_view kAddManyPath = games_api::kAddManyPath.substr(1);
 constexpr std::string_view kRemovePath = games_api::kRemovePath.substr(1);
 constexpr std::string_view kCapturePath = games_api::kCapturePath.substr(1);
+constexpr std::string_view kEditPath = games_api::kEditPath.substr(1);
 constexpr std::string_view kRecentPath = games_api::kRecentPath.substr(1);
 constexpr std::string_view kRunningPath = games_api::kRunningPath.substr(1);
 
@@ -298,6 +299,8 @@ void WriteListing(HttpResponse& out, const ScanView& scan, const ProfileView& pr
         for (const std::string& selector : profile.selectors)
             writer.String(selector);
         writer.EndArray();
+        writer.Key("process");
+        writer.String(profile.process);
         writer.Key("launch");
         writer.String(profile.launch);
         writer.Key("injection");
@@ -373,10 +376,11 @@ bool WebUiGamesRoutes::Handle(const HttpRequest& request, std::string_view path,
     const bool add = path == kAddPath;
     const bool add_many = path == kAddManyPath;
     const bool capture = path == kCapturePath;
+    const bool edit = path == kEditPath;
     const bool remove = path == kRemovePath;
     const bool recent = path == kRecentPath;
     const bool running = path == kRunningPath;
-    if (!list && !rescan && !choose && !add && !add_many && !capture && !remove && !recent && !running)
+    if (!list && !rescan && !choose && !add && !add_many && !capture && !edit && !remove && !recent && !running)
         return false;
     if (list || recent || running) {
         // A read, and the only method that could be made to compute a document for a request with no body. HEAD is
@@ -403,6 +407,8 @@ bool WebUiGamesRoutes::Handle(const HttpRequest& request, std::string_view path,
         HandleChoose(out);
     else if (capture)
         HandleCapture(request, out);
+    else if (edit)
+        HandleEdit(request, out);
     else if (remove)
         HandleRemove(request, out);
     else if (add_many)
