@@ -1,8 +1,7 @@
 """Small decisions the web UI's pages make on their own, run under node instead of read.
 
 Each rule stands for something a person saw go wrong: a reset offered for a setting that already is at its default, an
-estimate that changed every second, a "not recording" warning nobody could find the switch of, and a benchmark page that
-showed less of a run than its own report.
+estimate that changed every second, and a benchmark page that showed less of a run than its own report.
 """
 
 from __future__ import annotations
@@ -89,23 +88,6 @@ answer({
 });
 """
 
-WARNING = r"""
-const ce = load({ dom: {} }, ['record_warning.js']);
-const rules = ce.recordWarning;
-const next = function (on, enabled, mode) {
-    const values = rules.cornerValues(on, enabled, mode);
-    const state = [values[rules.KEYS.corner] || enabled, values[rules.KEYS.mode] || mode];
-    return { state: state, on: rules.cornerOn(state[0], state[1]) };
-};
-answer({
-    shipped: rules.cornerOn('true', '2'),
-    off: ['1', '2'].map(function (mode) { return next(false, 'true', mode); }),
-    on: ['0', '3'].map(function (mode) { return next(true, 'true', mode); }),
-    closed: next(true, 'false', '0'),
-    hidden: rules.cornerOn('false', '2')
-});
-"""
-
 REPORT = r"""
 const ce = load({}, ['benchmarks_report.js']);
 const rules = ce.benchmarksReport;
@@ -180,15 +162,6 @@ class PageRulesTest(unittest.TestCase):
         self.assertEqual(seen["replay"]["basis"], "configured", "the buffer's size says nothing about a rate")
         self.assertEqual(seen["words"], ["less than a minute", "1 minute", "3 hours", "47 hours", "3 days",
                                          "more than 99 days"])
-
-    def test_the_warning_switch_changes_only_the_warning(self) -> None:
-        seen = self.run_rules(WARNING)
-        self.assertTrue(seen["shipped"], "a new settings file warns, and the switch has to show that")
-        self.assertEqual(seen["off"], [{"state": ["true", "0"], "on": False}, {"state": ["true", "3"], "on": False}])
-        self.assertEqual(seen["on"], [{"state": ["true", "1"], "on": True}, {"state": ["true", "2"], "on": True}])
-        self.assertEqual(seen["closed"], {"state": ["true", "2"], "on": True},
-                         "a closed window comes back as a warning")
-        self.assertFalse(seen["hidden"], "a window that is off warns of nothing")
 
     def test_a_run_shows_what_its_report_holds(self) -> None:
         seen = self.run_rules(REPORT)

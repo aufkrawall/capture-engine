@@ -144,40 +144,24 @@
     font-size: var(--text-meta);
 }
 
-/* The "not recording" warning's switches, below the games it is about. */
+/* A subtle note on Find games explaining that detected entries are not added automatically. */
 
-.record-warning {
+.games__notice {
     display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-3) var(--space-5);
-    padding: var(--space-4) var(--space-2) var(--space-1);
-    border-top: 1px solid var(--border);
-}
-
-.record-warning__words {
-    display: grid;
-    flex: 1 1 320px;
-    gap: var(--space-1);
-}
-
-.record-warning__title {
-    margin: 0;
-    font-size: var(--text-body);
-    font-weight: var(--weight-semibold);
-}
-
-.record-warning__help {
-    margin: 0;
+    align-items: flex-start;
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-3);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--elevated);
     color: var(--text-muted);
     font-size: var(--text-meta);
 }
 
-.record-warning__options {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-3) var(--space-5);
+.games__notice .icon {
+    flex: none;
+    margin-top: 1px;
+    color: var(--text-muted);
 }
 
 .games__heads {

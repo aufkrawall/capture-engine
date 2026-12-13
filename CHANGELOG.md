@@ -4,6 +4,14 @@
 
 Changes since [v0.1.7163](https://github.com/aufkrawall/capture-engine/releases/tag/v0.1.7163).
 
+### Improved
+
+- **Web UI: Find games clarifies that detected games are not added automatically:** the Find games tab now shows a clear note explaining that detected games are not active until you add them to My games.
+
+### Changed
+
+- **Web UI: removed duplicate "Warn when a game is not being recorded" switches from My games:** the global in-game overlay and desktop indicator warning settings remain on the Overlay settings page as the single source of truth instead of being duplicated with instant-save switches below the games list.
+
 ### Fixed
 
 - **Zero-target setups keep `VulkanLayerTargets` cleared under trace logging:** starting Capture Engine with no injectable game profiles deleted `HKCU\Software\CaptureEngine\VulkanLayerTargets` during controller startup, but the inject helper immediately recreated it with the built-in trace-mode test executables whenever `log_level=trace`. `VulkanLayerTargets` is now persisted only when at least one injectable target is configured and stays cleared otherwise (while the running host's in-memory selector policy still admits trace test apps during direct `--launch`).

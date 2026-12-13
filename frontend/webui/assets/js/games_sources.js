@@ -147,6 +147,13 @@
             }));
         sort.value = spec.sort;
         const action = dom.el('button', { class: 'button', attrs: { type: 'button' } });
+        const notice = dom.el('p', { class: 'games__notice', attrs: { role: 'note' } }, [
+            ce.icons.create('info'),
+            dom.el('span', {
+                text: 'Games listed here are only detected on your PC and are not added automatically. ' +
+                    'Capture Engine only records or injects games you add to My games.'
+            })
+        ]);
         const note = dom.el('p', { class: 'card__hint', attrs: { role: 'status' } });
         const listNode = dom.el('ul', { class: 'games__list' });
         const all = dom.el('input', {
@@ -160,7 +167,7 @@
             [ce.icons.create('plus'), dom.el('span')]);
         const bar = dom.el('div', { class: 'games__selection' }, [all, chosenText, clearButton, addChosen]);
         const root = dom.el('div', { class: 'games__view' }, [
-            dom.el('div', { class: 'games__toolbar' }, [strip, filter, sort, action]), note, bar, listNode
+            dom.el('div', { class: 'games__toolbar' }, [strip, filter, sort, action]), notice, note, bar, listNode
         ]);
         // What each source answered last: its entries, the sentence beside them and the programs ticked in it.
         const answers = {

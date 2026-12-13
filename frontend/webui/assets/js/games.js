@@ -19,7 +19,7 @@
 
     const ROUTES = {
         list: 'api/v1/games', add: 'api/v1/games/add', addMany: 'api/v1/games/add_many', capture: 'api/v1/games/capture',
-        remove: 'api/v1/games/remove', settings: 'api/v1/settings/apply'
+        remove: 'api/v1/games/remove'
     };
     const VIEWS = [{ id: 'mine', label: 'My games' }, { id: 'find', label: 'Find games' }];
     const SORTS = [
@@ -148,7 +148,7 @@
         return profiles.slice().sort(rules[sort] || byName);
     }
 
-    function buildMine(act, saved, onSort, warning) {
+    function buildMine(act, saved, onSort) {
         const filter = dom.el('input', {
             class: 'input games__filter', attrs: { type: 'search', placeholder: 'Filter', 'aria-label': 'Filter your games' }
         });
@@ -189,8 +189,7 @@
 
         return {
             root: dom.el('div', { class: 'games__view' }, [
-                dom.el('div', { class: 'games__toolbar' }, [filter, sort]), ce.gameProfile.warning(), heads, listNode, note,
-                warning
+                dom.el('div', { class: 'games__toolbar' }, [filter, sort]), ce.gameProfile.warning(), heads, listNode, note
             ]),
             show: function (listing) {
                 profiles = list(listing, 'profiles').filter(function (profile) { return pick(profile, 'name') !== ''; });
@@ -254,20 +253,7 @@
             }
         };
 
-        // An unsaved edit of the same setting on another page gives way to the switch that was pressed here.
-        const warning = ce.recordWarning.build(async function (values) {
-            const result = await write(ROUTES.settings, { profile: 'global', values: values, removed: [] });
-            if (!result.ok) {
-                toast(result.message, 'error');
-                return;
-            }
-            const global = ce.store.at('global');
-            Object.keys(values).forEach(function (key) {
-                if (global.origin(key) === 'draft' || global.origin(key) === 'removed') global.set(key, values[key]);
-            });
-        });
-        const mine = buildMine(act, ce.shell.pref('gamesSort'), function (id) { ce.shell.setPref('gamesSort', id); },
-            warning.node);
+        const mine = buildMine(act, ce.shell.pref('gamesSort'), function (id) { ce.shell.setPref('gamesSort', id); });
         const find = ce.gamesSources.build({
             sort: ce.shell.pref('findSort'),
             onSort: function (id) { ce.shell.setPref('findSort', id); },
@@ -364,7 +350,6 @@
             if (first) select(count === 0 && listing.profilesAvailable === true ? 'find' : view);
         }
 
-        const offStore = ce.store.subscribe(warning.paint);
         // Another writer saved, or the stream came back after a break: either way the list is read again.
         const offSettings = ce.api.on('settings', load);
         const offConnection = ce.api.on('connection', function (state) {
@@ -375,7 +360,6 @@
 
         return {
             destroy: function () {
-                offStore();
                 offSettings();
                 offConnection();
                 dom.clear(page);

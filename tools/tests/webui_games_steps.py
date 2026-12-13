@@ -100,23 +100,15 @@ class GamesPageSteps:
         self._change("Racing Game 2 video_capture=inject;dll_injection=always")
         self.page.wait_for(f"!{switch}.disabled && {switch}.checked", "injection is on")
         self.assertFalse(self.page.evaluate("ce.store.anyDirty()"), "the line saves by itself")
+        self.assertFalse(self.page.evaluate("Boolean(document.querySelector('.record-warning'))"),
+                         "the duplicate warning switches live only on the Overlay settings page")
         self.assertEqual(self.page.evaluate("window.__ceErrors"), [], "no script error on the Games page")
-
-    def test_8e1b_the_not_recording_warning_has_its_switch_here(self) -> None:
-        # The list's own sentence says whether the games above it warn, and the switches write at once.
-        option = ("(text => [...document.querySelectorAll('.record-warning__option')]"
-                  ".find(o => o.textContent === text).querySelector('input'))")
-        self.page.evaluate("location.hash = '#games'")
-        self.page.wait_for("Boolean(document.querySelector('.record-warning'))", "the warning's switches")
-        self.assertIn("Off:", self.page.evaluate("document.querySelector('.record-warning__help').textContent"))
-        self.page.evaluate(f"{option}('In a screen corner').click()")
-        self._change("global 2 DesktopOverlay.enabled=true;DesktopOverlay.mode=2")
-        self.page.evaluate(f"{option}('In the in-game overlay').click()")
-        self._change("global 1 Overlay.warn_not_recording=true")
 
     def test_8e2_found_games_are_added_with_an_explicit_choice(self) -> None:
         self._view("find")
         self.page.wait_for(f"({ROWS_JS}).length === 4", "the installed games")
+        self.assertIn("not added automatically", self.page.evaluate(
+            "document.querySelector('.games__view:not([hidden]) .games__notice').textContent"))
         self.assertEqual(self.page.evaluate(ROWS_JS), ["Other Game", "Puzzle Game", "Racing Game", "Scripted Game"],
                          "sorted by name")
         self.page.screenshot("8e_find")
