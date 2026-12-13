@@ -423,6 +423,22 @@ static void PersistVulkanLayerTargetList(const std::vector<std::string>& names) 
             ce::vulkan_layer_targets::kRegistryKey, ce::vulkan_layer_targets::kRegistryValue, wideNames.size());
 }
 
+// Removes any persisted Vulkan layer target list when no injectable targets are configured,
+// matching VulkanLayerResidency(false) so trace-mode test selectors never repopulate HKCU.
+static void ClearPersistedVulkanLayerTargetList() {
+    std::wstring current;
+    if (!ce::vulkan_layer_targets::ReadPersistedTargetList(&current))
+        return;
+    const LONG status = ce::vulkan_layer_targets::DeletePersistedTargetList();
+    if (status != ERROR_SUCCESS) {
+        LogWarn("[Inject] Failed to clear HKCU\\%ls\\%ls with zero injectable targets (error=%ld)",
+                ce::vulkan_layer_targets::kRegistryKey, ce::vulkan_layer_targets::kRegistryValue, status);
+        return;
+    }
+    LogInfo("[Inject] Cleared Vulkan layer target list in HKCU\\%ls\\%ls (no injectable targets configured)",
+            ce::vulkan_layer_targets::kRegistryKey, ce::vulkan_layer_targets::kRegistryValue);
+}
+
 namespace {
 ce::selector_policy::Publisher& SelectorPublisher() {
     static ce::selector_policy::Publisher publisher;
@@ -484,7 +500,11 @@ bool PopulateWhitelistCache(DiscoveryInfo* discovery, const AppConfig& config) {
                  GetLastError());
         return false;
     }
-    PersistVulkanLayerTargetList(persistedNames);
+    if (HasInjectableTargets(config)) {
+        PersistVulkanLayerTargetList(persistedNames);
+    } else {
+        ClearPersistedVulkanLayerTargetList();
+    }
     LogInfo("[Inject] Selector policy published: games=%zu overlayTargets=%zu denySelectors=%zu total=%zu traceExtras=%d",
             gameCount, overlayCount, denyCount, persistedNames.size(), IsTraceLoggingEnabled(config.logLevel) ? 1 : 0);
     return true;

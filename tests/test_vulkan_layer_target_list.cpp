@@ -209,6 +209,43 @@ TEST(VulkanLayerTargetListTest, PublishedProfileDecisionsFollowProfileOrder) {
     ResetWhitelistCache(&discovery);
 }
 
+TEST(VulkanLayerTargetListTest, ZeroInjectableTargetsClearsPersistedListEvenUnderTraceLogging) {
+    CE_SKIP_IF_USER_HIVE_IS_NOT_WRITABLE();
+    std::wstring original;
+    const bool hadOriginal = targets::ReadPersistedTargetList(&original);
+    struct RestoreList {
+        bool hadOriginal;
+        const std::wstring& original;
+        ~RestoreList() {
+            if (hadOriginal)
+                targets::WritePersistedTargetList(original);
+            else
+                targets::DeletePersistedTargetList();
+        }
+    } restore{hadOriginal, original};
+
+    ASSERT_EQ(targets::WritePersistedTargetList(targets::SerializeTargetList({L"stale.exe"})), ERROR_SUCCESS);
+
+    AppConfig config;
+    config.logLevel = LogLevel::Trace;
+    DiscoveryInfo discovery{};
+    discovery.SetInjectPid(GetCurrentProcessId());
+    ASSERT_TRUE(PopulateWhitelistCache(&discovery, config));
+
+    bool liveTraceAllowed = false;
+    ASSERT_TRUE(ce::selector_policy::Read(discovery.GetInjectPid(), discovery.selectorPolicyGeneration,
+                                          [&](std::string_view list) {
+                                              liveTraceAllowed =
+                                                  targets::IsProcessNameListedUtf8(list, L"vulkan_test.exe");
+                                          }));
+    EXPECT_TRUE(liveTraceAllowed) << "running host still keeps trace test exes in its in-memory selector policy";
+
+    std::wstring persisted;
+    EXPECT_FALSE(targets::ReadPersistedTargetList(&persisted))
+        << "zero injectable targets must clear HKCU VulkanLayerTargets rather than persisting trace test exes";
+    ResetWhitelistCache(&discovery);
+}
+
 // Regression: the injector wrote the list beside captureengine.exe while the
 // layer read it beside its STAGED copy (%LOCALAPPDATA%\CaptureEngine\
 // vulkan_layers\b<build>), so no Vulkan title started before CaptureEngine was
