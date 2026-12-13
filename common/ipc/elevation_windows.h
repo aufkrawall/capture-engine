@@ -4,6 +4,7 @@
 #include <sddl.h>
 #include <aclapi.h>
 #include <evntcons.h>
+#include <cstdint>
 #include <string>
 #include <vector>
 
