@@ -44,6 +44,7 @@
 #include <gtest/gtest.h>
 
 #include <windows.h>
+#include <winioctl.h>
 
 // The FFmpeg headers this build ships carry no extern "C" guard of their own, so the fixtures wrap them the way the
 // mediaengine units do.
@@ -287,6 +288,10 @@ bool MakeExtendedFile(const std::filesystem::path& path, uint64_t size_bytes) {
         CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (handle == INVALID_HANDLE_VALUE)
         return false;
+    // Mark the file sparse before setting its logical length so NTFS records 128 GiB without allocating 128 GiB of
+    // clusters (otherwise SetEndOfFile fails with ERROR_DISK_FULL on any volume with less free space).
+    DWORD bytes_returned = 0;
+    (void)DeviceIoControl(handle, FSCTL_SET_SPARSE, nullptr, 0, nullptr, 0, &bytes_returned, nullptr);
     LARGE_INTEGER end = {};
     end.QuadPart = static_cast<LONGLONG>(size_bytes);
     bool ok = SetFilePointerEx(handle, end, nullptr, FILE_BEGIN) != FALSE && SetEndOfFile(handle) != FALSE;

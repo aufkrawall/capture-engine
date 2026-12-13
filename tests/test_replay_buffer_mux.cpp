@@ -115,16 +115,23 @@ struct Recording {
     std::vector<std::unique_ptr<EncodedTrack>> audioTracks;
 };
 
-const char* PickVideoEncoder() {
-    for (const char* name : {"mpeg4", "libx264", "libsvtav1"}) {
+const char* PickVideoEncoder(const char* container) {
+    const bool isMov = container && std::string(container) == "mov";
+    // FFmpeg's mov muxer rejects AV1 ("av1 only supported in MP4 and AVIF"), so prefer an H.264/MPEG-4 encoder for
+    // MOV before falling back to libsvtav1. Windows MediaFoundation's software H.264 MFT (h264_mf, hw_encoding=0) is
+    // built into Windows and compiled into this FFmpeg tree.
+    const std::initializer_list<const char*> candidates =
+        isMov ? std::initializer_list<const char*>{"mpeg4", "libx264", "h264_mf", "libsvtav1"}
+              : std::initializer_list<const char*>{"mpeg4", "libx264", "libsvtav1", "h264_mf"};
+    for (const char* name : candidates) {
         if (avcodec_find_encoder_by_name(name))
             return name;
     }
     return nullptr;
 }
 
-bool EncodeVideo(Recording* recording, double seconds) {
-    const char* name = PickVideoEncoder();
+bool EncodeVideo(Recording* recording, double seconds, const char* container = "mkv") {
+    const char* name = PickVideoEncoder(container);
     if (!name)
         return false;
     const AVCodec* codec = avcodec_find_encoder_by_name(name);
@@ -132,9 +139,10 @@ bool EncodeVideo(Recording* recording, double seconds) {
     AVCodecContext* encoder = recording->videoEncoder.get();
     if (!encoder)
         return false;
-    encoder->width = 64;
-    encoder->height = 64;
-    encoder->pix_fmt = AV_PIX_FMT_YUV420P;
+    const bool isMf = std::string(name) == "h264_mf";
+    encoder->width = isMf ? 128 : 64;
+    encoder->height = isMf ? 128 : 64;
+    encoder->pix_fmt = isMf ? AV_PIX_FMT_NV12 : AV_PIX_FMT_YUV420P;
     encoder->time_base = AVRational{1, kFps};
     encoder->framerate = AVRational{kFps, 1};
     encoder->gop_size = kGopFrames;
@@ -144,6 +152,10 @@ bool EncodeVideo(Recording* recording, double seconds) {
     encoder->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
     if (std::string(name) == "libsvtav1")
         av_opt_set(encoder->priv_data, "preset", "12", 0);
+    if (isMf) {
+        av_opt_set(encoder->priv_data, "hw_encoding", "0", 0);
+        encoder->bit_rate = 500000;
+    }
     if (avcodec_open2(encoder, codec, nullptr) < 0)
         return false;
 
@@ -159,6 +171,7 @@ bool EncodeVideo(Recording* recording, double seconds) {
     if (!frame || !packet)
         return false;
     const int total = static_cast<int>(seconds * kFps);
+    const int planeCount = isMf ? 2 : 3;
     for (int index = 0; index < total; ++index) {
         av_frame_unref(frame.get());
         frame->format = encoder->pix_fmt;
@@ -167,8 +180,10 @@ bool EncodeVideo(Recording* recording, double seconds) {
         frame->pts = index;
         if (av_frame_get_buffer(frame.get(), 0) < 0)
             return false;
-        for (int plane = 0; plane < 3; ++plane)
-            std::memset(frame->data[plane], 128, static_cast<size_t>(frame->linesize[plane]) * (plane ? 32 : 64));
+        for (int plane = 0; plane < planeCount; ++plane) {
+            const int rows = plane == 0 ? encoder->height : (encoder->height / 2);
+            std::memset(frame->data[plane], 128, static_cast<size_t>(frame->linesize[plane]) * rows);
+        }
         if (avcodec_send_frame(encoder, frame.get()) < 0)
             return false;
         while (avcodec_receive_packet(encoder, packet.get()) >= 0) {
@@ -472,7 +487,7 @@ void ExpectExactReplayClip(const std::vector<const char*>& codecs, const char* c
     SaveFixture fixture;
     fixture.recording.context = NewTemplateContext();
     ASSERT_TRUE(fixture.recording.context != nullptr);
-    if (!EncodeVideo(&fixture.recording, bufferedSeconds)) {
+    if (!EncodeVideo(&fixture.recording, bufferedSeconds, container)) {
         GTEST_SKIP() << "no usable software video encoder in this FFmpeg build";
     }
     const std::vector<float> signal = MakeDeterministicSignal(static_cast<int>(bufferedSeconds * kSampleRate));
