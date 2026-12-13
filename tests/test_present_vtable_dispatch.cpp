@@ -213,4 +213,63 @@ TEST_F(PresentVTableFixture, Present1ForwardsItsParametersAndResultWithoutBorrow
     EXPECT_EQ(probe.present1Calls, 1u);
     ExpectScopeClosed();
 }
+
+TEST_F(PresentVTableFixture, ReentrantVTableForwardingPresentsDistinctNestedSwapchainAndBreaksCycles) {
+    auto* outerReceiver = probe.receiver;
+    void** innerVTable = vtable_.data();
+    auto* innerReceiver = reinterpret_cast<IDXGISwapChain*>(&innerVTable);
+    HRESULT result = E_UNEXPECTED;
+
+    DXGIShared::detail::ScopedVTableCall<PFN_Present> outer(outerReceiver, &ForeignPresent);
+    {
+        // Same-swapchain recursion (outer -> outer) must be rejected so the caller breaks the loop.
+        DXGIShared::detail::ScopedVTableCall<PFN_Present> sameLoop(outerReceiver, &ForeignPresent);
+        EXPECT_TRUE(DXGIShared::detail::ScopedVTableCall<PFN_Present>::IsReceiverActiveInEnclosingCall(outerReceiver));
+        EXPECT_FALSE(DXGIShared::TryForwardReentrantPresentVTableCall(outerReceiver, kInterval, kFlags, result));
+        EXPECT_EQ(probe.presentCalls, 0u);
+        EXPECT_EQ(result, E_UNEXPECTED);
+    }
+    {
+        // Distinct nested swapchain (outer -> inner) sharing the hooked vtable must forward.
+        DXGIShared::detail::ScopedVTableCall<PFN_Present> inner(innerReceiver, &ForeignPresent);
+        EXPECT_FALSE(DXGIShared::detail::ScopedVTableCall<PFN_Present>::IsReceiverActiveInEnclosingCall(innerReceiver));
+        probe.receiver = innerReceiver;
+        EXPECT_TRUE(DXGIShared::TryForwardReentrantPresentVTableCall(innerReceiver, kInterval, kFlags, result));
+        EXPECT_EQ(result, S_FALSE);
+        EXPECT_EQ(probe.presentCalls, 1u);
+
+        // Mutual recursion (outer -> inner -> outer) must also be detected and rejected.
+        DXGIShared::detail::ScopedVTableCall<PFN_Present> mutualLoop(outerReceiver, &ForeignPresent);
+        EXPECT_TRUE(DXGIShared::detail::ScopedVTableCall<PFN_Present>::IsReceiverActiveInEnclosingCall(outerReceiver));
+        result = E_UNEXPECTED;
+        EXPECT_FALSE(DXGIShared::TryForwardReentrantPresentVTableCall(outerReceiver, kInterval, kFlags, result));
+        EXPECT_EQ(probe.presentCalls, 1u);
+        EXPECT_EQ(result, E_UNEXPECTED);
+    }
+    probe.receiver = outerReceiver;
+}
+
+TEST_F(PresentVTableFixture, ReentrantVTableForwardingHandlesPresent1NestedSwapchainsAndCycles) {
+    auto* outerReceiver = probe.receiver;
+    void** innerVTable = vtable_.data();
+    auto* innerReceiver = reinterpret_cast<IDXGISwapChain*>(&innerVTable);
+    HRESULT result = E_UNEXPECTED;
+
+    DXGIShared::detail::ScopedVTableCall<PFN_Present1> outer(outerReceiver, &ForeignPresent1);
+    {
+        DXGIShared::detail::ScopedVTableCall<PFN_Present1> sameLoop(outerReceiver, &ForeignPresent1);
+        EXPECT_FALSE(
+            DXGIShared::TryForwardReentrantPresent1VTableCall(outerReceiver, kInterval, kFlags, &parameters_, result));
+        EXPECT_EQ(probe.present1Calls, 0u);
+    }
+    {
+        DXGIShared::detail::ScopedVTableCall<PFN_Present1> inner(innerReceiver, &ForeignPresent1);
+        probe.receiver = innerReceiver;
+        EXPECT_TRUE(
+            DXGIShared::TryForwardReentrantPresent1VTableCall(innerReceiver, kInterval, kFlags, &parameters_, result));
+        EXPECT_EQ(result, DXGI_STATUS_OCCLUDED);
+        EXPECT_EQ(probe.present1Calls, 1u);
+    }
+    probe.receiver = outerReceiver;
+}
 }  // namespace

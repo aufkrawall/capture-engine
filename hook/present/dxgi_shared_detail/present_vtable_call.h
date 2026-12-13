@@ -27,6 +27,19 @@ public:
                                                                                           : inlineCaller;
     }
 
+    // True when `receiver` already appears in an enclosing vtable frame on this
+    // thread (A -> A or A -> B -> A). Distinguishes a true recursion cycle from a
+    // distinct nested swapchain sharing the hooked vtable (outer -> inner).
+    static bool IsReceiverActiveInEnclosingCall(const IDXGISwapChain* receiver) {
+        if (!receiver || !current_)
+            return false;
+        for (const auto* frame = current_->previous_; frame != nullptr; frame = frame->previous_) {
+            if (frame->receiver_ == receiver)
+                return true;
+        }
+        return false;
+    }
+
     template <typename... Arguments>
     static bool TryForward(IDXGISwapChain* receiver, HRESULT& result, Arguments... arguments) {
         auto* call = current_;

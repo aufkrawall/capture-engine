@@ -277,6 +277,10 @@ HRESULT HandleReentrantPresent1(IDXGISwapChain* pSwapChain, UINT SyncInterval, U
     if (dxgi_shared_oPresent1Bypass) {
         return ForwardPresent1Through(dxgi_shared_oPresent1Bypass, pSwapChain, SyncInterval, Flags, pParams);
     }
+    HRESULT vtableResult = S_OK;
+    if (TryForwardReentrantPresent1VTableCall(pSwapChain, SyncInterval, Flags, pParams, vtableResult)) {
+        return vtableResult;
+    }
     if (reentrantNum1 <= 10) {
         HookLog("DetourPresent1: Re-entrant #%d → S_OK (no bypass trampoline)", reentrantNum1);
     }

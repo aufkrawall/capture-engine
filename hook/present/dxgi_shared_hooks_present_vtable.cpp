@@ -185,6 +185,13 @@ bool TryForwardPresentVTableCall(IDXGISwapChain* swapchain, UINT interval, UINT 
     return ScopedVTableCall<PFN_Present>::TryForward(swapchain, result, interval, flags);
 }
 
+bool TryForwardReentrantPresentVTableCall(IDXGISwapChain* swapchain, UINT interval, UINT flags, HRESULT& result) {
+    if (ScopedVTableCall<PFN_Present>::IsReceiverActiveInEnclosingCall(swapchain)) {
+        return false;
+    }
+    return ScopedVTableCall<PFN_Present>::TryForward(swapchain, result, interval, flags);
+}
+
 const void* ResolvePresentDetourCaller(IDXGISwapChain* swapchain, const void* inlineCaller) {
     return ScopedVTableCall<PFN_Present>::Caller(swapchain, inlineCaller);
 }
@@ -223,6 +230,14 @@ bool PresentVTableMethodsTargetSystemDXGI(IDXGISwapChain* swapchain) {
 
 bool TryForwardPresent1VTableCall(IDXGISwapChain* swapchain, UINT interval, UINT flags,
                                   const DXGI_PRESENT_PARAMETERS* parameters, HRESULT& result) {
+    return ScopedVTableCall<PFN_Present1>::TryForward(swapchain, result, interval, flags, parameters);
+}
+
+bool TryForwardReentrantPresent1VTableCall(IDXGISwapChain* swapchain, UINT interval, UINT flags,
+                                           const DXGI_PRESENT_PARAMETERS* parameters, HRESULT& result) {
+    if (ScopedVTableCall<PFN_Present1>::IsReceiverActiveInEnclosingCall(swapchain)) {
+        return false;
+    }
     return ScopedVTableCall<PFN_Present1>::TryForward(swapchain, result, interval, flags, parameters);
 }
 

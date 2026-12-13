@@ -420,7 +420,8 @@ HRESULT STDMETHODCALLTYPE DetourPresent(IDXGISwapChain* pSwapChain, UINT SyncInt
     auto depthGuard = ce::make_scope_guard([]() { s_presentRecurseDepth--; });
 
     if (isReentrant) {
-        // Re-entrant call - forward directly to bypass or return S_OK
+        // Re-entrant call - forward directly to trampoline/bypass, or to a distinct
+        // nested vtable swapchain's predecessor; only return S_OK to break a cycle.
         if (dxgi_shared_oPresentTrampoline) {
             return ForwardPresentThrough(dxgi_shared_oPresentTrampoline, pSwapChain, SyncInterval, Flags);
 
@@ -428,7 +429,21 @@ HRESULT STDMETHODCALLTYPE DetourPresent(IDXGISwapChain* pSwapChain, UINT SyncInt
         if (dxgi_shared_oPresentBypass) {
             return ForwardPresentThrough(dxgi_shared_oPresentBypass, pSwapChain, SyncInterval, Flags);
         }
-        // No bypass available - return S_OK to break recursion loop
+        HRESULT vtableResult = S_OK;
+        if (TryForwardReentrantPresentVTableCall(pSwapChain, SyncInterval, Flags, vtableResult)) {
+            return vtableResult;
+        }
+        static ce::log_meter::ChangeGate s_earlyRecursionDropGate;
+        if (const auto verdict = s_earlyRecursionDropGate.Observe(
+                ce::log_meter::FieldKey(pSwapChain, s_presentRecurseDepth, streamlineFGRunning))) {
+            HookLogImportant(
+                "DetourPresent: Breaking early Present recursion cycle with S_OK (sc=%p depth=%d slFG=%d "
+                "inWrapper=%d wrapped=%d tid=0x%04X)%s",
+                pSwapChain, s_presentRecurseDepth, streamlineFGRunning ? 1 : 0, inWrapperPresent ? 1 : 0,
+                wrappedSwapchain ? 1 : 0, GetCurrentThreadId(),
+                ce::log_meter::SuppressedNote(verdict.suppressed).c_str());
+        }
+        // No non-cyclic forwarding target available - return S_OK to break recursion loop
         return S_OK;
     }
     // Every overlay-coverage accounting call below (PostSL, ProcessFrameExternal, transport) belongs

@@ -1,5 +1,6 @@
 #include "dxgi_shared_forwarded_present.h"
 #include "dxgi_shared_internal.h"
+#include "present_vtable_dispatch.h"
 #include "hook/runtime/hook_clock.h"
 #include "common/logging/log_meter.h"
 
@@ -580,6 +581,11 @@ HRESULT ExecuteStartupRouting(IDXGISwapChain* pSwapChain, UINT SyncInterval, UIN
         if (dxgi_shared_oPresentBypass) {
             *earlyReturn = true;
             return ForwardPresentThrough(dxgi_shared_oPresentBypass, pSwapChain, SyncInterval, Flags);
+        }
+        HRESULT vtableResult = S_OK;
+        if (TryForwardReentrantPresentVTableCall(pSwapChain, SyncInterval, Flags, vtableResult)) {
+            *earlyReturn = true;
+            return vtableResult;
         }
         if (reentrantNum <= 10) {
             HookLogImportant("DetourPresent: Re-entrant #%d → S_OK (no bypass trampoline)", reentrantNum);

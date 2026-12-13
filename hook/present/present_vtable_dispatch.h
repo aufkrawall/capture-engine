@@ -24,4 +24,10 @@ bool PresentVTableMethodsTargetSystemDXGI(IDXGISwapChain* swapchain);
 bool TryForwardPresentVTableCall(IDXGISwapChain* swapchain, UINT interval, UINT flags, HRESULT& result);
 bool TryForwardPresent1VTableCall(IDXGISwapChain* swapchain, UINT interval, UINT flags,
                                   const DXGI_PRESENT_PARAMETERS* parameters, HRESULT& result);
+// Non-cyclic reentrant vtable forward: forwards a distinct nested swapchain
+// sharing the hooked vtable, while returning false on same-swapchain or mutual
+// cycles so the caller can break the loop safely.
+bool TryForwardReentrantPresentVTableCall(IDXGISwapChain* swapchain, UINT interval, UINT flags, HRESULT& result);
+bool TryForwardReentrantPresent1VTableCall(IDXGISwapChain* swapchain, UINT interval, UINT flags,
+                                           const DXGI_PRESENT_PARAMETERS* parameters, HRESULT& result);
 }  // namespace DXGIShared
