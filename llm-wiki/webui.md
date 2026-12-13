@@ -490,12 +490,14 @@ of the file as it was (`tests/test_settings_store.cpp`, `CommitCreatesAMissingPr
   highlights the word for immediate replacement. Encoder, rate-control, capture-method, color-space and hardware rows
   keep standard technical terms (`NVENC`/`AMF`/`QuickSync`/`WMF`, `VBR`/`CBR`/`CQ`/`CQP`, `WGC`/`DXGI`, `LHM`) beside
   plain descriptions. Path rows omit the duplicate `Default`/`Clear` button (relying on the row reset icon), and
-  `POST /api/v1/settings/pick_folder` accepts optional `"kind": "folder" | "dll"` (`kPickDll` / `PickTarget::Dll`) so
-  `*_dll_path` rows (except folder-based `DLSS.streamline_dll_path`) open a `.dll` picker. Optional hotkeys (all except
+  `POST /api/v1/settings/pick_folder` accepts optional `"kind": "folder" | "dll"` (`kPickDll` / `PickTarget::Dll`):
+  `*_dll_path` rows that accept either a file or folder (all except folder-only `DLSS.streamline_dll_path`) offer both
+  **DLL** and **Folder** buttons. Optional hotkeys (all except
   `Hotkeys.start_stop`) offer a `Clear` button to unbind to `""`, and hex `*_color` inputs render a live swatch.
-- **Search** lights the row it led to (`dom.pointOut`). **Automatic encoder** names its codec where every graphics card
-  would pick the same one (`encoderRows.automaticCodec`); `ce_enumerate_encoders` reads what the drivers' hardware
-  transforms register, not only which vendor is present.
+- **Search** lights the row it led to (`dom.pointOut`). **Automatic encoder** names both the codec and resolved encoder
+  family (`encoderRows.automaticSummary`, e.g. `Automatic (AV1 NVENC)` on a single-family machine, or `NVENC / AMF`
+  across multi-GPU systems); `ce_enumerate_encoders` reads what the drivers' hardware transforms register, not only
+  which vendor is present.
 - **Home**: the time left uses the average of the running file once there are 10 s of it, and keeps what it shows until a
   reading is 10% away (`steadyTime`).
 - Pure rules of these pages run under node in `tools/tests/test_webui_page_rules.py`.

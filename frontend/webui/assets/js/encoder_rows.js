@@ -59,23 +59,65 @@
     // AV1, then HEVC, then H.264, with the vendor's encoder before Windows' own. '' when the list does not settle it: no
     // list, or two graphics cards that would pick differently, where the game's card decides.
     const CODECS = [['av1', 'AV1'], ['hevc', 'HEVC'], ['h264', 'H.264']];
-    function automaticCodec(encoders) {
+    const FAMILY_LABELS = Object.freeze({ nvenc: 'NVENC', amf: 'AMF', qsv: 'QuickSync', mf: 'WMF' });
+
+    function activeFamilies(encoders) {
         const found = detected(encoders);
         const vendors = found.filter(function (item) { return VENDOR_FAMILIES.indexOf(item) >= 0; });
-        const picks = (vendors.length !== 0 ? vendors : found).map(function (family) {
-            const codec = CODECS.filter(function (entry) {
-                return encoders.some(function (item) {
-                    return item && item.available !== false && fold(item.id) === entry[0] + '_' + family;
-                });
-            })[0];
-            return codec ? codec[1] : '';
+        return vendors.length !== 0 ? vendors : found;
+    }
+
+    function hasEncoder(encoders, id) {
+        return Array.isArray(encoders) && encoders.some(function (item) {
+            return item && item.available !== false && fold(item.id) === id;
+        });
+    }
+
+    function bestCodecForFamily(encoders, family) {
+        const codec = CODECS.filter(function (entry) {
+            return hasEncoder(encoders, entry[0] + '_' + family);
+        })[0];
+        return codec ? codec[1] : '';
+    }
+
+    function automaticCodec(encoders) {
+        const picks = activeFamilies(encoders).map(function (family) {
+            return bestCodecForFamily(encoders, family);
         });
         return picks.length !== 0 && picks.every(function (codec) { return codec === picks[0]; }) ? picks[0] : '';
+    }
+
+    // Names the actual encoder (and codec) an automatic choice resolves to on this machine:
+    //   - "auto": "AV1 NVENC" on a single-family machine; "AV1, NVENC / AMF" when multiple families share the top
+    //     codec; "NVENC / QuickSync" when multiple families pick different codecs; "" when no encoder list arrived.
+    //   - "av1_auto" / "hevc_auto" / "h264_auto": "NVENC" (or "NVENC / AMF"), falling back to "WMF" if no vendor
+    //     family exposes that codec, matching mediaengine/video/encoder_auto_select.cpp.
+    function automaticSummary(encoders, encoder) {
+        const id = fold(encoder || 'auto');
+        const families = activeFamilies(encoders);
+        if (families.length === 0) return '';
+        if (id === 'auto') {
+            const picks = families.map(function (family) { return bestCodecForFamily(encoders, family); });
+            if (picks.some(function (codec) { return codec === ''; })) return '';
+            const names = families.map(function (family) { return FAMILY_LABELS[family] || family; });
+            if (families.length === 1) return picks[0] + ' ' + names[0];
+            const sameCodec = picks.every(function (codec) { return codec === picks[0]; });
+            return sameCodec ? picks[0] + ', ' + names.join(' / ') : names.join(' / ');
+        }
+        const match = /^(av1|hevc|h264)_auto$/.exec(id);
+        if (!match) return '';
+        const prefix = match[1];
+        const matching = families.filter(function (family) { return hasEncoder(encoders, prefix + '_' + family); });
+        if (matching.length !== 0) {
+            return matching.map(function (family) { return FAMILY_LABELS[family] || family; }).join(' / ');
+        }
+        return hasEncoder(encoders, prefix + '_mf') ? FAMILY_LABELS.mf : '';
     }
 
     ce.encoderRows = {
         ENCODER_KEY: ENCODER_KEY,
         automaticCodec: automaticCodec,
+        automaticSummary: automaticSummary,
         applies: applies
     };
 }(window.ce = window.ce || {}));

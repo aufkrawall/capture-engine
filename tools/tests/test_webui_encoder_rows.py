@@ -32,8 +32,12 @@ const shown = function (encoder, list) {
 };
 const nvidia = [{ id: 'av1_nvenc', available: true }, { id: 'hevc_amf', available: false },
                 { id: 'h264_qsv', available: false }, { id: 'h264_mf', available: true }];
+const dualAv1 = [{ id: 'av1_nvenc', available: true }, { id: 'av1_amf', available: true },
+                 { id: 'h264_mf', available: true }];
 const laptop = nvidia.concat([{ id: 'hevc_qsv', available: true }]);
 const windowsOnly = [{ id: 'h264_mf', available: true }, { id: 'h264_nvenc', available: false }];
+const rtx30WithAv1Mf = [{ id: 'hevc_nvenc', available: true }, { id: 'h264_nvenc', available: true },
+                        { id: 'av1_mf', available: true }];
 process.stdout.write(JSON.stringify({
     named: shown('hevc_amf', nvidia),
     upper: shown(' AV1_NVENC ', []),
@@ -45,7 +49,19 @@ process.stdout.write(JSON.stringify({
     unknown: shown('auto', []),
     broken: shown('auto', null),
     codecs: [nvidia, laptop, windowsOnly, [], null,
-             [{ id: 'av1_nvenc', available: true }, { id: 'hevc_qsv', available: true }]].map(rules.automaticCodec)
+             [{ id: 'av1_nvenc', available: true }, { id: 'hevc_qsv', available: true }]].map(rules.automaticCodec),
+    summaries: [
+        rules.automaticSummary(nvidia, 'auto'),
+        rules.automaticSummary(dualAv1, 'auto'),
+        rules.automaticSummary(laptop, 'auto'),
+        rules.automaticSummary(windowsOnly, 'auto'),
+        rules.automaticSummary([], 'auto'),
+        rules.automaticSummary(null, 'auto'),
+        rules.automaticSummary(nvidia, 'av1_auto'),
+        rules.automaticSummary(dualAv1, 'av1_auto'),
+        rules.automaticSummary(rtx30WithAv1Mf, 'av1_auto'),
+        rules.automaticSummary(rtx30WithAv1Mf, 'hevc_auto')
+    ]
 }));
 """
 
@@ -70,6 +86,11 @@ class EncoderRowsTest(unittest.TestCase):
         self.assertEqual(shown["broken"], everything)
         self.assertEqual(shown["codecs"], ["AV1", "", "H.264", "", "", ""],
                          "automatic names its codec only where every graphics card would pick the same one")
+        self.assertEqual(
+            shown["summaries"],
+            ["AV1 NVENC", "AV1, NVENC / AMF", "NVENC / QuickSync", "H.264 WMF", "", "",
+             "NVENC", "NVENC / AMF", "WMF", "NVENC"],
+            "automatic summary names the resolved encoder family alongside the codec")
 
 
 if __name__ == "__main__":

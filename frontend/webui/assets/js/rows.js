@@ -563,13 +563,13 @@
         };
     }
 
-    // A folder or DLL path the runtime reads itself. Browse asks the desktop-user agent for a folder or DLL dialog;
-    // reverting to default uses the row's standard reset icon so no second reset button appears beside Browse.
+    // A folder or DLL path the runtime reads itself. Rows that accept either a DLL file or a folder offer both
+    // pickers because Windows' file dialog cannot select both in one modal; folder-only rows show a single Browse.
     function buildPath(row, options) {
         const id = uniqueId('setting');
         const key = row && typeof row.key === 'string' ? row.key : '';
         const isDll = key.slice(-9) === '_dll_path';
-        const isDllFile = isDll && key !== 'DLSS.streamline_dll_path';
+        const acceptsBoth = isDll && key !== 'DLSS.streamline_dll_path';
         const placeholder = isDll
             ? (key.indexOf('ThirdParty.') === 0 ? 'None (not loaded)' : 'None (game default)')
             : (key === 'Logging.crash_dump_dir' ? 'Default subfolder' : 'Default folder');
@@ -577,24 +577,16 @@
             class: 'input path__input',
             attrs: { type: 'text', id: id, spellcheck: 'false', placeholder: placeholder }
         });
-        const browse = dom.el('button', {
-            class: 'button button--quiet path__browse',
-            attrs: { type: 'button', title: isDllFile ? 'Choose a DLL file' : 'Choose a folder' },
-            text: 'Browse'
-        });
-        const node = dom.el('div', { class: 'path' }, [ce.icons.create('folder'), input, browse]);
         let picking = false;
         let rowDisabled = false;
-        input.addEventListener('input', function () {
-            options.onChange(input.value);
-        });
-        browse.addEventListener('click', function () {
+        const buttons = [];
+        function pick(kind) {
             if (picking || !ce.store || typeof ce.store.pickFolder !== 'function') return;
             picking = true;
-            browse.disabled = true;
-            ce.store.pickFolder(input.value.trim(), isDllFile ? 'dll' : 'folder').then(function (result) {
+            buttons.forEach(function (btn) { btn.disabled = true; });
+            ce.store.pickFolder(input.value.trim(), kind).then(function (result) {
                 picking = false;
-                browse.disabled = rowDisabled;
+                buttons.forEach(function (btn) { btn.disabled = rowDisabled; });
                 if (!result || !result.ok) {
                     if (ce.shell && typeof ce.shell.toast === 'function') {
                         ce.shell.toast((result && result.message) || 'Could not open the file picker.', 'error');
@@ -607,7 +599,24 @@
                     options.onChange(result.data.path);
                 }
             });
-        });
+        }
+        function addButton(label, extraClass, title, kind) {
+            const btn = dom.el('button', {
+                class: 'button button--quiet path__browse' + (extraClass ? ' ' + extraClass : ''),
+                attrs: { type: 'button', title: title, 'aria-label': title + ' for ' + row.label },
+                text: label
+            });
+            btn.addEventListener('click', function () { pick(kind); });
+            buttons.push(btn);
+        }
+        if (acceptsBoth) {
+            addButton('DLL', 'path__browse--file', 'Choose a DLL file', 'dll');
+            addButton('Folder', 'path__browse--folder', 'Choose a folder', 'folder');
+        } else {
+            addButton('Browse', '', 'Choose a folder', 'folder');
+        }
+        const node = dom.el('div', { class: 'path' }, [ce.icons.create('folder'), input].concat(buttons));
+        input.addEventListener('input', function () { options.onChange(input.value); });
         return {
             node: node,
             id: id,
@@ -615,11 +624,9 @@
                 rowDisabled = state.disabled === true;
                 if (document.activeElement !== input) input.value = String(text);
                 input.disabled = rowDisabled;
-                browse.disabled = rowDisabled || picking;
+                buttons.forEach(function (btn) { btn.disabled = rowDisabled || picking; });
             },
-            focus: function () {
-                input.focus();
-            }
+            focus: function () { input.focus(); }
         };
     }
 

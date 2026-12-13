@@ -322,17 +322,33 @@ class SettingsPageSteps:
                 "Clear hides once the hotkey is already empty")
             self.page.evaluate("ce.store.resetAll()")
 
-            # DLL path rows open the DLL file picker (kPickDll) rather than a folder picker.
+            # DLL-or-folder rows offer both DLL and Folder pickers; folder-only rows keep a single Browse button.
             self.page.evaluate("location.hash = '#enhancements'")
             self.page.wait_for("Boolean(document.querySelector('.tabs__tab'))", "the Enhancements tabs")
+            self._tab("DLSS and Streamline")
+            self.page.wait_for(
+                "Boolean(document.querySelector('[data-key=\"DLSS.dlss_sr_dll_path\"] .path__browse--file'))",
+                "the DLSS SR DLL file picker button")
+            self.assertTrue(
+                self.page.evaluate(
+                    "Boolean(document.querySelector('[data-key=\"DLSS.dlss_sr_dll_path\"] .path__browse--folder'))"),
+                "DLSS SR DLL also keeps a Folder picker button")
+            self.assertEqual(
+                self.page.evaluate(
+                    "document.querySelectorAll('[data-key=\"DLSS.streamline_dll_path\"] .path__browse').length"),
+                1, "Streamline folder stays folder-only with a single Browse button")
             self._tab("Third-party tools")
             self.page.wait_for(
-                "Boolean(document.querySelector('[data-key=\"ThirdParty.reshade_dll_path\"] .path__browse'))",
-                "the ReShade DLL path row")
+                "Boolean(document.querySelector('[data-key=\"ThirdParty.reshade_dll_path\"] .path__browse--file'))",
+                "the ReShade DLL picker button")
             self.page.evaluate(
-                "document.querySelector('[data-key=\"ThirdParty.reshade_dll_path\"] .path__browse').click()")
+                "document.querySelector('[data-key=\"ThirdParty.reshade_dll_path\"] .path__browse--file').click()")
             self.page.wait_for("ce.store.value('ThirdParty.reshade_dll_path') === 'C:\\\\Tools\\\\ReShade64.dll'",
-                               "Browse on a DLL row picks a .dll file via kPickDll")
+                               "DLL button picks a .dll file via kPickDll")
+            self.page.evaluate(
+                "document.querySelector('[data-key=\"ThirdParty.reshade_dll_path\"] .path__browse--folder').click()")
+            self.page.wait_for("ce.store.value('ThirdParty.reshade_dll_path') === 'C:\\\\Games\\\\Scripted Game'",
+                               "Folder button picks a folder via folder picker")
             self.page.evaluate("ce.store.resetAll()")
 
             # Hex color inputs render a live swatch that updates as the value changes.
