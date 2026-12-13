@@ -79,7 +79,9 @@ struct LayoutRow {
     std::string label;
     std::string help;
     std::string unit;  // the suffix a number row shows; empty when the value has no unit
-    std::string step;  // optional positive decimal step for number rows (e.g. "0.1"); empty = default
+    std::string min;   // optional decimal lower bound for number rows whose schema type is string; empty = schema bound
+    std::string max;   // optional decimal upper bound for number rows whose schema type is string; empty = schema bound
+    std::string step;  // optional positive decimal step for number rows (e.g. "0.1", "0.01"); empty = default
     // The on/off key this number also stands for: 0 switches it off, anything else on. Empty for a row of one key. The
     // layout lists that key as hidden, because this row is where it is edited.
     std::string switch_key;

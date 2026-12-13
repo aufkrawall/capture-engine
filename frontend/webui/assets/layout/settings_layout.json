@@ -2106,9 +2106,12 @@
                 {
                   "key": "Graphics.mip_bias",
                   "tier": "expert",
-                  "widget": "text",
+                  "widget": "number",
                   "label": "Mip bias",
-                  "help": "Default, or a number from -16 to 15.99. Negative values sharpen distant textures."
+                  "help": "Default, or a number from -16 to 15.99. Negative values sharpen distant textures.",
+                  "min": "-16",
+                  "max": "15.99",
+                  "step": "0.1"
                 },
                 {
                   "key": "Graphics.mip_bias_mode",
@@ -2472,9 +2475,12 @@
                 {
                   "key": "DLSS.dlss_sharpening",
                   "tier": "expert",
-                  "widget": "text",
+                  "widget": "number",
                   "label": "DLSS sharpening",
-                  "help": "Default leaves it alone, Off disables it, or 0 to 1 sets it."
+                  "help": "Default leaves it alone, Off disables it, or 0 to 1 sets it.",
+                  "min": "0",
+                  "max": "1",
+                  "step": "0.05"
                 }
               ]
             },
@@ -2668,9 +2674,12 @@
                 {
                   "key": "UE5.tonemapper_sharpen",
                   "tier": "basic",
-                  "widget": "text",
-                  "label": "Sharpening",
-                  "help": "Default follows the game, except that removing effects selects 0. A number from 0 to 10 sets it and takes precedence."
+                  "widget": "number",
+                  "label": "Tonemapper sharpen",
+                  "help": "Controls Unreal Engine r.Tonemapper.Sharpen (0 to 10). Default follows the game, except disabling post-processing effects selects 0.",
+                  "min": "0",
+                  "max": "10",
+                  "step": "0.01"
                 },
                 {
                   "key": "UE5.internal_fps_limit",
@@ -2698,16 +2707,25 @@
                 {
                   "key": "UE5.internal_texture_mip_bias",
                   "tier": "basic",
-                  "widget": "text",
+                  "widget": "number",
                   "label": "Engine texture mip bias",
-                  "help": "Default leaves the engine alone. -15 to 15 adjusts which mip level all textures use."
+                  "help": "Default leaves the engine alone. -15 to 15 adjusts which mip level all textures use.",
+                  "min": "-15",
+                  "max": "15",
+                  "step": "0.1"
                 },
                 {
                   "key": "UE5.display_gamma",
                   "tier": "basic",
-                  "widget": "text",
-                  "label": "Engine display curve",
-                  "help": "Default leaves the engine alone, sRGB selects the piecewise sRGB curve, or 1.0 to 3.0 selects a power curve."
+                  "widget": "select",
+                  "label": "Engine display gamma",
+                  "help": "Controls Unreal Engine's display gamma transform. Leave as it is follows the game.",
+                  "value_labels": {
+                    "default": "Leave as it is",
+                    "2.2": "Gamma 2.2",
+                    "2.4": "Gamma 2.4",
+                    "srgb": "Piecewise sRGB"
+                  }
                 },
                 {
                   "key": "UE5.depth_of_field",

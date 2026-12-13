@@ -647,26 +647,25 @@ TEST(SettingsLayoutDocument, RefusesADocumentItCannotRender) {
     const std::string good = R"({"version":1,"pages":[{"id":"recording","label":"Recording",
         "icon":"recording","tabs":[{"id":"capture","label":"Capture","cards":[{"id":"video","title":"Video",
         "rows":[{"key":"Video.fps","tier":"basic","widget":"number","label":"Frame rate",
-        "help":"The rate the file is written at.","unit":"fps","step":"0.1"}]}]}]}]})";
+        "help":"The rate the file is written at.","unit":"fps","min":"0","max":"10","step":"0.01"}]}]}]}]})";
     SettingsLayout layout;
     std::string error;
     ASSERT_TRUE(layout.Parse(good, error)) << error;
     EXPECT_EQ(1u, layout.row_count());
     ASSERT_NE(nullptr, layout.FindRow("video.FPS")) << "a lookup is case-insensitive";
-    EXPECT_EQ("0.1", layout.FindRow("video.FPS")->step);
+    EXPECT_EQ("0", layout.FindRow("video.FPS")->min);
+    EXPECT_EQ("10", layout.FindRow("video.FPS")->max);
+    EXPECT_EQ("0.01", layout.FindRow("video.FPS")->step);
 
-    const std::string bad_step = R"({"pages":[{"id":"recording","label":"Recording","icon":"recording",
-        "tabs":[{"id":"capture","label":"Capture","cards":[{"id":"video","title":"Video",
-        "rows":[{"key":"Video.fps","tier":"basic","widget":"number","label":"Rate","help":"Rate.","step":"0"}]}]}]}]})";
+    const std::string bad_step = R"({"pages":[{"id":"recording","label":"Recording","icon":"recording","tabs":[{"id":"c","label":"C","cards":[{"id":"v","title":"V","rows":[{"key":"Video.fps","tier":"basic","widget":"number","label":"Rate","help":"Rate.","step":"0"}]}]}]}]})";
     EXPECT_FALSE(layout.Parse(bad_step, error));
     EXPECT_NE(std::string::npos, error.find("step")) << error;
-
-    const std::string text_step = R"({"pages":[{"id":"recording","label":"Recording","icon":"recording",
-        "tabs":[{"id":"capture","label":"Capture","cards":[{"id":"video","title":"Video",
-        "rows":[{"key":"Video.encoder","tier":"basic","widget":"text","label":"Enc","help":"Enc.","step":"0.1"}]}]}]}]})";
+    const std::string bad_min = R"({"pages":[{"id":"recording","label":"Recording","icon":"recording","tabs":[{"id":"c","label":"C","cards":[{"id":"v","title":"V","rows":[{"key":"Video.fps","tier":"basic","widget":"number","label":"Rate","help":"Rate.","min":"abc"}]}]}]}]})";
+    EXPECT_FALSE(layout.Parse(bad_min, error));
+    EXPECT_NE(std::string::npos, error.find("min")) << error;
+    const std::string text_step = R"({"pages":[{"id":"recording","label":"Recording","icon":"recording","tabs":[{"id":"c","label":"C","cards":[{"id":"v","title":"V","rows":[{"key":"Video.encoder","tier":"basic","widget":"text","label":"Enc","help":"Enc.","step":"0.1"}]}]}]}]})";
     EXPECT_FALSE(layout.Parse(text_step, error));
     EXPECT_NE(std::string::npos, error.find("step")) << error;
-
     // The same row twice: a person would edit one and wonder why nothing happened.
     const std::string duplicated = R"({"pages":[{"id":"recording","label":"Recording","icon":"recording",
         "tabs":[{"id":"capture","label":"Capture","cards":[{"id":"video","title":"Video",
@@ -675,14 +674,12 @@ TEST(SettingsLayoutDocument, RefusesADocumentItCannotRender) {
         {"key":"Video.FPS","tier":"expert","widget":"number","label":"Rate","help":"Again."}]}]}]}]})";
     EXPECT_FALSE(layout.Parse(duplicated, error));
     EXPECT_NE(std::string::npos, error.find("twice")) << error;
-
     // A widget the editor has no control for.
     const std::string unknown_widget = R"({"pages":[{"id":"recording","label":"Recording","icon":"recording",
         "tabs":[{"id":"capture","label":"Capture","cards":[{"id":"video","title":"Video",
         "rows":[{"key":"Video.fps","tier":"basic","widget":"slider","label":"Frame rate","help":"Rate."}]}]}]}]})";
     EXPECT_FALSE(layout.Parse(unknown_widget, error));
     EXPECT_NE(std::string::npos, error.find("widget")) << error;
-
     // A select whose values would show as stored spellings.
     const std::string unlabelled = R"({"pages":[{"id":"recording","label":"Recording","icon":"recording",
         "tabs":[{"id":"capture","label":"Capture","cards":[{"id":"video","title":"Video",
@@ -690,7 +687,6 @@ TEST(SettingsLayoutDocument, RefusesADocumentItCannotRender) {
         "help":"How the encoder spends bits."}]}]}]}]})";
     EXPECT_FALSE(layout.Parse(unlabelled, error));
     EXPECT_NE(std::string::npos, error.find("value_labels")) << error;
-
     // Only a number can stand for "off" with its zero.
     const std::string switched_text = R"({"pages":[{"id":"recording","label":"Recording","icon":"recording",
         "tabs":[{"id":"capture","label":"Capture","cards":[{"id":"video","title":"Video",
@@ -747,6 +743,8 @@ TEST(SettingsLayoutDocument, FindsTheLayoutInThePackedBundleByItsStem) {
     EXPECT_NE(nullptr, layout.FindRow("Video.fps"));
     ASSERT_NE(nullptr, layout.FindRow("Graphics.sharpen_contrast"));
     EXPECT_EQ("0.1", layout.FindRow("Graphics.sharpen_contrast")->step);
+    ASSERT_NE(nullptr, layout.FindRow("UE5.tonemapper_sharpen"));
+    EXPECT_EQ("0.01", layout.FindRow("UE5.tonemapper_sharpen")->step);
     EXPECT_NE(nullptr, layout.FindHidden("UI.first_run_done"));
 
     // A bundle without the document is an error with a sentence, not an empty layout the page would render blank.

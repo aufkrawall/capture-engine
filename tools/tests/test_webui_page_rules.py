@@ -92,6 +92,7 @@ ROWS_INPUT = r"""
 const ce = load({ dom: {}, icons: { create: function () { return {}; } } }, ['rows.js']);
 const rows = ce.rows;
 const fine = { min: 0, max: 1, step: '0.1' };
+const cent = { min: 0, max: 10, step: '0.01' };
 const whole = { min: -1, max: 6, step: '1' };
 answer({
     normalized: [rows.normalizeDecimal('0,5'), rows.normalizeDecimal('1,25'), rows.normalizeDecimal('0.75')],
@@ -108,7 +109,10 @@ answer({
         rows.stepValue('0.05', -1, fine),
         rows.stepValue('', 1, fine),
         rows.stepValue('-0.1', 1, { min: -1, max: 1, step: '0.1' }),
-        rows.stepValue('0', -1, whole)
+        rows.stepValue('0', -1, whole),
+        rows.stepValue('0.05', 1, cent),
+        rows.stepValue('default', 1, cent),
+        rows.stepValue('default', -1, { min: -16, max: 15.99, step: '0.1' })
     ],
     validated: [
         rows.validate('number', '0.25', { type: 'float_text', min: '0', max: '1' }),
@@ -198,7 +202,7 @@ class PageRulesTest(unittest.TestCase):
         seen = self.run_rules(ROWS_INPUT)
         self.assertEqual(seen["normalized"], ["0.5", "1.25", "0.75"])
         self.assertEqual(seen["resolved"], ["0.1", "0.1", "1", "1"])
-        self.assertEqual(seen["stepped"], ["0.3", "0.35", "1", "0", "0.1", "0", "-1"])
+        self.assertEqual(seen["stepped"], ["0.3", "0.35", "1", "0", "0.1", "0", "-1", "0.06", "0.01", "-0.1"])
         self.assertEqual(seen["validated"], ["", "Enter a number.", "Enter at most 1."])
         self.assertEqual(seen["sentinels"], [True, True, True, True, False, False, False])
 

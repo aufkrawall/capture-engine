@@ -263,12 +263,14 @@ class SettingsPageSteps:
             self.assertEqual(self.page.evaluate(f"document.querySelector('{row} .number__input').value"), "0.75")
             self.assertEqual(self.page.evaluate("ce.store.value('Graphics.sharpen_contrast')"), "0.75")
 
+            self.page.evaluate("ce.store.resetAll()")
             self._tab("Unreal Engine 5")
-            self.page.wait_for("Boolean(document.querySelector('[data-key=\"UE5.tonemapper_sharpen\"] input'))",
-                               "the UE5 sharpening input")
-            ue5_sharpen = '[data-key="UE5.tonemapper_sharpen"] input'
+            self.page.wait_for("Boolean(document.querySelector('[data-key=\"UE5.tonemapper_sharpen\"] .number__input'))",
+                               "the UE5 tonemapper sharpen stepper")
+            ue5_row = '[data-key="UE5.tonemapper_sharpen"]'
+            ue5_sharpen = f'{ue5_row} .number__input'
             box = self.page.evaluate(f"(() => {{ const i = document.querySelector('{ue5_sharpen}'); "
-                                     "i.scrollIntoView({block: 'center'}); const r = i.getBoundingClientRect(); "
+                                     "i.scrollIntoView({block: 'start'}); const r = i.getBoundingClientRect(); "
                                      "return {x: r.left + r.width / 2, y: r.top + r.height / 2}; })()")
             self.page.call("Page.bringToFront")
             self.page.call("Input.dispatchMouseEvent", type="mousePressed", x=box["x"], y=box["y"],
@@ -278,9 +280,18 @@ class SettingsPageSteps:
             selected = self.page.evaluate(f"(() => {{ const i = document.querySelector('{ue5_sharpen}'); "
                                           "return i.value.slice(i.selectionStart, i.selectionEnd); })()")
             self.assertEqual(selected, "default", "clicking a field holding 'default' highlights it for replacement")
-            self.page.call("Input.insertText", text="2")
-            self.assertEqual(self.page.evaluate(f"document.querySelector('{ue5_sharpen}').value"), "2",
+            self.page.call("Input.insertText", text="0.05")
+            self.assertEqual(self.page.evaluate(f"document.querySelector('{ue5_sharpen}').value"), "0.05",
                              "typing after one click replaces 'default' directly")
+            self.page.evaluate(f"document.querySelector('{ue5_row} .number__step--up').click()")
+            self.assertEqual(self.page.evaluate("ce.store.value('UE5.tonemapper_sharpen')"), "0.06")
+            self.page.evaluate(f"document.querySelector('{ue5_row} .number__step--down').click()")
+            self.assertEqual(self.page.evaluate("ce.store.value('UE5.tonemapper_sharpen')"), "0.05")
+
+            ue5_gamma = '[data-key="UE5.display_gamma"] select'
+            gamma_opts = self.page.evaluate(f"[...document.querySelectorAll('{ue5_gamma} option')].map(o => o.value)")
+            self.assertEqual(gamma_opts, ["default", "2.2", "2.4", "srgb"],
+                             "UE5 display gamma offers the same preset dropdown as Graphics display gamma")
             self.assertEqual(self.page.evaluate("window.__ceErrors"), [], "no script error on the Enhancements page")
         finally:
             self.page.evaluate("ce.store.resetAll()")

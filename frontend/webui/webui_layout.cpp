@@ -177,31 +177,45 @@ bool Bounded(const JsonValue& array, std::string_view path, size_t maximum, bool
     return true;
 }
 
-// A positive decimal step string (e.g. "1", "0.1", "0.25"): ASCII digits with at most one dot, never leading/trailing
-// dot, and at least one non-zero digit.
-bool IsPositiveDecimalStep(std::string_view text) {
+// A finite decimal bound string (e.g. "0", "10", "-16", "15.99"): optional leading '-', ASCII digits with at most
+// one dot, never leading or trailing dot.
+bool IsDecimalBound(std::string_view text) {
+    if (text.empty())
+        return false;
+    if (text.front() == '-')
+        text.remove_prefix(1);
     if (text.empty() || text.front() == '.' || text.back() == '.')
         return false;
     bool dot = false;
-    bool nonzero = false;
     for (const char c : text) {
         if (c == '.') {
             if (dot)
                 return false;
             dot = true;
-        } else if (c >= '0' && c <= '9') {
-            if (c != '0')
-                nonzero = true;
-        } else {
+        } else if (c < '0' || c > '9') {
             return false;
         }
     }
-    return nonzero;
+    return true;
+}
+
+// A positive decimal step string (e.g. "1", "0.1", "0.25"): ASCII digits with at most one dot, never leading/trailing
+// dot, and at least one non-zero digit.
+bool IsPositiveDecimalStep(std::string_view text) {
+    if (!IsDecimalBound(text) || text.front() == '-')
+        return false;
+    for (const char c : text) {
+        if (c >= '1' && c <= '9')
+            return true;
+    }
+    return false;
 }
 
 // One row of one card.
 bool ParseRow(const JsonValue& value, std::string_view path, LayoutRow& row, std::string& error) {
-    if (!CheckMembers(value, {"key", "tier", "widget", "label", "help", "unit", "step", "value_labels", "switch_key"},
+    if (!CheckMembers(value,
+                      {"key", "tier", "widget", "label", "help", "unit", "min", "max", "step", "value_labels",
+                       "switch_key"},
                       path, error))
         return false;
     if (!RequiredString(value, "key", path, 128, row.key, error))
@@ -234,6 +248,22 @@ bool ParseRow(const JsonValue& value, std::string_view path, LayoutRow& row, std
         return Fail(error, Where(path, "unit"), "must not be empty");
     if (has_unit && row.widget != LayoutWidget::kNumber)
         return Fail(error, Where(path, "unit"), "only a number row shows a unit");
+
+    bool has_min = false;
+    if (!OptionalString(value, "min", path, kMaxStepBytes, row.min, has_min, error))
+        return false;
+    if (has_min && row.widget != LayoutWidget::kNumber)
+        return Fail(error, Where(path, "min"), "only a number row can set a minimum");
+    if (has_min && !IsDecimalBound(row.min))
+        return Fail(error, Where(path, "min"), "expected a decimal number");
+
+    bool has_max = false;
+    if (!OptionalString(value, "max", path, kMaxStepBytes, row.max, has_max, error))
+        return false;
+    if (has_max && row.widget != LayoutWidget::kNumber)
+        return Fail(error, Where(path, "max"), "only a number row can set a maximum");
+    if (has_max && !IsDecimalBound(row.max))
+        return Fail(error, Where(path, "max"), "expected a decimal number");
 
     bool has_step = false;
     if (!OptionalString(value, "step", path, kMaxStepBytes, row.step, has_step, error))

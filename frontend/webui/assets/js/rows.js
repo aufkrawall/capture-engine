@@ -109,12 +109,13 @@
         return '1';
     }
 
-    // The number field's bounds and arrow step, from the schema and layout row.
+    // The number field's bounds and arrow step, from the layout row and schema.
     function bounds(row, entry) {
         const limits = { min: null, max: null, step: resolveStep(row, entry) };
-        if (!entry) return limits;
-        const min = Number.parseFloat(entry.min);
-        const max = Number.parseFloat(entry.max);
+        const rawMin = row && typeof row.min === 'string' && row.min !== '' ? row.min : (entry ? entry.min : null);
+        const rawMax = row && typeof row.max === 'string' && row.max !== '' ? row.max : (entry ? entry.max : null);
+        const min = Number.parseFloat(rawMin);
+        const max = Number.parseFloat(rawMax);
         if (Number.isFinite(min)) limits.min = min;
         if (Number.isFinite(max)) limits.max = max;
         return limits;
@@ -420,6 +421,7 @@
             button.addEventListener('mousedown', function (event) { event.preventDefault(); });
             button.addEventListener('click', function () { applyStep(index === 0 ? 1 : -1); });
         });
+        attachSentinelSelect(input);
         return {
             node: node,
             id: id,
