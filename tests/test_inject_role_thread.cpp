@@ -266,22 +266,21 @@ protected:
     bool utKeyExisted_ = false;
 };
 
-// The Vulkan target list is written under the test key and never the product key: the claim this file rests on.
+// The Vulkan target list is managed under the test key and never the product key: the claim this file rests on.
 TEST_F(InjectRoleThreadTest, PingIsAnsweredWithPongAndReloadConfigWithAck) {
     CE_SKIP_IF_USER_HIVE_IS_NOT_WRITABLE();
+    ASSERT_STRNE(targets::kRegistryKey, targets::kProductRegistryKey);
+    // Seed a stale value under the test key so startup with an empty whitelist proves the role acts on the test key
+    // (clearing the stale value) and never touches the product key.
+    ASSERT_EQ(targets::WritePersistedTargetList(targets::SerializeTargetList({L"stale_target.exe"})), ERROR_SUCCESS);
     ASSERT_TRUE(StartRole());
     ProcessResponse response = ProcessResponse::None;
     ASSERT_TRUE(host().SendCommand(ProcessCommand::Ping, nullptr, &response, kReplyBoundMs));
     EXPECT_EQ(response, ProcessResponse::Pong);
 
-    // Startup published the whitelist cache, which persists the target list under the test key. The whitelist is
-    // empty, so the list names no executable; RegGetValue may hand back the terminator doubled, so the test checks
-    // for content rather than the exact bytes.
-    ASSERT_STRNE(targets::kRegistryKey, targets::kProductRegistryKey);
     const auto persisted = ReadListValue(targets::kRegistryKey);
-    ASSERT_TRUE(persisted.has_value()) << "the role must write the test key\n" << ReadFile(sinkPath_);
-    EXPECT_EQ(persisted.value_or(std::wstring{}).find_first_not_of(L'\0'), std::wstring::npos)
-        << "an empty whitelist persists no executable";
+    EXPECT_FALSE(persisted.has_value()) << "an empty whitelist must clear the test key rather than persisting entries\n"
+                                        << ReadFile(sinkPath_);
     EXPECT_TRUE(ReadListValue(targets::kProductRegistryKey) == productBefore_)
         << "the role must not write the product key";
 
