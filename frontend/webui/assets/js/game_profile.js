@@ -22,9 +22,9 @@
 
     const METHODS = [
         { id: INJECT, label: 'In-game hook', help: 'Records the game\'s own frames, whatever covers its window.' },
-        { id: 'dxgi_dup', label: 'Desktop Duplication',
+        { id: 'dxgi_dup', label: 'Desktop Duplication (DXGI)',
           help: 'Records the whole monitor the game is on, without touching the game.' },
-        { id: 'wgc', label: 'Windows capture',
+        { id: 'wgc', label: 'Windows Graphics Capture (WGC)',
           help: 'Records the game\'s window, without touching the game. Windows may draw a slower mouse pointer ' +
               'while it records.' },
         { id: 'none', label: 'No video', help: 'Records no video of this game.' },

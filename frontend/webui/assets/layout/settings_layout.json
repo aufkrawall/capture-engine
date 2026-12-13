@@ -23,8 +23,8 @@
                   "value_labels": {
                     "auto": "Automatic",
                     "inject": "In-game hook",
-                    "wgc": "Windows capture",
-                    "dxgi_dup": "Desktop Duplication (whole monitor)",
+                    "wgc": "Windows Graphics Capture (WGC)",
+                    "dxgi_dup": "Desktop Duplication (DXGI, whole monitor)",
                     "none": "No video"
                   }
                 },
@@ -48,8 +48,8 @@
                   "label": "Fullscreen applications",
                   "help": "What automatic capture uses for a fullscreen game.",
                   "value_labels": {
-                    "dxgi_dup": "Desktop Duplication",
-                    "wgc_window": "Windows capture"
+                    "dxgi_dup": "Desktop Duplication (DXGI)",
+                    "wgc_window": "Windows Graphics Capture (WGC)"
                   }
                 },
                 {
@@ -63,7 +63,7 @@
             },
             {
               "id": "wgc",
-              "title": "Windows capture",
+              "title": "Windows Graphics Capture (WGC)",
               "rows": [
                 {
                   "key": "WGC.wgc_smoothness_buffer_enabled",
@@ -84,8 +84,8 @@
                   "key": "WGC.wgc_smoothness_buffer_vram_budget_mb",
                   "tier": "expert",
                   "widget": "number",
-                  "label": "Video memory budget",
-                  "help": "The most video memory the buffer may use.",
+                  "label": "VRAM budget",
+                  "help": "The maximum VRAM the smoothness buffer may use.",
                   "unit": "MB"
                 },
                 {
@@ -99,15 +99,15 @@
                   "key": "WGC.wgc_retained_yuv",
                   "tier": "expert",
                   "widget": "toggle",
-                  "label": "Keep frames in encoder format",
-                  "help": "Keeps buffered frames already converted for the encoder: the same picture with less video memory."
+                  "label": "Retained YUV frames",
+                  "help": "Keeps buffered frames already converted to encoder YUV format: the same picture with less VRAM."
                 },
                 {
                   "key": "WGC.wgc_retained_packed_p010",
                   "tier": "expert",
                   "widget": "toggle",
-                  "label": "Pack 10-bit frames",
-                  "help": "Keeps 10-bit frames packed, which uses about a third less video memory for the same picture."
+                  "label": "Packed P010 (10-bit)",
+                  "help": "Keeps 10-bit frames packed as P010, using about a third less VRAM for the same picture."
                 },
                 {
                   "key": "WGC.wgc_allow_lossy_bgra8_pool",
@@ -147,18 +147,18 @@
                     "av1_auto": "AV1, any encoder",
                     "hevc_auto": "HEVC, any encoder",
                     "h264_auto": "H.264, any encoder",
-                    "av1_nvenc": "AV1 with NVIDIA",
-                    "hevc_nvenc": "HEVC with NVIDIA",
-                    "h264_nvenc": "H.264 with NVIDIA",
-                    "av1_amf": "AV1 with AMD",
-                    "hevc_amf": "HEVC with AMD",
-                    "h264_amf": "H.264 with AMD",
-                    "av1_qsv": "AV1 with Intel",
-                    "hevc_qsv": "HEVC with Intel",
-                    "h264_qsv": "H.264 with Intel",
-                    "av1_mf": "AV1 with Windows",
-                    "hevc_mf": "HEVC with Windows",
-                    "h264_mf": "H.264 with Windows"
+                    "av1_nvenc": "AV1 (NVENC)",
+                    "hevc_nvenc": "HEVC (NVENC)",
+                    "h264_nvenc": "H.264 (NVENC)",
+                    "av1_amf": "AV1 (AMF)",
+                    "hevc_amf": "HEVC (AMF)",
+                    "h264_amf": "H.264 (AMF)",
+                    "av1_qsv": "AV1 (QuickSync)",
+                    "hevc_qsv": "HEVC (QuickSync)",
+                    "h264_qsv": "H.264 (QuickSync)",
+                    "av1_mf": "AV1 (WMF)",
+                    "hevc_mf": "HEVC (WMF)",
+                    "h264_mf": "H.264 (WMF)"
                   }
                 },
                 {
@@ -190,15 +190,15 @@
                   "label": "Rate control",
                   "help": "Variable and constant bitrate aim at a size, constant quality aims at a look. AMD and Intel encoders accept a few more modes than NVIDIA.",
                   "value_labels": {
-                    "VBR": "Variable bitrate",
-                    "CBR": "Constant bitrate",
-                    "CQ": "Constant quality",
-                    "CQP": "Constant quantization",
-                    "QVBR": "Quality-driven variable bitrate",
-                    "HQVBR": "High-quality variable bitrate",
-                    "HQCBR": "High-quality constant bitrate",
-                    "VBR_LATENCY": "Variable bitrate, low latency",
-                    "ICQ": "Intelligent constant quality"
+                    "VBR": "VBR (Variable bitrate)",
+                    "CBR": "CBR (Constant bitrate)",
+                    "CQ": "CQ (Constant quality)",
+                    "CQP": "CQP (Constant QP)",
+                    "QVBR": "QVBR (Quality-driven VBR)",
+                    "HQVBR": "HQVBR (High-quality VBR)",
+                    "HQCBR": "HQCBR (High-quality CBR)",
+                    "VBR_LATENCY": "VBR (Low latency)",
+                    "ICQ": "ICQ (Intelligent constant quality)"
                   }
                 },
                 {
@@ -251,8 +251,8 @@
                   "help": "Match the source keeps SDR as SDR and HDR as HDR. SDR tone-maps HDR footage to SDR; HDR preserves HDR footage as BT.2020/PQ.",
                   "value_labels": {
                     "auto": "Match the source",
-                    "bt709": "SDR",
-                    "bt2020": "HDR"
+                    "bt709": "SDR (BT.709)",
+                    "bt2020": "HDR (BT.2020)"
                   }
                 },
                 {
@@ -311,7 +311,7 @@
             },
             {
               "id": "nvenc",
-              "title": "NVIDIA encoder",
+              "title": "NVIDIA NVENC",
               "rows": [
                 {
                   "key": "NVENC.preset",
@@ -366,7 +366,7 @@
                   "key": "NVENC.qp",
                   "tier": "basic",
                   "widget": "number",
-                  "label": "Quality level",
+                  "label": "Quantization parameter (QP)",
                   "help": "Lower is better quality. H.264 and HEVC use 0 to 51, AV1 up to 63."
                 },
                 {
@@ -414,7 +414,7 @@
             },
             {
               "id": "amf",
-              "title": "AMD encoder",
+              "title": "AMD AMF",
               "rows": [
                 {
                   "key": "AMF.usage",
@@ -448,8 +448,8 @@
                   "key": "AMF.qp",
                   "tier": "basic",
                   "widget": "number",
-                  "label": "Quality level",
-                  "help": "Lower is better quality. Constant quality uses 1 to 51, constant quantization 0 to 51 for H.264 and HEVC and 1 to 255 for AV1."
+                  "label": "Quantization parameter (QP)",
+                  "help": "Lower is better quality. CQ uses 1 to 51, CQP uses 0 to 51 for H.264/HEVC and 1 to 255 for AV1."
                 },
                 {
                   "key": "AMF.lookahead",
@@ -483,7 +483,7 @@
                   "key": "AMF.async_depth",
                   "tier": "expert",
                   "widget": "text",
-                  "label": "Frames in flight",
+                  "label": "Async depth (frames in flight)",
                   "help": "Automatic keeps 16 frames and about 100 milliseconds above 160 fps; 1 to 42 sets it directly."
                 },
                 {
@@ -528,8 +528,8 @@
                   "key": "AMF.enforce_hrd",
                   "tier": "expert",
                   "widget": "toggle",
-                  "label": "Enforce the bitrate buffer",
-                  "help": "Keeps the stream inside the declared buffer model. It is ignored with constant quantization."
+                  "label": "Enforce HRD",
+                  "help": "Keeps the stream inside the declared HRD bitrate buffer model. Ignored with CQP."
                 },
                 {
                   "key": "AMF.filler_data",
@@ -542,7 +542,7 @@
             },
             {
               "id": "qsv",
-              "title": "Intel encoder",
+              "title": "Intel QuickSync",
               "rows": [
                 {
                   "key": "QuickSync.preset",
@@ -564,14 +564,14 @@
                   "key": "QuickSync.qp",
                   "tier": "basic",
                   "widget": "number",
-                  "label": "Quality level",
-                  "help": "Lower is better quality. Constant quality uses 1 to 51, constant quantization 0 to 51 and up to 255 for AV1."
+                  "label": "Quantization parameter (QP)",
+                  "help": "Lower is better quality. CQ uses 1 to 51, CQP uses 0 to 51 and up to 255 for AV1."
                 },
                 {
                   "key": "QuickSync.async_depth",
                   "tier": "expert",
                   "widget": "text",
-                  "label": "Frames in flight",
+                  "label": "Async depth (frames in flight)",
                   "help": "Automatic keeps about 100 milliseconds of frames in flight; 1 to 64 sets it directly."
                 },
                 {
@@ -597,7 +597,7 @@
                   "key": "QuickSync.mbbrc",
                   "tier": "expert",
                   "widget": "select",
-                  "label": "Block-level rate control",
+                  "label": "Macroblock rate control (MBBRC)",
                   "help": "Chooses how finely the encoder distributes bits.",
                   "value_labels": {
                     "auto": "Automatic",
@@ -609,7 +609,7 @@
                   "key": "QuickSync.extbrc",
                   "tier": "expert",
                   "widget": "select",
-                  "label": "Extended rate control",
+                  "label": "Extended rate control (ExtBRC)",
                   "help": "Uses the encoder's extended rate-control model.",
                   "value_labels": {
                     "auto": "Automatic",
@@ -675,23 +675,23 @@
             },
             {
               "id": "mf",
-              "title": "Windows encoder",
+              "title": "Windows Media Foundation (WMF)",
               "rows": [
                 {
                   "key": "MediaFoundation.rate_control",
                   "tier": "basic",
                   "widget": "select",
                   "label": "Rate control",
-                  "help": "Which rate control the Windows encoder uses.",
+                  "help": "Which rate control the WMF encoder uses.",
                   "value_labels": {
                     "default": "Automatic",
-                    "cbr": "Constant bitrate",
-                    "pc_vbr": "Peak-constrained variable",
-                    "u_vbr": "Unconstrained variable",
+                    "cbr": "CBR (Constant bitrate)",
+                    "pc_vbr": "PC-VBR (Peak-constrained VBR)",
+                    "u_vbr": "U-VBR (Unconstrained VBR)",
                     "quality": "Quality",
-                    "ld_vbr": "Low-delay variable",
-                    "g_vbr": "Variable with a quality target",
-                    "gld_vbr": "Low-delay with a quality target"
+                    "ld_vbr": "LD-VBR (Low-delay VBR)",
+                    "g_vbr": "G-VBR (Quality-targeted VBR)",
+                    "gld_vbr": "GLD-VBR (Low-delay quality VBR)"
                   }
                 },
                 {
@@ -719,8 +719,8 @@
                   "key": "MediaFoundation.hw_encoding",
                   "tier": "basic",
                   "widget": "toggle",
-                  "label": "Use the graphics card",
-                  "help": "Requests hardware encoding. Off allows software encoding instead."
+                  "label": "Hardware encoding (GPU)",
+                  "help": "Requests GPU hardware encoding. Off allows CPU software encoding instead."
                 },
                 {
                   "key": "MediaFoundation.quality_vs_speed",
@@ -753,7 +753,7 @@
                   "key": "Output.container",
                   "tier": "basic",
                   "widget": "select",
-                  "label": "File type",
+                  "label": "Container format",
                   "help": "MKV is the only actively tested container, and the safest one: an interrupted recording is repaired up to about a second before the interruption.",
                   "value_labels": {
                     "mkv": "MKV",
@@ -765,7 +765,7 @@
                   "key": "Output.fragmented_mp4",
                   "tier": "expert",
                   "widget": "toggle",
-                  "label": "Repairable MP4 and MOV",
+                  "label": "Fragmented MP4/MOV (crash-safe)",
                   "help": "Writes MP4 and MOV in one-second fragments so an interrupted recording stays playable. A normally stopped file may then end about 20 milliseconds late on the audio side."
                 },
                 {
@@ -892,10 +892,10 @@
                   "key": "ReplayBuffer.storage",
                   "tier": "basic",
                   "widget": "segmented",
-                  "label": "Keep footage in",
-                  "help": "Memory causes no drive wear and drops the oldest footage at the cap. Disk needs almost no memory.",
+                  "label": "Buffer storage",
+                  "help": "RAM causes no drive wear and drops the oldest footage at the cap. Disk uses almost no RAM.",
                   "value_labels": {
-                    "ram": "Memory",
+                    "ram": "RAM",
                     "disk": "Disk"
                   }
                 },
@@ -1591,8 +1591,8 @@
                   "key": "Overlay.show_fps",
                   "tier": "basic",
                   "widget": "toggle",
-                  "label": "Frame rate",
-                  "help": "Shows the game's current frame rate."
+                  "label": "FPS",
+                  "help": "Shows the game's current frame rate (FPS)."
                 },
                 {
                   "key": "Overlay.show_frametime",
@@ -1605,29 +1605,29 @@
                   "key": "Overlay.show_cpu",
                   "tier": "basic",
                   "widget": "toggle",
-                  "label": "Processor load",
-                  "help": "Shows how busy the processor is."
+                  "label": "CPU load",
+                  "help": "Shows how busy the CPU is."
                 },
                 {
                   "key": "Overlay.show_gpu",
                   "tier": "basic",
                   "widget": "toggle",
-                  "label": "Graphics card load",
-                  "help": "Shows how busy the graphics card is."
+                  "label": "GPU load",
+                  "help": "Shows how busy the GPU is."
                 },
                 {
                   "key": "Overlay.show_ram",
                   "tier": "basic",
                   "widget": "toggle",
-                  "label": "Memory",
-                  "help": "Shows how much memory is in use."
+                  "label": "RAM",
+                  "help": "Shows how much system RAM is in use."
                 },
                 {
                   "key": "Overlay.show_vram",
                   "tier": "basic",
                   "widget": "toggle",
-                  "label": "Video memory",
-                  "help": "Shows how much video memory is in use."
+                  "label": "VRAM",
+                  "help": "Shows how much GPU VRAM is in use."
                 },
                 {
                   "key": "Overlay.show_recording",
@@ -1701,7 +1701,7 @@
                   "key": "Overlay.fps_color",
                   "tier": "expert",
                   "widget": "text",
-                  "label": "Frame rate color",
+                  "label": "FPS color",
                   "help": "Six hexadecimal digits; a leading # is optional."
                 },
                 {
@@ -1715,28 +1715,28 @@
                   "key": "Overlay.cpu_color",
                   "tier": "expert",
                   "widget": "text",
-                  "label": "Processor color",
+                  "label": "CPU color",
                   "help": "Six hexadecimal digits for the label, or \"auto\" to use the overlay's default color."
                 },
                 {
                   "key": "Overlay.gpu_color",
                   "tier": "expert",
                   "widget": "text",
-                  "label": "Graphics card color",
+                  "label": "GPU color",
                   "help": "Six hexadecimal digits for the label, or \"auto\" to use the overlay's default color."
                 },
                 {
                   "key": "Overlay.ram_color",
                   "tier": "expert",
                   "widget": "text",
-                  "label": "Memory color",
+                  "label": "RAM color",
                   "help": "Six hexadecimal digits for the label, or \"auto\" to use the overlay's default color."
                 },
                 {
                   "key": "Overlay.vram_color",
                   "tier": "expert",
                   "widget": "text",
-                  "label": "Video memory color",
+                  "label": "VRAM color",
                   "help": "Six hexadecimal digits for the label, or \"auto\" to use the overlay's default color."
                 },
                 {
@@ -1898,19 +1898,19 @@
                   "key": "HardwareSensors.backend",
                   "tier": "basic",
                   "widget": "segmented",
-                  "label": "Read values with",
-                  "help": "Automatic reads NVIDIA graphics values and processor clocks directly and uses the bridge only for what is left.",
+                  "label": "Sensor backend",
+                  "help": "Automatic reads NVIDIA GPU sensors and CPU clocks natively and uses LibreHardwareMonitor (LHM) only for what is left.",
                   "value_labels": {
                     "auto": "Automatic",
-                    "native": "Windows and the driver",
-                    "lhm": "Sensor bridge"
+                    "native": "Native (Windows/driver)",
+                    "lhm": "LibreHardwareMonitor (LHM)"
                   }
                 },
                 {
                   "key": "HardwareSensors.poll_interval_ms",
                   "tier": "basic",
                   "widget": "number",
-                  "label": "Read every",
+                  "label": "Poll interval",
                   "help": "250 to 10000 milliseconds.",
                   "unit": "ms"
                 },
@@ -1918,63 +1918,63 @@
                   "key": "HardwareSensors.cpu_temperature",
                   "tier": "expert",
                   "widget": "text",
-                  "label": "Processor temperature",
+                  "label": "CPU temperature",
                   "help": "Automatic, Off, or an exact sensor identifier."
                 },
                 {
                   "key": "HardwareSensors.gpu_temperature",
                   "tier": "expert",
                   "widget": "text",
-                  "label": "Graphics card temperature",
-                  "help": "Automatic follows the busiest graphics card."
+                  "label": "GPU temperature",
+                  "help": "Automatic follows the busiest GPU."
                 },
                 {
                   "key": "HardwareSensors.cpu_package_power",
                   "tier": "expert",
                   "widget": "text",
-                  "label": "Processor power",
+                  "label": "CPU package power",
                   "help": "Automatic, Off, or an exact sensor identifier."
                 },
                 {
                   "key": "HardwareSensors.gpu_package_power",
                   "tier": "expert",
                   "widget": "text",
-                  "label": "Graphics card power",
+                  "label": "GPU power",
                   "help": "Automatic, Off, or an exact sensor identifier."
                 },
                 {
                   "key": "HardwareSensors.gpu_fan",
                   "tier": "expert",
                   "widget": "text",
-                  "label": "Graphics card fan",
+                  "label": "GPU fan",
                   "help": "Automatic, Off, or an exact sensor identifier."
                 },
                 {
                   "key": "HardwareSensors.cpu_core_clock",
                   "tier": "expert",
                   "widget": "text",
-                  "label": "Processor clock",
-                  "help": "Automatic averages the performance cores of a hybrid processor and also shows the highest core."
+                  "label": "CPU clock",
+                  "help": "Automatic averages the performance cores of a hybrid CPU and also shows the highest core."
                 },
                 {
                   "key": "HardwareSensors.gpu_core_clock",
                   "tier": "expert",
                   "widget": "text",
-                  "label": "Graphics core clock",
+                  "label": "GPU core clock",
                   "help": "Automatic, Off, or an exact sensor identifier."
                 },
                 {
                   "key": "HardwareSensors.gpu_memory_clock",
                   "tier": "expert",
                   "widget": "text",
-                  "label": "Graphics memory clock",
+                  "label": "GPU memory clock",
                   "help": "Automatic, Off, or an exact sensor identifier."
                 },
                 {
                   "key": "HardwareSensors.gpu_voltage",
                   "tier": "expert",
                   "widget": "text",
-                  "label": "Graphics core voltage",
+                  "label": "GPU voltage",
                   "help": "Automatic, Off, or an exact sensor identifier."
                 }
               ]
@@ -2054,12 +2054,12 @@
                   "key": "Graphics.vsync_mode",
                   "tier": "basic",
                   "widget": "select",
-                  "label": "Vertical sync",
+                  "label": "VSync",
                   "help": "Leave as it is keeps the game's own setting. Mailbox never blocks waiting for the display.",
                   "value_labels": {
                     "default": "Leave as it is",
                     "off": "Off",
-                    "fifo": "On",
+                    "fifo": "On (FIFO)",
                     "adaptive": "Adaptive",
                     "mailbox": "Mailbox"
                   }
@@ -2161,8 +2161,8 @@
                   "key": "Graphics.cpu_prerender_limit",
                   "tier": "basic",
                   "widget": "number",
-                  "label": "Frames queued before the graphics card",
-                  "help": "-1 leaves the game alone; 0 to 6 sets it."
+                  "label": "Max pre-rendered frames (CPU queue limit)",
+                  "help": "-1 leaves the game alone; 0 fully serializes frame submission and 1 to 6 sets the queue depth."
                 },
                 {
                   "key": "Graphics.backbuffer_count",
@@ -2232,7 +2232,7 @@
                   "key": "Graphics.display_gamma",
                   "tier": "basic",
                   "widget": "select",
-                  "label": "Display curve",
+                  "label": "Display gamma",
                   "help": "Compensates the game's gamma for the curve your monitor is calibrated to.",
                   "value_labels": {
                     "default": "Leave as it is",
@@ -2245,7 +2245,7 @@
                   "key": "Graphics.gamma_source",
                   "tier": "basic",
                   "widget": "segmented",
-                  "label": "Game curve",
+                  "label": "Game gamma",
                   "help": "The curve the game itself expects. A verified Unreal Engine 5 gamma override supplies the same value automatically.",
                   "value_labels": {
                     "2.2": "Gamma 2.2",
@@ -2405,28 +2405,28 @@
             },
             {
               "id": "dlss-files",
-              "title": "Runtime files",
+              "title": "DLSS and Streamline DLLs",
               "rows": [
                 {
                   "key": "DLSS.dlss_sr_dll_path",
                   "tier": "basic",
                   "widget": "path",
-                  "label": "Super resolution runtime",
-                  "help": "A DLL or folder that replaces the game's own. Empty uses the normal search path. This is not NVIDIA's official override."
+                  "label": "DLSS SR DLL",
+                  "help": "A DLL or folder that replaces the game's own nvngx_dlss.dll. Empty uses the normal search path. This is not NVIDIA's official override."
                 },
                 {
                   "key": "DLSS.dlss_rr_dll_path",
                   "tier": "basic",
                   "widget": "path",
-                  "label": "Ray reconstruction runtime",
-                  "help": "A DLL or folder that replaces the game's own. Empty uses the normal search path."
+                  "label": "DLSS RR DLL",
+                  "help": "A DLL or folder that replaces the game's own nvngx_dlssd.dll. Empty uses the normal search path."
                 },
                 {
                   "key": "DLSS.dlss_fg_dll_path",
                   "tier": "basic",
                   "widget": "path",
-                  "label": "Frame generation runtime",
-                  "help": "A DLL or folder that replaces the game's own. Empty uses the normal search path."
+                  "label": "DLSS FG DLL",
+                  "help": "A DLL or folder that replaces the game's own nvngx_dlssg.dll. Empty uses the normal search path."
                 },
                 {
                   "key": "DLSS.streamline_dll_path",
@@ -2584,13 +2584,13 @@
             },
             {
               "id": "dlss-ngx",
-              "title": "NVIDIA runtime",
+              "title": "NVIDIA NGX",
               "rows": [
                 {
                   "key": "DLSS.dlss_debug_overlay",
                   "tier": "expert",
                   "widget": "segmented",
-                  "label": "DLSS indicator",
+                  "label": "DLSS debug indicator",
                   "help": "Overrides NVIDIA's on-screen DLSS indicator inside this game only, without modifying the Windows registry.",
                   "value_labels": {
                     "default": "Leave as it is",
@@ -2602,8 +2602,8 @@
                   "key": "DLSS.ngx_ota",
                   "tier": "expert",
                   "widget": "segmented",
-                  "label": "Over-the-air updates",
-                  "help": "Refusing over-the-air updates prevents driver-downloaded plugins from replacing your custom runtime files below. Cannot prevent plugins loaded before injection.",
+                  "label": "NGX OTA updates",
+                  "help": "Refusing NGX over-the-air updates prevents driver-downloaded plugins from replacing your custom DLLs above. Cannot prevent plugins loaded before injection.",
                   "value_labels": {
                     "default": "Leave as it is",
                     "off": "Refuse",
@@ -2614,7 +2614,7 @@
                   "key": "DLSS.ngx_log",
                   "tier": "expert",
                   "widget": "select",
-                  "label": "Runtime log",
+                  "label": "NGX diagnostic log",
                   "help": "Routes NVIDIA's NGX diagnostic log into the session log folder next to the other logs.",
                   "value_labels": {
                     "default": "Leave as it is",
@@ -2661,8 +2661,8 @@
                   "key": "UE5.custom_cvar_overrides",
                   "tier": "expert",
                   "widget": "list",
-                  "label": "Custom engine settings",
-                  "help": "Name=value entries separated by commas. They take precedence over everything else on this page. Off applies none."
+                  "label": "Custom UE5 CVar overrides",
+                  "help": "Console variable name=value entries separated by commas. They take precedence over everything else on this page. Off applies none."
                 },
                 {
                   "key": "UE5.disable_post_processing_effects",
@@ -3028,7 +3028,7 @@
                   "key": "Logging.log_level",
                   "tier": "basic",
                   "widget": "select",
-                  "label": "How much to log",
+                  "label": "Log level",
                   "help": "Trace writes the most diagnostic detail and is what bug reports usually need.",
                   "value_labels": {
                     "off": "Nothing",
