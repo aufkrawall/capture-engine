@@ -1,7 +1,7 @@
 # Web UI (loopback page)
 
 Status: complete through Slices 1A–1D, 2 and 3 of the web UI plan (kept outside the repository); the sections below
-describe what exists in the tree. Last verified: 2026-12-11 (the Games page and injection in profiles; the rest 2026-12-09, after the visual redesign) against the sources named here.
+describe what exists in the tree. Last verified: 2026-12-13 (Games profile editing, Find games notice, dot-decimal steppers, sentinel auto-select) against the sources named here.
 
 ## What it is
 
@@ -43,7 +43,7 @@ which is not a user-path action in the sense of invariant 4.
 | `frontend/webui/webui_router.cpp` | `/api/v1/session`, `status`, `target`, `devices`, `prefs`, `commands/*`, the seven settings paths, the index document and asset lookup |
 | `frontend/webui/webui_ini_names.{h,cpp}` | the INI-name rules the settings routes and the Games page share: `NamesEqual`/`NameStartsWith`/`ContainsName` (the loader's trimmed, case-insensitive ordinal comparison, written out because a frontend unit includes no `common/` header), `IsWritableName`/`IsWritableValue`, and the profile name a page makes out of typed text - `ProfileNameFromText` keeps only the bytes a section header can hold, collapses blanks, trims and cuts to `kMaxProfileNameBytes` = 248 without ending half a UTF-8 sequence, and `UniqueProfileName` appends ` 2`, ` 3`, ... to the first number no existing name equals. Pure; `tests/test_webui_ini_names.cpp` pins every rule |
 | `frontend/webui/webui_settings_routes.cpp` | the seven settings routes of `webui_settings_api.h` (schema, snapshot, draft, apply, import preview, paths, `pick_folder`), every address checked against `webui_ini_names`, with `[WebUI.Settings]` logging and socket-free tests |
-| `frontend/webui/webui_games_api.h` | the Games page's wire contract: `GET api/v1/games`, `POST .../rescan`, `POST .../choose`, `POST .../add`, `POST .../capture` and `POST .../remove`, the document each answers and one status per agent answer |
+| `frontend/webui/webui_games_api.h` | the Games page's wire contract: `GET api/v1/games`, `POST .../rescan`, `POST .../choose`, `POST .../add` (with optional `match_path`), `POST .../add_many`, `POST .../capture`, `POST .../edit` and `POST .../remove`, the document each answers and one status per agent answer |
 | `frontend/webui/webui_games_routes.{h,cpp}`, `webui_games_add.cpp`, `webui_games_internal.h` | the Games routes over the facade and the session's `AgentLink` (listing, rescan, program choice, profile add, capture switch and profile removal) |
 | `frontend/webui/webui_media_api.h` | the Library page's wire contract: `GET api/v1/library/media?path=` (one bounded byte range of a native MP4/MOV, always a 206) and `GET api/v1/library/segment?path=&start=&end=&index=&count=` (one fragment the agent's `media_segment` wrote), the `Range` grammar accepted, the six statuses each address answers and the bounds (`kMaxRangeBytes` 8 MiB per range, `kMaxSegmentBytes` 32 MiB per segment, 1..32 segments, ten minutes per slice) |
 | `frontend/webui/webui_media_routes.{h,cpp}` | the two serve paths over the session's `AgentLink`: the `Range` parser and its 416, the `open_for_read` call whose handle the tray duplicates (never a `CreateFileW` on a path a query named), the `Content-Range`/`Accept-Ranges`/`Content-Length` answer, the `media_segment` call and the bounded read of the file it wrote, and one status per agent answer. `[WebUI.Media]` lines: none - a serve path logs nothing, and the agent's own refusals are the record |
@@ -480,9 +480,12 @@ of the file as it was (`tests/test_settings_store.cpp`, `CommitCreatesAMissingPr
   compares with it (`canReset`, `sameValue`) and a reset writes it. A profile's reset still removes the override.
 - **One number for a switch and its value**: a layout row may name a `switch_key` (number rows only); 0 writes the switch
   off, anything else on. The general frame rate limit uses it, and the loader reads `general_fps=0` as no limit.
-- **"Not recording" warning** (`js/record_warning.js`): its switches stand below My games, because every listed game that
-  captures video is a warning target (`ResolveDesktopOverlayProfiles`). The corner window's switch moves
-  `DesktopOverlay.mode` between 1/0 and 2/3; mode 3 is "messages only".
+- **"Not recording" warning**: removed the duplicate switches (`js/record_warning.js`) from My games on 2026-12-13 so
+  the Overlay / Desktop indicator settings page stays the single source of truth.
+- **Settings inputs (2026-12-13)**: numeric rows (`rows.js`, `rows_collections.js`) use dot-decimal text fields with
+  custom stepper buttons (normalizing typed/pasted `,` to `.`) and optional per-row positive decimal `step` metadata in
+  `settings_layout.json` (`0.1` on sharpening contrast/amount, overlay opacity/outline thickness, camera border width);
+  clicking text fields holding `default`, `auto` or `off` highlights the word for immediate replacement.
 - **Search** lights the row it led to (`dom.pointOut`). **Automatic encoder** names its codec where every graphics card
   would pick the same one (`encoderRows.automaticCodec`); `ce_enumerate_encoders` reads what the drivers' hardware
   transforms register, not only which vendor is present.
@@ -513,11 +516,14 @@ of the file as it was (`tests/test_settings_store.cpp`, `CommitCreatesAMissingPr
 preference (`gamesView`, `gamesSort`, `findSort` in `webui_prefs.h`; the page asks with `ce.shell.pref`):
 
 - **My games** (`js/games.js`) - one line per profile: name, selectors, how many settings it overrides, the injection
-  switch, the capture method, and Launch / Settings / Remove. A press on the switch or the method is saved at once
-  (`POST games/capture`, which always writes both `video_capture` and `dll_injection`). Lines are kept and updated in
-  place, and the order is only made again when a game comes or goes, so a line never jumps from under the pointer.
-- **Find games** (`js/games_sources.js`) - Installed (the agent's cached scan; the first one is started by opening the
-  list, "Scan again" walks again), Recently detected (`games/recent`, known by name only) and Running now
+  switch, the capture method, and Launch / Edit / Settings / Remove. A press on the switch or the method is saved at once
+  (`POST games/capture`, which always writes both `video_capture` and `dll_injection`); **Edit** (`POST games/edit`)
+  updates profile name, `.exe`/partial/absolute path selector, and start command (renaming atomically via
+  `RuntimeFacade::ReplaceProfile` while preserving stored overrides). Lines are kept and updated in place, and the order
+  is only made again when a game comes or goes, so a line never jumps from under the pointer.
+- **Find games** (`js/games_sources.js`) - carries a note clarifying that detected games are not added automatically
+  until added to My games; offers Installed (the agent's cached scan; the first one is started by opening the list, "Scan
+  again" walks again), Recently detected (`games/recent`, known by name only) and Running now
   (`games/running`, read on open and on Refresh, never because something else changed). Rows not set up yet carry a
   box; each list keeps its own ticks (at most `kMaxAddGames` = 64, what one 64 KiB body holds), and the bar above the
   list ticks every row the filter shows and opens `ce.gameAdd.openMany` with them in the list's order.
