@@ -20,6 +20,7 @@
 #include "common/platform/process_identity.h"
 #include "common/ipc/shared_defs.h"
 #include "common/ipc/selector_policy_mapping.h"
+#include "common/ipc/session_ipc_security.h"
 #include "common/graphics/vulkan_layer_target_list.h"
 #include "inject_config.h"
 #include "common/config/live_stream_config.h"
@@ -477,7 +478,8 @@ bool PopulateWhitelistCache(DiscoveryInfo* discovery, const AppConfig& config) {
             ++denyCount;
     }
 
-    if (!SelectorPublisher().Publish(GetCurrentProcessId(), persistedNames, discovery->selectorPolicyGeneration)) {
+    if (!SelectorPublisher().Publish(GetCurrentProcessId(), persistedNames, discovery->selectorPolicyGeneration,
+                                     ce::session_ipc_security::SharedSecurityAttributes())) {
         LogError("[Inject] Could not publish the complete process selector policy (error=%lu); retaining prior policy",
                  GetLastError());
         return false;

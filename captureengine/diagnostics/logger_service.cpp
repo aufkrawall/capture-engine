@@ -10,6 +10,7 @@
 #include "captureengine/elevation/service_lifetime_wait.h"
 #include "captureengine/roles/role_entries.h"
 #include "common/ipc/role_context.h"
+#include "common/ipc/session_ipc_security.h"
 #include "common/ipc/shared_defs.h"
 #include "common/logging/log_meter.h"
 #include "common/logging/log_record.h"
@@ -41,7 +42,8 @@ int RunLoggerWithRings(ce::role::RoleContext& context, const AppConfig& config, 
         return 1;
     }
     LogInfo("[Logger] Dedicated logging service started");
-    const HANDLE recordsReady = ce::logging::LogRingReadyEvent();
+    const HANDLE recordsReady =
+        ce::logging::LogRingReadyEvent(ce::session_ipc_security::SharedSecurityAttributes());
     if (recordsReady) {
         LogInfo("[Logger] Event-driven ring drain enabled; polling remains a discovery/failure fallback");
     } else {

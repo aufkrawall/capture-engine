@@ -56,7 +56,8 @@ inline bool ValidateList(std::string_view list) {
 // retries only after observing that the generation actually changed.
 class Publisher {
 public:
-    bool Publish(uint32_t ownerPid, const std::vector<std::string>& entries, std::atomic<uint32_t>& generation) {
+    bool Publish(uint32_t ownerPid, const std::vector<std::string>& entries, std::atomic<uint32_t>& generation,
+                 SECURITY_ATTRIBUTES* security = nullptr) {
         if (!ownerPid)
             return false;
         std::string payload;
@@ -78,7 +79,7 @@ public:
             if (++candidate == 0)
                 ++candidate;
             const std::wstring name = MappingName(ownerPid, candidate);
-            HANDLE handle = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE,
+            HANDLE handle = CreateFileMappingW(INVALID_HANDLE_VALUE, security, PAGE_READWRITE,
                                                static_cast<DWORD>(bytes >> 32), static_cast<DWORD>(bytes), name.c_str());
             const DWORD error = GetLastError();
             if (!handle)

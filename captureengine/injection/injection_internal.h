@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "common/crash/crash_dump_policy.h"
+#include "common/ipc/session_ipc_security.h"
 
 #include "common/crash/crash_handler.h"
 
@@ -179,11 +180,12 @@ inline void CreateTargetReactivationEvents(DWORD pid, bool signalInject, bool si
     if (vulkanEvent)
         *vulkanEvent = nullptr;
 
+    SECURITY_ATTRIBUTES* security = ce::session_ipc_security::SharedSecurityAttributes();
     wchar_t eventName[64] = {};
     GenerateInjectReactivateEventName(eventName, _countof(eventName), pid);
-    HANDLE localInjectEvent = CreateEventW(nullptr, TRUE, FALSE, eventName);
+    HANDLE localInjectEvent = CreateEventW(security, TRUE, FALSE, eventName);
     GenerateVulkanReactivateEventName(eventName, _countof(eventName), pid);
-    HANDLE localVulkanEvent = CreateEventW(nullptr, TRUE, FALSE, eventName);
+    HANDLE localVulkanEvent = CreateEventW(security, TRUE, FALSE, eventName);
     if (localInjectEvent && signalInject)
         SetEvent(localInjectEvent);
     if (localVulkanEvent && signalVulkan)

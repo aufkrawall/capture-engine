@@ -14,6 +14,7 @@
 #include "common/platform/runtime_process_identity.h"
 #include "common/ipc/process_ipc.h"
 #include "common/ipc/role_context.h"
+#include "common/ipc/session_ipc_security.h"
 #include "common/ipc/shared_defs.h"
 #include "captureengine/app/host_metrics.h"
 #include "inject_config.h"
@@ -111,12 +112,17 @@ int RunInjectRole(RoleContext& context, const AppConfig& config) {
     // Package-relative paths are published as active-code-page text: the hook reads them as ANSI.
     const std::string packageDir = ce::ansi_path::CompatiblePath(context.packageDir);
 
+    // When running elevated, let medium-integrity games of the same user wait on host exit
+    // (SYNCHRONIZE only) and open the session shared-memory mappings created below.
+    ce::session_ipc_security::GrantCurrentProcessSynchronizeForSessionPeers();
+    SECURITY_ATTRIBUTES* sessionIpcSecurity = ce::session_ipc_security::SharedSecurityAttributes();
+
     // Create shared memory with unique name based on our PID
     wchar_t sharedMemName[64];
     GenerateSharedMemName(sharedMemName, 64, GetCurrentProcessId());
 
-    HANDLE hMapFile =
-        CreateFileMappingW(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, sizeof(SharedMemoryLayout), sharedMemName);
+    HANDLE hMapFile = CreateFileMappingW(INVALID_HANDLE_VALUE, sessionIpcSecurity, PAGE_READWRITE, 0,
+                                         sizeof(SharedMemoryLayout), sharedMemName);
     const DWORD sharedMemoryCreateError = GetLastError();
 
     if (hMapFile == NULL) {
@@ -146,8 +152,8 @@ int RunInjectRole(RoleContext& context, const AppConfig& config) {
     new (pSharedMem) SharedMemoryLayout();
 
     // Discovery shared memory
-    HANDLE hDiscoveryFile =
-        CreateFileMappingW(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, sizeof(DiscoveryInfo), SHARED_MEM_DISCOVERY);
+    HANDLE hDiscoveryFile = CreateFileMappingW(INVALID_HANDLE_VALUE, sessionIpcSecurity, PAGE_READWRITE, 0,
+                                               sizeof(DiscoveryInfo), SHARED_MEM_DISCOVERY);
     const DWORD discoveryCreateError = GetLastError();
     DiscoveryInfo* pDiscovery = nullptr;
     if (!hDiscoveryFile) {
@@ -247,7 +253,8 @@ int RunInjectRole(RoleContext& context, const AppConfig& config) {
     // Host always creates mapping large enough for 4K
     size_t maxMappingSize = ShmemBuffer::CalculateSize(3840, 2160);
 
-    HANDLE hMapShmem = CreateFileMappingW(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, maxMappingSize, shmemName);
+    HANDLE hMapShmem =
+        CreateFileMappingW(INVALID_HANDLE_VALUE, sessionIpcSecurity, PAGE_READWRITE, 0, maxMappingSize, shmemName);
 
     ShmemBuffer* pShmem = nullptr;
     if (hMapShmem) {

@@ -1,6 +1,7 @@
 #include "inject_lifecycle.h"
 
 #include "common/logging/logging.h"
+#include "common/ipc/session_ipc_security.h"
 #include "common/ipc/shared_defs.h"
 
 InjectLifecycleControl::~InjectLifecycleControl() {
@@ -11,7 +12,8 @@ InjectLifecycleControl::~InjectLifecycleControl() {
 bool InjectLifecycleControl::Initialize() {
     wchar_t eventName[64] = {};
     GenerateInjectHostStoppingEventName(eventName, _countof(eventName));
-    hostStoppingEvent_ = CreateEventW(nullptr, TRUE, FALSE, eventName);
+    hostStoppingEvent_ =
+        CreateEventW(ce::session_ipc_security::SharedSecurityAttributes(), TRUE, FALSE, eventName);
     if (hostStoppingEvent_)
         ResetEvent(hostStoppingEvent_);
     else

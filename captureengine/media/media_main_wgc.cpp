@@ -1,5 +1,7 @@
 #include "media_main_internal.h"
 
+#include "common/ipc/session_ipc_security.h"
+
 ce::cursor::CaptureState CaptureCursorSnapshot(int64_t associationQpc, int32_t captureLeft, int32_t captureTop,
                                                       uint32_t captureWidth, uint32_t captureHeight,
                                                       bool sourceEmbedded) {
@@ -488,7 +490,8 @@ bool EnsureInjectCaptureEvents() {
     if (!MediaState().injectFrameReadyEvent && MediaState().pSharedMem && MediaState().pSharedMem->GetHostPID() != 0) {
         wchar_t eventName[64]{};
         GenerateInjectFrameReadyEventName(eventName, _countof(eventName), MediaState().pSharedMem->GetHostPID());
-        MediaState().injectFrameReadyEvent = CreateEventW(nullptr, FALSE, FALSE, eventName);
+        MediaState().injectFrameReadyEvent =
+            CreateEventW(ce::session_ipc_security::SharedSecurityAttributes(), FALSE, FALSE, eventName);
         if (!MediaState().injectFrameReadyEvent) {
             LogWarn("[Inject Thread] Failed to create frame-ready event '%ls' (err=%lu)", eventName, GetLastError());
         } else {

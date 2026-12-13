@@ -8,6 +8,7 @@
 #include "common/capture/reserved_capture_output.h"
 #include "common/platform/ansi_path.h"
 #include "common/platform/secure_dll_loading.h"
+#include "common/ipc/session_ipc_security.h"
 #include "common/ipc/shared_defs.h"
 #include "screenshot_encoding.h"
 #include "wgc_capture.h"
@@ -349,7 +350,8 @@ bool TryHookScreenshot(const std::filesystem::path& outputDirectory, RawScreensh
         char eventName[128]{};
         snprintf(eventName, sizeof(eventName), "Local\\CE_Screenshot_%08X_%016llX", processId,
                  static_cast<unsigned long long>(requestId));
-        HandleGuard completionEvent(CreateEventA(nullptr, FALSE, FALSE, eventName));
+        HandleGuard completionEvent(
+            CreateEventA(ce::session_ipc_security::SharedSecurityAttributes(), FALSE, FALSE, eventName));
         if (!completionEvent.Get() || GetLastError() == ERROR_ALREADY_EXISTS)
             continue;
 
