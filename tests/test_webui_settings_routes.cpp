@@ -565,8 +565,10 @@ TEST(WebUiSettingsRoutes, PickFolderAsksTheAgentAndHandlesSelectionCancelAndAbse
         ce::frontend::agent::AgentStatus status = ce::frontend::agent::AgentStatus::Ok;
         std::string reply_string;
         std::string last_start;
+        int64_t last_flags = -1;
         ce::frontend::agent::AgentFrame Call(const ce::frontend::agent::AgentFrame& req) override {
             last_start = req.strings.empty() ? std::string() : req.strings.front();
+            last_flags = req.fields.empty() ? -1 : req.fields.front();
             ce::frontend::agent::AgentFrame out;
             out.request_id = req.request_id;
             out.op = req.op;
@@ -592,6 +594,7 @@ TEST(WebUiSettingsRoutes, PickFolderAsksTheAgentAndHandlesSelectionCancelAndAbse
     const HttpResponse picked = fixture.Exchange(Request("POST", Route("pick_folder"), "{\"start\":\"D:\\\\Custom\"}"));
     EXPECT_EQ(picked.status, 200);
     EXPECT_EQ(agent.last_start, "D:\\Custom");
+    EXPECT_EQ(agent.last_flags, 0);
     const JsonValue picked_doc = ParseBody(picked);
     bool cancelled = true;
     ASSERT_TRUE(picked_doc.GetBool("cancelled", cancelled));
@@ -603,10 +606,27 @@ TEST(WebUiSettingsRoutes, PickFolderAsksTheAgentAndHandlesSelectionCancelAndAbse
     const HttpResponse cancel_resp = fixture.Exchange(Request("POST", Route("pick_folder"), "{}"));
     EXPECT_EQ(cancel_resp.status, 200);
     EXPECT_EQ(agent.last_start, "D:\\Captures");
+    EXPECT_EQ(agent.last_flags, 0);
     const JsonValue cancel_doc = ParseBody(cancel_resp);
     ASSERT_TRUE(cancel_doc.GetBool("cancelled", cancelled));
     EXPECT_TRUE(cancelled);
     EXPECT_EQ(TextOf(cancel_doc, "path"), "");
+
+    // DLL picker forwards kPickDll and does not fall back to the recordings folder when start is empty.
+    agent.reply_string = "C:\\Tools\\ReShade64.dll";
+    const HttpResponse dll_resp = fixture.Exchange(Request("POST", Route("pick_folder"), "{\"kind\":\"dll\"}"));
+    EXPECT_EQ(dll_resp.status, 200);
+    EXPECT_EQ(agent.last_flags, ce::frontend::agent::kPickDll);
+    EXPECT_EQ(agent.last_start, "");
+    const JsonValue dll_doc = ParseBody(dll_resp);
+    ASSERT_TRUE(dll_doc.GetBool("cancelled", cancelled));
+    EXPECT_FALSE(cancelled);
+    EXPECT_EQ(TextOf(dll_doc, "path"), "C:\\Tools\\ReShade64.dll");
+
+    // Unknown picker kind is refused before calling the agent.
+    const HttpResponse bad_kind = fixture.Exchange(Request("POST", Route("pick_folder"), "{\"kind\":\"exe\"}"));
+    EXPECT_EQ(bad_kind.status, 400);
+    EXPECT_EQ(TextOf(ParseBody(bad_kind), "error"), "invalid_body");
 }
 
 }  // namespace

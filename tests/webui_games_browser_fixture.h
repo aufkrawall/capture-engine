@@ -161,8 +161,11 @@ void ScriptGamesAgent(Agent& agent) {
                            "Puzzle Game"});
     });
     agent.Answer(AgentOp::PickFolder, [reply_with](const AgentFrame& request) {
-        const bool program = !request.fields.empty() && request.fields[0] == frontend::agent::kPickProgram;
-        return reply_with({}, {program ? "C:\\Games\\Chosen Game\\start.exe" : "C:\\Games\\Scripted Game"});
+        const int64_t flags = request.fields.empty() ? 0 : request.fields[0];
+        const char* answer = flags == frontend::agent::kPickProgram ? "C:\\Games\\Chosen Game\\start.exe"
+                             : flags == frontend::agent::kPickDll   ? "C:\\Tools\\ReShade64.dll"
+                                                                    : "C:\\Games\\Scripted Game";
+        return reply_with({}, {answer});
     });
     agent.Answer(AgentOp::FindGameExecutable, [reply_with](const AgentFrame&) {
         return reply_with({1}, {"C:\\Games\\Chosen Game\\bin\\chosen.exe", "chosen.exe"});

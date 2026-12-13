@@ -15,6 +15,7 @@ namespace {
 // the folder dialog where the last folder was chosen.
 constexpr GUID kFolderDialogId = {0x5e1c1c0b, 0x2c0f, 0x4d5d, {0x9c, 0x5b, 0x70, 0x0e, 0x6d, 0x4a, 0x1f, 0x01}};
 constexpr GUID kProgramDialogId = {0x5e1c1c0b, 0x2c0f, 0x4d5d, {0x9c, 0x5b, 0x70, 0x0e, 0x6d, 0x4a, 0x1f, 0x02}};
+constexpr GUID kDllDialogId = {0x5e1c1c0b, 0x2c0f, 0x4d5d, {0x9c, 0x5b, 0x70, 0x0e, 0x6d, 0x4a, 0x1f, 0x03}};
 
 template <typename T>
 class ComRef {
@@ -130,7 +131,7 @@ private:
 
 bool ShowPickDialog(PickTarget target, const std::wstring& start, std::wstring& chosen, std::string& why,
                     const PickDialogShown& shown) {
-    const bool program = target == PickTarget::Program;
+    const bool file_pick = target != PickTarget::Folder;
     chosen.clear();
     ComRef<IFileOpenDialog> dialog;
     HRESULT result = CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(dialog.Put()));
@@ -145,24 +146,33 @@ bool ShowPickDialog(PickTarget target, const std::wstring& start, std::wstring& 
     }
     // FOS_FORCEFILESYSTEM keeps a virtual folder out, because the answer has to be a path this build can open later.
     result = dialog->SetOptions(flags | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST |
-                                (program ? FOS_FILEMUSTEXIST : FOS_PICKFOLDERS));
+                                (file_pick ? FOS_FILEMUSTEXIST : FOS_PICKFOLDERS));
     if (FAILED(result)) {
         why = "The file dialog refused its settings (" + HexResult(result) + ").";
         return false;
     }
-    dialog->SetClientGuid(program ? kProgramDialogId : kFolderDialogId);
-    if (program) {
+    const GUID& guid = target == PickTarget::Program ? kProgramDialogId
+                       : target == PickTarget::Dll   ? kDllDialogId
+                                                     : kFolderDialogId;
+    dialog->SetClientGuid(guid);
+    if (target == PickTarget::Program) {
         const COMDLG_FILTERSPEC programs[] = {{L"Programs", L"*.exe"}};
         dialog->SetFileTypes(1, programs);
         dialog->SetTitle(L"Choose the game's program");
+    } else if (target == PickTarget::Dll) {
+        const COMDLG_FILTERSPEC dlls[] = {{L"DLL files", L"*.dll"}, {L"All files", L"*.*"}};
+        dialog->SetFileTypes(2, dlls);
+        dialog->SetTitle(L"Choose a DLL file");
     }
     if (!start.empty()) {
         ComRef<IShellItem> folder;
         if (SUCCEEDED(SHCreateItemFromParsingName(start.c_str(), nullptr, IID_PPV_ARGS(folder.Put()))))
             dialog->SetFolder(folder.get());
     }
-    const DialogOwner owner(program ? L"Choose the game's program - Capture Engine"
-                                    : L"Choose a folder - Capture Engine");
+    const wchar_t* owner_title = target == PickTarget::Program ? L"Choose the game's program - Capture Engine"
+                                 : target == PickTarget::Dll   ? L"Choose a DLL file - Capture Engine"
+                                                               : L"Choose a folder - Capture Engine";
+    const DialogOwner owner(owner_title);
     ShownEvents events(owner.get(), shown);
     DWORD cookie = 0;
     const bool advised = SUCCEEDED(dialog->Advise(&events, &cookie));

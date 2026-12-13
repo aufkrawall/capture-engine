@@ -24,6 +24,7 @@ using PickDialogShown = std::function<void(IFileDialog& dialog, HWND window)>;
 enum class PickTarget {
     Folder,
     Program,  // an existing *.exe file
+    Dll,      // an existing *.dll file
 };
 
 // Shows the dialog and waits for the person. `start` may be empty, and a start folder that cannot be opened only means

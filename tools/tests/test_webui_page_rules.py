@@ -119,7 +119,8 @@ answer({
         rows.validate('number', '   ', { type: 'float_text', min: '0', max: '1' }),
         rows.validate('number', '1.2', { type: 'float_text', min: '0', max: '1' })
     ],
-    sentinels: ['default', ' DEFAULT ', 'auto', 'Off', '0.5', 'custom', ''].map(rows.isSentinelValue)
+    sentinels: ['default', ' DEFAULT ', 'auto', 'Off', '0.5', 'custom', ''].map(rows.isSentinelValue),
+    colors: ['ff00aa', '#12AB34', ' 00ff00 ', 'auto', '123', 'zzzzzz', ''].map(rows.hexColor)
 });
 """
 
@@ -205,6 +206,7 @@ class PageRulesTest(unittest.TestCase):
         self.assertEqual(seen["stepped"], ["0.3", "0.35", "1", "0", "0.1", "0", "-1", "0.06", "0.01", "-0.1"])
         self.assertEqual(seen["validated"], ["", "Enter a number.", "Enter at most 1."])
         self.assertEqual(seen["sentinels"], [True, True, True, True, False, False, False])
+        self.assertEqual(seen["colors"], ["#ff00aa", "#12AB34", "#00ff00", "", "", "", ""])
 
     def test_a_run_shows_what_its_report_holds(self) -> None:
         seen = self.run_rules(REPORT)

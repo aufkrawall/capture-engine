@@ -550,10 +550,23 @@
     font-variant-numeric: tabular-nums;
 }
 
-.path__clear {
-    height: 32px;
+.color-field {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+}
+
+.color-field__swatch {
     flex: none;
-    font-size: var(--text-meta);
+    width: 22px;
+    height: 22px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+    background: repeating-conic-gradient(var(--elevated-strong) 0% 25%, var(--elevated) 0% 50%) 50% / 10px 10px;
+}
+
+.color-field__swatch--set {
+    background: var(--swatch, transparent);
 }
 
 .path__value {
@@ -579,7 +592,8 @@
     gap: var(--space-2);
 }
 
-.hotkey__record {
+.hotkey__record,
+.hotkey__clear {
     flex: none;
     font-size: var(--text-meta);
 }

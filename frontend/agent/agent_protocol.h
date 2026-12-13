@@ -115,8 +115,9 @@ constexpr size_t kMaxStrings = 16;
 constexpr size_t kFieldBytes = 8;  // one field on the wire: a signed 64-bit value
 // 32767 UTF-16 code units - the longest Windows path - is at most 3 UTF-8 bytes each once it is UTF-8.
 constexpr uint32_t kMaxPathBytes = 3u * 32767u;
-// PickFolder's one flag: the person chooses a program file (*.exe) instead of a folder.
+// PickFolder flags: 0 = folder, 1 = program (*.exe), 2 = dynamic-link library (*.dll).
 constexpr int64_t kPickProgram = 1;
+constexpr int64_t kPickDll = 2;
 constexpr uint32_t kMaxNameBytes = 1024;
 constexpr uint32_t kMaxNonceHexBytes = 64;
 constexpr uint32_t kMaxSentenceBytes = 1024;

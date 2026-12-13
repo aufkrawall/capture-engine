@@ -296,3 +296,60 @@ class SettingsPageSteps:
         finally:
             self.page.evaluate("ce.store.resetAll()")
             self.page.evaluate("location.hash = '#home'")
+
+    def test_8o_path_pickers_color_swatches_and_optional_hotkey_clear(self) -> None:
+        try:
+            # Path rows rely on the single row Reset icon instead of a redundant Clear/Default button beside Browse.
+            self.page.evaluate("location.hash = '#recording'")
+            self.page.wait_for("Boolean(document.querySelector('[data-key=\"Output.output_dir\"] .path__browse'))",
+                               "the recordings folder row")
+            self.assertEqual(self.page.evaluate("document.querySelectorAll('.path__clear').length"), 0,
+                             "no redundant path Clear/Default button beside Browse")
+
+            # Optional hotkeys expose Clear to unbind them; Hotkeys.start_stop never does.
+            self.page.evaluate("location.hash = '#settings'")
+            self.page.wait_for("Boolean(document.querySelector('.tabs__tab'))", "the Settings tabs")
+            self._tab("Hotkeys and startup")
+            self.page.wait_for("Boolean(document.querySelector('[data-key=\"Hotkeys.save_replay\"] .hotkey__clear'))",
+                               "the Clear button on an optional hotkey")
+            self.assertFalse(
+                self.page.evaluate("Boolean(document.querySelector('[data-key=\"Hotkeys.start_stop\"] .hotkey__clear'))"),
+                "start/stop cannot be unbound")
+            self.page.evaluate("document.querySelector('[data-key=\"Hotkeys.save_replay\"] .hotkey__clear').click()")
+            self.page.wait_for("ce.store.value('Hotkeys.save_replay') === ''", "clicking Clear unbinds the hotkey")
+            self.assertTrue(
+                self.page.evaluate("document.querySelector('[data-key=\"Hotkeys.save_replay\"] .hotkey__clear').hidden"),
+                "Clear hides once the hotkey is already empty")
+            self.page.evaluate("ce.store.resetAll()")
+
+            # DLL path rows open the DLL file picker (kPickDll) rather than a folder picker.
+            self.page.evaluate("location.hash = '#enhancements'")
+            self.page.wait_for("Boolean(document.querySelector('.tabs__tab'))", "the Enhancements tabs")
+            self._tab("Third-party tools")
+            self.page.wait_for(
+                "Boolean(document.querySelector('[data-key=\"ThirdParty.reshade_dll_path\"] .path__browse'))",
+                "the ReShade DLL path row")
+            self.page.evaluate(
+                "document.querySelector('[data-key=\"ThirdParty.reshade_dll_path\"] .path__browse').click()")
+            self.page.wait_for("ce.store.value('ThirdParty.reshade_dll_path') === 'C:\\\\Tools\\\\ReShade64.dll'",
+                               "Browse on a DLL row picks a .dll file via kPickDll")
+            self.page.evaluate("ce.store.resetAll()")
+
+            # Hex color inputs render a live swatch that updates as the value changes.
+            self.page.evaluate("location.hash = '#overlay'")
+            self.page.wait_for("Boolean(document.querySelector('[data-key=\"Overlay.text_color\"] .color-field__swatch'))",
+                               "the text color swatch")
+            color_input = "[data-key='Overlay.text_color'] .color-field input"
+            swatch = "[data-key='Overlay.text_color'] .color-field__swatch"
+            self.page.evaluate(f"(i => {{ i.value = 'ff5500'; i.dispatchEvent(new Event('input')); }})"
+                               f"(document.querySelector({json.dumps(color_input)}))")
+            self.assertEqual(
+                self.page.evaluate(f"document.querySelector({json.dumps(swatch)}).style.getPropertyValue('--swatch')"),
+                "#ff5500")
+            self.assertTrue(
+                self.page.evaluate(
+                    f"document.querySelector({json.dumps(swatch)}).classList.contains('color-field__swatch--set')"))
+            self.assertEqual(self.page.evaluate("window.__ceErrors"), [], "no script error during polish checks")
+        finally:
+            self.page.evaluate("ce.store.resetAll()")
+            self.page.evaluate("location.hash = '#home'")

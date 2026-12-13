@@ -539,9 +539,11 @@ AgentFrame AgentFileOps::OpenExternal(const AgentFrame& request) {
 AgentFrame AgentFileOps::PickFolder(const AgentFrame& request) {
     if (!HasArguments(request, 1, 1))
         return Refuse(request, "shape", "The request did not carry the start folder this operation needs.");
-    if (request.fields[0] != 0 && request.fields[0] != kPickProgram)
-        return Refuse(request, "flags", "This build chooses a folder (0) or a program (1).");
-    const PickTarget target = request.fields[0] == kPickProgram ? PickTarget::Program : PickTarget::Folder;
+    if (request.fields[0] != 0 && request.fields[0] != kPickProgram && request.fields[0] != kPickDll)
+        return Refuse(request, "flags", "This build chooses a folder (0), a program (1), or a DLL (2).");
+    const PickTarget target = request.fields[0] == kPickProgram ? PickTarget::Program
+                              : request.fields[0] == kPickDll   ? PickTarget::Dll
+                                                                : PickTarget::Folder;
     std::wstring start;
     if (!request.strings[0].empty()) {
         // Only where the dialog opens, so it is a wish and not a condition: the text of a Browse row may name a folder
@@ -567,7 +569,7 @@ AgentFrame AgentFileOps::PickFolder(const AgentFrame& request) {
     // What the person chose is not root-confined - the roots come from the settings and this op exists to change them -
     // but it is canonicalized, so the page is handed the folder and never a link that could be repointed later.
     AgentPathAnswer picked =
-        target == PickTarget::Program ? ResolvePickedProgram(chosen) : ResolvePickedFolder(chosen);
+        target != PickTarget::Folder ? ResolvePickedProgram(chosen) : ResolvePickedFolder(chosen);
     if (!picked.ok())
         return Refuse(request, picked);
     std::string canonical;

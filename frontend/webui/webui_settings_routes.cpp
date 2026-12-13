@@ -676,6 +676,7 @@ void WebUiSettingsRoutes::HandlePaths(const HttpRequest& request, HttpResponse& 
 
 void WebUiSettingsRoutes::HandlePickFolder(const HttpRequest& request, HttpResponse& out) {
     std::string start;
+    int64_t pick_flag = 0;
     if (!request.body.empty()) {
         JsonValue body;
         if (!ReadRequestJson(request, settings_api::kMaxEditBodyBytes, body, out))
@@ -687,8 +688,16 @@ void WebUiSettingsRoutes::HandlePickFolder(const HttpRequest& request, HttpRespo
             }
             start = value->text;
         }
+        if (const JsonValue* kind = body.Member("kind")) {
+            if (kind->kind != JsonKind::String || (kind->text != "folder" && kind->text != "dll")) {
+                WebUiRouter::WriteError(out, 400, "invalid_body", "\"kind\" must be \"folder\" or \"dll\".");
+                return;
+            }
+            if (kind->text == "dll")
+                pick_flag = agent::kPickDll;
+        }
     }
-    if (start.empty()) {
+    if (start.empty() && pick_flag == 0) {
         SettingsPaths paths;
         if (runtime_.ResolveSettingsPaths(paths)) {
             const std::string* candidates[] = {&paths.output_dir, &paths.replay_dir, &paths.screenshot_dir,
@@ -702,7 +711,7 @@ void WebUiSettingsRoutes::HandlePickFolder(const HttpRequest& request, HttpRespo
         }
     }
     agent::AgentFrame pick = agent::MakeAgentRequest(agent::AgentOp::PickFolder, 0);
-    pick.fields.push_back(0);
+    pick.fields.push_back(pick_flag);
     pick.strings.push_back(start);  // empty is the dialog's own starting place
     agent::AgentFrame reply;
     if (agent::AgentLink* link = runtime_.Agent()) {

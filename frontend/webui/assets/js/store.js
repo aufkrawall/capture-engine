@@ -757,7 +757,11 @@
         apply: apply,
         keepMine: keepMine,
         rejectConflict: function () { conflict = null; notify('conflict'); },
-        pickFolder: function (start) { return ce.api.send('POST', ROUTES.pickFolder, { start: start || '' }); },
+        pickFolder: function (start, kind) {
+            const body = { start: start || '' };
+            if (kind === 'dll') body.kind = 'dll';
+            return ce.api.send('POST', ROUTES.pickFolder, body);
+        },
         reload: reload,
         refresh: refresh,
         globalStored: globalStored,

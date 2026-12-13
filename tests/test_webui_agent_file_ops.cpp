@@ -639,14 +639,26 @@ TEST_F(AgentFileOpsTest, PickFolderAnswersAProgramWhenThePageAsksForOne) {
     EXPECT_EQ(reply.strings[0], Wire(std::filesystem::path(canonical_base_ + L"\\outside\\game.exe")));
     EXPECT_EQ(pick_targets, std::vector<PickTarget>{PickTarget::Program});
 
+    const std::filesystem::path dll = outside_ / "reshade.dll";
+    std::ofstream(dll) << "x";
+    picked = dll.wstring();
+    const AgentFrame dll_reply =
+        ops->PickFolder(Request(AgentOp::PickFolder, {ce::frontend::agent::kPickDll}, {std::string()}));
+    ExpectOk(dll_reply);
+    ASSERT_EQ(dll_reply.strings.size(), 1u);
+    EXPECT_EQ(dll_reply.strings[0], Wire(std::filesystem::path(canonical_base_ + L"\\outside\\reshade.dll")));
+    EXPECT_EQ(pick_targets, (std::vector<PickTarget>{PickTarget::Program, PickTarget::Dll}));
+
     // Each dialog answers its own kind, whatever the shell handed back.
     picked = outside_.wstring();
     EXPECT_EQ(ops->PickFolder(Request(AgentOp::PickFolder, {ce::frontend::agent::kPickProgram}, {std::string()}))
                   .status,
               AgentStatus::Refused);
+    EXPECT_EQ(ops->PickFolder(Request(AgentOp::PickFolder, {ce::frontend::agent::kPickDll}, {std::string()})).status,
+              AgentStatus::Refused);
     picked = program.wstring();
     EXPECT_EQ(ops->PickFolder(Request(AgentOp::PickFolder, {0}, {std::string()})).status, AgentStatus::Refused);
-    EXPECT_EQ(ops->PickFolder(Request(AgentOp::PickFolder, {2}, {std::string()})).status, AgentStatus::Refused);
+    EXPECT_EQ(ops->PickFolder(Request(AgentOp::PickFolder, {3}, {std::string()})).status, AgentStatus::Refused);
 }
 
 TEST_F(AgentFileOpsTest, PickFolderRefusesAFailureOfThePickerItself) {

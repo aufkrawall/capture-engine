@@ -183,8 +183,15 @@
             class: 'button hotkey__record',
             attrs: { type: 'button', 'aria-describedby': stateId }
         });
+        // Hotkeys.start_stop always falls back to F9 when empty; every other hotkey can be unbound by clearing it.
+        const canUnbind = String(row.key || '').toLowerCase() !== 'hotkeys.start_stop';
+        const clear = canUnbind ? dom.el('button', {
+            class: 'button button--quiet hotkey__clear',
+            attrs: { type: 'button', title: 'Unbind this hotkey', 'aria-label': 'Clear ' + row.label },
+            text: 'Clear'
+        }) : null;
         const state = dom.el('p', { class: 'hotkey__state', attrs: { id: stateId, role: 'status' } });
-        const node = dom.el('div', { class: 'hotkey__field' }, [input, button, state]);
+        const node = dom.el('div', { class: 'hotkey__field' }, clear ? [input, button, clear, state] : [input, button, state]);
         let text = '';
         let disabled = false;
 
@@ -201,6 +208,10 @@
             button.textContent = armed ? ARMED_LABEL : IDLE_LABEL;
             button.disabled = disabled || busy;
             button.setAttribute('title', armed ? ARMED_TITLE : IDLE_TITLE);
+            if (clear) {
+                clear.hidden = text === '';
+                clear.disabled = disabled || armed || busy;
+            }
             let words = '';
             if (armed) {
                 words = 'Press the keys, Esc cancels - ' + secondsLeft() + ' s left';
@@ -218,6 +229,13 @@
             if (button.disabled) return;
             toggle(row.key, spec.onChange);
         });
+        if (clear) {
+            clear.addEventListener('click', function () {
+                if (clear.disabled) return;
+                notices.delete(row.key);
+                if (typeof spec.onChange === 'function') spec.onChange('');
+            });
+        }
         paints.add(paint);
         paint();
 

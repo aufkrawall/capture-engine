@@ -438,6 +438,18 @@
         };
     }
 
+    function isColorRow(row) {
+        const key = row && typeof row.key === 'string' ? row.key.toLowerCase() : '';
+        return /_color($|_)/.test(key);
+    }
+
+    // Normalizes a 6-digit hex color (optional leading '#') to '#RRGGBB', or '' for 'auto' / incomplete text.
+    function hexColor(text) {
+        const raw = String(text == null ? '' : text).trim();
+        const hex = raw.charAt(0) === '#' ? raw.slice(1) : raw;
+        return /^[0-9a-fA-F]{6}$/.test(hex) ? '#' + hex : '';
+    }
+
     function isSecretRow(row, entry) {
         if (entry && Array.isArray(entry.flags) && entry.flags.indexOf('secret') >= 0) return true;
         if (ce.store && typeof ce.store.flags === 'function') {
@@ -490,11 +502,33 @@
         });
         if (!secret) {
             attachSentinelSelect(input);
+            if (!isColorRow(row)) {
+                return {
+                    node: input,
+                    id: id,
+                    set: function (text, state) {
+                        if (document.activeElement !== input) input.value = String(text);
+                        input.disabled = state.disabled === true;
+                    },
+                    focus: function () {
+                        input.focus();
+                    }
+                };
+            }
+            const swatch = dom.el('span', { class: 'color-field__swatch', attrs: { 'aria-hidden': 'true' } });
+            function paintSwatch(value) {
+                const hex = hexColor(value);
+                swatch.classList.toggle('color-field__swatch--set', hex !== '');
+                swatch.style.setProperty('--swatch', hex || 'transparent');
+            }
+            input.addEventListener('input', function () { paintSwatch(input.value); });
+            const colorNode = dom.el('div', { class: 'color-field' }, [swatch, input]);
             return {
-                node: input,
+                node: colorNode,
                 id: id,
                 set: function (text, state) {
                     if (document.activeElement !== input) input.value = String(text);
+                    paintSwatch(input.value);
                     input.disabled = state.disabled === true;
                 },
                 focus: function () {
@@ -529,12 +563,13 @@
         };
     }
 
-    // A folder or file the runtime reads itself. Browse asks the desktop-user agent for a folder dialog, and Default
-    // returns the setting to the folder a new settings file names, or to empty where it names none.
+    // A folder or DLL path the runtime reads itself. Browse asks the desktop-user agent for a folder or DLL dialog;
+    // reverting to default uses the row's standard reset icon so no second reset button appears beside Browse.
     function buildPath(row, options) {
         const id = uniqueId('setting');
         const key = row && typeof row.key === 'string' ? row.key : '';
         const isDll = key.slice(-9) === '_dll_path';
+        const isDllFile = isDll && key !== 'DLSS.streamline_dll_path';
         const placeholder = isDll
             ? (key.indexOf('ThirdParty.') === 0 ? 'None (not loaded)' : 'None (game default)')
             : (key === 'Logging.crash_dump_dir' ? 'Default subfolder' : 'Default folder');
@@ -544,17 +579,10 @@
         });
         const browse = dom.el('button', {
             class: 'button button--quiet path__browse',
-            attrs: { type: 'button', title: 'Choose a folder' },
+            attrs: { type: 'button', title: isDllFile ? 'Choose a DLL file' : 'Choose a folder' },
             text: 'Browse'
         });
-        const clear = dom.el('button', {
-            class: 'button button--quiet path__clear',
-            attrs: { type: 'button', title: isDll ? 'Clear this path' : 'Use the default folder' },
-            text: isDll ? 'Clear' : 'Default'
-        });
-        const node = dom.el('div', { class: 'path' }, [ce.icons.create('folder'), input, browse, clear]);
-        // The folder a new settings file names ("%VIDEOS%\\Capture Engine"), or empty where it names none.
-        const initial = options.entry && typeof options.entry.initial === 'string' ? options.entry.initial : '';
+        const node = dom.el('div', { class: 'path' }, [ce.icons.create('folder'), input, browse]);
         let picking = false;
         let rowDisabled = false;
         input.addEventListener('input', function () {
@@ -564,12 +592,12 @@
             if (picking || !ce.store || typeof ce.store.pickFolder !== 'function') return;
             picking = true;
             browse.disabled = true;
-            ce.store.pickFolder(input.value.trim()).then(function (result) {
+            ce.store.pickFolder(input.value.trim(), isDllFile ? 'dll' : 'folder').then(function (result) {
                 picking = false;
                 browse.disabled = rowDisabled;
                 if (!result || !result.ok) {
                     if (ce.shell && typeof ce.shell.toast === 'function') {
-                        ce.shell.toast((result && result.message) || 'Could not open the folder picker.', 'error');
+                        ce.shell.toast((result && result.message) || 'Could not open the file picker.', 'error');
                     }
                     return;
                 }
@@ -580,10 +608,6 @@
                 }
             });
         });
-        clear.addEventListener('click', function () {
-            input.value = initial;
-            options.onChange(initial);
-        });
         return {
             node: node,
             id: id,
@@ -592,7 +616,6 @@
                 if (document.activeElement !== input) input.value = String(text);
                 input.disabled = rowDisabled;
                 browse.disabled = rowDisabled || picking;
-                clear.disabled = rowDisabled || String(text) === initial;
             },
             focus: function () {
                 input.focus();
@@ -759,6 +782,7 @@
         normalizeDecimal: normalizeDecimal,
         resolveStep: resolveStep,
         stepValue: stepValue,
-        isSentinelValue: isSentinelValue
+        isSentinelValue: isSentinelValue,
+        hexColor: hexColor
     };
 }(window.ce = window.ce || {}));

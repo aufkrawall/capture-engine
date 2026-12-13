@@ -65,7 +65,7 @@ DialogRun RunOnPrivateDesktop(PickTarget target) {
 TEST(WebUiPickDialog, StandsInFrontOfEveryOrdinaryWindow) {
     // The browser keeps the foreground, so only the topmost band puts the dialog in front of it. Revert: showing it
     // without the topmost owner leaves it behind the browser window, where the first-run wizard looked dead.
-    for (const PickTarget target : {PickTarget::Folder, PickTarget::Program}) {
+    for (const PickTarget target : {PickTarget::Folder, PickTarget::Program, PickTarget::Dll}) {
         const DialogRun run = RunOnPrivateDesktop(target);
         if (!run.desktop)
             GTEST_SKIP() << "this session cannot create a desktop";
