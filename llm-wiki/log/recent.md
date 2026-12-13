@@ -1,5 +1,12 @@
 # llm-wiki Log
 
+### 2026-12-13 - Alan Wake 2 + OptiScaler Streamline DLSS-G / MFG stayed Status: OFF (co-resident `slSetTagForFrame` wiped)
+
+- Follow-up user retest (build 0.1.7704, same RX 9070 XT / Alan Wake 2 / OptiScaler `FFX + Enabler` 3x MFG / RTSS setup): the 0.x FPS freeze was resolved (smooth native 101.2 FPS, deep-body DXGI hooks + PostSL 100% render rate), but OptiScaler stayed `Status: OFF` / `FG Off` despite `DLSSG Settings: Default (3X)`.
+- Root cause: Alan Wake 2's Streamline 2.7.0 (`sl.interposer.dll`/`sl.common.dll`) and OptiScaler's bundled Streamline 2.14.16-rc2 (`OptiScaler\streamline\`) are loaded simultaneously. CE inline-hooked `OptiScaler\streamline\sl.interposer.dll!slSetTagForFrame`, then `InstallHooksForModule` visited `OptiScaler\streamline\sl.common.dll`, treated `installedModuleMask` as stale, and wiped every core slot outside `GetModuleHandleA("sl.interposer.dll"/"sl.common.dll")` — clearing `streamline_hook_g_Original_slSetTagForFrame` to `null` while its entry JMP stayed active, so every OptiScaler `slSetTagForFrame` call returned `eErrorInvalidState` (38). Also fixed dual-loaded `amd_fidelityfx_framegeneration_dx12.dll` + `_vk.dll` clobbering global FFX originals/VEH, internal DX11/DX12 temp probes entering OptiScaler's `dxgi.dll`/`sl.interposer.dll`, and RTSS ECL log ping-pong.
+- Fixes (`6d43381f`, `0ff1432f`, `890e27cf`; `dxgi-late-overlay-injection.md`): `streamline_core_reload_policy.h` (`StreamlineCoreReloadPolicyTest.*`), `ShouldSkipFFXModuleForActiveGraphicsApi` + VK VEH exclusion (`FFXApiParsingTest.*`), `ShouldBypassThirdPartyDXGIProxyForInternalProbe` + system `dxgi.dll` probe routing (`Dx12FactorySlotPolicyTest.*`), lossless `slDLSSGSetOptions`/`slReflexSetOptions` pass-through, and stream-keyed `s_overlayCallerGate`.
+- Pending: user hardware retest on Alan Wake 2 + OptiScaler `FFX + Enabler` (2x/3x/4x MFG).
+
 ### 2026-12-13 - Alan Wake 2 + OptiScaler Streamline DLSS-G / 3x MFG froze to sub-1 FPS slideshows
 
 - User report (Alan Wake 2 DX12, RX 9070 XT, OptiScaler `FG Input=DLSSG via Streamline`, `FG Output=DLSSG` / `FFX + Enabler` 3x MFG, RTSS, build 0.1.7697): OptiScaler showed `Status: OFF` in menus and gameplay collapsed to 0.03-0.12 FPS frozen slideshows (`[SCANOUT STALL]`, `sl.dlss_g.dll` waiting 30 ms/Present in `KERNELBASE.dll`).
