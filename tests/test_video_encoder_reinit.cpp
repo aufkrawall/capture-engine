@@ -1,6 +1,8 @@
 #include <gtest/gtest.h>
 
+#include <filesystem>
 #include <string>
+#include <vector>
 
 #include "mediaengine/engine/mediaengine_instance.h"
 #include "test_config_shared.h"
@@ -90,6 +92,81 @@ TEST(VideoEncoderReinitTest, InitRefusesAnOpenEncoderAndKeepsItsContexts) {
     EXPECT_EQ(VideoEncoderTestAccess::CodecContext(encoder), codec);
     EXPECT_EQ(VideoEncoderTestAccess::FormatContext(encoder), format);
     VideoEncoderTestAccess::SetInitDone(encoder, false);
+}
+
+TEST(VideoEncoderReinitTest, StagingFileIsDeferredUntilMuxOpenAndSkippedOnPreLiveCancel) {
+    namespace fs = std::filesystem;
+    const fs::path tempDir = fs::path(MakeTestPath("video_encoder_deferred_staging"));
+    std::error_code ec;
+    fs::remove_all(tempDir, ec);
+    ASSERT_TRUE(fs::create_directories(tempDir, ec) || fs::exists(tempDir));
+
+    auto listFiles = [&]() {
+        std::vector<fs::path> entries;
+        for (const auto& entry : fs::directory_iterator(tempDir))
+            entries.push_back(entry.path());
+        return entries;
+    };
+
+    VideoConfig config = DefaultVideoConfig();
+    config.outputDir = tempDir.string();
+    config.container = "mkv";
+
+    {
+        MediaEngineInstance instance;
+        VideoEncoder encoder(instance);
+        ASSERT_TRUE(encoder.Init(config, 0, 0, config.fps, [](AVPacket*) {}));
+        ASSERT_TRUE(encoder.Start());
+        EXPECT_TRUE(VideoEncoderTestAccess::RecordingRequested(encoder));
+        EXPECT_TRUE(listFiles().empty()) << "Start() must not create a staging file before the first frame opens output";
+
+        // First-frame format re-init must keep recording armed even with no staging file reserved yet.
+        ASSERT_TRUE(VideoEncoderTestAccess::InitializeFirstInjectFrame(encoder, 64, 32));
+        EXPECT_TRUE(VideoEncoderTestAccess::RecordingRequested(encoder));
+        EXPECT_TRUE(listFiles().empty());
+
+        encoder.Cancel();
+        encoder.Stop();
+        EXPECT_FALSE(encoder.WasLastOutputPublished());
+        EXPECT_TRUE(listFiles().empty());
+    }
+
+    // Once the first frame reaches OpenOutputAndWriteHeader(), the staging file is reserved and opened,
+    // and an uncommitted Cancel()+Stop() removes it cleanly.
+    {
+        MediaEngineInstance instance;
+        VideoEncoder encoder(instance);
+        ASSERT_TRUE(encoder.Init(config, 64, 32, config.fps, [](AVPacket*) {}));
+        ASSERT_TRUE(encoder.Start());
+        EXPECT_TRUE(listFiles().empty());
+
+        AVFormatContext* fmt = VideoEncoderTestAccess::FormatContext(encoder);
+        AVCodecContext* codec = VideoEncoderTestAccess::CodecContext(encoder);
+        ASSERT_NE(fmt, nullptr);
+        ASSERT_NE(codec, nullptr);
+        codec->time_base = {1, 60};
+        AVStream* stream = avformat_new_stream(fmt, nullptr);
+        ASSERT_NE(stream, nullptr);
+        stream->time_base = {1, 60};
+        stream->codecpar->codec_type = AVMEDIA_TYPE_VIDEO;
+        stream->codecpar->codec_id = AV_CODEC_ID_MJPEG;
+        stream->codecpar->format = AV_PIX_FMT_YUVJ420P;
+        stream->codecpar->width = 64;
+        stream->codecpar->height = 32;
+        VideoEncoderTestAccess::SetStream(encoder, stream);
+
+        ASSERT_TRUE(VideoEncoderTestAccess::OpenOutputAndWriteHeader(encoder));
+        const auto staged = listFiles();
+        ASSERT_EQ(staged.size(), 1u);
+        EXPECT_NE(staged[0].filename().string().find("capture_stage_"), std::string::npos);
+
+        encoder.Cancel();
+        encoder.Stop();
+        EXPECT_FALSE(encoder.WasLastOutputPublished());
+        EXPECT_TRUE(listFiles().empty());
+    }
+
+    fs::remove_all(tempDir, ec);
 }
 
 }  // namespace

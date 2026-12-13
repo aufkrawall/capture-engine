@@ -114,7 +114,7 @@ bool VideoEncoder::Init(const VideoConfig& config, int frameWidth, int frameHeig
     // recording.
     av_log_set_level(AV_LOG_WARNING);
 
-    DLL_Log("[VideoEncoder] Step 3: Deferring staging output reservation until recording start");
+    DLL_Log("[VideoEncoder] Step 3: Deferring staging output reservation until first frame opens output");
     outputReservation.CleanupOwnedFile();
     outputFilename.clear();
 

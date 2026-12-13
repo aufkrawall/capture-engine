@@ -380,14 +380,12 @@ bool VideoEncoder::Start() {
     } else if (ce::media::IsReplayModeActive(replayState.get())) {
         // Replay buffer mode touches no file before a clip is saved, so it reserves no staging output.
         DLL_Log("[ReplayBuffer] Start: no staging output reserved; the ring holds the encoded packets");
-    } else if (!outputReservation) {
-        outputReservation = ReserveOutputStagingFile(savedConfig);
-        if (!outputReservation) {
-            return false;
-        }
-        outputFilename = outputReservation.Utf8Path();
-        DLL_Log("[VideoEncoder] Reserved staging output for recording: %s",
-                OutputTargetForLog().c_str());
+    } else {
+        // Defer staging file creation until the first video frame opens the muxer so pre-live
+        // cancellations never leave transient empty staging files on local or network storage.
+        outputReservation.CleanupOwnedFile();
+        outputFilename.clear();
+        DLL_Log("[VideoEncoder] Start: deferring staging output reservation until first frame opens output");
     }
 
     BeginDeferredRecording();

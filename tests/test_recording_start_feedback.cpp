@@ -104,14 +104,15 @@ TEST(RecordingStartFeedbackSourceTest, VideoOutputStaysStagedUntilSuccessfulCont
     EXPECT_NE(source.find("output_discarded"), std::string::npos);
     EXPECT_NE(source.find("output_published"), std::string::npos);
 
-    const size_t init = source.find("bool VideoEncoder::Init(");
-    const size_t start = source.find("bool VideoEncoder::Start()");
+    const size_t openOutput = source.find("bool VideoEncoder::OpenOutputAndWriteHeader()");
     const size_t reserveForRecording = source.find("outputReservation = ReserveOutputStagingFile(savedConfig)");
-    ASSERT_NE(init, std::string::npos);
-    ASSERT_NE(start, std::string::npos);
+    const size_t start = source.find("bool VideoEncoder::Start()");
+    ASSERT_NE(openOutput, std::string::npos);
     ASSERT_NE(reserveForRecording, std::string::npos);
-    EXPECT_LT(init, start);
-    EXPECT_LT(start, reserveForRecording);
+    ASSERT_NE(start, std::string::npos);
+    EXPECT_LT(openOutput, reserveForRecording);
+    EXPECT_EQ(source.find("ReserveOutputStagingFile", start), std::string::npos)
+        << "Start() must defer staging reservation until OpenOutputAndWriteHeader()";
 }
 
 TEST(RecordingStartFeedbackSourceTest, RecordingFinalizationEnumsDistinguishAcceptanceFromCompletion) {

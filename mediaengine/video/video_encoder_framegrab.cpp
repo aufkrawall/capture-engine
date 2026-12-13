@@ -47,6 +47,7 @@ bool VideoEncoder::PrepareFrameD3D11(ID3D11Texture2D* bgraTexture, uint32_t fram
         return false;
     }
     if (!initDone || contractChanged) {
+        const bool wasRecordingRequested = recordingRequested.load(std::memory_order_acquire);
         const bool reinitializingActiveRecording = initDone;
         const std::string preservedOutputFilename = outputFilename;
         auto preservedOutputReservation = std::move(outputReservation);
@@ -69,19 +70,15 @@ bool VideoEncoder::PrepareFrameD3D11(ID3D11Texture2D* bgraTexture, uint32_t fram
             DLL_Log("[VideoEncoder] Failed to adopt WGC texture device after format mode change");
             return false;
         }
-        if (reinitializingActiveRecording) {
-            if (!preservedOutputFilename.empty()) {
-                outputReservation = std::move(preservedOutputReservation);
-                outputFilename = preservedOutputFilename;
-                DLL_Log("[VideoEncoder] Preserving output filename across WGC mode re-init: %s",
-                        OutputTargetForLog().c_str());
-            }
-            BeginDeferredRecording();
-        } else if (!preservedOutputFilename.empty()) {
+        if (!preservedOutputFilename.empty()) {
             outputReservation = std::move(preservedOutputReservation);
             outputFilename = preservedOutputFilename;
-            DLL_Log("[VideoEncoder] Restored deferred staging output for first WGC frame: %s",
+            DLL_Log("[VideoEncoder] %s: %s",
+                    reinitializingActiveRecording ? "Preserving output filename across WGC mode re-init"
+                                                  : "Restored deferred output target for first WGC frame",
                     OutputTargetForLog().c_str());
+        }
+        if (reinitializingActiveRecording || wasRecordingRequested) {
             BeginDeferredRecording();
         }
     } else if (wants10BitInput != currentUse10BitInput) {

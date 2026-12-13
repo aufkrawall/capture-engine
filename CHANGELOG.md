@@ -4,6 +4,10 @@
 
 Changes since [v0.1.7165](https://github.com/aufkrawall/capture-engine/releases/tag/v0.1.7165).
 
+### Improved
+
+- **No empty `capture_stage_` files before recording goes live:** previously, starting a video recording immediately created an unpublished `capture_stage_*` file in the output folder (and registered an in-flight recovery entry) before any video frame arrived, so canceling during warm-up left a transient zero-byte file on local or network storage. Staging file reservation is now deferred until the first video frame opens the muxer.
+
 ### Fixed
 
 - **Web UI: saving settings after running Capture Engine as administrator failed with `config.ini could not be written (Windows error 5)`:** under `C:\Program Files\Capture Engine`, Setup grants `BUILTIN\Users` Modify access on `config.ini` while keeping the install folder administrator-only. Previously, saving settings during an elevated session replaced `config.ini` with a newly created temporary file that inherited only the install folder's read-only-for-users permissions, stripping the explicit `Users` Modify entry so later unelevated sessions (and unelevated text editors) were denied write access. Atomic settings replacement now preserves the existing file's explicit or protected DACL onto the replacement handle before renaming and self-heals a missing `Users` Modify entry during elevated saves in shared read-only-for-users folders without widening private user folders or explicit deny/protected ACLs.

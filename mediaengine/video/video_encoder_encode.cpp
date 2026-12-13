@@ -196,6 +196,7 @@ bool VideoEncoder::EncodeFrame(HANDLE sharedHandle, HANDLE fenceHandle, uint64_t
 
 bool VideoEncoder::ReinitForFormatModeChange(bool isHDR, bool wants10BitInput, int newWidth, int newHeight) {
     if (!initDone || isHDR != currentIsHDR || wants10BitInput != currentUse10BitInput) {
+        const bool wasRecordingRequested = recordingRequested.load(std::memory_order_acquire);
         const bool reinitializingActiveRecording = initDone;
         const std::string preservedOutputFilename = outputFilename;
         auto preservedOutputReservation = std::move(outputReservation);
@@ -215,19 +216,15 @@ bool VideoEncoder::ReinitForFormatModeChange(bool isHDR, bool wants10BitInput, i
             DLL_Log("[VideoEncoder] Failed to Re-Init for format mode change");
             return false;
         }
-        if (reinitializingActiveRecording) {
-            if (!preservedOutputFilename.empty()) {
-                outputReservation = std::move(preservedOutputReservation);
-                outputFilename = preservedOutputFilename;
-                DLL_Log("[VideoEncoder] Preserving output filename across format mode re-init: %s",
-                        OutputTargetForLog().c_str());
-            }
-            BeginDeferredRecording();
-        } else if (!preservedOutputFilename.empty()) {
+        if (!preservedOutputFilename.empty()) {
             outputReservation = std::move(preservedOutputReservation);
             outputFilename = preservedOutputFilename;
-            DLL_Log("[VideoEncoder] Restored deferred staging output for first frame: %s",
+            DLL_Log("[VideoEncoder] %s: %s",
+                    reinitializingActiveRecording ? "Preserving output filename across format mode re-init"
+                                                  : "Restored deferred output target for first frame",
                     OutputTargetForLog().c_str());
+        }
+        if (reinitializingActiveRecording || wasRecordingRequested) {
             BeginDeferredRecording();
         }
     }
@@ -297,6 +294,16 @@ bool VideoEncoder::OpenOutputAndWriteHeader() {
         DLL_Log("[VideoEncoder] Replay ring accepted geometry=%ux%u videoStream=%d", lockedGeometryWidth,
                 lockedGeometryHeight, stream->index);
         return true;
+    }
+
+    if (!liveOutput && !(fmtCtx->oformat->flags & AVFMT_NOFILE) && !outputReservation) {
+        outputReservation = ReserveOutputStagingFile(savedConfig);
+        if (!outputReservation) {
+            DLL_Log("[VideoEncoder] ERROR: Failed to reserve staging output before mux open");
+            return false;
+        }
+        outputFilename = outputReservation.Utf8Path();
+        DLL_Log("[VideoEncoder] Reserved staging output for recording: %s", OutputTargetForLog().c_str());
     }
 
     DLL_Log("[VideoEncoder] Opening output target: %s", OutputTargetForLog().c_str());
