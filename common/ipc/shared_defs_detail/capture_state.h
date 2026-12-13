@@ -15,6 +15,7 @@
 #endif
 
 #include "abi_constants_and_config.h"
+#include "target_telemetry.h"
 
 // CaptureState: the seqlock-published live capture/recording status block.
 
@@ -259,6 +260,61 @@ struct alignas(8) CaptureState {
     std::atomic<int32_t> replaySaveStatus{0};
     std::atomic<uint32_t> replaySaveDegradedFlags{0};
     char replaySavedPath[512]{};
+
+    // Hook -> runtime status: the graphics API and the presented rate of the game the hook runs in. Every value is
+    // tagged with its publisher's PID like the FG publication, so a game that exited without clearing it leaves
+    // nothing the next one reads, and no value of one game is read for another. The rate carries the hook tick it
+    // was measured at: a game that stopped presenting publishes nothing, and its last rate must not stay on screen.
+    struct InjectTargetTelemetry {
+        std::atomic<uint64_t> graphicsApi{0};   // payload: ce::target_telemetry::GraphicsApi
+        std::atomic<uint64_t> presentRate{0};   // payload: frames per second x 1000
+        std::atomic<uint64_t> presentRateTick{0};  // payload: low 32 bits of the tick the rate was measured at
+
+        // A kNone API leaves the published one alone (a label that is not known yet is not evidence of none).
+        void Publish(uint32_t publisherPid, ce::target_telemetry::GraphicsApi api, uint32_t fpsMilli, uint32_t tickMs) {
+            if (publisherPid == 0)
+                return;
+            if (api != ce::target_telemetry::GraphicsApi::kNone) {
+                graphicsApi.store(ce::owned_publication::Make(publisherPid, static_cast<uint32_t>(api)),
+                                  std::memory_order_release);
+            }
+            presentRate.store(ce::owned_publication::Make(publisherPid, fpsMilli), std::memory_order_release);
+            presentRateTick.store(ce::owned_publication::Make(publisherPid, tickMs), std::memory_order_release);
+        }
+
+        // `vulkanClaim` is CaptureState::vulkanLayerClaim: a split Vulkan renderer publishes under its own PID while
+        // the runtime asks for the profiled client's, and the claim names that pair.
+        ce::target_telemetry::Snapshot ReadForProcess(uint32_t processPid, uint64_t vulkanClaim,
+                                                      uint32_t nowTickMs) const {
+            const auto belongs = [&](uint64_t publication) {
+                const uint32_t owner = ce::owned_publication::OwnerPid(publication);
+                if (processPid == 0 || owner == 0)
+                    return false;
+                return owner == processPid ||
+                       (ce::vulkan_layer_claim::BelongsToProcess(vulkanClaim, processPid) &&
+                        (owner == ce::vulkan_layer_claim::RendererPid(vulkanClaim) ||
+                         owner == ce::vulkan_layer_claim::ClientPid(vulkanClaim)));
+            };
+            ce::target_telemetry::Snapshot snapshot;
+            const uint64_t api = graphicsApi.load(std::memory_order_acquire);
+            if (belongs(api)) {
+                snapshot.belongsToProcess = true;
+                snapshot.graphicsApi = static_cast<ce::target_telemetry::GraphicsApi>(ce::owned_publication::Payload(api));
+            }
+            const uint64_t tick = presentRateTick.load(std::memory_order_acquire);
+            const uint64_t rate = presentRate.load(std::memory_order_acquire);
+            // Both halves must come from the same publisher: a rate and a tick of two games never pair up.
+            if (belongs(rate) && ce::owned_publication::OwnerPid(rate) == ce::owned_publication::OwnerPid(tick)) {
+                snapshot.belongsToProcess = true;
+                // Signed, so a rate stamped a few milliseconds after the reader's clock was read is fresh, and
+                // the difference stays right across the 32-bit tick's wrap.
+                const int32_t age = static_cast<int32_t>(nowTickMs - ce::owned_publication::Payload(tick));
+                if (age <= static_cast<int32_t>(ce::target_telemetry::kRateMaxAgeMs))
+                    snapshot.fpsMilli = ce::owned_publication::Payload(rate);
+            }
+            return snapshot;
+        }
+    } injectTarget;
 
     bool HasRuntimeFlag(uint32_t flag) const {
         return (runtimeFlags.load(std::memory_order_acquire) & flag) != 0;

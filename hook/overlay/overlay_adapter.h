@@ -25,6 +25,7 @@
 #include "common/overlay/overlay_panel.h"
 #include "hook/metrics/benchmark_manager.h"
 #include "hook/runtime/ipc_client.h"
+#include "hook/runtime/target_telemetry_publisher.h"
 #include "hook/metrics/performance_metrics.h"
 #include "hook/metrics/system_metrics.h"
 
@@ -323,6 +324,8 @@ private:
         char peakLabel[32] = "";
     } graphLabels;
     DWORD lastFrameKindLogTime = 0;
+    // The graphics API and presented rate the runtime's status reports for this game, published from RenderOverlay.
+    ce::target_telemetry::Publisher targetPublisher;
 
     // Cached overlay draw data can be reused between meaningful content updates.
     int lastViewportWidth = 0;

@@ -1,5 +1,11 @@
 # llm-wiki Log
 
+### 2026-12-13 - Home "Active game" showed Graphics API None / 0 fps (hook published neither)
+
+- User session `20261213_111110` (build 0.1.7700, Heroes of the Storm, DXUP `DX11 -> DX12`): hook log had the label transition and the overlay drew 21 fps, but Home's card read `None` / `0 fps`. Cause: `InjectTelemetrySource::DescribeTarget` read `CaptureState::currentFPS`, which only the Vulkan layer's never-called `LayerIPC_UpdateFrameTiming` wrote (media zeroes it), and left `graphicsApi` at its "not reported" default - nothing in `hook/` published the label (`OverlayAdapter::graphicsAPI` stayed process-local).
+- Fix (`graphics-api-reporting.md`, "Published to the runtime"): `CaptureState::injectTarget` (PID-tagged API / rate / rate-tick), the pure reduction in `common/ipc/shared_defs_detail/target_telemetry.h`, the throttled `ce::target_telemetry::Publisher` called from `OverlayAdapter::RenderOverlay` before the show-overlay return; the engine reads it with `ReadForProcess(pid, vulkanClaim, now)`. Tests: `tests/test_target_telemetry.cpp`.
+- Pending: user retest of Home on a DX11/DX12/Vulkan game (see rate fall to 0 after alt-tab pause > 2 s).
+
 ### 2026-12-13 - Explicit `capture_method=inject` without a running game & deferred staging reservation
 
 - User session `20261213_103112` (build 0.1.7698): starting a recording with global `capture_method=inject` and no whitelisted game running kept `PseudoOverlay` stuck on `STARTING RECORDING...`, reserved an empty `capture_stage_*.mkv` on the output share, and ran system/mic/app audio capture until stopped manually (pre-live cancel).

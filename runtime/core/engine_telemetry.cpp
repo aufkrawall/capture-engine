@@ -25,8 +25,6 @@ namespace {
 // An absent inject helper is looked for again at most this often: the mapping is a per-process lookup, while the
 // readings themselves are atomics inside a mapping that is already open.
 constexpr uint64_t kMappingRetryMs = 1000;
-// A publication above this is not a frame rate but a value that has not settled; it would overflow the milli field.
-constexpr double kMaxPlausibleFps = 100000.0;
 
 // One read-only window on the inject helper: the discovery mapping names it, the helper's own mapping carries the
 // capture state. PseudoOverlay::EnsureSharedMemoryMapping maps the same two regions for the desktop overlay; a client
@@ -189,7 +187,7 @@ public:
             // buffer publish theirs in the same place.
             out.recordings = session_.Read(memory->runtimeState, config, nowMs);
             if (const uint32_t pid = memory->GetSourcePid(); pid != 0)
-                out.target = DescribeTarget(*memory, config, pid);
+                out.target = DescribeTarget(*memory, config, pid, nowMs);
         }
         // The output volume is the runtime's own setting, so its free space is reported with or without a session. A
         // live-stream target names an ingest endpoint, not a folder: it has no volume to report.
@@ -201,7 +199,8 @@ public:
 private:
     // The identity and the profile are resolved when the hooked PID appears, not per sample: opening a process and
     // matching the profile selectors are the two expensive parts of a target sample.
-    TargetSnapshot DescribeTarget(const SharedMemoryLayout& memory, const AppConfig& config, uint32_t pid) {
+    TargetSnapshot DescribeTarget(const SharedMemoryLayout& memory, const AppConfig& config, uint32_t pid,
+                                  uint64_t nowMs) {
         TargetSnapshot target;
         target.pid = pid;
         if (identityPid_ != pid) {
@@ -222,17 +221,18 @@ private:
             target.fgKind = CE_FG_DLSS;
             target.fgFactor = static_cast<uint32_t>(fg.multiplier);
         }
-        // The Vulkan layer publishes the presented rate; no other hook publishes one, so a DX title reports 0.
-        const double fps = state.currentFPS.load(std::memory_order_relaxed);
-        if (fps > 0.0 && fps <= kMaxPlausibleFps)
-            target.fpsMilli = static_cast<uint32_t>(std::lround(fps * 1000.0));
+        // The graphics API and the presented rate come from one PID-scoped publication of the hook
+        // (CaptureState::injectTarget, fed from every API's overlay frame), read with the same Vulkan claim as the FG
+        // state. A game whose hook publishes nothing (an old hook build, no overlay frame yet) keeps the documented
+        // "not reported" 0 for both, as does a rate older than ce::target_telemetry::kRateMaxAgeMs.
+        const ce::target_telemetry::Snapshot published = state.injectTarget.ReadForProcess(
+            pid, state.vulkanLayerClaim.load(std::memory_order_acquire), static_cast<uint32_t>(nowMs));
+        target.graphicsApi = static_cast<int32_t>(published.graphicsApi);
+        target.fpsMilli = published.fpsMilli;
         // A target exists only once the hook has connected inside the game and published its own PID to the shared
         // memory (hook/runtime/main_hookthread.cpp), so the hook is inside this process: injected is 1, not a
         // "not measured" 0 that would send a client gating on it down the wrong branch.
         target.injected = true;
-        // The graphics API label lives inside the hook (hook/runtime/graphics_api_identity.h) and is published
-        // nowhere, so it stays at its documented "not reported" value until hook/ publishes it; inventing it here
-        // would invent the data.
         return target;
     }
 

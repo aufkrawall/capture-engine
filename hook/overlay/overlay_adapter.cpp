@@ -247,6 +247,7 @@ void OverlayAdapter::ResetStateLocked() {
     hasObservedFrameTimeSource = false;
     suppressedFrameTimeSourceChanges = 0;
     lastPacingHealthLogTime = 0;
+    targetPublisher = {};
     latencyDevice = nullptr;
     cachedSystemLatency = {};
     lastSystemLatencySourceLogTime = 0;

@@ -41,8 +41,9 @@ public:
     virtual void Sample(const AppConfig& config, TelemetrySample& out) = 0;
 };
 
-// The production source. Nothing in the tree publishes the hooked graphics API, so it stays 0 (its "not reported"
-// value) until hook/ does.
+// The production source. The hooked game's graphics API and presented rate are the hook's PID-scoped publication
+// (CaptureState::injectTarget, hook/runtime/target_telemetry_publisher.h); both stay 0 ("not reported") until the hook
+// has drawn a frame, and the rate returns to 0 once the game stops presenting.
 std::unique_ptr<TelemetrySource> MakeInjectTelemetrySource();
 
 }  // namespace ce::engine

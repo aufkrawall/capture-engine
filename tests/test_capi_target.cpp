@@ -66,7 +66,7 @@ TEST_F(CapiTelemetryTest, TheHookedTargetIsReportedFieldByField) {
     ce_runtime_t* rt = CreateReady();
     ASSERT_NE(rt, nullptr);
     TargetSnapshot target = MakeTarget(4242, "game.exe", "Talos");
-    target.graphicsApi = CE_GRAPHICS_API_NONE;  // nothing publishes the hooked API yet
+    target.graphicsApi = CE_GRAPHICS_API_D3D11;
     target.fgKind = CE_FG_DLSS;
     target.fgFactor = 3;
     target.fpsMilli = 119'940;
@@ -80,7 +80,7 @@ TEST_F(CapiTelemetryTest, TheHookedTargetIsReportedFieldByField) {
     EXPECT_EQ(info.pid, 4242u);
     EXPECT_EQ(FieldText(info.process_name), "game.exe");
     EXPECT_EQ(FieldText(info.profile_name), "Talos");
-    EXPECT_EQ(info.graphics_api, CE_GRAPHICS_API_NONE);
+    EXPECT_EQ(info.graphics_api, CE_GRAPHICS_API_D3D11);
     EXPECT_EQ(info.fg_kind, CE_FG_DLSS);
     EXPECT_EQ(info.fg_factor, 3u);
     EXPECT_EQ(info.fps_milli, 119'940u);

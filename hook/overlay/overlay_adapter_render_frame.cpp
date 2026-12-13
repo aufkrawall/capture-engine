@@ -135,6 +135,17 @@ void OverlayAdapter::RenderOverlay(int viewportWidth, int viewportHeight, GraphO
                 metrics->GetFGOutputFPS());
         }
     }
+    // The runtime's "Active game" figures come from here, before the overlay's own visibility is considered: a hidden
+    // or disabled overlay still renders through this adapter's metrics, and the stats are about the game, not the panel.
+    if (const DWORD publishNow = ce::hook_clock::TickCount(); targetPublisher.Due(publishNow)) {
+        const ce::target_telemetry::GraphicsApi published =
+            targetPublisher.OnFrame(sharedMem->runtimeState, GetCurrentProcessId(), graphicsAPI,
+                                    metrics ? static_cast<double>(metrics->GetCurrentFPS()) : 0.0, publishNow);
+        if (published != ce::target_telemetry::GraphicsApi::kNone) {
+            HookLogImportant("[TargetTelemetry] graphics api published: label='%s' api=%u pid=%lu", graphicsAPI,
+                             static_cast<unsigned>(published), static_cast<unsigned long>(GetCurrentProcessId()));
+        }
+    }
     const int64_t timingDoneUs = PerfLogger::GetQpcUs();
 
     const float presFrameTimeMs = metrics ? metrics->GetLastPresentationFrameTimeMs() : 0.0f;

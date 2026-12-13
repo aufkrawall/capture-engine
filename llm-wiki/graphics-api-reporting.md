@@ -102,6 +102,19 @@ device-scope registry live in `hook/runtime/graphics_api_identity.h`; accepted v
   `GL_CONTEXT_PROFILE_MASK`, producing labels such as `OpenGL 2.1`, `OpenGL 3.3 Compat`, and
   `OpenGL 4.6 Core`; parse failure reports `OpenGL`.
 
+## Published to the runtime
+
+The label is process-local (`OverlayAdapter::graphicsAPI`); the runtime's status (Home's "Active game", the Games page,
+`ce_target_info_t.graphics_api` / `fps_milli`) gets it through `CaptureState::injectTarget`
+(`common/ipc/shared_defs_detail/capture_state.h`): API, presented rate and the rate's tick, each tagged with the
+publisher's PID (a split Vulkan renderer is accepted through the layer claim). `ce::target_telemetry::ClassifyLabel`
+(`target_telemetry.h`) reduces the label to the *application's* API - the part before the first arrow, so DXUP's
+`DX11 -> DX12 (DXUP)` and DXVK's `DX9 -> Vk (DXVK)` report D3D11 and D3D9; DX6/DX7 report DirectDraw; unknown is
+`kNone` and never overwrites an earlier verdict. `ce::target_telemetry::Publisher` (`hook/runtime/target_telemetry_publisher.h`)
+owns the 250 ms throttle and is fed once per frame from `OverlayAdapter::RenderOverlay`, before the show-overlay
+return, so every API route and a hidden overlay publish the same way. The reader treats a rate older than 2 s as 0
+(game stopped presenting). Before 2026-12-13 nothing published either figure (session `20261213_111110`).
+
 ## Source anchors
 
 - Formatting, parsing, monotonic upgrade, scoped registry: `hook/runtime/graphics_api_identity.h`
