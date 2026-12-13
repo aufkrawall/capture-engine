@@ -455,14 +455,78 @@
 .number {
     display: inline-flex;
     align-items: center;
-    gap: var(--space-1);
+    gap: var(--space-2);
+}
+
+.number__control {
+    display: inline-flex;
+    align-items: stretch;
+    height: var(--control-height);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-md);
+    background: var(--elevated);
+    overflow: hidden;
+    transition: border-color var(--motion-fast) var(--ease-out);
+}
+
+.number__control:focus-within {
+    border-color: var(--accent-fill);
 }
 
 .number__input {
-    width: 104px;
+    width: 84px;
+    height: 100%;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
     text-align: right;
     font-family: var(--font-numeric);
     font-variant-numeric: tabular-nums;
+}
+
+.number__input:focus-visible {
+    outline: none;
+}
+
+.number__steps {
+    display: grid;
+    grid-template-rows: 1fr 1fr;
+    width: 24px;
+    border-left: 1px solid var(--border);
+}
+
+.number__step {
+    display: grid;
+    place-items: center;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--text-muted);
+    cursor: pointer;
+    transition: background var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
+}
+
+.number__step + .number__step {
+    border-top: 1px solid var(--border);
+}
+
+.number__step .icon {
+    width: 11px;
+    height: 11px;
+}
+
+.number__step:hover:not(:disabled) {
+    background: var(--hover);
+    color: var(--text);
+}
+
+.number__step:active:not(:disabled) {
+    background: var(--elevated-strong);
+}
+
+.number__step:disabled {
+    cursor: default;
+    opacity: 0.4;
 }
 
 .number__unit {

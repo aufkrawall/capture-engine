@@ -127,6 +127,12 @@
         chevron: [
             { tag: 'path', d: 'M6 3.8 10.2 8 6 12.2' }
         ],
+        chevronUp: [
+            { tag: 'path', d: 'M4.2 10 8 6.2 11.8 10' }
+        ],
+        chevronDown: [
+            { tag: 'path', d: 'M4.2 6 8 9.8 11.8 6' }
+        ],
         film: [
             { tag: 'rect', x: 2.4, y: 2.8, width: 11.2, height: 10.4, rx: 1.6 },
             { tag: 'path', d: 'M5.4 2.8v10.4M10.6 2.8v10.4M2.4 8h3M10.6 8h3' }

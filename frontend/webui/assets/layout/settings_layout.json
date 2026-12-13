@@ -1105,7 +1105,8 @@
                   "widget": "number",
                   "label": "Border width",
                   "help": "A share of the camera overlay's shorter edge.",
-                  "unit": "%"
+                  "unit": "%",
+                  "step": "0.1"
                 },
                 {
                   "key": "FaceCamera.border_color",
@@ -1555,7 +1556,8 @@
                   "widget": "number",
                   "label": "Outline thickness",
                   "help": "The border's width, up to a third of the text's size. Applies the next time a game starts.",
-                  "unit": "px"
+                  "unit": "px",
+                  "step": "0.1"
                 },
                 {
                   "key": "Overlay.bg_color",
@@ -1569,7 +1571,8 @@
                   "tier": "expert",
                   "widget": "number",
                   "label": "Background opacity",
-                  "help": "0 is fully transparent and 1 fully opaque."
+                  "help": "0 is fully transparent and 1 fully opaque.",
+                  "step": "0.1"
                 },
                 {
                   "key": "Overlay.hdr_paper_white",
@@ -2199,14 +2202,16 @@
                   "tier": "basic",
                   "widget": "number",
                   "label": "Contrast response",
-                  "help": "0 to 1. Higher values sharpen flat detail harder and ring more around edges."
+                  "help": "0 to 1. Higher values sharpen flat detail harder and ring more around edges.",
+                  "step": "0.1"
                 },
                 {
                   "key": "Graphics.sharpen_amount",
                   "tier": "basic",
                   "widget": "number",
                   "label": "Amount",
-                  "help": "0 to 1. 0 skips the sharpening pass entirely."
+                  "help": "0 to 1. 0 skips the sharpening pass entirely.",
+                  "step": "0.1"
                 },
                 {
                   "key": "Graphics.sharpen_color_space",

@@ -244,3 +244,29 @@ class SettingsPageSteps:
         self.assertEqual(self.page.evaluate("window.__ceErrors"), [], "no script error on the hotkey capture")
         self.page.evaluate("ce.store.resetAll()")
         self.page.evaluate("location.hash = '#home'")
+
+    def test_8n_number_stepper_uses_dot_decimals_and_default_auto_selects(self) -> None:
+        self.page.evaluate("location.hash = '#enhancements'")
+        self.page.wait_for("Boolean(document.querySelector('[data-key=\"Graphics.sharpen_contrast\"] .number__input'))",
+                           "the sharpening contrast input")
+        row = '[data-key="Graphics.sharpen_contrast"]'
+        self.assertEqual(self.page.evaluate(f"document.querySelector('{row} .number__input').type"), "text",
+                         "numeric inputs use dot-decimal text fields rather than locale-dependent type=number")
+        self.assertEqual(self.page.evaluate(f"document.querySelector('{row} .number__input').value"), "0.5")
+        self.page.evaluate(f"document.querySelector('{row} .number__step--up').click()")
+        self.assertEqual(self.page.evaluate("ce.store.value('Graphics.sharpen_contrast')"), "0.6")
+        self.page.evaluate(f"document.querySelector('{row} .number__step--down').click()")
+        self.assertEqual(self.page.evaluate("ce.store.value('Graphics.sharpen_contrast')"), "0.5")
+        self.page.evaluate(f"(i => {{ i.value = '0,75'; i.dispatchEvent(new Event('input')); }})"
+                           f"(document.querySelector('{row} .number__input'))")
+        self.assertEqual(self.page.evaluate(f"document.querySelector('{row} .number__input').value"), "0.75")
+        self.assertEqual(self.page.evaluate("ce.store.value('Graphics.sharpen_contrast')"), "0.75")
+
+        mip = '[data-key="Graphics.mip_bias"] input'
+        selected = self.page.evaluate(f"(() => {{ const i = document.querySelector('{mip}'); "
+                                      "i.focus(); i.dispatchEvent(new MouseEvent('mouseup', {cancelable: true})); "
+                                      "return i.value.slice(i.selectionStart, i.selectionEnd); })()")
+        self.assertEqual(selected, "default", "focusing a field holding 'default' highlights it for direct replacement")
+        self.assertEqual(self.page.evaluate("window.__ceErrors"), [], "no script error on the Enhancements page")
+        self.page.evaluate("ce.store.resetAll()")
+        self.page.evaluate("location.hash = '#home'")

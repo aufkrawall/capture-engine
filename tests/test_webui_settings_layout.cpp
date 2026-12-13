@@ -647,12 +647,25 @@ TEST(SettingsLayoutDocument, RefusesADocumentItCannotRender) {
     const std::string good = R"({"version":1,"pages":[{"id":"recording","label":"Recording",
         "icon":"recording","tabs":[{"id":"capture","label":"Capture","cards":[{"id":"video","title":"Video",
         "rows":[{"key":"Video.fps","tier":"basic","widget":"number","label":"Frame rate",
-        "help":"The rate the file is written at.","unit":"fps"}]}]}]}]})";
+        "help":"The rate the file is written at.","unit":"fps","step":"0.1"}]}]}]}]})";
     SettingsLayout layout;
     std::string error;
     ASSERT_TRUE(layout.Parse(good, error)) << error;
     EXPECT_EQ(1u, layout.row_count());
     ASSERT_NE(nullptr, layout.FindRow("video.FPS")) << "a lookup is case-insensitive";
+    EXPECT_EQ("0.1", layout.FindRow("video.FPS")->step);
+
+    const std::string bad_step = R"({"pages":[{"id":"recording","label":"Recording","icon":"recording",
+        "tabs":[{"id":"capture","label":"Capture","cards":[{"id":"video","title":"Video",
+        "rows":[{"key":"Video.fps","tier":"basic","widget":"number","label":"Rate","help":"Rate.","step":"0"}]}]}]}]})";
+    EXPECT_FALSE(layout.Parse(bad_step, error));
+    EXPECT_NE(std::string::npos, error.find("step")) << error;
+
+    const std::string text_step = R"({"pages":[{"id":"recording","label":"Recording","icon":"recording",
+        "tabs":[{"id":"capture","label":"Capture","cards":[{"id":"video","title":"Video",
+        "rows":[{"key":"Video.encoder","tier":"basic","widget":"text","label":"Enc","help":"Enc.","step":"0.1"}]}]}]}]})";
+    EXPECT_FALSE(layout.Parse(text_step, error));
+    EXPECT_NE(std::string::npos, error.find("step")) << error;
 
     // The same row twice: a person would edit one and wonder why nothing happened.
     const std::string duplicated = R"({"pages":[{"id":"recording","label":"Recording","icon":"recording",
@@ -732,6 +745,8 @@ TEST(SettingsLayoutDocument, FindsTheLayoutInThePackedBundleByItsStem) {
     ASSERT_TRUE(LoadSettingsLayout(bundle, layout, error)) << error;
     EXPECT_GT(layout.row_count(), 200u);
     EXPECT_NE(nullptr, layout.FindRow("Video.fps"));
+    ASSERT_NE(nullptr, layout.FindRow("Graphics.sharpen_contrast"));
+    EXPECT_EQ("0.1", layout.FindRow("Graphics.sharpen_contrast")->step);
     EXPECT_NE(nullptr, layout.FindHidden("UI.first_run_done"));
 
     // A bundle without the document is an error with a sentence, not an empty layout the page would render blank.

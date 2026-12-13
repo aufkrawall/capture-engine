@@ -24,6 +24,7 @@
         'tracks'];
 
     const TRUE_WORDS = ['true', '1', 'yes', 'on'];
+    const SENTINEL_WORDS = ['default', 'auto', 'off'];
     // How a stored combination reads in the field.
     const DISPLAY_WORDS = {
         CTRL: 'Ctrl',
@@ -83,16 +84,79 @@
         }).join(' + ');
     }
 
-    // The number field's bounds, when the runtime describes the key.
-    function bounds(entry) {
-        const limits = { min: null, max: null, step: '1' };
+    function normalizeDecimal(text) {
+        return String(text == null ? '' : text).replace(/,/g, '.');
+    }
+
+    function decimalsOf(text) {
+        const dot = String(text).indexOf('.');
+        return dot < 0 ? 0 : String(text).length - dot - 1;
+    }
+
+    function formatDecimal(value, places) {
+        const fixed = value.toFixed(places);
+        const trimmed = places > 0 ? fixed.replace(/\.?0+$/, '') : fixed;
+        return trimmed === '-0' ? '0' : trimmed;
+    }
+
+    function resolveStep(row, entry) {
+        if (row && typeof row.step === 'string' && row.step !== '') return row.step;
+        if (entry && entry.type === 'float_text') {
+            const min = Number.parseFloat(entry.min);
+            const max = Number.parseFloat(entry.max);
+            if (Number.isFinite(min) && Number.isFinite(max) && max - min <= 2) return '0.1';
+        }
+        return '1';
+    }
+
+    // The number field's bounds and arrow step, from the schema and layout row.
+    function bounds(row, entry) {
+        const limits = { min: null, max: null, step: resolveStep(row, entry) };
         if (!entry) return limits;
         const min = Number.parseFloat(entry.min);
         const max = Number.parseFloat(entry.max);
         if (Number.isFinite(min)) limits.min = min;
         if (Number.isFinite(max)) limits.max = max;
-        if (entry.type === 'float_text') limits.step = 'any';
         return limits;
+    }
+
+    // Advances a numeric text value by `delta` steps, clamping to bounds and rounding out binary-float drift.
+    function stepValue(currentText, delta, limits) {
+        const step = Number.parseFloat(limits.step);
+        const stride = Number.isFinite(step) && step > 0 ? step : 1;
+        const normalized = normalizeDecimal(String(currentText == null ? '' : currentText).trim());
+        const parsed = normalized === '' ? NaN : Number(normalized);
+        const base = Number.isFinite(parsed) ? parsed : 0;
+        let next = base + delta * stride;
+        if (limits.min !== null && next < limits.min) next = limits.min;
+        if (limits.max !== null && next > limits.max) next = limits.max;
+        const places = Math.min(6, Math.max(decimalsOf(limits.step), Number.isFinite(parsed) ? decimalsOf(normalized) : 0));
+        return formatDecimal(next, places);
+    }
+
+    function isSentinelValue(text) {
+        return SENTINEL_WORDS.indexOf(String(text == null ? '' : text).trim().toLowerCase()) >= 0;
+    }
+
+    // Clicking into a field holding a sentinel word ("default", "auto", "off") highlights the whole word so typing
+    // replaces it directly; a second click inside the already-focused field places the caret normally.
+    function attachSentinelSelect(input) {
+        let selectOnMouseUp = false;
+        input.addEventListener('focus', function () {
+            if (!isSentinelValue(input.value)) return;
+            input.select();
+            selectOnMouseUp = true;
+        });
+        input.addEventListener('mouseup', function (event) {
+            if (!selectOnMouseUp) return;
+            selectOnMouseUp = false;
+            if (!isSentinelValue(input.value)) return;
+            event.preventDefault();
+            input.select();
+        });
+        input.addEventListener('keydown', function () { selectOnMouseUp = false; });
+        input.addEventListener('input', function () { selectOnMouseUp = false; });
+        input.addEventListener('blur', function () { selectOnMouseUp = false; });
     }
 
     // Widgets. Each answers { node, id, set(text, state), focus() } and reports every change through
@@ -300,26 +364,71 @@
         };
     }
 
+    // Uses a text input with decimal inputmode and explicit stepper buttons rather than native <input type="number">:
+    // browsers localize native number inputs to commas on non-English locales and step by 1 under step="any". This
+    // control always displays and stores dot-decimals, accepts comma input by normalizing it to a dot, and steps by the
+    // row's own increment (0.1 for fine decimal settings, 1 otherwise).
     function buildNumber(row, options) {
         const id = uniqueId('setting');
-        const limits = bounds(options.entry);
-        const attrs = { type: 'number', id: id, step: limits.step, inputmode: 'decimal' };
-        if (limits.min !== null) attrs.min = String(limits.min);
-        if (limits.max !== null) attrs.max = String(limits.max);
-        const input = dom.el('input', { class: 'input number__input', attrs: attrs });
+        const limits = bounds(row, options.entry);
+        const input = dom.el('input', {
+            class: 'input number__input',
+            attrs: { type: 'text', id: id, inputmode: 'decimal', spellcheck: 'false', autocomplete: 'off' }
+        });
+        const up = dom.el('button', {
+            class: 'number__step number__step--up',
+            attrs: { type: 'button', tabindex: '-1', 'aria-label': 'Increase ' + row.label }
+        }, [ce.icons.create('chevronUp')]);
+        const down = dom.el('button', {
+            class: 'number__step number__step--down',
+            attrs: { type: 'button', tabindex: '-1', 'aria-label': 'Decrease ' + row.label }
+        }, [ce.icons.create('chevronDown')]);
+        const steps = dom.el('div', { class: 'number__steps' }, [up, down]);
+        const control = dom.el('div', { class: 'number__control' }, [input, steps]);
         const node = dom.el('div', { class: 'number' }, [
-            input,
+            control,
             row.unit ? dom.el('span', { class: 'number__unit', text: row.unit }) : null
         ]);
+
+        function applyStep(delta) {
+            if (input.disabled) return;
+            const next = stepValue(input.value, delta, limits);
+            input.value = next;
+            options.onChange(next);
+        }
+
         input.addEventListener('input', function () {
-            options.onChange(input.value);
+            const normalized = normalizeDecimal(input.value);
+            if (normalized !== input.value) {
+                const start = input.selectionStart;
+                const end = input.selectionEnd;
+                input.value = normalized;
+                if (start !== null && end !== null) input.setSelectionRange(start, end);
+            }
+            options.onChange(normalized);
+        });
+        input.addEventListener('keydown', function (event) {
+            if (event.key === 'ArrowUp') {
+                event.preventDefault();
+                applyStep(1);
+            } else if (event.key === 'ArrowDown') {
+                event.preventDefault();
+                applyStep(-1);
+            }
+        });
+        [up, down].forEach(function (button, index) {
+            button.addEventListener('mousedown', function (event) { event.preventDefault(); });
+            button.addEventListener('click', function () { applyStep(index === 0 ? 1 : -1); });
         });
         return {
             node: node,
             id: id,
             set: function (text, state) {
-                if (document.activeElement !== input) input.value = String(text);
-                input.disabled = state.disabled === true;
+                if (document.activeElement !== input) input.value = normalizeDecimal(text);
+                const disabled = state.disabled === true;
+                input.disabled = disabled;
+                up.disabled = disabled;
+                down.disabled = disabled;
             },
             focus: function () {
                 input.focus();
@@ -378,6 +487,7 @@
             options.onChange(input.value);
         });
         if (!secret) {
+            attachSentinelSelect(input);
             return {
                 node: input,
                 id: id,
@@ -542,9 +652,10 @@
     function validate(widget, text, entry) {
         if (!entry) return '';
         if (entry.type !== 'int' && entry.type !== 'float_text') return '';
-        const value = Number(text);
-        if (text === '' || !Number.isFinite(value)) return 'Enter a number.';
-        const limits = bounds(entry);
+        const trimmed = String(text == null ? '' : text).trim();
+        const value = Number(trimmed);
+        if (trimmed === '' || !Number.isFinite(value)) return 'Enter a number.';
+        const limits = bounds(null, entry);
         if (limits.min !== null && value < limits.min) return 'Enter at least ' + limits.min + '.';
         if (limits.max !== null && value > limits.max) return 'Enter at most ' + limits.max + '.';
         return '';
@@ -642,6 +753,10 @@
         // switcher (the overlay preview's sample and backdrop). It takes the shape of a row: value_labels and an entry.
         choiceGroup: optionGroup,
         validate: validate,
-        describeHotkey: describeHotkey
+        describeHotkey: describeHotkey,
+        normalizeDecimal: normalizeDecimal,
+        resolveStep: resolveStep,
+        stepValue: stepValue,
+        isSentinelValue: isSentinelValue
     };
 }(window.ce = window.ce || {}));

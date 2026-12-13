@@ -22,6 +22,7 @@ constexpr size_t kMaxLayoutRows = 2048;
 constexpr size_t kMaxLabelBytes = 80;
 constexpr size_t kMaxHelpBytes = 400;
 constexpr size_t kMaxUnitBytes = 8;
+constexpr size_t kMaxStepBytes = 12;
 constexpr size_t kMinHiddenReasonBytes = 16;
 
 // The widget names the layout document carries, indexed by LayoutWidget: one list for the enumeration, the
@@ -176,9 +177,32 @@ bool Bounded(const JsonValue& array, std::string_view path, size_t maximum, bool
     return true;
 }
 
+// A positive decimal step string (e.g. "1", "0.1", "0.25"): ASCII digits with at most one dot, never leading/trailing
+// dot, and at least one non-zero digit.
+bool IsPositiveDecimalStep(std::string_view text) {
+    if (text.empty() || text.front() == '.' || text.back() == '.')
+        return false;
+    bool dot = false;
+    bool nonzero = false;
+    for (const char c : text) {
+        if (c == '.') {
+            if (dot)
+                return false;
+            dot = true;
+        } else if (c >= '0' && c <= '9') {
+            if (c != '0')
+                nonzero = true;
+        } else {
+            return false;
+        }
+    }
+    return nonzero;
+}
+
 // One row of one card.
 bool ParseRow(const JsonValue& value, std::string_view path, LayoutRow& row, std::string& error) {
-    if (!CheckMembers(value, {"key", "tier", "widget", "label", "help", "unit", "value_labels", "switch_key"}, path, error))
+    if (!CheckMembers(value, {"key", "tier", "widget", "label", "help", "unit", "step", "value_labels", "switch_key"},
+                      path, error))
         return false;
     if (!RequiredString(value, "key", path, 128, row.key, error))
         return false;
@@ -210,6 +234,14 @@ bool ParseRow(const JsonValue& value, std::string_view path, LayoutRow& row, std
         return Fail(error, Where(path, "unit"), "must not be empty");
     if (has_unit && row.widget != LayoutWidget::kNumber)
         return Fail(error, Where(path, "unit"), "only a number row shows a unit");
+
+    bool has_step = false;
+    if (!OptionalString(value, "step", path, kMaxStepBytes, row.step, has_step, error))
+        return false;
+    if (has_step && row.widget != LayoutWidget::kNumber)
+        return Fail(error, Where(path, "step"), "only a number row can set a step");
+    if (has_step && !IsPositiveDecimalStep(row.step))
+        return Fail(error, Where(path, "step"), "expected a positive decimal step such as '0.1'");
 
     bool has_switch = false;
     if (!OptionalString(value, "switch_key", path, 128, row.switch_key, has_switch, error))

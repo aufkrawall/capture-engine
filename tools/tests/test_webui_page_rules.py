@@ -88,6 +88,37 @@ answer({
 });
 """
 
+ROWS_INPUT = r"""
+const ce = load({ dom: {}, icons: { create: function () { return {}; } } }, ['rows.js']);
+const rows = ce.rows;
+const fine = { min: 0, max: 1, step: '0.1' };
+const whole = { min: -1, max: 6, step: '1' };
+answer({
+    normalized: [rows.normalizeDecimal('0,5'), rows.normalizeDecimal('1,25'), rows.normalizeDecimal('0.75')],
+    resolved: [
+        rows.resolveStep({ step: '0.1' }, { type: 'float_text', min: '0', max: '32' }),
+        rows.resolveStep({}, { type: 'float_text', min: '0', max: '1' }),
+        rows.resolveStep({}, { type: 'float_text', min: '-1', max: '6' }),
+        rows.resolveStep({}, { type: 'int', min: '0', max: '1' })
+    ],
+    stepped: [
+        rows.stepValue('0.1', 2, fine),
+        rows.stepValue('0.25', 1, fine),
+        rows.stepValue('0,95', 1, fine),
+        rows.stepValue('0.05', -1, fine),
+        rows.stepValue('', 1, fine),
+        rows.stepValue('-0.1', 1, { min: -1, max: 1, step: '0.1' }),
+        rows.stepValue('0', -1, whole)
+    ],
+    validated: [
+        rows.validate('number', '0.25', { type: 'float_text', min: '0', max: '1' }),
+        rows.validate('number', '   ', { type: 'float_text', min: '0', max: '1' }),
+        rows.validate('number', '1.2', { type: 'float_text', min: '0', max: '1' })
+    ],
+    sentinels: ['default', ' DEFAULT ', 'auto', 'Off', '0.5', 'custom', ''].map(rows.isSentinelValue)
+});
+"""
+
 REPORT = r"""
 const ce = load({}, ['benchmarks_report.js']);
 const rules = ce.benchmarksReport;
@@ -162,6 +193,14 @@ class PageRulesTest(unittest.TestCase):
         self.assertEqual(seen["replay"]["basis"], "configured", "the buffer's size says nothing about a rate")
         self.assertEqual(seen["words"], ["less than a minute", "1 minute", "3 hours", "47 hours", "3 days",
                                          "more than 99 days"])
+
+    def test_number_stepper_uses_dot_decimals_and_sentinels_are_detected(self) -> None:
+        seen = self.run_rules(ROWS_INPUT)
+        self.assertEqual(seen["normalized"], ["0.5", "1.25", "0.75"])
+        self.assertEqual(seen["resolved"], ["0.1", "0.1", "1", "1"])
+        self.assertEqual(seen["stepped"], ["0.3", "0.35", "1", "0", "0.1", "0", "-1"])
+        self.assertEqual(seen["validated"], ["", "Enter a number.", "Enter at most 1."])
+        self.assertEqual(seen["sentinels"], [True, True, True, True, False, False, False])
 
     def test_a_run_shows_what_its_report_holds(self) -> None:
         seen = self.run_rules(REPORT)

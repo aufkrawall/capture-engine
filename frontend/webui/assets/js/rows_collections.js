@@ -140,15 +140,24 @@
                     const input = dom.el('input', {
                         class: 'input matrix__cell',
                         attrs: {
-                            type: 'number',
-                            step: 'any',
+                            type: 'text',
+                            inputmode: 'decimal',
+                            spellcheck: 'false',
+                            autocomplete: 'off',
                             disabled: disabled,
                             'aria-label': row.label + ', value ' + (position + 1)
                         }
                     });
-                    input.value = cell.value;
+                    input.value = String(cell.value || '').replace(/,/g, '.');
                     input.addEventListener('input', function () {
-                        cells[position].value = input.value;
+                        const normalized = input.value.replace(/,/g, '.');
+                        if (normalized !== input.value) {
+                            const start = input.selectionStart;
+                            const end = input.selectionEnd;
+                            input.value = normalized;
+                            if (start !== null && end !== null) input.setSelectionRange(start, end);
+                        }
+                        cells[position].value = normalized;
                         publish();
                     });
                     line.appendChild(input);
