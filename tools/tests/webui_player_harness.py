@@ -373,3 +373,179 @@ runAsyncChecks().then(null, function (error) {
     process.exitCode = 1;
 });
 """
+
+
+# Home -> Library direct open: clicking a recent capture or screenshot hands its path to js/library.js before changing
+# the hash, and js/library.js opens that exact entry once the listing loads (one-shot, refusing in-progress files).
+HOME_OPEN_HARNESS = r"""
+const fs = require('node:fs');
+const vm = require('node:vm');
+const path = require('node:path');
+
+const ASSETS = EMPTY;
+
+function fail(message) { throw new Error(message); }
+function equal(actual, expected, what) {
+    if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+        fail(what + ': expected ' + JSON.stringify(expected) + ', got ' + JSON.stringify(actual));
+    }
+}
+
+function makeNode(tag) {
+    const listeners = {};
+    const attrs = {};
+    const node = {
+        tagName: String(tag || 'div').toUpperCase(),
+        className: '',
+        textContent: '',
+        hidden: false,
+        disabled: false,
+        open: false,
+        value: '',
+        dataset: {},
+        children: [],
+        style: { setProperty: function () {} },
+        classList: { add: function () {}, remove: function () {}, contains: function () { return false; } },
+        appendChild: function (child) { this.children.push(child); return child; },
+        insertBefore: function (child) { this.children.push(child); return child; },
+        remove: function () {},
+        setAttribute: function (k, v) { attrs[k] = String(v); },
+        getAttribute: function (k) { return Object.prototype.hasOwnProperty.call(attrs, k) ? attrs[k] : null; },
+        querySelector: function () { return null; },
+        querySelectorAll: function () { return []; },
+        addEventListener: function (name, fn) { (listeners[name] = listeners[name] || []).push(fn); },
+        emit: function (name) { (listeners[name] || []).forEach(function (fn) { fn({}); }); },
+        showModal: function () { this.open = true; },
+        close: function () { this.open = false; this.emit('close'); }
+    };
+    return node;
+}
+
+const dom = {
+    el: function (tag, opts, children) {
+        const node = makeNode(tag);
+        const o = opts || {};
+        if (o.class) node.className = o.class;
+        if (o.text !== undefined) node.textContent = String(o.text);
+        if (o.hidden) node.hidden = true;
+        if (o.attrs) Object.keys(o.attrs).forEach(function (k) { node.setAttribute(k, o.attrs[k]); });
+        if (o.on) Object.keys(o.on).forEach(function (k) { node.addEventListener(k, o.on[k]); });
+        (children || []).forEach(function (c) { if (c) node.appendChild(c); });
+        return node;
+    },
+    append: function (p, list) { (list || []).forEach(function (c) { if (c) p.appendChild(c); }); },
+    clear: function (p) { p.children = []; },
+    show: function (n, on) { n.hidden = !on; },
+    set: function (n, t) { n.textContent = String(t); }
+};
+
+function findByClass(root, cls) {
+    const out = [];
+    (function walk(node) {
+        if (!node) return;
+        if (typeof node.className === 'string' && node.className.split(' ').indexOf(cls) >= 0) out.push(node);
+        (node.children || []).forEach(walk);
+    }(root));
+    return out;
+}
+
+const items = [
+    { kind: 'screenshots', name: 'shot_20261214T100000000Z_p1_s0.png', path: 'C:\\Shots\\shot.png',
+      folder: 'Shots', size: 1234, capturedMs: 1797242400000 },
+    { kind: 'recordings', name: 'capture_stage_20261214T100100000Z_p1_s1.mkv', path: 'C:\\Videos\\stage.mkv',
+      folder: 'Videos', size: 0, capturedMs: 1797242460000, inProgress: true }
+];
+const toasts = [];
+const dialogRoot = makeNode('dialog');
+const stage = makeNode('div');
+const facts = makeNode('dl');
+const footer = makeNode('div');
+const saveCopy = makeNode('a');
+const dialogObj = {
+    root: dialogRoot, stage: stage, facts: facts, footer: footer, saveCopy: saveCopy,
+    sentence: makeNode('p'), tracks: makeNode('div'), trackSelect: makeNode('select'),
+    rename: makeNode('div'), input: makeNode('input'), recycleButton: makeNode('button'),
+    renameButton: makeNode('button'), revealButton: makeNode('button'), title: makeNode('h3'),
+    kind: makeNode('span'), openWords: function () {}
+};
+
+const sandbox = {
+    console: console,
+    encodeURIComponent: encodeURIComponent,
+    location: { hash: '#home' },
+    document: { hidden: false, addEventListener: function () {}, removeEventListener: function () {} },
+    queueMicrotask: function (fn) { Promise.resolve().then(fn); },
+    ce: {
+        dom: dom,
+        format: {
+            DASH: '-', duration: function () { return '0:01'; }, bytes: function (n) { return String(n) + ' B'; },
+            bitrate: function () { return '-'; }, framePair: function () { return '-'; },
+            percent: function () { return '-'; }, ratio: function () { return 0; },
+            fps: function () { return '-'; }, text: function (s) { return s || '-'; }
+        },
+        icons: { create: function () { return makeNode('svg'); } },
+        thumbnails: { attach: function () {}, hold: function () {}, address: function () { return ''; } },
+        recordMenu: { build: function () { return { toggle: makeNode('button'), menu: makeNode('div'), render: function () {} }; } },
+        homeSummary: { build: function () { return { root: makeNode('div') }; }, render: function () {} },
+        shell: { toast: function (msg) { toasts.push(msg); }, banner: function () {} },
+        libraryDays: {
+            timeOf: function (i) { return i.capturedMs; },
+            group: function (arr) { return [{ key: 'today', label: 'Today', items: arr }]; }
+        },
+        libraryViewer: { create: function () { return { root: makeNode('dialog'), open: function () {} }; } },
+        library: { dialog: { build: function () { return dialogObj; }, unplayable: function () { return makeNode('div'); } } },
+        api: {
+            connection: function () { return 'live'; },
+            on: function () { return function () {}; },
+            status: function () { return Promise.resolve({ ok: true, data: { state: 'running', recording: {} } }); },
+            send: function (_m, url) {
+                if (url === 'api/v1/library') return Promise.resolve({ ok: true, data: { available: true, items: items } });
+                return Promise.resolve({ ok: true, data: {} });
+            }
+        }
+    }
+};
+sandbox.window = sandbox;
+const context = vm.createContext(sandbox);
+vm.runInContext(fs.readFileSync(path.join(ASSETS, 'js/library.js'), 'utf8'), context, { filename: 'library.js' });
+vm.runInContext(fs.readFileSync(path.join(ASSETS, 'js/home.js'), 'utf8'), context, { filename: 'home.js' });
+
+async function run() {
+    const homeHost = makeNode('div');
+    const home = sandbox.ce.home.mount(homeHost);
+    await new Promise(function (r) { setImmediate(r); });
+    const tiles = findByClass(homeHost, 'recent__tile');
+    equal(tiles.length, 2, 'two recent tiles on Home');
+
+    // Clicking an in-progress tile stays on Home and explains why.
+    tiles[1].emit('click');
+    equal(sandbox.location.hash, '#home', 'in-progress tile does not navigate away');
+    equal(toasts.length, 1, 'in-progress tile shows a toast');
+
+    // Clicking a finished screenshot navigates to #library and opens that exact file in the lightbox.
+    tiles[0].emit('click');
+    equal(sandbox.location.hash, '#library', 'finished tile navigates to Library');
+    home.destroy();
+
+    const libHost = makeNode('div');
+    const lib = sandbox.ce.library.mount(libHost);
+    await new Promise(function (r) { setImmediate(r); });
+    equal(dialogRoot.open, true, 'Library opens the lightbox automatically');
+    equal(dialogRoot.dataset.name, items[0].name, 'Library opens the clicked screenshot');
+    dialogRoot.close();
+    lib.destroy();
+
+    // Mounting Library again without a Home click stays on the overview (one-shot).
+    const lib2 = sandbox.ce.library.mount(makeNode('div'));
+    await new Promise(function (r) { setImmediate(r); });
+    equal(dialogRoot.open, false, 'pending open is consumed once');
+    lib2.destroy();
+
+    console.log('all checks passed');
+}
+
+run().then(null, function (error) {
+    console.log('check failed: ' + (error && error.message ? error.message : String(error)));
+    process.exitCode = 1;
+});
+"""

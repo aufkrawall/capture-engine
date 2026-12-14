@@ -414,3 +414,21 @@ class LibraryPageSteps:
             "real MSE decode after switching to Track 2 (1)")
         self.page.screenshot("8h_library_real_segments")
         self.library_close()
+
+    def test_8i_home_recent_tile_opens_entry_in_library(self) -> None:
+        self.page.evaluate("location.hash = '#home'")
+        self.page.wait_for("document.querySelectorAll('.recent__tile').length >= 1", "recent captures on Home")
+        self.page.evaluate("""(() => {
+            const tile = [...document.querySelectorAll('.recent__tile')]
+                .find(t => t.querySelector('.recent__name')?.textContent === 'screenshot');
+            if (!tile) throw new Error('missing screenshot tile on Home');
+            tile.click();
+        })()""")
+        self.page.wait_for("location.hash === '#library'", "navigated to Library")
+        self.page.wait_for("document.querySelector('.library__dialog')?.open === true", "lightbox opened from Home")
+        self.page.wait_for(
+            "(document.querySelector('.library__dialog')?.dataset.name || '').startsWith('screenshot')",
+            "the clicked screenshot opened directly")
+        self.library_close()
+        self.page.evaluate("location.hash = '#home'")
+        self.page.wait_for("Boolean(document.querySelector('.hero__title'))", "back on Home")

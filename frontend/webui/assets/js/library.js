@@ -1,35 +1,13 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 aufkrawall
 
-// The Library page: the media the three folders of the settings hold, drawn as one grid with a filter row, and a
-// lightbox that plays or shows one file at a time.
+// The Library page: recordings, replays and screenshots from the three settings folders as one grid with a filter row,
+// and a lightbox that plays or shows one file at a time (contract: frontend/webui/webui_library_api.h; markup:
+// js/library_dialog.js; playback: js/player.js; full-size picture view: js/library_viewer.js).
 //
-// The wire is frontend/webui/webui_library_api.h's: `GET api/v1/library` lists the recordings, the replays and the
-// screenshots, `GET api/v1/library/info` is one file's probed facts, `GET api/v1/library/image` is one picture's bytes,
-// and `POST .../rename`, `.../recycle`, `.../reveal` and `.../open` are the four actions a tile offers. The player is
-// js/player.js: a native MP4/MOV comes from `api/v1/library/media` (a bounded Range answer), and a container the browser
-// cannot demux - Matroska is the runtime's default - comes from `api/v1/library/segment` as fragmented-MP4 pieces over
-// Media Source Extensions.
-//
-// The lightbox's markup is js/library_dialog.js; this module is the page that drives it, because one file cannot hold
-// both and stay under the line ceiling.
-//
-// Handing a recording to the person at the desk is two actions, and the page keeps them apart: "Open in your player"
-// asks the agent's `open_external` for the program Windows associates with the file, and "Show in folder" asks `reveal`
-// for an Explorer window with it selected. For a screenshot the first reads "Open in your image viewer". A screenshot
-// is also one press away from its full size in the page itself (js/library_viewer.js).
-//
-// One thing this page states rather than fakes, because this build cannot do it: what a screenshot shows. A capture is
-// one SDR PNG, and an HDR source yields the 4:4:4 AVIF beside it under one name seed; the page shows the PNG and offers
-// the AVIF as the second variant of that one capture. A capture the runtime published as AVIF alone is its own file.
-//
-// The audio of a recording is not on that list: `probe_media` reports one record per audio track and `media_segment`
-// takes the track's ordinal, so the lightbox offers the mix of every track, each track by name and the audio the file
-// already holds, and re-opens the walk at the playhead when the choice changes. A file that holds one track draws no
-// switcher, because there is nothing to choose between.
-//
-// Every string reaches the DOM through textContent (js/dom.js), so a file name, a folder name or a server sentence can
-// never become markup.
+// Open outside (`open_external`) and Show in folder (`reveal`) stay separate; HDR screenshot pairs show the SDR PNG
+// with an AVIF toggle; multi-track recordings offer a track switcher over fragmented segments. Every string reaches
+// the DOM through textContent (js/dom.js), so a file name, a folder name or a server sentence can never become markup.
 
 (function (ce) {
     'use strict';
@@ -70,6 +48,8 @@
         'This browser plays the file as it stands, so it cannot choose an audio track. Open it in your player to ' +
         'choose one there.';
     const NO_PLAYER = 'This browser cannot play that file. Open it in your player instead.';
+    // One-shot file path handed over by another page (Home's recent captures) to open as soon as the listing loads.
+    let pendingOpenPath = '';
 
     function toast(message, kind) {
         if (ce.shell && typeof ce.shell.toast === 'function') ce.shell.toast(message, kind || 'info');
@@ -283,6 +263,7 @@
         let openItem = null;
         let player = null;
         let busy = false;
+        let destroyed = false;
         // The audio selection of the open file, read when a segment request is built: -1 is the audio the file already
         // holds, which is what a recording plays before anyone touches the switcher.
         const choice = { audio: -1 };
@@ -700,19 +681,34 @@
                 : 'No ' + filter + ' here. Choose All to see the rest.';
         }
 
+        function openPending() {
+            const target = pendingOpenPath;
+            pendingOpenPath = '';
+            if (target === '') return;
+            const match = list(listing, 'items').find(function (item) {
+                return pick(item, 'path') === target && item.inProgress !== true;
+            });
+            if (match) open(match);
+        }
+
         function load() {
             grid.refresh.disabled = true;
             ce.api.send('GET', ROUTES.list).then(function (result) {
+                if (destroyed) return;
                 grid.refresh.disabled = false;
                 if (result.ok) {
                     listing = result.data || null;
                     render();
+                    openPending();
                     return;
                 }
+                pendingOpenPath = '';
                 listing = { available: false, message: result.message };
                 render();
                 if (result.status >= 400) banner(result.message);
             }, function () {
+                if (destroyed) return;
+                pendingOpenPath = '';
                 grid.refresh.disabled = false;
                 listing = { available: false, message: 'Capture Engine is not answering.' };
                 render();
@@ -763,6 +759,8 @@
 
         return {
             destroy: function () {
+                destroyed = true;
+                pendingOpenPath = '';
                 offScreenshot();
                 offReplay();
                 offRecording();
@@ -784,8 +782,9 @@
     // adds its own two members to that object instead of replacing it.
     ce.library = ce.library || {};
     ce.library.mount = mount;
-    // The switcher's model, exported because it is a pure function of the probe's answer: the node harness pins the
-    // entries and their labels without a browser, and the page itself uses the same function.
+    ce.library.openPath = function (path) {
+        pendingOpenPath = typeof path === 'string' ? path : '';
+    };
     ce.library.audioChoices = audioChoices;
     ce.library.offersTrackChoice = offersTrackChoice;
 }(window.ce = window.ce || {}));

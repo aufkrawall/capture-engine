@@ -471,8 +471,9 @@
             if (!item || typeof item !== 'object') return;
             const named = typeof item.kind === 'string' && Object.prototype.hasOwnProperty.call(KIND_LABELS, item.kind)
                 ? KIND_LABELS[item.kind] : 'File';
-            // A file Capture Engine is still writing gets no picture (js/thumbnails.js) and says so.
-            const kind = item.inProgress === true ? 'Being written' : named;
+            // A file Capture Engine is still writing gets no picture (js/thumbnails.js) and opens nothing.
+            const writing = item.inProgress === true;
+            const kind = writing ? 'Being written' : named;
             const thumb = dom.el('span', { class: 'recent__thumb' }, [
                 ce.icons.create(item.kind === 'screenshots' ? 'library' : 'recording')
             ]);
@@ -487,6 +488,14 @@
                 attrs: { type: 'button', title: typeof item.name === 'string' ? item.name : '' },
                 on: {
                     click: function () {
+                        if (writing) {
+                            notify('Capture Engine is still writing this file. It opens once it is saved.');
+                            return;
+                        }
+                        if (ce.library && typeof ce.library.openPath === 'function' &&
+                            typeof item.path === 'string' && item.path !== '') {
+                            ce.library.openPath(item.path);
+                        }
                         window.location.hash = '#library';
                     }
                 }

@@ -4,6 +4,10 @@
 
 Changes since [v0.1.7166](https://github.com/aufkrawall/capture-engine/releases/tag/v0.1.7166).
 
+### Fixed
+
+- **Web UI Home: clicking a recent capture or screenshot now opens that entry directly:** previously, clicking any tile in Recent captures only switched to the Library overview grid. Clicking a finished recording, replay, or screenshot on Home now navigates to Library and opens that exact entry in the lightbox immediately (while files still being written show a status toast instead of navigating away).
+
 ## v0.1.7166
 
 Changes since [v0.1.7165](https://github.com/aufkrawall/capture-engine/releases/tag/v0.1.7165).
