@@ -350,7 +350,7 @@ TEST(StreamlineRuntimePolicyTest, AbandonedFFXStartupIsRetiredAtEveryAuthoritati
     ASSERT_NE(destroyRetire, std::string::npos);
     const size_t swapchainGate = ffxContext.rfind("if (isFGSwapchainContext) {", destroyRetire);
     ASSERT_NE(swapchainGate, std::string::npos);
-    const size_t countGate = ffxContext.find("if (newCount == 0) {");
+    const size_t countGate = ffxContext.find("if (allNativeFSRContextsGone) {");
     ASSERT_NE(countGate, std::string::npos);
     EXPECT_LT(destroyRetire, countGate) << "the retirement must not depend on the FG context count";
 }
