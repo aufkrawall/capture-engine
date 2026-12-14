@@ -1,4 +1,5 @@
 #include "config_load_internal.h"
+#include "common/overlay/overlay_position.h"
 
 namespace {
 
@@ -110,15 +111,7 @@ void LoadOverlay(ConfigReader& reader, AppConfig& config) {
     config.overlay.screenshotIncludeThirdPartyOverlays =
         reader.GetBool("Overlay", "screenshot_include_third_party_overlays", true);
 
-    std::string pos = reader.GetStr("Overlay", "position", "TopLeft");
-    if (pos == "TopRight")
-        config.overlay.position = OverlayPosition::TopRight;
-    else if (pos == "BottomLeft")
-        config.overlay.position = OverlayPosition::BottomLeft;
-    else if (pos == "BottomRight")
-        config.overlay.position = OverlayPosition::BottomRight;
-    else
-        config.overlay.position = OverlayPosition::TopLeft;
+    config.overlay.position = ce::overlay::ParseOverlayPosition(reader.GetStr("Overlay", "position", "TopLeft"));
 
     config.overlay.padding = reader.GetBoundedInt("Overlay", "padding", 10, 0, 4096);
 

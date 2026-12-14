@@ -14,7 +14,8 @@ namespace {
 using namespace ce::config::defaults;
 
 // The values the injected overlay's own parsers accept; an unknown name falls back to the default.
-constexpr const char* kOverlayPositionValues[] = {"TopLeft", "TopRight", "BottomLeft", "BottomRight"};
+constexpr const char* kOverlayPositionValues[] = {"TopLeft",    "TopCenter",   "TopRight",     "LeftCenter",
+                                                  "RightCenter", "BottomLeft", "BottomCenter", "BottomRight"};
 constexpr const char* kFrametimeSourceValues[] = {"display_change", "presentation"};
 constexpr const char* kOverlayLayoutValues[] = {"hero", "list", "meters", "strip"};
 constexpr const char* kSensorsModeValues[] = {"off", "auto", "on"};

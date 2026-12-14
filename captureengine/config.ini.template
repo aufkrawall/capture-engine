@@ -500,7 +500,7 @@ screenshot_include_overlay=true
 ; capture (WGC / DXGI Duplication) always records the composited display output.
 capture_include_third_party_overlays=true
 screenshot_include_third_party_overlays=true
-; TopLeft, TopRight, BottomLeft, or BottomRight.
+; TopLeft, TopCenter, TopRight, LeftCenter, RightCenter, BottomLeft, BottomCenter, or BottomRight.
 position=TopLeft
 ; 0-4096 pixels.
 padding=10

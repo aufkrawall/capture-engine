@@ -6,6 +6,7 @@ Changes since [v0.1.7166](https://github.com/aufkrawall/capture-engine/releases/
 
 ### Improved
 
+- **In-game overlay: renamed Corner to Position and added four edge-center anchors:** `[Overlay] position` now supports `TopCenter`, `BottomCenter`, `LeftCenter`, and `RightCenter` in addition to the four corners, and the Web UI labels the controls **Position** and **Distance from the edge** (live preview and in-game renderer share the same pixel-snapped origin calculation).
 - **Web UI: Fragmented MP4/MOV toggle now appears in Basic settings when MP4 or MOV is selected:** `Output.fragmented_mp4` ("Fragmented MP4/MOV (crash-safe)") was previously hidden behind the Advanced toggle. It is now a Basic-tier setting gated on `Output.container` (`mp4` or `mov`), so MKV users see no extra clutter while MP4/MOV users can toggle crash-safe fragmentation directly below Container format without editing `config.ini`.
 
 ### Fixed

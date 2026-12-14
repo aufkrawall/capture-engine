@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "hook/metrics/performance_metrics.h"
+#include "common/overlay/overlay_position.h"
 #include "hook/overlay/overlay_adapter.h"
 #include "hook/runtime/ipc_client.h"
 #include "hook/runtime/hook_clock.h"
@@ -259,8 +260,10 @@ TEST(OverlayLayoutSelectionTest, NarrowViewportsKeepTheGraphTailAndHonorEveryCor
     harness.Feed(300);
     harness.shm->runtimeState.isRecording.store(true, std::memory_order_release);
     for (OverlayLayout layout : {OverlayLayout::Hero, OverlayLayout::List, OverlayLayout::Meters}) {
-        for (OverlayPosition corner : {OverlayPosition::TopLeft, OverlayPosition::TopRight,
-                                       OverlayPosition::BottomLeft, OverlayPosition::BottomRight}) {
+        for (OverlayPosition corner :
+             {OverlayPosition::TopLeft, OverlayPosition::TopCenter, OverlayPosition::TopRight,
+              OverlayPosition::LeftCenter, OverlayPosition::RightCenter, OverlayPosition::BottomLeft,
+              OverlayPosition::BottomCenter, OverlayPosition::BottomRight}) {
             auto cfg = harness.shm->ReadOverlayConfig();
             cfg.layout = layout;
             cfg.position = corner;
@@ -282,6 +285,45 @@ TEST(OverlayLayoutSelectionTest, NarrowViewportsKeepTheGraphTailAndHonorEveryCor
             EXPECT_EQ(harness.counts.lastCommands.size(), 3u);
         }
     }
+}
+
+TEST(OverlayPositionOriginTest, ResolvesAllEightAnchorsAndClampsOversizedPanels) {
+    using ce::overlay::ParseOverlayPosition;
+    using ce::overlay::ResolveOverlayOrigin;
+
+    EXPECT_EQ(ParseOverlayPosition("TopLeft"), OverlayPosition::TopLeft);
+    EXPECT_EQ(ParseOverlayPosition("TopCenter"), OverlayPosition::TopCenter);
+    EXPECT_EQ(ParseOverlayPosition("TopRight"), OverlayPosition::TopRight);
+    EXPECT_EQ(ParseOverlayPosition("LeftCenter"), OverlayPosition::LeftCenter);
+    EXPECT_EQ(ParseOverlayPosition("RightCenter"), OverlayPosition::RightCenter);
+    EXPECT_EQ(ParseOverlayPosition("BottomLeft"), OverlayPosition::BottomLeft);
+    EXPECT_EQ(ParseOverlayPosition("BottomCenter"), OverlayPosition::BottomCenter);
+    EXPECT_EQ(ParseOverlayPosition("BottomRight"), OverlayPosition::BottomRight);
+    EXPECT_EQ(ParseOverlayPosition("topcenter"), OverlayPosition::TopLeft);
+
+    const auto tl = ResolveOverlayOrigin(OverlayPosition::TopLeft, 1920.0f, 1080.0f, 300.0f, 120.0f, 12.0f);
+    EXPECT_FLOAT_EQ(tl.x, 12.0f);
+    EXPECT_FLOAT_EQ(tl.y, 12.0f);
+
+    const auto tc = ResolveOverlayOrigin(OverlayPosition::TopCenter, 1920.0f, 1080.0f, 300.0f, 120.0f, 12.0f);
+    EXPECT_FLOAT_EQ(tc.x, 810.0f);
+    EXPECT_FLOAT_EQ(tc.y, 12.0f);
+
+    const auto bc = ResolveOverlayOrigin(OverlayPosition::BottomCenter, 1920.0f, 1080.0f, 300.0f, 120.0f, 12.0f);
+    EXPECT_FLOAT_EQ(bc.x, 810.0f);
+    EXPECT_FLOAT_EQ(bc.y, 948.0f);
+
+    const auto lc = ResolveOverlayOrigin(OverlayPosition::LeftCenter, 1920.0f, 1080.0f, 300.0f, 120.0f, 12.0f);
+    EXPECT_FLOAT_EQ(lc.x, 12.0f);
+    EXPECT_FLOAT_EQ(lc.y, 480.0f);
+
+    const auto rc = ResolveOverlayOrigin(OverlayPosition::RightCenter, 1920.0f, 1080.0f, 300.0f, 120.0f, 12.0f);
+    EXPECT_FLOAT_EQ(rc.x, 1608.0f);
+    EXPECT_FLOAT_EQ(rc.y, 480.0f);
+
+    const auto clamped = ResolveOverlayOrigin(OverlayPosition::BottomCenter, 200.0f, 100.0f, 400.0f, 200.0f, 12.0f);
+    EXPECT_FLOAT_EQ(clamped.x, 0.0f);
+    EXPECT_FLOAT_EQ(clamped.y, 0.0f);
 }
 
 TEST(OverlayFrameCostTest, DisplayStartupWaitsWithoutPlottingWarmPresentationHistory) {

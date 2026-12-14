@@ -1,4 +1,5 @@
 #include "overlay_adapter_internal.h"
+#include "common/overlay/overlay_position.h"
 #include "hook/runtime/hook_clock.h"
 
 namespace {
@@ -106,12 +107,11 @@ void OverlayAdapter::RenderContent(int viewportWidth, int viewportHeight, const 
     if (panelScene.width <= 0.0f)
         return;
 
-    float x = padding;
-    float y = padding;
-    if (cfg.position == OverlayPosition::TopRight || cfg.position == OverlayPosition::BottomRight)
-        x = (std::max)(0.0f, static_cast<float>(viewportWidth) - padding - panelScene.width);
-    if (cfg.position == OverlayPosition::BottomLeft || cfg.position == OverlayPosition::BottomRight)
-        y = (std::max)(0.0f, static_cast<float>(viewportHeight) - padding - panelScene.height);
+    const ce::overlay::PanelOrigin origin = ce::overlay::ResolveOverlayOrigin(
+        cfg.position, static_cast<float>(viewportWidth), static_cast<float>(viewportHeight), panelScene.width,
+        panelScene.height, padding);
+    const float x = origin.x;
+    const float y = origin.y;
 
     namespace panel = ce::overlay_panel;
     const panel::SceneStyle style = panel::StyleFrom(cfg, dpiScale);

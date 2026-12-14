@@ -1451,12 +1451,16 @@
                   "key": "Overlay.position",
                   "tier": "basic",
                   "widget": "select",
-                  "label": "Corner",
-                  "help": "Which corner of the game window the overlay sits in.",
+                  "label": "Position",
+                  "help": "Where on the game window the overlay sits.",
                   "value_labels": {
                     "TopLeft": "Top left",
+                    "TopCenter": "Top center",
                     "TopRight": "Top right",
+                    "LeftCenter": "Left edge center",
+                    "RightCenter": "Right edge center",
                     "BottomLeft": "Bottom left",
+                    "BottomCenter": "Bottom center",
                     "BottomRight": "Bottom right"
                   }
                 },
@@ -1464,7 +1468,7 @@
                   "key": "Overlay.padding",
                   "tier": "basic",
                   "widget": "number",
-                  "label": "Distance from the corner",
+                  "label": "Distance from the edge",
                   "help": "0 to 4096 pixels.",
                   "unit": "px"
                 },

@@ -271,6 +271,10 @@ TEST(OverlayPreviewDraft, ThePreviewResolvesAValueTheWayTheLoaderDoes) {
         const char* value;
     } cases[] = {
         {"enabled", "off"},
+        {"position", "TopCenter"},
+        {"position", "BottomCenter"},
+        {"position", "LeftCenter"},
+        {"position", "RightCenter"},
         {"position", "BottomRight"},
         {"position", "bottomright"},
         {"padding", "24"},

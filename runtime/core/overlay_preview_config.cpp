@@ -16,6 +16,7 @@
 
 #include "common/config/config.h"
 #include "common/config/config_ini_reader.h"
+#include "common/overlay/overlay_position.h"
 #include "common/platform/strict_float_parse.h"
 #include "common/platform/strict_integer_parse.h"
 
@@ -152,14 +153,7 @@ void ApplyOverlayValue(std::string_view key, std::string_view raw, OverlayConfig
     }
     if (is("position")) {
         // The position names are matched exactly, the way the loader matches them: a lowercase name is TopLeft.
-        if (text == "TopRight")
-            out.position = OverlayPosition::TopRight;
-        else if (text == "BottomLeft")
-            out.position = OverlayPosition::BottomLeft;
-        else if (text == "BottomRight")
-            out.position = OverlayPosition::BottomRight;
-        else
-            out.position = OverlayPosition::TopLeft;
+        out.position = ce::overlay::ParseOverlayPosition(text);
         return;
     }
     if (is("padding")) {

@@ -18,6 +18,7 @@
 #include "common/overlay/overlay_layout_policy.h"
 #include "common/overlay/overlay_panel.h"
 #include "common/overlay/overlay_panel_draw.h"
+#include "common/overlay/overlay_position.h"
 #include "common/overlay/overlay_preview_samples.h"
 
 #include <algorithm>
@@ -193,12 +194,11 @@ bool BuildOverlayPreviewPaint(const OverlayPreviewSettings& settings, OverlayPre
     if (paint.scene.width <= 0.0f || paint.scene.height <= 0.0f)
         return false;
 
-    paint.x = padding;
-    paint.y = padding;
-    if (overlay.position == OverlayPosition::TopRight || overlay.position == OverlayPosition::BottomRight)
-        paint.x = (std::max)(0.0f, static_cast<float>(canvasWidth) - padding - paint.scene.width);
-    if (overlay.position == OverlayPosition::BottomLeft || overlay.position == OverlayPosition::BottomRight)
-        paint.y = (std::max)(0.0f, static_cast<float>(canvasHeight) - padding - paint.scene.height);
+    const overlay::PanelOrigin origin = overlay::ResolveOverlayOrigin(
+        overlay.position, static_cast<float>(canvasWidth), static_cast<float>(canvasHeight), paint.scene.width,
+        paint.scene.height, padding);
+    paint.x = origin.x;
+    paint.y = origin.y;
 
     // At 100%, like the atlas (RenderOverlayPreview).
     paint.style = overlay_panel::StyleFrom(overlay, 1.0f);
