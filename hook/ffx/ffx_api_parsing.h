@@ -417,4 +417,34 @@ inline UnobservedContextAdoption ClassifyUnobservedContextFromConfigure(StructTy
     return {};
 }
 
+// Co-resident DLSS-G/FFX enabler stacks (for example OptiScaler's `FG Input=DLSSG via Streamline` with
+// `FG Output=DLSSG (FFX + Enabler)` in 2x/4x modes) keep Streamline's `sl.dlss_g.dll` as the sole DXGI
+// swapchain presenter while calling `amd_fidelityfx_framegeneration_dx12.dll` inside `sl.dlss_g.dll`'s worker
+// thread purely as an offscreen compute interpolator: only an effect context (0x20000) is created, never an
+// FFX swapchain context (0x30000), and `ffxConfigure` passes `swapChain == nullptr` and `presentCallback == nullptr`.
+// Treating that compute-only configure as native FSR FG steals ownership from active Streamline DLSS-G, suspends
+// PostSL, and forces `syncInit=false`, leaving the overlay invisible until DLSS-G turns off.
+inline bool ShouldTreatFFXConfigureAsStreamlineHostedAuxiliaryCompute(
+    bool recognizedFGConfigure, bool hasConfigSwapChain, bool hasAppPresentCallback, bool hasCallbackBridge,
+    bool hasLiveFFXSwapchainContext, bool runtimeOwnedSwapchainActive, bool streamlineFGRunning) {
+    return recognizedFGConfigure && !hasConfigSwapChain && !hasAppPresentCallback && !hasCallbackBridge &&
+           !hasLiveFFXSwapchainContext && !runtimeOwnedSwapchainActive && streamlineFGRunning;
+}
+
+// When a compute-only FFX effect context hosted under Streamline DLSS-G is later destroyed (either on the next
+// Streamline activation or seconds after pausing into the menu), skip native FSR swapchain/runtime teardown so it
+// never clears Streamline's presentation monitor or arms post-FSR swapchain recovery flags.
+inline bool ShouldBypassNativeFSRTeardownForDestroyedContext(
+    bool isFGSwapchainContext, bool isStreamlineAuxiliaryContext, bool wasConfiguredForNativeFSR,
+    bool hasLiveFFXSwapchainContext, bool runtimeOwnedSwapchainActive, bool streamlineFGRunning) {
+    if (isFGSwapchainContext) {
+        return false;
+    }
+    if (isStreamlineAuxiliaryContext) {
+        return true;
+    }
+    return !wasConfiguredForNativeFSR && !hasLiveFFXSwapchainContext && !runtimeOwnedSwapchainActive &&
+           streamlineFGRunning;
+}
+
 }  // namespace ce::ffx_api

@@ -16,6 +16,7 @@ Changes since [v0.1.7166](https://github.com/aufkrawall/capture-engine/releases/
 
 ### Fixed
 
+- **In-game overlay disappeared during gameplay with 2x and 4x Frame Generation on OptiScaler Streamline + FFX Enabler setups (such as Alan Wake 2) and only returned in menus:** when Streamline (`sl.dlss_g.dll`) remained the active DXGI swapchain presenter while an enabler invoked `amd_fidelityfx_framegeneration_dx12.dll` purely as a compute-only interpolator (`ffxConfigure` with `swapChain=null` and `presentCallback=null` and no FFX swapchain context), Capture Engine misclassified that call as native FSR Frame Generation taking over presentation, suspended the PostSL overlay route (`postsl-inactive`), invalidated overlay sync resources (`overlay-backend-uninitialized`), and left the overlay invisible until DLSS-G turned off in menus. Capture Engine now recognizes compute-only FidelityFX interpolation hosted under active Streamline Frame Generation as auxiliary work, preserving the active Streamline PostSL overlay route and DLSS-G status across gameplay and context teardown.
 - **Web UI Home: clicking a recent capture or screenshot now opens that entry directly:** previously, clicking any tile in Recent captures only switched to the Library overview grid. Clicking a finished recording, replay, or screenshot on Home now navigates to Library and opens that exact entry in the lightbox immediately (while files still being written show a status toast instead of navigating away).
 
 ## v0.1.7166

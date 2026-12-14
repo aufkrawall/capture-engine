@@ -147,6 +147,10 @@ inline std::unordered_map<ffxContext, uint32_t> ffx_hook_g_ContextTypeMap;
 
 inline std::unordered_set<ffxContext> ffx_hook_g_VulkanContextSet;
 
+// Effect contexts observed running compute-only FFX interpolation (null swapchain + null present callback, no FFX
+// swapchain context) underneath an active Streamline DLSS-G presenter.
+inline std::unordered_set<ffxContext> ffx_hook_g_StreamlineAuxiliaryContextSet;
+
 // Serializes post-provider transition publication with successful context destruction. The FFX provider may invoke
 // configure from multiple threads; CE's global routing/session mutations must never overlap or race context erasure.
 inline std::mutex ffx_hook_g_FrameGenerationRoutingTransitionMutex;

@@ -277,6 +277,8 @@ void Shutdown() {
     {
         std::lock_guard<std::mutex> contextLock(ffx_hook_g_ContextMapMutex);
         ffx_hook_g_ContextTypeMap.clear();
+        ffx_hook_g_VulkanContextSet.clear();
+        ffx_hook_g_StreamlineAuxiliaryContextSet.clear();
         ffx_hook_g_FrameGenerationRoutingByContext.clear();
     }
     {

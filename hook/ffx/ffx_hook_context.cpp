@@ -224,10 +224,18 @@ ffxReturnCode_t Hooked_ffxConfigure(ffxContext* ffx_hook_context,  const ffxConf
 
     bool isVulkanContext = false;
     bool contextTracked = true;
+    bool hasLiveFFXSwapchainContext = false;
     {
         std::lock_guard<std::mutex> lock(ffx_hook_g_ContextMapMutex);
         isVulkanContext = ffx_hook_g_VulkanContextSet.find(contextHandle) != ffx_hook_g_VulkanContextSet.end();
         contextTracked = !contextHandle || ffx_hook_g_ContextTypeMap.find(contextHandle) != ffx_hook_g_ContextTypeMap.end();
+        for (const auto& entry : ffx_hook_g_ContextTypeMap) {
+            if (entry.second == ffx_hook_FFX_API_EFFECT_ID_FRAMEGENERATIONSWAPCHAIN &&
+                ffx_hook_g_VulkanContextSet.find(entry.first) == ffx_hook_g_VulkanContextSet.end()) {
+                hasLiveFFXSwapchainContext = true;
+                break;
+            }
+        }
     }
     if (isVulkanContext) {
         const ffxReturnCode_t result = CallFfxConfigureOriginalGuarded(originalConfigure, ffx_hook_context, ffx_hook_desc);
@@ -286,13 +294,26 @@ ffxReturnCode_t Hooked_ffxConfigure(ffxContext* ffx_hook_context,  const ffxConf
     bool stagedNewBridge = false;
     bool updateExistingBridgeOnSuccess = false;
     bool clearBridgeOnSuccess = false;
+    bool streamlineHostedAuxiliaryCompute = false;
     if (recognizedFGConfigure) {
         localConfig = *reinterpret_cast<const ce::ffx_api::ConfigureDescFrameGeneration*>(ffx_hook_desc);
-        // Names the frame this thread presents next, so PC latency can follow it
-        // through the generator by identity instead of counting toward it.
-        ce::system_latency::NoteGeneratorFrameConfigured(
-            localConfig.frameGenerationEnabled ? ce::present_association::GeneratorFrameToken(localConfig.frameID)
-                                               : 0);
+        alreadyBridgedPresentCallbackProvided = DX12_IsFFXPresentCallbackBridgeCallback(localConfig.presentCallback);
+        appPresentCallbackProvided = localConfig.presentCallback && !alreadyBridgedPresentCallbackProvided;
+        const bool existingBridgeForContext =
+            HasTrackedPresentCallbackBridgeKey(GetPresentCallbackBridgeKey(contextHandle)) &&
+            DX12_HasFFXPresentCallbackBridge(GetPresentCallbackBridgeKey(contextHandle));
+        streamlineHostedAuxiliaryCompute = ce::ffx_api::ShouldTreatFFXConfigureAsStreamlineHostedAuxiliaryCompute(
+            true, localConfig.swapChain != nullptr, appPresentCallbackProvided,
+            alreadyBridgedPresentCallbackProvided || existingBridgeForContext, hasLiveFFXSwapchainContext,
+            DX12_IsRuntimeOwnedSwapchainActiveForFrameGeneration(),
+            DXGIShared::g_StreamlineFGRunning.load(std::memory_order_acquire));
+        if (!streamlineHostedAuxiliaryCompute) {
+            // Names the frame this thread presents next, so PC latency can follow it
+            // through the generator by identity instead of counting toward it.
+            ce::system_latency::NoteGeneratorFrameConfigured(
+                localConfig.frameGenerationEnabled ? ce::present_association::GeneratorFrameToken(localConfig.frameID)
+                                                   : 0);
+        }
         static std::atomic<uint64_t> s_configContractLogCount{0};
         const uint64_t configLogCount = s_configContractLogCount.fetch_add(1, std::memory_order_relaxed);
         if (configLogCount < 20 || (configLogCount % 300) == 0) {
@@ -306,8 +327,6 @@ ffxReturnCode_t Hooked_ffxConfigure(ffxContext* ffx_hook_context,  const ffxConf
                 localConfig.swapChain, reinterpret_cast<void*>(localConfig.presentCallback),
                 localConfig.presentCallbackUserContext, static_cast<unsigned long long>(configLogCount + 1));
         }
-        alreadyBridgedPresentCallbackProvided = DX12_IsFFXPresentCallbackBridgeCallback(localConfig.presentCallback);
-        appPresentCallbackProvided = localConfig.presentCallback && !alreadyBridgedPresentCallbackProvided;
         disabledStartupArmingConfigure = ce::dx12_overlay_policy::ShouldTreatNativeFSRDisabledConfigureAsStartupArming(
             true, localConfig.frameGenerationEnabled != 0, DX12_IsNativeFSRStartupConfigureArmingPending(),
             DX12_IsRuntimeOwnedSwapchainActiveForFrameGeneration(), g_FGCompat.IsFSRFGApiActive(),
@@ -616,6 +635,44 @@ ffxReturnCode_t Hooked_ffxConfigure(ffxContext* ffx_hook_context,  const ffxConf
     // present callback changes with FG on).
     const bool bridgeActiveForConfigure = installedPresentCallbackBridge || retainedAlreadyBridgedPresentCallback ||
                                           retainedBridgeForDisabledConfigure || retainedBridgeForNullCallbackToggle;
+    bool hasLiveSwapchainNow = false;
+    {
+        std::lock_guard<std::mutex> lock(ffx_hook_g_ContextMapMutex);
+        for (const auto& entry : ffx_hook_g_ContextTypeMap) {
+            if (entry.second == ffx_hook_FFX_API_EFFECT_ID_FRAMEGENERATIONSWAPCHAIN &&
+                ffx_hook_g_VulkanContextSet.find(entry.first) == ffx_hook_g_VulkanContextSet.end()) {
+                hasLiveSwapchainNow = true;
+                break;
+            }
+        }
+    }
+    const bool treatAsStreamlineAuxiliaryCompute =
+        ce::ffx_api::ShouldTreatFFXConfigureAsStreamlineHostedAuxiliaryCompute(
+            recognizedFGConfigure, localConfig.swapChain != nullptr, appPresentCallbackProvided,
+            bridgeActiveForConfigure, hasLiveSwapchainNow, DX12_IsRuntimeOwnedSwapchainActiveForFrameGeneration(),
+            DXGIShared::g_StreamlineFGRunning.load(std::memory_order_acquire));
+    if (treatAsStreamlineAuxiliaryCompute) {
+        {
+            std::lock_guard<std::mutex> lock(ffx_hook_g_ContextMapMutex);
+            if (contextHandle) {
+                ffx_hook_g_StreamlineAuxiliaryContextSet.insert(contextHandle);
+            }
+        }
+        static ce::log_meter::ChangeGate s_auxiliaryGate;
+        if (const auto verdict = s_auxiliaryGate.Observe(ce::log_meter::FieldKey(contextHandle, parsed.enabled))) {
+            HookLogImportant(
+                "FFX Hook: Treating compute-only ffxConfigure (swapChain=null present=null) under active Streamline FG "
+                "as auxiliary interpolation; preserving Streamline DLSS-G overlay route (context=%p frameID=%llu "
+                "enabled=%d)%s",
+                contextHandle, static_cast<unsigned long long>(parsed.frameId), parsed.enabled ? 1 : 0,
+                ce::log_meter::SuppressedNote(verdict.suppressed).c_str());
+        }
+        return result;
+    }
+    {
+        std::lock_guard<std::mutex> lock(ffx_hook_g_ContextMapMutex);
+        ffx_hook_g_StreamlineAuxiliaryContextSet.erase(contextHandle);
+    }
     bool enabledStateChanged = parsed.enabled;
     bool routingStateChanged = true;
     {

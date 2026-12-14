@@ -24,6 +24,8 @@ ffxReturnCode_t Hooked_ffxDestroyContext(ffxContext* ffx_hook_context, const ffx
     bool isKnownContext = false;
     bool isVulkanContext = false;
     bool isVulkanFGContext = false;
+    bool isStreamlineAuxiliaryContext = false;
+    bool wasConfiguredForNativeFSR = false;
     uint32_t effectId = 0;
     {
         std::lock_guard<std::mutex> lock(ffx_hook_g_ContextMapMutex);
@@ -36,6 +38,12 @@ ffxReturnCode_t Hooked_ffxDestroyContext(ffxContext* ffx_hook_context, const ffx
             isFGSwapchainContext = !isVulkanContext && effectId == ffx_hook_FFX_API_EFFECT_ID_FRAMEGENERATIONSWAPCHAIN;
             isFGContext = !isVulkanContext && (effectId == ffx_hook_FFX_API_EFFECT_ID_FRAMEGENERATION ||
                                                effectId == ffx_hook_FFX_API_EFFECT_ID_FRAMEGENERATIONSWAPCHAIN);
+            isStreamlineAuxiliaryContext =
+                ffx_hook_g_StreamlineAuxiliaryContextSet.find(contextHandle) !=
+                ffx_hook_g_StreamlineAuxiliaryContextSet.end();
+            wasConfiguredForNativeFSR =
+                ffx_hook_g_FrameGenerationRoutingByContext.find(contextHandle) !=
+                ffx_hook_g_FrameGenerationRoutingByContext.end();
         }
     }
 
@@ -43,6 +51,8 @@ ffxReturnCode_t Hooked_ffxDestroyContext(ffxContext* ffx_hook_context, const ffx
     ffxReturnCode_t result = originalDestroy(ffx_hook_context, memCb);
 
     bool otherEnabledEffect = false;
+    bool hasRemainingSwapchainContext = false;
+    bool hasRemainingNonAuxiliaryFGContext = false;
     std::unique_lock<std::mutex> transitionLock;
     if (result == ffx_hook_FFX_API_RETURN_OK) {
         transitionLock = std::unique_lock<std::mutex>(ffx_hook_g_FrameGenerationRoutingTransitionMutex);
@@ -50,12 +60,44 @@ ffxReturnCode_t Hooked_ffxDestroyContext(ffxContext* ffx_hook_context, const ffx
             std::lock_guard<std::mutex> lock(ffx_hook_g_ContextMapMutex);
             ffx_hook_g_ContextTypeMap.erase(contextHandle);
             ffx_hook_g_VulkanContextSet.erase(contextHandle);
+            ffx_hook_g_StreamlineAuxiliaryContextSet.erase(contextHandle);
             ffx_hook_g_FrameGenerationRoutingByContext.erase(contextHandle);
             if (isFGContext && !isFGSwapchainContext) {
                 otherEnabledEffect = std::any_of(ffx_hook_g_FrameGenerationRoutingByContext.begin(),
                                                  ffx_hook_g_FrameGenerationRoutingByContext.end(),
                                                  [](const auto& entry) { return entry.second.enabled; });
             }
+            for (const auto& entry : ffx_hook_g_ContextTypeMap) {
+                if (ffx_hook_g_VulkanContextSet.find(entry.first) != ffx_hook_g_VulkanContextSet.end()) {
+                    continue;
+                }
+                if (entry.second == ffx_hook_FFX_API_EFFECT_ID_FRAMEGENERATIONSWAPCHAIN) {
+                    hasRemainingSwapchainContext = true;
+                    hasRemainingNonAuxiliaryFGContext = true;
+                } else if (entry.second == ffx_hook_FFX_API_EFFECT_ID_FRAMEGENERATION &&
+                           ffx_hook_g_StreamlineAuxiliaryContextSet.find(entry.first) ==
+                               ffx_hook_g_StreamlineAuxiliaryContextSet.end()) {
+                    hasRemainingNonAuxiliaryFGContext = true;
+                }
+            }
+        }
+        const bool bypassNativeFSRTeardown = ce::ffx_api::ShouldBypassNativeFSRTeardownForDestroyedContext(
+            isFGSwapchainContext, isStreamlineAuxiliaryContext, wasConfiguredForNativeFSR,
+            hasRemainingSwapchainContext, DX12_IsRuntimeOwnedSwapchainActiveForFrameGeneration(),
+            DXGIShared::g_StreamlineFGRunning.load(std::memory_order_acquire));
+        if (bypassNativeFSRTeardown && isFGContext) {
+            int newCount = ffx_hook_g_FGContextCount.fetch_sub(1, std::memory_order_acq_rel) - 1;
+            if (newCount < 0) {
+                ffx_hook_g_FGContextCount.store(0, std::memory_order_release);
+                newCount = 0;
+            }
+            HookLog(
+                "FFX Hook: Streamline-hosted auxiliary FFX context %p destroyed; skipping native FSR teardown "
+                "(liveContexts=%d auxiliary=%d configured=%d slFG=%d)",
+                contextHandle, newCount, isStreamlineAuxiliaryContext ? 1 : 0, wasConfiguredForNativeFSR ? 1 : 0,
+                DXGIShared::g_StreamlineFGRunning.load(std::memory_order_acquire) ? 1 : 0);
+            ce::fg_session::RecordFFXContextDestroy(contextHandle, effectId, result, isFGSwapchainContext);
+            return result;
         }
         if (!isVulkanContext) {
             {
@@ -93,15 +135,16 @@ ffxReturnCode_t Hooked_ffxDestroyContext(ffxContext* ffx_hook_context, const ffx
 
         HookLog("FFX Hook: FG Context destroyed (liveContexts=%d)", newCount);
 
+        const bool allNativeFSRContextsGone = (newCount == 0) || !hasRemainingNonAuxiliaryFGContext;
         const bool retireEffect = !isFGSwapchainContext && !otherEnabledEffect;
-        if (retireEffect && newCount != 0) {
+        if (retireEffect && !allNativeFSRContextsGone) {
             HookLog("FFX Hook: FSR Frame Generation effect context destroyed; presentation remains live");
             DX12_OnNativeFSRPresentCallbackRoutingConfigured(false, false, false);
             DX12_OnNativeFSRFrameGenerationConfigured(false, false);
         }
 
-        // Signal FG deactivation when all contexts are destroyed
-        if (newCount == 0) {
+        // Signal FG deactivation when all native FSR contexts are destroyed
+        if (allNativeFSRContextsGone) {
             HookLog(
                 "FFX Hook: FSR Frame Generation DEACTIVATED (all contexts "
                 "destroyed)");
@@ -116,12 +159,12 @@ ffxReturnCode_t Hooked_ffxDestroyContext(ffxContext* ffx_hook_context, const ffx
             DX12_ClearOfficialFFXRuntimeOwnedPresentPathAssumption("FFX FG context destroy");
             DX12_OnNativeFSRFrameGenerationContextsDestroyed();
         }
-        if (retireEffect || newCount == 0) {
+        if (retireEffect || allNativeFSRContextsGone) {
             g_FGCompat.NotifyAuthoritativeFSRFGApiTransition(false);
             g_FGCompat.SetFSRFGActive(false);
             if (auto* perf = DXGIShared::GetPerformanceMetrics()) {
-                perf->NotifyFSRFrameGenerationTransition(false, newCount == 0 ? "ffxContextDestroy"
-                                                                             : "ffxEffectContextDestroy");
+                perf->NotifyFSRFrameGenerationTransition(false, allNativeFSRContextsGone ? "ffxContextDestroy"
+                                                                                         : "ffxEffectContextDestroy");
             }
             ce::fg_session::EmitFGEvent(ce::fg_session::FGEventKind::kFFXContextDestroy,
                                         "FFXHook::Hooked_ffxDestroyContext", reinterpret_cast<void*>(ffx_hook_context),

@@ -340,6 +340,48 @@ TEST(FFXApiParsingTest, DualBackendFFXModulesSkipMismatchedGraphicsApi) {
     EXPECT_FALSE(ShouldSkipFFXModuleForActiveGraphicsApi("amd_fidelityfx_framegeneration_vk.dll", true, false));
 }
 
+// Alan Wake 2 + OptiScaler (`FG Input=DLSSG via Streamline`, `FG Output=DLSSG (FFX + Enabler)`, 2x/4x FG):
+// `sl.dlss_g.dll` stays the sole DXGI presenter while `amd_fidelityfx_framegeneration_dx12.dll` is called purely
+// as a compute interpolator (no FFX swapchain context, `swapChain=null`, `presentCallback=null`).
+TEST(FFXApiParsingTest, StreamlineHostedComputeOnlyFFXDoesNotHijackActiveDLSSG) {
+    using ce::ffx_api::ShouldBypassNativeFSRTeardownForDestroyedContext;
+    using ce::ffx_api::ShouldTreatFFXConfigureAsStreamlineHostedAuxiliaryCompute;
+
+    // Pure compute-only FFX configure under live Streamline FG: treated as auxiliary.
+    EXPECT_TRUE(ShouldTreatFFXConfigureAsStreamlineHostedAuxiliaryCompute(
+        /*recognizedFGConfigure=*/true, /*hasConfigSwapChain=*/false, /*hasAppPresentCallback=*/false,
+        /*hasCallbackBridge=*/false, /*hasLiveFFXSwapchainContext=*/false,
+        /*runtimeOwnedSwapchainActive=*/false, /*streamlineFGRunning=*/true));
+
+    // Any real FFX presentation ownership evidence (swapChain, present callback, bridge, FFX swapchain context,
+    // runtime-owned swapchain, or Streamline FG inactive) keeps native FSR FG routing active.
+    EXPECT_FALSE(ShouldTreatFFXConfigureAsStreamlineHostedAuxiliaryCompute(true, true, false, false, false, false, true));
+    EXPECT_FALSE(ShouldTreatFFXConfigureAsStreamlineHostedAuxiliaryCompute(true, false, true, false, false, false, true));
+    EXPECT_FALSE(ShouldTreatFFXConfigureAsStreamlineHostedAuxiliaryCompute(true, false, false, true, false, false, true));
+    EXPECT_FALSE(ShouldTreatFFXConfigureAsStreamlineHostedAuxiliaryCompute(true, false, false, false, true, false, true));
+    EXPECT_FALSE(ShouldTreatFFXConfigureAsStreamlineHostedAuxiliaryCompute(true, false, false, false, false, true, true));
+    EXPECT_FALSE(ShouldTreatFFXConfigureAsStreamlineHostedAuxiliaryCompute(true, false, false, false, false, false, false));
+    EXPECT_FALSE(ShouldTreatFFXConfigureAsStreamlineHostedAuxiliaryCompute(false, false, false, false, false, false, true));
+
+    // Destroying an auxiliary compute-only context skips native FSR teardown both while Streamline FG is on and
+    // seconds later after returning to the menu (Streamline FG off).
+    EXPECT_TRUE(ShouldBypassNativeFSRTeardownForDestroyedContext(
+        /*isFGSwapchainContext=*/false, /*isStreamlineAuxiliaryContext=*/true, /*wasConfiguredForNativeFSR=*/false,
+        /*hasLiveFFXSwapchainContext=*/false, /*runtimeOwnedSwapchainActive=*/false, /*streamlineFGRunning=*/true));
+    EXPECT_TRUE(ShouldBypassNativeFSRTeardownForDestroyedContext(false, true, false, false, false, false));
+
+    // Unconfigured effect context created/destroyed while Streamline FG is active (no FFX swapchain) also bypasses.
+    EXPECT_TRUE(ShouldBypassNativeFSRTeardownForDestroyedContext(false, false, false, false, false, true));
+
+    // Real native FSR contexts (swapchain context, or native-configured effect context, or non-auxiliary destroy
+    // after native FSR) still run full native FSR teardown.
+    EXPECT_FALSE(ShouldBypassNativeFSRTeardownForDestroyedContext(true, true, false, false, false, true));
+    EXPECT_FALSE(ShouldBypassNativeFSRTeardownForDestroyedContext(false, false, true, false, false, true));
+    EXPECT_FALSE(ShouldBypassNativeFSRTeardownForDestroyedContext(false, false, false, true, false, true));
+    EXPECT_FALSE(ShouldBypassNativeFSRTeardownForDestroyedContext(false, false, false, false, true, true));
+    EXPECT_FALSE(ShouldBypassNativeFSRTeardownForDestroyedContext(false, false, false, false, false, false));
+}
+
 TEST(FFXHookValidationTest, ProbeRecognizesExpectedInlineDetourSnapshot) {
 #ifdef _WIN64
     std::array<unsigned char, 14> snapshot{};
