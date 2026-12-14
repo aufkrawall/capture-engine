@@ -25,6 +25,9 @@ FLOW_FAKE_MODULES = (
     ("sl.reflex.dll", ("streamline/sl_reflex.cpp", "streamline/sl_version.rc")),
     ("sl.pcl.dll", ("streamline/sl_pcl.cpp", "streamline/sl_version.rc")),
     ("amd_fidelityfx_framegeneration_dx12.dll", ("fidelityfx/ffx_framegeneration.cpp",)),
+    # AMD Radeon driver-shipped FidelityFX backend (FSR 4 / SDK 2.0): amd_fidelityfx_framegeneration_dx12.dll
+    # delegates proxy swapchain creation and presentation into this export-less driver module.
+    ("driver/amdxcffx64.dll", ("fidelityfx/amdxcffx_backend.cpp",)),
     # A tool's own FidelityFX copy under the same name (OptiScaler's folder), loaded beside the game's.
     ("optiscaler/amd_fidelityfx_framegeneration_dx12.dll", ("fidelityfx/ffx_framegeneration.cpp",)),
     # A tool's module serving the game's DLSS-G API in Streamline's place (OptiScaler's slGetFeatureFunction hook).

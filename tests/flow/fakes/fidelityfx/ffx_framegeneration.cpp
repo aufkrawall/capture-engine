@@ -38,7 +38,11 @@ namespace {
 
 using Microsoft::WRL::ComPtr;
 
+#ifdef CE_FLOW_FFX_DRIVER_BACKEND_DLL
+constexpr const char* kModule = "amdxcffx64";
+#else
 constexpr const char* kModule = "ffx_framegeneration";
+#endif
 constexpr UINT kExtraRealBuffers = 1;
 std::atomic<uint64_t> g_presenterLifetime{0};
 

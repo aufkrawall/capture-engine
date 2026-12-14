@@ -325,4 +325,47 @@ TEST(FlowFSR, PresentCallbackChangesWithFrameGenerationOnKeepTheOverlay) {
     ExpectNoDebugLayerErrors();
 }
 
+// AMD RDNA 4 / driver-upgradable FidelityFX SDK 2.0 (Crimson Desert on RX 9070 XT, session 20261213_073638):
+// amd_fidelityfx_framegeneration_dx12.dll delegates proxy swapchain creation, Present/Present1 vtable entries,
+// presenter thread, and queue submissions into the export-less driver backend driver\amdxcffx64.dll, with no
+// present callback and zero RegisterUiResource calls, keeping the proxy swapchain alive while FG is suspended.
+// CE must accept the delegated proxy vtable hook (delegated=1), anchor the final-batch route on amdxcffx64.dll,
+// keep FFX API hooks on the loader DLL, and cover every present across startup OFF, FG ON, and suspended OFF.
+TEST(FlowFSR, DriverDelegatedBackendKeepsTheOverlayAcrossToggleAndSuspension) {
+    FlowGame game(CurrentTestName());
+    GameOptions options = FidelityFXGameOptions(FSRUiResource::kNone, FSRUiBuffering::kSwapchainCopy);
+    options.fsrDriverDelegatedBackend = true;
+    ASSERT_TRUE(game.CreateDeviceAndSwapchain(options)) << game.Error();
+    ASSERT_TRUE(game.RenderFrames(180)) << game.Error();
+    ExpectPublished(game, 0, 1, "before driver-delegated FSR FG");
+
+    for (int cycle = 0; cycle < 2; ++cycle) {
+        ASSERT_TRUE(game.SetFSRFrameGeneration(true, /*presentCallback=*/false)) << game.Error();
+        ASSERT_TRUE(game.RenderFrames(300)) << game.Error();
+        ASSERT_TRUE(game.RenderFrames(60, FlowGame::PresentMethod::kPresent1)) << game.Error();
+        ExpectPublished(game, 2, 2, cycle == 0 ? "driver-delegated FSR FG on (cycle 1)" : "driver-delegated FSR FG on (cycle 2)");
+        ExpectFinalBatchRouteOwnsTheOutputs(game, cycle == 0 ? "first driver-delegated FSR FG cycle"
+                                                             : "second driver-delegated FSR FG cycle");
+
+        ASSERT_TRUE(game.SetFSRFrameGeneration(false, /*presentCallback=*/false)) << game.Error();
+        ASSERT_TRUE(game.RenderFrames(150)) << game.Error();
+        ASSERT_TRUE(game.RenderFrames(30, FlowGame::PresentMethod::kPresent1)) << game.Error();
+        ExpectPublished(game, 0, 1, cycle == 0 ? "driver-delegated FSR FG suspended (cycle 1)"
+                                               : "driver-delegated FSR FG suspended (cycle 2)");
+    }
+
+    std::ifstream log(game.LogDirectory() + "/hook_debug.log");
+    ASSERT_TRUE(log.is_open());
+    const std::string text{std::istreambuf_iterator<char>(log), std::istreambuf_iterator<char>()};
+    EXPECT_NE(text.find("delegated=1"), std::string::npos) << "logs: " << game.LogDirectory();
+    EXPECT_NE(text.find("present1Hooked=1"), std::string::npos) << "logs: " << game.LogDirectory();
+    EXPECT_NE(text.find("originator=ffx module=amdxcffx64.dll"), std::string::npos) << "logs: " << game.LogDirectory();
+    EXPECT_EQ(text.find("FFX proxy-present hook NOT installed"), std::string::npos) << "logs: " << game.LogDirectory();
+    EXPECT_EQ(text.find("moving the FFX hooks to the creating runtime"), std::string::npos)
+        << "logs: " << game.LogDirectory();
+    ExpectEveryPresentCoveredOnce(game);
+    EXPECT_GT(game.Coverage().outputFrameChecks, 0u) << "logs: " << game.LogDirectory();
+    ExpectNoDebugLayerErrors();
+}
+
 }  // namespace

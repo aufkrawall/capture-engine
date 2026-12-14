@@ -113,6 +113,10 @@ struct GameOptions {
     // GetProcAddress or import routes sees them (OptiScaler with FGOutput=FSRFG, 20261023_221541).
     bool fsrToolRuntimeCopy = false;
     bool fsrToolFFXInputs = false;  // the tool detours the exports and calls its saved originals
+    // kFidelityFX: amd_fidelityfx_framegeneration_dx12.dll delegates proxy swapchain creation, Present/Present1
+    // vtable methods, presenter thread, and queue submissions to AMD's driver-shipped backend driver\amdxcffx64.dll
+    // (RDNA 4 / FSR 4 / FidelityFX SDK 2.0, Crimson Desert session 20261213_073638).
+    bool fsrDriverDelegatedBackend = false;
     // kFidelityFX, after each frame generation enable: the runtime presents this many frames from the game thread
     // before its presenter thread takes over (AMD while its presenter starts), and an overlay hooked into the Present
     // chain submits after the runtime's composition for this many outputs, then stops (Steam's start-up message).
