@@ -1,5 +1,6 @@
 #include "streamline_hook_internal.h"
 
+#include "common/logging/log_meter.h"
 #include "hook/present/vulkan_layer_metering_bridge.h"
 
 #include "streamline_api_generation.h"
@@ -700,26 +701,30 @@ void ResolveStreamlineFeatureHooks(bool pinFeatureResolution) {
     const bool resolvedReflex = TryResolveReflexFeatureHooks(pinFeatureResolution);
     const bool resolvedPCL = TryResolvePCLFeatureHook(pinFeatureResolution);
     if (resolvedDLSSG || resolvedReflex || resolvedPCL) {
-        // The runtime retry path re-scans while FG is active; only log the
-        // resolution summary until it is fully complete and then sparsely.
-        static std::atomic<int> s_featureResolveLogCount{0};
-        const int resolveLogCount = s_featureResolveLogCount.fetch_add(1, std::memory_order_relaxed);
-        const bool pclFeatureComplete = !GetModuleHandleA("sl.pcl.dll") || IsPCLSetMarkerHookReady();
-        const bool allFeatureHooksComplete = streamline_hook_g_DLSSGSetOptionsHooked.load(std::memory_order_acquire) &&
-                                              streamline_hook_g_DLSSGGetStateHooked.load(std::memory_order_acquire) &&
-                                              AreReflexFeatureHooksComplete() && pclFeatureComplete;
-        if (resolveLogCount < 5 || !allFeatureHooksComplete || (resolveLogCount % 100) == 0) {
+        // The runtime retry path re-scans periodically; meter via ChangeGate so
+        // missing optional exports (such as slReflexSetConstants on newer
+        // Streamline builds) do not emit an identical summary every second.
+        static std::atomic<uint32_t> s_featureResolveLogCount{0};
+        static ce::log_meter::ChangeGate s_featureResolveGate;
+        const uint32_t resolveLogCount = s_featureResolveLogCount.fetch_add(1, std::memory_order_relaxed) + 1;
+        const bool dlssgSetOptionsHooked = streamline_hook_g_DLSSGSetOptionsHooked.load(std::memory_order_acquire);
+        const bool dlssgGetStateHooked = streamline_hook_g_DLSSGGetStateHooked.load(std::memory_order_acquire);
+        const bool reflexSleepHooked = streamline_hook_g_ReflexSleepHooked.load(std::memory_order_acquire);
+        const bool reflexSetOptionsHooked = streamline_hook_g_ReflexSetOptionsHooked.load(std::memory_order_acquire);
+        const bool reflexSetConstantsHooked = streamline_hook_g_ReflexSetConstantsHooked.load(std::memory_order_acquire);
+        const bool pclSetMarkerHooked = IsPCLSetMarkerHookReady();
+        const auto verdict = s_featureResolveGate.ObserveOrEvery(
+            ce::log_meter::FieldKey(dlssgSetOptionsHooked, dlssgGetStateHooked, reflexSleepHooked,
+                                    reflexSetOptionsHooked, reflexSetConstantsHooked, pclSetMarkerHooked),
+            resolveLogCount, 100);
+        if (verdict) {
             HookLogImportant(
                 "Streamline Hook: Resolved feature hooks after loaded-module scan "
                 "(dlssgSetOptionsHooked=%d dlssgGetStateHooked=%d reflexSleepHooked=%d reflexSetOptionsHooked=%d "
-                "reflexSetConstantsHooked=%d pclSetMarkerHooked=%d log=%d)",
-                streamline_hook_g_DLSSGSetOptionsHooked.load(std::memory_order_acquire) ? 1 : 0,
-                streamline_hook_g_DLSSGGetStateHooked.load(std::memory_order_acquire) ? 1 : 0,
-                streamline_hook_g_ReflexSleepHooked.load(std::memory_order_acquire) ? 1 : 0,
-                streamline_hook_g_ReflexSetOptionsHooked.load(std::memory_order_acquire) ? 1 : 0,
-                streamline_hook_g_ReflexSetConstantsHooked.load(std::memory_order_acquire) ? 1 : 0,
-                IsPCLSetMarkerHookReady() ? 1 : 0,
-                resolveLogCount + 1);
+                "reflexSetConstantsHooked=%d pclSetMarkerHooked=%d log=%u)%s",
+                dlssgSetOptionsHooked ? 1 : 0, dlssgGetStateHooked ? 1 : 0, reflexSleepHooked ? 1 : 0,
+                reflexSetOptionsHooked ? 1 : 0, reflexSetConstantsHooked ? 1 : 0, pclSetMarkerHooked ? 1 : 0,
+                resolveLogCount, ce::log_meter::SuppressedNote(verdict.suppressed).c_str());
         }
     }
 

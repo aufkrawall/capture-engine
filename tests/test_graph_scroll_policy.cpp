@@ -510,6 +510,44 @@ TEST(GraphScrollCursorTest, DistinctOutputsAfterAStallRecoverWithoutUnboundedPre
     }
 }
 
+// 240 Hz 3x MFG with ETW broker flush (8 ms) + reorder (24 ms) + present-to-display (~4 ms) = ~36 ms telemetry
+// latency (~8.6 slots). Previously `boundedLead` capped at 8 while `target` added unbounded `lead`, pinning
+// `position_` to `newest` so half of all draws held at `samePosition` and then jumped 2+ slots per ETW flush.
+TEST(GraphScrollCursorTest, HighRefreshMultiFrameGenWithTelemetryLatencyScrollsWithoutCeilingHoldsOrJumps) {
+    GraphScrollCursor cursor;
+    constexpr int64_t kPeriodUs = 4'167;     // 240 Hz
+    constexpr int64_t kLatencyUs = 36'000;   // reorder + broker flush + present-to-display
+    uint64_t samples = 200;
+    int64_t drawUs = 10'000'000;
+    int64_t lastSampleUs = drawUs - kLatencyUs;
+    uint64_t outputId = 1;
+    double previous = -1.0;
+    int duplicatePositions = 0;
+    int jumps = 0;
+    for (int i = 0; i < 600; ++i) {
+        drawUs += kPeriodUs;
+        // ETW flushes every 2 frames (~8.3 ms) at 240 Hz.
+        if (i % 2 == 1) {
+            samples += 2;
+            lastSampleUs = drawUs - kLatencyUs;
+        }
+        GraphCadenceSnapshot snapshot{7, samples, lastSampleUs, static_cast<double>(kPeriodUs),
+                                      lastSampleUs, static_cast<double>(kPeriodUs), drawUs,
+                                      GraphOutputKind::kDistinctOutput, outputId++};
+        const double position = cursor.Advance(snapshot);
+        if (i >= 60) {
+            if (position == previous)
+                ++duplicatePositions;
+            if (position - previous >= 1.5)
+                ++jumps;
+            EXPECT_NEAR(position - previous, 1.0, GraphScrollCursor::kMaxCorrection + 0.05) << "frame " << i;
+        }
+        previous = position;
+    }
+    EXPECT_EQ(duplicatePositions, 0);
+    EXPECT_EQ(jumps, 0);
+}
+
 // --- Absolute-index history access the scrolling graph reads through ---
 
 namespace {

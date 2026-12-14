@@ -62,23 +62,40 @@ inline int64_t MedianRing(const ValueRing<Capacity>& values) {
 
 // Hitches more than this many median intervals long are not part of a cadence.
 inline constexpr int64_t kCadenceOutlierMedianFactor = 4;
+// Under 3x/4x/5x tearing multi-frame generation, short burst intervals occupy
+// more than half the ring (e.g. 2.0/2.0/9.3 ms at 75 -> 226 FPS), so the
+// median sits on the short side and 4 * median discards every long real-frame
+// slot. Anchoring hitch rejection at the 80th percentile once the ring has at
+// least 10 samples keeps repeating MFG bursts whole while still excluding
+// isolated hitches.
+inline constexpr int64_t kCadenceOutlierUpperQuantileFactor = 2;
 
 // The mean period of a cadence ring: what a rate is. A median picks one side of
 // an alternating cadence - FSR frame generation at a 120 fps cap displayed
 // 6.5/10.1 ms pairs (Talos, session 20261018_191159), whose median of ~9.8 ms
 // published 101 displayed fps for 120 real ones and an output ratio of 1.69 for
 // 2x. The mean is the only unbiased period of a periodic pattern, so only
-// intervals far beyond the median (hitches, which a median exists to ignore)
-// are left out; ordinary pacing patterns, 3x/4x groups included, stay whole.
+// intervals far beyond the cadence envelope (hitches, which a median exists to
+// ignore) are left out; ordinary pacing patterns, 3x/4x/5x groups included,
+// stay whole.
 template <size_t Capacity>
 inline int64_t CadenceIntervalRing(const ValueRing<Capacity>& values) {
-    const int64_t median = MedianRing(values);
+    const size_t n = values.Size();
+    if (n == 0)
+        return 0;
+    std::array<int64_t, Capacity> sorted{};
+    for (size_t i = 0; i < n; ++i)
+        sorted[i] = values.At(i);
+    std::sort(sorted.begin(), sorted.begin() + n);
+    const int64_t median = sorted[n / 2];
     if (median <= 0)
         return median;
-    const int64_t bound = median * kCadenceOutlierMedianFactor;
+    const int64_t upperQuantile = n >= 10 ? sorted[(n * 4) / 5] : median;
+    const int64_t bound = (std::max)(median * kCadenceOutlierMedianFactor,
+                                     upperQuantile * kCadenceOutlierUpperQuantileFactor);
     int64_t sum = 0;
     size_t count = 0;
-    for (size_t i = 0; i < values.Size(); ++i) {
+    for (size_t i = 0; i < n; ++i) {
         const int64_t value = values.At(i);
         if (value <= bound) {
             sum += value;

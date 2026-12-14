@@ -68,6 +68,11 @@ public:
     // groups are small; anything longer is a stall, which must hold the cursor
     // rather than park the plot far back in history.
     static constexpr uint32_t kMaxDryStreak = 8;
+    // Display-change ETW telemetry adds reorder + broker-flush latency (~32-40 ms),
+    // which spans 8-14 slots at 240-360 Hz under multi-frame generation. Allowing
+    // cadence lead up to 16 slots keeps the cursor off the `newest` ceiling without
+    // parking the plot far back during a true stall.
+    static constexpr uint32_t kMaxCadenceLeadSlots = 16;
 
     // Advances by one drawn frame and returns the cursor in absolute sample
     // index units: the integer part is the newest sample to plot, the fraction
@@ -170,18 +175,18 @@ public:
             outputUs = (std::max)(outputUs, lastOutputUs_ + sample.displayIntervalUs);
             // A missing display stream must not build an unbounded queue of invented output times.
             const double latest = (std::max)(drawUs, static_cast<double>(sample.lastDisplayUs)) +
-                                  kMaxDryStreak * sample.displayIntervalUs;
+                                  kMaxCadenceLeadSlots * sample.displayIntervalUs;
             outputUs = (std::min)(outputUs, latest);
         }
         const double lead =
             (std::max)(0.0, (outputUs - static_cast<double>(sample.lastSampleUs)) / sample.sampleIntervalUs);
         // The trail covers the largest lead seen, then relaxes: a display stall grows it to the cap, and keeping
         // that would leave the graph needlessly far behind the stream once scanouts are published again.
-        const double boundedLead = (std::min)(lead, static_cast<double>(kMaxDryStreak));
+        const double boundedLead = (std::min)(lead, static_cast<double>(kMaxCadenceLeadSlots));
         const double requiredTrail = kMinTrailSlots + std::ceil(boundedLead);
         trail_ = (std::max)(requiredTrail, trail_ + (requiredTrail - trail_) * kTrailRelaxRate);
         const double newest = static_cast<double>(sample.sampleCount) - 2.0;
-        const double target = (std::max)(0.0, static_cast<double>(sample.sampleCount) - 1.0 + lead - trail_);
+        const double target = (std::max)(0.0, static_cast<double>(sample.sampleCount) - 1.0 + boundedLead - trail_);
         if (!primed_) {
             position_ = (std::min)(target, newest);
             primed_ = true;
