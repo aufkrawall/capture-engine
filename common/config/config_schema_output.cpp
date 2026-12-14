@@ -28,7 +28,8 @@ std::vector<SchemaEntry> BuildOutputSchema() {
     // to Matroska.
     entries.push_back(
         WithAliases(Enum("Output", "container", kOutputContainer, kContainerValues), "Video.container"));
-    entries.push_back(Bool("Output", "fragmented_mp4", kOutputFragmentedMp4));
+    entries.push_back(WithDependsOn(Bool("Output", "fragmented_mp4", kOutputFragmentedMp4),
+                                    "Output.container", "mp4", "mov"));
     // An empty folder means the `captures` directory beside the executable.
     entries.push_back(WithAliases(Path("Output", "output_dir", kOutputDir), "Video.output_dir"));
     entries.push_back(WithAliases(Path("Output", "screenshot_dir", kOutputScreenshotDir), "Screenshot.screenshot_dir"));

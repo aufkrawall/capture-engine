@@ -763,7 +763,7 @@
                 },
                 {
                   "key": "Output.fragmented_mp4",
-                  "tier": "expert",
+                  "tier": "basic",
                   "widget": "toggle",
                   "label": "Fragmented MP4/MOV (crash-safe)",
                   "help": "Writes MP4 and MOV in one-second fragments so an interrupted recording stays playable. A normally stopped file may then end about 20 milliseconds late on the audio side."

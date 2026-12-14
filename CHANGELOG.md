@@ -4,6 +4,10 @@
 
 Changes since [v0.1.7166](https://github.com/aufkrawall/capture-engine/releases/tag/v0.1.7166).
 
+### Improved
+
+- **Web UI: Fragmented MP4/MOV toggle now appears in Basic settings when MP4 or MOV is selected:** `Output.fragmented_mp4` ("Fragmented MP4/MOV (crash-safe)") was previously hidden behind the Advanced toggle. It is now a Basic-tier setting gated on `Output.container` (`mp4` or `mov`), so MKV users see no extra clutter while MP4/MOV users can toggle crash-safe fragmentation directly below Container format without editing `config.ini`.
+
 ### Fixed
 
 - **Web UI Home: clicking a recent capture or screenshot now opens that entry directly:** previously, clicking any tile in Recent captures only switched to the Library overview grid. Clicking a finished recording, replay, or screenshot on Home now navigates to Library and opens that exact entry in the lightbox immediately (while files still being written show a status toast instead of navigating away).
