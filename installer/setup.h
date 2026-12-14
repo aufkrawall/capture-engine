@@ -183,6 +183,17 @@ void RemoveTreeNoFollow(const std::wstring& path, int depth = 0);
 // (moving locked directories aside for reboot deletion), never following links.
 unsigned RemoveStagedLayerDirectoriesUnder(const std::wstring& root, bool removeParent, bool* deferred,
                                            bool* incomplete);
+// Removes CE-owned Vulkan implicit-layer values under `root\\subKey` (opened
+// with `view`), keeping any path matching `retainedValues` (case-insensitive).
+// Foreign implicit layers (Steam, OBS, RTSS, EOS, ...) are never disturbed.
+unsigned RemoveOwnedImplicitLayerValuesAt(HKEY root, const wchar_t* subKey, REGSAM view, const char* scope,
+                                          const std::vector<std::wstring>& retainedValues, bool* incomplete);
+unsigned RemoveOwnedImplicitLayerValues(HKEY root, REGSAM view, const char* scope,
+                                        const std::vector<std::wstring>& retainedValues, bool* incomplete);
+// Removes stale CE-owned entries from HKLM 64-bit and 32-bit ImplicitLayers,
+// retaining at most `retain64` (64-bit) and `retain32` (32-bit) when non-empty.
+unsigned RemoveOwnedHklmImplicitLayerValues(const std::wstring& retain64, const std::wstring& retain32,
+                                            bool* incomplete);
 // Removes a relocated copy only after proving the two folders are distinct.
 void RemovePreviousInstallation(const std::wstring& previousDirectory, const std::wstring& directory,
                                 std::vector<std::wstring>* warnings, bool* rebootRecommended);

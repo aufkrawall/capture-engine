@@ -625,4 +625,26 @@ TEST(InstallerRolePolicyTest, SidShapeCheck) {
     EXPECT_FALSE(ce::startup::LooksLikeSidString(std::wstring(L"S-1-5-") + std::wstring(200, L'1')));
 }
 
+TEST(InstallerPolicyTest, UnelevatedInstallRetainsNoHklmVulkanManifests) {
+    const auto retention = SelectInstallHklmVulkanRetention(
+        LR"(C:\Program Files\Capture Engine)", kOptService | kOptAutostart, 7705, L"vulkan_layers",
+        L"VK_LAYER_CE_overlay.json", L"VK_LAYER_CE_overlay_x86.json", true, true);
+    EXPECT_TRUE(retention.manifest64.empty());
+    EXPECT_TRUE(retention.manifest32.empty());
+}
+
+TEST(InstallerPolicyTest, ElevatedInstallRetainsOnlyExistingCurrentBuildHklmVulkanManifests) {
+    const auto both = SelectInstallHklmVulkanRetention(
+        LR"(C:\Program Files\Capture Engine\)", kOptElevated | kOptService, 7705, L"vulkan_layers",
+        L"VK_LAYER_CE_overlay.json", L"VK_LAYER_CE_overlay_x86.json", true, true);
+    EXPECT_EQ(both.manifest64, LR"(C:\Program Files\Capture Engine\vulkan_layers\b7705\VK_LAYER_CE_overlay.json)");
+    EXPECT_EQ(both.manifest32, LR"(C:\Program Files\Capture Engine\vulkan_layers\b7705\VK_LAYER_CE_overlay_x86.json)");
+
+    const auto x64Only = SelectInstallHklmVulkanRetention(
+        LR"(C:\Program Files\Capture Engine)", kOptElevated, 7705, L"vulkan_layers",
+        L"VK_LAYER_CE_overlay.json", L"VK_LAYER_CE_overlay_x86.json", true, false);
+    EXPECT_EQ(x64Only.manifest64, LR"(C:\Program Files\Capture Engine\vulkan_layers\b7705\VK_LAYER_CE_overlay.json)");
+    EXPECT_TRUE(x64Only.manifest32.empty());
+}
+
 }  // namespace

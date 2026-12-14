@@ -201,6 +201,29 @@ void RegisterInstallation(const InstallRequest& request, const std::wstring& dir
     if (!WriteUninstallRecord(directory, totalBytes, &error))
         warn(L"Capture Engine could not be added to Installed Apps: " + ErrorText(error));
 
+    // Prune stale CE-owned HKLM Vulkan implicit-layer entries while elevated.
+    // PreStageVulkanLayerDirectory removes older b<build> folders on disk; without
+    // cleaning HKLM here, an unelevated Capture Engine (including with the
+    // elevation service) cannot remove leftover HKLM entries from earlier elevated
+    // runs and warns on every startup.
+    {
+        const std::wstring stagingRoot = JoinPath(directory, ce::vulkan_layer_identity::kInstallStagingSubdirectory);
+        const std::wstring buildDir = JoinPath(stagingRoot, L"b" + std::to_wstring(kBuildNumber));
+        const bool manifest64Exists = PathExists(JoinPath(buildDir, ce::vulkan_layer_identity::kManifest64FileName));
+        const bool manifest32Exists = PathExists(JoinPath(buildDir, ce::vulkan_layer_identity::kManifest32FileName));
+        const InstallHklmVulkanRetention retention = SelectInstallHklmVulkanRetention(
+            directory, request.options, kBuildNumber, ce::vulkan_layer_identity::kInstallStagingSubdirectory,
+            ce::vulkan_layer_identity::kManifest64FileName, ce::vulkan_layer_identity::kManifest32FileName,
+            manifest64Exists, manifest32Exists);
+        bool vulkanIncomplete = false;
+        const unsigned removed =
+            RemoveOwnedHklmImplicitLayerValues(retention.manifest64, retention.manifest32, &vulkanIncomplete);
+        if (removed > 0)
+            Log("install: pruned %u stale HKLM Vulkan implicit-layer entr(ies)", removed);
+        if (vulkanIncomplete)
+            warn(L"Some older machine-wide Vulkan layer registry entries could not be cleaned up.");
+    }
+
     const auto shortcut = [&](uint32_t option, const std::wstring& link, const wchar_t* label) {
         if (request.options & option) {
             if (!CreateAppShortcut(link, directory, &error))

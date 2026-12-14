@@ -407,6 +407,87 @@ unsigned RemoveStagedLayerDirectoriesUnder(const std::wstring& root, bool remove
     return removed;
 }
 
+unsigned RemoveOwnedImplicitLayerValuesAt(HKEY root, const wchar_t* subKey, REGSAM view, const char* scope,
+                                          const std::vector<std::wstring>& retainedValues, bool* incomplete) {
+    HKEY key = nullptr;
+    const LONG openResult = RegOpenKeyExW(root, subKey, 0, KEY_READ | KEY_SET_VALUE | view, &key);
+    if (openResult == ERROR_FILE_NOT_FOUND || openResult == ERROR_PATH_NOT_FOUND)
+        return 0;
+    if (openResult != ERROR_SUCCESS) {
+        Log("vulkan-layer: could not open the Vulkan implicit-layer key (%s, error %ld)", scope, openResult);
+        if (incomplete)
+            *incomplete = true;
+        return 0;
+    }
+
+    std::vector<std::wstring> owned;
+    for (DWORD index = 0;; ++index) {
+        std::vector<wchar_t> name(1024, L'\0');
+        DWORD length = static_cast<DWORD>(name.size());
+        LONG result = RegEnumValueW(key, index, name.data(), &length, nullptr, nullptr, nullptr, nullptr);
+        if (result == ERROR_MORE_DATA) {
+            name.assign(length + 1, L'\0');
+            length = static_cast<DWORD>(name.size());
+            result = RegEnumValueW(key, index, name.data(), &length, nullptr, nullptr, nullptr, nullptr);
+        }
+        if (result == ERROR_NO_MORE_ITEMS)
+            break;
+        if (result != ERROR_SUCCESS) {
+            Log("vulkan-layer: failed enumerating %s value %lu (error %ld)", scope, index, result);
+            if (incomplete)
+                *incomplete = true;
+            break;
+        }
+        const std::wstring value(name.data(), length);
+        // Deleting during enumeration would skip the following value, so collect first.
+        if (!ce::vulkan_layer_identity::IsOwnedManifestPath(value))
+            continue;
+        bool retained = false;
+        for (const std::wstring& keep : retainedValues) {
+            if (!keep.empty() && EqualsNoCase(value, keep)) {
+                retained = true;
+                break;
+            }
+        }
+        if (!retained)
+            owned.push_back(value);
+    }
+
+    unsigned removed = 0;
+    for (const std::wstring& value : owned) {
+        if (RegDeleteValueW(key, value.c_str()) == ERROR_SUCCESS) {
+            Log("vulkan-layer: removed owned entry from %s: %s", scope, Narrow(value).c_str());
+            ++removed;
+        } else {
+            Log("vulkan-layer: could not remove entry from %s: %s", scope, Narrow(value).c_str());
+            if (incomplete)
+                *incomplete = true;
+        }
+    }
+    RegCloseKey(key);
+    return removed;
+}
+
+unsigned RemoveOwnedImplicitLayerValues(HKEY root, REGSAM view, const char* scope,
+                                        const std::vector<std::wstring>& retainedValues, bool* incomplete) {
+    return RemoveOwnedImplicitLayerValuesAt(root, ce::vulkan_layer_identity::kImplicitLayersKey, view, scope,
+                                            retainedValues, incomplete);
+}
+
+unsigned RemoveOwnedHklmImplicitLayerValues(const std::wstring& retain64, const std::wstring& retain32,
+                                            bool* incomplete) {
+    std::vector<std::wstring> keep64;
+    if (!retain64.empty())
+        keep64.push_back(retain64);
+    std::vector<std::wstring> keep32;
+    if (!retain32.empty())
+        keep32.push_back(retain32);
+    unsigned removed = 0;
+    removed += RemoveOwnedImplicitLayerValues(HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY, "HKLM 64-bit", keep64, incomplete);
+    removed += RemoveOwnedImplicitLayerValues(HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY, "HKLM 32-bit", keep32, incomplete);
+    return removed;
+}
+
 void RemovePreviousInstallation(const std::wstring& previousDirectory, const std::wstring& directory,
                                 std::vector<std::wstring>* warnings, bool* rebootRecommended) {
     InstallationPathGuard previousRoot(previousDirectory, "x");

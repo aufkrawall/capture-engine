@@ -536,4 +536,34 @@ inline bool ShortcutTargetsInstallation(std::wstring_view target, std::wstring_v
                         NormalizeDirectory(installDirectory));
 }
 
+// Which CE-owned HKLM Vulkan implicit-layer manifest paths an elevated install
+// retains in the 64-bit and 32-bit registry views. When the installation runs
+// unelevated (including with the elevation service), HKLM keeps nothing because
+// unelevated Capture Engine manages HKCU and cannot repair HKLM entries. When
+// running elevated, only the current build's pre-staged manifests survive so
+// older builds whose folders were just pruned never remain dangling in HKLM.
+struct InstallHklmVulkanRetention {
+    std::wstring manifest64;
+    std::wstring manifest32;
+};
+
+inline InstallHklmVulkanRetention SelectInstallHklmVulkanRetention(
+    std::wstring_view installDirectory, uint32_t options, uint32_t buildNumber,
+    std::wstring_view stagingSubdirectory, std::wstring_view manifest64Name, std::wstring_view manifest32Name,
+    bool manifest64Exists, bool manifest32Exists) {
+    InstallHklmVulkanRetention retention;
+    if ((options & kOptElevated) == 0 || installDirectory.empty() || buildNumber == 0)
+        return retention;
+    const std::wstring root = NormalizeDirectory(installDirectory);
+    if (root.empty())
+        return retention;
+    const std::wstring buildDir =
+        root + L"\\" + std::wstring(stagingSubdirectory) + L"\\b" + std::to_wstring(buildNumber);
+    if (manifest64Exists && !manifest64Name.empty())
+        retention.manifest64 = buildDir + L"\\" + std::wstring(manifest64Name);
+    if (manifest32Exists && !manifest32Name.empty())
+        retention.manifest32 = buildDir + L"\\" + std::wstring(manifest32Name);
+    return retention;
+}
+
 }  // namespace ce::setup

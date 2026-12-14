@@ -338,4 +338,54 @@ TEST_F(InstallerFilesTest, RelocationAlsoRemovesPreStagedInstallVulkanLayerDirec
     EXPECT_FALSE(reboot);
 }
 
+TEST_F(InstallerFilesTest, OwnedImplicitLayerRegistryPruningRespectsRetentionAndForeignEntries) {
+    constexpr wchar_t kSubKey[] = L"SOFTWARE\\CaptureEngineTests\\InstallerVulkanLayerCleanup";
+    RegDeleteTreeW(HKEY_CURRENT_USER, kSubKey);
+    HKEY key = nullptr;
+    const LONG created = RegCreateKeyExW(HKEY_CURRENT_USER, kSubKey, 0, nullptr, REG_OPTION_VOLATILE,
+                                         KEY_READ | KEY_SET_VALUE, nullptr, &key, nullptr);
+    if (created != ERROR_SUCCESS)
+        GTEST_SKIP() << "User registry hive is not writable (error=" << created << ")";
+
+    const DWORD zero = 0;
+    const auto writeValue = [&](const wchar_t* name) {
+        ASSERT_EQ(RegSetValueExW(key, name, 0, REG_DWORD, reinterpret_cast<const BYTE*>(&zero), sizeof(zero)),
+                  ERROR_SUCCESS);
+    };
+    const auto valueExists = [&](const wchar_t* name) {
+        return RegQueryValueExW(key, name, nullptr, nullptr, nullptr, nullptr) == ERROR_SUCCESS;
+    };
+
+    constexpr wchar_t kOldOwned[] = LR"(C:\Program Files\Capture Engine\vulkan_layers\b7696\VK_LAYER_CE_overlay.json)";
+    constexpr wchar_t kCurrentOwned[] =
+        LR"(C:\Program Files\Capture Engine\vulkan_layers\b7705\VK_LAYER_CE_overlay.json)";
+    constexpr wchar_t kForeignObs[] = LR"(C:\ProgramData\obs-studio-hook\obs-vulkan64.json)";
+    writeValue(kOldOwned);
+    writeValue(kCurrentOwned);
+    writeValue(kForeignObs);
+
+    // Elevated-install shape: retain the current build (case-insensitively), prune older builds, never touch foreign.
+    bool incomplete = false;
+    const unsigned prunedStale = RemoveOwnedImplicitLayerValuesAt(
+        HKEY_CURRENT_USER, kSubKey, 0, "test-elevated",
+        {LR"(c:\program files\capture engine\vulkan_layers\b7705\vk_layer_ce_overlay.json)"}, &incomplete);
+    EXPECT_FALSE(incomplete);
+    EXPECT_EQ(prunedStale, 1u);
+    EXPECT_FALSE(valueExists(kOldOwned));
+    EXPECT_TRUE(valueExists(kCurrentOwned));
+    EXPECT_TRUE(valueExists(kForeignObs));
+
+    // Unelevated-install / uninstall shape: empty retention prunes all remaining CE-owned values, keeping foreign.
+    const unsigned prunedAll =
+        RemoveOwnedImplicitLayerValuesAt(HKEY_CURRENT_USER, kSubKey, 0, "test-unelevated", {}, &incomplete);
+    EXPECT_FALSE(incomplete);
+    EXPECT_EQ(prunedAll, 1u);
+    EXPECT_FALSE(valueExists(kCurrentOwned));
+    EXPECT_TRUE(valueExists(kForeignObs));
+
+    RegCloseKey(key);
+    RegDeleteTreeW(HKEY_CURRENT_USER, kSubKey);
+    RegDeleteKeyW(HKEY_CURRENT_USER, L"SOFTWARE\\CaptureEngineTests");
+}
+
 }  // namespace
