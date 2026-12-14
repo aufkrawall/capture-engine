@@ -1,5 +1,14 @@
 # llm-wiki Log
 
+### 2026-12-14 - Alan Wake 2 + OptiScaler / DLSS Enabler 2x/4x overlay loss, MFG tearing `outputFps` inflation, and 240 Hz graph scroll clamping
+
+- User session `dargo4` (build 0.1.7166, RX 9070 XT, Alan Wake 2 DX12 + OptiScaler + DLSS Enabler 2x/3x/4x MFG + RTSS): overlay disappeared ingame in 2x and 4x modes and returned in menus (3x MFG worked), frametime graph looked erratic at the end, and PID 14320 crashed (`crash_external_fatal_exit_NtTerminateProcess_c0000005_bbde10db.dmp`).
+- Root causes & fixes (`266445bd`, `efd45f50`, `b48b5d2f`; `dxgi-late-overlay-injection.md`):
+  1. **Compute-only FFX inside Streamline (`266445bd`, `b48b5d2f`):** in 2x/4x modes, `sl.dlss_g.dll` stayed the sole DXGI presenter while `nv.sl.dlss_g.thread.dlssg` ran `amd_fidelityfx_framegeneration_dx12.dll` purely as a compute interpolator (`effectId=0x20000`, no FFX swapchain context, `swapChain=null`, `presentCallback=null`). CE treated it as native FSR FG taking over presentation, suspended PostSL (`postsl-inactive`) and forced `syncInit=false`, blanking the overlay until menu `SL OFF` (up to 4,113 frames / 16.9 s). Fixed with `ShouldTreatFFXConfigureAsStreamlineHostedAuxiliaryCompute` / `ShouldBypassNativeFSRTeardownForDestroyedContext`, unit tests (`FFXApiParsingTest.StreamlineHostedComputeOnlyFFXDoesNotHijackActiveDLSSG`), and two WARP DX12 FG flow scenarios (`FlowDLSSGApiTool.StreamlineHostedComputeOnlyFFXPreservesOverlayAcross2x3x4xModes`, `FlowDLSSGApiTool.StreamlineHostedToolCopyComputeOnlyFFXAndSwitchToNativeFSR`).
+  2. **Tearing 3x/4x MFG rate inflation & 240 Hz graph clamping (`efd45f50`):** with VSync off (`sync=0 flags=0x200`, `hsyncDpcMpo`), 3x MFG scanned out `{2.0, 2.0, 9.3}` ms bursts (`mean=4.43 ms` / ~226 FPS, `p50=2.0 ms`); `CadenceIntervalRing`'s `4 * median` cutoff discarded every 9.3 ms slot and published 491–549 FPS. Anchored outlier rejection at `max(4 * median, 2 * p80)` (`n >= 10`). Also raised `GraphScrollCursor`'s display-change lead cap (`kMaxCadenceLeadSlots = 16`) and used `boundedLead` in `target` so 240 Hz+ telemetry latency (~36 ms = 8.6 slots) no longer pins against `newest` (~50% holds / ~20% jumps), and metered `Streamline Hook: Resolved feature hooks after loaded-module scan` with `ChangeGate`.
+  3. **PID 14320 dump:** external `0xC0000005` null read (`[rax+0x20]`, `rax=0`) at `OptiScaler\streamline\sl.dlss_g.dll + 0x3f429` (`dlfg.cpp`) on `nv.sl.dlss_g.thread.dlssg`, with no CE frames in the faulting call chain.
+- Pending: user hardware retest on Alan Wake 2 + OptiScaler + DLSS Enabler (2x/3x/4x MFG, RX 9070 XT).
+
 ### 2026-12-14 - Home-to-Library direct open, Basic-tier fragmented MP4, 8 overlay positions, vertical narrow band, and WGC screenshot capture_method
 
 - Five user-requested UX/overlay/screenshot improvements landed as self-contained commits (`37a4ca39`, `65298b1a`, `ccd65caa`, `e1e79d25`, `8e8ea376`):
