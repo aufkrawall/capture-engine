@@ -224,21 +224,21 @@ TEST(SharedDefsTest, NameGeneratorsIncludeExpectedPidFormatting) {
     GenerateVulkanDormantEventName(vulkanDormantEventName, std::size(vulkanDormantEventName), 0x1234ABCDu);
 
     // Generated names live in the build's session namespace (session_namespace.h).
-    EXPECT_EQ(std::wcscmp(sharedMemName, CE_SESSION_NAMESPACE L"SM_81_1234ABCD"), 0);
-    EXPECT_EQ(std::wcscmp(SHARED_MEM_DISCOVERY, CE_SESSION_NAMESPACE L"Disc_81"), 0);
+    EXPECT_EQ(std::wcscmp(sharedMemName, CE_SESSION_NAMESPACE L"SM_82_1234ABCD"), 0);
+    EXPECT_EQ(std::wcscmp(SHARED_MEM_DISCOVERY, CE_SESSION_NAMESPACE L"Disc_82"), 0);
     EXPECT_EQ(std::wcscmp(shutdownEventName, CE_SESSION_NAMESPACE L"Shutdown_89ABCDEF"), 0);
     EXPECT_EQ(std::wcscmp(shmemName, CE_SESSION_NAMESPACE L"SHM_00ABCDEF"), 0);
-    EXPECT_EQ(std::wcscmp(hostStoppingEventName, CE_SESSION_NAMESPACE L"InjectHostStopping_81"), 0);
-    EXPECT_EQ(std::wcscmp(injectReactivateEventName, CE_SESSION_NAMESPACE L"InjectReactivate_81_1234ABCD"), 0);
-    EXPECT_EQ(std::wcscmp(vulkanReactivateEventName, CE_SESSION_NAMESPACE L"VulkanReactivate_81_1234ABCD"), 0);
-    EXPECT_EQ(std::wcscmp(injectDormantEventName, CE_SESSION_NAMESPACE L"InjectDormant_81_1234ABCD"), 0);
-    EXPECT_EQ(std::wcscmp(vulkanDormantEventName, CE_SESSION_NAMESPACE L"VulkanDormant_81_1234ABCD"), 0);
+    EXPECT_EQ(std::wcscmp(hostStoppingEventName, CE_SESSION_NAMESPACE L"InjectHostStopping_82"), 0);
+    EXPECT_EQ(std::wcscmp(injectReactivateEventName, CE_SESSION_NAMESPACE L"InjectReactivate_82_1234ABCD"), 0);
+    EXPECT_EQ(std::wcscmp(vulkanReactivateEventName, CE_SESSION_NAMESPACE L"VulkanReactivate_82_1234ABCD"), 0);
+    EXPECT_EQ(std::wcscmp(injectDormantEventName, CE_SESSION_NAMESPACE L"InjectDormant_82_1234ABCD"), 0);
+    EXPECT_EQ(std::wcscmp(vulkanDormantEventName, CE_SESSION_NAMESPACE L"VulkanDormant_82_1234ABCD"), 0);
 }
 
 // The shipped spellings that games, the Vulkan layer and installed peers open.
 TEST(SharedDefsTest, ProductSessionNamesKeepTheirShippedSpelling) {
-    EXPECT_STREQ(CE_PRODUCT_SESSION_NAMESPACE L"SM_81_", L"Local\\CE_SM_81_");
-    EXPECT_STREQ(CE_PRODUCT_SESSION_NAMESPACE L"Disc_81", L"Local\\CE_Disc_81");
+    EXPECT_STREQ(CE_PRODUCT_SESSION_NAMESPACE L"SM_82_", L"Local\\CE_SM_82_");
+    EXPECT_STREQ(CE_PRODUCT_SESSION_NAMESPACE L"Disc_82", L"Local\\CE_Disc_82");
     EXPECT_STREQ(CE_PRODUCT_SESSION_CLAIM_NAME, L"Local\\CaptureEngine_Instance_Mutex");
 }
 
@@ -246,8 +246,8 @@ TEST(SharedDefsTest, ProductSessionNamesKeepTheirShippedSpelling) {
 TEST(SharedDefsTest, TestBuildsNameSessionObjectsOutsideTheShippedNamespace) {
     wchar_t hostStopping[64]{};
     GenerateInjectHostStoppingEventName(hostStopping, std::size(hostStopping));
-    EXPECT_STRNE(SHARED_MEM_DISCOVERY, L"Local\\CE_Disc_81");
-    EXPECT_STRNE(hostStopping, L"Local\\CE_InjectHostStopping_81");
+    EXPECT_STRNE(SHARED_MEM_DISCOVERY, L"Local\\CE_Disc_82");
+    EXPECT_STRNE(hostStopping, L"Local\\CE_InjectHostStopping_82");
     EXPECT_STRNE(CE_SESSION_CLAIM_NAME, CE_PRODUCT_SESSION_CLAIM_NAME);
 }
 

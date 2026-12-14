@@ -17,7 +17,7 @@ using namespace ce::config::defaults;
 constexpr const char* kOverlayPositionValues[] = {"TopLeft",    "TopCenter",   "TopRight",     "LeftCenter",
                                                   "RightCenter", "BottomLeft", "BottomCenter", "BottomRight"};
 constexpr const char* kFrametimeSourceValues[] = {"display_change", "presentation"};
-constexpr const char* kOverlayLayoutValues[] = {"hero", "list", "meters", "strip"};
+constexpr const char* kOverlayLayoutValues[] = {"hero", "list", "meters", "strip", "strip_vertical"};
 constexpr const char* kSensorsModeValues[] = {"off", "auto", "on"};
 constexpr const char* kSensorsBackendValues[] = {"auto", "native", "lhm"};
 constexpr const char* kFaceCameraPositionValues[] = {"top_left", "top_center", "top_right", "center_left",

@@ -653,6 +653,9 @@ void Build(Layout layout, const Inputs& inputs, const TextMeasure& measure, Scen
         case Layout::Strip:
             detail::BuildStrip(composer);
             break;
+        case Layout::StripVertical:
+            detail::BuildStripVertical(composer);
+            break;
     }
 }
 

@@ -317,6 +317,9 @@ void OverlayAdapter::FillPanelInputs(const OverlayConfig& cfg, const FrameLayout
         case OverlayLayout::Strip:
             layout = panel::Layout::Strip;
             break;
+        case OverlayLayout::StripVertical:
+            layout = panel::Layout::StripVertical;
+            break;
         case OverlayLayout::Hero:
             break;
     }

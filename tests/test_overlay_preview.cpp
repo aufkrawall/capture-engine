@@ -280,6 +280,8 @@ TEST(OverlayPreviewDraft, ThePreviewResolvesAValueTheWayTheLoaderDoes) {
         {"padding", "24"},
         {"padding", "abc"},
         {"layout", "meters"},
+        {"layout", "strip"},
+        {"layout", "strip_vertical"},
         {"layout", "sideways"},
         {"font", "Consolas"},
         {"font", "auto"},

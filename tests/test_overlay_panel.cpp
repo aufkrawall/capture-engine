@@ -103,7 +103,7 @@ Inputs WithFrameGeneration(Inputs in) {
     return in;
 }
 
-constexpr Layout kLayouts[] = {Layout::Hero, Layout::List, Layout::Meters, Layout::Strip};
+constexpr Layout kLayouts[] = {Layout::Hero, Layout::List, Layout::Meters, Layout::Strip, Layout::StripVertical};
 
 const char* Name(Layout layout) {
     switch (layout) {
@@ -115,6 +115,8 @@ const char* Name(Layout layout) {
             return "meters";
         case Layout::Strip:
             return "strip";
+        case Layout::StripVertical:
+            return "strip_vertical";
     }
     return "?";
 }
@@ -353,7 +355,7 @@ TEST(OverlayPanelTest, HeroMakesFpsTheLargestThingAndPutsItsGraphUnderIt) {
     EXPECT_EQ(fps->tone, Tone::Fps);
     EXPECT_LT(fps->y, scene.graph.y);
     EXPECT_LT(scene.graph.y, gpu->y);
-    for (const Layout layout : {Layout::List, Layout::Meters, Layout::Strip}) {
+    for (const Layout layout : {Layout::List, Layout::Meters, Layout::Strip, Layout::StripVertical}) {
         for (const TextOp& op : BuildScene(layout, FullInputs()).texts)
             EXPECT_NE(op.size, Size::Hero) << Name(layout) << ": only hero needs the large digits";
     }
@@ -463,7 +465,7 @@ TEST(OverlayPanelTest, RecordingStatesKeepTheirPlaceAndTheirMeaning) {
         const Scene live = BuildScene(layout, FullInputs());
         const Scene warned = BuildScene(layout, warning);
         EXPECT_TRUE(Shows(warned, "REC 00:00:01 !ENCODER OVERLOAD!"));
-        if (layout != Layout::Strip)
+        if (layout != Layout::Strip && layout != Layout::StripVertical)
             EXPECT_EQ(warned.width, live.width) << "the warning's width is reserved while recording";
 
         const Scene startingScene = BuildScene(layout, starting);
@@ -561,6 +563,28 @@ TEST(OverlayPanelTest, TheStripIsNarrowAndWrapsBeforeLeavingTheScreen) {
     // A window narrower than a cell uses the wrapped vertical layout.
     in.maxWidth = 80.0f;
     const Scene narrow = BuildScene(Layout::Strip, in);
+    EXPECT_LE(narrow.width, in.maxWidth);
+    EXPECT_EQ(narrow.height, BuildScene(Layout::List, in).height);
+}
+
+TEST(OverlayPanelTest, VerticalStripStacksCellsInOneColumnWithHorizontalRules) {
+    Inputs in = WithFrameGeneration(FullInputs());
+    const Scene horizontal = BuildScene(Layout::Strip, in);
+    const Scene vertical = BuildScene(Layout::StripVertical, in);
+    const FakeMeasure measure;
+    ExpectTidy(vertical, measure, "vertical strip");
+    EXPECT_LT(vertical.width, horizontal.width / 2.0f) << "vertical strip stays narrow along a side edge";
+    EXPECT_GT(vertical.height, horizontal.height * 2.0f) << "cells stack vertically";
+    EXPECT_TRUE(Shows(vertical, "REC 00:00:01"));
+    EXPECT_TRUE(Shows(vertical, "31.93"));
+    EXPECT_TRUE(vertical.graph.valid);
+    EXPECT_TRUE(std::any_of(vertical.rects.begin(), vertical.rects.end(),
+                            [](const RectOp& rect) { return rect.fill == Fill::Rule && rect.width > rect.height; }))
+        << "horizontal rules separate stacked cells";
+
+    // A window narrower than the widest cell falls back to the wrapped list layout.
+    in.maxWidth = 80.0f;
+    const Scene narrow = BuildScene(Layout::StripVertical, in);
     EXPECT_LE(narrow.width, in.maxWidth);
     EXPECT_EQ(narrow.height, BuildScene(Layout::List, in).height);
 }

@@ -197,5 +197,6 @@ void BuildHero(Composer& c);
 void BuildList(Composer& c);
 void BuildMeters(Composer& c);
 void BuildStrip(Composer& c);
+void BuildStripVertical(Composer& c);
 
 }  // namespace ce::overlay_panel::detail

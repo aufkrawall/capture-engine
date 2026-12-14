@@ -212,7 +212,8 @@ TEST(OverlayLayoutSelectionTest, EveryLayoutKeepsTheGraphOnlyPathAndSwitchesAtOn
     uint64_t fullFrames = 0;
     float lastPanelWidth = 0.0f;
     for (const OverlayLayout layout :
-         {OverlayLayout::Hero, OverlayLayout::List, OverlayLayout::Meters, OverlayLayout::Strip}) {
+         {OverlayLayout::Hero, OverlayLayout::List, OverlayLayout::Meters, OverlayLayout::Strip,
+          OverlayLayout::StripVertical}) {
         SCOPED_TRACE(static_cast<int>(layout));
         auto cfg = harness.shm->ReadOverlayConfig();
         cfg.layout = layout;
@@ -242,7 +243,8 @@ TEST(OverlayLayoutSelectionTest, TheRowsStayInFewDrawCalls) {
     ASSERT_TRUE(harness.initialized);
     harness.Feed(300);
     for (const OverlayLayout layout :
-         {OverlayLayout::Hero, OverlayLayout::List, OverlayLayout::Meters, OverlayLayout::Strip}) {
+         {OverlayLayout::Hero, OverlayLayout::List, OverlayLayout::Meters, OverlayLayout::Strip,
+          OverlayLayout::StripVertical}) {
         auto cfg = harness.shm->ReadOverlayConfig();
         cfg.layout = layout;
         harness.shm->BeginWriteOverlayConfig();

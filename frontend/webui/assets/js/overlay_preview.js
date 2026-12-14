@@ -36,6 +36,7 @@
     const WINDOW_PER_PANE = 1.2;
     const MIN_WIDTH = 640;
     const STRIP_WIDTH = 1280;
+    const STRIP_VERTICAL_WIDTH = 960;
     // The sections the renderer reads: the overlay's own settings and the sensors behind its readings. Only these keys are
     // carried, because a change in another section is a picture that does not change.
     const SECTION_PREFIXES = ['overlay.', 'hardwaresensors.'];
@@ -186,7 +187,9 @@
         }
 
         function askWidth() {
-            if (ce.store.value('Overlay.layout') === 'strip') return STRIP_WIDTH;
+            const layout = ce.store.value('Overlay.layout');
+            if (layout === 'strip') return STRIP_WIDTH;
+            if (layout === 'strip_vertical') return STRIP_VERTICAL_WIDTH;
             return Math.max(MIN_WIDTH, Math.round(frame.clientWidth * WINDOW_PER_PANE));
         }
 

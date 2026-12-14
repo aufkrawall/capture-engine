@@ -1437,14 +1437,15 @@
                 {
                   "key": "Overlay.layout",
                   "tier": "basic",
-                  "widget": "segmented",
+                  "widget": "select",
                   "label": "Layout",
                   "help": "How the values are arranged. Changes apply while a game is running.",
                   "value_labels": {
                     "hero": "Large frame rate",
                     "list": "One row per value",
                     "meters": "Bars",
-                    "strip": "Narrow band"
+                    "strip": "Narrow band - horizontal",
+                    "strip_vertical": "Narrow band - vertical"
                   }
                 },
                 {

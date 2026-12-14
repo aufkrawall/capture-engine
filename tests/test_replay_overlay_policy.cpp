@@ -497,7 +497,7 @@ private:
 };
 
 constexpr panel::Layout kLayouts[] = {panel::Layout::Hero, panel::Layout::List, panel::Layout::Meters,
-                                      panel::Layout::Strip};
+                                      panel::Layout::Strip, panel::Layout::StripVertical};
 
 const char* LayoutName(panel::Layout layout) {
     switch (layout) {
@@ -509,6 +509,8 @@ const char* LayoutName(panel::Layout layout) {
             return "meters";
         case panel::Layout::Strip:
             return "strip";
+        case panel::Layout::StripVertical:
+            return "strip_vertical";
     }
     return "?";
 }

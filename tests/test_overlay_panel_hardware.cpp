@@ -79,7 +79,7 @@ TEST(OverlayHardwareHistoryTest, MissingReadingsAndRecoveryKeepEveryLayoutInPlac
         recovered.unit = live.unit;
         recovered.gpu.fanRpm = {true, 0};  // A stopped fan is still a real reading.
         history.Apply(recovered);
-        for (Layout layout : {Layout::Hero, Layout::List, Layout::Meters, Layout::Strip}) {
+        for (Layout layout : {Layout::Hero, Layout::List, Layout::Meters, Layout::Strip, Layout::StripVertical}) {
             SCOPED_TRACE(static_cast<int>(layout));
             SCOPED_TRACE(scale);
             Scene a, b, c;

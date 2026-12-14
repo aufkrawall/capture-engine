@@ -63,6 +63,8 @@ OverlayLayout ParseOverlayLayout(std::string value) {
         return OverlayLayout::Meters;
     if (value == "strip")
         return OverlayLayout::Strip;
+    if (value == "strip_vertical")
+        return OverlayLayout::StripVertical;
     if (value != "hero")
         LogInvalidConfigBoundary("Overlay", "layout", value, "hero");
     return OverlayLayout::Hero;

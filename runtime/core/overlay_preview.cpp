@@ -67,6 +67,8 @@ overlay_panel::Layout ToPanelLayout(OverlayLayout layout) {
             return overlay_panel::Layout::Meters;
         case OverlayLayout::Strip:
             return overlay_panel::Layout::Strip;
+        case OverlayLayout::StripVertical:
+            return overlay_panel::Layout::StripVertical;
         case OverlayLayout::Hero:
             break;
     }

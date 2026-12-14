@@ -167,7 +167,11 @@ TEST(OverlayPanelPreview, ThePanelsReachThePixels) {
     const struct {
         Layout layout;
         const char* name;
-    } layouts[] = {{Layout::Hero, "hero"}, {Layout::List, "list"}, {Layout::Meters, "meters"}, {Layout::Strip, "strip"}};
+    } layouts[] = {{Layout::Hero, "hero"},
+                   {Layout::List, "list"},
+                   {Layout::Meters, "meters"},
+                   {Layout::Strip, "strip"},
+                   {Layout::StripVertical, "strip_vertical"}};
 
     // The defaults, or the [Overlay] lines in CE_OVERLAY_PREVIEW_INI ("key=value;key=value").
     std::string ini = "[Overlay]\n";

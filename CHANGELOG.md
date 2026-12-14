@@ -4,6 +4,10 @@
 
 Changes since [v0.1.7166](https://github.com/aufkrawall/capture-engine/releases/tag/v0.1.7166).
 
+### New
+
+- **In-game overlay: added "Narrow band - vertical" layout (`layout=strip_vertical`):** renamed **Narrow band** (`layout=strip`) to **Narrow band - horizontal** and added a matching vertical variant that stacks the same compact two-line metric cells in a single narrow column separated by horizontal rules, suited for the left or right screen edges.
+
 ### Improved
 
 - **In-game overlay: renamed Corner to Position and added four edge-center anchors:** `[Overlay] position` now supports `TopCenter`, `BottomCenter`, `LeftCenter`, and `RightCenter` in addition to the four corners, and the Web UI labels the controls **Position** and **Distance from the edge** (live preview and in-game renderer share the same pixel-snapped origin calculation).

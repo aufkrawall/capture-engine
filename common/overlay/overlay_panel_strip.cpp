@@ -10,6 +10,7 @@ namespace ce::overlay_panel::detail {
 namespace {
 
 inline constexpr float kCellPadX = 11.0f;
+inline constexpr float kCellGapY = 5.0f;
 inline constexpr float kStripPadTop = 5.0f;
 inline constexpr float kStripPadBottom = 6.0f;
 inline constexpr float kGraphMinWidth = 120.0f;
@@ -253,20 +254,54 @@ void DrawBenchmarkCell(Composer& c, float x, const CellRows& rows, float width) 
 struct CellKind {
     bool (*shown)(const Composer&);
     float (*width)(const Composer&);
+    float (*verticalHeight)(const Composer&);
     void (*draw)(Composer&, float x, const CellRows&, float width);
 };
 
+float NotificationCellHeight(const Composer& c) {
+    return c.Pitch(Size::Base);
+}
+float FpsCellHeight(const Composer& c) {
+    return c.Pitch(Size::Base) + (c.in.api[0] != '\0' ? c.Pitch(Size::Small) : 0.0f);
+}
+float FgCellHeight(const Composer& c) {
+    return c.Pitch(Size::Base) + (c.Has(kRowFGRates) ? c.Pitch(Size::Small) : 0.0f);
+}
+float LowsCellHeight(const Composer& c) {
+    return c.Pitch(Size::Base) + (c.Has(kRowFPSAverages) ? c.Pitch(Size::Small) : 0.0f);
+}
+float GpuCellHeight(const Composer& c) {
+    const bool hasDetail = GpuClocksLine(c.in, true).Width(c, Size::Small) > 0.0f;
+    return c.Pitch(Size::Base) + (hasDetail ? c.Pitch(Size::Small) : 0.0f);
+}
+float CpuCellHeight(const Composer& c) {
+    const bool hasDetail = CpuClocksLine(c.in, true).Width(c, Size::Small) > 0.0f;
+    return c.Pitch(Size::Base) + (hasDetail ? c.Pitch(Size::Small) : 0.0f);
+}
+float MemoryCellHeight(const Composer& c) {
+    return c.Pitch(Size::Base) + (c.Has(kRowVRAM) && c.Has(kRowRAM) ? c.Pitch(Size::Small) : 0.0f);
+}
+float GraphCellHeight(const Composer& c) {
+    return c.Pitch(Size::Base) + c.Pitch(Size::Small);
+}
+float RecordingCellHeight(const Composer& c) {
+    return c.Pitch(Size::Small);
+}
+float BenchmarkCellHeight(const Composer& c) {
+    return c.Pitch(Size::Base) + (c.Has(kRowBenchmarkFPS) ? c.Pitch(Size::Small) : 0.0f);
+}
+
 constexpr std::array<CellKind, 10> kCells = {{
-    {NotificationShown, NotificationCellWidth, DrawNotificationCell},
-    {FpsShown, FpsCellWidth, DrawFpsCell},
-    {FgShown, FgCellWidth, DrawFgCell},
-    {LowsShown, LowsCellWidth, DrawLowsCell},
-    {GpuShown, GpuCellWidth, DrawGpuCell},
-    {CpuShown, CpuCellWidth, DrawCpuCell},
-    {MemoryShown, MemoryCellWidth, DrawMemoryCell},
-    {GraphShown, GraphCellWidth, DrawGraphCell},
-    {RecordingShown, RecordingCellWidth, DrawRecordingCell},
-    {BenchmarkShown, BenchmarkCellWidth, DrawBenchmarkCell},
+    {NotificationShown, NotificationCellWidth, NotificationCellHeight, DrawNotificationCell},
+    {FpsShown, FpsCellWidth, FpsCellHeight, DrawFpsCell},
+    {FgShown, FgCellWidth, FgCellHeight, DrawFgCell},
+    {LowsShown, LowsCellWidth, LowsCellHeight, DrawLowsCell},
+    {GpuShown, GpuCellWidth, GpuCellHeight, DrawGpuCell},
+    {CpuShown, CpuCellWidth, CpuCellHeight, DrawCpuCell},
+    {MemoryShown, MemoryCellWidth, MemoryCellHeight, DrawMemoryCell},
+    {GraphShown, GraphCellWidth, GraphCellHeight, DrawGraphCell},
+    {RecordingShown, RecordingCellWidth, RecordingCellHeight, DrawRecordingCell},
+    {BenchmarkShown, BenchmarkCellWidth, BenchmarkCellHeight, DrawBenchmarkCell},
 }};
 
 }  // namespace
@@ -321,6 +356,54 @@ void BuildStrip(Composer& c) {
     Scene& scene = c.MutableScene();
     scene.width = panelWidth;
     scene.height = top + bandHeight + padBottom;
+}
+
+void BuildStripVertical(Composer& c) {
+    const float padX = c.Px(kCellPadX);
+    const float padTop = c.Px(kStripPadTop);
+    const float padBottom = c.Px(kStripPadBottom);
+    const float gapY = c.Px(kCellGapY);
+    const float rule = (std::max)(1.0f, std::floor(c.in.unit));
+    const float limit = c.in.maxWidth > 0.0f ? c.in.maxWidth : FLT_MAX;
+
+    float innerWidth = 0.0f;
+    for (const CellKind& kind : kCells) {
+        if (!kind.shown(c))
+            continue;
+        const float cellWidth = kind.width(c);
+        if (cellWidth + padX * 2.0f > limit) {
+            BuildList(c);
+            return;
+        }
+        innerWidth = (std::max)(innerWidth, cellWidth);
+    }
+    if (innerWidth <= 0.0f)
+        return;
+
+    float top = padTop;
+    bool cellDrawn = false;
+    for (const CellKind& kind : kCells) {
+        if (!kind.shown(c))
+            continue;
+        if (cellDrawn) {
+            top += gapY;
+            c.Rect(padX, top, innerWidth, rule, Fill::Rule);
+            top += rule + gapY;
+        }
+        const float height = kind.verticalHeight(c);
+        CellRows rows;
+        rows.top = top;
+        rows.height = height;
+        rows.main = c.Baseline(top, c.Pitch(Size::Base));
+        rows.detail = c.Baseline(top + c.Pitch(Size::Base), c.Pitch(Size::Small), Size::Small);
+        kind.draw(c, padX, rows, innerWidth);
+        top += height;
+        cellDrawn = true;
+    }
+
+    Scene& scene = c.MutableScene();
+    scene.width = innerWidth + padX * 2.0f;
+    scene.height = top + padBottom;
 }
 
 }  // namespace ce::overlay_panel::detail

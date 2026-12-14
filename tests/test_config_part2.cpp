@@ -308,9 +308,14 @@ TEST_F(ConfigTest, OverlayLayoutNamesAndInvalidValues) {
     const struct {
         const char* value;
         OverlayLayout expected;
-    } cases[] = {{"hero", OverlayLayout::Hero},   {"list", OverlayLayout::List},
-                 {"Meters", OverlayLayout::Meters}, {" STRIP ", OverlayLayout::Strip},
-                 {"horizontal", OverlayLayout::Hero}, {"", OverlayLayout::Hero}};
+    } cases[] = {{"hero", OverlayLayout::Hero},
+                 {"list", OverlayLayout::List},
+                 {"Meters", OverlayLayout::Meters},
+                 {" STRIP ", OverlayLayout::Strip},
+                 {"strip_vertical", OverlayLayout::StripVertical},
+                 {" STRIP_VERTICAL ", OverlayLayout::StripVertical},
+                 {"horizontal", OverlayLayout::Hero},
+                 {"", OverlayLayout::Hero}};
     for (const auto& testCase : cases) {
         WriteConfig(std::string("[Overlay]\nlayout=") + testCase.value + "\n");
         AppConfig config;

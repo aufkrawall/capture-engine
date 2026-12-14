@@ -108,6 +108,8 @@ OverlayLayout LayoutValue(const std::string& text) {
         return OverlayLayout::Meters;
     if (token == "strip")
         return OverlayLayout::Strip;
+    if (token == "strip_vertical")
+        return OverlayLayout::StripVertical;
     return OverlayLayout::Hero;
 }
 

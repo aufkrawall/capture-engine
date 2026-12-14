@@ -528,10 +528,11 @@ show_fg=true
 ; cadence. Neither value includes peripheral or physical display-scanout delay.
 show_system_latency=true
 ; How the values are arranged. Changes apply while a game runs.
-;   hero   - large FPS with its graph, GPU and CPU in one table
-;   list   - one row per value, grouped, with aligned columns
-;   meters - load and memory as bars
-;   strip  - a narrow band along the screen edge, for the least covered area
+;   hero           - large FPS with its graph, GPU and CPU in one table
+;   list           - one row per value, grouped, with aligned columns
+;   meters         - load and memory as bars
+;   strip          - a narrow horizontal band along the top or bottom edge
+;   strip_vertical - a narrow vertical band along the left or right edge
 layout=hero
 ; Any installed font, by the name Windows lists. auto uses Bahnschrift SemiBold,
 ; or Segoe UI if it is missing. Good alternatives: Segoe UI Semibold,

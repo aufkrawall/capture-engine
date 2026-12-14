@@ -16,7 +16,7 @@
 // - rowMask (overlay_layout_policy.h) is the only source of what is shown.
 namespace ce::overlay_panel {
 
-enum class Layout : uint8_t { Hero, List, Meters, Strip };
+enum class Layout : uint8_t { Hero, List, Meters, Strip, StripVertical };
 enum class Size : uint8_t { Base, Small, Hero };
 // Replay is its own tone: a buffered session has to be readable at a glance as something
 // other than red REC, which keeps meaning "a recording the user started".
