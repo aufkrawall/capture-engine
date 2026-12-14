@@ -1,6 +1,6 @@
 # Screenshot Capture And Publication
 
-Last cross-checked: 2026-12-01 (the pre-third-party-overlay copy: `screenshot_include_third_party_overlays`, ABI 79, taken ahead of CE's own overlay composite as well as ahead of the foreign overlay; earlier 2026-10-18: published PNGs are opaque whatever the source alpha; 2026-10-13: native FSR screenshot retirement survives failed signals, UI alpha follows registration, and post-processing precedes optional overlay drawing; WARP shader/readback regressions added; earlier backend/publication invariants retained).
+Last cross-checked: 2026-12-14 (`[Screenshot] capture_method` = `auto` | `wgc_monitor` | `wgc_window`, profile-overridable, bypassing the hook in WGC modes while preserving native HDR AVIF + calibrated SDR tone-mapping; earlier 2026-12-01: pre-third-party-overlay copy `screenshot_include_third_party_overlays`, ABI 79; 2026-10-18: opaque PNGs; 2026-10-13: native FSR screenshot retirement).
 
 Primary sources:
 - `common/ipc/shared_defs.h`
@@ -28,6 +28,8 @@ Injected screenshots use the current exact shared-memory layout (`SHARED_MEMORY_
 The request state is explicit: request ID, completed request ID, `Idle|Pending|Writing|Succeeded|Busy|Failed`, Windows error, payload kind, raw path, and completion-event name. A busy worker produces an explicit `Busy` result rather than spawning a detached writer or racing the existing task.
 
 `[Screenshot] color_space=both|auto|bt709` controls the published screenshot rather than the capture source. `both` is the default and publishes an HDR source twice from the one capture: the preserved 10-bit BT.2020/PQ AVIF and the tone-mapped SDR PNG. `auto` preserves an HDR source only as AVIF and writes ordinary SDR as PNG. Explicit `bt709` always publishes a conventional SDR PNG; HDR FP16 scRGB and packed PQ inputs are tone-mapped using the same Windows-SDR-white-calibrated luminance knee and luminance-preserving Rec.2020-to-Rec.709 gamut compression as forced-SDR video. Invalid values log and fall back to `both`. This is independent of `[Video] color_space`.
+
+`[Screenshot] capture_method=auto|wgc_monitor|wgc_window` (default `auto`, profile-overridable) selects how the raw screenshot is captured. `auto` uses the in-game hook when an injected game is active and falls back to desktop capture otherwise (WGC on HDR displays, GDI on SDR). `wgc_monitor` bypasses the hook even for whitelisted injected games and captures the active game's monitor via `WGCCapture::InitForMonitor`, including all third-party and driver overlays (NVIDIA App, AMD Adrenalin, Xbox Game Bar, etc.). `wgc_window` bypasses the hook and captures the active window via `WGCCapture::InitForWindow` (falling back to `wgc_monitor` if no visible window is available). Both WGC modes converge on `CaptureD3D11Texture` -> `SaveRawScreenshot`, preserving native HDR AVIF and Windows-SDR-white-calibrated SDR tone-mapping. `Screenshotter::Take` resolves per-profile overrides from the foreground window first, then the active hooked PID, then global config (`ResolveScreenshotCaptureMethod`).
 
 ## Combined HDR And SDR Publication
 

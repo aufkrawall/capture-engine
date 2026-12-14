@@ -89,7 +89,10 @@ contract it speaks: seven addresses, one listing document, and one status per ag
   picture also offers **Save a copy**, a `download` link to its own bytes - the one file this page can hand over whole.
 - The page re-reads the listing when the runtime announces a `screenshot`, a `replay` or a finalized `recording` - a new
   file in a folder the page is showing - and when its stream reconnects. It keeps no state a later request has to agree
-  with, which is why nothing here is an edit and nothing can conflict.
+  with, which is why nothing here is an edit and nothing can conflict. Clicking a finished capture or screenshot tile on
+  Home passes its path via a one-shot `ce.library.openPath(path)` handoff before navigating to `#library`, so Library
+  opens that exact entry in the lightbox as soon as the listing loads (in-progress staging files show a toast on Home
+  instead of navigating).
 
 Tests: `tests/test_webui_library_routes.cpp` pins the listing (three folders in one document with their kinds, leaves,
 sizes and capture times; a note, a folder and the second variant of a pair left out; one folder serving both video kinds

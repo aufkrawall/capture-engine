@@ -1,5 +1,14 @@
 # llm-wiki Log
 
+### 2026-12-14 - Home-to-Library direct open, Basic-tier fragmented MP4, 8 overlay positions, vertical narrow band, and WGC screenshot capture_method
+
+- Five user-requested UX/overlay/screenshot improvements landed as self-contained commits (`37a4ca39`, `65298b1a`, `ccd65caa`, `e1e79d25`, `8e8ea376`):
+  1. **Home recent tiles open directly in Library (`37a4ca39`):** `home.js` passes the clicked item's path to one-shot `ce.library.openPath(path)` before `#library` navigation (refusing `inProgress` tiles with a toast); `library.js` opens the matching entry in the lightbox once `GET api/v1/library` completes (`HOME_OPEN_HARNESS`, `test_8i_home_recent_tile_opens_entry_in_library`).
+  2. **`Output.fragmented_mp4` promoted to Basic WebUI tier (`65298b1a`):** moved from `expert` to `basic` in `settings_layout.json` and gated via `WithDependsOn(..., "Output.container", "mp4", "mov")` so MKV stays uncluttered while MP4/MOV users see it immediately.
+  3. **Overlay Position + 4 edge-center anchors (`ccd65caa`, ABI 81):** added `TopCenter`, `BottomCenter`, `LeftCenter`, `RightCenter` to `OverlayPosition`, shared `ParseOverlayPosition` / `ResolveOverlayOrigin` in `common/overlay/overlay_position.h` across hook and preview, renamed WebUI Corner -> Position and Distance from the corner -> Distance from the edge.
+  4. **Narrow band - horizontal & vertical (`e1e79d25`, ABI 82):** renamed `strip` to "Narrow band - horizontal", added `OverlayLayout::StripVertical` (`layout=strip_vertical`, `BuildStripVertical` stacking strip cells in one narrow column with horizontal rules and per-cell heights), switched `Overlay.layout` widget to `select`, and sized preview canvas (`960x540`).
+  5. **`[Screenshot] capture_method` (`8e8ea376`):** added profile-overridable `auto` | `wgc_monitor` | `wgc_window` (`Screenshotter` resolves foreground -> hooked -> global profile; `TakeScreenshot` bypasses `TryHookScreenshot` for explicit WGC modes while preserving native HDR AVIF and calibrated SDR tone-mapping; `auto` HDR retake now also targets `hookMonitor`). Hardware test pending for live WGC HDR screenshot on multi-monitor setups.
+
 ### 2026-12-14 - Elevated Setup & `--ce-setup` left stale HKLM Vulkan implicit-layer entries after upgrades
 
 - User session `20261214_031729` (build 0.1.7705, GeForce, Alan Wake 2 with OptiScaler `DLSSG via Streamline` -> `FSR FG` and `XeFG`, installed with elevated setup + elevation service): both FG runs were clean (`skip=0`, `stallCount=0`, ~21 us FSR / ~120 us XeFG Present overhead), but `captureengine.log` warned `[VulkanReg] Stale CaptureEngine layer in HKLM/{64,32}-bit: ...\vulkan_layers\b7696\VK_LAYER_CE_overlay*.json`.
