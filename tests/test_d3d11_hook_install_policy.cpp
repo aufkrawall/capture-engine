@@ -9,6 +9,7 @@
 namespace {
 
 using ce::vulkan_renderer_policy::ShouldInstallD3D11Hooks;
+using ce::vulkan_renderer_policy::ShouldRunD3D11TempSwapchainProbe;
 
 TEST(D3D11HookInstallPolicyTest, NativeLegacyRendererSuppressesSpeculativeDX11Hooks) {
     // In a native legacy game (e.g. D3D9 Borderlands 2 or DirectDraw title),
@@ -85,6 +86,65 @@ TEST(D3D11HookInstallPolicySourceTest, MainInstallEvaluatesLegacyRendererActivit
     EXPECT_NE(source.find("WasGameD3D9DeviceCreated()"), std::string::npos);
     EXPECT_NE(source.find("WasDirectDrawInterfaceObserved()"), std::string::npos);
     EXPECT_NE(source.find("ce::vulkan_renderer_policy::ShouldInstallD3D11Hooks("), std::string::npos);
+}
+
+TEST(D3D11HookInstallPolicyTest, TempSwapchainProbeSkipsWhenFrameGenerationRuntimeIsLoaded) {
+    EXPECT_FALSE(ShouldRunD3D11TempSwapchainProbe(
+        /*frameGenerationRuntimeLoaded=*/true,
+        /*nonSystemDxgiProxyLoaded=*/false,
+        /*d3d12DllPresent=*/true,
+        /*d3d11Or10DeviceCreated=*/false));
+    EXPECT_FALSE(ShouldRunD3D11TempSwapchainProbe(
+        /*frameGenerationRuntimeLoaded=*/true,
+        /*nonSystemDxgiProxyLoaded=*/true,
+        /*d3d12DllPresent=*/true,
+        /*d3d11Or10DeviceCreated=*/true));
+}
+
+TEST(D3D11HookInstallPolicyTest, TempSwapchainProbeSkipsForDxgiProxyInD3D12ProcessWithoutD3D11Device) {
+    // OptiScaler / game-folder dxgi.dll proxy in a D3D12 game before sl.interposer loads and
+    // before any application D3D11/10 device exists must not receive a synthetic D3D11 WARP swapchain.
+    EXPECT_FALSE(ShouldRunD3D11TempSwapchainProbe(
+        /*frameGenerationRuntimeLoaded=*/false,
+        /*nonSystemDxgiProxyLoaded=*/true,
+        /*d3d12DllPresent=*/true,
+        /*d3d11Or10DeviceCreated=*/false));
+}
+
+TEST(D3D11HookInstallPolicyTest, TempSwapchainProbeRunsForPureD3D11AndLateInjectedProxyD3D11Games) {
+    // Pure D3D11 game (even if d3d12.dll is loaded transitively).
+    EXPECT_TRUE(ShouldRunD3D11TempSwapchainProbe(
+        /*frameGenerationRuntimeLoaded=*/false,
+        /*nonSystemDxgiProxyLoaded=*/false,
+        /*d3d12DllPresent=*/true,
+        /*d3d11Or10DeviceCreated=*/false));
+    // Late-injected pure D3D11 game with ReShade as dxgi.dll (no d3d12.dll, no FG runtime).
+    EXPECT_TRUE(ShouldRunD3D11TempSwapchainProbe(
+        /*frameGenerationRuntimeLoaded=*/false,
+        /*nonSystemDxgiProxyLoaded=*/true,
+        /*d3d12DllPresent=*/false,
+        /*d3d11Or10DeviceCreated=*/false));
+    // App actually created a D3D11 device without an FG runtime loaded.
+    EXPECT_TRUE(ShouldRunD3D11TempSwapchainProbe(
+        /*frameGenerationRuntimeLoaded=*/false,
+        /*nonSystemDxgiProxyLoaded=*/true,
+        /*d3d12DllPresent=*/true,
+        /*d3d11Or10DeviceCreated=*/true));
+}
+
+TEST(D3D11HookInstallPolicySourceTest, DX11HookGuardsTempSwapchainProbeBeforeScanning) {
+    namespace fs = std::filesystem;
+    const fs::path dx11Path = fs::current_path() / "hook" / "d3d11" / "dx11_hook.cpp";
+    ASSERT_TRUE(fs::exists(dx11Path));
+
+    const std::string source = ce::test_source::ReadLogicalSource(dx11Path);
+    ASSERT_FALSE(source.empty());
+
+    const size_t guardPos = source.find("ce::vulkan_renderer_policy::ShouldRunD3D11TempSwapchainProbe(");
+    const size_t scanPos = source.find("DX11: Scanning for pre-existing swapchains...");
+    ASSERT_NE(guardPos, std::string::npos);
+    ASSERT_NE(scanPos, std::string::npos);
+    EXPECT_LT(guardPos, scanPos);
 }
 
 }  // namespace

@@ -3,7 +3,9 @@
 #include "common/logging/log_meter.h"
 #include "hook/hooking/module_pin.h"
 #include "hook/hooking/inline_hook_policy.h"
+#include "hook/present/vulkan_renderer_policy.h"
 #include "hook/runtime/api_translator_modules.h"
+#include "hook/wrappers/wrapper_hooks.h"
 
 // Global Deferred Release Queue for D3D11 resources
 // Prevents render thread stalls during resource destruction
@@ -407,6 +409,26 @@ void DX11Hook::Init() {
     HMODULE hDXGI = GetModuleHandleA("dxgi.dll");
     if (hDXGI) {
         HookLog("DX11: DXGI hooks should be active via IAT.");
+    }
+
+    const bool fgRuntimeLoaded =
+        GetModuleHandleA("sl.interposer.dll") != nullptr ||
+        GetModuleHandleA("sl.dlss_g.dll") != nullptr ||
+        GetModuleHandleA("amd_fidelityfx_framegeneration_dx12.dll") != nullptr ||
+        GetModuleHandleA("amdxcffx64.dll") != nullptr ||
+        GetModuleHandleA("libxess_fg.dll") != nullptr;
+    const bool nonSystemDxgiProxyLoaded = hDXGI != nullptr && hDXGI != DXGIShared::GetSystemDXGIModuleHandle();
+    const bool d3d12DllPresent = GetModuleHandleA("d3d12.dll") != nullptr;
+    const bool d3d11Or10DeviceCreated = WasD3D11Or10DeviceCreated();
+    if (!ce::vulkan_renderer_policy::ShouldRunD3D11TempSwapchainProbe(
+            fgRuntimeLoaded, nonSystemDxgiProxyLoaded, d3d12DllPresent, d3d11Or10DeviceCreated)) {
+        HookLogImportant(
+            "DX11: Skipping synthetic WARP temp swapchain probe (fgRuntime=%d proxyDxgi=%d d3d12Dll=%d "
+            "d3d11Device=%d) — passive D3D11/D3D10 IAT/export hooks remain active without entering "
+            "foreign DXGI/FG interposers",
+            fgRuntimeLoaded ? 1 : 0, nonSystemDxgiProxyLoaded ? 1 : 0, d3d12DllPresent ? 1 : 0,
+            d3d11Or10DeviceCreated ? 1 : 0);
+        return;
     }
 
     // 4. Scan for EXISTING swapchains (late injection scenario)

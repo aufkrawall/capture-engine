@@ -85,6 +85,34 @@ inline bool ShouldInstallD3D11Hooks(bool vulkanActive, bool hookAlreadyInstalled
     return d3d11Or10DeviceCreated || !d3d12DeviceCreated;
 }
 
+// Whether DX11Hook::Init may create a synthetic WARP D3D10/D3D11 temp swapchain
+// to probe pre-existing DXGI swapchains.
+//
+// Even when D3D11CreateDeviceAndSwapChain's entry patch is bypassed, d3d11.dll
+// still calls DXGI factory CreateSwapChain internally. When a frame-generation
+// interposer/runtime (sl.interposer.dll, FidelityFX FG, XeFG) is loaded, or when
+// a non-system DXGI proxy is loaded in a D3D12-capable process before any app
+// D3D11/10 device exists, that synthetic WARP swapchain enters the interposer or
+// proxy during startup (only to be rejected by DXGIShared::InstallHooks as a
+// proxy vtable) and risks disrupting runtime/FG initialization (Alan Wake 2 +
+// OptiScaler + DLSS Enabler, session dargo4).
+//
+// Skipping the synthetic probe leaves passive D3D11/D3D10 IAT and export hooks
+// active so real application D3D11/10 devices and swapchains are still hooked on
+// creation, while pure late-injected D3D11/D3D10 apps keep the WARP probe.
+inline bool ShouldRunD3D11TempSwapchainProbe(bool frameGenerationRuntimeLoaded,
+                                             bool nonSystemDxgiProxyLoaded,
+                                             bool d3d12DllPresent,
+                                             bool d3d11Or10DeviceCreated) {
+    if (frameGenerationRuntimeLoaded) {
+        return false;
+    }
+    if (nonSystemDxgiProxyLoaded && d3d12DllPresent && !d3d11Or10DeviceCreated) {
+        return false;
+    }
+    return true;
+}
+
 // DX9Hook::Init discovers vtable addresses by creating a synthetic D3D9
 // factory and device.  That is safe only for the native runtime.  A Vulkan-
 // owned or non-system D3D9 translation runtime may initialize a second global
