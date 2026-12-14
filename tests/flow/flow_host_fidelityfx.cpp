@@ -32,6 +32,8 @@ struct FidelityFXGame {
     bool foreignInputs = false;
     ffxContext swapchainContext = nullptr;
     ffxContext frameGenerationContext = nullptr;
+    ffxContext auxiliaryComputeContext = nullptr;
+    uint64_t auxiliaryFrameId = 1;
     bool enabled = false;
     bool presentCallback = true;
     bool keepProviderConfigureForNextFrame = false;
@@ -174,66 +176,76 @@ void ConfigureFrameGeneration(FidelityFXGame& ffx, IDXGISwapChain3* swapchain) {
 
 }  // namespace
 
-bool FlowGame::CreateFidelityFXSwapchain(const DXGI_SWAP_CHAIN_DESC1& desc, ComPtr<IDXGISwapChain1>* swapchain) {
-    if (!fidelityfx_) {
-        fidelityfx_ = new FidelityFXGame();
-        char path[MAX_PATH] = {};
-        GetModuleFileNameA(nullptr, path, MAX_PATH);
-        std::string directory(path);
-        directory = directory.substr(0, directory.find_last_of('\\'));
-        const std::string gameImage = directory + "\\amd_fidelityfx_framegeneration_dx12.dll";
-        if (fsrToolRuntimeCopy_) {
-            fidelityfx_->gameImage = LoadLibraryA(gameImage.c_str());
-            if (!fidelityfx_->gameImage)
-                return Fail("LoadLibrary(the game's amd_fidelityfx_framegeneration_dx12.dll)",
-                            HRESULT_FROM_WIN32(GetLastError()));
-            fidelityfx_->module =
-                LoadLibraryA((directory + "\\optiscaler\\amd_fidelityfx_framegeneration_dx12.dll").c_str());
-        } else {
-            fidelityfx_->module = LoadLibraryA(gameImage.c_str());
-        }
-        if (!fidelityfx_->module || fidelityfx_->module == fidelityfx_->gameImage)
-            return Fail("LoadLibrary(amd_fidelityfx_framegeneration_dx12.dll)", HRESULT_FROM_WIN32(GetLastError()));
+bool FlowGame::EnsureFidelityFXModuleLoaded() {
+    if (fidelityfx_) {
+        return true;
+    }
+    fidelityfx_ = new FidelityFXGame();
+    char path[MAX_PATH] = {};
+    GetModuleFileNameA(nullptr, path, MAX_PATH);
+    std::string directory(path);
+    directory = directory.substr(0, directory.find_last_of('\\'));
+    const std::string gameImage = directory + "\\amd_fidelityfx_framegeneration_dx12.dll";
+    if (fsrToolRuntimeCopy_) {
+        fidelityfx_->gameImage = LoadLibraryA(gameImage.c_str());
+        if (!fidelityfx_->gameImage)
+            return Fail("LoadLibrary(the game's amd_fidelityfx_framegeneration_dx12.dll)",
+                        HRESULT_FROM_WIN32(GetLastError()));
+        fidelityfx_->module =
+            LoadLibraryA((directory + "\\optiscaler\\amd_fidelityfx_framegeneration_dx12.dll").c_str());
+    } else {
+        fidelityfx_->module = LoadLibraryA(gameImage.c_str());
+    }
+    if (!fidelityfx_->module || fidelityfx_->module == fidelityfx_->gameImage)
+        return Fail("LoadLibrary(amd_fidelityfx_framegeneration_dx12.dll)", HRESULT_FROM_WIN32(GetLastError()));
+    if (fsrToolFFXInputs_) {
+        using Installer = bool (*)(void*, void*, void**, unsigned);
+        using InstallInputs = bool (*)(void**, Installer);
+        const auto pause = reinterpret_cast<void (*)(bool)>(GetProcAddress(hook_, "CEFlow_PauseFFXEntryObservation"));
+        const auto installer = reinterpret_cast<Installer>(GetProcAddress(hook_, "CEFlow_InstallForeignFFXEntry"));
+        fidelityfx_->inputTool = LoadLibraryA((directory + "\\optiscaler\\dlssg_api_tool.dll").c_str());
+        const auto install = reinterpret_cast<InstallInputs>(GetProcAddress(fidelityfx_->inputTool, "CEFake_InstallFFXInputs"));
+        void* exports[] = {ExportFromImage(fidelityfx_->module, "ffxCreateContext"),
+                           ExportFromImage(fidelityfx_->module, "ffxDestroyContext"),
+                           ExportFromImage(fidelityfx_->module, "ffxConfigure")};
+        if (!pause || !installer || !install)
+            return Fail("resolving the foreign FFX input hook", E_NOINTERFACE);
+        pause(true);
+        const bool installed = install(exports, installer);
+        pause(false);
+        fidelityfx_->foreignInputs = true;
+        if (!installed)
+            return Fail("installing the foreign FFX input hook", E_FAIL);
+        ServiceHookThread();
+    } else {
+        ServiceHookThread();
+    }
+    // Through GetProcAddress, as games resolve them (CE routes official AMD modules' exports there); a tool
+    // reads its own copy's export table.
+    const auto resolve = [&](const char* name) {
         if (fsrToolFFXInputs_) {
-            using Installer = bool (*)(void*, void*, void**, unsigned);
-            using InstallInputs = bool (*)(void**, Installer);
-            const auto pause = reinterpret_cast<void (*)(bool)>(GetProcAddress(hook_, "CEFlow_PauseFFXEntryObservation"));
-            const auto installer = reinterpret_cast<Installer>(GetProcAddress(hook_, "CEFlow_InstallForeignFFXEntry"));
-            fidelityfx_->inputTool = LoadLibraryA((directory + "\\optiscaler\\dlssg_api_tool.dll").c_str());
-            const auto install = reinterpret_cast<InstallInputs>(GetProcAddress(fidelityfx_->inputTool, "CEFake_InstallFFXInputs"));
-            void* exports[] = {ExportFromImage(fidelityfx_->module, "ffxCreateContext"),
-                              ExportFromImage(fidelityfx_->module, "ffxDestroyContext"),
-                              ExportFromImage(fidelityfx_->module, "ffxConfigure")};
-            if (!pause || !installer || !install)
-                return Fail("resolving the foreign FFX input hook", E_NOINTERFACE);
-            pause(true);
-            const bool installed = install(exports, installer);
-            pause(false);
-            fidelityfx_->foreignInputs = true;
-            if (!installed)
-                return Fail("installing the foreign FFX input hook", E_FAIL);
-            ServiceHookThread();
+            const auto get = reinterpret_cast<void* (*)(unsigned)>(
+                GetProcAddress(fidelityfx_->inputTool, "CEFake_FFXOriginal"));
+            if (std::strcmp(name, "ffxCreateContext") == 0) return fidelityfx_->savedOriginals[0] = get(0);
+            if (std::strcmp(name, "ffxDestroyContext") == 0) return fidelityfx_->savedOriginals[1] = get(1);
+            if (std::strcmp(name, "ffxConfigure") == 0) return fidelityfx_->savedOriginals[2] = get(2);
         }
-        // Through GetProcAddress, as games resolve them (CE routes official AMD modules' exports there); a tool
-        // reads its own copy's export table.
-        const auto resolve = [&](const char* name) {
-            if (fsrToolFFXInputs_) {
-                const auto get = reinterpret_cast<void* (*)(unsigned)>(
-                    GetProcAddress(fidelityfx_->inputTool, "CEFake_FFXOriginal"));
-                if (std::strcmp(name, "ffxCreateContext") == 0) return fidelityfx_->savedOriginals[0] = get(0);
-                if (std::strcmp(name, "ffxDestroyContext") == 0) return fidelityfx_->savedOriginals[1] = get(1);
-                if (std::strcmp(name, "ffxConfigure") == 0) return fidelityfx_->savedOriginals[2] = get(2);
-            }
-            return fsrToolRuntimeCopy_ ? ExportFromImage(fidelityfx_->module, name)
-                                       : reinterpret_cast<void*>(GetProcAddress(fidelityfx_->module, name));
-        };
-        fidelityfx_->createContext = reinterpret_cast<PfnFfxCreateContext>(resolve("ffxCreateContext"));
-        fidelityfx_->destroyContext = reinterpret_cast<PfnFfxDestroyContext>(resolve("ffxDestroyContext"));
-        fidelityfx_->configure = reinterpret_cast<PfnFfxConfigure>(resolve("ffxConfigure"));
-        fidelityfx_->dispatch = reinterpret_cast<PfnFfxDispatch>(resolve("ffxDispatch"));
-        if (!fidelityfx_->createContext || !fidelityfx_->destroyContext || !fidelityfx_->configure ||
-            !fidelityfx_->dispatch)
-            return Fail("resolving the FidelityFX exports", E_NOINTERFACE);
+        return fsrToolRuntimeCopy_ ? ExportFromImage(fidelityfx_->module, name)
+                                   : reinterpret_cast<void*>(GetProcAddress(fidelityfx_->module, name));
+    };
+    fidelityfx_->createContext = reinterpret_cast<PfnFfxCreateContext>(resolve("ffxCreateContext"));
+    fidelityfx_->destroyContext = reinterpret_cast<PfnFfxDestroyContext>(resolve("ffxDestroyContext"));
+    fidelityfx_->configure = reinterpret_cast<PfnFfxConfigure>(resolve("ffxConfigure"));
+    fidelityfx_->dispatch = reinterpret_cast<PfnFfxDispatch>(resolve("ffxDispatch"));
+    if (!fidelityfx_->createContext || !fidelityfx_->destroyContext || !fidelityfx_->configure ||
+        !fidelityfx_->dispatch)
+        return Fail("resolving the FidelityFX exports", E_NOINTERFACE);
+    return true;
+}
+
+bool FlowGame::CreateFidelityFXSwapchain(const DXGI_SWAP_CHAIN_DESC1& desc, ComPtr<IDXGISwapChain1>* swapchain) {
+    if (!EnsureFidelityFXModuleLoaded()) {
+        return false;
     }
     FidelityFXGame& ffx = *fidelityfx_;
     DXGI_SWAP_CHAIN_DESC1 swapchainDesc = desc;
@@ -385,6 +397,52 @@ bool FlowGame::SendRejectedFSRConfigure() {
     return fidelityfx_->configure(&fidelityfx_->frameGenerationContext, &configure.header) != FFX_API_RETURN_OK;
 }
 
+bool FlowGame::CreateAuxiliaryComputeFFXContext() {
+    if (!EnsureFidelityFXModuleLoaded())
+        return false;
+    if (fidelityfx_->auxiliaryComputeContext)
+        return true;
+    ffxCreateContextDescFrameGeneration frameGeneration{};
+    frameGeneration.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_FRAMEGENERATION;
+    frameGeneration.displaySize = {width_, height_};
+    frameGeneration.maxRenderSize = {width_, height_};
+    frameGeneration.backBufferFormat = FFXSurfaceFormat(backBufferFormat_);
+    if (fidelityfx_->createContext(&fidelityfx_->auxiliaryComputeContext, &frameGeneration.header, nullptr) !=
+        FFX_API_RETURN_OK) {
+        return Fail("ffxCreateContext(auxiliary compute frame generation)", E_FAIL);
+    }
+    return true;
+}
+
+bool FlowGame::ConfigureAuxiliaryComputeFFX(bool enabled) {
+    if (!fidelityfx_ || !fidelityfx_->auxiliaryComputeContext || !fidelityfx_->configure)
+        return Fail("ConfigureAuxiliaryComputeFFX without an auxiliary FFX context", E_NOINTERFACE);
+    ffxConfigureDescFrameGeneration configure{};
+    configure.header.type = FFX_API_CONFIGURE_DESC_TYPE_FRAMEGENERATION;
+    configure.swapChain = nullptr;
+    configure.presentCallback = nullptr;
+    configure.presentCallbackUserContext = nullptr;
+    configure.frameGenerationCallback = nullptr;
+    configure.frameGenerationCallbackUserContext = nullptr;
+    configure.frameGenerationEnabled = enabled;
+    configure.frameID = fidelityfx_->auxiliaryFrameId++;
+    if (fidelityfx_->configure(&fidelityfx_->auxiliaryComputeContext, &configure.header) != FFX_API_RETURN_OK) {
+        return Fail("ffxConfigure(auxiliary compute frame generation)", E_FAIL);
+    }
+    return true;
+}
+
+bool FlowGame::DestroyAuxiliaryComputeFFXContext() {
+    if (!fidelityfx_ || !fidelityfx_->auxiliaryComputeContext)
+        return true;
+    const auto result = fidelityfx_->destroyContext(&fidelityfx_->auxiliaryComputeContext, nullptr);
+    fidelityfx_->auxiliaryComputeContext = nullptr;
+    if (result != FFX_API_RETURN_OK) {
+        return Fail("ffxDestroyContext(auxiliary compute frame generation)", E_FAIL);
+    }
+    return true;
+}
+
 unsigned FlowGame::FSRAppPresentCallbackCalls() const {
     return fidelityfx_ ? fidelityfx_->presentCallbackCalls.load(std::memory_order_relaxed) : 0;
 }
@@ -463,6 +521,8 @@ void FlowGame::SubmitFidelityFXFrame() {
 void FlowGame::DestroyFidelityFXContexts() {
     if (!fidelityfx_)
         return;
+    if (fidelityfx_->auxiliaryComputeContext)
+        fidelityfx_->destroyContext(&fidelityfx_->auxiliaryComputeContext, nullptr);
     if (fidelityfx_->frameGenerationContext)
         fidelityfx_->destroyContext(&fidelityfx_->frameGenerationContext, nullptr);
     if (fidelityfx_->swapchainContext)

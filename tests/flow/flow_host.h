@@ -248,6 +248,12 @@ public:
     bool DetachForeignFFXInputs();
     bool ReloadForeignFFXRuntime();
 
+    // Compute-only FFX effect context without an FFX swapchain or present callback (mirrors OptiScaler's
+    // `FG Input=DLSSG via Streamline` + `FG Output=DLSSG (FFX + Enabler)` 2x/4x interpolation under Streamline).
+    bool CreateAuxiliaryComputeFFXContext();
+    bool ConfigureAuxiliaryComputeFFX(bool enabled);
+    bool DestroyAuxiliaryComputeFFXContext();
+
     // xefgSwapChainSetEnabled and xefgSwapChainSetNumInterpolatedFrames on the XeFG context.
     bool SetXeFGFrameGeneration(bool enabled, uint32_t interpolatedFrames = 1, bool statusOnly = false);
     // Whether the game calls xefgSwapChainSetPresentId before its Presents. Talos sends none with generation off or in
@@ -344,6 +350,7 @@ private:
     HRESULT StreamlineCreateDevice(IUnknown* adapter, REFIID riid, void** device);
 
     bool CreateFidelityFXSwapchain(const DXGI_SWAP_CHAIN_DESC1& desc, ComPtr<IDXGISwapChain1>* swapchain);
+    bool EnsureFidelityFXModuleLoaded();
     void SubmitFidelityFXFrame();
     void DestroyFidelityFXContexts();
     void EndFidelityFX();

@@ -126,4 +126,138 @@ TEST(FlowDLSSGApiTool, AToolsFSRAfterItsWrappedDLSSGStaysFSRUnderDLSSGInputs) {
     ExpectNoDebugLayerErrors();
 }
 
+// Alan Wake 2 + OptiScaler (`FG Input=DLSSG via Streamline`, `FG Output=DLSSG (FFX + Enabler)`, 2x/3x/4x MFG):
+// Streamline's proxy swapchain presents every output while OptiScaler drives AMD's FFX DLL purely as a compute-only
+// interpolator (`effectId=0x20000`, no FFX swapchain context, `swapChain=null`, `presentCallback=null`) for 2x and 4x
+// modes, tearing those contexts down either after pausing into menus (`SL OFF`) or right after resuming (`SL ON`).
+// CE must keep PostSL rendering live with zero uncovered frames and publish the exact DLSS-G multiplier throughout.
+TEST(FlowDLSSGApiTool, StreamlineHostedComputeOnlyFFXPreservesOverlayAcross2x3x4xModes) {
+    FlowGame game(CurrentTestName());
+    GameOptions options;
+    options.streamline = true;
+    options.swapchain = SwapchainKind::kStreamline;
+    options.dlssgApiTool = DLSSGApiTool::kForwards;
+    ASSERT_TRUE(game.CreateDeviceAndSwapchain(options)) << game.Error();
+    ASSERT_TRUE(game.RenderFrames(180)) << game.Error();
+
+    // 2x FG gameplay with compute-only FFX interpolation enabled on every game frame.
+    ASSERT_TRUE(game.SetDLSSFrameGeneration(true, /*framesToGenerate=*/1)) << game.Error();
+    ASSERT_TRUE(game.RenderFrames(120)) << game.Error();
+    // Advance past the 3 s Streamline startup transition window so ffxConfigure runs its full routing path.
+    game.AdvanceVirtualClock(4'000'000);
+    ASSERT_TRUE(game.CreateAuxiliaryComputeFFXContext()) << game.Error();
+    for (int i = 0; i < 60; ++i) {
+        ASSERT_TRUE(game.ConfigureAuxiliaryComputeFFX(true)) << game.Error();
+        ASSERT_TRUE(game.SetDLSSFrameGeneration(true, /*framesToGenerate=*/1)) << game.Error();
+        ASSERT_TRUE(game.RenderFrames(1)) << game.Error();
+    }
+    ExpectPublished(game, 1, 2, "2x DLSS-G with compute-only auxiliary FFX stays DLSS FG 2x");
+
+    // Pause menu (SL OFF) followed by delayed auxiliary FFX context destruction.
+    ASSERT_TRUE(game.SetDLSSFrameGeneration(false, /*framesToGenerate=*/1)) << game.Error();
+    ASSERT_TRUE(game.RenderFrames(60)) << game.Error();
+    ASSERT_TRUE(game.DestroyAuxiliaryComputeFFXContext()) << game.Error();
+    ASSERT_TRUE(game.RenderFrames(60)) << game.Error();
+    ExpectPublished(game, 0, 1, "menu pause after 2x auxiliary FFX");
+
+    // 4x MFG gameplay with compute-only FFX interpolation.
+    ASSERT_TRUE(game.SetDLSSFrameGeneration(true, /*framesToGenerate=*/3)) << game.Error();
+    ASSERT_TRUE(game.RenderFrames(120)) << game.Error();
+    game.AdvanceVirtualClock(4'000'000);
+    ASSERT_TRUE(game.CreateAuxiliaryComputeFFXContext()) << game.Error();
+    for (int i = 0; i < 60; ++i) {
+        ASSERT_TRUE(game.ConfigureAuxiliaryComputeFFX(true)) << game.Error();
+        ASSERT_TRUE(game.SetDLSSFrameGeneration(true, /*framesToGenerate=*/3)) << game.Error();
+        ASSERT_TRUE(game.RenderFrames(1)) << game.Error();
+    }
+    ExpectPublished(game, 1, 4, "4x DLSS-G with compute-only auxiliary FFX stays DLSS FG 4x");
+
+    // Quick menu pause -> resume 4x MFG where the previous auxiliary FFX context is destroyed AFTER SL turns back ON.
+    ASSERT_TRUE(game.SetDLSSFrameGeneration(false, /*framesToGenerate=*/3)) << game.Error();
+    ASSERT_TRUE(game.RenderFrames(40)) << game.Error();
+    ASSERT_TRUE(game.SetDLSSFrameGeneration(true, /*framesToGenerate=*/3)) << game.Error();
+    ASSERT_TRUE(game.RenderFrames(20)) << game.Error();
+    ASSERT_TRUE(game.DestroyAuxiliaryComputeFFXContext()) << game.Error();
+    ASSERT_TRUE(game.RenderFrames(60)) << game.Error();
+    game.AdvanceVirtualClock(4'000'000);
+    ASSERT_TRUE(game.CreateAuxiliaryComputeFFXContext()) << game.Error();
+    for (int i = 0; i < 40; ++i) {
+        ASSERT_TRUE(game.ConfigureAuxiliaryComputeFFX(true)) << game.Error();
+        ASSERT_TRUE(game.SetDLSSFrameGeneration(true, /*framesToGenerate=*/3)) << game.Error();
+        ASSERT_TRUE(game.RenderFrames(1)) << game.Error();
+    }
+    ExpectPublished(game, 1, 4, "4x DLSS-G survives overlapping auxiliary FFX destroy and recreate");
+
+    // Switch to 3x MFG (pure Streamline, no FFX context) and back to menu.
+    ASSERT_TRUE(game.SetDLSSFrameGeneration(false, /*framesToGenerate=*/3)) << game.Error();
+    ASSERT_TRUE(game.RenderFrames(40)) << game.Error();
+    ASSERT_TRUE(game.DestroyAuxiliaryComputeFFXContext()) << game.Error();
+    ASSERT_TRUE(game.SetDLSSFrameGeneration(true, /*framesToGenerate=*/2)) << game.Error();
+    ASSERT_TRUE(game.RenderFrames(120)) << game.Error();
+    ExpectPublished(game, 1, 3, "3x DLSS-G after 2x/4x auxiliary FFX");
+    ASSERT_TRUE(game.SetDLSSFrameGeneration(false, /*framesToGenerate=*/2)) << game.Error();
+    ASSERT_TRUE(game.RenderFrames(90)) << game.Error();
+    ExpectPublished(game, 0, 1, "final menu off");
+
+    std::ifstream log(game.LogDirectory() + "/hook_debug.log");
+    ASSERT_TRUE(log.is_open());
+    const std::string text{std::istreambuf_iterator<char>(log), std::istreambuf_iterator<char>()};
+    EXPECT_NE(text.find("Treating compute-only ffxConfigure"), std::string::npos) << "logs: " << game.LogDirectory();
+    EXPECT_EQ(text.find("OVERLAY VISIBILITY] INTERRUPTED"), std::string::npos) << "logs: " << game.LogDirectory();
+    EXPECT_EQ(text.find("FG transition prev_mode=DLSS_FG next_mode=FSR_FG"), std::string::npos)
+        << "logs: " << game.LogDirectory();
+    ExpectEveryPresentCoveredOnce(game);
+    ExpectNoDebugLayerErrors();
+}
+
+// Same OptiScaler + DLSS Enabler topology when the tool loads its own `optiscaler\amd_fidelityfx_framegeneration_dx12.dll`
+// alongside the game's copy and resolves exports straight from the tool copy's export table (bypassing GetProcAddress).
+// Verifies both (1) compute-only 2x/4x interpolation under Streamline keeps PostSL live and (2) later switching to a
+// real FFX swapchain on the same tool copy still activates native FSR FG cleanly.
+TEST(FlowDLSSGApiTool, StreamlineHostedToolCopyComputeOnlyFFXAndSwitchToNativeFSR) {
+    FlowGame game(CurrentTestName());
+    GameOptions options;
+    options.streamline = true;
+    options.swapchain = SwapchainKind::kStreamline;
+    options.dlssgApiTool = DLSSGApiTool::kForwards;
+    options.fsrToolRuntimeCopy = true;
+    options.fsrToolFFXInputs = true;
+    ASSERT_TRUE(game.CreateDeviceAndSwapchain(options)) << game.Error();
+    ASSERT_TRUE(game.RenderFrames(180)) << game.Error();
+
+    // 4x MFG via Streamline with tool-copy compute-only FFX running alongside it.
+    ASSERT_TRUE(game.SetDLSSFrameGeneration(true, /*framesToGenerate=*/3)) << game.Error();
+    ASSERT_TRUE(game.RenderFrames(120)) << game.Error();
+    game.AdvanceVirtualClock(4'000'000);
+    ASSERT_TRUE(game.CreateAuxiliaryComputeFFXContext()) << game.Error();
+    for (int i = 0; i < 60; ++i) {
+        ASSERT_TRUE(game.ConfigureAuxiliaryComputeFFX(true)) << game.Error();
+        ASSERT_TRUE(game.SetDLSSFrameGeneration(true, /*framesToGenerate=*/3)) << game.Error();
+        ASSERT_TRUE(game.RenderFrames(1)) << game.Error();
+    }
+    ExpectPublished(game, 1, 4, "4x DLSS-G with tool-copy compute-only FFX stays DLSS FG 4x");
+
+    // Pause, destroy compute-only FFX, then switch to real tool-copy native FSR FG (with FFX swapchain).
+    ASSERT_TRUE(game.SetDLSSFrameGeneration(false, /*framesToGenerate=*/3)) << game.Error();
+    ASSERT_TRUE(game.RenderFrames(60)) << game.Error();
+    ASSERT_TRUE(game.DestroyAuxiliaryComputeFFXContext()) << game.Error();
+    ASSERT_TRUE(SetEnvironmentVariableA("CE_FLOW_DLSSG_API_TOOL_MODE", "answer"));
+    ASSERT_TRUE(game.UseSwapchain(SwapchainKind::kFidelityFX)) << game.Error();
+    game.ServiceHookThread();
+    ASSERT_TRUE(game.SetFSRFrameGeneration(true, /*presentCallback=*/false)) << game.Error();
+    ASSERT_TRUE(game.RenderFrames(300)) << game.Error();
+    ExpectPublished(game, 2, 2, "real native FSR FG after compute-only FFX teardown");
+    ASSERT_TRUE(game.SetFSRFrameGeneration(false, /*presentCallback=*/false)) << game.Error();
+    ASSERT_TRUE(game.RenderFrames(120)) << game.Error();
+    ExpectPublished(game, 0, 1, "native FSR FG off");
+
+    std::ifstream log(game.LogDirectory() + "/hook_debug.log");
+    ASSERT_TRUE(log.is_open());
+    const std::string text{std::istreambuf_iterator<char>(log), std::istreambuf_iterator<char>()};
+    EXPECT_NE(text.find("Treating compute-only ffxConfigure"), std::string::npos) << "logs: " << game.LogDirectory();
+    EXPECT_EQ(text.find("OVERLAY VISIBILITY] INTERRUPTED"), std::string::npos) << "logs: " << game.LogDirectory();
+    ExpectEveryPresentCoveredOnce(game);
+    ExpectNoDebugLayerErrors();
+}
+
 }  // namespace
