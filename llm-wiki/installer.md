@@ -97,6 +97,12 @@ Integrity (CRC-32 per file, footer and index) only; there is no publisher signat
   `--install-pawnio` role (hash + Authenticode verified there). Failures in these steps are warnings, never a rollback.
   The service stages under the selected application folder's `ElevationService` subtree; updates migrate the registered
   runtime from older locations (including the legacy `Program Files/CaptureEngine` root). See `elevation-and-startup.md`.
+- **Vulkan implicit-layer HKLM hygiene.** `PreStageVulkanLayerDirectory` pre-stages `<installDir>\vulkan_layers\b<build>`
+  and deletes older unlocked `b<old>` directories without registering `ImplicitLayers` (registration stays conditional on
+  injectable targets). In `RegisterInstallation` (`!request.filesOnly`), `RemoveOwnedHklmImplicitLayerValues` (shared with
+  `engine_uninstall.cpp` in `installer/files.cpp`) prunes CE-owned `HKLM` 64-bit and 32-bit `ImplicitLayers` entries per
+  `SelectInstallHklmVulkanRetention` (`installer/install_policy.h`): unelevated installs clear all CE-owned `HKLM` entries,
+  while elevated installs retain only existing current-build manifests, never touching foreign layers.
 - **Installed Apps** record carries `CaptureEngineSetupRecord=1`; entries without it (another installer's, e.g. the
   rejected attempt's) are not trusted as our install folder.
 - **Defaults.** Fresh: all shortcuts, service, autostart, PawnIO on; administrator mode off. Updates keep each earlier

@@ -689,3 +689,14 @@ TEST(VulkanLayerRegistrationTest, BuildPlanPrefersCompletePreStagedInstallDirect
 
     std::filesystem::remove_all(testRoot);
 }
+
+TEST(VulkanLayerRegistrationTest, BuildHklmCleanupScopesTargetsOnlyHklmViewsAndNeverHkcu) {
+    const std::vector<ce::vulkan_layer::RepairScope> scopes = ce::vulkan_layer::BuildHklmCleanupScopes();
+    ASSERT_EQ(scopes.size(), 2u);
+    EXPECT_EQ(scopes[0].root, ce::vulkan_layer::RegistryRoot::LocalMachine);
+    EXPECT_EQ(scopes[0].view, ce::vulkan_layer::RegistryView::Registry64);
+    EXPECT_TRUE(scopes[0].retainedValueNames.empty());
+    EXPECT_EQ(scopes[1].root, ce::vulkan_layer::RegistryRoot::LocalMachine);
+    EXPECT_EQ(scopes[1].view, ce::vulkan_layer::RegistryView::Registry32);
+    EXPECT_TRUE(scopes[1].retainedValueNames.empty());
+}

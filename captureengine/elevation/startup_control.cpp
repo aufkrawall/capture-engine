@@ -1,6 +1,7 @@
 #include "startup_control.h"
 #include "elevation_client.h"
 #include "setup_worker.h"
+#include "common/graphics/vulkan_layer_registration.h"
 #include "common/platform/package_module.h"
 #include "common/setup/installer_setup_policy.h"
 #include "common/logging/logging.h"
@@ -321,6 +322,10 @@ std::optional<int> TryRunInstallerSetup() {
     if (error == ERROR_SUCCESS && request.service == ServiceStep::Keep && !request.applyAutostart &&
         !WritePreferences(request.preferences))
         error = ERROR_WRITE_FAULT;
+    if (error == ERROR_SUCCESS && !request.preferences.elevated &&
+        !ce::vulkan_layer::RemoveOwnedHklmRegistrations()) {
+        LogWarn("[Startup] Elevated installer setup could not finish pruning stale HKLM Vulkan layer entries");
+    }
     return static_cast<int>(error);
 }
 
@@ -340,7 +345,12 @@ std::optional<int> TryRunSetup() {
     const DWORD error = ReceiveContext(context);
     if (error != ERROR_SUCCESS || context.action == Action::Launch)
         return error ? error : ERROR_INVALID_PARAMETER;
-    return static_cast<int>(Apply(context.action, Decode(context.flags)));
+    const Preferences desired = Decode(context.flags);
+    const DWORD applied = Apply(context.action, desired);
+    if (applied == ERROR_SUCCESS && !desired.elevated && !ce::vulkan_layer::RemoveOwnedHklmRegistrations()) {
+        LogWarn("[Startup] Elevated setup helper could not finish pruning stale HKLM Vulkan layer entries");
+    }
+    return static_cast<int>(applied);
 }
 
 std::optional<int> Bootstrap(bool controller) {

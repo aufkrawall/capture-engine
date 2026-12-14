@@ -40,7 +40,10 @@ elevated tray is never re-prompted for; the tray allows the message through UIPI
 `captureengine.exe --ce-installer-setup --owner-sid=... --owner-admin=0|1 --prefs=0-7 --service=install|remove|keep
 --autostart=apply|keep` is run by the installer (see `installer.md`). It requires an elevated process whose parent is
 also a live, older, elevated process, validates every argument (`common/setup/installer_setup_policy.h`), then reuses
-`Apply()` so service, startup registration and the preference record behave exactly like the tray toggles.
+`Apply()` so service, startup registration and the preference record behave exactly like the tray toggles. Both
+`--ce-installer-setup` and `--ce-setup` also call `ce::vulkan_layer::RemoveOwnedHklmRegistrations()` on success when
+`desired.elevated` is false, retiring leftover `HKLM` Vulkan implicit-layer entries from earlier elevated runs without
+touching `HKCU` or foreign layers.
 
 ## Setup actions and application policy
 

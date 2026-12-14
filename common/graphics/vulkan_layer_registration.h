@@ -100,9 +100,14 @@ struct RepairScope {
 // scope retains both architectures' entries; HKLM\Software is redirected, so its
 // two views stay separate scopes that each retain only their own architecture.
 std::vector<RepairScope> BuildRepairScopes(const RegistrationPlan& plan);
+// Both HKLM ImplicitLayers views (64-bit and 32-bit) with no retained CE
+// entries, leaving HKCU untouched so an unelevated host's live per-user
+// registration survives when an elevated helper retires machine-wide leftovers.
+std::vector<RepairScope> BuildHklmCleanupScopes();
 
 bool RepairOwnedRegistrations(const RegistrationPlan& plan);
 bool RemoveAllOwnedRegistrations(bool processElevated);
+bool RemoveOwnedHklmRegistrations();
 bool ApplyRegistrationPlan(const RegistrationPlan& plan, bool install);
 bool CleanupStaleStagingDirectories(const RegistrationPlan& plan);
 bool IsRegistrationActive(const RegistrationPlan& plan);

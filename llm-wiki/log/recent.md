@@ -1,5 +1,11 @@
 # llm-wiki Log
 
+### 2026-12-14 - Elevated Setup & `--ce-setup` left stale HKLM Vulkan implicit-layer entries after upgrades
+
+- User session `20261214_031729` (build 0.1.7705, GeForce, Alan Wake 2 with OptiScaler `DLSSG via Streamline` -> `FSR FG` and `XeFG`, installed with elevated setup + elevation service): both FG runs were clean (`skip=0`, `stallCount=0`, ~21 us FSR / ~120 us XeFG Present overhead), but `captureengine.log` warned `[VulkanReg] Stale CaptureEngine layer in HKLM/{64,32}-bit: ...\vulkan_layers\b7696\VK_LAYER_CE_overlay*.json`.
+- Root cause: `b7696` had been registered in `HKLM` during an earlier elevated run. Subsequent elevated installs ran `PreStageVulkanLayerDirectory` (deleting `b7696` on disk) but never pruned stale CE-owned `HKLM\SOFTWARE\Khronos\Vulkan\ImplicitLayers` values (only `engine_uninstall.cpp` cleaned them), and unelevated CE with the elevation service could only warn.
+- Fix (`802ce9fd` + follow-up; `installer.md`, `elevation-and-startup.md`): shared `RemoveOwnedImplicitLayerValuesAt` / `RemoveOwnedHklmImplicitLayerValues` in `installer/files.cpp` + `SelectInstallHklmVulkanRetention` in `installer/install_policy.h` called from `RegisterInstallation`, plus `ce::vulkan_layer::RemoveOwnedHklmRegistrations()` (`BuildHklmCleanupScopes`) called from elevated `--ce-setup` / `--ce-installer-setup` when `desired.elevated` is false. Tests: `InstallerPolicyTest.*`, `InstallerFilesTest.OwnedImplicitLayerRegistryPruningRespectsRetentionAndForeignEntries`, `VulkanLayerRegistrationTest.BuildHklmCleanupScopesTargetsOnlyHklmViewsAndNeverHkcu`.
+
 ### 2026-12-13 - Alan Wake 2 + OptiScaler Streamline DLSS-G / MFG stayed Status: OFF (co-resident `slSetTagForFrame` wiped)
 
 - Follow-up user retest (build 0.1.7704, same RX 9070 XT / Alan Wake 2 / OptiScaler `FFX + Enabler` 3x MFG / RTSS setup): the 0.x FPS freeze was resolved (smooth native 101.2 FPS, deep-body DXGI hooks + PostSL 100% render rate), but OptiScaler stayed `Status: OFF` / `FG Off` despite `DLSSG Settings: Default (3X)`.

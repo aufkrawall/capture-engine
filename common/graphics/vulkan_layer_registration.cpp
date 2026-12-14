@@ -366,9 +366,16 @@ std::vector<RepairScope> BuildRepairScopes(const RegistrationPlan& plan) {
     return scopes;
 }
 
-bool RepairOwnedRegistrations(const RegistrationPlan& plan) {
+std::vector<RepairScope> BuildHklmCleanupScopes() {
+    return {
+        {RegistryRoot::LocalMachine, RegistryView::Registry64, {}},
+        {RegistryRoot::LocalMachine, RegistryView::Registry32, {}},
+    };
+}
+
+static bool PruneOwnedRegistrationsForScopes(const std::vector<RepairScope>& scopes) {
     bool success = true;
-    for (const RepairScope& scope : BuildRepairScopes(plan)) {
+    for (const RepairScope& scope : scopes) {
         const RegistryLocation location{scope.root, scope.view};
         RegistryKeyGuard key;
         const LONG openResult = OpenRegistryKey(location, KEY_QUERY_VALUE | KEY_SET_VALUE, false, &key);
@@ -391,6 +398,11 @@ bool RepairOwnedRegistrations(const RegistrationPlan& plan) {
             success &= DeleteRegistryValue(key.Get(), valueName, "superseded CE manifest", location);
         }
     }
+    return success;
+}
+
+bool RepairOwnedRegistrations(const RegistrationPlan& plan) {
+    const bool success = PruneOwnedRegistrationsForScopes(BuildRepairScopes(plan));
 
     if (!plan.processElevated) {
         const std::vector<RegistryLocation> hklmLocations = {
@@ -418,6 +430,10 @@ bool RemoveAllOwnedRegistrations(bool processElevated) {
     RegistrationPlan emptyPlan;
     emptyPlan.processElevated = processElevated;
     return RepairOwnedRegistrations(emptyPlan);
+}
+
+bool RemoveOwnedHklmRegistrations() {
+    return PruneOwnedRegistrationsForScopes(BuildHklmCleanupScopes());
 }
 
 static bool StageFileIfChanged(const std::filesystem::path& source, const std::filesystem::path& target) {
