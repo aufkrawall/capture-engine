@@ -654,8 +654,9 @@ bool ShouldRetryPresentInlineHookInstall(IDXGISwapChain* pSwapChain) {
         return false;
     }
     void** targetVTable = pSwapChain ? *reinterpret_cast<void***>(pSwapChain) : nullptr;
-    const PresentMethodViews views =
-        ScopePresentMethodViewsToVTable(GetPresentMethodViews(), dxgi_shared_s_hookedVTable, targetVTable);
+    const PresentMethodViews views = ScopePresentMethodViewsToVTable(
+        GetPresentMethodViews(), static_cast<const void*>(dxgi_shared_s_hookedVTable),
+        static_cast<const void*>(targetVTable));
     // Before the first attempt no entry is known and nothing is covered, so this retries too.
     return ShouldRetryPresentHookInstall(views, dxgi_shared_s_present1EntryAddress != nullptr);
 }
