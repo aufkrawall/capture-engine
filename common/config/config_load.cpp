@@ -352,6 +352,16 @@ void LoadConfigFromSource(const ConfigSource& untracked, AppConfig& config, cons
         profile.windowHeartbeatEnabled = profile.target.HasProcess() &&
             reader.GetLiteralBool(profile.section.c_str(), "WindowHeartbeat.enabled", heartbeatDefault);
         profile.streamingEnabled = reader.GetLiteralBool(profile.section.c_str(), "Streaming.enabled", false);
+        const std::string profileShotMethod = Lowercase(Trim(
+            reader.GetLiteralStr(profile.section.c_str(), "Screenshot.capture_method",
+                                 config.screenshotCaptureMethod.c_str())));
+        if (profileShotMethod == "auto" || profileShotMethod == "wgc_monitor" || profileShotMethod == "wgc_window") {
+            profile.screenshotCaptureMethod = profileShotMethod;
+        } else {
+            LogInvalidConfigBoundary(profile.section.c_str(), "Screenshot.capture_method", profileShotMethod,
+                                     config.screenshotCaptureMethod.c_str());
+            profile.screenshotCaptureMethod = config.screenshotCaptureMethod;
+        }
     }
     reader.ReportBareOverrideFanOut();
 

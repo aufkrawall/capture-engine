@@ -577,6 +577,39 @@ TEST_F(ConfigTest, ScreenshotColorSpaceAcceptsEveryDocumentedMode) {
     AppConfig defaultConfig;
     LoadConfig(tempConfigFile, defaultConfig);
     EXPECT_EQ(defaultConfig.screenshotColorSpace, "both");
+    EXPECT_EQ(defaultConfig.screenshotCaptureMethod, "auto");
+}
+
+TEST_F(ConfigTest, ScreenshotCaptureMethodAcceptsEveryModeAndProfileOverride) {
+    WriteConfig(
+        "[Screenshot]\n"
+        "capture_method=WGC_MONITOR\n"
+        "[Profile.WindowGame]\n"
+        "process=win.exe\n"
+        "Screenshot.capture_method=wgc_window\n"
+        "[Profile.HookGame]\n"
+        "process=hook.exe\n"
+        "Screenshot.capture_method=auto\n"
+        "[Profile.InheritGame]\n"
+        "process=inherit.exe\n"
+        "[Profile.InvalidGame]\n"
+        "process=bad.exe\n"
+        "Screenshot.capture_method=gdi\n");
+    AppConfig config;
+    LoadConfig(tempConfigFile, config);
+    EXPECT_EQ(config.screenshotCaptureMethod, "wgc_monitor");
+    ASSERT_EQ(config.applicationProfiles.size(), 4u);
+    EXPECT_EQ(config.applicationProfiles[0].screenshotCaptureMethod, "wgc_window");
+    EXPECT_EQ(config.applicationProfiles[1].screenshotCaptureMethod, "auto");
+    EXPECT_EQ(config.applicationProfiles[2].screenshotCaptureMethod, "wgc_monitor");
+    EXPECT_EQ(config.applicationProfiles[3].screenshotCaptureMethod, "wgc_monitor");
+
+    WriteConfig(
+        "[Screenshot]\n"
+        "capture_method=invalid\n");
+    AppConfig invalidConfig;
+    LoadConfig(tempConfigFile, invalidConfig);
+    EXPECT_EQ(invalidConfig.screenshotCaptureMethod, "auto");
 }
 
 TEST_F(ConfigTest, ParseWgcExperimentalFlags) {

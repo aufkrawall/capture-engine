@@ -6,6 +6,7 @@ Changes since [v0.1.7166](https://github.com/aufkrawall/capture-engine/releases/
 
 ### New
 
+- **Screenshots: added `[Screenshot] capture_method` (`auto`, `wgc_monitor`, `wgc_window`) with per-game profile overrides:** allows capturing screenshots via Windows Graphics Capture even when the running application is on the inject whitelist. `wgc_monitor` ("WGC - screen") captures the full composed display output of the active game's monitor — including all third-party and driver overlays — while `wgc_window` ("WGC - window") captures only the active window; both preserve full native 10-bit HDR AVIF and calibrated SDR tone-mapping (`[Screenshot] color_space=both|auto|bt709`).
 - **In-game overlay: added "Narrow band - vertical" layout (`layout=strip_vertical`):** renamed **Narrow band** (`layout=strip`) to **Narrow band - horizontal** and added a matching vertical variant that stacks the same compact two-line metric cells in a single narrow column separated by horizontal rules, suited for the left or right screen edges.
 
 ### Improved

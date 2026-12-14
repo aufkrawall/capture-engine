@@ -172,6 +172,15 @@ b_frames=0
 ; saves PNG and tone-maps HDR using the Windows SDR white level, matching
 ; forced-SDR video capture.
 color_space=both
+; auto (default): use the in-game hook when an injected game is active, and fall
+; back to desktop capture otherwise (WGC on HDR displays, GDI on SDR).
+; wgc_monitor: always capture the active monitor via Windows Graphics Capture,
+; even for whitelisted injected games. Includes all driver and third-party
+; overlays while keeping native HDR AVIF and calibrated SDR tone-mapping.
+; wgc_window: capture the active game window via Windows Graphics Capture, even
+; when injected (captures only that window's visual tree; falls back to WGC
+; monitor if no capturable window is available). Can be overridden per profile.
+capture_method=auto
 
 [Video]
 ; auto picks the best encoder of the GPU that encodes (the game's GPU for inject

@@ -14,6 +14,7 @@ using namespace ce::config::defaults;
 
 constexpr const char* kContainerValues[] = {"mkv", "mp4", "mov"};
 constexpr const char* kScreenshotColorSpaceValues[] = {"both", "auto", "bt709"};
+constexpr const char* kScreenshotCaptureMethodValues[] = {"auto", "wgc_monitor", "wgc_window"};
 // The storage spellings are folded to the mode, so a page offers the two modes rather than their aliases.
 constexpr const char* kReplayStorageValues[] = {"ram", "disk"};
 constexpr const char* kStreamingServiceValues[] = {"twitch", "youtube", "custom"};
@@ -34,9 +35,11 @@ std::vector<SchemaEntry> BuildOutputSchema() {
     entries.push_back(WithAliases(Path("Output", "output_dir", kOutputDir), "Video.output_dir"));
     entries.push_back(WithAliases(Path("Output", "screenshot_dir", kOutputScreenshotDir), "Screenshot.screenshot_dir"));
 
-    // ---- [Screenshot]: the colour policy of a still ----
+    // ---- [Screenshot]: the colour and capture policy of a still ----
     // both publishes an HDR source as the HDR and the tone-mapped SDR variant under one name seed.
     entries.push_back(Enum("Screenshot", "color_space", kScreenshotColorSpace, kScreenshotColorSpaceValues));
+    // auto uses the in-game hook when active; wgc_monitor / wgc_window bypass the hook to capture via WGC.
+    entries.push_back(Enum("Screenshot", "capture_method", kScreenshotCaptureMethod, kScreenshotCaptureMethodValues));
 
     // ---- [ReplayBuffer] ----
     entries.push_back(Bool("ReplayBuffer", "auto_start", kReplayAutoStart));

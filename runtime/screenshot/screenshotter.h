@@ -42,10 +42,27 @@ struct ScreenshotCapture {
     bool colorUnverified = false;  // ScreenshotResult::colorUnverified
 };
 
+// Process identities used to resolve per-game [Profile.*] Screenshot.capture_method overrides.
+struct ScreenshotTargetIdentities {
+    std::string foregroundName;
+    std::string foregroundPath;
+    std::string hookedName;
+    std::string hookedPath;
+};
+
+// Resolves the effective [Screenshot] capture_method for the active foreground or hooked process.
+// A matching foreground profile takes precedence over a matching hooked profile; unmatched processes
+// fall back to the global setting.
+std::string ResolveScreenshotCaptureMethod(const AppConfig& config, const ScreenshotTargetIdentities& identities);
+
 struct ScreenshotHooks {
-    // Required. Takes the screenshot into `directory` (empty = default) with `colorSpace` (auto|bt709|both).
-    // May block for a second or more and may throw; both are handled.
-    std::function<ScreenshotCapture(const std::string& directory, const std::string& colorSpace)> capture;
+    // Required. Takes the screenshot into `directory` (empty = default) with `colorSpace` (auto|bt709|both)
+    // and `captureMethod` (auto|wgc_monitor|wgc_window). May block for a second or more and may throw; both are handled.
+    std::function<ScreenshotCapture(const std::string& directory, const std::string& colorSpace,
+                                    const std::string& captureMethod)>
+        capture;
+    // Optional: identifies the current foreground and hooked processes for per-profile screenshot capture_method.
+    std::function<ScreenshotTargetIdentities()> activeIdentities;
     // Optional: the desktop overlay to hide for the capture.
     ScreenshotOverlay* overlay = nullptr;
     // Optional: the in-game result notification (the inject overlay). Called with the notification type and

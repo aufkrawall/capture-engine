@@ -10,17 +10,39 @@
 
 namespace ce::runtime {
 
+std::string ResolveScreenshotCaptureMethod(const AppConfig& config, const ScreenshotTargetIdentities& identities) {
+    if (!identities.foregroundName.empty()) {
+        const ProcessTargetIdentity fg{identities.foregroundName, identities.foregroundPath};
+        if (const ApplicationProfile* profile =
+                FindApplicationProfileForProcessIdentity(config.applicationProfiles, fg)) {
+            return profile->screenshotCaptureMethod;
+        }
+    }
+    if (!identities.hookedName.empty()) {
+        const ProcessTargetIdentity hooked{identities.hookedName, identities.hookedPath};
+        if (const ApplicationProfile* profile =
+                FindApplicationProfileForProcessIdentity(config.applicationProfiles, hooked)) {
+            return profile->screenshotCaptureMethod;
+        }
+    }
+    return config.screenshotCaptureMethod;
+}
+
 Screenshotter::Screenshotter(ScreenshotHooks hooks) : hooks_(std::move(hooks)) {}
 
 ScreenshotOutcome Screenshotter::Take(const AppConfig& config) {
     if (hooks_.overlay)
         hooks_.overlay->BeginCapture();
 
+    const ScreenshotTargetIdentities identities =
+        hooks_.activeIdentities ? hooks_.activeIdentities() : ScreenshotTargetIdentities{};
+    const std::string captureMethod = ResolveScreenshotCaptureMethod(config, identities);
+
     // A capture that throws is a failed screenshot, not a dead engine thread: the bracket below must end and
     // the user must see the failure.
     ScreenshotCapture capture;
     try {
-        capture = hooks_.capture(config.screenshotDir, config.screenshotColorSpace);
+        capture = hooks_.capture(config.screenshotDir, config.screenshotColorSpace, captureMethod);
     } catch (const std::exception& error) {
         LogError("[Controller] Screenshot capture threw: %s", error.what());
         capture = {};

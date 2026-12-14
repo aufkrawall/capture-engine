@@ -39,6 +39,20 @@ enum class ScreenshotOutputColorSpace : uint8_t {
     SourceAndBt709 = 2,
 };
 
+enum class ScreenshotCaptureMethod : uint8_t {
+    Auto = 0,
+    WgcMonitor = 1,
+    WgcWindow = 2,
+};
+
+inline ScreenshotCaptureMethod ResolveScreenshotCaptureMethod(const std::string& captureMethod) {
+    if (captureMethod == "wgc_monitor")
+        return ScreenshotCaptureMethod::WgcMonitor;
+    if (captureMethod == "wgc_window")
+        return ScreenshotCaptureMethod::WgcWindow;
+    return ScreenshotCaptureMethod::Auto;
+}
+
 // What a single capture actually published. An unused variant stays empty.
 struct ScreenshotPublication {
     std::filesystem::path hdrPath;  // 10-bit 4:4:4 BT.2020/PQ AVIF

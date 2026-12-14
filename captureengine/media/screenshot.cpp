@@ -464,7 +464,70 @@ float QuerySdrWhiteNits(HMONITOR monitor) {
     return kFallbackNits;
 }
 
-bool TryWgcScreenshot(RawScreenshot& screenshot, HMONITOR& capturedMonitor) {
+bool IsCapturableWindow(HWND hwnd) {
+    return hwnd && IsWindow(hwnd) && IsWindowVisible(hwnd) && !IsIconic(hwnd) && hwnd != GetDesktopWindow() &&
+           hwnd != GetShellWindow();
+}
+
+uint32_t QueryActiveInjectSourcePid() {
+    HandleGuard discovery(OpenFileMappingW(FILE_MAP_READ, FALSE, SHARED_MEM_DISCOVERY));
+    if (!discovery.Get())
+        return 0;
+    auto* discoveryInfo =
+        static_cast<DiscoveryInfo*>(MapViewOfFile(discovery.Get(), FILE_MAP_READ, 0, 0, sizeof(DiscoveryInfo)));
+    if (!discoveryInfo)
+        return 0;
+    MappedViewGuard discoveryView(discoveryInfo);
+    if (!ValidateDiscoveryInfo(discoveryInfo) || discoveryInfo->GetInjectPid() == 0)
+        return 0;
+
+    wchar_t sharedMemoryName[64]{};
+    GenerateSharedMemName(sharedMemoryName, std::size(sharedMemoryName), discoveryInfo->GetInjectPid());
+    HandleGuard mapping(OpenFileMappingW(FILE_MAP_READ, FALSE, sharedMemoryName));
+    if (!mapping.Get())
+        return 0;
+    auto* sharedMemory =
+        static_cast<SharedMemoryLayout*>(MapViewOfFile(mapping.Get(), FILE_MAP_READ, 0, 0, sizeof(SharedMemoryLayout)));
+    if (!sharedMemory)
+        return 0;
+    MappedViewGuard sharedMemoryView(sharedMemory);
+    if (!ValidateSharedMemory(sharedMemory) || sharedMemory->GetVersion() != SHARED_MEMORY_VERSION)
+        return 0;
+    const uint32_t sourcePid = sharedMemory->GetSourcePid();
+    return (sourcePid != 0 && IsSourceProcessAlive(sourcePid)) ? sourcePid : 0;
+}
+
+HWND ResolveWgcTargetWindow() {
+    HWND foreground = GetForegroundWindow();
+    const uint32_t hookedPid = QueryActiveInjectSourcePid();
+    if (hookedPid != 0) {
+        if (IsCapturableWindow(foreground)) {
+            DWORD fgPid = 0;
+            GetWindowThreadProcessId(foreground, &fgPid);
+            if (fgPid == hookedPid)
+                return foreground;
+        }
+        HWND hookedWindow = GetMainWindowForProcess(hookedPid);
+        if (IsCapturableWindow(hookedWindow))
+            return hookedWindow;
+    }
+    return IsCapturableWindow(foreground) ? foreground : nullptr;
+}
+
+HMONITOR ResolveWgcTargetMonitor(HWND targetWindow) {
+    if (targetWindow) {
+        if (HMONITOR monitor = MonitorFromWindow(targetWindow, MONITOR_DEFAULTTONEAREST))
+            return monitor;
+    }
+    if (HWND foreground = GetForegroundWindow()) {
+        if (HMONITOR monitor = MonitorFromWindow(foreground, MONITOR_DEFAULTTONEAREST))
+            return monitor;
+    }
+    return ResolveDesktopCaptureMonitor();
+}
+
+bool TryWgcScreenshot(RawScreenshot& screenshot, HMONITOR& capturedMonitor, HMONITOR targetMonitor = nullptr,
+                      HWND targetWindow = nullptr) {
     capturedMonitor = nullptr;
     ID3D11Device* device = nullptr;
     ID3D11DeviceContext* context = nullptr;
@@ -481,9 +544,14 @@ bool TryWgcScreenshot(RawScreenshot& screenshot, HMONITOR& capturedMonitor) {
 
     bool captured = false;
     WGCCapture wgc;
-    if (wgc.Init(device) && wgc.StartCapture()) {
-        HWND targetWindow = nullptr;
-        wgc.GetTargetIdentity(&targetWindow, &capturedMonitor);
+    const bool initialized = targetWindow    ? wgc.InitForWindow(device, targetWindow)
+                             : targetMonitor ? wgc.InitForMonitor(device, targetMonitor)
+                                             : wgc.Init(device);
+    if (initialized && wgc.StartCapture()) {
+        HWND identityWindow = nullptr;
+        wgc.GetTargetIdentity(&identityWindow, &capturedMonitor);
+        if (!capturedMonitor && targetWindow)
+            capturedMonitor = MonitorFromWindow(targetWindow, MONITOR_DEFAULTTONEAREST);
         HANDLE event = wgc.GetFrameArrivedEvent();
         if (event && WaitForSingleObject(event, 2000) == WAIT_OBJECT_0) {
             WGCCapturedFrame frame;
@@ -585,7 +653,8 @@ std::filesystem::path CodeModuleDirectory() {
 
 }  // namespace
 
-ScreenshotResult TakeScreenshot(const std::string& screenshotDirectory, const std::string& colorSpace) {
+ScreenshotResult TakeScreenshot(const std::string& screenshotDirectory, const std::string& colorSpace,
+                                const std::string& captureMethod) {
     std::lock_guard<std::mutex> lock(g_screenshotMutex);
     const std::filesystem::path executableDirectory = ce::capture_output::GetPackageDirectory();
     // The AVIF writer delay-loads FFmpeg. Its runtime is loaded for this call from the package this code runs in,
@@ -617,8 +686,41 @@ ScreenshotResult TakeScreenshot(const std::string& screenshotDirectory, const st
     // preserves the source encoding and needs no measured calibration.
     constexpr float kPreservedSourcePaperWhiteNits = 203.0f;
     const bool toneMap = outputColorSpace != ScreenshotOutputColorSpace::PreserveSource;
-    LogInfo("[Screenshot] Output color policy: requested=%s resolved=%s", colorSpace.c_str(),
-            DescribeOutputColorSpace(outputColorSpace));
+    const ce::screenshot::ScreenshotCaptureMethod resolvedMethod =
+        ce::screenshot::ResolveScreenshotCaptureMethod(captureMethod);
+    LogInfo("[Screenshot] Output color policy: requested=%s resolved=%s capture_method=%s", colorSpace.c_str(),
+            DescribeOutputColorSpace(outputColorSpace), captureMethod.c_str());
+
+    if (resolvedMethod != ce::screenshot::ScreenshotCaptureMethod::Auto) {
+        const HWND targetWindow = ResolveWgcTargetWindow();
+        const HMONITOR targetMonitor = ResolveWgcTargetMonitor(targetWindow);
+        HMONITOR wgcMonitor = nullptr;
+        bool captured = false;
+        const char* sourceLabel = "WGC monitor";
+        if (resolvedMethod == ce::screenshot::ScreenshotCaptureMethod::WgcWindow) {
+            if (targetWindow && TryWgcScreenshot(screenshot, wgcMonitor, nullptr, targetWindow)) {
+                captured = true;
+                sourceLabel = "WGC window";
+            } else {
+                LogWarn("[Screenshot] WGC window capture %s; falling back to WGC monitor capture",
+                        targetWindow ? "failed" : "had no visible target window");
+            }
+        }
+        if (!captured)
+            captured = TryWgcScreenshot(screenshot, wgcMonitor, targetMonitor, nullptr);
+        if (captured) {
+            const float sdrWhiteNits = toneMap ? QuerySdrWhiteNits(wgcMonitor ? wgcMonitor : targetMonitor)
+                                               : kPreservedSourcePaperWhiteNits;
+            if (SaveRawScreenshot(outputDirectory, screenshot, published, outputColorSpace, sdrWhiteNits)) {
+                LogPublication(sourceLabel, published);
+                return {true, PublishedScreenshotPaths(published)};
+            }
+        }
+        LogPublication(sourceLabel, published);
+        LogError("[Screenshot] %s capture failed", sourceLabel);
+        return {false, PublishedScreenshotPaths(published)};
+    }
+
     HMONITOR hookSourceMonitor = nullptr;
     if (TryHookScreenshot(outputDirectory, screenshot, hookSourceMonitor)) {
         const HMONITOR hookMonitor = hookSourceMonitor ? hookSourceMonitor : desktopMonitor;
@@ -630,7 +732,7 @@ ScreenshotResult TakeScreenshot(const std::string& screenshotDirectory, const st
                     screenshot.header.colorEncoding);
             RawScreenshot desktopShot;
             HMONITOR wgcMonitor = nullptr;
-            if (TryWgcScreenshot(desktopShot, wgcMonitor)) {
+            if (TryWgcScreenshot(desktopShot, wgcMonitor, hookMonitor, nullptr)) {
                 const float wgcWhiteNits = toneMap ? QuerySdrWhiteNits(wgcMonitor ? wgcMonitor : hookMonitor)
                                                    : kPreservedSourcePaperWhiteNits;
                 if (SaveRawScreenshot(outputDirectory, desktopShot, published, outputColorSpace, wgcWhiteNits)) {

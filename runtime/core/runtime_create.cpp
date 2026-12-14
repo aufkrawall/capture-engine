@@ -127,6 +127,7 @@ std::unique_ptr<Runtime> Runtime::Create(const RuntimeOptions& options, ce_statu
     parts.hotkeys = &SystemHotkeys();
     parts.setup = &ce::runtime::SystemSetupBackend();
     parts.capture = &ce::runtime::CaptureDesktopScreenshot;
+    parts.screenshotIdentities = &ce::runtime::QueryScreenshotTargetIdentities;
     parts.makeLauncher = [packageDir = threads.packageDir](const AppConfig& snapshot) {
         return std::make_unique<ce::runtime::TargetLauncher>(snapshot, packageDir);
     };

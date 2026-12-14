@@ -242,7 +242,7 @@ protected:
                 return std::unique_ptr<ce::runtime::HostChildren>(std::make_unique<FakeChildren>(script));
             };
             parts.settings = std::make_unique<FakeSettings>();
-            parts.capture = [this](const std::string&, const std::string&) {
+            parts.capture = [this](const std::string&, const std::string&, const std::string&) {
                 ++captures;
                 return ce::runtime::ScreenshotCapture{true, {"C:\\shots\\a.png", "C:\\shots\\a.avif"}};
             };

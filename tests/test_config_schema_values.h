@@ -555,6 +555,7 @@ inline const std::vector<ValueReader>& Readers() {
         {"ReplayBuffer", "storage",
          [](const AppConfig& c) { return Number(static_cast<int>(c.replayBuffer.storage)); }},
         {"Runtime", "isolated_helpers", [](const AppConfig& c) { return Number(static_cast<int>(c.helperIsolation)); }},
+        {"Screenshot", "capture_method", [](const AppConfig& c) { return Raw(c.screenshotCaptureMethod); }},
         {"Screenshot", "color_space", [](const AppConfig& c) { return Raw(c.screenshotColorSpace); }},
         {"SystemAudio", "bit_depth", [](const AppConfig& c) { return AudioBitDepth(c, AudioConfig::SystemAudio); }},
         {"SystemAudio", "bitrate", [](const AppConfig& c) { return AudioBitrate(c, AudioConfig::SystemAudio); }},

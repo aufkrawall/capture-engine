@@ -145,3 +145,20 @@ TEST(ScreenshotSourceTest, FailedHookRequestLeavesCleanProtocolState) {
     ASSERT_NE(failureReset, std::string::npos);
     EXPECT_LT(cleanup, failureReset);
 }
+
+TEST(ScreenshotSourceTest, ExplicitWgcCaptureMethodBypassesHookAndSupportsMonitorAndWindow) {
+    const std::string source = ReadScreenshotSource();
+    ASSERT_FALSE(source.empty());
+
+    const size_t entry = source.find("ScreenshotResult TakeScreenshot(");
+    ASSERT_NE(entry, std::string::npos);
+    const std::string body = source.substr(entry);
+
+    const size_t wgcBranch = body.find("resolvedMethod != ce::screenshot::ScreenshotCaptureMethod::Auto");
+    const size_t hookCall = body.find("if (TryHookScreenshot(");
+    ASSERT_NE(wgcBranch, std::string::npos);
+    ASSERT_NE(hookCall, std::string::npos);
+    EXPECT_LT(wgcBranch, hookCall) << "explicit WGC modes must bypass TryHookScreenshot";
+    EXPECT_NE(source.find("wgc.InitForWindow(device, targetWindow)"), std::string::npos);
+    EXPECT_NE(source.find("wgc.InitForMonitor(device, targetMonitor)"), std::string::npos);
+}

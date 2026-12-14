@@ -786,6 +786,18 @@
                     "auto": "Match the source",
                     "bt709": "SDR only"
                   }
+                },
+                {
+                  "key": "Screenshot.capture_method",
+                  "tier": "basic",
+                  "widget": "select",
+                  "label": "Screenshot capture",
+                  "help": "Automatic uses the in-game hook when active. WGC (screen) captures the whole monitor even for hooked games, including driver and third-party overlays, with full HDR and SDR tone-mapping support. WGC (window) captures only the game window.",
+                  "value_labels": {
+                    "auto": "Automatic (in-game hook when active)",
+                    "wgc_monitor": "WGC - screen (whole monitor, all overlays)",
+                    "wgc_window": "WGC - window (game window only)"
+                  }
                 }
               ]
             },

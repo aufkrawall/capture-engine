@@ -26,6 +26,8 @@ public:
     std::vector<Notified> notified;
     std::string capturedDirectory;
     std::string capturedColorSpace;
+    std::string capturedMethod;
+    ScreenshotTargetIdentities identities;
     ScreenshotCapture result;
     std::function<void()> beforeReturn;  // runs inside the capture, e.g. to throw
     uint64_t clock = 100000;
@@ -44,14 +46,17 @@ public:
 
     ScreenshotHooks Hooks(bool withOverlay = true, bool withNotifier = true) {
         ScreenshotHooks hooks;
-        hooks.capture = [this](const std::string& directory, const std::string& colorSpace) {
+        hooks.capture = [this](const std::string& directory, const std::string& colorSpace,
+                               const std::string& captureMethod) {
             events.push_back("capture");
             capturedDirectory = directory;
             capturedColorSpace = colorSpace;
+            capturedMethod = captureMethod;
             if (beforeReturn)
                 beforeReturn();
             return result;
         };
+        hooks.activeIdentities = [this]() { return identities; };
         if (withOverlay)
             hooks.overlay = &overlay;
         if (withNotifier) {
@@ -87,6 +92,43 @@ TEST(ScreenshotterTest, ASavedCombinedCapturePassesEveryPathThroughInOrder) {
     EXPECT_EQ(outcome.paths[1], "D:\\Shots\\capture_1.png");
     EXPECT_EQ(fixture.capturedDirectory, "D:\\Shots") << "the capture gets the snapshot's directory";
     EXPECT_EQ(fixture.capturedColorSpace, "both") << "and its color-space policy";
+    EXPECT_EQ(fixture.capturedMethod, "auto") << "and its capture method";
+}
+
+TEST(ScreenshotterTest, ProfileScreenshotCaptureMethodOverridesGlobalForForegroundAndHookedTarget) {
+    AppConfig config = ConfigWith("D:\\Shots", "both");
+    config.screenshotCaptureMethod = "auto";
+
+    ApplicationProfile wgcMonitorProfile;
+    wgcMonitorProfile.section = "Profile.MonitorGame";
+    wgcMonitorProfile.target.pattern = "monitor.exe";
+    wgcMonitorProfile.screenshotCaptureMethod = "wgc_monitor";
+    config.applicationProfiles.push_back(wgcMonitorProfile);
+
+    ApplicationProfile wgcWindowProfile;
+    wgcWindowProfile.section = "Profile.WindowGame";
+    wgcWindowProfile.target.pattern = "window.exe";
+    wgcWindowProfile.screenshotCaptureMethod = "wgc_window";
+    config.applicationProfiles.push_back(wgcWindowProfile);
+
+    Fixture fixture;
+    fixture.result = {true, {"D:\\Shots\\shot.png"}};
+    Screenshotter screenshotter(fixture.Hooks());
+
+    // Unmatched foreground & hooked -> global.
+    fixture.identities = {"notepad.exe", "C:\\Windows\\notepad.exe", "", ""};
+    screenshotter.Take(config);
+    EXPECT_EQ(fixture.capturedMethod, "auto");
+
+    // Foreground is browser (unmatched), hooked game has wgc_monitor -> uses hooked profile.
+    fixture.identities = {"msedge.exe", "C:\\Edge\\msedge.exe", "monitor.exe", "D:\\Games\\monitor.exe"};
+    screenshotter.Take(config);
+    EXPECT_EQ(fixture.capturedMethod, "wgc_monitor");
+
+    // Foreground game has wgc_window, hooked game has wgc_monitor -> foreground wins.
+    fixture.identities = {"window.exe", "D:\\Games\\window.exe", "monitor.exe", "D:\\Games\\monitor.exe"};
+    screenshotter.Take(config);
+    EXPECT_EQ(fixture.capturedMethod, "wgc_window");
 }
 
 TEST(ScreenshotterTest, TheOverlayIsHiddenBeforeCaptureRestoredAfterAndTheGameToldLast) {

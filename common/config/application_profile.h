@@ -158,6 +158,7 @@ struct ApplicationProfile {
     bool legacy = false;
     bool windowHeartbeatEnabled = false;
     bool streamingEnabled = false;  // this profile itself sets Streaming.enabled=true
+    std::string screenshotCaptureMethod = "auto";
     // The global [DesktopOverlay] settings with this profile's DesktopOverlay.* / pseudo-overlay.*
     // overrides applied (config_load_desktop_overlay.cpp). Equals the global settings when the profile
     // overrides nothing.

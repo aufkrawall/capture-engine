@@ -77,6 +77,7 @@ inline constexpr const char* kOutputFragmentedMp4 = "false";
 inline constexpr const char* kOutputDir = "";
 inline constexpr const char* kOutputScreenshotDir = "";
 inline constexpr const char* kScreenshotColorSpace = "both";
+inline constexpr const char* kScreenshotCaptureMethod = "auto";
 
 // ---- [ReplayBuffer] (config_load_misc.cpp LoadReplayBufferSettings) ----
 inline constexpr const char* kReplayAutoStart = "false";

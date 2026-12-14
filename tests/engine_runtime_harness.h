@@ -177,7 +177,7 @@ struct Harness {
             setupBackend = std::make_unique<FakeSetup>(children, setup);
             parts.setup = setupBackend.get();
         }
-        parts.capture = [this](const std::string&, const std::string&) {
+        parts.capture = [this](const std::string&, const std::string&, const std::string&) {
             ++captures;
             if (captureGate)
                 WaitForSingleObject(captureGate, kWaitMs);

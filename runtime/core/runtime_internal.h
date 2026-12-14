@@ -84,7 +84,8 @@ struct RuntimeParts {
     // Platform setup (driver, elevation service, client autostart). Not owned; production passes SystemSetupBackend().
     // Null: setup requests are admitted and complete with CE_E_UNSUPPORTED.
     ce::runtime::SetupBackend* setup = nullptr;
-    std::function<ce::runtime::ScreenshotCapture(const std::string&, const std::string&)> capture;
+    std::function<ce::runtime::ScreenshotCapture(const std::string&, const std::string&, const std::string&)> capture;
+    std::function<ce::runtime::ScreenshotTargetIdentities()> screenshotIdentities;
     std::function<std::unique_ptr<ce::runtime::TargetLauncher>(const AppConfig&)> makeLauncher;
     Clock clock;
     bool vulkanResidency = false;  // registers the implicit Vulkan layer (resident; tests leave it off)

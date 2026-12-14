@@ -194,7 +194,7 @@ private:
             // test installs a desktop-wide hook, and a capture begin is refused without one. Read when the runtime is
             // created, so a test sets it before its CreateReady().
             parts.hotkeyHookActive = [this]() { return hookActive_; };
-            parts.capture = [](const std::string&, const std::string&) {
+            parts.capture = [](const std::string&, const std::string&, const std::string&) {
                 return ce::runtime::ScreenshotCapture{true, {"C:\\shots\\a.png", "C:\\shots\\a.avif"}};
             };
             return RuntimeFactory::Assemble(std::move(parts), status);

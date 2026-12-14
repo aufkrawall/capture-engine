@@ -570,6 +570,7 @@ struct AppConfig {
     // "auto" preserves HDR; "bt709" tone-maps HDR to SDR PNG; "both" publishes an
     // HDR source as both variants of the one capture.
     std::string screenshotColorSpace = "both";
+    std::string screenshotCaptureMethod = "auto";  // "auto", "wgc_monitor", or "wgc_window"
 
     // FPS Limiter
     FpsLimiterConfig fpsLimiter;

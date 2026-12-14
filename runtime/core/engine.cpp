@@ -195,6 +195,7 @@ void Engine::Run() {
             screenshotOverlay_ = std::make_unique<DesktopScreenshotOverlay>(*desktop_);
         ce::runtime::ScreenshotHooks hooks;
         hooks.capture = parts_.capture;
+        hooks.activeIdentities = parts_.screenshotIdentities;
         hooks.overlay = screenshotOverlay_.get();
         hooks.notify = [this](OverlayNotificationType type, uint64_t expiry) { inject_->Notify(type, expiry); };
         hooks.nowMs = [this]() { return clock_.nowMs(); };

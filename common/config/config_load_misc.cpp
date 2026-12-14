@@ -169,6 +169,12 @@ void LoadDesktopOverlayAndHotkeys(ConfigReader& reader, AppConfig& config, bool 
         LogInvalidConfigBoundary("Screenshot", "color_space", config.screenshotColorSpace, "both");
         config.screenshotColorSpace = "both";
     }
+    config.screenshotCaptureMethod = Lowercase(Trim(reader.GetStr("Screenshot", "capture_method", "auto")));
+    if (config.screenshotCaptureMethod != "auto" && config.screenshotCaptureMethod != "wgc_monitor" &&
+        config.screenshotCaptureMethod != "wgc_window") {
+        LogInvalidConfigBoundary("Screenshot", "capture_method", config.screenshotCaptureMethod, "auto");
+        config.screenshotCaptureMethod = "auto";
+    }
 
     // [ReplayBuffer] has no loader unit of its own, like [Benchmark] and [Screenshot] above.
     LoadReplayBufferSettings(reader, config);

@@ -23,4 +23,10 @@ struct ScreenshotResult {
     bool colorUnverified = false;
 };
 
-ScreenshotResult TakeScreenshot(const std::string& screenshotDir, const std::string& colorSpace = "both");
+// captureMethod: "auto" uses the in-game hook when active and falls back to desktop capture;
+// "wgc_monitor" always captures the active monitor via WGC (bypassing the hook, including all
+// third-party and driver overlays); "wgc_window" captures the active window via WGC (falling
+// back to WGC monitor if no capturable window exists). Both WGC modes preserve native HDR and
+// calibrated SDR tone-mapping.
+ScreenshotResult TakeScreenshot(const std::string& screenshotDir, const std::string& colorSpace = "both",
+                                const std::string& captureMethod = "auto");
