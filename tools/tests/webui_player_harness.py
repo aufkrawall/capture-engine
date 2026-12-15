@@ -485,7 +485,11 @@ const sandbox = {
         },
         icons: { create: function () { return makeNode('svg'); } },
         thumbnails: { attach: function () {}, hold: function () {}, address: function () { return ''; } },
-        recordMenu: { build: function () { return { toggle: makeNode('button'), menu: makeNode('div'), render: function () {} }; } },
+        recordMenu: {
+            build: function () {
+                return { toggle: makeNode('button'), menu: makeNode('div'), render: function () {} };
+            }
+        },
         homeSummary: { build: function () { return { root: makeNode('div') }; }, render: function () {} },
         shell: { toast: function (msg) { toasts.push(msg); }, banner: function () {} },
         libraryDays: {
@@ -493,13 +497,20 @@ const sandbox = {
             group: function (arr) { return [{ key: 'today', label: 'Today', items: arr }]; }
         },
         libraryViewer: { create: function () { return { root: makeNode('dialog'), open: function () {} }; } },
-        library: { dialog: { build: function () { return dialogObj; }, unplayable: function () { return makeNode('div'); } } },
+        library: {
+            dialog: {
+                build: function () { return dialogObj; },
+                unplayable: function () { return makeNode('div'); }
+            }
+        },
         api: {
             connection: function () { return 'live'; },
             on: function () { return function () {}; },
             status: function () { return Promise.resolve({ ok: true, data: { state: 'running', recording: {} } }); },
             send: function (_m, url) {
-                if (url === 'api/v1/library') return Promise.resolve({ ok: true, data: { available: true, items: items } });
+                if (url === 'api/v1/library') {
+                    return Promise.resolve({ ok: true, data: { available: true, items: items } });
+                }
                 return Promise.resolve({ ok: true, data: {} });
             }
         }
