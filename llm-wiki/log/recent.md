@@ -1,5 +1,23 @@
 # llm-wiki Log
 
+### 2026-12-15 - Stable release v0.1.7167 (run 49473264995); preflight refused main three times first
+
+- `python tools/stable_release.py dispatch` ran the job's preflight locally before anything dispatched and refused
+  three times, each a failure the job would have hit minutes in: flake8 E501 on three lines in
+  `tools/tests/webui_player_harness.py` (regressed in `37a4ca39`, fixed in `6c23a269`), then clang-tidy
+  `bugprone-nondeterministic-pointer-iteration-order` as a *new* check with 3 findings in the FFX context scans
+  (`37c5f696`, justified `NOLINTNEXTLINE` - the loops only raise existence flags) and
+  `bugprone-suspicious-include` 4 > 3 for the `amdxcffx_backend.cpp` fake (`a6bb7501`, silenced at the include;
+  the baseline only gained the new unit in its scope, 1820 -> 1821).
+- The run then succeeded in 51 min 58 s from `a6bb7501`: preflight 15.8 s, FFmpeg closure, `--verify --verify-clean`
+  with 1821-TU clang-tidy (155 findings, none above baseline), six assets attested. `gh attestation verify`
+  passes on all six; regenerated 0.1.7167 notes matched the published body. Promotion landed as PR #21
+  (`bf961cfd`).
+- Operational note: the first manually started runner conflicted with the session of the listener that the
+  previous, hard-killed run had left behind (`A session for this runner already exists`, broker 409) and only
+  reconnected after ~2.5 min of 30 s retries; the API showed `online` while it was still retrying and `offline`
+  once the stale session expired, so wait for `Runner reconnected` in `runner-console.log` before dispatching.
+
 ### 2026-12-15 - Overlay size slider (`Overlay.scale` 50–300%) with live atlas reload, and WebUI picker folder memory
 
 - Three self-contained commits (`2361d0b8`, `cfd47cc7`, `01c786f9`; `webui.md`, `overlay-rendering.md`, `configuration.md`):
