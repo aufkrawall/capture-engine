@@ -204,4 +204,31 @@ void DestroyFidelityFxContexts(bool unloadRuntime, const char* reason,
     testapp::LogFlush();
 }
 
+void AbandonFidelityFxAfterProviderFault(const char* reason) {
+    if (!g_App.ffx.providerPresentFaulted) {
+        return;
+    }
+    // Drop every provider entry point first: DestroyContext, Dispatch, Configure and the replacement
+    // swapchain functions all guard on them, so nothing below can reach the state that just faulted.
+    g_App.ffx.functions = {};
+    g_App.ffx.replacement = {};
+    g_App.ffx.swapchainContext = nullptr;
+    g_App.ffx.upscaleContext = nullptr;
+    g_App.ffx.frameGenerationContext = nullptr;
+    g_App.ffx.swapchainReady = false;
+    g_App.ffx.upscaleSupported = false;
+    g_App.ffx.frameGenerationSupported = false;
+    g_App.ffx.frameGenerationConfigured = false;
+    g_App.ffx.swapchainHandleStorage = VK_NULL_HANDLE;
+    if (g_App.swapchain.owner == SwapchainOwner::FidelityFX) {
+        // The provider owns this handle; it must never be destroyed or presented through another route.
+        g_App.swapchain.handle = VK_NULL_HANDLE;
+    }
+    testapp::Log(
+        "[FG-DIAG] FidelityFX presentation abandoned after %u provider fault(s) reason=%s; teardown "
+        "skips every provider call\n",
+        g_App.ffx.providerPresentFaults, reason ? reason : "unknown");
+    testapp::LogFlush();
+}
+
 }  // namespace testapp::vkfg

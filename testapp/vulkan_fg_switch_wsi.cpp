@@ -703,6 +703,41 @@ VkResult AcquireSwapchainImage(FrameContext& frame, uint32_t* imageIndex) {
 }
 
 namespace testapp::vkfg {
+namespace {
+// The signed provider resolves its own state from the present arguments and has been observed to
+// dereference a null object there while frame generation runs. Contain that fault at the call site so
+// the harness reports an attributed failure instead of dying with an access violation and no
+// diagnostics; nothing after the fault may call into the provider again.
+int ProviderPresentFaultFilter(EXCEPTION_POINTERS* exceptionInfo) {
+    const EXCEPTION_RECORD* record = exceptionInfo ? exceptionInfo->ExceptionRecord : nullptr;
+    const unsigned long code = record ? record->ExceptionCode : 0ul;
+    // Hardware faults raised by provider code are the class this guard exists for. Anything else,
+    // C++ exceptions included, must keep unwinding exactly as it would without the guard.
+    const bool hardwareFault = code == EXCEPTION_ACCESS_VIOLATION || code == EXCEPTION_IN_PAGE_ERROR ||
+                               code == EXCEPTION_ILLEGAL_INSTRUCTION || code == EXCEPTION_PRIV_INSTRUCTION ||
+                               code == EXCEPTION_INT_DIVIDE_BY_ZERO || code == EXCEPTION_INT_OVERFLOW ||
+                               code == EXCEPTION_FLT_DIVIDE_BY_ZERO;
+    if (!hardwareFault) {
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
+    const void* address = record ? record->ExceptionAddress : nullptr;
+    unsigned long long accessedAddress = 0;
+    if (record && record->NumberParameters >= 2 &&
+        (code == EXCEPTION_ACCESS_VIOLATION || code == EXCEPTION_IN_PAGE_ERROR)) {
+        accessedAddress = static_cast<unsigned long long>(record->ExceptionInformation[1]);
+    }
+    ++g_App.ffx.providerPresentFaults;
+    g_App.ffx.providerPresentFaulted = true;
+    testapp::Log(
+        "[FG-DIAG] ERROR FidelityFX replacement Present faulted code=0x%08lx at=%p address=0x%llx "
+        "frameID=%llu\n",
+        code, address, accessedAddress, static_cast<unsigned long long>(g_App.frameId));
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+}
+}
+
+namespace testapp::vkfg {
 VkResult PresentSwapchainImage(uint32_t imageIndex) {
     if (imageIndex >= g_App.swapchain.presentReadySemaphores.size()) {
         testapp::Log(
@@ -718,8 +753,26 @@ VkResult PresentSwapchainImage(uint32_t imageIndex) {
     presentInfo.pSwapchains = &g_App.swapchain.handle;
     presentInfo.pImageIndices = &imageIndex;
     const VulkanQueueRef& presentQueueRef = ApplicationPresentQueueRef();
-    const VkResult result =
-        g_App.swapchain.wsi.queuePresent(ApplicationPresentQueue(), &presentInfo);
+    VkResult result = VK_SUCCESS;
+    bool providerFaulted = false;
+    if (g_App.swapchain.owner == SwapchainOwner::FidelityFX) {
+        __try {
+            result = g_App.swapchain.wsi.queuePresent(ApplicationPresentQueue(), &presentInfo);
+        } __except (ProviderPresentFaultFilter(GetExceptionInformation())) {
+            providerFaulted = true;
+        }
+    } else {
+        result = g_App.swapchain.wsi.queuePresent(ApplicationPresentQueue(), &presentInfo);
+    }
+    if (providerFaulted) {
+        testapp::Log(
+            "[FG-DIAG] ERROR FidelityFX replacement Present did not complete frameID=%llu image=%u "
+            "handle=%p route=%s; no further provider calls are made in this process\n",
+            static_cast<unsigned long long>(g_App.frameId), imageIndex,
+            reinterpret_cast<void*>(g_App.swapchain.handle), WsiRouteName(g_App.swapchain.wsi.route));
+        testapp::LogFlush();
+        return VK_ERROR_UNKNOWN;
+    }
     if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR) {
         g_App.swapchainRecreatePending = true;
     } else if (result == VK_ERROR_DEVICE_LOST) {

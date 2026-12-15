@@ -252,6 +252,11 @@ struct FidelityFxState {
     bool frameGenerationSupported = false;
     bool frameGenerationConfigured = false;
     bool lastPresentCallback = true;
+    // The signed provider has been observed to dereference cleared state inside its own replacement
+    // Present. Once that happens its teardown paths can hit the same state, so the harness stops
+    // calling into the provider and reports an attributed failure instead of dying.
+    bool providerPresentFaulted = false;
+    uint32_t providerPresentFaults = 0;
     std::atomic<uint64_t> presentCallbackCount{0};
     std::atomic<uint64_t> frameGenerationCallbackCount{0};
     std::atomic<bool> preloadStarted{false};
@@ -303,6 +308,10 @@ struct AppState {
     FgMode requestedMode = FgMode::Off;
     bool running = true;
     bool asyncPresentRequested = false;
+    // Provider async workloads are optional in SDK 1.1.4. The knob exists because the signed Vulkan
+    // provider has been observed to fault inside its own replacement Present while async workloads are
+    // enabled; keeping it switchable preserves coverage of both paths.
+    bool ffxAsyncWorkloads = true;
     bool resizePending = false;
     bool fullscreenPending = false;
     bool swapchainRecreatePending = false;
@@ -376,6 +385,9 @@ bool PrepareFidelityFxMode();
 bool CreateFidelityFxSwapchain(VkSwapchainKHR oldSwapchain, const VkSwapchainCreateInfoKHR& createInfo,
                                VkSwapchainKHR* replacement, bool* oldSwapchainConsumed);
 void DestroyFidelityFxContexts(bool unloadRuntime, const char* reason, bool presentationAlreadyRetired = false);
+// Stops every further call into the provider after a fault inside its replacement Present and
+// detaches the provider-owned swapchain so cleanup cannot reach the broken state again.
+void AbandonFidelityFxAfterProviderFault(const char* reason);
 bool SetFsrFrameGeneration(bool enabled, const char* reason, bool forceLog = true);
 bool RecordFsrUpscaleAndPrepare(VkCommandBuffer commandBuffer, FrameResources& resources, const JitterOffset& jitter);
 void ReleaseFidelityFxEffectsForExtent(const char* reason);

@@ -271,6 +271,7 @@ bool ProcessPendingSwapchainRecreation() {
 
 namespace {
 void Cleanup() {
+    testapp::vkfg::AbandonFidelityFxAfterProviderFault("final cleanup");
     if (g_App.vk.device != VK_NULL_HANDLE && !g_App.vk.deviceLost) {
         testapp::vkfg::SetModeFeatureState(g_App.transition.currentMode, false, "final cleanup");
         testapp::vkfg::DrainSwapchainBoundWork("final cleanup");
@@ -355,6 +356,8 @@ int main(int argc, char* argv[]) {
         "Debug: --vk-debug/--dred enable validation/debug-utils/device-fault; "
         "--vk-async-present selects a distinct same-family graphics+compute+present queue; "
         "--vk-vsync/--vk-no-vsync override the INI for controlled WSI tests\n");
+    testapp::Log("FidelityFX async workloads=%d ([Vulkan] ffx_async_workloads / --ffx-async-workloads)\n",
+                 g_App.ffxAsyncWorkloads ? 1 : 0);
     testapp::LogFlush();
 
     bool initialized = CreateApplicationWindow();
@@ -453,7 +456,7 @@ int main(int argc, char* argv[]) {
     testapp::Log(
         "[FG-SUMMARY] frames=%llu presented=%llu generated=%llu transitions=%llu failures=%llu "
         "validationErrors=%llu pacingSpikes=%llu deviceLost=%d reflexSleep(calls=%llu,failures=%llu) "
-        "callbacks(ffxPresent=%llu,ffxFG=%llu)\n",
+        "callbacks(ffxPresent=%llu,ffxFG=%llu) providerPresentFaults=%u\n",
         static_cast<unsigned long long>(g_App.frameId), static_cast<unsigned long long>(g_App.presentedFrames),
         static_cast<unsigned long long>(g_App.generatedFrames), static_cast<unsigned long long>(g_App.transition.epoch),
         static_cast<unsigned long long>(g_App.transitionFailures),
@@ -461,8 +464,9 @@ int main(int argc, char* argv[]) {
         g_App.vk.deviceLost ? 1 : 0, static_cast<unsigned long long>(g_App.sl.reflexSleepCalls),
         static_cast<unsigned long long>(g_App.sl.reflexSleepFailures),
         static_cast<unsigned long long>(g_App.ffx.presentCallbackCount.load()),
-        static_cast<unsigned long long>(g_App.ffx.frameGenerationCallbackCount.load()));
+        static_cast<unsigned long long>(g_App.ffx.frameGenerationCallbackCount.load()),
+        g_App.ffx.providerPresentFaults);
     testapp::LogFlush();
     testapp::CloseLogFile();
-    return g_App.vk.deviceLost ? 2 : 0;
+    return g_App.vk.deviceLost || g_App.ffx.providerPresentFaulted ? 2 : 0;
 }

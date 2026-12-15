@@ -264,7 +264,9 @@ bool CreateFidelityFxEffectContexts() {
     g_App.ffx.frameGenerationCreate = {};
     g_App.ffx.frameGenerationCreate.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_FRAMEGENERATION;
     g_App.ffx.frameGenerationCreate.header.pNext = &g_App.ffx.frameGenerationBackend.header;
-    g_App.ffx.frameGenerationCreate.flags = FFX_FRAMEGENERATION_ENABLE_ASYNC_WORKLOAD_SUPPORT;
+    g_App.ffx.frameGenerationCreate.flags = g_App.ffxAsyncWorkloads
+        ? FFX_FRAMEGENERATION_ENABLE_ASYNC_WORKLOAD_SUPPORT
+        : 0;
     g_App.ffx.frameGenerationCreate.displaySize = {g_App.swapchain.extent.width, g_App.swapchain.extent.height};
     g_App.ffx.frameGenerationCreate.maxRenderSize = {g_App.renderer.renderWidth, g_App.renderer.renderHeight};
     g_App.ffx.frameGenerationCreate.backBufferFormat = ffxApiGetSurfaceFormatVK(g_App.swapchain.format);
@@ -589,7 +591,7 @@ bool SetFsrFrameGeneration(bool enabled, const char* reason, bool forceLog) {
     configure.frameGenerationCallback = FidelityFxFrameGenerationCallback;
     configure.frameGenerationCallbackUserContext = reinterpret_cast<void*>(&g_App.ffx.frameGenerationContext);
     configure.frameGenerationEnabled = enabled;
-    configure.allowAsyncWorkloads = true;
+    configure.allowAsyncWorkloads = g_App.ffxAsyncWorkloads;
     if (resources.presentationColor.image) {
         configure.HUDLessColor = MakeFfxResource(
             resources.presentationColor, FFX_API_RESOURCE_STATE_PIXEL_COMPUTE_READ);

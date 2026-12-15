@@ -467,6 +467,8 @@ void ParseVulkanOptions(int argc, char* argv[]) {
     const std::string configPath = TestAppConfigPath();
     g_App.asyncPresentRequested =
         GetPrivateProfileIntA("Vulkan", "async_present", g_App.asyncPresentRequested ? 1 : 0, configPath.c_str()) != 0;
+    g_App.ffxAsyncWorkloads =
+        GetPrivateProfileIntA("Vulkan", "ffx_async_workloads", g_App.ffxAsyncWorkloads ? 1 : 0, configPath.c_str()) != 0;
     g_App.config.apiDebug =
         GetPrivateProfileIntA("Vulkan", "debug", g_App.config.apiDebug ? 1 : 0, configPath.c_str()) != 0;
 
@@ -484,6 +486,10 @@ void ParseVulkanOptions(int argc, char* argv[]) {
             g_App.config.vsync = 1;
         } else if (std::strcmp(argv[index], "--vk-no-vsync") == 0) {
             g_App.config.vsync = 0;
+        } else if (std::strcmp(argv[index], "--ffx-async-workloads") == 0) {
+            g_App.ffxAsyncWorkloads = true;
+        } else if (std::strcmp(argv[index], "--no-ffx-async-workloads") == 0) {
+            g_App.ffxAsyncWorkloads = false;
         } else {
             sharedArguments.push_back(argv[index]);
         }

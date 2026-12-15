@@ -139,6 +139,10 @@ def compile_testapps(env, x86_env, clang_exe, cflags):
     if os.path.exists(vulkan_fg_src):
         vulkan_fg_shader_include = compile_vulkan_fg_shaders(env)
     vulkan_fg_cflags = cflags + get_vulkan_fg_sdk_include_flags()
+    # The app wraps the signed provider's replacement Present in MS structured exception handling
+    # (__try/__except), which needs Clang's MS extension syntax on this target. The SEH unwind model
+    # itself is already the default here, so this changes syntax support only.
+    vulkan_fg_cflags.append("-fms-extensions")
     if vulkan_fg_shader_include:
         vulkan_fg_cflags.append("-I" + vulkan_fg_shader_include)
 

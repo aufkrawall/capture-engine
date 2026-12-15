@@ -189,6 +189,7 @@ bool RecordFsrUpscaleAndPrepare(VkCommandBuffer commandBuffer, FrameResources& r
 
 namespace testapp::vkfg {
 void DestroyFidelityFxContexts(bool unloadRuntime, const char* reason, bool presentationAlreadyRetired);
+void AbandonFidelityFxAfterProviderFault(const char* reason);
 }
 
 namespace testapp::vkfg {
