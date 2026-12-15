@@ -349,6 +349,25 @@ TEST_F(CapiSettingsIntrospectTest, TheSnapshotReportsEachProfileAndWhereAValueCo
     EXPECT_EQ(EffectiveOf(document, "Injected", "Video.encoder"), std::make_pair(std::string(), std::string()));
 }
 
+// A file from before [Overlay] scale replaced font_size: the loader still sizes the overlay by the old key, so the page's
+// only row for it has to show that size instead of the 100% the schema would answer.
+TEST_F(CapiSettingsIntrospectTest, ALegacyFontSizeIsReportedAsTheOverlayScaleInUse) {
+    ce_runtime_t* rt = Start("[Overlay]\r\nfont_size=28\r\n");
+    ASSERT_NE(rt, nullptr);
+    const JsonValue document = ParseDocument(Snapshot(rt));
+    EXPECT_EQ(EffectiveOf(document, "global", "Overlay.scale"),
+              std::make_pair(std::string("200"), std::string("global")));
+    EXPECT_EQ(ValueOf(document, "Overlay.scale"), std::nullopt) << "the file holds no scale";
+
+    // The import preview answers for the pasted document. A scale wins over the old key, and the old key's own default,
+    // which every older settings file spells out, is no setting at all.
+    EXPECT_EQ(EffectiveOf(ParseDocument(ImportPreview(rt, "[Overlay]\r\nscale=85\r\nfont_size=28\r\n")), "global",
+                          "Overlay.scale"),
+              std::make_pair(std::string("85"), std::string("global")));
+    EXPECT_EQ(EffectiveOf(ParseDocument(ImportPreview(rt, "[Overlay]\r\nfont_size=0\r\n")), "global", "Overlay.scale"),
+              std::make_pair(std::string("100"), std::string("default")));
+}
+
 // The audio routing is the loader's own answer: every source section with its state and the tracks it lands on after
 // the loader's defaults, so the Audio page's matrix never re-derives a default track (N+10 for a numbered output) or
 // the rule that a numbered output replaces a main source whose switch the file does not set.

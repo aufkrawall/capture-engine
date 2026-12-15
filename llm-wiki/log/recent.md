@@ -19,6 +19,8 @@
 - **A truncated stack walk could hide the overlay** (found by review of `73762ca4`, no session): below a foreign chain,
   "no originator found" tagged the swapchain as the overlay's helper even when the walk had stopped inside the overlay.
   The tag now needs a walk that reached the thread start (`IsOverlaysOwnSwapchainCreate`).
+- **Settings page ignored a legacy `font_size`:** the snapshot's effective `Overlay.scale` now carries the loader's size
+  when the file has `font_size` and no `scale` (`ShowLegacyOverlaySizeAsScale`, `settings_introspection.cpp`).
 - **Hotkey tracker could hold a modifier down for good** (found by review of `71ff4d71`, no session): a tracker that only
   counts events misses releases on the secure desktop (Win+L, Ctrl+Alt+Del, UAC). `SyncWithSystem` now takes the
   asynchronous state before each event, which is correct for every earlier event CE did not consume; only modifiers in

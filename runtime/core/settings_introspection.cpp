@@ -29,6 +29,7 @@
 #include "common/config/config_json.h"
 #include "common/config/config_schema.h"
 #include "common/config/live_stream_config.h"
+#include "common/overlay/overlay_font_policy.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -324,7 +325,24 @@ void SeedDefaults(EffectiveMap& map) {
     }
 }
 
-void AppendEffective(std::string& out, const std::vector<StoredSetting>& global,
+// [Overlay] scale replaced font_size, which the loader still reads while the file has no scale. The page has a row for
+// the new key only, so that row has to show the size in use and not the schema default. The old key at its own default
+// changes nothing: every settings file written before the rename spells that one out.
+void ShowLegacyOverlaySizeAsScale(EffectiveMap& map, const std::vector<StoredSetting>& global,
+                                  const AppConfig* config) {
+    const auto stores = [&global](std::string_view key) {
+        return std::any_of(global.begin(), global.end(), [key](const StoredSetting& line) {
+            return ce::config_text::IniNamesEqual(line.section, "Overlay") &&
+                   ce::config_text::IniNamesEqual(line.key, key);
+        });
+    };
+    if (config && config->overlay.scalePercent != ce::overlay_font::kDefaultScalePercent && !stores("scale") &&
+        stores("font_size")) {
+        map.Set("Overlay.scale", std::to_string(config->overlay.scalePercent), kGlobalOrigin);
+    }
+}
+
+void AppendEffective(std::string& out, const AppConfig* config, const std::vector<StoredSetting>& global,
                      const std::vector<ProfileView>& profiles) {
     out += "{\"global\":";
     {
@@ -332,6 +350,7 @@ void AppendEffective(std::string& out, const std::vector<StoredSetting>& global,
         SeedDefaults(map);
         for (const StoredSetting& line : global)
             map.Set(KeyAddress(line.section, line.key), line.value, kGlobalOrigin);
+        ShowLegacyOverlaySizeAsScale(map, global, config);
         map.Append(out);
     }
     // A profile's map carries exactly the keys the profile overrides. It deliberately repeats no global answer: the
@@ -459,7 +478,7 @@ std::string BuildDocument(const SettingsView& view) {
     out += ",\"profiles\":";
     AppendProfiles(out, profiles);
     out += ",\"effective\":";
-    AppendEffective(out, global, profiles);
+    AppendEffective(out, view.config, global, profiles);
     out += ",\"audio\":";
     AppendAudioRoutes(out, view.config);
     if (view.diagnostics) {
