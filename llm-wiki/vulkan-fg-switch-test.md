@@ -211,7 +211,8 @@ fresh runtime validation.
   frames. `--vk-debug` runs are clean of VUID errors, so the app's Vulkan usage is legal, and the
   disassembly of `PresentSwapchainImage` pins the fault to the indirect call itself (`+0x103` is the
   instruction after it), not to `pOutGetLastPresentCountFFXAPI`. Treat it as a provider defect.
-- Containment (`testapp/vulkan_fg_switch_wsi.cpp`): the FidelityFX-owned present runs inside
+- Containment (`testapp/vulkan_fg_switch_wsi_present.cpp`, split out of `testapp/vulkan_fg_switch_wsi.cpp`
+  when that unit reached the size ceiling): the FidelityFX-owned present runs inside
   `__try`/`__except`; the filter handles hardware faults only (access violation, in-page error,
   illegal/privileged instruction, integer/floating divide faults) and returns
   `EXCEPTION_CONTINUE_SEARCH` for everything else, so C++ exceptions still unwind normally. On a

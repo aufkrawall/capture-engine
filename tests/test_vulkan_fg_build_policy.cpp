@@ -165,9 +165,12 @@ TEST(VulkanFgBuildPolicyTest, AsyncPresentUsesValidQueueAndPerImageSemaphoreOwne
     const std::string device = ReadProjectFile("testapp/vulkan_fg_switch_device.cpp");
     const std::string fidelityfx = ReadProjectFile("testapp/vulkan_fg_switch_fidelityfx.cpp");
     const std::string wsi = ReadProjectFile("testapp/vulkan_fg_switch_wsi.cpp");
+    const std::string wsiPresent = ReadProjectFile("testapp/vulkan_fg_switch_wsi_present.cpp");
     const std::string renderer = ReadProjectFile("testapp/vulkan_fg_switch_renderer.cpp");
     const std::string rendererRecord = ReadProjectFile("testapp/vulkan_fg_switch_renderer_record.cpp");
     const std::string allRenderer = renderer + rendererRecord;
+    // The present path is one unit of its own since the swapchain unit reached the size ceiling.
+    const std::string allWsi = wsi + wsiPresent;
     ExpectContains(app, "--vk-async-present");
     ExpectContains(app, "--no-vk-async-present");
     ExpectContains(app, "--vk-no-vsync");
@@ -175,9 +178,9 @@ TEST(VulkanFgBuildPolicyTest, AsyncPresentUsesValidQueueAndPerImageSemaphoreOwne
     ExpectContains(device, "app-async-present");
     ExpectContains(device, "ApplicationPresentQueue()");
     ExpectContains(fidelityfx, "queueInfo(ApplicationPresentQueue(), ApplicationPresentQueueRef())");
-    ExpectContains(wsi, "queuePresent(ApplicationPresentQueue(), &presentInfo)");
+    ExpectContains(allWsi, "queuePresent(ApplicationPresentQueue(), &presentInfo)");
     ExpectContains(wsi, "presentReadySemaphores.resize(imageCount");
-    ExpectContains(wsi, "presentReadySemaphores[imageIndex]");
+    ExpectContains(allWsi, "presentReadySemaphores[imageIndex]");
     ExpectContains(allRenderer, "pSignalSemaphores = &g_App.swapchain.presentReadySemaphores[imageIndex]");
 }
 

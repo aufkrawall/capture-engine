@@ -1,5 +1,26 @@
 # llm-wiki Log
 
+### 2026-12-15 - Three units split at the size ceiling (stable-release preflight)
+
+- `python tools/stable_release.py dispatch` failed its preflight on `size_ratchets` (and the same check repeated as
+  `clang_tidy_ratchet`) for three files that grew past 800 lines without an accepted baseline entry:
+  `llm-wiki/dx12-overlay-third-party-coexistence.md` (825), `testapp/vulkan_fg_switch_wsi.cpp` (806) and
+  `tests/test_streamline_runtime_policy_part2.cpp` (804). Contents moved unchanged: part2 -> `tests/test_streamline_runtime_policy_part3.cpp`
+  (the slDLSSGState struct-version group; 727 + 84 lines), the swapchain unit -> `testapp/vulkan_fg_switch_wsi_present.cpp`
+  (the FidelityFX present path with its provider fault filter; 703 + 104), and the coexistence page ->
+  `llm-wiki/steam-overlay-bypass.md` (the non-SL Steam bypass record; 473 + 366).
+- Follow-ups the split required: `VulkanFgBuildPolicyTest.AsyncPresentUsesValidQueueAndPerImageSemaphoreOwnership` read
+  the present path from the swapchain unit and now reads both files, and the new test app unit is registered in
+  `tools/build/build_testapps.py` between the swapchain and the renderer unit.
+- **Intermittent, not a regression:**
+  `FlowDLSSUnloadOrder.GTAOrderLetsStreamlineDispatchTheDestroyBeforeTheReplacementChain` failed once in an unfiltered
+  gate (8 scenarios at a time) with three D3D12 debug-layer ERRORs: id=907 x2 (`ExecuteCommandLists ... may only be
+  executed on the command queue associated with that buffer`; buffer queue `FlowGame_GameQueue`, attempted
+  `FakeDLSSG_PresentQueue`, `ceSubmission=post-process insideECL=1`) and id=232 x1. The same scenario passed 6/6
+  standalone runs and in the next full gate (310/310). Reproduce by hand with a clean log directory: the runner
+  rmtree's `build/flow_tests/logs/<Suite.Test>` first, and a stale `hook_debug.log` fails the `[SL UNLOAD ORDER]
+  forwarded` count assertion for the wrong reason.
+
 ### 2026-12-15 - DLSS MFG 5x shown as 4x and 6x as 2x
 
 - Session `20261215_164927` (build 0.1.7734, W3, `nvngx_dlssg` 310.9.16): the game requested 3, 4 and 5 generated frames
@@ -145,7 +166,7 @@
   `severity=info` lines); `uf` of the installed PDB shows `PresentSwapchainImage+0x103` is the instruction after
   the indirect `queuePresent` call, so the fault is inside the provider and not in `pOutGetLastPresentCountFFXAPI`;
   the process had no CaptureEngine layer loaded (`VK_LAYER_CE*` absent from the app log) even though CE was running.
-- Containment (`testapp/vulkan_fg_switch_wsi.cpp`): FidelityFX-owned present runs under `__try`/`__except` with a
+- Containment (`testapp/vulkan_fg_switch_wsi_present.cpp`, split out of `testapp/vulkan_fg_switch_wsi.cpp`): FidelityFX-owned present runs under `__try`/`__except` with a
   hardware-fault-only filter (`EXCEPTION_CONTINUE_SEARCH` for everything else so C++ exceptions still unwind).
   On a fault: `ERROR FidelityFX replacement Present faulted code=... at=... address=...`, then a second line with
   frame/image/handle/route, `VK_ERROR_UNKNOWN` returned, `RenderFrame failed without device loss; stopping`, and
