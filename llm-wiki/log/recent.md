@@ -1,5 +1,17 @@
 # llm-wiki Log
 
+### 2026-12-15 - Stable release 0.1.7168 (55 min 12 s, six assets attested)
+
+- Run `49608610637` on `b071a033`, dispatched with `python tools/stable_release.py dispatch --yes` once the
+  preflight below was green. Every step passed on the first attempt: sync, toolchain junctions, FFmpeg retire,
+  resolve version (0.1.7168), preflight, the clean verify gate (unit suite green, 310/310 flow scenarios with the
+  full-frame post-process pass in 403 s), attest, publish, summary. Six assets; `gh attestation verify` accepts
+  `captureengine-setup-0.1.7168.exe`.
+- The preflight needed two rounds before it dispatched: the size-ratchet splits below, then the cold-lint findings
+  in units the clang-tidy cache had never covered (see `stable-release.md`, invariants). Both rounds re-ran the
+  full local gate, so the state that shipped was tested, not assumed.
+- Changelog promoted to `## v0.1.7168` and committed via a PR, as the procedure prescribes.
+
 ### 2026-12-15 - Three units split at the size ceiling (stable-release preflight)
 
 - `python tools/stable_release.py dispatch` failed its preflight on `size_ratchets` (and the same check repeated as

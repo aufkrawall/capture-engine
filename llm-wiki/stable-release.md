@@ -1,7 +1,7 @@
 # Stable release pipeline
 
-Last verified: 2026-12-15 - v0.1.7167 with FFmpeg `n9.1`, run 49473264995, 51 min 58 s, six assets attested
-(SLSA v1, commit a6bb7501) and verified with `gh attestation verify`.
+Last verified: 2026-12-15 - v0.1.7168 with FFmpeg `n9.1`, run 49608610637, 55 min 12 s, six assets attested
+(SLSA v1, commit b071a033) and verified with `gh attestation verify`.
 
 Primary sources:
 - `.github/workflows/release-stable.yml`, `.github/workflows/release-log-cleanup.yml`
@@ -127,6 +127,18 @@ overrides. Nothing in it is trusted on its own:
   developer tree to LF (as required by `.gitattributes`), matches against the real runner compile database increased
   from 0 to 1,489 of 1,491 (99.87%), with the remaining 2 being expected `build_version.h` differences. Each schema
   bump makes the next lint cold once (~20 min). Snapshot metadata keeps schema 2.
+- **The clang-tidy ratchet lints cold translation units, and their debt counts as growth.** The 2026-12-15
+  preflight re-linted the tree against a compile database that had grown (1821 -> 1827 entries) and failed on
+  findings that predate the release and sat in units the cache never covered: 3 x
+  `bugprone-multi-level-implicit-pointer-conversion` in `tests/flow/fakes/overlay/present_chain_layer.cpp` and
+  `tests/test_reflex_translation_wrapper.cpp`, 1 x `performance-move-const-arg` in
+  `hook/overlay/custom_overlay_vk_font.cpp`. Fixing them (explicit casts; `Retire` takes the atlas by value,
+  since its records are trivially copyable) tightened the baseline to 154 findings by itself, so fix the findings
+  first and only widen the baseline when the code genuinely justifies the warning. A preflight that fails this way
+  costs one cold lint (~16 min) that the release job then reuses.
+- **The runner must be started for a release and stopped after it.** `dispatch` refuses while runner
+  `windows-release` is offline; `bin\Runner.Listener.exe run` in `%USERPROFILE%\Programme\build\actions-runner` is
+  what `run.cmd` ends up calling. Starting the listener does not survive the session, so it is started per release.
 
 ## First release (v0.1.7159, run 41335417448)
 
