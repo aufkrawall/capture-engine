@@ -1,6 +1,6 @@
 # Known and Accepted Debt
 
-Last verified: 2026-08-09
+Last verified: 2026-08-09 (open heap corruption entry: 2026-12-15)
 
 Primary sources:
 - `AGENTS.md`
@@ -15,6 +15,27 @@ Debt that has been deliberately accepted, with the reasoning, so later audits do
 re-derive it and later agents do not "fix" it without weighing the same trade-off.
 Items here are *recorded*, not endorsed. Anything that becomes cheap or safe to fix
 should be fixed and removed from this page.
+
+## Open: one heap corruption at Talos startup, culprit unknown (2026-12-15)
+
+Session `20261215_162654` (build 0.1.7734, Talos + Steam overlay + OptiScaler 10.0.0-dev as `winmm.dll`, NVAPI 621.47),
+seen once; nine starts the same day on 0.1.7730/0.1.7733 exited normally.
+
+- `0xC0000374`, `HEAP_FAILURE_LFH_BITMAP_MISMATCH`, ~0.2 s after process start. The detecting thread is CE's hook thread
+  in `LoadConfig` -> `ParseUtf8Ini` -> `malloc`. No Present had happened.
+- The heap offered a 0x50-byte LFH block whose header still said busy. It held `CUDA_PATH=...`, a string of some C
+  runtime's private environment copy, and was freed by its owner after the failure (both bitmap and header say free in
+  the dump). Neighbouring headers decode correctly: no linear overrun.
+- `RtlFreeHeap` marks the header free before it clears the bitmap bit, both under the subsegment lock, so one correct
+  free cannot cause this. A double free or stale free elsewhere fits; the dump does not show by whom.
+- Running in the same window: a short-lived thread that loads, unloads and reloads `nvapi64.dll`/`nvapi64_impl.dll`
+  (also present in five checked good starts), and Steam's loader hook on the main thread.
+- CE's part is unproven either way. CE has no direct heap calls in the hook; `_putenv` in `DllMain` makes `ucrtbase` clone
+  the narrow environment, `SetEnvironmentVariable` publishes the NGX switch, `ThreadQuiescence` had resumed peers ~4 ms
+  earlier (suspend/resume only, no context writes).
+- Next evidence if it returns: full page heap for the game executable (the user's decision, it changes a system setting);
+  it stops at the faulty free itself. The external dump helper also captured a moving process and lost the NVAPI
+  thread's context (`Win32 error 31`).
 
 ## Oversized source files
 
