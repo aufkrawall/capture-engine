@@ -371,7 +371,7 @@ inline int ResolvePublishedDLSSFGMultiplier(bool active, int runtimeMultiplier,
     if (publishedMultiplier == 2 && explicitViewportMultiplier > 2) {
         publishedMultiplier = explicitViewportMultiplier;
     }
-    if (configuredMultiplier >= 2 && configuredMultiplier <= 4) {
+    if (NormalizeDLSSFGFactor(configuredMultiplier) > 0) {
         publishedMultiplier = configuredMultiplier;
     }
     if (capabilityMaxGeneratedFrames > 0) {

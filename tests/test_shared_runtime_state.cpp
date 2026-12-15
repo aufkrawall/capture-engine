@@ -192,11 +192,13 @@ TEST(SharedDefsTest, DlssFrameGenerationHelpersClampToSupportedRange) {
     EXPECT_EQ(NormalizeDLSSFGFactor(1), 0);
     EXPECT_EQ(NormalizeDLSSFGFactor(2), 2);
     EXPECT_EQ(NormalizeDLSSFGFactor(4), 4);
-    EXPECT_EQ(NormalizeDLSSFGFactor(5), 0);
+    EXPECT_EQ(NormalizeDLSSFGFactor(6), 6);
+    EXPECT_EQ(NormalizeDLSSFGFactor(7), 0);
 
     EXPECT_EQ(DLSSFGMultiplierToGeneratedFrames(0), 0u);
     EXPECT_EQ(DLSSFGMultiplierToGeneratedFrames(2), 1u);
     EXPECT_EQ(DLSSFGMultiplierToGeneratedFrames(4), 3u);
+    EXPECT_EQ(DLSSFGMultiplierToGeneratedFrames(6), 5u);
 
     EXPECT_EQ(StreamlineGeneratedFramesToDLSSFGMultiplier(0), 0);
     EXPECT_EQ(StreamlineGeneratedFramesToDLSSFGMultiplier(1), 2);

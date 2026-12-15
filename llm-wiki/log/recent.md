@@ -10,10 +10,14 @@
   NGX's parameter object still held the previous activation's count (3) at `CreateFeature`; at 6x it held 4, also out of
   range, so the default 2x stayed. **The count read at creation can be the previous activation's; the first evaluation
   corrects it.**
-- Fix: `kMaxDLSSFGMultiplier` (6) and `NormalizeObservedDLSSFGMultiplier` in `dlss_frame_generation_policy.h` bound every
-  observed factor: NGX, Streamline, `FGCompatibility`, the limiter's groups/cadence/driver target, the final-output clock and
-  the Vulkan layer. The forced `dlss_fg_factor` keeps its 4x contract (`NormalizeDLSSFGFactor`). An unsupported count now
-  logs `NVNGX FG: ignoring DLSSG.MultiFrameCount=`.
+- Fix: `kMaxDLSSFGMultiplier` (6) and `NormalizeDLSSFGFactor` in `dlss_frame_generation_policy.h` bound every factor: NGX,
+  Streamline, `FGCompatibility`, the limiter's groups/cadence/driver target, the final-output clock and the Vulkan layer. An
+  unsupported count now logs `NVNGX FG: ignoring DLSSG.MultiFrameCount=`.
+- **`dlss_fg_factor` takes 5x and 6x too** (user: no difference to 2x-4x). Only Streamline's options were limited to what
+  the runtime supports; NGX evaluations got the configured count regardless, so a forced 6x on a 4x runtime would have told
+  each evaluation the wrong group length. `hook/ngx/dlssg_capability.h` holds the runtime's own limit
+  (`DLSSG.MultiFrameCountMax`, `numFramesToGenerateMax`) and the NGX and Remix routes stop there
+  (`FlowNGX.AForcedFactorStopsAtTheRuntimesLimit`; log `configured Nx is above what this GPU and runtime support`).
 - Coverage: `FlowNGX.FiveAndSixTimesFactorsArePublishedThroughTheMenuSwitch` (before: 5x published as 4x) plus the policy
   tests; the fake `sl.dlss_g` reports `numFramesToGenerateMax=5` like the shipped one. No hardware run yet.
 

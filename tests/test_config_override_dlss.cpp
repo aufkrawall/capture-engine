@@ -255,14 +255,16 @@ TEST_F(ConfigOverrideTest, DlssFrameGenerationModeAcceptsEveryDocumentedDriverVa
 TEST_F(ConfigOverrideTest, DlssFrameGenerationCadenceRejectsValuesTheRuntimeWouldNotAccept) {
     // Profile Inspector offers 2x..6x; 1x is not a cadence and 7x does not exist.
     const std::pair<const char*, uint8_t> cases[] = {
-        {"2x", 2}, {"2", 2}, {"6x", 6}, {"6", 6}, {"1x", 0}, {"7x", 0}, {"0", 0}, {"4xx", 0}, {"four", 0},
+        {"2x", 2}, {"2", 2}, {"5x", 5}, {"6x", 6}, {"6", 6}, {"1x", 0}, {"7x", 0}, {"0", 0}, {"4xx", 0}, {"four", 0},
     };
     for (const auto& [text, expected] : cases) {
-        WriteConfig(std::string("[DLSS]\ndlss_fg_fixed_count=") + text + "\ndlss_fg_dynamic_max=" + text + "\n");
+        WriteConfig(std::string("[DLSS]\ndlss_fg_fixed_count=") + text + "\ndlss_fg_dynamic_max=" + text +
+                    "\ndlss_fg_factor=" + text + "\n");
         AppConfig config;
         LoadConfig(tempConfigFile, config, "any.exe");
         EXPECT_EQ(config.graphics.parsed.fgFixedCount, expected) << "dlss_fg_fixed_count=" << text;
         EXPECT_EQ(config.graphics.parsed.fgDynamicMax, expected) << "dlss_fg_dynamic_max=" << text;
+        EXPECT_EQ(config.graphics.parsed.dlssFGFactor, expected) << "dlss_fg_factor=" << text;
     }
 }
 

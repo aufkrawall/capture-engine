@@ -7,7 +7,7 @@
 //
 //   * The *application parameter* channel - `dlss_fg_factor`. The game (or
 //     Streamline, or RTX Remix) sets an NGX parameter per evaluation and CE
-//     rewrites it. Multiplier semantics, 2x/3x/4x.
+//     rewrites it. Multiplier semantics, 2x..6x.
 //   * The *driver settings* (DRS) channel - `dlss_fg_mode`,
 //     `dlss_fg_fixed_count`, `dlss_fg_dynamic_max` and `dlss_fg_target_fps`.
 //     These are the four keys NVIDIA Profile Inspector and the NVIDIA app write
@@ -26,10 +26,13 @@
 // Application-parameter channel (`dlss_fg_factor`)
 // ---------------------------------------------------------------------------
 
-// The override CE forces stops at 4x by contract; `dlss_fg_fixed_count` reaches 5x and 6x through the driver.
-// Never use this range to judge what the runtime reports - see NormalizeObservedDLSSFGMultiplier.
-inline int NormalizeDLSSFGFactor(int32_t dlssFGFactor) {
-    return (dlssFGFactor >= 2 && dlssFGFactor <= 4) ? dlssFGFactor : 0;
+// The largest output multiplier DLSS-G generates (five generated frames per application frame). Every place that
+// forces, reports, paces or captures a factor is bounded by this one value.
+inline constexpr int kMaxDLSSFGMultiplier = 6;
+
+// 0 means "no usable factor", never "2x".
+inline constexpr int NormalizeDLSSFGFactor(int32_t dlssFGFactor) {
+    return (dlssFGFactor >= 2 && dlssFGFactor <= kMaxDLSSFGMultiplier) ? dlssFGFactor : 0;
 }
 
 // Frame Generation render preset letters map to 1-based driver selection values
@@ -43,22 +46,9 @@ inline uint32_t DLSSFGMultiplierToGeneratedFrames(int32_t dlssFGFactor) {
     return normalized > 0 ? static_cast<uint32_t>(normalized - 1) : 0u;
 }
 
-// ---------------------------------------------------------------------------
-// Observed factor (what the game requested and the runtime evaluates)
-// ---------------------------------------------------------------------------
-
-// The largest output multiplier DLSS-G generates (five generated frames per application frame). Everything that
-// reports, paces or captures the live factor is bounded by this one value.
-inline constexpr int kMaxDLSSFGMultiplier = 6;
-
-// 0 means "no usable factor", never "2x".
-inline constexpr int NormalizeObservedDLSSFGMultiplier(int multiplier) {
-    return (multiplier >= 2 && multiplier <= kMaxDLSSFGMultiplier) ? multiplier : 0;
-}
-
 inline constexpr int StreamlineGeneratedFramesToDLSSFGMultiplier(uint32_t generatedFrames) {
     return generatedFrames < static_cast<uint32_t>(kMaxDLSSFGMultiplier)
-               ? NormalizeObservedDLSSFGMultiplier(static_cast<int>(generatedFrames) + 1)
+               ? NormalizeDLSSFGFactor(static_cast<int32_t>(generatedFrames) + 1)
                : 0;
 }
 

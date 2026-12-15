@@ -30,6 +30,12 @@ void LogObservedRayReconstructionCapability(const char* name, NVSDK_NGX_Result r
     }
 }
 
+template <typename T>
+void NoteFrameGenerationLimit(const char* name, const T* value) {
+    if (strcmp(name, NVSDK_NGX_DLSSG_Parameter_MultiFrameCountMax) == 0 && *value > 0)
+        ce::dlssg_capability::g_generatedFrameLimit.Note(static_cast<uint32_t>(*value));
+}
+
 }  // namespace
 
 void STDMETHODCALLTYPE Hooked_SetI(NVSDK_NGX_Parameter* pThis, const char* InName, int InValue) {
@@ -403,6 +409,7 @@ NVSDK_NGX_Result STDMETHODCALLTYPE Hooked_GetI(NVSDK_NGX_Parameter* pThis, const
     if (IsSafeString(InName))
         LogObservedRayReconstructionCapability(InName, res, OutValue, "GetI");
     if (res == NVSDK_NGX_Result_Success && OutValue && IsSafeString(InName)) {
+        NoteFrameGenerationLimit(InName, OutValue);
         int desiredFGValue = 0;
         if (ResolveConfiguredFGParameter(InName, desiredFGValue))
             *OutValue = desiredFGValue;
@@ -429,6 +436,7 @@ NVSDK_NGX_Result STDMETHODCALLTYPE Hooked_GetUI(NVSDK_NGX_Parameter* pThis, cons
     if (IsSafeString(InName))
         LogObservedRayReconstructionCapability(InName, res, OutValue, "GetUI");
     if (res == NVSDK_NGX_Result_Success && OutValue && IsSafeString(InName)) {
+        NoteFrameGenerationLimit(InName, OutValue);
         int desiredFGValue = 0;
         if (ResolveConfiguredFGParameter(InName, desiredFGValue))
             *OutValue = static_cast<unsigned int>(desiredFGValue);

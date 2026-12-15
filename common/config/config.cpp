@@ -298,16 +298,9 @@ uint8_t ParseNgxLogLevel(const std::string& val) {
     return kNgxLogLevelDefault;
 }
 
+// `dlss_fg_factor`: the same spellings and range as the driver-settings multipliers.
 int ParseDlssFGFactor(const std::string& val) {
-    if (val.empty() || _stricmp(val.c_str(), "default") == 0)
-        return 0;
-    if (_stricmp(val.c_str(), "2") == 0 || _stricmp(val.c_str(), "2x") == 0)
-        return 2;
-    if (_stricmp(val.c_str(), "3") == 0 || _stricmp(val.c_str(), "3x") == 0)
-        return 3;
-    if (_stricmp(val.c_str(), "4") == 0 || _stricmp(val.c_str(), "4x") == 0)
-        return 4;
-    return 0;
+    return ParseDlssFGCount(val);
 }
 
 // `dlss_fg_mode`: the forced-mode key NVIDIA Profile Inspector labels

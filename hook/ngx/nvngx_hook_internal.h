@@ -26,6 +26,7 @@ struct NVSDK_NGX_DLSS_Create_Params;
 
 #include "hook/runtime/hook_common.h"
 
+#include "dlssg_capability.h"
 #include "ngx_feature_lifecycle.h"
 
 #include "nvngx_parameter_abi.h"
@@ -111,6 +112,7 @@ typedef NVSDK_NGX_Result(STDMETHODCALLTYPE* PFN_NVSDK_NGX_GetFeatureRequirements
 // DLSS Multi-Frame Generation (MFG) parameter
 #define NVSDK_NGX_Parameter_FrameGenerationMultiplier "FrameGenerationMultiplier"  // 2=2x, 3=3x, 4=4x
 #define NVSDK_NGX_DLSSG_Parameter_MultiFrameCount "DLSSG.MultiFrameCount"  // official generated-frame key: 1=2x ... 5=6x
+#define NVSDK_NGX_DLSSG_Parameter_MultiFrameCountMax "DLSSG.MultiFrameCountMax"  // most generated frames supported
 #define NVSDK_NGX_DLSSG_Parameter_MultiFrameCount_Unscoped "MultiFrameCount"  // compatibility alias used by older integrations
 
 // --- Typed VTable Hooks ---
@@ -379,7 +381,9 @@ inline bool IsSafeString(const char* s) {
 inline int GetConfiguredFGMultiplier(const GraphicsConfig& cfg) {
     // `dlss_fg_mode=dynamic` asks the runtime to vary the cadence, so CE's own
     // fixed-factor forcing has to stand down - see ResolveEffectiveDLSSFGFactor.
-    return ResolveEffectiveDLSSFGFactor(cfg.parsed.dlssFGFactor, cfg.parsed.fgMode);
+    // A factor above what the GPU and runtime support becomes the highest they do.
+    return ce::dlssg_capability::g_generatedFrameLimit.ClampMultiplier(
+        ResolveEffectiveDLSSFGFactor(cfg.parsed.dlssFGFactor, cfg.parsed.fgMode));
 }
 
 // Logs a parameter line only when its text differs from the last line logged for the same parameter

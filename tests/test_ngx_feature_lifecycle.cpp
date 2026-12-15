@@ -2,6 +2,7 @@
 
 #include <filesystem>
 
+#include "hook/ngx/dlssg_capability.h"
 #include "hook/ngx/ngx_feature_lifecycle.h"
 #include "source_fragment_reader.h"
 
@@ -47,6 +48,7 @@ TEST(NgxFeatureLifecycleTest, ResolvesDLSSFrameGenerationMultiplierFromParameter
     EXPECT_EQ(ResolveNVNGXFrameGenerationMultiplier(0, 6), 6);
     EXPECT_EQ(ResolveNVNGXFrameGenerationMultiplier(0, 7), 2);
     EXPECT_EQ(ResolveNVNGXFrameGenerationMultiplier(4, 5), 4);
+    EXPECT_EQ(ResolveNVNGXFrameGenerationMultiplier(6, 1), 6);
 }
 
 TEST(NgxFeatureLifecycleTest, ModernGeneratedFrameCountOverridesLegacyMultiplier) {
@@ -74,6 +76,7 @@ TEST(NgxFeatureLifecycleTest, EvaluateUsesLiveFactorUnlessAConfiguredOverrideWin
     EXPECT_EQ(ResolveNVNGXEvaluatedFrameGenerationMultiplier(0, 0, 0), 0);
     EXPECT_EQ(ResolveNVNGXEvaluatedFrameGenerationMultiplier(2, 3, 4), 2);
     EXPECT_EQ(ResolveNVNGXEvaluatedFrameGenerationMultiplier(4, 1, 2), 4);
+    EXPECT_EQ(ResolveNVNGXEvaluatedFrameGenerationMultiplier(6, 1, 2), 6);
 }
 
 TEST(NgxFeatureLifecycleTest, ResolvesOfficialAndCompatibilityFrameGenerationParameterNames) {
@@ -87,7 +90,26 @@ TEST(NgxFeatureLifecycleTest, ResolvesOfficialAndCompatibilityFrameGenerationPar
     EXPECT_TRUE(ResolveNVNGXFrameGenerationParameter("FrameGenerationMultiplier", 2, value));
     EXPECT_EQ(value, 2);
     EXPECT_FALSE(ResolveNVNGXFrameGenerationParameter("DLSSG.MultiFrameIndex", 3, value));
-    EXPECT_FALSE(ResolveNVNGXFrameGenerationParameter("DLSSG.MultiFrameCount", 5, value));
+    EXPECT_TRUE(ResolveNVNGXFrameGenerationParameter("DLSSG.MultiFrameCount", 6, value));
+    EXPECT_EQ(value, 5);
+    EXPECT_FALSE(ResolveNVNGXFrameGenerationParameter("DLSSG.MultiFrameCountMax", 6, value));
+    EXPECT_FALSE(ResolveNVNGXFrameGenerationParameter("DLSSG.MultiFrameCount", 7, value));
+}
+
+TEST(NgxFeatureLifecycleTest, AForcedFactorStopsAtWhatTheRuntimeSupports) {
+    ce::dlssg_capability::GeneratedFrameLimit limit;
+    EXPECT_EQ(limit.ClampMultiplier(6), 6) << "an unknown limit changes nothing";
+    limit.Note(3);
+    EXPECT_EQ(limit.ClampMultiplier(6), 4);
+    EXPECT_EQ(limit.ClampMultiplier(4), 4);
+    EXPECT_EQ(limit.ClampMultiplier(2), 2);
+    EXPECT_EQ(limit.ClampMultiplier(0), 0) << "no factor configured";
+    limit.Note(0);
+    EXPECT_EQ(limit.ClampMultiplier(6), 4) << "0 says nothing";
+    limit.Note(1);
+    EXPECT_EQ(limit.ClampMultiplier(3), 2);
+    limit.Note(5);
+    EXPECT_EQ(limit.ClampMultiplier(6), 6);
 }
 
 TEST(NgxFeatureLifecycleTest, NvngxHookUsesTheOfficialNamespacedMultiFrameCountKey) {

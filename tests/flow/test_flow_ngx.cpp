@@ -249,6 +249,31 @@ TEST(FlowNGX, FiveAndSixTimesFactorsArePublishedThroughTheMenuSwitch) {
     ExpectNoDebugLayerErrors();
 }
 
+// dlss_fg_factor=6x on hardware or a runtime that generates fewer frames: the evaluation gets, and the overlay shows,
+// the highest factor there is.
+TEST(FlowNGX, AForcedFactorStopsAtTheRuntimesLimit) {
+    FlowGame game(CurrentTestName());
+    GameOptions options;
+    options.dlssFGFactor = 6;
+    ASSERT_TRUE(game.CreateDeviceAndSwapchain(options)) << game.Error();
+    ASSERT_TRUE(game.RenderFrame()) << game.Error();
+    NGXRuntime runtime(game);
+    ASSERT_TRUE(runtime.Ready());
+    void* fg = runtime.Create(11);
+    ASSERT_NE(fg, nullptr);
+    for (const int max : {5, 4, 3, 1, 5}) {
+        runtime.SetMaxGeneratedFrames(max);
+        runtime.SetGeneratedFrames(1);
+        ASSERT_TRUE(runtime.Evaluate(fg));
+        EXPECT_EQ(runtime.Counters().evaluatedGeneratedFrames, max);
+        EXPECT_EQ(game.PublishedNGX().fgMultiplier, max + 1);
+    }
+    ASSERT_TRUE(runtime.Release(fg));
+    ASSERT_TRUE(runtime.Close());
+    ExpectEveryPresentCoveredOnce(game);
+    ExpectNoDebugLayerErrors();
+}
+
 // W3 with dlss_fg_mode=dynamic (session 20261106_195839): the game asked for one generated frame at every poll on its
 // own thread while the runtime evaluated three on the presenter thread, and the status flipped between 2x and 4x 3680
 // times in three minutes with every game frame still 4 outputs.

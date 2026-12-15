@@ -12,7 +12,8 @@ TEST(RemixFrameGenerationPolicyTest, RecognizesOnlyTheUpstreamRemixScheduleOptio
 
     EXPECT_TRUE(ce::remix_fg::ShouldOverrideConfigVariable("rtx.dlfg.maxInterpolatedFrames", 2));
     EXPECT_FALSE(ce::remix_fg::ShouldOverrideConfigVariable("rtx.dlfg.maxInterpolatedFrames", 0));
-    EXPECT_FALSE(ce::remix_fg::ShouldOverrideConfigVariable("rtx.dlfg.maxInterpolatedFrames", 4));
+    EXPECT_TRUE(ce::remix_fg::ShouldOverrideConfigVariable("rtx.dlfg.maxInterpolatedFrames", 5));
+    EXPECT_FALSE(ce::remix_fg::ShouldOverrideConfigVariable("rtx.dlfg.maxInterpolatedFrames", 6));
 }
 
 TEST(RemixFrameGenerationPolicyTest, ReassertsWhenNgxAndTheUpstreamSchedulerCanDiffer) {
@@ -34,7 +35,9 @@ TEST(RemixFrameGenerationPolicyTest, FormatsThePublicConfigValueWithoutAllocatio
     EXPECT_STREQ(ce::remix_fg::GeneratedFrameCountString(2), "2");
     EXPECT_STREQ(ce::remix_fg::GeneratedFrameCountString(3), "3");
     EXPECT_EQ(ce::remix_fg::GeneratedFrameCountString(0), nullptr);
-    EXPECT_EQ(ce::remix_fg::GeneratedFrameCountString(4), nullptr);
+    EXPECT_STREQ(ce::remix_fg::GeneratedFrameCountString(4), "4");
+    EXPECT_STREQ(ce::remix_fg::GeneratedFrameCountString(5), "5");
+    EXPECT_EQ(ce::remix_fg::GeneratedFrameCountString(6), nullptr);
 }
 
 TEST(RemixFrameGenerationPolicyTest, NegotiatesExactKnownPublicApiVersionsWithTailCapacity) {

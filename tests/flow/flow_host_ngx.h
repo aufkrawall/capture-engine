@@ -20,6 +20,8 @@ public:
         return parameters_ != nullptr;
     }
     void SetGeneratedFrames(int frames);
+    // The most generated frames per game frame the GPU and runtime support, as NGX's capability parameters say it.
+    void SetMaxGeneratedFrames(int frames);
     void Fail(ngx::Failure failure);
     void* Create(int feature);
     bool Evaluate(void* handle);
@@ -28,6 +30,8 @@ public:
     ngx::Counters Counters() const;
 
 private:
+    void SetInteger(const char* name, int value);
+
     ngx::Parameters* parameters_ = nullptr;
     ngx::DestroyParameters destroy_ = nullptr;
     ngx::CreateFeature create_ = nullptr;

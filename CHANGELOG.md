@@ -4,6 +4,10 @@
 
 Changes since [v0.1.7167](https://github.com/aufkrawall/capture-engine/releases/tag/v0.1.7167).
 
+### Improved
+
+- **The forced frame-generation multiplier (`dlss_fg_factor`, "Multiplier" in the Web UI) now also accepts 5x and 6x:** it stopped at 4x before. A value above what the graphics card and the game's DLSS version support now becomes the highest one they do, also in games that use DLSS frame generation without Streamline.
+
 ### Fixed
 
 - **In-game overlay showed DLSS Multi Frame Generation 5x as 4x and 6x as 2x (seen in The Witcher 3):** Capture Engine only accepted up to three generated frames per rendered frame and kept an older factor or the 2x default for anything above. 5x and 6x are now shown correctly, and the base frame rate, the FPS limiter and capture sync calculate with the real factor instead of at most 4x.

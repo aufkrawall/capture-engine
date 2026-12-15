@@ -1,6 +1,8 @@
 #include "nvngx_hook_internal.h"
 #include "remix_hook.h"
 
+#include <algorithm>
+
 namespace {
 
 int ReadIntegerParameter(NVSDK_NGX_Parameter* params, const ParameterVTableOriginals& originals,
@@ -20,8 +22,22 @@ int ResolveAndApplyFGFactorForEvaluation(NVSDK_NGX_Parameter* params) {
     if (!params)
         return 0;
 
-    const int configuredMultiplier = GetConfiguredFGMultiplier(GetActiveGraphicsConfigCached());
     const ParameterVTableOriginals originals = GetParameterOriginals(params);
+    const GraphicsConfig& config = GetActiveGraphicsConfigCached();
+    const int requestedMultiplier = ResolveEffectiveDLSSFGFactor(config.parsed.dlssFGFactor, config.parsed.fgMode);
+    if (requestedMultiplier > 0) {
+        // A late injection misses the game's own query of the limit.
+        const int limit = ReadIntegerParameter(params, originals, NVSDK_NGX_DLSSG_Parameter_MultiFrameCountMax);
+        ce::dlssg_capability::g_generatedFrameLimit.Note(static_cast<uint32_t>(std::max(limit, 0)));
+    }
+    const int configuredMultiplier = GetConfiguredFGMultiplier(config);
+    if (configuredMultiplier != requestedMultiplier) {
+        static std::atomic<int> lastLimitedMultiplier{0};
+        if (lastLimitedMultiplier.exchange(configuredMultiplier, std::memory_order_acq_rel) != configuredMultiplier) {
+            HookLogImportant("NVNGX FG: configured %dx is above what this GPU and runtime support - forcing %dx",
+                             requestedMultiplier, configuredMultiplier);
+        }
+    }
     int observedGeneratedFrames =
         ReadIntegerParameter(params, originals, NVSDK_NGX_DLSSG_Parameter_MultiFrameCount);
     const int scopedGeneratedFrames = observedGeneratedFrames;

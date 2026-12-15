@@ -115,7 +115,7 @@ This page records how the current tree publishes visible FG status to the overla
 - That helper uses `ResolveOverlayFGMetricType()` to map `(effectiveFGActive, runtimeMode)` into the published FG type.
 - If frame generation is active but the resolved published type is `0`, the helper logs an invariant violation.
 - When FG is active, the helper currently publishes a multiplier of at least `2`.
-- A configured `dlss_fg_factor=2x|3x|4x` is the factor CE forwards to Streamline/NGX and is now also the factor the
+- A configured `dlss_fg_factor` (2x..6x) is the factor CE forwards to Streamline/NGX and is now also the factor the
   Streamline viewport aggregator publishes as soon as the runtime signals that viewport active. A known
   `numFramesToGenerateMax` still clamps it. Gothic Remake session `20260831_223114` otherwise displayed the runtime's
   transient default `DLSS FG 2x` until the main-menu NGX feature creation finally exposed the configured 4x factor.

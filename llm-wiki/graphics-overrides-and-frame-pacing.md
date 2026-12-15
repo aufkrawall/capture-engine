@@ -75,14 +75,14 @@ Primary sources:
   presets, but it is not delivered like them - see "DLSS Frame Generation render preset" below. The resolved value
   travels in `SharedGraphicsConfig::dlssFGPreset` (the slot previously retained as padding, so the layout and ABI
   signature are unchanged and a pre-feature host publishes a zero that reads as "no override").
-- `dlss_fg_factor=default|2x|3x|4x` must write both NGX contracts. Older runtimes consume
-  `FrameGenerationMultiplier=2/3/4`; current NVIDIA headers and runtimes consume the namespaced
-  `DLSSG.MultiFrameCount=1/2/3` (generated frames between real frames). Bare `MultiFrameCount` is only a compatibility
+- `dlss_fg_factor=default|2x..6x` must write both NGX contracts. Older runtimes consume
+  `FrameGenerationMultiplier=2..6`; current NVIDIA headers and runtimes consume the namespaced
+  `DLSSG.MultiFrameCount=1..5` (generated frames between real frames). Bare `MultiFrameCount` is only a compatibility
   alias, not the modern contract. Parameter SetI/SetUI interception, readback interception, and initial injection cover
   all three names. Those writes control each NGX evaluation and its indicator, but cannot make a host schedule another
   generated-frame evaluation: session `20260827_155554` showed the indicator at configured 3x while changing Remix's
   menu from 2x to 3x still raised real output FPS. RTX Remix owns that earlier decision in
-  `rtx.dlfg.maxInterpolatedFrames` (1/2/3 generated frames). Its bridge resolves the public
+  `rtx.dlfg.maxInterpolatedFrames` (1..5 generated frames; CE caps it at the reported limit). Its bridge resolves the public
   `remixapi_InitializeLibrary` interface and uses `SetConfigVariable`. CE wraps that setter on future initializations.
   A Vulkan layer can arrive after Remix cached the interface, however, because public API initialization precedes
   Vulkan negotiation. For that late-attachment case CE negotiates a private function table through the same official

@@ -35,11 +35,19 @@ NGXRuntime::~NGXRuntime() {
         std::fprintf(stderr, "NGX flow cleanup failed: live runtime resources remain\n");
 }
 
-void NGXRuntime::SetGeneratedFrames(int frames) {
+void NGXRuntime::SetInteger(const char* name, int value) {
     if (parameters_) {
         const auto set = reinterpret_cast<ngx::SetInteger>(parameters_->vtable[3]);
-        set(parameters_, "DLSSG.MultiFrameCount", frames);
+        set(parameters_, name, value);
     }
+}
+
+void NGXRuntime::SetGeneratedFrames(int frames) {
+    SetInteger("DLSSG.MultiFrameCount", frames);
+}
+
+void NGXRuntime::SetMaxGeneratedFrames(int frames) {
+    SetInteger("DLSSG.MultiFrameCountMax", frames);
 }
 
 void NGXRuntime::Fail(ngx::Failure failure) {

@@ -5,6 +5,8 @@
 #include <cstdint>
 #include <string_view>
 
+#include "common/ipc/shared_defs_detail/dlss_frame_generation_policy.h"
+
 namespace ce::remix_fg {
 
 inline constexpr char kScheduleOption[] = "rtx.dlfg.maxInterpolatedFrames";
@@ -39,13 +41,13 @@ inline bool IsNgxGeneratedFrameParameter(std::string_view name) noexcept {
 }
 
 inline bool ShouldOverrideConfigVariable(std::string_view key, uint32_t configuredGeneratedFrames) noexcept {
-    return configuredGeneratedFrames >= 1 && configuredGeneratedFrames <= 3 && IsScheduleOption(key);
+    return StreamlineGeneratedFramesToDLSSFGMultiplier(configuredGeneratedFrames) > 0 && IsScheduleOption(key);
 }
 
 inline bool ShouldReassertFromNgx(std::string_view parameterName, uint32_t observedGeneratedFrames,
                                  uint32_t configuredGeneratedFrames, uint32_t lastAppliedGeneratedFrames,
                                  uint32_t previousObservedGeneratedFrames) noexcept {
-    return configuredGeneratedFrames >= 1 && configuredGeneratedFrames <= 3 &&
+    return StreamlineGeneratedFramesToDLSSFGMultiplier(configuredGeneratedFrames) > 0 &&
            IsNgxGeneratedFrameParameter(parameterName) &&
            (lastAppliedGeneratedFrames != configuredGeneratedFrames ||
             (observedGeneratedFrames != configuredGeneratedFrames &&
@@ -60,6 +62,10 @@ inline const char* GeneratedFrameCountString(uint32_t generatedFrames) noexcept 
         return "2";
     case 3:
         return "3";
+    case 4:
+        return "4";
+    case 5:
+        return "5";
     default:
         return nullptr;
     }

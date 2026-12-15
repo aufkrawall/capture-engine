@@ -1001,10 +1001,11 @@ dlss_rr_preset_ultra_quality=default
 dlss_rr_preset=default
 ; Sharpening accepts default, off, or a value from 0 to 1.
 dlss_sharpening=default
-; Frame-generation multiplier: default, 2x, 3x, or 4x. This travels the NGX /
-; Streamline parameter channel: CaptureEngine rewrites the multiplier the game
-; asks for on each evaluation. For the driver-level equivalent - the one NVIDIA
-; Profile Inspector writes, which also reaches 5x and 6x - use
+; Frame-generation multiplier: default, or 2x to 6x. A value above what the
+; graphics card and the game's DLSS version support becomes the highest one they
+; do. This travels the NGX / Streamline parameter channel: CaptureEngine
+; rewrites the multiplier the game asks for on each evaluation. For the
+; driver-level equivalent - the one NVIDIA Profile Inspector writes - use
 ; dlss_fg_fixed_count below.
 dlss_fg_factor=default
 ; DLSS Frame Generation driver settings. These are the four keys NVIDIA Profile

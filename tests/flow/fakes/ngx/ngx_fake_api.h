@@ -24,6 +24,7 @@ struct Counters {
     uint32_t releases = 0;
     uint32_t liveFeatures = 0;
     uint32_t liveParameters = 0;
+    int evaluatedGeneratedFrames = 0;  // DLSSG.MultiFrameCount of the last evaluation
 };
 
 using GetParameters = Result(STDMETHODCALLTYPE*)(Parameters**);

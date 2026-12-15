@@ -270,6 +270,8 @@ bool FlowGame::CreateDeviceAndSwapchain(const GameOptions& options) {
     hostMemory_->BeginWriteOverlayConfig();
     hostMemory_->overlayConfig.scalePercent = options.overlayScalePercent;
     hostMemory_->EndWriteOverlayConfig();
+    hostMemory_->graphicsConfig.dlssFGFactor = options.dlssFGFactor;
+    hostMemory_->configVersion.fetch_add(1, std::memory_order_acq_rel);
     fsrWrappedGameQueue_ = options.fsrWrappedGameQueue;
     fsrToolRuntimeCopy_ = options.fsrToolRuntimeCopy;
     fsrToolFFXInputs_ = options.fsrToolFFXInputs;

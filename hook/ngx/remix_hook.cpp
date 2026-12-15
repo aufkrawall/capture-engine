@@ -3,6 +3,7 @@
 #include "hook/runtime/hook_common.h"
 #include "hook/hooking/module_export_resolver.h"
 #include "hook/hooking/module_pin.h"
+#include "dlssg_capability.h"
 #include "remix_frame_generation_policy.h"
 #include "hook/hooking/iat_hook.h"
 
@@ -138,8 +139,8 @@ bool CaptureSetterThroughPublicInterface(HMODULE provider, RemixInitializeLibrar
 
 uint32_t ConfiguredGeneratedFrames() {
     const GraphicsConfig& config = GetActiveGraphicsConfigCached();
-    return DLSSFGMultiplierToGeneratedFrames(
-        ResolveEffectiveDLSSFGFactor(config.parsed.dlssFGFactor, config.parsed.fgMode));
+    return DLSSFGMultiplierToGeneratedFrames(ce::dlssg_capability::g_generatedFrameLimit.ClampMultiplier(
+        ResolveEffectiveDLSSFGFactor(config.parsed.dlssFGFactor, config.parsed.fgMode)));
 }
 
 bool IsRemixApiModule(const char* moduleBaseName, HMODULE module) {

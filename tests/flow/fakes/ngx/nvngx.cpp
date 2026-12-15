@@ -129,9 +129,14 @@ extern "C" __declspec(dllexport) Result __cdecl NVSDK_NGX_D3D12_CreateFeature(vo
 }
 
 extern "C" __declspec(dllexport) Result __cdecl NVSDK_NGX_D3D12_EvaluateFeature(void*, const void* handle,
-                                                                                const Parameters*, void*) {
+                                                                                const Parameters* parameters, void*) {
     std::lock_guard<std::mutex> lock(g_mutex);
     ++g_counters.evaluations;
+    if (parameters) {
+        const auto& integers = static_cast<const ParameterObject*>(parameters)->integers;
+        const auto found = integers.find("DLSSG.MultiFrameCount");
+        g_counters.evaluatedGeneratedFrames = found != integers.end() ? found->second : 0;
+    }
     return g_failure != Failure::kEvaluate && FindFeature(handle) ? kSuccess : kFailure;
 }
 

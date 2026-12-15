@@ -194,7 +194,7 @@ void FGCompatibility::PublishDLSSFGSharedState() {
 }
 
 void FGCompatibility::UpdateDLSSFGMultiplier(int multiplier, bool runtimeObservation) {
-    const uint32_t normalized = static_cast<uint32_t>(NormalizeObservedDLSSFGMultiplier(multiplier));
+    const uint32_t normalized = static_cast<uint32_t>(NormalizeDLSSFGFactor(multiplier));
     // A request the game changed may be what the runtime does next, and the runtime's next evaluation says so either
     // way. A repeated one is the game's poll restating its option, which says nothing about the runtime: W3 asked for
     // 2x on the game thread at every poll while its evaluations ran 4x on the presenter thread (session

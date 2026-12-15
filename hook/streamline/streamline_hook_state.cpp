@@ -1,4 +1,5 @@
 #include "streamline_hook_internal.h"
+#include "hook/ngx/dlssg_capability.h"
 #include "hook/runtime/hook_clock.h"
 
 namespace {
@@ -202,6 +203,7 @@ void CacheCapabilityMax(uint32_t viewportKey,  uint32_t capabilityMax) {
     if (capabilityMax == 0) {
         return;
     }
+    ce::dlssg_capability::g_generatedFrameLimit.Note(capabilityMax);
 
     bool changed = false;
     {

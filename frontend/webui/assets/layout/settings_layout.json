@@ -2360,14 +2360,16 @@
                 {
                   "key": "DLSS.dlss_fg_factor",
                   "tier": "basic",
-                  "widget": "segmented",
+                  "widget": "select",
                   "label": "Multiplier",
-                  "help": "Overrides the frame-generation multiplier the game requests (2x to 4x). Ignored when Forced mode is set to Dynamic cadence.",
+                  "help": "Overrides the frame-generation multiplier the game requests (2x to 6x), up to what your graphics card and the game support. Ignored when Forced mode is set to Dynamic cadence.",
                   "value_labels": {
                     "default": "Leave as it is",
                     "2x": "2x",
                     "3x": "3x",
-                    "4x": "4x"
+                    "4x": "4x",
+                    "5x": "5x",
+                    "6x": "6x"
                   }
                 },
                 {

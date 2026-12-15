@@ -47,9 +47,9 @@ constexpr bool IsFrameGenerationFeature(int feature) noexcept {
 // valid parameter value (2..6); without a config, the observed value wins.
 // paramMultiplier must be 0 when the parameter is absent or unreadable.
 inline int ResolveNVNGXFrameGenerationMultiplier(int configuredMultiplier, int paramMultiplier) noexcept {
-    if (configuredMultiplier >= 2 && configuredMultiplier <= 4)
+    if (NormalizeDLSSFGFactor(configuredMultiplier) > 0)
         return configuredMultiplier;
-    if (const int observed = NormalizeObservedDLSSFGMultiplier(paramMultiplier); observed > 0)
+    if (const int observed = NormalizeDLSSFGFactor(paramMultiplier); observed > 0)
         return observed;
     return 2;  // Standard FG default is 2x
 }
@@ -64,7 +64,7 @@ inline int ResolveNVNGXObservedFrameGenerationMultiplier(int modernGeneratedFram
         if (observed > 0)
             return observed;
     }
-    return NormalizeObservedDLSSFGMultiplier(legacyMultiplier);
+    return NormalizeDLSSFGFactor(legacyMultiplier);
 }
 
 // EvaluateFeature is the final NGX consumption boundary. A configured CE
@@ -72,7 +72,7 @@ inline int ResolveNVNGXObservedFrameGenerationMultiplier(int modernGeneratedFram
 // instead of retaining CreateFeature's conservative 2x fallback.
 inline int ResolveNVNGXEvaluatedFrameGenerationMultiplier(int configuredMultiplier, int modernGeneratedFrames,
                                                           int legacyMultiplier) noexcept {
-    if (configuredMultiplier >= 2 && configuredMultiplier <= 4)
+    if (NormalizeDLSSFGFactor(configuredMultiplier) > 0)
         return configuredMultiplier;
     return ResolveNVNGXObservedFrameGenerationMultiplier(modernGeneratedFrames, legacyMultiplier);
 }
@@ -81,7 +81,7 @@ inline int ResolveNVNGXEvaluatedFrameGenerationMultiplier(int configuredMultipli
 // key. Keep accepting the unscoped spelling written by older integrations and
 // CE builds, but never mistake it for the current SDK contract.
 inline bool ResolveNVNGXFrameGenerationParameter(std::string_view name, int multiplier, int& value) noexcept {
-    if (multiplier < 2 || multiplier > 4) {
+    if (NormalizeDLSSFGFactor(multiplier) == 0) {
         return false;
     }
     if (name == "FrameGenerationMultiplier") {

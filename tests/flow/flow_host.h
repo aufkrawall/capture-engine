@@ -160,6 +160,7 @@ struct GameOptions {
     // larger in a larger frame (FlowFSRMenuPixels: the graph then moves ~2.7 px per output, not ~1).
     float overlayDpiScale = kOverlayDpiScale;
     int overlayScalePercent = kOverlayScalePercent;
+    int dlssFGFactor = 0;  // the configured dlss_fg_factor (0 = default)
     // The post-process pass shades the whole target, as in the product, instead of kPostProcessShadedExtent: for
     // scenarios that read pixels of the game's image after CE's pass. --verify runs every scenario so
     // (kCEFlowFullPostProcessVariable).

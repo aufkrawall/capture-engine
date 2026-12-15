@@ -57,7 +57,7 @@ struct SharedGraphicsConfig {
     uint32_t dlssRRPreset;  // Global RR preset
 
     float dlssSharpening;  // -2.0 = default, -1.0 = off, else value
-    int32_t dlssFGFactor;  // 0 = default, 2/3/4 = Frame Generation multiplier override
+    int32_t dlssFGFactor;  // 0 = default, 2..6 = Frame Generation multiplier override
 
     // Frame Generation render preset - 0=Default, 1-26 = A-Z. Occupies the slot
     // previously retained as padding after Smooth Motion became automatic, so the
