@@ -1,5 +1,27 @@
 # llm-wiki Log
 
+### 2026-12-15 - Injected overlay invisible at startup with all FG off under a ReShade `dxgi.dll` proxy (`dx12_fg_switch_test`)
+
+- Session `20261215_130720` (build 0.1.7729, `dx12_fg_switch_test.exe`, ReShade 6.8.0.2158 as `installed/testapp/dxgi.dll`,
+  all FG off): the game's first native swapchain and the native swapchain recreated when DLSS FG turned off both reached
+  CE with ReShade as the immediate `CreateSwapChainForHwnd` caller (`Overlay chain ownership sc=... helper=1 tagged=0
+  startup=0 action=bypass-helper`), because ReShade hooks the system factory's vtable slot above CE's interception. CE
+  skipped every Present on them, so the overlay stayed invisible until DLSS FG or FSR FG recreated the swapchain; the
+  FSR -> off path only remained visible through the FSR-suspend route, while the DLSS -> off native recreation lost it.
+- Root cause: creation-identity classification trusted the immediate caller (`ShouldTreatCreateSwapchainCallerAsThirdPartyOverlay`)
+  and only the below-chain path recovered the stack originator. Fix (`dx12_hook_swapchain_create_below_chain.cpp`,
+  `dx12_hook_swapchain_create.cpp`, `dx12_factory_slot_policy.h`): a shared stack originator is computed with
+  system-directory modules (`kernel32`/CRT/`user32` scaffolding) excluded; an overlay caller with a non-overlay originator
+  is promoted to that originator (the overlay is a proxy for the application/runtime create), while no originator leaves
+  the swapchain as an overlay helper. Applies to the inline, deep-hook, global `CreateSwapChain` and global
+  `CreateSwapChainForHwnd` paths before descriptor overrides, queue capture and runtime classification.
+- Verified with new flow coverage: `FlowPresentChainOverlays.ReShadeFactoryHookAboveCeKeepsTheGamesOwnCreateAdmitted`
+  (fails without the promotion: `coverage.draws` 0 vs 2) and
+  `FlowSwitch.NativeStartedAndReturnedUnderReShadesFactoryHookKeepsEveryPresent` (native start, DLSS FG, FSR FG, native
+  returns; `ExpectEveryPresentCoveredOnce` clean). Existing ReShade/launcher switch and present-chain flow scenarios
+  passed; unit coverage: `Dx12FactorySlotPolicyTest.SystemDirectoryModulesAreScaffoldingNotCreateOriginators`.
+  Hardware retest by user pending.
+
 ### 2026-12-15 - DLSS FG could not be enabled with a stale/missing DLL override path (`dx12_fg_switch_test`)
 
 - Session `20261215_122928`: `dx12_fg_switch_test.exe` launched via Steam (Steam overlay + ReShade `dxgi.dll`) with

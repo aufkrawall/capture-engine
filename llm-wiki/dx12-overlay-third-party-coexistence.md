@@ -1,6 +1,6 @@
 # DX12 Overlay Third-Party Coexistence
 
-Last cross-checked: 2026-12-03 (clean pre-third-party copies held for CE's overlay on Vulkan, D3D9, D3D8 and OpenGL too, code only; 2026-12-02: on D3D12 incl. screenshots and every FG route, D3D11/D3D10; 2026-12-01: third-party overlay inclusion restated as an opt-out: ABI 79 `capture_include_third_party_overlays`/`screenshot_include_third_party_overlays` capture before the first foreign overlay draw **only while set to `false`** - with the default `true` that pre-overlay snapshot never happens - and all eight injected backends reach that through one shared policy plus one shared caller classifier; 2026-10-24: Streamline runtime swapchain identity under the deep view; SetColorSpace1 body-hook retry; 2026-10-19: x64 ResizeBuffers body-hook prolog and system-dxgi guard; 2026-10-12: native x64 Present entry reservation before late overlay loads; the isolated restore/re-patch regression passes. Initial HOTS/DXUP/RTSS retest reports the stutter/flicker resolved; its latency feed was already unavailable. Other runtime evidence retains its stated dates.)
+Last cross-checked: 2026-12-15 (game-folder DXGI proxies such as ReShade's `dxgi.dll` hooking the system factory's CreateSwapChainForHwnd above CE: creation identity recovers the stack originator so the game's own swapchain is not taken for an overlay helper; flow tests cover native start and DLSS/FSR returns; 2026-12-03: clean pre-third-party copies held for CE's overlay on Vulkan, D3D9, D3D8 and OpenGL too, code only; 2026-12-02: on D3D12 incl. screenshots and every FG route, D3D11/D3D10; 2026-12-01: third-party overlay inclusion restated as an opt-out: ABI 79 `capture_include_third_party_overlays`/`screenshot_include_third_party_overlays` capture before the first foreign overlay draw **only while set to `false`** - with the default `true` that pre-overlay snapshot never happens - and all eight injected backends reach that through one shared policy plus one shared caller classifier; 2026-10-24: Streamline runtime swapchain identity under the deep view; SetColorSpace1 body-hook retry; 2026-10-19: x64 ResizeBuffers body-hook prolog and system-dxgi guard; 2026-10-12: native x64 Present entry reservation before late overlay loads; the isolated restore/re-patch regression passes. Initial HOTS/DXUP/RTSS retest reports the stutter/flicker resolved; its latency feed was already unavailable. Other runtime evidence retains its stated dates.)
 
 Primary sources:
 - `hook/overlay/overlay_compat.h`
@@ -25,6 +25,9 @@ Primary sources:
 - `hook/present/dxgi_shared_original.cpp`
 - `hook/present/dxgi_shared_steam.cpp`
 - `hook/present/dxgi_shared_detail/types_and_state.h`
+- `hook/d3d12/dx12_hook_swapchain_create.cpp`
+- `hook/d3d12/dx12_hook_swapchain_create_below_chain.cpp`
+- `hook/d3d12/dx12_factory_slot_policy.h`
 - `hook/d3d12/dx12_hook_process.cpp`
 - `hook/d3d12/dx12_hook_process_session_stage2_swapchain_queue.cpp`
 - `tests/test_dxgi_shared.cpp`
@@ -36,6 +39,27 @@ Primary sources:
 
 ## Scope
 This page records the current repo knowledge for making our overlay and capture hooks coexist with external injects and overlays. The detailed historical cases are DX12-heavy, while the generic ownership and lifecycle invariants also cover DXGI, D3D8/9/11/12, DDraw, OpenGL, and Vulkan.
+
+## Overlay factory proxies and creation identity (2026-12-15)
+
+Session `20261215_130720` (`dx12_fg_switch_test.exe`, ReShade 6.8 installed as `dxgi.dll`, started with all FG off):
+ReShade hooks the system factory's `CreateSwapChainForHwnd` slot above CE's interception, so the game's own swapchain
+create reached CE with ReShade as the immediate caller and was tagged as a third-party overlay helper swapchain
+(`Overlay chain ownership ... helper=1 tagged=0 startup=0 action=bypass-helper`). Every Present on it was bypassed,
+so the overlay stayed invisible until DLSS FG or FSR FG recreated the swapchain, and it was lost again when DLSS FG
+recreated the native swapchain on the way back. The below-chain create path already recovered the originator from the
+stack; the above-chain paths now do too: a third-party overlay caller is promoted to the stack originator when one
+exists outside CE, the overlay chain and Windows system scaffolding (`kernel32`, CRT, `user32`; system-directory
+modules), while a create with no such originator remains an overlay helper (for example an overlay's worker-thread
+helper swapchain). The originator is the real requester for descriptor overrides, queue capture, runtime
+classification and `MarkThirdPartyOverlaySwapchain`. Markers:
+`<path>: third-party overlay caller ... forwarded a create that originated in ... — treating the overlay as a proxy
+and the created swapchain as the originator's output` for a forwarded application/runtime create, and
+`DX12: below-chain swapchain create has no originator outside the overlay chain` for a helper. Regression coverage:
+`FlowPresentChainOverlays.ReShadeFactoryHookAboveCeKeepsTheGamesOwnCreateAdmitted`,
+`FlowSwitch.NativeStartedAndReturnedUnderReShadesFactoryHookKeepsEveryPresent` (native start, Streamline/DLSS FG,
+FSR FG and native returns, every Present covered) and
+`Dx12FactorySlotPolicyTest.SystemDirectoryModulesAreScaffoldingNotCreateOriginators`.
 
 ## Late foreign followers and overlay injection (2026-10-12)
 

@@ -142,6 +142,9 @@ struct GameOptions {
     // Overlays wrapped around the swapchain that reaches the screen, outermost first: the game's own (kNative) or the
     // one the FidelityFX runtime presents to (kFidelityFX). GTA V Enhanced: Rockstar's, Epic's, then ReShade.
     std::vector<PresentChainOverlay> presentChainOverlays;
+    // kReShade only: the stand-in also hooks the system factory's CreateSwapChainForHwnd slot above CE, the shape of
+    // ReShade installed as dxgi.dll where the application's create reaches CE from the overlay module.
+    bool presentChainHooksFactoryCreate = false;
     // kNative: the game's CreateSwapChainForHwnd goes through this instead of the factory's own call - an overlay that
     // hooks swap-chain creation and forwards it (Steam, RTSS), so DXGI builds the chain's own D3D12 objects with that
     // overlay's module up the stack.
@@ -368,6 +371,7 @@ private:
     // flow_host_present_chain.cpp: loads the stand-ins from the scenario folder (after queue_ exists; ReShade's object
     // for it becomes submitQueue_); WrapGameSwapchain puts them around the game's own swapchain.
     bool LoadPresentChainOverlays(const std::vector<PresentChainOverlay>& overlays);
+    bool InstallPresentChainFactoryCreateHook();
     bool RefreshPresentChainQueue();
     bool WrapGameSwapchain(ComPtr<IDXGISwapChain1>& swapchain);
 

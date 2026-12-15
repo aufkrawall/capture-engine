@@ -127,6 +127,53 @@ private:
 
 }  // namespace
 
+namespace {
+
+using FactoryCreateSwapChainForHwnd = HRESULT(STDMETHODCALLTYPE*)(IDXGIFactory2*, IUnknown*, HWND,
+                                                                  const DXGI_SWAP_CHAIN_DESC1*,
+                                                                  const DXGI_SWAP_CHAIN_FULLSCREEN_DESC*,
+                                                                  IDXGIOutput*, IDXGISwapChain1**);
+
+FactoryCreateSwapChainForHwnd g_factoryCreateSwapChainForHwnd = nullptr;
+volatile HRESULT g_factoryCreateSink = S_OK;
+
+// ReShade as dxgi.dll hooks the system factory's CreateSwapChainForHwnd slot after CE has hooked it, so the
+// application's create reaches CE with this module as its immediate caller and CE's detour as the saved original.
+__attribute__((noinline, disable_tail_calls)) HRESULT STDMETHODCALLTYPE OverlayFactoryCreateSwapChainForHwnd(
+    IDXGIFactory2* factory, IUnknown* device, HWND window, const DXGI_SWAP_CHAIN_DESC1* desc,
+    const DXGI_SWAP_CHAIN_FULLSCREEN_DESC* fullscreenDesc, IDXGIOutput* output, IDXGISwapChain1** swapchain) {
+    if (!g_factoryCreateSwapChainForHwnd)
+        return E_FAIL;
+    const HRESULT hr =
+        g_factoryCreateSwapChainForHwnd(factory, device, window, desc, fullscreenDesc, output, swapchain);
+    g_factoryCreateSink = hr;
+    return hr;
+}
+
+}  // namespace
+
+// Installs this module's factory hook above the factory's current slot. Returns false when no original could be
+// saved or the slot could not be written.
+extern "C" __declspec(dllexport) bool CEFakeOverlay_HookFactoryCreateSwapChainForHwnd(IDXGIFactory2* factory) {
+    if (!factory || g_factoryCreateSwapChainForHwnd)
+        return false;
+    void** const vtable = *reinterpret_cast<void***>(factory);
+    if (!vtable || !vtable[15])
+        return false;
+    DWORD protection = 0;
+    if (!VirtualProtect(&vtable[15], sizeof(void*), PAGE_READWRITE, &protection))
+        return false;
+    g_factoryCreateSwapChainForHwnd =
+        reinterpret_cast<FactoryCreateSwapChainForHwnd>(vtable[15]);
+    vtable[15] = reinterpret_cast<void*>(&OverlayFactoryCreateSwapChainForHwnd);
+    DWORD ignored = 0;
+    const BOOL restored = VirtualProtect(&vtable[15], sizeof(void*), protection, &ignored);
+    const BOOL flushed = FlushInstructionCache(GetCurrentProcess(), &vtable[15], sizeof(void*));
+    Log(g_moduleName, "factory %p CreateSwapChainForHwnd slot over %p restored=%d flushed=%d", factory,
+        reinterpret_cast<void*>(g_factoryCreateSwapChainForHwnd), restored ? 1 : 0, flushed ? 1 : 0);
+    return restored && flushed;
+}
+
 // The layer over `below`, presenting through it; returns a new reference.
 extern "C" __declspec(dllexport) IDXGISwapChain4* CEFakeOverlay_WrapSwapchain(IDXGISwapChain4* below,
                                                                              ID3D12CommandQueue* queue,

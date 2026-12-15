@@ -18,6 +18,7 @@ using ce::flow::OverlayStandIn;
 
 using WrapSwapchain = IDXGISwapChain4* (*)(IDXGISwapChain4*, ID3D12CommandQueue*, uint32_t);
 using WrapQueue = ID3D12CommandQueue* (*)(ID3D12CommandQueue*);
+using HookFactoryCreateSwapChainForHwnd = bool (*)(IDXGIFactory2*);
 
 struct LoadedOverlay {
     WrapSwapchain wrapSwapchain = nullptr;
@@ -27,6 +28,7 @@ struct LoadedOverlay {
 // Set before any swapchain exists; read later on the runtime's presenter thread. One scenario runs per process.
 std::vector<LoadedOverlay> g_overlays;  // outermost first
 WrapQueue g_wrapQueue = nullptr;        // ReShade's
+HookFactoryCreateSwapChainForHwnd g_hookFactoryCreateSwapChainForHwnd = nullptr;  // ReShade's
 
 struct StandInPaths {
     const char* built;     // relative to the executable
@@ -116,10 +118,31 @@ bool FlowGame::LoadPresentChainOverlays(const std::vector<PresentChainOverlay>& 
             g_wrapQueue = reinterpret_cast<WrapQueue>(GetProcAddress(module, "CEFakeOverlay_WrapQueue"));
             if (!g_wrapQueue)
                 return Fail("resolving CEFakeOverlay_WrapQueue", E_NOINTERFACE);
+            g_hookFactoryCreateSwapChainForHwnd = reinterpret_cast<HookFactoryCreateSwapChainForHwnd>(
+                GetProcAddress(module, "CEFakeOverlay_HookFactoryCreateSwapChainForHwnd"));
+            if (!g_hookFactoryCreateSwapChainForHwnd)
+                return Fail("resolving CEFakeOverlay_HookFactoryCreateSwapChainForHwnd", E_NOINTERFACE);
         }
         g_overlays.push_back(loaded);
     }
     return RefreshPresentChainQueue();
+}
+
+bool FlowGame::InstallPresentChainFactoryCreateHook() {
+    if (!g_hookFactoryCreateSwapChainForHwnd)
+        return true;
+    const auto retainRealFactory = reinterpret_cast<IDXGIFactory2* (*)(IDXGIFactory2*)>(
+        GetProcAddress(hook_, "CEFlow_RetainRealDXGIFactory"));
+    if (!retainRealFactory)
+        return Fail("resolving CEFlow_RetainRealDXGIFactory", E_NOINTERFACE);
+    IDXGIFactory2* realFactory = retainRealFactory(nativeFactory_.Get());
+    if (!realFactory)
+        return Fail("retaining the real DXGI factory", E_FAIL);
+    const bool hooked = g_hookFactoryCreateSwapChainForHwnd(realFactory);
+    realFactory->Release();
+    if (!hooked)
+        return Fail("hooking the factory's CreateSwapChainForHwnd", E_FAIL);
+    return true;
 }
 
 bool FlowGame::RefreshPresentChainQueue() {

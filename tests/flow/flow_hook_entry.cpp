@@ -27,6 +27,7 @@
 #include "hook/runtime/main_ue5_internal.h"
 #include "hook/runtime/module_replacement.h"
 #include "hook/wrappers/wrapper_hooks.h"
+#include "hook/wrappers/dxgi_factory_wrap.h"
 #include "hook/wrappers/dxgi_swapchain_wrap.h"
 #include "tests/flow/flow_api.h"
 #include "tests/flow/runtime_output_frame_tracker.h"
@@ -748,6 +749,24 @@ extern "C" __declspec(dllexport) HRESULT CEFlow_CallFactoryFromHook(void* entry)
     if (factory)
         factory->Release();
     return hr;
+}
+
+// The system factory below CE's factory wrapper, for scenarios that model an overlay hooking its
+// CreateSwapChainForHwnd slot above CE (ReShade installed as dxgi.dll). Returns a new reference.
+extern "C" __declspec(dllexport) IDXGIFactory2* CEFlow_RetainRealDXGIFactory(IDXGIFactory2* factory) {
+    if (!factory)
+        return nullptr;
+    void* wrapper = nullptr;
+    if (SUCCEEDED(factory->QueryInterface(IID_CWrapDXGIFactory, &wrapper))) {
+        auto* typed = static_cast<CWrapDXGIFactory2*>(wrapper);
+        IDXGIFactory2* real = typed->GetReal();
+        if (real)
+            real->AddRef();
+        typed->Release();
+        return real;
+    }
+    factory->AddRef();
+    return factory;
 }
 
 #include "tests/flow/flow_hook_foreign_ffx.h"

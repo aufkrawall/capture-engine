@@ -353,6 +353,8 @@ bool FlowGame::CreateDeviceAndSwapchain(const GameOptions& options) {
     queue_->SetName(L"FlowGame_GameQueue");
     if (!LoadPresentChainOverlays(options.presentChainOverlays))
         return false;
+    if (options.presentChainHooksFactoryCreate && !InstallPresentChainFactoryCreateHook())
+        return false;
     depth_ = CreateFlowTexture(device_.Get(), width_, height_, DXGI_FORMAT_R32_FLOAT);
     motionVectors_ = CreateFlowTexture(device_.Get(), width_, height_, DXGI_FORMAT_R16G16_FLOAT);
     if (streamline_ && !BindStreamlineDevice())

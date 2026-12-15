@@ -90,6 +90,25 @@ TEST(FlowPresentChainOverlays, AStartupOverlayModuleDoesNotDelayTheFirstDrawOnTh
     ExpectNoDebugLayerErrors();
 }
 
+// ReShade installed as dxgi.dll hooks the system factory's CreateSwapChainForHwnd slot above CE's interception: the
+// application's create reaches CE with ReShade as the immediate caller although it originated in the game. The
+// created swapchain is still the game's own output chain, so the overlay must draw from the first Present instead of
+// staying invisible until a frame-generation runtime recreates the swapchain (dx12_fg_switch_test + ReShade
+// dxgi.dll, started with all FG off).
+TEST(FlowPresentChainOverlays, ReShadeFactoryHookAboveCeKeepsTheGamesOwnCreateAdmitted) {
+    FlowGame game(CurrentTestName());
+    GameOptions options;
+    options.presentChainOverlays = {{OverlayStandIn::kReShade, 0}};
+    options.presentChainHooksFactoryCreate = true;
+    ASSERT_TRUE(game.CreateDeviceAndSwapchain(options)) << game.Error();
+    ASSERT_TRUE(game.RenderFrames(2)) << game.Error();
+    EXPECT_EQ(game.Coverage().draws, 2u)
+        << "the overlay never drew on the ReShade-wrapped game swapchain; logs: " << game.LogDirectory();
+    ASSERT_TRUE(game.RenderFrames(120)) << game.Error();
+    ExpectEveryPresentCoveredOnce(game, 0);
+    ExpectNoDebugLayerErrors();
+}
+
 TEST(FlowPresentChainOverlays, HDR10GameUnderReShadeAndEpicLeavesEveryPresentCoveredOnce) {
     FlowGame game(CurrentTestName());
     GameOptions options;

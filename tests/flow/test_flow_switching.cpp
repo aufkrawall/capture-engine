@@ -264,6 +264,40 @@ TEST(FlowSwitch, GTAStyleSwitchesUnderReShadeAndLauncherOverlaysKeepTheOverlay) 
                                          {OverlayStandIn::kReShade, 0}});
 }
 
+// dx12_fg_switch_test + ReShade installed as dxgi.dll, started with all FG off (session 20261215_130720): ReShade's
+// factory hook sits above CE's swapchain-create interception, so the initial native chain and every native chain
+// recreated when a frame-generation runtime turns off reach CE from the ReShade module. They must stay the game's
+// output: no Present may go uncovered at the initial draw or at the DLSS/FSR -> native edges.
+TEST(FlowSwitch, NativeStartedAndReturnedUnderReShadesFactoryHookKeepsEveryPresent) {
+    FlowGame game(CurrentTestName());
+    GameOptions options;
+    options.streamline = true;
+    options.swapchain = SwapchainKind::kNative;
+    options.presentChainOverlays = {{OverlayStandIn::kReShade, 0}};
+    options.presentChainHooksFactoryCreate = true;
+    ASSERT_TRUE(game.CreateDeviceAndSwapchain(options)) << game.Error();
+    ASSERT_TRUE(game.RenderFrames(60)) << game.Error();
+    ASSERT_TRUE(game.UseSwapchain(SwapchainKind::kStreamline)) << game.Error();
+    ASSERT_TRUE(game.SetDLSSFrameGeneration(true)) << game.Error();
+    ASSERT_TRUE(game.RenderFrames(600)) << game.Error();
+    ExpectPublished(game, 1, 2, "DLSS FG on under ReShade");
+    ASSERT_TRUE(game.SetDLSSFrameGeneration(false)) << game.Error();
+    ASSERT_TRUE(game.UnloadDLSSG()) << game.Error();
+    ASSERT_TRUE(game.UseSwapchain(SwapchainKind::kNative)) << game.Error();
+    ASSERT_TRUE(game.RenderFrames(60)) << game.Error();
+    ExpectPublished(game, 0, 1, "native after DLSS under ReShade");
+    ASSERT_TRUE(game.UseSwapchain(SwapchainKind::kFidelityFX)) << game.Error();
+    ASSERT_TRUE(game.SetFSRFrameGeneration(true, false)) << game.Error();
+    ASSERT_TRUE(game.RenderFrames(240)) << game.Error();
+    ExpectPublished(game, 2, 2, "FSR FG on under ReShade");
+    ASSERT_TRUE(game.SetFSRFrameGeneration(false, false)) << game.Error();
+    ASSERT_TRUE(game.UseSwapchain(SwapchainKind::kNative)) << game.Error();
+    ASSERT_TRUE(game.RenderFrames(60)) << game.Error();
+    ExpectPublished(game, 0, 1, "native after FSR under ReShade");
+    ExpectEveryPresentCoveredOnce(game);
+    ExpectNoDebugLayerErrors();
+}
+
 // GTA V Enhanced + ReShade, DLSS FG -> FSR FG (session 20261112_013802): the FidelityFX swapchain is created through
 // Streamline, whose DLSS-G plugin creates the native one and presents it from inside AMD's Present, copying AMD's image
 // into the back buffer. The overlay stayed on AMD's UI resource at the rendered rate after the switch (a juddering
