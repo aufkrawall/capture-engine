@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+Changes since [v0.1.7167](https://github.com/aufkrawall/capture-engine/releases/tag/v0.1.7167).
+
+## v0.1.7167
+
 Changes since [v0.1.7166](https://github.com/aufkrawall/capture-engine/releases/tag/v0.1.7166).
 
 ### New
