@@ -1,5 +1,25 @@
 # llm-wiki Log
 
+### 2026-12-15 - Web UI hotkey capture dropped Ctrl/Alt/Shift/Win modifiers
+
+- Session `20261215_143238` (build 0.1.7730): `[Hotkey] capture ended request=1 status=ok combo="4"` after a Web UI
+  capture of a Ctrl+digit chord; the recorded chord carried no modifiers, so Ctrl+7, Alt+3, Ctrl+Shift+U, AltGr+5 and
+  similar combinations could not be assigned from the Settings page.
+- Root cause: `runtime/desktop/hotkey_input_hook.cpp` read modifier state with `GetAsyncKeyState` inside the
+  `WH_KEYBOARD_LL` callback. Windows calls that callback before updating the asynchronous key state, and the capture
+  consumes the modifier press, so the modifier never reaches that state. A local probe confirmed that after a hook
+  consumed LCtrl, `GetAsyncKeyState(VK_CONTROL)` was 0 at the next key while the hook-observed state had Ctrl down.
+  AltGr is delivered by Windows as left Ctrl + right Alt.
+- Fix: `HotkeyModifierTracker` (`common/overlay/hotkey_matcher.h`) is seeded from the physical state once when
+  the hook thread starts and follows every key down/up the hook sees, tracking both sides of Ctrl/Shift/Alt/Win. Both
+  `ObserveHotkeyCaptureKey` and `HotkeyMatcher::Observe` receive that state instead of reading the async table.
+- Coverage: `HotkeyModifierTrackerTest.FollowsEachModifierSideAndKeepsOtherKeysOut`,
+  `HotkeyCaptureTest.TheCapturedChordKeepsModifiersTheCaptureConsumed`,
+  `HotkeyCaptureTest.AnAltGrChordIsTheCtrlAltCombinationWindowsDelivers`,
+  `HotkeyCaptureTest.AModifierConsumedByACaptureStillMatchesTheNextHotkey`, and the hook-source wiring check. An
+  isolated probe also confirmed `RegisterHotKey` requires the exact modifier set and fires for a Ctrl+Alt registration
+  pressed as Ctrl+right Alt (the AltGr shape). Manual Web UI verification by the user pending.
+
 ### 2026-12-15 - Injected overlay invisible at startup with all FG off under a ReShade `dxgi.dll` proxy (`dx12_fg_switch_test`)
 
 - Session `20261215_130720` (build 0.1.7729, `dx12_fg_switch_test.exe`, ReShade 6.8.0.2158 as `installed/testapp/dxgi.dll`,

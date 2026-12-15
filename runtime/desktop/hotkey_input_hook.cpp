@@ -29,6 +29,7 @@ struct HotkeyHookState {
 
     // Touched only by the hook thread.
     HotkeyMatcher matcher;
+    HotkeyModifierTracker modifiers;
 
     // The live hook. Whoever removes it exchanges it out first, so the hook
     // thread and the crash path can never both unhook the same handle.
@@ -235,18 +236,6 @@ void ClearHotkeyCaptureInput() {
     g_HotkeyCapture.sawArmed = false;
 }
 
-// Physical modifier state. The async table is maintained by the raw input
-// thread, so it stays correct even for applications that take their keyboard
-// through raw input with RIDEV_NOLEGACY and never see a WM_KEYDOWN.
-HotkeyModifierState ReadModifierState() {
-    HotkeyModifierState modifiers;
-    modifiers.ctrl = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
-    modifiers.shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
-    modifiers.alt = (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
-    modifiers.win = ((GetAsyncKeyState(VK_LWIN) & 0x8000) != 0) || ((GetAsyncKeyState(VK_RWIN) & 0x8000) != 0);
-    return modifiers;
-}
-
 DWORD ReadLowLevelHooksTimeoutMs() {
     DWORD value = 0;
     DWORD size = sizeof(value);
@@ -284,14 +273,18 @@ bool HandleKeyEvent(WPARAM message, const KBDLLHOOKSTRUCT& event, bool pastTimeo
     }
 
     const int vkey = static_cast<int>(event.vkCode);
+    // The callback runs before Windows updates the asynchronous key state, and a key the capture
+    // consumes never updates it. The held modifiers therefore come from the events this hook has
+    // observed, not from GetAsyncKeyState.
+    g_HotkeyHook.modifiers.Observe(action, vkey);
+    const HotkeyModifierState modifiers = g_HotkeyHook.modifiers.State();
 
     // The capture owns every key press while it runs, and a release only when it consumed that press. Consulting it
     // before the binding table and before the matcher is what keeps a chord out of the configured hotkeys, the
     // WM_HOTKEY path and the foreground application: a key the capture consumes reaches none of them. An event the
     // system already passed on cannot be taken back, so it only feeds the capture's own decision - and the capture is
     // given that same verdict, because it must neither consume nor book an event the application already has.
-    const HotkeyCaptureKey capture =
-        ObserveHotkeyCaptureKey(action, vkey, ReadModifierState(), GetTickCount64(), pastTimeout);
+    const HotkeyCaptureKey capture = ObserveHotkeyCaptureKey(action, vkey, modifiers, GetTickCount64(), pastTimeout);
     if (capture.resetMatcher) {
         // No key the capture consumed reached the matcher, so its key state cannot be trusted: a
         // key held when the capture began and released during it was never seen, and the next press
@@ -317,7 +310,7 @@ bool HandleKeyEvent(WPARAM message, const KBDLLHOOKSTRUCT& event, bool pastTimeo
         ReleaseSRWLockShared(&g_HotkeyHook.bindingsLock);
     }
 
-    const HotkeyMatchResult match = g_HotkeyHook.matcher.Observe(bindings, count, vkey, action, ReadModifierState());
+    const HotkeyMatchResult match = g_HotkeyHook.matcher.Observe(bindings, count, vkey, action, modifiers);
     if (pastTimeout)
         return false;
     if (match.id == 0)
@@ -421,6 +414,10 @@ void HotkeyHookThreadMain(HANDLE readyEvent) {
     g_HotkeyHook.installError.store(hook ? 0 : GetLastError(), std::memory_order_relaxed);
     g_HotkeyHook.hook.store(hook, std::memory_order_release);
     g_HotkeyHook.installed.store(hook != nullptr, std::memory_order_release);
+    // Seed after the hook is installed and before this thread pumps: a key held when the hook starts is already in
+    // this state, and every event from here on updates it in the callback.
+    if (hook)
+        g_HotkeyHook.modifiers = HotkeyModifierTracker::FromSystem();
     SetEvent(readyEvent);
     if (!hook)
         return;

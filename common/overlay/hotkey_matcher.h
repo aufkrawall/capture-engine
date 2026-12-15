@@ -50,6 +50,38 @@ struct HotkeyModifierState {
 
 enum class HotkeyKeyAction { KeyDown, KeyUp };
 
+// Tracks which modifier keys are physically down from the key events a low-level hook observes.
+//
+// A low-level keyboard hook must not read the modifier state with GetAsyncKeyState: Windows calls the callback
+// before the asynchronous key state is updated, and a key a hotkey capture consumes never updates it at all. A chord
+// recorded as Ctrl+7 would therefore arrive as "7", and a modifier consumed by a capture would hide itself from the
+// next configured hotkey. The tracker starts from the system state when the hook starts and then follows every key
+// down/up the hook sees, including the synthetic Ctrl+Alt pair Windows sends for AltGr on layouts that have it.
+// Hook thread only; tests drive it without installing a hook.
+class HotkeyModifierTracker {
+public:
+    HotkeyModifierTracker() = default;
+
+    // Reads the current physical modifier state. Only valid outside the hook callback.
+    static HotkeyModifierTracker FromSystem();
+
+    // Applies one observed key event. A key that is not a modifier leaves the state unchanged.
+    void Observe(HotkeyKeyAction action, int vkey);
+
+    // The modifiers held after the events observed so far.
+    HotkeyModifierState State() const;
+
+private:
+    bool leftCtrl_ = false;
+    bool rightCtrl_ = false;
+    bool leftShift_ = false;
+    bool rightShift_ = false;
+    bool leftAlt_ = false;
+    bool rightAlt_ = false;
+    bool leftWin_ = false;
+    bool rightWin_ = false;
+};
+
 struct HotkeyMatchResult {
     int id = 0;            // non-zero when a binding fired
     bool swallow = false;  // the key must not reach the foreground application

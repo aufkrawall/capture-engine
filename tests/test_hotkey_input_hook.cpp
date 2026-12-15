@@ -76,6 +76,55 @@ HotkeyCaptureEvent Capture(int vkey, const HotkeyModifierState& modifiers) {
     return event;
 }
 
+void ExpectModifiers(const HotkeyModifierState& modifiers, bool ctrl, bool shift, bool alt, bool win) {
+    EXPECT_EQ(modifiers.ctrl, ctrl);
+    EXPECT_EQ(modifiers.shift, shift);
+    EXPECT_EQ(modifiers.alt, alt);
+    EXPECT_EQ(modifiers.win, win);
+}
+
+// The hook may not ask Windows for the key state inside its callback: the callback runs before the asynchronous
+// state is updated, and a key the capture consumes never updates it at all. The chord's modifiers therefore have to
+// come from the modifier keys the hook itself observed.
+TEST(HotkeyModifierTrackerTest, FollowsEachModifierSideAndKeepsOtherKeysOut) {
+    HotkeyModifierTracker tracker;
+    ExpectModifiers(tracker.State(), false, false, false, false);
+
+    tracker.Observe(HotkeyKeyAction::KeyDown, VK_LCONTROL);
+    tracker.Observe(HotkeyKeyAction::KeyDown, VK_RCONTROL);
+    tracker.Observe(HotkeyKeyAction::KeyUp, VK_LCONTROL);
+    ExpectModifiers(tracker.State(), true, false, false, false);
+    tracker.Observe(HotkeyKeyAction::KeyUp, VK_RCONTROL);
+    ExpectModifiers(tracker.State(), false, false, false, false);
+
+    tracker.Observe(HotkeyKeyAction::KeyDown, VK_LSHIFT);
+    tracker.Observe(HotkeyKeyAction::KeyDown, VK_RSHIFT);
+    tracker.Observe(HotkeyKeyAction::KeyUp, VK_LSHIFT);
+    ExpectModifiers(tracker.State(), false, true, false, false);
+    tracker.Observe(HotkeyKeyAction::KeyUp, VK_RSHIFT);
+    ExpectModifiers(tracker.State(), false, false, false, false);
+
+    tracker.Observe(HotkeyKeyAction::KeyDown, VK_LMENU);
+    tracker.Observe(HotkeyKeyAction::KeyDown, VK_RMENU);
+    tracker.Observe(HotkeyKeyAction::KeyUp, VK_LMENU);
+    ExpectModifiers(tracker.State(), false, false, true, false);
+    tracker.Observe(HotkeyKeyAction::KeyUp, VK_RMENU);
+    ExpectModifiers(tracker.State(), false, false, false, false);
+
+    tracker.Observe(HotkeyKeyAction::KeyDown, VK_LWIN);
+    tracker.Observe(HotkeyKeyAction::KeyDown, VK_RWIN);
+    tracker.Observe(HotkeyKeyAction::KeyUp, VK_LWIN);
+    ExpectModifiers(tracker.State(), false, false, false, true);
+    tracker.Observe(HotkeyKeyAction::KeyUp, VK_RWIN);
+    ExpectModifiers(tracker.State(), false, false, false, false);
+
+    // An ordinary key, including its auto-repeat, is not a modifier.
+    tracker.Observe(HotkeyKeyAction::KeyDown, VK_LSHIFT);
+    tracker.Observe(HotkeyKeyAction::KeyDown, '7');
+    tracker.Observe(HotkeyKeyAction::KeyDown, '7');
+    ExpectModifiers(tracker.State(), false, true, false, false);
+}
+
 // The chord text is the answer a client writes into [Hotkeys], so the loader has to read back exactly
 // the combination that was pressed: a chord the loader refuses would be a broken hotkey field.
 TEST_F(HotkeyCaptureTest, ComboTextIsTheSpellingTheHotkeysParserAccepts) {
@@ -277,6 +326,101 @@ TEST_F(HotkeyCaptureTest, AKeyHeldBeforeTheCaptureKeepsItsRelease) {
     EXPECT_TRUE(Up(VK_F10).consume);
 }
 
+// The defect this pins: while a capture runs it consumes the modifier press itself, so Windows never updates the
+// asynchronous key state for Ctrl and the recorded chord used to lose every modifier ("7" instead of "CTRL+7").
+TEST_F(HotkeyCaptureTest, TheCapturedChordKeepsModifiersTheCaptureConsumed) {
+    ASSERT_TRUE(BeginHotkeyCapture(0, kNowMs));
+    HotkeyModifierTracker tracker;
+    tracker.Observe(HotkeyKeyAction::KeyDown, VK_LCONTROL);
+    const HotkeyCaptureKey control =
+        ObserveHotkeyCaptureKey(HotkeyKeyAction::KeyDown, VK_LCONTROL, tracker.State(), kNowMs, false);
+    ASSERT_TRUE(control.consume);
+    HotkeyCaptureEvent early;
+    EXPECT_FALSE(TakeHotkeyCaptureEnd(early));
+
+    tracker.Observe(HotkeyKeyAction::KeyDown, '7');
+    const HotkeyCaptureKey digit =
+        ObserveHotkeyCaptureKey(HotkeyKeyAction::KeyDown, '7', tracker.State(), kNowMs, false);
+    ASSERT_TRUE(digit.consume);
+    HotkeyCaptureEvent event;
+    ASSERT_TRUE(TakeHotkeyCaptureEnd(event));
+    ASSERT_EQ(event.end, HotkeyCaptureEnd::Captured);
+    EXPECT_EQ(event.vkey, '7');
+    ExpectModifiers(event.modifiers, true, false, false, false);
+
+    const std::string text = ComboText(event.vkey, event.modifiers);
+    EXPECT_EQ(text, "CTRL+7");
+    const AppConfig::HotkeyConfig parsed = ParseHotkey(text);
+    EXPECT_EQ(parsed.vkey, '7');
+    EXPECT_TRUE(parsed.ctrl);
+    EXPECT_FALSE(parsed.shift);
+    EXPECT_FALSE(parsed.alt);
+    EXPECT_FALSE(parsed.win);
+}
+
+// On a layout such as German, AltGr arrives as a synthetic left Ctrl held with right Alt. The chord has to carry both
+// modifiers so the configured hotkey is the one Windows will see when the same keys are pressed again.
+TEST_F(HotkeyCaptureTest, AnAltGrChordIsTheCtrlAltCombinationWindowsDelivers) {
+    ASSERT_TRUE(BeginHotkeyCapture(0, kNowMs));
+    HotkeyModifierTracker tracker;
+    tracker.Observe(HotkeyKeyAction::KeyDown, VK_LCONTROL);
+    ASSERT_TRUE(ObserveHotkeyCaptureKey(HotkeyKeyAction::KeyDown, VK_LCONTROL, tracker.State(), kNowMs, false)
+                    .consume);
+    tracker.Observe(HotkeyKeyAction::KeyDown, VK_RMENU);
+    ASSERT_TRUE(
+        ObserveHotkeyCaptureKey(HotkeyKeyAction::KeyDown, VK_RMENU, tracker.State(), kNowMs, false).consume);
+    tracker.Observe(HotkeyKeyAction::KeyDown, '5');
+    ASSERT_TRUE(ObserveHotkeyCaptureKey(HotkeyKeyAction::KeyDown, '5', tracker.State(), kNowMs, false).consume);
+
+    HotkeyCaptureEvent event;
+    ASSERT_TRUE(TakeHotkeyCaptureEnd(event));
+    ASSERT_EQ(event.end, HotkeyCaptureEnd::Captured);
+    EXPECT_EQ(event.vkey, '5');
+    ExpectModifiers(event.modifiers, true, false, true, false);
+
+    const std::string text = ComboText(event.vkey, event.modifiers);
+    EXPECT_EQ(text, "CTRL+ALT+5");
+    const AppConfig::HotkeyConfig parsed = ParseHotkey(text);
+    EXPECT_EQ(parsed.vkey, '5');
+    EXPECT_TRUE(parsed.ctrl);
+    EXPECT_FALSE(parsed.shift);
+    EXPECT_TRUE(parsed.alt);
+    EXPECT_FALSE(parsed.win);
+}
+
+// A modifier the capture consumed still belongs to the tracker: the user may keep holding it and press a configured
+// hotkey right after the capture ends. It must match the same way the asynchronous state would have.
+TEST_F(HotkeyCaptureTest, AModifierConsumedByACaptureStillMatchesTheNextHotkey) {
+    ASSERT_TRUE(BeginHotkeyCapture(0, kNowMs));
+    HotkeyModifierTracker tracker;
+    tracker.Observe(HotkeyKeyAction::KeyDown, VK_LCONTROL);
+    ASSERT_TRUE(ObserveHotkeyCaptureKey(HotkeyKeyAction::KeyDown, VK_LCONTROL, tracker.State(), kNowMs, false)
+                    .consume);
+    tracker.Observe(HotkeyKeyAction::KeyDown, '7');
+    ASSERT_TRUE(ObserveHotkeyCaptureKey(HotkeyKeyAction::KeyDown, '7', tracker.State(), kNowMs, false).consume);
+    HotkeyCaptureEvent event;
+    ASSERT_TRUE(TakeHotkeyCaptureEnd(event));
+    ASSERT_EQ(event.end, HotkeyCaptureEnd::Captured);
+    // The user has still not let Ctrl go; the digit's release is consumed by the capture.
+    tracker.Observe(HotkeyKeyAction::KeyUp, '7');
+    ExpectModifiers(tracker.State(), true, false, false, false);
+
+    AppConfig config;
+    config.hotkeyStartStop = {'9', true, false, false, false};
+    HotkeyOwnership ownership;
+    ownership.record = true;
+    HotkeyBinding bindings[kMaxHotkeyBindings] = {};
+    const size_t count = BuildHotkeyBindings(config, ownership, bindings, kMaxHotkeyBindings);
+    ASSERT_EQ(count, 1u);
+
+    HotkeyMatcher matcher;
+    tracker.Observe(HotkeyKeyAction::KeyDown, '9');
+    const HotkeyMatchResult match =
+        matcher.Observe(bindings, count, '9', HotkeyKeyAction::KeyDown, tracker.State());
+    EXPECT_EQ(match.id, HOTKEY_ID_RECORD);
+    EXPECT_TRUE(match.swallow);
+}
+
 // A release that arrives as the deadline fires still answers for the press this capture consumed, and it must leave no
 // entry behind: the next release of that key, with no capture running, belongs to the application again.
 TEST_F(HotkeyCaptureTest, AReleaseAfterTheDeadlinePairsItsPressAndLeavesNoEntry) {
@@ -377,6 +521,32 @@ TEST(HotkeyCaptureWiringTest, TheHookConsultsTheCaptureBeforeTheHotkeyMatcher) {
          at = source.find("SetWindowsHookExW(WH_KEYBOARD_LL", at + 1))
         ++hooks;
     EXPECT_EQ(hooks, 2u) << "install and re-arm only; the capture installs no hook of its own";
+}
+
+// The bug this pins: a chord captured while the hook consumes its modifier press used to lose that modifier because
+// the callback asked GetAsyncKeyState, which Windows has not updated yet (and never updates for a consumed key). The
+// hook has to seed its tracked state outside the callback and update it from every key event before a chord is built.
+TEST(HotkeyCaptureWiringTest, TheHookBuildsChordsFromTrackedModifierEventsNotGetAsyncKeyState) {
+    const std::string source =
+        ce::test_source::ReadLogicalSource(std::filesystem::current_path() / "runtime/desktop/hotkey_input_hook.cpp");
+    ASSERT_FALSE(source.empty());
+    const size_t callback = source.find("bool HandleKeyEvent(");
+    ASSERT_NE(callback, std::string::npos);
+    const size_t bodyEnd = source.find("\n}\n", callback);
+    ASSERT_NE(bodyEnd, std::string::npos);
+    const std::string body = source.substr(callback, bodyEnd - callback);
+    const size_t observe = body.find("g_HotkeyHook.modifiers.Observe(action, vkey)");
+    const size_t capture = body.find("ObserveHotkeyCaptureKey(action, vkey, modifiers,");
+    const size_t matcher = body.find("g_HotkeyHook.matcher.Observe(");
+    ASSERT_NE(observe, std::string::npos);
+    ASSERT_NE(capture, std::string::npos);
+    ASSERT_NE(matcher, std::string::npos);
+    EXPECT_LT(observe, capture) << "the chord includes the event itself before it is recorded";
+    EXPECT_LT(observe, matcher);
+    EXPECT_EQ(body.find("GetAsyncKeyState("), std::string::npos)
+        << "the callback runs before Windows updates the asynchronous key state";
+    EXPECT_NE(source.find("HotkeyModifierTracker::FromSystem()"), std::string::npos)
+        << "the hook thread seeds the state outside the callback";
 }
 
 // Both branches of the stop end a capture no hook thread is left to release, and only the joined one can drop a

@@ -44,6 +44,72 @@ bool ModifiersMatch(const HotkeyBinding& binding, const HotkeyModifierState& mod
 
 }  // namespace
 
+HotkeyModifierTracker HotkeyModifierTracker::FromSystem() {
+    HotkeyModifierTracker tracker;
+    tracker.leftCtrl_ = (GetAsyncKeyState(VK_LCONTROL) & 0x8000) != 0;
+    tracker.rightCtrl_ = (GetAsyncKeyState(VK_RCONTROL) & 0x8000) != 0;
+    tracker.leftShift_ = (GetAsyncKeyState(VK_LSHIFT) & 0x8000) != 0;
+    tracker.rightShift_ = (GetAsyncKeyState(VK_RSHIFT) & 0x8000) != 0;
+    tracker.leftAlt_ = (GetAsyncKeyState(VK_LMENU) & 0x8000) != 0;
+    tracker.rightAlt_ = (GetAsyncKeyState(VK_RMENU) & 0x8000) != 0;
+    tracker.leftWin_ = (GetAsyncKeyState(VK_LWIN) & 0x8000) != 0;
+    tracker.rightWin_ = (GetAsyncKeyState(VK_RWIN) & 0x8000) != 0;
+    return tracker;
+}
+
+void HotkeyModifierTracker::Observe(HotkeyKeyAction action, int vkey) {
+    const bool down = action == HotkeyKeyAction::KeyDown;
+    switch (vkey) {
+        case VK_LCONTROL:
+            leftCtrl_ = down;
+            break;
+        case VK_RCONTROL:
+            rightCtrl_ = down;
+            break;
+        case VK_CONTROL:
+            leftCtrl_ = down;
+            rightCtrl_ = down;
+            break;
+        case VK_LSHIFT:
+            leftShift_ = down;
+            break;
+        case VK_RSHIFT:
+            rightShift_ = down;
+            break;
+        case VK_SHIFT:
+            leftShift_ = down;
+            rightShift_ = down;
+            break;
+        case VK_LMENU:
+            leftAlt_ = down;
+            break;
+        case VK_RMENU:
+            rightAlt_ = down;
+            break;
+        case VK_MENU:
+            leftAlt_ = down;
+            rightAlt_ = down;
+            break;
+        case VK_LWIN:
+            leftWin_ = down;
+            break;
+        case VK_RWIN:
+            rightWin_ = down;
+            break;
+        default:
+            break;
+    }
+}
+
+HotkeyModifierState HotkeyModifierTracker::State() const {
+    HotkeyModifierState state;
+    state.ctrl = leftCtrl_ || rightCtrl_;
+    state.shift = leftShift_ || rightShift_;
+    state.alt = leftAlt_ || rightAlt_;
+    state.win = leftWin_ || rightWin_;
+    return state;
+}
+
 size_t BuildHotkeyBindings(const AppConfig& config, const HotkeyOwnership& ownership, HotkeyBinding* bindings,
                            size_t capacity) {
     if (!bindings || capacity == 0)
