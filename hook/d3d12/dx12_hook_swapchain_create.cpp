@@ -409,9 +409,11 @@ HRESULT RunCreateSwapChainGlobalSemantics(PFN_CreateSwapChain original,
                                           const CreateSwapchainForHwndCallerContext& caller,
                                           IDXGIFactory* pThis, IUnknown* pDevice, DXGI_SWAP_CHAIN_DESC* pDesc,
                                           IDXGISwapChain** ppSwapChain) {
-const void* callerAddress = caller.callerAddress;
-const char* callerModulePath = caller.callerModulePath;
-const bool rawCallerFromThirdPartyOverlay = caller.callerFromThirdPartyOverlay;
+CreateSwapchainForHwndCallerContext effectiveCaller = caller;
+PromoteOverlayForwardedCreateSwapchainCaller("CreateSwapChain", effectiveCaller);
+const void* callerAddress = effectiveCaller.callerAddress;
+const char* callerModulePath = effectiveCaller.callerModulePath;
+const bool rawCallerFromThirdPartyOverlay = effectiveCaller.callerFromThirdPartyOverlay;
 const bool callerFromFFXFGModule =
     callerAddress && ce::overlay_compat::IsCodeAddressFromFFXFrameGenerationModule(callerAddress);
 char ffxStackModulePath[MAX_PATH] = {};
@@ -586,11 +588,19 @@ HookLogImportant(
     "hwnd=%p)",
     pThis, pDevice, hWnd);
 
-const void* callerAddress = CE_RETURN_ADDRESS();
-char callerModulePath[MAX_PATH] = {};
-const bool rawCallerFromThirdPartyOverlay =
-    callerAddress && TryGetModulePathFromCodeAddress(callerAddress, callerModulePath, sizeof(callerModulePath)) &&
-    ce::overlay_compat::IsThirdPartyOverlayModulePath(callerModulePath);
+CreateSwapchainForHwndCallerContext callerContext = {};
+callerContext.callerAddress = CE_RETURN_ADDRESS();
+if (callerContext.callerAddress) {
+    TryGetModulePathFromCodeAddress(callerContext.callerAddress, callerContext.callerModulePath,
+                                    sizeof(callerContext.callerModulePath));
+}
+callerContext.callerFromThirdPartyOverlay =
+    callerContext.callerModulePath[0] &&
+    ce::overlay_compat::IsThirdPartyOverlayModulePath(callerContext.callerModulePath);
+PromoteOverlayForwardedCreateSwapchainCaller("DetourCreateSwapChainForHwndGlobal", callerContext);
+const void* callerAddress = callerContext.callerAddress;
+const char* callerModulePath = callerContext.callerModulePath;
+const bool rawCallerFromThirdPartyOverlay = callerContext.callerFromThirdPartyOverlay;
 const bool callerFromFFXFGModule =
     callerAddress && ce::overlay_compat::IsCodeAddressFromFFXFrameGenerationModule(callerAddress);
 char ffxStackModulePath[MAX_PATH] = {};

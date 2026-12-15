@@ -105,11 +105,56 @@ inline bool ShouldHookFactoryCreateSwapchainSlot(size_t loadedOverlayModuleCount
     return loadedOverlayModuleCount == 0 || !belowChainHookInstalled;
 }
 
+// True when `modulePath` names an image in the system directory (GetSystemDirectory, without a trailing
+// separator). Thread-start, CRT and window-dispatch frames sit above an overlay that creates a swapchain on
+// its own thread; they are not the requester of that create.
+inline bool IsSystemDirectoryModulePath(const char* modulePath, const char* systemDirectory) {
+    if (!modulePath || !modulePath[0] || !systemDirectory || !systemDirectory[0]) {
+        return false;
+    }
+    size_t systemLength = 0;
+    while (systemDirectory[systemLength]) {
+        ++systemLength;
+    }
+    while (systemLength > 0 &&
+           (systemDirectory[systemLength - 1] == '\\' || systemDirectory[systemLength - 1] == '/')) {
+        --systemLength;
+    }
+    if (systemLength == 0) {
+        return false;
+    }
+    for (size_t i = 0; i < systemLength; ++i) {
+        if (!modulePath[i]) {
+            return false;
+        }
+        char a = modulePath[i] == '/' ? '\\' : modulePath[i];
+        char b = systemDirectory[i] == '/' ? '\\' : systemDirectory[i];
+        if (a >= 'A' && a <= 'Z') {
+            a = static_cast<char>(a - 'A' + 'a');
+        }
+        if (b >= 'A' && b <= 'Z') {
+            b = static_cast<char>(b - 'A' + 'a');
+        }
+        if (a != b) {
+            return false;
+        }
+    }
+    return modulePath[systemLength] == '\\' || modulePath[systemLength] == '/';
+}
+
 // Who originated a create that reached a below-chain hook. Below a foreign chain the immediate
 // caller is always the last overlay in it (the same invariant as for Present), so the originator
 // is the first stack frame that is neither CE, a third-party overlay, the system dxgi image, nor
-// code outside any image (an overlay's relay page).
-enum class CreateSwapchainStackFrameKind { kCaptureEngine, kThirdPartyOverlay, kSystemDxgi, kNoImage, kOther };
+// code outside any image (an overlay's relay page). System-directory images are scaffolding (thread start,
+// CRT, window dispatch) above an overlay's own thread and never the requester of a swapchain create.
+enum class CreateSwapchainStackFrameKind {
+    kCaptureEngine,
+    kThirdPartyOverlay,
+    kSystemDxgi,
+    kSystemModule,
+    kNoImage,
+    kOther
+};
 
 // Returns the index of the originating frame, or -1 when every frame is foreign or CE's own.
 inline int SelectCreateSwapchainOriginatorFrame(const CreateSwapchainStackFrameKind* kinds, int count) {

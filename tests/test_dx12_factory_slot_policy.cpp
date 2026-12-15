@@ -203,6 +203,27 @@ TEST(Dx12FactorySlotPolicyTest, BelowChainOriginatorSkipsCeTheOverlayChainDxgiAn
     const Kind nothing[] = {Kind::kCaptureEngine, Kind::kThirdPartyOverlay};
     EXPECT_EQ(SelectCreateSwapchainOriginatorFrame(nothing, 2), -1);
     EXPECT_EQ(SelectCreateSwapchainOriginatorFrame(nullptr, 3), -1);
+    // An overlay creating a helper swapchain on its own thread has only thread-start/CRT system frames above it.
+    const Kind helperThread[] = {Kind::kCaptureEngine, Kind::kThirdPartyOverlay, Kind::kSystemModule,
+                                 Kind::kSystemModule};
+    EXPECT_EQ(SelectCreateSwapchainOriginatorFrame(helperThread, 4), -1);
+    const Kind helperThreadWithAppCaller[] = {Kind::kCaptureEngine, Kind::kThirdPartyOverlay, Kind::kSystemModule,
+                                              Kind::kOther};
+    EXPECT_EQ(SelectCreateSwapchainOriginatorFrame(helperThreadWithAppCaller, 4), 3);
+}
+
+TEST(Dx12FactorySlotPolicyTest, SystemDirectoryModulesAreScaffoldingNotCreateOriginators) {
+    using ce::dx12_factory_slot::IsSystemDirectoryModulePath;
+    const char* system = R"(C:\WINDOWS\system32)";
+    EXPECT_TRUE(IsSystemDirectoryModulePath(R"(C:\WINDOWS\system32\kernel32.dll)", system));
+    EXPECT_TRUE(IsSystemDirectoryModulePath(R"(c:/windows/SYSTEM32/ucrtbase.dll)", system));
+    EXPECT_TRUE(IsSystemDirectoryModulePath(R"(C:\WINDOWS\system32\user32.dll)", R"(C:\WINDOWS\system32\)"));
+    EXPECT_FALSE(IsSystemDirectoryModulePath(R"(C:\WINDOWS\system32x\kernel32.dll)", system));
+    EXPECT_FALSE(IsSystemDirectoryModulePath(R"(C:\WINDOWS\SysWOW64\kernel32.dll)", system));
+    EXPECT_FALSE(IsSystemDirectoryModulePath(R"(C:\Games\Title\dxgi.dll)", system));
+    EXPECT_FALSE(IsSystemDirectoryModulePath(R"(C:\Games\Title\Client.exe)", system));
+    EXPECT_FALSE(IsSystemDirectoryModulePath(nullptr, system));
+    EXPECT_FALSE(IsSystemDirectoryModulePath(R"(C:\Games\Title\Client.exe)", nullptr));
 }
 
 // 20261017_174523 (BioShock Infinite x86, Steam loaded): both factory body hooks were refused once
@@ -284,8 +305,38 @@ TEST(Dx12FactorySlotPolicyTest, BelowChainCreatesResolveTheOriginatorFromTheStac
     ASSERT_NE(caller, std::string::npos);
     ASSERT_NE(semantics, std::string::npos);
     EXPECT_LT(caller, semantics);
-    // Never an overlay by inference below the chain.
-    EXPECT_NE(belowChain.find("context.callerFromThirdPartyOverlay = false;"), std::string::npos);
+    // A stack with no originator outside CE/the overlay chain/system scaffolding is an overlay helper.
+    EXPECT_NE(belowChain.find("} else if (originator.overlayInChain) {"), std::string::npos);
+    EXPECT_NE(belowChain.find("context.callerFromThirdPartyOverlay = true;"), std::string::npos);
+}
+
+// ReShade installed as dxgi.dll hooks the system factory's CreateSwapChainForHwnd slot above CE, so the game's own
+// create reaches CE with the overlay as its immediate caller. Its originator is the game; only a create with no
+// originator outside CE/overlay/system is the overlay's own helper swapchain.
+TEST(Dx12FactorySlotPolicyTest, OverlayCallerForwardingTheApplicationsCreateIsNotAnOverlayHelper) {
+    const std::string belowChain = ReadSource("hook/d3d12/dx12_hook_swapchain_create_below_chain.cpp");
+    const std::string create = ReadSource("hook/d3d12/dx12_hook_swapchain_create.cpp");
+    ASSERT_FALSE(belowChain.empty());
+    ASSERT_FALSE(create.empty());
+    const size_t resolver =
+        belowChain.find("CreateSwapchainForHwndCallerContext ResolveCreateSwapchainForHwndCallerContext() {");
+    ASSERT_NE(resolver, std::string::npos);
+    EXPECT_NE(belowChain.find("PromoteOverlayForwardedCreateSwapchainCaller(\"CreateSwapChainForHwnd\", context);",
+                              resolver),
+              std::string::npos);
+    const size_t global = create.find("HRESULT RunCreateSwapChainGlobalSemantics(");
+    ASSERT_NE(global, std::string::npos);
+    EXPECT_NE(create.find("PromoteOverlayForwardedCreateSwapchainCaller(\"CreateSwapChain\", effectiveCaller);",
+                          global),
+              std::string::npos);
+    const size_t globalHwnd = create.find("HRESULT STDMETHODCALLTYPE DetourCreateSwapChainForHwndGlobal(");
+    ASSERT_NE(globalHwnd, std::string::npos);
+    EXPECT_NE(create.find("PromoteOverlayForwardedCreateSwapchainCaller(\"DetourCreateSwapChainForHwndGlobal\", "
+                          "callerContext);",
+                          globalHwnd),
+              std::string::npos);
+    const std::string policy = ReadSource("hook/d3d12/dx12_factory_slot_policy.h");
+    EXPECT_NE(policy.find("IsSystemDirectoryModulePath"), std::string::npos);
 }
 
 TEST(Dx12FactorySlotPolicyTest, FactoryVtableDiscoveryNeverEntersAnOverlayFactoryHandler) {

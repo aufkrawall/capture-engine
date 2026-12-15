@@ -4,6 +4,8 @@
 #include "hook/fg/fg_presenter.h"
 #include "hook/streamline/streamline_hook_lifecycle.h"
 
+#include <mutex>
+
 // Swapchain creates that reach CE only BELOW a loaded overlay's factory hooks.
 //
 // With an overlay such as Steam loaded, CE leaves the factory vtable slots and the CreateSwapChainForHwnd
@@ -30,6 +32,18 @@ HMODULE CaptureEngineModule() {
     return s_module;
 }
 
+const char* SystemDirectoryPath() {
+    static char s_directory[MAX_PATH] = {};
+    static std::once_flag s_once;
+    std::call_once(s_once, [] {
+        const UINT length = GetSystemDirectoryA(s_directory, MAX_PATH);
+        if (length == 0 || length >= MAX_PATH) {
+            s_directory[0] = '\0';
+        }
+    });
+    return s_directory;
+}
+
 ce::dx12_factory_slot::CreateSwapchainStackFrameKind ClassifyCreateSwapchainStackFrame(const void* frame,
                                                                                        char* pathOut,
                                                                                        size_t pathOutCount) {
@@ -47,7 +61,45 @@ ce::dx12_factory_slot::CreateSwapchainStackFrameKind ClassifyCreateSwapchainStac
     if (ce::overlay_compat::IsThirdPartyOverlayModulePath(pathOut)) {
         return Kind::kThirdPartyOverlay;
     }
+    if (ce::dx12_factory_slot::IsSystemDirectoryModulePath(pathOut, SystemDirectoryPath())) {
+        return Kind::kSystemModule;
+    }
     return Kind::kOther;
+}
+
+struct CreateSwapchainStackOriginator {
+    bool found = false;
+    bool overlayInChain = false;
+    const void* address = nullptr;
+    char modulePath[MAX_PATH] = {};
+    char overlayPath[MAX_PATH] = {};
+    USHORT frameCount = 0;
+    int originatorFrame = -1;
+};
+
+CreateSwapchainStackOriginator ResolveCreateSwapchainStackOriginator() {
+    using Kind = ce::dx12_factory_slot::CreateSwapchainStackFrameKind;
+    constexpr USHORT kMaxFrames = 32;
+    void* frames[kMaxFrames] = {};
+    Kind kinds[kMaxFrames] = {};
+    CreateSwapchainStackOriginator result;
+    result.frameCount = CaptureStackBackTrace(0, kMaxFrames, frames, nullptr);
+    for (USHORT i = 0; i < result.frameCount; ++i) {
+        char path[MAX_PATH] = {};
+        kinds[i] = ClassifyCreateSwapchainStackFrame(frames[i], path, sizeof(path));
+        if (kinds[i] == Kind::kThirdPartyOverlay && !result.overlayPath[0]) {
+            strncpy_s(result.overlayPath, sizeof(result.overlayPath), path, _TRUNCATE);
+        }
+    }
+    result.overlayInChain = result.overlayPath[0] != '\0';
+    const int originator = ce::dx12_factory_slot::SelectCreateSwapchainOriginatorFrame(kinds, result.frameCount);
+    if (originator >= 0) {
+        result.found = true;
+        result.originatorFrame = originator;
+        result.address = frames[originator];
+        TryGetModulePathFromCodeAddress(result.address, result.modulePath, sizeof(result.modulePath));
+    }
+    return result;
 }
 
 }  // namespace
@@ -65,37 +117,32 @@ bool DX12_IsSwapchainCreateBelowForeignChain() {
 }
 
 CreateSwapchainForHwndCallerContext ResolveCreateSwapchainCallerBelowForeignChain() {
-    using Kind = ce::dx12_factory_slot::CreateSwapchainStackFrameKind;
-    constexpr USHORT kMaxFrames = 24;
-    void* frames[kMaxFrames] = {};
-    const USHORT frameCount = CaptureStackBackTrace(0, kMaxFrames, frames, nullptr);
-    Kind kinds[kMaxFrames] = {};
-    char firstForeignPath[MAX_PATH] = {};
-    for (USHORT i = 0; i < frameCount; ++i) {
-        char path[MAX_PATH] = {};
-        kinds[i] = ClassifyCreateSwapchainStackFrame(frames[i], path, sizeof(path));
-        if (kinds[i] == Kind::kThirdPartyOverlay && !firstForeignPath[0]) {
-            strncpy_s(firstForeignPath, sizeof(firstForeignPath), path, _TRUNCATE);
-        }
-    }
-
+    const CreateSwapchainStackOriginator originator = ResolveCreateSwapchainStackOriginator();
     CreateSwapchainForHwndCallerContext context = {};
-    // Suppressed by construction: below the chain an overlay frame on the stack is the chain itself.
-    context.callerFromThirdPartyOverlay = false;
-    const int originator = ce::dx12_factory_slot::SelectCreateSwapchainOriginatorFrame(kinds, frameCount);
-    if (originator >= 0) {
-        context.callerAddress = frames[originator];
-        TryGetModulePathFromCodeAddress(context.callerAddress, context.callerModulePath,
-                                        sizeof(context.callerModulePath));
+    if (originator.found) {
+        // The overlay frames on the stack are the chain CE sits below; the originator is the requester.
+        context.callerAddress = originator.address;
+        strncpy_s(context.callerModulePath, sizeof(context.callerModulePath), originator.modulePath, _TRUNCATE);
         context.callerFromFFXFGModule = ce::overlay_compat::IsFFXFrameGenerationModulePath(context.callerModulePath);
+    } else if (originator.overlayInChain) {
+        // Every frame belongs to CE, the overlay chain or system scaffolding: the overlay itself created this chain.
+        // Keep the creation-identity helper tag so its Presents never drive the game's overlay routing.
+        context.callerFromThirdPartyOverlay = true;
+        strncpy_s(context.callerModulePath, sizeof(context.callerModulePath), originator.overlayPath, _TRUNCATE);
     }
 
     static std::atomic<int> s_logCount{0};
     const int logCount = s_logCount.fetch_add(1, std::memory_order_relaxed);
-    if (logCount < 12 || (logCount % 256) == 0) {
+    if (originator.found && (logCount < 12 || (logCount % 256) == 0)) {
         HookLogImportant("DX12: below-chain swapchain create originated in %s (frame %d of %u; overlay in chain=%s)",
-                         context.callerModulePath[0] ? context.callerModulePath : "an unresolved frame", originator,
-                         static_cast<unsigned>(frameCount), firstForeignPath[0] ? firstForeignPath : "none");
+                         context.callerModulePath[0] ? context.callerModulePath : "an unresolved frame",
+                         originator.originatorFrame, static_cast<unsigned>(originator.frameCount),
+                         originator.overlayPath[0] ? originator.overlayPath : "none");
+    } else if (originator.overlayInChain && (logCount < 12 || (logCount % 256) == 0)) {
+        HookLogImportant(
+            "DX12: below-chain swapchain create has no originator outside the overlay chain (overlay=%s, frames=%u) "
+            "— treating the created swapchain as the overlay's own",
+            originator.overlayPath, static_cast<unsigned>(originator.frameCount));
     }
     return context;
 }
@@ -171,7 +218,37 @@ context.callerAddress = dx12_hook_s_forwardedCreateSwapchainForHwndCallerContext
 context.callerFromFFXFGModule = ce::overlay_compat::IsFFXFrameGenerationModulePath(context.callerModulePath);
 context.callerFromThirdPartyOverlay = ce::overlay_compat::IsEffectiveCreateSwapchainCallerFromThirdPartyOverlay(
     dx12_hook_s_forwardedCreateSwapchainForHwndCallerContext.callerModulePath, immediateCallerModulePath);
+PromoteOverlayForwardedCreateSwapchainCaller("CreateSwapChainForHwnd", context);
 return context;
+}
+
+bool PromoteOverlayForwardedCreateSwapchainCaller(const char* context, CreateSwapchainForHwndCallerContext& caller) {
+    if (!caller.callerFromThirdPartyOverlay) {
+        return false;
+    }
+    const CreateSwapchainStackOriginator originator = ResolveCreateSwapchainStackOriginator();
+    if (!originator.found || !originator.modulePath[0]) {
+        return false;  // No originator outside CE, the overlay chain and system scaffolding: an overlay helper.
+    }
+
+    char overlayPath[MAX_PATH] = {};
+    strncpy_s(overlayPath, sizeof(overlayPath),
+              caller.callerModulePath[0] ? caller.callerModulePath
+                                         : (originator.overlayPath[0] ? originator.overlayPath : "third-party overlay"),
+              _TRUNCATE);
+    static std::atomic<int> s_logCount{0};
+    const int logCount = s_logCount.fetch_add(1, std::memory_order_relaxed);
+    if (logCount < 20 || (logCount % 256) == 0) {
+        HookLogImportant(
+            "%s: third-party overlay caller %s forwarded a create that originated in %s — treating the overlay as "
+            "a proxy and the created swapchain as the originator's output",
+            context && context[0] ? context : "CreateSwapChain", overlayPath, originator.modulePath);
+    }
+    caller.callerAddress = originator.address;
+    strncpy_s(caller.callerModulePath, sizeof(caller.callerModulePath), originator.modulePath, _TRUNCATE);
+    caller.callerFromFFXFGModule = ce::overlay_compat::IsFFXFrameGenerationModulePath(caller.callerModulePath);
+    caller.callerFromThirdPartyOverlay = false;
+    return true;
 }
 
 

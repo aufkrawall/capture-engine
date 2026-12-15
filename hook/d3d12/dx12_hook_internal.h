@@ -540,6 +540,10 @@ void Dx12TraceLog(const char* api, const char* details);
 bool IsECLCallerFromThirdPartyOverlay(const void* callerAddress, char* modulePathOut = nullptr, size_t modulePathOutCount = 0);
 CreateSwapchainQueueCaptureEvidence BuildCreateSwapchainQueueCaptureEvidence( const void* callerAddress, bool callerFromThirdPartyOverlay, bool callerFromFFXFGModule, bool ffxFrameGenerationInStack, bool callerFromStreamlineFGModule, bool streamlineFrameGenerationInStack, const char* callerModulePath, const char* ffxModulePath);
 CreateSwapchainForHwndCallerContext ResolveCreateSwapchainForHwndCallerContext();
+// Promotes a third-party overlay caller to the stack originator when the overlay forwarded the application's (or a
+// runtime's) own create through its factory proxy; leaves helper creates (no originator outside CE/overlay/system)
+// tagged as third-party overlay swapchains. Returns true when the caller was promoted.
+bool PromoteOverlayForwardedCreateSwapchainCaller(const char* context, CreateSwapchainForHwndCallerContext& caller);
 bool ShouldTreatCreateSwapchainCallerAsThirdPartyOverlay( const char* context, bool rawCallerFromThirdPartyOverlay, bool callerFromFFXFGModule, bool ffxFrameGenerationInStack, bool callerFromStreamlineFGModule, bool streamlineFrameGenerationInStack, const char* callerModulePath);
 bool ShouldUseProtectedOfficialFFXStartupSwapchainCreatePath( const CreateSwapchainQueueCaptureEvidence& captureEvidence);
 void StageProtectedOfficialFFXStartupQueueFromCreateDevice( IUnknown* createDevice, const CreateSwapchainQueueCaptureEvidence& captureEvidence, const char* context);
