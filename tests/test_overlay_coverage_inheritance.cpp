@@ -17,13 +17,13 @@ using ce::dx12_overlay_policy::ShouldInheritFGComposedCoverage;
 using ce::present_originator::Originator;
 
 TEST(OverlayCoverageInheritanceTest, OnlyTheComposingRuntimesOwnPresentsInherit) {
-    EXPECT_TRUE(ShouldInheritFGComposedCoverage(Originator::kStreamline));
-    EXPECT_TRUE(ShouldInheritFGComposedCoverage(Originator::kFFXFrameGeneration));
-    EXPECT_FALSE(ShouldInheritFGComposedCoverage(Originator::kApplication));
-    EXPECT_FALSE(ShouldInheritFGComposedCoverage(Originator::kXeFG));
-    EXPECT_FALSE(ShouldInheritFGComposedCoverage(Originator::kPresentInterposer));
+    EXPECT_TRUE(ShouldInheritFGComposedCoverage(Originator::kStreamline, false));
+    EXPECT_TRUE(ShouldInheritFGComposedCoverage(Originator::kFFXFrameGeneration, false));
+    EXPECT_FALSE(ShouldInheritFGComposedCoverage(Originator::kApplication, false));
+    EXPECT_FALSE(ShouldInheritFGComposedCoverage(Originator::kXeFG, false));
+    EXPECT_FALSE(ShouldInheritFGComposedCoverage(Originator::kPresentInterposer, false));
     // No provenance at all keeps the runtime's own inheritance rule.
-    EXPECT_TRUE(ShouldInheritFGComposedCoverage(Originator::kUnresolved));
+    EXPECT_TRUE(ShouldInheritFGComposedCoverage(Originator::kUnresolved, false));
 }
 
 // Two presents per frame, one drawn and one not: exactly one uncovered present per frame, whatever FG signal
@@ -46,7 +46,7 @@ TEST(OverlayCoverageInheritanceTest, TwoPresentsPerFrameWithOneDrawnCountOneUnco
         for (int frame = 0; frame < kFrames; ++frame) {
             for (const Present& present : pair) {
                 const bool requested = true;  // the Streamline FG signal and an installed PostSL callback
-                const bool inherit = requested && (present.drawn || ShouldInheritFGComposedCoverage(present.originator));
+                const bool inherit = requested && (present.drawn || ShouldInheritFGComposedCoverage(present.originator, false));
                 tracker.NotePresent(present.drawn, inherit);
                 legacy.NotePresent(present.drawn, requested);
             }
@@ -64,10 +64,19 @@ TEST(OverlayCoverageInheritanceTest, StreamlineOutputsOfAnApplicationDrawnFrameS
     OverlayPresentCoverageTracker tracker;
     for (int frame = 0; frame < 100; ++frame) {
         tracker.NotePresent(true, false);  // the game's Present into the proxy, drawn on the normal route
-        tracker.NotePresent(false, ShouldInheritFGComposedCoverage(Originator::kStreamline));
-        tracker.NotePresent(false, ShouldInheritFGComposedCoverage(Originator::kStreamline));
+        tracker.NotePresent(false, ShouldInheritFGComposedCoverage(Originator::kStreamline, false));
+        tracker.NotePresent(false, ShouldInheritFGComposedCoverage(Originator::kStreamline, false));
     }
     EXPECT_EQ(tracker.UncoveredPresents(), 0u);
+}
+
+// Once PostSL draws DLSS-G's outputs itself, one it missed shows no overlay (Talos 20261215_154927: 64 in a row).
+TEST(OverlayCoverageInheritanceTest, AStreamlineOutputTheConfirmedPostSLRouteMissedIsUncovered) {
+    EXPECT_FALSE(ShouldInheritFGComposedCoverage(Originator::kStreamline, true));
+    // FSR FG's outputs and unresolved presents do not depend on PostSL.
+    EXPECT_TRUE(ShouldInheritFGComposedCoverage(Originator::kFFXFrameGeneration, true));
+    EXPECT_TRUE(ShouldInheritFGComposedCoverage(Originator::kUnresolved, true));
+    EXPECT_FALSE(ShouldInheritFGComposedCoverage(Originator::kApplication, true));
 }
 
 }  // namespace

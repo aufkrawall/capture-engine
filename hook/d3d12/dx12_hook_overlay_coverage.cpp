@@ -108,8 +108,14 @@ bool ResolveFGComposedInheritance(bool requested, bool drawObserved, Originator 
     if (drawObserved || !requested) {
         return requested;
     }
-    if (ce::dx12_overlay_policy::ShouldInheritFGComposedCoverage(originator)) {
+    const bool postSLOwnsOutputs =
+        g_PostSLLifecycle.RouteConfirmed() && !ce::dx12_streamline_ui_overlay::HasActiveCoverage();
+    if (ce::dx12_overlay_policy::ShouldInheritFGComposedCoverage(originator, postSLOwnsOutputs)) {
         return true;
+    }
+    const bool missedByPostSL = originator == Originator::kStreamline;
+    if (missedByPostSL) {
+        NoteDX12OverlayCoverageGate("postsl-owned-output-undrawn");
     }
     static std::atomic<uint32_t> s_refusals{0};
     static ce::log_meter::ChangeGate s_refusalGate;
@@ -117,9 +123,10 @@ bool ResolveFGComposedInheritance(bool requested, bool drawObserved, Originator 
     const auto verdict = s_refusalGate.ObserveOrEvery(ce::log_meter::FieldKey(originator, swapchain), refusals, 1000);
     if (verdict) {
         HookLogImportant(
-            "[OVERLAY COVERAGE] FG-composed inheritance refused: no route drew on this present and its originator "
-            "(%s) is no frame-generation runtime that composes CE's overlay - counted uncovered (sc=%p tid=0x%lX "
-            "refusals=%u)%s",
+            "[OVERLAY COVERAGE] FG-composed inheritance refused: no route drew on this present and %s - counted "
+            "uncovered (originator=%s sc=%p tid=0x%lX refusals=%u)%s",
+            missedByPostSL ? "PostSL, which draws every DLSS-G output by now, missed it"
+                           : "its originator is no frame-generation runtime that composes CE's overlay",
             ce::present_originator::OriginatorName(originator), swapchain, GetCurrentThreadId(), refusals,
             ce::log_meter::SuppressedNote(verdict.suppressed).c_str());
     }

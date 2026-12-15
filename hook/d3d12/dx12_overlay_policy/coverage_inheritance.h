@@ -16,10 +16,17 @@ namespace ce::dx12_overlay_policy {
 // OptiScaler XeFG (20261023_183119) counted every XeFG-thread present as covered (`inheritIfNoDraw=1 covered=1`)
 // while CE drew on half of the displayed frames. An unresolved originator (CE's own wrapper presenting, no
 // candidate frame) keeps the runtime's inheritance as before.
-inline bool ShouldInheritFGComposedCoverage(ce::present_originator::Originator present) {
+//
+// Once PostSL is confirmed it alone draws DLSS-G's outputs and the normal route leaves the game's frames to it, so
+// there is no drawn frame left to inherit from: a Streamline present PostSL missed shows no overlay. Talos
+// (20261215_154927) presented 64 of them in a row, all counted as covered. `postSLOwnsOutputs` is false while the
+// overlay is composited into the official UI tag, which DLSS-G does carry into the outputs it generates.
+inline bool ShouldInheritFGComposedCoverage(ce::present_originator::Originator present, bool postSLOwnsOutputs) {
     using ce::present_originator::Originator;
-    return present == Originator::kUnresolved || present == Originator::kStreamline ||
-           present == Originator::kFFXFrameGeneration;
+    if (present == Originator::kStreamline) {
+        return !postSLOwnsOutputs;
+    }
+    return present == Originator::kUnresolved || present == Originator::kFFXFrameGeneration;
 }
 
 // The callback and physical Present run on the same presenter thread. Carry
