@@ -15,8 +15,13 @@
   path; all four LoadLibrary fronts also retry the caller's request when a redirected load fails (`LdrLoadDll` already
   did), logging the fallback. Verified by `FlowLoaderBootstrap.MissingSnippetOverrideFallsBackToTheCallersLoad` and
   `FlowLoaderBootstrap.UnloadableSnippetOverrideFallsBackToTheCallersLoad`.
-- Pending: manual hardware confirmation in `dx12_fg_switch_test.exe` via Steam with the overlay, ReShade and DLSS FG
-  (the fix removes the DLSS-G initialization blocker; runtime overlay/transition validation left to the user).
+- VALIDATED 2026-12-15 in session `20261215_130116` (build 0.1.7729, same Steam + ReShade + inject overlay setup):
+  `hook_debug.log` has the single `nvngx_dlssg.dll not found at configured override path ... falling back to the default
+  load path` line, NGX loads the test app's `nvngx_dlssg.dll` (310.6.0), DLSS FG initializes and stays active
+  (`slDLSSGSetOptions ... eOk`, `Mode now DLSS FG` x3, `slDLSSGGetState ... genFrames=1/2`), FSR FG and DLSS FG switch
+  in both directions, `[OVERLAY COVERAGE] FG transition edge ... uncovered=0 longestStreak=0`, the verbose handoff
+  windows all show `covered=1` with no uncovered streak, the process exits 0 with no dump. A single teardown-present
+  ledger line (`unaccounted=1`) at process exit is benign.
 
 ### 2026-12-15 - `vulkan_fg_switch_test` provider present crash contained; `-fms-extensions` for MS SEH in test apps
 
@@ -134,4 +139,3 @@
 - User session `20261214_031729` (build 0.1.7705, GeForce, Alan Wake 2 with OptiScaler `DLSSG via Streamline` -> `FSR FG` and `XeFG`, installed with elevated setup + elevation service): both FG runs were clean (`skip=0`, `stallCount=0`, ~21 us FSR / ~120 us XeFG Present overhead), but `captureengine.log` warned `[VulkanReg] Stale CaptureEngine layer in HKLM/{64,32}-bit: ...\vulkan_layers\b7696\VK_LAYER_CE_overlay*.json`.
 - Root cause: `b7696` had been registered in `HKLM` during an earlier elevated run. Subsequent elevated installs ran `PreStageVulkanLayerDirectory` (deleting `b7696` on disk) but never pruned stale CE-owned `HKLM\SOFTWARE\Khronos\Vulkan\ImplicitLayers` values (only `engine_uninstall.cpp` cleaned them), and unelevated CE with the elevation service could only warn.
 - Fix (`802ce9fd` + follow-up; `installer.md`, `elevation-and-startup.md`): shared `RemoveOwnedImplicitLayerValuesAt` / `RemoveOwnedHklmImplicitLayerValues` in `installer/files.cpp` + `SelectInstallHklmVulkanRetention` in `installer/install_policy.h` called from `RegisterInstallation`, plus `ce::vulkan_layer::RemoveOwnedHklmRegistrations()` (`BuildHklmCleanupScopes`) called from elevated `--ce-setup` / `--ce-installer-setup` when `desired.elevated` is false. Tests: `InstallerPolicyTest.*`, `InstallerFilesTest.OwnedImplicitLayerRegistryPruningRespectsRetentionAndForeignEntries`, `VulkanLayerRegistrationTest.BuildHklmCleanupScopesTargetsOnlyHklmViewsAndNeverHkcu`.
-
