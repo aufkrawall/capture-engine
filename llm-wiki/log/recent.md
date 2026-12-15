@@ -1,5 +1,14 @@
 # llm-wiki Log
 
+### 2026-12-15 - Review follow-ups to the day's commits
+
+- **Hotkey tracker could hold a modifier down for good** (found by review of `71ff4d71`, no session): a tracker that only
+  counts events misses releases on the secure desktop (Win+L, Ctrl+Alt+Del, UAC). `SyncWithSystem` now takes the
+  asynchronous state before each event, which is correct for every earlier event CE did not consume; only modifiers in
+  the capture's `consumedDown` table keep the tracker's answer. The end of a capture no longer prunes that table by
+  `GetAsyncKeyState` (it reported every consumed key as up and leaked the modifier's release to the application); an
+  entry now ends with its release or with a later press the application receives.
+
 ### 2026-12-15 - Web UI hotkey capture dropped Ctrl/Alt/Shift/Win modifiers
 
 - Session `20261215_143238` (build 0.1.7730): `[Hotkey] capture ended request=1 status=ok combo="4"` after a Web UI

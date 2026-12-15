@@ -83,8 +83,8 @@ struct HotkeyCaptureState {
     std::atomic<uint32_t> endModifiers{0};
     std::atomic<HANDLE> wake{nullptr};
     // Hook thread only. The keys whose press a capture consumed, so their release is consumed with it: this table is
-    // what answers both directions of a keystroke. An entry leaves it with the release it belongs to, and the end of a
-    // capture drops the ones whose key is up again. sawArmed tells whether the capture that ran already saw a key.
+    // what answers both directions of a keystroke. An entry leaves it with the release it belongs to, or with a later
+    // press of that key the application receives. sawArmed tells whether the capture that ran already saw a key.
     bool consumedDown[256] = {};
     bool sawArmed = false;
 };
@@ -215,19 +215,6 @@ bool ReleaseConsumedKey(int vkey) {
     return true;
 }
 
-// Drops the releases a capture still owns for keys that are up again: their press was consumed but the release never
-// reached this hook, so such an entry could only swallow the release of an unrelated later press. A key that is still
-// down keeps its entry, because its release must still be consumed with the press it belongs to. `pressed` is the key
-// this event just took down and is always kept: the asynchronous key state can lag the hook callback that consumed it.
-void PruneConsumedKeys(int pressed) {
-    for (int vkey = 0; vkey < 256; ++vkey) {
-        if (vkey == pressed || !g_HotkeyCapture.consumedDown[vkey])
-            continue;
-        if ((GetAsyncKeyState(vkey) & 0x8000) == 0)
-            g_HotkeyCapture.consumedDown[vkey] = false;
-    }
-}
-
 // The capture state that belongs to the hook thread: the armed deadline and the releases a capture still owes. A
 // published end is not part of it, because a begin the engine accepted may still be owed that end.
 void ClearHotkeyCaptureInput() {
@@ -262,6 +249,12 @@ void RecordWorstCallbackAge(DWORD ageMs) {
     }
 }
 
+// Brings the tracked modifiers up to the state before the event being handled (see HotkeyModifierTracker).
+void SyncHeldModifiers() {
+    g_HotkeyHook.modifiers.SyncWithSystem([](int vkey) { return (GetAsyncKeyState(vkey) & 0x8000) != 0; },
+                                          [](int vkey) { return g_HotkeyCapture.consumedDown[vkey]; });
+}
+
 bool HandleKeyEvent(WPARAM message, const KBDLLHOOKSTRUCT& event, bool pastTimeout) {
     HotkeyKeyAction action;
     if (message == WM_KEYDOWN || message == WM_SYSKEYDOWN) {
@@ -273,9 +266,9 @@ bool HandleKeyEvent(WPARAM message, const KBDLLHOOKSTRUCT& event, bool pastTimeo
     }
 
     const int vkey = static_cast<int>(event.vkCode);
-    // The callback runs before Windows updates the asynchronous key state, and a key the capture
-    // consumes never updates it. The held modifiers therefore come from the events this hook has
-    // observed, not from GetAsyncKeyState.
+    // The callback runs before Windows updates the asynchronous key state for this event, and a key the
+    // capture consumes never updates it: this event and the consumed keys come from the tracker.
+    SyncHeldModifiers();
     g_HotkeyHook.modifiers.Observe(action, vkey);
     const HotkeyModifierState modifiers = g_HotkeyHook.modifiers.State();
 
@@ -414,10 +407,6 @@ void HotkeyHookThreadMain(HANDLE readyEvent) {
     g_HotkeyHook.installError.store(hook ? 0 : GetLastError(), std::memory_order_relaxed);
     g_HotkeyHook.hook.store(hook, std::memory_order_release);
     g_HotkeyHook.installed.store(hook != nullptr, std::memory_order_release);
-    // Seed after the hook is installed and before this thread pumps: a key held when the hook starts is already in
-    // this state, and every event from here on updates it in the callback.
-    if (hook)
-        g_HotkeyHook.modifiers = HotkeyModifierTracker::FromSystem();
     SetEvent(readyEvent);
     if (!hook)
         return;
@@ -755,12 +744,15 @@ HotkeyCaptureKey ObserveHotkeyCaptureKey(HotkeyKeyAction action, int vkey, const
     if (!IsHotkeyCaptureArmed() && g_HotkeyCapture.sawArmed) {
         // No key the capture consumed reached the matcher, so its key state cannot be trusted: a key held when the
         // capture began and released during it was never seen, and the next press would look like auto-repeat. It
-        // starts over, exactly as after a re-installed hook. The releases the capture still owed for keys that are up
-        // again end with it, so no entry can outlive the capture it belongs to.
+        // starts over, exactly as after a re-installed hook. The releases the capture still owes stay owed: a modifier
+        // of the chord is usually still held here, and Windows cannot tell, because it never saw that press.
         g_HotkeyCapture.sawArmed = false;
-        PruneConsumedKeys(action == HotkeyKeyAction::KeyDown && result.consume ? vkey : -1);
         result.resetMatcher = true;
     }
+    // A press that reaches the application takes its release along, whatever a capture consumed of that key before: an
+    // auto-repeat of a key still held, or a later press after a release this hook never saw.
+    if (action == HotkeyKeyAction::KeyDown && !result.consume)
+        (void)ReleaseConsumedKey(vkey);
     // Delivery is decided by that same verdict, so an entry this event cleared above - the key is up again - must not
     // turn into a consume of a key the application is already receiving.
     if (pastTimeout)

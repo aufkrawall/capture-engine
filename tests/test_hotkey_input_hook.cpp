@@ -2,6 +2,7 @@
 #include <windows.h>
 
 #include <filesystem>
+#include <set>
 #include <string>
 
 #include "common/config/config.h"
@@ -123,6 +124,51 @@ TEST(HotkeyModifierTrackerTest, FollowsEachModifierSideAndKeepsOtherKeysOut) {
     tracker.Observe(HotkeyKeyAction::KeyDown, '7');
     tracker.Observe(HotkeyKeyAction::KeyDown, '7');
     ExpectModifiers(tracker.State(), false, true, false, false);
+}
+
+// The release of a modifier that goes up on the secure desktop (Win+L, Ctrl+Alt+Del, UAC) never reaches the hook. The
+// next event has to see the modifier up, or every plain hotkey stops matching until the user taps that modifier.
+TEST(HotkeyModifierTrackerTest, AReleaseTheHookNeverSawDoesNotLeaveTheModifierDown) {
+    std::set<int> down;
+    const auto isDown = [&down](int vkey) { return down.count(vkey) != 0; };
+    const auto notConsumed = [](int) { return false; };
+    HotkeyModifierTracker tracker;
+    const auto press = [&](int vkey) {
+        tracker.SyncWithSystem(isDown, notConsumed);
+        tracker.Observe(HotkeyKeyAction::KeyDown, vkey);
+        down.insert(vkey);  // Windows updates its state after the callback
+    };
+
+    press(VK_LWIN);
+    ExpectModifiers(tracker.State(), false, false, false, true);
+    press('L');
+    down.clear();  // both released on the lock screen
+    press('9');
+    ExpectModifiers(tracker.State(), false, false, false, false);
+
+    AppConfig config;
+    config.hotkeyStartStop = {'9', false, false, false, false};
+    HotkeyOwnership ownership;
+    ownership.record = true;
+    HotkeyBinding bindings[kMaxHotkeyBindings] = {};
+    const size_t count = BuildHotkeyBindings(config, ownership, bindings, kMaxHotkeyBindings);
+    HotkeyMatcher matcher;
+    EXPECT_EQ(matcher.Observe(bindings, count, '9', HotkeyKeyAction::KeyDown, tracker.State()).id, HOTKEY_ID_RECORD);
+
+    // The other way round: a press the hook missed counts as held, as it did when the hook started.
+    down = {VK_RCONTROL};
+    tracker.SyncWithSystem(isDown, notConsumed);
+    ExpectModifiers(tracker.State(), true, false, false, false);
+}
+
+// Windows never saw a press the capture consumed, so its "up" says nothing about that key.
+TEST(HotkeyModifierTrackerTest, TheSystemStateDoesNotOverruleAConsumedModifier) {
+    const auto nothingDown = [](int) { return false; };
+    HotkeyModifierTracker tracker;
+    tracker.Observe(HotkeyKeyAction::KeyDown, VK_LCONTROL);
+    tracker.Observe(HotkeyKeyAction::KeyDown, VK_LSHIFT);
+    tracker.SyncWithSystem(nothingDown, [](int vkey) { return vkey == VK_LCONTROL; });
+    ExpectModifiers(tracker.State(), true, false, false, false);
 }
 
 // The chord text is the answer a client writes into [Hotkeys], so the loader has to read back exactly
@@ -421,6 +467,26 @@ TEST_F(HotkeyCaptureTest, AModifierConsumedByACaptureStillMatchesTheNextHotkey) 
     EXPECT_TRUE(match.swallow);
 }
 
+// The modifier of a recorded chord is still held when the capture ends, and Windows reports it as up because the capture
+// consumed its press. Its release belongs to that press, so the application must not receive it alone.
+TEST_F(HotkeyCaptureTest, TheReleaseOfAChordsModifierIsConsumedAfterTheCaptureEnded) {
+    ASSERT_TRUE(BeginHotkeyCapture(0, kNowMs));
+    ASSERT_TRUE(Down(VK_LCONTROL, Mods(true)).consume);
+    EXPECT_EQ(Capture('7', Mods(true)).end, HotkeyCaptureEnd::Captured);
+    EXPECT_TRUE(Up('7').consume);
+    EXPECT_TRUE(Up(VK_LCONTROL).consume);
+    EXPECT_FALSE(Up(VK_LCONTROL).consume);
+}
+
+// Once the application receives a press of a key, the release is its own, whatever a capture consumed before: an
+// auto-repeat of a key still held when the capture ended, or a later press after a release the hook never saw.
+TEST_F(HotkeyCaptureTest, APressTheApplicationReceivesTakesItsReleaseAlong) {
+    ASSERT_TRUE(BeginHotkeyCapture(0, kNowMs));
+    EXPECT_EQ(Capture('7', Mods(true)).end, HotkeyCaptureEnd::Captured);
+    EXPECT_FALSE(Down('7').consume);
+    EXPECT_FALSE(Up('7').consume) << "the application would keep the key down";
+}
+
 // A release that arrives as the deadline fires still answers for the press this capture consumed, and it must leave no
 // entry behind: the next release of that key, with no capture running, belongs to the application again.
 TEST_F(HotkeyCaptureTest, AReleaseAfterTheDeadlinePairsItsPressAndLeavesNoEntry) {
@@ -525,7 +591,7 @@ TEST(HotkeyCaptureWiringTest, TheHookConsultsTheCaptureBeforeTheHotkeyMatcher) {
 
 // The bug this pins: a chord captured while the hook consumes its modifier press used to lose that modifier because
 // the callback asked GetAsyncKeyState, which Windows has not updated yet (and never updates for a consumed key). The
-// hook has to seed its tracked state outside the callback and update it from every key event before a chord is built.
+// hook has to bring its tracked state up to date and apply the event itself before a chord is built.
 TEST(HotkeyCaptureWiringTest, TheHookBuildsChordsFromTrackedModifierEventsNotGetAsyncKeyState) {
     const std::string source =
         ce::test_source::ReadLogicalSource(std::filesystem::current_path() / "runtime/desktop/hotkey_input_hook.cpp");
@@ -535,18 +601,19 @@ TEST(HotkeyCaptureWiringTest, TheHookBuildsChordsFromTrackedModifierEventsNotGet
     const size_t bodyEnd = source.find("\n}\n", callback);
     ASSERT_NE(bodyEnd, std::string::npos);
     const std::string body = source.substr(callback, bodyEnd - callback);
+    const size_t sync = body.find("SyncHeldModifiers();");
     const size_t observe = body.find("g_HotkeyHook.modifiers.Observe(action, vkey)");
     const size_t capture = body.find("ObserveHotkeyCaptureKey(action, vkey, modifiers,");
     const size_t matcher = body.find("g_HotkeyHook.matcher.Observe(");
+    ASSERT_NE(sync, std::string::npos);
     ASSERT_NE(observe, std::string::npos);
     ASSERT_NE(capture, std::string::npos);
     ASSERT_NE(matcher, std::string::npos);
+    EXPECT_LT(sync, observe) << "the event itself comes on top of the system state";
     EXPECT_LT(observe, capture) << "the chord includes the event itself before it is recorded";
     EXPECT_LT(observe, matcher);
     EXPECT_EQ(body.find("GetAsyncKeyState("), std::string::npos)
         << "the callback runs before Windows updates the asynchronous key state";
-    EXPECT_NE(source.find("HotkeyModifierTracker::FromSystem()"), std::string::npos)
-        << "the hook thread seeds the state outside the callback";
 }
 
 // Both branches of the stop end a capture no hook thread is left to release, and only the joined one can drop a

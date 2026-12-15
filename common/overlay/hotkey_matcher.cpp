@@ -44,19 +44,6 @@ bool ModifiersMatch(const HotkeyBinding& binding, const HotkeyModifierState& mod
 
 }  // namespace
 
-HotkeyModifierTracker HotkeyModifierTracker::FromSystem() {
-    HotkeyModifierTracker tracker;
-    tracker.leftCtrl_ = (GetAsyncKeyState(VK_LCONTROL) & 0x8000) != 0;
-    tracker.rightCtrl_ = (GetAsyncKeyState(VK_RCONTROL) & 0x8000) != 0;
-    tracker.leftShift_ = (GetAsyncKeyState(VK_LSHIFT) & 0x8000) != 0;
-    tracker.rightShift_ = (GetAsyncKeyState(VK_RSHIFT) & 0x8000) != 0;
-    tracker.leftAlt_ = (GetAsyncKeyState(VK_LMENU) & 0x8000) != 0;
-    tracker.rightAlt_ = (GetAsyncKeyState(VK_RMENU) & 0x8000) != 0;
-    tracker.leftWin_ = (GetAsyncKeyState(VK_LWIN) & 0x8000) != 0;
-    tracker.rightWin_ = (GetAsyncKeyState(VK_RWIN) & 0x8000) != 0;
-    return tracker;
-}
-
 void HotkeyModifierTracker::Observe(HotkeyKeyAction action, int vkey) {
     const bool down = action == HotkeyKeyAction::KeyDown;
     switch (vkey) {

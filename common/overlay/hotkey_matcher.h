@@ -55,15 +55,35 @@ enum class HotkeyKeyAction { KeyDown, KeyUp };
 // A low-level keyboard hook must not read the modifier state with GetAsyncKeyState: Windows calls the callback
 // before the asynchronous key state is updated, and a key a hotkey capture consumes never updates it at all. A chord
 // recorded as Ctrl+7 would therefore arrive as "7", and a modifier consumed by a capture would hide itself from the
-// next configured hotkey. The tracker starts from the system state when the hook starts and then follows every key
-// down/up the hook sees, including the synthetic Ctrl+Alt pair Windows sends for AltGr on layouts that have it.
+// next configured hotkey.
+//
+// The hook does not see every event either: a release on the secure desktop (Win+L, Ctrl+Alt+Del, a UAC prompt) or
+// while the system had dropped the hook never arrives, and a tracker that only counted events would hold that modifier
+// down until the user tapped it again. So each event starts from the system state, which by then covers every earlier
+// event, and the tracker's own record answers only for the keys a capture consumed. The event itself comes on top.
 // Hook thread only; tests drive it without installing a hook.
 class HotkeyModifierTracker {
 public:
     HotkeyModifierTracker() = default;
 
-    // Reads the current physical modifier state. Only valid outside the hook callback.
-    static HotkeyModifierTracker FromSystem();
+    // Takes over the system's state of every modifier whose press no capture consumed. Call before Observe, for every
+    // event. `isDown(vkey)` is the asynchronous key state, `isConsumed(vkey)` tells whether a capture consumed the
+    // press that holds the key.
+    template <typename IsDown, typename IsConsumed>
+    void SyncWithSystem(IsDown&& isDown, IsConsumed&& isConsumed) {
+        const auto sync = [&](bool& held, int vkey) {
+            if (!isConsumed(vkey))
+                held = isDown(vkey);
+        };
+        sync(leftCtrl_, VK_LCONTROL);
+        sync(rightCtrl_, VK_RCONTROL);
+        sync(leftShift_, VK_LSHIFT);
+        sync(rightShift_, VK_RSHIFT);
+        sync(leftAlt_, VK_LMENU);
+        sync(rightAlt_, VK_RMENU);
+        sync(leftWin_, VK_LWIN);
+        sync(rightWin_, VK_RWIN);
+    }
 
     // Applies one observed key event. A key that is not a modifier leaves the state unchanged.
     void Observe(HotkeyKeyAction action, int vkey);
