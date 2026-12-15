@@ -58,6 +58,20 @@ bool DX12Backend::IsUploadSlotReusable(int slot) {
     return false;
 }
 
+// The slot's newest draw was an inline callback draw (its marker proves it) or a fence-guarded one; both records have to
+// agree, because only the newest of them counts. A slot pinned by a route that tracks completion itself has no guard.
+bool DX12Backend::IsUploadSlotProvedFinished(int slot) const {
+    const uint32_t inlineGuard = inlineSlots.Guard(static_cast<std::size_t>(slot));
+    const bool inlineFinished = inlineGuard != 0 && inlineCompletions && inlineCompletions[slot] == inlineGuard;
+    if (inlineGuard != 0 && !inlineFinished)
+        return false;
+    if (slot >= kFramePoolSize)
+        return inlineFinished;
+    ID3D12Fence* fence = slotGuardBinding.GetFence();
+    return ce::dx12_overlay_policy::IsOverlayUploadSlotProvedFinished(slotFenceValue[slot], fence != nullptr,
+                                                                     fence ? fence->GetCompletedValue() : 0);
+}
+
 bool DX12Backend::ResizeVertexBuffer(int slot, size_t requiredBytes) {
     DX12_DEBUG_STEP("ResizeVertexBuffer", "START - slot=%d, required=%zu, current=%zu", slot, requiredBytes,
                     vertexBufferSize[slot]);

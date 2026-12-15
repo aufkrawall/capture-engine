@@ -10,18 +10,9 @@
 #include "hook/streamline/streamline_hook.h"
 #include "hook/fg/fg_runtime_state.h"
 #include "hook/runtime/hook_common.h"
-#include "hook/overlay/custom_overlay_vk.h"
 #include "hook/wrappers/vulkan_dxgi_fifo_present.h"
 
 void LayerLog(const char*, ...) {}
-
-// The Vulkan overlay backend is the real one; the layer's queue lock it takes lives in the layer DLL. Declared here
-// because this unit does not include the layer's header.
-bool ShouldSerializeQueueSubmission(VkQueue) {
-    return false;
-}
-void LockBorrowedQueueSubmission() {}
-void UnlockBorrowedQueueSubmission() {}
 
 // Stubs for dxgi_shared.cpp dependencies
 bool IsInWrapperPresent() {

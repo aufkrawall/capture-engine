@@ -99,6 +99,10 @@ struct DeviceDispatch {
     PFN_vkGetDeviceQueue fp_vkGetDeviceQueue = nullptr;
     PFN_vkGetDeviceQueue2 fp_vkGetDeviceQueue2 = nullptr;
     PFN_vkQueueSubmit fp_vkQueueSubmit = nullptr;
+    // fp_vkQueueSubmit under the lock of a queue borrowed from the game. For the overlay backend, which submits on the
+    // layer's behalf but is also compiled into the hook DLL, where the layer's functions do not exist.
+    VkResult (*submitSerialized)(const DeviceDispatch& dispatch, VkQueue queue, const VkSubmitInfo& submit,
+                                 VkFence fence) = nullptr;
     PFN_vkQueueSubmit2 fp_vkQueueSubmit2 = nullptr;
     PFN_vkQueueSubmit2KHR fp_vkQueueSubmit2KHR = nullptr;
     PFN_vkQueueWaitIdle fp_vkQueueWaitIdle = nullptr;
@@ -716,6 +720,7 @@ void SetBorrowedOverlaySubmitQueue(VkQueue queue);
 bool ShouldSerializeQueueSubmission(VkQueue queue);
 void LockBorrowedQueueSubmission();
 void UnlockBorrowedQueueSubmission();
+VkResult SubmitSerialized(const DeviceDispatch& dispatch, VkQueue queue, const VkSubmitInfo& submit, VkFence fence);
 
 // VkQueue is externally synchronized. CE submits on a queue the game owns only
 // as the last-resort overlay path (hardware with a single graphics queue), and

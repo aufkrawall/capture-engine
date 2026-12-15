@@ -82,11 +82,18 @@ bool DX12DescFreeBackend::UpdateFontTexture(int fontWidth, int fontHeight, const
         return false;
     }
 
-    if (prevFont)
-        retiredFontBuffers_.push_back(prevFont);
-    if (prevUpload)
-        retiredFontBuffers_.push_back(prevUpload);
+    // Frames in flight still sample the old buffer; Render releases it once their slots have finished.
+    retiredFonts_.Retire(FontBuffers{prevFont, prevUpload});
     return true;
+}
+
+void DX12DescFreeBackend::ReleaseFontBuffers(FontBuffers& buffers) {
+    if (buffers.buffer)
+        buffers.buffer->Release();
+    if (buffers.upload)
+        buffers.upload->Release();
+    buffers = {};
+    HookLogImportant("DescFree: replaced font atlas released");
 }
 
 bool DX12DescFreeBackend::Initialize(int fontWidth, int fontHeight, const uint8_t* fontData)  {
@@ -344,6 +351,14 @@ void DX12DescFreeBackend::Render(const std::vector<CustomOverlay::DrawVertex>& v
         drawCommands();
     }
     slotFenceValue_[slot] = dx12_hook_s_descFreeSlotGuardValue;
+    retiredFonts_.NoteDraw(
+        static_cast<size_t>(slot),
+        [this](size_t other) {
+            ID3D12Fence* fence = slotGuardBinding_.GetFence();
+            return ce::dx12_overlay_policy::IsOverlayUploadSlotProvedFinished(
+                slotFenceValue_[other], fence != nullptr, fence ? fence->GetCompletedValue() : 0);
+        },
+        ReleaseFontBuffers);
 
     // DIAGNOSTIC: per-frame overlay GPU footprint (draw count + vertex/index bytes). This is
     // what CE submits to the app's queue each frame; compare 32-bit vs 64-bit hook_debug.log
@@ -391,11 +406,7 @@ void DX12DescFreeBackend::Shutdown()  {
         fontUploadBuffer_->Release();
         fontUploadBuffer_ = nullptr;
     }
-    for (ID3D12Resource* retired : retiredFontBuffers_) {
-        if (retired)
-            retired->Release();
-    }
-    retiredFontBuffers_.clear();
+    retiredFonts_.ReleaseAll(ReleaseFontBuffers);
     for (FormatPipelines& pipelines : pipelines_) {
         if (pipelines.textured)
             pipelines.textured->Release();

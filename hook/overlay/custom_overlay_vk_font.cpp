@@ -8,7 +8,7 @@ namespace CustomOverlay {
 bool VulkanBackend::UploadFontImage(int width, int height, const uint8_t* data, FontAtlasResources& atlas) {
     DeviceDispatch* disp = static_cast<DeviceDispatch*>(deviceDispatch);
     InstanceDispatch* instDisp = static_cast<InstanceDispatch*>(instanceDispatch);
-    if (!disp || !instDisp || width <= 0 || height <= 0 || !data)
+    if (!disp || !disp->submitSerialized || !instDisp || width <= 0 || height <= 0 || !data)
         return false;
 
     // Create image
@@ -190,8 +190,7 @@ bool VulkanBackend::UploadFontImage(int width, int height, const uint8_t* data, 
         submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
         submitInfo.commandBufferCount = 1;
         submitInfo.pCommandBuffers = &cmd;
-        ScopedBorrowedQueueSubmission submissionGuard(queue);
-        result = disp->fp_vkQueueSubmit(queue, 1, &submitInfo, uploadFence);
+        result = disp->submitSerialized(*disp, queue, submitInfo, uploadFence);
     }
     if (result == VK_SUCCESS)
         result = disp->fp_vkWaitForFences(device, 1, &uploadFence, VK_TRUE, UINT64_MAX);

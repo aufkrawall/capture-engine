@@ -42,6 +42,11 @@ std::mutex& AtlasCacheMutex() {
     return mutex;
 }
 
+// Least recently used first. A rebuilt backend and a second one ask for the atlas in use, and changing a setting back
+// and forth asks for the previous ones; every further size the user tries would only hold memory, megabytes at large
+// scales and in the address space of 32-bit games.
+constexpr size_t kMaxCachedAtlases = 4;
+
 std::vector<std::shared_ptr<const AtlasSnapshot>>& AtlasCache() {
     static std::vector<std::shared_ptr<const AtlasSnapshot>> cache;
     return cache;
@@ -50,14 +55,16 @@ std::vector<std::shared_ptr<const AtlasSnapshot>>& AtlasCache() {
 std::shared_ptr<const AtlasSnapshot> FindAtlasSnapshot(const char* fontName, int fontSize, float scale, int weight,
                                                        bool acceptSubstitute, float outlineThickness) {
     std::lock_guard<std::mutex> lock(AtlasCacheMutex());
-    for (const auto& snapshot : AtlasCache()) {
-        if (snapshot->fontSize == fontSize && snapshot->dpiScale == scale && snapshot->weight == weight &&
-            snapshot->outlineThickness == outlineThickness && snapshot->fontName == fontName &&
-            (acceptSubstitute || !snapshot->acceptsSubstitute)) {
-            return snapshot;
-        }
-    }
-    return nullptr;
+    auto& cache = AtlasCache();
+    const auto found = std::find_if(cache.begin(), cache.end(), [&](const auto& snapshot) {
+        return snapshot->fontSize == fontSize && snapshot->dpiScale == scale && snapshot->weight == weight &&
+               snapshot->outlineThickness == outlineThickness && snapshot->fontName == fontName &&
+               (acceptSubstitute || !snapshot->acceptsSubstitute);
+    });
+    if (found == cache.end())
+        return nullptr;
+    std::rotate(found, found + 1, cache.end());
+    return cache.back();
 }
 
 constexpr int kDegreeSlot = 127;
@@ -476,6 +483,8 @@ void FontAtlas::PublishSnapshot(const char* fontName, int fontSize, float scale,
             return;
         }
     }
+    if (AtlasCache().size() >= kMaxCachedAtlases)
+        AtlasCache().erase(AtlasCache().begin());
     AtlasCache().push_back(std::move(snapshot));
 }
 

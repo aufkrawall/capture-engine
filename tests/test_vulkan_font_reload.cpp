@@ -133,7 +133,7 @@ protected:
                                            const VkBufferMemoryBarrier*, uint32_t, const VkImageMemoryBarrier*) {};
         table.fp_vkCmdCopyBufferToImage = [](VkCommandBuffer, VkBuffer, VkImage, VkImageLayout, uint32_t,
                                              const VkBufferImageCopy*) {};
-        table.fp_vkQueueSubmit = [](VkQueue, uint32_t, const VkSubmitInfo*, VkFence) -> VkResult {
+        table.submitSerialized = [](const DeviceDispatch&, VkQueue, const VkSubmitInfo&, VkFence) -> VkResult {
             return g_fake->submitResult;
         };
         table.fp_vkWaitForFences = [](VkDevice, uint32_t, const VkFence*, VkBool32, uint64_t) -> VkResult {

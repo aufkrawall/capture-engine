@@ -155,6 +155,13 @@ inline bool IsOverlayUploadSlotInFlight(uint64_t slotGuardFenceValue, uint64_t g
     return slotGuardFenceValue != 0 && gpuCompletedFenceValue < slotGuardFenceValue;
 }
 
+// Whether the fence alone proves the slot's newest draw finished. Stricter than "not in flight": a slot without a guard
+// value may be reused because its route proves completion elsewhere, but here nothing has been proved about it.
+inline bool IsOverlayUploadSlotProvedFinished(uint64_t slotGuardFenceValue, bool hasFence,
+                                              uint64_t gpuCompletedFenceValue) {
+    return hasFence && slotGuardFenceValue != 0 && gpuCompletedFenceValue >= slotGuardFenceValue;
+}
+
 inline bool ShouldRecordDescFreeFontUpload(bool uploadPending, bool hasDefaultFontBuffer, bool hasUploadBuffer) {
     return uploadPending && hasDefaultFontBuffer && hasUploadBuffer;
 }

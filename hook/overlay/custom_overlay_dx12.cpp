@@ -40,7 +40,7 @@ bool DX12Backend::UpdateFontTexture(int fontTextureWidth, int fontTextureHeight,
     if (PreferSolidTextGeometry())
         return true;
 
-    RetiredFontResources previous;
+    FontResources previous;
     previous.srvHeap = std::move(srvHeap);
     previous.fontTexture = std::move(fontTexture);
     previous.uploadBuffer = std::move(uploadBuffer);
@@ -58,8 +58,7 @@ bool DX12Backend::UpdateFontTexture(int fontTextureWidth, int fontTextureHeight,
         return false;
     }
 
-    if (previous.srvHeap || previous.fontTexture || previous.uploadBuffer)
-        retiredFontResources.push_back(std::move(previous));
+    retiredFonts.Retire(std::move(previous));
     return true;
 }
 
@@ -145,12 +144,11 @@ void DX12Backend::Shutdown() {
         (void)srvHeap.Detach();
         (void)fontTexture.Detach();
         (void)uploadBuffer.Detach();
-        for (auto& retired : retiredFontResources) {
+        retiredFonts.ReleaseAll([](FontResources& retired) {
             (void)retired.srvHeap.Detach();
             (void)retired.fontTexture.Detach();
             (void)retired.uploadBuffer.Detach();
-        }
-        retiredFontResources.clear();
+        });
         (void)slotGuardBinding.Detach();
         (void)inlineCompletionBuffer.Detach();
         (void)retirementDevice.Detach();
@@ -194,7 +192,7 @@ void DX12Backend::Shutdown() {
     srvHeap.Reset();
     fontTexture.Reset();
     uploadBuffer.Reset();
-    retiredFontResources.clear();
+    retiredFonts.ReleaseAll([](FontResources& retired) { retired = {}; });
     slotGuardBinding.Reset();
     inlineCompletionBuffer.Reset();
     inlineCompletions = nullptr;

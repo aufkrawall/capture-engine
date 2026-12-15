@@ -13,6 +13,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include "hook/overlay/retired_font_atlases.h"
 #include "hook/overlay/upload_slot_geometry.h"
 #include <string>
 #include <vector>
@@ -156,7 +157,6 @@ bool IsUploadSlotReusable(int slot);
 
     ID3D12Resource* fontBuffer_ = nullptr;
     ID3D12Resource* fontUploadBuffer_ = nullptr;
-    std::vector<ID3D12Resource*> retiredFontBuffers_;
     D3D12_GPU_VIRTUAL_ADDRESS fontGpuAddr_ = 0;
     size_t fontBufferSize_ = 0;
     bool fontUploadPending_ = false;
@@ -172,6 +172,12 @@ bool IsUploadSlotReusable(int slot);
     CustomOverlay::UploadSlotGeometry uploadedGeometry_{kPoolSize};
     ce::dx12_overlay_policy::UploadSlotGuardFenceBinding slotGuardBinding_;
     UINT64 slotFenceValue_[kPoolSize] = {};
+    struct FontBuffers {
+        ID3D12Resource* buffer = nullptr;
+        ID3D12Resource* upload = nullptr;
+    };
+    static void ReleaseFontBuffers(FontBuffers& buffers);
+    CustomOverlay::RetiredFontAtlases<FontBuffers, kPoolSize> retiredFonts_;
     std::atomic<int> nextUploadSlot_{-1};
     int frameIdx_ = 0;
     uint32_t inFlightSkipStreak_ = 0;

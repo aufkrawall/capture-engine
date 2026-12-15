@@ -47,7 +47,12 @@ bool DX12Backend::PrimeResources(ID3D12GraphicsCommandList* cmdList) {
         return false;
     }
 
-    return UploadFontTextureIfNeeded(cmdList);
+    const bool recordsUpload = HasPendingResources();
+    if (!UploadFontTextureIfNeeded(cmdList))
+        return false;
+    if (recordsUpload)
+        retiredFonts.NoteUploadOutsideDraw();
+    return true;
 }
 
 bool DX12Backend::UploadFontTextureIfNeeded(ID3D12GraphicsCommandList* cmdList) {
@@ -297,6 +302,13 @@ void DX12Backend::Render(const std::vector<DrawVertex>& vertices, const std::vec
         MarkInlineUploadComplete(inlineList.Get(), slot);
     else
         slotFenceValue[slot] = nextSlotFenceValue;
+    retiredFonts.NoteDraw(
+        static_cast<std::size_t>(slot),
+        [this](std::size_t other) { return IsUploadSlotProvedFinished(static_cast<int>(other)); },
+        [](FontResources& retired) {
+            retired = {};
+            HookLogImportant("DX12 Overlay: replaced font atlas released");
+        });
     DX12_DEBUG_FRAME(s_RenderCounter, "Render complete: %d draw calls slot=%d vb=%zu ib=%zu bytes", drawCallCount, slot,
                      vbSize, ibSize);
     if (logThisRender) {

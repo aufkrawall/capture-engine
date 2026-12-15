@@ -49,6 +49,11 @@ void UnlockBorrowedQueueSubmission() {
     BorrowedQueueSubmissionLock().unlock();
 }
 
+VkResult SubmitSerialized(const DeviceDispatch& dispatch, VkQueue queue, const VkSubmitInfo& submit, VkFence fence) {
+    ScopedBorrowedQueueSubmission guard(queue);
+    return dispatch.fp_vkQueueSubmit(queue, 1, &submit, fence);
+}
+
 PFN_vkSetDeviceLoaderData FindDeviceLoaderDataCallback(const VkDeviceCreateInfo& createInfo) {
     for (const VkBaseInStructure* node = reinterpret_cast<const VkBaseInStructure*>(createInfo.pNext); node;
          node = node->pNext) {

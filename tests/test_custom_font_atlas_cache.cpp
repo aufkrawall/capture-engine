@@ -56,6 +56,22 @@ TEST(CustomFontAtlasCache, DifferentScaleIsADifferentAtlas) {
     EXPECT_GT(scaled.GetLineHeight(), base.GetLineHeight());
 }
 
+// Every size the user tries would otherwise stay in memory for the rest of the game.
+TEST(CustomFontAtlasCache, OnlyTheAtlasesUsedLastAreKept) {
+    const auto rasterizes = [](float scale) {
+        const uint32_t before = FontAtlas::RasterizedAtlasCount();
+        FontAtlas atlas;
+        EXPECT_TRUE(atlas.Initialize("Arial", 11, scale));
+        return FontAtlas::RasterizedAtlasCount() != before;
+    };
+    EXPECT_TRUE(rasterizes(1.0f));
+    for (int step = 1; step <= 8; ++step) {
+        EXPECT_TRUE(rasterizes(1.0f + static_cast<float>(step) * 0.1f));
+        EXPECT_FALSE(rasterizes(1.0f)) << "in use all along, so it stays; step " << step;
+    }
+    EXPECT_TRUE(rasterizes(1.1f)) << "tried once and long replaced";
+}
+
 // Solid shapes sample this block, so it must be fully white around the published coordinates and a
 // linear filter on any glyph must not reach it, whatever size the atlas chose.
 TEST(CustomFontAtlasCache, TheWhiteBlockIsOpaqueAndNoGlyphComesNearIt) {

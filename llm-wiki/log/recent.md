@@ -8,7 +8,14 @@
   atlas now owns its image, view, pool and set (`custom_overlay_vk_font.cpp`), and a replaced one goes to
   `RetiredFontAtlases` (`hook/overlay/retired_font_atlases.h`): it is released when the upload slots whose newest draw
   sampled it are taken again, the proof the vertex ring already relies on. `tests/test_vulkan_font_reload.cpp` drives
-  the real backend with a fake dispatch table; the `VulkanBackend` stub in `test_stubs.cpp` is gone.
+  the real backend with a fake dispatch table; the `VulkanBackend` stub in `test_stubs.cpp` is gone. The hook DLL also
+  compiles `hook/overlay/custom_overlay_vk*.cpp` but not the layer, so the backend may not call layer functions: the
+  locked submit reaches it as `DeviceDispatch::submitSerialized`.
+- **DX12 live font reloads kept every replaced atlas until shutdown:** both backends now use `RetiredFontAtlases` too. A
+  slot counts as finished when it is reused, or when its own fence guard or inline marker proves it
+  (`IsOverlayUploadSlotProvedFinished`; a zero guard allows reuse but proves nothing). The CPU atlas cache keeps the
+  four last used entries. `FlowFontReload.*` checks on WARP that every reload is followed by a release and no present
+  loses the overlay; WARP cannot show a release that is too early.
 - **Hotkey tracker could hold a modifier down for good** (found by review of `71ff4d71`, no session): a tracker that only
   counts events misses releases on the secure desktop (Win+L, Ctrl+Alt+Del, UAC). `SyncWithSystem` now takes the
   asynchronous state before each event, which is correct for every earlier event CE did not consume; only modifiers in

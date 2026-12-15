@@ -13,6 +13,7 @@
 #include <atomic>
 #include <vector>
 #include "common/overlay/custom_overlay.h"
+#include "retired_font_atlases.h"
 #include "upload_slot_geometry.h"
 #include "hook/d3d12/dx12_overlay_policy/upload_slot_guard.h"
 #include "hook/d3d12/dx12_overlay_policy/inline_upload_slots.h"
@@ -101,13 +102,11 @@ private:
     ComPtr<ID3D12DescriptorHeap> srvHeap;
     ComPtr<ID3D12Resource> fontTexture;
     ComPtr<ID3D12Resource> uploadBuffer;  // For texture upload
-    struct RetiredFontResources {
+    struct FontResources {
         ComPtr<ID3D12DescriptorHeap> srvHeap;
         ComPtr<ID3D12Resource> fontTexture;
         ComPtr<ID3D12Resource> uploadBuffer;
     };
-    // Previous font textures kept alive until Shutdown so in-flight GPU work referencing them never UAFs.
-    std::vector<RetiredFontResources> retiredFontResources;
 
     // Per-frame buffer pool — prevents CPU/GPU data race on upload-heap buffers.
     // Pool size matches the command allocator pool in dx12_hook.cpp so fence
@@ -117,6 +116,9 @@ private:
     // grow without waiting when those slots are still in flight.
     static constexpr int kMaxUploadSlots = 128;
     UploadSlotGeometry uploadedGeometry{kMaxUploadSlots};
+    // Replaced font textures that frames in flight still sample.
+    RetiredFontAtlases<FontResources, kMaxUploadSlots> retiredFonts;
+    bool IsUploadSlotProvedFinished(int slot) const;
     // The ring's initial VB/IB regions share one upload-heap allocation (slotArena); vertexBuffer/indexBuffer
     // hold only per-slot replacements created when a slot outgrows its region. Draws bind the GPU addresses.
     ComPtr<ID3D12Resource> slotArena;

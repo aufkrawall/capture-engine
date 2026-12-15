@@ -538,6 +538,11 @@ TEST(DXGISharedTest, OverlayUploadSlotGuardDisabledForFGAndMissingFence) {
 TEST(DXGISharedTest, OverlayUploadSlotInFlightOnlyWhenGpuBehindActiveGuard) {
     namespace pol = ce::dx12_overlay_policy;
     // Guard 0 (disabled) -> never in flight, regardless of completed value.
+    // A missing guard lets a slot be reused, but proves nothing about what its last draw still reads.
+    EXPECT_FALSE(pol::IsOverlayUploadSlotProvedFinished(0u, true, 100u));
+    EXPECT_FALSE(pol::IsOverlayUploadSlotProvedFinished(5u, true, 4u));
+    EXPECT_TRUE(pol::IsOverlayUploadSlotProvedFinished(5u, true, 5u));
+    EXPECT_FALSE(pol::IsOverlayUploadSlotProvedFinished(5u, false, 0u));
     EXPECT_FALSE(pol::IsOverlayUploadSlotInFlight(0u, 0u));
     EXPECT_FALSE(pol::IsOverlayUploadSlotInFlight(0u, 100u));
     // GPU has reached or passed the guard -> reusable.
