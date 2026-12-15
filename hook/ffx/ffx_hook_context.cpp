@@ -229,6 +229,7 @@ ffxReturnCode_t Hooked_ffxConfigure(ffxContext* ffx_hook_context,  const ffxConf
         std::lock_guard<std::mutex> lock(ffx_hook_g_ContextMapMutex);
         isVulkanContext = ffx_hook_g_VulkanContextSet.find(contextHandle) != ffx_hook_g_VulkanContextSet.end();
         contextTracked = !contextHandle || ffx_hook_g_ContextTypeMap.find(contextHandle) != ffx_hook_g_ContextTypeMap.end();
+        // NOLINTNEXTLINE(bugprone-nondeterministic-pointer-iteration-order) - existence check; the order cannot change the flag
         for (const auto& entry : ffx_hook_g_ContextTypeMap) {
             if (entry.second == ffx_hook_FFX_API_EFFECT_ID_FRAMEGENERATIONSWAPCHAIN &&
                 ffx_hook_g_VulkanContextSet.find(entry.first) == ffx_hook_g_VulkanContextSet.end()) {
@@ -638,6 +639,7 @@ ffxReturnCode_t Hooked_ffxConfigure(ffxContext* ffx_hook_context,  const ffxConf
     bool hasLiveSwapchainNow = false;
     {
         std::lock_guard<std::mutex> lock(ffx_hook_g_ContextMapMutex);
+        // NOLINTNEXTLINE(bugprone-nondeterministic-pointer-iteration-order) - existence check; the order cannot change the flag
         for (const auto& entry : ffx_hook_g_ContextTypeMap) {
             if (entry.second == ffx_hook_FFX_API_EFFECT_ID_FRAMEGENERATIONSWAPCHAIN &&
                 ffx_hook_g_VulkanContextSet.find(entry.first) == ffx_hook_g_VulkanContextSet.end()) {

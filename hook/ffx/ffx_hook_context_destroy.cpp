@@ -67,6 +67,7 @@ ffxReturnCode_t Hooked_ffxDestroyContext(ffxContext* ffx_hook_context, const ffx
                                                  ffx_hook_g_FrameGenerationRoutingByContext.end(),
                                                  [](const auto& entry) { return entry.second.enabled; });
             }
+            // NOLINTNEXTLINE(bugprone-nondeterministic-pointer-iteration-order) - accumulates remaining-context flags; order is irrelevant
             for (const auto& entry : ffx_hook_g_ContextTypeMap) {
                 if (ffx_hook_g_VulkanContextSet.find(entry.first) != ffx_hook_g_VulkanContextSet.end()) {
                     continue;
