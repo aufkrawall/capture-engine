@@ -240,6 +240,33 @@ TEST(FlowDLSS, ActiveRecreationAfterNativeQueueReturnCoversTheFirstOutput) {
     ExpectNoDebugLayerErrors();
 }
 
+// Talos with Steam's overlay and OptiScaler (session 20261215_154927): DLSS-G came up, PostSL drew seven outputs, then
+// the title stopped presenting for 439 ms and again for 1207 ms while it loaded. For 500 ms after each gap the outputs
+// on the thread that had always presented took no PostSL route, and the normal route left them to PostSL: 64 presents
+// without the overlay, every one counted as covered.
+TEST(FlowDLSS, LoadingGapsWhilePostSLSettlesKeepTheOverlayOnEveryOutput) {
+    FlowGame game(CurrentTestName());
+    ASSERT_TRUE(game.CreateDeviceAndSwapchain(StreamlineGameOptions())) << game.Error();
+    ASSERT_TRUE(game.RenderFrames(30)) << game.Error();
+    ASSERT_TRUE(game.SetDLSSFrameGeneration(true)) << game.Error();
+    for (int frame = 0; frame < 60 && !game.PostSLLifecycle().confirmedInEpoch; ++frame) {
+        ASSERT_TRUE(game.RenderFrame()) << game.Error();
+    }
+    ASSERT_TRUE(game.PostSLLifecycle().confirmedInEpoch) << game.LogDirectory();
+
+    const auto before = game.Coverage();
+    const auto physicalBefore = game.PhysicalPresents();
+    game.AdvanceVirtualClock(439'000);
+    ASSERT_TRUE(game.RenderFrame()) << game.Error();
+    game.AdvanceVirtualClock(1'207'000);
+    ASSERT_TRUE(game.RenderFrames(200)) << game.Error();  // the gap counts as recent for 500 ms
+    const auto after = game.Coverage();
+    // Draws, not the ledger's verdict: the ledger called the undrawn outputs covered.
+    EXPECT_EQ(after.draws - before.draws, game.PhysicalPresents() - physicalBefore) << "logs: " << game.LogDirectory();
+    ExpectEveryPresentCoveredOnce(game);
+    ExpectNoDebugLayerErrors();
+}
+
 TEST(FlowDLSS, ColdHandoffDrawsTheFirstNativeOutput) {
     FlowGame game(CurrentTestName());
     auto options = StreamlineGameOptions();

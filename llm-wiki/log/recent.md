@@ -1,5 +1,23 @@
 # llm-wiki Log
 
+### 2026-12-15 - Overlay gone for 1.2 s and 0.5 s while Talos started with DLSS FG
+
+- Session `20261215_154927` (build 0.1.7733, Talos PID 400, Steam overlay + OptiScaler as `WINMM.dll`, DLSS-G 4x): after
+  PostSL had drawn outputs 31-37, present 38 (after a 439 ms gap) carried no overlay and stayed on screen for 1207 ms;
+  39 was drawn on DLSS-G's worker thread; then 63 presents on the title's thread had none until 500 ms after the second
+  gap. Evidence: `overlay_us=0` in `perf_metrics` rows 32-94, `PostSL warmup stall service could not run`, next PostSL
+  submit (#9) 511 ms after #8. The launch before it (PID 8692) had no gap while PostSL settled and lost nothing.
+- Root cause: `ShouldTreatStreamlinePresentAsSyntheticReentrant` exempts a Streamline present on the monitored thread for
+  500 ms after a Present gap above 250 ms inside the startup window, as a top-level bootstrap candidate. The candidate
+  route refuses a confirmed PostSL, the standalone route waits for the end of settling (9 confirmed frames), and the normal
+  route skips its draw because PostSL is confirmed: no route drew. The exemption now ends with PostSL's confirmation.
+- **The coverage ledger hid it** (`uncovered=0`): every undrawn Streamline present inherited coverage. With PostSL
+  confirmed and no official UI tag coverage there is no drawn frame to inherit from, so such a present now counts as
+  uncovered (`gate=postsl-owned-output-undrawn`, `ShouldInheritFGComposedCoverage`).
+- Coverage: `FlowDLSS.LoadingGapsWhilePostSLSettlesKeepTheOverlayOnEveryOutput` (before: 111 of 402 outputs drawn),
+  `DXGISharedTest.EveryConfirmedPostSLStreamlinePresentHasADrawingRouteAfterALargeGap`, `OverlayCoverageInheritanceTest`.
+  All 308 flow scenarios pass with the stricter ledger. Hardware retest by user pending.
+
 ### 2026-12-15 - Review follow-ups to the day's commits
 
 - **Vulkan live font reload raced the frames in flight** (found by review of `cfd47cc7`, no crash session):

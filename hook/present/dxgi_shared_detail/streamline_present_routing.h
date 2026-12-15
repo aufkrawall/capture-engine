@@ -58,8 +58,14 @@ inline bool ShouldTreatStreamlinePresentAsSyntheticReentrant(
     // Presents when no other Present currently owns the path, the call is still
     // arriving on the expected game-present thread, and we have not already
     // consumed that one-time startup bootstrap Present for the current handoff.
-    if (streamlineStartupHandoffInProgress && recentLargePresentGap && !presentOwnershipActive &&
-        matchesExpectedPresentThread && !startupTopLevelPresentAlreadyConsumed) {
+    //
+    // A confirmed PostSL needs no bootstrap, so the exemption ends there: the
+    // top-level candidate route refuses confirmed Presents, the standalone route
+    // takes them only after settling and the normal route leaves its draw to
+    // PostSL. A title that stalls while it loads would show no overlay until the
+    // gap stops counting as recent (Talos 20261215_154927: 64 outputs in a row).
+    if (!postSLConfirmedRendering && streamlineStartupHandoffInProgress && recentLargePresentGap &&
+        !presentOwnershipActive && matchesExpectedPresentThread && !startupTopLevelPresentAlreadyConsumed) {
         return false;
     }
 

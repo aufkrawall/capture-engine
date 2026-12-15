@@ -600,3 +600,22 @@ TEST(DXGISharedSourceTest, InternalD3D11ProbeCannotEnterDX12SwapchainWrapping) {
         << "a confirmed D3D12 Present must suppress HookThread's DLL-only D3D11 fallback before RTSS can "
            "trigger a cross-API probe";
 }
+
+// A large Present gap makes a startup Present a top-level bootstrap candidate only until PostSL is confirmed. Between
+// confirmation and the end of settling the candidate route refuses it (ShouldUseStreamlineStartupTopLevelCandidate)
+// and the standalone route does not take it yet, so it must stay synthetic or no route draws on it (20261215_154927).
+TEST(DXGISharedTest, EveryConfirmedPostSLStreamlinePresentHasADrawingRouteAfterALargeGap) {
+    for (int bits = 0; bits < 64; ++bits) {
+        const auto bit = [bits](int index) { return ((bits >> index) & 1) != 0; };
+        const bool settling = bit(0), handoff = bit(1), owned = bit(2), gap = bit(3), presentThread = bit(4);
+        const bool consumed = bit(5);
+        const bool synthetic = DXGIShared::ShouldTreatStreamlinePresentAsSyntheticReentrant(
+            true, true, true, true, settling, handoff, owned, gap, presentThread, consumed);
+        const bool standalone =
+            DXGIShared::ShouldInvokePostSLCallbackForConfirmedStandaloneStreamlinePresentOnNormalRoute(
+                false, true, true, true, true, settling, owned, synthetic);
+        EXPECT_NE(synthetic, standalone) << "settling=" << settling << " handoff=" << handoff << " owned=" << owned
+                                         << " gap=" << gap << " presentThread=" << presentThread
+                                         << " consumed=" << consumed;
+    }
+}
