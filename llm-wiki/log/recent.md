@@ -16,7 +16,9 @@
   uncovered (`gate=postsl-owned-output-undrawn`, `ShouldInheritFGComposedCoverage`).
 - Coverage: `FlowDLSS.LoadingGapsWhilePostSLSettlesKeepTheOverlayOnEveryOutput` (before: 111 of 402 outputs drawn),
   `DXGISharedTest.EveryConfirmedPostSLStreamlinePresentHasADrawingRouteAfterALargeGap`, `OverlayCoverageInheritanceTest`.
-  All 308 flow scenarios pass with the stricter ledger. Hardware retest by user pending.
+  All 308 flow scenarios pass with the stricter ledger. Hardware: Talos session `20261215_163530` (0.1.7734) drew every
+  present (2701 rows, no uncovered line), but its 455/887 ms gaps came after PostSL had settled, so the fixed case itself
+  (a gap above 250 ms within PostSL's first 8 confirmed frames) has not recurred on hardware yet.
 
 ### 2026-12-15 - Review follow-ups to the day's commits
 

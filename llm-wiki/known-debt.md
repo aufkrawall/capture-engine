@@ -19,7 +19,8 @@ should be fixed and removed from this page.
 ## Open: one heap corruption at Talos startup, culprit unknown (2026-12-15)
 
 Session `20261215_162654` (build 0.1.7734, Talos + Steam overlay + OptiScaler 10.0.0-dev as `winmm.dll`, NVAPI 621.47),
-seen once; nine starts the same day on 0.1.7730/0.1.7733 exited normally.
+seen once; nine starts the same day on 0.1.7730/0.1.7733 exited normally, as did the next one on 0.1.7734
+(`20261215_163530`). The user suspects OptiScaler; no evidence for or against it yet.
 
 - `0xC0000374`, `HEAP_FAILURE_LFH_BITMAP_MISMATCH`, ~0.2 s after process start. The detecting thread is CE's hook thread
   in `LoadConfig` -> `ParseUtf8Ini` -> `malloc`. No Present had happened.
