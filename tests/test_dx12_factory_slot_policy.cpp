@@ -212,6 +212,26 @@ TEST(Dx12FactorySlotPolicyTest, BelowChainOriginatorSkipsCeTheOverlayChainDxgiAn
     EXPECT_EQ(SelectCreateSwapchainOriginatorFrame(helperThreadWithAppCaller, 4), 3);
 }
 
+// "No originator found" only means "the overlay's own" when the walk saw every caller up to the thread start.
+TEST(Dx12FactorySlotPolicyTest, ATruncatedWalkDoesNotMakeTheGamesSwapchainAnOverlayHelper) {
+    using ce::dx12_factory_slot::IsOverlaysOwnSwapchainCreate;
+    using Kind = ce::dx12_factory_slot::CreateSwapchainStackFrameKind;
+    constexpr int kCapacity = 32;
+    const Kind helperThread[] = {Kind::kCaptureEngine, Kind::kThirdPartyOverlay, Kind::kSystemModule,
+                                 Kind::kSystemModule};
+    EXPECT_TRUE(IsOverlaysOwnSwapchainCreate(helperThread, 4, kCapacity));
+    const Kind stoppedInOverlay[] = {Kind::kCaptureEngine, Kind::kSystemDxgi, Kind::kThirdPartyOverlay};
+    EXPECT_FALSE(IsOverlaysOwnSwapchainCreate(stoppedInOverlay, 3, kCapacity));
+    const Kind stoppedAtRelay[] = {Kind::kCaptureEngine, Kind::kThirdPartyOverlay, Kind::kNoImage};
+    EXPECT_FALSE(IsOverlaysOwnSwapchainCreate(stoppedAtRelay, 3, kCapacity));
+    EXPECT_FALSE(IsOverlaysOwnSwapchainCreate(helperThread, 4, 4)) << "the frame buffer was full";
+    const Kind gameCreate[] = {Kind::kCaptureEngine, Kind::kThirdPartyOverlay, Kind::kOther, Kind::kSystemModule};
+    EXPECT_FALSE(IsOverlaysOwnSwapchainCreate(gameCreate, 4, kCapacity));
+    const Kind noOverlay[] = {Kind::kCaptureEngine, Kind::kSystemDxgi, Kind::kSystemModule};
+    EXPECT_FALSE(IsOverlaysOwnSwapchainCreate(noOverlay, 3, kCapacity));
+    EXPECT_FALSE(IsOverlaysOwnSwapchainCreate(nullptr, 0, kCapacity));
+}
+
 TEST(Dx12FactorySlotPolicyTest, SystemDirectoryModulesAreScaffoldingNotCreateOriginators) {
     using ce::dx12_factory_slot::IsSystemDirectoryModulePath;
     const char* system = R"(C:\WINDOWS\system32)";
@@ -305,8 +325,8 @@ TEST(Dx12FactorySlotPolicyTest, BelowChainCreatesResolveTheOriginatorFromTheStac
     ASSERT_NE(caller, std::string::npos);
     ASSERT_NE(semantics, std::string::npos);
     EXPECT_LT(caller, semantics);
-    // A stack with no originator outside CE/the overlay chain/system scaffolding is an overlay helper.
-    EXPECT_NE(belowChain.find("} else if (originator.overlayInChain) {"), std::string::npos);
+    // A complete stack with no originator outside CE/the overlay chain/system scaffolding is an overlay helper.
+    EXPECT_NE(belowChain.find("} else if (originator.overlaysOwnCreate) {"), std::string::npos);
     EXPECT_NE(belowChain.find("context.callerFromThirdPartyOverlay = true;"), std::string::npos);
 }
 

@@ -169,4 +169,22 @@ inline int SelectCreateSwapchainOriginatorFrame(const CreateSwapchainStackFrameK
     return -1;
 }
 
+// Whether a create without an originator is the overlay's own helper swapchain. Every thread starts in ntdll, so only
+// a walk that ended in a system module has seen all callers. One that stopped inside the overlay (a relay page without
+// unwind data, a frame-pointer chain the overlay's code broke) or ran out of room proves nothing, and the swapchain
+// may be the game's: calling it the overlay's would hide CE's overlay for the session.
+inline bool IsOverlaysOwnSwapchainCreate(const CreateSwapchainStackFrameKind* kinds, int count, int capacity) {
+    if (!kinds || count <= 0 || count >= capacity ||
+        kinds[count - 1] != CreateSwapchainStackFrameKind::kSystemModule ||
+        SelectCreateSwapchainOriginatorFrame(kinds, count) >= 0) {
+        return false;
+    }
+    for (int i = 0; i < count; ++i) {
+        if (kinds[i] == CreateSwapchainStackFrameKind::kThirdPartyOverlay) {
+            return true;
+        }
+    }
+    return false;
+}
+
 }  // namespace ce::dx12_factory_slot

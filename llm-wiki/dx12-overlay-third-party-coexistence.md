@@ -55,7 +55,10 @@ helper swapchain). The originator is the real requester for descriptor overrides
 classification and `MarkThirdPartyOverlaySwapchain`. Markers:
 `<path>: third-party overlay caller ... forwarded a create that originated in ... — treating the overlay as a proxy
 and the created swapchain as the originator's output` for a forwarded application/runtime create, and
-`DX12: below-chain swapchain create has no originator outside the overlay chain` for a helper. Regression coverage:
+`DX12: below-chain swapchain create has no originator outside the overlay chain` for a helper. Below the chain the
+helper tag needs a walk that reached the thread start (outermost frame in a system module, frame buffer not full,
+`IsOverlaysOwnSwapchainCreate`): a walk that stops inside the overlay proves nothing, so the swapchain counts as the
+game's and the log says `the stack walk ended before the thread start`. Regression coverage:
 `FlowPresentChainOverlays.ReShadeFactoryHookAboveCeKeepsTheGamesOwnCreateAdmitted`,
 `FlowSwitch.NativeStartedAndReturnedUnderReShadesFactoryHookKeepsEveryPresent` (native start, Streamline/DLSS FG,
 FSR FG and native returns, every Present covered) and

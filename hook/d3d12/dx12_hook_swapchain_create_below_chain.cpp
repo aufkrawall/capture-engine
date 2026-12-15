@@ -69,7 +69,7 @@ ce::dx12_factory_slot::CreateSwapchainStackFrameKind ClassifyCreateSwapchainStac
 
 struct CreateSwapchainStackOriginator {
     bool found = false;
-    bool overlayInChain = false;
+    bool overlaysOwnCreate = false;  // proved, not merely "no originator found"
     const void* address = nullptr;
     char modulePath[MAX_PATH] = {};
     char overlayPath[MAX_PATH] = {};
@@ -91,7 +91,8 @@ CreateSwapchainStackOriginator ResolveCreateSwapchainStackOriginator() {
             strncpy_s(result.overlayPath, sizeof(result.overlayPath), path, _TRUNCATE);
         }
     }
-    result.overlayInChain = result.overlayPath[0] != '\0';
+    result.overlaysOwnCreate =
+        ce::dx12_factory_slot::IsOverlaysOwnSwapchainCreate(kinds, result.frameCount, kMaxFrames);
     const int originator = ce::dx12_factory_slot::SelectCreateSwapchainOriginatorFrame(kinds, result.frameCount);
     if (originator >= 0) {
         result.found = true;
@@ -124,7 +125,7 @@ CreateSwapchainForHwndCallerContext ResolveCreateSwapchainCallerBelowForeignChai
         context.callerAddress = originator.address;
         strncpy_s(context.callerModulePath, sizeof(context.callerModulePath), originator.modulePath, _TRUNCATE);
         context.callerFromFFXFGModule = ce::overlay_compat::IsFFXFrameGenerationModulePath(context.callerModulePath);
-    } else if (originator.overlayInChain) {
+    } else if (originator.overlaysOwnCreate) {
         // Every frame belongs to CE, the overlay chain or system scaffolding: the overlay itself created this chain.
         // Keep the creation-identity helper tag so its Presents never drive the game's overlay routing.
         context.callerFromThirdPartyOverlay = true;
@@ -133,16 +134,22 @@ CreateSwapchainForHwndCallerContext ResolveCreateSwapchainCallerBelowForeignChai
 
     static std::atomic<int> s_logCount{0};
     const int logCount = s_logCount.fetch_add(1, std::memory_order_relaxed);
-    if (originator.found && (logCount < 12 || (logCount % 256) == 0)) {
+    const bool shouldLog = logCount < 12 || (logCount % 256) == 0;
+    if (originator.found && shouldLog) {
         HookLogImportant("DX12: below-chain swapchain create originated in %s (frame %d of %u; overlay in chain=%s)",
                          context.callerModulePath[0] ? context.callerModulePath : "an unresolved frame",
                          originator.originatorFrame, static_cast<unsigned>(originator.frameCount),
                          originator.overlayPath[0] ? originator.overlayPath : "none");
-    } else if (originator.overlayInChain && (logCount < 12 || (logCount % 256) == 0)) {
+    } else if (originator.overlaysOwnCreate && shouldLog) {
         HookLogImportant(
             "DX12: below-chain swapchain create has no originator outside the overlay chain (overlay=%s, frames=%u) "
             "— treating the created swapchain as the overlay's own",
             originator.overlayPath, static_cast<unsigned>(originator.frameCount));
+    } else if (shouldLog) {
+        HookLogImportant(
+            "DX12: below-chain swapchain create: the stack walk ended before the thread start (overlay=%s, frames=%u) "
+            "— originator unknown, treating the created swapchain as the game's",
+            originator.overlayPath[0] ? originator.overlayPath : "none", static_cast<unsigned>(originator.frameCount));
     }
     return context;
 }
