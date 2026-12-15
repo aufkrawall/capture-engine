@@ -1,5 +1,12 @@
 # llm-wiki Log
 
+### 2026-12-15 - Overlay size slider (`Overlay.scale` 50–300%) with live atlas reload, and WebUI picker folder memory
+
+- Three self-contained commits (`2361d0b8`, `cfd47cc7`, `01c786f9`; `webui.md`, `overlay-rendering.md`, `configuration.md`):
+  1. **WebUI file/folder picker memory (`2361d0b8`):** moved `IFileDialog::SetClientGuid` immediately after `CoCreateInstance` (before `GetOptions`/`SetOptions`) in `agent_pick_dialog.cpp` and persisted server-owned `last_folder_dir`, `last_program_dir`, and `last_dll_dir` in `webui_prefs.json` (never exposed to or writable by `/api/v1/prefs`, synchronized via `PreferencesStore::Update`).
+  2. **`[Overlay] scale` + live atlas reload (`cfd47cc7`, ABI 83):** replaced `Overlay.font_size` with `Overlay.scale` (50–300%, 1% steps, default 100%, multiplied on top of Windows display DPI; silent legacy `font_size` fallback in `config_load_overlay.cpp`), and added `Renderer::ReloadFont` + `RendererBackend::UpdateFontTexture` across DX8–DX12, `DX12DescFreeBackend`, D3D7 (with auxiliary generation tracking), OpenGL, Vulkan, and `CpuRasterBackend` so scale, font, font weight, and outline thickness apply live immediately after Apply.
+  3. **WebUI `slider` widget (`01c786f9`):** added `LayoutWidget::kSlider` (`slider`) pairing an accessible `<input type="range">` (with a default-value `<datalist>` tick mark) with the synced dot-decimal numeric stepper, moved `buildPath` to `rows_collections.js`, and placed `Overlay.scale` ("Overlay size") in Basic Overlay settings.
+
 ### 2026-12-14 - Alan Wake 2 + OptiScaler / DLSS Enabler 2x/4x overlay loss, MFG tearing `outputFps` inflation, and 240 Hz graph scroll clamping
 
 - User session `dargo4` (build 0.1.7166, RX 9070 XT, Alan Wake 2 DX12 + OptiScaler + DLSS Enabler 2x/3x/4x MFG + RTSS): overlay disappeared ingame in 2x and 4x modes and returned in menus (3x MFG worked), frametime graph looked erratic at the end, and PID 14320 crashed (`crash_external_fatal_exit_NtTerminateProcess_c0000005_bbde10db.dmp`).
