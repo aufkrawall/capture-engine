@@ -1,4 +1,5 @@
 #include "config_load_internal.h"
+#include "common/overlay/overlay_font_policy.h"
 #include "common/overlay/overlay_position.h"
 
 namespace {
@@ -144,7 +145,15 @@ void LoadOverlay(ConfigReader& reader, AppConfig& config) {
     config.overlay.layout = ParseOverlayLayout(reader.GetStr("Overlay", "layout", "hero"));
     ParseOverlayFontName(reader.GetStr("Overlay", "font", "auto"), config.overlay.fontName);
     config.overlay.fontWeight = ReadAutoOrBoundedInt(reader, "Overlay", "font_weight", 100, 900);
-    config.overlay.fontSize = reader.GetBoundedFloat("Overlay", "font_size", 0.0f, 0.0f, 512.0f);
+    if (reader.GetStr("Overlay", "scale", kMissingConfigValue) != kMissingConfigValue) {
+        config.overlay.scalePercent =
+            reader.GetBoundedInt("Overlay", "scale", ce::overlay_font::kDefaultScalePercent,
+                                 ce::overlay_font::kMinScalePercent, ce::overlay_font::kMaxScalePercent);
+    } else {
+        // Silent legacy fallback for existing configs that still specify font_size (pixels at 100% DPI).
+        const float legacyFontSize = reader.GetBoundedFloat("Overlay", "font_size", 0.0f, 0.0f, 512.0f);
+        config.overlay.scalePercent = ce::overlay_font::ScalePercentFromLegacyFontSize(legacyFontSize);
+    }
     config.overlay.roundedCorners = reader.GetBoundedFloat("Overlay", "rounded_corners", 8.0f, 0.0f, 1000.0f);
 
     // Visual Styling - MangoHud Inspired Defaults

@@ -547,13 +547,14 @@ layout=hero
 ; or Segoe UI if it is missing. Good alternatives: Segoe UI Semibold,
 ; Bahnschrift SemiBold SemiCondensed (narrower, suits layout=strip),
 ; Cascadia Mono SemiBold, Consolas, Tahoma. A font that is not installed falls
-; back to auto. Font settings apply the next time the game starts.
+; back to auto. Changes apply live while a game runs.
 font=auto
 ; 100 (thin) to 900 (black). auto draws a font that names its weight as designed
 ; and any other font bold.
 font_weight=auto
-; Size in pixels at 100% Windows display scale. 0 uses 14.
-font_size=0
+; Overlay size in percent (50-300, 1% steps), multiplied with Windows display
+; scaling. 100 is the default size. Changes apply live while a game runs.
+scale=100
 ; Corner radius in pixels at 100% Windows display scale. 0 makes square corners.
 rounded_corners=8
 ; Milliseconds. 0 updates text every rendered frame.
@@ -576,9 +577,8 @@ frametime_color=B8FA05
 text_color=FFFFFF
 text_outline=true
 text_outline_color=000000
-; Width of the border around the text, 0 to 32 pixels at 100% Windows display
-; scale, limited to a third of the text's size. Applies the next time a game
-; starts.
+; Width of the border around the text, 0 to 32 pixels at 100% overlay scale,
+; limited to a third of the text's size. Changes apply live while a game runs.
 text_outline_thickness=1.5
 load_color_low=auto
 load_color_med=auto

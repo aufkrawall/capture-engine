@@ -83,9 +83,9 @@ struct PresentChainOverlay {
 // the layout never reflows (ExpectPanelsFitTheDefaultFrame).
 inline constexpr UINT kFrameWidth = 256;
 inline constexpr UINT kFrameHeight = 160;
-// The overlay's default display scale and font: CE's smallest panel, the same on every PC whatever its monitor's scale.
+// The overlay's default display scale and size percent: CE's smallest panel, the same on every PC whatever its monitor's scale.
 inline constexpr float kOverlayDpiScale = 1.0f;
-inline constexpr float kOverlayFontSize = static_cast<float>(ce::overlay_font::kMinBasePixelSize);
+inline constexpr int kOverlayScalePercent = 57;  // ~8 px base at 100% DPI (matches kMinBasePixelSize)
 // The square of each target CE's post-process pass (display gamma, the harness enables it) shades, per side. The
 // scenarios check where and when the pass runs, not its pixels, and it was ~70% of a scenario's CPU at the full frame
 // (2026-11-12). Every command of the pass stays as in the product (CEFlow_SetPostProcessShadedExtent).
@@ -152,11 +152,11 @@ struct GameOptions {
     DXGI_COLOR_SPACE_TYPE colorSpace = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
     UINT width = kFrameWidth;
     UINT height = kFrameHeight;
-    // The overlay's display scale and font size at 100% (the overlay's font_size; 0 = CE's default), applied before the
+    // The overlay's display scale and scale percentage (50..300; 100 = CE's default), applied before the
     // device exists: CE reads both when its overlay renderer starts. Scenarios that judge the panel's pixels draw it
     // larger in a larger frame (FlowFSRMenuPixels: the graph then moves ~2.7 px per output, not ~1).
     float overlayDpiScale = kOverlayDpiScale;
-    float overlayFontSize = kOverlayFontSize;
+    int overlayScalePercent = kOverlayScalePercent;
     // The post-process pass shades the whole target, as in the product, instead of kPostProcessShadedExtent: for
     // scenarios that read pixels of the game's image after CE's pass. --verify runs every scenario so
     // (kCEFlowFullPostProcessVariable).

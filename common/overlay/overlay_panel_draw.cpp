@@ -128,7 +128,7 @@ CustomOverlay::FontRequest FontFrom(const OverlayConfig& config) {
     CustomOverlay::FontRequest font;
     font.face = config.fontName;
     font.weight = config.fontWeight;
-    font.basePixelSize = config.fontSize;
+    font.basePixelSize = 0.0f;
     // Made whether or not the border is on, so switching it on needs no new atlas.
     font.outlineThickness = config.textOutlineThickness;
     return font;

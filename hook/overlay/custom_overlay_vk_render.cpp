@@ -408,10 +408,14 @@ bool VulkanBackend::CreateBuffers() {
 }
 
 namespace CustomOverlay {
-bool VulkanBackend::CreateFontTexture(int width, int height, const uint8_t* data) {
+bool VulkanBackend::UploadFontImage(int width, int height, const uint8_t* data, VkImage& outImage,
+                                    VkDeviceMemory& outMemory, VkImageView& outView) {
+    outImage = VK_NULL_HANDLE;
+    outMemory = VK_NULL_HANDLE;
+    outView = VK_NULL_HANDLE;
     DeviceDispatch* disp = static_cast<DeviceDispatch*>(deviceDispatch);
     InstanceDispatch* instDisp = static_cast<InstanceDispatch*>(instanceDispatch);
-    if (!disp || !instDisp)
+    if (!disp || !instDisp || width <= 0 || height <= 0 || !data)
         return false;
 
     // Create image
@@ -431,7 +435,7 @@ bool VulkanBackend::CreateFontTexture(int width, int height, const uint8_t* data
     imageInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
     imageInfo.samples = VK_SAMPLE_COUNT_1_BIT;
 
-    VkResult result = disp->fp_vkCreateImage(device, &imageInfo, nullptr, &fontImage);
+    VkResult result = disp->fp_vkCreateImage(device, &imageInfo, nullptr, &outImage);
     if (result != VK_SUCCESS) {
         HookLog("VulkanBackend: Failed to create font image: %d", result);
         return false;
@@ -439,11 +443,13 @@ bool VulkanBackend::CreateFontTexture(int width, int height, const uint8_t* data
 
     // Allocate memory
     VkMemoryRequirements memReqs;
-    disp->fp_vkGetImageMemoryRequirements(device, fontImage, &memReqs);
+    disp->fp_vkGetImageMemoryRequirements(device, outImage, &memReqs);
 
     uint32_t memType = FindMemoryType(memReqs.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
     if (memType == UINT32_MAX) {
         HookLog("VulkanBackend: Failed to find memory type for font image");
+        disp->fp_vkDestroyImage(device, outImage, nullptr);
+        outImage = VK_NULL_HANDLE;
         return false;
     }
 
@@ -452,13 +458,15 @@ bool VulkanBackend::CreateFontTexture(int width, int height, const uint8_t* data
     allocInfo.allocationSize = memReqs.size;
     allocInfo.memoryTypeIndex = memType;
 
-    result = disp->fp_vkAllocateMemory(device, &allocInfo, nullptr, &fontMemory);
+    result = disp->fp_vkAllocateMemory(device, &allocInfo, nullptr, &outMemory);
     if (result != VK_SUCCESS) {
         HookLog("VulkanBackend: Failed to allocate font image memory: %d", result);
+        disp->fp_vkDestroyImage(device, outImage, nullptr);
+        outImage = VK_NULL_HANDLE;
         return false;
     }
 
-    disp->fp_vkBindImageMemory(device, fontImage, fontMemory, 0);
+    disp->fp_vkBindImageMemory(device, outImage, outMemory, 0);
 
     // Create staging buffer
     VkBuffer stagingBuffer = VK_NULL_HANDLE;
@@ -474,6 +482,10 @@ bool VulkanBackend::CreateFontTexture(int width, int height, const uint8_t* data
     result = disp->fp_vkCreateBuffer(device, &stagingInfo, nullptr, &stagingBuffer);
     if (result != VK_SUCCESS) {
         HookLog("VulkanBackend: Failed to create staging buffer: %d", result);
+        disp->fp_vkDestroyImage(device, outImage, nullptr);
+        disp->fp_vkFreeMemory(device, outMemory, nullptr);
+        outImage = VK_NULL_HANDLE;
+        outMemory = VK_NULL_HANDLE;
         return false;
     }
 
@@ -491,6 +503,10 @@ bool VulkanBackend::CreateFontTexture(int width, int height, const uint8_t* data
     if (result != VK_SUCCESS) {
         HookLog("VulkanBackend: Failed to allocate staging memory: %d", result);
         disp->fp_vkDestroyBuffer(device, stagingBuffer, nullptr);
+        disp->fp_vkDestroyImage(device, outImage, nullptr);
+        disp->fp_vkFreeMemory(device, outMemory, nullptr);
+        outImage = VK_NULL_HANDLE;
+        outMemory = VK_NULL_HANDLE;
         return false;
     }
 
@@ -500,7 +516,6 @@ bool VulkanBackend::CreateFontTexture(int width, int height, const uint8_t* data
     void* stagingPtr = nullptr;
     disp->fp_vkMapMemory(device, stagingMemory, 0, imageSize, 0, &stagingPtr);
     if (stagingPtr && data) {
-        // data is RGBA (4 bytes per pixel), extract only alpha (4th byte)
         const uint8_t* src = data;
         uint8_t* dst = (uint8_t*)stagingPtr;
         for (uint32_t y = 0; y < (uint32_t)height; y++) {
@@ -523,6 +538,10 @@ bool VulkanBackend::CreateFontTexture(int width, int height, const uint8_t* data
         HookLog("VulkanBackend: Failed to create command pool: %d", result);
         disp->fp_vkDestroyBuffer(device, stagingBuffer, nullptr);
         disp->fp_vkFreeMemory(device, stagingMemory, nullptr);
+        disp->fp_vkDestroyImage(device, outImage, nullptr);
+        disp->fp_vkFreeMemory(device, outMemory, nullptr);
+        outImage = VK_NULL_HANDLE;
+        outMemory = VK_NULL_HANDLE;
         return false;
     }
 
@@ -547,7 +566,7 @@ bool VulkanBackend::CreateFontTexture(int width, int height, const uint8_t* data
     barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
     barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    barrier.image = fontImage;
+    barrier.image = outImage;
     barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
     barrier.subresourceRange.baseMipLevel = 0;
     barrier.subresourceRange.levelCount = 1;
@@ -571,7 +590,7 @@ bool VulkanBackend::CreateFontTexture(int width, int height, const uint8_t* data
     region.imageOffset = {0, 0, 0};
     region.imageExtent = {(uint32_t)width, (uint32_t)height, 1};
 
-    disp->fp_vkCmdCopyBufferToImage(cmd, stagingBuffer, fontImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+    disp->fp_vkCmdCopyBufferToImage(cmd, stagingBuffer, outImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
 
     // Transition image to shader read only
     barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
@@ -602,7 +621,7 @@ bool VulkanBackend::CreateFontTexture(int width, int height, const uint8_t* data
     // Create image view
     VkImageViewCreateInfo viewInfo{};
     viewInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-    viewInfo.image = fontImage;
+    viewInfo.image = outImage;
     viewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
     viewInfo.format = VK_FORMAT_R8_UNORM;
     viewInfo.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
@@ -611,11 +630,65 @@ bool VulkanBackend::CreateFontTexture(int width, int height, const uint8_t* data
     viewInfo.subresourceRange.baseArrayLayer = 0;
     viewInfo.subresourceRange.layerCount = 1;
 
-    result = disp->fp_vkCreateImageView(device, &viewInfo, nullptr, &fontImageView);
+    result = disp->fp_vkCreateImageView(device, &viewInfo, nullptr, &outView);
     if (result != VK_SUCCESS) {
         HookLog("VulkanBackend: Failed to create font image view: %d", result);
+        disp->fp_vkDestroyImage(device, outImage, nullptr);
+        disp->fp_vkFreeMemory(device, outMemory, nullptr);
+        outImage = VK_NULL_HANDLE;
+        outMemory = VK_NULL_HANDLE;
         return false;
     }
+    return true;
+}
+
+bool VulkanBackend::UpdateFontTexture(int fontTextureWidth, int fontTextureHeight, const uint8_t* fontTextureData) {
+    DeviceDispatch* disp = static_cast<DeviceDispatch*>(deviceDispatch);
+    if (!initialized || !disp || !device || !queue || descriptorSet == VK_NULL_HANDLE || sampler == VK_NULL_HANDLE)
+        return false;
+
+    // Wait for any in-flight draws referencing the current font image and descriptor set before replacing them.
+    disp->fp_vkQueueWaitIdle(queue);
+
+    VkImage nextImage = VK_NULL_HANDLE;
+    VkDeviceMemory nextMemory = VK_NULL_HANDLE;
+    VkImageView nextView = VK_NULL_HANDLE;
+    if (!UploadFontImage(fontTextureWidth, fontTextureHeight, fontTextureData, nextImage, nextMemory, nextView))
+        return false;
+
+    VkDescriptorImageInfo descImageInfo = {};
+    descImageInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    descImageInfo.imageView = nextView;
+    descImageInfo.sampler = sampler;
+
+    VkWriteDescriptorSet descriptorWrite{};
+    descriptorWrite.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    descriptorWrite.dstSet = descriptorSet;
+    descriptorWrite.dstBinding = 1;
+    descriptorWrite.dstArrayElement = 0;
+    descriptorWrite.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    descriptorWrite.descriptorCount = 1;
+    descriptorWrite.pImageInfo = &descImageInfo;
+    disp->fp_vkUpdateDescriptorSets(device, 1, &descriptorWrite, 0, nullptr);
+
+    if (fontImageView != VK_NULL_HANDLE)
+        disp->fp_vkDestroyImageView(device, fontImageView, nullptr);
+    if (fontImage != VK_NULL_HANDLE)
+        disp->fp_vkDestroyImage(device, fontImage, nullptr);
+    if (fontMemory != VK_NULL_HANDLE)
+        disp->fp_vkFreeMemory(device, fontMemory, nullptr);
+    fontImage = nextImage;
+    fontMemory = nextMemory;
+    fontImageView = nextView;
+    return true;
+}
+
+bool VulkanBackend::CreateFontTexture(int width, int height, const uint8_t* data) {
+    DeviceDispatch* disp = static_cast<DeviceDispatch*>(deviceDispatch);
+    if (!disp)
+        return false;
+    if (!UploadFontImage(width, height, data, fontImage, fontMemory, fontImageView))
+        return false;
 
     // Create sampler
     VkSamplerCreateInfo samplerInfo{};
@@ -636,7 +709,7 @@ bool VulkanBackend::CreateFontTexture(int width, int height, const uint8_t* data
     samplerInfo.minLod = 0.0f;
     samplerInfo.maxLod = 0.0f;
 
-    result = disp->fp_vkCreateSampler(device, &samplerInfo, nullptr, &sampler);
+    VkResult result = disp->fp_vkCreateSampler(device, &samplerInfo, nullptr, &sampler);
     if (result != VK_SUCCESS) {
         HookLog("VulkanBackend: Failed to create sampler: %d", result);
         return false;

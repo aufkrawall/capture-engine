@@ -500,6 +500,10 @@ void OverlayAdapter::RenderOverlay(int viewportWidth, int viewportHeight, GraphO
     const int64_t graphDoneUs = PerfLogger::GetQpcUs();
     bool viewportChanged = (viewportWidth != lastViewportWidth) || (viewportHeight != lastViewportHeight);
     bool configChanged = !hasRenderedConfig || !OverlayConfigEquals(cfg, lastRenderedConfig);
+    if (configChanged) {
+        const float targetScale = windowDpiScale * ce::overlay_font::ScaleMultiplier(cfg.scalePercent);
+        (void)renderer->ReloadFont(targetScale, ce::overlay_panel::FontFrom(cfg));
+    }
     const bool rowSetChanged = !hasLastFrameLayout || frameLayout.rowMask != lastFrameLayout.rowMask;
     const bool fgIdentityChanged = !hasLastFrameLayout || frameLayout.fgActive != lastFrameLayout.fgActive ||
                                    frameLayout.fgMultiplier != lastFrameLayout.fgMultiplier ||

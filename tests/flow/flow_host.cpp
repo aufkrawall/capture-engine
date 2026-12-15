@@ -176,7 +176,7 @@ FlowGame::FlowGame(const std::string& testName, CEFlowEarlyLoaderProbe* earlyLoa
     hostConfig.graphics.postProcessDisplayGamma = "srgb";
     // WARP rasterizes everything CE draws on the CPU, so a scenario costs what its outputs' pixels cost: CE's smallest
     // panel, whatever the PC's monitor scale, keeps its default layout inside the small default frame (kFrameWidth).
-    hostConfig.overlay.fontSize = kOverlayFontSize;
+    hostConfig.overlay.scalePercent = kOverlayScalePercent;
     setOverlayDpiScale_(kOverlayDpiScale);
     char fullPostProcess[8] = {};
     fullPostProcessRun_ =
@@ -265,7 +265,7 @@ bool FlowGame::CreateDeviceAndSwapchain(const GameOptions& options) {
     setOverlayDpiScale_(options.overlayDpiScale);
     setPostProcessShadedExtent_(fullPostProcessRun_ || options.fullPostProcess ? 0 : kPostProcessShadedExtent);
     hostMemory_->BeginWriteOverlayConfig();
-    hostMemory_->overlayConfig.fontSize = options.overlayFontSize;
+    hostMemory_->overlayConfig.scalePercent = options.overlayScalePercent;
     hostMemory_->EndWriteOverlayConfig();
     fsrWrappedGameQueue_ = options.fsrWrappedGameQueue;
     fsrToolRuntimeCopy_ = options.fsrToolRuntimeCopy;

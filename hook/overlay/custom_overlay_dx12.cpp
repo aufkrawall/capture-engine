@@ -34,6 +34,35 @@ DX12Backend::~DX12Backend() {
     Shutdown();
 }
 
+bool DX12Backend::UpdateFontTexture(int fontTextureWidth, int fontTextureHeight, const uint8_t* fontTextureData) {
+    if (!initialized || !device || fontTextureWidth <= 0 || fontTextureHeight <= 0 || !fontTextureData)
+        return false;
+    if (PreferSolidTextGeometry())
+        return true;
+
+    RetiredFontResources previous;
+    previous.srvHeap = std::move(srvHeap);
+    previous.fontTexture = std::move(fontTexture);
+    previous.uploadBuffer = std::move(uploadBuffer);
+    const D3D12_PLACED_SUBRESOURCE_FOOTPRINT previousFootprint = fontTextureFootprint;
+    const D3D12_RESOURCE_DESC previousDesc = fontTextureDesc;
+    const bool previousUploaded = fontUploaded.load(std::memory_order_acquire);
+
+    if (!CreateFontTexture(fontTextureWidth, fontTextureHeight, fontTextureData)) {
+        srvHeap = std::move(previous.srvHeap);
+        fontTexture = std::move(previous.fontTexture);
+        uploadBuffer = std::move(previous.uploadBuffer);
+        fontTextureFootprint = previousFootprint;
+        fontTextureDesc = previousDesc;
+        fontUploaded.store(previousUploaded, std::memory_order_release);
+        return false;
+    }
+
+    if (previous.srvHeap || previous.fontTexture || previous.uploadBuffer)
+        retiredFontResources.push_back(std::move(previous));
+    return true;
+}
+
 bool DX12Backend::Initialize(int fontTextureWidth, int fontTextureHeight, const uint8_t* fontTextureData) {
     DX12_DEBUG_STEP("Initialize", "START - fontTex=%dx%d, initialized=%d, device=%p", fontTextureWidth,
                     fontTextureHeight, initialized, device);
@@ -116,6 +145,12 @@ void DX12Backend::Shutdown() {
         (void)srvHeap.Detach();
         (void)fontTexture.Detach();
         (void)uploadBuffer.Detach();
+        for (auto& retired : retiredFontResources) {
+            (void)retired.srvHeap.Detach();
+            (void)retired.fontTexture.Detach();
+            (void)retired.uploadBuffer.Detach();
+        }
+        retiredFontResources.clear();
         (void)slotGuardBinding.Detach();
         (void)inlineCompletionBuffer.Detach();
         (void)retirementDevice.Detach();
@@ -159,6 +194,7 @@ void DX12Backend::Shutdown() {
     srvHeap.Reset();
     fontTexture.Reset();
     uploadBuffer.Reset();
+    retiredFontResources.clear();
     slotGuardBinding.Reset();
     inlineCompletionBuffer.Reset();
     inlineCompletions = nullptr;

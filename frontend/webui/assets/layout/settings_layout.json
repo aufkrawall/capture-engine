@@ -1486,6 +1486,15 @@
                   "unit": "px"
                 },
                 {
+                  "key": "Overlay.scale",
+                  "tier": "basic",
+                  "widget": "number",
+                  "label": "Overlay size",
+                  "help": "Scales the overlay from 50% to 300% in 1% steps on top of Windows display scaling.",
+                  "unit": "%",
+                  "step": "1"
+                },
+                {
                   "key": "Overlay.font",
                   "tier": "expert",
                   "widget": "text",
@@ -1497,7 +1506,7 @@
                   "tier": "expert",
                   "widget": "select",
                   "label": "Font weight",
-                  "help": "Automatic draws a font at the weight it was designed for. Font changes apply the next time a game starts.",
+                  "help": "Automatic draws a font at the weight it was designed for.",
                   "value_labels": {
                     "auto": "Automatic",
                     "100": "100 - thin",
@@ -1510,14 +1519,6 @@
                     "800": "800",
                     "900": "900 - black"
                   }
-                },
-                {
-                  "key": "Overlay.font_size",
-                  "tier": "expert",
-                  "widget": "number",
-                  "label": "Font size",
-                  "help": "Pixels at 100% Windows display scale; 0 uses 14.",
-                  "unit": "px"
                 },
                 {
                   "key": "Overlay.rounded_corners",
@@ -1572,7 +1573,7 @@
                   "tier": "expert",
                   "widget": "number",
                   "label": "Outline thickness",
-                  "help": "The border's width, up to a third of the text's size. Applies the next time a game starts.",
+                  "help": "The border's width, up to a third of the text's size.",
                   "unit": "px",
                   "step": "0.1"
                 },

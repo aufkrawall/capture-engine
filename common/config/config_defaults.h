@@ -319,9 +319,9 @@ inline constexpr const char* kOverlayLayout = "hero";
 inline constexpr const char* kOverlayFont = "auto";
 // auto, or a weight from 100 through 900.
 inline constexpr const char* kOverlayFontWeight = "auto";
-inline constexpr const char* kOverlayFontSize = "0";
-inline constexpr const char* kOverlayFontSizeMin = "0";
-inline constexpr const char* kOverlayFontSizeMax = "512";
+inline constexpr const char* kOverlayScale = "100";
+inline constexpr const char* kOverlayScaleMin = "50";
+inline constexpr const char* kOverlayScaleMax = "300";
 inline constexpr const char* kOverlayRoundedCorners = "8";
 inline constexpr const char* kOverlayRoundedCornersMin = "0";
 inline constexpr const char* kOverlayRoundedCornersMax = "1000";

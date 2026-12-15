@@ -31,6 +31,7 @@ public:
     virtual ~DX10Backend();
 
     bool Initialize(int fontTextureWidth, int fontTextureHeight, const uint8_t* fontTextureData) override;
+    bool UpdateFontTexture(int fontTextureWidth, int fontTextureHeight, const uint8_t* fontTextureData) override;
     void Shutdown() override;
     void OnDrawDataChanged() override {
         geometryUpload.MarkDrawDataChanged();

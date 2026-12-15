@@ -211,8 +211,16 @@ bool D3D7Backend::CreateFontSurface(int width, int height, const uint8_t* pixels
         surface->Release();
         return false;
     }
+    if (fontSurface)
+        Surface(fontSurface)->Release();
     fontSurface = surface;
     return true;
+}
+
+bool D3D7Backend::UpdateFontTexture(int fontTextureWidth, int fontTextureHeight, const uint8_t* fontTextureData) {
+    if (!initialized || !directDraw || !device)
+        return false;
+    return CreateFontSurface(fontTextureWidth, fontTextureHeight, fontTextureData);
 }
 
 bool D3D7Backend::Initialize(int fontTextureWidth, int fontTextureHeight, const uint8_t* fontTextureData) {

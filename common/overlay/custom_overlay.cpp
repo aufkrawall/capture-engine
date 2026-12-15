@@ -32,15 +32,7 @@ Renderer::~Renderer() {
     Shutdown();
 }
 
-bool Renderer::Initialize(RendererBackend* backendPtr, float scale, const FontRequest& font) {
-    if (initialized)
-        return true;
-    if (!backendPtr)
-        return false;
-
-    backend = backendPtr;
-    dpiScale = scale;
-
+bool Renderer::BuildFontAtlas(FontAtlas& target, float scale, const FontRequest& font, const char* logTag) {
     namespace overlay_font = ce::overlay_font;
     const int basePixels =
         font.basePixelSize >= 1.0f
@@ -48,45 +40,66 @@ bool Renderer::Initialize(RendererBackend* backendPtr, float scale, const FontRe
                          overlay_font::kMaxBasePixelSize)
             : overlay_font::kDefaultBasePixelSize;
     const bool faceRequested = font.face && font.face[0];
-    bool fontReady = faceRequested && fontAtlas.Initialize(font.face, basePixels, scale, font.weight, false,
+    bool fontReady = faceRequested && target.Initialize(font.face, basePixels, scale, font.weight, false,
                                                         font.outlineThickness);
     if (faceRequested && !fontReady)
         ce::overlay_renderer_seams::LogLine("[Overlay] Font '%s' is not installed; using the default", font.face);
     if (!fontReady)
-        fontReady = fontAtlas.Initialize(overlay_font::AutomaticFace(font.weight), basePixels, scale, font.weight,
-                                         false, font.outlineThickness);
-    for (const char* face : overlay_font::kDefaultFaces) {
-        fontReady =
-            fontReady || fontAtlas.Initialize(face, basePixels, scale, font.weight, false, font.outlineThickness);
-    }
-    // Nothing the chain names exists (a system without Windows' fonts): whatever GDI substitutes beats no text.
-    if (!fontReady && !fontAtlas.Initialize("Arial", basePixels, scale, font.weight, true, font.outlineThickness))
+        fontReady = target.Initialize(overlay_font::AutomaticFace(font.weight), basePixels, scale, font.weight,
+                                      false, font.outlineThickness);
+    for (const char* face : overlay_font::kDefaultFaces)
+        fontReady = fontReady || target.Initialize(face, basePixels, scale, font.weight, false, font.outlineThickness);
+    if (!fontReady && !target.Initialize("Arial", basePixels, scale, font.weight, true, font.outlineThickness))
         return false;
-    ce::overlay_renderer_seams::LogLine("[Overlay] Font: face='%s' weight=%d pixels=%d/%d/%d atlas=%dx%d outline=%.2f",
-                                        fontAtlas.GetFaceName().c_str(), fontAtlas.GetWeight(),
-                                        fontAtlas.GetMetrics(TextSize::Base).pixelSize,
-                                        fontAtlas.GetMetrics(TextSize::Small).pixelSize,
-                                        fontAtlas.GetMetrics(TextSize::Hero).pixelSize, fontAtlas.GetTextureWidth(),
-                                        fontAtlas.GetTextureHeight(), font.outlineThickness);
+    ce::overlay_renderer_seams::LogLine("[Overlay] %s: face='%s' weight=%d pixels=%d/%d/%d atlas=%dx%d outline=%.2f",
+                                        logTag, target.GetFaceName().c_str(), target.GetWeight(),
+                                        target.GetMetrics(TextSize::Base).pixelSize,
+                                        target.GetMetrics(TextSize::Small).pixelSize,
+                                        target.GetMetrics(TextSize::Hero).pixelSize, target.GetTextureWidth(),
+                                        target.GetTextureHeight(), font.outlineThickness);
+    return true;
+}
 
-    // Initialize backend with font texture
+bool Renderer::Initialize(RendererBackend* backendPtr, float scale, const FontRequest& font) {
+    if (initialized)
+        return true;
+    if (!backendPtr)
+        return false;
+
+    backend = backendPtr;
+    if (!BuildFontAtlas(fontAtlas, scale, font, "Font"))
+        return false;
     if (!backend->Initialize(fontAtlas.GetTextureWidth(), fontAtlas.GetTextureHeight(), fontAtlas.GetTextureData())) {
         fontAtlas.Shutdown();
         return false;
     }
     shapesUseFontTexture = backend->DrawsShapesWithFontTexture();
-    shapeU = shapesUseFontTexture ? fontAtlas.GetWhiteU() : 0.0f;
-    shapeV = shapesUseFontTexture ? fontAtlas.GetWhiteV() : 0.0f;
+    fontAtlasGeneration = 0;
+    ApplyActiveFontState(scale, font);
+    backend->SetFontAtlasGeneration(fontAtlasGeneration);
     vertexChunks = backend->DrawsVertexChunks();
-
-    // Pre-reserve buffers to avoid per-frame heap allocations.
-    // Typical overlay: ~200 text glyphs (4 verts each) + graph (360 verts) +
-    // rects = ~1200 verts
     vertices.reserve(4096);
     indices.reserve(8192);
     commands.reserve(32);
-
     initialized = true;
+    return true;
+}
+
+bool Renderer::ReloadFont(float scale, const FontRequest& font) {
+    if (!initialized || !backend)
+        return false;
+    if (MatchesActiveFont(scale, font))
+        return true;
+    FontAtlas nextAtlas;
+    if (!BuildFontAtlas(nextAtlas, scale, font, "Font reloaded"))
+        return false;
+    if (!backend->UpdateFontTexture(nextAtlas.GetTextureWidth(), nextAtlas.GetTextureHeight(),
+                                    nextAtlas.GetTextureData())) {
+        return false;
+    }
+    fontAtlas = std::move(nextAtlas);
+    ApplyActiveFontState(scale, font);
+    backend->SetFontAtlasGeneration(fontAtlasGeneration);
     return true;
 }
 

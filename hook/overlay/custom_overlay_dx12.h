@@ -37,6 +37,7 @@ public:
     DX12Backend* AsTextureDX12Backend() override { return this; }
 
     bool Initialize(int fontTextureWidth, int fontTextureHeight, const uint8_t* fontTextureData) override;
+    bool UpdateFontTexture(int fontTextureWidth, int fontTextureHeight, const uint8_t* fontTextureData) override;
     void Shutdown() override;
 
     void Render(const std::vector<DrawVertex>& vertices, const std::vector<uint16_t>& indices,
@@ -100,6 +101,13 @@ private:
     ComPtr<ID3D12DescriptorHeap> srvHeap;
     ComPtr<ID3D12Resource> fontTexture;
     ComPtr<ID3D12Resource> uploadBuffer;  // For texture upload
+    struct RetiredFontResources {
+        ComPtr<ID3D12DescriptorHeap> srvHeap;
+        ComPtr<ID3D12Resource> fontTexture;
+        ComPtr<ID3D12Resource> uploadBuffer;
+    };
+    // Previous font textures kept alive until Shutdown so in-flight GPU work referencing them never UAFs.
+    std::vector<RetiredFontResources> retiredFontResources;
 
     // Per-frame buffer pool — prevents CPU/GPU data race on upload-heap buffers.
     // Pool size matches the command allocator pool in dx12_hook.cpp so fence

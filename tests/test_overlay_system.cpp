@@ -233,6 +233,18 @@ TEST(FontAtlasPaddingTest, PrintableGlyphsHaveTwoTransparentTexelsAroundEveryCel
     }
 }
 
+TEST(FontAtlasPaddingTest, ExtremeOverlayScaleBoundsPackAllPrintableGlyphs) {
+    for (float scale : {0.5f, 1.0f, 3.0f, 4.5f}) {
+        FontAtlas scaledAtlas;
+        ASSERT_TRUE(scaledAtlas.Initialize("Segoe UI", 14, scale, 0, false, 1.5f)) << "scale=" << scale;
+        EXPECT_GT(scaledAtlas.GetMetrics(TextSize::Base).pixelSize, 0);
+        for (int c = 32; c <= 126; ++c) {
+            const Glyph* glyph = scaledAtlas.GetGlyph(static_cast<char>(c));
+            ASSERT_NE(glyph, nullptr) << "scale=" << scale << " ascii=" << c;
+        }
+    }
+}
+
 // ============================================================================
 // Renderer tests with mock backend
 // ============================================================================

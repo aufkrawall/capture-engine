@@ -41,6 +41,39 @@ DX11Backend::~DX11Backend() {
     Shutdown();
 }
 
+bool DX11Backend::UpdateFontTexture(int fontTextureWidth, int fontTextureHeight, const uint8_t* fontTextureData) {
+    if (!initialized || !device || fontTextureWidth <= 0 || fontTextureHeight <= 0 || !fontTextureData)
+        return false;
+
+    D3D11_TEXTURE2D_DESC texDesc = {};
+    texDesc.Width = fontTextureWidth;
+    texDesc.Height = fontTextureHeight;
+    texDesc.MipLevels = 1;
+    texDesc.ArraySize = 1;
+    texDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    texDesc.SampleDesc.Count = 1;
+    texDesc.Usage = D3D11_USAGE_DEFAULT;
+    texDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+
+    D3D11_SUBRESOURCE_DATA initData = {};
+    initData.pSysMem = fontTextureData;
+    initData.SysMemPitch = fontTextureWidth * 4;
+
+    ComPtr<ID3D11Texture2D> nextTexture;
+    HRESULT hr = device->CreateTexture2D(&texDesc, &initData, &nextTexture);
+    if (FAILED(hr))
+        return false;
+
+    ComPtr<ID3D11ShaderResourceView> nextSrv;
+    hr = device->CreateShaderResourceView(nextTexture.Get(), nullptr, &nextSrv);
+    if (FAILED(hr))
+        return false;
+
+    fontTexture = std::move(nextTexture);
+    fontTextureSRV = std::move(nextSrv);
+    return true;
+}
+
 bool DX11Backend::Initialize(int fontTextureWidth, int fontTextureHeight, const uint8_t* fontTextureData) {
     if (initialized || !device || !context)
         return false;

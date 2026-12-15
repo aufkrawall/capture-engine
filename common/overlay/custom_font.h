@@ -55,6 +55,10 @@ class FontAtlas {
 public:
     FontAtlas();
     ~FontAtlas();
+    FontAtlas(FontAtlas&&) noexcept = default;
+    FontAtlas& operator=(FontAtlas&&) noexcept = default;
+    FontAtlas(const FontAtlas&) = delete;
+    FontAtlas& operator=(const FontAtlas&) = delete;
 
     // Rasterizes a system font with Windows GDI. False when the font is not installed, because GDI would
     // silently substitute another one; acceptSubstitute takes whatever GDI selects instead. A weight of 0

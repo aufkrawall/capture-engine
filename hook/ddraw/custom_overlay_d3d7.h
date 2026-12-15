@@ -32,6 +32,7 @@ public:
     ~D3D7Backend() override;
 
     bool Initialize(int fontTextureWidth, int fontTextureHeight, const uint8_t* fontTextureData) override;
+    bool UpdateFontTexture(int fontTextureWidth, int fontTextureHeight, const uint8_t* fontTextureData) override;
     void Shutdown() override;
     // Fixed-function MODULATE with an opaque white texel is the diffuse color.
     bool DrawsShapesWithFontTexture() const override {

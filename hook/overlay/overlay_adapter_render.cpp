@@ -30,11 +30,9 @@ void OverlayAdapter::RenderContent(int viewportWidth, int viewportHeight, const 
         return;
     if (!cfg.showOverlay)
         return;
-    // Get DPI scale for consistent sizing
-    float dpiScale = renderer->GetDpiScale();
-
-    // DPI-aware distance from the screen edge
-    const float padding = (float)cfg.padding * dpiScale;
+    // Effective scale combines Windows display DPI and user Overlay.scale; edge padding stays DPI-scaled.
+    const float effectiveScale = renderer->GetDpiScale();
+    const float padding = static_cast<float>(cfg.padding) * windowDpiScale;
 
     const bool rowGPU = (frameLayout.rowMask & kRowGPU) != 0;
     const bool rowCPU = (frameLayout.rowMask & kRowCPU) != 0;
@@ -114,7 +112,7 @@ void OverlayAdapter::RenderContent(int viewportWidth, int viewportHeight, const 
     const float y = origin.y;
 
     namespace panel = ce::overlay_panel;
-    const panel::SceneStyle style = panel::StyleFrom(cfg, dpiScale);
+    const panel::SceneStyle style = panel::StyleFrom(cfg, effectiveScale);
     panel::DrawScene(*renderer, panelScene, x, y, style);
 
     // The size and the rows behind it on change, so a panel that keeps resizing shows in the log.
@@ -151,11 +149,10 @@ void OverlayAdapter::FillPanelInputs(const OverlayConfig& cfg, const FrameLayout
     using namespace CustomOverlay;
     const SystemMetrics& sensors = cachedSystemMetrics;
     constexpr float kBytesPerGb = 1024.0f * 1024.0f * 1024.0f;
-    constexpr float kLayoutBasePixels = 14.0f;
 
     panel::Inputs in;
     in.rowMask = frameLayout.rowMask;
-    in.unit = static_cast<float>(renderer->GetTextMetrics(TextSize::Base).pixelSize) / kLayoutBasePixels;
+    in.unit = renderer->GetDpiScale();
     in.maxWidth = maxWidth;
 
     in.api = graphicsAPI;

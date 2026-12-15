@@ -571,6 +571,26 @@ void OpenGLBackend::ResolveStateCapabilities(int major, int minor) {
 }
 
 namespace CustomOverlay {
+bool OpenGLBackend::UpdateFontTexture(int fontTextureWidth, int fontTextureHeight, const uint8_t* fontTextureData) {
+    if (!initialized || fontTextureId == 0 || fontTextureWidth <= 0 || fontTextureHeight <= 0 || !fontTextureData ||
+        !custom_overlay_gl_pwglGetCurrentContext || !custom_overlay_gl_pwglGetCurrentContext() ||
+        !custom_overlay_gl_pglBindTexture || !pglTexImage2D) {
+        return false;
+    }
+    GLHookStateApi stateApi;
+    const ce::gl_overlay_state::Snapshot state = ce::gl_overlay_state::Capture(stateApi, stateCaps);
+    const ce::gl_overlay_state::UnpackSnapshot unpack =
+        ce::gl_overlay_state::CaptureAndResetUnpack(stateApi, stateCaps);
+    custom_overlay_gl_pglBindTexture(GL_TEXTURE_2D, fontTextureId);
+    pglTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, fontTextureWidth, fontTextureHeight, 0, GL_RGBA, GL_UNSIGNED_BYTE,
+                  fontTextureData);
+    ce::gl_overlay_state::RestoreUnpack(stateApi, stateCaps, unpack);
+    ce::gl_overlay_state::Restore(stateApi, stateCaps, state);
+    texWidth = fontTextureWidth;
+    texHeight = fontTextureHeight;
+    return true;
+}
+
 bool OpenGLBackend::Initialize(int fontTextureWidth, int fontTextureHeight, const uint8_t* fontTextureData) {
     if (initialized)
         return true;

@@ -57,6 +57,38 @@ bool DX12DescFreeBackend::SetTargetFormat(DXGI_FORMAT rtvFormat) {
     return true;
 }
 
+bool DX12DescFreeBackend::UpdateFontTexture(int fontWidth, int fontHeight, const uint8_t* fontData) {
+    if (!device_ || fontWidth <= 0 || fontHeight <= 0 || !fontData)
+        return false;
+
+    ID3D12Resource* prevFont = fontBuffer_;
+    ID3D12Resource* prevUpload = fontUploadBuffer_;
+    const D3D12_GPU_VIRTUAL_ADDRESS prevAddr = fontGpuAddr_;
+    const size_t prevSize = fontBufferSize_;
+    const bool prevPending = fontUploadPending_;
+    const int prevWidth = fontWidth_;
+    const int prevHeight = fontHeight_;
+    fontBuffer_ = nullptr;
+    fontUploadBuffer_ = nullptr;
+
+    if (!Initialize(fontWidth, fontHeight, fontData)) {
+        fontBuffer_ = prevFont;
+        fontUploadBuffer_ = prevUpload;
+        fontGpuAddr_ = prevAddr;
+        fontBufferSize_ = prevSize;
+        fontUploadPending_ = prevPending;
+        fontWidth_ = prevWidth;
+        fontHeight_ = prevHeight;
+        return false;
+    }
+
+    if (prevFont)
+        retiredFontBuffers_.push_back(prevFont);
+    if (prevUpload)
+        retiredFontBuffers_.push_back(prevUpload);
+    return true;
+}
+
 bool DX12DescFreeBackend::Initialize(int fontWidth, int fontHeight, const uint8_t* fontData)  {
     if (!device_ || !fontData)
         return false;
@@ -359,6 +391,11 @@ void DX12DescFreeBackend::Shutdown()  {
         fontUploadBuffer_->Release();
         fontUploadBuffer_ = nullptr;
     }
+    for (ID3D12Resource* retired : retiredFontBuffers_) {
+        if (retired)
+            retired->Release();
+    }
+    retiredFontBuffers_.clear();
     for (FormatPipelines& pipelines : pipelines_) {
         if (pipelines.textured)
             pipelines.textured->Release();

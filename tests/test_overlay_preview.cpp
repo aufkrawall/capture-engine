@@ -287,6 +287,10 @@ TEST(OverlayPreviewDraft, ThePreviewResolvesAValueTheWayTheLoaderDoes) {
         {"font", "auto"},
         {"font_weight", "600"},
         {"font_weight", "auto"},
+        {"scale", "135"},
+        {"scale", "75"},
+        {"scale", "40"},
+        {"scale", "400"},
         {"font_size", "18.5"},
         {"frametime_source", "presentation"},
         {"frametime_source", "display_change"},
@@ -335,7 +339,7 @@ TEST(OverlayPreviewDraft, ThePreviewResolvesAValueTheWayTheLoaderDoes) {
         EXPECT_EQ(static_cast<int>(expected.layout), static_cast<int>(actual.layout));
         EXPECT_EQ(std::string(expected.fontName), std::string(actual.fontName));
         EXPECT_EQ(expected.fontWeight, actual.fontWeight);
-        EXPECT_FLOAT_EQ(expected.fontSize, actual.fontSize);
+        EXPECT_EQ(expected.scalePercent, actual.scalePercent);
         EXPECT_EQ(static_cast<uint32_t>(expected.frameTimeSource), static_cast<uint32_t>(actual.frameTimeSource));
         EXPECT_EQ(expected.bgColor, actual.bgColor);
         EXPECT_FLOAT_EQ(expected.bgAlpha, actual.bgAlpha);

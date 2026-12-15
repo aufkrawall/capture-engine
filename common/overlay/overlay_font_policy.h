@@ -1,5 +1,7 @@
 #pragma once
 
+#include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cwctype>
 
@@ -24,6 +26,28 @@ inline const char* AutomaticFace(int configuredWeight) {
 inline constexpr int kDefaultBasePixelSize = 14;
 inline constexpr int kMinBasePixelSize = 8;
 inline constexpr int kMaxBasePixelSize = 96;
+
+inline constexpr int kDefaultScalePercent = 100;
+inline constexpr int kMinScalePercent = 50;
+inline constexpr int kMaxScalePercent = 300;
+
+inline int ClampScalePercent(int percent) {
+    if (percent <= 0)
+        return kDefaultScalePercent;
+    return std::clamp(percent, kMinScalePercent, kMaxScalePercent);
+}
+
+inline float ScaleMultiplier(int percent) {
+    return static_cast<float>(ClampScalePercent(percent)) / 100.0f;
+}
+
+// Converts a legacy [Overlay] font_size (pixels at 100% Windows DPI; 0 = 14) to the equivalent scale percentage.
+inline int ScalePercentFromLegacyFontSize(float fontSize) {
+    if (fontSize <= 0.0f)
+        return kDefaultScalePercent;
+    return std::clamp(static_cast<int>(std::lround((fontSize / static_cast<float>(kDefaultBasePixelSize)) * 100.0f)),
+                      kMinScalePercent, kMaxScalePercent);
+}
 
 inline constexpr int kWeightNormal = 400;
 inline constexpr int kWeightBold = 700;

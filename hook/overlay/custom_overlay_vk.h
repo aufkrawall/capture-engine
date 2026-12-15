@@ -80,6 +80,7 @@ public:
     void SetDispatchTable(void* deviceDispatch, void* instanceDispatch);
 
     bool Initialize(int fontTextureWidth, int fontTextureHeight, const uint8_t* fontTextureData) override;
+    bool UpdateFontTexture(int fontTextureWidth, int fontTextureHeight, const uint8_t* fontTextureData) override;
     void Shutdown() override;
     void OnDrawDataChanged() override {
         uploadedGeometry.NoteWholeFrame();
@@ -121,6 +122,8 @@ private:
     bool CreatePipelineLayout();
     bool CreatePipeline(VkRenderPass renderPass);
     bool CreateFontTexture(int width, int height, const uint8_t* data);
+    bool UploadFontImage(int width, int height, const uint8_t* data, VkImage& outImage, VkDeviceMemory& outMemory,
+                         VkImageView& outView);
     bool CreateBuffers();
     uint32_t FindMemoryType(uint32_t typeFilter, VkMemoryPropertyFlags properties);
 

@@ -167,6 +167,42 @@ DX8Backend::~DX8Backend() {
     Shutdown();
 }
 
+bool DX8Backend::UpdateFontTexture(int fontTextureWidth, int fontTextureHeight, const uint8_t* fontTextureData) {
+    if (!initialized || !device || fontTextureWidth <= 0 || fontTextureHeight <= 0 || !fontTextureData)
+        return false;
+
+    IDirect3DTexture8* nextTexture = nullptr;
+    HRESULT hr = device->CreateTexture(fontTextureWidth, fontTextureHeight, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED,
+                                       &nextTexture);
+    if (FAILED(hr) || !nextTexture)
+        return false;
+
+    D3DLOCKED_RECT lockedRect = {};
+    hr = nextTexture->LockRect(0, &lockedRect, nullptr, 0);
+    if (FAILED(hr)) {
+        nextTexture->Release();
+        return false;
+    }
+    for (int y = 0; y < fontTextureHeight; ++y) {
+        uint8_t* dst = static_cast<uint8_t*>(lockedRect.pBits) + y * lockedRect.Pitch;
+        const uint8_t* src = fontTextureData + y * fontTextureWidth * 4;
+        for (int x = 0; x < fontTextureWidth; ++x) {
+            dst[0] = src[2];
+            dst[1] = src[1];
+            dst[2] = src[0];
+            dst[3] = src[3];
+            dst += 4;
+            src += 4;
+        }
+    }
+    nextTexture->UnlockRect(0);
+
+    if (fontTexture)
+        fontTexture->Release();
+    fontTexture = nextTexture;
+    return true;
+}
+
 bool DX8Backend::Initialize(int fontTextureWidth, int fontTextureHeight, const uint8_t* fontTextureData) {
     if (initialized || !device) {
         return false;

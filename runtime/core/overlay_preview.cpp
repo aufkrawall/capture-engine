@@ -15,6 +15,7 @@
 #include "common/config/config.h"
 #include "common/overlay/custom_overlay_cpu_raster_backend.h"
 #include "common/overlay/overlay_cpu_raster.h"
+#include "common/overlay/overlay_font_policy.h"
 #include "common/overlay/overlay_layout_policy.h"
 #include "common/overlay/overlay_panel.h"
 #include "common/overlay/overlay_panel_draw.h"
@@ -31,10 +32,6 @@
 
 namespace ce::engine {
 namespace {
-
-// The panel is laid out for a 14 px base font, so every spacing in it scales with the font the user chose. The hook
-// takes the same ratio from its renderer (hook/overlay/overlay_adapter_render.cpp).
-constexpr float kLayoutBasePixels = 14.0f;
 
 static_assert(static_cast<int>(OverlayPreviewSample::Normal) == CE_OVERLAY_SAMPLE_NORMAL,
               "the preview's sample order is the C API's");
@@ -185,8 +182,8 @@ bool BuildOverlayPreviewPaint(const OverlayPreviewSettings& settings, OverlayPre
     inputs.graph.peakLabel = peakLabel;
     inputs.graph.peakTone = content.graphPeakTone;
 
-    const overlay_panel::FontMetrics base = measure.Font(overlay_panel::Size::Base);
-    inputs.unit = base.pixelSize > 0.0f ? base.pixelSize / kLayoutBasePixels : 1.0f;
+    const float effectiveScale = overlay_font::ScaleMultiplier(overlay.scalePercent);
+    inputs.unit = effectiveScale;
     const float padding = static_cast<float>(overlay.padding);
     // A panel wider than the canvas has to wrap to it, as it does in a game window that is smaller than the overlay
     // was designed for.
@@ -202,8 +199,8 @@ bool BuildOverlayPreviewPaint(const OverlayPreviewSettings& settings, OverlayPre
     paint.x = origin.x;
     paint.y = origin.y;
 
-    // At 100%, like the atlas (RenderOverlayPreview).
-    paint.style = overlay_panel::StyleFrom(overlay, 1.0f);
+    // Scaled by Overlay.scale at 100% Windows DPI, like the atlas (RenderOverlayPreview).
+    paint.style = overlay_panel::StyleFrom(overlay, effectiveScale);
     paint.graphSamples = content.graphSamples;
     paint.graphSampleCount = overlay_preview::kGraphPoints;
     paint.graphMinMs = content.graphMinMs;
@@ -248,10 +245,10 @@ ce_status_t RenderOverlayPreview(const OverlayPreviewSettings& saved,
 
     CustomOverlay::CpuRasterBackend backend;
     CustomOverlay::Renderer renderer;
-    // 100 %: the runtime process does not know the game's DPI, and the image is the overlay's own layout in physical
-    // pixels, which the page scales to its preview box. A scale the caller picked would change the panel's pixel
-    // sizes and with them the hash a page or a test compares.
-    if (!renderer.Initialize(&backend, 1.0f, overlay_panel::FontFrom(resolved)))
+    // 100% Windows DPI times Overlay.scale: the runtime process does not know the game's DPI, and the image is the
+    // overlay's own layout in physical pixels, which the page scales to its preview box.
+    const float effectiveScale = overlay_font::ScaleMultiplier(resolved.scalePercent);
+    if (!renderer.Initialize(&backend, effectiveScale, overlay_panel::FontFrom(resolved)))
         return CE_E_UNSUPPORTED;
 
     overlay_panel::RendererMeasure measure(renderer);

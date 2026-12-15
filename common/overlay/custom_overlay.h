@@ -102,6 +102,9 @@ public:
 
     // Initialize with a graphics backend
     bool Initialize(RendererBackend* backend, float dpiScale = 1.0f, const FontRequest& font = {});
+    // Live-rebuilds the font atlas and uploads it to the active backend when scale or font settings change.
+    // Returns true if unchanged or reloaded; false leaves the previous atlas intact.
+    bool ReloadFont(float dpiScale, const FontRequest& font);
     void Shutdown();
     void SetSkipDeviceRelease(bool skip) {
         skipDeviceRelease = skip;
@@ -154,6 +157,9 @@ public:
     float GetDpiScale() const {
         return dpiScale;
     }
+    uint64_t GetFontAtlasGeneration() const {
+        return fontAtlasGeneration;
+    }
     int GetLineHeight() const {
         return fontAtlas.GetLineHeight();
     }
@@ -191,6 +197,23 @@ private:
     // Renders a connected polyline with miter joins and AA fringe
     void DrawGraphPolyline(const float* xs, const float* ys, int count, uint32_t color, float thickness);
 
+    bool BuildFontAtlas(FontAtlas& target, float scale, const FontRequest& font, const char* logTag);
+    void ApplyActiveFontState(float scale, const FontRequest& font) {
+        dpiScale = scale;
+        activeFontFace = (font.face && font.face[0]) ? font.face : "";
+        activeFontWeight = font.weight;
+        activeFontBasePixels = font.basePixelSize;
+        activeFontOutline = font.outlineThickness;
+        ++fontAtlasGeneration;
+        shapeU = shapesUseFontTexture ? fontAtlas.GetWhiteU() : 0.0f;
+        shapeV = shapesUseFontTexture ? fontAtlas.GetWhiteV() : 0.0f;
+    }
+    bool MatchesActiveFont(float scale, const FontRequest& font) const {
+        const char* face = (font.face && font.face[0]) ? font.face : "";
+        return dpiScale == scale && activeFontFace == face && activeFontWeight == font.weight &&
+               activeFontBasePixels == font.basePixelSize && activeFontOutline == font.outlineThickness;
+    }
+
     FontAtlas fontAtlas;
     RendererBackend* backend = nullptr;
 
@@ -201,6 +224,11 @@ private:
     int viewportWidth = 0;
     int viewportHeight = 0;
     float dpiScale = 1.0f;
+    std::string activeFontFace;
+    int activeFontWeight = 0;
+    float activeFontBasePixels = 0.0f;
+    float activeFontOutline = 0.0f;
+    uint64_t fontAtlasGeneration = 0;
 
     bool initialized = false;
     bool frameStarted = false;
@@ -238,6 +266,17 @@ public:
 
     // Initialize backend resources (create shaders, buffers, etc.)
     virtual bool Initialize(int fontTextureWidth, int fontTextureHeight, const uint8_t* fontTextureData) = 0;
+    // Replaces the font atlas texture live on an initialized backend (no device/PSO rebuild).
+    virtual bool UpdateFontTexture(int /*fontTextureWidth*/, int /*fontTextureHeight*/,
+                                   const uint8_t* /*fontTextureData*/) {
+        return false;
+    }
+    void SetFontAtlasGeneration(uint64_t generation) {
+        fontAtlasGeneration = generation;
+    }
+    uint64_t GetFontAtlasGeneration() const {
+        return fontAtlasGeneration;
+    }
     virtual void Shutdown() = 0;
 
     // Set HDR rendering parameters (call before Render)
@@ -300,6 +339,7 @@ public:
 protected:
     int hdrMode = 0;
     float paperWhiteNits = 200.0f;
+    uint64_t fontAtlasGeneration = 0;
 };
 
 // Predefined colors (matches common overlay colors)

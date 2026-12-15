@@ -22,6 +22,7 @@
 
 #include "hook/metrics/perf_logger.h"
 
+#include "common/overlay/overlay_font_policy.h"
 #include "common/overlay/pseudo_overlay_dpi_policy.h"
 
 #include "common/platform/secure_dll_loading.h"
@@ -70,7 +71,7 @@ inline bool OverlayConfigEquals(const OverlayConfig& a, const OverlayConfig& b) 
            a.showRAM == b.showRAM && a.showVRAM == b.showVRAM && a.showRecording == b.showRecording &&
            a.warnNotRecording == b.warnNotRecording && a.showFG == b.showFG &&
            a.showSystemLatency == b.showSystemLatency && a.position == b.position && a.layout == b.layout &&
-           a.padding == b.padding && a.fontSize == b.fontSize && a.fontWeight == b.fontWeight &&
+           a.padding == b.padding && a.scalePercent == b.scalePercent && a.fontWeight == b.fontWeight &&
            std::strcmp(a.fontName, b.fontName) == 0 &&
            a.roundedCorners == b.roundedCorners && a.bgColor == b.bgColor && a.bgAlpha == b.bgAlpha &&
            a.fpsColor == b.fpsColor && a.cpuColor == b.cpuColor && a.gpuColor == b.gpuColor &&

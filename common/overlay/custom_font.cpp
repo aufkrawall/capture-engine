@@ -219,8 +219,7 @@ bool FontAtlas::Initialize(const char* fontName, int fontSize, float scale, int 
 
 bool FontAtlas::Rasterize(const wchar_t* face, int fontSize, float scale, int resolvedWeight, bool acceptSubstitute,
                           float outlineThickness) {
-    // NOLINTNEXTLINE(bugprone-narrowing-conversions) - intentional narrowing; value is range-bounded by the surrounding API/geometry contract
-    const int basePixels = (std::max)(1, (int)(fontSize * scale));
+    const int basePixels = (std::max)(1, static_cast<int>(std::lround(static_cast<float>(fontSize) * scale)));
     const int pixelSizes[kTextSizeCount] = {
         basePixels,
         (std::max)(kMinSmallPixelSize, static_cast<int>(std::lround(static_cast<float>(basePixels) * kSmallTextRatio))),

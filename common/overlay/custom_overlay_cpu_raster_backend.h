@@ -19,6 +19,9 @@ public:
     bool Initialize(int, int, const uint8_t*) override {
         return true;
     }
+    bool UpdateFontTexture(int, int, const uint8_t*) override {
+        return true;
+    }
     void Shutdown() override {}
     void Render(const std::vector<DrawVertex>&, const std::vector<uint16_t>&, const std::vector<DrawCommand>&, int,
                 int) override {}

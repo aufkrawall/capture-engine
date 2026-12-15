@@ -65,13 +65,13 @@ std::vector<SchemaEntry> BuildOverlaySchema() {
     entries.push_back(Bool("Overlay", "show_fg", kOverlayShowFg, live));
     entries.push_back(Bool("Overlay", "show_system_latency", kOverlayShowSystemLatency, live));
     entries.push_back(Enum("Overlay", "layout", kOverlayLayout, kOverlayLayoutValues, live));
-    // The font family, weight and size are applied when the overlay is next created, not while it runs.
+    // Font family, weight, scale and text outline thickness reload live while a game runs.
     // auto (or empty) is Bahnschrift SemiBold with its fallbacks; a name that does not fit 63 bytes is refused
     // rather than truncated.
-    entries.push_back(Text("Overlay", "font", kOverlayFont));
+    entries.push_back(Text("Overlay", "font", kOverlayFont, live));
     // auto, or a weight from 100 through 900.
-    entries.push_back(Text("Overlay", "font_weight", kOverlayFontWeight));
-    entries.push_back(Float("Overlay", "font_size", kOverlayFontSize, kOverlayFontSizeMin, kOverlayFontSizeMax));
+    entries.push_back(Text("Overlay", "font_weight", kOverlayFontWeight, live));
+    entries.push_back(Int("Overlay", "scale", kOverlayScale, kOverlayScaleMin, kOverlayScaleMax, live));
     entries.push_back(Float("Overlay", "rounded_corners", kOverlayRoundedCorners, kOverlayRoundedCornersMin,
                             kOverlayRoundedCornersMax, live));
     // Colours are exactly six RGB hex digits with an optional leading '#'. The four hardware names and the three load
@@ -87,9 +87,9 @@ std::vector<SchemaEntry> BuildOverlaySchema() {
     entries.push_back(Text("Overlay", "text_color", kOverlayTextColor, live));
     entries.push_back(Bool("Overlay", "text_outline", kOverlayTextOutline, live));
     entries.push_back(Text("Overlay", "text_outline_color", kOverlayTextOutlineColor, live));
-    // Drawn into the font's own texture, so it is applied with the font when the overlay is next created.
+    // Drawn into the font's own texture and reloaded live on change.
     entries.push_back(Float("Overlay", "text_outline_thickness", kOverlayTextOutlineThickness,
-                            kOverlayTextOutlineThicknessMin, kOverlayTextOutlineThicknessMax));
+                            kOverlayTextOutlineThicknessMin, kOverlayTextOutlineThicknessMax, live));
     entries.push_back(Text("Overlay", "load_color_low", kOverlayLoadColorLow, live));
     entries.push_back(Text("Overlay", "load_color_med", kOverlayLoadColorMed, live));
     entries.push_back(Text("Overlay", "load_color_high", kOverlayLoadColorHigh, live));

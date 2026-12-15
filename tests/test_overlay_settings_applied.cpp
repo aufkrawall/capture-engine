@@ -81,7 +81,7 @@ const std::map<std::string, std::string>& OtherValues() {
         {"layout", "list"},
         {"font", "Consolas"},
         {"font_weight", "900"},
-        {"font_size", "20"},
+        {"scale", "145"},
         {"rounded_corners", "0"},
         {"frametime_source", "presentation"},
         {"text_color", "FF00FF"},
@@ -379,6 +379,16 @@ TEST(OverlayGlyphOutline, TheWidestBorderLosesNoText) {
             }
         }
     }
+}
+
+TEST(OverlaySettingsApplied, ScaleLoadsBoundedPercentAndFallsBackToLegacyFontSize) {
+    EXPECT_EQ(LoaderOverlay("scale=137\n").scalePercent, 137);
+    EXPECT_EQ(LoaderOverlay("scale=49\n").scalePercent, 100);
+    EXPECT_EQ(LoaderOverlay("scale=301\n").scalePercent, 100);
+    // Legacy font_size converts silently when scale is absent (28 px at 14 px base = 200%).
+    EXPECT_EQ(LoaderOverlay("font_size=28\n").scalePercent, 200);
+    // Explicit scale takes precedence over legacy font_size.
+    EXPECT_EQ(LoaderOverlay("scale=85\nfont_size=28\n").scalePercent, 85);
 }
 
 }  // namespace

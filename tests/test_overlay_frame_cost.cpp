@@ -20,6 +20,8 @@ namespace {
 struct BackendCounts {
     int renders = 0;
     int dataChanges = 0;
+    int fontUpdates = 0;
+    bool allowFontUpdate = true;
     size_t vertices = 0;
     size_t commands = 0;
     std::vector<CustomOverlay::DrawVertex> lastVertices;
@@ -30,6 +32,12 @@ class CountingBackend final : public CustomOverlay::RendererBackend {
 public:
     explicit CountingBackend(BackendCounts& counts) : counts_(counts) {}
     bool Initialize(int, int, const uint8_t*) override {
+        return true;
+    }
+    bool UpdateFontTexture(int, int, const uint8_t*) override {
+        if (!counts_.allowFontUpdate)
+            return false;
+        ++counts_.fontUpdates;
         return true;
     }
     void Shutdown() override {}
@@ -184,7 +192,7 @@ TEST(OverlayFontConfigTest, TheConfiguredFontReachesTheAtlasAndAMissingOneFallsB
         cfg.showOverlay = true;
         std::snprintf(cfg.fontName, sizeof(cfg.fontName), "%s", configured);
         cfg.fontWeight = 400;
-        cfg.fontSize = 18.0f;
+        cfg.scalePercent = 130;
         shm->BeginWriteOverlayConfig();
         shm->overlayConfig = cfg;
         shm->EndWriteOverlayConfig();
@@ -202,6 +210,51 @@ TEST(OverlayFontConfigTest, TheConfiguredFontReachesTheAtlasAndAMissingOneFallsB
         else
             EXPECT_NE(face, configured);
     }
+}
+
+TEST(OverlayFontConfigTest, LiveScaleAndFontChangesReloadAtlasImmediately) {
+    OverlayHarness harness(false);
+    ASSERT_TRUE(harness.initialized);
+    harness.Frame(1920, 1080);
+    EXPECT_EQ(harness.counts.fontUpdates, 0);
+    RECT bounds100{};
+    ASSERT_TRUE(harness.adapter.GetLastRenderedBounds(1920, 1080, bounds100));
+    const LONG width100 = bounds100.right - bounds100.left;
+
+    // Enlarging scale to 150% reloads the font atlas live and grows the rendered panel immediately.
+    harness.shm->BeginWriteOverlayConfig();
+    harness.shm->overlayConfig.scalePercent = 150;
+    harness.shm->EndWriteOverlayConfig();
+    harness.Frame(1920, 1080);
+    EXPECT_EQ(harness.counts.fontUpdates, 1);
+    RECT bounds150{};
+    ASSERT_TRUE(harness.adapter.GetLastRenderedBounds(1920, 1080, bounds150));
+    EXPECT_GT(bounds150.right - bounds150.left, width100);
+
+    // Repeating with the same scale triggers no extra font reload.
+    harness.Frame(1920, 1080);
+    EXPECT_EQ(harness.counts.fontUpdates, 1);
+
+    // Shrinking below 100% reloads live and shrinks below 100% width.
+    harness.shm->BeginWriteOverlayConfig();
+    harness.shm->overlayConfig.scalePercent = 70;
+    harness.shm->EndWriteOverlayConfig();
+    harness.Frame(1920, 1080);
+    EXPECT_EQ(harness.counts.fontUpdates, 2);
+    RECT bounds70{};
+    ASSERT_TRUE(harness.adapter.GetLastRenderedBounds(1920, 1080, bounds70));
+    EXPECT_LT(bounds70.right - bounds70.left, width100);
+
+    // A rejected backend texture upload preserves the previous atlas cleanly.
+    harness.counts.allowFontUpdate = false;
+    harness.shm->BeginWriteOverlayConfig();
+    harness.shm->overlayConfig.scalePercent = 200;
+    harness.shm->EndWriteOverlayConfig();
+    harness.Frame(1920, 1080);
+    EXPECT_EQ(harness.counts.fontUpdates, 2);
+    RECT boundsAfterFailedUpdate{};
+    ASSERT_TRUE(harness.adapter.GetLastRenderedBounds(1920, 1080, boundsAfterFailedUpdate));
+    EXPECT_EQ(boundsAfterFailedUpdate.right - boundsAfterFailedUpdate.left, bounds70.right - bounds70.left);
 }
 
 // The layouts change what is drawn, never how cheaply: rectangles, then text, then the graph alone.

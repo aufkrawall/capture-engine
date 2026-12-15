@@ -105,6 +105,7 @@ int PipelineFormatCount() const {
     // The pixel shader samples from a DEFAULT-heap buffer; reading a UPLOAD heap
     // directly in the text draw has proven fragile on the x86 NVIDIA path.
 bool Initialize(int fontWidth, int fontHeight, const uint8_t* fontData) override;
+bool UpdateFontTexture(int fontWidth, int fontHeight, const uint8_t* fontData) override;
 
 void Render(const std::vector<CustomOverlay::DrawVertex>& vertices, const std::vector<uint16_t>& indices, const std::vector<CustomOverlay::DrawCommand>& commands, int vpW, int vpH) override;
 
@@ -155,6 +156,7 @@ bool IsUploadSlotReusable(int slot);
 
     ID3D12Resource* fontBuffer_ = nullptr;
     ID3D12Resource* fontUploadBuffer_ = nullptr;
+    std::vector<ID3D12Resource*> retiredFontBuffers_;
     D3D12_GPU_VIRTUAL_ADDRESS fontGpuAddr_ = 0;
     size_t fontBufferSize_ = 0;
     bool fontUploadPending_ = false;

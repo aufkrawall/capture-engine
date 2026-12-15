@@ -272,7 +272,7 @@ TEST_F(ConfigTest, OverlayAndPseudoOverlayValuesRespectDocumentedBounds) {
     WriteConfig(
         "[Overlay]\n"
         "padding=-1\n"
-        "font_size=-2\n"
+        "scale=49\n"
         "rounded_corners=-3\n"
         "bg_alpha=1.5\n"
         "bg_color=1234567\n"
@@ -290,7 +290,7 @@ TEST_F(ConfigTest, OverlayAndPseudoOverlayValuesRespectDocumentedBounds) {
     LoadConfig(tempConfigFile, config);
 
     EXPECT_EQ(config.overlay.padding, 10);
-    EXPECT_FLOAT_EQ(config.overlay.fontSize, 0.0f);
+    EXPECT_EQ(config.overlay.scalePercent, 100);
     EXPECT_FLOAT_EQ(config.overlay.roundedCorners, 8.0f);
     EXPECT_FLOAT_EQ(config.overlay.bgAlpha, 0.60f);
     EXPECT_EQ(config.overlay.bgColor, 0xFF000000u);

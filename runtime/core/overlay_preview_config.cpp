@@ -16,6 +16,7 @@
 
 #include "common/config/config.h"
 #include "common/config/config_ini_reader.h"
+#include "common/overlay/overlay_font_policy.h"
 #include "common/overlay/overlay_position.h"
 #include "common/platform/strict_float_parse.h"
 #include "common/platform/strict_integer_parse.h"
@@ -223,8 +224,16 @@ void ApplyOverlayValue(std::string_view key, std::string_view raw, OverlayConfig
         out.fontWeight = AutoOrBoundedIntValue(text, 100, 900);
         return;
     }
+    if (is("scale")) {
+        out.scalePercent =
+            IntValue(text, ce::overlay_font::kDefaultScalePercent, ce::overlay_font::kMinScalePercent,
+                     ce::overlay_font::kMaxScalePercent);
+        return;
+    }
     if (is("font_size")) {
-        out.fontSize = FloatValue(text, 0.0f, 0.0f, 512.0f);
+        const float legacyFontSize = FloatValue(text, 0.0f, 0.0f, 512.0f);
+        if (legacyFontSize > 0.0f)
+            out.scalePercent = ce::overlay_font::ScalePercentFromLegacyFontSize(legacyFontSize);
         return;
     }
 

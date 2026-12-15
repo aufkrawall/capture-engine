@@ -147,9 +147,8 @@ bool OverlayAdapter::InitializeBackendLocked(CustomOverlay::RendererBackend* new
         return true;
     }
 
-    // The font and the width of the text's border are resolved once, like the DPI scale: the atlas is uploaded with the
-    // backend. Most routes initialize before they call SetIPCClient, so the process' own client stands in for a missing
-    // one.
+    // Resolve the initial font and overlay scale from shared memory; later changes reload live in RenderOverlay.
+    // Most routes initialize before they call SetIPCClient, so the process' own client stands in for a missing one.
     CustomOverlay::FontRequest font;
     OverlayConfig fontConfig{};
     if (IPCClient* configSource = ipc ? ipc : g_IPC; configSource && configSource->GetSharedMem()) {
@@ -157,9 +156,11 @@ bool OverlayAdapter::InitializeBackendLocked(CustomOverlay::RendererBackend* new
         font = ce::overlay_panel::FontFrom(fontConfig);
     }
 
+    const float effectiveScale = dpiScale * ce::overlay_font::ScaleMultiplier(fontConfig.scalePercent);
     auto newRenderer = std::make_unique<CustomOverlay::Renderer>();
-    if (!newRenderer->Initialize(newBackend, dpiScale, font)) {
-        HookLogImportant("[Overlay] Init%s: Renderer::Initialize FAILED (dpiScale=%.2f)", backendName, dpiScale);
+    if (!newRenderer->Initialize(newBackend, effectiveScale, font)) {
+        HookLogImportant("[Overlay] Init%s: Renderer::Initialize FAILED (dpiScale=%.2f, scale=%d%%)", backendName,
+                         dpiScale, ce::overlay_font::ClampScalePercent(fontConfig.scalePercent));
         delete newBackend;
         return false;
     }
@@ -167,11 +168,13 @@ bool OverlayAdapter::InitializeBackendLocked(CustomOverlay::RendererBackend* new
     renderer = newRenderer.release();
     backend = newBackend;
     backendType = type;
+    windowDpiScale = dpiScale;
     textureDX12Backend = type == OverlayBackendType::DX12 ? newBackend->AsTextureDX12Backend() : nullptr;
     if (type == OverlayBackendType::DX12)
         HookLogImportant("[Overlay] DX12 renderer binding: backend=%p textureBackend=%p", backend, textureDX12Backend);
     initialized.store(true, std::memory_order_release);
-    HookLogImportant("[Overlay] %s backend initialized successfully (dpiScale=%.2f)", backendName, dpiScale);
+    HookLogImportant("[Overlay] %s backend initialized successfully (dpiScale=%.2f, scale=%d%%)", backendName,
+                     dpiScale, ce::overlay_font::ClampScalePercent(fontConfig.scalePercent));
     return true;
 }
 
@@ -234,6 +237,7 @@ void OverlayAdapter::ResetStateLocked() {
     panelHardware = {};
     hdrPaperWhiteMonitor = nullptr;
     resolvedHdrPaperWhiteNits = 203.0f;
+    windowDpiScale = 1.0f;
     graphHistoryIdentity = UINT64_MAX;
     graphTimingState = PerformanceMetrics::FrameTimingState::Presentation;
     graphTail = {};
@@ -548,7 +552,10 @@ bool OverlayAdapter::InitializeAuxiliaryBackend(CustomOverlay::RendererBackend& 
     if (!renderer)
         return false;
     CustomOverlay::FontAtlas* font = renderer->GetFont();
-    return font && auxiliary.Initialize(font->GetTextureWidth(), font->GetTextureHeight(), font->GetTextureData());
+    if (!font || !auxiliary.Initialize(font->GetTextureWidth(), font->GetTextureHeight(), font->GetTextureData()))
+        return false;
+    auxiliary.SetFontAtlasGeneration(renderer->GetFontAtlasGeneration());
+    return true;
 }
 
 bool OverlayAdapter::RenderWithAuxiliaryBackend(CustomOverlay::RendererBackend& auxiliary, int viewportWidth,
@@ -559,6 +566,14 @@ bool OverlayAdapter::RenderWithAuxiliaryBackend(CustomOverlay::RendererBackend& 
     if (!renderer || renderer->GetVertices().empty() || renderer->GetIndices().empty() ||
         renderer->GetCommands().empty()) {
         return false;
+    }
+    const uint64_t generation = renderer->GetFontAtlasGeneration();
+    if (auxiliary.GetFontAtlasGeneration() != generation) {
+        if (CustomOverlay::FontAtlas* font = renderer->GetFont();
+            font && auxiliary.UpdateFontTexture(font->GetTextureWidth(), font->GetTextureHeight(),
+                                                font->GetTextureData())) {
+            auxiliary.SetFontAtlasGeneration(generation);
+        }
     }
     auxiliary.OnDrawDataChanged();
     auxiliary.Render(renderer->GetVertices(), renderer->GetIndices(), renderer->GetCommands(), viewportWidth,

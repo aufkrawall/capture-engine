@@ -30,7 +30,7 @@ void UsePixelOracleGeometry(GameOptions& options) {
     options.width = kPixelFrameWidth;
     options.height = kPixelFrameHeight;
     options.overlayDpiScale = 1.5f;
-    options.overlayFontSize = 0.0f;
+    options.overlayScalePercent = 100;
     options.fullPostProcess = true;  // the scene and HUD thresholds are those of the corrected image
 }
 

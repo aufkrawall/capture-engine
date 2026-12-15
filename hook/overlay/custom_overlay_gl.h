@@ -22,6 +22,7 @@ public:
     virtual ~OpenGLBackend();
 
     bool Initialize(int fontTextureWidth, int fontTextureHeight, const uint8_t* fontTextureData) override;
+    bool UpdateFontTexture(int fontTextureWidth, int fontTextureHeight, const uint8_t* fontTextureData) override;
     void Shutdown() override;
 
     void Render(const std::vector<DrawVertex>& vertices, const std::vector<uint16_t>& indices,
