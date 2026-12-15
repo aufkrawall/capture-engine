@@ -64,8 +64,8 @@ inline bool FpsLimiter::PrepareApplyFrame(ce::fps_limiter_policy::PresentSite si
     frame.fgRuntimeSignaledMultiplier = frame.fgRuntimeSignaledActive ? g_FGCompat.GetFGMultiplier() : 1;
     if (frame.fgRuntimeSignaledActive && frame.fgRuntimeSignaledMultiplier < 2)
         frame.fgRuntimeSignaledMultiplier = 2;
-    if (frame.fgRuntimeSignaledMultiplier > 4)
-        frame.fgRuntimeSignaledMultiplier = 4;
+    if (frame.fgRuntimeSignaledMultiplier > kMaxDLSSFGMultiplier)
+        frame.fgRuntimeSignaledMultiplier = kMaxDLSSFGMultiplier;
     // The external backend's activity query may take its own synchronization
     // lock. It is needed for AUTO mode and as DLSS-FG production evidence,
     // but basic/manual D3D paths should not pay for it on every Present.

@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "common/ipc/shared_defs_detail/dlss_frame_generation_policy.h"
 #include "common/overlay/third_party_capture_policy.h"
 #include "vulkan_pre_third_party_capture_state.h"
 
@@ -197,7 +198,7 @@ constexpr FinalOutputFrame ResolveFinalOutputFrame(bool sharedDlssFgActive, int 
     frame.meteredOutput = meteredPresentsRemaining != 0;
     frame.generatedOutput = sharedDlssFgActive || frame.meteredOutput;
     const int factor = sharedDlssFgActive ? sharedDlssFgMultiplier : static_cast<int>(meteredBatchSize);
-    frame.multiplier = (std::min)((std::max)(factor, 2), 4);
+    frame.multiplier = (std::min)((std::max)(factor, 2), kMaxDLSSFGMultiplier);
     return frame;
 }
 

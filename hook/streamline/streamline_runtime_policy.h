@@ -365,7 +365,7 @@ inline int ResolvePublishedDLSSFGMultiplier(bool active, int runtimeMultiplier,
         return 0;
     }
 
-    int publishedMultiplier = std::clamp(runtimeMultiplier, 2, 4);
+    int publishedMultiplier = std::clamp(runtimeMultiplier, 2, kMaxDLSSFGMultiplier);
     // A GetState call may pass a default-initialized options structure even
     // while the last SetOptions request for this viewport is higher.
     if (publishedMultiplier == 2 && explicitViewportMultiplier > 2) {
@@ -376,7 +376,7 @@ inline int ResolvePublishedDLSSFGMultiplier(bool active, int runtimeMultiplier,
     }
     if (capabilityMaxGeneratedFrames > 0) {
         const int capabilityMultiplier =
-            std::clamp(static_cast<int>(capabilityMaxGeneratedFrames) + 1, 2, 4);
+            std::clamp(static_cast<int>(capabilityMaxGeneratedFrames) + 1, 2, kMaxDLSSFGMultiplier);
         publishedMultiplier = std::min(publishedMultiplier, capabilityMultiplier);
     }
     return publishedMultiplier;

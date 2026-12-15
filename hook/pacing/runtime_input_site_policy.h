@@ -25,7 +25,8 @@
 // another swapchain) and the output sites pace again.
 namespace ce::runtime_input_site_policy {
 
-// The largest frame-generation multiplier CE paces (FGCompatibility clamps to 4).
+// The largest multiplier of the runtimes paced at their input: FSR FG and present interposers. DLSS-G goes higher
+// (kMaxDLSSFGMultiplier) but never paces at this site.
 inline constexpr uint32_t kMaxFrameGenerationMultiplier = 4;
 // Whole groups of slack between the proxy Present and the outputs it produces:
 // the runtime presents a frame's outputs after the game already handed it the

@@ -26,6 +26,8 @@
 // Application-parameter channel (`dlss_fg_factor`)
 // ---------------------------------------------------------------------------
 
+// The override CE forces stops at 4x by contract; `dlss_fg_fixed_count` reaches 5x and 6x through the driver.
+// Never use this range to judge what the runtime reports - see NormalizeObservedDLSSFGMultiplier.
 inline int NormalizeDLSSFGFactor(int32_t dlssFGFactor) {
     return (dlssFGFactor >= 2 && dlssFGFactor <= 4) ? dlssFGFactor : 0;
 }
@@ -41,8 +43,23 @@ inline uint32_t DLSSFGMultiplierToGeneratedFrames(int32_t dlssFGFactor) {
     return normalized > 0 ? static_cast<uint32_t>(normalized - 1) : 0u;
 }
 
-inline int StreamlineGeneratedFramesToDLSSFGMultiplier(uint32_t generatedFrames) {
-    return (generatedFrames >= 1 && generatedFrames <= 3) ? static_cast<int>(generatedFrames + 1) : 0;
+// ---------------------------------------------------------------------------
+// Observed factor (what the game requested and the runtime evaluates)
+// ---------------------------------------------------------------------------
+
+// The largest output multiplier DLSS-G generates (five generated frames per application frame). Everything that
+// reports, paces or captures the live factor is bounded by this one value.
+inline constexpr int kMaxDLSSFGMultiplier = 6;
+
+// 0 means "no usable factor", never "2x".
+inline constexpr int NormalizeObservedDLSSFGMultiplier(int multiplier) {
+    return (multiplier >= 2 && multiplier <= kMaxDLSSFGMultiplier) ? multiplier : 0;
+}
+
+inline constexpr int StreamlineGeneratedFramesToDLSSFGMultiplier(uint32_t generatedFrames) {
+    return generatedFrames < static_cast<uint32_t>(kMaxDLSSFGMultiplier)
+               ? NormalizeObservedDLSSFGMultiplier(static_cast<int>(generatedFrames) + 1)
+               : 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -82,7 +99,7 @@ inline constexpr const char* DlssFGModeName(uint8_t mode) {
 // than the driver's generated-frame count, so a configuration value and a log
 // line read the same way. 0 means untouched.
 inline constexpr uint8_t kDlssFGCountMinMultiplier = 2;
-inline constexpr uint8_t kDlssFGCountMaxMultiplier = 6;
+inline constexpr uint8_t kDlssFGCountMaxMultiplier = static_cast<uint8_t>(kMaxDLSSFGMultiplier);
 
 inline constexpr uint8_t NormalizeDlssFGCount(uint8_t multiplier) {
     return (multiplier >= kDlssFGCountMinMultiplier && multiplier <= kDlssFGCountMaxMultiplier) ? multiplier : 0u;

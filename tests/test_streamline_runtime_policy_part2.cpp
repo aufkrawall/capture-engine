@@ -535,6 +535,15 @@ TEST(StreamlineRuntimePolicyTest, ConfiguredMfgFactorIsPublishedDuringHalfArmedS
     EXPECT_EQ(3, ResolvePublishedDLSSFGMultiplier(true, 3, 0, 5, 4));
     EXPECT_EQ(3, ResolvePublishedDLSSFGMultiplier(true, 2, 0, 2, 4));
     EXPECT_EQ(2, ResolvePublishedDLSSFGMultiplier(true, 2, 0, 5, 0));
+    // 5x and 6x (W3, session 20261215_164927: 4 and 5 generated frames were published as 2x).
+    for (const int multiplier : {5, 6}) {
+        const auto update = ce::streamline_runtime_policy::BuildViewportRuntimeUpdateFromRequestedOptions(
+            true, true, 1, static_cast<uint32_t>(multiplier - 1), 5);
+        EXPECT_EQ(multiplier, update.multiplier);
+        EXPECT_EQ(multiplier, ResolvePublishedDLSSFGMultiplier(true, update.multiplier, 0, 5));
+        EXPECT_EQ(multiplier, ResolvePublishedDLSSFGMultiplier(true, 2, 0, 5, multiplier));
+        EXPECT_EQ(4, ResolvePublishedDLSSFGMultiplier(true, update.multiplier, 0, 3)) << "capability still bounds it";
+    }
 }
 
 TEST(StreamlineRuntimePolicyTest, ReflexWrappersCoalesceNestedNativeSleepPacing) {

@@ -629,7 +629,7 @@ sl::Result DLSSGGetState(const sl::ViewportHandle&, sl::DLSSGState& state, const
     state.numFramesActuallyPresented = g_presentedSinceGetState.exchange(0, std::memory_order_relaxed);
     state.estimatedVRAMUsageInBytes = 0;
     if (state.structVersion >= sl::kStructVersion2) {
-        state.numFramesToGenerateMax = 3;
+        state.numFramesToGenerateMax = 5;  // up to 6x, as the shipped runtime reports
         state.bIsVsyncSupportAvailable = sl::eTrue;
     }
     if (state.structVersion >= sl::kStructVersion3) {

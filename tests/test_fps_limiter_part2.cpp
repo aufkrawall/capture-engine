@@ -63,6 +63,8 @@ TEST(FpsLimiterPolicyTest, EveryGeneralLimiterModeTargetsFinalFrameGeneratedRate
 
     EXPECT_EQ(ResolveFrameGenerationBaseTarget(100, true, 3, true), 33);
     EXPECT_EQ(ResolveFrameGenerationBaseTarget(120, true, 4, true), 30);
+    EXPECT_EQ(ResolveFrameGenerationBaseTarget(120, true, 5, true), 24);
+    EXPECT_EQ(ResolveFrameGenerationBaseTarget(120, true, 6, true), 20);
     EXPECT_EQ(ResolveFrameGenerationBaseTarget(100, true, 2, true), 50);
     EXPECT_EQ(ResolveFrameGenerationBaseTarget(100, false, 3, true), 100);
     EXPECT_EQ(ResolveFrameGenerationBaseTarget(100, true, 3, false), 100)

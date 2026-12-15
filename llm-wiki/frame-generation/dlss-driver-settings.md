@@ -98,6 +98,10 @@ Measured against NVIDIA Profile Inspector's `nspector/Native/NVAPI/NvApiDriverSe
   28904 us base interval in that session was right: Reflex paced the game at 4 x 7226 us. Coverage:
   `FGRuntimeStateTest.TheRuntimesFactorOutranksARepeatedRequestUntilTheRequestChanges`,
   `FlowNGX.TheRuntimesEvaluationOutranksTheGamesPolledRequest`.
+- **Observed and forced factors have different ranges.** The runtime generates up to 6x (`DLSSG.MultiFrameCount=5`);
+  everything that reports, paces or captures the live factor is bounded by `kMaxDLSSFGMultiplier`, while the forced
+  `dlss_fg_factor` stops at 4x. Session `20261215_164927` (W3) showed 5x as 4x and 6x as 2x because the observers shared the
+  forced range. The driver's own batch size is the cross-check: `NVAPI flip metering: ... numFramesPerBatch=`.
 - **Concurrent publication (review, 2026-11-06):** separate requested/runtime/published atomics still let a concurrent
   poll republish an older evaluation. `FGCompatibility::UpdateDLSSFGMultiplier` now commits the request and effective
   factor together in one CAS; readers stay lock-free and the transition log remains metered. The barrier-driven

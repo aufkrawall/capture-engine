@@ -167,7 +167,7 @@ VKAPI_ATTR VkResult VKAPI_CALL Capture_vkQueuePresentKHR(VkQueue queue, const Vk
             }
         }
         if (sharedDLSSFGActive) {
-            g_FGCompat.SetDLSSFGActive(true, std::clamp(sharedDLSSFGMultiplier, 2, 4));
+            g_FGCompat.SetDLSSFGActive(true, std::clamp(sharedDLSSFGMultiplier, 2, kMaxDLSSFGMultiplier));
         } else if (g_FGCompat.IsDLSSFGApiActive()) {
             g_FGCompat.SetDLSSFGActive(false);
         }

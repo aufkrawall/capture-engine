@@ -24,7 +24,8 @@ int ResolveAndApplyFGFactorForEvaluation(NVSDK_NGX_Parameter* params) {
     const ParameterVTableOriginals originals = GetParameterOriginals(params);
     int observedGeneratedFrames =
         ReadIntegerParameter(params, originals, NVSDK_NGX_DLSSG_Parameter_MultiFrameCount);
-    if (observedGeneratedFrames < 1 || observedGeneratedFrames > 3) {
+    const int scopedGeneratedFrames = observedGeneratedFrames;
+    if (observedGeneratedFrames < 1 || observedGeneratedFrames >= kMaxDLSSFGMultiplier) {
         observedGeneratedFrames =
             ReadIntegerParameter(params, originals, NVSDK_NGX_DLSSG_Parameter_MultiFrameCount_Unscoped);
     }
@@ -34,6 +35,16 @@ int ResolveAndApplyFGFactorForEvaluation(NVSDK_NGX_Parameter* params) {
         observedGeneratedFrames, observedLegacyMultiplier);
     const int evaluatedMultiplier = ce::ngx_lifecycle::ResolveNVNGXEvaluatedFrameGenerationMultiplier(
         configuredMultiplier, observedGeneratedFrames, observedLegacyMultiplier);
+
+    // A count above what CE knows is ignored, which leaves an older factor published. Name it: 5x and 6x went
+    // unnoticed here as a stale 4x and a default 2x (session 20261215_164927).
+    if (observedMultiplier == 0 && scopedGeneratedFrames >= kMaxDLSSFGMultiplier) {
+        static std::atomic<int> lastUnsupportedCount{0};
+        if (lastUnsupportedCount.exchange(scopedGeneratedFrames, std::memory_order_acq_rel) != scopedGeneratedFrames) {
+            HookLogImportant("NVNGX FG: ignoring DLSSG.MultiFrameCount=%d - above the supported %dx output",
+                             scopedGeneratedFrames, kMaxDLSSFGMultiplier);
+        }
+    }
 
     if (configuredMultiplier <= 0) {
         if (evaluatedMultiplier > 0) {

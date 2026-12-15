@@ -201,7 +201,10 @@ TEST(SharedDefsTest, DlssFrameGenerationHelpersClampToSupportedRange) {
     EXPECT_EQ(StreamlineGeneratedFramesToDLSSFGMultiplier(0), 0);
     EXPECT_EQ(StreamlineGeneratedFramesToDLSSFGMultiplier(1), 2);
     EXPECT_EQ(StreamlineGeneratedFramesToDLSSFGMultiplier(3), 4);
-    EXPECT_EQ(StreamlineGeneratedFramesToDLSSFGMultiplier(4), 0);
+    EXPECT_EQ(StreamlineGeneratedFramesToDLSSFGMultiplier(4), 5);
+    EXPECT_EQ(StreamlineGeneratedFramesToDLSSFGMultiplier(5), 6);
+    EXPECT_EQ(StreamlineGeneratedFramesToDLSSFGMultiplier(6), 0);
+    EXPECT_EQ(StreamlineGeneratedFramesToDLSSFGMultiplier(UINT32_MAX), 0);
 }
 
 TEST(SharedDefsTest, NameGeneratorsIncludeExpectedPidFormatting) {

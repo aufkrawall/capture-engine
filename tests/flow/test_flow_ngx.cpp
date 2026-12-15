@@ -213,6 +213,42 @@ TEST(FlowNGX, CreationAndEvaluationPreserveObservedFactorsAndLegacyLatch) {
     ExpectNoDebugLayerErrors();
 }
 
+// W3 switching 4x -> off -> 5x -> off -> 6x in its menu (session 20261215_164927): the driver presented batches of 5 and
+// 6, but 5x was published as 4x (the factor NGX's parameters still held at creation) and 6x as 2x (the default).
+TEST(FlowNGX, FiveAndSixTimesFactorsArePublishedThroughTheMenuSwitch) {
+    FlowGame game(CurrentTestName());
+    GameOptions options;
+    options.streamline = true;
+    options.swapchain = SwapchainKind::kStreamline;
+    ASSERT_TRUE(game.CreateDeviceAndSwapchain(options)) << game.Error();
+    ASSERT_TRUE(game.RenderFrames(60)) << game.Error();
+    NGXRuntime runtime(game);
+    ASSERT_TRUE(runtime.Ready());
+    for (const int generated : {3, 4, 5, 1}) {
+        ASSERT_TRUE(game.SetDLSSFrameGeneration(true, static_cast<uint32_t>(generated))) << game.Error();
+        // The parameters still carry the previous activation's count here, as they did in W3.
+        void* fg = runtime.Create(11);
+        ASSERT_NE(fg, nullptr);
+        runtime.SetGeneratedFrames(generated);
+        for (int frame = 0; frame < 600; ++frame) {
+            ASSERT_TRUE(runtime.Evaluate(fg));
+            ASSERT_TRUE(game.RenderFrame()) << game.Error();
+            if (frame < 570)  // the activation settles first
+                continue;
+            ASSERT_EQ(game.PublishedFG().multiplier, generated + 1)
+                << "frame " << frame << "; logs: " << game.LogDirectory();
+            ASSERT_EQ(game.PublishedNGX().fgMultiplier, generated + 1) << "frame " << frame;
+        }
+        ASSERT_TRUE(runtime.Release(fg));
+        ASSERT_TRUE(game.SetDLSSFrameGeneration(false)) << game.Error();
+        ASSERT_TRUE(game.RenderFrames(120)) << game.Error();
+        EXPECT_LT(game.PublishedFG().multiplier, 2) << "logs: " << game.LogDirectory();
+    }
+    ASSERT_TRUE(runtime.Close());
+    ExpectEveryPresentCoveredOnce(game);
+    ExpectNoDebugLayerErrors();
+}
+
 // W3 with dlss_fg_mode=dynamic (session 20261106_195839): the game asked for one generated frame at every poll on its
 // own thread while the runtime evaluated three on the presenter thread, and the status flipped between 2x and 4x 3680
 // times in three minutes with every game frame still 4 outputs.

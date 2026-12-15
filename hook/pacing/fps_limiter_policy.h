@@ -4,6 +4,7 @@
 #include <climits>
 #include <cstdint>
 
+#include "common/ipc/shared_defs_detail/dlss_frame_generation_policy.h"
 #include "hook/fg/fg_runtime_state.h"
 #include "hook/pacing/fps_limiter_cadence_policy.h"
 #include "hook/pacing/reflex_warmup_policy.h"
@@ -87,7 +88,7 @@ inline int ResolveIdleGenerationDriverTargetFps(int driverTargetFps, bool dlssgG
         driverTargetFps <= 0) {
         return driverTargetFps;
     }
-    return driverTargetFps * std::min(runtimeMultiplier, 6);
+    return driverTargetFps * std::min(runtimeMultiplier, kMaxDLSSFGMultiplier);
 }
 
 enum class LimiterConstraintSource : uint8_t {
@@ -159,7 +160,7 @@ inline LimiterTargetSelection ResolveLimiterTargetSelection(
         if (frameGenerationActive && frameGenerationMultiplier >= 2 &&
             !selection.captureSourceIsFinalOutput) {
             selection.captureOutputEquivalentFps = SaturatingPositiveProduct(
-                selection.captureTargetFps, std::min(frameGenerationMultiplier, 4));
+                selection.captureTargetFps, std::min(frameGenerationMultiplier, kMaxDLSSFGMultiplier));
         }
     }
 
@@ -187,7 +188,7 @@ inline int ResolveFrameGenerationBaseTarget(int outputTargetFps, bool frameGener
         return outputTargetFps;
     if (!frameGenerationActive || multiplier < 2 || !scaleForFrameGeneration)
         return outputTargetFps;
-    return std::max(1, outputTargetFps / std::min(multiplier, 4));
+    return std::max(1, outputTargetFps / std::min(multiplier, kMaxDLSSFGMultiplier));
 }
 
 // Size of one output group at a real final presentation/acquire boundary: the
@@ -197,7 +198,7 @@ inline int ResolveOutputGroupAdmissionMultiplier(bool frameGenerationActive, int
     if (!frameGenerationActive || frameGenerationMultiplier < 2) {
         return 1;
     }
-    return std::min(frameGenerationMultiplier, 4);
+    return std::min(frameGenerationMultiplier, kMaxDLSSFGMultiplier);
 }
 
 // Scale of the local rational cadence interval: the group period is
@@ -211,7 +212,7 @@ inline int ResolveCadenceScaleMultiplier(bool frameGenerationActive, int frameGe
     if (!frameGenerationActive || !scaleForFrameGeneration || frameGenerationMultiplier < 2) {
         return 1;
     }
-    return std::min(frameGenerationMultiplier, 4);
+    return std::min(frameGenerationMultiplier, kMaxDLSSFGMultiplier);
 }
 
 // NVIDIA's driver-owned low-latency interval - `minimumIntervalUs` in
@@ -249,7 +250,7 @@ inline int ResolveNativeDriverPacingTargetFps(int configuredTargetFps, int baseT
     // rate; the equivalent output rate that the driver interval expects is
     // base * multiplier. Explicit final-output inject routes take the
     // scaleForFrameGeneration branch above instead.
-    const int clampedMultiplier = std::min(multiplier, 4);
+    const int clampedMultiplier = std::min(multiplier, kMaxDLSSFGMultiplier);
     if (configuredTargetFps > INT_MAX / clampedMultiplier) {
         return configuredTargetFps;
     }

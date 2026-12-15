@@ -6,6 +6,8 @@
 #include <cstdint>
 #include <string_view>
 
+#include "common/ipc/shared_defs_detail/dlss_frame_generation_policy.h"
+
 namespace ce::ngx_lifecycle {
 
 enum class RecordResult { kInvalid, kInserted, kUpdated, kFull };
@@ -33,7 +35,7 @@ constexpr bool IsFrameGenerationFeature(int feature) noexcept {
     return feature == 9 || feature == 11;
 }
 
-// Resolve the DLSS frame-generation output multiplier (2x/3x/4x) for an NVNGX
+// Resolve the DLSS frame-generation output multiplier (2x..6x) for an NVNGX
 // CreateFeature call. Feature IDs 9/0xB can expose
 // either FrameGenerationMultiplier or the namespaced generated-frame count;
 // the legacy FG branch must not hardcode 2x. Late injection depends on this
@@ -42,28 +44,27 @@ constexpr bool IsFrameGenerationFeature(int feature) noexcept {
 // 20260811_222500: Talos configured for 4x MFG but the overlay showed DLSS
 // 2x). Precedence mirrors the MFG branch: a configured override wins over the
 // 2x default. An explicit config is an override and therefore wins over a
-// valid parameter value (2/3/4); without a config, the observed value wins.
+// valid parameter value (2..6); without a config, the observed value wins.
 // paramMultiplier must be 0 when the parameter is absent or unreadable.
 inline int ResolveNVNGXFrameGenerationMultiplier(int configuredMultiplier, int paramMultiplier) noexcept {
     if (configuredMultiplier >= 2 && configuredMultiplier <= 4)
         return configuredMultiplier;
-    if (paramMultiplier >= 2 && paramMultiplier <= 4)
-        return paramMultiplier;
+    if (const int observed = NormalizeObservedDLSSFGMultiplier(paramMultiplier); observed > 0)
+        return observed;
     return 2;  // Standard FG default is 2x
 }
 
 // Modern DLSS-G runtimes expose the number of generated frames between real
-// frames (1/2/3) while older runtimes expose the output multiplier (2/3/4).
+// frames (1..5) while older runtimes expose the output multiplier (2..6).
 // Prefer the modern value when both are present: an injected/stale legacy key
 // must not mask what the active runtime actually consumes.
 inline int ResolveNVNGXObservedFrameGenerationMultiplier(int modernGeneratedFrames, int legacyMultiplier) noexcept {
-    if (modernGeneratedFrames >= 1 && modernGeneratedFrames <= 3) {
-        return modernGeneratedFrames + 1;
+    if (modernGeneratedFrames >= 1) {
+        const int observed = StreamlineGeneratedFramesToDLSSFGMultiplier(static_cast<uint32_t>(modernGeneratedFrames));
+        if (observed > 0)
+            return observed;
     }
-    if (legacyMultiplier >= 2 && legacyMultiplier <= 4) {
-        return legacyMultiplier;
-    }
-    return 0;
+    return NormalizeObservedDLSSFGMultiplier(legacyMultiplier);
 }
 
 // EvaluateFeature is the final NGX consumption boundary. A configured CE

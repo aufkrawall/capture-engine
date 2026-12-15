@@ -51,7 +51,7 @@ float ObservedFinalOutputFps(VkDevice queueDevice, int finalOutputMultiplier) {
     const float detectedOutputFps = g_FGCompat.GetOutputFPS();
     if (detectedOutputFps >= 10.0f && detectedOutputFps <= 1000.0f)
         return detectedOutputFps;
-    return 60.0f * static_cast<float>((std::min)((std::max)(finalOutputMultiplier, 2), 4));
+    return 60.0f * static_cast<float>((std::min)((std::max)(finalOutputMultiplier, 2), kMaxDLSSFGMultiplier));
 }
 
 void LogCapturedFinalOutput(const VulkanFinalOutputCaptureState& state, const FrameCaptureMetadata& metadata,

@@ -222,7 +222,7 @@ void CacheCapabilityMax(uint32_t viewportKey,  uint32_t capabilityMax) {
 
 
 void ApplyCombinedDLSSFGState(bool active, int multiplier) {
-    g_FGCompat.SetDLSSFGActive(active, active ? std::clamp(multiplier, 2, 4) : 0);
+    g_FGCompat.SetDLSSFGActive(active, active ? std::clamp(multiplier, 2, kMaxDLSSFGMultiplier) : 0);
 }
 
 bool StreamlineHook::ObserveNativeSwapchainReturnDuringHeldOff() {
@@ -258,7 +258,7 @@ void ApplyCombinedStreamlineRuntimeState(bool active,  int multiplier,  bool exp
         const bool previousSignalObserved =
             DXGIShared::g_StreamlineFGRunning.exchange(active, std::memory_order_acq_rel);
         g_FGCompat.SetStreamlineFGSignal(active);
-        ApplyCombinedDLSSFGState(active, active ? std::clamp(multiplier, 2, 4) : 0);
+        ApplyCombinedDLSSFGState(active, multiplier);
         if (previousSignalObserved != active) {
             DX12_OnStreamlineFGStateChanged(active);
             HookLogImportant("Streamline Hook: FG state transition %s->%s via %s (observer-only pass-through)",

@@ -43,7 +43,9 @@ TEST(NgxFeatureLifecycleTest, ResolvesDLSSFrameGenerationMultiplierFromParameter
     EXPECT_EQ(ResolveNVNGXFrameGenerationMultiplier(4, 3), 4);
     // Invalid parameter values (absent/unreadable=0, out of range) are ignored.
     EXPECT_EQ(ResolveNVNGXFrameGenerationMultiplier(0, 1), 2);
-    EXPECT_EQ(ResolveNVNGXFrameGenerationMultiplier(0, 5), 2);
+    EXPECT_EQ(ResolveNVNGXFrameGenerationMultiplier(0, 5), 5);
+    EXPECT_EQ(ResolveNVNGXFrameGenerationMultiplier(0, 6), 6);
+    EXPECT_EQ(ResolveNVNGXFrameGenerationMultiplier(0, 7), 2);
     EXPECT_EQ(ResolveNVNGXFrameGenerationMultiplier(4, 5), 4);
 }
 
@@ -54,7 +56,10 @@ TEST(NgxFeatureLifecycleTest, ModernGeneratedFrameCountOverridesLegacyMultiplier
     EXPECT_EQ(ResolveNVNGXObservedFrameGenerationMultiplier(2, 2), 3);
     EXPECT_EQ(ResolveNVNGXObservedFrameGenerationMultiplier(3, 2), 4);
     EXPECT_EQ(ResolveNVNGXObservedFrameGenerationMultiplier(0, 3), 3);
-    EXPECT_EQ(ResolveNVNGXObservedFrameGenerationMultiplier(4, 4), 4);
+    EXPECT_EQ(ResolveNVNGXObservedFrameGenerationMultiplier(4, 4), 5);
+    EXPECT_EQ(ResolveNVNGXObservedFrameGenerationMultiplier(5, 0), 6);
+    EXPECT_EQ(ResolveNVNGXObservedFrameGenerationMultiplier(6, 4), 4);
+    EXPECT_EQ(ResolveNVNGXObservedFrameGenerationMultiplier(-1, 0), 0);
     EXPECT_EQ(ResolveNVNGXObservedFrameGenerationMultiplier(0, 0), 0);
 }
 
@@ -64,6 +69,8 @@ TEST(NgxFeatureLifecycleTest, EvaluateUsesLiveFactorUnlessAConfiguredOverrideWin
     EXPECT_EQ(ResolveNVNGXEvaluatedFrameGenerationMultiplier(0, 3, 2), 4);
     EXPECT_EQ(ResolveNVNGXEvaluatedFrameGenerationMultiplier(0, 2, 4), 3);
     EXPECT_EQ(ResolveNVNGXEvaluatedFrameGenerationMultiplier(0, 0, 4), 4);
+    EXPECT_EQ(ResolveNVNGXEvaluatedFrameGenerationMultiplier(0, 4, 0), 5);
+    EXPECT_EQ(ResolveNVNGXEvaluatedFrameGenerationMultiplier(0, 5, 0), 6);
     EXPECT_EQ(ResolveNVNGXEvaluatedFrameGenerationMultiplier(0, 0, 0), 0);
     EXPECT_EQ(ResolveNVNGXEvaluatedFrameGenerationMultiplier(2, 3, 4), 2);
     EXPECT_EQ(ResolveNVNGXEvaluatedFrameGenerationMultiplier(4, 1, 2), 4);

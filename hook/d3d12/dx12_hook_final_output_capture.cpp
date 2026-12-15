@@ -39,7 +39,7 @@ float GetObservedFinalOutputFps() {
     if (detectedOutputFps >= 10.0f && detectedOutputFps <= 1000.0f)
         return detectedOutputFps;
 
-    return 60.0f * static_cast<float>(std::clamp(g_FGCompat.GetFGMultiplier(), 2, 4));
+    return 60.0f * static_cast<float>(std::clamp(g_FGCompat.GetFGMultiplier(), 2, kMaxDLSSFGMultiplier));
 }
 
 }  // namespace

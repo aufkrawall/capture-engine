@@ -14,7 +14,7 @@ static PFN_NVSDK_NGX_CreateFeatureVulkan1 oCreateFeature_VULKAN1 = nullptr;
 // Read the game's frame-generation multiplier from the CreateFeature
 // parameter object. Modern FG v2+ runtimes (DLSS 310.x) carry the generated
 // frame count in the official namespaced
-// NVSDK_NGX_DLSSG_Parameter_MultiFrameCount (1=2x, 2=3x, 3=4x);
+// NVSDK_NGX_DLSSG_Parameter_MultiFrameCount (1=2x, 2=3x, ... 5=6x);
 // older SDKs use NVSDK_NGX_Parameter_FrameGenerationMultiplier (2=2x, 3=3x,
 // 4=4x). Talos Reawakened sets DLSSG.MultiFrameCount=3 for 4x MFG (verified in
 // its shipped nvngx_dlssg.dll, which contains that key but no

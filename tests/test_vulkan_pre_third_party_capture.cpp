@@ -231,6 +231,7 @@ TEST(VulkanPreThirdPartyFinalOutputTest, AGeneratedOutputIsRecognisedWithoutTheP
     EXPECT_TRUE(dlss.generatedOutput);
     EXPECT_FALSE(dlss.meteredOutput) << "the metered cursor belongs to VkSetPresentConfigNV";
     EXPECT_EQ(dlss.multiplier, 3);
+    EXPECT_EQ(ResolveFinalOutputFrame(true, 6, 0, 0).multiplier, 6);
 
     // VkSetPresentConfigNV: a batch still has presents left on its cursor. The
     // cursor itself stays owned by the present, which is the only site that knows

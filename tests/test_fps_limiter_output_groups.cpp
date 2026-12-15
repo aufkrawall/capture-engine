@@ -221,13 +221,15 @@ TEST(FpsLimiterOutputGroupPolicyTest, ResolveHelpersClampAndGateOnCaptureSource)
     EXPECT_EQ(ResolveOutputGroupAdmissionMultiplier(false, 4), 1);
     EXPECT_EQ(ResolveOutputGroupAdmissionMultiplier(true, 1), 1);
     EXPECT_EQ(ResolveOutputGroupAdmissionMultiplier(true, 3), 3);
-    EXPECT_EQ(ResolveOutputGroupAdmissionMultiplier(true, 7), 4) << "clamped to the supported 2-4 range";
+    EXPECT_EQ(ResolveOutputGroupAdmissionMultiplier(true, 6), 6);
+    EXPECT_EQ(ResolveOutputGroupAdmissionMultiplier(true, 7), 6) << "clamped to the supported 2-6 range";
 
     EXPECT_EQ(ResolveCadenceScaleMultiplier(true, 3, true), 3);
     EXPECT_EQ(ResolveCadenceScaleMultiplier(true, 3, false), 1)
         << "ordinary/base inject capture sync keeps the base rate";
     EXPECT_EQ(ResolveCadenceScaleMultiplier(false, 3, true), 1);
-    EXPECT_EQ(ResolveCadenceScaleMultiplier(true, 9, true), 4);
+    EXPECT_EQ(ResolveCadenceScaleMultiplier(true, 5, true), 5);
+    EXPECT_EQ(ResolveCadenceScaleMultiplier(true, 9, true), 6);
 }
 
 // A driver-owned low-latency interval that already accounts for NVIDIA's own
@@ -257,7 +259,7 @@ TEST(FpsLimiterOutputGroupPolicyTest, NativeDriverPacingTargetIsTheFrameGenerati
     // Ordinary/base inject capture sync configures the application-rendered
     // rate, so the output rate the driver interval expects is base * multiplier.
     EXPECT_EQ(ResolveNativeDriverPacingTargetFps(60, 60, true, 3, false, true), 180);
-    EXPECT_EQ(ResolveNativeDriverPacingTargetFps(60, 60, true, 9, false, true), 240) << "multiplier clamped to 4x";
+    EXPECT_EQ(ResolveNativeDriverPacingTargetFps(60, 60, true, 9, false, true), 360) << "multiplier clamped to 6x";
 
     EXPECT_EQ(ResolveNativeDriverPacingTargetFps(0, 0, true, 3, true, true), 0);
     EXPECT_EQ(ResolveNativeDriverPacingTargetFps(-5, -5, true, 3, true, true), -5);

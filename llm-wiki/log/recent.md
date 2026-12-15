@@ -1,5 +1,22 @@
 # llm-wiki Log
 
+### 2026-12-15 - DLSS MFG 5x shown as 4x and 6x as 2x
+
+- Session `20261215_164927` (build 0.1.7734, W3, `nvngx_dlssg` 310.9.16): the game requested 3, 4 and 5 generated frames
+  (`slDLSSGSetOptions generated=4->4`, `5->5`, `capabilityMax=5`) and the driver presented matching batches
+  (`SetFlipConfig numFramesPerBatch=5`, `6`), while CE published 4x and 2x.
+- Root cause: every place that read the live factor had its own upper limit of 4x (3 generated frames). Streamline's
+  request fell back to the 2x default, and the NGX evaluation's count was dropped as "no evidence". 5x then read 4x because
+  NGX's parameter object still held the previous activation's count (3) at `CreateFeature`; at 6x it held 4, also out of
+  range, so the default 2x stayed. **The count read at creation can be the previous activation's; the first evaluation
+  corrects it.**
+- Fix: `kMaxDLSSFGMultiplier` (6) and `NormalizeObservedDLSSFGMultiplier` in `dlss_frame_generation_policy.h` bound every
+  observed factor: NGX, Streamline, `FGCompatibility`, the limiter's groups/cadence/driver target, the final-output clock and
+  the Vulkan layer. The forced `dlss_fg_factor` keeps its 4x contract (`NormalizeDLSSFGFactor`). An unsupported count now
+  logs `NVNGX FG: ignoring DLSSG.MultiFrameCount=`.
+- Coverage: `FlowNGX.FiveAndSixTimesFactorsArePublishedThroughTheMenuSwitch` (before: 5x published as 4x) plus the policy
+  tests; the fake `sl.dlss_g` reports `numFramesToGenerateMax=5` like the shipped one. No hardware run yet.
+
 ### 2026-12-15 - Overlay gone for 1.2 s and 0.5 s while Talos started with DLSS FG
 
 - Session `20261215_154927` (build 0.1.7733, Talos PID 400, Steam overlay + OptiScaler as `WINMM.dll`, DLSS-G 4x): after
@@ -205,27 +222,3 @@
   1. **WebUI file/folder picker memory (`2361d0b8`):** moved `IFileDialog::SetClientGuid` immediately after `CoCreateInstance` (before `GetOptions`/`SetOptions`) in `agent_pick_dialog.cpp` and persisted server-owned `last_folder_dir`, `last_program_dir`, and `last_dll_dir` in `webui_prefs.json` (never exposed to or writable by `/api/v1/prefs`, synchronized via `PreferencesStore::Update`).
   2. **`[Overlay] scale` + live atlas reload (`cfd47cc7`, ABI 83):** replaced `Overlay.font_size` with `Overlay.scale` (50–300%, 1% steps, default 100%, multiplied on top of Windows display DPI; silent legacy `font_size` fallback in `config_load_overlay.cpp`), and added `Renderer::ReloadFont` + `RendererBackend::UpdateFontTexture` across DX8–DX12, `DX12DescFreeBackend`, D3D7 (with auxiliary generation tracking), OpenGL, Vulkan, and `CpuRasterBackend` so scale, font, font weight, and outline thickness apply live immediately after Apply.
   3. **WebUI `slider` widget (`01c786f9`):** added `LayoutWidget::kSlider` (`slider`) pairing an accessible `<input type="range">` (with a default-value `<datalist>` tick mark) with the synced dot-decimal numeric stepper, moved `buildPath` to `rows_collections.js`, and placed `Overlay.scale` ("Overlay size") in Basic Overlay settings.
-
-### 2026-12-14 - Alan Wake 2 + OptiScaler / DLSS Enabler 2x/4x overlay loss, MFG tearing `outputFps` inflation, and 240 Hz graph scroll clamping
-
-- User session `dargo4` (build 0.1.7166, RX 9070 XT, Alan Wake 2 DX12 + OptiScaler + DLSS Enabler 2x/3x/4x MFG + RTSS): overlay disappeared ingame in 2x and 4x modes and returned in menus (3x MFG worked), frametime graph looked erratic at the end, and PID 14320 crashed (`crash_external_fatal_exit_NtTerminateProcess_c0000005_bbde10db.dmp`).
-- Root causes & fixes (`266445bd`, `efd45f50`, `b48b5d2f`; `dxgi-late-overlay-injection.md`):
-  1. **Compute-only FFX inside Streamline (`266445bd`, `b48b5d2f`):** in 2x/4x modes, `sl.dlss_g.dll` stayed the sole DXGI presenter while `nv.sl.dlss_g.thread.dlssg` ran `amd_fidelityfx_framegeneration_dx12.dll` purely as a compute interpolator (`effectId=0x20000`, no FFX swapchain context, `swapChain=null`, `presentCallback=null`). CE treated it as native FSR FG taking over presentation, suspended PostSL (`postsl-inactive`) and forced `syncInit=false`, blanking the overlay until menu `SL OFF` (up to 4,113 frames / 16.9 s). Fixed with `ShouldTreatFFXConfigureAsStreamlineHostedAuxiliaryCompute` / `ShouldBypassNativeFSRTeardownForDestroyedContext`, unit tests (`FFXApiParsingTest.StreamlineHostedComputeOnlyFFXDoesNotHijackActiveDLSSG`), and two WARP DX12 FG flow scenarios (`FlowDLSSGApiTool.StreamlineHostedComputeOnlyFFXPreservesOverlayAcross2x3x4xModes`, `FlowDLSSGApiTool.StreamlineHostedToolCopyComputeOnlyFFXAndSwitchToNativeFSR`).
-  2. **Tearing 3x/4x MFG rate inflation & 240 Hz graph clamping (`efd45f50`):** with VSync off (`sync=0 flags=0x200`, `hsyncDpcMpo`), 3x MFG scanned out `{2.0, 2.0, 9.3}` ms bursts (`mean=4.43 ms` / ~226 FPS, `p50=2.0 ms`); `CadenceIntervalRing`'s `4 * median` cutoff discarded every 9.3 ms slot and published 491–549 FPS. Anchored outlier rejection at `max(4 * median, 2 * p80)` (`n >= 10`). Also raised `GraphScrollCursor`'s display-change lead cap (`kMaxCadenceLeadSlots = 16`) and used `boundedLead` in `target` so 240 Hz+ telemetry latency (~36 ms = 8.6 slots) no longer pins against `newest` (~50% holds / ~20% jumps), and metered `Streamline Hook: Resolved feature hooks after loaded-module scan` with `ChangeGate`.
-  3. **PID 14320 dump:** external `0xC0000005` null read (`[rax+0x20]`, `rax=0`) at `OptiScaler\streamline\sl.dlss_g.dll + 0x3f429` (`dlfg.cpp`) on `nv.sl.dlss_g.thread.dlssg`, with no CE frames in the faulting call chain.
-- Pending: user hardware retest on Alan Wake 2 + OptiScaler + DLSS Enabler (2x/3x/4x MFG, RX 9070 XT).
-
-### 2026-12-14 - Home-to-Library direct open, Basic-tier fragmented MP4, 8 overlay positions, vertical narrow band, and WGC screenshot capture_method
-
-- Five user-requested UX/overlay/screenshot improvements landed as self-contained commits (`37a4ca39`, `65298b1a`, `ccd65caa`, `e1e79d25`, `8e8ea376`):
-  1. **Home recent tiles open directly in Library (`37a4ca39`):** `home.js` passes the clicked item's path to one-shot `ce.library.openPath(path)` before `#library` navigation (refusing `inProgress` tiles with a toast); `library.js` opens the matching entry in the lightbox once `GET api/v1/library` completes (`HOME_OPEN_HARNESS`, `test_8i_home_recent_tile_opens_entry_in_library`).
-  2. **`Output.fragmented_mp4` promoted to Basic WebUI tier (`65298b1a`):** moved from `expert` to `basic` in `settings_layout.json` and gated via `WithDependsOn(..., "Output.container", "mp4", "mov")` so MKV stays uncluttered while MP4/MOV users see it immediately.
-  3. **Overlay Position + 4 edge-center anchors (`ccd65caa`, ABI 81):** added `TopCenter`, `BottomCenter`, `LeftCenter`, `RightCenter` to `OverlayPosition`, shared `ParseOverlayPosition` / `ResolveOverlayOrigin` in `common/overlay/overlay_position.h` across hook and preview, renamed WebUI Corner -> Position and Distance from the corner -> Distance from the edge.
-  4. **Narrow band - horizontal & vertical (`e1e79d25`, ABI 82):** renamed `strip` to "Narrow band - horizontal", added `OverlayLayout::StripVertical` (`layout=strip_vertical`, `BuildStripVertical` stacking strip cells in one narrow column with horizontal rules and per-cell heights), switched `Overlay.layout` widget to `select`, and sized preview canvas (`960x540`).
-  5. **`[Screenshot] capture_method` (`8e8ea376`):** added profile-overridable `auto` | `wgc_monitor` | `wgc_window` (`Screenshotter` resolves foreground -> hooked -> global profile; `TakeScreenshot` bypasses `TryHookScreenshot` for explicit WGC modes while preserving native HDR AVIF and calibrated SDR tone-mapping; `auto` HDR retake now also targets `hookMonitor`). Hardware test pending for live WGC HDR screenshot on multi-monitor setups.
-
-### 2026-12-14 - Elevated Setup & `--ce-setup` left stale HKLM Vulkan implicit-layer entries after upgrades
-
-- User session `20261214_031729` (build 0.1.7705, GeForce, Alan Wake 2 with OptiScaler `DLSSG via Streamline` -> `FSR FG` and `XeFG`, installed with elevated setup + elevation service): both FG runs were clean (`skip=0`, `stallCount=0`, ~21 us FSR / ~120 us XeFG Present overhead), but `captureengine.log` warned `[VulkanReg] Stale CaptureEngine layer in HKLM/{64,32}-bit: ...\vulkan_layers\b7696\VK_LAYER_CE_overlay*.json`.
-- Root cause: `b7696` had been registered in `HKLM` during an earlier elevated run. Subsequent elevated installs ran `PreStageVulkanLayerDirectory` (deleting `b7696` on disk) but never pruned stale CE-owned `HKLM\SOFTWARE\Khronos\Vulkan\ImplicitLayers` values (only `engine_uninstall.cpp` cleaned them), and unelevated CE with the elevation service could only warn.
-- Fix (`802ce9fd` + follow-up; `installer.md`, `elevation-and-startup.md`): shared `RemoveOwnedImplicitLayerValuesAt` / `RemoveOwnedHklmImplicitLayerValues` in `installer/files.cpp` + `SelectInstallHklmVulkanRetention` in `installer/install_policy.h` called from `RegisterInstallation`, plus `ce::vulkan_layer::RemoveOwnedHklmRegistrations()` (`BuildHklmCleanupScopes`) called from elevated `--ce-setup` / `--ce-installer-setup` when `desired.elevated` is false. Tests: `InstallerPolicyTest.*`, `InstallerFilesTest.OwnedImplicitLayerRegistryPruningRespectsRetentionAndForeignEntries`, `VulkanLayerRegistrationTest.BuildHklmCleanupScopesTargetsOnlyHklmViewsAndNeverHkcu`.
