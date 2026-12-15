@@ -1,5 +1,73 @@
 # llm-wiki Log
 
+### 2026-12-15 - `vulkan_fg_switch_test` provider present crash contained; `-fms-extensions` for MS SEH in test apps
+
+- Follow-up to the ReShade/DXGI entry below: the *second* crash (`0xC0000005` inside `amd_fidelityfx_vk`
+  reached from `PresentSwapchainImage` -> `pOutQueuePresentKHR`) was pinned down and contained. It is a
+  steady-state provider fault, not a transition one - one capture died 4 frames after `event=target-activated`,
+  another at frame ~600 after 148 healthy interpolated frames, `rsi=0` on an `inc qword ptr [rsi+38h]` at
+  `ffxQuery+0x26e99`.
+- Evidence that it is not our Vulkan usage: 6 `--vk-debug` runs produced no VUID errors at all (only loader
+  `severity=info` lines); `uf` of the installed PDB shows `PresentSwapchainImage+0x103` is the instruction after
+  the indirect `queuePresent` call, so the fault is inside the provider and not in `pOutGetLastPresentCountFFXAPI`;
+  the process had no CaptureEngine layer loaded (`VK_LAYER_CE*` absent from the app log) even though CE was running.
+- Containment (`testapp/vulkan_fg_switch_wsi.cpp`): FidelityFX-owned present runs under `__try`/`__except` with a
+  hardware-fault-only filter (`EXCEPTION_CONTINUE_SEARCH` for everything else so C++ exceptions still unwind).
+  On a fault: `ERROR FidelityFX replacement Present faulted code=... at=... address=...`, then a second line with
+  frame/image/handle/route, `VK_ERROR_UNKNOWN` returned, `RenderFrame failed without device loss; stopping`, and
+  `AbandonFidelityFxAfterProviderFault()` in `Cleanup()` drops `functions`/`replacement` and the provider-owned
+  handle first, so no provider teardown call (DestroyContext, replacement destroy, Dispatch, Configure) can reach
+  the broken state. `[FG-SUMMARY]` gained `providerPresentFaults=`; the app exits 2 instead of dying with an AV.
+- Verified twice: fault injection through the guarded call (`CE_TEST_PRESENT_FAULT`, temporary, removed again)
+  gave `faulted code=0xc0000005 at=...fidffx...+0x...` + `providerPresentFaults=1` + exit 2 with no WER crash, and
+  the normal path still runs `generated=139` frames with `providerPresentFaults=0`. Ten guarded
+  borderless `--duration 10` runs afterwards were all clean (`providerPresentFaults=0`), so the guard has
+  not yet been observed on a *natural* fault - the injection run is its evidence for now.
+- Build: the guard needs `-fms-extensions` for the Vulkan FG app's units
+  (`tools/build/build_testapps.py: vulkan_fg_cflags`). `__SEH__` is already the default unwind model for this
+  target, so only syntax support is added; no ABI or exception-model change. `--gtest-filter=VulkanFg*` passed.
+- New diagnostic switch (not a fix): `[Vulkan] ffx_async_workloads` / `--ffx-async-workloads` /
+  `--no-ffx-async-workloads` toggles `FFX_FRAMEGENERATION_ENABLE_ASYNC_WORKLOAD_SUPPORT` and
+  `configure.allowAsyncWorkloads`. A 10-run A/B was 0/10 in *both* arms, so the option stays a coverage switch and
+  the fault must not be attributed to async workloads.
+- Measurement caveat for future work: the bare crash rate is low and bursty (seen as 3 of 8 borderless runs earlier,
+  then 0/10, then 1/6, then 1/8), so proving any rate change for this fault needs a long soak, not a short A/B.
+
+### 2026-12-15 - `vulkan_fg_switch_test.exe` crash: app-directory ReShade `dxgi.dll` hijacked the DXGI probe; second FFX present crash found (contained in the entry above)
+
+- User report: `installed/testapp/vulkan_fg_switch_test.exe` crashed with no capture engine injecting, while
+  `vulkan_test.exe` and other Vulkan games were fine. Evidence used: `vulkan_fg_switch_test.log` (ended right after
+  `Async FidelityFX Vulkan runtime preload finished`), WER event 1000 (`nvwgf2umx.dll` 32.0.16.2147 +0x8cf3e4,
+  `0xC0000005`), and `ReShade.log`.
+- Root cause: `installed/testapp/dxgi.dll` is crosire's ReShade 6.8.0.2158 (untracked; the build deploys no such
+  file) for the Direct3D test apps, and `[ThirdParty] reshade_dll_path` is empty, so nothing injected it. `ReShade.log`
+  and the app log share PID 5656, so the proxy was mapped into the *Vulkan* app: `slInit` -> NVAPI resolves
+  `dxgi.dll` by bare name (cdb thread-0 stack: `nvapi64_impl` < `sl_interposer` <
+  `vulkan_fg_switch_test!InitializeStreamlineBeforeVulkan`), the executable-directory copy won the race against the
+  system copy, ReShade hooked D3D12, and the process died in the NVIDIA D3D UMD after `sl.common` created its D3D12
+  display-probe device. Plain `vulkan_test.exe` links no Streamline/NVAPI, so it never loads DXGI and never sees the
+  proxy.
+- Fix: `PinSystemDxgi()` maps `%SystemRoot%\System32\dxgi.dll` by full path with `LOAD_LIBRARY_SEARCH_SYSTEM32` as the
+  first statement of `InitializeStreamlineBeforeVulkan()`, so the later bare-name lookup reuses the system module.
+  Logs `[FG-DIAG] DXGI pin before slInit pinned=1 appProxy=1 path='C:\WINDOWS\system32\dxgi.dll'` before
+  `slInit(before Vulkan)`. Reuse semantics verified in a scratch-folder probe with a ReShade copy present: pinned and
+  bare-name lookups return the same System32 module, proxy not reached. Do not replace it with
+  `SetDefaultDllDirectories` (vendor runtimes load from the executable directory by name).
+- Baseline before the fix: 7 runs (6 windowed, 1 borderless) all clean; after the fix, 3 of 8 borderless runs exposed
+  a *second*, unrelated crash: `amd_fidelityfx_vk!ffxQuery+0x26e99` `inc qword ptr [rsi+38h]` with `rsi=0`, reached
+  from `PresentSwapchainImage` -> `pOutQueuePresentKHR` 4-10 frames after `event=target-activated`
+  (`callbackRoute=application`, `routeChanged=0`, all FFX callbacks before it `FFX_API_RETURN_OK`). Rate measured on
+  the current binary: 1 of 6 borderless `--duration 8` runs. Left open in `vulkan-fg-switch-test.md` (Open
+  Questions) - it may be the provider's swapchain pointer that `DestroyFidelityFxContexts` already documents as
+  dereferenceable after presenter retirement. Contained by the SEH guard recorded in the entry above.
+- Toolchain notes: the closing gate `python build.py --incremental --run-tests --skip-updates --concise` builds and
+  runs the native tests but then fails three Python tool self-tests because `yaml` is not importable from
+  `C:\Program Files\Python315`, and test apps are compiled in finalize, which is skipped; `--gtest-filter=...` skips
+  the Python stage by design and reached finalize (`BUILD_RC=0`, test app relinked). `--lint` cannot install
+  flake8/black/pyright (pip is denied `AppData\Roaming\Python`), and the local clang-format binary is newer than the
+  one the tree was formatted with: `--format` rewrote 2,011 files and had to be reverted with `git checkout -- .`, so
+  treat a single-file clang-format finding here as version drift, not a real style error.
+
 ### 2026-12-15 - Stable release v0.1.7167 (run 49473264995); preflight refused main three times first
 
 - `python tools/stable_release.py dispatch` ran the job's preflight locally before anything dispatched and refused

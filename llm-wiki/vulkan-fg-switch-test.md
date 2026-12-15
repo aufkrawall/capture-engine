@@ -62,6 +62,23 @@ Primary sources:
   one passthrough frame, prepare the target, commit owner-bound state, present one FG-off frame on
   the replacement, then activate FG. Transition/failure records flush immediately.
 
+## Process DLL Environment
+
+- Streamline resolves `dxgi.dll` by bare name while `slInit` loads NVAPI, and `sl.common` also
+  probes Direct3D 12 for display information. A bare-name lookup searches the executable directory
+  first, so a DXGI proxy kept next to the executables - the ReShade `dxgi.dll` that the Direct3D
+  test apps load on purpose - gets mapped into this Vulkan-only process and installs its D3D11/D3D12
+  hooks there. Observed failure (2026-12-15): the process died inside the NVIDIA D3D user-mode
+  driver (`nvwgf2umx.dll` +0x8cf3e4, `0xC0000005`) seconds after startup while `sl.common` created
+  its D3D12 device, with ReShade's own log naming the crashing PID and no capture engine injecting.
+- `PinSystemDxgi()` (`testapp/vulkan_fg_switch_streamline.cpp`) is the first statement of
+  `InitializeStreamlineBeforeVulkan()`: it maps `%SystemRoot%\System32\dxgi.dll` by full path with
+  `LOAD_LIBRARY_SEARCH_SYSTEM32` and logs `[FG-DIAG] DXGI pin before slInit pinned=... appProxy=...`.
+  Every later bare-name lookup then reuses that module, which was verified by re-running the same
+  lookup with the proxy in the search directory: the pinned handle comes back and the proxy is never
+  reached. Do not replace this with `SetDefaultDllDirectories`: Streamline, FidelityFX, and the NGX
+  runtimes are all loaded from the executable directory by name.
+
 ## Presentation, DirectFlip, and Queue Separation
 
 - The application calls Vulkan WSI for all three owners. On Windows, PresentMon can report the
@@ -185,6 +202,33 @@ fresh runtime validation.
 - Revalidate signed provider behavior when updating FidelityFX or Streamline. The bridge and
   pre-retirement rules encode observed SDK 1.1.4/Streamline 2.11.1 ownership contracts and must not
   be generalized to a newer provider without runtime evidence.
+- Intermittent `0xC0000005` inside the signed provider's replacement present (2026-12-15, NVIDIA
+  validation system, borderless 4K, no third-party DLLs in the process): reproduced in about one of
+  six `--duration 10` runs, `amd_fidelityfx_vk!ffxQuery+0x26e99` (`inc qword ptr [rsi+38h]`,
+  `rsi=0`) reached from `PresentSwapchainImage` -> `pOutQueuePresentKHR`. It is a steady-state fault,
+  not a transition one: one capture died at frame 441 (4 frames after `event=target-activated`,
+  `callbackRoute=application`), another at frame ~600 after `generated=148` healthy interpolated
+  frames. `--vk-debug` runs are clean of VUID errors, so the app's Vulkan usage is legal, and the
+  disassembly of `PresentSwapchainImage` pins the fault to the indirect call itself (`+0x103` is the
+  instruction after it), not to `pOutGetLastPresentCountFFXAPI`. Treat it as a provider defect.
+- Containment (`testapp/vulkan_fg_switch_wsi.cpp`): the FidelityFX-owned present runs inside
+  `__try`/`__except`; the filter handles hardware faults only (access violation, in-page error,
+  illegal/privileged instruction, integer/floating divide faults) and returns
+  `EXCEPTION_CONTINUE_SEARCH` for everything else, so C++ exceptions still unwind normally. On a
+  fault it logs `ERROR FidelityFX replacement Present faulted code=... at=... address=...`, the
+  caller logs the frame/image/handle/route and returns `VK_ERROR_UNKNOWN`, and
+  `AbandonFidelityFxAfterProviderFault()` drops every provider entry point before cleanup so
+  `DestroyContext`, the replacement destroy, `Dispatch` and `Configure` are never called again.
+  Expected diagnostics: `RenderFrame failed without device loss; stopping`, `FidelityFX
+  presentation abandoned after N provider fault(s)`, `[FG-SUMMARY] ... providerPresentFaults=1`, exit
+  code 2. Verified by fault injection through the guarded call (null swapchain array): caught,
+  attributed, clean summary, no access violation.
+- MS SEH syntax needs `-fms-extensions` for the app's units (`tools/build/build_testapps.py`); the
+  SEH unwind model is already the target default, so this adds syntax support only.
+- `[Vulkan] ffx_async_workloads` / `--ffx-async-workloads` / `--no-ffx-async-workloads` toggles the
+  provider's optional async-workload path (`FFX_FRAMEGENERATION_ENABLE_ASYNC_WORKLOAD_SUPPORT` plus
+  `configure.allowAsyncWorkloads`). It is unproven as a crash lever - a 10-run A/B was 0/10 in both
+  arms - so it stays a diagnostic/coverage switch, not a workaround; do not claim it fixes the fault.
 - Keep validation-layer and `VK_EXT_device_fault` runs in the NVIDIA matrix, and add a real AMD run
   before claiming cross-IHV runtime acceptance.
 - Recheck the Vulkan VSync/VRR automatic Reflex limiter with future Streamline/driver releases. The
