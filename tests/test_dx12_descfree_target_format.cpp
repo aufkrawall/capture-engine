@@ -87,10 +87,10 @@ TEST(DX12DescFreeTargetFormatTest, BackendKeepsOnePipelinePairPerFormatAliveUnti
 
     // Earlier formats' pipelines are never released while a format switch is in flight: only Shutdown does.
     const size_t setFormat = impl.find("bool DX12DescFreeBackend::SetTargetFormat(");
-    const size_t initialize = impl.find("bool DX12DescFreeBackend::Initialize(");
     ASSERT_NE(setFormat, std::string::npos);
-    ASSERT_NE(initialize, std::string::npos);
-    const std::string setFormatBody = impl.substr(setFormat, initialize - setFormat);
+    const size_t setFormatEnd = impl.find("\n}\n", setFormat);
+    ASSERT_NE(setFormatEnd, std::string::npos);
+    const std::string setFormatBody = impl.substr(setFormat, setFormatEnd - setFormat);
     EXPECT_EQ(setFormatBody.find("->Release()"), std::string::npos);
     EXPECT_NE(setFormatBody.find("pipelineCount_ >= kMaxPipelineFormats"), std::string::npos);
 }
