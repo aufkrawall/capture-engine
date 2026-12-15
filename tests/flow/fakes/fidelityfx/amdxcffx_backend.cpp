@@ -5,4 +5,5 @@
 // from amdxcffx64.dll.
 
 #define CE_FLOW_FFX_DRIVER_BACKEND_DLL 1
+// NOLINTNEXTLINE(bugprone-suspicious-include) - the driver backend fake compiles the flow FSR fake under its own macro
 #include "tests/flow/fakes/fidelityfx/ffx_framegeneration.cpp"
