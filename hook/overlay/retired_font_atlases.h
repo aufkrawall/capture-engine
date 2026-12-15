@@ -47,8 +47,9 @@ public:
         uploadedOutsideDraw_ = true;
     }
 
-    // `atlas` was the current one until now.
-    void Retire(Atlas&& atlas) {
+    // `atlas` was the current one until now. By value: the atlas records are trivially copyable, so an rvalue
+    // reference would only invite `std::move` calls that move nothing.
+    void Retire(Atlas atlas) {
         retired_.push_back(Retired{std::move(atlas), usedByCurrent_, uploadedOutsideDraw_});
         usedByCurrent_.reset();
         uploadedOutsideDraw_ = false;

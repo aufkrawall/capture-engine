@@ -276,7 +276,7 @@ TEST(ReflexTranslationWrapperPolicyTest, ATableCopiedOutOfImageMemoryFallsBackTo
         << "an entry in this module is a hook CE installed, so the probe must stay unanswered";
     EXPECT_STREQ(hooked, "") << "an unanswered probe has to leave the path empty";
 
-    VirtualFree(table, 0, MEM_RELEASE);
+    VirtualFree(reinterpret_cast<void*>(table), 0, MEM_RELEASE);
 }
 
 // The read every native answer rests on, pinned on its own: slot 0 is the entry, a table that is not

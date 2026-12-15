@@ -306,7 +306,7 @@ bool VulkanBackend::UpdateFontTexture(int fontTextureWidth, int fontTextureHeigh
     FontAtlasResources next;
     if (!CreateFontAtlas(fontTextureWidth, fontTextureHeight, fontTextureData, next))
         return false;
-    retiredFontAtlases.Retire(std::move(fontAtlas));
+    retiredFontAtlases.Retire(fontAtlas);
     fontAtlas = next;
     return true;
 }

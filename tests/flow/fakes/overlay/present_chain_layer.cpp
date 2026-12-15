@@ -161,14 +161,15 @@ extern "C" __declspec(dllexport) bool CEFakeOverlay_HookFactoryCreateSwapChainFo
     if (!vtable || !vtable[15])
         return false;
     DWORD protection = 0;
-    if (!VirtualProtect(&vtable[15], sizeof(void*), PAGE_READWRITE, &protection))
+    if (!VirtualProtect(reinterpret_cast<void*>(&vtable[15]), sizeof(void*), PAGE_READWRITE, &protection))
         return false;
     g_factoryCreateSwapChainForHwnd =
         reinterpret_cast<FactoryCreateSwapChainForHwnd>(vtable[15]);
     vtable[15] = reinterpret_cast<void*>(&OverlayFactoryCreateSwapChainForHwnd);
     DWORD ignored = 0;
-    const BOOL restored = VirtualProtect(&vtable[15], sizeof(void*), protection, &ignored);
-    const BOOL flushed = FlushInstructionCache(GetCurrentProcess(), &vtable[15], sizeof(void*));
+    const BOOL restored = VirtualProtect(reinterpret_cast<void*>(&vtable[15]), sizeof(void*), protection, &ignored);
+    const BOOL flushed =
+        FlushInstructionCache(GetCurrentProcess(), reinterpret_cast<void*>(&vtable[15]), sizeof(void*));
     Log(g_moduleName, "factory %p CreateSwapChainForHwnd slot over %p restored=%d flushed=%d", factory,
         reinterpret_cast<void*>(g_factoryCreateSwapChainForHwnd), restored ? 1 : 0, flushed ? 1 : 0);
     return restored && flushed;
