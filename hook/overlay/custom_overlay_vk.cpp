@@ -389,31 +389,14 @@ void VulkanBackend::Shutdown() {
         descriptorSetLayout = VK_NULL_HANDLE;
     }
 
-    // Destroy descriptor pool
-    if (descriptorPool != VK_NULL_HANDLE && disp->fp_vkDestroyDescriptorPool) {
-        disp->fp_vkDestroyDescriptorPool(device, descriptorPool, nullptr);
-        descriptorPool = VK_NULL_HANDLE;
-    }
-
     // Destroy sampler
     if (sampler != VK_NULL_HANDLE && disp->fp_vkDestroySampler) {
         disp->fp_vkDestroySampler(device, sampler, nullptr);
         sampler = VK_NULL_HANDLE;
     }
 
-    // Destroy font image
-    if (fontImageView != VK_NULL_HANDLE && disp->fp_vkDestroyImageView) {
-        disp->fp_vkDestroyImageView(device, fontImageView, nullptr);
-        fontImageView = VK_NULL_HANDLE;
-    }
-    if (fontImage != VK_NULL_HANDLE && disp->fp_vkDestroyImage) {
-        disp->fp_vkDestroyImage(device, fontImage, nullptr);
-        fontImage = VK_NULL_HANDLE;
-    }
-    if (fontMemory != VK_NULL_HANDLE && disp->fp_vkFreeMemory) {
-        disp->fp_vkFreeMemory(device, fontMemory, nullptr);
-        fontMemory = VK_NULL_HANDLE;
-    }
+    DestroyFontAtlas(fontAtlas);
+    retiredFontAtlases.ReleaseAll([this](FontAtlasResources& atlas) { DestroyFontAtlas(atlas); });
 
     // Destroy buffers
     for (int i = 0; i < kFramePoolSize; i++) {
@@ -604,7 +587,7 @@ void VulkanBackend::Render(const std::vector<DrawVertex>& vertices, const std::v
                 static_cast<double>(uploadReport.frameBytes) / 1024.0 / uploadReport.frames);
     }
 
-    if (pipelineLayout == VK_NULL_HANDLE || descriptorSet == VK_NULL_HANDLE)
+    if (pipelineLayout == VK_NULL_HANDLE || fontAtlas.descriptorSet == VK_NULL_HANDLE)
         return;
 
     // Everything a render pass of these draws needs. Command buffer state outlives a render pass, but it is set
@@ -636,7 +619,7 @@ void VulkanBackend::Render(const std::vector<DrawVertex>& vertices, const std::v
                                     sizeof(pushConstants), pushConstants);
         // Bind descriptor set (font texture)
         disp->fp_vkCmdBindDescriptorSets(currentCmdBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout, 0, 1,
-                                         &descriptorSet, 0, nullptr);
+                                         &fontAtlas.descriptorSet, 0, nullptr);
 
         // Draw commands with pipeline binding cache
         VkPipeline lastBoundPipeline = VK_NULL_HANDLE;
@@ -656,6 +639,10 @@ void VulkanBackend::Render(const std::vector<DrawVertex>& vertices, const std::v
         }
     };
     drawCommands();
+    // The pool is deeper than the layer's submission ring, so a slot that comes around again has retired.
+    retiredFontAtlases.NoteDraw(
+        static_cast<size_t>(slot), [](size_t) { return false; },
+        [this](FontAtlasResources& atlas) { DestroyFontAtlas(atlas); });
 
     // The clean copies that carry the overlay too (SetMirrorRenderTargets): the same geometry from the same pool
     // slot, one render pass each. Never on the transparent offscreen route, whose target is not the frame.

@@ -12,6 +12,7 @@
 #include <atomic>
 #include <cstdint>
 #include "common/overlay/custom_overlay.h"
+#include "retired_font_atlases.h"
 #include "upload_slot_geometry.h"
 
 // Vulkan headers - use dynamic loading with Win32 platform support
@@ -122,8 +123,18 @@ private:
     bool CreatePipelineLayout();
     bool CreatePipeline(VkRenderPass renderPass);
     bool CreateFontTexture(int width, int height, const uint8_t* data);
-    bool UploadFontImage(int width, int height, const uint8_t* data, VkImage& outImage, VkDeviceMemory& outMemory,
-                         VkImageView& outView);
+    // Everything a draw needs of one font atlas.
+    struct FontAtlasResources {
+        VkImage image = VK_NULL_HANDLE;
+        VkDeviceMemory memory = VK_NULL_HANDLE;
+        VkImageView view = VK_NULL_HANDLE;
+        VkDescriptorPool descriptorPool = VK_NULL_HANDLE;
+        VkDescriptorSet descriptorSet = VK_NULL_HANDLE;
+    };
+    bool CreateFontAtlas(int width, int height, const uint8_t* data, FontAtlasResources& atlas);
+    bool UploadFontImage(int width, int height, const uint8_t* data, FontAtlasResources& atlas);
+    bool CreateFontAtlasDescriptorSet(FontAtlasResources& atlas);
+    void DestroyFontAtlas(FontAtlasResources& atlas);
     bool CreateBuffers();
     uint32_t FindMemoryType(uint32_t typeFilter, VkMemoryPropertyFlags properties);
 
@@ -136,13 +147,9 @@ private:
     VkPipelineLayout pipelineLayout = VK_NULL_HANDLE;
     VkPipeline pipeline = VK_NULL_HANDLE;
     VkPipeline pipelineSolid = VK_NULL_HANDLE;
-    VkDescriptorPool descriptorPool = VK_NULL_HANDLE;
-    VkDescriptorSet descriptorSet = VK_NULL_HANDLE;
     VkSampler sampler = VK_NULL_HANDLE;
 
-    VkImage fontImage = VK_NULL_HANDLE;
-    VkDeviceMemory fontMemory = VK_NULL_HANDLE;
-    VkImageView fontImageView = VK_NULL_HANDLE;
+    FontAtlasResources fontAtlas;
 
     // Per-frame buffer pool — prevents CPU/GPU data race on host-visible buffers.
     // The index is free-running, so the pool is only safe while fewer overlay
@@ -155,6 +162,7 @@ public:
     UploadSlotGeometry uploadedGeometry{kFramePoolSize};
 
 private:
+    RetiredFontAtlases<FontAtlasResources, kFramePoolSize> retiredFontAtlases;
     VkBuffer vertexBuffer[kFramePoolSize] = {};
     VkDeviceMemory vertexMemory[kFramePoolSize] = {};
     VkBuffer indexBuffer[kFramePoolSize] = {};

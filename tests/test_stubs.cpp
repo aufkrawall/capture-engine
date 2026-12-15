@@ -15,21 +15,13 @@
 
 void LayerLog(const char*, ...) {}
 
-namespace CustomOverlay {
-VulkanBackend::VulkanBackend(VkDevice device, VkPhysicalDevice physDevice, VkQueue queue, uint32_t queueFamily)
-    : device(device), physicalDevice(physDevice), queue(queue), queueFamilyIndex(queueFamily) {}
-VulkanBackend::~VulkanBackend() = default;
-void VulkanBackend::SetDispatchTable(void* deviceTable, void* instanceTable) {
-    deviceDispatch = deviceTable;
-    instanceDispatch = instanceTable;
-}
-bool VulkanBackend::Initialize(int, int, const uint8_t*) {
+// The Vulkan overlay backend is the real one; the layer's queue lock it takes lives in the layer DLL. Declared here
+// because this unit does not include the layer's header.
+bool ShouldSerializeQueueSubmission(VkQueue) {
     return false;
 }
-void VulkanBackend::Shutdown() {}
-void VulkanBackend::Render(const std::vector<DrawVertex>&, const std::vector<uint16_t>&,
-                           const std::vector<DrawCommand>&, int, int) {}
-}  // namespace CustomOverlay
+void LockBorrowedQueueSubmission() {}
+void UnlockBorrowedQueueSubmission() {}
 
 // Stubs for dxgi_shared.cpp dependencies
 bool IsInWrapperPresent() {

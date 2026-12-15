@@ -97,6 +97,7 @@ def compile_vulkan_layer(env, clang_exe, cflags, arch):
         os.path.join(PROJECT_ROOT, "common", "overlay", "custom_overlay.cpp"),
         os.path.join(PROJECT_ROOT, "common", "overlay", "overlay_cpu_raster.cpp"),
         os.path.join(PROJECT_ROOT, "hook", "overlay", "custom_overlay_vk.cpp"),
+        os.path.join(PROJECT_ROOT, "hook", "overlay", "custom_overlay_vk_font.cpp"),
         os.path.join(PROJECT_ROOT, "hook", "overlay", "custom_overlay_vk_render.cpp"),
         os.path.join(PROJECT_ROOT, "common", "overlay", "custom_font.cpp"),
         os.path.join(PROJECT_ROOT, "common", "overlay", "glyph_outline.cpp"),

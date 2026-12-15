@@ -2,6 +2,13 @@
 
 ### 2026-12-15 - Review follow-ups to the day's commits
 
+- **Vulkan live font reload raced the frames in flight** (found by review of `cfd47cc7`, no crash session):
+  `VulkanBackend::UpdateFontTexture` idled the backend's `queue` (the layer's reserved queue), updated the one descriptor
+  set and destroyed the old image, while `RenderOverlay` submits on the present queue whenever it has graphics. Each
+  atlas now owns its image, view, pool and set (`custom_overlay_vk_font.cpp`), and a replaced one goes to
+  `RetiredFontAtlases` (`hook/overlay/retired_font_atlases.h`): it is released when the upload slots whose newest draw
+  sampled it are taken again, the proof the vertex ring already relies on. `tests/test_vulkan_font_reload.cpp` drives
+  the real backend with a fake dispatch table; the `VulkanBackend` stub in `test_stubs.cpp` is gone.
 - **Hotkey tracker could hold a modifier down for good** (found by review of `71ff4d71`, no session): a tracker that only
   counts events misses releases on the secure desktop (Win+L, Ctrl+Alt+Del, UAC). `SyncWithSystem` now takes the
   asynchronous state before each event, which is correct for every earlier event CE did not consume; only modifiers in
