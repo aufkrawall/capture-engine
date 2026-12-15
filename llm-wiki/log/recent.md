@@ -1,5 +1,23 @@
 # llm-wiki Log
 
+### 2026-12-15 - DLSS FG could not be enabled with a stale/missing DLL override path (`dx12_fg_switch_test`)
+
+- Session `20261215_122928`: `dx12_fg_switch_test.exe` launched via Steam (Steam overlay + ReShade `dxgi.dll`) with
+  the inject overlay active could not switch to DLSS FG; the app log said `DLSS init on demand ... state=0` /
+  `Cannot switch to DLSS FG: Streamline DLSS-G was not initialized`, Streamline logged
+  `slValidateFeatureContext 'kFeatureDLSS_G' context is missing`, and NGX logged
+  `nvLoadSignedLibraryW() failed on snippet '...\testapp/nvngx_dlssg.dll' missing or corrupted` before
+  `NGX indicates DLSS-G is not available`. Root cause: the global `[DLSS] dlss_fg_dll_path` pointed at a folder without
+  `nvngx_dlssg.dll`; CE's loader redirect sent the snippet load there and the LoadLibrary hooks returned that failed load
+  instead of trying the caller's path. The app's own `nvngx_dlssg.dll` is loadable and DLSS FG works without CE.
+- Fix (`main_redirect.cpp`, `main_loadlibrary.cpp`, `graphics-overrides-and-frame-pacing.md`): every configured DLL
+  override target is now existence-checked with one log line per distinct missing path and a fallback to the caller's load
+  path; all four LoadLibrary fronts also retry the caller's request when a redirected load fails (`LdrLoadDll` already
+  did), logging the fallback. Verified by `FlowLoaderBootstrap.MissingSnippetOverrideFallsBackToTheCallersLoad` and
+  `FlowLoaderBootstrap.UnloadableSnippetOverrideFallsBackToTheCallersLoad`.
+- Pending: manual hardware confirmation in `dx12_fg_switch_test.exe` via Steam with the overlay, ReShade and DLSS FG
+  (the fix removes the DLSS-G initialization blocker; runtime overlay/transition validation left to the user).
+
 ### 2026-12-15 - `vulkan_fg_switch_test` provider present crash contained; `-fms-extensions` for MS SEH in test apps
 
 - Follow-up to the ReShade/DXGI entry below: the *second* crash (`0xC0000005` inside `amd_fidelityfx_vk`
@@ -117,113 +135,3 @@
 - Root cause: `b7696` had been registered in `HKLM` during an earlier elevated run. Subsequent elevated installs ran `PreStageVulkanLayerDirectory` (deleting `b7696` on disk) but never pruned stale CE-owned `HKLM\SOFTWARE\Khronos\Vulkan\ImplicitLayers` values (only `engine_uninstall.cpp` cleaned them), and unelevated CE with the elevation service could only warn.
 - Fix (`802ce9fd` + follow-up; `installer.md`, `elevation-and-startup.md`): shared `RemoveOwnedImplicitLayerValuesAt` / `RemoveOwnedHklmImplicitLayerValues` in `installer/files.cpp` + `SelectInstallHklmVulkanRetention` in `installer/install_policy.h` called from `RegisterInstallation`, plus `ce::vulkan_layer::RemoveOwnedHklmRegistrations()` (`BuildHklmCleanupScopes`) called from elevated `--ce-setup` / `--ce-installer-setup` when `desired.elevated` is false. Tests: `InstallerPolicyTest.*`, `InstallerFilesTest.OwnedImplicitLayerRegistryPruningRespectsRetentionAndForeignEntries`, `VulkanLayerRegistrationTest.BuildHklmCleanupScopesTargetsOnlyHklmViewsAndNeverHkcu`.
 
-### 2026-12-13 - Alan Wake 2 + OptiScaler Streamline DLSS-G / MFG stayed Status: OFF (co-resident `slSetTagForFrame` wiped)
-
-- Follow-up user retest (build 0.1.7704, same RX 9070 XT / Alan Wake 2 / OptiScaler `FFX + Enabler` 3x MFG / RTSS setup): the 0.x FPS freeze was resolved (smooth native 101.2 FPS, deep-body DXGI hooks + PostSL 100% render rate), but OptiScaler stayed `Status: OFF` / `FG Off` despite `DLSSG Settings: Default (3X)`.
-- Root cause: Alan Wake 2's Streamline 2.7.0 (`sl.interposer.dll`/`sl.common.dll`) and OptiScaler's bundled Streamline 2.14.16-rc2 (`OptiScaler\streamline\`) are loaded simultaneously. CE inline-hooked `OptiScaler\streamline\sl.interposer.dll!slSetTagForFrame`, then `InstallHooksForModule` visited `OptiScaler\streamline\sl.common.dll`, treated `installedModuleMask` as stale, and wiped every core slot outside `GetModuleHandleA("sl.interposer.dll"/"sl.common.dll")` — clearing `streamline_hook_g_Original_slSetTagForFrame` to `null` while its entry JMP stayed active, so every OptiScaler `slSetTagForFrame` call returned `eErrorInvalidState` (38). Also fixed dual-loaded `amd_fidelityfx_framegeneration_dx12.dll` + `_vk.dll` clobbering global FFX originals/VEH, internal DX11/DX12 temp probes entering OptiScaler's `dxgi.dll`/`sl.interposer.dll`, and RTSS ECL log ping-pong.
-- Fixes (`6d43381f`, `0ff1432f`, `890e27cf`; `dxgi-late-overlay-injection.md`): `streamline_core_reload_policy.h` (`StreamlineCoreReloadPolicyTest.*`), `ShouldSkipFFXModuleForActiveGraphicsApi` + VK VEH exclusion (`FFXApiParsingTest.*`), `ShouldBypassThirdPartyDXGIProxyForInternalProbe` + system `dxgi.dll` probe routing (`Dx12FactorySlotPolicyTest.*`), lossless `slDLSSGSetOptions`/`slReflexSetOptions` pass-through, and stream-keyed `s_overlayCallerGate`.
-- Pending: user hardware retest on Alan Wake 2 + OptiScaler `FFX + Enabler` (2x/3x/4x MFG).
-
-### 2026-12-13 - Alan Wake 2 + OptiScaler Streamline DLSS-G / 3x MFG froze to sub-1 FPS slideshows
-
-- User report (Alan Wake 2 DX12, RX 9070 XT, OptiScaler `FG Input=DLSSG via Streamline`, `FG Output=DLSSG` / `FFX + Enabler` 3x MFG, RTSS, build 0.1.7697): OptiScaler showed `Status: OFF` in menus and gameplay collapsed to 0.03-0.12 FPS frozen slideshows (`[SCANOUT STALL]`, `sl.dlss_g.dll` waiting 30 ms/Present in `KERNELBASE.dll`).
-- Root causes: (1) `DX11Hook::Init()`'s WARP temp swapchain returned a `sl::DXGISwapChain` proxy; `DXGIShared::InstallHooks` claimed `sl.interposer.dll`'s vtable and hooked its `SetColorSpace1`, causing `ShouldRetryPresentInlineHookInstall()` to skip deep-body installation on the real system-DXGI swapchain and forcing `CWrapDXGISwapChain` onto Streamline's chain; (2) when `SL FG` turned ON on gameplay resume, nested distinct-swapchain proxy presents (`outer -> inner`) hit `DetourPresent`'s early `isReentrant` guard with null trampoline/bypass and returned `S_OK` without presenting; (3) `OptiScaler\streamline\sl.dlss_g.dll` / `sl.interposer.dll` matched the `"optiscaler"` overlay folder token and were skipped by below-chain originator walks.
-- Fixes (`e24a7f75`, `33ead822`, `4c3e98ef`; `dxgi-late-overlay-injection.md`): included Streamline runtime modules in `IsFrameGenerationRuntimeModulePath`, refused FG proxy swapchain vtable/SetColorSpace1/inline hooks via `IsFrameGenerationProxySwapchainMethodPath` and scoped Present retry to the target swapchain's vtable (`ScopePresentMethodViewsToVTable`), and added `ScopedVTableCall::IsReceiverActiveInEnclosingCall` + `TryForwardReentrantPresent[1]VTableCall` so non-cyclic nested vtable presents forward cleanly while true cycles break safely with logging.
-- Pending: user hardware retest on Alan Wake 2 + OptiScaler DLSS-G / MFG.
-
-### 2026-12-13 - Home "Active game" showed Graphics API None / 0 fps (hook published neither)
-
-- User session `20261213_111110` (build 0.1.7700, Heroes of the Storm, DXUP `DX11 -> DX12`): hook log had the label transition and the overlay drew 21 fps, but Home's card read `None` / `0 fps`. Cause: `InjectTelemetrySource::DescribeTarget` read `CaptureState::currentFPS`, which only the Vulkan layer's never-called `LayerIPC_UpdateFrameTiming` wrote (media zeroes it), and left `graphicsApi` at its "not reported" default - nothing in `hook/` published the label (`OverlayAdapter::graphicsAPI` stayed process-local).
-- Fix (`graphics-api-reporting.md`, "Published to the runtime"): `CaptureState::injectTarget` (PID-tagged API / rate / rate-tick), the pure reduction in `common/ipc/shared_defs_detail/target_telemetry.h`, the throttled `ce::target_telemetry::Publisher` called from `OverlayAdapter::RenderOverlay` before the show-overlay return; the engine reads it with `ReadForProcess(pid, vulkanClaim, now)`. Tests: `tests/test_target_telemetry.cpp`.
-- Pending: user retest of Home on a DX11/DX12/Vulkan game (see rate fall to 0 after alt-tab pause > 2 s).
-
-### 2026-12-13 - Explicit `capture_method=inject` without a running game & deferred staging reservation
-
-- User session `20261213_103112` (build 0.1.7698): starting a recording with global `capture_method=inject` and no whitelisted game running kept `PseudoOverlay` stuck on `STARTING RECORDING...`, reserved an empty `capture_stage_*.mkv` on the output share, and ran system/mic/app audio capture until stopped manually (pre-live cancel).
-- Fix (`recording-output-paths.md`): deferred `ReserveOutputStagingFile` from `VideoEncoder::Start()` to `VideoEncoder::OpenOutputAndWriteHeader()` (`VideoEncoderReinitTest`), and added `EvaluateInjectTargetReadiness` + `RecordingFailureCode::NoInjectTarget` / `OverlayNotificationType::NoInjectTarget` (`"No injected game active"`) in `StartRecording`, `RecordingSession`/`RecordingOwner`, and `CompleteAbortedRecordingStart` so explicit inject starts fail fast before audio/staging warm-up whenever no live capture-capable hooked process is active (including overlay-only hooks).
-
-### 2026-12-13 - Missing DX12 overlay on AMD driver-delegated FFX (`amdxcffx64.dll`, Crimson Desert / RX 9070 XT)
-
-- User session `20261213_073638` (build 0.1.7165, Crimson Desert DX12 on RX 9070 XT, ReShade+RTSS+Steam loaded): 17,428 presents, `overlay_enabled=1`, `overlay_reset=0 / overlay_record=0 / overlay_submit=0` for the entire session (both FSR FG ON and OFF).
-- Root cause: `amd_fidelityfx_framegeneration_dx12.dll` delegated proxy swapchain creation/presentation to `DriverStore\...\amdxcffx64.dll`. `DX12_TryInstallFFXProxyPresentHook` required exact `presentModule == ffxModule` and rejected the hook 59 times. Because Crimson Desert uses no-callback FFX with zero `RegisterUiResource` calls and keeps the proxy swapchain alive while FG is OFF, the topmost route stayed `draw=0` (10,201 marker probes; ownership grant only runs from proxy prework) and `DetourPresent`'s fallback hit `g_CachedFFXUiTexture == nullptr` in both ON and suspended-OFF states; `[PRESENT ORIGIN]` also misclassified `amdxcffx64.dll` as `application`.
-- Fix (`frame-generation/guardrails.md`): added `amdxcffx` to `IsFFXFrameGenerationModulePath` and `IsOfficialAMDFFXRuntimeModuleName` (negative tests for `amdxc64.dll`), added `IsDriverDelegatedFFXBackendModulePath` / `SelectPreferredFFXStackModulePath` so swapchain-create stack discovery still prefers the API loader DLL when both appear, guarded `ServicePendingRuntimeRetarget` against export-less driver backends, and updated `DX12_TryInstallFFXProxyPresentHook` (`IsFFXProxyPresentEntryInRuntime`) to hook `Present`/`Present1` and publish `presentModule` (`amdxcffx64.dll`) as the presenting FFX runtime image.
-- Pending: user retest on Crimson Desert (RX 9070 XT) with FSR FG ON and OFF.
-
-### 2026-12-13 - Elevated-host session IPC ACLs, resident Vulkan layer DX12 guard, and zero-target `VulkanLayerTargets` hygiene
-
-- Follow-up audit of elevated portable runs (`20261212_092059`) and Vulkan/DX12 startup found three unfixed gaps:
-  1. `inject` / `media` / `logger` created session shared-memory mappings and events with `NULL` `SECURITY_ATTRIBUTES` and left the elevated inject process DACL without `SYNCHRONIZE` for the user SID, risking `ERROR_ACCESS_DENIED` when a medium-IL game connects via `OpenFileMappingW` / `OpenProcess(SYNCHRONIZE)` (`e98ef076`; `process-ipc.md`, `SessionIpcSecurityTest.*`).
-  2. `CheckAndInstallHooks` and `DX12Hook::Init` ignored a resident `VK_LAYER_CE_overlay` before the first `vkCreateSwapchainKHR` published `vulkanLayerClaim`, allowing speculative DX12 WARP/watchdog/Present bootstrap when a Vulkan game loaded `d3d12.dll` early (`63aa2d1f`; `dx12-injection-bootstrap.md`, `VulkanRendererPolicyTest.*`).
-  3. Zero-target startups deleted `HKCU\Software\CaptureEngine\VulkanLayerTargets` in `VulkanLayerResidency(false)`, then `PopulateWhitelistCache` immediately re-wrote the 3 trace test exes under `log_level=trace` (`b205e4f8`; `dx12-injection-bootstrap.md`, `VulkanLayerTargetListTest.ZeroInjectableTargetsClearsPersistedListEvenUnderTraceLogging`).
-- Pending: live hardware run with elevated CE against a medium-IL Steam/Vulkan game (e.g. Dota 2 / Longshot).
-
-### 2026-12-13 - Web UI agent timed out on UAC-disabled / elevated-shell systems ("did not connect to its pipe in time")
-
-- User session `20261212_154721` (build 0.1.7164, elevation service active): `elevated=true`,
-  `[WebUI.Agent] launch identity: elevated tray, shell token of the same account`, then 5.004 s later
-  `the agent did not connect to its pipe in time`, blocking Browse, Find games and Add a game (`refused: scan/no_agent`,
-  `choose/no_agent`).
-- Root cause: when UAC is disabled (`EnableLUA=0`) or the built-in Administrator runs the desktop without Admin Approval
-  Mode, `explorer.exe` itself has `TokenIsElevated=1` (`TokenElevationTypeDefault`). `DuplicateShellToken()` handed that
-  token to the agent, `agent_main.cpp` refused `IsProcessElevated()` unconditionally (`AgentExitCode::Elevated` = 7), and
-  `AgentHost::ConnectAndAdmit` waited only on `io_event_` (never `process_`), hiding exit code 7 behind a 5 s timeout.
-- Fix (`webui-agent.md`, Pipe): classified `AgentTokenElevation` (`Unelevated`, `SplitElevated`, `DefaultElevated`),
-  updated `DecideAgentLaunchIdentity` and `DecideAgentElevationAllowed` (UAC split-elevated still always refused;
-  same-account `DefaultElevated` matches an equally `DefaultElevated` desktop shell and uses `Own` without requiring
-  `seclogon`), added `S:(ML;;NW;;;ME)` to `BuildAgentPipeSddl`, passed `LOGON_WITH_PROFILE` / `winsta0\default` /
-  `CreateEnvironmentBlock` for `Shell` launches, and waited on `process_` in `ConnectAndAdmit` to surface early exit
-  codes immediately (`WebUiAgentHost.*`).
-- Pending: confirmation on an affected UAC-disabled / built-in Administrator user system.
-
-### 2026-12-12 - Dota 2 Vulkan SDR overlay colors washed out on `_SRGB` swapchains
-
-- Session `20261212_130144`: `vulkan_layer.log` showed `Render pass format=43` (`VK_FORMAT_R8G8B8A8_SRGB`) with
-  `encoding=SDR-G22-P709`. Because `hdrMode=0` wrote sRGB vertex colors verbatim to an `_SRGB` attachment, hardware
-  linear-to-sRGB OETF double-gamma-encoded every label (GPU/CPU/RAM/VRAM washed out toward white).
-- Fix (`overlay-rendering.md`): added `kOverlayModeSdrSrgbTarget = 3` in `presentation_color.h` + `IsVulkanSrgbFormat` /
-  `IsDxgiSrgbFormat`, linearized in both Vulkan SPIR-V and DirectX HLSL overlay shaders when `hdrMode > 2.5` (zero extra
-  passes/copies), inspected bound RTV desc format in `dx11_hook_overlay.cpp`, and saved/disabled/restored
-  `GL_FRAMEBUFFER_SRGB` on GL 3.0+ in `gl_overlay_state_policy.h`. Verified with unit tests and real WARP D3D11 sRGB
-  pixel readback (`DX11OverlayBackendTest.SrgbRenderTargetModePreservesSrgbOverlayColors`).
-- Pending: live Dota 2 Vulkan visual confirmation.
-
-### 2026-12-12 - Vulkan HDR game showed "DX12" and saved washed-out screenshots (late attach)
-
-- Session 20261212_092059: the game was added while running, so CE injected 65 s late and the Vulkan layer never
-  loaded. The DX12 hook took NVIDIA's DXGI transport (`module=nvoglv64.dll`); its HDR10 colour space was set before
-  the attach (`tracked=0`), so the screenshot was one SDR PNG. The normal start path (layer resident) is unchanged.
-- Fixes (`dx12-injection-bootstrap.md`, `screenshots.md`): driver-transport detection by ICD exports keeps CE's
-  pacing/latency/buffer overrides off it and labels "Vulkan (via DXGI)"; unknown vs default colour space with a WGC
-  retake on HDR displays; Games add `running` + restart hint; `[Scan] Late attach` warning; d3d12 log wording.
-- Pending: live late attach on an HDR Vulkan title; a Dota 2 Vulkan session log.
-
-### 2026-12-12 - Finished recording kept its capture_stage_ name (rename error 32)
-
-- Session 20261212_100830: `output_renamed_to_staging error=32`. Our handles were closed; the thumbnail cache showed a
-  Web UI thumbnail of the staging file (pre-trailer size) at 10:09:01.300 against the rename at .283 - Home re-lists
-  recents on every recording event.
-- Three fixes (`recording-output-paths.md`, `webui-library.md`): FFmpeg patch 0008 (file opens share delete); the
-  reservation holds DELETE and renames/deletes through its own handle, writers use `kWriterShareMode`, PNG via memory
-  stream; the web UI marks staging files `inProgress` and refuses to picture, probe or play them while writing.
-- Pending: a hardware recording stopped from Home, a replay save, PNG/AVIF screenshots, audio-only.
-
-### 2026-12-12 - Games: profile delete always refused; Strange Brigade's DX12 build not found
-
-- Delete said "[Profile.Strange Brigade] process/window_title='' is invalid": `ce_settings_remove_section` left the empty
-  header, an invalid profile, so the commit check refused every delete. Now the section goes (`configuration.md`,
-  settings introspection API).
-- Discovery offered only `StrangeBrigade_Vulkan.exe`: the three programs tie on the name rule. Builds beside the chosen
-  one are now listed as variants (`webui-agent.md`, the executable ranking).
-- "Adding sometimes fails silently": no evidence. Session 20261212_091918 has one add (succeeded); 20261212_090406 has two
-  Browse dialogs answered ERROR_CANCELLED by Windows. Every add outcome and refusal is logged, and the page turns every
-  failed request into a visible message.
-- Pending: delete, both Strange Brigade entries and adding the DX12 one on hardware.
-
-### 2026-12-12 - Elevated tray refused its own desktop-user agent (portable build)
-
-- User report (portable, no elevation service): "desktop-user agent could not be started ... the desktop shell did not
-  name the desktop user", Browse opened nothing, Find games empty, Library empty. Root cause: `ResolveAgentUserSids`
-  left the desktop SID empty both for an unreadable shell and for a shell of the *same* account, and an elevated tray
-  refused on empty - i.e. in the ordinary UAC split-token case. Now `DecideAgentLaunchIdentity` (`webui-agent.md`, Pipe).
-- VALIDATED 2026-12-12 on portable 0.1.7683: "launch identity: elevated tray, shell token of the same account", agent
-  started, admitted and replaced on a root change; Browse, discovery and Library worked for the user.

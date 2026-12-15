@@ -174,7 +174,10 @@ extern "C" __declspec(dllexport) bool CEFlow_Init(const char* configPath, Shared
     EnsureLocalConfigAllocated();
     LoadConfig(configPath, *g_pLocalConfig);
     if (earlyLoaderProbe) {
-        g_pLocalConfig->graphics.streamlineDllPath = earlyLoaderProbe->overrideDirectory;
+        if (earlyLoaderProbe->overrideDirectory)
+            g_pLocalConfig->graphics.streamlineDllPath = earlyLoaderProbe->overrideDirectory;
+        if (earlyLoaderProbe->dlssFgOverrideDirectory)
+            g_pLocalConfig->graphics.dlssFgDllPath = earlyLoaderProbe->dlssFgOverrideDirectory;
         if (earlyLoaderProbe->disableNgxOta)
             g_pLocalConfig->graphics.ngxOta = "off";
     }

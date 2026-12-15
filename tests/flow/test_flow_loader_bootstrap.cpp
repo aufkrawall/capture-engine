@@ -2,6 +2,7 @@
 
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <string>
 
 namespace {
@@ -112,4 +113,65 @@ TEST(FlowLoaderBootstrap, AModuleQueryAnsweredByAToolsImageDoesNotBlockTheOverri
         EXPECT_TRUE(FreeLibrary(probe.loadedModule));
     }
     std::filesystem::remove(requested);
+}
+
+namespace {
+
+// Loads nvngx_dlssg.dll through the exe's own LoadLibraryExW import (as NGX does) with a
+// configured dlss_fg_dll_path override folder that cannot provide the snippet, and expects the
+// caller's working copy to load. Session 20261215_122928: a stale override path made NGX fail
+// to load nvngx_dlssg.dll ("missing or corrupted"), so DLSS-G was unavailable and DLSS FG could
+// never be enabled while the game's own copy was perfectly loadable.
+void ExpectSnippetLoadSurvivesOverrideFolder(const std::filesystem::path& overrideDirectory) {
+    char executable[MAX_PATH] = {};
+    ASSERT_NE(GetModuleFileNameA(nullptr, executable, MAX_PATH), 0u);
+    const auto directory = std::filesystem::path(executable).parent_path();
+    const auto scenarioDirectory = directory / "logs" / ce::flow::CurrentTestName();
+    const auto vendorDirectory = scenarioDirectory / "vendor";
+    std::filesystem::create_directories(vendorDirectory);
+    std::filesystem::create_directories(overrideDirectory);
+    const auto requested = vendorDirectory / "nvngx_dlssg.dll";
+    std::filesystem::copy_file(directory / "nvngx.dll", requested,
+                               std::filesystem::copy_options::overwrite_existing);
+    const std::string overridePath = overrideDirectory.string();
+    CEFlowEarlyLoaderProbe probe{};
+    probe.overrideDirectory = "";
+    probe.dlssFgOverrideDirectory = overridePath.c_str();
+    {
+        ce::flow::FlowGame game(ce::flow::CurrentTestName(), &probe);
+        ASSERT_TRUE(game.Error().empty()) << game.Error();
+        const std::wstring requestedWide = requested.wstring();
+        HMODULE module = LoadLibraryExW(requestedWide.c_str(), nullptr, 0);
+        ASSERT_NE(module, nullptr) << "LoadLibraryExW(nvngx_dlssg.dll) failed: " << GetLastError()
+                                    << "; logs: " << game.LogDirectory();
+        char loadedPath[MAX_PATH] = {};
+        ASSERT_NE(GetModuleFileNameA(module, loadedPath, MAX_PATH), 0u);
+        EXPECT_TRUE(std::filesystem::equivalent(loadedPath, requested))
+            << "loaded " << loadedPath << "; logs: " << game.LogDirectory();
+        EXPECT_TRUE(FreeLibrary(module));
+    }
+    std::filesystem::remove(requested);
+}
+
+}  // namespace
+
+TEST(FlowLoaderBootstrap, MissingSnippetOverrideFallsBackToTheCallersLoad) {
+    char executable[MAX_PATH] = {};
+    ASSERT_NE(GetModuleFileNameA(nullptr, executable, MAX_PATH), 0u);
+    const auto directory = std::filesystem::path(executable).parent_path();
+    const auto overrideDirectory = directory / "logs" / ce::flow::CurrentTestName() / "override";
+    ExpectSnippetLoadSurvivesOverrideFolder(overrideDirectory);
+}
+
+TEST(FlowLoaderBootstrap, UnloadableSnippetOverrideFallsBackToTheCallersLoad) {
+    char executable[MAX_PATH] = {};
+    ASSERT_NE(GetModuleFileNameA(nullptr, executable, MAX_PATH), 0u);
+    const auto directory = std::filesystem::path(executable).parent_path();
+    const auto overrideDirectory = directory / "logs" / ce::flow::CurrentTestName() / "override";
+    std::filesystem::create_directories(overrideDirectory);
+    std::ofstream corrupt(overrideDirectory / "nvngx_dlssg.dll", std::ios::binary);
+    corrupt << "not a PE image";
+    corrupt.close();
+    ExpectSnippetLoadSurvivesOverrideFolder(overrideDirectory);
+    std::filesystem::remove(overrideDirectory / "nvngx_dlssg.dll");
 }

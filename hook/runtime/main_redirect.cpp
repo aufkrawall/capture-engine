@@ -396,15 +396,23 @@ std::string GetRedirectedPath(const std::string &requestedPath) {
 
       std::string finalPath = BuildOverridePath(overridePath, filename);
 
-      // For streamline DLLs, verify the file exists at the redirect path.
-      // If absent, fall back gracefully to the default load path.
-      if (isStreamlineMatch && !finalPath.empty()) {
-        if (!ce::runtime_override_path::Exists(finalPath)) {
-          HookLog("Streamline DLL %s not found at redirect path %s - "
-                  "falling back to default load path",
-                  filename.c_str(), finalPath.c_str());
-          return "";
+      // A configured override that names no file must never fail the caller's load. This
+      // applies to the NGX snippets as much as to the sl.* set: in session 20261215_122928 a
+      // stale dlss_fg_dll_path made NGX fail to load nvngx_dlssg.dll ("missing or corrupted")
+      // and report DLSS-G unavailable, so DLSS FG could not be enabled at all while every other
+      // runtime layer was healthy. One line per distinct missing target, not per load attempt.
+      if (!finalPath.empty() && !ce::runtime_override_path::Exists(finalPath)) {
+        static ce::log_meter::KeyedOnce<32> s_missingTargetLogs;
+        uint64_t pathKey = 14695981039346656037ull;
+        for (const unsigned char ch : finalPath) {
+          pathKey ^= ch;
+          pathKey *= 1099511628211ull;
         }
+        if (s_missingTargetLogs.FirstTime(pathKey == 0 ? 1 : pathKey)) {
+          HookLog("%s not found at configured override path %s - falling back to the default load path",
+                  filename.c_str(), finalPath.c_str());
+        }
+        return "";
       }
 
       std::string loadedPath;

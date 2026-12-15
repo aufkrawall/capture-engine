@@ -673,6 +673,19 @@ Reflex handoff rules.
   `dlss_override` folder holds an extensionless marker, not a snippet). Those loads carry no snippet base name, so
   the redirect cannot see them; whether NGX would accept a redirected `.bin` load is unverified, so they are only
   reported, not redirected. Open: one hardware run with an NVIDIA app DLSS override plus `dlss_sr_dll_path`.
+- **A configured override that cannot provide its file must never fail the caller's load (2026-12-15).** In session
+  `20261215_122928` (`dx12_fg_switch_test.exe`, Steam overlay + ReShade + inject overlay) a stale global
+  `dlss_fg_dll_path` pointed at a folder without `nvngx_dlssg.dll`. `GetRedirectedPath` sent NGX's `LoadLibraryExW`
+  to that missing file and the LoadLibrary hooks returned the failed redirect instead of trying the caller's path;
+  NGX reported the snippet "missing or corrupted" and DLSS-G "not available", so Streamline's `kFeatureDLSS_G`
+  context stayed missing and DLSS FG could not be enabled. Now every override family (NGX snippets and the sl.*
+  set) is existence-checked before redirecting (one log line per distinct missing target, then the default load
+  path), and the four LoadLibrary fronts retry the caller's original request when a redirected load fails, like
+  `LdrLoadDll` already did. Diagnostics: `Loader redirect: <file> not found at configured override path ...` and
+  `LoadLibrary*: redirected load of ... failed - falling back to the caller's request`; regression coverage:
+  `FlowLoaderBootstrap.MissingSnippetOverrideFallsBackToTheCallersLoad` and
+  `FlowLoaderBootstrap.UnloadableSnippetOverrideFallsBackToTheCallersLoad`, which configure `dlss_fg_dll_path`
+  through `CEFlowEarlyLoaderProbe.dlssFgOverrideDirectory`.
 - **NGX model repository:** NVIDIA's driver stores Streamline plugins in
   `C:\ProgramData\NVIDIA\NGX\models\sl_<name>_<id>\versions\<v>\files\` with every file literally named
   `1B0_E658703.dll` (observed RoboCop 2026-08-09). Since build 0.1.5897 `GetRedirectedPath` maps such paths back to the real DLL

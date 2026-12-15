@@ -187,7 +187,10 @@ FlowGame::FlowGame(const std::string& testName, CEFlowEarlyLoaderProbe* earlyLoa
     if (GetEnvironmentVariableA("CE_FLOW_MAGENTA_GRAPH", graphColor, sizeof(graphColor)) != 0 && graphColor[0] == '1')
         hostConfig.overlay.frametimeColor = 0xFFFF00FF;
     if (earlyLoaderProbe) {
-        hostConfig.graphics.streamlineDllPath = earlyLoaderProbe->overrideDirectory;
+        if (earlyLoaderProbe->overrideDirectory)
+            hostConfig.graphics.streamlineDllPath = earlyLoaderProbe->overrideDirectory;
+        if (earlyLoaderProbe->dlssFgOverrideDirectory)
+            hostConfig.graphics.dlssFgDllPath = earlyLoaderProbe->dlssFgOverrideDirectory;
         if (earlyLoaderProbe->disableNgxOta)
             hostConfig.graphics.ngxOta = "off";
     }

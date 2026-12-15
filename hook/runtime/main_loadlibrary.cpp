@@ -76,6 +76,30 @@ std::string WideRequestToUtf8(LPCWSTR path) {
   return path ? ce::runtime_override_path::WideToUtf8(path) : std::string();
 }
 
+// Loads a redirect target and, when that load fails, retries the caller's own request. An
+// override whose file vanished after the redirect check, or whose dependencies are missing, must
+// not turn a load that would otherwise succeed into a failure: the override is optional, the
+// program's own runtime is not. The LdrLoadDll hook already falls back this way; the LoadLibrary
+// fronts did not, which broke a working nvngx_dlssg.dll load in session 20261215_122928.
+template <typename LoadRedirected, typename LoadOriginal>
+HMODULE LoadRedirectedOrCallerRequest(const std::string &redirect, const std::wstring &redirectW,
+                                      const std::string &requested, const char *api,
+                                      LoadRedirected loadRedirected, LoadOriginal loadOriginal) {
+  if (HMODULE hMod = loadRedirected(redirectW.c_str())) {
+    NotifyHookModuleLoaded(hMod, redirect.c_str());
+    return hMod;
+  }
+  static std::atomic<uint32_t> fallbackLogs{0};
+  const uint32_t logIndex = fallbackLogs.fetch_add(1, std::memory_order_relaxed);
+  if (logIndex < 8 || (logIndex % 1000) == 0) {
+    HookLog("%s: redirected load of %s for %s failed - falling back to the caller's request", api,
+            redirect.c_str(), requested.c_str());
+  }
+  HMODULE hMod = loadOriginal();
+  NotifyHookModuleLoaded(hMod, requested.c_str());
+  return hMod;
+}
+
 // A request for a module a configured custom DLL replaces (module_replacement.h) loads the
 // replacement's own path, which returns the image already mapped. Data-file and resource loads
 // keep their file: they read it, they do not run it. Only these module-level hooks know the
@@ -123,9 +147,10 @@ HMODULE WINAPI HookedLoadLibraryA(LPCSTR lpLibFileName) {
     const std::wstring redirectW = ce::runtime_override_path::Utf8ToWide(redirect);
     LoadLibraryW_t originalW = GetOriginalLoadLibraryW();
     if (!redirectW.empty() && originalW) {
-      HMODULE hMod = originalW(redirectW.c_str());
-      NotifyHookModuleLoaded(hMod, redirect.c_str());
-      return hMod;
+      return LoadRedirectedOrCallerRequest(
+          redirect, redirectW, requested, "LoadLibraryA",
+          [&](const wchar_t *path) { return originalW(path); },
+          [&] { return original(lpLibFileName); });
     }
   }
   HMODULE hMod = original(lpLibFileName);
@@ -150,9 +175,10 @@ HMODULE WINAPI HookedLoadLibraryW(LPCWSTR lpLibFileName) {
     const std::string redirect = GetRedirectedPath(requested);
     const std::wstring redirectW = ce::runtime_override_path::Utf8ToWide(redirect);
     if (!redirectW.empty()) {
-      HMODULE hMod = original(redirectW.c_str());
-      NotifyHookModuleLoaded(hMod, redirect.c_str());
-      return hMod;
+      return LoadRedirectedOrCallerRequest(
+          redirect, redirectW, requested, "LoadLibraryW",
+          [&](const wchar_t *path) { return original(path); },
+          [&] { return original(lpLibFileName); });
     }
   }
   HMODULE hMod = original(lpLibFileName);
@@ -180,9 +206,10 @@ HMODULE WINAPI HookedLoadLibraryExA(LPCSTR lpLibFileName, HANDLE hFile,
     const std::wstring redirectW = ce::runtime_override_path::Utf8ToWide(redirect);
     LoadLibraryExW_t originalW = GetOriginalLoadLibraryExW();
     if (!redirectW.empty() && originalW) {
-      HMODULE hMod = originalW(redirectW.c_str(), hFile, dwFlags);
-      NotifyHookModuleLoaded(hMod, redirect.c_str());
-      return hMod;
+      return LoadRedirectedOrCallerRequest(
+          redirect, redirectW, requested, "LoadLibraryExA",
+          [&](const wchar_t *path) { return originalW(path, hFile, dwFlags); },
+          [&] { return original(lpLibFileName, hFile, dwFlags); });
     }
   }
   HMODULE hMod = original(lpLibFileName, hFile, dwFlags);
@@ -208,9 +235,10 @@ HMODULE WINAPI HookedLoadLibraryExW(LPCWSTR lpLibFileName, HANDLE hFile,
     const std::string redirect = GetRedirectedPath(requested);
     const std::wstring redirectW = ce::runtime_override_path::Utf8ToWide(redirect);
     if (!redirectW.empty()) {
-      HMODULE hMod = original(redirectW.c_str(), hFile, dwFlags);
-      NotifyHookModuleLoaded(hMod, redirect.c_str());
-      return hMod;
+      return LoadRedirectedOrCallerRequest(
+          redirect, redirectW, requested, "LoadLibraryExW",
+          [&](const wchar_t *path) { return original(path, hFile, dwFlags); },
+          [&] { return original(lpLibFileName, hFile, dwFlags); });
     }
   }
   HMODULE hMod = original(lpLibFileName, hFile, dwFlags);
