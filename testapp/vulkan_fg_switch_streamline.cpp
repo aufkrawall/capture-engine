@@ -9,6 +9,36 @@ std::wstring ExecutableDirectory() {
     const size_t slash = directory.find_last_of(L"\\/");
     return slash == std::wstring::npos ? L"." : directory.substr(0, slash);
 }
+
+// Streamline loads NVAPI during slInit, and NVAPI resolves "dxgi.dll" by bare name, which searches the
+// executable directory first. A DXGI proxy kept next to the test apps for the Direct3D runs (ReShade's
+// dxgi.dll) was therefore mapped into this Vulkan-only process, installed its D3D11/D3D12 hooks and crashed
+// inside the NVIDIA D3D user-mode driver (nvwgf2umx.dll). Mapping the system copy first makes every later
+// bare-name lookup reuse it, so the proxy can never reach the process.
+void PinSystemDxgi() {
+    const std::wstring applicationDxgi = ExecutableDirectory() + L"\\dxgi.dll";
+    const bool applicationProxyPresent = GetFileAttributesW(applicationDxgi.c_str()) != INVALID_FILE_ATTRIBUTES;
+    constexpr UINT kPathCapacity = static_cast<UINT>(MAX_PATH);
+    wchar_t systemDirectory[kPathCapacity] = {};
+    const UINT systemDirectoryLength = GetSystemDirectoryW(systemDirectory, kPathCapacity);
+    HMODULE module = nullptr;
+    DWORD error = 0;
+    if (systemDirectoryLength > 0 && systemDirectoryLength < kPathCapacity) {
+        const std::wstring systemDxgi = std::wstring(systemDirectory) + L"\\dxgi.dll";
+        module = LoadLibraryExW(systemDxgi.c_str(), nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        if (!module) {
+            error = GetLastError();
+        }
+    } else {
+        error = systemDirectoryLength == 0 ? GetLastError() : ERROR_BUFFER_OVERFLOW;
+    }
+    wchar_t resolvedPath[kPathCapacity] = {};
+    if (module) {
+        GetModuleFileNameW(module, resolvedPath, kPathCapacity);
+    }
+    testapp::Log("[FG-DIAG] DXGI pin before slInit pinned=%d appProxy=%d module=%p path='%S' error=%lu\n",
+                 module ? 1 : 0, applicationProxyPresent ? 1 : 0, module, resolvedPath, error);
+}
 }
 }
 
@@ -160,6 +190,7 @@ sl::Resource MakeSlResource(const ImageResource& image) {
 
 namespace testapp::vkfg {
 bool InitializeStreamlineBeforeVulkan() {
+    PinSystemDxgi();
     const std::wstring modulePath = ExecutableDirectory() + L"\\sl.interposer.dll";
     g_App.sl.module = LoadLibraryW(modulePath.c_str());
     if (!g_App.sl.module) {

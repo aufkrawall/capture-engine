@@ -4,6 +4,10 @@
 
 Changes since [v0.1.7167](https://github.com/aufkrawall/capture-engine/releases/tag/v0.1.7167).
 
+### Fixed
+
+- **Vulkan frame-generation switch test app (`vulkan_fg_switch_test.exe`) crashed seconds after startup when a DXGI proxy sat next to the executables:** Streamline's NVAPI resolves `dxgi.dll` by bare name while `slInit` runs, and that lookup searches the application folder first, so a third-party proxy kept beside the Direct3D test apps (for example a ReShade `dxgi.dll`) was loaded into a process that only uses Vulkan, installed its Direct3D 11/12 hooks there and crashed inside the NVIDIA display driver (`nvwgf2umx.dll`, `0xC0000005`). The app now maps the system `dxgi.dll` by full path before Streamline initializes, so every later bare-name lookup reuses the system copy; the startup log reports `[FG-DIAG] DXGI pin before slInit pinned=1 appProxy=1 path=...` ahead of `slInit`, and `appProxy` shows whether a proxy was present at all. Streamline, FidelityFX and NGX plugins are still loaded from the application folder by name, so this is deliberately not a general DLL-search-directory change.
+
 ## v0.1.7167
 
 Changes since [v0.1.7166](https://github.com/aufkrawall/capture-engine/releases/tag/v0.1.7166).
