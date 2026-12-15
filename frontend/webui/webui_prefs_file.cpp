@@ -59,6 +59,27 @@ public:
         : directory_(std::move(directory)), log_(std::move(log)) {}
 
     bool Load(UiPreferences& out) override {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return LoadLocked(out);
+    }
+
+    bool Save(const UiPreferences& prefs) override {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return SaveLocked(prefs);
+    }
+
+    bool Update(const std::function<bool(UiPreferences&)>& mutator) override {
+        std::lock_guard<std::mutex> lock(mutex_);
+        UiPreferences prefs;
+        if (!LoadLocked(prefs))
+            prefs = UiPreferences{};
+        if (!mutator(prefs))
+            return true;
+        return SaveLocked(prefs);
+    }
+
+private:
+    bool LoadLocked(UiPreferences& out) {
         const std::wstring path = Widen(Path());
         const HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
                                         OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -80,7 +101,7 @@ public:
         }
         CloseHandle(file);
         bool valid = true;
-        if (!ParseUiPreferences(document, out, valid) || !valid) {
+        if (!ParseUiPreferencesFromDisk(document, out, valid) || !valid) {
             // A hand-edited or truncated file: the page shows the defaults, and the next change rewrites it.
             Failed(read_, "not a valid preferences document", 0);
             out = UiPreferences{};
@@ -90,8 +111,8 @@ public:
         return true;
     }
 
-    bool Save(const UiPreferences& prefs) override {
-        const std::string document = SerializeUiPreferences(prefs);
+    bool SaveLocked(const UiPreferences& prefs) {
+        const std::string document = SerializeUiPreferencesForDisk(prefs);
         const std::wstring path = Widen(Path());
         const std::wstring temporary = path + L".tmp";
         CreateDirectoryW(Widen(directory_).c_str(), nullptr);
@@ -122,7 +143,6 @@ public:
         return true;
     }
 
-private:
     // One direction (read or write): its name in the log and the shared gate, and whether its last attempt failed.
     struct Direction {
         const char* name;
@@ -155,6 +175,7 @@ private:
                         ::ce::frontend::SuppressedNote(verdict.suppressed));
     }
 
+    std::mutex mutex_;
     std::string directory_;
     PreferencesLog log_;
     ::ce::frontend::ChangeGate gate_;

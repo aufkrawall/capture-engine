@@ -419,8 +419,8 @@ std::string BuildDocumentText(const SnapshotView& view, const SettingsChange& ch
 
 }  // namespace
 
-WebUiSettingsRoutes::WebUiSettingsRoutes(RuntimeFacade& runtime, LogSink log)
-    : runtime_(runtime), log_(std::move(log)) {}
+WebUiSettingsRoutes::WebUiSettingsRoutes(RuntimeFacade& runtime, LogSink log, PreferencesStore* preferences)
+    : runtime_(runtime), log_(std::move(log)), preferences_(preferences) {}
 
 void WebUiSettingsRoutes::Log(int32_t level, const std::string& line) const {
     if (log_)
@@ -697,6 +697,11 @@ void WebUiSettingsRoutes::HandlePickFolder(const HttpRequest& request, HttpRespo
                 pick_flag = agent::kPickDll;
         }
     }
+    if (start.empty() && preferences_) {
+        UiPreferences prefs;
+        if (preferences_->Load(prefs))
+            start = (pick_flag == agent::kPickDll) ? prefs.last_dll_dir : prefs.last_folder_dir;
+    }
     if (start.empty() && pick_flag == 0) {
         SettingsPaths paths;
         if (runtime_.ResolveSettingsPaths(paths)) {
@@ -724,6 +729,23 @@ void WebUiSettingsRoutes::HandlePickFolder(const HttpRequest& request, HttpRespo
     switch (reply.status) {
         case agent::AgentStatus::Ok: {
             const std::string folder = reply.strings.empty() ? std::string() : reply.strings.front();
+            if (!folder.empty() && preferences_) {
+                std::string remembered = folder;
+                if (pick_flag == agent::kPickDll) {
+                    const size_t sep = folder.find_last_of("\\/");
+                    remembered = sep == std::string::npos ? std::string() : folder.substr(0, sep == 2 ? 3 : sep);
+                }
+                if (!remembered.empty()) {
+                    (void)preferences_->Update([&](UiPreferences& prefs) {
+                        std::string& slot =
+                            (pick_flag == agent::kPickDll) ? prefs.last_dll_dir : prefs.last_folder_dir;
+                        if (slot == remembered)
+                            return false;
+                        slot = remembered;
+                        return true;
+                    });
+                }
+            }
             JsonWriter writer(folder.size() + 64);
             writer.BeginObject();
             writer.Key("cancelled");

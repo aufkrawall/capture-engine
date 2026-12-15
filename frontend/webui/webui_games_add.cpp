@@ -343,8 +343,13 @@ bool WriteApplyAnswer(HttpResponse& out, const SettingsApplyResult& result, cons
 void WebUiGamesRoutes::HandleChoose(HttpResponse& out) {
     agent::AgentFrame pick = agent::MakeAgentRequest(agent::AgentOp::PickFolder, 0);
     pick.fields.push_back(agent::kPickProgram);
-    // No start folder: the dialog opens where the last game was chosen, which no setting knows.
-    pick.strings.emplace_back();
+    std::string start;
+    if (preferences_) {
+        UiPreferences prefs;
+        if (preferences_->Load(prefs))
+            start = prefs.last_program_dir;
+    }
+    pick.strings.push_back(std::move(start));
     const agent::AgentFrame pick_reply = CallAgent(pick);
     std::string sentence;
     const AgentAnswer pick_answer = AnswerOf(pick_reply, sentence);
@@ -364,6 +369,15 @@ void WebUiGamesRoutes::HandleChoose(HttpResponse& out) {
         WriteAnswer(out, writer);
         LogLine(0, "[WebUI.Games] choose: cancelled");
         return;
+    }
+    const std::string chosen_folder = FolderOf(executable);
+    if (!chosen_folder.empty() && preferences_) {
+        (void)preferences_->Update([&](UiPreferences& prefs) {
+            if (prefs.last_program_dir == chosen_folder)
+                return false;
+            prefs.last_program_dir = chosen_folder;
+            return true;
+        });
     }
     // What a person finds in a game's folder is often a small program that only starts the game, and a profile is
     // matched by process name. The ranking the scan uses names the program it would have chosen there, as a suggestion:

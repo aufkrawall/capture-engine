@@ -156,4 +156,38 @@ TEST_F(WebUiPreferencesFile, AFailingSaveIsLoggedOnceWithItsStepAndError) {
     EXPECT_EQ(log_.size(), 1u);
 }
 
+TEST_F(WebUiPreferencesFile, PickerFoldersPersistOnDiskWithoutExposingThemToTheBrowser) {
+    using ce::frontend::webui::MergeUiPreferences;
+    using ce::frontend::webui::SerializeUiPreferences;
+    auto store = MakeFilePreferencesStore(Directory(), Sink());
+    ASSERT_TRUE(store->Update([](UiPreferences& prefs) {
+        prefs.theme = "dark";
+        prefs.last_folder_dir = "D:\\Captures";
+        prefs.last_program_dir = "C:\\Games\\Cyberpunk";
+        prefs.last_dll_dir = "E:\\Tools\\DLSS";
+        return true;
+    }));
+
+    UiPreferences read_back;
+    ASSERT_TRUE(store->Load(read_back));
+    EXPECT_EQ(read_back.theme, "dark");
+    EXPECT_EQ(read_back.last_folder_dir, "D:\\Captures");
+    EXPECT_EQ(read_back.last_program_dir, "C:\\Games\\Cyberpunk");
+    EXPECT_EQ(read_back.last_dll_dir, "E:\\Tools\\DLSS");
+
+    // Browser-facing serialization never exposes local paths.
+    const std::string browser_json = SerializeUiPreferences(read_back);
+    EXPECT_EQ(browser_json.find("lastDllDir"), std::string::npos);
+    EXPECT_EQ(browser_json.find("lastProgramDir"), std::string::npos);
+    EXPECT_EQ(browser_json.find("lastFolderDir"), std::string::npos);
+    EXPECT_EQ(browser_json.find("E:\\\\Tools"), std::string::npos);
+
+    // Browser PUT merges only view preferences and cannot overwrite or clear remembered picker folders.
+    bool valid = false;
+    ASSERT_TRUE(MergeUiPreferences(R"({"theme":"light","lastDllDir":"C:\\Evil"})", read_back, valid));
+    EXPECT_TRUE(valid);
+    EXPECT_EQ(read_back.theme, "light");
+    EXPECT_EQ(read_back.last_dll_dir, "E:\\Tools\\DLSS");
+}
+
 }  // namespace

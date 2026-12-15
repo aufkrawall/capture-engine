@@ -103,7 +103,8 @@ std::string ImportDocument() {
 
 struct Fixture {
     FakeRuntime runtime;
-    WebUiSettingsRoutes routes{runtime};
+    MemoryPreferencesStore preferences;
+    WebUiSettingsRoutes routes{runtime, {}, &preferences};
 
     HttpResponse Exchange(const HttpRequest& request) {
         HttpResponse response;
@@ -589,31 +590,39 @@ TEST(WebUiSettingsRoutes, PickFolderAsksTheAgentAndHandlesSelectionCancelAndAbse
     fixture.runtime.paths_known = true;
     fixture.runtime.settings_paths.output_dir = "D:\\Captures";
 
-    // Selected folder
+    // First empty folder pick before any folder was remembered falls back to resolved output_dir.
+    agent.reply_string.clear();
+    const HttpResponse initial_cancel = fixture.Exchange(Request("POST", Route("pick_folder"), "{}"));
+    EXPECT_EQ(initial_cancel.status, 200);
+    EXPECT_EQ(agent.last_start, "D:\\Captures");
+    EXPECT_EQ(agent.last_flags, 0);
+    bool cancelled = false;
+    const JsonValue initial_cancel_doc = ParseBody(initial_cancel);
+    ASSERT_TRUE(initial_cancel_doc.GetBool("cancelled", cancelled));
+    EXPECT_TRUE(cancelled);
+    EXPECT_EQ(TextOf(initial_cancel_doc, "path"), "");
+
+    // Selected folder is remembered for subsequent empty folder picks.
     agent.reply_string = "E:\\Videos";
     const HttpResponse picked = fixture.Exchange(Request("POST", Route("pick_folder"), "{\"start\":\"D:\\\\Custom\"}"));
     EXPECT_EQ(picked.status, 200);
     EXPECT_EQ(agent.last_start, "D:\\Custom");
     EXPECT_EQ(agent.last_flags, 0);
     const JsonValue picked_doc = ParseBody(picked);
-    bool cancelled = true;
+    cancelled = true;
     ASSERT_TRUE(picked_doc.GetBool("cancelled", cancelled));
     EXPECT_FALSE(cancelled);
     EXPECT_EQ(TextOf(picked_doc, "path"), "E:\\Videos");
 
-    // Cancelled (empty reply string) falls back to resolved output_dir when start is empty
+    // Subsequent empty folder pick uses the remembered folder rather than falling back to output_dir.
     agent.reply_string.clear();
-    const HttpResponse cancel_resp = fixture.Exchange(Request("POST", Route("pick_folder"), "{}"));
-    EXPECT_EQ(cancel_resp.status, 200);
-    EXPECT_EQ(agent.last_start, "D:\\Captures");
+    const HttpResponse remembered_folder = fixture.Exchange(Request("POST", Route("pick_folder"), "{}"));
+    EXPECT_EQ(remembered_folder.status, 200);
+    EXPECT_EQ(agent.last_start, "E:\\Videos");
     EXPECT_EQ(agent.last_flags, 0);
-    const JsonValue cancel_doc = ParseBody(cancel_resp);
-    ASSERT_TRUE(cancel_doc.GetBool("cancelled", cancelled));
-    EXPECT_TRUE(cancelled);
-    EXPECT_EQ(TextOf(cancel_doc, "path"), "");
 
     // DLL picker forwards kPickDll and does not fall back to the recordings folder when start is empty.
-    agent.reply_string = "C:\\Tools\\ReShade64.dll";
+    agent.reply_string = "C:\\Tools\\DLSS\\nvngx_dlss.dll";
     const HttpResponse dll_resp = fixture.Exchange(Request("POST", Route("pick_folder"), "{\"kind\":\"dll\"}"));
     EXPECT_EQ(dll_resp.status, 200);
     EXPECT_EQ(agent.last_flags, ce::frontend::agent::kPickDll);
@@ -621,7 +630,24 @@ TEST(WebUiSettingsRoutes, PickFolderAsksTheAgentAndHandlesSelectionCancelAndAbse
     const JsonValue dll_doc = ParseBody(dll_resp);
     ASSERT_TRUE(dll_doc.GetBool("cancelled", cancelled));
     EXPECT_FALSE(cancelled);
-    EXPECT_EQ(TextOf(dll_doc, "path"), "C:\\Tools\\ReShade64.dll");
+    EXPECT_EQ(TextOf(dll_doc, "path"), "C:\\Tools\\DLSS\\nvngx_dlss.dll");
+
+    // Next empty DLL pick starts in the parent folder of the last opened DLL file.
+    agent.reply_string.clear();
+    const HttpResponse dll_remembered = fixture.Exchange(Request("POST", Route("pick_folder"), "{\"kind\":\"dll\"}"));
+    EXPECT_EQ(dll_remembered.status, 200);
+    EXPECT_EQ(agent.last_flags, ce::frontend::agent::kPickDll);
+    EXPECT_EQ(agent.last_start, "C:\\Tools\\DLSS");
+
+    // Explicit start path still takes precedence over the remembered folder, and cancel preserves memory.
+    const HttpResponse dll_explicit = fixture.Exchange(
+        Request("POST", Route("pick_folder"), "{\"kind\":\"dll\",\"start\":\"D:\\\\Mods\\\\opti.dll\"}"));
+    EXPECT_EQ(dll_explicit.status, 200);
+    EXPECT_EQ(agent.last_start, "D:\\Mods\\opti.dll");
+    const HttpResponse dll_still_remembered =
+        fixture.Exchange(Request("POST", Route("pick_folder"), "{\"kind\":\"dll\"}"));
+    EXPECT_EQ(dll_still_remembered.status, 200);
+    EXPECT_EQ(agent.last_start, "C:\\Tools\\DLSS");
 
     // Unknown picker kind is refused before calling the agent.
     const HttpResponse bad_kind = fixture.Exchange(Request("POST", Route("pick_folder"), "{\"kind\":\"exe\"}"));

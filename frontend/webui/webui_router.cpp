@@ -58,8 +58,8 @@ void WebUiRouter::WriteError(HttpResponse& out, int status, std::string_view cod
 
 WebUiRouter::WebUiRouter(RuntimeFacade& runtime, const AssetBundle& assets, PreferencesStore& preferences,
                          const WebUiGamesRoutes::LogSink& log, std::wstring segment_cache_root)
-    : runtime_(runtime), assets_(assets), preferences_(preferences), settings_(runtime, log), overlay_(runtime),
-      camera_(runtime), hotkey_(runtime), games_(runtime, log),
+    : runtime_(runtime), assets_(assets), preferences_(preferences), settings_(runtime, log, &preferences_),
+      overlay_(runtime), camera_(runtime), hotkey_(runtime), games_(runtime, log, &preferences_),
       media_(runtime, std::move(segment_cache_root), log),
       benchmarks_(runtime), diagnostics_(runtime), thumbnail_(runtime, std::wstring(), log), library_(runtime, log) {}
 
@@ -408,22 +408,26 @@ RouteOutcome WebUiRouter::HandlePreferences(const HttpRequest& request, HttpResp
     }
     // Merge, do not replace: the page sends only the keys it changed, and a second tab must not wipe the first
     // tab's sidebar or page just because it toggled the theme.
-    UiPreferences prefs;
-    if (!preferences_.Load(prefs))
-        prefs = UiPreferences{};
+    UiPreferences updated;
     bool valid = true;
-    if (!MergeUiPreferences(request.body, prefs, valid) || !valid) {
+    const bool saved = preferences_.Update([&](UiPreferences& prefs) {
+        if (!MergeUiPreferences(request.body, prefs, valid) || !valid)
+            return false;
+        updated = prefs;
+        return true;
+    });
+    if (!valid) {
         // An unknown value is refused, not silently replaced by the default: the page keeps what the user picked.
         WriteError(out, 400, "invalid_prefs", "Those settings could not be read.");
         return RouteOutcome::Handled;
     }
-    if (!preferences_.Save(prefs)) {
+    if (!saved) {
         WriteError(out, 500, "prefs_write_failed", "The change could not be saved.");
         return RouteOutcome::Handled;
     }
     out.status = 200;
     out.SetHeader("Content-Type", "application/json; charset=utf-8");
-    out.body = SerializeUiPreferences(prefs);
+    out.body = SerializeUiPreferences(updated);
     return RouteOutcome::Handled;
 }
 

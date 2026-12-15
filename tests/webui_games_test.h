@@ -200,9 +200,11 @@ inline std::string HeaderOf(const HttpResponse& response, const char* name) {
 struct Fixture {
     FakeRuntime runtime;
     FakeAgent agent;
+    MemoryPreferencesStore preferences;
     std::vector<std::string> lines;
 
-    WebUiGamesRoutes routes{runtime, [this](int32_t, const std::string& line) { lines.push_back(line); }};
+    WebUiGamesRoutes routes{runtime, [this](int32_t, const std::string& line) { lines.push_back(line); },
+                            &preferences};
 
     Fixture() {
         runtime.agent = &agent;

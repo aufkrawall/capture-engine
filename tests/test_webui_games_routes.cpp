@@ -384,7 +384,21 @@ TEST(WebUiGamesRoutes, TheChoiceAsksForAProgramAndNotForAFolder) {
     ASSERT_EQ(request.fields.size(), 1u);
     EXPECT_EQ(request.fields[0], ce::frontend::agent::kPickProgram);
     ASSERT_EQ(request.strings.size(), 1u);
-    EXPECT_EQ(request.strings[0], "") << "the dialog opens where the last program was chosen";
+    EXPECT_EQ(request.strings[0], "") << "the first dialog opens without a stored start folder";
+
+    // Picking a program remembers its parent folder for the next Browse press, and cancelling preserves it.
+    fixture.agent.Succeed(AgentOp::PickFolder, {}, {"C:\\Games\\Cyberpunk\\bin\\x64\\Cyberpunk2077.exe"});
+    fixture.agent.Refuse(AgentOp::FindGameExecutable, AgentStatus::Refused, "none");
+    Chosen(fixture);
+    EXPECT_EQ(fixture.preferences.prefs().last_program_dir, "C:\\Games\\Cyberpunk\\bin\\x64");
+
+    fixture.agent.Succeed(AgentOp::PickFolder, {}, {std::string()});
+    Chosen(fixture);
+    ASSERT_EQ(fixture.Calls(AgentOp::PickFolder), 3u);
+    const AgentFrame& third = fixture.agent.requests().back();
+    ASSERT_EQ(third.strings.size(), 1u);
+    EXPECT_EQ(third.strings[0], "C:\\Games\\Cyberpunk\\bin\\x64");
+    EXPECT_EQ(fixture.preferences.prefs().last_program_dir, "C:\\Games\\Cyberpunk\\bin\\x64");
 }
 
 TEST(WebUiGamesRoutes, TheChosenProgramStandsAndABetterOneIsOnlySuggested) {

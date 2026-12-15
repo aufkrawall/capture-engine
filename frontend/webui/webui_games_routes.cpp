@@ -340,7 +340,8 @@ void WriteListing(HttpResponse& out, const ScanView& scan, const ProfileView& pr
 
 }  // namespace
 
-WebUiGamesRoutes::WebUiGamesRoutes(RuntimeFacade& runtime, LogSink log) : runtime_(runtime), log_(std::move(log)) {}
+WebUiGamesRoutes::WebUiGamesRoutes(RuntimeFacade& runtime, LogSink log, PreferencesStore* preferences)
+    : runtime_(runtime), log_(std::move(log)), preferences_(preferences) {}
 
 void WebUiGamesRoutes::LogLine(int32_t level, const std::string& line) {
     if (log_)

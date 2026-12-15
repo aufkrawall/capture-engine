@@ -43,6 +43,7 @@
 #include "frontend/app/log_change_gate.h"
 #include "frontend/webui/webui_http.h"
 #include "frontend/webui/webui_json.h"
+#include "frontend/webui/webui_prefs.h"
 #include "frontend/webui/webui_runtime_facade.h"
 
 namespace ce::frontend::webui {
@@ -57,7 +58,7 @@ public:
     // what a unit test that does not read the lines passes.
     using LogSink = std::function<void(int32_t, const std::string&)>;
 
-    explicit WebUiGamesRoutes(RuntimeFacade& runtime, LogSink log = {});
+    explicit WebUiGamesRoutes(RuntimeFacade& runtime, LogSink log = {}, PreferencesStore* preferences = nullptr);
 
     // True when `path` is one of the Games paths (with or without the leading '/'); the answer is then in `out`,
     // whatever its status. False leaves `out` untouched for the router's own 404.
@@ -91,6 +92,7 @@ private:
 
     RuntimeFacade& runtime_;
     LogSink log_;
+    PreferencesStore* preferences_ = nullptr;
     std::mutex log_mutex_;
     ::ce::frontend::ChangeGate refusal_gate_{60000};
 };

@@ -139,6 +139,12 @@ bool ShowPickDialog(PickTarget target, const std::wstring& start, std::wstring& 
         why = "The file dialog could not be created (" + HexResult(result) + ").";
         return false;
     }
+    // SetClientGuid must be called immediately after creation, before options or folders are configured,
+    // so Windows binds and persists per-dialog state (last-visited folder, window size/position).
+    const GUID& guid = target == PickTarget::Program ? kProgramDialogId
+                       : target == PickTarget::Dll   ? kDllDialogId
+                                                     : kFolderDialogId;
+    (void)dialog->SetClientGuid(guid);
     FILEOPENDIALOGOPTIONS flags = 0;
     if (FAILED(dialog->GetOptions(&flags))) {
         why = "The file dialog refused its own options.";
@@ -151,10 +157,6 @@ bool ShowPickDialog(PickTarget target, const std::wstring& start, std::wstring& 
         why = "The file dialog refused its settings (" + HexResult(result) + ").";
         return false;
     }
-    const GUID& guid = target == PickTarget::Program ? kProgramDialogId
-                       : target == PickTarget::Dll   ? kDllDialogId
-                                                     : kFolderDialogId;
-    dialog->SetClientGuid(guid);
     if (target == PickTarget::Program) {
         const COMDLG_FILTERSPEC programs[] = {{L"Programs", L"*.exe"}};
         dialog->SetFileTypes(1, programs);

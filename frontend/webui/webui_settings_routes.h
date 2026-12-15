@@ -25,6 +25,7 @@
 #include <string_view>
 
 #include "frontend/webui/webui_http.h"
+#include "frontend/webui/webui_prefs.h"
 #include "frontend/webui/webui_runtime_facade.h"
 
 namespace ce::frontend::webui {
@@ -33,7 +34,7 @@ class WebUiSettingsRoutes {
 public:
     using LogSink = std::function<void(int32_t level, const std::string& line)>;
 
-    explicit WebUiSettingsRoutes(RuntimeFacade& runtime, LogSink log = {});
+    explicit WebUiSettingsRoutes(RuntimeFacade& runtime, LogSink log = {}, PreferencesStore* preferences = nullptr);
 
     // True when `path` is one of the six settings paths (with or without the leading '/'); the answer is then in
     // `out`, whatever its status. False leaves `out` untouched for the router's own 404.
@@ -51,6 +52,7 @@ private:
 
     RuntimeFacade& runtime_;
     LogSink log_;
+    PreferencesStore* preferences_ = nullptr;
 };
 
 }  // namespace ce::frontend::webui
