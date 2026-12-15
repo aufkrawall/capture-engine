@@ -678,7 +678,7 @@ TEST(SettingsLayoutDocument, RefusesADocumentItCannotRender) {
     // A widget the editor has no control for.
     const std::string unknown_widget = R"({"pages":[{"id":"recording","label":"Recording","icon":"recording",
         "tabs":[{"id":"capture","label":"Capture","cards":[{"id":"video","title":"Video",
-        "rows":[{"key":"Video.fps","tier":"basic","widget":"slider","label":"Frame rate","help":"Rate."}]}]}]}]})";
+        "rows":[{"key":"Video.fps","tier":"basic","widget":"dial","label":"Frame rate","help":"Rate."}]}]}]}]})";
     EXPECT_FALSE(layout.Parse(unknown_widget, error));
     EXPECT_NE(std::string::npos, error.find("widget")) << error;
     // A select whose values would show as stored spellings.

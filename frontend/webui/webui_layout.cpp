@@ -27,10 +27,10 @@ constexpr size_t kMinHiddenReasonBytes = 16;
 
 // The widget names the layout document carries, indexed by LayoutWidget: one list for the enumeration, the
 // parser and the page (assets/js/rows.js implements the same ones).
-constexpr const char* kWidgetNames[] = {"segmented", "toggle", "select", "number", "text",  "path",
-                                        "hotkey",    "list",   "matrix", "ladder", "tracks"};
+constexpr const char* kWidgetNames[] = {"segmented", "toggle", "select", "number", "slider", "text",
+                                        "path",      "hotkey", "list",   "matrix", "ladder", "tracks"};
 constexpr size_t kWidgetCount = sizeof(kWidgetNames) / sizeof(kWidgetNames[0]);
-static_assert(kWidgetCount == 11, "the editor implements eleven widgets");
+static_assert(kWidgetCount == 12, "the editor implements twelve widgets");
 
 // The card sources the page builds, in the order the error message lists them. The first group names no key: the
 // shell's own three cards, the two preview panes - the Overlay page's canvas and the Face camera tab's frame - which
@@ -241,35 +241,37 @@ bool ParseRow(const JsonValue& value, std::string_view path, LayoutRow& row, std
     if (!RequiredString(value, "help", path, kMaxHelpBytes, row.help, error))
         return false;
 
+    const bool is_numeric = row.widget == LayoutWidget::kNumber || row.widget == LayoutWidget::kSlider;
+
     bool has_unit = false;
     if (!OptionalString(value, "unit", path, kMaxUnitBytes, row.unit, has_unit, error))
         return false;
     if (has_unit && row.unit.empty())
         return Fail(error, Where(path, "unit"), "must not be empty");
-    if (has_unit && row.widget != LayoutWidget::kNumber)
-        return Fail(error, Where(path, "unit"), "only a number row shows a unit");
+    if (has_unit && !is_numeric)
+        return Fail(error, Where(path, "unit"), "only a number or slider row shows a unit");
 
     bool has_min = false;
     if (!OptionalString(value, "min", path, kMaxStepBytes, row.min, has_min, error))
         return false;
-    if (has_min && row.widget != LayoutWidget::kNumber)
-        return Fail(error, Where(path, "min"), "only a number row can set a minimum");
+    if (has_min && !is_numeric)
+        return Fail(error, Where(path, "min"), "only a number or slider row can set a minimum");
     if (has_min && !IsDecimalBound(row.min))
         return Fail(error, Where(path, "min"), "expected a decimal number");
 
     bool has_max = false;
     if (!OptionalString(value, "max", path, kMaxStepBytes, row.max, has_max, error))
         return false;
-    if (has_max && row.widget != LayoutWidget::kNumber)
-        return Fail(error, Where(path, "max"), "only a number row can set a maximum");
+    if (has_max && !is_numeric)
+        return Fail(error, Where(path, "max"), "only a number or slider row can set a maximum");
     if (has_max && !IsDecimalBound(row.max))
         return Fail(error, Where(path, "max"), "expected a decimal number");
 
     bool has_step = false;
     if (!OptionalString(value, "step", path, kMaxStepBytes, row.step, has_step, error))
         return false;
-    if (has_step && row.widget != LayoutWidget::kNumber)
-        return Fail(error, Where(path, "step"), "only a number row can set a step");
+    if (has_step && !is_numeric)
+        return Fail(error, Where(path, "step"), "only a number or slider row can set a step");
     if (has_step && !IsPositiveDecimalStep(row.step))
         return Fail(error, Where(path, "step"), "expected a positive decimal step such as '0.1'");
 

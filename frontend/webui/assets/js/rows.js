@@ -20,8 +20,8 @@
 
     const dom = ce.dom;
 
-    const WIDGETS = ['segmented', 'toggle', 'select', 'number', 'text', 'path', 'hotkey', 'list', 'matrix', 'ladder',
-        'tracks'];
+    const WIDGETS = ['segmented', 'toggle', 'select', 'number', 'slider', 'text', 'path', 'hotkey', 'list', 'matrix',
+        'ladder', 'tracks'];
 
     const TRUE_WORDS = ['true', '1', 'yes', 'on'];
     const SENTINEL_WORDS = ['default', 'auto', 'off'];
@@ -407,6 +407,65 @@
         };
     }
 
+    // A range slider paired with the numeric stepper box for bounded percentage/size settings: dragging moves smoothly
+    // in the row's step increments while typing or stepping allows exact entry. A datalist tick marks the default value
+    // (such as 100%) when it sits strictly inside the range.
+    function buildSlider(row, options) {
+        const limits = bounds(row, options.entry);
+        const min = limits.min !== null ? limits.min : 0;
+        const max = limits.max !== null ? limits.max : 100;
+        const rangeAttrs = {
+            type: 'range',
+            min: String(min),
+            max: String(max),
+            step: limits.step,
+            'aria-label': row.label
+        };
+        let listNode = null;
+        const defaultNum = options.entry ? Number(options.entry.default) : NaN;
+        if (Number.isFinite(defaultNum) && defaultNum > min && defaultNum < max) {
+            const listId = uniqueId('slider-ticks');
+            rangeAttrs.list = listId;
+            listNode = dom.el('datalist', { attrs: { id: listId } }, [
+                dom.el('option', { attrs: { value: String(defaultNum) } })
+            ]);
+        }
+        const range = dom.el('input', { class: 'slider__range', attrs: rangeAttrs });
+        let currentDisabled = false;
+        const number = buildNumber(row, {
+            entry: options.entry,
+            onChange: function (text) {
+                const parsed = Number(normalizeDecimal(String(text == null ? '' : text).trim()));
+                if (Number.isFinite(parsed)) {
+                    range.value = String(Math.min(max, Math.max(min, parsed)));
+                }
+                options.onChange(text);
+            }
+        });
+        range.addEventListener('input', function () {
+            const text = normalizeDecimal(range.value);
+            number.set(text, { disabled: currentDisabled });
+            options.onChange(text);
+        });
+        const children = listNode ? [range, listNode, number.node] : [range, number.node];
+        return {
+            node: dom.el('div', { class: 'slider' }, children),
+            id: number.id,
+            set: function (text, state) {
+                currentDisabled = state.disabled === true;
+                number.set(text, state);
+                const parsed = Number(normalizeDecimal(String(text == null ? '' : text).trim()));
+                if (Number.isFinite(parsed)) {
+                    range.value = String(Math.min(max, Math.max(min, parsed)));
+                }
+                range.disabled = currentDisabled;
+            },
+            focus: function () {
+                range.focus();
+            }
+        };
+    }
+
     function isColorRow(row) {
         const key = row && typeof row.key === 'string' ? row.key.toLowerCase() : '';
         return /_color($|_)/.test(key);
@@ -532,71 +591,9 @@
         };
     }
 
-    // A folder or DLL path the runtime reads itself. Rows that accept either a DLL file or a folder offer both
-    // pickers because Windows' file dialog cannot select both in one modal; folder-only rows show a single Browse.
+    // The path, list and matrix widgets live in js/rows_collections.js; the row hands them over unchanged.
     function buildPath(row, options) {
-        const id = uniqueId('setting');
-        const key = row && typeof row.key === 'string' ? row.key : '';
-        const isDll = key.slice(-9) === '_dll_path';
-        const acceptsBoth = isDll && key !== 'DLSS.streamline_dll_path';
-        const placeholder = isDll
-            ? (key.indexOf('ThirdParty.') === 0 ? 'None (not loaded)' : 'None (game default)')
-            : (key === 'Logging.crash_dump_dir' ? 'Default subfolder' : 'Default folder');
-        const input = dom.el('input', {
-            class: 'input path__input',
-            attrs: { type: 'text', id: id, spellcheck: 'false', placeholder: placeholder }
-        });
-        let picking = false;
-        let rowDisabled = false;
-        const buttons = [];
-        function pick(kind) {
-            if (picking || !ce.store || typeof ce.store.pickFolder !== 'function') return;
-            picking = true;
-            buttons.forEach(function (btn) { btn.disabled = true; });
-            ce.store.pickFolder(input.value.trim(), kind).then(function (result) {
-                picking = false;
-                buttons.forEach(function (btn) { btn.disabled = rowDisabled; });
-                if (!result || !result.ok) {
-                    if (ce.shell && typeof ce.shell.toast === 'function') {
-                        ce.shell.toast((result && result.message) || 'Could not open the file picker.', 'error');
-                    }
-                    return;
-                }
-                if (result.data && !result.data.cancelled && typeof result.data.path === 'string' &&
-                    result.data.path !== '') {
-                    input.value = result.data.path;
-                    options.onChange(result.data.path);
-                }
-            });
-        }
-        function addButton(label, extraClass, title, kind) {
-            const btn = dom.el('button', {
-                class: 'button button--quiet path__browse' + (extraClass ? ' ' + extraClass : ''),
-                attrs: { type: 'button', title: title, 'aria-label': title + ' for ' + row.label },
-                text: label
-            });
-            btn.addEventListener('click', function () { pick(kind); });
-            buttons.push(btn);
-        }
-        if (acceptsBoth) {
-            addButton('DLL', 'path__browse--file', 'Choose a DLL file', 'dll');
-            addButton('Folder', 'path__browse--folder', 'Choose a folder', 'folder');
-        } else {
-            addButton('Browse', '', 'Choose a folder', 'folder');
-        }
-        const node = dom.el('div', { class: 'path' }, [ce.icons.create('folder'), input].concat(buttons));
-        input.addEventListener('input', function () { options.onChange(input.value); });
-        return {
-            node: node,
-            id: id,
-            set: function (text, state) {
-                rowDisabled = state.disabled === true;
-                if (document.activeElement !== input) input.value = String(text);
-                input.disabled = rowDisabled;
-                buttons.forEach(function (btn) { btn.disabled = rowDisabled || picking; });
-            },
-            focus: function () { input.focus(); }
-        };
+        return ce.rowCollections.path(row, options);
     }
 
     // A hotkey field: the button beside it records the combination through the runtime's own capture (js/hotkey_capture.js,
@@ -607,7 +604,6 @@
         return ce.hotkeyCapture.createControl(row, { onChange: options.onChange });
     }
 
-    // The list and the matrix are js/rows_collections.js's; the row hands them over unchanged.
     function buildList(row, options) {
         return ce.rowCollections.list(row, options);
     }
@@ -639,6 +635,7 @@
         toggle: buildToggle,
         select: buildSelect,
         number: buildNumber,
+        slider: buildSlider,
         text: buildText,
         path: buildPath,
         hotkey: buildHotkey,

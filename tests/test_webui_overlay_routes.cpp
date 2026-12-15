@@ -6,6 +6,7 @@
 #include "frontend/webui/webui_overlay_routes.h"
 
 #include "frontend/webui/webui_json.h"
+#include "frontend/webui/webui_layout.h"
 #include "frontend/webui/webui_overlay_api.h"
 #include "frontend/webui/webui_prefs.h"
 #include "frontend/webui/webui_router.h"
@@ -263,4 +264,21 @@ TEST(WebUiOverlayRoutes, ThePaneSpeaksThePathTheHeaderDeclares) {
         << "the pane does not read the width header the contract names";
     EXPECT_NE(pane.find("X-CE-Height"), std::string::npos)
         << "the pane does not read the height header the contract names";
+}
+
+TEST(WebUiOverlayRoutes, OverlayScaleIsABasicSliderFrom50To300PercentIn1PercentSteps) {
+    const std::string text = ReadRepositoryFile("frontend/webui/assets/layout/settings_layout.json");
+    ASSERT_FALSE(text.empty());
+    ce::frontend::webui::SettingsLayout layout;
+    std::string error;
+    ASSERT_TRUE(layout.Parse(text, error)) << error;
+    const ce::frontend::webui::LayoutRow* row = layout.FindRow("Overlay.scale");
+    ASSERT_NE(row, nullptr);
+    EXPECT_FALSE(row->expert) << "Overlay.scale must be visible in Basic settings";
+    EXPECT_EQ(row->widget, ce::frontend::webui::LayoutWidget::kSlider);
+    EXPECT_EQ(row->min, "50");
+    EXPECT_EQ(row->max, "300");
+    EXPECT_EQ(row->step, "1");
+    EXPECT_EQ(row->unit, "%");
+    EXPECT_EQ(layout.FindRow("Overlay.font_size"), nullptr);
 }

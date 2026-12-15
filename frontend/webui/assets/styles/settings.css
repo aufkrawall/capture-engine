@@ -458,6 +458,27 @@
     gap: var(--space-2);
 }
 
+.slider {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--space-3);
+    max-width: 100%;
+}
+
+.slider__range {
+    width: 180px;
+    max-width: 100%;
+    margin: 0;
+    accent-color: var(--accent-fill);
+    cursor: pointer;
+}
+
+.slider__range:disabled {
+    cursor: default;
+    opacity: 0.5;
+}
+
 .number__control {
     display: inline-flex;
     align-items: stretch;

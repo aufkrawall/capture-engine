@@ -54,6 +54,7 @@ enum class LayoutWidget : uint8_t {
     kToggle,
     kSelect,
     kNumber,
+    kSlider,
     kText,
     kPath,
     kHotkey,
@@ -131,7 +132,7 @@ struct HiddenLayoutKey {
 class SettingsLayout {
 public:
     // Parses one document and validates it completely. On failure `error` names the first problem with its JSON
-    // path (pages[0].tabs[1].cards[2].rows[3].widget: unknown widget 'slider'), and the layout stays empty.
+    // path (pages[0].tabs[1].cards[2].rows[3].widget: unknown widget 'dial'), and the layout stays empty.
     bool Parse(std::string_view json, std::string& error);
 
     bool parsed() const { return parsed_; }

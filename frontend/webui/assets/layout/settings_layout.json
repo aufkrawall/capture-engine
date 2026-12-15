@@ -1488,11 +1488,13 @@
                 {
                   "key": "Overlay.scale",
                   "tier": "basic",
-                  "widget": "number",
+                  "widget": "slider",
                   "label": "Overlay size",
                   "help": "Scales the overlay from 50% to 300% in 1% steps on top of Windows display scaling.",
-                  "unit": "%",
-                  "step": "1"
+                  "min": "50",
+                  "max": "300",
+                  "step": "1",
+                  "unit": "%"
                 },
                 {
                   "key": "Overlay.font",
