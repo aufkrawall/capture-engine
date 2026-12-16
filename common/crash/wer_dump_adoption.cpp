@@ -137,8 +137,16 @@ bool SessionDirectoryHasDumpForProcess(const std::string& sessionDumpDirectory, 
     if (sessionDumpDirectory.empty()) {
         return false;
     }
-    char pidToken[32] = {};
-    snprintf(pidToken, sizeof(pidToken), "pid%lu", processId);
+    const std::string pidToken = "pid" + std::to_string(processId);
+    const auto namesProcess = [&pidToken](const std::string& fileName) {
+        for (size_t at = fileName.find(pidToken); at != std::string::npos; at = fileName.find(pidToken, at + 1)) {
+            const size_t end = at + pidToken.size();
+            if (end == fileName.size() || fileName[end] < '0' || fileName[end] > '9') {
+                return true;  // not the start of a longer process id
+            }
+        }
+        return false;
+    };
 
     std::error_code ec;
     std::filesystem::directory_iterator it(sessionDumpDirectory, ec);
@@ -154,7 +162,7 @@ bool SessionDirectoryHasDumpForProcess(const std::string& sessionDumpDirectory, 
         if (!ce::crash_dump_policy::EndsWithAsciiInsensitive(fileName.c_str(), ".dmp")) {
             continue;
         }
-        if (ce::crash_dump_policy::ContainsAsciiInsensitive(fileName.c_str(), pidToken)) {
+        if (namesProcess(fileName)) {
             return true;
         }
     }

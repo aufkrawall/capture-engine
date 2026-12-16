@@ -16,6 +16,7 @@
 #include "common/crash/crash_first_chance.h"
 #include "common/crash/crash_handler_internal.h"
 #include "common/crash/pre_termination_dump_attempt.h"
+#include "common/crash/wer_dump_adoption.h"
 #include "hook/fg/fg_transition_trace.h"
 
 std::optional<int> RunFatalExitChildProbe(int argc, char** argv) {
@@ -418,6 +419,23 @@ TEST(FatalExitDumpTest, TransitionTraceSnapshotWritesValidFile) {
     EXPECT_NE(content.find("CallbackArrived: frameId=1000"), std::string::npos);
     EXPECT_EQ(content.find("CallbackArrived: frameId=999"), std::string::npos);
     stream.close();
+
+    std::error_code ec;
+    std::filesystem::remove_all(sessionDir, ec);
+}
+
+// Session dargo5: the injector logged "CE session dump present=0" next to CE's own dump and went looking for a WER
+// one, because the pre-termination dump's name did not carry the process id the check matches on.
+TEST(FatalExitDumpTest, PreTerminationDumpIsRecognizedAsTheProcessOwnDump) {
+    const auto sessionDir = CreateTestSessionDir("dump_owner");
+    const std::string fileName = ce::crash_dump_policy::BuildSupplementalCrashDumpFileNameFromExternalSource(
+        "fatal_exit_NtTerminateProcess_c0000005_pid2464.dmp");
+    std::ofstream(sessionDir / fileName) << "MDMP";
+
+    EXPECT_TRUE(ce::wer_dump_adoption::SessionDirectoryHasDumpForProcess(sessionDir.string(), 2464));
+    EXPECT_FALSE(ce::wer_dump_adoption::SessionDirectoryHasDumpForProcess(sessionDir.string(), 246))
+        << "a shorter id is another process";
+    EXPECT_FALSE(ce::wer_dump_adoption::SessionDirectoryHasDumpForProcess(sessionDir.string(), 464));
 
     std::error_code ec;
     std::filesystem::remove_all(sessionDir, ec);

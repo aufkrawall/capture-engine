@@ -588,8 +588,9 @@ bool CapturePreTerminationDumpIfNeeded(const char* source, DWORD exitCode, bool 
   exceptionInfo.ClientPointers = FALSE;
 
   char dumpHint[160] = {};
-  snprintf(dumpHint, sizeof(dumpHint), "fatal_exit_%s_%08lx.dmp", source ? source : "unknown",
-           static_cast<unsigned long>(exitCode));
+  // "pid<N>" is how the injector recognizes that this process already has a CE dump (wer_dump_adoption.h).
+  snprintf(dumpHint, sizeof(dumpHint), "fatal_exit_%s_%08lx_pid%lu.dmp", source ? source : "unknown",
+           static_cast<unsigned long>(exitCode), GetCurrentProcessId());
 
   ce::crash_first_chance::FaultCandidate faultCandidate{};
   const bool hasCandidate =

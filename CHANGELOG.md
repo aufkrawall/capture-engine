@@ -4,6 +4,10 @@
 
 Changes since [v0.1.7168](https://github.com/aufkrawall/capture-engine/releases/tag/v0.1.7168).
 
+### Fixed
+
+- **Log claimed that Capture Engine had written no crash dump although it had:** after a game crash, Capture Engine did not recognize its own dump file and searched for one from Windows Error Reporting as well. The dump's file name now contains the game's process ID.
+
 ## v0.1.7168
 
 Changes since [v0.1.7167](https://github.com/aufkrawall/capture-engine/releases/tag/v0.1.7167).
