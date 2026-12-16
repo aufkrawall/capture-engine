@@ -42,7 +42,20 @@ older dump, read the first-chance recorder directly: `x capture_hook_x64!*crash_
 `dq <g_Slots> L40`. Each slot is the thread id, a sequence, an EXCEPTION_RECORD at +0x10 and a CONTEXT at +0xB0 (x64).
 `.exr <slot+0x10>` and `.cxr <slot+0xB0>` give the faulting instruction and registers (GTA sessions
 20261026_165613/_175321, see `third-party-dll-loading.md`). The frames above the fault are usually not in such a
-dump, so `k` stops at the fault.
+dump, so `k` stops at the fault: CE's exit path has run over them (zeros at the faulting RSP in `dargo5`).
+
+Since 2026-12-16 the log has them. `FatalExitDump: Fault as raised:` (hook log) and the trace section `Unresolved Fault On
+The Terminating Thread` print `code addr tid t ageMs stack(ce=N complete=0|1): a <- b <- c`. The recorder copies 8 KiB of
+stack when the fault is raised (x64; no unwinding in the exception path), and the exit path unwinds that copy.
+- `t` is GetTickCount64, the clock of the trace's timeline. `ageMs` is the fault's age at termination: a crash reporter can hold
+  the process for seconds, during which every thread is silent, so log silence before a termination is not a hang.
+- `ce=N` counts CE's frames among the printed ones; `complete=0` means the chain left the saved bytes or hit 24 frames.
+- `Most Recent Streamline Tag Calls` in the same trace lists the last 64 `slSetTag`/`slSetTagForFrame` calls: buffer types with a
+  native resource (`supplied`) and without one (`empty`). Streamline 1.x tag calls are not covered.
+- `First-Chance Fault Candidates` says `Not collected` unless the crash diagnostic arm is set; older traces print "No
+  first-chance fault candidates recorded" in that case, which says nothing about faults.
+- Pre-termination dump names end in `_pid<N>_<hash>.dmp`. Without the id the injector logged `CE session dump present=0` beside
+  CE's own dump.
 
 The pre-termination dump owner and the `NtTerminateProcess` forwarder share
 a single interlocked state (`common/crash/pre_termination_dump_attempt.h`).

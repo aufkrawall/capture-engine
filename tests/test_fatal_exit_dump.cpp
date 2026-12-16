@@ -399,6 +399,17 @@ TEST(FatalExitDumpTest, TransitionTraceSnapshotWritesValidFile) {
     }
     ce::fg_session::RecordFFXCallbackArrival(reinterpret_cast<void*>(0x3000), 1000, false, false);
 
+    // One call that tags depth, hudless and a late type with resources, and motion vectors without one.
+    ce::fg_session::StreamlineTagRoles roles;
+    roles.Add(0, true);
+    roles.Add(2, true);
+    roles.Add(100, true);
+    roles.Add(1, false);
+    roles.Add(4000, true);
+    ce::fg_session::RecordStreamlineTagCall(7, reinterpret_cast<void*>(0x7000), roles);
+
+    ce::crash_first_chance::ResetForTesting();
+
     EXPECT_TRUE(ce::fg_session::WriteTransitionHistoryFile(sessionDir.string().c_str(), "test_trigger", 3));
     EXPECT_FALSE(ce::fg_session::WriteTransitionHistoryFile(sessionDir.string().c_str(), "nested_exit", 0));
 
@@ -418,6 +429,11 @@ TEST(FatalExitDumpTest, TransitionTraceSnapshotWritesValidFile) {
     EXPECT_NE(content.find("CallbackArrived: frameId=0"), std::string::npos);
     EXPECT_NE(content.find("CallbackArrived: frameId=1000"), std::string::npos);
     EXPECT_EQ(content.find("CallbackArrived: frameId=999"), std::string::npos);
+    EXPECT_NE(content.find(" viewport=7 "), std::string::npos);
+    EXPECT_NE(content.find(" untracked=1 supplied=0,2,100, empty=1,\n"), std::string::npos) << content;
+    // An unarmed process keeps no fault history; "none recorded" would claim that no fault happened.
+    EXPECT_NE(content.find("Not collected: the fault history only runs while"), std::string::npos);
+    EXPECT_NE(content.find("--- Unresolved Fault On The Terminating Thread ---\nNone recorded."), std::string::npos);
     stream.close();
 
     std::error_code ec;

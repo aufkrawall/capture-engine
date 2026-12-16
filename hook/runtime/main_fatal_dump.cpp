@@ -556,6 +556,11 @@ bool CapturePreTerminationDumpIfNeeded(const char* source, DWORD exitCode, bool 
         "dumping with the recorded faulting context",
         static_cast<unsigned long>(pendingFaultRecord.ExceptionCode), pendingFaultRecord.ExceptionAddress,
         insideExceptionDispatch ? 1 : 0);
+    // The dump is taken after the unwind, with this exit path running where the faulting frames were.
+    char faultDescription[1600];
+    if (ce::crash_first_chance::DescribeFaultForCurrentThread(faultDescription, sizeof(faultDescription))) {
+      HookLogImportant("FatalExitDump: Fault as raised: %s", faultDescription);
+    }
   } else if (followsUnresolvedFault) {
     HookLogImportant("FatalExitDump: Termination requested from inside exception dispatch (source=%s code=0x%08lX)",
                      source ? source : "unknown", static_cast<unsigned long>(exitCode));

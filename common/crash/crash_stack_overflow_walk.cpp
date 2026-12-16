@@ -4,6 +4,8 @@
 
 #include "crash_stack_overflow_walk.h"
 
+#include <intrin.h>
+
 #include <cstdarg>
 #include <cstdio>
 
@@ -66,6 +68,75 @@ uintptr_t ImageBaseOf(uintptr_t address) {
     PVOID base = nullptr;
     RtlPcToFileHeader(reinterpret_cast<PVOID>(address), &base);
     return reinterpret_cast<uintptr_t>(base);
+}
+
+// The stack bytes a walk reads. They sit at their own addresses, or in a copy whose `originalLow` is the address
+// the first byte came from: registers that point into the original are then moved into the copy.
+struct StackRange {
+    uintptr_t low = 0;
+    uintptr_t high = 0;
+    uintptr_t originalLow = 0;
+    uintptr_t trustedHigh = 0;  // bytes from here to `high` are readable but may no longer be the walked frames
+
+    void Relocate(CONTEXT* frame) const {
+        if (originalLow == low) {
+            return;
+        }
+        DWORD64* registers = &frame->Rax;  // Rax, Rcx, Rdx, Rbx, Rsp, Rbp, Rsi, Rdi, R8..R15
+        for (int i = 0; i < 16; ++i) {
+            if (registers[i] >= originalLow && registers[i] - originalLow < high - low) {
+                registers[i] = low + (registers[i] - originalLow);
+            }
+        }
+    }
+};
+
+// Unwinds from `frame`, handing each return address to `visit`, which ends the walk by returning false. True
+// when the walk reached the thread's first frame.
+template <typename Visitor>
+bool WalkFrames(CONTEXT frame, const StackRange& stack, size_t maxFrames, Visitor&& visit) {
+    UNWIND_HISTORY_TABLE history{};
+    stack.Relocate(&frame);
+    // Step 0 unwinds the faulting frame itself; every later step's RIP is a return address.
+    for (size_t step = 0; step <= maxFrames; ++step) {
+        const auto rip = static_cast<uintptr_t>(frame.Rip);
+        const auto rsp = static_cast<uintptr_t>(frame.Rsp);
+        if (rsp > stack.trustedHigh) {
+            return false;  // this RIP was popped from just below `rsp`
+        }
+        if (rip == 0 && step > 0) {
+            return true;  // the thread's first frame returns nowhere
+        }
+        if (step == maxFrames || rsp < stack.low || rsp + sizeof(DWORD64) > stack.high) {
+            return false;
+        }
+        DWORD64 imageBase = 0;
+        PRUNTIME_FUNCTION entry = RtlLookupFunctionEntry(frame.Rip, &imageBase, &history);
+        if (step > 0 && !visit(Frame{rip, entry ? static_cast<uintptr_t>(imageBase) : ImageBaseOf(rip)})) {
+            return false;
+        }
+        if (!entry) {
+            // A leaf function keeps no frame: its return address is at RSP. So is the one of a call through a
+            // null or stale pointer, whose RIP is in no image.
+            frame.Rip = *reinterpret_cast<const DWORD64*>(rsp);
+            frame.Rsp = rsp + sizeof(DWORD64);
+        } else {
+            uintptr_t frameBase = 0;
+            if (FrameRegisterBase(frame, static_cast<uintptr_t>(imageBase), entry, &frameBase) &&
+                (frameBase < rsp || frameBase >= stack.high)) {
+                return false;  // a corrupt frame register would make the unwinder read outside the stack
+            }
+            PVOID handlerData = nullptr;
+            DWORD64 establisherFrame = 0;
+            RtlVirtualUnwind(UNW_FLAG_NHANDLER, imageBase, frame.Rip, entry, &frame, &handlerData,
+                             &establisherFrame, nullptr);
+            stack.Relocate(&frame);
+        }
+        if (static_cast<uintptr_t>(frame.Rsp) <= rsp) {
+            return false;  // no progress: unwind data that does not describe this frame
+        }
+    }
+    return false;
 }
 #endif
 
@@ -161,50 +232,84 @@ bool WalkStack(const CONTEXT& context, size_t maxFrames, uintptr_t ownImageBase,
     if (ownImageBase == 0) {
         ownImageBase = ImageBaseOf(reinterpret_cast<uintptr_t>(&WalkStack));
     }
-    uintptr_t low = 0;
-    uintptr_t high = 0;
-    if (!QueryStackBounds(static_cast<uintptr_t>(context.Rsp), &low, &high)) {
+    StackRange stack;
+    if (!QueryStackBounds(static_cast<uintptr_t>(context.Rsp), &stack.low, &stack.high)) {
         return false;
     }
-    CONTEXT frame = context;
-    UNWIND_HISTORY_TABLE history{};
-    // Step 0 unwinds the faulting frame itself; every later step's RIP is a return address.
-    for (size_t step = 0; step <= maxFrames; ++step) {
-        const auto rip = static_cast<uintptr_t>(frame.Rip);
-        const auto rsp = static_cast<uintptr_t>(frame.Rsp);
-        if (rip == 0) {
-            *complete = true;  // the thread's first frame returns nowhere
-            break;
-        }
-        if (step == maxFrames || rsp < low || rsp + sizeof(DWORD64) > high) {
-            break;
-        }
-        DWORD64 imageBase = 0;
-        PRUNTIME_FUNCTION entry = RtlLookupFunctionEntry(frame.Rip, &imageBase, &history);
-        if (step > 0) {
-            const uintptr_t owner = entry ? static_cast<uintptr_t>(imageBase) : ImageBaseOf(rip);
-            summary->Add(Frame{rip, owner}, owner != 0 && owner == ownImageBase);
-        }
-        if (!entry) {
-            // A leaf function keeps no frame: its return address is at RSP.
-            frame.Rip = *reinterpret_cast<const DWORD64*>(rsp);
-            frame.Rsp = rsp + sizeof(DWORD64);
-        } else {
-            uintptr_t frameBase = 0;
-            if (FrameRegisterBase(frame, static_cast<uintptr_t>(imageBase), entry, &frameBase) &&
-                (frameBase < rsp || frameBase >= high)) {
-                break;  // a corrupt frame register would make the unwinder read outside the stack
-            }
-            PVOID handlerData = nullptr;
-            DWORD64 establisherFrame = 0;
-            RtlVirtualUnwind(UNW_FLAG_NHANDLER, imageBase, frame.Rip, entry, &frame, &handlerData,
-                             &establisherFrame, nullptr);
-        }
-        if (static_cast<uintptr_t>(frame.Rsp) <= rsp) {
-            break;  // no progress: unwind data that does not describe this frame
-        }
-    }
+    stack.originalLow = stack.low;
+    stack.trustedHigh = stack.high;
+    *complete = WalkFrames(context, stack, maxFrames, [&](const Frame& frame) {
+        summary->Add(frame, frame.imageBase != 0 && frame.imageBase == ownImageBase);
+        return true;
+    });
     summary->Finish();
+    return true;
+#endif
+}
+
+bool FormatRecordedStack(const CONTEXT& context, const void* window, size_t windowBytes, char* out, size_t outSize) {
+    if (out && outSize) {
+        out[0] = '\0';
+    }
+#ifndef _WIN64
+    (void)context;
+    (void)window;
+    (void)windowBytes;
+    return false;
+#else
+    ULONG_PTR stackLow = 0;
+    ULONG_PTR stackHigh = 0;
+    GetCurrentThreadStackLimits(&stackLow, &stackHigh);
+    const auto faultStack = static_cast<uintptr_t>(context.Rsp);
+    if (!out || !outSize || !window || windowBytes < sizeof(DWORD64) || faultStack < stackLow ||
+        faultStack >= stackHigh || windowBytes > stackHigh - faultStack) {
+        return false;
+    }
+    // Unwinding a frame that crosses the window's end reads above it, so the walk runs on a copy of the whole
+    // stack above the fault with the saved window laid over the part that has been reused since.
+    constexpr size_t kMaxStackCopyBytes = 64u << 20;
+    const size_t copyBytes = stackHigh - faultStack;
+    if (copyBytes > kMaxStackCopyBytes) {
+        return false;
+    }
+    auto* copy = static_cast<BYTE*>(VirtualAlloc(nullptr, copyBytes, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
+    if (!copy) {
+        return false;
+    }
+    // Not memcpy: the source is other functions' frames, which AddressSanitizer's interceptor rejects.
+    __movsb(copy, reinterpret_cast<const BYTE*>(faultStack), copyBytes);
+    __movsb(copy, static_cast<const BYTE*>(window), windowBytes);
+
+    const auto copyLow = reinterpret_cast<uintptr_t>(copy);
+    const StackRange stack{copyLow, copyLow + copyBytes, faultStack, copyLow + windowBytes};
+    const uintptr_t ownImageBase = ImageBaseOf(reinterpret_cast<uintptr_t>(&FormatRecordedStack));
+    constexpr size_t kMaxRecordedFrames = 24;
+    Frame frames[kMaxRecordedFrames + 1];
+    const auto faultAddress = static_cast<uintptr_t>(context.Rip);
+    frames[0] = Frame{faultAddress, ImageBaseOf(faultAddress)};
+    size_t count = 1;
+    // One step past the array: the frame that ends the walk as complete needs its own.
+    const bool complete = WalkFrames(context, stack, kMaxRecordedFrames + 1, [&](const Frame& frame) {
+        if (count > kMaxRecordedFrames) {
+            return false;
+        }
+        frames[count++] = frame;
+        return true;
+    });
+    VirtualFree(copy, 0, MEM_RELEASE);
+
+    size_t ownFrames = 0;
+    for (size_t i = 0; i < count; ++i) {
+        ownFrames += frames[i].imageBase != 0 && frames[i].imageBase == ownImageBase ? 1 : 0;
+    }
+    LineWriter line(out, outSize);
+    line.Append("stack(ce=%zu complete=%d): ", ownFrames, complete ? 1 : 0);
+    for (size_t i = 0; i < count; ++i) {
+        if (i) {
+            line.Append(" <- ");
+        }
+        line.AppendFrame(frames[i]);
+    }
     return true;
 #endif
 }

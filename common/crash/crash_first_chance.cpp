@@ -1,9 +1,14 @@
 #include "crash_first_chance.h"
 
+#include <intrin.h>
+
+#include <algorithm>
 #include <atomic>
+#include <cstdio>
 #include <iterator>
 
 #include "common/platform/bounded_diagnostic_history.h"
+#include "crash_stack_overflow_walk.h"
 
 namespace ce::crash_first_chance {
 
@@ -14,12 +19,23 @@ namespace {
 // its id hashes to. A slot is only ever written by the thread that owns it, and
 // only read back by that same thread at termination, so the per-slot `writing`
 // flag exists solely to keep a takeover from tearing a concurrent record.
+// Enough for a few dozen frames above the fault; a fixed copy per fault keeps
+// the exception path free of unwinding.
+#ifdef _WIN64
+constexpr size_t kStackWindowBytes = 8192;
+#else
+constexpr size_t kStackWindowBytes = 8;  // nothing walks it on x86
+#endif
+
 struct alignas(16) FaultSlot {
     std::atomic<DWORD> threadId{0};
     std::atomic<bool> writing{false};
     std::atomic<uint64_t> sequence{0};
     EXCEPTION_RECORD record{};
     CONTEXT context{};
+    ULONGLONG recordedAtMs = 0;
+    size_t stackBytes = 0;
+    uint8_t stack[kStackWindowBytes];
 };
 
 constexpr size_t kSlotCount = 64;
@@ -151,6 +167,45 @@ bool ClearOwnedFault(DWORD threadId) {
     return true;
 }
 
+uintptr_t StackPointerOf(const CONTEXT& context) {
+#ifdef _WIN64
+    return static_cast<uintptr_t>(context.Rsp);
+#else
+    return static_cast<uintptr_t>(context.Esp);
+#endif
+}
+
+// The handler runs below the faulting RSP on the same stack, so everything from
+// there up to the stack's base is committed.
+size_t CopyStackWindow(const CONTEXT& context, uint8_t* window) {
+#ifdef _WIN64
+    const auto* tib = reinterpret_cast<const NT_TIB*>(NtCurrentTeb());
+    const uintptr_t source = StackPointerOf(context);
+    const auto low = reinterpret_cast<uintptr_t>(tib->StackLimit);
+    const auto high = reinterpret_cast<uintptr_t>(tib->StackBase);
+    if (source < low || source >= high)
+        return 0;
+    const size_t bytes = std::min(kStackWindowBytes, static_cast<size_t>(high - source));
+    // Not memcpy: AddressSanitizer's interceptor rejects reads of other frames.
+    __movsb(window, reinterpret_cast<const uint8_t*>(source), bytes);
+    return bytes;
+#else
+    (void)context;
+    (void)window;
+    return 0;
+#endif
+}
+
+// Thread ids are reused. A record left behind by an exited thread whose id
+// this thread now carries faulted on a different stack.
+bool FaultedOnCurrentThreadStack(const CONTEXT& context) {
+    ULONG_PTR stackLow = 0;
+    ULONG_PTR stackHigh = 0;
+    GetCurrentThreadStackLimits(&stackLow, &stackHigh);
+    const uintptr_t faultStack = StackPointerOf(context);
+    return faultStack >= stackLow && faultStack < stackHigh;
+}
+
 LONG CALLBACK FirstChanceContinueHandler(PEXCEPTION_POINTERS) {
     // Continue handlers run when a handler resumed execution
     // (EXCEPTION_CONTINUE_EXECUTION): the fault this thread recorded is
@@ -194,6 +249,8 @@ void RecordFault(const EXCEPTION_POINTERS* pointers) {
     // The copy holds only the fixed CONTEXT; an XSTATE flag would make dbghelp
     // read the extended area that follows the original on the faulting stack.
     slot->context.ContextFlags &= ~static_cast<DWORD>(0x40);
+    slot->recordedAtMs = GetTickCount64();
+    slot->stackBytes = CopyStackWindow(slot->context, slot->stack);
     slot->sequence.fetch_add(1, std::memory_order_release);
     slot->writing.store(false, std::memory_order_release);
     g_Recorded.fetch_add(1, std::memory_order_relaxed);
@@ -224,23 +281,38 @@ bool CopyFaultForCurrentThread(EXCEPTION_RECORD* record, CONTEXT* context) {
     CONTEXT contextCopy = slot->context;
     slot->sequence.fetch_add(1, std::memory_order_release);
     slot->writing.store(false, std::memory_order_release);
-    // Thread ids are reused. A record left behind by an exited thread whose id
-    // this thread now carries faulted on a different stack.
-    ULONG_PTR stackLow = 0;
-    ULONG_PTR stackHigh = 0;
-    GetCurrentThreadStackLimits(&stackLow, &stackHigh);
-#ifdef _WIN64
-    const ULONG_PTR faultStack = static_cast<ULONG_PTR>(contextCopy.Rsp);
-#else
-    const ULONG_PTR faultStack = static_cast<ULONG_PTR>(contextCopy.Esp);
-#endif
-    if (faultStack < stackLow || faultStack >= stackHigh)
+    if (!FaultedOnCurrentThreadStack(contextCopy))
         return false;
     if (record)
         *record = recordCopy;
     if (context)
         *context = contextCopy;
     return true;
+}
+
+bool DescribeFaultForCurrentThread(char* out, size_t outSize) {
+    if (!out || outSize == 0)
+        return false;
+    out[0] = '\0';
+    const DWORD threadId = GetCurrentThreadId();
+    FaultSlot* slot = FindOwnSlot(threadId);
+    // The claim is held over the walk, which reads the slot's window in place.
+    if (!slot || !TryClaimSlotForWrite(*slot, threadId, threadId))
+        return false;
+    const bool ownFault = FaultedOnCurrentThreadStack(slot->context);
+    if (ownFault) {
+        const int prefix = std::snprintf(
+            out, outSize, "code=0x%08lX addr=%p tid=%lu t=%llu ageMs=%llu ", slot->record.ExceptionCode,
+            slot->record.ExceptionAddress, threadId, static_cast<unsigned long long>(slot->recordedAtMs),
+            static_cast<unsigned long long>(GetTickCount64() - slot->recordedAtMs));
+        const size_t used = prefix > 0 ? std::min(static_cast<size_t>(prefix), outSize - 1) : 0;
+        if (!ce::crash_stack::FormatRecordedStack(slot->context, slot->stack, slot->stackBytes, out + used,
+                                                  outSize - used))
+            std::snprintf(out + used, outSize - used, "stack: not recorded");
+    }
+    slot->sequence.fetch_add(1, std::memory_order_release);
+    slot->writing.store(false, std::memory_order_release);
+    return ownFault;
 }
 
 bool IsCurrentThreadInsideExceptionDispatch() {

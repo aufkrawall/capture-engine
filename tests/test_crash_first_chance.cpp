@@ -3,6 +3,8 @@
 #include <windows.h>
 
 #include <atomic>
+#include <cstring>
+#include <string>
 #include <thread>
 
 #include "common/crash/crash_first_chance.h"
@@ -40,6 +42,67 @@ EXCEPTION_POINTERS MakeFault(EXCEPTION_RECORD& record, CONTEXT& context) {
     return pointers;
 }
 
+#ifdef _WIN64
+std::string OffsetInImage(const void* address) {
+    PVOID base = nullptr;
+    RtlPcToFileHeader(const_cast<void*>(address), &base);
+    char text[32];
+    snprintf(text, sizeof(text), "+0x%llX",
+             static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(address) - reinterpret_cast<uintptr_t>(base)));
+    return text;
+}
+
+// Runs `body` below a frame larger than the saved window, whose content is zero: a walk that trusted it would
+// take the zeros for the thread's end.
+template <typename Body>
+__attribute__((noinline)) void BelowALargeFrame(Body&& body) {
+    volatile unsigned char frame[32768];
+    for (volatile unsigned char& byte : frame)
+        byte = 0;
+    body();
+    frame[0] = 1;
+}
+
+struct FaultCallers {
+    const void* inner = nullptr;
+    const void* outer = nullptr;
+};
+
+__attribute__((noinline)) int FaultInner(FaultCallers* callers, bool nullCall) {
+    callers->inner = __builtin_return_address(0);
+    EXCEPTION_RECORD record;
+    CONTEXT context;
+    const EXCEPTION_POINTERS pointers = MakeFault(record, context);
+    if (nullCall) {
+        // `call` through a null pointer: RIP is 0 and only the return address was pushed.
+        DWORD64 imageBase = 0;
+        const PRUNTIME_FUNCTION entry = RtlLookupFunctionEntry(context.Rip, &imageBase, nullptr);
+        PVOID handlerData = nullptr;
+        DWORD64 establisherFrame = 0;
+        RtlVirtualUnwind(UNW_FLAG_NHANDLER, imageBase, context.Rip, entry, &context, &handlerData, &establisherFrame,
+                         nullptr);
+        context.Rip = 0;
+        context.Rsp -= sizeof(DWORD64);
+    }
+    ce::crash_first_chance::RecordFault(&pointers);
+    volatile int keep = 1;
+    return keep;
+}
+
+__attribute__((noinline)) int FaultOuter(FaultCallers* callers, bool nullCall) {
+    callers->outer = __builtin_return_address(0);
+    volatile int keep = FaultInner(callers, nullCall);
+    return keep + 1;  // not a tail call
+}
+
+// What CE's exit path does to the faulting frames: it runs where they were.
+__attribute__((noinline)) void ReuseTheStack() {
+    volatile unsigned char frames[16384];
+    for (volatile unsigned char& byte : frames)
+        byte = 0;
+}
+#endif
+
 }  // namespace
 
 TEST(CrashFirstChanceTest, RecordedFaultIsThreadLocalAndClearable) {
@@ -66,6 +129,51 @@ TEST(CrashFirstChanceTest, RecordedFaultIsThreadLocalAndClearable) {
     EXPECT_FALSE(ce::crash_first_chance::CopyFaultForCurrentThread(nullptr, nullptr));
 }
 
+// Session dargo5: the game died 6 s after the fault, and CE's exit path had run over the faulting stack, so the dump
+// showed zeros where the callers were. The description has to come from what was saved when the fault was raised.
+TEST(CrashFirstChanceTest, DescriptionNamesTheCallersAfterTheirStackWasReused) {
+    ce::crash_first_chance::ResetForTesting();
+    char text[1600];
+    EXPECT_FALSE(ce::crash_first_chance::DescribeFaultForCurrentThread(text, sizeof(text)));
+#ifdef _WIN64
+    for (const bool nullCall : {false, true}) {
+        FaultCallers callers;
+        const uint64_t before = GetTickCount64();
+        BelowALargeFrame([&] { FaultOuter(&callers, nullCall); });
+        const uint64_t after = GetTickCount64();
+        ReuseTheStack();
+        ASSERT_TRUE(ce::crash_first_chance::DescribeFaultForCurrentThread(text, sizeof(text)));
+        const std::string described = text;
+        EXPECT_NE(described.find("code=0xC0000005"), std::string::npos) << described;
+        EXPECT_NE(described.find(" ageMs="), std::string::npos) << described;
+        const size_t clock = described.find(" t=");
+        ASSERT_NE(clock, std::string::npos) << described;
+        const uint64_t recordedAt = std::stoull(described.substr(clock + 3));
+        EXPECT_GE(recordedAt, before);
+        EXPECT_LE(recordedAt, after);
+
+        const size_t inner = described.find(OffsetInImage(callers.inner));
+        const size_t outer = described.find(OffsetInImage(callers.outer));
+        ASSERT_NE(inner, std::string::npos) << described;
+        ASSERT_NE(outer, std::string::npos) << described;
+        EXPECT_LT(inner, outer) << "innermost caller first: " << described;
+        EXPECT_EQ(described.find("ce=0"), std::string::npos) << "this image is the one running CE's code here";
+
+        // The chain leaves the saved window inside BelowALargeFrame, so it must not claim to have reached the end.
+        EXPECT_NE(described.find("complete=0"), std::string::npos) << described;
+        RecordProperty(nullCall ? "nullCall" : "fault", described);
+
+        char tiny[40];
+        std::memset(tiny, 'x', sizeof(tiny));
+        ASSERT_TRUE(ce::crash_first_chance::DescribeFaultForCurrentThread(tiny, sizeof(tiny)));
+        EXPECT_LT(std::strlen(tiny), sizeof(tiny));
+        // Describing leaves the record usable for the dump that follows.
+        EXPECT_TRUE(ce::crash_first_chance::CopyFaultForCurrentThread(nullptr, nullptr));
+    }
+#endif
+    ce::crash_first_chance::ResetForTesting();
+}
+
 // A thread id reused after its thread exited must not inherit that thread's
 // fault: the recorded stack pointer is outside the new thread's stack.
 TEST(CrashFirstChanceTest, RecordFromAnotherStackIsNotThisThreadsFault) {
@@ -80,6 +188,8 @@ TEST(CrashFirstChanceTest, RecordFromAnotherStackIsNotThisThreadsFault) {
 #endif
     ce::crash_first_chance::RecordFault(&pointers);
     EXPECT_FALSE(ce::crash_first_chance::CopyFaultForCurrentThread(nullptr, nullptr));
+    char text[256];
+    EXPECT_FALSE(ce::crash_first_chance::DescribeFaultForCurrentThread(text, sizeof(text)));
     ce::crash_first_chance::ResetForTesting();
 }
 

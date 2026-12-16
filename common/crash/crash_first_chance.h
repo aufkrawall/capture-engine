@@ -16,11 +16,13 @@
 
 #include <windows.h>
 
+#include <cstddef>
 #include <cstdint>
 
 namespace ce::crash_first_chance {
 
-// Records `pointers` as the calling thread's most recent unresolved fault.
+// Records `pointers` as the calling thread's most recent unresolved fault, with
+// the time and (x64) the first few KiB of its stack.
 // Never allocates, locks or blocks; if every slot is busy the record is dropped
 // and counted.
 void RecordFault(const EXCEPTION_POINTERS* pointers);
@@ -30,6 +32,14 @@ void ClearFaultForCurrentThread();
 
 // Copies the calling thread's recorded fault. False when there is none.
 bool CopyFaultForCurrentThread(EXCEPTION_RECORD* record, CONTEXT* context);
+
+// One line about the calling thread's recorded fault: code, address, when it was
+// raised ("t=" is GetTickCount64, the FG transition trace's clock; "ageMs" is
+// how long ago) and the call chain at that moment. A crash reporter can hold a
+// dying process for seconds between the two, and its exit path overwrites the
+// faulting stack, so neither can be read from the dump. False when there is no
+// recorded fault. For the termination path: it walks the stack and allocates.
+bool DescribeFaultForCurrentThread(char* out, size_t outSize);
 
 // True when the calling thread is executing inside exception dispatch right
 // now: an exception filter, a vectored handler or an unwinding frame between

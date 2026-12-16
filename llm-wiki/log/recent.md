@@ -6,6 +6,8 @@
   DLSS-G OFF/ON pair on alt-tab return in 2x/4x MFG (Enabler re-creating its FFX context); 3x returns survived. No CE code changed.
   Evidence, the CE-side checks and the open CE-closed test: `dxgi-late-overlay-injection.md` (Round 3). CE PDBs for 0.1.7168 were
   not matched; no CE frame is in the faulting stack.
+- Follow-up the same day: the gaps this analysis hit are closed (fault time and call chain saved when the fault is raised, last
+  Streamline tag calls in the FG trace, process id in pre-termination dump names). See `debug-tools.md`. Not yet seen in a game.
 
 ### 2026-12-15 - Stable release 0.1.7168 (55 min 12 s, six assets attested)
 

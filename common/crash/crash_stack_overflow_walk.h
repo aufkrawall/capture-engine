@@ -23,4 +23,11 @@ bool WalkStack(const CONTEXT& context, size_t maxFrames, uintptr_t ownImageBase,
 // each address as <image export name>+offset - the name the image was built with, read without the loader lock.
 void FormatOverflowAttribution(const OverflowFrameSummary& summary, bool complete, char* out, size_t outSize);
 
+// Formats the call chain of a fault this thread recorded earlier (crash_first_chance.h) as
+// "stack(ce=N complete=0|1): a <- b <- c", the faulting instruction first. A process that dies of a fault
+// terminates after the unwind, so its exit path has already overwritten the faulting frames; `window` holds
+// the bytes at the context's RSP saved when the fault was raised, and only frames inside it are reported.
+// Must run on the thread that faulted. False on x86 and when there is nothing to walk.
+bool FormatRecordedStack(const CONTEXT& context, const void* window, size_t windowBytes, char* out, size_t outSize);
+
 }  // namespace ce::crash_stack

@@ -35,6 +35,36 @@ void RecordStreamlineReflexOptions(uint32_t mode, uint32_t status);
 void RecordStreamlineReflexSleepFailure(uint32_t status);
 void RecordSwapchainTransition(const char* action, void* swapchain, void* device, void* queue, uint32_t status);
 
+// The buffer types one slSetTag/slSetTagForFrame call handed to Streamline, split by whether the tag carried a
+// native resource. DLSS-G reads them later on its own thread, where a role that was never supplied is a null read
+// no log line precedes (Alan Wake 2, sessions dargo4/dargo5).
+class StreamlineTagRoles {
+   public:
+    static constexpr uint32_t kTrackedTypes = 128;
+
+    void Add(uint32_t type, bool hasResource) {
+        if (type >= kTrackedTypes) {
+            ++untracked_;
+            return;
+        }
+        (hasResource ? supplied_ : empty_)[type / 64] |= uint64_t{1} << (type % 64);
+    }
+    bool Supplied(uint32_t type) const { return Contains(supplied_, type); }
+    bool Empty(uint32_t type) const { return Contains(empty_, type); }
+    uint32_t Untracked() const { return untracked_; }
+
+   private:
+    static bool Contains(const uint64_t (&set)[2], uint32_t type) {
+        return type < kTrackedTypes && ((set[type / 64] >> (type % 64)) & 1) != 0;
+    }
+
+    uint64_t supplied_[2] = {};
+    uint64_t empty_[2] = {};
+    uint32_t untracked_ = 0;
+};
+// Keeps the most recent calls only; nothing is logged until the exit writer prints them.
+void RecordStreamlineTagCall(uint32_t viewport, const void* frameToken, const StreamlineTagRoles& roles);
+
 bool WriteTransitionHistoryFile(const char* sessionDir, const char* triggerReason, DWORD exitCode);
 
 }  // namespace ce::fg_session

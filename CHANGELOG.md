@@ -4,6 +4,10 @@
 
 Changes since [v0.1.7168](https://github.com/aufkrawall/capture-engine/releases/tag/v0.1.7168).
 
+### Improved
+
+- **Crash reports from games say more about the cause:** the log now contains when the fault really happened and which modules led to it. Before, this information was often lost because the game only closed seconds later. For games with DLSS frame generation, the crash trace also lists which image buffers were last handed to Streamline.
+
 ### Fixed
 
 - **Log claimed that Capture Engine had written no crash dump although it had:** after a game crash, Capture Engine did not recognize its own dump file and searched for one from Windows Error Reporting as well. The dump's file name now contains the game's process ID.

@@ -34,7 +34,17 @@ struct PublishedFGState {
     FGActionPlan plan;
 };
 
+struct StreamlineTagCall {
+    ULONGLONG timestampMs = 0;
+    DWORD threadId = 0;
+    uint32_t viewport = 0;
+    const void* frameToken = nullptr;
+    StreamlineTagRoles roles;
+};
+
 BoundedDiagnosticHistory<TransitionRecord, 256> g_History;
+// A title that tags every role in its own call makes about a dozen calls per frame, so this spans a few frames.
+BoundedDiagnosticHistory<StreamlineTagCall, 64> g_StreamlineTagCalls;
 BoundedDiagnosticHistory<PublishedFGState, 2> g_PublishedState;
 
 std::atomic<void*> g_PendingStartupOutput{nullptr};
@@ -247,6 +257,11 @@ void RecordSwapchainTransition(const char* action, void* swapchain, void* device
            action ? action : "unknown", device);
 }
 
+void RecordStreamlineTagCall(uint32_t viewport, const void* frameToken, const StreamlineTagRoles& roles) {
+    g_StreamlineTagCalls.Append(
+        {ce::hook_clock::TickCount64(), GetCurrentThreadId(), viewport, frameToken, roles});
+}
+
 bool WriteTransitionHistoryFile(const char* sessionDir, const char* triggerReason, DWORD exitCode) {
     if (!sessionDir || !sessionDir[0]) {
         return false;
@@ -283,11 +298,22 @@ bool WriteTransitionHistoryFile(const char* sessionDir, const char* triggerReaso
                   static_cast<unsigned long long>(ce::hook_clock::TickCount64()));
     writeLine(line);
 
-    writeLine("--- First-Chance Fault Candidates ---\r\n");
+    writeLine("--- Unresolved Fault On The Terminating Thread ---\r\n");
+    char faultDescription[1600];
+    if (ce::crash_first_chance::DescribeFaultForCurrentThread(faultDescription, sizeof(faultDescription))) {
+        writeLine(faultDescription);
+        writeLine("\r\n");
+    } else {
+        writeLine("None recorded.\r\n");
+    }
+
+    writeLine("\r\n--- First-Chance Fault Candidates ---\r\n");
     ce::crash_first_chance::FaultCandidate candidates[ce::crash_first_chance::kFaultCandidateHistoryCapacity];
     const size_t candidateCount = ce::crash_first_chance::CopyFaultCandidates(candidates, std::size(candidates));
     if (candidateCount == 0) {
-        writeLine("No first-chance fault candidates recorded.\r\n");
+        writeLine(ce::crash_first_chance::IsDiagnosticArmEnabled()
+                      ? "No first-chance fault candidates recorded.\r\n"
+                      : "Not collected: the fault history only runs while the crash diagnostic arm is set.\r\n");
     }
     for (size_t i = 0; i < candidateCount; ++i) {
         const auto& candidate = candidates[i];
@@ -332,6 +358,36 @@ bool WriteTransitionHistoryFile(const char* sessionDir, const char* triggerReaso
                       record.boundary, record.status, record.ptrA, record.ptrB, record.name, record.details);
         writeLine(line);
     });
+
+    writeLine("\r\n--- Most Recent Streamline Tag Calls ---\r\n");
+    const auto writeType = [&](uint32_t type) {
+        char text[16];
+        std::snprintf(text, sizeof(text), "%u,", type);
+        writeLine(text);
+    };
+    bool hasTagCall = false;
+    g_StreamlineTagCalls.VisitRecent([&](uint64_t sequence, const StreamlineTagCall& call) {
+        hasTagCall = true;
+        std::snprintf(line, sizeof(line), "[%04llu] t=%llu tid=%lu viewport=%u frame=%p untracked=%u supplied=",
+                      static_cast<unsigned long long>(sequence), static_cast<unsigned long long>(call.timestampMs),
+                      call.threadId, call.viewport, call.frameToken, call.roles.Untracked());
+        writeLine(line);
+        for (uint32_t type = 0; type < StreamlineTagRoles::kTrackedTypes; ++type) {
+            if (call.roles.Supplied(type)) {
+                writeType(type);
+            }
+        }
+        writeLine(" empty=");
+        for (uint32_t type = 0; type < StreamlineTagRoles::kTrackedTypes; ++type) {
+            if (call.roles.Empty(type)) {
+                writeType(type);
+            }
+        }
+        writeLine("\r\n");
+    });
+    if (!hasTagCall) {
+        writeLine("None seen.\r\n");
+    }
 
     CloseHandle(file);
     return succeeded;

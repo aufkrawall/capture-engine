@@ -312,6 +312,12 @@ void TryRecordOfficialUiTag(const char* tagApi,  const void* frameToken,  const 
                             const slResourceTag* tags,  uint32_t numTags,  void* streamline_hook_commandBuffer) {
 
 
+    ce::fg_session::StreamlineTagRoles tagRoles;
+    for (uint32_t i = 0; tags && i < numTags; ++i) {
+        tagRoles.Add(tags[i].type, tags[i].resource && tags[i].resource->native);
+    }
+    ce::fg_session::RecordStreamlineTagCall(GetViewportKey(viewport), frameToken, tagRoles);
+
     const bool wantsUiBootstrapRecord = ce::dx12_streamline_ui_overlay::OnFrameTag(frameToken);
 
     if (wantsUiBootstrapRecord) {
