@@ -151,5 +151,20 @@ For the wider hook-chain, shutdown, FG and interposer contracts, see
     - **Reading trap:** the ~6 s between `Frame Generation context CREATED` and the termination is not a hang before the fault. Every thread, CE's 1 Hz hook thread included, is silent for it, which fits a crash reporter suspending the process; the fault itself is probably right after the context creation.
     - Next report: `fg_transition_trace_<pid>.txt` now carries the fault's time, its call chain and the last Streamline tag calls (`debug-tools.md`), so a missing buffer role around the OFF/ON pair is visible.
     - Unproven: whether it also happens without CE. A run with CE closed (2x or 4x, alt-tab out for ~30 s and back) decides it.
+  - **Spiky display frame times with MFG on Radeon (`dargo4`/`dargo5`, 2026-12-16): the flips are uneven, CE does not mismeasure them.** Not an AMD FSR swapchain either: FFX is compute-only here (above), every Present comes from `sl.dlss_g` (`[PRESENT ORIGIN]` streamline=all, ffx=0).
+    - V-Sync decides it (240 Hz panel). `jag` = mean change between neighbouring intervals, display / present:
+
+      | run | V-Sync | output fps | display jag | present jag | display p50 / p99 |
+      | --- | --- | --- | --- | --- | --- |
+      | `dargo4` 3x | on | 232 | 335 us | 150 us | 4.1 / 5.2 ms |
+      | `dargo4` 3x | off | 229 | 4872 us | 161 us | 2.0 / 9.5 ms |
+      | `dargo5` 4x | on | 240 | 97 us | 656 us | 4.1 / 4.2 ms |
+      | `dargo5` 4x | off | 292 | 4835 us | 189 us | 1.8 / 10.8 ms |
+
+    - The `dargo4` pair has the same rate below the refresh limit, so exceeding the VRR range is not required (it may add to `dargo5`). Its tearing flips complete through `hsyncDpcMpo`, the kernel's latch interrupt, not the programming time.
+    - Inferred mechanism: presents leave the CPU evenly (4.36 ms at 3x), but a flip waits for its GPU work. Present-to-display 5.8 / 3.3 / 0.9 ms over a group turns even presents into 2.0 / 2.0 / 9.2 ms, which matches the measured series and p95/p50/min (5.8 / 3.2 / 0.7 ms). Mixed-window `gpuQueue` p95 is 5243 us. V-Sync's queue hides the difference.
+    - GeForce DLSS 4 is the mirror image (bunched presents, even display) because the driver meters the flips; CE applies that schedule from `nvFlipSchedule`. Here `received=0`, and no AMD equivalent was seen. A driver holding flips after the kernel's completion event would be invisible to CE and PresentMon alike; not excluded, no evidence for it.
+    - Do not smooth the graph. Open: a CE-closed PresentMon run (V-Sync off) to exclude CE's overlay as a contributor.
+    - Diagnostic gap: `immediateMpoFlip` completions drop the association before `QueuePacket_Stop`, so `milestones(ready=)` stays empty for exactly these flips in `dargo5`.
   - **DX11 WARP temp swapchain probe still entered `sl.interposer.dll` during startup:** even after Round 2 routed `CreateDXGIFactory` to system `dxgi.dll`, `sl.interposer.dll` hooks `IDXGIFactory::CreateSwapChain` on the system factory's vtable, so `DX11Hook::Init()`'s WARP `D3D11CreateDeviceAndSwapChain` still created and destroyed a throwaway `sl.interposer.dll` proxy swapchain ~500 ms before AW2 created its real DX12 swapchain (immediately rejected by `DXGIShared::InstallHooks` anyway, and a prime suspect for OptiScaler starting with MFG=Off until re-enabled in OptiScaler's menu — confirmed in all 3 `dargo4` launches where gameplay started at ~105–110 FPS with `generationObserved=0` despite unmodified `slDLSSGSetOptions(on, generated=2)`). Guarded with `ce::vulkan_renderer_policy::ShouldRunD3D11TempSwapchainProbe` (`hook/present/vulkan_renderer_policy.h`, `hook/d3d11/dx11_hook.cpp`, `D3D11HookInstallPolicyTest.*`): skips the synthetic WARP temp swapchain whenever an FG runtime/interposer is loaded or a non-system `dxgi.dll` proxy is present in a D3D12-capable process before any app D3D11/10 device exists, leaving passive D3D11/10 IAT/export hooks active.
 - **Pending:** user hardware retest on Alan Wake 2 + OptiScaler + DLSS Enabler (2x/3x/4x MFG, RX 9070 XT) — plus `OptiScaler.log` if MFG still starts OFF after the DX11 temp-swapchain fix.

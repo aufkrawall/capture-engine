@@ -1,5 +1,11 @@
 # llm-wiki Log
 
+### 2026-12-16 - Spiky display graph with MFG on a Radeon is real flip bunching, not a CE timing fault
+
+- `dargo4`/`dargo5` (RX 9070 XT, 240 Hz, OptiScaler + DLSS Enabler): flat with V-Sync on, spiky with it off at the same frame
+  rate, while presents stay even. No AMD FSR swapchain is involved. No code changed. Numbers, mechanism and the open CE-closed
+  check: `dxgi-late-overlay-injection.md` (Round 3).
+
 ### 2026-12-16 - Alan Wake 2 + OptiScaler crash blamed on the FPS limiter is the focus-return crash from `dargo4`
 
 - Session `dargo5` (0.1.7168): same `sl.dlss_g+0x3f429` null read as `dargo4`, where the limiter was off throughout. It follows the
