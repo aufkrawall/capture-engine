@@ -1,5 +1,12 @@
 # llm-wiki Log
 
+### 2026-12-16 - Alan Wake 2 + OptiScaler crash blamed on the FPS limiter is the focus-return crash from `dargo4`
+
+- Session `dargo5` (0.1.7168): same `sl.dlss_g+0x3f429` null read as `dargo4`, where the limiter was off throughout. It follows the
+  DLSS-G OFF/ON pair on alt-tab return in 2x/4x MFG (Enabler re-creating its FFX context); 3x returns survived. No CE code changed.
+  Evidence, the CE-side checks and the open CE-closed test: `dxgi-late-overlay-injection.md` (Round 3). CE PDBs for 0.1.7168 were
+  not matched; no CE frame is in the faulting stack.
+
 ### 2026-12-15 - Stable release 0.1.7168 (55 min 12 s, six assets attested)
 
 - Run `49608610637` on `b071a033`, dispatched with `python tools/stable_release.py dispatch --yes` once the
