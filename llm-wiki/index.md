@@ -23,6 +23,7 @@ DX12 overlay/injection/FG work needs, in order: `dx12-injection-bootstrap.md`,
 | --- | ---: | --- |
 | `repo-map.md` | 12 | where each subsystem lives, binaries to sources, build units, high-risk areas |
 | `webui.md` | 17 | the loopback web UI: sources, launch matrix, handshake, request gate, event stream, server loop and threads, idle shutdown, diagnostics, the pages and their settings, the Games page, what is not implemented yet and the state of the web UI plan |
+| `webui-settings-fields.md` | 3 | the settings fields: numbers with units, words or a custom value, what is refused before Apply, and which runtime parser each spelling follows |
 | `webui-library.md` | 6 | the Library page: the three settings folders as one grid, the capture time a name carries, HDR AVIF + SDR PNG pairs, the lightbox and its two transport paths (native Range, MSE pieces), the track statement, the three file actions and their routes, the thumbnail route and the tests |
 | `webui-agent.md` | 53 | the desktop-user agent: its process, the pipe and its DACL, path confinement and the read-only settings file, the fourteen op bodies (list_windows included), the launch and media segment operations, the discovery scan and the Games page's wire |
 | `refactor-roadmap.md` | 9 | refactor rules (mechanical vs behavioral waves, fingerprint proof), wave status, controller C API and media DLL ABI contracts (2026-10-05), library plan; Present-chain/HDR flow coverage and stand-in limits (2026-11-11), flow scenario geometry (2026-11-12) |

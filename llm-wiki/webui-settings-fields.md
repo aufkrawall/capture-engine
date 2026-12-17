@@ -1,0 +1,52 @@
+# The fields of the settings pages (web UI)
+
+Last verified: 2026-12-17 against the sources named here. `webui.md` carries the pages around them.
+
+## Why
+
+A user could not tell whether `125` or `125Mbps`, `16` or `16-bit` was right. The old text boxes showed the settings
+file's spelling, and a wrong guess failed in silence:
+
+- `Video.bitrate=125` means 125 **bits** per second (`ParseBitrateString`); `50M` and `12.5Mbps` make the encoder setup
+  fail, although the replay estimate on the page accepted them.
+- `Audio.bit_depth=16-bit` is logged and becomes 24-bit (`ResolveAudioBitDepth`); `sample_rate=48 kHz` becomes 48000
+  without a word (`ParseSampleRateOr`).
+
+## Rules
+
+- A person never types a word the runtime reserves (`auto`, `default`, `off`) and never a unit. Fixed values are a
+  `select`; "a word or a value" is a `choice` (the words plus **Custom**, whose field is there only while it is used).
+- A number field shows its unit beside it and understands the unit typed behind the number; it is tidied on blur.
+- Help says what a setting does, not how to spell it. The sentence under the row says what is wrong with a value.
+- The file's spelling does not change: the page still writes `125Mbps` (`12500kbps` for 12.5, because the encoder takes
+  whole numbers only). A bare `125` in the file keeps its meaning and is flagged.
+
+## Where it lives
+
+- `js/value_formats.js` (no DOM) owns every spelling: `toField`/`toStored` for numbers, `wordFor` for words, `check` for
+  the sentence, `describe` for the review. Each rule names the runtime parser it follows; change them together.
+- `layout/settings_layout.json` picks per row: `format` (list in `webui_layout.cpp`), `unit`, `min`/`max`/`step`,
+  `start` (where Custom begins), a `depends_on` of its own for keys the schema describes under another section
+  (`Audio.bit_depth` is `SystemAudio.bit_depth` there), and `value_labels` as a name from the document's `value_sets`.
+- `js/pending_changes.js` `problems()` keeps an edit that `check` rejects from being applied, in every scope; the apply
+  bar names it, because it may sit on another page.
+
+## Traps
+
+- `check(row, text, entry, edited)`: a text already in the file is read like the loader reads it (empty is the default,
+  `on` is Automatic, 0 below the minimum is Off); an edit is literal, so a cleared Custom field is not "Automatic".
+  A value that is wrong in the file is flagged but never blocks other edits.
+- A script object lists index-like keys first, so `{"default":..,"16":..}` would show Automatic last: use `wordsOf`.
+- While the Custom field has the focus it stays open, even when the text passes through a word ("0" on the way to "0.5").
+- `.choice` is the Games page's card class; this widget's is `.own-value`. The stylesheets share one namespace.
+
+## Tests
+
+`tests/test_webui_settings_fields.cpp` (layout rules against the schema, the encoder reads what the page writes),
+`tools/tests/test_webui_value_formats.py` (the rules under node over the shipped layout), and
+`test_8n`/`test_8p` in `tools/tests/webui_settings_steps.py` (a real browser).
+
+## Open
+
+Not yet used in an installed build. On the Overlay page the control column takes 360 px beside the preview, which leaves
+67 px for the words at a window width of 1280 px; that is older than these fields.

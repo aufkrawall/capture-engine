@@ -358,14 +358,15 @@ of the file as it was (`tests/test_settings_store.cpp`, `CommitCreatesAMissingPr
 
 - `frontend/webui/assets/layout/settings_layout.json` is the placement half of the settings UI: pages -> tabs ->
   cards -> rows, plus a `hidden` array naming the keys the pages deliberately do not show and why. A row carries the
-  key, `basic`/`expert` tier, one of ten widgets, its own words, the friendly text of every enum value and the unit a
+  key, `basic`/`expert` tier, one of thirteen widgets, its own words, the friendly text of every enum value and the unit a
   number shows. `common/config/config_schema.h` stays the meaning half; a page tweak never touches C++.
 - `frontend/webui/webui_layout.{h,cpp}` parses and validates that document with `webui_json` (strict: an unknown
   member, an unimplemented widget, a key placed twice or a card without rows is refused with its JSON path) and
   exposes `pages()`, `FindRow`, `FindHidden` to the route layer. `LoadSettingsLayout` matches the asset by the
   name's stem because the bundle content-hashes it.
 - The editor is `js/store.js` (layout, schema, snapshot, one draft per scope, base revision, deferred live preview,
-  diagnostics), `js/rows.js` + `js/rows_collections.js` (the twelve widgets), `js/row_binding.js` (one live row: the value, what it inherits, what is
+  diagnostics), `js/rows.js` + `js/rows_collections.js` (the widgets), `js/value_formats.js` (what a field
+  shows and takes: `webui-settings-fields.md`), `js/row_binding.js` (one live row: the value, what it inherits, what is
   unsaved, what the runtime refused, and whether `depends_on` applies), `js/settings_view.js` (pages, section tabs,
   the scope switcher and the **Advanced** switch it puts in the top bar's `#page-actions`, and the two-column layout a
   tab with a pane gets), `js/apply_bar.js` (a floating bar shown only while something is unsaved, refused, in conflict
