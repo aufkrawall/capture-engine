@@ -29,6 +29,7 @@ using ce::frontend::webui::LayoutPage;
 using ce::frontend::webui::LayoutRow;
 using ce::frontend::webui::LayoutTab;
 using ce::frontend::webui::LayoutWidget;
+using ce::frontend::webui::OmittedLayoutWord;
 using ce::frontend::webui::SettingsLayout;
 
 std::string ReadAsset(const char* relative) {
@@ -134,6 +135,17 @@ TEST_F(SettingsFieldsTest, BitrateIsANumberAndBitDepthIsAList) {
     ASSERT_NE(nullptr, codec) << "the condition is on no page";
     for (const std::string& value : depth->depends_on_values)
         EXPECT_NE(value, codec->LabelFor(value)) << value << " is no codec the page offers";
+    // ALAC carries 16 and 24 bits per sample, so the list withholds the 32 bits its encoder would rewrite in silence
+    // (mediaengine/audio/audio_encoder_internal.h), and the row carries the sentence that says what it writes instead.
+    const OmittedLayoutWord* withheld = depth->Omitted("alac", "32");
+    ASSERT_NE(nullptr, withheld) << "ALAC is offered a 32-bit mode that it has no way to write";
+    EXPECT_NE(std::string::npos, withheld->sentence.find("24-bit")) << withheld->sentence;
+    EXPECT_EQ(nullptr, depth->Omitted("flac", "32")) << "FLAC writes 32 bits per sample";
+    EXPECT_EQ(nullptr, depth->Omitted("pcm", "32"));
+    EXPECT_EQ(nullptr, depth->Omitted("alac", "24"));
+    EXPECT_EQ(nullptr, depth->Omitted("alac", "16"));
+    // The one thing the list cannot say itself: the 32-bit option of PCM is float, of FLAC integer.
+    EXPECT_NE(std::string::npos, depth->help.find("float")) << depth->help;
     const LayoutRow* preset = layout_.FindRow("DLSS.dlss_sr_preset");
     ASSERT_NE(nullptr, preset);
     EXPECT_EQ(27u, preset->value_labels.size()) << "the shared set reached the row";

@@ -257,6 +257,33 @@
             ? 'off' : null;
     }
 
+    // The words a row withholds while the setting its `depends_on` names has one value, and the sentence for each:
+    // what the runtime does with the word instead. The layout states them; a row without them has no entry.
+    function withheldFor(row, gateValue) {
+        const stated = row && row.depends_on && row.depends_on.omit;
+        if (!stated || typeof stated !== 'object') return null;
+        const name = Object.keys(stated).filter(function (value) { return folded(value) === folded(gateValue); })[0];
+        const words = name === undefined ? null : stated[name];
+        return words && typeof words === 'object' ? words : null;
+    }
+
+    // The words the row does not offer for the value its condition has now. A codec without a mode must not offer
+    // it: FFmpeg's ALAC encoder rewrites 32 bits per sample to 24 in silence (libavcodec/alacenc.c), so the dropdown
+    // shows what the encoder writes instead of a promise it would break.
+    function omittedWords(row, gateValue) {
+        const words = withheldFor(row, gateValue);
+        return words === null ? [] : Object.keys(words);
+    }
+
+    // What the runtime does with a word the row withholds, as the sentence under the row: a file that already says
+    // "32" keeps its value and gets told what becomes of it. Empty when the row offers the value.
+    function omitNote(row, text, gateValue) {
+        const words = withheldFor(row, gateValue);
+        if (words === null) return '';
+        const word = match(Object.keys(words), trimmed(text));
+        return word === null ? '' : String(words[word] || '');
+    }
+
     // Fields --------------------------------------------------------------------------------------------------
 
     // What a number field shows for a stored text.
@@ -316,6 +343,8 @@
         isSentinelValue: isSentinelValue,
         match: match,
         normalizeDecimal: normalizeDecimal,
+        omitNote: omitNote,
+        omittedWords: omittedWords,
         resolveStep: resolveStep,
         stepValue: stepValue,
         toField: toField,

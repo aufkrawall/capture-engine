@@ -185,6 +185,7 @@ FRONTEND_TEST_SOURCES = (
     # no runtime and no process.
     "frontend/webui/webui_launch.cpp",
     "frontend/webui/webui_layout.cpp",
+    "frontend/webui/webui_layout_names.cpp",
     # The Library page's serve paths (plan slice 2 items 2 and 3): one byte range of a native MP4/MOV over the handle
     # the agent leased, and one media segment the agent wrote. Both are exercised over a fake AgentLink that duplicates
     # a file the test opened itself, so no agent process and no real capture is involved.

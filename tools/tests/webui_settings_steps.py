@@ -443,3 +443,38 @@ class SettingsPageSteps:
         finally:
             self.page.evaluate("ce.store.resetAll()")
             self.page.evaluate("location.hash = '#home'")
+
+    def test_8q_the_bit_depth_list_follows_the_codec(self) -> None:
+        """A codec is not offered a depth it cannot write: ALAC stores 16 or 24 bits per sample and records 24 whatever
+        it is asked for, so its list leaves 32-bit out, and a settings file that already says 32 keeps its value with
+        the sentence that says what is written instead."""
+        depth = '[data-key="Audio.bit_depth"]'
+        offered = f"[...document.querySelectorAll('{depth} option')].filter(o => !o.hidden).map(o => o.textContent)"
+        try:
+            self.page.evaluate("location.hash = '#audio'")
+            self._tab("Format")
+            self.page.wait_for(f"Boolean(document.querySelector('{depth} select'))", "the bit depth list")
+            self.page.evaluate("ce.store.set('Audio.codec', 'flac')")
+            self.assertFalse(self.page.evaluate(f"document.querySelector('{depth}').hidden"))
+            self.assertEqual(self.page.evaluate(offered), ["Automatic", "16-bit", "24-bit", "32-bit"],
+                             "FLAC writes 32 bits per sample")
+            self.page.evaluate("ce.store.set('Audio.codec', 'alac')")
+            self.assertEqual(self.page.evaluate(offered), ["Automatic", "16-bit", "24-bit"],
+                             "ALAC is not offered a 32-bit mode")
+            self.page.evaluate("ce.store.set('Audio.bit_depth', '32')")
+            self.assertEqual(self.page.evaluate(f"document.querySelector('{depth} select').value"), "32",
+                             "a value the settings file already holds stays read, never silently dropped")
+            self.assertIn("24-bit", self.page.evaluate(
+                f"document.querySelector('{depth} .setting__note').textContent"),
+                "the row says what ALAC writes instead")
+            self.page.screenshot("8q_bit_depth_alac")
+            self.assertEqual(self.page.evaluate("window.__ceErrors"), [], "no script error while switching codecs")
+            self.page.evaluate("ce.store.set('Audio.bit_depth', 'default')")
+            self.page.evaluate("ce.store.set('Audio.codec', 'pcm')")
+            self.assertEqual(self.page.evaluate(offered), ["Automatic", "16-bit", "24-bit", "32-bit"],
+                             "the 32-bit option is back for a codec that writes it")
+            self.assertEqual(self.page.evaluate(f"document.querySelector('{depth} .setting__note').hidden"), True,
+                             "a value the row offers carries no sentence")
+        finally:
+            self.page.evaluate("ce.store.resetAll()")
+            self.page.evaluate("location.hash = '#home'")

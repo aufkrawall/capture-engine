@@ -424,8 +424,8 @@ bitrate=320
 ; default uses 48000 Hz. You can also enter a positive sample rate such as 44100,
 ; 48000, or 96000. Opus always uses 48000 Hz.
 sample_rate=default
-; default uses 24-bit audio for ALAC, FLAC, and PCM. AAC and Opus ignore this
-; setting.
+; default uses 24-bit audio. ALAC has no 32-bit mode and records 24-bit; 32-bit
+; PCM is float. AAC and Opus ignore this setting.
 bit_depth=default
 ; false keeps the source's channel layout. true converts the output to stereo.
 downmix=false

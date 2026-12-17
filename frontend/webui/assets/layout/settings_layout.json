@@ -1500,7 +1500,7 @@
                   "tier": "expert",
                   "widget": "select",
                   "label": "Bit depth",
-                  "help": "Automatic uses 24-bit. Only ALAC, FLAC and PCM have a bit depth.",
+                  "help": "Automatic uses 24-bit. 32-bit PCM records as float.",
                   "format": "listed",
                   "depends_on": {
                     "key": "Audio.codec",
@@ -1508,7 +1508,12 @@
                       "alac",
                       "flac",
                       "pcm"
-                    ]
+                    ],
+                    "omit": {
+                      "alac": {
+                        "32": "ALAC has no 32-bit mode; these tracks are recorded at 24-bit."
+                      }
+                    }
                   },
                   "value_labels": {
                     "default": "Automatic",

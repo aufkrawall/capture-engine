@@ -26,36 +26,12 @@ constexpr size_t kMaxUnitBytes = 8;
 constexpr size_t kMaxStepBytes = 12;
 constexpr size_t kMinHiddenReasonBytes = 16;
 
-// The widget names the layout document carries, indexed by LayoutWidget: one list for the enumeration, the
-// parser and the page (assets/js/rows.js implements the same ones).
-constexpr const char* kWidgetNames[] = {"segmented", "toggle", "select", "number", "slider", "choice", "text",
-                                        "path",      "hotkey", "list",   "matrix", "ladder", "tracks"};
-constexpr size_t kWidgetCount = sizeof(kWidgetNames) / sizeof(kWidgetNames[0]);
-static_assert(kWidgetCount == 13, "the editor implements thirteen widgets");
-
 // How a row's stored text is spelled, for the rows that are neither a plain number nor free text. The page knows the
 // rule behind each name (assets/js/value_formats.js): how the field shows the text, and what it refuses.
 constexpr const char* kFormatNames[] = {"integer", "listed",  "bitrate",       "color",          "sensor",    "resolution",
                                         "font",    "options", "stream_server", "stream_address", "stream_key"};
 // The formats of a value that is typed as a number; a row without a format on a number field is one too.
 constexpr const char* kNumberFormats[] = {"integer", "bitrate"};
-
-// The card sources the page builds, in the order the error message lists them. The first group names no key: the
-// shell's own three cards, the two preview panes - the Overlay page's canvas and the Face camera tab's frame - which
-// paint a picture instead of rows, the Replay buffer tab's live size estimator, which computes a read-only summary
-// from the current settings draft, and the Audio page's games, track overview and further devices
-// (assets/js/audio_cards.js), whose sources are families and profiles rather than keys a layout can name. The second
-// group is a presentation of the rows the card names, so those cards do carry rows and the page lays them out its own
-// way (assets/js/enhancements_views.js): a grid of presets and an ordered load list. The Unreal Engine 5 ladder needs
-// no source of its own: it is the "ladder" widget, one row rendered as an ordered list of the levels the schema
-// accepts.
-constexpr const char* kShellPageSources[] = {"prefs",           "file",           "backup",
-                                             "overlay_preview", "camera_preview", "replay_estimator",
-                                             "settings_text",   "session_logs",   "redacted_summary",
-                                             "audio_apps",      "audio_tracks",   "audio_devices"};
-constexpr const char* kRowPageSources[] = {"dlss_matrix", "third_party_list"};
-constexpr size_t kShellPageSourceCount = sizeof(kShellPageSources) / sizeof(kShellPageSources[0]);
-constexpr size_t kRowPageSourceCount = sizeof(kRowPageSources) / sizeof(kRowPageSources[0]);
 
 char FoldAscii(char c) {
     return (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c;
@@ -238,9 +214,40 @@ bool ParseValueLabels(const JsonValue& labels, const std::string& path, ValueLab
     return true;
 }
 
+// The words a row withholds for one value of its condition, each with the sentence that says what the runtime does
+// with it instead. A condition value the row does not list, a word with no sentence, or a word the row has no label
+// for is a mistake in the document rather than a page that quietly offers something the encoder would not deliver.
+bool ParseOmittedWords(const JsonValue& value, const std::string& path, LayoutRow& row, std::string& error) {
+    if (value.kind != JsonKind::Object)
+        return Fail(error, path, "expected an object");
+    if (value.members.empty())
+        return Fail(error, path, "must not be empty");
+    for (const auto& gate : value.members) {
+        if (gate.first.empty())
+            return Fail(error, path, "has an empty condition value");
+        const std::string gatePath = Where(path, gate.first);
+        if (std::find(row.depends_on_values.begin(), row.depends_on_values.end(), gate.first) ==
+            row.depends_on_values.end())
+            return Fail(error, gatePath, "is no value of the condition's \"values\"");
+        if (gate.second.kind != JsonKind::Object)
+            return Fail(error, gatePath, "expected an object of the words it withholds");
+        if (gate.second.members.empty())
+            return Fail(error, gatePath, "must not be empty");
+        for (const auto& word : gate.second.members) {
+            if (word.first.empty())
+                return Fail(error, gatePath, "has an empty word");
+            if (word.second.kind != JsonKind::String || word.second.text.empty())
+                return Fail(error, Where(gatePath, word.first),
+                            "expected the sentence that says what happens instead");
+            row.omitted.push_back({gate.first, word.first, word.second.text});
+        }
+    }
+    return true;
+}
+
 // A row's condition of its own, for a key the schema only describes under another section's name.
 bool ParseDependsOn(const JsonValue& value, const std::string& path, LayoutRow& row, std::string& error) {
-    if (!CheckMembers(value, {"key", "values"}, path, error))
+    if (!CheckMembers(value, {"key", "values", "omit"}, path, error))
         return false;
     if (!RequiredString(value, "key", path, 128, row.depends_on_key, error))
         return false;
@@ -255,6 +262,9 @@ bool ParseDependsOn(const JsonValue& value, const std::string& path, LayoutRow& 
             return Fail(error, Where(path, "values"), "expected stored values");
         row.depends_on_values.push_back(item.text);
     }
+    const JsonValue* omit = value.Member("omit");
+    if (omit != nullptr && !ParseOmittedWords(*omit, Where(path, "omit"), row, error))
+        return false;
     return true;
 }
 
@@ -380,6 +390,17 @@ bool ParseRow(const JsonValue& value, std::string_view path, const ValueSets& se
     const bool needs_labels = is_select || is_choice || row.widget == LayoutWidget::kSegmented;
     if (needs_labels && row.value_labels.empty())
         return Fail(error, Where(path, "value_labels"), "a select, choice or segmented row needs one label per value");
+    // A withheld word is one the row would otherwise show: without a label for it the page hides nothing, and only a
+    // select has a list a word can leave (assets/js/rows.js).
+    if (!row.omitted.empty() && row.widget != LayoutWidget::kSelect)
+        return Fail(error, Where(path, "depends_on"), "only a select row withholds a word from its list");
+    for (const OmittedLayoutWord& withheld : row.omitted) {
+        const bool known = std::any_of(row.value_labels.begin(), row.value_labels.end(),
+                                       [&withheld](const auto& label) { return label.first == withheld.value; });
+        if (!known)
+            return Fail(error, Where(path, "depends_on"),
+                        "withholds " + Quote(withheld.value) + ", which the row has no label for");
+    }
     return true;
 }
 
@@ -552,73 +573,20 @@ bool FindLayoutAsset(const AssetBundle& assets, const AssetEntry*& found, std::s
 
 }  // namespace
 
-const std::vector<std::string_view>& LayoutWidgetNames() {
-    static const std::vector<std::string_view> names = [] {
-        std::vector<std::string_view> collected;
-        collected.reserve(kWidgetCount);
-        for (const char* name : kWidgetNames)
-            collected.emplace_back(name);
-        return collected;
-    }();
-    return names;
-}
-
-const char* LayoutWidgetName(LayoutWidget widget) {
-    const size_t index = static_cast<size_t>(widget);
-    return index < kWidgetCount ? kWidgetNames[index] : nullptr;
-}
-
-bool IsPageSource(std::string_view name) {
-    for (size_t index = 0; index < kShellPageSourceCount; ++index) {
-        if (name == kShellPageSources[index])
-            return true;
-    }
-    for (size_t index = 0; index < kRowPageSourceCount; ++index) {
-        if (name == kRowPageSources[index])
-            return true;
-    }
-    return false;
-}
-
-bool PageSourceNamesRows(std::string_view name) {
-    for (size_t index = 0; index < kRowPageSourceCount; ++index) {
-        if (name == kRowPageSources[index])
-            return true;
-    }
-    return false;
-}
-
-std::string PageSourceList() {
-    std::string text;
-    for (size_t index = 0; index < kShellPageSourceCount; ++index) {
-        text += index == 0 ? "'" : ", '";
-        text += kShellPageSources[index];
-        text += "'";
-    }
-    for (size_t index = 0; index < kRowPageSourceCount; ++index) {
-        text += ", '";
-        text += kRowPageSources[index];
-        text += "'";
-    }
-    return text;
-}
-
-bool ParseLayoutWidget(std::string_view name, LayoutWidget& out) {
-    for (size_t index = 0; index < kWidgetCount; ++index) {
-        if (name == kWidgetNames[index]) {
-            out = static_cast<LayoutWidget>(index);
-            return true;
-        }
-    }
-    return false;
-}
-
 std::string_view LayoutRow::LabelFor(std::string_view value) const {
     for (const auto& entry : value_labels) {
         if (entry.first == value)
             return entry.second;
     }
     return value;
+}
+
+const OmittedLayoutWord* LayoutRow::Omitted(std::string_view gate_value, std::string_view value) const {
+    for (const OmittedLayoutWord& entry : omitted) {
+        if (entry.gate_value == gate_value && entry.value == value)
+            return &entry;
+    }
+    return nullptr;
 }
 
 void SettingsLayout::Clear() {

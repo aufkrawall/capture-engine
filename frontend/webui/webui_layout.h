@@ -79,6 +79,15 @@ const std::vector<std::string_view>& LayoutWidgetNames();
 const char* LayoutWidgetName(LayoutWidget widget);
 bool ParseLayoutWidget(std::string_view name, LayoutWidget& out);
 
+// A word a row does not offer while the setting its `depends_on` names has one value: `Audio.bit_depth` offers no
+// 32-bit for ALAC, whose encoder writes 24 bits per sample whatever it is asked for. The sentence says what the
+// runtime does with the word instead, so a settings file that already states it is read rather than silently reduced.
+struct OmittedLayoutWord {
+    std::string gate_value;  // the value of the row's depends_on key, e.g. "alac"
+    std::string value;       // the stored word the row withholds, e.g. "32"
+    std::string sentence;    // what happens instead, shown under the row
+};
+
 struct LayoutRow {
     std::string key;     // "Video.fps"
     bool expert = false;  // behind the card's disclosure
@@ -94,6 +103,9 @@ struct LayoutRow {
     // The key this row waits for and the values that show it; empty unless the layout states a condition of its own.
     std::string depends_on_key;
     std::vector<std::string> depends_on_values;
+    // The words this row withholds for one of those values, each with the sentence that says what happens instead
+    // (assets/js/rows.js drops them from a select, assets/js/row_binding.js shows the sentence).
+    std::vector<OmittedLayoutWord> omitted;
     // The on/off key this number also stands for: 0 switches it off, anything else on. Empty for a row of one key. The
     // layout lists that key as hidden, because this row is where it is edited.
     std::string switch_key;
@@ -102,6 +114,9 @@ struct LayoutRow {
     // The friendly text for a stored value: its label, or the value itself when the layout has none, because a
     // value the runtime accepts must stay readable even where the page has no wording for it yet.
     std::string_view LabelFor(std::string_view value) const;
+
+    // The withheld word for that pair of a condition value and a word, or nullptr while the row offers it.
+    const OmittedLayoutWord* Omitted(std::string_view gate_value, std::string_view value) const;
 };
 
 // The card source names a document may carry. True for every one of them, so the loader and the page cannot drift.

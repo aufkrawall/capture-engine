@@ -235,6 +235,15 @@
         const labels = row.value_labels || {};
         const rawValues = optionValues(row, options.entry);
         const values = [];
+        // Every option by its value, so a word the row withholds for another setting's value can leave the list
+        // (js/value_formats.js `omittedWords`) without the dropdown being rebuilt around it.
+        const elements = new Map();
+        function addOption(target, value, text) {
+            values.push(value);
+            const option = dom.el('option', { attrs: { value: value }, text: text });
+            elements.set(value, option);
+            target.appendChild(option);
+        }
         function labelFor(value) {
             const text = labels[value] || value;
             return row.key === 'Video.encoder' && ce.devices && typeof ce.devices.encoderLabel === 'function'
@@ -246,23 +255,18 @@
             groups.forEach(function (group) {
                 const target = group.label ? dom.el('optgroup', { attrs: { label: group.label } }) : select;
                 group.items.forEach(function (item) {
-                    values.push(item.value);
-                    target.appendChild(dom.el('option', { attrs: { value: item.value }, text: item.label }));
+                    addOption(target, item.value, item.label);
                 });
                 if (target !== select) select.appendChild(target);
             });
         } else {
             rawValues.forEach(function (value) {
-                values.push(value);
-                select.appendChild(dom.el('option', { attrs: { value: value }, text: labelFor(value) }));
+                addOption(select, value, labelFor(value));
             });
         }
         if (ce.devices && typeof ce.devices.extraSelectOptions === 'function') {
             ce.devices.extraSelectOptions(row.key).forEach(function (extra) {
-                if (values.indexOf(extra.value) < 0) {
-                    values.push(extra.value);
-                    select.appendChild(dom.el('option', { attrs: { value: extra.value }, text: extra.label }));
-                }
+                if (values.indexOf(extra.value) < 0) addOption(select, extra.value, extra.label);
             });
         }
         select.addEventListener('change', function () { options.onChange(select.value); });
@@ -273,10 +277,13 @@
                 const word = row.format ? formats.wordFor(row, text, options.entry, state.edited) : null;
                 const known = word === null ? formats.match(values, String(text)) : word;
                 const value = known === null ? String(text) : known;
-                if (value !== '' && known === null) {
-                    values.push(value);
-                    select.appendChild(dom.el('option', { attrs: { value: value }, text: labelFor(value) }));
-                }
+                if (value !== '' && known === null) addOption(select, value, labelFor(value));
+                // The value the row's condition has now may withhold a word (ALAC has no 32-bit mode). A value the
+                // settings file already holds stays: it is shown and selected, only the choice is gone.
+                const withheld = Array.isArray(state.omit) ? state.omit : [];
+                elements.forEach(function (option, candidate) {
+                    option.hidden = withheld.indexOf(candidate) >= 0 && candidate !== value;
+                });
                 select.value = value;
                 select.disabled = state.disabled === true;
             },
@@ -702,7 +709,9 @@
             const current = state || {};
             control.set(current.value === undefined ? '' : current.value, {
                 disabled: current.disabled === true,
-                edited: current.edited === true
+                edited: current.edited === true,
+                // The words the row withholds while another setting has one value (a codec without a 32-bit mode).
+                omit: Array.isArray(current.omit) ? current.omit : []
             });
             keyChip.hidden = current.showConfigKey !== true;
             const words = [];

@@ -61,6 +61,16 @@
         const where = ce.store.origin(row.key);
         const local = ce.valueFormats.check(row, value, entry, where === 'draft');
         if (local !== '') messages.unshift(local);
+        // The value the row's condition has now decides which of its words it offers: a codec without a mode keeps
+        // that word out of the list, and a settings file that already states it gets the sentence that says what the
+        // encoder writes instead, rather than a silent reduction. The condition is read off the row the layout places,
+        // because a page module may build its control from fewer words than the document carries.
+        const placed = ce.store.rowFor(row.key) || row;
+        const gate = placed.depends_on && typeof placed.depends_on.key === 'string' ? placed.depends_on.key : '';
+        const gateValue = gate === '' ? '' : ce.store.value(gate);
+        const omit = ce.valueFormats.omittedWords(placed, gateValue);
+        const note = omit.length === 0 ? '' : ce.valueFormats.omitNote(placed, value, gateValue);
+        if (note !== '') messages.push(note);
         return {
             value: value,
             inherited: ce.store.inherited(row.key),
@@ -70,6 +80,7 @@
             edited: where === 'draft',
             canReset: ce.store.canReset(row.key),
             showConfigKey: isTrue(ce.store.value('UI.show_config_keys')),
+            omit: omit,
             diagnostics: messages
         };
     }

@@ -88,6 +88,23 @@ class ValueFormatsTest(unittest.TestCase):
         self.assertEqual(self.run_rules("formats.wordsOf(row('Audio.bit_depth'))"), ["default", "16", "24", "32"],
                          "Automatic stays first although a script object lists numbers first")
 
+    def test_a_word_a_codec_has_no_mode_for_is_not_offered(self) -> None:
+        # FFmpeg's ALAC encoder rewrites 32 bits per sample to 24 while opening (libavcodec/alacenc.c), so a list that
+        # offers it promises something the file never holds. FLAC writes 32, and PCM's 32 is float.
+        seen = self.run_rules("""['alac', 'ALAC', 'flac', 'pcm', 'aac', ''].map(function (codec) {
+            return formats.omittedWords(row('Audio.bit_depth'), codec); })""")
+        self.assertEqual(seen, [["32"], ["32"], [], [], [], []], "the codec is read the way the loader reads it")
+        notes = self.run_rules("""[formats.omitNote(row('Audio.bit_depth'), '32', 'alac'),
+            formats.omitNote(row('Audio.bit_depth'), '24', 'alac'),
+            formats.omitNote(row('Audio.bit_depth'), '32', 'flac'),
+            formats.omitNote(row('Audio.bit_depth'), '', 'alac')]""")
+        self.assertIn("24-bit", notes[0], "a file that already says 32 is told what is written instead")
+        self.assertEqual(notes[1:], ["", "", ""])
+        # The withheld word is still one the row knows: a settings file that holds it is read, never flagged as a value
+        # nobody understands - a codec-blind rule cannot refuse what another codec accepts.
+        self.assertEqual(self.run_rules("""[stored('Audio.bit_depth', '32'), edited('Audio.bit_depth', '32')]"""),
+                         ["", ""])
+
     def test_a_word_the_loader_accepts_is_no_mistake(self) -> None:
         seen = self.run_rules("""[['NVENC.lookahead', 'on'], ['NVENC.lookahead', 'disabled'], ['NVENC.lookahead', '0'],
             ['NVENC.lookahead', '20'], ['DLSS.dlss_fg_target_fps', 'max'], ['Graphics.cpu_prerender_limit', '-1.0'],

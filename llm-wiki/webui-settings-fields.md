@@ -18,16 +18,22 @@ file's spelling, and a wrong guess failed in silence:
   `select`; "a word or a value" is a `choice` (the words plus **Custom**, whose field is there only while it is used).
 - A number field shows its unit beside it and understands the unit typed behind the number; it is tidied on blur.
 - Help says what a setting does, not how to spell it. The sentence under the row says what is wrong with a value.
+- A row does not offer a word the codec it waits for cannot deliver: `Audio.bit_depth` leaves 32-bit out while ALAC is
+  chosen (it records 24 whatever it is asked for), and a settings file that already holds `32` keeps its value with the
+  sentence that says what is written instead. The layout states both under `depends_on.omit`
+  (`frontend/webui/webui_layout.cpp`), so the sentence sits beside the word it explains rather than in a second place.
 - The file's spelling does not change: the page still writes `125Mbps` (`12500kbps` for 12.5, because the encoder takes
   whole numbers only). A bare `125` in the file keeps its meaning and is flagged.
 
 ## Where it lives
 
-- `js/value_formats.js` (no DOM) owns every spelling: `toField`/`toStored` for numbers, `wordFor` for words, `check` for
-  the sentence, `describe` for the review. Each rule names the runtime parser it follows; change them together.
+- `js/value_formats.js` (no DOM) owns every spelling: `toField`/`toStored` for numbers, `wordFor` for words,
+  `omittedWords`/`omitNote` for a word a codec has no mode for, `check` for the sentence, `describe` for the review.
+  Each rule names the runtime parser it follows; change them together.
 - `layout/settings_layout.json` picks per row: `format` (list in `webui_layout.cpp`), `unit`, `min`/`max`/`step`,
   `start` (where Custom begins), a `depends_on` of its own for keys the schema describes under another section
-  (`Audio.bit_depth` is `SystemAudio.bit_depth` there), and `value_labels` as a name from the document's `value_sets`.
+  (`Audio.bit_depth` is `SystemAudio.bit_depth` there), whose `omit` withholds a word from the list and carries the
+  sentence a file that already holds it gets, and `value_labels` as a name from the document's `value_sets`.
 - `js/pending_changes.js` `problems()` keeps an edit that `check` rejects from being applied, in every scope; the apply
   bar names it, because it may sit on another page.
 

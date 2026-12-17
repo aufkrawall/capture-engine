@@ -193,6 +193,15 @@ struct AudioCodecPolicy {
         policy.scaleLossyBitrate = true;
     } else if (normalized == "alac" || normalized == "flac") {
         policy.bitDepth = ResolveAudioBitDepth(config, 24);
+        // ALAC carries 16 and 24 bits per sample; FLAC goes to 32. FFmpeg's ALAC encoder rewrites anything above 24
+        // while opening (libavcodec/alacenc.c), so ask for what it actually writes: the log then states the depth the
+        // file has instead of a 32-bit promise the stream never holds. The page withholds the option for the same
+        // reason (layout/settings_layout.json, the row's `depends_on.omit`).
+        if (normalized == "alac" && policy.bitDepth > 24) {
+            DLL_Log("[AudioEncoder] ALAC has no 32-bit mode; recording 24-bit (bit_depth=%s)",
+                    config.bitDepth.c_str());
+            policy.bitDepth = 24;
+        }
     }
 
     return policy;
