@@ -175,7 +175,10 @@
                 page.tabs.forEach(function (tab) {
                     tab.cards.forEach(function (card) {
                         card.rows.forEach(function (row) {
-                            labels[row.key] = { label: row.label, valueLabels: row.value_labels, widget: row.widget };
+                            labels[row.key] = {
+                                label: row.label, valueLabels: row.value_labels, widget: row.widget,
+                                row: ce.valueFormats.isNumber(row) || row.widget === 'choice' ? row : null
+                            };
                             const gate = row.switch_key ? ce.store.rowFor(row.switch_key) : null;
                             if (gate) {
                                 labels[gate.key] = {

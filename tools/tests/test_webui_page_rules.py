@@ -72,7 +72,7 @@ const ce = load({
 """
 
 ESTIMATE = r"""
-const ce = load({ dom: {}, format: { DASH: '-' } }, ['home_summary.js']);
+const ce = load({ dom: {}, format: { DASH: '-' } }, ['value_formats.js', 'home_summary.js']);
 const rules = ce.homeSummary;
 const room = { seconds: null, basis: '' };
 // A recording whose average wanders by a few percent from one reading to the next.
@@ -89,8 +89,7 @@ answer({
 """
 
 ROWS_INPUT = r"""
-const ce = load({ dom: {}, icons: { create: function () { return {}; } } }, ['rows.js']);
-const rows = ce.rows;
+const rows = load({}, ['value_formats.js']).valueFormats;
 const fine = { min: 0, max: 1, step: '0.1' };
 const cent = { min: 0, max: 10, step: '0.01' };
 const whole = { min: -1, max: 6, step: '1' };
@@ -115,9 +114,9 @@ answer({
         rows.stepValue('default', -1, { min: -16, max: 15.99, step: '0.1' })
     ],
     validated: [
-        rows.validate('number', '0.25', { type: 'float_text', min: '0', max: '1' }),
-        rows.validate('number', '   ', { type: 'float_text', min: '0', max: '1' }),
-        rows.validate('number', '1.2', { type: 'float_text', min: '0', max: '1' })
+        rows.check({ widget: 'number' }, '0.25', { type: 'float_text', min: '0', max: '1' }),
+        rows.check({ widget: 'number' }, '   ', { type: 'float_text', min: '0', max: '1' }, true),
+        rows.check({ widget: 'number' }, '1.2', { type: 'float_text', min: '0', max: '1' })
     ],
     sentinels: ['default', ' DEFAULT ', 'auto', 'Off', '0.5', 'custom', ''].map(rows.isSentinelValue),
     colors: ['ff00aa', '#12AB34', ' 00ff00 ', 'auto', '123', 'zzzzzz', ''].map(rows.hexColor)

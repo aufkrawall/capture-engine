@@ -36,8 +36,21 @@
             : ', ' + elsewhere.length + ' of them in ' + where + '.');
     }
 
+    // The edits the runtime would not understand, as [{ scope, label, message }]. Its loader falls back to a default in
+    // silence for most of them, so they are not sent at all: the page asks for the correction instead.
+    function problems() {
+        return lines().filter(function (line) { return line.kind === 'set'; }).map(function (line) {
+            return {
+                scope: line.scope,
+                label: ce.store.labelFor(line.key),
+                message: ce.valueFormats.check(ce.store.rowFor(line.key), line.text, ce.store.entry(line.key), true)
+            };
+        }).filter(function (problem) { return problem.message !== ''; });
+    }
+
     // The answer of the last request, or of the one that was refused.
     async function apply() {
+        if (problems().length !== 0) return { ok: false, invalid: true };
         let result = { ok: true, empty: true };
         const scopes = ce.store.dirtyScopes();
         for (let index = 0; index < scopes.length; index += 1) {
@@ -49,6 +62,7 @@
 
     // A conflict belongs to one scope; once that one is saved over it, the others follow as usual.
     async function keepMine() {
+        if (problems().length !== 0) return { ok: false, invalid: true };
         const result = await ce.store.keepMine();
         return result.ok && ce.store.dirtyScopes().length !== 0 ? apply() : result;
     }
@@ -62,6 +76,7 @@
     ce.pendingChanges = {
         lines: lines,
         summary: summary,
+        problems: problems,
         apply: apply,
         keepMine: keepMine,
         discard: discard

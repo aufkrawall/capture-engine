@@ -26,14 +26,16 @@
         return TRUE_WORDS.indexOf(fold(String(text || '').trim())) >= 0;
     }
 
-    // The setting a row waits for, or '' while the row applies: the schema's depends_on, and for one encoder's own
-    // settings the encoder that is used (js/encoder_rows.js). In a game's profile the global capture method only counts
-    // while that profile follows it; the card on top of the page (js/game_profile.js) holds the game's own.
+    // The setting a row waits for, or '' while the row applies: the schema's depends_on (or the layout's, for a key the
+    // schema only knows under another section's name), and for one encoder's own settings the encoder that is used
+    // (js/encoder_rows.js). In a game's profile the global capture method only counts while that profile follows it; the
+    // card on top of the page (js/game_profile.js) holds the game's own.
     function waitsFor(key) {
         if (fold(key) === 'capture.capture_method' && ce.store.scope() !== 'global' &&
             ce.gameProfile.editedRoute(ce.store.scope()).capture !== 'inherit') return 'video_capture';
         const entry = ce.store.entry(key);
-        const gate = entry && entry.depends_on ? entry.depends_on : null;
+        const placed = ce.store.rowFor(key);
+        const gate = (entry && entry.depends_on) || (placed && placed.depends_on) || null;
         const values = gate && Array.isArray(gate.values) ? gate.values.map(fold) : [];
         if (ce.encoderRows) {
             const encoder = ce.encoderRows.ENCODER_KEY;
@@ -56,15 +58,16 @@
         const entry = ce.store.entry(row.key);
         const value = ce.store.value(row.key);
         const messages = ce.store.diagnosticsFor(row.key).slice();
-        const local = ce.rows.validate(row.widget, value, entry);
-        if (local !== '') messages.unshift(local);
         const where = ce.store.origin(row.key);
+        const local = ce.valueFormats.check(row, value, entry, where === 'draft');
+        if (local !== '') messages.unshift(local);
         return {
             value: value,
             inherited: ce.store.inherited(row.key),
             inheritedFrom: ce.store.inheritedFrom(row.key),
             overridden: ce.store.overridden(row.key),
             dirty: where === 'draft' || where === 'removed',
+            edited: where === 'draft',
             canReset: ce.store.canReset(row.key),
             showConfigKey: isTrue(ce.store.value('UI.show_config_keys')),
             diagnostics: messages

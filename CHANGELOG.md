@@ -6,6 +6,8 @@ Changes since [v0.1.7168](https://github.com/aufkrawall/capture-engine/releases/
 
 ### Improved
 
+- **Web UI settings no longer leave open what to type:** the video bitrate is a number with "Mbps" beside it, and typing `125`, `125Mbps` or `125000 kbps` means the same. Audio bit depth, sample rate and the DLSS presets are lists. Settings that take a word or a value of your own (such as lookahead, replay limits, HDR brightness, overlay colors and sensors) are a list with "Custom", which opens the field. `config.ini` keeps its format.
+- **Web UI explains a wrong value instead of saving it:** the setting and the bar at the bottom say what is expected, and "Apply changes" waits for the correction. Before, values such as a bit depth of `16-bit` were silently ignored, and a bitrate of `125` meant 125 bits per second. A `config.ini` that already contains such a value is pointed out as well.
 - **Crash reports from games say more about the cause:** the log now contains when the fault really happened and which modules led to it. Before, this information was often lost because the game only closed seconds later. For games with DLSS frame generation, the crash trace also lists which image buffers were last handed to Streamline.
 
 ### Fixed

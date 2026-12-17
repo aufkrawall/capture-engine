@@ -8,7 +8,8 @@
 // a row, a conflict, a save in flight - because "these edits are not saved yet" is the fact a person must not have to
 // scroll to find; with nothing to say it stays out of the way. Ctrl+S applies; Escape closes the review popover. A refusal keeps its sentences on
 // the rows they belong to and puts only the ones without a known key here, and a 409 is not an error but a question:
-// the settings moved, so reload them or keep what this page has.
+// the settings moved, so reload them or keep what this page has. An edit the runtime would not understand keeps Apply
+// off and is named here, because it may sit on a page that is not on screen.
 //
 // The bar reads everything from ce.store and js/pending_changes.js - the edits of every scope, not only of the one on
 // screen - and never owns a value of its own.
@@ -43,6 +44,7 @@
     function describeStored(text, known) {
         if (text === null || text === undefined) return 'nothing';
         if (known && known.valueLabels && known.valueLabels[text] !== undefined) return known.valueLabels[text];
+        if (known && known.row) return ce.valueFormats.describe(known.row, text);
         if (known && known.widget === 'toggle') {
             const lower = String(text).toLowerCase();
             if (TRUE_WORDS.indexOf(lower) >= 0) return 'On';
@@ -134,13 +136,20 @@
             if (!state) return;
             const count = ce.pendingChanges.lines().length;
             summary.textContent = state.saving ? 'Saving...' : ce.pendingChanges.summary();
-            const looseMessages = ce.store.looseDiagnostics();
+            const problems = ce.pendingChanges.problems();
+            // The row says the same under its control, but it may be on another page or in another profile.
+            const looseMessages = problems.map(function (problem) {
+                return (problem.scope === ce.store.scope() ? '' :
+                    problem.scope === 'global' ? 'Global settings, ' : problem.scope + ', ') +
+                    problem.label + ': ' + problem.message;
+            }).concat(ce.store.looseDiagnostics());
             loose.textContent = looseMessages.join(' ');
             loose.hidden = looseMessages.length === 0;
             const conflictState = ce.store.conflict();
             conflict.hidden = !conflictState;
             conflictText.textContent = conflictState && state.note ? state.note : CONFLICT_TEXT;
-            apply.disabled = count === 0 || state.saving;
+            apply.disabled = count === 0 || state.saving || problems.length !== 0;
+            keep.disabled = problems.length !== 0;
             discard.disabled = count === 0 || state.saving;
             review.disabled = false;
             bar.classList.toggle('applybar--dirty', count !== 0);
@@ -163,7 +172,7 @@
                 }
             }
             // An empty apply posted nothing, so there is nothing to report and nothing to claim.
-            if (result && result.empty) return;
+            if (result && (result.empty || result.invalid)) return;
             if (result && result.ok) {
                 if (typeof spec.onApplied === 'function') spec.onApplied();
                 return;
@@ -187,6 +196,7 @@
         async function runKeep() {
             state.note = '';
             const result = await ce.pendingChanges.keepMine();
+            if (result && result.invalid) return;
             if (result && result.ok) {
                 if (typeof spec.onApplied === 'function') spec.onApplied(result);
                 return;

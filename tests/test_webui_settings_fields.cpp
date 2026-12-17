@@ -1,0 +1,190 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 aufkrawall
+// The fields of the settings pages: whether a person can tell what to type into them (llm-wiki/webui.md).
+//
+// A field that shows a file's own spelling ("125Mbps", "default") leaves open whether a plain number would do, and the
+// loaders answer a wrong guess with a silent default. So a number field never opens on a word, a word is never typed,
+// and every spelling that is not plain has a `format` whose rule the page knows (assets/js/value_formats.js, run by
+// tools/tests/test_webui_value_formats.py). tests/test_webui_settings_layout.cpp holds the rest of the layout.
+#include "common/config/config_schema.h"
+#include "frontend/webui/webui_layout.h"
+#include "mediaengine/video/video_encoder_options.h"
+
+#include <gtest/gtest.h>
+
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <string>
+#include <string_view>
+
+#include "source_fragment_reader.h"
+
+namespace {
+
+using ce::config::SchemaEntry;
+using ce::config::SchemaType;
+using ce::frontend::webui::LayoutCard;
+using ce::frontend::webui::LayoutPage;
+using ce::frontend::webui::LayoutRow;
+using ce::frontend::webui::LayoutTab;
+using ce::frontend::webui::LayoutWidget;
+using ce::frontend::webui::SettingsLayout;
+
+std::string ReadAsset(const char* relative) {
+    return ce::test_source::ReadFile(std::filesystem::current_path() / "frontend/webui/assets" / relative);
+}
+
+const SchemaEntry* SchemaOf(const std::string& key) {
+    const size_t dot = key.find('.');
+    return ce::config::FindSchemaEntry(std::string_view(key).substr(0, dot), std::string_view(key).substr(dot + 1));
+}
+
+bool IsWord(std::string_view value) {
+    return value == "auto" || value == "default" || value == "off";
+}
+
+class SettingsFieldsTest : public ::testing::Test {
+protected:
+    void SetUp() override {
+        const std::string text = ReadAsset("layout/settings_layout.json");
+        ASSERT_FALSE(text.empty());
+        std::string error;
+        ASSERT_TRUE(layout_.Parse(text, error)) << error;
+    }
+
+    void EachRow(const std::function<void(const LayoutRow&)>& visit) const {
+        for (const LayoutPage& page : layout_.pages())
+            for (const LayoutTab& tab : page.tabs)
+                for (const LayoutCard& card : tab.cards)
+                    for (const LayoutRow& row : card.rows)
+                        visit(row);
+    }
+
+    SettingsLayout layout_;
+};
+
+// One row around the members a case is about.
+std::string OneRow(const std::string& members, const std::string& root = "") {
+    return "{" + root + R"("pages":[{"id":"p","label":"P","icon":"i","tabs":[{"id":"t","label":"T","cards":[)"
+           R"({"id":"c","title":"C","rows":[{"key":"Video.bitrate","tier":"basic","label":"L","help":"H.",)" +
+           members + "}]}]}]}]}";
+}
+
+}  // namespace
+
+TEST_F(SettingsFieldsTest, ANumberFieldNeverHoldsAWordOrAnUnnamedSpelling) {
+    size_t checked = 0;
+    EachRow([&checked](const LayoutRow& row) {
+        if (row.widget != LayoutWidget::kNumber && row.widget != LayoutWidget::kSlider)
+            return;
+        const SchemaEntry* entry = SchemaOf(row.key);
+        if (entry == nullptr)
+            return;  // a key the schema describes under another section's name
+        SCOPED_TRACE(row.key);
+        ++checked;
+        const bool numeric = entry->type == SchemaType::kInt || entry->type == SchemaType::kFloatText;
+        EXPECT_TRUE(numeric || !row.format.empty()) << "a text setting needs a format to be a number on the page";
+        EXPECT_FALSE(IsWord(entry->default_text ? entry->default_text : "")) << "use a choice row";
+    });
+    EXPECT_GT(checked, 30u);
+}
+
+TEST_F(SettingsFieldsTest, NobodyTypesAWordTheRuntimeReserves) {
+    EachRow([](const LayoutRow& row) {
+        if (row.widget != LayoutWidget::kText || row.key == "FaceCamera.device")
+            return;  // the camera row is a list of the detected cameras
+        SCOPED_TRACE(row.key);
+        const SchemaEntry* entry = SchemaOf(row.key);
+        ASSERT_NE(nullptr, entry);
+        EXPECT_FALSE(IsWord(entry->default_text ? entry->default_text : "")) << "use a choice row";
+    });
+}
+
+TEST_F(SettingsFieldsTest, EveryFormatHasARuleOnThePage) {
+    const std::string rules = ReadAsset("js/value_formats.js");
+    ASSERT_FALSE(rules.empty());
+    size_t formatted = 0;
+    EachRow([&](const LayoutRow& row) {
+        if (row.format.empty())
+            return;
+        ++formatted;
+        const bool known = rules.find("'" + row.format + "'") != std::string::npos ||
+                           rules.find(row.format + ": function") != std::string::npos;
+        EXPECT_TRUE(known) << row.key << " uses the format '" << row.format << "', which js/value_formats.js ignores";
+    });
+    EXPECT_GT(formatted, 50u);
+}
+
+// The two fields of the report this rule comes from, and the condition that hides a depth no codec reads.
+TEST_F(SettingsFieldsTest, BitrateIsANumberAndBitDepthIsAList) {
+    for (const char* key : {"Video.bitrate", "Video.max_bitrate"}) {
+        const LayoutRow* row = layout_.FindRow(key);
+        ASSERT_NE(nullptr, row) << key;
+        EXPECT_EQ(LayoutWidget::kNumber, row->widget) << key;
+        EXPECT_EQ("bitrate", row->format) << key;
+        EXPECT_EQ("Mbps", row->unit) << key;
+    }
+    const LayoutRow* depth = layout_.FindRow("Audio.bit_depth");
+    ASSERT_NE(nullptr, depth);
+    EXPECT_EQ(LayoutWidget::kSelect, depth->widget);
+    EXPECT_EQ("16-bit", depth->LabelFor("16"));
+    ASSERT_EQ("Audio.codec", depth->depends_on_key);
+    const LayoutRow* codec = layout_.FindRow(depth->depends_on_key);
+    ASSERT_NE(nullptr, codec) << "the condition is on no page";
+    for (const std::string& value : depth->depends_on_values)
+        EXPECT_NE(value, codec->LabelFor(value)) << value << " is no codec the page offers";
+    const LayoutRow* preset = layout_.FindRow("DLSS.dlss_sr_preset");
+    ASSERT_NE(nullptr, preset);
+    EXPECT_EQ(27u, preset->value_labels.size()) << "the shared set reached the row";
+}
+
+// What the page writes for a bitrate is what the encoder reads (storedBitrate in js/value_formats.js).
+TEST(SettingsFieldSpelling, TheEncoderReadsEveryBitrateThePageWrites) {
+    const struct {
+        const char* stored;
+        int64_t bps;
+    } cases[] = {{"125Mbps", 125000000}, {"12500kbps", 12500000}, {"1234567bps", 1234567}, {"0", 0}, {"125", 125}};
+    for (const auto& item : cases) {
+        int64_t bps = -1;
+        std::string error;
+        EXPECT_TRUE(ce::video::ParseBitrateString(item.stored, &bps, &error)) << item.stored << ": " << error;
+        EXPECT_EQ(item.bps, bps) << item.stored;
+    }
+    for (const char* refused : {"50M", "12.5Mbps", "fast"}) {
+        int64_t bps = 0;
+        std::string error;
+        EXPECT_FALSE(ce::video::ParseBitrateString(refused, &bps, &error)) << refused;
+    }
+}
+
+TEST(SettingsFieldDocument, RefusesAFieldItCannotShow) {
+    SettingsLayout layout;
+    std::string error;
+    ASSERT_TRUE(layout.Parse(OneRow(R"("widget":"choice","unit":"ms","min":"1","start":"10",)"
+                                    R"("value_labels":{"auto":"Automatic"})"), error)) << error;
+    EXPECT_EQ("10", layout.FindRow("Video.bitrate")->start);
+    ASSERT_TRUE(layout.Parse(OneRow(R"("widget":"select","value_labels":"words")",
+                                    R"("value_sets":{"words":{"a":"First"}},)"), error)) << error;
+    EXPECT_EQ("First", layout.FindRow("Video.bitrate")->LabelFor("a"));
+
+    const struct {
+        const char* members;
+        const char* named;
+    } cases[] = {
+        {R"("widget":"number","format":"dial")", "unknown format"},
+        {R"("widget":"number","format":"color")", "cannot show"},
+        {R"("widget":"text","format":"bitrate")", "cannot show"},
+        {R"("widget":"choice")", "value_labels"},
+        {R"("widget":"choice","format":"color","unit":"ms","value_labels":{"auto":"Automatic"})", "unit"},
+        {R"("widget":"choice","start":"ten","value_labels":{"auto":"Automatic"})", "start"},
+        {R"("widget":"number","start":"10")", "start"},
+        {R"("widget":"select","value_labels":"missing")", "no value set"},
+        {R"("widget":"number","depends_on":{"key":"Audio.codec","values":[]})", "depends_on.values"},
+        {R"("widget":"number","depends_on":{"key":"codec","values":["aac"]})", "depends_on.key"},
+    };
+    for (const auto& item : cases) {
+        EXPECT_FALSE(layout.Parse(OneRow(item.members), error)) << item.members;
+        EXPECT_NE(std::string::npos, error.find(item.named)) << item.members << ": " << error;
+    }
+}

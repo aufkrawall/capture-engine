@@ -30,19 +30,10 @@
         return fallback;
     }
 
-    // Parses video bitrate strings like "125Mbps", "50M", "20000kbps", "50000k", or raw bits/second.
-    function parseBitrateBps(raw) {
-        if (typeof raw !== 'string') return null;
-        const text = raw.trim().toLowerCase().replace(/\s+/g, '');
-        if (text === '') return null;
-        const match = /^([0-9]+(?:\.[0-9]+)?)(mbps|mb\/s|m|kbps|kb\/s|k|bps|b\/s)?$/.exec(text);
-        if (!match) return null;
-        const value = Number(match[1]);
-        if (!Number.isFinite(value) || value <= 0) return null;
-        const unit = match[2] || '';
-        if (unit === 'mbps' || unit === 'mb/s' || unit === 'm') return value * 1000000;
-        if (unit === 'kbps' || unit === 'kb/s' || unit === 'k') return value * 1000;
-        return value;
+    // The video bitrate the encoder will read, or null where the estimate has nothing to count with.
+    function videoBitrateBps(key) {
+        const bps = ce.valueFormats.bitrateBps(readValue(key));
+        return bps === null || bps === 0 ? null : bps;
     }
 
     function parseCapMb(raw) {
@@ -100,8 +91,8 @@
             const cap = parseCapMb(readValue(storage === 'disk' ? 'ReplayBuffer.max_disk_mb' : 'ReplayBuffer.max_memory_mb'));
             const rateControl = readValue('Video.rate_control').toUpperCase();
             const qualityDriven = QUALITY_MODES.indexOf(rateControl) >= 0;
-            const bitrateBps = parseBitrateBps(readValue('Video.bitrate'));
-            const maxBitrateBps = parseBitrateBps(readValue('Video.max_bitrate'));
+            const bitrateBps = videoBitrateBps('Video.bitrate');
+            const maxBitrateBps = videoBitrateBps('Video.max_bitrate');
             const videoBps = qualityDriven ? (maxBitrateBps || bitrateBps) : bitrateBps;
             const audio = estimateAudioBps();
 

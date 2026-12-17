@@ -17,7 +17,6 @@
     const fmt = ce.format;
 
     const TRUE_WORDS = ['true', '1', 'yes', 'on'];
-    const UNIT_KBPS = Object.freeze({ k: 1, m: 1000, g: 1000000 });
 
     function setting(key) {
         if (!ce.store || typeof ce.store.value !== 'function') return '';
@@ -33,18 +32,15 @@
         return value;
     }
 
-    // "75Mbps" -> 75000; "8000kbps" -> 8000. A bare number or another unit is not read: the page would have to guess.
+    // The configured bitrate as the encoder reads it, or null for none.
     function bitrateKbps(text) {
-        const match = /^([0-9]+(?:\.[0-9]+)?)\s*([kmg])(?:bps|b\/s)$/i.exec(text);
-        if (!match) return null;
-        const value = Number(match[1]) * UNIT_KBPS[match[2].toLowerCase()];
-        return Number.isFinite(value) && value > 0 ? value : null;
+        const bps = ce.valueFormats.bitrateBps(text);
+        return bps === null || bps === 0 ? null : bps / 1000;
     }
 
     function bitrateText(text) {
-        const match = /^([0-9]+(?:\.[0-9]+)?)\s*([kmg])(?:bps|b\/s)$/i.exec(text);
-        if (!match) return text;
-        return match[1] + ' ' + match[2].toUpperCase().replace('K', 'k') + 'bps';
+        const kbps = bitrateKbps(text);
+        return kbps === null ? text : fmt.bitrate(kbps);
     }
 
     // An estimate in the one unit a person plans with: minutes, then hours, then days.

@@ -6,13 +6,14 @@
 
 #include <algorithm>
 #include <initializer_list>
+#include <iterator>
 
 namespace ce::frontend::webui {
 namespace {
 
-// The document is one data file of about 80 KiB with roughly 4,600 values in it, so the reader's defaults (64 KiB,
+// The document is one data file of about 150 KiB with roughly 5,000 values in it, so the reader's defaults (64 KiB,
 // 4,096 values) are one wording change away from refusing a valid layout. The caps below leave room for another
-// two hundred rows and still bound everything a broken or hostile asset could make the server allocate.
+// hundred rows and still bound everything a broken or hostile asset could make the server allocate.
 constexpr size_t kMaxLayoutBytes = 256 * 1024;
 constexpr size_t kMaxLayoutValues = 16384;
 constexpr size_t kMaxLayoutPages = 16;
@@ -27,10 +28,17 @@ constexpr size_t kMinHiddenReasonBytes = 16;
 
 // The widget names the layout document carries, indexed by LayoutWidget: one list for the enumeration, the
 // parser and the page (assets/js/rows.js implements the same ones).
-constexpr const char* kWidgetNames[] = {"segmented", "toggle", "select", "number", "slider", "text",
+constexpr const char* kWidgetNames[] = {"segmented", "toggle", "select", "number", "slider", "choice", "text",
                                         "path",      "hotkey", "list",   "matrix", "ladder", "tracks"};
 constexpr size_t kWidgetCount = sizeof(kWidgetNames) / sizeof(kWidgetNames[0]);
-static_assert(kWidgetCount == 12, "the editor implements twelve widgets");
+static_assert(kWidgetCount == 13, "the editor implements thirteen widgets");
+
+// How a row's stored text is spelled, for the rows that are neither a plain number nor free text. The page knows the
+// rule behind each name (assets/js/value_formats.js): how the field shows the text, and what it refuses.
+constexpr const char* kFormatNames[] = {"integer", "listed",  "bitrate",       "color",          "sensor",    "resolution",
+                                        "font",    "options", "stream_server", "stream_address", "stream_key"};
+// The formats of a value that is typed as a number; a row without a format on a number field is one too.
+constexpr const char* kNumberFormats[] = {"integer", "bitrate"};
 
 // The card sources the page builds, in the order the error message lists them. The first group names no key: the
 // shell's own three cards, the two preview panes - the Overlay page's canvas and the Face camera tab's frame - which
@@ -211,11 +219,56 @@ bool IsPositiveDecimalStep(std::string_view text) {
     return false;
 }
 
+// Stored values and their friendly text, as one row writes them out or as a set several rows share.
+using ValueLabels = std::vector<std::pair<std::string, std::string>>;
+using ValueSets = std::vector<std::pair<std::string, ValueLabels>>;
+
+bool ParseValueLabels(const JsonValue& labels, const std::string& path, ValueLabels& out, std::string& error) {
+    if (labels.kind != JsonKind::Object)
+        return Fail(error, path, "expected an object");
+    if (labels.members.empty())
+        return Fail(error, path, "must not be empty");
+    for (const auto& member : labels.members) {
+        if (member.first.empty())
+            return Fail(error, path, "has an empty value");
+        if (member.second.kind != JsonKind::String || member.second.text.empty())
+            return Fail(error, path + "." + member.first, "expected friendly text");
+        out.emplace_back(member.first, member.second.text);
+    }
+    return true;
+}
+
+// A row's condition of its own, for a key the schema only describes under another section's name.
+bool ParseDependsOn(const JsonValue& value, const std::string& path, LayoutRow& row, std::string& error) {
+    if (!CheckMembers(value, {"key", "values"}, path, error))
+        return false;
+    if (!RequiredString(value, "key", path, 128, row.depends_on_key, error))
+        return false;
+    if (!IsSettingsKey(row.depends_on_key))
+        return Fail(error, Where(path, "key"), "expected a settings key such as 'Audio.codec'");
+    const JsonValue* values = nullptr;
+    if (!RequiredArray(value, "values", path, values, error) ||
+        !Bounded(*values, Where(path, "values"), 32, false, error))
+        return false;
+    for (const JsonValue& item : values->items) {
+        if (item.kind != JsonKind::String || item.text.empty())
+            return Fail(error, Where(path, "values"), "expected stored values");
+        row.depends_on_values.push_back(item.text);
+    }
+    return true;
+}
+
+template <size_t kCount>
+bool Contains(const char* const (&names)[kCount], std::string_view name) {
+    return std::any_of(std::begin(names), std::end(names), [name](const char* known) { return name == known; });
+}
+
 // One row of one card.
-bool ParseRow(const JsonValue& value, std::string_view path, LayoutRow& row, std::string& error) {
+bool ParseRow(const JsonValue& value, std::string_view path, const ValueSets& sets, LayoutRow& row,
+              std::string& error) {
     if (!CheckMembers(value,
-                      {"key", "tier", "widget", "label", "help", "unit", "min", "max", "step", "value_labels",
-                       "switch_key"},
+                      {"key", "tier", "widget", "label", "help", "format", "unit", "min", "max", "step", "start",
+                       "value_labels", "switch_key", "depends_on"},
                       path, error))
         return false;
     if (!RequiredString(value, "key", path, 128, row.key, error))
@@ -241,7 +294,23 @@ bool ParseRow(const JsonValue& value, std::string_view path, LayoutRow& row, std
     if (!RequiredString(value, "help", path, kMaxHelpBytes, row.help, error))
         return false;
 
-    const bool is_numeric = row.widget == LayoutWidget::kNumber || row.widget == LayoutWidget::kSlider;
+    const bool is_choice = row.widget == LayoutWidget::kChoice;
+    const bool is_select = row.widget == LayoutWidget::kSelect;
+    bool has_format = false;
+    if (!OptionalString(value, "format", path, 16, row.format, has_format, error))
+        return false;
+    if (has_format && !Contains(kFormatNames, row.format))
+        return Fail(error, Where(path, "format"), "unknown format " + Quote(row.format));
+    const bool number_format = !has_format || Contains(kNumberFormats, row.format);
+    const bool is_number = row.widget == LayoutWidget::kNumber;
+    // A number field cannot hold a color, and a text field has no use for a number's rule.
+    const bool format_fits = (is_number && number_format) || is_choice || is_select ||
+                             (row.widget == LayoutWidget::kText && !number_format);
+    if (has_format && !format_fits)
+        return Fail(error, Where(path, "format"), "the widget cannot show the format " + Quote(row.format));
+
+    const bool is_numeric = is_number || row.widget == LayoutWidget::kSlider || (is_choice && number_format) ||
+                            (is_select && row.format == "integer");
 
     bool has_unit = false;
     if (!OptionalString(value, "unit", path, kMaxUnitBytes, row.unit, has_unit, error))
@@ -249,13 +318,13 @@ bool ParseRow(const JsonValue& value, std::string_view path, LayoutRow& row, std
     if (has_unit && row.unit.empty())
         return Fail(error, Where(path, "unit"), "must not be empty");
     if (has_unit && !is_numeric)
-        return Fail(error, Where(path, "unit"), "only a number or slider row shows a unit");
+        return Fail(error, Where(path, "unit"), "only a row of numbers shows a unit");
 
     bool has_min = false;
     if (!OptionalString(value, "min", path, kMaxStepBytes, row.min, has_min, error))
         return false;
     if (has_min && !is_numeric)
-        return Fail(error, Where(path, "min"), "only a number or slider row can set a minimum");
+        return Fail(error, Where(path, "min"), "only a row of numbers can set a minimum");
     if (has_min && !IsDecimalBound(row.min))
         return Fail(error, Where(path, "min"), "expected a decimal number");
 
@@ -263,7 +332,7 @@ bool ParseRow(const JsonValue& value, std::string_view path, LayoutRow& row, std
     if (!OptionalString(value, "max", path, kMaxStepBytes, row.max, has_max, error))
         return false;
     if (has_max && !is_numeric)
-        return Fail(error, Where(path, "max"), "only a number or slider row can set a maximum");
+        return Fail(error, Where(path, "max"), "only a row of numbers can set a maximum");
     if (has_max && !IsDecimalBound(row.max))
         return Fail(error, Where(path, "max"), "expected a decimal number");
 
@@ -271,9 +340,21 @@ bool ParseRow(const JsonValue& value, std::string_view path, LayoutRow& row, std
     if (!OptionalString(value, "step", path, kMaxStepBytes, row.step, has_step, error))
         return false;
     if (has_step && !is_numeric)
-        return Fail(error, Where(path, "step"), "only a number or slider row can set a step");
+        return Fail(error, Where(path, "step"), "only a row of numbers can set a step");
     if (has_step && !IsPositiveDecimalStep(row.step))
         return Fail(error, Where(path, "step"), "expected a positive decimal step such as '0.1'");
+
+    bool has_start = false;
+    if (!OptionalString(value, "start", path, kMaxStepBytes, row.start, has_start, error))
+        return false;
+    if (has_start && !is_choice)
+        return Fail(error, Where(path, "start"), "only a choice row has a value Custom starts from");
+    if (has_start && number_format && !IsDecimalBound(row.start))
+        return Fail(error, Where(path, "start"), "expected a decimal number");
+
+    const JsonValue* depends_on = value.Member("depends_on");
+    if (depends_on != nullptr && !ParseDependsOn(*depends_on, Where(path, "depends_on"), row, error))
+        return false;
 
     bool has_switch = false;
     if (!OptionalString(value, "switch_key", path, 128, row.switch_key, has_switch, error))
@@ -284,29 +365,26 @@ bool ParseRow(const JsonValue& value, std::string_view path, LayoutRow& row, std
         return Fail(error, Where(path, "switch_key"), "expected a settings key such as 'FpsLimiter.general_enabled'");
 
     const JsonValue* labels = value.Member("value_labels");
-    if (labels != nullptr) {
-        if (labels->kind != JsonKind::Object)
-            return Fail(error, Where(path, "value_labels"), "expected an object");
-        if (labels->members.empty())
-            return Fail(error, Where(path, "value_labels"), "must not be empty");
-        for (const auto& member : labels->members) {
-            if (member.first.empty())
-                return Fail(error, Where(path, "value_labels"), "has an empty value");
-            if (member.second.kind != JsonKind::String || member.second.text.empty())
-                return Fail(error, Where(path, "value_labels") + "." + member.first, "expected friendly text");
-            row.value_labels.emplace_back(member.first, member.second.text);
-        }
+    if (labels != nullptr && labels->kind == JsonKind::String) {
+        const auto shared = std::find_if(sets.begin(), sets.end(),
+                                         [labels](const auto& entry) { return entry.first == labels->text; });
+        if (shared == sets.end())
+            return Fail(error, Where(path, "value_labels"), "names no value set " + Quote(labels->text));
+        row.value_labels = shared->second;
+    } else if (labels != nullptr &&
+               !ParseValueLabels(*labels, Where(path, "value_labels"), row.value_labels, error)) {
+        return false;
     }
     // A select or segmented control exists to show friendly words; without them it would show the stored spelling
     // of the value, which is exactly what the page must not do.
-    const bool needs_labels = row.widget == LayoutWidget::kSelect || row.widget == LayoutWidget::kSegmented;
+    const bool needs_labels = is_select || is_choice || row.widget == LayoutWidget::kSegmented;
     if (needs_labels && row.value_labels.empty())
-        return Fail(error, Where(path, "value_labels"), "a select or segmented row needs one label per value");
+        return Fail(error, Where(path, "value_labels"), "a select, choice or segmented row needs one label per value");
     return true;
 }
 
-bool ParseCard(const JsonValue& value, std::string_view path, LayoutCard& card, size_t& row_count,
-               std::vector<std::string>& placed, std::string& error) {
+bool ParseCard(const JsonValue& value, std::string_view path, const ValueSets& sets, LayoutCard& card,
+               size_t& row_count, std::vector<std::string>& placed, std::string& error) {
     if (!CheckMembers(value, {"id", "title", "source", "rows"}, path, error))
         return false;
     if (!RequiredString(value, "id", path, 32, card.id, error))
@@ -343,7 +421,7 @@ bool ParseCard(const JsonValue& value, std::string_view path, LayoutCard& card, 
     for (size_t index = 0; index < rows->items.size(); ++index) {
         const std::string row_path = Indexed(Where(path, "rows"), index);
         LayoutRow row;
-        if (!ParseRow(rows->items[index], row_path, row, error))
+        if (!ParseRow(rows->items[index], row_path, sets, row, error))
             return false;
         for (const std::string& seen : placed) {
             if (EqualsFolded(seen, row.key))
@@ -356,8 +434,8 @@ bool ParseCard(const JsonValue& value, std::string_view path, LayoutCard& card, 
     return true;
 }
 
-bool ParseTab(const JsonValue& value, std::string_view path, LayoutTab& tab, size_t& row_count,
-              std::vector<std::string>& placed, std::string& error) {
+bool ParseTab(const JsonValue& value, std::string_view path, const ValueSets& sets, LayoutTab& tab,
+              size_t& row_count, std::vector<std::string>& placed, std::string& error) {
     if (!CheckMembers(value, {"id", "label", "cards"}, path, error))
         return false;
     if (!RequiredString(value, "id", path, 32, tab.id, error))
@@ -376,7 +454,7 @@ bool ParseTab(const JsonValue& value, std::string_view path, LayoutTab& tab, siz
     for (size_t index = 0; index < cards->items.size(); ++index) {
         const std::string card_path = Indexed(Where(path, "cards"), index);
         LayoutCard card;
-        if (!ParseCard(cards->items[index], card_path, card, row_count, placed, error))
+        if (!ParseCard(cards->items[index], card_path, sets, card, row_count, placed, error))
             return false;
         const bool duplicate = std::any_of(tab.cards.begin(), tab.cards.end(),
                                            [&card](const LayoutCard& other) { return other.id == card.id; });
@@ -387,8 +465,8 @@ bool ParseTab(const JsonValue& value, std::string_view path, LayoutTab& tab, siz
     return true;
 }
 
-bool ParsePage(const JsonValue& value, std::string_view path, LayoutPage& page, size_t& row_count,
-               std::vector<std::string>& placed, std::string& error) {
+bool ParsePage(const JsonValue& value, std::string_view path, const ValueSets& sets, LayoutPage& page,
+               size_t& row_count, std::vector<std::string>& placed, std::string& error) {
     if (!CheckMembers(value, {"id", "label", "icon", "tabs"}, path, error))
         return false;
     if (!RequiredString(value, "id", path, 32, page.id, error))
@@ -411,7 +489,7 @@ bool ParsePage(const JsonValue& value, std::string_view path, LayoutPage& page, 
     for (size_t index = 0; index < tabs->items.size(); ++index) {
         const std::string tab_path = Indexed(Where(path, "tabs"), index);
         LayoutTab tab;
-        if (!ParseTab(tabs->items[index], tab_path, tab, row_count, placed, error))
+        if (!ParseTab(tabs->items[index], tab_path, sets, tab, row_count, placed, error))
             return false;
         const bool duplicate = std::any_of(page.tabs.begin(), page.tabs.end(),
                                            [&tab](const LayoutTab& other) { return other.id == tab.id; });
@@ -565,13 +643,24 @@ bool SettingsLayout::Parse(std::string_view json, std::string& error) {
         error.append(std::to_string(read.offset));
         return false;
     }
-    if (!CheckMembers(root, {"version", "pages", "hidden"}, "", error))
+    if (!CheckMembers(root, {"version", "value_sets", "pages", "hidden"}, "", error))
         return false;
     if (const JsonValue* version = root.Member("version")) {
         // The literal text, not the double: "1.0" is a different document than "1" for this reader, and a
         // version the loader does not know must not be accepted because it happens to equal one.
         if (version->kind != JsonKind::Number || version->text != "1")
             return Fail(error, "version", "expected 1");
+    }
+    ValueSets sets;
+    if (const JsonValue* shared = root.Member("value_sets")) {
+        if (shared->kind != JsonKind::Object)
+            return Fail(error, "value_sets", "expected an object");
+        for (const auto& member : shared->members) {
+            ValueLabels labels;
+            if (!ParseValueLabels(member.second, Where("value_sets", member.first), labels, error))
+                return false;
+            sets.emplace_back(member.first, std::move(labels));
+        }
     }
     const JsonValue* pages = nullptr;
     if (!RequiredArray(root, "pages", "", pages, error))
@@ -585,7 +674,7 @@ bool SettingsLayout::Parse(std::string_view json, std::string& error) {
     for (size_t index = 0; index < pages->items.size(); ++index) {
         const std::string path = Indexed("pages", index);
         LayoutPage page;
-        if (!ParsePage(pages->items[index], path, page, row_count, placed, error))
+        if (!ParsePage(pages->items[index], path, sets, page, row_count, placed, error))
             return false;
         const bool duplicate = std::any_of(pages_.begin(), pages_.end(),
                                            [&page](const LayoutPage& other) { return other.id == page.id; });

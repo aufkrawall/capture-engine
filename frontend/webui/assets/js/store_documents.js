@@ -41,6 +41,12 @@
         if (!document || !Array.isArray(document.pages)) return null;
         const pages = [];
         const placed = new Map();
+        const sets = document.value_sets && typeof document.value_sets === 'object' ? document.value_sets : {};
+        // A row writes its words out or names one of the document's shared sets.
+        const wordsOf = function (labels) {
+            const words = typeof labels === 'string' ? sets[labels] : labels;
+            return words && typeof words === 'object' ? words : {};
+        };
         document.pages.forEach(function (rawPage) {
             if (!rawPage || typeof rawPage.id !== 'string' || !Array.isArray(rawPage.tabs)) return;
             const tabs = [];
@@ -63,9 +69,12 @@
                             min: typeof rawRow.min === 'string' ? rawRow.min : '',
                             max: typeof rawRow.max === 'string' ? rawRow.max : '',
                             step: typeof rawRow.step === 'string' ? rawRow.step : '',
-                            value_labels: rawRow.value_labels && typeof rawRow.value_labels === 'object'
-                                ? rawRow.value_labels
-                                : {},
+                            // How the stored text is spelled (js/value_formats.js), and what "Custom" starts from.
+                            format: typeof rawRow.format === 'string' ? rawRow.format : '',
+                            start: typeof rawRow.start === 'string' ? rawRow.start : '',
+                            depends_on: rawRow.depends_on && typeof rawRow.depends_on.key === 'string'
+                                ? rawRow.depends_on : null,
+                            value_labels: wordsOf(rawRow.value_labels),
                             // The on/off key a number row also stands for: 0 is off (js/row_binding.js).
                             switch_key: typeof rawRow.switch_key === 'string' ? rawRow.switch_key : ''
                         };

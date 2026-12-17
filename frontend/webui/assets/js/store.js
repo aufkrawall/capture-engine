@@ -35,8 +35,8 @@
         paths: 'api/v1/settings/paths',
         pickFolder: 'api/v1/settings/pick_folder'
     };
-    const WIDGETS = ['segmented', 'toggle', 'select', 'number', 'slider', 'text', 'path', 'hotkey', 'list', 'matrix',
-        'ladder', 'tracks'];
+    const WIDGETS = ['segmented', 'toggle', 'select', 'number', 'slider', 'choice', 'text', 'path', 'hotkey', 'list',
+        'matrix', 'ladder', 'tracks'];
 
     let layout = null;
     let layoutProblem = '';

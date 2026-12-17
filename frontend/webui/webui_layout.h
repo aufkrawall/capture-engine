@@ -17,6 +17,7 @@
 //
 // Shape (paths relative to the page root):
 //   {"version":1,
+//    "value_sets":{"dlss_presets":{"default":"Default","A":"Preset A"}},
 //    "pages":[{"id":"recording","label":"Recording","icon":"recording",
 //              "tabs":[{"id":"capture","label":"Capture and video",
 //                       "cards":[{"id":"video","title":"Video",
@@ -26,7 +27,10 @@
 //
 // A row's `tier` is "basic" or "expert"; expert rows sit behind the card's disclosure. `value_labels` maps a
 // stored value to the friendly text the select or segmented control shows for it, and `unit` is the suffix a
-// number row displays. A card may instead carry `source`, naming the page module that builds its body: "prefs" for
+// number row displays; instead of writing the labels out, rows with the same ones name a `value_sets` entry. `format`
+// says how the stored text is spelled where that is not plain ("bitrate" is the number in the field plus a unit in the
+// file), `start` is the value a choice row's Custom begins with, and `depends_on` hides a row the way the schema's own
+// member does, for a key the schema describes under another section. A card may instead carry `source`, naming the page module that builds its body: "prefs" for
 // the theme and sidebar the shell owns, "file" for the settings file card and "backup" for exporting and importing
 // the settings name no key at all, "overlay_preview" is the Overlay page's sticky preview pane and "camera_preview"
 // the Face camera tab's frame, neither of them naming a key either. "audio_apps", "audio_tracks" and "audio_devices"
@@ -55,6 +59,8 @@ enum class LayoutWidget : uint8_t {
     kSelect,
     kNumber,
     kSlider,
+    // The row's words with "Custom" at the end and a field for a value of its own, which is a number or a checked text.
+    kChoice,
     kText,
     kPath,
     kHotkey,
@@ -79,10 +85,15 @@ struct LayoutRow {
     LayoutWidget widget = LayoutWidget::kText;
     std::string label;
     std::string help;
+    std::string format;  // how the stored text is spelled (kFormatNames); empty for a plain number or free text
     std::string unit;  // the suffix a number row shows; empty when the value has no unit
     std::string min;   // optional decimal lower bound for number rows whose schema type is string; empty = schema bound
     std::string max;   // optional decimal upper bound for number rows whose schema type is string; empty = schema bound
     std::string step;  // optional positive decimal step for number rows (e.g. "0.1", "0.01"); empty = default
+    std::string start;  // what a choice row's Custom begins with; empty opens an empty field
+    // The key this row waits for and the values that show it; empty unless the layout states a condition of its own.
+    std::string depends_on_key;
+    std::vector<std::string> depends_on_values;
     // The on/off key this number also stands for: 0 switches it off, anything else on. Empty for a row of one key. The
     // layout lists that key as hidden, because this row is where it is edited.
     std::string switch_key;

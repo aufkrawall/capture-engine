@@ -46,6 +46,14 @@ class SettingsPageSteps:
             f"(() => {{ const b = {TAB_JS}({json.dumps(text)}); if (!b) return false; b.click(); return true; }})()")
         self.assertTrue(pressed, f"the page offers a {text!r} tab")
 
+    def _choose(self, row: str, value: str) -> None:
+        self.page.evaluate(f"(s => {{ s.value = {json.dumps(value)}; s.dispatchEvent(new Event('change')); }})"
+                           f"(document.querySelector({json.dumps(row)} + ' select'))")
+
+    def _type(self, row: str, text: str) -> None:
+        self.page.evaluate(f"(i => {{ i.focus(); i.value = {json.dumps(text)}; i.dispatchEvent(new Event('input')); }})"
+                           f"(document.querySelector({json.dumps(row)} + ' input'))")
+
     def test_7d2_the_overlay_preview_shows_the_profile_on_screen(self) -> None:
         # The renderer reads the saved global settings, so everything a profile says differently travels with the
         # request: here the fixture profile's stored layout, then a change on top of it, and a reset that falls back to
@@ -245,7 +253,7 @@ class SettingsPageSteps:
         self.page.evaluate("ce.store.resetAll()")
         self.page.evaluate("location.hash = '#home'")
 
-    def test_8n_number_stepper_uses_dot_decimals_and_default_auto_selects(self) -> None:
+    def test_8n_number_stepper_uses_dot_decimals_and_custom_opens_one(self) -> None:
         self.page.evaluate("location.hash = '#enhancements'")
         try:
             self.page.wait_for(
@@ -267,24 +275,18 @@ class SettingsPageSteps:
             self.page.evaluate("ce.store.resetAll()")
             self._tab("Unreal Engine 5")
             self.page.wait_for(
-                "Boolean(document.querySelector('[data-key=\"UE5.tonemapper_sharpen\"] .number__input'))",
-                "the UE5 tonemapper sharpen stepper")
+                "Boolean(document.querySelector('[data-key=\"UE5.tonemapper_sharpen\"] .own-value'))",
+                "the UE5 tonemapper sharpen choice")
             ue5_row = '[data-key="UE5.tonemapper_sharpen"]'
-            ue5_sharpen = f'{ue5_row} .number__input'
-            box = self.page.evaluate(f"(() => {{ const i = document.querySelector('{ue5_sharpen}'); "
-                                     "i.scrollIntoView({block: 'start'}); const r = i.getBoundingClientRect(); "
-                                     "return {x: r.left + r.width / 2, y: r.top + r.height / 2}; })()")
+            field = f"document.querySelector('{ue5_row} .own-value__field')"
+            self.assertTrue(self.page.evaluate(f"{field}.hidden"), "a word needs no number beside it")
+            self._choose(ue5_row, "#custom")
+            self.assertFalse(self.page.evaluate(f"{field}.hidden"), "Custom opens the number")
+            self.assertEqual(self.page.evaluate("ce.store.value('UE5.tonemapper_sharpen')"), "0.5",
+                             "Custom starts from a value that can be applied")
             self.page.call("Page.bringToFront")
-            self.page.call("Input.dispatchMouseEvent", type="mousePressed", x=box["x"], y=box["y"],
-                           button="left", clickCount=1)
-            self.page.call("Input.dispatchMouseEvent", type="mouseReleased", x=box["x"], y=box["y"],
-                           button="left", clickCount=1)
-            selected = self.page.evaluate(f"(() => {{ const i = document.querySelector('{ue5_sharpen}'); "
-                                          "return i.value.slice(i.selectionStart, i.selectionEnd); })()")
-            self.assertEqual(selected, "default", "clicking a field holding 'default' highlights it for replacement")
+            self.page.evaluate(f"document.querySelector('{ue5_row} .number__input').select()")
             self.page.call("Input.insertText", text="0.05")
-            self.assertEqual(self.page.evaluate(f"document.querySelector('{ue5_sharpen}').value"), "0.05",
-                             "typing after one click replaces 'default' directly")
             self.page.evaluate(f"document.querySelector('{ue5_row} .number__step--up').click()")
             self.assertEqual(self.page.evaluate("ce.store.value('UE5.tonemapper_sharpen')"), "0.06")
             self.page.evaluate(f"document.querySelector('{ue5_row} .number__step--down').click()")
@@ -383,6 +385,61 @@ class SettingsPageSteps:
                 self.page.evaluate(
                     f"document.querySelector({json.dumps(swatch)}).classList.contains('color-field__swatch--set')"))
             self.assertEqual(self.page.evaluate("window.__ceErrors"), [], "no script error during polish checks")
+        finally:
+            self.page.evaluate("ce.store.resetAll()")
+            self.page.evaluate("location.hash = '#home'")
+
+    def test_8p_a_field_takes_both_spellings_and_apply_waits_for_a_correction(self) -> None:
+        bitrate = '[data-key="Video.bitrate"]'
+        depth = '[data-key="Audio.bit_depth"]'
+        lookahead = '[data-key="NVENC.lookahead"]'
+        apply = f"{BUTTON_JS}('Apply changes')"
+        try:
+            self.page.evaluate("location.hash = '#recording'")
+            self.page.wait_for(f"Boolean(document.querySelector('{bitrate} .number__input'))", "the bitrate number")
+            self.assertEqual(self.page.evaluate(f"document.querySelector('{bitrate} .number__unit').textContent"),
+                             "Mbps")
+            for typed in ("130", "130Mbps", "130000 kbps"):
+                self._type(bitrate, typed)
+                self.assertEqual(self.page.evaluate("ce.store.value('Video.bitrate')"), "130Mbps", typed)
+            self.page.evaluate("document.activeElement.blur()")
+            self.assertEqual(self.page.evaluate(f"document.querySelector('{bitrate} input').value"), "130",
+                             "the field keeps the number alone")
+            self.page.screenshot("8p_bitrate")
+
+            self._type(bitrate, "fast")
+            self.assertEqual(self.page.evaluate(f"document.querySelector('{bitrate} .setting__note').textContent"),
+                             "Enter a number of Mbps.")
+            self.assertTrue(self.page.evaluate(f"{apply}.disabled"), "an edit nobody understands is not sent")
+            self.assertIn("Bitrate: Enter a number of Mbps.",
+                          self.page.evaluate("document.querySelector('.applybar').textContent"))
+            self._type(bitrate, "130")
+            self.assertFalse(self.page.evaluate(f"{apply}.disabled"))
+            self.page.evaluate("ce.store.resetAll()")
+
+            # A word is picked and a number typed, and typing through a word ("0" is Off) keeps the field open.
+            self.page.evaluate("ce.store.set('Video.encoder', 'av1_nvenc')")
+            self._choose(lookahead, "#custom")
+            self.assertEqual(self.page.evaluate("ce.store.value('NVENC.lookahead')"), "20")
+            self.assertEqual(self.page.evaluate("document.activeElement.className"), "input number__input")
+            self._choose(lookahead, "off")
+            self.page.evaluate("document.activeElement.blur()")
+            self.page.wait_for(f"document.querySelector('{lookahead} .own-value__field').hidden",
+                               "Off closes the field")
+            self.page.evaluate("ce.store.resetAll()")
+
+            self.page.evaluate("location.hash = '#audio'")
+            self._tab("Format")
+            self.page.wait_for(f"Boolean(document.querySelector('{depth} select'))", "the bit depth list")
+            self.page.evaluate("ce.store.set('Audio.codec', 'aac')")
+            self.assertTrue(self.page.evaluate(f"document.querySelector('{depth}').hidden"), "AAC has no bit depth")
+            self.page.evaluate("ce.store.set('Audio.codec', 'flac')")
+            self.assertFalse(self.page.evaluate(f"document.querySelector('{depth}').hidden"))
+            self.assertEqual(
+                self.page.evaluate(f"[...document.querySelectorAll('{depth} option')].map(o => o.textContent)"),
+                ["Automatic", "16-bit", "24-bit", "32-bit"])
+            self.page.screenshot("8p_bit_depth")
+            self.assertEqual(self.page.evaluate("window.__ceErrors"), [], "no script error while typing")
         finally:
             self.page.evaluate("ce.store.resetAll()")
             self.page.evaluate("location.hash = '#home'")

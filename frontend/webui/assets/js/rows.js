@@ -2,10 +2,11 @@
 // Copyright (c) 2026 aufkrawall
 
 // The widgets of a settings row (the web UI plan, section 9.5): segmented control, toggle, select, number with a
-// unit, text, path, hotkey, list, matrix, ladder and tracks.
+// unit, words with a value beside them, text, path, hotkey, list, matrix, ladder and tracks.
 //
 // One row is words plus one control, and the control only ever reports the settings text the runtime stores, so a
-// widget can be swapped by changing the layout and nothing here has to know what the key means. `ce.rows.create`
+// widget can be swapped by changing the layout and nothing here has to know what the key means. How a stored text reads
+// in a field and what may be typed there is js/value_formats.js's. `ce.rows.create`
 // builds the row and returns `update(state)`; the view calls it whenever the draft, the scope or the diagnostics
 // change, and `state.value` is what the control shows.
 //
@@ -19,12 +20,15 @@
     'use strict';
 
     const dom = ce.dom;
+    const formats = ce.valueFormats;
+    const normalizeDecimal = formats.normalizeDecimal;
 
-    const WIDGETS = ['segmented', 'toggle', 'select', 'number', 'slider', 'text', 'path', 'hotkey', 'list', 'matrix',
-        'ladder', 'tracks'];
+    const WIDGETS = ['segmented', 'toggle', 'select', 'number', 'slider', 'choice', 'text', 'path', 'hotkey', 'list',
+        'matrix', 'ladder', 'tracks'];
 
     const TRUE_WORDS = ['true', '1', 'yes', 'on'];
-    const SENTINEL_WORDS = ['default', 'auto', 'off'];
+    // The choice widget's own option, which is no stored value.
+    const CUSTOM_OPTION = '#custom';
 
     let nextId = 0;
 
@@ -42,74 +46,19 @@
             ? ce.hotkeyCapture.describeHotkey(text) : (typeof text === 'string' ? text : '');
     }
 
-    function normalizeDecimal(text) {
-        return String(text == null ? '' : text).replace(/,/g, '.');
-    }
-
-    function decimalsOf(text) {
-        const dot = String(text).indexOf('.');
-        return dot < 0 ? 0 : String(text).length - dot - 1;
-    }
-
-    function formatDecimal(value, places) {
-        const fixed = value.toFixed(places);
-        const trimmed = places > 0 ? fixed.replace(/\.?0+$/, '') : fixed;
-        return trimmed === '-0' ? '0' : trimmed;
-    }
-
-    function resolveStep(row, entry) {
-        if (row && typeof row.step === 'string' && row.step !== '') return row.step;
-        if (entry && entry.type === 'float_text') {
-            const min = Number.parseFloat(entry.min);
-            const max = Number.parseFloat(entry.max);
-            if (Number.isFinite(min) && Number.isFinite(max) && max - min <= 2) return '0.1';
-        }
-        return '1';
-    }
-
-    // The number field's bounds and arrow step, from the layout row and schema.
-    function bounds(row, entry) {
-        const limits = { min: null, max: null, step: resolveStep(row, entry) };
-        const rawMin = row && typeof row.min === 'string' && row.min !== '' ? row.min : (entry ? entry.min : null);
-        const rawMax = row && typeof row.max === 'string' && row.max !== '' ? row.max : (entry ? entry.max : null);
-        const min = Number.parseFloat(rawMin);
-        const max = Number.parseFloat(rawMax);
-        if (Number.isFinite(min)) limits.min = min;
-        if (Number.isFinite(max)) limits.max = max;
-        return limits;
-    }
-
-    // Advances a numeric text value by `delta` steps, clamping to bounds and rounding out binary-float drift.
-    function stepValue(currentText, delta, limits) {
-        const step = Number.parseFloat(limits.step);
-        const stride = Number.isFinite(step) && step > 0 ? step : 1;
-        const normalized = normalizeDecimal(String(currentText == null ? '' : currentText).trim());
-        const parsed = normalized === '' ? NaN : Number(normalized);
-        const base = Number.isFinite(parsed) ? parsed : 0;
-        let next = base + delta * stride;
-        if (limits.min !== null && next < limits.min) next = limits.min;
-        if (limits.max !== null && next > limits.max) next = limits.max;
-        const places = Math.min(6, Math.max(decimalsOf(limits.step), Number.isFinite(parsed) ? decimalsOf(normalized) : 0));
-        return formatDecimal(next, places);
-    }
-
-    function isSentinelValue(text) {
-        return SENTINEL_WORDS.indexOf(String(text == null ? '' : text).trim().toLowerCase()) >= 0;
-    }
-
     // Clicking into a field holding a sentinel word ("default", "auto", "off") highlights the whole word so typing
     // replaces it directly; a second click inside the already-focused field places the caret normally.
     function attachSentinelSelect(input) {
         let selectOnMouseUp = false;
         input.addEventListener('focus', function () {
-            if (!isSentinelValue(input.value)) return;
+            if (!formats.isSentinelValue(input.value)) return;
             input.select();
             selectOnMouseUp = true;
         });
         input.addEventListener('mouseup', function (event) {
             if (!selectOnMouseUp) return;
             selectOnMouseUp = false;
-            if (!isSentinelValue(input.value)) return;
+            if (!formats.isSentinelValue(input.value)) return;
             event.preventDefault();
             input.select();
         });
@@ -150,8 +99,7 @@
     // The values a control offers: the layout's words first, in their document order, then anything the schema
     // accepts that the layout has not worded yet.
     function optionValues(row, entry) {
-        const labels = row.value_labels || {};
-        const values = Object.keys(labels);
+        const values = formats.wordsOf(row);
         (entry && entry.values ? entry.values : []).forEach(function (value) {
             if (values.indexOf(value) < 0) values.push(value);
         });
@@ -322,8 +270,10 @@
             node: select,
             id: id,
             set: function (text, state) {
-                const value = String(text);
-                if (value !== '' && values.indexOf(value) < 0) {
+                const word = row.format ? formats.wordFor(row, text, options.entry, state.edited) : null;
+                const known = word === null ? formats.match(values, String(text)) : word;
+                const value = known === null ? String(text) : known;
+                if (value !== '' && known === null) {
                     values.push(value);
                     select.appendChild(dom.el('option', { attrs: { value: value }, text: labelFor(value) }));
                 }
@@ -334,17 +284,74 @@
         };
     }
 
+    // The row's words as a list, with "Custom" at its end for a value of its own: the field beside the list is there
+    // only while the value is none of the words, so nobody has to type "auto" or wonder whether a number may stand
+    // where a word does. Choosing Custom starts from the last own value, else from the layout's `start`; without one the
+    // field opens empty and the row says what belongs there.
+    function buildChoice(row, options) {
+        const id = uniqueId('setting');
+        const words = formats.wordsOf(row);
+        const select = dom.el('select', { class: 'select', attrs: { id: id } }, words.map(function (word) {
+            return dom.el('option', { attrs: { value: word }, text: row.value_labels[word] });
+        }).concat(dom.el('option', { attrs: { value: CUSTOM_OPTION }, text: 'Custom' })));
+        const build = formats.isNumber(row) ? buildNumber : buildText;
+        const field = build(row, { entry: options.entry, onChange: options.onChange });
+        const own = dom.el('div', { class: 'own-value__field' }, [field.node]);
+        const input = field.node.matches('input') ? field.node : field.node.querySelector('input');
+        input.setAttribute('aria-label', row.label + ', custom value');
+        let shown = { text: '', state: {} };
+        let lastOwn = row.start || '';
+
+        // A value being typed may pass through one of the words ("0" on the way to "0.5"), so the field stays until it
+        // loses the focus.
+        function paint() {
+            const typing = own.contains(document.activeElement);
+            const word = typing ? null : formats.wordFor(row, shown.text, options.entry, shown.state.edited);
+            if (word === null) field.set(shown.text, shown.state);
+            if (!typing && word === null && shown.text !== '') lastOwn = shown.text;
+            select.value = word === null ? CUSTOM_OPTION : word;
+            select.disabled = shown.state.disabled === true;
+            own.hidden = word !== null;
+        }
+
+        select.addEventListener('change', function () {
+            if (select.value !== CUSTOM_OPTION) {
+                options.onChange(select.value);
+                return;
+            }
+            options.onChange(lastOwn);
+            // An empty start over an empty stored text is no edit, and read as the default it would close the field again.
+            shown = { text: lastOwn, state: { disabled: false, edited: true } };
+            paint();
+            field.focus();
+        });
+        own.addEventListener('focusout', function () {
+            // The focus is still on its way while this event runs, so the next element answers instead of the document.
+            window.setTimeout(paint, 0);
+        });
+        return {
+            node: dom.el('div', { class: 'own-value' }, [select, own]),
+            id: id,
+            set: function (text, state) {
+                shown = { text: String(text), state: state };
+                paint();
+            },
+            focus: function () { select.focus(); }
+        };
+    }
+
     // Uses a text input with decimal inputmode and explicit stepper buttons rather than native <input type="number">:
     // browsers localize native number inputs to commas on non-English locales and step by 1 under step="any". This
     // control always displays and stores dot-decimals, accepts comma input by normalizing it to a dot, and steps by the
-    // row's own increment (0.1 for fine decimal settings, 1 otherwise).
+    // row's own increment (0.1 for fine decimal settings, 1 otherwise). The unit beside the field is the one the number is
+    // in; a unit typed or pasted behind the number is understood and tidied away when the field loses the focus.
     function buildNumber(row, options) {
         const id = uniqueId('setting');
-        const limits = bounds(row, options.entry);
-        const input = dom.el('input', {
-            class: 'input number__input',
-            attrs: { type: 'text', id: id, inputmode: 'decimal', spellcheck: 'false', autocomplete: 'off' }
-        });
+        const limits = formats.bounds(row, options.entry);
+        const attrs = { type: 'text', id: id, inputmode: 'decimal', spellcheck: 'false', autocomplete: 'off' };
+        // An empty bitrate leaves it to the encoder; every other number needs one.
+        if (row.format === 'bitrate') attrs.placeholder = 'Automatic';
+        const input = dom.el('input', { class: 'input number__input', attrs: attrs });
         const up = dom.el('button', {
             class: 'number__step number__step--up',
             attrs: { type: 'button', tabindex: '-1', 'aria-label': 'Increase ' + row.label }
@@ -362,9 +369,13 @@
 
         function applyStep(delta) {
             if (input.disabled) return;
-            const next = stepValue(input.value, delta, limits);
-            input.value = next;
-            options.onChange(next);
+            input.value = formats.stepValue(tidy(), delta, limits);
+            options.onChange(formats.toStored(row, input.value));
+        }
+
+        // The field's text as the field itself would write it: "125000 kbps" in a field of Mbps is 125.
+        function tidy() {
+            return formats.toField(row, formats.toStored(row, input.value));
         }
 
         input.addEventListener('input', function () {
@@ -375,8 +386,9 @@
                 input.value = normalized;
                 if (start !== null && end !== null) input.setSelectionRange(start, end);
             }
-            options.onChange(normalized);
+            options.onChange(formats.toStored(row, normalized));
         });
+        input.addEventListener('blur', function () { input.value = tidy(); });
         input.addEventListener('keydown', function (event) {
             if (event.key === 'ArrowUp') {
                 event.preventDefault();
@@ -390,12 +402,11 @@
             button.addEventListener('mousedown', function (event) { event.preventDefault(); });
             button.addEventListener('click', function () { applyStep(index === 0 ? 1 : -1); });
         });
-        attachSentinelSelect(input);
         return {
             node: node,
             id: id,
             set: function (text, state) {
-                if (document.activeElement !== input) input.value = normalizeDecimal(text);
+                if (document.activeElement !== input) input.value = formats.toField(row, text);
                 const disabled = state.disabled === true;
                 input.disabled = disabled;
                 up.disabled = disabled;
@@ -411,7 +422,7 @@
     // in the row's step increments while typing or stepping allows exact entry. A datalist tick marks the default value
     // (such as 100%) when it sits strictly inside the range.
     function buildSlider(row, options) {
-        const limits = bounds(row, options.entry);
+        const limits = formats.bounds(row, options.entry);
         const min = limits.min !== null ? limits.min : 0;
         const max = limits.max !== null ? limits.max : 100;
         const rangeAttrs = {
@@ -469,13 +480,6 @@
     function isColorRow(row) {
         const key = row && typeof row.key === 'string' ? row.key.toLowerCase() : '';
         return /_color($|_)/.test(key);
-    }
-
-    // Normalizes a 6-digit hex color (optional leading '#') to '#RRGGBB', or '' for 'auto' / incomplete text.
-    function hexColor(text) {
-        const raw = String(text == null ? '' : text).trim();
-        const hex = raw.charAt(0) === '#' ? raw.slice(1) : raw;
-        return /^[0-9a-fA-F]{6}$/.test(hex) ? '#' + hex : '';
     }
 
     function isSecretRow(row, entry) {
@@ -545,7 +549,7 @@
             }
             const swatch = dom.el('span', { class: 'color-field__swatch', attrs: { 'aria-hidden': 'true' } });
             function paintSwatch(value) {
-                const hex = hexColor(value);
+                const hex = formats.hexColor(value);
                 swatch.classList.toggle('color-field__swatch--set', hex !== '');
                 swatch.style.setProperty('--swatch', hex || 'transparent');
             }
@@ -636,6 +640,7 @@
         select: buildSelect,
         number: buildNumber,
         slider: buildSlider,
+        choice: buildChoice,
         text: buildText,
         path: buildPath,
         hotkey: buildHotkey,
@@ -644,20 +649,6 @@
         ladder: buildLadder,
         tracks: buildTracks
     };
-
-    // Checks what a person typed against the bounds the runtime describes. An empty answer means the value can be
-    // applied; otherwise the sentence is what the row shows under the control.
-    function validate(widget, text, entry) {
-        if (!entry) return '';
-        if (entry.type !== 'int' && entry.type !== 'float_text') return '';
-        const trimmed = String(text == null ? '' : text).trim();
-        const value = Number(trimmed);
-        if (trimmed === '' || !Number.isFinite(value)) return 'Enter a number.';
-        const limits = bounds(null, entry);
-        if (limits.min !== null && value < limits.min) return 'Enter at least ' + limits.min + '.';
-        if (limits.max !== null && value > limits.max) return 'Enter at most ' + limits.max + '.';
-        return '';
-    }
 
     // One settings row: the words on the left, the control on the right, the row's state underneath.
     function create(row, options) {
@@ -710,7 +701,8 @@
         function update(state) {
             const current = state || {};
             control.set(current.value === undefined ? '' : current.value, {
-                disabled: current.disabled === true
+                disabled: current.disabled === true,
+                edited: current.edited === true
             });
             keyChip.hidden = current.showConfigKey !== true;
             const words = [];
@@ -750,12 +742,6 @@
         // A fixed set of choices as the same radiogroup the segmented control uses, for a page that builds its own
         // switcher (the overlay preview's sample and backdrop). It takes the shape of a row: value_labels and an entry.
         choiceGroup: optionGroup,
-        validate: validate,
-        describeHotkey: describeHotkey,
-        normalizeDecimal: normalizeDecimal,
-        resolveStep: resolveStep,
-        stepValue: stepValue,
-        isSentinelValue: isSentinelValue,
-        hexColor: hexColor
+        describeHotkey: describeHotkey
     };
 }(window.ce = window.ce || {}));

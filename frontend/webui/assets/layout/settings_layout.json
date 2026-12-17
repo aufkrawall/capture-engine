@@ -1,5 +1,36 @@
 {
   "version": 1,
+  "value_sets": {
+    "dlss_presets": {
+      "default": "Default",
+      "A": "Preset A",
+      "B": "Preset B",
+      "C": "Preset C",
+      "D": "Preset D",
+      "E": "Preset E",
+      "F": "Preset F",
+      "G": "Preset G",
+      "H": "Preset H",
+      "I": "Preset I",
+      "J": "Preset J",
+      "K": "Preset K",
+      "L": "Preset L",
+      "M": "Preset M",
+      "N": "Preset N",
+      "O": "Preset O",
+      "P": "Preset P",
+      "Q": "Preset Q",
+      "R": "Preset R",
+      "S": "Preset S",
+      "T": "Preset T",
+      "U": "Preset U",
+      "V": "Preset V",
+      "W": "Preset W",
+      "X": "Preset X",
+      "Y": "Preset Y",
+      "Z": "Preset Z"
+    }
+  },
   "pages": [
     {
       "id": "recording",
@@ -91,9 +122,17 @@
                 {
                   "key": "WGC.wgc_smoothness_floor_ms",
                   "tier": "expert",
-                  "widget": "text",
+                  "widget": "choice",
                   "label": "Minimum buffer",
-                  "help": "Automatic learns a useful minimum at startup; 0 disables it, or enter milliseconds up to the buffer size above."
+                  "help": "Automatic learns a useful minimum at startup. A minimum of your own must not be above the buffer size.",
+                  "format": "integer",
+                  "unit": "ms",
+                  "min": "1",
+                  "start": "10",
+                  "value_labels": {
+                    "auto": "Automatic",
+                    "0": "Off"
+                  }
                 },
                 {
                   "key": "WGC.wgc_retained_yuv",
@@ -172,16 +211,22 @@
                 {
                   "key": "Video.bitrate",
                   "tier": "basic",
-                  "widget": "text",
+                  "widget": "number",
                   "label": "Bitrate",
-                  "help": "For example 125Mbps, or a number in bits per second. Constant quality, quantization, and lossless modes ignore it."
+                  "help": "Higher looks better and makes larger files. Empty lets the encoder choose. Constant quality, quantization, and lossless modes ignore it.",
+                  "format": "bitrate",
+                  "unit": "Mbps",
+                  "min": "0.1"
                 },
                 {
                   "key": "Video.max_bitrate",
                   "tier": "expert",
-                  "widget": "text",
+                  "widget": "number",
                   "label": "Maximum bitrate",
-                  "help": "The ceiling a variable or quality-driven rate control may reach."
+                  "help": "The ceiling a variable or quality-driven rate control may reach. Empty lets the encoder choose.",
+                  "format": "bitrate",
+                  "unit": "Mbps",
+                  "min": "0.1"
                 },
                 {
                   "key": "Video.rate_control",
@@ -289,16 +334,20 @@
                 {
                   "key": "Video.buffer_size",
                   "tier": "expert",
-                  "widget": "text",
+                  "widget": "number",
                   "label": "Bitrate buffer",
-                  "help": "The encoder's buffer size, for example 250Mbps. Empty lets the encoder choose."
+                  "help": "How much data the encoder may save up for a busy scene. Empty lets the encoder choose.",
+                  "format": "bitrate",
+                  "unit": "Mbit",
+                  "min": "0.1"
                 },
                 {
                   "key": "Video.custom_options",
                   "tier": "expert",
                   "widget": "text",
                   "label": "Extra encoder options",
-                  "help": "Additional options in key=value pairs separated by colons. Empty adds none."
+                  "help": "Additional options in key=value pairs separated by colons. Empty adds none.",
+                  "format": "options"
                 },
                 {
                   "key": "Video.capture_cursor",
@@ -358,9 +407,16 @@
                 {
                   "key": "NVENC.split_encode",
                   "tier": "expert",
-                  "widget": "number",
+                  "widget": "select",
                   "label": "Split encoding",
-                  "help": "Shares each frame across the graphics card's encoder engines for more throughput. 0 turns it off, 1 lets the driver choose, 2 to 4 request that many strips."
+                  "help": "Shares each frame across the graphics card's encoder engines for more throughput. It needs HEVC or AV1.",
+                  "value_labels": {
+                    "0": "Off",
+                    "1": "On, the driver picks the strips",
+                    "2": "2 strips",
+                    "3": "3 strips",
+                    "4": "4 strips"
+                  }
                 },
                 {
                   "key": "NVENC.qp",
@@ -372,9 +428,18 @@
                 {
                   "key": "NVENC.lookahead",
                   "tier": "basic",
-                  "widget": "text",
+                  "widget": "choice",
                   "label": "Lookahead",
-                  "help": "Off, Automatic for a 20-frame depth, or a depth from 1 to 31."
+                  "help": "How far the encoder looks ahead to spend its bitrate where it helps. Automatic uses 20 frames.",
+                  "format": "integer",
+                  "unit": "frames",
+                  "min": "1",
+                  "max": "31",
+                  "start": "20",
+                  "value_labels": {
+                    "off": "Off",
+                    "auto": "Automatic"
+                  }
                 },
                 {
                   "key": "NVENC.spatial_aq",
@@ -454,9 +519,18 @@
                 {
                   "key": "AMF.lookahead",
                   "tier": "basic",
-                  "widget": "text",
+                  "widget": "choice",
                   "label": "Lookahead",
-                  "help": "Off, Automatic for a 20-frame depth, or a depth from 1 to 41. It needs 8-bit SDR footage."
+                  "help": "How far the encoder looks ahead to spend its bitrate where it helps. Automatic uses 20 frames. It needs 8-bit SDR footage.",
+                  "format": "integer",
+                  "unit": "frames",
+                  "min": "1",
+                  "max": "41",
+                  "start": "20",
+                  "value_labels": {
+                    "off": "Off",
+                    "auto": "Automatic"
+                  }
                 },
                 {
                   "key": "AMF.spatial_aq",
@@ -482,9 +556,17 @@
                 {
                   "key": "AMF.async_depth",
                   "tier": "expert",
-                  "widget": "text",
+                  "widget": "choice",
                   "label": "Async depth (frames in flight)",
-                  "help": "Automatic keeps 16 frames and about 100 milliseconds above 160 fps; 1 to 42 sets it directly."
+                  "help": "Frames the encoder may work on at once. Automatic keeps 16 frames and about 100 milliseconds above 160 fps.",
+                  "format": "integer",
+                  "unit": "frames",
+                  "min": "1",
+                  "max": "42",
+                  "start": "16",
+                  "value_labels": {
+                    "auto": "Automatic"
+                  }
                 },
                 {
                   "key": "AMF.preanalysis",
@@ -570,9 +652,17 @@
                 {
                   "key": "QuickSync.async_depth",
                   "tier": "expert",
-                  "widget": "text",
+                  "widget": "choice",
                   "label": "Async depth (frames in flight)",
-                  "help": "Automatic keeps about 100 milliseconds of frames in flight; 1 to 64 sets it directly."
+                  "help": "Frames the encoder may work on at once. Automatic keeps about 100 milliseconds of frames in flight.",
+                  "format": "integer",
+                  "unit": "frames",
+                  "min": "1",
+                  "max": "64",
+                  "start": "16",
+                  "value_labels": {
+                    "auto": "Automatic"
+                  }
                 },
                 {
                   "key": "QuickSync.low_power",
@@ -589,9 +679,18 @@
                 {
                   "key": "QuickSync.lookahead",
                   "tier": "basic",
-                  "widget": "text",
+                  "widget": "choice",
                   "label": "Lookahead",
-                  "help": "Off, Automatic for a 20-frame depth, or a depth from 1 to 100."
+                  "help": "How far the encoder looks ahead to spend its bitrate where it helps. Automatic uses 20 frames.",
+                  "format": "integer",
+                  "unit": "frames",
+                  "min": "1",
+                  "max": "100",
+                  "start": "20",
+                  "value_labels": {
+                    "off": "Off",
+                    "auto": "Automatic"
+                  }
                 },
                 {
                   "key": "QuickSync.mbbrc",
@@ -928,16 +1027,35 @@
                 {
                   "key": "ReplayBuffer.max_memory_mb",
                   "tier": "expert",
-                  "widget": "text",
+                  "widget": "choice",
                   "label": "Memory limit",
-                  "help": "Automatic stays within a safe share of your memory. Memory storage drops the oldest footage at the limit instead of spilling to disk."
+                  "help": "Automatic stays within a safe share of your memory. Memory storage drops the oldest footage at the limit instead of spilling to disk.",
+                  "format": "integer",
+                  "unit": "MB",
+                  "min": "64",
+                  "max": "65536",
+                  "step": "256",
+                  "start": "4096",
+                  "value_labels": {
+                    "auto": "Automatic"
+                  }
                 },
                 {
                   "key": "ReplayBuffer.max_disk_mb",
                   "tier": "expert",
-                  "widget": "text",
+                  "widget": "choice",
                   "label": "Disk limit",
-                  "help": "Automatic sizes the buffer from the clip length and the bitrate and keeps 1 GB of the drive free; 0 means no limit."
+                  "help": "Automatic sizes the buffer from the clip length and the bitrate. 1 GB of the drive always stays free.",
+                  "format": "integer",
+                  "unit": "MB",
+                  "min": "256",
+                  "max": "1048576",
+                  "step": "1024",
+                  "start": "20480",
+                  "value_labels": {
+                    "auto": "Automatic",
+                    "0": "No limit"
+                  }
                 },
                 {
                   "key": "ReplayBuffer.clear_after_save",
@@ -988,9 +1106,16 @@
                 {
                   "key": "FaceCamera.resolution",
                   "tier": "basic",
-                  "widget": "text",
+                  "widget": "choice",
                   "label": "Resolution",
-                  "help": "Automatic leaves it to the camera. A fixed size such as 1280x720 asks for the closest native mode."
+                  "help": "Automatic leaves it to the camera. A size asks for the closest native mode.",
+                  "format": "resolution",
+                  "value_labels": {
+                    "auto": "Automatic",
+                    "640x480": "640 by 480",
+                    "1280x720": "1280 by 720",
+                    "1920x1080": "1920 by 1080"
+                  }
                 },
                 {
                   "key": "FaceCamera.fps",
@@ -1125,7 +1250,8 @@
                   "tier": "expert",
                   "widget": "text",
                   "label": "Border color",
-                  "help": "Six hexadecimal digits, for example #FFFFFF for white."
+                  "help": "The color of the frame around the camera picture. Six hex digits, like #FFFFFF for white.",
+                  "format": "color"
                 }
               ]
             },
@@ -1169,21 +1295,24 @@
                   "tier": "basic",
                   "widget": "text",
                   "label": "Server address",
-                  "help": "The ingest server from the service's encoder setup page, including its application path."
+                  "help": "The ingest server from the service's encoder setup page, including its application path.",
+                  "format": "stream_server"
                 },
                 {
                   "key": "Streaming.stream_key",
                   "tier": "basic",
                   "widget": "text",
                   "label": "Stream key",
-                  "help": "Treat it like a password. It is stored in the settings file, and Capture Engine keeps it out of its logs."
+                  "help": "Treat it like a password. It is stored in the settings file, and Capture Engine keeps it out of its logs.",
+                  "format": "stream_key"
                 },
                 {
                   "key": "Streaming.url",
                   "tier": "expert",
                   "widget": "text",
                   "label": "Complete publishing address",
-                  "help": "When set, it replaces the server and the stream key."
+                  "help": "When set, it replaces the server and the stream key.",
+                  "format": "stream_address"
                 },
                 {
                   "key": "Streaming.video_bitrate",
@@ -1354,16 +1483,39 @@
                 {
                   "key": "Audio.sample_rate",
                   "tier": "basic",
-                  "widget": "text",
+                  "widget": "select",
                   "label": "Sample rate",
-                  "help": "Automatic uses 48000 Hz. Opus always records at 48000 Hz."
+                  "help": "Automatic uses 48 kHz. Opus always records at 48 kHz.",
+                  "format": "integer",
+                  "min": "1",
+                  "value_labels": {
+                    "default": "Automatic",
+                    "44100": "44.1 kHz",
+                    "48000": "48 kHz",
+                    "96000": "96 kHz"
+                  }
                 },
                 {
                   "key": "Audio.bit_depth",
                   "tier": "expert",
-                  "widget": "text",
+                  "widget": "select",
                   "label": "Bit depth",
-                  "help": "Automatic uses 24-bit for ALAC, FLAC and PCM. AAC and Opus ignore the depth."
+                  "help": "Automatic uses 24-bit. Only ALAC, FLAC and PCM have a bit depth.",
+                  "format": "listed",
+                  "depends_on": {
+                    "key": "Audio.codec",
+                    "values": [
+                      "alac",
+                      "flac",
+                      "pcm"
+                    ]
+                  },
+                  "value_labels": {
+                    "default": "Automatic",
+                    "16": "16-bit",
+                    "24": "24-bit",
+                    "32": "32-bit"
+                  }
                 },
                 {
                   "key": "Audio.downmix",
@@ -1499,9 +1651,13 @@
                 {
                   "key": "Overlay.font",
                   "tier": "expert",
-                  "widget": "text",
+                  "widget": "choice",
                   "label": "Font",
-                  "help": "Any installed font, by the name Windows lists. Automatic uses Bahnschrift SemiBold."
+                  "help": "Automatic uses Bahnschrift SemiBold. Custom takes any installed font, by the name Windows lists.",
+                  "format": "font",
+                  "value_labels": {
+                    "auto": "Automatic"
+                  }
                 },
                 {
                   "key": "Overlay.font_weight",
@@ -1554,7 +1710,8 @@
                   "tier": "expert",
                   "widget": "text",
                   "label": "Text color",
-                  "help": "Six hexadecimal digits; a leading # is optional."
+                  "help": "The color of the readings. Six hex digits, like #FFFFFF for white.",
+                  "format": "color"
                 },
                 {
                   "key": "Overlay.text_outline",
@@ -1568,7 +1725,8 @@
                   "tier": "expert",
                   "widget": "text",
                   "label": "Outline color",
-                  "help": "Six hexadecimal digits; a leading # is optional."
+                  "help": "The color around the text. Six hex digits, like #FFFFFF for white.",
+                  "format": "color"
                 },
                 {
                   "key": "Overlay.text_outline_thickness",
@@ -1584,7 +1742,8 @@
                   "tier": "expert",
                   "widget": "text",
                   "label": "Background color",
-                  "help": "Six hexadecimal digits; a leading # is optional."
+                  "help": "The color behind the overlay. Six hex digits, like #FFFFFF for white.",
+                  "format": "color"
                 },
                 {
                   "key": "Overlay.bg_alpha",
@@ -1597,9 +1756,16 @@
                 {
                   "key": "Overlay.hdr_paper_white",
                   "tier": "expert",
-                  "widget": "text",
+                  "widget": "choice",
                   "label": "HDR brightness",
-                  "help": "Automatic matches the monitor's calibrated SDR white; otherwise enter 1 to 10000 nits."
+                  "help": "How bright the overlay's white is on an HDR display. Automatic matches the monitor's calibrated SDR white.",
+                  "unit": "nits",
+                  "min": "1",
+                  "max": "10000",
+                  "start": "203",
+                  "value_labels": {
+                    "auto": "Automatic"
+                  }
                 }
               ]
             },
@@ -1722,63 +1888,100 @@
                   "tier": "expert",
                   "widget": "text",
                   "label": "FPS color",
-                  "help": "Six hexadecimal digits; a leading # is optional."
+                  "help": "The color of the frame rate. Six hex digits, like #FFFFFF for white.",
+                  "format": "color"
                 },
                 {
                   "key": "Overlay.frametime_color",
                   "tier": "expert",
                   "widget": "text",
                   "label": "Frame time color",
-                  "help": "Six hexadecimal digits; a leading # is optional."
+                  "help": "The color of the frame time graph. Six hex digits, like #FFFFFF for white.",
+                  "format": "color"
                 },
                 {
                   "key": "Overlay.cpu_color",
                   "tier": "expert",
-                  "widget": "text",
+                  "widget": "choice",
                   "label": "CPU color",
-                  "help": "Six hexadecimal digits for the label, or \"auto\" to use the overlay's default color."
+                  "help": "The color of the label. Automatic uses the overlay's own.",
+                  "format": "color",
+                  "start": "FFFFFF",
+                  "value_labels": {
+                    "auto": "Automatic"
+                  }
                 },
                 {
                   "key": "Overlay.gpu_color",
                   "tier": "expert",
-                  "widget": "text",
+                  "widget": "choice",
                   "label": "GPU color",
-                  "help": "Six hexadecimal digits for the label, or \"auto\" to use the overlay's default color."
+                  "help": "The color of the label. Automatic uses the overlay's own.",
+                  "format": "color",
+                  "start": "FFFFFF",
+                  "value_labels": {
+                    "auto": "Automatic"
+                  }
                 },
                 {
                   "key": "Overlay.ram_color",
                   "tier": "expert",
-                  "widget": "text",
+                  "widget": "choice",
                   "label": "RAM color",
-                  "help": "Six hexadecimal digits for the label, or \"auto\" to use the overlay's default color."
+                  "help": "The color of the label. Automatic uses the overlay's own.",
+                  "format": "color",
+                  "start": "FFFFFF",
+                  "value_labels": {
+                    "auto": "Automatic"
+                  }
                 },
                 {
                   "key": "Overlay.vram_color",
                   "tier": "expert",
-                  "widget": "text",
+                  "widget": "choice",
                   "label": "VRAM color",
-                  "help": "Six hexadecimal digits for the label, or \"auto\" to use the overlay's default color."
+                  "help": "The color of the label. Automatic uses the overlay's own.",
+                  "format": "color",
+                  "start": "FFFFFF",
+                  "value_labels": {
+                    "auto": "Automatic"
+                  }
                 },
                 {
                   "key": "Overlay.load_color_low",
                   "tier": "expert",
-                  "widget": "text",
+                  "widget": "choice",
                   "label": "Load color, low",
-                  "help": "For processor and graphics card load below 50%. Six hexadecimal digits, or \"auto\" for the text color."
+                  "help": "For processor and graphics card load below 50%. Automatic uses the text color.",
+                  "format": "color",
+                  "start": "FFFFFF",
+                  "value_labels": {
+                    "auto": "Automatic"
+                  }
                 },
                 {
                   "key": "Overlay.load_color_med",
                   "tier": "expert",
-                  "widget": "text",
+                  "widget": "choice",
                   "label": "Load color, medium",
-                  "help": "For load from 50% to 84%. Six hexadecimal digits, or \"auto\" for the text color."
+                  "help": "For load from 50% to 84%. Automatic uses the text color.",
+                  "format": "color",
+                  "start": "FFFFFF",
+                  "value_labels": {
+                    "auto": "Automatic"
+                  }
                 },
                 {
                   "key": "Overlay.load_color_high",
                   "tier": "expert",
-                  "widget": "text",
+                  "widget": "choice",
                   "label": "Load color, high",
-                  "help": "For load at or above 85%. Six hexadecimal digits, or \"auto\" for amber."
+                  "help": "For load at or above 85%. Automatic uses amber.",
+                  "format": "color",
+                  "start": "FFFFFF",
+                  "value_labels": {
+                    "auto": "Automatic"
+                  }
                 }
               ]
             }
@@ -1937,65 +2140,110 @@
                 {
                   "key": "HardwareSensors.cpu_temperature",
                   "tier": "expert",
-                  "widget": "text",
+                  "widget": "choice",
                   "label": "CPU temperature",
-                  "help": "Automatic, Off, or an exact sensor identifier."
+                  "help": "Custom takes an exact sensor identifier.",
+                  "format": "sensor",
+                  "value_labels": {
+                    "auto": "Automatic",
+                    "off": "Off"
+                  }
                 },
                 {
                   "key": "HardwareSensors.gpu_temperature",
                   "tier": "expert",
-                  "widget": "text",
+                  "widget": "choice",
                   "label": "GPU temperature",
-                  "help": "Automatic follows the busiest GPU."
+                  "help": "Automatic follows the busiest GPU.",
+                  "format": "sensor",
+                  "value_labels": {
+                    "auto": "Automatic",
+                    "off": "Off"
+                  }
                 },
                 {
                   "key": "HardwareSensors.cpu_package_power",
                   "tier": "expert",
-                  "widget": "text",
+                  "widget": "choice",
                   "label": "CPU package power",
-                  "help": "Automatic, Off, or an exact sensor identifier."
+                  "help": "Custom takes an exact sensor identifier.",
+                  "format": "sensor",
+                  "value_labels": {
+                    "auto": "Automatic",
+                    "off": "Off"
+                  }
                 },
                 {
                   "key": "HardwareSensors.gpu_package_power",
                   "tier": "expert",
-                  "widget": "text",
+                  "widget": "choice",
                   "label": "GPU power",
-                  "help": "Automatic, Off, or an exact sensor identifier."
+                  "help": "Custom takes an exact sensor identifier.",
+                  "format": "sensor",
+                  "value_labels": {
+                    "auto": "Automatic",
+                    "off": "Off"
+                  }
                 },
                 {
                   "key": "HardwareSensors.gpu_fan",
                   "tier": "expert",
-                  "widget": "text",
+                  "widget": "choice",
                   "label": "GPU fan",
-                  "help": "Automatic, Off, or an exact sensor identifier."
+                  "help": "Custom takes an exact sensor identifier.",
+                  "format": "sensor",
+                  "value_labels": {
+                    "auto": "Automatic",
+                    "off": "Off"
+                  }
                 },
                 {
                   "key": "HardwareSensors.cpu_core_clock",
                   "tier": "expert",
-                  "widget": "text",
+                  "widget": "choice",
                   "label": "CPU clock",
-                  "help": "Automatic averages the performance cores of a hybrid CPU and also shows the highest core."
+                  "help": "Automatic averages the performance cores of a hybrid CPU and also shows the highest core.",
+                  "format": "sensor",
+                  "value_labels": {
+                    "auto": "Automatic",
+                    "off": "Off"
+                  }
                 },
                 {
                   "key": "HardwareSensors.gpu_core_clock",
                   "tier": "expert",
-                  "widget": "text",
+                  "widget": "choice",
                   "label": "GPU core clock",
-                  "help": "Automatic, Off, or an exact sensor identifier."
+                  "help": "Custom takes an exact sensor identifier.",
+                  "format": "sensor",
+                  "value_labels": {
+                    "auto": "Automatic",
+                    "off": "Off"
+                  }
                 },
                 {
                   "key": "HardwareSensors.gpu_memory_clock",
                   "tier": "expert",
-                  "widget": "text",
+                  "widget": "choice",
                   "label": "GPU memory clock",
-                  "help": "Automatic, Off, or an exact sensor identifier."
+                  "help": "Custom takes an exact sensor identifier.",
+                  "format": "sensor",
+                  "value_labels": {
+                    "auto": "Automatic",
+                    "off": "Off"
+                  }
                 },
                 {
                   "key": "HardwareSensors.gpu_voltage",
                   "tier": "expert",
-                  "widget": "text",
+                  "widget": "choice",
                   "label": "GPU voltage",
-                  "help": "Automatic, Off, or an exact sensor identifier."
+                  "help": "Custom takes an exact sensor identifier.",
+                  "format": "sensor",
+                  "value_labels": {
+                    "auto": "Automatic",
+                    "off": "Off"
+                  }
                 }
               ]
             }
@@ -2126,12 +2374,16 @@
                 {
                   "key": "Graphics.mip_bias",
                   "tier": "expert",
-                  "widget": "number",
+                  "widget": "choice",
                   "label": "Mip bias",
-                  "help": "Default, or a number from -16 to 15.99. Negative values sharpen distant textures.",
+                  "help": "Negative values sharpen distant textures.",
                   "min": "-16",
                   "max": "15.99",
-                  "step": "0.1"
+                  "step": "0.1",
+                  "start": "0",
+                  "value_labels": {
+                    "default": "Leave as it is"
+                  }
                 },
                 {
                   "key": "Graphics.mip_bias_mode",
@@ -2148,16 +2400,30 @@
                 {
                   "key": "Graphics.mip_bias_min",
                   "tier": "expert",
-                  "widget": "text",
+                  "widget": "choice",
                   "label": "Lowest mip bias",
-                  "help": "Default, or a lower bound that keeps the game's own bias from going further."
+                  "help": "A lower bound that keeps the game's own bias from going further.",
+                  "min": "-16",
+                  "max": "15.99",
+                  "step": "0.1",
+                  "start": "-1",
+                  "value_labels": {
+                    "default": "No limit"
+                  }
                 },
                 {
                   "key": "Graphics.mip_bias_max",
                   "tier": "expert",
-                  "widget": "text",
+                  "widget": "choice",
                   "label": "Highest mip bias",
-                  "help": "Default, or an upper bound. It must not be below the lowest value."
+                  "help": "An upper bound. It must not be below the lowest value.",
+                  "min": "-16",
+                  "max": "15.99",
+                  "step": "0.1",
+                  "start": "0",
+                  "value_labels": {
+                    "default": "No limit"
+                  }
                 },
                 {
                   "key": "Graphics.force_mip_bias_clamp",
@@ -2180,16 +2446,30 @@
                 {
                   "key": "Graphics.cpu_prerender_limit",
                   "tier": "basic",
-                  "widget": "number",
+                  "widget": "choice",
                   "label": "Max pre-rendered frames (CPU queue limit)",
-                  "help": "-1 leaves the game alone; 0 fully serializes frame submission and 1 to 6 sets the queue depth."
+                  "help": "Frames the game may prepare ahead of the graphics card. 0 fully serializes frame submission.",
+                  "unit": "frames",
+                  "min": "0",
+                  "max": "6",
+                  "start": "1",
+                  "value_labels": {
+                    "-1": "Leave as it is"
+                  }
                 },
                 {
                   "key": "Graphics.backbuffer_count",
                   "tier": "expert",
-                  "widget": "number",
+                  "widget": "choice",
                   "label": "Back buffers",
-                  "help": "-1 leaves the game alone; 2 to 6 sets it."
+                  "help": "How many images the swap chain holds.",
+                  "format": "integer",
+                  "min": "2",
+                  "max": "6",
+                  "start": "3",
+                  "value_labels": {
+                    "-1": "Leave as it is"
+                  }
                 },
                 {
                   "key": "Graphics.legacy_d3d_native_overlay",
@@ -2333,23 +2613,29 @@
                 {
                   "key": "DLSS.dlss_sr_preset",
                   "tier": "basic",
-                  "widget": "text",
+                  "widget": "select",
                   "label": "Super resolution preset",
-                  "help": "The model super resolution uses, for every quality mode. Default keeps what the game asks for; otherwise a preset letter from A to Z."
+                  "help": "The model super resolution uses, for every quality mode. Default keeps what the game asks for.",
+                  "format": "listed",
+                  "value_labels": "dlss_presets"
                 },
                 {
                   "key": "DLSS.dlss_rr_preset",
                   "tier": "basic",
-                  "widget": "text",
+                  "widget": "select",
                   "label": "Ray reconstruction preset",
-                  "help": "The model ray reconstruction uses, for every quality mode. Default keeps what the game asks for; otherwise a preset letter from A to Z."
+                  "help": "The model ray reconstruction uses, for every quality mode. Default keeps what the game asks for.",
+                  "format": "listed",
+                  "value_labels": "dlss_presets"
                 },
                 {
                   "key": "DLSS.dlss_fg_preset",
                   "tier": "basic",
-                  "widget": "text",
+                  "widget": "select",
                   "label": "Frame generation preset",
-                  "help": "The model frame generation uses: Default, or a preset letter from A to Z. It needs a recent frame generation runtime."
+                  "help": "The model frame generation uses. Default keeps what the game asks for. It needs a recent frame generation runtime.",
+                  "format": "listed",
+                  "value_labels": "dlss_presets"
                 }
               ]
             },
@@ -2419,9 +2705,18 @@
                 {
                   "key": "DLSS.dlss_fg_target_fps",
                   "tier": "basic",
-                  "widget": "text",
+                  "widget": "choice",
                   "label": "Target frame rate",
-                  "help": "The rate dynamic mode aims for: Default, Max refresh for the display's maximum, or 1 to 1000."
+                  "help": "The frame rate dynamic mode aims for.",
+                  "format": "integer",
+                  "unit": "fps",
+                  "min": "1",
+                  "max": "1000",
+                  "start": "120",
+                  "value_labels": {
+                    "default": "Leave as it is",
+                    "max_refresh": "The display's maximum"
+                  }
                 }
               ]
             },
@@ -2497,12 +2792,17 @@
                 {
                   "key": "DLSS.dlss_sharpening",
                   "tier": "expert",
-                  "widget": "number",
+                  "widget": "choice",
                   "label": "DLSS sharpening",
-                  "help": "Default leaves it alone, Off disables it, or 0 to 1 sets it.",
+                  "help": "How strongly DLSS sharpens its picture.",
                   "min": "0",
                   "max": "1",
-                  "step": "0.05"
+                  "step": "0.05",
+                  "start": "0.5",
+                  "value_labels": {
+                    "default": "Leave as it is",
+                    "off": "Off"
+                  }
                 }
               ]
             },
@@ -2514,44 +2814,56 @@
                 {
                   "key": "DLSS.dlss_preset_dlaa",
                   "tier": "expert",
-                  "widget": "text",
+                  "widget": "select",
                   "label": "DLAA preset",
-                  "help": "Default follows the preset for every mode above. Otherwise a preset letter from A to Z."
+                  "help": "Default follows the preset for every mode above.",
+                  "format": "listed",
+                  "value_labels": "dlss_presets"
                 },
                 {
                   "key": "DLSS.dlss_preset_quality",
                   "tier": "expert",
-                  "widget": "text",
+                  "widget": "select",
                   "label": "Quality preset",
-                  "help": "Default follows the preset for every mode above. Otherwise a preset letter from A to Z."
+                  "help": "Default follows the preset for every mode above.",
+                  "format": "listed",
+                  "value_labels": "dlss_presets"
                 },
                 {
                   "key": "DLSS.dlss_preset_balanced",
                   "tier": "expert",
-                  "widget": "text",
+                  "widget": "select",
                   "label": "Balanced preset",
-                  "help": "Default follows the preset for every mode above. Otherwise a preset letter from A to Z."
+                  "help": "Default follows the preset for every mode above.",
+                  "format": "listed",
+                  "value_labels": "dlss_presets"
                 },
                 {
                   "key": "DLSS.dlss_preset_performance",
                   "tier": "expert",
-                  "widget": "text",
+                  "widget": "select",
                   "label": "Performance preset",
-                  "help": "Default follows the preset for every mode above. Otherwise a preset letter from A to Z."
+                  "help": "Default follows the preset for every mode above.",
+                  "format": "listed",
+                  "value_labels": "dlss_presets"
                 },
                 {
                   "key": "DLSS.dlss_preset_ultra_performance",
                   "tier": "expert",
-                  "widget": "text",
+                  "widget": "select",
                   "label": "Ultra performance preset",
-                  "help": "Default follows the preset for every mode above. Otherwise a preset letter from A to Z."
+                  "help": "Default follows the preset for every mode above.",
+                  "format": "listed",
+                  "value_labels": "dlss_presets"
                 },
                 {
                   "key": "DLSS.dlss_preset_ultra_quality",
                   "tier": "expert",
-                  "widget": "text",
+                  "widget": "select",
                   "label": "Ultra quality preset",
-                  "help": "Default follows the preset for every mode above. Otherwise a preset letter from A to Z."
+                  "help": "Default follows the preset for every mode above.",
+                  "format": "listed",
+                  "value_labels": "dlss_presets"
                 }
               ]
             },
@@ -2562,44 +2874,56 @@
                 {
                   "key": "DLSS.dlss_rr_preset_dlaa",
                   "tier": "expert",
-                  "widget": "text",
+                  "widget": "select",
                   "label": "DLAA preset",
-                  "help": "Default follows the preset for every mode above. Otherwise a preset letter from A to Z."
+                  "help": "Default follows the preset for every mode above.",
+                  "format": "listed",
+                  "value_labels": "dlss_presets"
                 },
                 {
                   "key": "DLSS.dlss_rr_preset_quality",
                   "tier": "expert",
-                  "widget": "text",
+                  "widget": "select",
                   "label": "Quality preset",
-                  "help": "Default follows the preset for every mode above. Otherwise a preset letter from A to Z."
+                  "help": "Default follows the preset for every mode above.",
+                  "format": "listed",
+                  "value_labels": "dlss_presets"
                 },
                 {
                   "key": "DLSS.dlss_rr_preset_balanced",
                   "tier": "expert",
-                  "widget": "text",
+                  "widget": "select",
                   "label": "Balanced preset",
-                  "help": "Default follows the preset for every mode above. Otherwise a preset letter from A to Z."
+                  "help": "Default follows the preset for every mode above.",
+                  "format": "listed",
+                  "value_labels": "dlss_presets"
                 },
                 {
                   "key": "DLSS.dlss_rr_preset_performance",
                   "tier": "expert",
-                  "widget": "text",
+                  "widget": "select",
                   "label": "Performance preset",
-                  "help": "Default follows the preset for every mode above. Otherwise a preset letter from A to Z."
+                  "help": "Default follows the preset for every mode above.",
+                  "format": "listed",
+                  "value_labels": "dlss_presets"
                 },
                 {
                   "key": "DLSS.dlss_rr_preset_ultra_performance",
                   "tier": "expert",
-                  "widget": "text",
+                  "widget": "select",
                   "label": "Ultra performance preset",
-                  "help": "Default follows the preset for every mode above. Otherwise a preset letter from A to Z."
+                  "help": "Default follows the preset for every mode above.",
+                  "format": "listed",
+                  "value_labels": "dlss_presets"
                 },
                 {
                   "key": "DLSS.dlss_rr_preset_ultra_quality",
                   "tier": "expert",
-                  "widget": "text",
+                  "widget": "select",
                   "label": "Ultra quality preset",
-                  "help": "Default follows the preset for every mode above. Otherwise a preset letter from A to Z."
+                  "help": "Default follows the preset for every mode above.",
+                  "format": "listed",
+                  "value_labels": "dlss_presets"
                 }
               ],
               "source": "dlss_matrix"
@@ -2696,19 +3020,31 @@
                 {
                   "key": "UE5.tonemapper_sharpen",
                   "tier": "basic",
-                  "widget": "number",
+                  "widget": "choice",
                   "label": "Tonemapper sharpen",
-                  "help": "Controls Unreal Engine r.Tonemapper.Sharpen (0 to 10). Default follows the game, except disabling post-processing effects selects 0.",
+                  "help": "The sharpening of the tonemapper. Leave as it is follows the game, or uses 0 while post-processing effects are disabled.",
                   "min": "0",
                   "max": "10",
-                  "step": "0.01"
+                  "step": "0.01",
+                  "start": "0.5",
+                  "value_labels": {
+                    "default": "Leave as it is"
+                  }
                 },
                 {
                   "key": "UE5.internal_fps_limit",
                   "tier": "basic",
-                  "widget": "text",
+                  "widget": "choice",
                   "label": "Engine frame rate limiter",
-                  "help": "Default leaves the engine alone, Off disables it, and 1 to 1000 caps it. It is separate from Capture Engine's own limiter and both may be active."
+                  "help": "The engine's own limiter. It is separate from Capture Engine's limiter and both may be active.",
+                  "unit": "fps",
+                  "min": "1",
+                  "max": "1000",
+                  "start": "60",
+                  "value_labels": {
+                    "default": "Leave as it is",
+                    "off": "Off"
+                  }
                 },
                 {
                   "key": "UE5.internal_anisotropic_filtering",
@@ -2729,12 +3065,16 @@
                 {
                   "key": "UE5.internal_texture_mip_bias",
                   "tier": "basic",
-                  "widget": "number",
+                  "widget": "choice",
                   "label": "Engine texture mip bias",
-                  "help": "Default leaves the engine alone. -15 to 15 adjusts which mip level all textures use.",
+                  "help": "Which mip level all textures use. Negative values sharpen them.",
                   "min": "-15",
                   "max": "15",
-                  "step": "0.1"
+                  "step": "0.1",
+                  "start": "0",
+                  "value_labels": {
+                    "default": "Leave as it is"
+                  }
                 },
                 {
                   "key": "UE5.display_gamma",
@@ -2810,30 +3150,61 @@
                 {
                   "key": "UE5.hdr_peak_luminance",
                   "tier": "expert",
-                  "widget": "text",
+                  "widget": "choice",
                   "label": "Peak brightness",
-                  "help": "Default leaves it alone; 80 to 10000 nits."
+                  "help": "The brightest highlight the engine maps to.",
+                  "format": "integer",
+                  "unit": "nits",
+                  "min": "80",
+                  "max": "10000",
+                  "step": "10",
+                  "start": "1000",
+                  "value_labels": {
+                    "default": "Leave as it is"
+                  }
                 },
                 {
                   "key": "UE5.hdr_paper_white",
                   "tier": "expert",
-                  "widget": "text",
+                  "widget": "choice",
                   "label": "Paper white",
-                  "help": "The display brightness the engine maps 18% mid-gray to: Default, or 20 to 1000 nits."
+                  "help": "The display brightness the engine maps 18% mid-gray to.",
+                  "unit": "nits",
+                  "min": "20",
+                  "max": "1000",
+                  "start": "203",
+                  "value_labels": {
+                    "default": "Leave as it is"
+                  }
                 },
                 {
                   "key": "UE5.hdr_ui_luminance",
                   "tier": "expert",
-                  "widget": "text",
+                  "widget": "choice",
                   "label": "Interface brightness",
-                  "help": "Default leaves it alone; 20 to 1000 nits. Older engine builds do not have it."
+                  "help": "How bright the interface is. Older engine builds do not have it.",
+                  "unit": "nits",
+                  "min": "20",
+                  "max": "1000",
+                  "start": "203",
+                  "value_labels": {
+                    "default": "Leave as it is"
+                  }
                 },
                 {
                   "key": "UE5.hdr_min_luminance",
                   "tier": "expert",
-                  "widget": "text",
+                  "widget": "choice",
                   "label": "Black floor",
-                  "help": "Default leaves it alone; 0.0001 to 10 nits."
+                  "help": "The darkest black the engine maps to.",
+                  "unit": "nits",
+                  "min": "0.0001",
+                  "max": "10",
+                  "step": "0.001",
+                  "start": "0.005",
+                  "value_labels": {
+                    "default": "Leave as it is"
+                  }
                 },
                 {
                   "key": "UE5.hdr_color_gamut",

@@ -48,8 +48,10 @@ and `src` here is relative.
 - `js/pending_changes.js` - the unsaved edits of every scope as the one thing the apply bar shows, saves and discards.
 - `js/audio_routing_model.js`, `js/audio_cards.js` - the Audio page's rules (no DOM) and its cards: each game's own
   audio, what ends up on each track, and further devices. `js/track_picker.js` is the control all of them use.
-- `js/rows.js` - the eleven row widgets (segmented, toggle, select, number with a unit, text, path, hotkey, list,
-  matrix, ladder, tracks) and their wording rules. `ce.rows.create` returns `{ node, update, focus }`.
+- `js/value_formats.js` - how a stored text reads in a field, what may be typed there and the sentence for what the
+  runtime would not understand (no DOM). `ce.valueFormats`.
+- `js/rows.js` - the thirteen row widgets (segmented, toggle, select, number with a unit, slider, choice - words with a
+  field for a value of its own -, text, path, hotkey, list, matrix, ladder, tracks) and their wording rules. `ce.rows.create` returns `{ node, update, focus }`.
 - `js/row_binding.js` - one live row: the widget from `js/rows.js` plus the state it shows (the value the scope
   resolves, what it inherits, whether it is unsaved, what the runtime refused, whether `depends_on` applies), so a
   card this file renders and a card a page module builds behave the same. `ce.rowBinding.mount`.
