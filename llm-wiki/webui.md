@@ -757,7 +757,12 @@ threads) so folder pickers and media segmenting do not stall the poll loop. Twen
 
 The browser suite drives Chromium over CDP against the fixture server in `unit_tests.exe`, including real-segmenter MSE
 playback (`test_8h`), so a failing step fails the gate; inside a nested sandbox the build's self-test registration sets
-`CE_WEBUI_BROWSER_NO_SANDBOX=1` when `RR_SANDBOXED=1`.
+`CE_WEBUI_BROWSER_NO_SANDBOX=1` when `RR_SANDBOXED=1`. The session calls
+`Emulation.setFocusEmulationEnabled` before navigating: a headless target otherwise reports an unfocused document and
+Blink dispatches **no** focus events, so neither `blur()` nor moving the focus to another field lets a number row tidy
+itself (`test_8p` read the field after leaving it and saw the typed text; the product was fine, the harness was not).
+Bind any step that depends on focus - a field tidying itself, a hotkey capture ending, a dialog's focus trap - to that
+call rather than to a dispatched `FocusEvent`.
 
 Since 2026-12-09 also built: the audio routing matrix, the Games page's Recently detected and Running now tabs, and the
 Backup and logs tab's settings-file viewer, log viewer and redacted diagnostic summary (section above). With them every

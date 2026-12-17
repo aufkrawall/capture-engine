@@ -135,6 +135,11 @@ class WebUiInTheBrowser(GamesPageSteps, LibraryPageSteps, SettingsPageSteps, She
                              "a page target")
         cls.page = Page(targets[0]["webSocketDebuggerUrl"])
         cls.page.call("Page.enable")
+        # A headless target reports an unfocused document, and Blink then dispatches no focus events at all: neither
+        # blur() nor moving the focus to another field tears the field that lost it (a number row tidies itself in its
+        # blur handler), so a step that checks what a field shows after leaving it saw the typed text instead. Emulating
+        # the focus makes the document focused for the page, as a real window is.
+        cls.page.call("Emulation.setFocusEmulationEnabled", enabled=True)
         # Installed before any page script, so an error during the first paint is caught too.
         cls.page.call("Page.addScriptToEvaluateOnNewDocument", source=ERROR_COLLECTOR_JS)
         cls.page.resize(1600, 1000)
