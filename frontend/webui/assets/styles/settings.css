@@ -159,13 +159,17 @@
     transform: translateX(12px);
 }
 
-/* One row: words on the left, the control and its reset on the right, a refusal underneath. */
+/* One row: words on the left, the control and its reset on the right, a refusal underneath. The row is a query
+   container of its own, because how much room its words get is decided by the card it sits in, not by the window: the
+   Overlay page gives the card beside its preview 46%, and a 1280 px window leaves that card 493 px wide, where a
+   360 px control would leave the words 67 px. */
 
 .setting {
     display: grid;
     gap: var(--space-2);
     padding: var(--space-4) 0;
     border-bottom: 1px solid var(--border);
+    container-type: inline-size;
 }
 
 .setting--tucked {
@@ -258,6 +262,21 @@
 @media (min-width: 960px) {
     .setting__control {
         justify-content: flex-end;
+    }
+}
+
+/* A row narrower than this stacks, exactly as it does below the window breakpoint, whichever window it sits in: 360 px
+   of control beside 67 px of words is not a row. It has to follow both window-width rules above to win against them,
+   and it does not move the control to the right edge of a row that no longer has two columns. */
+
+@container (max-width: 600px) {
+    .setting__head {
+        grid-template-columns: minmax(0, 1fr);
+        gap: var(--space-2);
+    }
+
+    .setting__control {
+        justify-content: flex-start;
     }
 }
 

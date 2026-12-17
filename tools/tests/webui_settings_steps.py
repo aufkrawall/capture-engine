@@ -478,3 +478,36 @@ class SettingsPageSteps:
         finally:
             self.page.evaluate("ce.store.resetAll()")
             self.page.evaluate("location.hash = '#home'")
+
+    def test_8r_a_row_beside_a_preview_keeps_its_words_readable(self) -> None:
+        """The Overlay page's split gives the card beside the preview 46% of the page, and a card is not a window: at
+        1280 px it is 493 px wide, where a row's 360 px control used to leave the words 67 px. A row narrower than 600
+        px stacks its control under the words, at whatever window it sits in."""
+        row = '[data-key="Overlay.position"]'
+        measure = f"""
+            (() => {{
+                const box = document.querySelector({json.dumps(row)});
+                const words = box.querySelector('.setting__words').getBoundingClientRect();
+                const control = box.querySelector('.setting__control').getBoundingClientRect();
+                return [Math.round(words.width), control.top >= words.bottom - 1,
+                        Math.round(control.left) >= Math.round(words.right) - 1];
+            }})()"""
+        try:
+            seen = {}
+            for width in (1181, 1280, 1600):
+                self.page.resize(width, 1000)
+                self.page.evaluate("location.hash = '#overlay'")
+                self.page.wait_for(f"Boolean(document.querySelector({json.dumps(row)}))", "the position row")
+                seen[width] = self.page.evaluate(measure)
+            for width in (1181, 1280):
+                words, stacked, _beside = seen[width]
+                self.assertGreaterEqual(words, 300, f"{width} px: the words keep their room")
+                self.assertTrue(stacked, f"{width} px: the control sits under the words")
+            words, stacked, beside = seen[1600]
+            self.assertFalse(stacked, "a wide window keeps one row")
+            self.assertTrue(beside, "and the control stays to the right of the words")
+            self.page.screenshot("8r_narrow_card")
+        finally:
+            self.page.resize(1600, 1000)
+            self.page.evaluate("ce.store.resetAll()")
+            self.page.evaluate("location.hash = '#home'")

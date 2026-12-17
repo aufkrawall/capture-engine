@@ -373,6 +373,10 @@ of the file as it was (`tests/test_settings_store.cpp`, `CommitCreatesAMissingPr
   or saving - "Saving..." until the engine's `command` answer - Ctrl+S, review popover, the 409 banner that asks to
   reload or keep the edits)
   and `js/palette.js` (Ctrl+K over pages, actions and the open page's rows).
+- A settings row decides its two columns from its own width, not the window's: `.setting` is a query container and
+  `@container (max-width: 600px)` stacks its control under the words (`assets/styles/settings.css`), which the Overlay
+  page's 46% preview column needs (its rows are 451 px at a 1280 px window, where a 360 px control left 67 px for the
+  words; `test_8r` pins it at 1181/1280/1600 px). Container rules must follow the window rules they override.
 - A card may name a `source` instead of rows. `prefs`, `file` and `backup` are the shell's own; `overlay_preview`
   names no row either and is rendered in its own sticky column beside the cards, which is what keeps the Overlay
   page's picture in view while a row is edited; `dlss_matrix` and `third_party_list` name the rows they present and

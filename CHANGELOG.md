@@ -12,6 +12,7 @@ Changes since [v0.1.7168](https://github.com/aufkrawall/capture-engine/releases/
 
 ### Fixed
 
+- **Overlay page squeezed the words of every setting beside its preview:** the card next to the preview gets about half the page, but a row decided its two columns from the window width, so at a 1280 px window the control kept its full 360 px and labels such as "Position" were left 67 px wide, wrapping their help text into a narrow column of words. A row now decides that from its own width and puts the control under the words when it is narrower than 600 px, at any window size; a card wide enough for two columns looks as it did.
 - **Web UI offered ALAC a 32-bit bit depth that the codec cannot write:** ALAC stores 16 or 24 bits per sample, so a 32-bit choice was quietly recorded as 24 and the file never held what the list promised. The bit-depth list now leaves 32-bit out while ALAC is the codec, and a `config.ini` that already says `bit_depth=32` keeps its value but says that these tracks are recorded at 24-bit. The help line now names what the 32-bit choice means for PCM (float, where FLAC writes integer) instead of explaining which codecs have a bit depth at all. FLAC still writes 32-bit.
 - **Log claimed that Capture Engine had written no crash dump although it had:** after a game crash, Capture Engine did not recognize its own dump file and searched for one from Windows Error Reporting as well. The dump's file name now contains the game's process ID.
 
