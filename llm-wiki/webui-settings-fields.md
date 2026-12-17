@@ -43,7 +43,7 @@ file's spelling, and a wrong guess failed in silence:
 ## Tests
 
 `tests/test_webui_settings_fields.cpp` (layout rules against the schema, the encoder reads what the page writes),
-`tools/tests/test_webui_value_formats.py` (the rules under node over the shipped layout), and
+`tools/tests/test_webui_value_formats.py` (the rules under node over the shipped layout; the gate's `webui_rules` step), and
 `test_8n`/`test_8p` in `tools/tests/webui_settings_steps.py` (a real browser).
 
 ## Open
