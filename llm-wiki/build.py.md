@@ -53,7 +53,10 @@ writes an empty table and the product compiles at runtime as before. Runtime loo
 target and flags, plus length/name checks; a miss compiles and logs `[<tag>] Shader bytecode: precompiled=a
 runtimeCompiled=b first=<entry>`. Measured: first-recording CPU compile ~1 s (overlay patch 0.65 s) -> lookups
 (patch preparation 8 ms). Guards: `PrecompiledShaderTest` (C++ key == Python key, embedded == compiling today's
-source, zero runtime compiles after every real preparation; removing a manifest entry fails it) and
+source with that same pinned `System32\d3dcompiler_47.dll` - a test that used its import table instead compared
+against whatever DLL the loader found first, so a launcher or IDE on PATH that ships its own `D3DCOMPILER_47.dll`
+turned the gate red with a bytecode difference that was about the search order - zero runtime compiles after every
+real preparation; removing a manifest entry fails it) and
 `tools/tests/test_build_shaders.py`. Not covered: the capture engine's RGB pool copy (4 ms, separate binary) and the
 hook's FSR-FG screenshot composite (game process, screenshots only).
 

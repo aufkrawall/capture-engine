@@ -30,12 +30,36 @@ namespace {
 
 namespace ps = ce::precompiled_shaders;
 
+// The table was compiled by %SystemRoot%\System32\d3dcompiler_47.dll, loaded by that full path in
+// tools/build/build_shaders.py (`system_shader_compiler_path`). Comparing against the import table's copy would instead
+// compare against whatever DLL the loader finds first: a launcher, an IDE or a shell that puts its own runtime
+// directory on PATH and ships a D3DCOMPILER_47.dll then fails this test with bytecode that is about the search order,
+// not about the shader. The compiler is pinned here for the same reason the build pins it.
+HMODULE BuildCompiler() {
+    static const HMODULE compiler = [] {
+        wchar_t system32[MAX_PATH] = {};
+        const UINT length = GetSystemDirectoryW(system32, MAX_PATH);
+        if (length == 0 || length >= MAX_PATH)
+            return static_cast<HMODULE>(nullptr);
+        std::wstring path(system32, length);
+        path += L"\\d3dcompiler_47.dll";
+        return LoadLibraryW(path.c_str());
+    }();
+    return compiler;
+}
+
 std::vector<uint8_t> CompileNow(const std::string& source, const char* entry, const char* target, UINT flags) {
+    std::vector<uint8_t> bytes;
+    const HMODULE compiler = BuildCompiler();
+    if (compiler == nullptr)
+        return bytes;
+    const auto compile = reinterpret_cast<pD3DCompile>(GetProcAddress(compiler, "D3DCompile"));
+    if (compile == nullptr)
+        return bytes;
     ce::ComGuard<ID3DBlob> blob;
     ce::ComGuard<ID3DBlob> errors;
-    std::vector<uint8_t> bytes;
-    if (SUCCEEDED(D3DCompile(source.c_str(), source.size(), nullptr, nullptr, nullptr, entry, target, flags, 0,
-                             blob.addressof(), errors.addressof())) &&
+    if (SUCCEEDED(compile(source.c_str(), source.size(), nullptr, nullptr, nullptr, entry, target, flags, 0,
+                          blob.addressof(), errors.addressof())) &&
         blob) {
         const auto* data = static_cast<const uint8_t*>(blob->GetBufferPointer());
         bytes.assign(data, data + blob->GetBufferSize());
@@ -54,6 +78,7 @@ TEST(PrecompiledShaderTest, RequestKeyIsTheBuildToolsKey) {
 TEST(PrecompiledShaderTest, EmbeddedBytecodeIsWhatTheCurrentSourceCompilesTo) {
     // A source edited without a fresh table would miss (and compile at runtime);
     // a hit must be byte-identical to compiling that source now.
+    ASSERT_NE(nullptr, BuildCompiler()) << "System32\\d3dcompiler_47.dll is missing, so the table cannot be checked";
     const std::string conversion = ce::video_color::kRgbColorConversionShaderSource;
     const std::string packed = conversion + ce::video_color::kPackedP010ShaderSource;
     struct Request {
