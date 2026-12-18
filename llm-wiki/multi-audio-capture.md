@@ -1,7 +1,29 @@
 # Multi Audio Capture
 
-Last cross-checked: 2026-12-06 (closed-epoch/epoch-reset track bootstrap deadlock fix, bounded CFR bootstrap wait and shared startup-rebase liveness, and `ERROR_ACCESS_DENIED` Toolhelp32 liveness fallback; build/test pending)
-Stale-risk: medium
+Last cross-checked: 2026-12-18 ("Current model" below; the older sections were not re-verified)
+Stale-risk: high below "Current model": everything about app drain, Tier1, startup rebase/deferral, drop fades,
+`[AppLatency]`/`[AppDrain]` logs and pull-side drift describes code that f1088b86 deleted
+
+## Current model (2026-12-18)
+
+- A sample's place on the timeline is fixed when it enters the ring (30 s in every mode). Nothing on the pull side changes
+  speed or drops samples; ring level only says how far the picture trails. Clock drift is corrected only at ingest
+  (`audio_sync/placement_drift_policy.h`).
+- `audio/audio_backend.h` is the seam to the machine (devices, per-program capture, clock). `tests/audio_device_simulation.h`
+  replaces it with devices that emit a time code, so tests state where each recorded sample must be.
+- `audio/audio_route_plan.h`: one capture feeds a track once. At run time the current recorder of an endpoint on a track
+  keeps it (`AudioPacket::endpointKey`), another source takes over when it stops.
+- `common/config/audio_device_selector.h` says what `device=` means ("" default, `communications`, id or name, renumbered
+  USB names); `audio/endpoint_lookup` applies it. `js/audio_devices.js` mirrors it; both run
+  `tests/audio_device_selector_cases.inc`.
+- Render delay is measured per output (`captureengine/media/render_latency_plan.h`).
+- `audio/live_audio_health.h`: device gone 2 s, or a microphone without one sound for 20 s ->
+  `CaptureState::recordingAudioWarnings` -> overlay notice, `ce_status_info_t.recording_audio_warnings` (API 2.4), Home.
+- `audio/track_titles.h` names tracks; the bracketed part of a device name is left out because it can be a person's name.
+  MP4/MOV titles are only read back by FFmpeg as `handler_name` (`mux/track_title.h`).
+- Web UI: `api/v1/audio/levels` uses Windows' meters and opens no stream; `api/v1/audio/listen` opens one microphone for 15 s.
+- Rejected: recording all devices by default (Bluetooth call mode, privacy, players play only track 1).
+- Open: no hardware run with several devices; the microphone test was never run against a real microphone.
 
 ## Closed-epoch track bootstrap deadlock and `ERROR_ACCESS_DENIED` worker churn (2026-12-06)
 
