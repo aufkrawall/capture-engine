@@ -12,57 +12,36 @@
 #include <thread>
 #include <vector>
 
+#include "audio_backend.h"
+#include "audio_packet.h"
 #include "audio_recovery_policy.h"
 
-enum class AudioPacketRecordType : uint8_t {
-    Data,
-    EpochStart,
-    EndOfStream,
-};
-
-struct AudioPacket {
-    std::vector<uint8_t> data;
-    int64_t timestamp = 0;  // ms
-    int channels = 0;
-    int sampleRate = 0;
-    int bitsPerSample = 0;
-    int blockAlign = 0;
-    int validBitsPerSample = 0;
-    uint32_t channelMask = 0;
-    bool isFloat = false;
-    uint64_t devicePosition = 0;  // For debug drift analysis
-    uint64_t qpcPosition = 0;     // Latency-compensated WASAPI packet QPC position in 100-ns units
-    uint64_t rawQpcPosition = 0;  // Raw WASAPI GetBuffer QPC position in 100-ns units
-    uint64_t streamLatency = 0;   // IAudioClient stream latency in 100-ns units used for compensation
-    uint64_t captureEpoch = 0;    // Successful WASAPI activation generation
-    AudioPacketRecordType recordType = AudioPacketRecordType::Data;
-    bool endOfStream = false;  // Legacy mirror of recordType==EndOfStream during protocol migration
-};
-
-class AudioCapture {
+// WASAPI capture of one endpoint: a render endpoint through loopback, or an input device. All COM and WASAPI work runs on
+// the capture's own worker thread.
+class AudioCapture final : public ce::audio::EndpointCapture {
 public:
     AudioCapture();
-    ~AudioCapture();
+    ~AudioCapture() override;
 
     // Start capturing from a specific device (empty ID = Default)
     // isLoopback: true for System Audio, false for Mic
-    bool Start(const std::string& deviceId, bool isLoopback);
+    bool Start(const std::string& deviceId, bool isLoopback) override;
     static bool ProbeMixFormat(const std::string& deviceId, bool isLoopback, AudioPacket* format);
 
-    void Stop(bool discardPendingPackets = true);
+    void Stop(bool discardPendingPackets = true) override;
 
     // Read available packets
-    bool GetNextPacket(AudioPacket& packet);
+    bool GetNextPacket(AudioPacket& packet) override;
 
     // Drop any queued packets without stopping capture.
     void DiscardPendingPackets();
 
-    size_t PendingPacketCount();
+    size_t PendingPacketCount() override;
 
     // Spans in which this source ran without a live endpoint during the current
     // capture: none was available at start, or one was lost and not re-acquired
     // at once. Those spans hold silence, so the recording is reported degraded.
-    uint32_t GetDeviceUnavailableEpisodes() const {
+    uint32_t GetDeviceUnavailableEpisodes() const override {
         return deviceUnavailableEpisodes_.load(std::memory_order_acquire);
     }
 

@@ -154,6 +154,27 @@ TEST(InjectCfrLiveAnchorTest, TickOneFollowsFrameZeroInsteadOfSkippingAFrame) {
     EXPECT_GT(anchor.anchorQpc + kInterval, commit) << "tick 1 is still ahead: no overdue tick at the start";
 }
 
+// The sound follows the grid: the same start, and the same span left out when the commit came late. It used to be moved by
+// how long the start took, which also counted the content delay, so a slow output was recorded early.
+TEST(InjectCfrLiveAnchorTest, TheSoundJumpsExactlyAsFarAsTheGrid) {
+    constexpr int64_t kInterval = 83'333;
+    constexpr int64_t kSelection = 50'000'000;
+    for (const int64_t delay : {int64_t{0}, int64_t{300'000}, int64_t{2'000'000}}) {
+        const int64_t frame = kSelection - delay;
+        for (const int64_t lateness : {int64_t{0}, int64_t{56'000}, kInterval, int64_t{1'200'000}}) {
+            const int64_t commit = kSelection + lateness;
+            const auto anchor = ce::capture_policy::ResolveInjectCfrLiveAnchor(kSelection, commit, kInterval);
+            const int64_t jump =
+                ce::capture_policy::InjectCfrStartContentJumpQpc(frame, delay, kSelection, commit, kInterval);
+            EXPECT_EQ(jump, anchor.anchorQpc - kSelection) << "delay " << delay << " lateness " << lateness;
+            EXPECT_EQ(jump, lateness <= kInterval ? 0 : lateness - kInterval);
+        }
+        // Without a selection instant the grid starts at the commit.
+        EXPECT_EQ(ce::capture_policy::InjectCfrStartContentJumpQpc(frame, delay, 0, kSelection + 700, kInterval), 700);
+    }
+    EXPECT_EQ(ce::capture_policy::InjectCfrStartContentJumpQpc(0, 0, kSelection, kSelection, kInterval), 0);
+}
+
 TEST(InjectCfrLiveAnchorTest, ALateCommitNeverStartsWithOverdueTicks) {
     const int64_t selection = 1000000000;
     // A failed prewarm: the first encode took ~120 ms.

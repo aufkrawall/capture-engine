@@ -507,7 +507,7 @@ TEST(CaptureCoordinatorSourceTest, InjectSubmissionsDeferLeaseUntilEncoderSource
     const std::string source = ReadCoordinatorSource();
     ASSERT_FALSE(source.empty());
 
-    const size_t mainSubmit = source.find("submission = ce::media::submission::Inject(*frameToProcess, cursorState);");
+    const size_t mainSubmit = source.find("submission = ce::media::submission::Inject(*frameToProcess, cursorState, injectStartSelectionQpc);");
     const size_t mainCall = source.find("encodeCurrentFrame();", mainSubmit);
     const size_t mainDefer = source.find("DeferInjectLeaseUntilSourceRead(*frameToProcess, submission, \"main\");");
     const size_t mainRelease = source.find("frame.injectRingLease.Reset();", mainCall);

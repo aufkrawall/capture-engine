@@ -84,7 +84,6 @@ bool MediaEngine::StartRecording() {
             audioFinalizingCfrStop.store(false, std::memory_order_release);
             audioStopDrainRequested.store(false, std::memory_order_release);
             audioStopDrainComplete.store(false, std::memory_order_release);
-            preservePendingStartupAudioPackets.store(false, std::memory_order_release);
             ResetAudioPullStateForRecording();
 
             LARGE_INTEGER audioStartQpc{};
@@ -101,24 +100,7 @@ bool MediaEngine::StartRecording() {
 
             int startedCount = 0;
             for (size_t srcIdx = 0; srcIdx < audioSources.size(); ++srcIdx) {
-                auto& src = audioSources[srcIdx];
-                if (src.captureFanoutOwnerIndex != srcIdx) {
-                    DLL_Log("[AudioRoute] Audio-only route src=%zu track=%d uses capture owner=%zu", srcIdx, src.track,
-                            src.captureFanoutOwnerIndex);
-                    continue;
-                }
-                bool started = false;
-                if (src.sourceType == AudioConfig::AppAudio && src.appCapture) {
-                    if (!src.config.processName.empty()) {
-                        started = src.appCapture->StartByName(src.config.processName, src.config.processExclusions);
-                    } else if (src.config.processId != 0) {
-                        started = src.appCapture->StartByPID(src.config.processId);
-                    }
-                } else if (src.capture) {
-                    bool isLoopback = (src.sourceType == AudioConfig::SystemAudio);
-                    started = src.capture->Start(src.config.device, isLoopback);
-                }
-                if (started)
+                if (StartAudioCapture(srcIdx))
                     startedCount++;
             }
             // Collect unique encoder pointers for track padding
@@ -201,26 +183,16 @@ bool MediaEngine::StartRecording() {
         // available The stream index will be set after first frame in ProcessFrame
         timingModeFrozenForSession = true;
         sessionUseVfr = config.video.useVFR;
-        const bool preserveWgcStartupQueues = IsWgcCfrRecording();
 
         // Start Audio Capture and Processing Thread
         if (!audioSources.empty()) {
-            // NOTE: Don't set recording start time here!
-            // We defer this to the first video frame in ProcessFrameD3D11 for perfect
-            // A/V sync. Audio data captured before first video frame will be
-            // discarded. IMPORTANT: Prevent ringbuffer from filling/overflowing
-            // before first video frame. We intentionally discard audio until the
-            // first video frame establishes the timeline.
+            // The first video frame fixes the recording's start (SyncAudioToFirstVideoFrame). Its content is older than
+            // its commit, so the packets captured meanwhile stay in the capture queues, whose depth bounds them, and the
+            // ones from before the start are dropped by their timestamp then.
             audioSyncPending.store(true);
             audioFinalizingCfrStop.store(false, std::memory_order_release);
             audioStopDrainRequested.store(false, std::memory_order_release);
             audioStopDrainComplete.store(false, std::memory_order_release);
-            preservePendingStartupAudioPackets.store(preserveWgcStartupQueues, std::memory_order_release);
-            if (preserveWgcStartupQueues) {
-                DLL_Log(
-                    "[A/V START] WGC CFR startup queue preservation armed until first video anchor "
-                    "(bounded by capture queue depth; pre-anchor packets are filtered by QPC)");
-            }
 
             // CRITICAL: Reset video clock for new recording to prevent stale
             // timestamps
@@ -254,10 +226,6 @@ bool MediaEngine::StartRecording() {
                 src.resampler.reset();
                 src.postResampleBuffer.clear();
                 src.syncSamplesOutput = 0;
-                src.dropFadeSamplesRemaining = 0;
-                src.dropFadeStartL = 0.0f;
-                src.dropFadeStartR = 0.0f;
-                src.dropFadeStart.clear();
                 src.underrunFadeSamplesRemaining = 0;
                 src.ingestBoundaryFade.Arm(0);
                 src.outputBoundaryFade.Arm(0);
@@ -265,12 +233,7 @@ bool MediaEngine::StartRecording() {
                 src.retainedNewestTrimSamples = 0;
                 src.retainedTrimOwedSilenceSamples = 0;
                 src.retainedTrimSilenceSamples = 0;
-                src.latencyTrimSamples = 0;
-                src.tier2TrimSamples = 0;
-                src.bootstrapTrimSamples = 0;
-                src.postResampleTrimSamples = 0;
                 src.underrunPadSamples = 0;
-                src.coverageLossTrimSamples = 0;
                 src.startupSyntheticRingSamples = 0;
                 src.startupSyntheticResamplerSamples = 0;
                 src.startupSyntheticPostSamples = 0;
@@ -280,7 +243,6 @@ bool MediaEngine::StartRecording() {
                 src.packetTimelineOverlapSamples = 0;
                 src.steadyPlacement = {};
                 src.placementDrift = {};
-                src.startupRebasedGapSamples = 0;
                 src.lateAppJoinSuppressedGapSamples = 0;
                 src.lateAppJoinPreservedGapSamples = 0;
                 src.alignedStartMs = -1;
@@ -296,12 +258,6 @@ bool MediaEngine::StartRecording() {
                 src.pendingStartupJoinFade = false;
                 src.pendingRetainedTrimSamples = 0;
                 src.pendingRetainedTrimEvents = 0;
-                src.pendingLatencyTrimSamples = 0;
-                src.pendingLatencyTrimEvents = 0;
-                src.pendingTier2TrimSamples = 0;
-                src.pendingTier2TrimEvents = 0;
-                src.pendingCoverageLossTrimSamples = 0;
-                src.pendingCoverageLossTrimEvents = 0;
                 src.lastAppPlaceDiagTick = 0;
                 src.lastAppConsumeDiagTick = 0;
                 src.appLatencyBuckets[0] = 0;
@@ -312,28 +268,9 @@ bool MediaEngine::StartRecording() {
                 src.appLatencySampleCount = 0;
                 src.appLatencySumMs = 0;
                 src.appLatencyMaxMs = 0;
-                src.appLatencyTargetSumMs = 0;
-                src.appLatencyExcessSumMs = 0;
-                src.appLatencyExcessMaxMs = 0;
-                src.appLatencyDrainingSamples = 0;
                 src.appLatencyStopDrainSampleCount = 0;
                 src.appLatencyStopDrainSumMs = 0;
                 src.appLatencyStopDrainMaxMs = 0;
-                src.appLatencyDrainTransitions = 0;
-                src.appLatencyMaxAbsCompDelta = 0;
-                src.appLatencyWarningLog->Reset();
-                src.appLatencyWarnActive = false;
-                src.appAudioBacklogDrainInitialized = false;
-                src.appAudioDrainDiagnostics->Reset();
-                src.appAudioDrainTargetHold.Reset();
-                src.appAudioBacklogDrainActive = false;
-                src.appAudioBacklogDrainReason =
-                    static_cast<uint32_t>(ce::audio::CfrAppAudioBacklogDrainReason::SourceBootstrapPending);
-                src.appAudioBacklogTargetSamples = 0;
-                src.appAudioBacklogExcessSamples = 0;
-                src.appAudioBacklogCompensationDelta = 0;
-                src.catastrophicResyncSamples = 0;
-                src.catastrophicResyncEvents = 0;
                 src.lastRetainedTrimWarnTick = 0;
                 src.lastPacketTimelineAdjustWarnTick = 0;
                 src.lastRealPacketIngestTick = 0;
@@ -345,14 +282,6 @@ bool MediaEngine::StartRecording() {
                 src.timelineResyncOffsetSamples = 0;
                 src.timelineResyncSuppressedSamples = 0;
                 src.timelineResyncEvents = 0;
-                src.wgcCoverageLossTrimAccumulator = 0.0;
-                src.prevLeadSamples = 0;
-                src.prevLeadSnapshotMs = 0;
-                src.lastRateUpdateMs = 0;
-                src.currentRateDelta = 0;
-                src.targetRateDelta = 0;
-                src.rateCompActive = false;
-                src.targetRateSaturated = false;
                 src.epochResetRequested->store(0, std::memory_order_release);
                 src.epochResetAcknowledged->store(0, std::memory_order_release);
                 src.epochSyncTailFlushedGeneration = 0;
@@ -362,44 +291,8 @@ bool MediaEngine::StartRecording() {
             // Start all audio sources
             int startedCount = 0;
             for (size_t srcIdx = 0; srcIdx < audioSources.size(); ++srcIdx) {
-                auto& src = audioSources[srcIdx];
-                // Recording start will be set when first video frame arrives
-
-                if (src.captureFanoutOwnerIndex != srcIdx) {
-                    DLL_Log("[AudioRoute] Route src=%zu track=%d uses capture owner=%zu", srcIdx, src.track,
-                            src.captureFanoutOwnerIndex);
-                    continue;
-                }
-
-                bool started = false;
-
-                if (src.sourceType == AudioConfig::AppAudio && src.appCapture) {
-                    // Start per-app audio capture
-                    if (!src.config.processName.empty()) {
-                        started = src.appCapture->StartByName(src.config.processName, src.config.processExclusions);
-                        DLL_Log(
-                            "MediaEngine: App audio source starting for process '%s' "
-                            "(track=%d)",
-                            src.config.processName.c_str(), src.track);
-                    } else if (src.config.processId != 0) {
-                        started = src.appCapture->StartByPID(src.config.processId);
-                        DLL_Log("MediaEngine: App audio source starting for PID %lu (track=%d)", src.config.processId,
-                                src.track);
-                    }
-                } else if (src.capture) {
-                    // Start regular capture: loopback for system audio, device for
-                    // microphone
-                    bool isLoopback = (src.sourceType == AudioConfig::SystemAudio);
-                    started = src.capture->Start(src.config.device, isLoopback);
-                    DLL_Log("MediaEngine: Audio source started (track=%d, type=%d)", src.track, (int)src.sourceType);
-                }
-
-                if (started) {
+                if (StartAudioCapture(srcIdx))
                     startedCount++;
-                } else {
-                    DLL_Log("MediaEngine: Audio source failed to start (track=%d, type=%d)", src.track,
-                            (int)src.sourceType);
-                }
             }
 
             if (startedCount > 0) {
@@ -443,7 +336,6 @@ void MediaEngine::CancelUncommittedVideoRecording() {
         }
 
         for (auto& src : audioSources) {
-            src.appAudioDrainDiagnostics->Flush(ce::audio::AppAudioDrainDiagnostics::Boundary::Stop, GetTickCount64());
             if (src.encoder) {
                 src.encoder->Cancel();
             }
@@ -459,7 +351,6 @@ void MediaEngine::CancelUncommittedVideoRecording() {
 
         audioSyncPending.store(false, std::memory_order_release);
         audioFinalizingCfrStop.store(false, std::memory_order_release);
-        preservePendingStartupAudioPackets.store(false, std::memory_order_release);
         submissionTiming.Reset();
         lastVideoFrameMs = 0;
         videoElapsedMs.store(0, std::memory_order_release);

@@ -19,4 +19,6 @@ struct VideoFrameSubmissionDesc {
     bool isShmem = false;
     int shmemSlot = 0;
     const ce::cursor::CaptureState* cursorState = nullptr;  // borrowed for this submission only
+    // CFR frame zero: the instant it was selected for (the live grid's anchor, cfr_startup.h). 0 for every other frame.
+    int64_t startSelectionQpc = 0;
 };

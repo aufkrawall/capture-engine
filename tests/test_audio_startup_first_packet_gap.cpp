@@ -151,31 +151,6 @@ TEST(PreStartHeadTrimTest, LeadIsConvertedAtTheTargetRate) {
     EXPECT_FALSE(trim.wholePacket);
 }
 
-TEST(PreStartHeadTrimTest, SharedStartupIncludesSurvivingStraddlingPacketsAndRejectsWholeHeads) {
-    constexpr int64_t start = 5'000'000;
-    const auto straddling = ce::audio::ResolveFirstPacketStartupPlacement(start - 40000, start, 48000, 480, 0);
-    const auto delayed = ce::audio::ResolveFirstPacketStartupPlacement(start + 2'000'000, start, 48000, 480, 0);
-    if (!straddling.has_value() || !delayed.has_value()) {
-        FAIL() << "Surviving first packets must have startup placements";
-    }
-    EXPECT_EQ(*straddling, 0);
-    EXPECT_EQ(*delayed, 9600);
-    EXPECT_EQ(ce::audio::ComputeSharedStartupFirstPacketRebaseOffset(std::min(*straddling, *delayed), 1200, 480), 0);
-    EXPECT_FALSE(ce::audio::ResolveFirstPacketStartupPlacement(start - 40000, start, 48000, 120, 0));
-    EXPECT_EQ(ce::audio::ResolveFirstPacketStartupPlacement(start - 40000, start, 44100, 441, 1500), 1500);
-
-    const auto pollSource = ce::test_source::ReadFile("mediaengine/engine/mediaengine_audio_loop_poll.cpp");
-    const auto placementCheck = pollSource.find("if (!placement)");
-    ASSERT_NE(placementCheck, std::string::npos);
-    const auto deferredStore = pollSource.find("deferredFirstTimelinePacketStartSamples[srcIdx] = *placement;",
-                                               placementCheck);
-    ASSERT_NE(deferredStore, std::string::npos);
-    const auto branchBody = pollSource.substr(placementCheck, deferredStore - placementCheck);
-    EXPECT_NE(branchBody.find("src.sawSyncPendingPackets = true"), std::string::npos);
-    EXPECT_NE(branchBody.find("[AudioLoop] Discarding pre-start packet"), std::string::npos);
-    EXPECT_NE(branchBody.find("sourceLoggedPreStartDrop[srcIdx] = true"), std::string::npos);
-}
-
 TEST(PreStartHeadTrimTest, PacketsAtOrAfterTheStartAreUntouched) {
     constexpr int64_t kStart = 5'000'000;
     EXPECT_EQ(ce::audio::ComputePreStartHeadTrim(kStart, kStart, 48000, kPacket).trimSamples, 0);

@@ -116,7 +116,6 @@ TEST(AudioCaptureSourceTest, MidRecordingEpochRejoinCannotClearSettledSourceBoot
     EXPECT_EQ(transitionBody.find("src.bootstrapComplete = false"), std::string::npos);
     EXPECT_NE(transitionBody.find("bootstrapPreserved=%d"), std::string::npos);
     EXPECT_NE(mediaSource.find("ShouldRestoreSettledSourceBootstrap("), std::string::npos);
-    EXPECT_NE(mediaSource.find("EpochRejoinPending"), std::string::npos);
 }
 
 TEST(AudioCaptureSourceTest, InitialProcessLoopbackEpochMarkerSurvivesUntilWorkerConsumption) {
@@ -176,7 +175,7 @@ TEST(AudioCaptureSourceTest, ProcessLoopbackComStateLivesInDisposableInheritedHa
     ASSERT_FALSE(workerSource.empty());
     ASSERT_FALSE(workerHostSource.empty());
 
-    EXPECT_NE(mediaSource.find("std::unique_ptr<ProcessLoopbackCapture> appCapture"), std::string::npos);
+    EXPECT_NE(ReadSource("audio_backend_wasapi.cpp").find("std::make_unique<ProcessLoopbackCapture>(workerHostPath)"), std::string::npos);
     EXPECT_NE(proxySource.find("GetModuleFileNameW(nullptr, executablePath"), std::string::npos);
     EXPECT_NE(proxySource.find("--process-loopback-worker"), std::string::npos);
     EXPECT_NE(proxySource.find("LaunchRestrictedChildProcess"), std::string::npos);
@@ -560,7 +559,7 @@ TEST(AudioCaptureSourceTest, AudioWorkerSchedulingGapsAreRateLimitedDiagnosticsN
     const std::string loopBody = audioThread.substr(loopBegin, loopEnd - loopBegin);
     // The threshold constant now lives in AudioLoopState (single source of truth
     // in the internal header); the loop phase consumes it from there.
-    EXPECT_NE(source.find("kAudioWorkerSchedulingGapThresholdUs = 25000"), std::string::npos);
+    EXPECT_NE(ReadSource("mediaengine_audio_state.h").find("kAudioWorkerSchedulingGapThresholdUs = 25000"), std::string::npos);
     EXPECT_NE(loopBody.find("AudioLoopState::kAudioWorkerSchedulingGapThresholdUs"), std::string::npos);
     EXPECT_NE(loopBody.find("audioWorkerSchedulingDiagnosticsArmTime"), std::string::npos);
     EXPECT_NE(loopBody.find("[AudioLoop] Scheduling gap:"), std::string::npos);
@@ -580,12 +579,8 @@ TEST(AudioCaptureSourceTest, MultiTrackRoutesShareOnePhysicalCaptureAndFanOutPac
     ASSERT_NE(coalesceBegin, std::string::npos);
     ASSERT_NE(bufferInit, std::string::npos);
     const std::string coalesceBody = source.substr(coalesceBegin, bufferInit - coalesceBegin);
-    EXPECT_NE(coalesceBody.find("src.captureFanoutOwnerIndex = ownerIdx"), std::string::npos);
     EXPECT_NE(coalesceBody.find("src.capture.reset()"), std::string::npos);
     EXPECT_NE(coalesceBody.find("src.appCapture.reset()"), std::string::npos);
-    EXPECT_NE(coalesceBody.find("AppAudioTrackKey(src.config, 0)"), std::string::npos);
-    EXPECT_NE(coalesceBody.find("src.config.device.empty() ? \"<default>\""), std::string::npos);
-    EXPECT_NE(coalesceBody.find("appCaptureFormats[key]"), std::string::npos);
     EXPECT_NE(coalesceBody.find("src.appCapture->SetRequestedFormat(48000, format.first, format.second)"),
               std::string::npos);
 
@@ -622,20 +617,6 @@ TEST(AudioCaptureSourceTest, StartupQueueDropsPreAnchorPacketsInBoundedBatchesBe
     EXPECT_NE(commit.find("src.resampler->Process("), std::string::npos);
 }
 
-TEST(AudioCaptureSourceTest, AppBacklogDrainCannotStarveRouteFromDelayedSharedCaptureSibling) {
-    const std::string source = ReadSource("mediaengine.cpp");
-    ASSERT_FALSE(source.empty());
-
-    EXPECT_EQ(source.find("GetCaptureGroupMaxBufferedSamples"), std::string::npos);
-    EXPECT_NE(source.find("compensationBufferedSamples = rbLevel"), std::string::npos);
-    EXPECT_NE(source.find("GetCaptureGroupBufferedSampleRange(srcIdx)"), std::string::npos);
-    EXPECT_NE(source.find("cfrTimelineRecoveryActive ="), std::string::npos);
-    EXPECT_NE(source.find("startupTimelineProtected, cfrTimelineRecoveryActive"), std::string::npos);
-    EXPECT_NE(source.find("Applying route-local compensation so a delayed sibling cannot starve this"),
-              std::string::npos);
-    EXPECT_NE(source.find("ShouldTreatInactiveStartedAppCaptureAsSilence"), std::string::npos);
-}
-
 TEST(AudioCaptureSourceTest, CfrSourceGapsAreRouteLocalSilenceWithoutDestructiveResync) {
     const std::string source = ReadSource("mediaengine.cpp");
     ASSERT_FALSE(source.empty());
@@ -643,12 +624,6 @@ TEST(AudioCaptureSourceTest, CfrSourceGapsAreRouteLocalSilenceWithoutDestructive
     EXPECT_NE(source.find("ce::audio::ComputeSettledCfrAudioPullLatencyMs("), std::string::npos);
     EXPECT_NE(source.find("ce::audio::IsSourceBootstrapTimelineReady("), std::string::npos);
 
-    const size_t expectedSilence = source.find(
-        "expectedTimelineSilence =\n                    sparseStartedSourceMaySilence ||");
-    ASSERT_NE(expectedSilence, std::string::npos);
-    const size_t sparseSilence = source.find("sparseStartedSourceMaySilence ||", expectedSilence);
-    ASSERT_NE(sparseSilence, std::string::npos);
-    EXPECT_LT(sparseSilence, expectedSilence + 300);
     EXPECT_NE(source.find("src.pendingUnderrunRecoveryFade = !startupPadding;"), std::string::npos);
     EXPECT_EQ(source.find("ComputeCatastrophicBacklogResyncTrim"), std::string::npos);
     EXPECT_EQ(source.find("App source catastrophic backlog resync"), std::string::npos);
@@ -722,16 +697,12 @@ TEST(AudioCaptureSourceTest, IngestStarvationAttributionReceivesTheExportedCurso
               std::string::npos);
 }
 
-TEST(AudioCaptureSourceTest, ClosedEpochAndStalledSourcesCannotDeadlockTrackBootstrapOrStartupRebase) {
+TEST(AudioCaptureSourceTest, ClosedEpochAndStalledSourcesCannotDeadlockTrackBootstrap) {
     const std::string pull = ReadSource("mediaengine_audio_pull.cpp");
-    const std::string poll = ReadSource("mediaengine_audio_loop_poll.cpp");
     ASSERT_FALSE(pull.empty());
-    ASSERT_FALSE(poll.empty());
 
     EXPECT_NE(pull.find("ce::audio::IsAudioSourceEpochResetPending("), std::string::npos);
     EXPECT_NE(pull.find("ce::audio::ShouldReleaseStalledBootstrapSource("), std::string::npos);
     EXPECT_NE(pull.find("ce::audio::ShouldTreatClosedEpochSourceAsSilence("), std::string::npos);
     EXPECT_NE(pull.find("blockerSrc=%zu"), std::string::npos);
-    EXPECT_NE(poll.find("ce::audio::ShouldSourceParticipateInSharedStartupRebase("), std::string::npos);
-    EXPECT_NE(poll.find("ce::audio::ShouldBypassAbsentSharedStartupRebaseParticipants("), std::string::npos);
 }

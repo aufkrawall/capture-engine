@@ -395,6 +395,20 @@ inline InjectCfrLiveAnchor ResolveInjectCfrLiveAnchor(int64_t selectionQpc, int6
     return anchor;
 }
 
+// The content the live grid leaves out between frame zero and tick 1. Frame zero is meant for its selection instant; a grid
+// anchored later shows everything after it that much newer. The sound must leave out exactly the same span, and only
+// then: shifting it by how long the start took pulled it ahead of a video that had not moved. `selectionQpc` 0: unknown,
+// the grid then starts at the commit and frame zero stands for its own time plus the content delay.
+inline int64_t InjectCfrStartContentJumpQpc(int64_t frameQpc, int64_t contentDelayQpc, int64_t selectionQpc,
+                                            int64_t commitQpc, int64_t intervalQpc) {
+    if (frameQpc <= 0 || commitQpc <= 0)
+        return 0;
+    if (selectionQpc > 0)
+        return std::max<int64_t>(
+            0, ResolveInjectCfrLiveAnchor(selectionQpc, commitQpc, intervalQpc).anchorQpc - selectionQpc);
+    return std::max<int64_t>(0, commitQpc - frameQpc - std::max<int64_t>(0, contentDelayQpc));
+}
+
 struct WgcStartupReserveSelection {
     size_t selectedIndex = 0;
     bool usedDelayReserve = false;

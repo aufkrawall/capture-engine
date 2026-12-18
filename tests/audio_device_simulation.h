@@ -1,0 +1,431 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 aufkrawall
+#pragma once
+
+// Runs the media engine's real audio path - routing, ingest, timeline placement, drift correction, mixing, encoding -
+// against simulated sound cards and microphones on a simulated clock, single-threaded and without waiting.
+//
+// Every device plays a time code: a ramp whose value is the moment the sample was captured (modulo one second). Reading
+// a recorded sample therefore tells which moment it holds, so a shift, a cut, an inserted gap, a fade or a click is
+// visible at the sample it happens. A device can be given one channel of the stereo pair, which keeps two devices apart
+// after they were mixed into one track.
+
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <deque>
+#include <functional>
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "mediaengine/audio/audio_backend.h"
+#include "mediaengine/engine/mediaengine_audio_state.h"
+
+namespace ce::audio_sim {
+
+constexpr int kRate = 48000;               // of every recorded track
+constexpr int64_t kSecond = 10'000'000;    // the engine's 100-ns units
+constexpr int64_t kMs = kSecond / 1000;
+constexpr int64_t kBoot = 1000 * kSecond;  // the clock's value when a simulation begins
+
+constexpr double kCodeSpan = 0.8;
+
+// The time code of a moment, and how far apart two codes are in samples.
+inline float TimeCode(double seconds) {
+    return static_cast<float>(kCodeSpan * (seconds - std::floor(seconds) - 0.5));
+}
+
+struct Device {
+    std::string id;
+    bool input = false;
+    int rate = 48000;
+    int channels = 2;
+    int periodFrames = 480;
+    double clockPpm = 0.0;        // how much faster than real time its sample clock runs
+    int64_t phase = 0;            // when its first packet begins after the clock's start
+    int64_t deliveryDelay = kMs;  // from a packet's last sample to its arrival
+    int onlyChannel = -1;         // -1: the code on every channel
+    // Whether an output renders at that moment; an idle output delivers no loopback packets at all.
+    std::function<bool(int64_t)> playing = [](int64_t) { return true; };
+    // Whether the device is connected at that moment.
+    std::function<bool(int64_t)> connected = [](int64_t) { return true; };
+};
+
+class Machine;
+
+// One capture stream on a simulated device, with the records and the order the WASAPI worker produces.
+class Capture final : public ce::audio::EndpointCapture {
+public:
+    explicit Capture(Machine& machine) : machine_(machine) {}
+
+    bool Start(const std::string& deviceId, bool isLoopback) override {
+        requested_ = deviceId;
+        loopback_ = isLoopback;
+        running_ = true;
+        Service();
+        if (!active_)
+            ++episodes_;
+        return true;
+    }
+    void Stop(bool discardPendingPackets) override {
+        running_ = false;
+        if (discardPendingPackets)
+            queue_.clear();
+    }
+    bool GetNextPacket(AudioPacket& packet) override {
+        if (queue_.empty())
+            return false;
+        packet = std::move(queue_.front());
+        queue_.pop_front();
+        return true;
+    }
+    size_t PendingPacketCount() override {
+        return queue_.size();
+    }
+    uint32_t GetDeviceUnavailableEpisodes() const override {
+        return episodes_;
+    }
+
+    void Service();
+
+private:
+    AudioPacket Packet(const Device& device, int64_t firstFrame) const;
+
+    Machine& machine_;
+    std::string requested_;
+    bool loopback_ = false;
+    bool running_ = false;
+    const Device* active_ = nullptr;
+    int64_t nextFrame_ = 0;
+    uint64_t epoch_ = 0;
+    uint32_t episodes_ = 0;
+    std::deque<AudioPacket> queue_;
+};
+
+// What one program plays: a device of its own, heard through process loopback.
+class Program final : public ce::audio::ProgramCapture {
+public:
+    explicit Program(Machine& machine) : capture_(machine) {}
+    void SetRequestedFormat(int, int, uint32_t) override {}
+    bool StartByPID(unsigned long) override {
+        return false;
+    }
+    bool StartByName(const std::string& processName, const std::vector<WhitelistEntry>&) override {
+        return capture_.Start(processName, true);
+    }
+    void Stop(bool discardPendingPackets) override {
+        capture_.Stop(discardPendingPackets);
+    }
+    bool GetNextPacket(AudioPacket& packet) override {
+        return capture_.GetNextPacket(packet);
+    }
+    size_t PendingPacketCount() override {
+        return capture_.PendingPacketCount();
+    }
+    bool IsCapturing() const override {
+        return true;
+    }
+    uint64_t GetQueueOverrunPacketCount() const override {
+        return 0;
+    }
+    uint64_t GetQueueOverrunFrameCount() const override {
+        return 0;
+    }
+    bool HasIntegrityFailure() const override {
+        return false;
+    }
+    uint32_t GetTransportStatus() const override {
+        return 0;
+    }
+
+    Capture capture_;
+};
+
+class Machine final : public ce::audio::AudioBackend {
+public:
+    std::unique_ptr<ce::audio::ProgramCapture> CreateProgramCapture(const std::wstring&) override {
+        auto program = std::make_unique<Program>(*this);
+        captures_.push_back(&program->capture_);
+        return program;
+    }
+    std::unique_ptr<ce::audio::EndpointCapture> CreateEndpointCapture() override {
+        auto capture = std::make_unique<Capture>(*this);
+        captures_.push_back(capture.get());
+        return capture;
+    }
+    bool ProbeMixFormat(const std::string& deviceId, bool isLoopback, AudioPacket* format) override {
+        const Device* device = Resolve(deviceId, isLoopback);
+        if (!device)
+            device = Resolve("", isLoopback);
+        if (!device)
+            return false;
+        *format = {};
+        format->channels = device->channels;
+        format->sampleRate = device->rate;
+        format->bitsPerSample = 32;
+        format->isFloat = true;
+        return true;
+    }
+    int64_t NowQpc100ns() const override {
+        return now_;
+    }
+
+    Device& Add(Device device) {
+        devices_.push_back(std::make_unique<Device>(std::move(device)));
+        return *devices_.back();
+    }
+    void SetDefault(bool loopback, const std::string& id) {
+        defaults_[loopback] = id;
+    }
+    const Device* Resolve(const std::string& id, bool loopback) const {
+        const auto preset = defaults_.find(loopback);
+        const std::string& wanted = !id.empty() || preset == defaults_.end() ? id : preset->second;
+        for (const auto& device : devices_) {
+            if (device->input != loopback && device->connected(now_) && (wanted.empty() || device->id == wanted))
+                return device.get();
+        }
+        return nullptr;
+    }
+    void AdvanceTo(int64_t now) {
+        now_ = now;
+        for (Capture* capture : captures_)
+            capture->Service();
+    }
+
+private:
+    int64_t now_ = kBoot;
+    std::vector<std::unique_ptr<Device>> devices_;
+    std::map<bool, std::string> defaults_;
+    std::vector<Capture*> captures_;
+};
+
+inline double FrameTime(const Device& device, int64_t frame) {
+    return static_cast<double>(device.phase) / kSecond +
+           static_cast<double>(frame) / (device.rate * (1.0 + device.clockPpm * 1e-6));
+}
+
+inline AudioPacket Capture::Packet(const Device& device, int64_t firstFrame) const {
+    AudioPacket packet;
+    packet.channels = device.channels;
+    packet.sampleRate = device.rate;
+    packet.bitsPerSample = packet.validBitsPerSample = 32;
+    packet.blockAlign = device.channels * 4;
+    packet.isFloat = true;
+    packet.devicePosition = static_cast<uint64_t>(firstFrame);
+    packet.qpcPosition = static_cast<uint64_t>(kBoot + std::llround(FrameTime(device, firstFrame) * kSecond));
+    packet.rawQpcPosition = packet.qpcPosition;
+    packet.timestamp = static_cast<int64_t>(packet.qpcPosition / kMs);
+    packet.captureEpoch = epoch_;
+    std::vector<float> samples(static_cast<size_t>(device.periodFrames) * device.channels, 0.0f);
+    for (int frame = 0; frame < device.periodFrames; ++frame) {
+        const float code = TimeCode(FrameTime(device, firstFrame + frame));
+        for (int channel = 0; channel < device.channels; ++channel) {
+            if (device.onlyChannel < 0 || device.onlyChannel == channel)
+                samples[static_cast<size_t>(frame) * device.channels + channel] = code;
+        }
+    }
+    packet.data.resize(samples.size() * sizeof(float));
+    std::memcpy(packet.data.data(), samples.data(), packet.data.size());
+    return packet;
+}
+
+inline void Capture::Service() {
+    if (!running_)
+        return;
+    const int64_t now = machine_.NowQpc100ns();
+    const Device* device = machine_.Resolve(requested_, loopback_);
+    if (device != active_) {
+        if (!device && active_)
+            ++episodes_;
+        active_ = device;
+        if (active_) {
+            ++epoch_;
+            AudioPacket start;
+            start.recordType = AudioPacketRecordType::EpochStart;
+            start.captureEpoch = epoch_;
+            queue_.push_back(std::move(start));
+            // The stream hears the device from now on.
+            const double since = static_cast<double>(now - kBoot - active_->phase) / kSecond;
+            const double rate = active_->rate * (1.0 + active_->clockPpm * 1e-6);
+            nextFrame_ = std::max<int64_t>(0, static_cast<int64_t>(std::ceil(since * rate)));
+            nextFrame_ += (active_->periodFrames - nextFrame_ % active_->periodFrames) % active_->periodFrames;
+        }
+    }
+    while (active_) {
+        const int64_t end = nextFrame_ + active_->periodFrames;
+        const int64_t begins = kBoot + std::llround(FrameTime(*active_, nextFrame_) * kSecond);
+        const int64_t arrives = kBoot + std::llround(FrameTime(*active_, end) * kSecond) + active_->deliveryDelay;
+        if (arrives > now)
+            return;
+        if (!loopback_ || active_->playing(begins))
+            queue_.push_back(Packet(*active_, nextFrame_));
+        nextFrame_ = end;
+    }
+}
+
+inline AudioConfig Source(AudioConfig::SourceType type, const std::string& device, std::vector<int> tracks,
+                          float latencyMs = 0.0f) {
+    AudioConfig source;
+    source.enabled = true;
+    source.sourceType = type;
+    source.device = device;
+    source.tracks = std::move(tracks);
+    source.codec = "pcm";
+    source.bitDepth = "32";
+    source.sampleRate = "48000";
+    source.captureLatencyMs = latencyMs;
+    return source;
+}
+inline AudioConfig Output(const std::string& device, std::vector<int> tracks, float latencyMs = 0.0f) {
+    return Source(AudioConfig::SystemAudio, device, std::move(tracks), latencyMs);
+}
+inline AudioConfig Input(const std::string& device, std::vector<int> tracks, float latencyMs = 0.0f) {
+    return Source(AudioConfig::Microphone, device, std::move(tracks), latencyMs);
+}
+inline AudioConfig Game(const std::string& program, std::vector<int> tracks, float latencyMs = 0.0f) {
+    AudioConfig source = Source(AudioConfig::AppAudio, "", std::move(tracks), latencyMs);
+    source.processName = program;
+    return source;
+}
+
+}  // namespace ce::audio_sim
+
+// The engine's audio path without a video encoder or worker threads (friend of MediaEngine).
+struct MediaEngineAudioTestAccess {
+    using Machine = ce::audio_sim::Machine;
+
+    // `constantFrameRate` false: the pull policy of variable-frame-rate and audio-only recordings.
+    MediaEngineAudioTestAccess(std::unique_ptr<Machine> devices, std::vector<AudioConfig> sources,
+                               bool constantFrameRate = true)
+        : machine(*devices) {
+        instance.audioBackend = std::move(devices);
+        engine = std::make_unique<MediaEngine>(instance);
+        engine->qpcFreq = ce::audio_sim::kSecond;
+        engine->config.audioSources = std::move(sources);
+        engine->config.video.useVFR = !constantFrameRate;
+        engine->config.video.fps = 60;
+        engine->trackAudioFormats = engine->ResolveTrackAudioFormats(engine->config);
+        for (const auto& [track, encoder] : engine->BuildAudioSources(
+                 engine->config, [this](AVPacket* packet) { Collect(packet); })) {
+            encoder->SetStreamIndex(track);
+        }
+        engine->recording = true;
+        engine->audioSyncPending = true;
+        engine->AudioLoopInit(loop);
+        for (size_t index = 0; index < engine->audioSources.size(); ++index)
+            engine->StartAudioCapture(index);
+    }
+    ~MediaEngineAudioTestAccess() {
+        engine->recording = false;
+    }
+
+    // Runs the devices before the first video frame, while the engine only listens.
+    void Preroll(int64_t duration) {
+        Run(duration, false);
+    }
+
+    // Commits the first video frame, whose content is `age` old.
+    void Start(int64_t age = 0) {
+        start = machine.NowQpc100ns() - age;
+        opened = machine.NowQpc100ns();
+        engine->SyncAudioToFirstVideoFrame(start / ce::audio_sim::kMs, start);
+    }
+
+    // Records for `duration`, pulling audio with every video frame.
+    void Record(int64_t duration) {
+        Run(duration, true);
+    }
+
+    // The devices go on while no video frame comes out of the encoder.
+    void Stall(int64_t duration) {
+        Run(duration, false);
+    }
+
+    // Ends the recording at the last pulled frame and returns the length every track must have.
+    int64_t Finish() {
+        const int64_t endUs = (machine.NowQpc100ns() - opened) / 10;
+        const int64_t samples = ce::audio::ComputeDurationUsToSamples(endUs, ce::audio_sim::kRate);
+        engine->StopAudioCaptureSources(false);
+        Pump();
+        for (auto& source : engine->audioSources)
+            source.sharedEncoderPtr->SetRecordingEndUs(endUs);
+        engine->audioFinalizingCfrStop = true;
+        for (int pass = 0; pass < 16; ++pass)
+            engine->PullAndEncodeAudio(endUs, true);
+        engine->recording = false;
+        for (auto& source : engine->audioSources) {
+            if (source.encoder)
+                source.encoder->Stop();
+        }
+        return samples;
+    }
+
+    // One recorded track, interleaved stereo or as many channels as the track has.
+    const std::vector<float>& Track(int track) {
+        return tracks[track];
+    }
+    int Channels(int track) const {
+        return engine->GetTrackAudioFormat(track).channels;
+    }
+    const MediaEngine::AudioSource& EngineSource(size_t index) const {
+        return engine->audioSources[index];
+    }
+    size_t EngineSourceCount() const {
+        return engine->audioSources.size();
+    }
+
+    // The position on the recorded timeline, in samples, of something captured at `moment`.
+    double PositionOf(int64_t moment) const {
+        return static_cast<double>(moment - start) / ce::audio_sim::kSecond * ce::audio_sim::kRate;
+    }
+
+    Machine& machine;
+    MediaEngineInstance instance;
+    std::unique_ptr<MediaEngine> engine;
+    int64_t start = 0;
+    int64_t opened = 0;
+
+private:
+    void Run(int64_t duration, bool pull) {
+        constexpr int64_t kFrame = ce::audio_sim::kSecond / 60;
+        const int64_t end = machine.NowQpc100ns() + duration;
+        while (machine.NowQpc100ns() < end) {
+            machine.AdvanceTo(std::min(end, machine.NowQpc100ns() + kFrame));
+            Pump();
+            if (pull)
+                engine->PullAndEncodeAudio((machine.NowQpc100ns() - opened) / 10);
+            Pump();
+        }
+    }
+    void Pump() {
+        // Every round polls each source once; stop when nothing is consumed any more (a gate or an epoch hand-over).
+        for (size_t idle = 0; idle < 2;) {
+            const size_t before = Pending();
+            engine->AudioLoopIteration(loop);
+            idle = Pending() < before ? 0 : idle + 1;
+        }
+    }
+    size_t Pending() const {
+        size_t pending = 0;
+        for (size_t index = 0; index < engine->audioSources.size(); ++index) {
+            const auto& source = engine->audioSources[index];
+            if (source.capture)
+                pending += source.capture->PendingPacketCount();
+            if (source.appCapture)
+                pending += source.appCapture->PendingPacketCount();
+            pending += loop.captureFanoutQueues[index].size() + loop.pendingEpochPackets[index].size();
+        }
+        return pending;
+    }
+    void Collect(const AVPacket* packet) {
+        auto& samples = tracks[packet->stream_index];
+        const size_t offset = samples.size();
+        samples.resize(offset + static_cast<size_t>(packet->size) / sizeof(float));
+        std::memcpy(samples.data() + offset, packet->data, static_cast<size_t>(packet->size));
+    }
+
+    AudioLoopState loop;
+    std::map<int, std::vector<float>> tracks;
+};

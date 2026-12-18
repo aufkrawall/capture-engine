@@ -1,11 +1,8 @@
-#include "mediaengine_internal.h"
+#include "mediaengine_audio_state.h"
 
 #include "mediaengine/audio/audio_fault_accounting.h"
 
 bool MediaEngine::AudioLoopCommitSource(AudioLoopState& s, size_t srcIdx) {
-    constexpr int64_t kStartupFirstPacketGapCapSamples = AudioLoopState::kStartupFirstPacketGapCapSamples;
-    constexpr int64_t kStartupFirstPacketRebaseThresholdSamples = AudioLoopState::kStartupFirstPacketRebaseThresholdSamples;
-
     auto& packetCount = s.packetCount;
     auto& sourceTimestamps = s.sourceTimestamps;
     auto& sourceLastPackets = s.sourceLastPackets;
@@ -13,7 +10,6 @@ bool MediaEngine::AudioLoopCommitSource(AudioLoopState& s, size_t srcIdx) {
     auto& gotAnyPacket = s.gotAnyPacket;
     auto& now = s.now;
     auto& audioEqualizationDelaySamples = s.audioEqualizationDelaySamples;
-    auto& sharedStartupRebaseOffsetSamples = s.sharedStartupRebaseOffsetSamples;
 
     auto& src = audioSources[srcIdx];
     auto& packet = s.packet;
@@ -145,10 +141,8 @@ bool MediaEngine::AudioLoopCommitSource(AudioLoopState& s, size_t srcIdx) {
                         // A/V equalization: delay this source to the common max latency
                         // (leading silence inserted by the gap path below). 0 for the slowest.
                         packetStartSamples += audioEqualizationDelaySamples[srcIdx];
-                        packetStartSamples = ce::audio::ApplyStartupPacketTimelineRebaseOffset(
-                            packetStartSamples, static_cast<int64_t>(src.startupRebasedGapSamples));
                         packetStartSamples += src.timelineResyncOffsetSamples;
-                        const uint64_t ingestTick = GetTickCount64();
+                        const uint64_t ingestTick = AudioNowMs();
                         src.lastRealPacketIngestTick = ingestTick;
                         // These two cursors are advanced by the pull thread and read here for
                         // write-cursor pinning/gap suppression. Snapshot them under the leaf lock
@@ -186,7 +180,7 @@ bool MediaEngine::AudioLoopCommitSource(AudioLoopState& s, size_t srcIdx) {
                                 src.qpcAlignedWrittenSamples = static_cast<uint64_t>(encodedCursorSamples);
                                 writeCursorPinnedToExport = true;
                                 if (cursorAdvance >= targetFmt.sampleRate / 200) {
-                                    const uint64_t nowTick = GetTickCount64();
+                                    const uint64_t nowTick = AudioNowMs();
                                     if (nowTick - src.lastPacketTimelineAdjustWarnTick >= 1000) {
                                         DLL_Log(
                                             "[AudioLoop] Late source cursor advance src=%d advanced=%lld "
@@ -198,35 +192,8 @@ bool MediaEngine::AudioLoopCommitSource(AudioLoopState& s, size_t srcIdx) {
                                 }
                             }
                         }
-                        if (firstTimelinePacket) {
-                            // Keep a small preserved startup gap so the first live chunk does not
-                            // begin mid-waveform. A smaller 5ms cap caused large real-audio
-                            // startup backlogs and aggressive steady-state trim/correction.
-                            const bool usesSharedStartupRebase =
-                                SourceParticipatesInSharedStartupRebase(srcIdx) &&
-                                sharedStartupRebaseOffsetSamples >= 0;
-                            const int64_t requestedRebaseOffset =
-                                usesSharedStartupRebase ? sharedStartupRebaseOffsetSamples
-                                                        : ce::audio::ComputeStartupFirstPacketRebaseOffset(
-                                                              packetStartSamples, firstPacketSawSyncPending,
-                                                              kStartupFirstPacketGapCapSamples +
-                                                                  audioEqualizationDelaySamples[srcIdx],
-                                                              kStartupFirstPacketRebaseThresholdSamples);
-                            const int64_t rebaseOffset =
-                                std::clamp<int64_t>(requestedRebaseOffset, 0, packetStartSamples);
-                            if (rebaseOffset > 0) {
-                                packetStartSamples -= rebaseOffset;
-                                src.startupRebasedGapSamples += static_cast<uint64_t>(rebaseOffset);
-                                DLL_Log(
-                                    "[AudioLoop] Startup rebase src=%d suppressed %lld samples of "
-                                    "first-packet gap (packetStart=%lld cap=%lld shared=%d)",
-                                    (int)srcIdx, (long long)rebaseOffset,
-                                    (long long)(packetStartSamples + rebaseOffset),
-                                    (long long)kStartupFirstPacketGapCapSamples,
-                                    usesSharedStartupRebase ? 1 : 0);
-                            }
+                        if (firstTimelinePacket)
                             src.sawSyncPendingPackets = false;
-                        }
                         const auto lateJoin = ce::audio::ComputeLateAppSourceJoin(
                             src.sourceType == AudioConfig::AppAudio, firstTimelinePacket,
                             firstPacketSawSyncPending, packetStartSamples, trackCursorSnapshot,
@@ -277,7 +244,7 @@ bool MediaEngine::AudioLoopCommitSource(AudioLoopState& s, size_t srcIdx) {
                         // Device-clock drift (system loopback, microphone) is removed by bending the intake
                         // resampler's rate, not by deleting a packet's leading samples every ~1 ms of drift.
                         // App sources keep the cut/insert path: their gaps are real silence, not clock drift.
-                        const uint64_t driftNowMs = GetTickCount64();
+                        const uint64_t driftNowMs = AudioNowMs();
                         const int64_t seamErrorSamples =
                             packetStartSamples - static_cast<int64_t>(src.qpcAlignedWrittenSamples);
                         const ce::audio::PlacementDriftPlan driftPlan = ce::audio::PlanPlacementDrift(
@@ -378,7 +345,7 @@ bool MediaEngine::AudioLoopCommitSource(AudioLoopState& s, size_t srcIdx) {
 
                         if ((timelineAdjustment.gapSamples >= (targetFmt.sampleRate / 200) ||
                              timelineAdjustment.overlapSamples >= (targetFmt.sampleRate / 200))) {
-                            const uint64_t nowTick = GetTickCount64();
+                            const uint64_t nowTick = AudioNowMs();
                             if (nowTick - src.lastPacketTimelineAdjustWarnTick >= 1000) {
                                 DLL_Log(
                                     "[AudioLoop] Packet timeline adjust src=%d gap=%lld overlap=%lld "
@@ -398,7 +365,7 @@ bool MediaEngine::AudioLoopCommitSource(AudioLoopState& s, size_t srcIdx) {
                         // underruns at its own cursor. writeMinusEncoded growing unbounded + ringAvail
                         // pinned near capacity is the failure; a stable small writeMinusEncoded is healthy.
                         if (src.sourceType == AudioConfig::AppAudio) {
-                            const uint64_t nowDiagTick = GetTickCount64();
+                            const uint64_t nowDiagTick = AudioNowMs();
                             if (nowDiagTick - src.lastAppPlaceDiagTick >= 1000) {
                                 const int64_t encodedCursor = encodedCursorSnapshot;
                                 const int64_t writeMinusEncoded =

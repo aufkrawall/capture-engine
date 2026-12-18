@@ -1,6 +1,8 @@
 #include "mediaengine_internal.h"
 #include "submission_transaction.h"
 
+#include "common/capture/capture_policy/cfr_startup.h"
+
 using ce::media::FrameSubmissionResultV1;
 using ce::media::SubmissionOutput;
 using ce::media::CommittedTimeline;
@@ -9,6 +11,24 @@ using ce::time::QpcTicks;
 using ce::time::QpcFrequency;
 using ce::time::Microseconds;
 using ce::time::Milliseconds;
+
+
+// How far the CFR video jumps ahead right after frame zero because its commit came late. The sound makes the same jump, so
+// both leave out the same span.
+int64_t MediaEngine::InjectStartContentJumpQpc(const VideoFrameSubmissionDesc& desc) const {
+    if (!IsCfrRecording() || config.video.fps <= 0 || qpcFreq <= 0)
+        return 0;
+    LARGE_INTEGER commit = {};
+    QueryPerformanceCounter(&commit);
+    const int64_t jump = ce::capture_policy::InjectCfrStartContentJumpQpc(
+        desc.timestamp, GetMaxAudioCaptureLatencyQpc(), desc.startSelectionQpc, commit.QuadPart,
+        qpcFreq / config.video.fps);
+    if (jump > 0) {
+        DLL_Log("[A/V START] Frame zero was committed late: video and audio both leave out %.1f ms after it",
+                static_cast<double>(jump) * 1000.0 / static_cast<double>(qpcFreq));
+    }
+    return jump;
+}
 
 
 FrameSubmissionResultV1 MediaEngine::SubmitInjectFrame(const VideoFrameSubmissionDesc& desc) {
@@ -49,9 +69,11 @@ FrameSubmissionResultV1 MediaEngine::SubmitInjectFrame(const VideoFrameSubmissio
             // Commit the media/audio anchor only after the encoder accepted the
             // first frame. A failed/deferred candidate must not discard audio
             // or establish a PTS origin for pixels that were never emitted.
-            const auto audioAnchor = ce::media::timing::AudioAnchor(QpcTicks{desc.timestamp}, QpcFrequency{qpcFreq});
+            const QpcTicks audioStart{desc.timestamp + InjectStartContentJumpQpc(desc)};
+            const auto audioAnchor = ce::media::timing::AudioAnchor(audioStart, QpcFrequency{qpcFreq});
+            const auto audioStartMs = ce::media::timing::DiagnosticTimestamp(audioStart, QpcFrequency{qpcFreq});
             committedFirstNow = submissionTiming.CommitFirst(
-                {Milliseconds{debugTimestamp}, Milliseconds{debugTimestamp}, audioAnchor}, [&](const auto& anchor) {
+                {Milliseconds{debugTimestamp}, audioStartMs, audioAnchor}, [&](const auto& anchor) {
                 this->recordingStartTime = now;
                 DLL_Log("[FirstVideoCommit] source=inject sourceMs=%lld sourceQpc=%lld audioAnchor100ns=%lld",
                         anchor.source.count(), desc.timestamp, anchor.audioQpc.count());
@@ -238,9 +260,6 @@ void MediaEngine::SetWgcStartupExtraDelayQpc(int64_t delayQpc) {
 
         const int64_t clampedDelayQpc = std::max<int64_t>(0, delayQpc);
         wgcStartupExtraDelayQpc.store(clampedDelayQpc, std::memory_order_release);
-        if (clampedDelayQpc > 0 && IsWgcCfrRecording()) {
-            preservePendingStartupAudioPackets.store(true, std::memory_order_release);
-        }
         if (qpcFreq > 0 || clampedDelayQpc > 0) {
             const double delayMs =
                 qpcFreq > 0 ? (static_cast<double>(clampedDelayQpc) * 1000.0) / static_cast<double>(qpcFreq) : 0.0;
@@ -318,7 +337,6 @@ FrameSubmissionResultV1 MediaEngine::SubmitD3D11Frame(const D3D11FrameSubmission
         int64_t firstAnchorQpc = timestampQPC;
         int64_t firstAnchorMs = debugTimestamp;
         int64_t firstStartQpc100ns = 0;
-        bool firstPreservePendingPackets = false;
         if (commitsFirstVideoFrame) {
             if (IsWgcCfrRecording()) {
                 const int64_t renderDelayQpc = std::max<int64_t>(
@@ -372,8 +390,6 @@ FrameSubmissionResultV1 MediaEngine::SubmitD3D11Frame(const D3D11FrameSubmission
                 ? ce::media::timing::DiagnosticTimestamp(QpcTicks{firstAnchorQpc}, QpcFrequency{qpcFreq}).count()
                 : debugTimestamp;
             firstStartQpc100ns = ce::media::timing::AudioAnchor(QpcTicks{firstAnchorQpc}, QpcFrequency{qpcFreq}).count();
-            firstPreservePendingPackets = ce::audio::ShouldPreservePendingAudioPacketsForStartupSync(
-                IsWgcCfrRecording(), wgcStartupExtraDelayQpc.load(std::memory_order_acquire));
         }
 
         const int64_t steadyElapsedUs = commitsFirstVideoFrame ? 0 :
@@ -402,7 +418,7 @@ FrameSubmissionResultV1 MediaEngine::SubmitD3D11Frame(const D3D11FrameSubmission
                     DLL_Log("[FirstVideoCommit] source=screen-grab sourceMs=%lld sourceQpc=%lld "
                             "audioAnchorMs=%lld audioAnchor100ns=%lld", anchor.source.count(), timestampQPC,
                             anchor.audio.count(), anchor.audioQpc.count());
-                    SyncAudioToFirstVideoFrame(anchor.audio.count(), anchor.audioQpc.count(), firstPreservePendingPackets);
+                    SyncAudioToFirstVideoFrame(anchor.audio.count(), anchor.audioQpc.count());
                 });
             }
             // Keep the WGC live timeline anchored to the scheduled CFR wall clock even
@@ -452,75 +468,11 @@ void MediaEngine::AppendSyncResamplerOutput(AudioSource& src,  size_t srcIdx,  i
             return;
         }
 
-        constexpr int kMixerSampleRate = 48000;
         float* outFloats = reinterpret_cast<float*>(resampledData[0]);
-        if (src.dropFadeSamplesRemaining > 0) {
-            const int kDropFadeSamples = kMixerSampleRate / 40;
-            const int blendSamples = std::min(src.dropFadeSamplesRemaining, outSamples);
-            const int blendStart = kDropFadeSamples - src.dropFadeSamplesRemaining;
-            for (int sample = 0; sample < blendSamples; ++sample) {
-                const float alpha = static_cast<float>(blendStart + sample + 1) / kDropFadeSamples;
-                for (int channel = 0; channel < channels; ++channel) {
-                    const size_t index = static_cast<size_t>(sample) * channels + channel;
-                    const float anchor = GetDropFadeAnchor(src, channel);
-                    outFloats[index] = anchor + (outFloats[index] - anchor) * alpha;
-                }
-            }
-            if (blendSamples > 0) {
-                src.dropFadeStart.assign(static_cast<size_t>(channels), 0.0f);
-                const size_t base = static_cast<size_t>(blendSamples - 1) * channels;
-                for (int channel = 0; channel < channels; ++channel) {
-                    src.dropFadeStart[static_cast<size_t>(channel)] = outFloats[base + channel];
-                }
-                src.dropFadeStartL = src.dropFadeStart[0];
-                src.dropFadeStartR = channels > 1 ? src.dropFadeStart[1] : src.dropFadeStart[0];
-            }
-            src.dropFadeSamplesRemaining -= blendSamples;
-        }
-
-        src.outputBoundaryFade.Apply(outFloats, static_cast<size_t>(outSamples), static_cast<size_t>(channels));
-
-        if (src.pendingUnderrunRecoveryFade) {
-            src.underrunFadeSamplesRemaining = kMixerSampleRate / 40;
-            src.pendingUnderrunRecoveryFade = false;
-        }
-        if (src.underrunFadeSamplesRemaining > 0) {
-            const int kUnderrunFadeSamples = kMixerSampleRate / 40;
-            const int blendSamples = std::min(src.underrunFadeSamplesRemaining, outSamples);
-            const int blendStart = kUnderrunFadeSamples - src.underrunFadeSamplesRemaining;
-            for (int sample = 0; sample < blendSamples; ++sample) {
-                const float alpha = static_cast<float>(blendStart + sample + 1) / kUnderrunFadeSamples;
-                const size_t base = static_cast<size_t>(sample) * channels;
-                for (int channel = 0; channel < channels; ++channel) {
-                    outFloats[base + channel] *= alpha;
-                }
-            }
-            src.underrunFadeSamplesRemaining -= blendSamples;
-        }
-
-        const int numFloats = outSamples * channels;
-        src.postResampleBuffer.insert(src.postResampleBuffer.end(), outFloats, outFloats + numFloats);
+        ApplyResampledChunkFades(src, outFloats, outSamples, channels);
+        src.postResampleBuffer.insert(src.postResampleBuffer.end(), outFloats,
+                                      outFloats + static_cast<size_t>(outSamples) * static_cast<size_t>(channels));
         src.syncSamplesOutput += outSamples;
-
-        if (dropLogCounter++ % 500 == 0 &&
-            (src.overflowDropSamples > 0 || src.latencyTrimSamples > 0 || src.postResampleTrimSamples > 0)) {
-            const uint64_t categorizedLatencyTrim =
-                std::min(src.latencyTrimSamples, src.bootstrapTrimSamples + src.retainedNewestTrimSamples +
-                                                     src.coverageLossTrimSamples + src.tier2TrimSamples);
-            const uint64_t uncategorizedLatencyTrim = src.latencyTrimSamples - categorizedLatencyTrim;
-            DLL_Log(
-                "[PullAudio] Sample trim stats src=%zu: overflowDropped=%llu latencyTrimTotal=%llu "
-                "bootstrapTrim=%llu retainedTrim=%llu coverageTrim=%llu tier2Trim=%llu "
-                "uncategorizedLiveTrim=%llu postResampleTrim=%llu",
-                srcIdx, static_cast<unsigned long long>(src.overflowDropSamples),
-                static_cast<unsigned long long>(src.latencyTrimSamples),
-                static_cast<unsigned long long>(src.bootstrapTrimSamples),
-                static_cast<unsigned long long>(src.retainedNewestTrimSamples),
-                static_cast<unsigned long long>(src.coverageLossTrimSamples),
-                static_cast<unsigned long long>(src.tier2TrimSamples),
-                static_cast<unsigned long long>(uncategorizedLatencyTrim),
-                static_cast<unsigned long long>(src.postResampleTrimSamples));
-        }
 
 }
 
@@ -588,7 +540,7 @@ bool MediaEngine::FlushCaptureResamplerForEpoch(AudioSource& src,  size_t srcIdx
         const size_t requiredFloats = static_cast<size_t>(delayedSamples) * channels;
         const size_t freeFloats = src.ringBuffer->GetFree();
         if (requiredFloats > freeFloats) {
-            const uint64_t nowTick = GetTickCount64();
+            const uint64_t nowTick = AudioNowMs();
             if (nowTick - src.lastEpochTransitionWaitLogTick >= 1000) {
                 DLL_Log(
                     "[AudioEpoch] Waiting for capture-tail ring capacity src=%zu track=%d epoch=%llu->%llu "

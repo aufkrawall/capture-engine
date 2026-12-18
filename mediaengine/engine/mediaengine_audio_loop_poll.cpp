@@ -1,96 +1,4 @@
-#include "mediaengine_internal.h"
-
-bool MediaEngine::SourceParticipatesInSharedStartupRebase(size_t srcIdx) const {
-    if (srcIdx >= audioSources.size()) {
-        return false;
-    }
-    const auto& src = audioSources[srcIdx];
-    const bool hasPhysicalOrRoutedCapture =
-        src.capture || src.appCapture || src.captureFanoutOwnerIndex < audioSources.size();
-    const bool appRouteEnded =
-        src.sourceType == AudioConfig::AppAudio && src.appCaptureRouteEnded &&
-        src.appCaptureRouteEnded->load(std::memory_order_acquire);
-    const bool epochResetPending =
-        src.epochResetRequested && src.epochResetAcknowledged &&
-        ce::audio::IsAudioSourceEpochResetPending(
-            src.epochResetRequested->load(std::memory_order_acquire),
-            src.epochResetAcknowledged->load(std::memory_order_acquire));
-    return ce::audio::ShouldSourceParticipateInSharedStartupRebase(
-        src.sawSyncPendingPackets, src.sharedEncoderPtr != nullptr, hasPhysicalOrRoutedCapture,
-        src.sourceType == AudioConfig::Microphone, appRouteEnded || epochResetPending);
-}
-
-bool MediaEngine::TrySelectSharedStartupRebase(AudioLoopState& s, bool finalStopDrain) {
-    if (s.sharedStartupRebaseOffsetSamples >= 0) {
-        return true;
-    }
-
-    size_t participants = 0;
-    size_t readyParticipants = 0;
-    int64_t earliestPacketStartSamples = std::numeric_limits<int64_t>::max();
-    for (size_t i = 0; i < audioSources.size(); ++i) {
-        if (!SourceParticipatesInSharedStartupRebase(i)) {
-            continue;
-        }
-        ++participants;
-        if (!s.deferredFirstTimelinePacketValid[i] && s.sourceTimestamps[i] == 0) {
-            continue;
-        }
-        ++readyParticipants;
-        if (s.deferredFirstTimelinePacketValid[i]) {
-            earliestPacketStartSamples =
-                std::min<int64_t>(earliestPacketStartSamples, s.deferredFirstTimelinePacketStartSamples[i]);
-        }
-    }
-
-    if (participants == 0) {
-        s.sharedStartupRebaseOffsetSamples = 0;
-        return true;
-    }
-    int64_t elapsedSinceStartMs = 0;
-    const int64_t startQpc100ns = recordingStartSystemQpc100ns.load(std::memory_order_acquire);
-    if (startQpc100ns > 0 && qpcFreq > 0) {
-        LARGE_INTEGER nowQpcLI = {};
-        if (QueryPerformanceCounter(&nowQpcLI) && nowQpcLI.QuadPart >= 0) {
-            const uint64_t nowQpc100ns =
-                ce::audio::RawQpcToHundredNanoseconds(static_cast<uint64_t>(nowQpcLI.QuadPart),
-                                                      static_cast<uint64_t>(qpcFreq));
-            if (nowQpc100ns > static_cast<uint64_t>(startQpc100ns)) {
-                elapsedSinceStartMs = static_cast<int64_t>(
-                    ce::audio::HundredNanosecondsToMilliseconds(nowQpc100ns - static_cast<uint64_t>(startQpc100ns)));
-            }
-        }
-    }
-    const bool bypassAbsent = ce::audio::ShouldBypassAbsentSharedStartupRebaseParticipants(
-        finalStopDrain, readyParticipants, participants, elapsedSinceStartMs);
-    if (readyParticipants < participants && !bypassAbsent) {
-        return false;
-    }
-    if (readyParticipants < participants) {
-        DLL_Log(
-            "[AudioLoop] %s bypassing absent shared-startup participants: ready=%zu total=%zu elapsedMs=%lld",
-            finalStopDrain ? "Final stop" : "Startup rebase wait limit", readyParticipants, participants,
-            static_cast<long long>(elapsedSinceStartMs));
-    }
-    if (earliestPacketStartSamples == std::numeric_limits<int64_t>::max()) {
-        s.sharedStartupRebaseOffsetSamples = 0;
-        DLL_Log("[AudioLoop] Shared startup rebase disabled: participants=%zu had no deferred QPC baseline",
-                participants);
-        return true;
-    }
-
-    s.sharedStartupRebaseOffsetSamples = ce::audio::ComputeSharedStartupFirstPacketRebaseOffset(
-        earliestPacketStartSamples, AudioLoopState::kStartupFirstPacketGapCapSamples,
-        AudioLoopState::kStartupFirstPacketRebaseThresholdSamples);
-    DLL_Log(
-        "[AudioLoop] Shared startup rebase selected offset=%lld samples earliest=%lld cap=%lld "
-        "participants=%zu",
-        (long long)s.sharedStartupRebaseOffsetSamples, (long long)earliestPacketStartSamples,
-        (long long)AudioLoopState::kStartupFirstPacketGapCapSamples, participants);
-    return true;
-}
-
-#include "mediaengine_internal.h"
+#include "mediaengine_audio_state.h"
 
 #include "mediaengine/audio/audio_fault_accounting.h"
 
@@ -98,22 +6,16 @@ bool MediaEngine::AudioLoopPollSource(AudioLoopState& s, size_t srcIdx) {
     auto& sourceTimestamps = s.sourceTimestamps;
     auto& sourceLoggedPreStartDrop = s.sourceLoggedPreStartDrop;
     auto& sourceLastPackets = s.sourceLastPackets;
-    auto& deferredFirstTimelinePackets = s.deferredFirstTimelinePackets;
-    auto& deferredFirstTimelinePacketValid = s.deferredFirstTimelinePacketValid;
-    auto& deferredFirstTimelinePacketStartSamples = s.deferredFirstTimelinePacketStartSamples;
     auto& sourceCaptureEpochs = s.sourceCaptureEpochs;
     auto& captureFanoutPacketCounts = s.captureFanoutPacketCounts;
     auto& batchedPreStartDiscardCounts = s.batchedPreStartDiscardCounts;
     auto& pendingEpochPackets = s.pendingEpochPackets;
     auto& captureFanoutQueues = s.captureFanoutQueues;
     auto& gotAnyPacket = s.gotAnyPacket;
-    auto& audioEqualizationDelaySamples = s.audioEqualizationDelaySamples;
-    auto& sharedStartupRebaseOffsetSamples = s.sharedStartupRebaseOffsetSamples;
 
     auto& src = audioSources[srcIdx];
     auto& packet = s.packet;
         bool gotPacket = false;
-        bool gotDeferredFirstTimelinePacket = false;
 
         const uint64_t requestedEpochReset = src.epochResetRequested->load(std::memory_order_acquire);
         const uint64_t acknowledgedEpochReset = src.epochResetAcknowledged->load(std::memory_order_acquire);
@@ -132,16 +34,6 @@ bool MediaEngine::AudioLoopPollSource(AudioLoopState& s, size_t srcIdx) {
                 "epoch=%llu remaining=%zu",
                 srcIdx, src.track, static_cast<unsigned long long>(packet.captureEpoch),
                 pendingEpochPackets[srcIdx].size());
-        } else if (deferredFirstTimelinePacketValid[srcIdx]) {
-            const bool finalStopDrain = audioStopDrainRequested.load(std::memory_order_acquire);
-            if (!TrySelectSharedStartupRebase(s, finalStopDrain)) {
-                gotAnyPacket = true;
-                return false;
-            }
-            packet = std::move(deferredFirstTimelinePackets[srcIdx]);
-            deferredFirstTimelinePacketValid[srcIdx] = false;
-            gotPacket = true;
-            gotDeferredFirstTimelinePacket = true;
         } else {
             bool packetCameFromPhysicalCapture = false;
             if (!captureFanoutQueues[srcIdx].empty()) {
@@ -278,9 +170,6 @@ bool MediaEngine::AudioLoopPollSource(AudioLoopState& s, size_t srcIdx) {
                     src.ringBuffer ? src.ringBuffer->GetAvailable() /
                                          static_cast<size_t>(std::clamp(src.mixChannels, 1, 8))
                                    : 0);
-                if (s.sharedStartupRebaseOffsetSamples < 0) {
-                    TrySelectSharedStartupRebase(s, audioStopDrainRequested.load(std::memory_order_acquire));
-                }
                 return false;
             }
             gotAnyPacket = true;
@@ -310,9 +199,6 @@ bool MediaEngine::AudioLoopPollSource(AudioLoopState& s, size_t srcIdx) {
                 src.ringBuffer
                     ? src.ringBuffer->GetAvailable() / static_cast<size_t>(std::clamp(src.mixChannels, 1, 8))
                     : 0);
-            if (s.sharedStartupRebaseOffsetSamples < 0) {
-                TrySelectSharedStartupRebase(s, audioStopDrainRequested.load(std::memory_order_acquire));
-            }
             return false;
         }
 
@@ -358,7 +244,6 @@ bool MediaEngine::AudioLoopPollSource(AudioLoopState& s, size_t srcIdx) {
                 src.resampler.reset();
                 sourceTimestamps[srcIdx] = 0;
                 sourceLastPackets[srcIdx] = {};
-                deferredFirstTimelinePacketValid[srcIdx] = false;
                 const auto epochReadiness =
                     ce::audio::ComputeAudioCaptureEpochReadinessReset(src.bootstrapComplete);
                 src.timelineValid = epochReadiness.timelineValid;
@@ -429,42 +314,6 @@ bool MediaEngine::AudioLoopPollSource(AudioLoopState& s, size_t srcIdx) {
                         (int)srcIdx, packet.timestamp, startQPC, rememberPreStartPacket ? 1 : 0);
                     sourceLoggedPreStartDrop[srcIdx] = true;
                 }
-                return false;
-            }
-
-            const int64_t startQpc100nsForFirstPacket =
-                recordingStartSystemQpc100ns.load(std::memory_order_acquire);
-            if (!gotDeferredFirstTimelinePacket && sourceTimestamps[srcIdx] == 0 &&
-                SourceParticipatesInSharedStartupRebase(srcIdx) && sharedStartupRebaseOffsetSamples < 0 &&
-                startQpc100nsForFirstPacket > 0 && packet.qpcPosition > 0) {
-                const int blockAlign = packet.blockAlign > 0 ? packet.blockAlign
-                    : (packet.channels * packet.bitsPerSample) / 8;
-                const int64_t frames = blockAlign > 0 ? static_cast<int64_t>(packet.data.size() / blockAlign) : 0;
-                const auto placement = ce::audio::ResolveFirstPacketStartupPlacement(
-                    packet.qpcPosition, startQpc100nsForFirstPacket, packet.sampleRate, frames,
-                    audioEqualizationDelaySamples[srcIdx]);
-                if (!placement) {
-                    const bool rememberPreStartPacket = (src.sourceType == AudioConfig::AppAudio);
-                    if (rememberPreStartPacket) {
-                        src.sawSyncPendingPackets = true;
-                    }
-                    if (!sourceLoggedPreStartDrop[srcIdx]) {
-                        DLL_Log(
-                            "[AudioLoop] Discarding pre-start packet src=%d packet=%lld start=%lld "
-                            "qpc=%llu startQpc=%lld frames=%lld appStartupEvidence=%d",
-                            (int)srcIdx, packet.timestamp, startQPC,
-                            static_cast<unsigned long long>(packet.qpcPosition),
-                            static_cast<long long>(startQpc100nsForFirstPacket),
-                            static_cast<long long>(frames), rememberPreStartPacket ? 1 : 0);
-                        sourceLoggedPreStartDrop[srcIdx] = true;
-                    }
-                    return false;  // A wholly pre-start packet cannot choose a track's first position.
-                }
-                deferredFirstTimelinePacketStartSamples[srcIdx] = *placement;
-                deferredFirstTimelinePackets[srcIdx] = std::move(packet);
-                deferredFirstTimelinePacketValid[srcIdx] = true;
-                gotAnyPacket = true;
-                TrySelectSharedStartupRebase(s, audioStopDrainRequested.load(std::memory_order_acquire));
                 return false;
             }
         }

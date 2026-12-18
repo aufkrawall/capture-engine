@@ -1,4 +1,4 @@
-#include "mediaengine_internal.h"
+#include "mediaengine_audio_state.h"
 #include "mediaengine/audio/audio_fault_accounting.h"
 
 
@@ -99,9 +99,9 @@ MediaEngine::TrackAudioFormat MediaEngine::ProbeSourceTrackFormat(const AudioCon
         if (audioConfig.sourceType == AudioConfig::AppAudio) {
             // Process loopback accepts a requested format; preserve the default
             // render endpoint layout for app-only tracks instead of hard-coding stereo.
-            probedOk = AudioCapture::ProbeMixFormat("", true, &probed);
+            probedOk = instance.audioBackend->ProbeMixFormat("", true, &probed);
         } else {
-            probedOk = AudioCapture::ProbeMixFormat(audioConfig.device,
+            probedOk = instance.audioBackend->ProbeMixFormat(audioConfig.device,
                                                     audioConfig.sourceType == AudioConfig::SystemAudio, &probed);
         }
         if (probedOk && probed.channels > 0) {
@@ -158,61 +158,13 @@ MediaEngine::TrackAudioFormat MediaEngine::GetTrackAudioFormat(int track) const 
 }
 
 
-void MediaEngine::CaptureDropFadeAnchor(AudioSource& src,  int channels) {
-
-
-        channels = std::clamp(channels, 1, 8);
-        src.dropFadeStart.assign(static_cast<size_t>(channels), 0.0f);
-        if (src.postResampleBuffer.size() < static_cast<size_t>(channels)) {
-            src.dropFadeStartL = 0.0f;
-            src.dropFadeStartR = 0.0f;
-            return;
-        }
-        const size_t base = src.postResampleBuffer.size() - static_cast<size_t>(channels);
-        for (int ch = 0; ch < channels; ++ch) {
-            src.dropFadeStart[static_cast<size_t>(ch)] = src.postResampleBuffer[base + static_cast<size_t>(ch)];
-        }
-        src.dropFadeStartL = src.dropFadeStart[0];
-        src.dropFadeStartR = channels > 1 ? src.dropFadeStart[1] : src.dropFadeStart[0];
-
-}
-
-
 // Fades that shape freshly resampled source output before it enters the
-// post-resample backlog: drop crossfade, packet-boundary fade-in and the
-// underrun recovery fade-in. Records whether a fade-in shaped this pull.
+// post-resample backlog: packet-boundary fade-in and the underrun recovery
+// fade-in. Records whether a fade-in shaped this pull.
 void MediaEngine::ApplyResampledChunkFades(AudioSource& src, float* outFloats, int outSamples, int CHANNELS) {
     constexpr int SAMPLE_RATE = AudioPullState::SAMPLE_RATE;
-    constexpr int64_t kRuntimeDropFadeSamples = AudioPullState::kRuntimeDropFadeSamples;
     if (!outFloats || outSamples <= 0 || CHANNELS <= 0) {
         return;
-    }
-    if (src.dropFadeSamplesRemaining > 0) {
-        // The ramp length must equal the armed length: every trim arms
-        // kRuntimeDropFadeSamples, and a longer divisor started the
-        // crossfade at 60% of the new signal instead of at the anchor.
-        const int kDropFadeSamples = static_cast<int>(kRuntimeDropFadeSamples);
-        src.dropFadeSamplesRemaining = std::min(src.dropFadeSamplesRemaining, kDropFadeSamples);
-        int blendSamples = std::min(src.dropFadeSamplesRemaining, outSamples);
-        int blendStart = kDropFadeSamples - src.dropFadeSamplesRemaining;
-        for (int s = 0; s < blendSamples; s++) {
-            float alpha = (float)(blendStart + s + 1) / kDropFadeSamples;
-            for (int ch = 0; ch < CHANNELS; ++ch) {
-                const size_t idx = static_cast<size_t>(s) * CHANNELS + ch;
-                const float anchor = GetDropFadeAnchor(src, ch);
-                outFloats[idx] = anchor + (outFloats[idx] - anchor) * alpha;
-            }
-        }
-        if (blendSamples > 0) {
-            src.dropFadeStart.assign(static_cast<size_t>(CHANNELS), 0.0f);
-            const size_t base = static_cast<size_t>(blendSamples - 1) * CHANNELS;
-            for (int ch = 0; ch < CHANNELS; ++ch) {
-                src.dropFadeStart[static_cast<size_t>(ch)] = outFloats[base + ch];
-            }
-            src.dropFadeStartL = src.dropFadeStart[0];
-            src.dropFadeStartR = CHANNELS > 1 ? src.dropFadeStart[1] : src.dropFadeStart[0];
-        }
-        src.dropFadeSamplesRemaining -= blendSamples;
     }
     const size_t boundaryFaded = src.outputBoundaryFade.Apply(outFloats, static_cast<size_t>(outSamples), CHANNELS);
     src.fadeInAppliedThisPull = src.fadeInAppliedThisPull || boundaryFaded > 0;
@@ -234,17 +186,6 @@ void MediaEngine::ApplyResampledChunkFades(AudioSource& src, float* outFloats, i
         src.underrunFadeSamplesRemaining -= blendSamples;
         src.fadeInAppliedThisPull = src.fadeInAppliedThisPull || blendSamples > 0;
     }
-}
-
-
-float MediaEngine::GetDropFadeAnchor(const AudioSource& src,  int channel) {
-
-
-        if (channel >= 0 && channel < static_cast<int>(src.dropFadeStart.size())) {
-            return src.dropFadeStart[static_cast<size_t>(channel)];
-        }
-        return 0.0f;
-
 }
 
 
@@ -335,7 +276,7 @@ void MediaEngine::ServiceSourceIngestStarvation(AudioSource& src,  size_t srcIdx
             src.lastTimelineStarvationWarnTick = nowTick;
         }
 
-        if (!ce::audio::ShouldResyncStarvedLiveAudioSource(IsCfrRecording(), false, reservoirAtCap, true,
+        if (!ce::audio::ShouldResyncStarvedLiveAudioSource(AudioPullState::kContinuous, false, reservoirAtCap, true,
                                                            starvedElapsedMs, deficitSamples,
                                                            /*minStarvedMs=*/1500,
                                                            /*minDeficitSamples=*/boundedRate / 100)) {
@@ -356,61 +297,6 @@ void MediaEngine::ServiceSourceIngestStarvation(AudioSource& src,  size_t srcIdx
 
 }
 
-
-size_t MediaEngine::DropOldestBufferedSamples(AudioSource& src,  size_t samplesToDrop) {
-
-
-        const size_t kChannels = static_cast<size_t>(std::clamp(src.mixChannels, 1, 8));
-
-        if (samplesToDrop == 0) {
-            return 0;
-        }
-
-        size_t droppedSamples = 0;
-
-        size_t postSamples = src.postResampleBuffer.size() / kChannels;
-        size_t dropFromPost = std::min(postSamples, samplesToDrop);
-        if (dropFromPost > 0) {
-            size_t dropFloats = dropFromPost * kChannels;
-            ce::audio::ConsumeSyntheticBufferedSamples(src.startupSyntheticPostSamples, dropFromPost);
-            ce::audio::ConsumeSyntheticBufferedSamples(src.startupGapProtectionSamples, dropFromPost);
-            src.postResampleBuffer.erase(src.postResampleBuffer.begin(),
-                                         src.postResampleBuffer.begin() + static_cast<std::ptrdiff_t>(dropFloats));
-            droppedSamples += dropFromPost;
-            samplesToDrop -= dropFromPost;
-        }
-
-        if (samplesToDrop > 0 && src.ringBuffer) {
-            size_t droppedFloats = src.ringBuffer->Skip(samplesToDrop * kChannels);
-            size_t droppedFromRing = droppedFloats / kChannels;
-            ce::audio::ConsumeSyntheticBufferedSamples(src.startupSyntheticRingSamples, droppedFromRing);
-            ce::audio::ConsumeSyntheticBufferedSamples(src.startupGapProtectionSamples, droppedFromRing);
-            droppedSamples += droppedFromRing;
-        }
-
-        if (droppedSamples > 0) {
-            src.latencyTrimSamples += droppedSamples;
-            src.bootstrapTrimSamples += droppedSamples;
-        }
-
-        return droppedSamples;
-
-}
-
-
-void MediaEngine::DiscardPendingAudioPackets() {
-
-
-        for (auto& src : audioSources) {
-            if (src.capture) {
-                src.capture->DiscardPendingPackets();
-            }
-            if (src.appCapture) {
-                src.appCapture->DiscardPendingPackets();
-            }
-        }
-
-}
 
 bool MediaEngine::AudioSourcesLostTheirDevice() const {
     bool lost = false;

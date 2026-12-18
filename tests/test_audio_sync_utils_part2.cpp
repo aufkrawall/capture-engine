@@ -37,13 +37,6 @@ TEST(AudioSyncUtilsTest, StartupAwarePacketTimelineAdjustmentKeepsLargeOverlapTr
     EXPECT_EQ(adjustment.overlapSamples, 360);
 }
 
-TEST(AudioSyncUtilsTest, StartupFirstPacketRebaseOffsetOnlyAppliesAfterSyncPendingCapture) {
-    EXPECT_EQ(ce::audio::ComputeStartupFirstPacketRebaseOffset(11504, true, 480, 2400), 11024);
-    EXPECT_EQ(ce::audio::ComputeStartupFirstPacketRebaseOffset(11504, false, 480, 2400), 0);
-    EXPECT_EQ(ce::audio::ComputeStartupFirstPacketRebaseOffset(2000, true, 480, 2400), 0);
-    EXPECT_EQ(ce::audio::ComputeStartupFirstPacketRebaseOffset(480, true, 480, 2400), 0);
-}
-
 TEST(AudioSyncUtilsTest, CaptureEpochResetPreservesOnlyRecordingLevelBootstrapSettlement) {
     const auto initialReset = ce::audio::ComputeAudioCaptureEpochReadinessReset(false);
     EXPECT_FALSE(initialReset.timelineValid);
@@ -103,42 +96,6 @@ TEST(AudioSyncUtilsTest, SettledEpochRejoinUsesBoundedHoldThenTimelineSilenceWit
     EXPECT_FALSE(ce::audio::ShouldHoldCfrAudioPullForLateLiveSource(
         true, false, true, reset.bootstrapComplete, true, true, kRequestedSamples, kBufferedSamples,
         ce::audio::kAudioIngestMaxExtraReservoirMs));
-}
-
-TEST(AudioSyncUtilsTest, AppBacklogDiagnosticsDistinguishBootstrapAndEpochRejoinPending) {
-    EXPECT_STREQ(ce::audio::CfrAppAudioBacklogDrainReasonName(
-                     ce::audio::CfrAppAudioBacklogDrainReason::SourceBootstrapPending),
-                 "source_bootstrap_pending");
-    EXPECT_STREQ(ce::audio::CfrAppAudioBacklogDrainReasonName(
-                     ce::audio::CfrAppAudioBacklogDrainReason::EpochRejoinPending),
-                 "epoch_rejoin_pending");
-}
-
-TEST(AudioSyncUtilsTest, SharedStartupRebasePreservesInterSourceFirstPacketDelta) {
-    const int64_t earlySourceStart = 8804;
-    const int64_t lateSourceStart = 9855;
-    const int64_t sharedOffset = ce::audio::ComputeSharedStartupFirstPacketRebaseOffset(earlySourceStart, 480, 2400);
-
-    const int64_t rebasedEarly = ce::audio::ApplyStartupPacketTimelineRebaseOffset(earlySourceStart, sharedOffset);
-    const int64_t rebasedLate = ce::audio::ApplyStartupPacketTimelineRebaseOffset(lateSourceStart, sharedOffset);
-
-    EXPECT_EQ(sharedOffset, 8324);
-    EXPECT_EQ(rebasedEarly, 480);
-    EXPECT_EQ(rebasedLate, 1531);
-    EXPECT_EQ(rebasedLate - rebasedEarly, lateSourceStart - earlySourceStart);
-}
-
-TEST(AudioSyncUtilsTest, StartupPacketTimelineRebaseOffsetKeepsLaterPacketsContiguous) {
-    EXPECT_EQ(ce::audio::ApplyStartupPacketTimelineRebaseOffset(10747, 0), 10747);
-    EXPECT_EQ(ce::audio::ApplyStartupPacketTimelineRebaseOffset(10747, 10267), 480);
-    EXPECT_EQ(ce::audio::ApplyStartupPacketTimelineRebaseOffset(11227, 10267), 960);
-    EXPECT_EQ(ce::audio::ApplyStartupPacketTimelineRebaseOffset(400, 10267), 0);
-}
-
-TEST(AudioSyncUtilsTest, WgcStartupSmoothnessPreservesPendingAudioPackets) {
-    EXPECT_TRUE(ce::audio::ShouldPreservePendingAudioPacketsForStartupSync(true, 1200));
-    EXPECT_FALSE(ce::audio::ShouldPreservePendingAudioPacketsForStartupSync(true, 0));
-    EXPECT_FALSE(ce::audio::ShouldPreservePendingAudioPacketsForStartupSync(false, 1200));
 }
 
 TEST(AudioSyncUtilsTest, CoverageLossSuppressedWhenEncoderBottleneckedAndWgcDeliveringFrames) {
@@ -485,17 +442,6 @@ TEST(AudioSyncUtilsTest, FullyOverlappedPacketSplitHandlesDegenerateInput) {
     EXPECT_EQ(unexported.duplicateSamples, 480);
 }
 
-TEST(AudioSyncUtilsTest, ExpectedSilenceClearsAStaleRateCompensation) {
-    // A started source that went silent (game closed) with a correction still armed.
-    EXPECT_TRUE(ce::audio::ShouldClearRateCompensationForExpectedSilence(false, true, 480, true));
-    // Nothing armed, nothing padded, or still bootstrapping: leave the resampler alone.
-    EXPECT_FALSE(ce::audio::ShouldClearRateCompensationForExpectedSilence(false, true, 480, false));
-    EXPECT_FALSE(ce::audio::ShouldClearRateCompensationForExpectedSilence(false, true, 0, true));
-    EXPECT_FALSE(ce::audio::ShouldClearRateCompensationForExpectedSilence(true, true, 480, true));
-    // A real underrun is handled (and counted) by the underrun path, not this one.
-    EXPECT_FALSE(ce::audio::ShouldClearRateCompensationForExpectedSilence(false, false, 480, true));
-}
-
 TEST(AudioSyncUtilsTest, CfrRingOverflowSpanIsOwedAsSilenceAtItsTimelinePosition) {
     // r0005 (20261007_120811): 150 s of CFR debt against a 30 s ring dropped ~128.7 s of the
     // oldest audio per source. Reading on as if contiguous moved every later sample earlier
@@ -531,20 +477,6 @@ TEST(AudioSyncUtilsTest, CfrRingOverflowSpanIsOwedAsSilenceAtItsTimelinePosition
     EXPECT_EQ(empty, std::vector<float>(8, 0.0f));
     ce::audio::AppendTimelineSilence(empty, 0, 2, 8);
     EXPECT_EQ(empty.size(), 8u);
-}
-
-TEST(AudioSyncUtilsTest, CfrPullEmitsOwedOverflowSilenceBeforeReadingTheRing) {
-    const std::string source = ce::test_source::ReadFile(std::filesystem::current_path() / "mediaengine" /
-                                                         "engine" / "mediaengine_audio_pull_encode_sources.cpp");
-    ASSERT_FALSE(source.empty());
-    const size_t owe = source.find("src.retainedTrimOwedSilenceSamples += retainedSamples;");
-    const size_t emit = source.find("ce::audio::TakeOwedTimelineSilence(", owe);
-    const size_t ringRead = source.find("src.ringBuffer->Read(rbData.data(), chunkFloats)", emit);
-    ASSERT_NE(owe, std::string::npos);
-    ASSERT_NE(emit, std::string::npos);
-    ASSERT_NE(ringRead, std::string::npos);
-    EXPECT_NE(source.find("isCfrRecording && src.bootstrapComplete", owe - 200), std::string::npos);
-    EXPECT_NE(source.find("src.syncSamplesOutput += static_cast<int64_t>(owed);", emit), std::string::npos);
 }
 
 TEST(AudioSyncUtilsTest, CfrLagExcludesFramesStillInsideTheEncoderPipeline) {

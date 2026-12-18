@@ -1,4 +1,4 @@
-#include "mediaengine_internal.h"
+#include "mediaengine_audio_state.h"
 
 #include "mediaengine/audio/audio_fault_accounting.h"
 
@@ -31,7 +31,6 @@ bool MediaEngine::PullTrackSyncMonitoring(AudioPullState& s, int track, const st
                 auto& activeSources = s.activeSources;
                 auto& eligibleSources = s.eligibleSources;
                 auto& applyTransitionFade = s.applyTransitionFade;
-                auto& bootstrapTrimmed = s.bootstrapTrimmed;
                 auto& wasSilent = s.wasSilent;
                 auto& nowTick = s.nowTick;
                 auto& lastLogTick = s.lastLogTick;
@@ -58,15 +57,9 @@ bool MediaEngine::PullTrackSyncMonitoring(AudioPullState& s, int track, const st
                 auto& audioVsScheduledUs = s.audioVsScheduledUs;
                 auto& overflowDropped = s.overflowDropped;
                 auto& retainedTrimmed = s.retainedTrimmed;
-                auto& latencyTrimmed = s.latencyTrimmed;
-                auto& tier2Trimmed = s.tier2Trimmed;
-                auto& postTrimmed = s.postTrimmed;
                 auto& underrunPadded = s.underrunPadded;
-                auto& coverageLossTrimmed = s.coverageLossTrimmed;
                 auto& packetGapAdjusted = s.packetGapAdjusted;
                 auto& packetOverlapTrimmed = s.packetOverlapTrimmed;
-                auto& categorizedLatencyTrim = s.categorizedLatencyTrim;
-                auto& uncategorizedLatencyTrim = s.uncategorizedLatencyTrim;
                 auto& reservoirLeadAllowanceSamples = s.reservoirLeadAllowanceSamples;
                 auto& encodeResult = s.encodeResult;
                 constexpr int SAMPLE_RATE = AudioPullState::SAMPLE_RATE;
@@ -85,7 +78,7 @@ bool MediaEngine::PullTrackSyncMonitoring(AudioPullState& s, int track, const st
                 trackFadeInSamplesRemaining[track] = 0;
                 trackSilentSamples[track] += static_cast<uint64_t>(samplesToEncode);
                 trackSilentChunks[track]++;
-                nowTick = GetTickCount64();
+                nowTick = AudioNowMs();
                 lastLogTick = trackLastSilenceLogTick[track];
                 if (!wasSilent) {
                     trackSilenceTransitions[track]++;
@@ -148,7 +141,7 @@ bool MediaEngine::PullTrackSyncMonitoring(AudioPullState& s, int track, const st
                 }
                 trackWasSilent[track] = false;
                 if (activeSources < eligibleSources) {
-                    const uint64_t silenceNowTick = GetTickCount64();
+                    const uint64_t silenceNowTick = AudioNowMs();
                     const uint64_t silenceLastLogTick = trackLastSilenceLogTick[track];
                     if (silenceNowTick - silenceLastLogTick >= 1000) {
                         DLL_Log(
@@ -324,12 +317,7 @@ bool MediaEngine::PullTrackSyncMonitoring(AudioPullState& s, int track, const st
                 // secondary app/system source are visible in the periodic sync log.
                 overflowDropped = 0;
                 retainedTrimmed = 0;
-                latencyTrimmed = 0;
-                tier2Trimmed = 0;
-                bootstrapTrimmed = 0;
-                postTrimmed = 0;
                 underrunPadded = 0;
-                coverageLossTrimmed = 0;
                 packetGapAdjusted = 0;
                 packetOverlapTrimmed = 0;
                 std::string sourceSummary;
@@ -339,12 +327,7 @@ bool MediaEngine::PullTrackSyncMonitoring(AudioPullState& s, int track, const st
                     int64_t alignedStartMs = -1;
                     uint64_t srcOverflowDropped = 0;
                     uint64_t srcRetainedTrimmed = 0;
-                    uint64_t srcLatencyTrimmed = 0;
-                    uint64_t srcTier2Trimmed = 0;
-                    uint64_t srcBootstrapTrimmed = 0;
-                    uint64_t srcPostTrimmed = 0;
                     uint64_t srcUnderrunPadded = 0;
-                    uint64_t srcCoverageLossTrimmed = 0;
                     uint64_t srcSyntheticRing = 0;
                     uint64_t srcSyntheticInflight = 0;
                     uint64_t srcSyntheticPost = 0;
@@ -362,12 +345,7 @@ bool MediaEngine::PullTrackSyncMonitoring(AudioPullState& s, int track, const st
                         alignedStartMs = src.alignedStartMs;
                         srcOverflowDropped = src.overflowDropSamples;
                         srcRetainedTrimmed = src.retainedNewestTrimSamples;
-                        srcLatencyTrimmed = src.latencyTrimSamples;
-                        srcTier2Trimmed = src.tier2TrimSamples;
-                        srcBootstrapTrimmed = src.bootstrapTrimSamples;
-                        srcPostTrimmed = src.postResampleTrimSamples;
                         srcUnderrunPadded = src.underrunPadSamples;
-                        srcCoverageLossTrimmed = src.coverageLossTrimSamples;
                         srcSyntheticRing = src.startupSyntheticRingSamples;
                         srcSyntheticInflight = src.startupSyntheticResamplerSamples;
                         srcSyntheticPost = src.startupSyntheticPostSamples;
@@ -380,12 +358,7 @@ bool MediaEngine::PullTrackSyncMonitoring(AudioPullState& s, int track, const st
 
                     overflowDropped += srcOverflowDropped;
                     retainedTrimmed += srcRetainedTrimmed;
-                    latencyTrimmed += srcLatencyTrimmed;
-                    tier2Trimmed += srcTier2Trimmed;
-                    bootstrapTrimmed += srcBootstrapTrimmed;
-                    postTrimmed += srcPostTrimmed;
                     underrunPadded += srcUnderrunPadded;
-                    coverageLossTrimmed += srcCoverageLossTrimmed;
                     packetGapAdjusted += srcPacketGapAdjusted;
                     packetOverlapTrimmed += srcPacketOverlapTrimmed;
 
@@ -393,14 +366,12 @@ bool MediaEngine::PullTrackSyncMonitoring(AudioPullState& s, int track, const st
                     std::snprintf(
                         sourceState, sizeof(sourceState),
                         "src%zu(rb=%zu sync=%lld start=%lld tl=%d primed=%d boot=%d synth=%llu/%llu/%llu ovf=%llu "
-                        "rtrim=%llu lat=%llu t2=%llu cov=%llu boottrim=%llu post=%llu pad=%llu qgap=%llu qov=%llu)",
+                        "rtrim=%llu pad=%llu qgap=%llu qov=%llu)",
                         srcIdx, rbLevel, syncOutput, alignedStartMs, (int)srcTimelineValid, (int)srcPrimed,
                         (int)srcBootstrapped, (unsigned long long)srcSyntheticRing,
                         (unsigned long long)srcSyntheticInflight, (unsigned long long)srcSyntheticPost,
                         (unsigned long long)srcOverflowDropped, (unsigned long long)srcRetainedTrimmed,
-                        (unsigned long long)srcLatencyTrimmed, (unsigned long long)srcTier2Trimmed,
-                        (unsigned long long)srcCoverageLossTrimmed, (unsigned long long)srcBootstrapTrimmed,
-                        (unsigned long long)srcPostTrimmed, (unsigned long long)srcUnderrunPadded,
+                        (unsigned long long)srcUnderrunPadded,
                         (unsigned long long)srcPacketGapAdjusted, (unsigned long long)srcPacketOverlapTrimmed);
                     if (!sourceSummary.empty()) {
                         sourceSummary += "; ";
@@ -410,10 +381,6 @@ bool MediaEngine::PullTrackSyncMonitoring(AudioPullState& s, int track, const st
                 if (sourceSummary.empty()) {
                     sourceSummary = "none";
                 }
-                categorizedLatencyTrim =
-                    std::min(latencyTrimmed, bootstrapTrimmed + retainedTrimmed + coverageLossTrimmed + tier2Trimmed);
-                uncategorizedLatencyTrim = latencyTrimmed - categorizedLatencyTrim;
-
                 for (size_t srcIdx : srcIndices) {
                     auto& src = audioSources[srcIdx];
                     if (src.pendingRetainedTrimEvents > 0) {
@@ -427,54 +394,6 @@ bool MediaEngine::PullTrackSyncMonitoring(AudioPullState& s, int track, const st
                         src.pendingRetainedTrimEvents = 0;
                         src.pendingRetainedTrimSamples = 0;
                     }
-                    if (src.pendingCoverageLossTrimEvents > 0) {
-                        DLL_Log(
-                            "[PullAudio] WGC coverage-loss trim summary - src=%zu events=%u samples=%llu total=%llu "
-                            "target=%lld pipelineLag=%lldms contentLag=%lldms delivered=%u/%u fps",
-                            srcIdx, src.pendingCoverageLossTrimEvents,
-                            static_cast<unsigned long long>(src.pendingCoverageLossTrimSamples),
-                            static_cast<unsigned long long>(src.coverageLossTrimSamples), targetBufferedSamples,
-                            pipelineLagMs, wgcBufferedVideoContentLagMs, wgcDeliveredFps, wgcTargetFps);
-                        src.pendingCoverageLossTrimEvents = 0;
-                        src.pendingCoverageLossTrimSamples = 0;
-                    }
-                    if (src.pendingLatencyTrimEvents > 0) {
-                        const double aggregateTrimRatePerMinute =
-                            ce::audio::ComputeSamplesPerMinute(src.pendingLatencyTrimSamples, 10000000ll) * 6.0;
-                        const uint64_t aggregateCategorizedTrim =
-                            std::min(src.latencyTrimSamples, src.bootstrapTrimSamples + src.retainedNewestTrimSamples +
-                                                                 src.coverageLossTrimSamples + src.tier2TrimSamples +
-                                                                 src.catastrophicResyncSamples);
-                        const uint64_t aggregateUncategorizedTrim = src.latencyTrimSamples - aggregateCategorizedTrim;
-                        DLL_Log(
-                            "[PullAudio] Latency trim aggregate summary - src=%zu events=%u samples=%llu "
-                            "total=%llu bootstrap=%llu retained=%llu coverage=%llu tier2=%llu cat=%llu "
-                            "uncategorizedLive=%llu rate=%.1f/min target=%lld pipelineLag=%lldms",
-                            srcIdx, src.pendingLatencyTrimEvents,
-                            static_cast<unsigned long long>(src.pendingLatencyTrimSamples),
-                            static_cast<unsigned long long>(src.latencyTrimSamples),
-                            static_cast<unsigned long long>(src.bootstrapTrimSamples),
-                            static_cast<unsigned long long>(src.retainedNewestTrimSamples),
-                            static_cast<unsigned long long>(src.coverageLossTrimSamples),
-                            static_cast<unsigned long long>(src.tier2TrimSamples),
-                            static_cast<unsigned long long>(src.catastrophicResyncSamples),
-                            static_cast<unsigned long long>(aggregateUncategorizedTrim), aggregateTrimRatePerMinute,
-                            targetBufferedSamples, pipelineLagMs);
-                        src.pendingLatencyTrimEvents = 0;
-                        src.pendingLatencyTrimSamples = 0;
-                    }
-                    if (src.pendingTier2TrimEvents > 0) {
-                        DLL_Log(
-                            "[PullAudio] Tier2 drift trim summary - src=%zu events=%u samples=%llu total=%llu "
-                            "overallLatencyTrim=%llu target=%lld pipelineLag=%lldms",
-                            srcIdx, src.pendingTier2TrimEvents,
-                            static_cast<unsigned long long>(src.pendingTier2TrimSamples),
-                            static_cast<unsigned long long>(src.tier2TrimSamples),
-                            static_cast<unsigned long long>(src.latencyTrimSamples), targetBufferedSamples,
-                            pipelineLagMs);
-                        src.pendingTier2TrimEvents = 0;
-                        src.pendingTier2TrimSamples = 0;
-                    }
                 }
 
                 DLL_Log(
@@ -486,8 +405,7 @@ bool MediaEngine::PullTrackSyncMonitoring(AudioPullState& s, int track, const st
                     "PipelineLag=%lld ms, "
                     "ContentLag=%lld ms, CovMode=%d, EncBottleneck=%d, Delivered=%u/%u, Over=0x%x, "
                     "TargetBuf=%lld ms, WgcFrameLead=%lld ms, WgcFrameLag=%lld ms, WgcSelBias=%lld us, Overflow=%llu, "
-                    "RetainTrim=%llu, CoverageTrim=%llu, Tier2Trim=%llu, BootstrapTrim=%llu, "
-                    "LatencyTrimTotal=%llu, UncategorizedLiveTrim=%llu, PostTrim=%llu, Pad=%llu, QpcGap=%llu, "
+                    "RetainTrim=%llu, Pad=%llu, QpcGap=%llu, "
                     "QpcOverlap=%llu, Sources=%s",
                     track, videoMs, audioMs, avDrift, latencyAdjustedAvDrift, trackAudioPullLatencyMs, wallVideoMs,
                     encodedVideoMs, audioVsEncodedUs, audioVsTargetUs, audioVsScheduledUs, residualSamples, residualUs,
@@ -497,9 +415,6 @@ bool MediaEngine::PullTrackSyncMonitoring(AudioPullState& s, int track, const st
                     wgcEncoderBottlenecked ? 1 : 0, wgcDeliveredFps, wgcTargetFps, wgcOverloadFlags,
                     (targetBufferedSamples * 1000) / SAMPLE_RATE, wgcSelectedContentLeadMs, wgcVisualContentLagMs,
                     wgcSelectionBiasUs, (unsigned long long)overflowDropped, (unsigned long long)retainedTrimmed,
-                    (unsigned long long)coverageLossTrimmed, (unsigned long long)tier2Trimmed,
-                    (unsigned long long)bootstrapTrimmed, (unsigned long long)latencyTrimmed,
-                    (unsigned long long)uncategorizedLatencyTrim, (unsigned long long)postTrimmed,
                     (unsigned long long)underrunPadded, (unsigned long long)packetGapAdjusted,
                     (unsigned long long)packetOverlapTrimmed, sourceSummary.c_str());
 

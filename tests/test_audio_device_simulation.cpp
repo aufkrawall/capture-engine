@@ -1,0 +1,321 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 aufkrawall
+
+// Several sound cards and microphones recorded at once, through the engine's real audio path
+// (audio_device_simulation.h). Each test states where every device's sound must be in the file, sample by sample.
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <cmath>
+#include <vector>
+
+#include "audio_device_simulation.h"
+
+namespace {
+
+using namespace ce::audio_sim;
+using Session = MediaEngineAudioTestAccess;
+
+std::unique_ptr<Machine> Devices(const std::vector<Device>& devices) {
+    auto machine = std::make_unique<Machine>();
+    for (const Device& device : devices)
+        machine->Add(device);
+    return machine;
+}
+
+struct Span {
+    double fromSeconds = 0.0;  // on the recorded timeline
+    double toSeconds = 0.0;
+};
+
+struct Reading {
+    int compared = 0;
+    double worstMs = 0.0;       // furthest a recorded sample is from its place
+    double worstAtSeconds = 0.0;
+    double meanMs = 0.0;        // positive: the sound is in the file too late
+};
+
+// Compares one channel of a track with the time code of what was captured there. `delayMs`: how much later than its
+// capture the sound belongs in the file. The code's wrap once a second is skipped, with the resampler ringing it causes.
+Reading Read(Session& session, int track, int channel, Span span, double delayMs = 0.0) {
+    const std::vector<float>& samples = session.Track(track);
+    const int channels = session.Channels(track);
+    Reading reading;
+    double sum = 0.0;
+    const double origin = static_cast<double>(session.start - kBoot) / kSecond;
+    for (int64_t index = std::llround(span.fromSeconds * kRate); index < std::llround(span.toSeconds * kRate); ++index) {
+        const double captured = origin + static_cast<double>(index) / kRate - delayMs / 1000.0;
+        const double phase = captured - std::floor(captured);
+        if (phase < 0.02 || phase > 0.98)
+            continue;
+        const size_t at = static_cast<size_t>(index) * channels + channel;
+        if (at >= samples.size()) {
+            ADD_FAILURE() << "track " << track << " ends before " << span.toSeconds << " s";
+            return reading;
+        }
+        double errorMs = (TimeCode(captured) - samples[at]) / kCodeSpan * 1000.0;
+        errorMs -= std::round(errorMs / 1000.0) * 1000.0;  // the code repeats every second
+        sum += errorMs;
+        ++reading.compared;
+        if (std::abs(errorMs) > std::abs(reading.worstMs)) {
+            reading.worstMs = errorMs;
+            reading.worstAtSeconds = static_cast<double>(index) / kRate;
+        }
+    }
+    reading.meanMs = reading.compared ? sum / reading.compared : 0.0;
+    return reading;
+}
+
+#define EXPECT_IN_PLACE(reading, toleranceMs)                                                                  \
+    do {                                                                                                       \
+        const Reading result = (reading);                                                                      \
+        EXPECT_GT(result.compared, 1000);                                                                      \
+        EXPECT_LE(std::abs(result.worstMs), toleranceMs)                                                       \
+            << "worst sample at " << result.worstAtSeconds << " s, mean " << result.meanMs << " ms";           \
+    } while (false)
+
+double Loudest(Session& session, int track, int channel, Span span) {
+    const std::vector<float>& samples = session.Track(track);
+    const int channels = session.Channels(track);
+    double loudest = 0.0;
+    for (int64_t index = std::llround(span.fromSeconds * kRate); index < std::llround(span.toSeconds * kRate); ++index) {
+        const size_t at = static_cast<size_t>(index) * channels + channel;
+        if (at < samples.size())
+            loudest = std::max(loudest, std::abs(static_cast<double>(samples[at])));
+    }
+    return loudest;
+}
+
+TEST(AudioDeviceSimulationTest, OneOutputIsRecordedWhereItWasHeard) {
+    Session session(Devices({{.id = "speakers"}}), {Output("", {1})});
+    session.Preroll(300 * kMs);
+    session.Start();
+    session.Record(5 * kSecond);
+    const int64_t length = session.Finish();
+    EXPECT_EQ(static_cast<int64_t>(session.Track(1).size()) / 2, length);
+    EXPECT_IN_PLACE(Read(session, 1, 0, {0.1, 4.9}), 0.2);
+}
+
+// Four devices, each with its own sample rate, layout, packet size and clock error, over a minute: every track is as
+// long as the others, and no device is ever more than a fraction of a video frame from its place.
+TEST(AudioDeviceSimulationTest, SeveralDevicesWithTheirOwnClocksStayInPlaceForAMinute) {
+    Session session(Devices({{.id = "speakers", .rate = 192000, .periodFrames = 1920, .clockPpm = 45.0},
+                             {.id = "headset", .rate = 44100, .periodFrames = 441, .clockPpm = -70.0, .phase = 3 * kMs},
+                             {.id = "desk mic", .input = true, .channels = 1, .clockPpm = 90.0, .phase = 7 * kMs},
+                             {.id = "webcam mic",
+                              .input = true,
+                              .rate = 16000,
+                              .channels = 1,
+                              .periodFrames = 160,
+                              .clockPpm = -120.0,
+                              .deliveryDelay = 12 * kMs}}),
+                    {Output("speakers", {1}), Output("headset", {2}), Input("desk mic", {3}), Input("webcam mic", {4})});
+    session.Preroll(300 * kMs);
+    session.Start();
+    session.Record(60 * kSecond);
+    const int64_t length = session.Finish();
+    for (const int track : {1, 2, 3, 4}) {
+        SCOPED_TRACE(::testing::Message() << "track " << track);
+        EXPECT_EQ(static_cast<int64_t>(session.Track(track).size()) / session.Channels(track), length);
+        EXPECT_IN_PLACE(Read(session, track, 0, {0.2, 59.8}), 2.5);
+        EXPECT_EQ(session.EngineSource(static_cast<size_t>(track) - 1).steadyPlacement.gapEvents, 0u);
+        EXPECT_EQ(session.EngineSource(static_cast<size_t>(track) - 1).steadyPlacement.overlapEvents, 0u);
+    }
+}
+
+// The same holds when two outputs and a microphone are mixed into one track: nobody drags the others along.
+TEST(AudioDeviceSimulationTest, DevicesMixedIntoOneTrackKeepTheirOwnPlaces) {
+    Session session(Devices({{.id = "speakers", .clockPpm = 60.0, .onlyChannel = 0},
+                             {.id = "headset", .rate = 44100, .periodFrames = 441, .clockPpm = -60.0, .onlyChannel = 1}}),
+                    {Output("speakers", {1}), Output("headset", {1})});
+    session.Preroll(300 * kMs);
+    session.Start();
+    session.Record(30 * kSecond);
+    session.Finish();
+    EXPECT_IN_PLACE(Read(session, 1, 0, {0.2, 29.8}), 2.5);
+    EXPECT_IN_PLACE(Read(session, 1, 1, {0.2, 29.8}), 2.5);
+}
+
+// An output that played before the recording and is silent when it starts: what it plays later belongs where it is heard.
+// The first packet after the silence used to be pulled to the start of the file, and everything after it along.
+TEST(AudioDeviceSimulationTest, AnOutputSilentAtTheStartIsRecordedInPlaceWhenItPlaysAgain) {
+    for (const int64_t silence : {60 * kMs, 120 * kMs, 2 * kSecond}) {
+        SCOPED_TRACE(::testing::Message() << "silent for " << silence / kMs << " ms");
+        const int64_t firstFrame = kBoot + 300 * kMs;
+        Session session(Devices({{.id = "speakers", .playing =
+                                      [=](int64_t moment) {
+                                          return moment < firstFrame - 20 * kMs || moment >= firstFrame + silence;
+                                      }}}),
+                        {Output("", {1})});
+        session.Preroll(300 * kMs);
+        session.Start();
+        session.Record(silence + 4 * kSecond);
+        session.Finish();
+        const double resumes = static_cast<double>(silence) / kSecond;
+        EXPECT_IN_PLACE(Read(session, 1, 0, {resumes + 0.1, resumes + 3.9}), 0.5);
+        EXPECT_EQ(Loudest(session, 1, 0, {0.0, resumes - 0.005}), 0.0);
+    }
+}
+
+// The video is delayed by the slowest device; a faster one is held back to match. The hold must survive the start.
+TEST(AudioDeviceSimulationTest, AFastOutputWaitsForASlowDeviceFromTheFirstSample) {
+    for (const float slow : {30.0f, 70.0f, 150.0f}) {
+        SCOPED_TRACE(::testing::Message() << "slow device at " << slow << " ms");
+        Session session(Devices({{.id = "speakers"}, {.id = "headset"}, {.id = "mic", .input = true, .channels = 1}}),
+                        {Output("speakers", {1}), Output("headset", {2}, 10.0f), Input("mic", {3}, slow)});
+        session.Preroll(300 * kMs);
+        session.Start();
+        session.Record(4 * kSecond);
+        session.Finish();
+        EXPECT_IN_PLACE(Read(session, 1, 0, {0.4, 3.9}, slow), 0.5);
+        EXPECT_IN_PLACE(Read(session, 2, 0, {0.4, 3.9}, slow - 10.0), 0.5);
+        EXPECT_IN_PLACE(Read(session, 3, 0, {0.4, 3.9}, 0.0), 0.5);
+    }
+}
+
+// The first video frame shows a moment before its commit. The sound since that moment is in the file, for every device.
+TEST(AudioDeviceSimulationTest, TheFirstFramesSoundIsKept) {
+    Session session(Devices({{.id = "speakers", .phase = 2 * kMs},
+                             {.id = "mic", .input = true, .rate = 44100, .channels = 1, .periodFrames = 441,
+                              .phase = 6 * kMs}}),
+                    {Output("speakers", {1}), Input("mic", {2})});
+    session.Preroll(800 * kMs);
+    session.Start(250 * kMs);
+    session.Record(4 * kSecond);
+    session.Finish();
+    EXPECT_IN_PLACE(Read(session, 1, 0, {0.06, 3.9}), 0.3);
+    EXPECT_IN_PLACE(Read(session, 2, 0, {0.06, 3.9}), 0.3);
+}
+
+// A video shown late (a slow output, a first frame that took a while) leaves sound waiting in the buffer. Waiting is not
+// being late: the sound keeps its place and its speed for as long as that lasts. The buffer used to be "drained" by
+// playing faster, which moved the sound ahead of the picture a little more every second.
+TEST(AudioDeviceSimulationTest, SoundWaitingForTheVideoIsNeverSpedUp) {
+    Session session(Devices({{.id = "speakers"}, {.id = "game.exe"}, {.id = "mic", .input = true, .channels = 1}}),
+                    {Output("speakers", {1}), Game("game.exe", {2}), Input("mic", {3}), Output("speakers", {4}, 180.0f)});
+    session.Preroll(800 * kMs);
+    session.Start(180 * kMs);
+    session.Record(40 * kSecond);
+    session.Finish();
+    for (const int track : {1, 2, 3}) {
+        SCOPED_TRACE(::testing::Message() << "track " << track);
+        EXPECT_IN_PLACE(Read(session, track, 0, {0.4, 39.8}, 180.0), 0.5);
+    }
+}
+
+// Variable-frame-rate and audio-only recordings pull the sound by the same clock and owe it the same places.
+TEST(AudioDeviceSimulationTest, WithoutAConstantFrameRateEveryDeviceStaysInPlaceToo) {
+    for (const float slow : {0.0f, 180.0f}) {
+        SCOPED_TRACE(::testing::Message() << "slow device at " << slow << " ms");
+        Session session(Devices({{.id = "speakers", .clockPpm = 60.0},
+                                 {.id = "game.exe", .rate = 44100, .periodFrames = 441},
+                                 {.id = "mic", .input = true, .channels = 1, .clockPpm = -90.0, .deliveryDelay = 20 * kMs}}),
+                        {Output("speakers", {1}), Game("game.exe", {2}), Input("mic", {3}), Output("speakers", {4}, slow)},
+                        false);
+        session.Preroll(500 * kMs);
+        session.Start(static_cast<int64_t>(slow) * kMs);
+        session.Record(40 * kSecond);
+        session.Finish();
+        for (const int track : {1, 2, 3}) {
+            SCOPED_TRACE(::testing::Message() << "track " << track);
+            EXPECT_IN_PLACE(Read(session, track, 0, {0.4, 39.8}, slow), 2.5);
+        }
+    }
+}
+
+int64_t At(double seconds) {
+    return kBoot + std::llround(seconds * kSecond);
+}
+
+// A microphone pulled out and put back: silence meanwhile, and its sound in place again, while the rest of the track goes
+// on undisturbed.
+TEST(AudioDeviceSimulationTest, AMicrophoneComesBackInPlaceWithoutDisturbingItsTrack) {
+    Session session(Devices({{.id = "speakers", .onlyChannel = 0},
+                             {.id = "mic", .input = true, .clockPpm = 80.0, .onlyChannel = 1, .connected =
+                                  [](int64_t moment) { return moment < At(5.0) || moment >= At(9.0); }}}),
+                    {Output("speakers", {1}), Input("mic", {1, 2})});
+    session.Preroll(kSecond);
+    session.Start();
+    session.Record(14 * kSecond);
+    const int64_t length = session.Finish();
+    EXPECT_IN_PLACE(Read(session, 1, 0, {0.2, 13.9}), 0.5);
+    for (const int track : {1, 2}) {
+        SCOPED_TRACE(::testing::Message() << "track " << track);
+        EXPECT_EQ(static_cast<int64_t>(session.Track(track).size()) / session.Channels(track), length);
+        EXPECT_IN_PLACE(Read(session, track, 1, {0.2, 3.9}), 1.5);
+        EXPECT_EQ(Loudest(session, track, 1, {4.05, 7.95}), 0.0);
+        EXPECT_IN_PLACE(Read(session, track, 1, {8.2, 13.9}), 1.5);
+    }
+    EXPECT_EQ(session.EngineSource(1).capture->GetDeviceUnavailableEpisodes(), 1u);
+}
+
+// A device named in the settings that is not there at the start is taken up when it arrives.
+TEST(AudioDeviceSimulationTest, ADeviceThatArrivesLateIsRecordedFromThen) {
+    Session session(Devices({{.id = "speakers"},
+                             {.id = "headset", .rate = 44100, .periodFrames = 441, .connected =
+                                  [](int64_t moment) { return moment >= At(6.0); }}}),
+                    {Output("speakers", {1}), Output("headset", {2})});
+    session.Preroll(kSecond);
+    session.Start();
+    session.Record(10 * kSecond);
+    session.Finish();
+    EXPECT_EQ(Loudest(session, 2, 0, {0.0, 4.95}), 0.0);
+    EXPECT_IN_PLACE(Read(session, 2, 0, {5.1, 9.9}), 0.5);
+    EXPECT_IN_PLACE(Read(session, 1, 0, {0.2, 9.9}), 0.5);
+}
+
+// The source that follows the Windows default changes cards mid-recording, to one with another format and clock.
+TEST(AudioDeviceSimulationTest, TheDefaultOutputChangesWithoutMovingTheSound) {
+    Session session(Devices({{.id = "speakers", .rate = 192000, .periodFrames = 1920},
+                             {.id = "headset", .rate = 44100, .periodFrames = 441, .phase = 4 * kMs}}),
+                    {Output("", {1})});
+    session.machine.SetDefault(true, "speakers");
+    session.Preroll(kSecond);
+    session.Start();
+    session.Record(4 * kSecond);
+    session.machine.SetDefault(true, "headset");
+    session.Record(4 * kSecond);
+    session.Finish();
+    EXPECT_IN_PLACE(Read(session, 1, 0, {0.2, 3.95}), 0.5);
+    EXPECT_IN_PLACE(Read(session, 1, 0, {4.1, 7.9}), 0.5);
+}
+
+// An encoder that stands still longer than the buffer holds costs what the buffer could not hold, and nothing more: the
+// rest is where it belongs.
+TEST(AudioDeviceSimulationTest, WhatOutlastsTheBufferKeepsItsPlace) {
+    Session session(Devices({{.id = "speakers"}, {.id = "mic", .input = true, .channels = 1}}),
+                    {Output("speakers", {1}), Input("mic", {2})});
+    session.Preroll(300 * kMs);
+    session.Start();
+    session.Record(3 * kSecond);
+    session.Stall(36 * kSecond);
+    session.Record(5 * kSecond);
+    session.Finish();
+    for (const int track : {1, 2}) {
+        SCOPED_TRACE(::testing::Message() << "track " << track);
+        EXPECT_IN_PLACE(Read(session, track, 0, {0.2, 2.8}), 0.5);
+        EXPECT_EQ(Loudest(session, track, 0, {4.0, 8.0}), 0.0) << "the span that did not fit";
+        EXPECT_IN_PLACE(Read(session, track, 0, {10.0, 43.9}), 0.5);
+    }
+}
+
+// Closing sound: both cards and the microphone end on the same sample as the video, whatever is still on its way.
+TEST(AudioDeviceSimulationTest, EveryTrackEndsWithTheVideo) {
+    for (const int64_t tail : {3 * kMs, 11 * kMs, 250 * kMs}) {
+        SCOPED_TRACE(::testing::Message() << "stopped after " << tail / kMs << " ms more");
+        Session session(Devices({{.id = "speakers", .playing = [](int64_t moment) { return moment < At(2.0); }},
+                                 {.id = "headset", .rate = 44100, .periodFrames = 441},
+                                 {.id = "mic", .input = true, .channels = 1, .deliveryDelay = 30 * kMs}}),
+                        {Output("speakers", {1}), Output("headset", {2}), Input("mic", {3})});
+        session.Preroll(300 * kMs);
+        session.Start(60 * kMs);
+        session.Record(3 * kSecond + tail);
+        const int64_t length = session.Finish();
+        for (const int track : {1, 2, 3})
+            EXPECT_EQ(static_cast<int64_t>(session.Track(track).size()) / session.Channels(track), length) << track;
+        EXPECT_IN_PLACE(Read(session, 2, 0, {0.1, 2.9}), 0.5);
+    }
+}
+
+}  // namespace

@@ -259,22 +259,6 @@ inline bool HasWgcUnrecoverableCoverageLoss(uint32_t targetFps, int64_t videoPip
     return videoPipelineLagMs > clampedBufferedLagMs + minLagMismatchMs;
 }
 
-inline double ComputeWgcCoverageLossRatio(int64_t videoPipelineLagMs, int64_t bufferedVideoContentLagMs,
-                                          int64_t fullTrimMismatchMs = 16000) {
-    if (fullTrimMismatchMs <= 0) {
-        return 0.0;
-    }
-
-    const int64_t mismatchMs =
-        std::max<int64_t>(0, videoPipelineLagMs - std::max<int64_t>(0, bufferedVideoContentLagMs));
-    if (mismatchMs <= 0) {
-        return 0.0;
-    }
-
-    const double lossRatio = static_cast<double>(mismatchMs) / static_cast<double>(fullTrimMismatchMs);
-    return std::clamp(lossRatio, 0.0, 0.25);
-}
-
 inline int64_t ComputeWgcCoverageBufferedAudioLagMs(int64_t videoPipelineLagMs, int64_t bufferedVideoContentLagMs,
                                                     int64_t minLagMismatchMs = 120, int64_t maxBufferedLagMs = 300,
                                                     int64_t lagDivisor = 6) {
@@ -427,24 +411,6 @@ inline int64_t ComputeWgcSelectedContentLagMs(int64_t selectionBiasUs) {
 inline int64_t ComputeWgcVisualContentLagMs(int64_t timelineShortfallMs, int64_t selectedContentLeadMs,
                                             int64_t selectedContentLagMs, int64_t maxBufferedLagMs) {
     return std::clamp<int64_t>(timelineShortfallMs + selectedContentLagMs - selectedContentLeadMs, 0, maxBufferedLagMs);
-}
-
-inline int64_t ComputeWgcCoverageLossTrimSamples(int64_t samplesToEncode, double coverageLossRatio,
-                                                 double& trimAccumulator, int64_t maxDropPerCall) {
-    if (samplesToEncode <= 0 || coverageLossRatio <= 0.0 || maxDropPerCall <= 0) {
-        trimAccumulator = std::max(0.0, trimAccumulator);
-        return 0;
-    }
-
-    trimAccumulator += static_cast<double>(samplesToEncode) * coverageLossRatio;
-    const int64_t desiredDropSamples = static_cast<int64_t>(trimAccumulator);
-    if (desiredDropSamples <= 0) {
-        return 0;
-    }
-
-    const int64_t appliedDropSamples = std::clamp<int64_t>(desiredDropSamples, 0, maxDropPerCall);
-    trimAccumulator -= static_cast<double>(appliedDropSamples);
-    return appliedDropSamples;
 }
 
 inline int64_t ComputeBufferedAudioTargetSamples(int sampleRate, int64_t baseLatencySamples, int64_t videoPipelineLagMs,

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <windows.h>
+#include <audioclient.h>
 
 #include <cstdint>
 #include <deque>
@@ -9,37 +10,37 @@
 #include <string>
 #include <vector>
 
-#include "audio_capture.h"
+#include "audio_backend.h"
 #include "common/config/application_profile.h"
 
 // Host-side proxy for process-loopback WASAPI capture. The unsafe AudioSes COM
 // graph lives in a disposable CaptureEngine worker process; only ordered packet
 // records cross this boundary.
-class ProcessLoopbackCapture {
+class ProcessLoopbackCapture final : public ce::audio::ProgramCapture {
 public:
     // `workerHostPath`: the executable that hosts the worker (the package's role host, DR-43); empty launches this
     // process's executable.
     explicit ProcessLoopbackCapture(std::wstring workerHostPath = {});
-    ~ProcessLoopbackCapture();
+    ~ProcessLoopbackCapture() override;
 
     ProcessLoopbackCapture(const ProcessLoopbackCapture&) = delete;
     ProcessLoopbackCapture& operator=(const ProcessLoopbackCapture&) = delete;
 
-    bool StartByPID(DWORD processId);
-    bool StartByName(const std::string& processName, const std::vector<WhitelistEntry>& exclusions = {});
-    void Stop(bool discardPendingPackets = true);
-    bool GetNextPacket(AudioPacket& packet);
+    bool StartByPID(DWORD processId) override;
+    bool StartByName(const std::string& processName, const std::vector<WhitelistEntry>& exclusions = {}) override;
+    void Stop(bool discardPendingPackets = true) override;
+    bool GetNextPacket(AudioPacket& packet) override;
     void DiscardPendingPackets();
-    size_t PendingPacketCount();
+    size_t PendingPacketCount() override;
 
-    uint64_t GetQueueOverrunPacketCount() const;
-    uint64_t GetQueueOverrunFrameCount() const;
+    uint64_t GetQueueOverrunPacketCount() const override;
+    uint64_t GetQueueOverrunFrameCount() const override;
     uint64_t GetWorkerRestartCount() const;
-    bool HasIntegrityFailure() const;
-    uint32_t GetTransportStatus() const;
+    bool HasIntegrityFailure() const override;
+    uint32_t GetTransportStatus() const override;
 
-    void SetRequestedFormat(int sampleRate, int channels, uint32_t channelMask);
-    bool IsCapturing() const;
+    void SetRequestedFormat(int sampleRate, int channels, uint32_t channelMask) override;
+    bool IsCapturing() const override;
     bool IsMonitoring() const;
     DWORD GetTargetPID() const;
     const std::string& GetTargetProcessName() const {

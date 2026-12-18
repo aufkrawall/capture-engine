@@ -26,10 +26,6 @@ bool MediaEngine::StopRecording(bool cancelUncommittedVideo) {
             {
                 std::lock_guard<std::recursive_mutex> lock(muxMutex);
                 recording = false;
-                for (auto& src : audioSources) {
-                    src.appAudioDrainDiagnostics->Flush(ce::audio::AppAudioDrainDiagnostics::Boundary::Stop,
-                                                        GetTickCount64());
-                }
             }
             DLL_Log("[StopAudio] Audio-only source tail preserved before loop shutdown: packets=%zu",
                     preservedStopPackets);
@@ -306,68 +302,43 @@ bool MediaEngine::StopRecording(bool cancelUncommittedVideo) {
                     "track=%d",
                     i, encSamples, expectedVideoSamples, diffSamples, diffMs, audioSources[i].track);
             }
-            // App-audio latency distribution over the whole recording (audio-behind-video delay). This
-            // is the headline observability fix: it makes elevated/variable latency obvious at a glance
-            // instead of needing manual reconstruction. A healthy source sits almost entirely in <50ms;
-            // significant time in 300-600ms means the drain is not keeping latency near live.
+            // How long each program's audio waited for the picture over the whole recording.
             for (size_t i = 0; i < audioSources.size(); i++) {
                 const AudioSource& s = audioSources[i];
-                s.appAudioDrainDiagnostics->Flush(ce::audio::AppAudioDrainDiagnostics::Boundary::Stop, GetTickCount64());
                 if (s.sourceType != AudioConfig::AppAudio ||
                     (s.appLatencySampleCount == 0 && s.appLatencyStopDrainSampleCount == 0)) {
                     continue;
                 }
                 const uint64_t n = s.appLatencySampleCount;
                 const double avgMs = n > 0 ? static_cast<double>(s.appLatencySumMs) / static_cast<double>(n) : 0.0;
-                const double targetAvgMs =
-                    n > 0 ? static_cast<double>(s.appLatencyTargetSumMs) / static_cast<double>(n) : 0.0;
-                const double excessAvgMs =
-                    n > 0 ? static_cast<double>(s.appLatencyExcessSumMs) / static_cast<double>(n) : 0.0;
                 const double stopDrainAvgMs =
                     s.appLatencyStopDrainSampleCount > 0
                         ? static_cast<double>(s.appLatencyStopDrainSumMs) /
                               static_cast<double>(s.appLatencyStopDrainSampleCount)
                         : 0.0;
-                const double maxCompPercent = static_cast<double>(s.appLatencyMaxAbsCompDelta) * 100.0 /
-                                              (static_cast<double>(kStopSampleRate) * 10.0);
                 const double elevatedPct =
                     n > 0
                         ? 100.0 * static_cast<double>(s.appLatencyBuckets[2] + s.appLatencyBuckets[3] +
                                                      s.appLatencyBuckets[4]) /
                               static_cast<double>(n)
                         : 0.0;
-                ProcessLoopbackCapture* routedCapture = GetAppCaptureForRoute(i);
+                ce::audio::ProgramCapture* routedCapture = GetAppCaptureForRoute(i);
                 const uint64_t queueOverrunPackets = routedCapture ? routedCapture->GetQueueOverrunPacketCount() : 0;
                 const uint64_t queueOverrunFrames = routedCapture ? routedCapture->GetQueueOverrunFrameCount() : 0;
+                const auto percent = [&](int bucket) {
+                    return n > 0 ? 100.0 * static_cast<double>(s.appLatencyBuckets[bucket]) / static_cast<double>(n)
+                                 : 0.0;
+                };
                 DLL_Log(
                     "[STOP AUDIO LATENCY] Source %zu track=%d appAudioDelay avg=%.0fms max=%ums "
-                    "targetAvg=%.0fms excessAvg=%.0fms excessMax=%ums "
-                    "buckets(<50/50-150/150-300/300-600/>600ms)=%.0f%%/%.0f%%/%.0f%%/%.0f%%/%.0f%% "
-                    ">=150ms=%.0f%% drainObservations=%u/%llu transitions=%llu maxComp=%.4f%% "
+                    "buckets(<50/50-150/150-300/300-600/>600ms)=%.0f%%/%.0f%%/%.0f%%/%.0f%%/%.0f%% >=150ms=%.0f%% "
                     "liveObservations=%llu stopDrainObservations=%llu stopDrainAvg=%.0fms stopDrainMax=%ums "
-                    "queueOverrun=%llu/%llu underruns=%u trims(lat=%llu normal=%llu cat=%u/%llu). "
-                    "Lower/more-uniform excess is better; high excess means audio content ran behind video.",
-                    i, s.track, avgMs, s.appLatencyMaxMs, targetAvgMs, excessAvgMs, s.appLatencyExcessMaxMs,
-                    // NOLINTNEXTLINE(bugprone-narrowing-conversions) - intentional narrowing; value is range-bounded by the surrounding API/geometry contract
-                    n > 0 ? 100.0 * s.appLatencyBuckets[0] / n : 0.0,
-                    // NOLINTNEXTLINE(bugprone-narrowing-conversions) - intentional narrowing; value is range-bounded by the surrounding API/geometry contract
-                    n > 0 ? 100.0 * s.appLatencyBuckets[1] / n : 0.0,
-                    // NOLINTNEXTLINE(bugprone-narrowing-conversions) - intentional narrowing; value is range-bounded by the surrounding API/geometry contract
-                    n > 0 ? 100.0 * s.appLatencyBuckets[2] / n : 0.0,
-                    // NOLINTNEXTLINE(bugprone-narrowing-conversions) - intentional narrowing; value is range-bounded by the surrounding API/geometry contract
-                    n > 0 ? 100.0 * s.appLatencyBuckets[3] / n : 0.0,
-                    // NOLINTNEXTLINE(bugprone-narrowing-conversions) - intentional narrowing; value is range-bounded by the surrounding API/geometry contract
-                    n > 0 ? 100.0 * s.appLatencyBuckets[4] / n : 0.0, elevatedPct, s.appLatencyDrainingSamples,
-                    static_cast<unsigned long long>(n), static_cast<unsigned long long>(s.appLatencyDrainTransitions),
-                    maxCompPercent, static_cast<unsigned long long>(n),
+                    "queueOverrun=%llu/%llu underruns=%u",
+                    i, s.track, avgMs, s.appLatencyMaxMs, percent(0), percent(1), percent(2), percent(3), percent(4),
+                    elevatedPct, static_cast<unsigned long long>(n),
                     static_cast<unsigned long long>(s.appLatencyStopDrainSampleCount), stopDrainAvgMs,
                     s.appLatencyStopDrainMaxMs, static_cast<unsigned long long>(queueOverrunPackets),
-                    static_cast<unsigned long long>(queueOverrunFrames), s.ringBufferUnderrunCount,
-                    static_cast<unsigned long long>(s.latencyTrimSamples),
-                    static_cast<unsigned long long>(s.latencyTrimSamples >= s.catastrophicResyncSamples
-                                                        ? s.latencyTrimSamples - s.catastrophicResyncSamples
-                                                        : 0),
-                    s.catastrophicResyncEvents, static_cast<unsigned long long>(s.catastrophicResyncSamples));
+                    static_cast<unsigned long long>(queueOverrunFrames), s.ringBufferUnderrunCount);
             }
             DLL_Log("[StopAudio] Video: expectedDuration=%lld ms (%lld samples)", expectedVideoMs,
                     expectedVideoSamples);
@@ -432,49 +403,20 @@ bool MediaEngine::StopRecording(bool cancelUncommittedVideo) {
                     "produced no packets, so its full recording timeline is expected silence",
                     i, src.track, static_cast<unsigned long long>(encodedSamplesPerSource[i]));
             } else {
-                const double latencyTrimPerMinute =
-                    ce::audio::ComputeSamplesPerMinute(src.latencyTrimSamples, expectedVideoUsForStop);
-                const double bootstrapTrimPerMinute =
-                    ce::audio::ComputeSamplesPerMinute(src.bootstrapTrimSamples, expectedVideoUsForStop);
-                const double coverageTrimPerMinute =
-                    ce::audio::ComputeSamplesPerMinute(src.coverageLossTrimSamples, expectedVideoUsForStop);
-                const double tier2TrimPerMinute =
-                    ce::audio::ComputeSamplesPerMinute(src.tier2TrimSamples, expectedVideoUsForStop);
-                const double retainedTrimPerMinute =
-                    ce::audio::ComputeSamplesPerMinute(src.retainedNewestTrimSamples, expectedVideoUsForStop);
-                const double ratePpm = ce::audio::ComputeClockMismatchPpm(src.currentRateDelta, kStopSampleRate);
-                const uint64_t categorizedLatencyTrim =
-                    std::min(src.latencyTrimSamples, src.bootstrapTrimSamples + src.retainedNewestTrimSamples +
-                                                         src.coverageLossTrimSamples + src.tier2TrimSamples +
-                                                         src.catastrophicResyncSamples);
-                const uint64_t uncategorizedLatencyTrim = src.latencyTrimSamples - categorizedLatencyTrim;
-                const uint64_t normalLatencyTrim = src.latencyTrimSamples >= src.catastrophicResyncSamples
-                                                       ? src.latencyTrimSamples - src.catastrophicResyncSamples
-                                                       : 0;
                 DLL_Log(
-                    "[STOP AUDIO] Source %zu: track=%d encoded=%llu trim=cov:%llu latTotal:%llu liveUncat:%llu "
-                    "cat:%llu normal:%llu pad:%llu qgap:%llu qjoin:%llu qjoinKeep:%llu "
-                    "ringPeak=%zu ringUnderruns=%u process=%s",
+                    "[STOP AUDIO] Source %zu: track=%d encoded=%llu trim=cov:0 latTotal:%llu liveUncat:0 cat:0 "
+                    "normal:%llu pad:%llu qgap:%llu qjoin:%llu qjoinKeep:%llu ringPeak=%zu ringUnderruns=%u process=%s",
                     i, src.track, (unsigned long long)encodedSamplesPerSource[i],
-                    (unsigned long long)src.coverageLossTrimSamples, (unsigned long long)src.latencyTrimSamples,
-                    (unsigned long long)uncategorizedLatencyTrim, (unsigned long long)src.catastrophicResyncSamples,
-                    (unsigned long long)normalLatencyTrim, (unsigned long long)src.underrunPadSamples,
-                    (unsigned long long)src.packetTimelineGapSamples,
+                    (unsigned long long)src.retainedNewestTrimSamples, (unsigned long long)src.retainedNewestTrimSamples,
+                    (unsigned long long)src.underrunPadSamples, (unsigned long long)src.packetTimelineGapSamples,
                     (unsigned long long)src.lateAppJoinSuppressedGapSamples,
                     (unsigned long long)src.lateAppJoinPreservedGapSamples, src.ringBufferPeakSamples,
                     src.ringBufferUnderrunCount, src.config.processName.empty() ? "-" : src.config.processName.c_str());
                 DLL_Log(
-                    "[STOP AUDIO DETAIL] Source %zu: ratePpm=%+.2f compDelta=%d sat=%d trimRate(latTotal=%.1f/min "
-                    "boot=%.1f/min cov=%.1f/min tier2=%.1f/min retain=%.1f/min) totals(boot=%llu tier2=%llu "
-                    "retain=%llu retainSilence=%llu cat=%llu catEvents=%u liveUncat=%llu post=%llu "
-                    "overlap=%llu ovf=%llu)",
-                    i, ratePpm, src.currentRateDelta, src.targetRateSaturated ? 1 : 0, latencyTrimPerMinute,
-                    bootstrapTrimPerMinute, coverageTrimPerMinute, tier2TrimPerMinute, retainedTrimPerMinute,
-                    (unsigned long long)src.bootstrapTrimSamples, (unsigned long long)src.tier2TrimSamples,
+                    "[STOP AUDIO DETAIL] Source %zu: retain=%llu (%.1f/min) retainSilence=%llu overlap=%llu ovf=%llu", i,
                     (unsigned long long)src.retainedNewestTrimSamples,
+                    ce::audio::ComputeSamplesPerMinute(src.retainedNewestTrimSamples, expectedVideoUsForStop),
                     (unsigned long long)src.retainedTrimSilenceSamples,
-                    (unsigned long long)src.catastrophicResyncSamples, src.catastrophicResyncEvents,
-                    (unsigned long long)uncategorizedLatencyTrim, (unsigned long long)src.postResampleTrimSamples,
                     (unsigned long long)src.packetTimelineOverlapSamples, (unsigned long long)src.overflowDropSamples);
                 // Seam corrections outside startup. A steady nonzero driftPpm with many
                 // events of one sign means the device clock runs apart from QPC and the
@@ -556,10 +498,6 @@ bool MediaEngine::StopRecording(bool cancelUncommittedVideo) {
             }
             src.postResampleBuffer.clear();
             src.syncSamplesOutput = 0;
-            src.dropFadeSamplesRemaining = 0;
-            src.dropFadeStartL = 0.0f;
-            src.dropFadeStartR = 0.0f;
-            src.dropFadeStart.clear();
             src.underrunFadeSamplesRemaining = 0;
             src.ingestBoundaryFade.Arm(0);
             src.outputBoundaryFade.Arm(0);
@@ -567,12 +505,7 @@ bool MediaEngine::StopRecording(bool cancelUncommittedVideo) {
             src.retainedNewestTrimSamples = 0;
             src.retainedTrimOwedSilenceSamples = 0;
             src.retainedTrimSilenceSamples = 0;
-            src.latencyTrimSamples = 0;
-            src.tier2TrimSamples = 0;
-            src.bootstrapTrimSamples = 0;
-            src.postResampleTrimSamples = 0;
             src.underrunPadSamples = 0;
-            src.coverageLossTrimSamples = 0;
             src.startupSyntheticRingSamples = 0;
             src.startupSyntheticResamplerSamples = 0;
             src.startupSyntheticPostSamples = 0;
@@ -581,7 +514,6 @@ bool MediaEngine::StopRecording(bool cancelUncommittedVideo) {
             src.packetTimelineOverlapSamples = 0;
             src.steadyPlacement = {};
             src.placementDrift = {};
-            src.startupRebasedGapSamples = 0;
             src.lateAppJoinSuppressedGapSamples = 0;
             src.lateAppJoinPreservedGapSamples = 0;
             src.alignedStartMs = -1;
@@ -597,12 +529,6 @@ bool MediaEngine::StopRecording(bool cancelUncommittedVideo) {
             src.pendingStartupJoinFade = false;
             src.pendingRetainedTrimSamples = 0;
             src.pendingRetainedTrimEvents = 0;
-            src.pendingLatencyTrimSamples = 0;
-            src.pendingLatencyTrimEvents = 0;
-            src.pendingTier2TrimSamples = 0;
-            src.pendingTier2TrimEvents = 0;
-            src.pendingCoverageLossTrimSamples = 0;
-            src.pendingCoverageLossTrimEvents = 0;
             src.lastAppPlaceDiagTick = 0;
             src.lastAppConsumeDiagTick = 0;
             src.appLatencyBuckets[0] = 0;
@@ -613,28 +539,9 @@ bool MediaEngine::StopRecording(bool cancelUncommittedVideo) {
             src.appLatencySampleCount = 0;
             src.appLatencySumMs = 0;
             src.appLatencyMaxMs = 0;
-            src.appLatencyTargetSumMs = 0;
-            src.appLatencyExcessSumMs = 0;
-            src.appLatencyExcessMaxMs = 0;
-            src.appLatencyDrainingSamples = 0;
             src.appLatencyStopDrainSampleCount = 0;
             src.appLatencyStopDrainSumMs = 0;
             src.appLatencyStopDrainMaxMs = 0;
-            src.appLatencyDrainTransitions = 0;
-            src.appLatencyMaxAbsCompDelta = 0;
-            src.appLatencyWarningLog->Reset();
-            src.appLatencyWarnActive = false;
-            src.appAudioBacklogDrainInitialized = false;
-            src.appAudioDrainDiagnostics->Reset();
-            src.appAudioDrainTargetHold.Reset();
-            src.appAudioBacklogDrainActive = false;
-            src.appAudioBacklogDrainReason =
-                static_cast<uint32_t>(ce::audio::CfrAppAudioBacklogDrainReason::SourceBootstrapPending);
-            src.appAudioBacklogTargetSamples = 0;
-            src.appAudioBacklogExcessSamples = 0;
-            src.appAudioBacklogCompensationDelta = 0;
-            src.catastrophicResyncSamples = 0;
-            src.catastrophicResyncEvents = 0;
             src.lastRetainedTrimWarnTick = 0;
             src.lastPacketTimelineAdjustWarnTick = 0;
             src.lastRealPacketIngestTick = 0;
@@ -646,14 +553,6 @@ bool MediaEngine::StopRecording(bool cancelUncommittedVideo) {
             src.timelineResyncOffsetSamples = 0;
             src.timelineResyncSuppressedSamples = 0;
             src.timelineResyncEvents = 0;
-            src.wgcCoverageLossTrimAccumulator = 0.0;
-            src.prevLeadSamples = 0;
-            src.prevLeadSnapshotMs = 0;
-            src.lastRateUpdateMs = 0;
-            src.currentRateDelta = 0;
-            src.targetRateDelta = 0;
-            src.rateCompActive = false;
-            src.targetRateSaturated = false;
             src.epochResetRequested->store(0, std::memory_order_release);
             src.epochResetAcknowledged->store(0, std::memory_order_release);
             src.epochSyncTailFlushedGeneration = 0;

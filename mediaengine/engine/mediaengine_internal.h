@@ -26,8 +26,6 @@ class MediaEngine;
 #include "common/ipc/shared_defs.h"
 
 #include "mediaengine/audio/audio_capture.h"
-#include "mediaengine/audio/app_audio_drain_diagnostics.h"
-
 #include "mediaengine/audio/audio_encoder.h"
 
 #include "mediaengine/audio/audio_latency_probe.h"
@@ -35,8 +33,6 @@ class MediaEngine;
 #include "mediaengine/mux/matroska_timing.h"
 
 #include "mediaengine/mux/mux_invariants.h"
-
-#include "mediaengine/audio/process_loopback_capture.h"
 
 #include <dxgi1_5.h>
 
@@ -59,6 +55,8 @@ class MediaEngine;
 #include <exception>
 
 #include <filesystem>
+
+#include <functional>
 
 #include <limits>
 
@@ -110,8 +108,8 @@ public:
 
     // Multi-source audio support
     struct AudioSource {
-        std::unique_ptr<AudioCapture> capture;               // For system/mic audio
-        std::unique_ptr<ProcessLoopbackCapture> appCapture;  // Disposable worker for per-app audio
+        std::unique_ptr<ce::audio::EndpointCapture> capture;  // For system/mic audio
+        std::unique_ptr<ce::audio::ProgramCapture> appCapture;  // For per-app audio
         std::unique_ptr<AudioEncoder> encoder;               // Owned encoder (if first source for this track)
         AudioEncoder* sharedEncoderPtr = nullptr;            // Always points to the encoder to use
         std::unique_ptr<AudioRingBuffer> ringBuffer;         // Pull Model Buffer (Writer=Capture, Reader=Encoder)
@@ -124,11 +122,6 @@ public:
         std::unique_ptr<AudioResampler> syncResampler;  // 48kHz->48kHz resampler with drift compensation
         std::deque<float> postResampleBuffer;           // Buffer after sync resampling for exact framing
         int64_t syncSamplesOutput = 0;                  // Total samples output by syncResampler (for drift calculation)
-        int dropFadeSamplesRemaining = 0;               // Remaining samples for post-drop transition smoothing
-        float dropFadeStartL = 0.0f;                    // Left sample anchor for drop transition
-        float dropFadeStartR = 0.0f;                    // Right sample anchor for drop transition
-        std::vector<float> dropFadeStart;               // Last full frame before a drop, one value per channel
-        std::vector<float> lastEmittedFrame;            // Last frame this source contributed to the mix (0 = silence)
         int underrunFadeSamplesRemaining = 0;           // Remaining samples for post-underrun fade-in
         ce::audio::PacketBoundaryFade ingestBoundaryFade;  // AudioLoop owns capture placement corrections
         ce::audio::PacketBoundaryFade outputBoundaryFade;  // Pull owner owns silence-to-output recovery
@@ -136,12 +129,7 @@ public:
         uint64_t retainedNewestTrimSamples = 0;         // Oldest samples discarded by ring headroom retention
         uint64_t retainedTrimOwedSilenceSamples = 0;    // CFR: dropped span still owed as silence at its position
         uint64_t retainedTrimSilenceSamples = 0;        // CFR: owed silence emitted so far
-        uint64_t latencyTrimSamples = 0;                // Oldest samples trimmed to keep latency bounded
-        uint64_t tier2TrimSamples = 0;                  // Latency trims specifically caused by tier2 drift correction
-        uint64_t bootstrapTrimSamples = 0;              // Oldest startup samples trimmed before the track goes live
-        uint64_t postResampleTrimSamples = 0;           // Samples discarded from post-resample backlog cap
         uint64_t underrunPadSamples = 0;                // Silence-padded samples due to source underrun
-        uint64_t coverageLossTrimSamples = 0;           // Samples trimmed to track unrecoverable WGC video loss
         uint64_t startupSyntheticRingSamples = 0;       // Startup silence still queued in ringBuffer (48k samples/ch)
         uint64_t startupSyntheticResamplerSamples =
             0;                                     // Startup silence already read from ringBuffer into syncResampler
@@ -152,7 +140,6 @@ public:
         uint64_t packetTimelineOverlapSamples = 0;  // Packet-leading samples trimmed to avoid time overlap
         ce::audio::SteadyPlacementCorrectionStats steadyPlacement;  // Post-startup seam corrections
         ce::audio::PlacementDriftLane placementDrift;  // Device-clock drift absorbed by the intake resampler, not cuts
-        uint64_t startupRebasedGapSamples = 0;      // Persistent startup packet-QPC offset suppressed after sync reset
         uint64_t lateAppJoinSuppressedGapSamples = 0;  // First app packet gap suppressed to join live timeline
         uint64_t lateAppJoinPreservedGapSamples = 0;   // Small live-join cushion retained for click-free fade-in
         int64_t alignedStartMs = -1;                   // First source packet offset relative to recording start
@@ -169,14 +156,7 @@ public:
         bool fadeInAppliedThisPull = false;        // A source-level fade-in shaped this pull's samples
         uint64_t pendingRetainedTrimSamples = 0;   // Aggregated ring-headroom trims since the last periodic log
         uint32_t pendingRetainedTrimEvents = 0;    // Aggregated ring-headroom trim events since the last periodic log
-        uint64_t pendingLatencyTrimSamples = 0;    // Aggregated trim samples since the last periodic log
-        uint32_t pendingLatencyTrimEvents = 0;     // Aggregated trim events since the last periodic log
-        uint64_t pendingTier2TrimSamples = 0;      // Aggregated tier2 drift trims since the last periodic log
-        uint32_t pendingTier2TrimEvents = 0;       // Aggregated tier2 drift trim events since the last periodic log
-        uint64_t pendingCoverageLossTrimSamples = 0;  // Aggregated coverage-loss trims since the last periodic log
-        uint32_t pendingCoverageLossTrimEvents = 0;   // Aggregated coverage-loss trim events since the last log
         uint64_t lastRetainedTrimWarnTick = 0;        // Rate-limit explicit retained-audio warnings
-        uint64_t lastExtremeDriftWarnTick = 0;        // Rate-limit chronic large-drift diagnostics
         uint64_t lastPacketTimelineAdjustWarnTick = 0;
         // Ingest starvation attribution. A packet whose whole timeline range falls behind the
         // already-exported cursor is real audio destroyed by consumer overrun, not a source gap.
@@ -192,38 +172,15 @@ public:
         uint32_t timelineResyncEvents = 0;
         uint64_t lastAppPlaceDiagTick = 0;    // Throttle app-source placement-divergence diagnostics
         uint64_t lastAppConsumeDiagTick = 0;  // Throttle app-source consume/drain diagnostics
-        uint64_t lastCaptureGroupDivergenceWarnTick = 0;
-        // Ring backlog includes the deliberate video/reservoir delay. Sample it
-        // every pull, but judge excessive backlog relative to the current target.
+        // How long this program's audio waited in the ring for the picture, per pull. Waiting is not being late: the
+        // sample's place is fixed when it enters the ring.
         uint32_t appLatencyBuckets[5] = {0, 0, 0, 0, 0};  // <50, 50-150, 150-300, 300-600, >600 ms
         uint64_t appLatencySampleCount = 0;
         uint64_t appLatencySumMs = 0;
         uint32_t appLatencyMaxMs = 0;
-        uint64_t appLatencyTargetSumMs = 0;
-        uint64_t appLatencyExcessSumMs = 0;
-        uint32_t appLatencyExcessMaxMs = 0;
-        uint32_t appLatencyDrainingSamples = 0;  // observations while backlog drain was active
         uint64_t appLatencyStopDrainSampleCount = 0;  // stop-time forced-drain observations (context only)
         uint64_t appLatencyStopDrainSumMs = 0;
         uint32_t appLatencyStopDrainMaxMs = 0;
-        uint64_t appLatencyDrainTransitions = 0;
-        uint32_t appLatencyMaxAbsCompDelta = 0;
-        std::unique_ptr<ce::log_meter::ChangeGate> appLatencyWarningLog =
-            std::make_unique<ce::log_meter::ChangeGate>(5000);
-        bool appLatencyWarnActive = false;
-        std::unique_ptr<ce::audio::AppAudioDrainDiagnostics> appAudioDrainDiagnostics =
-            std::make_unique<ce::audio::AppAudioDrainDiagnostics>();
-        bool appAudioBacklogDrainInitialized = false;
-        ce::audio::TrailingPeakHold appAudioDrainTargetHold;  // drain target peak over its window
-        bool appAudioBacklogDrainActive = false;
-        uint32_t appAudioBacklogDrainReason =
-            static_cast<uint32_t>(ce::audio::CfrAppAudioBacklogDrainReason::SourceBootstrapPending);
-        int64_t appAudioBacklogTargetSamples = 0;
-        int64_t appAudioBacklogExcessSamples = 0;
-        int32_t appAudioBacklogCompensationDelta = 0;
-        uint64_t catastrophicResyncSamples = 0;  // Legacy log-schema sentinel; CFR destructive resync is prohibited
-        uint32_t catastrophicResyncEvents = 0;   // Legacy log-schema sentinel; must remain zero
-        double wgcCoverageLossTrimAccumulator = 0.0;  // Fractional carry for paced overload micro-trims
         uint64_t timelineResetGeneration = 0;         // Last atomic startup reset acknowledged by this route
         // Epoch transitions are a two-owner hand-off. AudioLoop owns format conversion and the ring writer;
         // PullAndEncodeAudio owns syncResampler/postResampleBuffer. Shared atomics let the writer stop at the
@@ -232,15 +189,6 @@ public:
         std::shared_ptr<std::atomic<uint64_t>> epochResetAcknowledged = std::make_shared<std::atomic<uint64_t>>(0);
         uint64_t epochSyncTailFlushedGeneration = 0;  // Pull-thread-owned generation
         uint64_t lastEpochTransitionWaitLogTick = 0;
-
-        // Rate-based drift correction state
-        int64_t prevLeadSamples = 0;       // Previous lead measurement for rate calculation
-        int64_t prevLeadSnapshotMs = 0;    // Timestamp of the snapshot for rate window
-        int64_t lastRateUpdateMs = 0;      // Timestamp of last rate correction update
-        int32_t currentRateDelta = 0;      // Current rate correction in samples/10s
-        int32_t targetRateDelta = 0;       // Requested rate correction before slew limiting
-        bool rateCompActive = false;       // Whether rate compensation is currently active
-        bool targetRateSaturated = false;  // Requested correction exceeded configured positive budget
 
         AudioConfig config;
         int track = 0;  // Target track number
@@ -270,8 +218,6 @@ public:
     TrackAudioFormat ProbeSourceTrackFormat(const AudioConfig& audioConfig);
     std::map<int, TrackAudioFormat> ResolveTrackAudioFormats(const AppConfig& appConfig);
     TrackAudioFormat GetTrackAudioFormat(int track) const;
-    void CaptureDropFadeAnchor(AudioSource& src, int channels);
-    float GetDropFadeAnchor(const AudioSource& src, int channel);
     void ApplyResampledChunkFades(AudioSource& src, float* outFloats, int outSamples, int channels);
 
     // Per-track encoder with optional mixing (when multiple sources target same
@@ -338,7 +284,6 @@ public:
     std::atomic<uint64_t> audioResetRequestedGeneration{0};
     std::atomic<uint64_t> audioResetAcknowledgedGeneration{0};
     std::atomic<uint64_t> audioResetCommittedGeneration{0};
-    std::atomic<bool> audioResetPreservePackets{false};
     std::mutex audioDrainMutex;
     std::mutex audioSourceStopMutex;
     std::condition_variable audioDrainCv;
@@ -355,7 +300,6 @@ public:
     // the audio timeline: the video timestamp already trails the application's Present by that much.
     std::atomic<int64_t> screenGrabLatencyReductionQpc{0};
     std::atomic<int64_t> wgcStartupExtraDelayQpc{0};           // WGC smoothness delay used for startup preservation
-    std::atomic<bool> preservePendingStartupAudioPackets{false};
 
     // Get current video elapsed time for audio clock compensation
     int64_t GetVideoElapsedMs() const;
@@ -393,8 +337,6 @@ public:
                                        int64_t exportedCursorSamples, int64_t overlapSamples,
                                        size_t retainedWriteSamples, int resampledSamples, int sampleRate,
                                        uint64_t nowTick);
-    size_t DropOldestBufferedSamples(AudioSource& src, size_t samplesToDrop);
-    void DiscardPendingAudioPackets();
     size_t StopAudioCaptureSources(bool discardPendingPackets);
 
     struct FinalSourceCatchupStatus {
@@ -411,8 +353,8 @@ public:
     void AudioThreadEntry() noexcept;
     bool StartAudioThread();
     void DrainStoppedCaptureQueuesBeforeFinalPull(int64_t targetUs);
-    void ApplyAudioTimelineReset(uint64_t generation, int64_t startQpcMs, bool preservePendingPackets);
-    void SyncAudioToFirstVideoFrame(int64_t startQpcMs, int64_t startQpc100ns, bool preservePendingPackets = false);
+    void ApplyAudioTimelineReset(uint64_t generation, int64_t startQpcMs);
+    void SyncAudioToFirstVideoFrame(int64_t startQpcMs, int64_t startQpc100ns);
 
     // Pull Model: source counters are diagnostic/source-local; each exported
     // track advances from trackTimelineSamples so source order cannot change
@@ -492,6 +434,7 @@ public:
     void CancelUncommittedVideoRecording();
     bool StopRecording(bool cancelUncommittedVideo = false);
     ce::media::FrameSubmissionResultV1 SubmitInjectFrame(const VideoFrameSubmissionDesc& desc);
+    int64_t InjectStartContentJumpQpc(const VideoFrameSubmissionDesc& desc) const;
     bool RepeatLastFrame(int64_t timestampQPC, int64_t timelineElapsedUs,
                          const ce::cursor::CaptureState* cursorState = nullptr);
     ce::media::FrameSubmissionResultV1 SubmitRepeat(int64_t timestampQPC, int64_t timelineElapsedUs,
@@ -526,18 +469,17 @@ void ReloadConfig(const AppConfig* newConfig);
 void ApplyConfigDeferredDuringRecording();
 
 private:
-    // Identity of an app-audio capture targeting a specific track. Two app-audio
-    // sources that resolve to the same process AND feed the same track would
-    // capture the same audio twice; summing those near-identical (independently
-    // buffered, phase-offset) streams into one track produces comb-filter
-    // "metallic" artifacts. We use this key to detect and skip such duplicates.
-    static std::string AppAudioTrackKey(const AudioConfig& cfg, int track) {
-        std::string key = ce::audio::AppAudioTrackIdentity(cfg.processName, static_cast<unsigned long>(cfg.processId), track);
-        for (const WhitelistEntry& exclusion : cfg.processExclusions) {
-            key += ":" + std::to_string(static_cast<unsigned>(exclusion.mode)) + ":" +
-                   std::to_string(exclusion.pattern.size()) + ":" + exclusion.pattern;
-        }
-        return key;
+    friend struct MediaEngineAudioTestAccess;  // tests/audio_device_simulation.h
+
+    // Rebuilds audioSources and the track encoders for `appConfig` (audio_route_plan.h owns which source feeds which
+    // track). Returns each track's encoder; `onPacket` takes the encoded audio.
+    using PacketSink = std::function<void(AVPacket*)>;
+    std::map<int, AudioEncoder*> BuildAudioSources(const AppConfig& appConfig, const PacketSink& onPacket);
+    bool StartAudioCapture(size_t srcIdx);
+
+    // The audio path's clock in ms (AudioBackend::NowQpc100ns), for intervals.
+    uint64_t AudioNowMs() const {
+        return static_cast<uint64_t>(instance.audioBackend->NowQpc100ns()) / 10000u;
     }
 
     // Collapse the route objects created for a multi-track source onto one physical
@@ -547,18 +489,20 @@ private:
     // routed layout once, then each route's resampler converts that common packet
     // stream to its track layout. Endpoint capture remains native.
     void CoalesceCaptureRoutes();
-    ProcessLoopbackCapture* GetAppCaptureForRoute(size_t srcIdx);
-    std::pair<int64_t, int64_t> GetCaptureGroupBufferedSampleRange(size_t srcIdx) const;
+    ce::audio::ProgramCapture* GetAppCaptureForRoute(size_t srcIdx);
 
     // Shared initialization for ring buffer and sync resampler on an AudioSource.
     // Parses sample rate from config (defaults to 48000) and sets up both.
-    void InitAudioSourceBuffers(AudioSource& source, const AudioConfig& audioConfig, size_t sourceIdx);
+    void InitAudioSourceBuffers(AudioSource& source, size_t sourceIdx);
     void AudioLoop();
     // PullAndEncodeAudio phase helpers (keep the function a semantic unit).
     bool ComputeAudioPullTargets(AudioPullState& s, int64_t videoTimelineUs, bool forceDrain);
     bool PullTrackBootstrap(AudioPullState& s, int track, const std::vector<size_t>& srcIndices);
     bool PullTrackGapAndBuffer(AudioPullState& s, int track, const std::vector<size_t>& srcIndices);
     bool PullTrackEncodeSources(AudioPullState& s, int track, const std::vector<size_t>& srcIndices);
+    void AccountRingLosses(AudioPullState& s, size_t srcIdx);
+    void ReportRingPressure(AudioPullState& s, size_t srcIdx);
+    void FillPostResampleBuffer(AudioPullState& s, size_t srcIdx);
     bool CopySourcePostResampleSamples(AudioPullState& s, int track, size_t srcIdx);
     bool ReportAppAudioConsume(AudioPullState& s, int track, size_t srcIdx);
     bool MixSourceIntoTrack(AudioPullState& s, int track, size_t srcIdx);
@@ -569,230 +513,4 @@ private:
     bool AudioLoopPollSource(AudioLoopState& s, size_t srcIdx);
     bool AudioLoopCommitSource(AudioLoopState& s, size_t srcIdx);
     bool AudioLoopTail(AudioLoopState& s);
-    bool SourceParticipatesInSharedStartupRebase(size_t srcIdx) const;
-    bool TrySelectSharedStartupRebase(AudioLoopState& s, bool finalStopDrain);
-};
-
-// Per-call state for PullAndEncodeAudio phases (locals moved out of the
-// 1934-line function so every unit stays <= 800 lines).
-struct AudioPullState {
-    static constexpr int SAMPLE_RATE = 48000;
-    static constexpr int64_t kSteadyAudioPullLatencyMs = ce::audio::kDefaultSteadyAudioPullLatencyMs;
-    static constexpr int64_t kPrimedSourceCushionSamples = SAMPLE_RATE / 40;  // 25ms;
-    static constexpr int64_t kBaseTargetLatencySamples = (kSteadyAudioPullLatencyMs * SAMPLE_RATE) / 1000;
-    static constexpr int64_t kMaxPipelineLagContributionMs = 10000;
-    static constexpr int64_t kWgcCoverageLossMaxBufferedLagMs = 300;
-    static constexpr int64_t kRuntimeMaxLeadSamples = SAMPLE_RATE / 10;            // 100ms above target;
-    static constexpr int64_t kRuntimeMaxDropPerCall = SAMPLE_RATE / 200;           // 5ms;
-    static constexpr int64_t kRuntimeDropFadeSamples = SAMPLE_RATE / 100;          // 10ms;
-    static constexpr int64_t kOverloadAudioPullQuantumSamples = SAMPLE_RATE / 50;  // 20ms;
-    static constexpr int64_t kLatencyTrimHysteresisSamples = ce::audio::kDefaultAudioPullQuantumSamples;
-    static constexpr int64_t kMinCompensationBufferSamples = kBaseTargetLatencySamples / 4;
-    static constexpr int64_t kWgcCfrLeadWarningSamples = SAMPLE_RATE / 10;  // 100ms;
-    static constexpr bool kWgcPreferVideoRepeatsOverAudioCuts = true;
-    static constexpr double kDefaultMaxCompensationPercent = 1.0;
-    static constexpr double kTier1MaxPitchPercent = 0.05;  // Keep WGC source-clock correction below audible pitch shift.;
-    static constexpr double kAppAudioDrainMaxPitchPercent = 0.5;
-    static constexpr int64_t kAppAudioDrainSlackSamples = SAMPLE_RATE / 50;         // 20ms above target;
-    static constexpr int64_t kAppAudioDrainDeadbandSamples = SAMPLE_RATE / 100;     // 10ms compensation deadband;
-    static constexpr int64_t kAppAudioLatencyWarnExcessSamples = SAMPLE_RATE / 20;  // 50ms above target;
-    static constexpr int64_t kTier2DriftThresholdMs = 20;
-    static constexpr int64_t kWgcEncoderShortfallBufferedLagMaxMs = 4000;
-    static constexpr uint32_t kWgcEncoderHealthyDeliveryMarginFps = 4;
-    static constexpr int64_t kWgcCoverageLossLeadSlackSamples = SAMPLE_RATE / 25;  // 40ms above target;
-    static constexpr int64_t kWgcCoverageLossMaxDropPerCall = ce::audio::kDefaultAudioPullQuantumSamples;  // 5ms paced overload trim quantum;
-    static constexpr int64_t kWgcVisualSyncMaxBufferedLagMs = 4000;
-    static constexpr size_t kMinBootstrapRealSamples = static_cast<size_t>(SAMPLE_RATE / 40);  // 25ms;
-    static constexpr int64_t kSparseStartedPartialSilenceThresholdSamples = ce::audio::kDefaultAudioPullQuantumSamples * 4;
-
-    bool isCfrRecording{};
-    bool isWgcCfrRecording{};
-    uint64_t pullTick{};
-    int64_t effectiveAudioPullLatencyMs{};
-    int64_t baseTargetLatencySamples{};
-    int64_t reservoirPassBaseMs{};
-    int64_t wallVideoMs{};
-    int64_t encodedVideoMs{};
-    int64_t audioTargetUs{};
-    int64_t audioTargetMs{};
-    std::chrono::steady_clock::time_point now{};
-    int64_t steadyElapsedUs{};
-    int64_t timelineShortfallMs{};
-    int64_t videoPipelineLagMs{};
-    uint32_t configuredWgcOutputFps{};
-    uint32_t wgcTargetFps{};
-    uint32_t wgcDeliveredFps{};
-    uint32_t wgcDeliveredMin250Fps{};
-    uint32_t wgcDeliveredMin500Fps{};
-    int64_t wgcBufferedVideoContentLagMs{};
-    bool wgcCoverageLossActive{};
-    uint32_t wgcOverloadFlags{};
-    bool wgcEncoderBottlenecked{};
-    uint32_t wgcQueueEmptyTickPermille{};
-    uint32_t wgcBufferedAtTickMin{};
-    uint32_t wgcSingleFrameTickCount{};
-    int64_t wgcSelectionBiasUs{};
-    uint32_t wgcRecordingCadenceFps{};
-    ce::audio::WgcAudioLagTargets wgcAudioLagTargets{};
-    int64_t wgcSteadyStateBufferedAudioLagMs{};
-    uint32_t effectiveDeliveredFpsForAudioContinuity{};
-    bool wgcEncoderOnlyOverload{};
-    int64_t wgcEncoderShortfallBufferedLagMs{};
-    int64_t screenGrabDriftLagMs{};
-    int64_t effectiveSourceClockDriftLagMs{};
-    int64_t wgcSelectedContentLeadMs{};
-    int64_t wgcSelectedContentLagMs{};
-    int64_t wgcVisualContentLagMs{};
-    int64_t screenGrabTargetBufferLagMs{};
-    int64_t effectiveAudioTargetBufferLagMs{};
-    int64_t targetBufferedLagCapMs{};
-    uint32_t maxWgcAudioLeadExcessSamples{};
-    int64_t wallVideoLagMs{};
-    bool cfrTimelineRecoveryActive{};
-    uint64_t reservoirTick{};
-    bool reservoirActive{};
-    int64_t elapsedSinceEvalMs{};
-    int64_t observedHeadroomSamples{};
-    bool headroomObserved{};
-    int64_t observedHeadroomMs{};
-    ce::audio::AudioIngestReservoirDecision reservoirDecision{};
-    bool reservoirChanged{};
-    int64_t encodedVideoUs{};
-    uint32_t telemetryTargetFps{};
-    int64_t steadyElapsedMs{};
-    MediaEngine::TrackAudioFormat trackFormat{};
-    int CHANNELS{};
-    uint32_t CHANNEL_MASK{};
-    bool trackAllPrimed{};
-    int64_t trackMaxObservedLateStartMs{};
-    bool trackStartupSettled{};
-    int64_t trackAudioPullLatencyMs{};
-    int64_t trackAudioTargetUs{};
-    int64_t trackAudioTargetMs{};
-    int64_t targetSamples{};
-    int64_t targetBufferedSamples{};
-    bool trackReadyForBootstrap{};
-    size_t requiredBootstrapSamples{};
-    size_t firstSrcIdx{};
-    int64_t pendingSamples{};
-    bool initialTrackCatchup{};
-    bool overloadPullQuantum{};
-    int64_t samplesToEncode{};
-    int64_t MAX_GAP_SAMPLES{};
-    int64_t MAX_SILENCE_CHUNK{};
-    bool trackLargeBacklogDrain{};
-    bool deferForSourceBuffer{};
-    bool finalStopDrain{};
-    size_t totalFloats{};
-    std::vector<float> mixBuffer{};
-    int activeSources{};
-    int eligibleSources{};
-    bool applyTransitionFade{};
-    bool isAppAudioSource{};
-    size_t primedSampleCount{};
-    size_t bufferedRealSamples{};
-    bool srcReady{};
-    bool optionalUnstarted{};
-    bool packetlessSilenceReady{};
-    size_t bufferedTimelineSamples{};
-    bool srcTimelineReady{};
-    bool forcedBootstrap{};
-    uint64_t bootstrapTrimmed{};
-    uint64_t bootstrapProtected{};
-    bool appCaptureRouteEnded{};
-    bool inactiveStartedAppSourceMaySilence{};
-    bool sparseStartedSourceCanSilence{};
-    bool sparseStartedSourceMaySilence{};
-    int64_t sourceIngestIdleMs{};
-    bool sourceRecentlyDeliveredRealPackets{};
-    bool expectedTimelineSilence{};
-    size_t droppedFloats{};
-    size_t retainedFloats{};
-    int64_t remainingStartupProtectionSamples{};
-    bool startupTimelineProtected{};
-    int64_t targetLatencySamples{};
-    size_t MIN_POST_RESAMPLE_FLOATS{};
-    size_t startupProtectedFloats{};
-    size_t MAX_POST_RESAMPLE_FLOATS{};
-    std::vector<float> srcData{};
-    size_t available{};
-    size_t toCopy{};
-    size_t syntheticCopiedSamples{};
-    size_t realCopiedSamples{};
-    bool wasSilent{};
-    uint64_t nowTick{};
-    uint64_t lastLogTick{};
-    std::map<int, bool>::iterator it{};
-    int64_t trackPos{};
-    bool applyStartupTrackFade{};
-    int64_t fadeSamples{};
-    int64_t fadeStart{};
-    std::vector<uint8_t> encodeData{};
-    int64_t audioChunkTimestampMs{};
-    int64_t videoMs{};
-    int64_t encodedVideoUsForSummary{};
-    int64_t scheduledVideoUsForSummary{};
-    int64_t audioSamples{};
-    int64_t audioUs{};
-    int64_t audioMs{};
-    int64_t avDrift{};
-    int64_t latencyAdjustedAvDrift{};
-    int64_t pipelineLagMs{};
-    int64_t residualSamples{};
-    int64_t residualUs{};
-    int64_t audioVsEncodedUs{};
-    int64_t audioVsTargetUs{};
-    int64_t audioVsScheduledUs{};
-    uint64_t overflowDropped{};
-    uint64_t retainedTrimmed{};
-    uint64_t latencyTrimmed{};
-    uint64_t tier2Trimmed{};
-    uint64_t postTrimmed{};
-    uint64_t underrunPadded{};
-    uint64_t coverageLossTrimmed{};
-    uint64_t packetGapAdjusted{};
-    uint64_t packetOverlapTrimmed{};
-    uint64_t categorizedLatencyTrim{};
-    uint64_t uncategorizedLatencyTrim{};
-    int64_t reservoirLeadAllowanceSamples{};
-    AudioEncoder::EncodeResult encodeResult{};
-    int64_t videoTimelineUs{};
-    bool forceDrain{};
-};
-
-
-// Per-call state for AudioLoop phases (locals moved out of the
-// 1076-line function so every unit stays <= 800 lines).
-struct AudioLoopState {
-    static constexpr int64_t kStartupFirstPacketGapCapSamples = 480;
-    static constexpr int64_t kStartupFirstPacketRebaseThresholdSamples = 2400;
-    static constexpr int64_t kAudioWorkerSchedulingGapThresholdUs = 25000;
-
-    int packetCount{};
-    int mixCount{};
-    std::vector<int64_t> sourceTimestamps{};
-    std::vector<bool> sourceLoggedPreStartDrop{};
-    std::vector<AudioPacket> sourceLastPackets{};
-    std::vector<std::chrono::steady_clock::time_point> lastPacketTime{};
-    std::vector<AudioPacket> deferredFirstTimelinePackets{};
-    std::vector<bool> deferredFirstTimelinePacketValid{};
-    std::vector<int64_t> deferredFirstTimelinePacketStartSamples{};
-    std::vector<uint64_t> sourceCaptureEpochs{};
-    std::vector<uint64_t> captureFanoutPacketCounts{};
-    std::vector<uint64_t> batchedPreStartDiscardCounts{};
-    std::chrono::steady_clock::time_point lastAudioWorkerIteration{};
-    std::chrono::steady_clock::time_point audioWorkerSchedulingDiagnosticsArmTime{};
-    uint64_t audioWorkerSchedulingGapEvents{};
-    int64_t audioWorkerSchedulingGapMaxUs{};
-    int64_t lastAudioWorkerSchedulingGapLogMs{};
-    int64_t sharedStartupRebaseOffsetSamples{};
-    uint64_t appliedAudioResetGeneration{};
-    bool audioOnlyStopTailFinalized{};
-    std::vector<int64_t> audioEqualizationDelaySamples{};
-    bool gotAnyPacket{};
-    std::chrono::steady_clock::time_point now{};
-    std::vector<std::deque<AudioPacket>> pendingEpochPackets{};
-    std::vector<std::deque<AudioPacket>> captureFanoutQueues{};
-    std::map<int, int64_t> trackNextTimestamp{};
-    AudioPacket packet{};
 };

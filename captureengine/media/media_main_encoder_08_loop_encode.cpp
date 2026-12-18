@@ -67,7 +67,7 @@ void MediaEncoderSession::LoopEncode() {
                     cursorState = &scheduledCursorState;
                 }
                 if (frameToProcess->isInjectMode) {
-                    submission = ce::media::submission::Inject(*frameToProcess, cursorState);
+                    submission = ce::media::submission::Inject(*frameToProcess, cursorState, injectStartSelectionQpc);
                 } else {
                     const int64_t liveTimelineElapsedUs =
                         scheduledLiveCfrTick ? computeLiveTimelineElapsedUs(scheduledOutputQpc) : -1;

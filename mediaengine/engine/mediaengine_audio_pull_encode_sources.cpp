@@ -1,779 +1,158 @@
-#include "mediaengine_internal.h"
+#include "mediaengine_audio_state.h"
+
+// Brings every source of a track up to the pull's length and mixes it in.
+//
+// A sample's place on the timeline is fixed when it enters the ring: the audio loop puts every packet where it was
+// captured and bends the device clock's drift out there (audio_sync/placement_drift_policy.h). How much waits in the ring
+// only says how far the picture trails the capture. So nothing here may change a source's speed or drop what waits: that
+// moved sound ahead of the picture, for good, by exactly the amount "drained".
 
 bool MediaEngine::PullTrackEncodeSources(AudioPullState& s, int track, const std::vector<size_t>& srcIndices) {
-    auto& isCfrRecording = s.isCfrRecording;
-    auto& isWgcCfrRecording = s.isWgcCfrRecording;
-    auto& baseTargetLatencySamples = s.baseTargetLatencySamples;
-    auto& wallVideoMs = s.wallVideoMs;
-    auto& timelineShortfallMs = s.timelineShortfallMs;
-    auto& videoPipelineLagMs = s.videoPipelineLagMs;
-    auto& wgcTargetFps = s.wgcTargetFps;
-    auto& wgcDeliveredFps = s.wgcDeliveredFps;
-    auto& wgcBufferedVideoContentLagMs = s.wgcBufferedVideoContentLagMs;
-    auto& wgcCoverageLossActive = s.wgcCoverageLossActive;
-    auto& wgcEncoderBottlenecked = s.wgcEncoderBottlenecked;
-    auto& wgcSelectionBiasUs = s.wgcSelectionBiasUs;
-    auto& wgcEncoderOnlyOverload = s.wgcEncoderOnlyOverload;
-    auto& effectiveSourceClockDriftLagMs = s.effectiveSourceClockDriftLagMs;
-    auto& wgcSelectedContentLeadMs = s.wgcSelectedContentLeadMs;
-    auto& wgcVisualContentLagMs = s.wgcVisualContentLagMs;
-    auto& maxWgcAudioLeadExcessSamples = s.maxWgcAudioLeadExcessSamples;
-    auto& wallVideoLagMs = s.wallVideoLagMs;
-    auto& cfrTimelineRecoveryActive = s.cfrTimelineRecoveryActive;
-    auto& CHANNELS = s.CHANNELS;
-    auto& trackStartupSettled = s.trackStartupSettled;
-    auto& targetBufferedSamples = s.targetBufferedSamples;
-    auto& samplesToEncode = s.samplesToEncode;
-    auto& finalStopDrain = s.finalStopDrain;
-    auto& totalFloats = s.totalFloats;
-    auto& eligibleSources = s.eligibleSources;
-    auto& isAppAudioSource = s.isAppAudioSource;
-    auto& optionalUnstarted = s.optionalUnstarted;
-    auto& appCaptureRouteEnded = s.appCaptureRouteEnded;
-    auto& inactiveStartedAppSourceMaySilence = s.inactiveStartedAppSourceMaySilence;
-    auto& sparseStartedSourceCanSilence = s.sparseStartedSourceCanSilence;
-    auto& sparseStartedSourceMaySilence = s.sparseStartedSourceMaySilence;
-    auto& expectedTimelineSilence = s.expectedTimelineSilence;
-    auto& droppedFloats = s.droppedFloats;
-    auto& retainedFloats = s.retainedFloats;
-    auto& remainingStartupProtectionSamples = s.remainingStartupProtectionSamples;
-    auto& startupTimelineProtected = s.startupTimelineProtected;
-    auto& targetLatencySamples = s.targetLatencySamples;
-    auto& MIN_POST_RESAMPLE_FLOATS = s.MIN_POST_RESAMPLE_FLOATS;
-    auto& startupProtectedFloats = s.startupProtectedFloats;
-    auto& MAX_POST_RESAMPLE_FLOATS = s.MAX_POST_RESAMPLE_FLOATS;
-    auto& forceDrain = s.forceDrain;
-    constexpr int SAMPLE_RATE = AudioPullState::SAMPLE_RATE;
-    constexpr int64_t kRuntimeMaxLeadSamples = AudioPullState::kRuntimeMaxLeadSamples;
-    constexpr int64_t kRuntimeMaxDropPerCall = AudioPullState::kRuntimeMaxDropPerCall;
-    constexpr int64_t kRuntimeDropFadeSamples = AudioPullState::kRuntimeDropFadeSamples;
-    constexpr int64_t kLatencyTrimHysteresisSamples = AudioPullState::kLatencyTrimHysteresisSamples;
-    constexpr int64_t kMinCompensationBufferSamples = AudioPullState::kMinCompensationBufferSamples;
-    constexpr int64_t kWgcCfrLeadWarningSamples = AudioPullState::kWgcCfrLeadWarningSamples;
-    constexpr bool kWgcPreferVideoRepeatsOverAudioCuts = AudioPullState::kWgcPreferVideoRepeatsOverAudioCuts;
-    constexpr double kDefaultMaxCompensationPercent = AudioPullState::kDefaultMaxCompensationPercent;
-    constexpr double kTier1MaxPitchPercent = AudioPullState::kTier1MaxPitchPercent;
-    constexpr double kAppAudioDrainMaxPitchPercent = AudioPullState::kAppAudioDrainMaxPitchPercent;
-    constexpr int64_t kAppAudioDrainSlackSamples = AudioPullState::kAppAudioDrainSlackSamples;
-    constexpr int64_t kAppAudioDrainDeadbandSamples = AudioPullState::kAppAudioDrainDeadbandSamples;
-    constexpr int64_t kTier2DriftThresholdMs = AudioPullState::kTier2DriftThresholdMs;
-    constexpr int64_t kWgcCoverageLossLeadSlackSamples = AudioPullState::kWgcCoverageLossLeadSlackSamples;
-    constexpr int64_t kWgcCoverageLossMaxDropPerCall = AudioPullState::kWgcCoverageLossMaxDropPerCall;
-    constexpr int64_t kSparseStartedPartialSilenceThresholdSamples = AudioPullState::kSparseStartedPartialSilenceThresholdSamples;
+    for (const size_t srcIdx : srcIndices) {
+        auto& src = audioSources[srcIdx];
+        src.fadeInAppliedThisPull = false;
+        s.isAppAudioSource = src.sourceType == AudioConfig::AppAudio;
+        s.optionalUnstarted = ce::audio::IsOptionalUnstartedAppAudioSource(
+            s.isAppAudioSource, src.timelineValid, src.sawSyncPendingPackets, src.bootstrapComplete);
+        s.appCaptureRouteEnded = s.isAppAudioSource && src.appCaptureRouteEnded &&
+                                 src.appCaptureRouteEnded->load(std::memory_order_acquire);
+        const bool epochResetPending = src.epochResetRequested && src.epochResetAcknowledged &&
+                                       ce::audio::IsAudioSourceEpochResetPending(
+                                           src.epochResetRequested->load(std::memory_order_acquire),
+                                           src.epochResetAcknowledged->load(std::memory_order_acquire));
+        const bool sourceHasStarted = src.timelineValid || src.sawSyncPendingPackets;
+        s.inactiveStartedAppSourceMaySilence =
+            ce::audio::ShouldTreatInactiveStartedAppCaptureAsSilence(
+                AudioPullState::kContinuous, s.isAppAudioSource, sourceHasStarted, !s.appCaptureRouteEnded) ||
+            ce::audio::ShouldTreatClosedEpochSourceAsSilence(AudioPullState::kContinuous, epochResetPending,
+                                                             sourceHasStarted);
+        s.sparseStartedSourceCanSilence = ce::audio::ShouldTreatSparseStartedSourceAsSilence(
+            AudioPullState::kContinuous, src.timelineValid, src.bootstrapComplete, s.optionalUnstarted,
+            s.finalStopDrain);
+        s.sparseStartedSourceMaySilence =
+            ce::audio::ShouldTreatStartedTimelineSourceShortfallAsSilence(
+                s.sparseStartedSourceCanSilence, GetBufferedTimelineSamples(src), s.samplesToEncode,
+                AudioPullState::kSparseStartedPartialSilenceThresholdSamples) ||
+            s.inactiveStartedAppSourceMaySilence;
+        s.expectedTimelineSilence =
+            s.sparseStartedSourceMaySilence ||
+            ce::audio::IsExpectedSourceTimelineSilence(s.isAppAudioSource, s.appCaptureRouteEnded,
+                                                       src.sourceType == AudioConfig::SystemAudio,
+                                                       src.hasAlignedStart);
+        if (s.optionalUnstarted)
+            continue;
+        ++s.eligibleSources;
 
-            for (size_t srcIdx : srcIndices) {
-                auto& src = audioSources[srcIdx];
-                src.fadeInAppliedThisPull = false;
-
-                isAppAudioSource = (src.sourceType == AudioConfig::AppAudio);
-                if (isAppAudioSource) {
-                    src.appAudioBacklogTargetSamples = 0;
-                }
-                optionalUnstarted = ce::audio::IsOptionalUnstartedAppAudioSource(
-                    isAppAudioSource, src.timelineValid, src.sawSyncPendingPackets, src.bootstrapComplete);
-                appCaptureRouteEnded = isAppAudioSource && src.appCaptureRouteEnded &&
-                                                  src.appCaptureRouteEnded->load(std::memory_order_acquire);
-                const bool epochResetPending =
-                    src.epochResetRequested && src.epochResetAcknowledged &&
-                    ce::audio::IsAudioSourceEpochResetPending(
-                        src.epochResetRequested->load(std::memory_order_acquire),
-                        src.epochResetAcknowledged->load(std::memory_order_acquire));
-                inactiveStartedAppSourceMaySilence =
-                    ce::audio::ShouldTreatInactiveStartedAppCaptureAsSilence(
-                        isCfrRecording, isAppAudioSource, src.timelineValid || src.sawSyncPendingPackets,
-                        !appCaptureRouteEnded) ||
-                    ce::audio::ShouldTreatClosedEpochSourceAsSilence(
-                        isCfrRecording, epochResetPending, src.timelineValid || src.sawSyncPendingPackets);
-                sparseStartedSourceCanSilence = ce::audio::ShouldTreatSparseStartedSourceAsSilence(
-                    isCfrRecording, src.timelineValid, src.bootstrapComplete, optionalUnstarted, finalStopDrain);
-                sparseStartedSourceMaySilence =
-                    ce::audio::ShouldTreatStartedTimelineSourceShortfallAsSilence(
-                        sparseStartedSourceCanSilence, GetBufferedTimelineSamples(src), samplesToEncode,
-                        kSparseStartedPartialSilenceThresholdSamples) ||
-                    inactiveStartedAppSourceMaySilence;
-                expectedTimelineSilence =
-                    sparseStartedSourceMaySilence ||
-                    ce::audio::IsExpectedSourceTimelineSilence(isAppAudioSource, appCaptureRouteEnded,
-                                                               src.sourceType == AudioConfig::SystemAudio,
-                                                               src.hasAlignedStart);
-                if (optionalUnstarted) {
-                    continue;
-                }
-                ++eligibleSources;
-
-                droppedFloats = src.ringBuffer->GetAndClearDroppedSamples();
-                if (droppedFloats > 0) {
-                    size_t droppedSamples = droppedFloats / CHANNELS;
-                    src.overflowDropSamples += droppedSamples;
-                    DLL_Log("[PullAudio] WARNING: Ring buffer overflow - %zu samples dropped for src=%d",
-                            droppedSamples, (int)srcIdx);
-                    src.syncSamplesOutput += (int64_t)droppedSamples;
-                }
-
-                retainedFloats = src.ringBuffer->GetAndClearRetainedSamples();
-                if (retainedFloats > 0) {
-                    size_t retainedSamples = retainedFloats / CHANNELS;
-                    ce::audio::ConsumeSyntheticBufferedSamples(src.startupSyntheticRingSamples, retainedSamples);
-                    ce::audio::ConsumeSyntheticBufferedSamples(src.startupGapProtectionSamples, retainedSamples);
-                    src.retainedNewestTrimSamples += retainedSamples;
-                    src.pendingRetainedTrimSamples += retainedSamples;
-                    src.pendingRetainedTrimEvents++;
-                    src.latencyTrimSamples += retainedSamples;
-                    src.pendingLatencyTrimSamples += retainedSamples;
-                    src.pendingLatencyTrimEvents++;
-                    if (isCfrRecording && src.bootstrapComplete) {
-                        // Keep the surviving audio at its timeline position (see TakeOwedTimelineSilence).
-                        src.retainedTrimOwedSilenceSamples += retainedSamples;
-                    }
-                    if (isCfrRecording) {
-                        const uint64_t nowTick = GetTickCount64();
-                        if (nowTick - src.lastRetainedTrimWarnTick >= 1000) {
-                            const size_t rbAvailable = src.ringBuffer->GetAvailable() / CHANNELS;
-                            const size_t rbCapacity = src.ringBuffer->GetCapacity() / CHANNELS;
-                            DLL_Log(
-                                "[PullAudio] WARNING: CFR audio headroom exhausted - trimmed %zu oldest samples "
-                                "for src=%d to retain newest audio (buffered=%zu target=%lld cap=%zu "
-                                "pipelineLag=%lldms owedSilence=%llu). The dropped span becomes silence at its "
-                                "own timeline position; encoder/capture throughput is behind real time.",
-                                retainedSamples, (int)srcIdx, rbAvailable, targetBufferedSamples, rbCapacity,
-                                videoPipelineLagMs, (unsigned long long)src.retainedTrimOwedSilenceSamples);
-                            src.lastRetainedTrimWarnTick = nowTick;
-                        }
-                    }
-                }
-
-                remainingStartupProtectionSamples = std::max<int64_t>(
-                    0, static_cast<int64_t>(src.startupGapProtectionSamples) - encodedSamplesPerSource[srcIdx]);
-                startupTimelineProtected = remainingStartupProtectionSamples > 0;
-
-                targetLatencySamples = targetBufferedSamples;
-                if (src.bootstrapComplete && src.syncResampler && src.syncResampler->IsReady()) {
-                    size_t rbAvailable = src.ringBuffer->GetAvailable() / CHANNELS;
-                    const int64_t expectedLeadSamplesForCorrection =
-                        std::max<int64_t>(targetLatencySamples,
-                                          baseTargetLatencySamples +
-                                              (effectiveSourceClockDriftLagMs * SAMPLE_RATE / 1000));
-                    // The backlog drain follows the lead target's peak over its own compensation window,
-                    // not the jittery live target (see TrailingPeakHold). Tier-1 keeps the raw lead.
-                    const int64_t appDrainTargetSamples =
-                        src.sourceType == AudioConfig::AppAudio
-                            ? src.appAudioDrainTargetHold.Observe(encodedSamplesPerSource[srcIdx],
-                                                                  expectedLeadSamplesForCorrection,
-                                                                  static_cast<int64_t>(SAMPLE_RATE) * 10)
-                            : expectedLeadSamplesForCorrection;
-                    if (isAppAudioSource) {
-                        src.appAudioBacklogTargetSamples = appDrainTargetSamples;
-                    }
-                    const int64_t appDrainBudgetSamples = static_cast<int64_t>(rbAvailable);
-                    const auto appAudioDrainBudgetDecision = ce::audio::ComputeCfrAppAudioBacklogDrainDecision(
-                        isCfrRecording, src.sourceType == AudioConfig::AppAudio, forceDrain, trackStartupSettled,
-                        startupTimelineProtected, cfrTimelineRecoveryActive, appDrainBudgetSamples,
-                        appDrainTargetSamples,
-                        kMinCompensationBufferSamples, static_cast<int64_t>(SAMPLE_RATE) * 10,
-                        kAppAudioDrainMaxPitchPercent, kAppAudioDrainSlackSamples, kAppAudioDrainDeadbandSamples);
-                    const double maxCompensationPercent =
-                        appAudioDrainBudgetDecision.active
-                            ? kAppAudioDrainMaxPitchPercent
-                            : (isCfrRecording ? kTier1MaxPitchPercent : kDefaultMaxCompensationPercent);
-                    src.syncResampler->SetMaxCompensationPercent(maxCompensationPercent);
-                    const bool allowWgcCoverageLossTrim =
-                        isWgcCfrRecording && wgcCoverageLossActive && !kWgcPreferVideoRepeatsOverAudioCuts &&
-                        static_cast<int64_t>(rbAvailable) > targetLatencySamples + kWgcCoverageLossLeadSlackSamples;
-                    if (!allowWgcCoverageLossTrim) {
-                        src.wgcCoverageLossTrimAccumulator = 0.0;
-                    }
-                    if (!forceDrain && allowWgcCoverageLossTrim && !startupTimelineProtected) {
-                        const int64_t dropSamplesTotal = static_cast<int64_t>(rbAvailable) -
-                                                         (targetLatencySamples + kWgcCoverageLossLeadSlackSamples);
-                        int64_t dropSamples = ce::audio::ComputeWgcCoverageLossTrimSamples(
-                            samplesToEncode,
-                            ce::audio::ComputeWgcCoverageLossRatio(videoPipelineLagMs, wgcBufferedVideoContentLagMs),
-                            src.wgcCoverageLossTrimAccumulator, kWgcCoverageLossMaxDropPerCall);
-                        dropSamples = std::min(dropSamples, dropSamplesTotal);
-                        if (dropSamples > 0 && src.ringBuffer) {
-                            CaptureDropFadeAnchor(src, CHANNELS);
-                            src.dropFadeSamplesRemaining = (int)kRuntimeDropFadeSamples;
-
-                            size_t trimmedFloats = src.ringBuffer->Skip((size_t)dropSamples * CHANNELS);
-                            size_t trimmedSamples = trimmedFloats / CHANNELS;
-                            ce::audio::ConsumeSyntheticBufferedSamples(src.startupSyntheticRingSamples, trimmedSamples);
-                            ce::audio::ConsumeSyntheticBufferedSamples(src.startupGapProtectionSamples, trimmedSamples);
-                            src.coverageLossTrimSamples += trimmedSamples;
-                            src.pendingCoverageLossTrimSamples += trimmedSamples;
-                            src.pendingCoverageLossTrimEvents++;
-                            src.latencyTrimSamples += trimmedSamples;
-                            src.pendingLatencyTrimSamples += trimmedSamples;
-                            src.pendingLatencyTrimEvents++;
-                            if (dropLogCounter++ % 500 == 0) {
-                                DLL_Log(
-                                    "[PullAudio] WGC overload sync trim: src %d ahead by %lld samples - trimming %zu "
-                                    "(target=%lld, slack=%lld, pipelineLag=%lldms, contentLag=%lldms, delivered=%u/%u "
-                                    "fps, ratio=%.3f%%)",
-                                    (int)srcIdx, static_cast<int64_t>(rbAvailable) - targetLatencySamples,
-                                    trimmedSamples, targetLatencySamples, kWgcCoverageLossLeadSlackSamples,
-                                    videoPipelineLagMs, wgcBufferedVideoContentLagMs, wgcDeliveredFps, wgcTargetFps,
-                                    ce::audio::ComputeWgcCoverageLossRatio(videoPipelineLagMs,
-                                                                           wgcBufferedVideoContentLagMs) *
-                                        100.0);
-                            }
-                            rbAvailable = src.ringBuffer->GetAvailable() / CHANNELS;
-                        }
-                    } else if (!forceDrain && isWgcCfrRecording && wgcCoverageLossActive &&
-                               kWgcPreferVideoRepeatsOverAudioCuts &&
-                               static_cast<int64_t>(rbAvailable) >
-                                   targetLatencySamples + kWgcCoverageLossLeadSlackSamples &&
-                               dropLogCounter++ % 500 == 0) {
-                        DLL_Log(
-                            "[PullAudio] WGC source-limited CFR repeats active: preserving continuous audio and "
-                            "expecting CFR video "
-                            "repeats to absorb mismatch (src=%d ahead=%lld target=%lld "
-                            "slack=%lld pipelineLag=%lldms contentLag=%lldms wgcFrameLead=%lldms "
-                            "wgcFrameLag=%lldms wgcSelBias=%lldus delivered=%u/%u fps ratio=%.3f%%)",
-                            (int)srcIdx, static_cast<int64_t>(rbAvailable) - targetLatencySamples, targetLatencySamples,
-                            kWgcCoverageLossLeadSlackSamples, videoPipelineLagMs, wgcBufferedVideoContentLagMs,
-                            wgcSelectedContentLeadMs, wgcVisualContentLagMs, wgcSelectionBiasUs, wgcDeliveredFps,
-                            wgcTargetFps,
-                            ce::audio::ComputeWgcCoverageLossRatio(videoPipelineLagMs, wgcBufferedVideoContentLagMs) *
-                                100.0);
-                    } else if (!forceDrain && !startupTimelineProtected && !isCfrRecording) {
-                        int64_t dropSamplesTotal = ce::audio::ComputeLeadTrimExcessSamples(
-                            static_cast<int64_t>(rbAvailable), targetLatencySamples, kRuntimeMaxLeadSamples,
-                            kLatencyTrimHysteresisSamples);
-                        int64_t dropSamples = std::min(dropSamplesTotal, kRuntimeMaxDropPerCall);
-                        if (dropSamples > 0 && src.ringBuffer) {
-                            CaptureDropFadeAnchor(src, CHANNELS);
-                            src.dropFadeSamplesRemaining = (int)kRuntimeDropFadeSamples;
-
-                            size_t trimmedFloats = src.ringBuffer->Skip((size_t)dropSamples * CHANNELS);
-                            size_t trimmedSamples = trimmedFloats / CHANNELS;
-                            ce::audio::ConsumeSyntheticBufferedSamples(src.startupSyntheticRingSamples, trimmedSamples);
-                            ce::audio::ConsumeSyntheticBufferedSamples(src.startupGapProtectionSamples, trimmedSamples);
-                            src.latencyTrimSamples += trimmedSamples;
-                            src.pendingLatencyTrimSamples += trimmedSamples;
-
-                            src.pendingLatencyTrimEvents++;
-                            if (dropLogCounter++ % 500 == 0) {
-                                DLL_Log(
-                                    "[PullAudio] Audio latency cap: src %d ahead by %lld samples - trimming %lld "
-                                    "(capped from %lld, target=%lld, pipelineLag=%lldms)",
-                                    (int)srcIdx, (int64_t)rbAvailable - targetLatencySamples, trimmedSamples,
-                                    dropSamplesTotal, targetLatencySamples, videoPipelineLagMs);
-                            }
-                            rbAvailable = src.ringBuffer->GetAvailable() / CHANNELS;
-                        }
-                    } else if (isWgcCfrRecording && !wgcEncoderOnlyOverload && !kWgcPreferVideoRepeatsOverAudioCuts) {
-                        const int64_t expectedLeadSamplesForCap = expectedLeadSamplesForCorrection;
-                        if (static_cast<int64_t>(rbAvailable) > expectedLeadSamplesForCap + kWgcCfrLeadWarningSamples) {
-                            // WGC CFR lead is large.  Log diagnostics and do paced trimming
-                            // to prevent unbounded lead growth when the PI controller can't
-                            // keep up with source-clock drift.
-                            constexpr int64_t kWgcLeadHardCapSamples = SAMPLE_RATE / 2;  // 500ms hard cap
-                            const int64_t leadExcess = static_cast<int64_t>(rbAvailable) - expectedLeadSamplesForCap;
-
-                            if (dropLogCounter++ % 500 == 0) {
-                                const bool targetCompensationSaturated = src.targetRateSaturated;
-                                const int32_t currentCompensationDelta = src.currentRateDelta;
-                                const int32_t targetCompensationDelta = src.targetRateDelta;
-                                const int32_t maxCompensationDelta = src.syncResampler->GetMaxCompensationDelta();
-                                const double currentCompensationPercent = (double)currentCompensationDelta * 100.0 /
-                                                                          (static_cast<double>(SAMPLE_RATE) * 10.0);
-                                DLL_Log(
-                                    "[PullAudio] WGC CFR lead warning: src %d ahead by %lld samples (target=%lld, "
-                                    "pipelineLag=%lldms, encBottleneck=%d). Tier1 drift correction active "
-                                    "(corr=%d/%d per 10s target=%d, %.4f%%, sat=%d, maxBudget=%.2f%%)%s",
-                                    (int)srcIdx, leadExcess, expectedLeadSamplesForCap, videoPipelineLagMs,
-                                    wgcEncoderBottlenecked ? 1 : 0, currentCompensationDelta, maxCompensationDelta,
-                                    targetCompensationDelta, currentCompensationPercent,
-                                    targetCompensationSaturated ? 1 : 0, maxCompensationPercent,
-                                    targetCompensationSaturated ? " - source clock mismatch exceeds tier1 budget" : "");
-                            }
-
-                            // Paced lead trimming when lead exceeds hard cap (500ms).
-                            // Prevents unbounded growth while keeping fades smooth.
-                            if (!forceDrain && leadExcess > kWgcLeadHardCapSamples && src.ringBuffer) {
-                                const int64_t excessAboveCap = leadExcess - kWgcLeadHardCapSamples;
-                                const int64_t maxTrimThisCall =
-                                    std::min(excessAboveCap, kWgcCoverageLossMaxDropPerCall);
-                                if (maxTrimThisCall > 0) {
-                                    CaptureDropFadeAnchor(src, CHANNELS);
-                                    src.dropFadeSamplesRemaining = (int)kRuntimeDropFadeSamples;
-
-                                    size_t trimmedFloats = src.ringBuffer->Skip((size_t)maxTrimThisCall * CHANNELS);
-                                    size_t trimmedSamples = trimmedFloats / CHANNELS;
-                                    ce::audio::ConsumeSyntheticBufferedSamples(src.startupSyntheticRingSamples,
-                                                                               trimmedSamples);
-                                    ce::audio::ConsumeSyntheticBufferedSamples(src.startupGapProtectionSamples,
-                                                                               trimmedSamples);
-                                    src.coverageLossTrimSamples += trimmedSamples;
-                                    src.pendingCoverageLossTrimSamples += trimmedSamples;
-                                    src.pendingCoverageLossTrimEvents++;
-                                    src.latencyTrimSamples += trimmedSamples;
-                                    src.pendingLatencyTrimSamples += trimmedSamples;
-                                    src.pendingLatencyTrimEvents++;
-                                    if (dropLogCounter++ % 100 == 0) {
-                                        DLL_Log(
-                                            "[PullAudio] WGC CFR lead cap trim: src %d lead=%lld (cap=%lld) - "
-                                            "trimmed %lld samples",
-                                            (int)srcIdx, leadExcess, kWgcLeadHardCapSamples, (long long)trimmedSamples);
-                                    }
-                                    rbAvailable = src.ringBuffer->GetAvailable() / CHANNELS;
-                                }
-                            }
-                        }
-                    }
-                    if (isWgcCfrRecording) {
-                        const int64_t expectedLeadForMax = expectedLeadSamplesForCorrection;
-                        const int64_t audioLeadExcessSamples =
-                            std::max<int64_t>(0, static_cast<int64_t>(rbAvailable) - expectedLeadForMax);
-                        maxWgcAudioLeadExcessSamples = std::max<uint32_t>(
-                            maxWgcAudioLeadExcessSamples,
-                            static_cast<uint32_t>(std::min<int64_t>(audioLeadExcessSamples, INT32_MAX)));
-                    }
-
-                    // Non-CFR modes may still use legacy drift correction. CFR
-                    // allows only tiny source-clock correction after startup. CFR app-audio backlog drain is
-                    // the explicit exception: it pulls process-loopback content back toward the live target.
-                    {
-                        const int64_t rbLevel = static_cast<int64_t>(rbAvailable);
-                        const int64_t compensationBufferedSamples = rbLevel;
-                        if (src.sourceType == AudioConfig::AppAudio && src.captureFanoutOwnerIndex == srcIdx) {
-                            const auto [groupMinSamples, groupMaxSamples] = GetCaptureGroupBufferedSampleRange(srcIdx);
-                            constexpr int64_t kCaptureGroupDivergenceWarnSamples = SAMPLE_RATE / 20;
-                            const int64_t groupSpreadSamples = groupMaxSamples - groupMinSamples;
-                            const uint64_t nowGroupTick = GetTickCount64();
-                            if (groupSpreadSamples >= kCaptureGroupDivergenceWarnSamples &&
-                                nowGroupTick - src.lastCaptureGroupDivergenceWarnTick >= 5000) {
-                                ProcessLoopbackCapture* routedCapture = GetAppCaptureForRoute(srcIdx);
-                                DLL_Log(
-                                    "[AudioRoute] WARNING: shared app capture route backlog diverged owner=%zu "
-                                    "process=%s min=%lld max=%lld spread=%lld (%.1fms) captureActive=%d. "
-                                    "Applying route-local compensation so a delayed sibling cannot starve this "
-                                    "route.",
-                                    srcIdx, src.config.processName.empty() ? "<none>" : src.config.processName.c_str(),
-                                    static_cast<long long>(groupMinSamples), static_cast<long long>(groupMaxSamples),
-                                    static_cast<long long>(groupSpreadSamples),
-                                    static_cast<double>(groupSpreadSamples) * 1000.0 / SAMPLE_RATE,
-                                    routedCapture && routedCapture->IsCapturing() ? 1 : 0);
-                                src.lastCaptureGroupDivergenceWarnTick = nowGroupTick;
-                            }
-                        }
-                        if (compensationBufferedSamples >= kMinCompensationBufferSamples) {
-                            const int64_t expectedLead = expectedLeadSamplesForCorrection;
-                            const int64_t trueDrift = compensationBufferedSamples - expectedLead;
-                            const auto appAudioDrainDecision = ce::audio::ComputeCfrAppAudioBacklogDrainDecision(
-                                isCfrRecording, src.sourceType == AudioConfig::AppAudio, forceDrain,
-                                trackStartupSettled, startupTimelineProtected, cfrTimelineRecoveryActive,
-                                compensationBufferedSamples, appDrainTargetSamples, kMinCompensationBufferSamples,
-                                static_cast<int64_t>(SAMPLE_RATE) * 10, kAppAudioDrainMaxPitchPercent,
-                                kAppAudioDrainSlackSamples, kAppAudioDrainDeadbandSamples);
-                            const double activeMaxCompensationPercent =
-                                appAudioDrainDecision.active
-                                    ? kAppAudioDrainMaxPitchPercent
-                                    : (isCfrRecording ? kTier1MaxPitchPercent : kDefaultMaxCompensationPercent);
-                            src.syncResampler->SetMaxCompensationPercent(activeMaxCompensationPercent);
-
-                            if (src.sourceType == AudioConfig::AppAudio) {
-                                const uint32_t newReason = static_cast<uint32_t>(appAudioDrainDecision.reason);
-                                const bool stateChanged =
-                                    !src.appAudioBacklogDrainInitialized ||
-                                    src.appAudioBacklogDrainActive != appAudioDrainDecision.active ||
-                                    src.appAudioBacklogDrainReason != newReason;
-                                src.appAudioBacklogTargetSamples = appAudioDrainDecision.targetLeadSamples;
-                                src.appAudioBacklogExcessSamples = appAudioDrainDecision.excessSamples;
-                                src.appAudioBacklogCompensationDelta = appAudioDrainDecision.compensationDelta;
-                                src.appAudioDrainDiagnostics->Observe(
-                                    appAudioDrainDecision,
-                                    {srcIdx, src.track, SAMPLE_RATE, forceDrain, trackStartupSettled,
-                                     startupTimelineProtected},
-                                    GetTickCount64());
-                                if (stateChanged) {
-                                    if (src.appAudioBacklogDrainInitialized) {
-                                        src.appLatencyDrainTransitions++;
-                                    }
-                                }
-                                src.appAudioBacklogDrainInitialized = true;
-                                src.appAudioBacklogDrainActive = appAudioDrainDecision.active;
-                                src.appAudioBacklogDrainReason = newReason;
-                            }
-
-                            // Drift sanity check: detect extreme drift that indicates measurement error
-                            if (std::abs(trueDrift) > SAMPLE_RATE * 2) {  // >2 seconds
-                                const uint64_t nowWarnTick = GetTickCount64();
-                                if (nowWarnTick - src.lastExtremeDriftWarnTick >= 1000) {
-                                    if (forceDrain) {
-                                        DLL_Log(
-                                            "[PullAudio] Stop force-drain backlog: drift=%lld samples src=%d "
-                                            "forceDrain=1 (post-target backlog is excluded from output)",
-                                            trueDrift, (int)srcIdx);
-                                    } else {
-                                        DLL_Log(
-                                            "[PullAudio] WARNING: Extreme drift detected (%lld samples src=%d) "
-                                            "forceDrain=0 - may indicate sync issue",
-                                            trueDrift, (int)srcIdx);
-                                    }
-                                    src.lastExtremeDriftWarnTick = nowWarnTick;
-                                }
-                            }
-
-                            const int64_t nowVideoMs = (encodedSamplesPerSource[srcIdx] * 1000) / SAMPLE_RATE;
-
-                            // Debug logging for drift calculation (periodic)
-                            if (driftLogCounter++ % 2000 == 0) {
-                                DLL_Log(
-                                    "[PullAudio] Drift debug src=%d: syncOutput=%lld encoded=%lld nowVideo=%lld "
-                                    "wallVideo=%lld trueDrift=%lld rbLevel=%lld",
-                                    (int)srcIdx, src.syncSamplesOutput, encodedSamplesPerSource[srcIdx], nowVideoMs,
-                                    wallVideoMs, trueDrift, rbLevel);
-                            }
-
-                            if (src.lastRateUpdateMs <= 0) {
-                                src.lastRateUpdateMs = nowVideoMs;
-                            } else {
-                                const int64_t updateElapsed = nowVideoMs - src.lastRateUpdateMs;
-
-                                if (updateElapsed >= 500) {
-                                    // --- Tier 1: bounded source-clock correction ---
-                                    // Keep a tiny correction lane for real device clock drift. It must not spend
-                                    // buffered lead that only exists because the CFR video timeline is behind wall
-                                    // clock or because WGC/source coverage is missing.
-                                    int32_t tier1Delta = 0;
-
-                                    if (isCfrRecording) {
-                                        if (appAudioDrainDecision.active) {
-                                            tier1Delta = appAudioDrainDecision.compensationDelta;
-                                            const int32_t maxCompensationDelta =
-                                                src.syncResampler->GetMaxCompensationDelta();
-                                            src.targetRateSaturated =
-                                                tier1Delta != 0 && std::abs(tier1Delta) >= maxCompensationDelta &&
-                                                appAudioDrainDecision.excessSamples > maxCompensationDelta;
-                                        } else {
-                                            const bool allowCfrSourceClockCorrection =
-                                                ce::audio::ShouldAllowCfrSourceClockDriftCompensation(
-                                                    isCfrRecording, forceDrain, trackStartupSettled,
-                                                    startupTimelineProtected, wgcEncoderBottlenecked,
-                                                    timelineShortfallMs, wgcCoverageLossActive);
-                                            if (allowCfrSourceClockCorrection) {
-                                                tier1Delta = ce::audio::ComputeTier1CompensationDeltaWithDeadband(
-                                                    trueDrift, static_cast<int64_t>(SAMPLE_RATE) * 10,
-                                                    kTier1MaxPitchPercent, SAMPLE_RATE / 12);
-                                                const int32_t maxCompensationDelta =
-                                                    src.syncResampler->GetMaxCompensationDelta();
-                                                src.targetRateSaturated =
-                                                    tier1Delta != 0 && std::abs(tier1Delta) >= maxCompensationDelta &&
-                                                    std::abs(trueDrift) > maxCompensationDelta;
-                                                if (isWgcCfrRecording && tier1Delta > 0) {
-                                                    const int64_t positiveCompensationHysteresisSamples =
-                                                        ce::audio::ComputeWgcPositiveCompensationHysteresisSamples(
-                                                            targetLatencySamples, kWgcCfrLeadWarningSamples);
-                                                    const bool allowSteadyStatePositiveCompensation =
-                                                        ce::audio::ShouldAllowWgcSteadyStateDriftCompensation(
-                                                            trackStartupSettled, videoPipelineLagMs, rbLevel,
-                                                            targetLatencySamples, kWgcCfrLeadWarningSamples);
-                                                    if (ce::audio::ShouldClearWgcPositiveDriftCompensation(
-                                                            allowSteadyStatePositiveCompensation, rbLevel, expectedLead,
-                                                            positiveCompensationHysteresisSamples)) {
-                                                        tier1Delta = 0;
-                                                    } else {
-                                                        tier1Delta = static_cast<int32_t>(
-                                                            ce::audio::ClampWgcPositiveDriftCorrection(
-                                                                tier1Delta, positiveCompensationHysteresisSamples));
-                                                    }
-                                                }
-                                            } else {
-                                                src.targetRateSaturated = false;
-                                            }
-                                        }
-                                    } else {
-                                        const int32_t maxDelta = src.syncResampler->GetMaxCompensationDelta();
-                                        tier1Delta =
-                                            static_cast<int32_t>(std::clamp(trueDrift, static_cast<int64_t>(-maxDelta),
-                                                                            static_cast<int64_t>(maxDelta)));
-                                        src.targetRateSaturated = false;
-                                    }
-                                    src.targetRateDelta = tier1Delta;
-
-                                    constexpr int32_t kMaxRateChange = 1500;
-                                    int32_t newDelta = static_cast<int32_t>(
-                                        std::clamp(static_cast<int64_t>(tier1Delta),
-                                                   static_cast<int64_t>(src.currentRateDelta) - kMaxRateChange,
-                                                   static_cast<int64_t>(src.currentRateDelta) + kMaxRateChange));
-
-                                    src.currentRateDelta = newDelta;
-                                    if (src.sourceType == AudioConfig::AppAudio) {
-                                        src.appLatencyMaxAbsCompDelta =
-                                            std::max<uint32_t>(src.appLatencyMaxAbsCompDelta,
-                                                               static_cast<uint32_t>(std::abs(src.currentRateDelta)));
-                                        src.appAudioBacklogCompensationDelta = newDelta;
-                                    }
-
-                                    if (newDelta != 0 || src.rateCompActive) {
-                                        int ret = swr_set_compensation(src.syncResampler->GetSwrContext(), -newDelta,
-                                                                       SAMPLE_RATE * 10);
-                                        if (ret >= 0) {
-                                            src.rateCompActive = (newDelta != 0);
-                                        }
-                                    }
-
-                                    // --- Tier 2: Ring buffer trim with crossfade ---
-                                    // Activates when drift exceeds what Tier 1 can handle alone.
-                                    // Normally suppressed in WGC CFR mode (prefer video repeats over
-                                    // audio cuts), and enabled for non-CFR modes when the wall-clock
-                                    // audio anchor is active (encoder severely stalled).
-                                    const bool wallClockAnchorActive = ce::audio::ShouldAllowWallClockAudioAnchor(
-                                        isCfrRecording, forceDrain, wallVideoLagMs);
-                                    if (isWgcCfrRecording && !wgcEncoderOnlyOverload && !startupTimelineProtected &&
-                                        (!kWgcPreferVideoRepeatsOverAudioCuts || wallClockAnchorActive) &&
-                                        ce::audio::ShouldActivateTier2Trim(trueDrift, SAMPLE_RATE,
-                                                                           kTier2DriftThresholdMs) &&
-                                        src.ringBuffer) {
-                                        const int64_t tier2TrimBudget = ce::audio::ComputeTier2TrimBudget(
-                                            trueDrift, SAMPLE_RATE, kRuntimeMaxDropPerCall);
-                                        const int64_t tier2MaxTrim = std::min(tier2TrimBudget, std::abs(trueDrift));
-                                        if (tier2MaxTrim > 0 && static_cast<int64_t>(rbAvailable) >
-                                                                    targetLatencySamples + kRuntimeDropFadeSamples) {
-                                            CaptureDropFadeAnchor(src, CHANNELS);
-                                            src.dropFadeSamplesRemaining = (int)kRuntimeDropFadeSamples;
-
-                                            size_t trimmedFloats =
-                                                src.ringBuffer->Skip((size_t)tier2MaxTrim * CHANNELS);
-                                            size_t trimmedSamples = trimmedFloats / CHANNELS;
-                                            ce::audio::ConsumeSyntheticBufferedSamples(src.startupSyntheticRingSamples,
-                                                                                       trimmedSamples);
-                                            ce::audio::ConsumeSyntheticBufferedSamples(src.startupGapProtectionSamples,
-                                                                                       trimmedSamples);
-                                            src.latencyTrimSamples += trimmedSamples;
-                                            src.tier2TrimSamples += trimmedSamples;
-                                            src.pendingLatencyTrimSamples += trimmedSamples;
-                                            src.pendingLatencyTrimEvents++;
-                                            src.pendingTier2TrimSamples += trimmedSamples;
-                                            src.pendingTier2TrimEvents++;
-                                            rbAvailable = src.ringBuffer->GetAvailable() / CHANNELS;
-                                        }
-                                    }
-
-                                    if (driftLogCounter++ % 500 == 0) {
-                                        const double compensationPercent = (double)src.currentRateDelta * 100.0 /
-                                                                           (static_cast<double>(SAMPLE_RATE) * 10.0);
-                                        const bool tier2WouldActivate = ce::audio::ShouldActivateTier2Trim(
-                                            trueDrift, SAMPLE_RATE, kTier2DriftThresholdMs);
-                                        // Whether the tier2 trim path is actually permitted to run this pull. In WGC
-                                        // CFR it is intentionally suppressed (prefer video repeats over audio cuts),
-                                        // so the common "tier2=1 tier2Applied=0" pair means the drift threshold is
-                                        // exceeded but the standing buffer is deliberately PRESERVED, not trimmed -
-                                        // benign extra latency that stays out of the encoded timeline (content is
-                                        // placed by packet QPC), NOT an audio cut. Logged distinctly so the standing
-                                        // startup backlog is not misread as an active trim/convergence failure.
-                                        const bool tier2TrimEnabled =
-                                            isWgcCfrRecording && !wgcEncoderOnlyOverload && !startupTimelineProtected &&
-                                            (!kWgcPreferVideoRepeatsOverAudioCuts || wallClockAnchorActive);
-                                        DLL_Log(
-                                            "[PullAudio] Src %zu drift: "
-                                            "trueDrift=%lld "
-                                            "(rb=%lld expected=%lld "
-                                            "pipelineLag=%lldms) "
-                                            "tier1=%d (%.4f%%) "
-                                            "tier2=%d tier2Applied=%d encBottleneck=%d",
-                                            srcIdx, trueDrift, rbLevel, expectedLead, effectiveSourceClockDriftLagMs,
-                                            newDelta, compensationPercent, tier2WouldActivate ? 1 : 0,
-                                            (tier2WouldActivate && tier2TrimEnabled) ? 1 : 0,
-                                            wgcEncoderBottlenecked ? 1 : 0);
-                                    }
-
-                                    src.lastRateUpdateMs = nowVideoMs;
-                                }
-                            }
-                        }
-                    }
-
-                    // Overflow protection. Non-CFR modes keep the historical short cap. CFR logs pressure instead
-                    // of proactively trimming; if the ring actually overflows, validation must fail the recording.
-                    if (!forceDrain && src.ringBuffer && !startupTimelineProtected) {
-                        constexpr int64_t kMaxOverflowSamples = SAMPLE_RATE / 2;            // 500ms max overflow
-                        constexpr int64_t kWgcCfrEmergencyRingMarginSamples = SAMPLE_RATE;  // 1s before full
-                        rbAvailable = src.ringBuffer->GetAvailable() / CHANNELS;
-                        const int64_t rbCapacitySamples =
-                            static_cast<int64_t>(src.ringBuffer->GetCapacity() / CHANNELS);
-
-                        const int64_t overflowCapSamples = ce::audio::ComputeRuntimeOverflowCapSamples(
-                            isCfrRecording, targetLatencySamples, rbCapacitySamples, kMaxOverflowSamples,
-                            kWgcCfrEmergencyRingMarginSamples);
-                        const int64_t overflowExcess =
-                            static_cast<int64_t>(rbAvailable) - targetLatencySamples - overflowCapSamples;
-                        if (overflowExcess > kRuntimeDropFadeSamples && !isCfrRecording) {
-                            CaptureDropFadeAnchor(src, CHANNELS);
-                            src.dropFadeSamplesRemaining = (int)kRuntimeDropFadeSamples;
-
-                            size_t trimmedFloats = src.ringBuffer->Skip((size_t)overflowExcess * CHANNELS);
-                            size_t trimmedSamples = trimmedFloats / CHANNELS;
-                            ce::audio::ConsumeSyntheticBufferedSamples(src.startupSyntheticRingSamples, trimmedSamples);
-                            ce::audio::ConsumeSyntheticBufferedSamples(src.startupGapProtectionSamples, trimmedSamples);
-                            src.latencyTrimSamples += trimmedSamples;
-                            src.pendingLatencyTrimSamples += trimmedSamples;
-                            src.pendingLatencyTrimEvents++;
-                            rbAvailable = src.ringBuffer->GetAvailable() / CHANNELS;
-                            if (dropLogCounter++ % 500 == 0) {
-                                DLL_Log(
-                                    "[PullAudio] Ring buffer overflow protection%s: src %d trimmed %lld samples "
-                                    "(rb was %lld samples, target %lld, overflow cap %lld)",
-                                    isCfrRecording ? " (CFR emergency capacity guard)" : "", (int)srcIdx,
-                                    (long long)trimmedSamples, (long long)(rbAvailable + trimmedSamples),
-                                    (long long)targetLatencySamples, (long long)overflowCapSamples);
-                            }
-                        } else if (overflowExcess > kRuntimeDropFadeSamples && dropLogCounter++ % 500 == 0) {
-                            DLL_Log(
-                                "[PullAudio] WARNING: CFR audio ring near capacity - src %d excess=%lld "
-                                "rb=%lld target=%lld cap=%lld capacity=%lld. Preserving audio; any overflow/drop is "
-                                "a validation failure.",
-                                (int)srcIdx, (long long)overflowExcess, (long long)rbAvailable,
-                                (long long)targetLatencySamples, (long long)overflowCapSamples,
-                                (long long)rbCapacitySamples);
-                        }
-                    }
-                }
-
-                if (src.syncResampler && src.syncResampler->IsReady()) {
-                    const size_t MAX_CHUNK_FLOATS = (size_t)(SAMPLE_RATE * CHANNELS / 10);
-                    while (src.postResampleBuffer.size() < totalFloats) {
-                        if (src.retainedTrimOwedSilenceSamples > 0) {
-                            const size_t owed = ce::audio::TakeOwedTimelineSilence(
-                                src.retainedTrimOwedSilenceSamples,
-                                (totalFloats - src.postResampleBuffer.size()) / CHANNELS);
-                            if (owed == 0) {
-                                break;
-                            }
-                            ce::audio::AppendTimelineSilence(src.postResampleBuffer, owed, CHANNELS,
-                                                             static_cast<size_t>(kRuntimeDropFadeSamples));
-                            src.syncSamplesOutput += static_cast<int64_t>(owed);
-                            src.retainedTrimSilenceSamples += owed;
-                            if (src.retainedTrimOwedSilenceSamples == 0) {
-                                // Real audio resumes at its own position: fade it in.
-                                src.outputBoundaryFade.Arm(std::max(1, SAMPLE_RATE / 750));
-                                const uint64_t resumeTick = GetTickCount64();
-                                if (resumeTick - src.lastRetainedTrimWarnTick >= 1000) {
-                                    src.lastRetainedTrimWarnTick = resumeTick;
-                                    DLL_Log("[PullAudio] CFR ring overflow span kept on the timeline: src=%d "
-                                            "silenceTotal=%llu samples; surviving audio resumes at its own "
-                                            "position (A/V sync preserved)",
-                                            (int)srcIdx, (unsigned long long)src.retainedTrimSilenceSamples);
-                                }
-                            }
-                            continue;
-                        }
-                        size_t rbFloats = src.ringBuffer->GetAvailable();
-                        if (rbFloats == 0) {
-                            if (!expectedTimelineSilence) {
-                                src.ringBufferUnderrunCount++;
-                            }
-                            break;
-                        }
-                        size_t rbSamples = rbFloats / CHANNELS;
-                        if (rbSamples > src.ringBufferPeakSamples) {
-                            src.ringBufferPeakSamples = rbSamples;
-                        }
-
-                        size_t needFloats = totalFloats - src.postResampleBuffer.size();
-                        size_t chunkFloats = std::min(rbFloats, needFloats);
-                        chunkFloats = std::min(chunkFloats, MAX_CHUNK_FLOATS);
-                        chunkFloats -= (chunkFloats % CHANNELS);
-                        if (chunkFloats == 0) {
-                            break;
-                        }
-
-                        std::vector<float> rbData(chunkFloats);
-                        size_t actualRead = src.ringBuffer->Read(rbData.data(), chunkFloats);
-                        if (actualRead == 0) {
-                            break;
-                        }
-
-                        size_t actualReadSamples = actualRead / CHANNELS;
-                        uint64_t syntheticReadSamples = ce::audio::ConsumeSyntheticBufferedSamples(
-                            src.startupSyntheticRingSamples, actualReadSamples);
-                        src.startupSyntheticResamplerSamples += syntheticReadSamples;
-
-                        uint8_t** resampledData = nullptr;
-                        int outSamples = 0;
-                        if (src.syncResampler->Process((uint8_t*)rbData.data(), (int)(actualRead * sizeof(float)),
-                                                       &resampledData, &outSamples)) {
-                            uint64_t syntheticPostSamples = ce::audio::ConsumeSyntheticBufferedSamples(
-                                src.startupSyntheticResamplerSamples, (uint64_t)std::max(outSamples, 0));
-                            src.startupSyntheticPostSamples += syntheticPostSamples;
-                            if (outSamples > 0 && resampledData && resampledData[0]) {
-                                float* outFloats = (float*)resampledData[0];
-                                ApplyResampledChunkFades(src, outFloats, outSamples, CHANNELS);
-                                int numFloats = outSamples * CHANNELS;
-                                src.postResampleBuffer.insert(src.postResampleBuffer.end(), outFloats,
-                                                              outFloats + numFloats);
-                                src.syncSamplesOutput += outSamples;
-
-                                // Log sample trim stats periodically
-                                if (dropLogCounter++ % 500 == 0 &&
-                                    (src.overflowDropSamples > 0 || src.latencyTrimSamples > 0 ||
-                                     src.postResampleTrimSamples > 0)) {
-                                    const uint64_t categorizedLatencyTrim =
-                                        std::min(src.latencyTrimSamples,
-                                                 src.bootstrapTrimSamples + src.retainedNewestTrimSamples +
-                                                     src.coverageLossTrimSamples + src.tier2TrimSamples);
-                                    const uint64_t uncategorizedLatencyTrim =
-                                        src.latencyTrimSamples - categorizedLatencyTrim;
-                                    DLL_Log(
-                                        "[PullAudio] Sample trim stats src=%d: overflowDropped=%llu "
-                                        "latencyTrimTotal=%llu bootstrapTrim=%llu retainedTrim=%llu "
-                                        "coverageTrim=%llu tier2Trim=%llu uncategorizedLiveTrim=%llu "
-                                        "postResampleTrim=%llu",
-                                        (int)srcIdx, (unsigned long long)src.overflowDropSamples,
-                                        (unsigned long long)src.latencyTrimSamples,
-                                        (unsigned long long)src.bootstrapTrimSamples,
-                                        (unsigned long long)src.retainedNewestTrimSamples,
-                                        (unsigned long long)src.coverageLossTrimSamples,
-                                        (unsigned long long)src.tier2TrimSamples,
-                                        (unsigned long long)uncategorizedLatencyTrim,
-                                        (unsigned long long)src.postResampleTrimSamples);
-                                }
-                            }
-                        }
-                        AudioResampler::FreeOutputBuffer(resampledData);
-                    }
-                }
-
-                MIN_POST_RESAMPLE_FLOATS = (size_t)(SAMPLE_RATE * CHANNELS / 20);
-                startupProtectedFloats =
-                    static_cast<size_t>(std::max<int64_t>(0, remainingStartupProtectionSamples)) * CHANNELS;
-                MAX_POST_RESAMPLE_FLOATS =
-                    std::max(totalFloats * 4, MIN_POST_RESAMPLE_FLOATS + startupProtectedFloats);
-                if (src.postResampleBuffer.size() > MAX_POST_RESAMPLE_FLOATS && !isCfrRecording) {
-                    size_t excess = src.postResampleBuffer.size() - MAX_POST_RESAMPLE_FLOATS;
-                    ce::audio::ConsumeSyntheticBufferedSamples(src.startupSyntheticPostSamples, excess / CHANNELS);
-                    ce::audio::ConsumeSyntheticBufferedSamples(src.startupGapProtectionSamples, excess / CHANNELS);
-                    src.postResampleTrimSamples += excess / CHANNELS;
-
-                    if (dropLogCounter++ % 100 == 0) {
-                        DLL_Log(
-                            "[PullAudio] WARNING: Post-resample buffer trim - src %d dropping %zu samples (buffer=%zu "
-                            "cap=%zu)",
-                            (int)srcIdx, excess / CHANNELS, src.postResampleBuffer.size() / CHANNELS,
-                            MAX_POST_RESAMPLE_FLOATS / CHANNELS);
-                    }
-                    src.postResampleBuffer.erase(src.postResampleBuffer.begin(),
-                                                 src.postResampleBuffer.begin() + (std::ptrdiff_t)excess);
-                    // The cut sits at the FRONT of the retained backlog, right after the last
-                    // emitted frame. Crossfade that seam in place; arming the drop fade here
-                    // shaped samples appended at the back instead, leaving the cut untouched.
-                    ce::audio::ApplyAnchoredCrossfadeIn(src.postResampleBuffer, src.lastEmittedFrame,
-                                                        static_cast<size_t>(CHANNELS),
-                                                        static_cast<size_t>(kRuntimeDropFadeSamples));
-                } else if (src.postResampleBuffer.size() > MAX_POST_RESAMPLE_FLOATS && dropLogCounter++ % 500 == 0) {
-                    DLL_Log(
-                        "[PullAudio] WARNING: CFR post-resample backlog exceeded guard - src %d backlog=%zu cap=%zu. "
-                        "Preserving audio; underrun/overflow validation will report any real failure.",
-                        (int)srcIdx, src.postResampleBuffer.size() / CHANNELS, MAX_POST_RESAMPLE_FLOATS / CHANNELS);
-                }
-
-                if (!CopySourcePostResampleSamples(s, track, srcIdx))
-                    continue;
-                if (!ReportAppAudioConsume(s, track, srcIdx))
-                    continue;
-                if (!MixSourceIntoTrack(s, track, srcIdx))
-                    continue;
-            }
+        AccountRingLosses(s, srcIdx);
+        ReportRingPressure(s, srcIdx);
+        FillPostResampleBuffer(s, srcIdx);
+        if (!CopySourcePostResampleSamples(s, track, srcIdx))
+            continue;
+        if (!ReportAppAudioConsume(s, track, srcIdx))
+            continue;
+        if (!MixSourceIntoTrack(s, track, srcIdx))
+            continue;
+    }
     return true;
+}
+
+// A ring that overflowed lost samples at its read end. They stay on the timeline as silence, so what survived keeps its
+// place (TakeOwedTimelineSilence).
+void MediaEngine::AccountRingLosses(AudioPullState& s, size_t srcIdx) {
+    auto& src = audioSources[srcIdx];
+    if (const size_t dropped = src.ringBuffer->GetAndClearDroppedSamples() / static_cast<size_t>(s.CHANNELS)) {
+        src.overflowDropSamples += dropped;
+        src.syncSamplesOutput += static_cast<int64_t>(dropped);
+        DLL_Log("[PullAudio] WARNING: Ring buffer overflow - %zu samples dropped for src=%zu", dropped, srcIdx);
+    }
+    const size_t retained = src.ringBuffer->GetAndClearRetainedSamples() / static_cast<size_t>(s.CHANNELS);
+    if (retained == 0)
+        return;
+    ce::audio::ConsumeSyntheticBufferedSamples(src.startupSyntheticRingSamples, retained);
+    ce::audio::ConsumeSyntheticBufferedSamples(src.startupGapProtectionSamples, retained);
+    src.retainedNewestTrimSamples += retained;
+    src.pendingRetainedTrimSamples += retained;
+    src.pendingRetainedTrimEvents++;
+    if (src.bootstrapComplete)
+        src.retainedTrimOwedSilenceSamples += retained;
+    const uint64_t nowTick = AudioNowMs();
+    if (nowTick - src.lastRetainedTrimWarnTick >= 1000) {
+        DLL_Log(
+            "[PullAudio] WARNING: CFR audio headroom exhausted - trimmed %zu oldest samples for src=%zu to retain newest "
+            "audio (buffered=%zu cap=%zu pipelineLag=%lldms owedSilence=%llu). The dropped span becomes silence at its "
+            "own timeline position; encoder/capture throughput is behind real time.",
+            retained, srcIdx, src.ringBuffer->GetAvailable() / s.CHANNELS, src.ringBuffer->GetCapacity() / s.CHANNELS,
+            static_cast<long long>(s.videoPipelineLagMs),
+            static_cast<unsigned long long>(src.retainedTrimOwedSilenceSamples));
+        src.lastRetainedTrimWarnTick = nowTick;
+    }
+}
+
+// What waits in the ring beyond the scheduled lookahead: telemetry for the WGC scheduler, and a warning before the ring
+// is full.
+void MediaEngine::ReportRingPressure(AudioPullState& s, size_t srcIdx) {
+    constexpr int SAMPLE_RATE = AudioPullState::SAMPLE_RATE;
+    auto& src = audioSources[srcIdx];
+    if (!src.bootstrapComplete)
+        return;
+    const int64_t buffered = static_cast<int64_t>(src.ringBuffer->GetAvailable() / s.CHANNELS);
+    const int64_t expectedLead =
+        std::max<int64_t>(s.targetBufferedSamples,
+                          s.baseTargetLatencySamples + (s.effectiveSourceClockDriftLagMs * SAMPLE_RATE / 1000));
+    if (s.isWgcCfrRecording) {
+        s.maxWgcAudioLeadExcessSamples = std::max<uint32_t>(
+            s.maxWgcAudioLeadExcessSamples,
+            static_cast<uint32_t>(std::clamp<int64_t>(buffered - expectedLead, 0, INT32_MAX)));
+    }
+    const int64_t capacity = static_cast<int64_t>(src.ringBuffer->GetCapacity() / s.CHANNELS);
+    if (!s.forceDrain && buffered > capacity - SAMPLE_RATE && dropLogCounter++ % 500 == 0) {
+        DLL_Log(
+            "[PullAudio] WARNING: CFR audio ring near capacity - src %zu buffered=%lld expected=%lld capacity=%lld. "
+            "Preserving audio; any overflow/drop is a validation failure.",
+            srcIdx, static_cast<long long>(buffered), static_cast<long long>(expectedLead),
+            static_cast<long long>(capacity));
+    }
+}
+
+void MediaEngine::FillPostResampleBuffer(AudioPullState& s, size_t srcIdx) {
+    constexpr int SAMPLE_RATE = AudioPullState::SAMPLE_RATE;
+    const size_t channels = static_cast<size_t>(s.CHANNELS);
+    const size_t maxChunkFloats = static_cast<size_t>(SAMPLE_RATE) * channels / 10;
+    auto& src = audioSources[srcIdx];
+    if (!src.syncResampler || !src.syncResampler->IsReady())
+        return;
+    while (src.postResampleBuffer.size() < s.totalFloats) {
+        if (src.retainedTrimOwedSilenceSamples > 0) {
+            const size_t owed = ce::audio::TakeOwedTimelineSilence(
+                src.retainedTrimOwedSilenceSamples, (s.totalFloats - src.postResampleBuffer.size()) / channels);
+            if (owed == 0)
+                return;
+            ce::audio::AppendTimelineSilence(src.postResampleBuffer, owed, s.CHANNELS,
+                                             static_cast<size_t>(AudioPullState::kSilenceFadeSamples));
+            src.syncSamplesOutput += static_cast<int64_t>(owed);
+            src.retainedTrimSilenceSamples += owed;
+            if (src.retainedTrimOwedSilenceSamples == 0) {
+                // Real audio resumes at its own position: fade it in.
+                src.outputBoundaryFade.Arm(std::max(1, SAMPLE_RATE / 750));
+                const uint64_t resumeTick = AudioNowMs();
+                if (resumeTick - src.lastRetainedTrimWarnTick >= 1000) {
+                    src.lastRetainedTrimWarnTick = resumeTick;
+                    DLL_Log(
+                        "[PullAudio] Ring overflow span kept on the timeline: src=%zu silenceTotal=%llu samples; "
+                        "surviving audio resumes at its own position (A/V sync preserved)",
+                        srcIdx, static_cast<unsigned long long>(src.retainedTrimSilenceSamples));
+                }
+            }
+            continue;
+        }
+        const size_t buffered = src.ringBuffer->GetAvailable();
+        if (buffered == 0) {
+            if (!s.expectedTimelineSilence)
+                src.ringBufferUnderrunCount++;
+            return;
+        }
+        if (!PumpSourceRingThroughSyncResampler(
+                src, srcIdx, s.CHANNELS, std::min(s.totalFloats - src.postResampleBuffer.size(), maxChunkFloats)))
+            return;
+    }
 }

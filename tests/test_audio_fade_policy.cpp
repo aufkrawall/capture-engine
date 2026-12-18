@@ -93,35 +93,6 @@ TEST(AudioFadePolicyTest, TrackFadeMatchesSingleChunkRampAndIgnoresIdleState) {
     EXPECT_EQ(remaining, 0);
 }
 
-// Regression (VFR backlog cut): the seam after a post-resample trim sits at the
-// FRONT of the retained backlog. It must start at the last emitted frame and
-// reach the retained signal after the fade, instead of fading appended samples.
-TEST(AudioFadePolicyTest, AnchoredCrossfadeStartsAtLastEmittedFrame) {
-    std::deque<float> backlog;
-    for (int s = 0; s < 20; ++s) {
-        backlog.push_back(-0.8f);
-        backlog.push_back(0.4f);
-    }
-    const std::vector<float> anchor = {0.6f, -0.2f};
-    ce::audio::ApplyAnchoredCrossfadeIn(backlog, anchor, 2, 10);
-    EXPECT_NEAR(backlog[0], 0.6f + (-0.8f - 0.6f) * 0.1f, 1e-6f);
-    EXPECT_NEAR(backlog[1], -0.2f + (0.4f + 0.2f) * 0.1f, 1e-6f);
-    float previous = backlog[0];
-    for (size_t s = 1; s < 10; ++s) {
-        EXPECT_LT(backlog[s * 2], previous) << s;
-        previous = backlog[s * 2];
-    }
-    EXPECT_FLOAT_EQ(backlog[9 * 2], -0.8f);
-    for (size_t s = 10; s < 20; ++s) {
-        EXPECT_EQ(backlog[s * 2], -0.8f);
-        EXPECT_EQ(backlog[s * 2 + 1], 0.4f);
-    }
-    std::deque<float> fromSilence(4, 1.0f);
-    ce::audio::ApplyAnchoredCrossfadeIn(fromSilence, {}, 2, 4);
-    EXPECT_FLOAT_EQ(fromSilence[0], 0.25f);
-    EXPECT_FLOAT_EQ(fromSilence[2], 0.5f);
-}
-
 TEST(AudioFadePolicyTest, SteadyPlacementStatsReportNetDeviceDriftInPpm) {
     ce::audio::SteadyPlacementCorrectionStats stats;
     ce::audio::ObserveSteadyPlacementCorrection(stats, 49, 0, false);  // startup window: ignored

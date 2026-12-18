@@ -86,7 +86,7 @@ TEST_F(FrameSubmissionAdapterTest, InjectBindsGenerationAndPreservesSourceContra
     frame.transportGeneration = 16; frame.width = 17; frame.height = 18; frame.format = 19;
     frame.luidLow = -20; frame.luidHigh = 21; frame.isHDR = true;
     nextResult = UnacceptedSubmission(true);
-    const auto result = submission::Inject(frame, &frame.cursorState);
+    const auto result = submission::Inject(frame, &frame.cursorState, 22);
     EXPECT_TRUE(result.Deferred());
     EXPECT_EQ(result.source, SourceDisposition::RetainForRetry);
     EXPECT_EQ(calls, (std::vector<std::string>{"generation", "inject"}));
@@ -96,11 +96,13 @@ TEST_F(FrameSubmissionAdapterTest, InjectBindsGenerationAndPreservesSourceContra
     EXPECT_EQ(lastInject.sourcePid, 15u); EXPECT_EQ(lastInject.width, 17u); EXPECT_EQ(lastInject.height, 18u);
     EXPECT_EQ(lastInject.format, 19u); EXPECT_EQ(lastInject.luidLow, -20); EXPECT_EQ(lastInject.luidHigh, 21);
     EXPECT_TRUE(lastInject.isHDR); EXPECT_EQ(lastInject.cursorState, &frame.cursorState);
+    EXPECT_EQ(lastInject.startSelectionQpc, 22);
     EXPECT_TRUE(frame.injectRingLease); EXPECT_EQ(ring->readIndex.load(), 0u);
     calls.clear(); frame.isShmem = true; frame.shmemSlot = 1;
     nextResult = UnacceptedSubmission(false);
     EXPECT_FALSE(submission::Inject(frame, nullptr).Accepted());
     EXPECT_EQ(calls, (std::vector<std::string>{"inject"}));
+    EXPECT_EQ(lastInject.startSelectionQpc, 0) << "only frame zero names its selection instant";
     EXPECT_TRUE(lastInject.isShmem); EXPECT_EQ(lastInject.shmemSlot, 1);
     EXPECT_TRUE(frame.injectRingLease);
 }

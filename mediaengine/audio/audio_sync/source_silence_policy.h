@@ -4,7 +4,6 @@
 #include <cctype>
 #include <cstddef>
 #include <cstdint>
-#include <optional>
 #include <string>
 #include <vector>
 
@@ -30,26 +29,6 @@ inline bool ShouldTreatInactiveStartedAppCaptureAsSilence(bool isCfrRecording, b
 inline bool ShouldTreatClosedEpochSourceAsSilence(bool isCfrRecording, bool sourceEpochClosed,
                                                   bool sourceHasStarted) {
     return isCfrRecording && sourceEpochClosed && sourceHasStarted;
-}
-
-inline bool ShouldSourceParticipateInSharedStartupRebase(bool sawSyncPendingPackets, bool hasEncoder,
-                                                         bool hasCapture, bool isMicrophone,
-                                                         bool sourceEpochClosed) {
-    return sawSyncPendingPackets && hasEncoder && hasCapture && !isMicrophone && !sourceEpochClosed;
-}
-
-constexpr int64_t kSharedStartupRebaseMaxWaitMs = 250;
-
-inline bool ShouldBypassAbsentSharedStartupRebaseParticipants(bool finalStopDrain, size_t readyParticipants,
-                                                              size_t totalParticipants, int64_t elapsedSinceStartMs,
-                                                              int64_t maxWaitMs = kSharedStartupRebaseMaxWaitMs) {
-    if (readyParticipants >= totalParticipants) {
-        return false;
-    }
-    if (finalStopDrain) {
-        return true;
-    }
-    return readyParticipants > 0 && maxWaitMs > 0 && elapsedSinceStartMs >= maxWaitMs;
 }
 
 inline bool ShouldBootstrapPacketlessSourceAsSilence(bool isCfrRecording, bool sourceTimelineValid,
@@ -208,55 +187,6 @@ inline void AppendTimelineSilence(Buffer& buffer, size_t samples, int channels, 
     }
 }
 
-// A started source that pads expected timeline silence (its process stopped producing, or
-// its loopback muted) has no buffer to measure source-clock drift against, so the drift
-// update is skipped and whatever correction was armed before the silence stays in the
-// resampler. It measures nothing any more: left in place it resamples the first audio after
-// the source resumes and is reported as a saturated rate at stop (Heroes of the Storm held
-// -500 ppm for the last 7 minutes of session 20260926_012955 r0002 after the game closed).
-// Unexpected underruns already clear it on the underrun path.
-inline bool ShouldClearRateCompensationForExpectedSilence(bool startupPadding, bool expectedTimelineSilence,
-                                                          size_t padSamples, bool rateCompActive) {
-    return !startupPadding && expectedTimelineSilence && padSamples > 0 && rateCompActive;
-}
-
-inline int64_t ComputeStartupFirstPacketRebaseOffset(int64_t packetStartSamples, bool sawSyncPendingPackets,
-                                                     int64_t cappedStartupGapSamples, int64_t rebaseThresholdSamples) {
-    if (!sawSyncPendingPackets) {
-        return 0;
-    }
-
-    const int64_t clampedPacketStartSamples = std::max<int64_t>(0, packetStartSamples);
-    const int64_t clampedCappedGapSamples = std::max<int64_t>(0, cappedStartupGapSamples);
-    const int64_t clampedThresholdSamples = std::max<int64_t>(clampedCappedGapSamples, rebaseThresholdSamples);
-    if (clampedPacketStartSamples < clampedThresholdSamples || clampedPacketStartSamples <= clampedCappedGapSamples) {
-        return 0;
-    }
-
-    return clampedPacketStartSamples - clampedCappedGapSamples;
-}
-
-inline int64_t ComputeSharedStartupFirstPacketRebaseOffset(int64_t earliestPacketStartSamples,
-                                                           int64_t cappedStartupGapSamples,
-                                                           int64_t rebaseThresholdSamples) {
-    return ComputeStartupFirstPacketRebaseOffset(earliestPacketStartSamples, true, cappedStartupGapSamples,
-                                                 rebaseThresholdSamples);
-}
-
-inline int64_t ApplyStartupPacketTimelineRebaseOffset(int64_t packetStartSamples, int64_t startupRebasedGapSamples) {
-    const int64_t clampedPacketStartSamples = std::max<int64_t>(0, packetStartSamples);
-    const int64_t clampedRebasedGapSamples = std::max<int64_t>(0, startupRebasedGapSamples);
-    if (clampedRebasedGapSamples <= 0) {
-        return clampedPacketStartSamples;
-    }
-
-    return std::max<int64_t>(0, clampedPacketStartSamples - clampedRebasedGapSamples);
-}
-
-inline bool ShouldPreservePendingAudioPacketsForStartupSync(bool isWgcCfrRecording, int64_t wgcStartupExtraDelayQpc) {
-    return isWgcCfrRecording && wgcStartupExtraDelayQpc > 0;
-}
-
 // Steady-state packet placement corrections (outside the startup window). Each one
 // is a >=1 ms silence insertion or real-audio trim at a packet seam. A device clock
 // that runs apart from QPC produces them at a regular rate of the same sign; the
@@ -355,18 +285,6 @@ inline bool ShouldLatchSourceTimelineOnFirstPacket(const PreStartHeadTrim& headT
     return !headTrim.wholePacket;
 }
 
-inline std::optional<int64_t> ResolveFirstPacketStartupPlacement(uint64_t packetQpc100ns,
-                                                                int64_t startQpc100ns, int sourceRate,
-                                                                int64_t sourceFrames, int64_t equalizationSamples) {
-    if (!packetQpc100ns || startQpc100ns <= 0 || sourceRate <= 0 || sourceFrames <= 0)
-        return std::nullopt;
-    if (ComputePreStartHeadTrim(packetQpc100ns, startQpc100ns, sourceRate, sourceFrames).wholePacket)
-        return std::nullopt;
-    const uint64_t delta = packetQpc100ns > static_cast<uint64_t>(startQpc100ns)
-        ? packetQpc100ns - static_cast<uint64_t>(startQpc100ns) : 0;
-    return static_cast<int64_t>(HundredNanosecondsToSamples(delta, 48000)) + equalizationSamples;
-}
-
 // Smooth soft-knee limiter for the final per-track mix. Samples with magnitude
 // at or below `knee` pass through bit-exact; above the knee the excess is mapped
 // through x/(1+x) so the output asymptotically approaches (but never reaches)
@@ -417,27 +335,6 @@ inline void ApplyTrackFadeIn(float* interleaved, size_t frames, int channels, in
         }
     }
     remaining -= faded;
-}
-
-// Crossfade from the last emitted frame (`anchor`, one value per channel) into the
-// front of an interleaved backlog whose oldest samples were just discarded. The
-// first frame starts one step away from the anchor and the ramp reaches the
-// retained signal after `fadeFrames`. A missing anchor means silence was emitted.
-template <typename InterleavedContainer>
-inline void ApplyAnchoredCrossfadeIn(InterleavedContainer& interleaved, const std::vector<float>& anchor,
-                                     size_t channels, size_t fadeFrames) {
-    if (channels == 0 || fadeFrames == 0) {
-        return;
-    }
-    const size_t frames = std::min(fadeFrames, interleaved.size() / channels);
-    for (size_t s = 0; s < frames; ++s) {
-        const float alpha = static_cast<float>(s + 1) / static_cast<float>(fadeFrames);
-        for (size_t ch = 0; ch < channels; ++ch) {
-            const float start = ch < anchor.size() ? anchor[ch] : 0.0f;
-            float& sample = interleaved[s * channels + ch];
-            sample = start + (sample - start) * alpha;
-        }
-    }
 }
 
 inline void ApplySoftKneeLimiter(float* buffer, size_t count, float knee = 0.9f) {

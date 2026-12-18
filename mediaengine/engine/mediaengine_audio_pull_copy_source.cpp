@@ -1,4 +1,4 @@
-#include "mediaengine_internal.h"
+#include "mediaengine_audio_state.h"
 
 bool MediaEngine::CopySourcePostResampleSamples(AudioPullState& s, int track, size_t srcIdx) {
     auto& CHANNELS = s.CHANNELS;
@@ -37,18 +37,9 @@ bool MediaEngine::CopySourcePostResampleSamples(AudioPullState& s, int track, si
                         src.startupRealAudioSeen = true;
                     }
                 }
-                // The mix of this pull ends on the source's last copied frame, or on silence
-                // when the copy fell short; a later backlog cut crossfades from exactly there.
-                src.lastEmittedFrame.assign(static_cast<size_t>(CHANNELS), 0.0f);
-                if (toCopy == totalFloats && toCopy >= static_cast<size_t>(CHANNELS)) {
-                    const size_t lastFrame = toCopy - static_cast<size_t>(CHANNELS);
-                    for (int ch = 0; ch < CHANNELS; ++ch) {
-                        src.lastEmittedFrame[static_cast<size_t>(ch)] = srcData[lastFrame + static_cast<size_t>(ch)];
-                    }
-                }
                 // Consume/drain diagnostics (throttled 1/s, app sources). If an app source has
                 // real audio sitting in its ring (rbAvail large) but contributes 0 real samples
                 // to this pull (postResampleBuffer empty -> fullSilence), the drain stalled even
-                // though data exists. syncReady=0 or a stuck swr compensation are the suspects.
+                // though data exists. syncReady=0 is the suspect.
     return true;
 }

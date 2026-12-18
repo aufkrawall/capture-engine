@@ -1,4 +1,4 @@
-#include "mediaengine_internal.h"
+#include "mediaengine_audio_state.h"
 #include "mediaengine/audio/audio_fault_accounting.h"
 
 bool MediaEngine::ComputeAudioPullTargets(AudioPullState& s, int64_t videoTimelineUs, bool forceDrain) {
@@ -45,7 +45,6 @@ bool MediaEngine::ComputeAudioPullTargets(AudioPullState& s, int64_t videoTimeli
     auto& targetBufferedLagCapMs = s.targetBufferedLagCapMs;
     auto& maxWgcAudioLeadExcessSamples = s.maxWgcAudioLeadExcessSamples;
     auto& wallVideoLagMs = s.wallVideoLagMs;
-    auto& cfrTimelineRecoveryActive = s.cfrTimelineRecoveryActive;
     auto& reservoirTick = s.reservoirTick;
     auto& reservoirActive = s.reservoirActive;
     auto& elapsedSinceEvalMs = s.elapsedSinceEvalMs;
@@ -67,32 +66,26 @@ bool MediaEngine::ComputeAudioPullTargets(AudioPullState& s, int64_t videoTimeli
     constexpr int64_t kWgcVisualSyncMaxBufferedLagMs = AudioPullState::kWgcVisualSyncMaxBufferedLagMs;
 
 
-        // CFR app-audio latency drain. Process-loopback sources can sit above the video-derived live
-        // target because of a route-local delivery backlog. Drain that backlog through resampler
-        // compensation only when the CFR timeline itself is healthy; wall-time video debt naturally
-        // buffers every live audio source and must be repaid by video holds, not app-only pitch change.
         for (size_t srcIdx = 0; srcIdx < audioSources.size(); ++srcIdx) {
             ServiceAudioEpochResetOnPull(audioSources[srcIdx], srcIdx);
         }
 
-        // Audio-only recording follows its wall-clock timeline. Video CFR
-
-        // continuity policies (encoder-lag reservoirs, CFR source waits, and
-        // overload trimming) do not apply when there is no video encoder.
+        // Which clock the pull follows. How the sound is kept whole is the same in every mode
+        // (AudioPullState::kContinuous).
         isCfrRecording = !audioOnly && IsCfrRecording();
         isWgcCfrRecording = !audioOnly && IsWgcCfrRecording();
 
-        pullTick = GetTickCount64();
+        pullTick = AudioNowMs();
 
         // Adaptive ingestion reservoir. Deepening the pull lookahead is the only
         // recovery for a consumer that overran the live capture edge: it freezes the
         // pull target so the producers overtake the cursor again, with zero content
-        // loss and zero timeline change. Inactive for VFR/audio-only. The stop drain
+        // loss and zero timeline change. The stop drain
         // leaves the state untouched: it pulls at zero latency to the exact endpoint,
         // and clearing the reservoir there would make the retained lead look like drift.
         if (!forceDrain) {
             reservoirTick = pullTick;
-            reservoirActive = isCfrRecording;
+            reservoirActive = AudioPullState::kContinuous;
             elapsedSinceEvalMs = audioIngestReservoirEvalTick == 0
                                                    ? 0
                                                    : static_cast<int64_t>(reservoirTick - audioIngestReservoirEvalTick);
@@ -280,10 +273,6 @@ bool MediaEngine::ComputeAudioPullTargets(AudioPullState& s, int64_t videoTimeli
                 }
             }
         }
-        cfrTimelineRecoveryActive =
-            ce::audio::ShouldSuppressCfrPositiveDriftCorrectionDuringLiveShortfall(
-                isCfrRecording, forceDrain, timelineShortfallMs, wgcEncoderBottlenecked);
-
         if (encodedSamplesPerSource.size() != audioSources.size()) {
             // Structural change of a cursor container the audio worker reads under
             // the leaf lock (audio_fault_accounting.h).

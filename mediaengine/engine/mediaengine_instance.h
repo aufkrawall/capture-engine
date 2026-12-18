@@ -15,6 +15,7 @@
 #include <string>
 
 #include "common/capture/recording_memory.h"
+#include "mediaengine/audio/audio_backend.h"
 #include "mediaengine/engine/mediaengine_handles.h"
 #include "mediaengine/video/encoder_auto_probe.h"
 #include "mediaengine/video/encoder_texture_export.h"
@@ -77,6 +78,9 @@ public:
 
     // Executable that hosts this pipeline's per-app audio workers (DR-43); empty: this process's executable.
     std::wstring roleHostPath;
+
+    // The devices and the clock this pipeline's audio runs on. Never null; a simulation replaces it before Init.
+    std::unique_ptr<ce::audio::AudioBackend> audioBackend = ce::audio::CreateWasapiAudioBackend();
 
     // encoder=auto resolutions remembered for this pipeline's provisional names.
     ce::media::AutoEncoderLastResolutions autoEncoderLastResolutions;

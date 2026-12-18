@@ -73,16 +73,3 @@ TEST(AudioSyncUtilsTest, StalledLiveBootstrapSourceReleasesAfterBoundedWindow) {
     EXPECT_TRUE(ce::audio::IsOptionalUnstartedAppAudioSource(true, false, true, true));
     EXPECT_FALSE(ce::audio::IsOptionalUnstartedAppAudioSource(true, true, true, true));
 }
-
-TEST(AudioSyncUtilsTest, SharedStartupRebaseExcludesClosedEpochsAndBoundsAbsentWait) {
-    EXPECT_TRUE(ce::audio::ShouldSourceParticipateInSharedStartupRebase(true, true, true, false, false));
-    EXPECT_FALSE(ce::audio::ShouldSourceParticipateInSharedStartupRebase(true, true, true, false, true));
-    EXPECT_FALSE(ce::audio::ShouldSourceParticipateInSharedStartupRebase(true, true, true, true, false));
-    EXPECT_FALSE(ce::audio::ShouldSourceParticipateInSharedStartupRebase(false, true, true, false, false));
-
-    EXPECT_FALSE(ce::audio::ShouldBypassAbsentSharedStartupRebaseParticipants(false, 2, 2, 0));
-    EXPECT_FALSE(ce::audio::ShouldBypassAbsentSharedStartupRebaseParticipants(false, 1, 2, 249));
-    EXPECT_TRUE(ce::audio::ShouldBypassAbsentSharedStartupRebaseParticipants(false, 1, 2, 250));
-    EXPECT_FALSE(ce::audio::ShouldBypassAbsentSharedStartupRebaseParticipants(false, 0, 2, 250));
-    EXPECT_TRUE(ce::audio::ShouldBypassAbsentSharedStartupRebaseParticipants(true, 0, 2, 0));
-}

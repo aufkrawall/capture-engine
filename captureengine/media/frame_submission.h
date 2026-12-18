@@ -9,7 +9,9 @@ namespace ce::cursor { struct CaptureState; }
 namespace ce::media::submission {
 
 // Synchronous source adapters borrow input and cursor state. They never release or promote a lease.
-FrameSubmissionResultV1 Inject(const QueuedFrame& frame, const ce::cursor::CaptureState* cursor);
+// `startSelectionQpc`: for CFR frame zero, the instant it was selected for; otherwise 0.
+FrameSubmissionResultV1 Inject(const QueuedFrame& frame, const ce::cursor::CaptureState* cursor,
+                               int64_t startSelectionQpc = 0);
 FrameSubmissionResultV1 ScreenGrab(const QueuedFrame& frame, int64_t mediaTimestampQpc,
                                     int64_t timelineElapsedUs, const ce::cursor::CaptureState* cursor);
 

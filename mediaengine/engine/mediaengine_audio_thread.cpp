@@ -1,4 +1,4 @@
-#include "mediaengine_internal.h"
+#include "mediaengine_audio_state.h"
 #include "common/platform/thread_label.h"
 
 #include "mediaengine/audio/audio_fault_accounting.h"
@@ -250,16 +250,9 @@ void MediaEngine::DrainStoppedCaptureQueuesBeforeFinalPull(int64_t targetUs) {
 }
 
 
-void MediaEngine::ApplyAudioTimelineReset(uint64_t generation,  int64_t startQpcMs,  bool preservePendingPackets) {
-
-
-        // Discard anything captured before the first video frame for the normal
-        // low-latency start. WGC CFR smoothness startup is the exception: the
-        // selected video frame is deliberately older, so queued post-anchor audio
-        // is the content that matches that frame and must be preserved.
-        if (!preservePendingPackets) {
-            DiscardPendingAudioPackets();
-        }
+void MediaEngine::ApplyAudioTimelineReset(uint64_t generation, int64_t startQpcMs) {
+        // The capture queues stay: the first video frame's content is older than this moment, and the sound captured
+        // since then belongs to it. Packets from before the start are dropped by their timestamp.
         std::set<AudioEncoder*> resetEncoders;
         for (auto& src : audioSources) {
             if (src.sharedEncoderPtr && resetEncoders.insert(src.sharedEncoderPtr).second) {
@@ -277,10 +270,6 @@ void MediaEngine::ApplyAudioTimelineReset(uint64_t generation,  int64_t startQpc
             src.resampler.reset();
             src.postResampleBuffer.clear();
             src.syncSamplesOutput = 0;
-            src.dropFadeSamplesRemaining = 0;
-            src.dropFadeStartL = 0.0f;
-            src.dropFadeStartR = 0.0f;
-            src.dropFadeStart.clear();
             src.underrunFadeSamplesRemaining = 0;
             src.ingestBoundaryFade.Arm(0);
             src.outputBoundaryFade.Arm(0);
@@ -288,12 +277,7 @@ void MediaEngine::ApplyAudioTimelineReset(uint64_t generation,  int64_t startQpc
             src.retainedNewestTrimSamples = 0;
             src.retainedTrimOwedSilenceSamples = 0;
             src.retainedTrimSilenceSamples = 0;
-            src.latencyTrimSamples = 0;
-            src.tier2TrimSamples = 0;
-            src.bootstrapTrimSamples = 0;
-            src.postResampleTrimSamples = 0;
             src.underrunPadSamples = 0;
-            src.coverageLossTrimSamples = 0;
             src.startupSyntheticRingSamples = 0;
             src.startupSyntheticResamplerSamples = 0;
             src.startupSyntheticPostSamples = 0;
@@ -303,7 +287,6 @@ void MediaEngine::ApplyAudioTimelineReset(uint64_t generation,  int64_t startQpc
             src.packetTimelineOverlapSamples = 0;
             src.steadyPlacement = {};
             src.placementDrift = {};
-            src.startupRebasedGapSamples = 0;
             src.lateAppJoinSuppressedGapSamples = 0;
             src.lateAppJoinPreservedGapSamples = 0;
             src.alignedStartMs = -1;
@@ -320,12 +303,6 @@ void MediaEngine::ApplyAudioTimelineReset(uint64_t generation,  int64_t startQpc
             src.pendingStartupJoinFade = false;
             src.pendingRetainedTrimSamples = 0;
             src.pendingRetainedTrimEvents = 0;
-            src.pendingLatencyTrimSamples = 0;
-            src.pendingLatencyTrimEvents = 0;
-            src.pendingTier2TrimSamples = 0;
-            src.pendingTier2TrimEvents = 0;
-            src.pendingCoverageLossTrimSamples = 0;
-            src.pendingCoverageLossTrimEvents = 0;
             src.lastAppPlaceDiagTick = 0;
             src.lastAppConsumeDiagTick = 0;
             src.appLatencyBuckets[0] = 0;
@@ -336,29 +313,9 @@ void MediaEngine::ApplyAudioTimelineReset(uint64_t generation,  int64_t startQpc
             src.appLatencySampleCount = 0;
             src.appLatencySumMs = 0;
             src.appLatencyMaxMs = 0;
-            src.appLatencyTargetSumMs = 0;
-            src.appLatencyExcessSumMs = 0;
-            src.appLatencyExcessMaxMs = 0;
-            src.appLatencyDrainingSamples = 0;
             src.appLatencyStopDrainSampleCount = 0;
             src.appLatencyStopDrainSumMs = 0;
             src.appLatencyStopDrainMaxMs = 0;
-            src.appLatencyDrainTransitions = 0;
-            src.appLatencyMaxAbsCompDelta = 0;
-            src.appLatencyWarningLog->Reset();
-            src.appLatencyWarnActive = false;
-            src.appAudioBacklogDrainInitialized = false;
-            src.appAudioDrainDiagnostics->Flush(ce::audio::AppAudioDrainDiagnostics::Boundary::Epoch, GetTickCount64());
-            src.appAudioDrainDiagnostics->Reset();
-            src.appAudioDrainTargetHold.Reset();
-            src.appAudioBacklogDrainActive = false;
-            src.appAudioBacklogDrainReason =
-                static_cast<uint32_t>(ce::audio::CfrAppAudioBacklogDrainReason::SourceBootstrapPending);
-            src.appAudioBacklogTargetSamples = 0;
-            src.appAudioBacklogExcessSamples = 0;
-            src.appAudioBacklogCompensationDelta = 0;
-            src.catastrophicResyncSamples = 0;
-            src.catastrophicResyncEvents = 0;
             src.lastRetainedTrimWarnTick = 0;
             src.lastPacketTimelineAdjustWarnTick = 0;
             src.lastRealPacketIngestTick = 0;
@@ -370,14 +327,6 @@ void MediaEngine::ApplyAudioTimelineReset(uint64_t generation,  int64_t startQpc
             src.timelineResyncOffsetSamples = 0;
             src.timelineResyncSuppressedSamples = 0;
             src.timelineResyncEvents = 0;
-            src.wgcCoverageLossTrimAccumulator = 0.0;
-            src.prevLeadSamples = 0;
-            src.prevLeadSnapshotMs = 0;
-            src.lastRateUpdateMs = 0;
-            src.currentRateDelta = 0;
-            src.targetRateDelta = 0;
-            src.rateCompActive = false;
-            src.targetRateSaturated = false;
             src.timelineResetGeneration = generation;
             src.epochResetRequested->store(0, std::memory_order_release);
             src.epochResetAcknowledged->store(0, std::memory_order_release);
@@ -390,9 +339,8 @@ void MediaEngine::ApplyAudioTimelineReset(uint64_t generation,  int64_t startQpc
                 static_cast<int>(src.sourceType), startQpcMs, src.timelineValid ? 1 : 0,
                 static_cast<double>(src.config.captureLatencyMs));
         }
-        DLL_Log("[A/V START] Reset generation=%llu applied atomically: routes=%zu encoders=%zu preservePending=%d",
-                static_cast<unsigned long long>(generation), audioSources.size(), resetEncoders.size(),
-                preservePendingPackets ? 1 : 0);
+        DLL_Log("[A/V START] Reset generation=%llu applied atomically: routes=%zu encoders=%zu",
+                static_cast<unsigned long long>(generation), audioSources.size(), resetEncoders.size());
 
 }
 
@@ -423,33 +371,20 @@ bool MediaEngine::AudioLoopInit(AudioLoopState& s) {
         trackSourceIndices[src.track].push_back(i);
     }
 
-    // Per-track source summary (process names) and a runtime guard that surfaces
-    // any duplicate app-audio capture feeding one track (identical streams comb).
-    for (auto& kv : trackSourceIndices) {
+    // What each track records, by program or device.
+    for (const auto& [track, indices] : trackSourceIndices) {
         std::string summary;
-        std::set<std::string> appIdentities;
-        for (size_t idx : kv.second) {
-            auto& source = audioSources[idx];
-            std::string label;
-            if (source.sourceType == AudioConfig::AppAudio) {
-                const char* pn = source.config.processName.empty() ? "<pid>" : source.config.processName.c_str();
-                label = std::string("app:") + pn;
-                if (!appIdentities.insert(AppAudioTrackKey(source.config, kv.first)).second) {
-                    DLL_Log(
-                        "AudioLoop: WARNING - track %d has duplicate app-audio capture for '%s' - identical "
-                        "streams will comb-filter when mixed",
-                        kv.first, pn);
-                }
-            } else if (source.sourceType == AudioConfig::Microphone) {
-                label = "mic";
-            } else {
-                label = "system";
-            }
+        for (const size_t idx : indices) {
+            const AudioConfig& source = audioSources[idx].config;
             if (!summary.empty())
                 summary += ", ";
-            summary += label;
+            if (source.sourceType == AudioConfig::AppAudio)
+                summary += "app:" + (source.processName.empty() ? "<pid>" : source.processName);
+            else
+                summary += (source.sourceType == AudioConfig::Microphone ? "mic:" : "system:") +
+                           (source.device.empty() ? "default" : source.device);
         }
-        DLL_Log("AudioLoop: Track %d sources: [%s]", kv.first, summary.c_str());
+        DLL_Log("AudioLoop: Track %d sources: [%s]", track, summary.c_str());
     }
 
     for (auto& kv : trackSourceCount) {
@@ -463,9 +398,6 @@ bool MediaEngine::AudioLoopInit(AudioLoopState& s) {
     s.sourceLastPackets = std::vector<AudioPacket>(audioSources.size());
     s.lastPacketTime = std::vector<std::chrono::steady_clock::time_point>(
         audioSources.size(), std::chrono::steady_clock::now());
-    s.deferredFirstTimelinePackets = std::vector<AudioPacket>(audioSources.size());
-    s.deferredFirstTimelinePacketValid = std::vector<bool>(audioSources.size(), false);
-    s.deferredFirstTimelinePacketStartSamples = std::vector<int64_t>(audioSources.size(), 0);
     s.sourceCaptureEpochs = std::vector<uint64_t>(audioSources.size(), 0);
     s.pendingEpochPackets = std::vector<std::deque<AudioPacket>>(audioSources.size());
     s.captureFanoutQueues = std::vector<std::deque<AudioPacket>>(audioSources.size());
@@ -476,7 +408,6 @@ bool MediaEngine::AudioLoopInit(AudioLoopState& s) {
     s.audioWorkerSchedulingGapEvents = 0;
     s.audioWorkerSchedulingGapMaxUs = 0;
     s.lastAudioWorkerSchedulingGapLogMs = 0;
-    s.sharedStartupRebaseOffsetSamples = -1;
     s.appliedAudioResetGeneration = audioResetAcknowledgedGeneration.load(std::memory_order_acquire);
     s.audioOnlyStopTailFinalized = false;
 
@@ -525,15 +456,12 @@ bool MediaEngine::AudioLoopIteration(AudioLoopState& s) {
     auto& appliedAudioResetGeneration = s.appliedAudioResetGeneration;
     auto& sourceTimestamps = s.sourceTimestamps;
     auto& sourceLoggedPreStartDrop = s.sourceLoggedPreStartDrop;
-    auto& deferredFirstTimelinePacketValid = s.deferredFirstTimelinePacketValid;
-    auto& deferredFirstTimelinePacketStartSamples = s.deferredFirstTimelinePacketStartSamples;
     auto& sourceCaptureEpochs = s.sourceCaptureEpochs;
     auto& sourceLastPackets = s.sourceLastPackets;
     auto& lastPacketTime = s.lastPacketTime;
     auto& pendingEpochPackets = s.pendingEpochPackets;
     auto& captureFanoutQueues = s.captureFanoutQueues;
     auto& trackNextTimestamp = s.trackNextTimestamp;
-    auto& sharedStartupRebaseOffsetSamples = s.sharedStartupRebaseOffsetSamples;
     auto& audioOnlyStopTailFinalized = s.audioOnlyStopTailFinalized;
     auto& gotAnyPacket = s.gotAnyPacket;
     auto& now = s.now;
@@ -582,28 +510,17 @@ bool MediaEngine::AudioLoopIteration(AudioLoopState& s) {
                 }
             }
             if (requestedResetGeneration > appliedAudioResetGeneration) {
-                const bool preserveResetPackets = audioResetPreservePackets.load(std::memory_order_acquire);
                 ApplyAudioTimelineReset(requestedResetGeneration,
-                                        recordingStartSystemQPCMs.load(std::memory_order_acquire),
-                                        preserveResetPackets);
+                                        recordingStartSystemQPCMs.load(std::memory_order_acquire));
                 std::fill(sourceTimestamps.begin(), sourceTimestamps.end(), 0);
                 std::fill(sourceLoggedPreStartDrop.begin(), sourceLoggedPreStartDrop.end(), false);
-                std::fill(deferredFirstTimelinePacketValid.begin(), deferredFirstTimelinePacketValid.end(), false);
-                std::fill(deferredFirstTimelinePacketStartSamples.begin(),
-                          deferredFirstTimelinePacketStartSamples.end(), 0);
                 std::fill(sourceCaptureEpochs.begin(), sourceCaptureEpochs.end(), 0);
                 std::fill(sourceLastPackets.begin(), sourceLastPackets.end(), AudioPacket{});
                 std::fill(lastPacketTime.begin(), lastPacketTime.end(), std::chrono::steady_clock::now());
                 for (auto& queue : pendingEpochPackets) {
                     queue.clear();
                 }
-                if (!preserveResetPackets) {
-                    for (auto& queue : captureFanoutQueues) {
-                        queue.clear();
-                    }
-                }
                 trackNextTimestamp.clear();
-                sharedStartupRebaseOffsetSamples = -1;
                 audioOnlyStopTailFinalized = false;
                 lastAudioWorkerIteration = std::chrono::steady_clock::now();
                 audioWorkerSchedulingDiagnosticsArmTime = lastAudioWorkerIteration + std::chrono::seconds(1);
@@ -623,8 +540,8 @@ bool MediaEngine::AudioLoopIteration(AudioLoopState& s) {
                 return true;
             }
 
+            // Until the first video frame fixes the start, packets wait in the capture queues.
             if (audioSyncPending.load(std::memory_order_acquire) &&
-                preservePendingStartupAudioPackets.load(std::memory_order_acquire) &&
                 !audioStopDrainRequested.load(std::memory_order_acquire)) {
                 std::unique_lock<std::mutex> lock(audioDrainMutex);
                 audioDrainCv.wait_for(lock, std::chrono::milliseconds(5), [this]() {

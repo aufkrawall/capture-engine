@@ -131,33 +131,12 @@ TEST(AudioSyncUtilsTest, SampleExactCfrAudioCursorHasNoLongDurationResidual) {
     }
 }
 
-TEST(AudioSyncUtilsTest, LeadTrimExcessUsesHysteresisBand) {
-    EXPECT_EQ(ce::audio::ComputeLeadTrimExcessSamples(6000, 3000, 2400, 240), 360);
-    EXPECT_EQ(ce::audio::ComputeLeadTrimExcessSamples(5640, 3000, 2400, 240), 0);
-    EXPECT_EQ(ce::audio::ComputeLeadTrimExcessSamples(5200, 3000, 2400, 240), 0);
-    EXPECT_EQ(ce::audio::ComputeLeadTrimExcessSamples(-1, 3000, 2400, 240), 0);
-}
-
-TEST(AudioSyncUtilsTest, WgcSteadyStateDriftCompensationRequiresHealthyLargeLead) {
-    EXPECT_TRUE(ce::audio::ShouldAllowWgcSteadyStateDriftCompensation(true, 0, 12000, 960, 9600));
-    EXPECT_FALSE(ce::audio::ShouldAllowWgcSteadyStateDriftCompensation(false, 0, 12000, 960, 9600));
-    EXPECT_TRUE(ce::audio::ShouldAllowWgcSteadyStateDriftCompensation(true, 1, 12000, 960, 9600));
-    EXPECT_FALSE(ce::audio::ShouldAllowWgcSteadyStateDriftCompensation(true, 0, 10559, 960, 9600));
-}
-
 TEST(AudioSyncUtilsTest, WgcCoverageLossDetectionRequiresTrueLagMismatch) {
     EXPECT_TRUE(ce::audio::HasWgcUnrecoverableCoverageLoss(120, 16034, 12));
     EXPECT_TRUE(ce::audio::HasWgcUnrecoverableCoverageLoss(120, 76837, 0));
     EXPECT_FALSE(ce::audio::HasWgcUnrecoverableCoverageLoss(0, 16034, 12));
     EXPECT_FALSE(ce::audio::HasWgcUnrecoverableCoverageLoss(120, 200, 12));
     EXPECT_FALSE(ce::audio::HasWgcUnrecoverableCoverageLoss(120, 300, 220));
-}
-
-TEST(AudioSyncUtilsTest, WgcCoverageLossRatioTracksDeliveredFpsDeficit) {
-    EXPECT_DOUBLE_EQ(ce::audio::ComputeWgcCoverageLossRatio(0, 0), 0.0);
-    EXPECT_NEAR(ce::audio::ComputeWgcCoverageLossRatio(300, 220), 0.005, 0.000001);
-    EXPECT_NEAR(ce::audio::ComputeWgcCoverageLossRatio(2000, 0), 0.125, 0.000001);
-    EXPECT_NEAR(ce::audio::ComputeWgcCoverageLossRatio(16034, 12), 0.25, 0.000001);
 }
 
 TEST(AudioSyncUtilsTest, WgcCoverageBufferedAudioLagAddsBoundedHistoricalCushion) {
@@ -218,185 +197,6 @@ TEST(AudioSyncUtilsTest, EncoderOverloadProtectionFollowsDeliveredFpsHealth) {
     EXPECT_FALSE(ce::audio::ShouldProtectWgcAudioContinuityDuringEncoderOverload(true, false, 120, 0));
 }
 
-TEST(AudioSyncUtilsTest, WgcPositiveCompensationHysteresisKeepsGuardBandNearTarget) {
-    EXPECT_EQ(ce::audio::ComputeWgcPositiveCompensationHysteresisSamples(2880, 9600), 960);
-    EXPECT_EQ(ce::audio::ComputeWgcPositiveCompensationHysteresisSamples(960, 9600), 480);
-    EXPECT_EQ(ce::audio::ComputeWgcPositiveCompensationHysteresisSamples(0, 9600), 480);
-}
-
-TEST(AudioSyncUtilsTest, WgcPositiveCompensationClearsBeforeLeadIsFullySpent) {
-    EXPECT_FALSE(ce::audio::ShouldClearWgcPositiveDriftCompensation(true, 3841, 2880, 960));
-    EXPECT_TRUE(ce::audio::ShouldClearWgcPositiveDriftCompensation(true, 3840, 2880, 960));
-    EXPECT_TRUE(ce::audio::ShouldClearWgcPositiveDriftCompensation(false, 12000, 2880, 960));
-}
-
-TEST(AudioSyncUtilsTest, WgcPositiveDriftCorrectionClampsAwayNearTargetSpendDown) {
-    EXPECT_EQ(ce::audio::ClampWgcPositiveDriftCorrection(1800, 960), 840);
-    EXPECT_EQ(ce::audio::ClampWgcPositiveDriftCorrection(960, 960), 0);
-    EXPECT_EQ(ce::audio::ClampWgcPositiveDriftCorrection(600, 960), 0);
-    EXPECT_EQ(ce::audio::ClampWgcPositiveDriftCorrection(-240, 960), -240);
-}
-
-TEST(AudioSyncUtilsTest, CfrTier1CompensationDeadbandIgnoresSmallBufferWobble) {
-    constexpr int64_t kTenSecondWindowSamples = 48000 * 10;
-    constexpr double kCfrMaxPitchPercent = 0.05;
-    constexpr int64_t kDeadbandSamples = 48000 / 12;
-
-    EXPECT_EQ(ce::audio::ComputeTier1CompensationDeltaWithDeadband(-240, kTenSecondWindowSamples, kCfrMaxPitchPercent,
-                                                                   kDeadbandSamples),
-              0);
-    EXPECT_EQ(ce::audio::ComputeTier1CompensationDeltaWithDeadband(240, kTenSecondWindowSamples, kCfrMaxPitchPercent,
-                                                                   kDeadbandSamples),
-              0);
-    EXPECT_EQ(ce::audio::ComputeTier1CompensationDeltaWithDeadband(-3098, kTenSecondWindowSamples, kCfrMaxPitchPercent,
-                                                                   kDeadbandSamples),
-              0);
-    EXPECT_EQ(ce::audio::ComputeTier1CompensationDeltaWithDeadband(-4800, kTenSecondWindowSamples, kCfrMaxPitchPercent,
-                                                                   kDeadbandSamples),
-              -240);
-    EXPECT_EQ(ce::audio::ComputeTier1CompensationDeltaWithDeadband(4800, kTenSecondWindowSamples, kCfrMaxPitchPercent,
-                                                                   kDeadbandSamples),
-              240);
-}
-
-TEST(AudioSyncUtilsTest, CfrAppAudioBacklogDrainIgnoresSmallExcess) {
-    constexpr int64_t kRate = 48000;
-    constexpr int64_t kTarget = kRate * 140 / 1000;
-    constexpr int64_t kSlack = kRate * 20 / 1000;
-    constexpr int64_t kDeadband = kRate * 10 / 1000;
-    const auto decision =
-        ce::audio::ComputeCfrAppAudioBacklogDrainDecision(true, true, false, true, false, false,
-                                                          kTarget + (kRate * 15 / 1000), kTarget, kRate / 64,
-                                                          kRate * 10, 0.5, kSlack, kDeadband);
-
-    EXPECT_FALSE(decision.active);
-    EXPECT_EQ(decision.reason, ce::audio::CfrAppAudioBacklogDrainReason::WithinSlack);
-    EXPECT_EQ(decision.compensationDelta, 0);
-}
-
-TEST(AudioSyncUtilsTest, CfrAppAudioBacklogDrainUsesAppPitchCapForElevatedExcess) {
-    constexpr int64_t kRate = 48000;
-    constexpr int64_t kTarget = kRate * 140 / 1000;
-    constexpr int64_t kSlack = kRate * 20 / 1000;
-    constexpr int64_t kDeadband = kRate * 10 / 1000;
-    constexpr int64_t kTenSecondWindowSamples = kRate * 10;
-    const auto decision = ce::audio::ComputeCfrAppAudioBacklogDrainDecision(
-        true, true, false, true, false, false, kTarget + (kRate * 85 / 1000), kTarget, kRate / 64,
-        kTenSecondWindowSamples, 0.5, kSlack, kDeadband);
-
-    EXPECT_TRUE(decision.active);
-    EXPECT_EQ(decision.reason, ce::audio::CfrAppAudioBacklogDrainReason::Active);
-    EXPECT_GT(decision.compensationDelta, 0);
-    EXPECT_LE(decision.compensationDelta,
-              ce::audio::ComputeTier1CompensationDelta(kTenSecondWindowSamples, kTenSecondWindowSamples, 0.5));
-}
-
-TEST(AudioSyncUtilsTest, SharedCaptureSiblingBacklogMustNotDriveHealthyRouteCompensation) {
-    constexpr int64_t kRate = 48000;
-    constexpr int64_t kTarget = kRate * 100 / 1000;
-    constexpr int64_t kHealthyRouteBuffer = kRate * 105 / 1000;
-    constexpr int64_t kDelayedSiblingBuffer = kRate * 1600 / 1000;
-    constexpr int64_t kSlack = kRate * 20 / 1000;
-    constexpr int64_t kDeadband = kRate * 10 / 1000;
-
-    const auto healthyRoute = ce::audio::ComputeCfrAppAudioBacklogDrainDecision(
-        true, true, false, true, false, false, kHealthyRouteBuffer, kTarget, kRate / 64, kRate * 10, 0.5, kSlack,
-        kDeadband);
-    const auto delayedSibling = ce::audio::ComputeCfrAppAudioBacklogDrainDecision(
-        true, true, false, true, false, false, kDelayedSiblingBuffer, kTarget, kRate / 64, kRate * 10, 0.5, kSlack,
-        kDeadband);
-
-    EXPECT_FALSE(healthyRoute.active);
-    EXPECT_EQ(healthyRoute.compensationDelta, 0);
-    EXPECT_TRUE(delayedSibling.active);
-    EXPECT_GT(delayedSibling.compensationDelta, 0);
-}
-
-TEST(AudioSyncUtilsTest, CfrAppAudioBacklogDrainRequiresEligibleAppCfrState) {
-    constexpr int64_t kRate = 48000;
-    constexpr int64_t kTarget = kRate * 140 / 1000;
-    constexpr int64_t kBacklog = kTarget + (kRate * 85 / 1000);
-    constexpr int64_t kSlack = kRate * 20 / 1000;
-    constexpr int64_t kDeadband = kRate * 10 / 1000;
-
-    EXPECT_EQ(ce::audio::ComputeCfrAppAudioBacklogDrainDecision(false, true, false, true, false, false, kBacklog,
-                                                                kTarget, kRate / 64, kRate * 10, 0.5, kSlack,
-                                                                kDeadband)
-                  .reason,
-              ce::audio::CfrAppAudioBacklogDrainReason::NotCfr);
-    EXPECT_EQ(ce::audio::ComputeCfrAppAudioBacklogDrainDecision(true, false, false, true, false, false, kBacklog,
-                                                                kTarget, kRate / 64, kRate * 10, 0.5, kSlack,
-                                                                kDeadband)
-                  .reason,
-              ce::audio::CfrAppAudioBacklogDrainReason::NotAppAudio);
-    EXPECT_EQ(ce::audio::ComputeCfrAppAudioBacklogDrainDecision(true, true, true, true, false, false, kBacklog, kTarget,
-                                                                kRate / 64, kRate * 10, 0.5, kSlack, kDeadband)
-                  .reason,
-              ce::audio::CfrAppAudioBacklogDrainReason::ForceDrain);
-    EXPECT_EQ(ce::audio::ComputeCfrAppAudioBacklogDrainDecision(true, true, false, false, false, false, kBacklog,
-                                                                kTarget, kRate / 64, kRate * 10, 0.5, kSlack,
-                                                                kDeadband)
-                  .reason,
-              ce::audio::CfrAppAudioBacklogDrainReason::StartupNotSettled);
-    EXPECT_EQ(ce::audio::ComputeCfrAppAudioBacklogDrainDecision(true, true, false, true, true, false, kBacklog, kTarget,
-                                                                kRate / 64, kRate * 10, 0.5, kSlack, kDeadband)
-                  .reason,
-              ce::audio::CfrAppAudioBacklogDrainReason::StartupTimelineProtected);
-}
-
-TEST(AudioSyncUtilsTest, CfrAppAudioBacklogDrainPausesDuringTimelineRecovery) {
-    constexpr int64_t kRate = 48000;
-    constexpr int64_t kTarget = kRate * 140 / 1000;
-    constexpr int64_t kBacklog = kTarget + (kRate * 2);
-    constexpr int64_t kSlack = kRate * 20 / 1000;
-    constexpr int64_t kDeadband = kRate * 10 / 1000;
-
-    const auto decision = ce::audio::ComputeCfrAppAudioBacklogDrainDecision(
-        true, true, false, true, false, true, kBacklog, kTarget, kRate / 64, kRate * 10, 0.5, kSlack, kDeadband);
-
-    EXPECT_FALSE(decision.active);
-    EXPECT_EQ(decision.compensationDelta, 0);
-    EXPECT_EQ(decision.reason, ce::audio::CfrAppAudioBacklogDrainReason::TimelineRecoveryActive);
-}
-
-TEST(AudioSyncUtilsTest, Tier2TrimOnlyActivatesForPositiveLead) {
-    EXPECT_TRUE(ce::audio::ShouldActivateTier2Trim(1200, 48000, 20));
-    EXPECT_FALSE(ce::audio::ShouldActivateTier2Trim(-1200, 48000, 20));
-    EXPECT_FALSE(ce::audio::ShouldActivateTier2Trim(959, 48000, 20));
-}
-
-TEST(AudioSyncUtilsTest, WgcLiveShortfallSuppressesPositiveDriftCorrection) {
-    EXPECT_TRUE(ce::audio::ShouldSuppressWgcPositiveDriftCorrectionDuringLiveShortfall(true, false, 100, false));
-    EXPECT_TRUE(ce::audio::ShouldSuppressWgcPositiveDriftCorrectionDuringLiveShortfall(true, false, 0, true));
-    EXPECT_FALSE(ce::audio::ShouldSuppressWgcPositiveDriftCorrectionDuringLiveShortfall(true, true, 1000, true));
-    EXPECT_FALSE(ce::audio::ShouldSuppressWgcPositiveDriftCorrectionDuringLiveShortfall(false, false, 1000, true));
-    EXPECT_FALSE(ce::audio::ShouldSuppressWgcPositiveDriftCorrectionDuringLiveShortfall(true, false, 99, false));
-}
-
-TEST(AudioSyncUtilsTest, CfrLiveShortfallSuppressesPositiveDriftCorrection) {
-    EXPECT_TRUE(ce::audio::ShouldSuppressCfrPositiveDriftCorrectionDuringLiveShortfall(true, false, 100, false));
-    EXPECT_TRUE(ce::audio::ShouldSuppressCfrPositiveDriftCorrectionDuringLiveShortfall(true, false, 0, true));
-    EXPECT_FALSE(ce::audio::ShouldSuppressCfrPositiveDriftCorrectionDuringLiveShortfall(true, true, 1000, true));
-    EXPECT_FALSE(ce::audio::ShouldSuppressCfrPositiveDriftCorrectionDuringLiveShortfall(false, false, 1000, true));
-}
-
-TEST(AudioSyncUtilsTest, CfrSourceClockCompensationRequiresSettledHealthyTimeline) {
-    EXPECT_TRUE(ce::audio::ShouldAllowCfrSourceClockDriftCompensation(true, false, true, false, false, 0, false));
-    EXPECT_FALSE(ce::audio::ShouldAllowCfrSourceClockDriftCompensation(false, false, true, false, false, 0, false));
-    EXPECT_FALSE(ce::audio::ShouldAllowCfrSourceClockDriftCompensation(true, true, true, false, false, 0, false));
-    EXPECT_FALSE(ce::audio::ShouldAllowCfrSourceClockDriftCompensation(true, false, false, false, false, 0, false));
-    EXPECT_FALSE(ce::audio::ShouldAllowCfrSourceClockDriftCompensation(true, false, true, true, false, 0, false));
-    EXPECT_FALSE(ce::audio::ShouldAllowCfrSourceClockDriftCompensation(true, false, true, false, true, 0, false));
-    EXPECT_FALSE(ce::audio::ShouldAllowCfrSourceClockDriftCompensation(true, false, true, false, false, 100, false));
-    EXPECT_FALSE(ce::audio::ShouldAllowCfrSourceClockDriftCompensation(true, false, true, false, false, 0, true));
-}
-
-TEST(AudioSyncUtilsTest, WgcRuntimeOverflowCapUsesRingCapacityGuard) {
-    EXPECT_EQ(ce::audio::ComputeRuntimeOverflowCapSamples(false, 6720, 1440000, 24000, 48000), 24000);
-    EXPECT_EQ(ce::audio::ComputeRuntimeOverflowCapSamples(true, 6720, 1440000, 24000, 48000), 1385280);
-    EXPECT_EQ(ce::audio::ComputeRuntimeOverflowCapSamples(true, 6720, 40000, 24000, 48000), 24000);
-}
-
 TEST(AudioSyncUtilsTest, AudioEndBoundaryAccountsForEncodedAndQueuedSamples) {
     EXPECT_EQ(ce::audio::ComputeAudioSamplesAllowedBeforeEnd(48000, 47000, 500), 500);
     EXPECT_EQ(ce::audio::ComputeAudioSamplesAllowedBeforeEnd(48000, 48000, 0), 0);
@@ -427,28 +227,6 @@ TEST(AudioSyncUtilsTest, FinalPacketDurationClampsToVideoSampleTarget) {
     auto past = ce::audio::ClampPacketDurationToTargetSamples(524000, 1024, 524000);
     EXPECT_FALSE(past.keep);
     EXPECT_EQ(past.durationSamples, 0);
-}
-
-TEST(AudioSyncUtilsTest, WgcCoverageLossTrimSamplesUsesFractionalAccumulatorAndCap) {
-    double accumulator = 0.0;
-    EXPECT_EQ(ce::audio::ComputeWgcCoverageLossTrimSamples(240, 0.05, accumulator, 48), 12);
-    EXPECT_NEAR(accumulator, 0.0, 0.000001);
-
-    accumulator = 0.0;
-    EXPECT_EQ(ce::audio::ComputeWgcCoverageLossTrimSamples(240, 0.021, accumulator, 48), 5);
-    EXPECT_NEAR(accumulator, 0.04, 0.000001);
-    EXPECT_EQ(ce::audio::ComputeWgcCoverageLossTrimSamples(240, 0.021, accumulator, 48), 5);
-    EXPECT_NEAR(accumulator, 0.08, 0.000001);
-
-    accumulator = 0.0;
-    EXPECT_EQ(ce::audio::ComputeWgcCoverageLossTrimSamples(240, 0.50, accumulator, 24), 24);
-    EXPECT_NEAR(accumulator, 96.0, 0.000001);
-    EXPECT_EQ(ce::audio::ComputeWgcCoverageLossTrimSamples(240, 0.0, accumulator, 24), 0);
-    EXPECT_NEAR(accumulator, 96.0, 0.000001);
-
-    accumulator = 0.0;
-    EXPECT_EQ(ce::audio::ComputeWgcCoverageLossTrimSamples(960, 0.25, accumulator, 240), 240);
-    EXPECT_NEAR(accumulator, 0.0, 0.000001);
 }
 
 TEST(AudioSyncUtilsTest, WgcBufferedVideoContentLagUsesSharedTelemetryAge) {

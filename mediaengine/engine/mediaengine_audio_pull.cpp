@@ -1,4 +1,4 @@
-#include "mediaengine_internal.h"
+#include "mediaengine_audio_state.h"
 
 
 bool MediaEngine::ServiceAudioEpochResetOnPull(AudioSource& src,  size_t srcIdx) {
@@ -71,27 +71,8 @@ bool MediaEngine::ServiceAudioEpochResetOnPull(AudioSource& src,  size_t srcIdx)
 
         src.startupSyntheticResamplerSamples = 0;
         src.startupSyntheticPostSamples = 0;
-        src.dropFadeSamplesRemaining = 0;
-        src.dropFadeStartL = 0.0f;
-        src.dropFadeStartR = 0.0f;
-        src.dropFadeStart.clear();
         src.underrunFadeSamplesRemaining = 0;
         src.pendingUnderrunRecoveryFade = true;
-        src.appAudioDrainDiagnostics->Flush(ce::audio::AppAudioDrainDiagnostics::Boundary::Epoch, GetTickCount64());
-        src.appAudioBacklogDrainInitialized = false;
-        src.appAudioBacklogDrainActive = false;
-        src.appAudioBacklogDrainReason =
-            static_cast<uint32_t>(ce::audio::CfrAppAudioBacklogDrainReason::EpochRejoinPending);
-        src.appAudioBacklogTargetSamples = 0;
-        src.appAudioBacklogExcessSamples = 0;
-        src.appAudioBacklogCompensationDelta = 0;
-        src.prevLeadSamples = 0;
-        src.prevLeadSnapshotMs = 0;
-        src.lastRateUpdateMs = 0;
-        src.currentRateDelta = 0;
-        src.targetRateDelta = 0;
-        src.rateCompActive = false;
-        src.targetRateSaturated = false;
         src.outputBoundaryFade.Arm(0);
         src.epochResetAcknowledged->store(requested, std::memory_order_release);
         audioDrainCv.notify_all();
@@ -227,7 +208,6 @@ void MediaEngine::PullAndEncodeAudio(int64_t videoTimelineUs, bool forceDrain) {
 }
 
 bool MediaEngine::PullTrackBootstrap(AudioPullState& s, int track, const std::vector<size_t>& srcIndices) {
-    auto& isCfrRecording = s.isCfrRecording;
     auto& effectiveAudioPullLatencyMs = s.effectiveAudioPullLatencyMs;
     auto& baseTargetLatencySamples = s.baseTargetLatencySamples;
     auto& audioTargetUs = s.audioTargetUs;
@@ -325,7 +305,7 @@ bool MediaEngine::PullTrackBootstrap(AudioPullState& s, int track, const std::ve
                 forceDrain ? 0
                            : ce::audio::ComputeAudioPullLatencyMs(effectiveAudioPullLatencyMs, trackStartupSettled,
                                                                   trackMaxObservedLateStartMs);
-            if (isCfrRecording) {
+            {
                 trackAudioPullLatencyMs = ce::audio::ComputeSettledCfrAudioPullLatencyMs(
                     trackAudioPullLatencyMs, trackStartupSettled, trackAllPrimed, effectiveAudioPullLatencyMs);
             }
@@ -377,13 +357,13 @@ bool MediaEngine::PullTrackBootstrap(AudioPullState& s, int track, const std::ve
                 optionalUnstarted = ce::audio::IsOptionalUnstartedAppAudioSource(
                     isAppAudioSource, src.timelineValid, src.sawSyncPendingPackets, src.bootstrapComplete);
                 packetlessSilenceReady = ce::audio::ShouldBootstrapPacketlessSourceAsSilence(
-                    isCfrRecording, src.timelineValid, bufferedRealSamples, targetSamples, requiredBootstrapSamples);
+                    AudioPullState::kContinuous, src.timelineValid, bufferedRealSamples, targetSamples, requiredBootstrapSamples);
                 bufferedTimelineSamples = GetBufferedTimelineSamples(src);
                 srcTimelineReady = ce::audio::IsSourceBootstrapTimelineReady(
                     src.bootstrapComplete, optionalUnstarted, srcReady, packetlessSilenceReady, bufferedTimelineSamples,
                     targetSamples, sourceEpochClosed);
                 if (!srcTimelineReady && !trackBootstrapComplete[track] &&
-                    ce::audio::ShouldReleaseStalledBootstrapSource(isCfrRecording, src.bootstrapComplete,
+                    ce::audio::ShouldReleaseStalledBootstrapSource(AudioPullState::kContinuous, src.bootstrapComplete,
                                                                    targetSamples, kMaxCfrBootstrapWaitSamples)) {
                     srcTimelineReady = true;
                     stalledBootstrapReleased = true;
@@ -501,7 +481,7 @@ bool MediaEngine::PullTrackGapAndBuffer(AudioPullState& s, int track, const std:
             overloadPullQuantum = (isWgcCfrRecording && (wgcOverloadFlags & 0x1u) != 0) ||
                                              (isCfrRecording && !isWgcCfrRecording && timelineShortfallMs > 100);
             samplesToEncode = ce::audio::ComputeAudioSamplesToEncode(
-                pendingSamples, isCfrRecording, trackStartupSettled, forceDrain, initialTrackCatchup,
+                pendingSamples, AudioPullState::kContinuous, trackStartupSettled, forceDrain, initialTrackCatchup,
                 overloadPullQuantum, ce::audio::kDefaultAudioPullQuantumSamples, kOverloadAudioPullQuantumSamples);
             if (samplesToEncode <= 0) {
                 return false;
@@ -522,26 +502,7 @@ bool MediaEngine::PullTrackGapAndBuffer(AudioPullState& s, int track, const std:
             // defer/buffer-wait protection untouched.
             trackLargeBacklogDrain =
                 ce::audio::ShouldSuppressBufferDeferForCatchup(samplesToEncode, MAX_GAP_SAMPLES, initialTrackCatchup);
-            if (samplesToEncode > MAX_GAP_SAMPLES && !initialTrackCatchup && !isCfrRecording) {
-                warpCount++;
-                DLL_Log(
-                    "[PullAudio] Large A/V gap (%.2f sec) on track %d - inserting silence (warp #%d). target=%lld, "
-                    "encoded=%lld",
-                    (double)samplesToEncode / SAMPLE_RATE, track, warpCount, targetSamples, trackCursorSamples);
-
-                for (size_t srcIdx : srcIndices) {
-                    if (audioSources[srcIdx].ringBuffer) {
-                        size_t skippedFloats =
-                            audioSources[srcIdx].ringBuffer->Skip(audioSources[srcIdx].ringBuffer->GetAvailable());
-                        ce::audio::ConsumeSyntheticBufferedSamples(audioSources[srcIdx].startupSyntheticRingSamples,
-                                                                   skippedFloats / CHANNELS);
-                        ce::audio::ConsumeSyntheticBufferedSamples(audioSources[srcIdx].startupGapProtectionSamples,
-                                                                   skippedFloats / CHANNELS);
-                    }
-                }
-
-                samplesToEncode = std::min(samplesToEncode, MAX_SILENCE_CHUNK);
-            } else if (samplesToEncode > MAX_GAP_SAMPLES && !initialTrackCatchup) {
+            if (samplesToEncode > MAX_GAP_SAMPLES && !initialTrackCatchup) {
                 warpCount++;
                 samplesToEncode = std::min(samplesToEncode, MAX_SILENCE_CHUNK);
                 if (dropLogCounter++ % 20 == 0) {
@@ -572,12 +533,12 @@ bool MediaEngine::PullTrackGapAndBuffer(AudioPullState& s, int track, const std:
                 const bool sourceEpochClosed = appCaptureRouteEnded || epochResetPending;
                 inactiveStartedAppSourceMaySilence =
                     ce::audio::ShouldTreatInactiveStartedAppCaptureAsSilence(
-                        isCfrRecording, isAppAudioSource, src.timelineValid || src.sawSyncPendingPackets,
+                        AudioPullState::kContinuous, isAppAudioSource, src.timelineValid || src.sawSyncPendingPackets,
                         !appCaptureRouteEnded) ||
                     ce::audio::ShouldTreatClosedEpochSourceAsSilence(
-                        isCfrRecording, epochResetPending, src.timelineValid || src.sawSyncPendingPackets);
+                        AudioPullState::kContinuous, epochResetPending, src.timelineValid || src.sawSyncPendingPackets);
                 sparseStartedSourceCanSilence = ce::audio::ShouldTreatSparseStartedSourceAsSilence(
-                    isCfrRecording, src.timelineValid, src.bootstrapComplete, optionalUnstarted, finalStopDrain);
+                    AudioPullState::kContinuous, src.timelineValid, src.bootstrapComplete, optionalUnstarted, finalStopDrain);
                 bufferedTimelineSamples = GetBufferedTimelineSamples(src);
                 sparseStartedSourceMaySilence =
                     ce::audio::ShouldTreatStartedTimelineSourceShortfallAsSilence(
@@ -585,7 +546,7 @@ bool MediaEngine::PullTrackGapAndBuffer(AudioPullState& s, int track, const std:
                         kSparseStartedPartialSilenceThresholdSamples) ||
                     inactiveStartedAppSourceMaySilence;
                 if (!trackLargeBacklogDrain &&
-                    ce::audio::ShouldDeferCfrAudioPullForSourceBuffer(isCfrRecording, forceDrain, optionalUnstarted,
+                    ce::audio::ShouldDeferCfrAudioPullForSourceBuffer(AudioPullState::kContinuous, forceDrain, optionalUnstarted,
                                                                       sparseStartedSourceMaySilence, samplesToEncode,
                                                                       bufferedTimelineSamples)) {
                     deferForSourceBuffer = true;
@@ -612,7 +573,7 @@ bool MediaEngine::PullTrackGapAndBuffer(AudioPullState& s, int track, const std:
                     sourceIngestIdleMs <= ce::audio::kAudioIngestLiveSourceWindowMs;
                 if (!trackLargeBacklogDrain && !inactiveStartedAppSourceMaySilence && !finalStopDrain &&
                     ce::audio::ShouldHoldCfrAudioPullForLateLiveSource(
-                        isCfrRecording, forceDrain, src.timelineValid, src.bootstrapComplete, !sourceEpochClosed,
+                        AudioPullState::kContinuous, forceDrain, src.timelineValid, src.bootstrapComplete, !sourceEpochClosed,
                         sourceRecentlyDeliveredRealPackets, samplesToEncode, bufferedTimelineSamples,
                         audioIngestReservoirExtraMs)) {
                     const int64_t shortfallSamples =
