@@ -6,9 +6,12 @@
   min): no losses, every track exactly as long as the video, and the user found nothing. Comparing the two audio tracks in the
   files still showed the game's track drifting by 27 ppm, which recordings of older builds have too. Lesson: counters and time
   stamps cannot prove sync; compare tracks in the file (both contain the game's sound).
-- Fixed in 6b635225 to 7cc49ae0: the program's stream is timed against its output (`multi-audio-capture.md`), pictures after a
+- Fixed in 6b635225 to 7d1616b0: the program's stream is timed against its output (`multi-audio-capture.md`), pictures after a
   stall are chosen for their slot and reservoirs thin evenly (`cfr-capture-sync.md`), logs are written in the background
   (`regression-testing-and-logging.md`), a program takes its own output's delay.
+- Older issues met on the way, also fixed: the drift lane left every device a steady offset (0.28 ms at 28 ppm) and the
+  resampler's 16 held samples another 0.33 ms; a game's render thread wrote long and important log lines to the file itself
+  (4c3849b0); 230 s of the unit suite were idle waits of the telemetry fixture.
 - Next hardware run: one recording of 15 minutes or more with a game track. `[ProgramAudio]` names the delay; two tracks must
   stay within about 1 ms of each other.
 
