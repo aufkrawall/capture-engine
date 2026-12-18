@@ -18,7 +18,11 @@ rebase and the `[AppLatency]`/`[AppDrain]` logs; a remaining mention in an evide
 - `common/config/audio_device_selector.h` says what `device=` means ("" default, `communications`, id or name, renumbered
   USB names); `audio/endpoint_lookup` applies it. `js/audio_devices.js` mirrors it; both run
   `tests/audio_device_selector_cases.inc`.
-- Render delay is measured per output (`captureengine/media/render_latency_plan.h`).
+- Render delay is measured per output (`captureengine/media/render_latency_plan.h`). A program gets the delay of the output
+  it plays on: `captureengine/media/program_output.h` asks the volume mixer at every start and writes the endpoint into the
+  source's `device`. A program that changes its output during a recording keeps the delay it started with.
+- Every source's clock drift is bent by the intake resampler, program sources included since 2026-12-18. A program's
+  packets get their true time first, see "A program's own stream falls behind".
 - `audio/live_audio_health.h`: device gone 2 s, or a microphone without one sound for 20 s ->
   `CaptureState::recordingAudioWarnings` -> overlay notice, `ce_status_info_t.recording_audio_warnings` (API 2.4), Home.
 - `audio/track_titles.h` names tracks; the bracketed part of a device name is left out because it can be a person's name.
@@ -26,6 +30,33 @@ rebase and the `[AppLatency]`/`[AppDrain]` logs; a remaining mention in an evide
 - Web UI: `api/v1/audio/levels` uses Windows' meters and opens no stream; `api/v1/audio/listen` opens one microphone for 15 s.
 - Rejected: recording all devices by default (Bluetooth call mode, privacy, players play only track 1).
 - Open: no hardware run with several devices; the microphone test was never run against a real microphone.
+
+## A program's own stream falls behind (found and fixed 2026-12-18, hardware run pending)
+
+- **Fact about Windows:** process loopback is a virtual device on the system clock. It hands out 480 frames every 10 ms and
+  stamps them with that moment, but the frames are what the sound card's clock rendered next. On a card 27 ppm fast the
+  content falls 1.6 ms behind per minute. Nothing shows it: samples per QPC 0.00 ppm, arrival rate against the wall clock
+  -1 ppm, `gapSamples=0`, `Drift=0.00 ms`. The packet phase at the start adds -7 to +2 ms (ten recordings).
+- **Evidence** (track 1 = game, track 2 = system + mic, positions compared by correlation in the files): +0.2 ms at the
+  start to 28.8 ms at 18 min (0.1.7751 `20261218_140856` r0003), 25.9 ms (r0004), 22.8 ms (r0005, DXGI duplication);
+  56.5 ms at 30 min on 0.1.7168, 42.9 ms at 28 min on 0.1.7744, 48.9 ms at 30 min on 0.1.7749. So it predates the
+  2026-12-18 audio work. The delay does not reset when the program's sound pauses (1.36 s of gaps, same line after them),
+  and a new capture starts without it.
+- **Fix:** `audio/program_delay.h` compares the program's stream with the outputs' loopback streams by phase correlation
+  (4 s windows on a 12.5 kHz mono grid, every 2 s, about 1 ms of CPU) and fits a line through five minutes of answers.
+  `audio/aligned_program_capture.h` wraps the program captures: it corrects the time stamps by at most 250 ppm (0.4 cent),
+  faster only in silence, and renews a stream that is 30 ms behind. The second capture runs beside the first until it is
+  measured, then one packet fades from one to the other, accurate to 0.3 ms in tests. The lane then bends the drift.
+- An output a program plays on that is not recorded is listened to for its time alone (`MediaEngine::programReferences`).
+- Real sound gives scores of 0.3 to 0.9, unrelated sound below 0.04; the answer comes after 0.75 s. Windows' stamps for an
+  output wander by about 1 ms within a minute, which is why a line is fitted and single answers are not followed.
+- **Log lines:** `[ProgramAudio] ... runs X ms late against output N` (first answer), `delay= corrected= score=`
+  every 5 ms of change, `starting a fresh stream beside it`, `continues on the fresh stream`, and one line at the stop with
+  `answers= unmatched= jumps= renewals=`. Many `unmatched` with no answer: the program plays where nobody listens.
+- **Rejected:** correcting by the card's clock rate alone. It needs assumptions about Windows' buffering (a pause, a slow
+  card) that nobody here can check, and it misses the phase at the start.
+- **Open:** a card that runs slower than the system clock. The stream then runs dry now and then; the simulation assumes an
+  empty 10 ms tick, which would be 10 ms of silence every few minutes. No recording from such a card exists yet.
 
 ## Closed-epoch track bootstrap deadlock and `ERROR_ACCESS_DENIED` worker churn (2026-12-06)
 
@@ -337,7 +368,7 @@ For CFR capture, audio is never a recovery mechanism for WGC/inject video pressu
 
 `tools/analysis/run_av_sync_matrix.py` now provides deterministic multi-track runtime coverage for the common regression shape: Track 1 is system loopback, Track 2 is process/app loopback for `dx12_av_sync_test.exe`, Track 3 mixes system+app overlap, and Track 4 is microphone when available. Tracks 1 and 2 are strict stimulus-aware checks. Track 3 is diagnostic/opportunistic because system loopback may already include the same app audio that process loopback captures, so its mixed marker phase can legitimately differ from either pure source. Track 4 is opportunistic because physical mic capture is not deterministic, but it is still recorded and reported if it hears usable marker evidence.
 
-WASAPI capture records device-reported stream latency, device period, packet duration, buffer depth, QPC, and device position as passive telemetry, but as of 2026-06-17 it is TELEMETRY ONLY — packets are placed at the raw (system loopback) / period-center (process loopback) QPC and audio is never advanced by `GetStreamLatency`. The render→loopback A/V offset is corrected by DELAYING video content (and equalizing faster sources up to it), never by advancing live audio, and the offset itself is modeled per device-domain and auto-measured by the product-safe audio-only probe (see `cfr-capture-sync.md` UPDATE 2026-06-17/18 and `audio_latency_probe`). Process loopback still applies a half-packet timestamp bias so the packet is aligned near its temporal center rather than the WASAPI QPC edge; logs identify this as `processLoopbackPacketBias=half_period`. If the probe is blocked, scattered, or likely audible, CE logs low sync confidence and does not invent a delay.
+WASAPI capture records device-reported stream latency, device period, packet duration, buffer depth, QPC, and device position as passive telemetry, but as of 2026-06-17 it is TELEMETRY ONLY — packets are placed at the raw (system loopback) / period-center (process loopback) QPC and audio is never advanced by `GetStreamLatency`. The render→loopback A/V offset is corrected by DELAYING video content (and equalizing faster sources up to it), never by advancing live audio, and the offset itself is modeled per device-domain and auto-measured by the product-safe audio-only probe (see `cfr-capture-sync.md` UPDATE 2026-06-17/18 and `audio_latency_probe`). Process loopback still applies a half-packet timestamp bias (the measured delay above comes on top) so the packet is aligned near its temporal center rather than the WASAPI QPC edge; logs identify this as `processLoopbackPacketBias=half_period`. If the probe is blocked, scattered, or likely audible, CE logs low sync confidence and does not invent a delay.
 
 ### Track fades span pulls; device drift at placement is measured (2026-09-25)
 
@@ -353,7 +384,7 @@ The 150 ms startup window (`ComputeStartupAwarePacketTimelineAdjustment`) tolera
 
 Evidence that closed the open question above (session 20261009_181916, 290 s WGC, AAC): `[STOP AUDIO PLACEMENT]` reported system loopback `driftPpm=-28.10` (5 overlap events, 392 samples) and microphone `-24.59` (7 events, 343 samples), zero gap events: each time the QPC placement error crossed the 1 ms slop (`ComputeStartupAwarePacketTimelineAdjustment`) the packet's leading 49 (mic) / 79-82 (loopback) samples were deleted behind a 1.3 ms fade-in, roughly once per 40-60 s per source. Track lengths and sync were exact; the cuts were the only CE-attributable audio imperfection in the recording. The Tier1 pull-side lane could never see this drift (placement keeps the ring QPC-aligned; its ring-level input also has an 83 ms deadband).
 
-Fix: `audio_sync/placement_drift_policy.h` (`PlanPlacementDrift`, called from `AudioLoopCommitSource` per packet). For non-app sources in steady state (`!firstTimelinePacket`, no late join, packet start >= 150 ms, write cursor not pinned to the exported cursor) a seam error of 1-5 ms that persists for 3 packets with one sign is left in place (no overlap trim, no silence insertion) and removed by a first-order lane (time constant 10 s, `swr_set_compensation(delta, 10 s)` on the intake resampler `src.resampler`, delta clamped to +-0.05% = +-240 per 10 s, slew <= 24 per 250 ms update). At 28 ppm that is ~0.05 cent and the seam error settles at ~13 samples (0.28 ms, inside the 1 ms slop). Seams > 5 ms or covering the whole packet are real discontinuities and keep the cut/insert path (`laneHardSeams`); app-audio sources are untouched (their gaps are real silence); an isolated jittery timestamp never engages the lane; a failed `swr_set_compensation` disables the lane for that source (`laneDisabled=1`) and the legacy path owns the seams again.
+Fix: `audio_sync/placement_drift_policy.h` (`PlanPlacementDrift`, called from `AudioLoopCommitSource` per packet). For sources in steady state (`!firstTimelinePacket`, no late join, packet start >= 150 ms, write cursor not pinned to the exported cursor) a seam error of 1-5 ms that persists for 3 packets with one sign is left in place (no overlap trim, no silence insertion) and removed by a first-order lane (time constant 10 s, `swr_set_compensation(delta, 10 s)` on the intake resampler `src.resampler`, delta clamped to +-0.05% = +-240 per 10 s, slew <= 24 per 250 ms update). At 28 ppm that is ~0.05 cent and the seam error settles at ~13 samples (0.28 ms, inside the 1 ms slop). Seams > 5 ms or covering the whole packet are real discontinuities and keep the cut/insert path (`laneHardSeams`); app-audio sources were left out until 2026-12-18 and take part since then (whole missing packets still become silence); an isolated jittery timestamp never engages the lane; a failed `swr_set_compensation` disables the lane for that source (`laneDisabled=1`) and the legacy path owns the seams again.
 
 Measured facts (tests `PlacementDrift*`): `swr_set_compensation` on the same-rate (microphone) resampler forces the resample engine on mid-stream without a click (worst sample step equals the sine's own slope even when engaging at a waveform peak) and without shifting content, but holds back the resampler's half filter (16 samples = 0.33 ms) once, which the lane sees as a small seam error and regulates; the 192 kHz loopback resampler already resamples, so engaging adds nothing there. A positive delta adds samples (device slower than QPC). Diagnostics: `[AudioLoop] Placement drift lane engaged|update ...` (first engagement, then >= 12 ppm changes at most every 5 s) and the extended `[STOP AUDIO PLACEMENT] ... laneEngaged laneDisabled lanePpm laneUpdates laneOverSlopPackets laneHardSeams laneMaxSeamErr`. Expected on a repeat of the 290 s recording: `overlapEvents=0` for sources 0/1, `lanePpm` near the old `driftPpm` (about -28 / -25), `laneHardSeams=0`. Open: the loopback seam sizes (79-82 samples, constant) suggest coarse timestamp quantisation; the lane tolerates up to the 5 ms window (modelled with an 80-sample quantum in `CoarseQuantizedTimestampsDoNotCauseCutsOrRunaway`), real hardware confirmation pending. A real stall that exceeds the budget (> 500 ppm sustained) still falls back to cuts by design.
 

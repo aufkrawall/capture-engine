@@ -766,6 +766,13 @@ the CRT `abort()`/`std::terminate` pair, so the interesting frame is the third o
   inside (inject: WMI sink, ETW consumer, poller, delayed injection; media: `MediaSessionBinding` binds the session's
   sink). The level stays process-wide; only a process that owns itself calls `Log_SetLevel`. A thread that forgets the
   binding writes the runtime log instead of the role file: wrong file, never a crash. Tests: `tests/test_log_sinks.cpp`.
+- **A thread that logs never waits for a file (2026-12-18).** `common/logging/log_file_writer.h`: `Append` queues the line,
+  one writer thread per file hands it to the system, normally within a millisecond. Before, every `Log()` wrote and flushed
+  under the process-wide lock, and one write of 1110 ms froze the encoder thread for that long. A log is complete after
+  `Log_Shutdown` or with the last reference to its sink; tests read it only then. A crashing helper process flushes for up
+  to 0.5 s before its dump (`Log_FlushBeforeCrashDump`); a process killed from outside or by a fail-fast can lose its last
+  millisecond. `[LOGGING] Writing this file took N ms` explains hitches other programs had at that moment. The hook's
+  direct lines (`HookLogImportant`) still write on the calling thread of the game.
 - Prefer logs that make transition and ownership changes reconstructible later.
 - Keep logs specific enough to compare traces across regressions.
 - Rate-limit logs in per-frame paths so diagnosis stays useful instead of turning into noise.

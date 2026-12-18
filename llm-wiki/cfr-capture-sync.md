@@ -1,7 +1,24 @@
 # CFR Capture Sync
 
-Last cross-checked: 2026-10-28 (held D3D12 capture completion Signal reverted, the HotS stall was a USB mic; frame-ring hand-off before the detach retarget; `InjectFrameRingIngestCursor` ordering and fault resync; 2026-10-19: display-sample claim rule; post-FSR DLSS-G final-output source groups; source reads polled after AV1 show-existing repeats; inject frame zero by content target + inject encoder prewarm; pre-limiter inject frames carry their present release; final-output clock causality and the in-flight copy tail; 2026-10-17: AV1 show-existing repeats and the pacer; 2026-10-16: inject source-read marker placement and no GPU wait on a CPU-verified fence; 2026-10-15: inject source-read leases and restart after a drain timeout; earlier sections retain their dated evidence).
+Last cross-checked: 2026-12-18 (after a stall); 2026-10-28 (held D3D12 capture completion Signal reverted, the HotS stall was a USB mic; frame-ring hand-off before the detach retarget; `InjectFrameRingIngestCursor` ordering and fault resync; 2026-10-19: display-sample claim rule; post-FSR DLSS-G final-output source groups; source reads polled after AV1 show-existing repeats; inject frame zero by content target + inject encoder prewarm; pre-limiter inject frames carry their present release; final-output clock causality and the in-flight copy tail; 2026-10-17: AV1 show-existing repeats and the pacer; 2026-10-16: inject source-read marker placement and no GPU wait on a CPU-verified fence; 2026-10-15: inject source-read leases and restart after a drain timeout; earlier sections retain their dated evidence).
 Stale-risk: low
+
+## After a stall: pictures for the slot, and no holes (2026-12-18, hardware run pending)
+
+- **One slot per pass.** `ResolveCfrSlotQpc` (`capture_policy/cfr_startup.h`) names the output slot a loop pass fills, for
+  both backends and before selection. The wake time is only the alarm clock: `Timer skip-ahead` rebases it to now while the
+  overdue slots are still owed. Until 0.1.7751 inject selected for the wake time and wrote the slot's PTS, so after a stall
+  its pictures ran ahead of the sound by the whole stall, shrinking to zero at half speed, and kept one or two frames of
+  lead afterwards (`exitDebt=1`). Signature in old logs: `[Inject CFR] Repeat pressure ... targetResidualMax` far above
+  half a frame. Seen in `20261218_140856` r0004: 1111 ms stall, residual 1013 ms, 2.1 s of alternating new and repeated
+  pictures in the file. The WGC/DXGI path had been fixed for this earlier; the condition left inject out.
+- **Room is made by the picture missed least** (`ChooseFrameMissedLeast`, `capture_policy/source_state.h`): the frame
+  whose neighbours are closest goes, never a block of the newest. With overdue slots the inject ring holds 0.1 s of source
+  frames but has to cover the whole catch-up; keeping the oldest froze the picture for up to 458 ms in the model, thinning
+  keeps it moving. Screen capture's reservoir trims use the same rule; they used to drop the 17 newest of 58 at once.
+- **What stalled it:** one write to CE's own log file, which Windows held up for 1.1 s. Logs have a writer thread since
+  (`regression-testing-and-logging.md`). Other stalls (GPU, focus change) still exist, hence the rules above.
+- Tests: `tests/test_cfr_stall_recovery.cpp` replays stalls of 80 ms to 4 s at 30 to 144 fps through the product policies.
 
 ## HotS inject-recording Present stall: a USB microphone, not the capture (2026-10-28)
 
@@ -82,7 +99,7 @@ Validated in `20261019_180734` (0.1.7269, same game and settings, 36.3 s):
 - First `[Cadence Health]` `AgeMax=29294us` (was 336 ms); phase lock `Acquire=1 Rephase=0 Release=0`.
 - Over the recording, 1 skip and 1 repeat:
   - The repeat (18:09:26.478, `Input: 119`) is a game hitch: the limiter logged one frame 4.5 ms late, and no skip followed.
-  - The skip is tick 1 (frame 18 -> 20, `Superseded=1`). The inject live grid anchored where frame zero's encode and the A/V start reset ended (`liveStartQpc = afterInit`, 5.6 ms after the start-frame selection). Each inject tick's content target is `GetNextInjectCfrOutputQpc(liveStartQpc, n) - delay`, so tick 1's target lay I + 5.6 ms after frame zero's, nearer frame 20.
+  - The skip is tick 1 (frame 18 -> 20, `Superseded=1`). The inject live grid anchored where frame zero's encode and the A/V start reset ended (`liveStartQpc = afterInit`, 5.6 ms after the start-frame selection). Each inject tick's content target is the slot (`ResolveCfrSlotQpc` today) minus the delay, so tick 1's target lay I + 5.6 ms after frame zero's, nearer frame 20.
 - Fixed (2026-10-19), validated in `20261019_182429` (0.1.7270, 37.9 s): `Inject CFR start frame: ageUs=3136`, `live grid anchored at frame-zero selection: commitLatenessUs=6476`, frame 2 one interval after frame 1, `Superseded=0`, phase lock 1/0/0, audio startup shared offset 0 (was ~20900 samples). The whole recording has 0 skips and 1 repeat, at 18:25:49 (`Input: 119`), where the limiter logged two frames up to 5.2 ms late (`phaseSkipped=3`): a game hitch, correctly a repeat. `SelectInjectCfrStartFrame` records the instant frame zero was selected for (`injectStartSelectionQpc`). At the first commit, `ce::capture_policy::ResolveInjectCfrLiveAnchor` anchors the inject grid there, the way the WGC start contract anchors at its `liveQpc`, so tick n's target is frame zero's + n*I.
   - A commit more than one interval after the selection (failed prewarm, slow device) anchors at commit - I instead. Tick 1 is then due at the commit and no live tick starts overdue (no catch-up burst); the delay costs that much content once, one interval less than the old anchor did.
   - The audio anchor (frame zero's source QPC) is unchanged and now matches the video grid exactly; with the old anchor every later frame sat the commit lateness after its PTS relative to it.
@@ -261,7 +278,7 @@ reproducible validation: [refactor-contracts.md](refactor-contracts.md).
 
 Packet PTS are exact (`n/fps`), the CFR audio target follows them sample-exactly (`GetExpectedFinalDurationUs`), and audio samples are placed by QPC. The real-time slot grid must therefore advance by exactly `qpcFrequency/fps`. It used to stride `targetIntervalTicks = qpcFrequency / fps` (integer), which is 83333 instead of 83333.33 at 10 MHz/120 fps: the grid ran fast by `fraction/interval` (4 ppm at 60/120, 6.4 at 144, 16 at 240, 28 at 360 fps). Nothing noticed, because shortfall, wake timer and grid resync all lived in the same truncated domain; video content fell behind audio by 14-100 ms per recorded hour, the audio consumer crept past the capture edge by the same amount (absorbed by the ingestion reservoir), and capture sync (whose limiter already uses a Bresenham rational grid) slipped one repeat per `interval/ppm` (about 4.3 min at 240 fps).
 
-Invariant: every absolute slot position, wake deadline and elapsed-slot count uses `common/capture/cfr_rational_grid.h` - `GetSlotQpc`/`TryGetSlotOffsetQpc` (`floor(n*F/fps)`), `GetSlotIndexAtOrBefore` (exact inverse), `NextSlotIntervalQpc` (remainder stepping for `nextSampleTime`, remainder reset at every re-anchor). `GetNextCfrOutputQpc`/`GetNextInjectCfrOutputQpc` take `(qpcFrequency, fps)`; the encoder selection grid uses `ComputeIdealOutputQpcOnRationalGrid`. `targetIntervalTicks` stays valid only as a duration (tolerances, waits, budgets, one extra catch-up slot offset). `CfrRationalGridTest.EncoderSessionNeverStridesTheTruncatedInterval` scans the logical `media_main.cpp` source for the retired stride patterns. Short A/V matrix runs cannot detect this class (0.24 ms per minute at 120 fps); long-span unit tests pin it. Hardware check: a multi-hour 240 fps recording should show no growing A/V offset and no steady `Late live source hold` / reservoir growth.
+Invariant: every absolute slot position, wake deadline and elapsed-slot count uses `common/capture/cfr_rational_grid.h` - `GetSlotQpc`/`TryGetSlotOffsetQpc` (`floor(n*F/fps)`), `GetSlotIndexAtOrBefore` (exact inverse), `NextSlotIntervalQpc` (remainder stepping for `nextSampleTime`, remainder reset at every re-anchor). `GetNextCfrOutputQpc` takes `(qpcFrequency, fps)`; the encoder selection grid uses `ComputeIdealOutputQpcOnRationalGrid`. `targetIntervalTicks` stays valid only as a duration (tolerances, waits, budgets, one extra catch-up slot offset). `CfrRationalGridTest.EncoderSessionNeverStridesTheTruncatedInterval` scans the logical `media_main.cpp` source for the retired stride patterns. Short A/V matrix runs cannot detect this class (0.24 ms per minute at 120 fps); long-span unit tests pin it. Hardware check: a multi-hour 240 fps recording should show no growing A/V offset and no steady `Late live source hold` / reservoir growth.
 
 ## Inject contention invariants (2026-07-12)
 
@@ -634,8 +651,8 @@ Important interpretation: a `Final packet timeline` delta near zero proves file-
 The 2026-06-16 fix delayed video by `max(per-source captureLatencyMs)` and equalized faster sources up to it. Modeling latency PER-SOURCE was wrong and regressed real use (session `20260617_010909`, Fortnite/WGC): the user set `[Audio] capture_latency_ms=46` but `[General]=0`, so app process-loopback inherited 0 while system loopback got 46; equalization then delayed the game's app-loopback by 46 ms even though it shares the SAME render endpoint. Latency is a per-DEVICE-DOMAIN property:
 
 - **Domain 1 = one value per render endpoint (2026-12-18):** every recorded output is measured on its own
-  (`captureengine/media/render_latency_plan.h`); a program's own audio takes the default output's value, because nothing tells
-  where it plays, and so does an output that cannot be measured. A manual `[AudioSync] audio_capture_latency_ms` still
+  (`captureengine/media/render_latency_plan.h`); a program's own audio takes the value of the output it plays on
+  (`program_output.h`), and an output that cannot be measured takes the default output's. A manual `[AudioSync] audio_capture_latency_ms` still
   applies to all of them, a section's `capture_latency_ms` to its own.
 - **Domain 2 = each mic/input:** its own value (`[General] mic_capture_latency_ms` or per-mic `capture_latency_ms`). Mics no longer inherit the render-endpoint value (`common/config/config.cpp` mic fallback fixed). This is the regression fix.
 

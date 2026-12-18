@@ -1,5 +1,17 @@
 # llm-wiki Log
 
+### 2026-12-18 - First recordings with the new audio engine: clean logs, three older sync faults in the files
+
+- Session `20261218_140856` (0.1.7751, four inject recordings of Heroes of the Storm, one DXGI duplication of Fortnite, 1 to 18
+  min): no losses, every track exactly as long as the video, and the user found nothing. Comparing the two audio tracks in the
+  files still showed the game's track drifting by 27 ppm, which recordings of older builds have too. Lesson: counters and time
+  stamps cannot prove sync; compare tracks in the file (both contain the game's sound).
+- Fixed in 6b635225 to 7cc49ae0: the program's stream is timed against its output (`multi-audio-capture.md`), pictures after a
+  stall are chosen for their slot and reservoirs thin evenly (`cfr-capture-sync.md`), logs are written in the background
+  (`regression-testing-and-logging.md`), a program takes its own output's delay.
+- Next hardware run: one recording of 15 minutes or more with a game track. `[ProgramAudio]` names the delay; two tracks must
+  stay within about 1 ms of each other.
+
 ### 2026-12-18 - Several sound devices at once: engine, page and warnings
 
 - Audit and full implementation, f1088b86 to 6e569fb3. The engine now runs in tests against simulated sound cards that emit a
