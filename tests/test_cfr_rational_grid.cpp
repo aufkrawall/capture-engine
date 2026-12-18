@@ -98,7 +98,7 @@ TEST(CfrRationalGridTest, InvalidInputAndOverflowFailClosed) {
 TEST(CfrRationalGridTest, OutputAndSelectionGridsHaveNoLongRunDrift) {
     constexpr int64_t kStart = 5000000;
     EXPECT_EQ(policy::GetNextCfrOutputQpc(kStart, 120ull * 3600ull, kQpc10MHz, 120, 0), kStart + 3600ll * kQpc10MHz);
-    EXPECT_EQ(policy::GetNextInjectCfrOutputQpc(kStart, 3ull * 240ull * 3600ull, kQpc10MHz, 240, 0),
+    EXPECT_EQ(policy::GetNextCfrOutputQpc(kStart, 3ull * 240ull * 3600ull, kQpc10MHz, 240, 0),
               kStart + 3ll * 3600ll * kQpc10MHz);
     // Selection grid: tick 1 at the grid start, tick k at (k - 1) exact slots after it.
     EXPECT_EQ(ComputeIdealOutputQpcOnRationalGrid(kStart, 1, kQpc10MHz, 120), kStart);

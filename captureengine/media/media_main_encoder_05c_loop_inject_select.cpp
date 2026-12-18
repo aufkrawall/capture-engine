@@ -155,13 +155,9 @@ if (!config.video.useVFR) {
     maxBufferedInjectDepthSinceLog = std::max(maxBufferedInjectDepthSinceLog, bufferedInjectFrames.size());
     uint32_t trimmedInjectFrames = 0;
     while (bufferedInjectFrames.size() > maxBufferedInjectFrames) {
-        const bool preserveFront =
-            ce::capture_policy::ShouldPreserveInjectFrontAtBufferCap(
-                bufferedInjectFrames.front().timestamp, livePlayoutTargetQpc, leadToleranceQpc);
-        const size_t trimIndex =
-            preserveFront && bufferedInjectFrames.size() > protectedInjectTailFrames + 1
-                ? bufferedInjectFrames.size() - protectedInjectTailFrames - 1
-                : 0;
+        const size_t trimIndex = ce::capture_policy::ChooseInjectFrameToGiveUp(
+            bufferedInjectFrames.size(), protectedInjectTailFrames, livePlayoutTargetQpc, leadToleranceQpc,
+            [&](size_t index) { return bufferedInjectFrames[index].timestamp; });
         auto trimIt = bufferedInjectFrames.begin() + static_cast<std::ptrdiff_t>(trimIndex);
         QueuedFrame staleFrame = std::move(*trimIt);
         bufferedInjectFrames.erase(trimIt);

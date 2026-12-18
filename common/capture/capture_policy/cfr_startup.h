@@ -40,9 +40,17 @@ inline int64_t GetNextCfrOutputQpc(int64_t liveStartQpc, uint64_t liveTicksOutpu
     return ce::cfr_grid::GetSlotQpc(liveStartQpc, liveTicksOutput, qpcFrequency, fps, fallbackQpc);
 }
 
-inline int64_t GetNextInjectCfrOutputQpc(int64_t liveStartQpc, uint64_t liveTicksOutput, int64_t qpcFrequency,
-                                         int fps, int64_t fallbackQpc) {
-    return GetNextCfrOutputQpc(liveStartQpc, liveTicksOutput, qpcFrequency, fps, fallbackQpc);
+// The output slot a loop pass fills: which source frame it shows, which cursor and camera samples go
+// with it, and which packet time it gets are all decided for this one time. A live CFR pass fills the
+// next slot of the immutable grid, whatever the backend. The wake time is only the pass's alarm clock:
+// after a stall it is rebased to now while the overdue slots are still owed, and a frame picked for it
+// would be shown that much too early against the audio.
+inline int64_t ResolveCfrSlotQpc(bool useVFR, bool recordingOutputLive, int64_t liveStartQpc,
+                                 uint64_t liveTicksOutput, int64_t qpcFrequency, int fps, int64_t wakeQpc) {
+    if (useVFR || !recordingOutputLive) {
+        return wakeQpc;
+    }
+    return GetNextCfrOutputQpc(liveStartQpc, liveTicksOutput, qpcFrequency, fps, wakeQpc);
 }
 
 inline bool ShouldAdvanceWakeDeadlineForCfrCatchupTick(bool useScreenGrab, bool injectRecoveryActive) {

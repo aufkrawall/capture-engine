@@ -3,14 +3,11 @@
 #include "common/capture/time_grid.h"
 
 void MediaEncoderSession::LoopWgcTarget() {
-        scheduledOutputQpc = scheduledSampleQpc;
-        if (!config.video.useVFR && recordingOutputLive && activeScreenGrab) {
-            // Wake deadlines may rebase after expensive work, but source selection,
-            // cursor sampling, and submission stay on the immutable CFR grid. Extra
-            // held slots repay debt without duplicate QPC or postponing the next wake.
-            scheduledOutputQpc = ce::capture_policy::GetNextCfrOutputQpc(
-                liveStartQpc.QuadPart, liveTicksOutput, qpcFreq.QuadPart, config.video.fps, scheduledSampleQpc);
-        }
+        // Selection, cursor sampling and submission of this pass share one slot. Extra held slots
+        // repay debt without duplicate QPC or postponing the next wake.
+        scheduledOutputQpc = ce::capture_policy::ResolveCfrSlotQpc(
+            config.video.useVFR, recordingOutputLive, liveStartQpc.QuadPart, liveTicksOutput, qpcFreq.QuadPart,
+            config.video.fps, scheduledSampleQpc);
 
         popped = false;
         wgcTelemetryTickArmed = false;

@@ -33,14 +33,13 @@ void MediaEncoderSession::LoopEmit() {
                                                               static_cast<uint64_t>(wgcQueueTickSampleCount))
                                          : 0u;
         }
-        if (scheduledLiveCfrTick && !useScreenGrab) {
-            // Timer rebases keep the worker wake cadence near wall time, while liveTicksOutput owns the
-            // immutable CFR media grid. Keeping those clocks separate lets inject recovery submit an
-            // overdue extra slot without postponing the next normal 120 Hz wake by another tick.
-            scheduledOutputQpc = ce::capture_policy::GetNextInjectCfrOutputQpc(
-                liveStartQpc.QuadPart, liveTicksOutput, qpcFreq.QuadPart, config.video.fps, scheduledSampleQpc);
+        if (scheduledLiveCfrTick) {
+            // The same slot LoopWgcTarget selected for; resolved again because the recording can go live
+            // between the two, and the first live pass fills slot zero.
+            scheduledOutputQpc = ce::capture_policy::ResolveCfrSlotQpc(
+                config.video.useVFR, recordingOutputLive, liveStartQpc.QuadPart, liveTicksOutput, qpcFreq.QuadPart,
+                config.video.fps, scheduledSampleQpc);
         }
-
 
         if (!frameToProcess && useScreenGrab && config.video.useVFR && recordingOutputLive &&
             privacyRuntime.IsEnabled()) {
