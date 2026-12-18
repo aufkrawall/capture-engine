@@ -1,5 +1,13 @@
 # llm-wiki Log
 
+### 2026-12-18 - Several sound devices at once: engine, page and warnings
+
+- Audit and full implementation, f1088b86 to 6e569fb3. The engine now runs in tests against simulated sound cards that emit a
+  time code; that exposed what reading had missed, a pull-side "drift" lane that sped sound up whenever the picture trailed.
+- One recorder per endpoint and track, delay per output, device picker by the recorder's rules, track titles, live warnings
+  (API 2.4) and the connected-devices card. Current state and rejected ideas: `multi-audio-capture.md`, "Current model".
+- No hardware run with several devices yet, and the microphone test never met a real microphone.
+
 ### 2026-12-17 - Web UI: nobody has to guess how to spell a setting
 
 - User report: is `125` or `125Mbps`, `16` or `16-bit` right? Some guesses were silently misread (125 bits per second,

@@ -302,8 +302,7 @@ Measured volume and the families fixed on 2026-10-02 are in `refactor-roadmap.md
 - Do NOT throttle the audio-sync smoking-gun lines: `[AppDiag] place`/`consume`
   stay at their 1 s cadence (they pin the app-track-silence/backlog failure
   class; ~2 lines/s per app source is the accepted cost), as do
-  `[AppAudioCapture] Source Sync`/`Content`, the `[AppLatency] WARNING` and the
-  `[PullAudio] Drift debug` counters.
+  `[AppAudioCapture] Source Sync`/`Content`.
 - Already-fine patterns to keep: windowed summaries (`DX12 DIAG: ECL timing/10s`),
   `LogOncePerParam` (keyed by parameter and message format), log-on-diff FG
   plan/transition lines, and bounded "first K after transition" windows that log
@@ -372,7 +371,7 @@ Measured volume and the families fixed on 2026-10-02 are in `refactor-roadmap.md
   - `[PullAudio] Source primed ... app=0|1` makes the source type explicit. The analyzers ignore a late `app=0` prime for app-backlog classification, require a matching live join for a late `app=1` prime, and use stop-summary `process=-|name` only for historical logs. Ambiguous legacy evidence remains strict.
   - `[PullAudio] WARNING: Source underrun ... forceDrain=0` is a live audio underrun and remains strict. `forceDrain=1` means stop-tail padding during final endpoint drain; analyzers keep it visible as `audio_stop_tail_padding`, but it is diagnostic rather than failing when decoded strict markers/spread, CE zero residuals, and final packet/post-mux durations are clean.
   - `[PullAudio] Stop force-drain backlog ... forceDrain=1` is retained post-target input excluded from the exported endpoint and becomes diagnostic `audio_stop_force_drain_backlog` context. Live `forceDrain=0` extreme drift remains strict. For historical logs, downgrade occurs only when the latest per-source `[AppDrain]` state proves force drain; unmatched legacy warnings remain strict.
-  - Initial app-drain state reports `source_bootstrap_pending`; an acknowledged mid-recording capture reset reports `epoch_rejoin_pending` until the new epoch is ready. `within_slack` before the backlog controller has actually evaluated a source is stale evidence. `[AudioEpoch] WARNING: restored recording-sticky source bootstrap eligibility` means the pull owner repaired an impossible liveness state and is a strict event even though the recording may continue.
+  - `[AudioEpoch] WARNING: restored recording-sticky source bootstrap eligibility` means the pull owner repaired an impossible liveness state and is a strict event even though the recording may continue.
   - `[StopAudio] forceDrain ... iterations=...` shows final bounded drain progress. `forceDrain incomplete` and `forceDrain made no progress` are strict follow-up evidence.
   - `[A/V SYNC CHECK]` and `[A/V SYNC SUMMARY]` expose `audio_vs_encoded_us`, `audio_vs_target_us`, `audio_vs_scheduled_us`, `residual_samples`, `target_samples`, and `cursor_samples` per track. In settled CFR, `residual_samples=0` is the hard zero-drift invariant; `[A/V ZERO DRIFT WARNING]` is a strict audio timeline fault even when final packet/container durations match.
 - `testapp/dx12_av_sync_test.cpp`

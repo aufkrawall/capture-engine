@@ -1,8 +1,10 @@
 # Multi Audio Capture
 
-Last cross-checked: 2026-12-18 ("Current model" below; the older sections were not re-verified)
-Stale-risk: high below "Current model": everything about app drain, Tier1, startup rebase/deferral, drop fades,
-`[AppLatency]`/`[AppDrain]` logs and pull-side drift describes code that f1088b86 deleted
+Last cross-checked: 2026-12-18 ("Current model" below; of the older sections only statements about deleted code were
+checked and removed)
+Stale-risk: medium below "Current model". Commit f1088b86 deleted the pull-side drift, drain and trim lanes, the startup
+rebase and the `[AppLatency]`/`[AppDrain]` logs; a remaining mention in an evidence section is history. The analyzers in
+`tools/analysis/` still read those lines from old logs.
 
 ## Current model (2026-12-18)
 
@@ -148,26 +150,6 @@ an eligible active root even if a larger independent tree starts. Diagnostics di
 `ProcessLoopbackSessionPolicyTest` covers new excluded descendants, alternate roots, unresolved paths, unrelated
 trees, and the existing PID/pre-session contract. Real recording content across this transition remains hardware validation.
 
-## App-drain diagnostic ownership (2026-10-27)
-
-`audio/app_audio_drain_diagnostics.{h,cpp}` owns one diagnostic history per `AudioSource` route;
-`PullTrackEncodeSources` observes the existing compensation decision without changing it. Active
-and within-slack are one `ChangeGate` category with a 5 s heartbeat. First activation, exceptional
-reason changes and startup/force-drain context changes remain immediate `[AppDrain] state` records.
-The state prefix and `forceDrain` field retain analyzer stop-backlog classification compatibility.
-`[AppDrain] summary` carries window/session observation and active/reason-transition counts,
-last-observed-state durations, delay/target/excess ranges, absolute compensation peaks and suppressed
-observations. Ranges and peaks include a state carried across a reporting boundary; durations do not
-prove audio content alignment. Normal buffer correction can oscillate frequently without an error.
-
-The pull owner flushes before acknowledging an epoch reset, preserving recording totals and excluding
-the unobserved epoch gap. Startup timeline reset flushes before starting new timeline totals. Both
-recording stop paths and cancellation flush after the audio worker joins; empty/repeated flushes are
-silent. Existing recording initialization/cleanup resets the history. This shares the existing pull
-and lifecycle serialization, with no timer thread or per-observation string formatting/allocation.
-`AppAudioDrainDiagnosticsTest` injects time and a sink, covering oscillation aggregation, heartbeats,
-boundaries, independent routes, context changes, numeric peaks and the production media log route.
-
 ## Process-loopback COM lifetime (2026-10-27)
 
 `AppAudioCapture::StartByPID/StartByName` acquires a shared `CaptureApartment` lease using
@@ -309,8 +291,6 @@ Recording the same source to multiple output tracks is supported, including dupl
 One physical source identity now owns exactly one WASAPI/process-loopback capture across configured sections and output routes: app identity is normalized process name/PID, while endpoint identity is source type plus normalized device ID/default endpoint. `MediaEngine::CoalesceCaptureRoutes` keeps route-local rings, resamplers, mix formats, and encoders, but `AudioLoop` copies each immutable raw packet into the follower-route queues before route-local conversion. App loopback requests the widest routed channel layout once and downmixes/converts per route; endpoint sources keep their native layout. This prevents the same microphone/app source from acquiring independent startup phases, packet queues, and QPC histories on different tracks. Diagnostics: `[AudioRoute] Capture topology`, `shares physical capture`, periodic `Fanned packet`, and the stop line with `fannedPackets`, `batchedPreStartDiscards`, and pending follower packets. A nonzero pending-follower count at stop is a failure signal.
 
 When the shared WGC anchor opens, the audio worker removes up to the process queue's full 256-packet retention bound of pre-anchor packets per source pass before resampling. The old one-stale-packet-per-outer-loop behavior let a large preserved startup queue remain hundreds of milliseconds behind live content, especially when every multi-track route started another physical process-loopback client. The bounded batch propagates pre-start evidence to every follower so shared startup rebase/priming semantics remain intact. `[AudioLoop] Batched pre-start discard ... nextPacket=...` distinguishes this expected cleanup from a live queue overrun.
-
-App backlog compensation is route-local. Routes of one physical capture share immutable input packets, but their track cursors, rings, resamplers, and mixed-source readiness can legitimately diverge. Feeding the maximum buffered lead of any sibling route into every route's drift controller can therefore speed up a healthy route whose own ring is nearly empty, causing repeated underruns and audible fades. Each route evaluates only its own buffered lead and keeps the existing 0.5% cap for a genuine route-local backlog. The lane is disabled while the CFR video timeline itself is recovering from wall-time shortfall: every live source naturally buffers then, and accelerating process-loopback alone would move it relative to system/microphone audio and video. `GetCaptureGroupBufferedSampleRange` is diagnostic only: a rate-limited `[AudioRoute] Shared capture route backlog diverged` warning reports a spread of at least 50 ms and states that compensation remains route-local.
 
 The one narrow exception is two app-audio captures of the *same resolved process feeding the same track*. Those would sum two independent WASAPI process-loopback captures of identical audio (each with its own buffering/packet phase and per-source equalization delay) into one track, which is never desirable: at best +6 dB, in practice comb filtering / a "metallic" timbre. `MediaEngine` dedupes by `ce::audio::AppAudioTrackIdentity` (lowercased process name, or PID when nameless, plus track index): the first capture for a `(process, track)` is created; any later duplicate for the *same track* is skipped with a `WARNING`. This does NOT touch the documented contracts — the same app on track 1 AND track 2 has two distinct identities (different track index) and is preserved, and mixed system/app/mic tracks mix different identities. The runtime per-track source summary `AudioLoop: Track N sources: [...]` plus a duplicate warning surface this at a glance.
 
@@ -469,8 +449,6 @@ Useful logs for this area:
 - `[A/V START] Audio source reset ... timelineValid=...`: confirms non-app sources are valid at the shared anchor. App sources are optional only until first packet evidence; if sync-pending or pre-start process-loopback packets were seen, bootstrap should wait for post-start real samples instead of encoding a leading silent chunk.
 - `[PullAudio] Track ... bootstrap complete ... forced=0 trimmed=0`: startup settled without the old forced-bootstrap/content-trim path. Any `forced=1` or nonzero `trimmed` is a validation failure.
 - `[PullAudio] Source primed ... lateStart=... app=0|1`: source-type-qualified prime timing. `app=0` covers system/microphone sources and must not be treated as late process-loopback backlog; `app=1` without a matching live-join remains actionable. Historical logs fall back to `[STOP AUDIO] ... process=-|name`, and ambiguous prime-only evidence stays strict.
-- `[PullAudio] Src N drift: trueDrift=... (rb=... expected=...) tier1=...% tier2=X tier2Applied=Y ...`: per-source buffer/drift status. `Src N` is the EXPANDED `audioSources[]` index (one entry per source×track), NOT the 5-entry config index from `MediaEngine::Init setting up audio source N` — e.g. one app process targeting tracks 1+2 occupies two expanded entries. `tier2` is only the drift-threshold flag (`ShouldActivateTier2Trim`); `tier2Applied` is whether a trim actually ran. In WGC CFR `tier2Applied` is always 0 (audio is never cut: `kWgcPreferVideoRepeatsOverAudioCuts=true`, wall-clock anchor false for CFR), so a steady `tier2=1 tier2Applied=0` with a large `trueDrift` is the intentional startup buffer (~280ms, all sources prime equally) preserved as benign latency — content is still placed by packet QPC and drained at stop, so it is NOT a sync error or a stuck-trim bug.
-- `[AppDrain] state ... reason=timeline_recovery ... active=0 forceDrain=0`: route-local app-audio acceleration was deliberately suppressed because the CFR video timeline was behind wall time. The video scheduler must repay this debt with held frames; audio correction must not chase it.
 - `[PullAudio] App source gap silence ...`: source-local sparse app padding. Expected for a started app source with no available packet for the current track range; not by itself a failure.
 - `[AudioLoop] Late source cursor advance ...`: a late packet arrived after the track cursor already encoded silence; this is explicit placement diagnostics, not a reason to move the exported track.
 - `[AudioLoop] Late app source live join ... suppressedGap=... preservedGap=... process=...`: a process-loopback source first became active late and CE trimmed stale source-local backlog instead of backfilling it into the live mix.
@@ -487,7 +465,6 @@ Useful logs for this area:
 - `[PullAudio] App source catastrophic backlog resync ...`: legacy-build evidence that CE deleted buffered app audio. Current code cannot emit this line; any occurrence remains a strict failure and identifies a stale executable or regression.
 - `[AppAudioCapture] Content (PID): peakAbs=... silentFlagFrames=... zeroFrames=... silent=...%`: per-window capture-content probe. `peakAbs>0` means real audio is being captured (so any track silence is downstream, not capture); `peakAbs≈0` with high silent% while the stream stays alive would indicate stuck-silent loopback content. Fortnite signals silence via `zeroFrames` (zero-content packets), not `silentFlagFrames`.
 - `[AppDiag] place src=... writeMinusEncoded=... ringAvail=.../1440000 ...` and `[AppDiag] consume src=... delayMs=... targetMs=... excessMs=... realCopied=... rbAvail=... syncReady=... STARVED_WITH_RING_DATA`: app-source placement/consumption diagnostics. Ring backlog includes intentional video/reservoir delay; evaluate excess relative to the current target rather than treating absolute backlog as content desynchronization. Failure signatures include a growing excess, a ring approaching capacity, or `STARVED_WITH_RING_DATA` (audio is buffered but contributes nothing).
-- `[AppLatency] WARNING: app audio src=N track=M delayMs=... targetMs=... excessMs=...`: live backlog is at least 50 ms above its protected target (`ResolveAppAudioLatencyTargetSamples` / `ShouldWarnAppAudioLatency`, `audio_sync/packet_clamp_and_drift.h`). CFR diagnostics and final live distributions use the same trailing peak already protected by `appAudioDrainTargetHold`; the source pull resets and republishes that target before the compensation-buffer guard, so stale targets cannot survive a skipped calculation. VFR and unready sources use the live target. A per-source `ChangeGate` gives immediate onset, 5 s warning heartbeats with `unchangedPulls`, and resets on recovery/start/stop. Intentional delay above 250 ms alone never warns. `AppAudioLatencyWarningTest` covers transient target dips, eventual hold release, persistent excess, boundaries, metering and production wiring (verified 2026-10-12). Force-drain pulls remain separate; queue/transport failures and underruns keep their existing integrity diagnostics.
 - `[STOP AUDIO LATENCY] Source N track=M appAudioDelay avg=..ms max=..ms targetAvg=..ms excessAvg=..ms excessMax=..ms ...`: per-source live backlog distribution, with stop-drain observations separate. Healthy buffering may spend all its time in the `300-600ms` absolute bucket when the video reservoir requests that delay. Excess, integrity counters and decoded content alignment determine whether audio actually fell behind; the absolute bucket alone does not.
 - `[PullAudio] WARNING: CFR audio ring near capacity ...`: pressure diagnostic. The code preserves audio; an actual overflow/drop is a validation failure.
 - `[PullAudio] WARNING: CFR post-resample backlog exceeded guard ...`: pressure diagnostic. The code preserves audio; post-resample trimming is a validation failure.

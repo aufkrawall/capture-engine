@@ -119,7 +119,7 @@ which is not a user-path action in the sense of invariant 4.
 7. **No capture impact.** Server and worker threads run below normal priority, SSE status is coalesced to 4 Hz, and
    fast routes are snapshot reads or non-blocking commands on the poll loop. Slow or interactive routes
    (`/api/v1/games/*`, `/api/v1/library/*`, `/api/v1/benchmarks/*`, `/api/v1/overlay/preview`, `/api/v1/camera/preview`,
-   `/api/v1/commands/target/launch`, `/api/v1/settings/pick_folder`, `/api/v1/devices`) dispatch to `WebUiWorkerPool`
+   `/api/v1/commands/target/launch`, `/api/v1/settings/pick_folder`, `/api/v1/devices`, `/api/v1/audio/*`) dispatch to `WebUiWorkerPool`
    (2 below-normal-priority threads, bounded queue) so folder pickers, media segmenting, device enumeration and preview
    rasterization never stall live SSE updates or fast controls. Completed work is posted back under a mutex, wakes the
    poll loop via `WebUiTransport::Wake()`, matches the original connection by monotonic `Connection::id` (preventing
@@ -710,6 +710,11 @@ The last three user-visible rows of the plan's section 10:
   cards whose second row is the `tracks` widget (`rows.js` over `js/track_picker.js`: one button per track any source uses
   and a dashed one per unused track on offer: the next new one, and with N tracks in use the gaps in 1..N - so a track
   everything moved off stays reachable, without twenty buttons for a device on track 21).
+  The tab starts with `audio_levels` (`js/audio_levels.js`, 2026-12-18): every connected device, its level, its tracks, a
+  hint for an output that plays unrecorded, and the microphone test. `GET /api/v1/audio/levels` (4 Hz while visible) reads
+  Windows' meters without opening a stream (`webui_audio_levels.cpp`); its answer also keeps `js/devices.js` current, so
+  pickers follow hot-plug. `POST /api/v1/audio/listen` opens one microphone for 15 s. `js/audio_devices.js` mirrors the
+  recorder's selector rules; both run `tests/audio_device_selector_cases.inc`.
   Three page-built cards follow (`js/audio_cards.js`): `audio_apps` (a line per game
   profile: switch and tracks), `audio_tracks` (what each track of the finished file holds) and `audio_devices`
   (`[SystemAudio.N]`, `[Microphone.N]`). `js/audio_routing_model.js` decides, without DOM. Its rows come from the snapshot's

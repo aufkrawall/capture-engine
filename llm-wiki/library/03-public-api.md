@@ -331,6 +331,8 @@ Notes on the draft:
   restores the client's surrounding packing. M2 tests both ordinary and nondefault ambient packing.
 - `ce_status_info_t` and `ce_setup_status_t` are caller-allocated, so the client sets `struct_size`
   and the runtime fills only the fields it knows (min of both sizes).
+- API 2.4 (2026-12-18) gave the reserved last field of `ce_status_info_t` a meaning: `recording_audio_warnings`
+  (`CE_AUDIO_WARNING_*`). A 2.3 runtime always wrote 0 there, so size and layout did not change.
 - `ce_event_t` is runtime-allocated. The client checks `struct_size` before reading appended fields.
 - Monitors use `item_size` because an array can't carry a per-item `struct_size` cleanly.
 - Header sections marked (M6)/(M9) are added to the shipped header only when that milestone lands.
