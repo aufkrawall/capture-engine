@@ -145,6 +145,9 @@ protected:
         ce_runtime_desc_t desc{};
         EXPECT_EQ(ce_runtime_desc_init(&desc, sizeof(desc), CE_API_VERSION), CE_OK);
         desc.client_name = "capi-telemetry-test";
+        // The engine asks the settings how long it may sleep only when it watches them; FakeSettings says 5 ms. Without
+        // this every sample waited for the two-second idle pass, twice.
+        desc.features |= CE_FEATURE_WATCH_SETTINGS;
         ce_runtime_t* rt = nullptr;
         EXPECT_EQ(ce_runtime_create(&desc, &rt), CE_OK);
         if (!rt)
