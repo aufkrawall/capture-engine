@@ -65,6 +65,7 @@ public:
     void Clear() {
         streams_.clear();
         delays_.clear();
+        endpoints_.clear();
         recordingStart_.store(0, std::memory_order_release);
     }
 
@@ -75,6 +76,15 @@ public:
     std::optional<int64_t> DelayOf(size_t stream) const {
         const auto found = delays_.find(stream);
         return found != delays_.end() ? found->second : std::nullopt;
+    }
+
+    // The endpoint a stream hears now (AudioPacket::endpointKey); 0 when that is not known.
+    void SetEndpoint(size_t stream, uint64_t endpointKey) {
+        endpoints_[stream] = endpointKey;
+    }
+    uint64_t EndpointOf(size_t stream) const {
+        const auto found = endpoints_.find(stream);
+        return found != endpoints_.end() ? found->second : 0;
     }
 
     // The moment the recording's timeline begins, in the packets' time; 0 until it is known. What a program played
@@ -89,6 +99,7 @@ public:
 private:
     std::map<size_t, HeardSignal> streams_;
     std::map<size_t, std::optional<int64_t>> delays_;
+    std::map<size_t, uint64_t> endpoints_;
     std::atomic<int64_t> recordingStart_{0};
 };
 

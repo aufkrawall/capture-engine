@@ -145,6 +145,14 @@ bool MediaEngine::AudioLoopPollSource(AudioLoopState& s, size_t srcIdx) {
             }
         }
 
+        // Another device than before: nothing is known about its clock, and the programs on it are heard here from now on.
+        const uint64_t endpoint = packet.endpointKey != 0 ? packet.endpointKey : packet.playedOn;
+        if (gotPacket && endpoint != 0 && endpoint != src.heardEndpoint) {
+            if (packet.endpointKey != 0)
+                ce::audio::NotePlacementDriftDeviceChange(src.placementDrift);
+            src.heardEndpoint = endpoint;
+        }
+
         if (gotPacket && packet.recordType == AudioPacketRecordType::EpochStart) {
             src.sawCaptureEpoch = true;
             const uint64_t previousCaptureEpoch = sourceCaptureEpochs[srcIdx];
@@ -276,11 +284,6 @@ bool MediaEngine::AudioLoopPollSource(AudioLoopState& s, size_t srcIdx) {
             if (packet.captureEpoch != 0) {
                 sourceCaptureEpochs[srcIdx] = packet.captureEpoch;
             }
-            if (packet.endpointKey != 0 && packet.endpointKey != src.heardEndpoint) {
-                if (src.heardEndpoint != 0)
-                    ce::audio::NotePlacementDriftDeviceChange(src.placementDrift);
-                src.heardEndpoint = packet.endpointKey;
-            }
             if (resumedAfterEnd) {
                 src.appCaptureRouteEnded->store(false, std::memory_order_release);
                 DLL_Log(
@@ -327,7 +330,16 @@ bool MediaEngine::AudioLoopPollSource(AudioLoopState& s, size_t srcIdx) {
 // and the default can move onto it at any time. Only one of them is recorded there; the sum would be louder and comb. The
 // one that already records the device keeps it, so nothing is audible when the other joins, and the other takes over
 // when it stops delivering.
+//
+// A program that is only wanted where its output is not recorded gives way to a source that hears that output.
 bool MediaEngine::IsHeardThroughAnotherSource(AudioLoopState& s, const AudioPacket& packet, size_t srcIdx) {
+    if (audioSources[srcIdx].config.onlyWhereOutputIsNot && audioSources[srcIdx].heardEndpoint != 0) {
+        const AudioSource& program = audioSources[srcIdx];
+        return std::any_of(audioSources.begin(), audioSources.end(), [&](const AudioSource& other) {
+            return other.sourceType == AudioConfig::SystemAudio && other.track == program.track &&
+                   other.heardEndpoint == program.heardEndpoint;
+        });
+    }
     if (packet.endpointKey == 0 || packet.sampleRate <= 0 || packet.blockAlign <= 0)
         return false;
     const int track = audioSources[srcIdx].track;

@@ -52,6 +52,9 @@ struct AudioConfig {
     // captureLatencyMs is what was measured for the output this source hears, not a wish of the settings. Where that
     // output changes during a recording, the new one's delay takes its place.
     bool captureLatencyMeasured = false;
+    // Of a program: its sound is left out of a track that records the output it plays on anyway, where it would be heard
+    // twice. The output can change while recording.
+    bool onlyWhereOutputIsNot = false;
     // More-specific (or later equally specific) profile selectors that own
     // matching processes instead of this profile-local audio source.
     std::vector<WhitelistEntry> processExclusions;

@@ -143,7 +143,7 @@ public:
         uint64_t packetTimelineOverlapSamples = 0;  // Packet-leading samples trimmed to avoid time overlap
         ce::audio::SteadyPlacementCorrectionStats steadyPlacement;  // Post-startup seam corrections
         ce::audio::PlacementDriftLane placementDrift;  // Device-clock drift absorbed by the intake resampler, not cuts
-        uint64_t heardEndpoint = 0;                // AudioPacket::endpointKey of the last sound placed
+        uint64_t heardEndpoint = 0;  // the endpoint it hears, as AudioPacket::endpointKey; of a program: plays on
         ce::audio::StampCorrection outputCorrection;  // for an output that is another one than when the recording began
         uint64_t lateAppJoinSuppressedGapSamples = 0;  // First app packet gap suppressed to join live timeline
         uint64_t lateAppJoinPreservedGapSamples = 0;   // Small live-join cushion retained for click-free fade-in

@@ -132,6 +132,7 @@ std::optional<int64_t> OutputWatch::Observe(size_t stream, const AudioPacket& pa
     const std::optional<int64_t> delay = fixed ? fixed : DelayOf(packet.endpointKey);
     heard_->Observe(stream, packet);
     if (packet.endpointKey != 0) {
+        heard_->SetEndpoint(stream, packet.endpointKey);
         heard_->SetDelay(stream, delay);
     }
     return delay;

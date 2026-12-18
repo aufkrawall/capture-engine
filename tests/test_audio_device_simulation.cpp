@@ -574,6 +574,48 @@ TEST(AudioDeviceSimulationTest, AGameThatMovesToAnotherOutputIsFollowed) {
     EXPECT_LE(WorstPitchError(session, 2, 0, {21.0, 89.0}), 0.0005);
 }
 
+// A live stream has one track for system audio and the game. The game is added only while it plays on an output that is
+// not in the stream: never twice, and never missing.
+TEST(AudioDeviceSimulationTest, AGameJoinsATrackOnlyWhereItsOutputIsNotOnIt) {
+    const auto before = [](int64_t moment) { return moment < At(20.0); };
+    const auto after = [](int64_t moment) { return moment >= At(20.0); };
+    const Device speakers{.id = "speakers", .onlyChannel = 0, .playing = before};
+    const Device headset{.id = "headset", .onlyChannel = 0, .playing = after};
+    const Device game{.id = "game.exe", .onlyChannel = 1, .captureLag = 2 * kMs};
+    AudioConfig own = Game("game.exe", {1});
+    own.onlyWhereOutputIsNot = true;
+    Session session(Devices({speakers, headset, game}), {Output("speakers", {1}), own});
+    session.machine.SetDefault(true, "speakers");
+    session.machine.outputsOf = [](const std::string&) { return std::vector<std::string>{"headset"}; };
+    session.Preroll(kSecond);
+    session.Start();
+    session.Record(60 * kSecond);
+    const int64_t length = session.Finish();
+    EXPECT_EQ(static_cast<int64_t>(session.Track(1).size()) / 2, length);
+    EXPECT_IN_PLACE(Read(session, 1, 0, {0.2, 18.9}), 0.5);
+    EXPECT_EQ(Loudest(session, 1, 1, {0.0, 19.0}), 0.0) << "the speakers have it already";
+    EXPECT_IN_PLACE(Read(session, 1, 1, {26.0, 59.0}), 2.5);  // found on the headset and added
+}
+
+// The game plays on an output of its own from the start: no need to find that out first.
+TEST(AudioDeviceSimulationTest, AGameOnAnotherOutputIsInTheStreamFromTheStart) {
+    AudioConfig own = Game("game.exe", {1});
+    own.onlyWhereOutputIsNot = true;
+    own.device = "headset";
+    // What the speakers play is 200 ms older, so it is not mistaken for the game.
+    Session session(Devices({{.id = "speakers", .onlyChannel = 0, .delay = [](int64_t) { return 200 * kMs; }},
+                             {.id = "headset"},
+                             {.id = "game.exe", .onlyChannel = 1}}),
+                    {Output("", {1}), own});
+    session.machine.SetDefault(true, "speakers");
+    session.Preroll(300 * kMs);
+    session.Start();
+    session.Record(5 * kSecond);
+    session.Finish();
+    EXPECT_IN_PLACE(Read(session, 1, 0, {0.2, 4.9}, 200.0), 0.5);
+    EXPECT_IN_PLACE(Read(session, 1, 1, {0.2, 4.9}), 0.5);
+}
+
 // A game that pauses its sound: whole packets are missing, and the pause is in the file where it was.
 TEST(AudioDeviceSimulationTest, AGamesPausesStayWhereTheyWere) {
     const auto paused = [](int64_t moment) { return moment < At(40.0) || moment >= At(43.0); };

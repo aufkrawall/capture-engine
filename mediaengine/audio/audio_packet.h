@@ -30,6 +30,7 @@ struct AudioPacket {
     double stampSlew = 0.0;       // How fast a correction moves the stamps (stamp_correction.h), per time; > 0: earlier
     uint64_t captureEpoch = 0;    // Successful WASAPI activation generation
     uint64_t endpointKey = 0;     // AudioEndpointKey of the endpoint this was heard on; 0 for a program's own audio
+    uint64_t playedOn = 0;        // Of a program's own audio: the endpoint that plays it too, once that is known
     AudioPacketRecordType recordType = AudioPacketRecordType::Data;
     bool endOfStream = false;  // Legacy mirror of recordType==EndOfStream during protocol migration
 };

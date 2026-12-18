@@ -213,6 +213,7 @@ void AlignedProgramCapture::Align(Stream& active, AudioPacket& packet) {
         correction_.Keep(packet);
         return;
     }
+    packet.playedOn = outputs_->EndpointOf(active.delay->Stats().stream);
     const int64_t wanted = std::min(std::max(active.delay->Hns(), kEarliestHns) + OutputDifference(active), kMaxCorrectionHns);
     correction_.Apply(packet, wanted, outputs_->RecordingStart());
     if (std::abs(active.delay->Hns() - loggedHns_) >= 50'000) {

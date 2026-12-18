@@ -144,7 +144,9 @@ int MediaEngine::StartAudioCaptures() {
     bool measured = false;              // somebody's delay depends on the output he hears
     for (AudioSource& src : audioSources) {
         src.outputCorrection.Reset();
-        src.heardEndpoint = 0;
+        src.heardEndpoint = src.sourceType == AudioConfig::Microphone
+                                ? 0
+                                : instance.audioBackend->EndpointKey(src.config.device, true);
         if (src.appCapture)
             played.push_back(src.config.device);
         else if (src.capture && src.sourceType == AudioConfig::SystemAudio)

@@ -127,7 +127,10 @@ TEST(LiveStreamConfigPolicyTest, AGameIsStreamedOnceNextToSystemAudio) {
         std::vector<AudioConfig> audio{output, game, microphone};
         ASSERT_TRUE(ce::live_stream::ApplyProfile(settings, &video, &audio, &error)) << error;
         EXPECT_EQ(audio[0].enabled, recordsOutput);
-        EXPECT_EQ(audio[1].enabled, !recordsOutput) << "the game's own source";
+        EXPECT_TRUE(audio[1].enabled) << "the game may play on an output the stream does not have";
+        EXPECT_EQ(audio[1].onlyWhereOutputIsNot, recordsOutput) << "but is not heard twice";
+        EXPECT_FALSE(audio[0].onlyWhereOutputIsNot);
+        EXPECT_FALSE(audio[2].onlyWhereOutputIsNot);
         EXPECT_TRUE(audio[2].enabled);
         EXPECT_EQ(audio[2].tracks, (std::vector<int>{1}));
     }
