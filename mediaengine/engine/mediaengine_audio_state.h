@@ -196,7 +196,8 @@ struct AudioLoopState {
     std::vector<std::deque<AudioPacket>> captureFanoutQueues{};
     std::map<int, int64_t> trackNextTimestamp{};
     ce::audio::LiveAudioHealth health{};
-    uint32_t audioWarnings{};  // as last published
+    uint32_t audioWarnings{};           // as last found
+    uint32_t publishedAudioWarnings{};  // as last told; behind while nobody is there to tell
     // Who records an endpoint on a track, and until when it was heard (100-ns QPC).
     struct EndpointRecorder {
         size_t source = 0;

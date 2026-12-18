@@ -313,6 +313,21 @@ TEST(AudioDeviceSimulationTest, AMissingOrSilentDeviceIsReportedWhileItIsRecorde
     session.Finish();
 }
 
+// The shared memory the overlay reads can be attached after the warning came up.
+TEST(AudioDeviceSimulationTest, AWarningNobodyCouldReadYetIsToldLater) {
+    Session session(Devices({{.id = "speakers"}}), {Output("speakers", {1}), Input("mic", {2})});
+    session.Preroll(kSecond);
+    session.Start();
+    session.Record(5 * kSecond);
+    const auto memory = std::make_unique<SharedMemoryLayout>();
+    session.instance.recordingMemory.Retarget(memory.get(), nullptr);
+    session.Record(2 * kSecond);
+    EXPECT_EQ(memory->runtimeState.recordingAudioWarnings.load(), ce::audio_warning::kMicrophoneMissing);
+    EXPECT_EQ(static_cast<OverlayNotificationType>(memory->runtimeState.notificationType.load()),
+              OverlayNotificationType::MicrophoneMissing);
+    session.Finish();
+}
+
 // The source that follows the Windows default changes cards mid-recording, to one with another format and clock.
 TEST(AudioDeviceSimulationTest, TheDefaultOutputChangesWithoutMovingTheSound) {
     Session session(Devices({{.id = "speakers", .rate = 192000, .periodFrames = 1920},

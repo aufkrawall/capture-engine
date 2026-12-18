@@ -308,19 +308,21 @@ void MediaEngine::AudioLoopWatchDevices(AudioLoopState& s) {
             warnings |= s.health.Observe(srcIdx, src.sourceType == AudioConfig::Microphone, src.capture->HasLiveDevice(),
                                          nowMs);
     }
-    if (warnings == s.audioWarnings)
+    if (warnings != s.audioWarnings) {
+        DLL_Log("[AudioHealth] warnings 0x%x -> 0x%x (output missing=%d microphone missing=%d microphone silent=%d)",
+                s.audioWarnings, warnings, (warnings & ce::audio_warning::kOutputMissing) != 0 ? 1 : 0,
+                (warnings & ce::audio_warning::kMicrophoneMissing) != 0 ? 1 : 0,
+                (warnings & ce::audio_warning::kMicrophoneSilent) != 0 ? 1 : 0);
+        s.audioWarnings = warnings;
+    }
+    if (warnings == s.publishedAudioWarnings)
         return;
-    const uint32_t appeared = warnings & ~s.audioWarnings;
-    DLL_Log("[AudioHealth] warnings 0x%x -> 0x%x (output missing=%d microphone missing=%d microphone silent=%d)",
-            s.audioWarnings, warnings, (warnings & ce::audio_warning::kOutputMissing) != 0 ? 1 : 0,
-            (warnings & ce::audio_warning::kMicrophoneMissing) != 0 ? 1 : 0,
-            (warnings & ce::audio_warning::kMicrophoneSilent) != 0 ? 1 : 0);
-    s.audioWarnings = warnings;
     auto publication = sharedMemLayout.Publish();
     if (!publication)
         return;
     publication->runtimeState.recordingAudioWarnings.store(warnings, std::memory_order_release);
-    const OverlayNotificationType notice = ce::audio_warning::NotificationFor(appeared);
+    const OverlayNotificationType notice = ce::audio_warning::NotificationFor(warnings & ~s.publishedAudioWarnings);
+    s.publishedAudioWarnings = warnings;
     if (notice != OverlayNotificationType::None) {
         publication->runtimeState.notificationType.store(static_cast<uint32_t>(notice), std::memory_order_release);
         publication->runtimeState.notificationExpiry.store(GetTickCount64() + ce::audio_warning::kNotificationMs,
