@@ -13,7 +13,7 @@
 // microphone). The seam error is now left in place and removed by a first-order lane that bends the
 // intake resampler's rate through swr_set_compensation(): at 28 ppm that is ~0.05 cent, inaudible, and
 // there is no cut. Only real discontinuities (> kPlacementDriftAbsorbMaxMs) still use the cut/insert
-// path, and the lane is capped to the same 0.05% pitch budget as the CFR Tier1 source-clock lane.
+// path, and the lane is capped to 0.05 percent, under one cent of pitch.
 
 namespace ce::audio {
 
@@ -22,6 +22,9 @@ constexpr int64_t kPlacementDriftUpdateIntervalMs = 250;
 constexpr int64_t kPlacementDriftHorizonSec = 10;        // swr compensation distance (output seconds)
 constexpr int32_t kPlacementDriftMaxSlewPerUpdate = 24;  // 10% of the 0.05% budget per update
 constexpr int32_t kPlacementDriftGain = 1;               // delta per horizon per seam sample (10 s time constant)
+// A clock that keeps running apart would leave a steady error under the gain alone, 13 samples at 28 ppm. What it takes
+// to hold against the drift is therefore learned, over four time constants, which is as fast as it goes without ringing.
+constexpr int64_t kPlacementDriftLearnMs = 4 * kPlacementDriftHorizonSec * 1000;
 constexpr int kPlacementDriftConfirmPackets = 3;         // over-slop packets of one sign before the lane engages
 
 // Lane state for one source. `appliedDelta` is the last swr_set_compensation() sample_delta over one
@@ -30,6 +33,7 @@ struct PlacementDriftLane {
     bool engaged = false;
     bool disabled = false;  // swr_set_compensation() failed: the legacy cut/insert path owns the seams
     int32_t appliedDelta = 0;
+    double learnedDelta = 0.0;  // the part of it that holds against the drift; a property of the device's clock
     int pendingSign = 0;
     int pendingPackets = 0;
     uint64_t lastUpdateMs = 0;
@@ -136,8 +140,16 @@ inline PlacementDriftPlan PlanPlacementDrift(PlacementDriftLane& lane, bool elig
     }
 
     const int32_t maxDelta = PlacementDriftMaxDelta(sampleRate);
+    const double gain = static_cast<double>(controlError * kPlacementDriftGain);
+    const double wanted = gain + lane.learnedDelta;
+    if (lane.lastUpdateMs != 0 && std::abs(wanted) < maxDelta) {
+        const uint64_t sinceMs = std::min<uint64_t>(nowMs - lane.lastUpdateMs, 4 * kPlacementDriftUpdateIntervalMs);
+        lane.learnedDelta = std::clamp(
+            lane.learnedDelta + gain * static_cast<double>(sinceMs) / static_cast<double>(kPlacementDriftLearnMs),
+            -static_cast<double>(maxDelta), static_cast<double>(maxDelta));
+    }
     const int32_t target = static_cast<int32_t>(
-        std::clamp<int64_t>(controlError * kPlacementDriftGain, -static_cast<int64_t>(maxDelta), maxDelta));
+        std::clamp<int64_t>(std::llround(wanted), -static_cast<int64_t>(maxDelta), maxDelta));
     const int32_t step =
         std::clamp(target - lane.appliedDelta, -kPlacementDriftMaxSlewPerUpdate, kPlacementDriftMaxSlewPerUpdate);
     lane.appliedDelta += step;
@@ -148,7 +160,8 @@ inline PlacementDriftPlan PlanPlacementDrift(PlacementDriftLane& lane, bool elig
     return plan;
 }
 
-// A fresh resampler carries no compensation: restart the update cadence, keep the engaged state.
+// A fresh resampler carries no compensation: restart the update cadence, keep the engaged state and what is known
+// about the device's clock.
 inline void NotePlacementDriftResamplerReset(PlacementDriftLane& lane) {
     lane.appliedDelta = 0;
     lane.lastUpdateMs = 0;

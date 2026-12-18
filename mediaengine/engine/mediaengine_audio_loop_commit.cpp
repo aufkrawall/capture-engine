@@ -63,6 +63,11 @@ bool MediaEngine::AudioLoopCommitSource(AudioLoopState& s, size_t srcIdx) {
 
         uint8_t** resampledData = nullptr;
         int outSamples = 0;
+        // What comes out first are samples of earlier packets the resampler still holds (16 of its filter, once it
+        // has begun to bend a clock), so the block begins that much before this packet does.
+        const int64_t held100ns = src.resampler->GetDelay() * 10'000'000 / targetFmt.sampleRate;
+        const uint64_t blockQpc100ns =
+            packet.qpcPosition - std::min<uint64_t>(packet.qpcPosition, static_cast<uint64_t>(std::max<int64_t>(0, held100ns)));
 
         if (src.resampler->Process(packet.data.data(), (int)packet.data.size(), &resampledData,
                                    &outSamples)) {
@@ -88,11 +93,11 @@ bool MediaEngine::AudioLoopCommitSource(AudioLoopState& s, size_t srcIdx) {
                     // carries samples with no timeline position: drop that head and place the rest at the
                     // origin. Written raw instead, the source ran `lead` samples late until the 150 ms
                     // startup window ended and the steady slop then deleted them as one hard splice.
-                    uint64_t placementQpc100ns = packet.qpcPosition;
+                    uint64_t placementQpc100ns = blockQpc100ns;
                     ce::audio::PreStartHeadTrim headTrim{};
                     if (firstTimelinePacket && startQpc100ns > 0) {
                         headTrim = ce::audio::ComputePreStartHeadTrim(
-                            packet.qpcPosition, startQpc100ns, targetFmt.sampleRate,
+                            blockQpc100ns, startQpc100ns, targetFmt.sampleRate,
                             static_cast<int64_t>(writeSamples));
                         if (headTrim.trimSamples > 0) {
                             const size_t trimSamples = static_cast<size_t>(headTrim.trimSamples);

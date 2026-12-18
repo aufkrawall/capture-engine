@@ -215,6 +215,20 @@ TEST(PlacementDriftLoopTest, FastDeviceClockIsAbsorbedWithoutAnyCut) {
     EXPECT_LE(r.maxStep, ce::audio::kPlacementDriftMaxSlewPerUpdate);
 }
 
+TEST(PlacementDriftLoopTest, ASteadyDriftLeavesNoOffsetBehind) {
+    // Every source kept an offset that grew with its card's drift: 0.3 ms at 28 ppm, 1.4 ms at 140 ppm.
+    for (const double ppm : {-140.0, -28.0, 28.0, 140.0, 300.0}) {
+        LoopOptions opt;
+        opt.fastPpm = ppm;
+        opt.warmupSeconds = 240.0;
+        const LoopResult r = RunLoop(opt);
+        EXPECT_EQ(r.legacySeams, 0u) << ppm;
+        EXPECT_LE(r.maxAbsSeamAfterWarmup, 4) << ppm << " ppm";
+        EXPECT_NEAR(ce::audio::PlacementDriftDeltaToPpm(r.lane.learnedDelta, kRate), -ppm, 3.0) << ppm;
+        EXPECT_LE(r.maxAbsDelta, static_cast<int32_t>(std::abs(ppm) * 0.48 * 1.35) + 60) << ppm << ": it overshoots";
+    }
+}
+
 TEST(PlacementDriftLoopTest, SlowDeviceClockIsAbsorbedWithoutSilenceInsertion) {
     LoopOptions opt;
     opt.fastPpm = -35.0;

@@ -449,12 +449,14 @@ TEST(AudioDeviceSimulationTest, AGamesOwnTrackStaysWithTheOutputThatPlaysIt) {
     EXPECT_EQ(static_cast<int64_t>(session.Track(1).size()) / 2, length);
     EXPECT_EQ(static_cast<int64_t>(session.Track(2).size()) / 2, length);
     EXPECT_IN_PLACE(Read(session, 1, 0, {1.0, 319.0}), 2.0);
+    EXPECT_IN_PLACE(Read(session, 1, 0, {150.0, 319.0}), 0.1);  // the drift is known: nothing is left of it
     EXPECT_IN_PLACE(Read(session, 2, 0, {0.1, 90.0}), 8.0);  // the start phase fades out inaudibly
     EXPECT_IN_PLACE(Read(session, 2, 0, {90.0, 319.0}), 2.0);
+    EXPECT_IN_PLACE(Read(session, 2, 0, {180.0, 319.0}), 0.3);
     for (int at = 90; at < 318; at += 4) {
         const double output = Read(session, 1, 0, {at * 1.0, at + 1.0}).meanMs;
         const double own = Read(session, 2, 0, {at * 1.0, at + 1.0}).meanMs;
-        EXPECT_NEAR(own, output, 0.35) << at << " s";
+        EXPECT_NEAR(own, output, at < 120 ? 0.5 : 0.2) << at << " s";
     }
     EXPECT_LE(WorstPitchError(session, 2, 0, {0.1, 319.0}), 0.0005);
 }
