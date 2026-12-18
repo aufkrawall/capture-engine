@@ -107,6 +107,7 @@ bool AlignedProgramCapture::Started(bool started) {
     std::lock_guard<std::mutex> lock(mutex_);
     stopped_ = !started;
     retiredOverrunPackets_ = retiredOverrunFrames_ = 0;
+    summary_ = {};
     return started;
 }
 
@@ -125,13 +126,16 @@ bool AlignedProgramCapture::StartByName(const std::string& processName, const st
 }
 
 void AlignedProgramCapture::Stop(bool discardPendingPackets) {
+    // From here on no stream takes over any more, so these are all there are.
     std::shared_ptr<Stream> active;
+    Summary summary;
     bool wasRunning = false;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         wasRunning = !stopped_;
         stopped_ = true;
         active = active_;
+        summary = summary_;
     }
     FinishAside();  // a capture being started sees that it is no longer wanted
     std::shared_ptr<Stream> standby;
@@ -146,13 +150,13 @@ void AlignedProgramCapture::Stop(bool discardPendingPackets) {
         discardBacklog_.store(true, std::memory_order_release);
     }
     active->capture->Stop(discardPendingPackets);
-    if (wasRunning && active->delay->Stats().measured + active->delay->Stats().unmatched > 0) {
-        const ProgramDelay::Statistics& stats = active->delay->Stats();
+    const ProgramDelay::Statistics& stats = summary.stats;
+    if (wasRunning && stats.measured + stats.unmatched > 0) {
         DLL_Log(
             "[ProgramAudio] %s stopped: measured delay=%.2f ms (%s) answers=%u unmatched=%u jumps=%u score=%.2f "
             "output=%zu renewals=%u",
-            Name(), Ms(active->delay->Hns()), active->delay->Known() ? "known" : "unknown, passed unchanged",
-            stats.measured, stats.unmatched, stats.jumps, static_cast<double>(stats.score), stats.stream, renewals_);
+            Name(), Ms(summary.hns), summary.known ? "known" : "unknown, passed unchanged", stats.measured,
+            stats.unmatched, stats.jumps, static_cast<double>(stats.score), stats.stream, summary.renewals);
     }
 }
 
@@ -203,8 +207,14 @@ bool AlignedProgramCapture::GetNextPacket(AudioPacket& packet) {
     }
     if (!fromBacklog) {
         active->delay->Observe(packet);
-        if (active->delay->Update(*outputs_)) {
-            const ProgramDelay::Statistics& stats = active->delay->Stats();
+        const bool news = active->delay->Update(*outputs_);
+        const ProgramDelay::Statistics& stats = active->delay->Stats();
+        if (stats.measured != seen_.measured || stats.unmatched != seen_.unmatched) {
+            seen_ = stats;
+            std::lock_guard<std::mutex> lock(mutex_);
+            summary_ = {stats, active->delay->Hns(), active->delay->Known(), renewals_};
+        }
+        if (news) {
             DLL_Log("[ProgramAudio] %s runs %.2f ms late against output %zu (score %.2f, %s); time stamps are corrected",
                     Name(), Ms(active->delay->Hns()), stats.stream, static_cast<double>(stats.score),
                     stats.jumps > 0 ? "jumped" : "first answer");
@@ -373,6 +383,14 @@ void AlignedProgramCapture::TakeOverIn(AudioPacket& packet) {
         return;
     }
 
+    std::shared_ptr<Stream> late;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (stopped_ || standby_ != standby) {
+            return;  // the recording ends; what the late stream still holds is its tail
+        }
+        late = std::exchange(active_, std::move(standby_));
+    }
     if (headFrames > 0) {
         DropHead(standbyPackets_.front(), static_cast<size_t>(headFrames));
     }
@@ -403,11 +421,6 @@ void AlignedProgramCapture::TakeOverIn(AudioPacket& packet) {
     }
 
     const int64_t before = correctionHns_;
-    std::shared_ptr<Stream> late;
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        late = std::exchange(active_, std::move(standby_));
-    }
     epochOffset_ += activeEpoch_ - standbyEpoch_;
     activeEpoch_ = standbyEpoch_;
     standbyEpoch_ = 0;

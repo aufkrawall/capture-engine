@@ -94,6 +94,8 @@ struct World {
                 queue.clear();
         }
         bool GetNextPacket(AudioPacket& packet) override {
+            if (this != world_.captures.front() && world_.onFreshRead)
+                world_.onFreshRead();
             if (queue.empty())
                 return false;
             packet = std::move(queue.front());
@@ -176,6 +178,7 @@ struct World {
     int alive = 0;
     int64_t tick = 0;
     std::vector<Capture*> captures;
+    std::function<void()> onFreshRead;  // while a fresh stream is read beside the late one
     std::shared_ptr<HeardOutputs> outputs = std::make_shared<HeardOutputs>();
 };
 
@@ -355,6 +358,61 @@ TEST(AlignedProgramCaptureTest, StoppingKeepsOrDropsWhatIsPendingAndEndsEveryStr
         EXPECT_EQ(packet.recordType, AudioPacketRecordType::EpochStart);
         ASSERT_TRUE(capture->GetNextPacket(packet));
         EXPECT_EQ(packet.qpcPosition, packet.rawQpcPosition) << "a new recording starts uncorrected";
+    }
+}
+
+TEST(AlignedProgramCaptureTest, ARecordingCanEndInTheMiddleOfARenewal) {
+    // The stop comes from another thread; here it comes between any two steps of a renewal.
+    std::vector<int> stops{0};  // after that many reads of the fresh stream; 0: never, to count them
+    for (size_t session = 0; session < stops.size(); ++session) {
+        const int stopAfter = stops[session];
+        World world;
+        const auto capture = world.Open();
+        ASSERT_TRUE(capture->StartByName("game.exe", {}));
+        int reads = 0;
+        bool stopped = false;
+        world.onFreshRead = [&] {
+            ++reads;
+            if (stopAfter > 0 && reads >= stopAfter && !stopped) {
+                stopped = true;
+                capture->Stop(false);
+            }
+        };
+        AudioPacket packet;
+        int packets = 0;
+        int64_t end = 0;  // of the sound passed on, by its corrected time
+        const auto readAll = [&] {
+            while (capture->GetNextPacket(packet)) {
+                if (packet.data.empty())
+                    continue;
+                const int64_t at = static_cast<int64_t>(packet.qpcPosition);
+                if (++packets > 2000) {
+                    EXPECT_LE(std::abs(at - end), kMs) << "stop " << stopAfter << ", packet " << packets;
+                }
+                end = at + static_cast<int64_t>(packet.data.size() / 4) * kSecond / kRate;
+            }
+        };
+        for (int tick = 0; tick < 16000 && !stopped; ++tick) {
+            world.Tick();
+            readAll();
+        }
+        readAll();
+        if (stopAfter == 0) {
+            ASSERT_GT(reads, 200);
+            ASSERT_EQ(world.alive, 1) << "one renewal, completed";
+            for (int at = 1; at < reads - 4; at += 211)
+                stops.push_back(at);
+            for (int at = reads - 4; at <= reads; ++at)
+                stops.push_back(at);
+            continue;
+        }
+        ASSERT_TRUE(stopped) << stopAfter;
+        EXPECT_FALSE(capture->IsCapturing()) << stopAfter;
+        EXPECT_LE(world.alive, 2) << stopAfter;
+        for (const World::Capture* left : world.captures)
+            EXPECT_FALSE(left->running) << stopAfter;
+        // The late stream's last sound is heard up to 32 ms before the end; nothing before it may be missing.
+        EXPECT_GE(end, kBegin + world.tick * 10 * kMs - 35 * kMs) << stopAfter;
     }
 }
 

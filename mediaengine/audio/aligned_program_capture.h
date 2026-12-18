@@ -93,6 +93,14 @@ private:
     bool stopped_ = true;
     uint64_t retiredOverrunPackets_ = 0;
     uint64_t retiredOverrunFrames_ = 0;
+    // The active stream's delay as last measured, for the line a stop writes: it can come from another thread.
+    struct Summary {
+        ProgramDelay::Statistics stats;
+        int64_t hns = 0;
+        bool known = false;
+        uint32_t renewals = 0;
+    };
+    Summary summary_;
 
     // Of the thread that reads the packets.
     int64_t correctionHns_ = 0;
@@ -104,6 +112,7 @@ private:
     std::deque<AudioPacket> backlog_;  // what a stream that has taken over delivered before
     int64_t nextRenewHns_ = 0;
     uint32_t renewals_ = 0;
+    ProgramDelay::Statistics seen_;
     int64_t loggedHns_ = 0;
 
     std::atomic<size_t> backlogCount_{0};
