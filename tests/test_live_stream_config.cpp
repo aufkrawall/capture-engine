@@ -102,6 +102,37 @@ TEST(LiveStreamConfigPolicyTest, AppliesLowLatencyProfileWithoutChangingHardware
     EXPECT_TRUE(audio[0].downmix);
 }
 
+// A stream has one audio track, and an output already carries the programs that play on it.
+TEST(LiveStreamConfigPolicyTest, AGameIsStreamedOnceNextToSystemAudio) {
+    AudioConfig output;
+    output.enabled = true;
+    output.tracks = {1};
+    AudioConfig game = output;
+    game.sourceType = AudioConfig::AppAudio;
+    game.processName = "game.exe";
+    game.tracks = {3};
+    AudioConfig microphone = output;
+    microphone.sourceType = AudioConfig::Microphone;
+    microphone.tracks = {2};
+
+    ce::live_stream::ProfileSettings settings;
+    settings.service = ce::live_stream::Service::kTwitch;
+    settings.destination = "rtmps://ingest.example/app/test_key";
+    std::string error;
+    for (const bool recordsOutput : {true, false}) {
+        SCOPED_TRACE(recordsOutput ? "with system audio" : "without system audio");
+        VideoConfig video;
+        video.encoder = "h264_nvenc";
+        output.enabled = recordsOutput;
+        std::vector<AudioConfig> audio{output, game, microphone};
+        ASSERT_TRUE(ce::live_stream::ApplyProfile(settings, &video, &audio, &error)) << error;
+        EXPECT_EQ(audio[0].enabled, recordsOutput);
+        EXPECT_EQ(audio[1].enabled, !recordsOutput) << "the game's own source";
+        EXPECT_TRUE(audio[2].enabled);
+        EXPECT_EQ(audio[2].tracks, (std::vector<int>{1}));
+    }
+}
+
 TEST(LiveStreamConfigPolicyTest, QueueBudgetAllowsTwoSecondsButStaysBounded) {
     EXPECT_EQ(ce::live_stream::ComputeQueueBudgetBytes(1), 1024u * 1024u);
     EXPECT_EQ(ce::live_stream::ComputeQueueBudgetBytes(8'000'000), 2'000'000u);

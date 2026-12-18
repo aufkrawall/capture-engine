@@ -512,5 +512,6 @@ private:
     bool AudioLoopIteration(AudioLoopState& s);
     bool AudioLoopPollSource(AudioLoopState& s, size_t srcIdx);
     bool AudioLoopCommitSource(AudioLoopState& s, size_t srcIdx);
+    bool IsHeardThroughAnotherSource(AudioLoopState& s, const AudioPacket& packet, size_t srcIdx);
     bool AudioLoopTail(AudioLoopState& s);
 };

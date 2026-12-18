@@ -318,4 +318,53 @@ TEST(AudioDeviceSimulationTest, EveryTrackEndsWithTheVideo) {
     }
 }
 
+// Two sources that mean the same device - by the Windows default and by name - on one track: recorded once, at its own
+// level. Each keeps its own track where it has one.
+TEST(AudioDeviceSimulationTest, OneDeviceThroughTwoSourcesIsRecordedOncePerTrack) {
+    Session session(Devices({{.id = "speakers"}, {.id = "mic", .input = true, .channels = 1}}),
+                    {Output("", {1}), Output("speakers", {1, 2}), Output("", {1}), Input("", {3}), Input("mic", {3})});
+    EXPECT_EQ(session.EngineSourceCount(), 5u) << "the third entry repeats the first one";
+    session.Preroll(300 * kMs);
+    session.Start();
+    session.Record(4 * kSecond);
+    session.Finish();
+    for (const int track : {1, 2, 3})
+        EXPECT_IN_PLACE(Read(session, track, 0, {0.2, 3.9}), 0.5);
+}
+
+// The default moves onto the named device and away again. Track 1 always holds each device once.
+TEST(AudioDeviceSimulationTest, TheDefaultMovingOntoANamedDeviceDoesNotDoubleIt) {
+    Session session(Devices({{.id = "speakers", .onlyChannel = 0}, {.id = "headset", .onlyChannel = 1}}),
+                    {Output("", {1}), Output("headset", {1})});
+    session.machine.SetDefault(true, "speakers");
+    session.Preroll(kSecond);
+    session.Start();
+    session.Record(3 * kSecond);
+    session.machine.SetDefault(true, "headset");
+    session.Record(3 * kSecond);
+    session.machine.SetDefault(true, "speakers");
+    session.Record(3 * kSecond);
+    session.Finish();
+    EXPECT_IN_PLACE(Read(session, 1, 0, {0.2, 2.95}), 0.5);
+    EXPECT_EQ(Loudest(session, 1, 0, {3.1, 5.95}), 0.0);
+    EXPECT_IN_PLACE(Read(session, 1, 0, {6.1, 8.9}), 0.5);
+    EXPECT_IN_PLACE(Read(session, 1, 1, {0.2, 8.9}), 0.5);  // never interrupted
+}
+
+// Of two sources on one device, the one being recorded loses it: the other one carries on.
+TEST(AudioDeviceSimulationTest, TheOtherSourceCarriesOnWhenTheRecordedOneMovesAway) {
+    Session session(Devices({{.id = "speakers", .onlyChannel = 0}, {.id = "headset", .onlyChannel = 1}}),
+                    {Output("", {1}), Output("headset", {1})});
+    session.machine.SetDefault(true, "headset");
+    session.Preroll(kSecond);
+    session.Start();
+    session.Record(3 * kSecond);
+    session.machine.SetDefault(true, "speakers");
+    session.Record(3 * kSecond);
+    session.Finish();
+    EXPECT_IN_PLACE(Read(session, 1, 1, {0.2, 2.95}), 0.5);
+    EXPECT_IN_PLACE(Read(session, 1, 1, {3.1, 5.9}), 0.5);
+    EXPECT_IN_PLACE(Read(session, 1, 0, {3.1, 5.9}), 0.5);
+}
+
 }  // namespace

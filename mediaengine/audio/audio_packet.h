@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string_view>
 #include <vector>
 
 // One ordered record of a capture stream: audio with the format and the time it was captured at, or the start or end
@@ -27,6 +28,16 @@ struct AudioPacket {
     uint64_t rawQpcPosition = 0;  // Raw WASAPI GetBuffer QPC position in 100-ns units
     uint64_t streamLatency = 0;   // IAudioClient stream latency in 100-ns units used for compensation
     uint64_t captureEpoch = 0;    // Successful WASAPI activation generation
+    uint64_t endpointKey = 0;     // AudioEndpointKey of the endpoint this was heard on; 0 for a program's own audio
     AudioPacketRecordType recordType = AudioPacketRecordType::Data;
     bool endOfStream = false;  // Legacy mirror of recordType==EndOfStream during protocol migration
 };
+
+// Tells endpoints apart whatever name they were asked for by: the same for "the default output" and for the device that is
+// the default. Never 0.
+inline uint64_t AudioEndpointKey(std::wstring_view endpointId) {
+    uint64_t key = 14695981039346656037ull;  // FNV-1a
+    for (const wchar_t ch : endpointId)
+        key = (key ^ static_cast<uint64_t>(ch)) * 1099511628211ull;
+    return key != 0 ? key : 1;
+}

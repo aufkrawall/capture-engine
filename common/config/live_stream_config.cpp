@@ -217,7 +217,14 @@ bool ApplyProfile(const ProfileSettings& settings, VideoConfig* video, std::vect
     video->mfScenario = "live_streaming";
     video->mfLowLatency = true;
 
+    // A stream has one audio track. An output already carries every program that plays on it, so a program's own source
+    // would be heard twice next to one.
+    const bool outputRecorded = std::any_of(audioSources->begin(), audioSources->end(), [](const AudioConfig& audio) {
+        return audio.enabled && audio.sourceType == AudioConfig::SystemAudio;
+    });
     for (AudioConfig& audio : *audioSources) {
+        if (outputRecorded && audio.sourceType == AudioConfig::AppAudio)
+            audio.enabled = false;
         if (!audio.enabled)
             continue;
         audio.tracks = {1};

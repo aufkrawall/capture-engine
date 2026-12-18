@@ -317,5 +317,31 @@ bool MediaEngine::AudioLoopPollSource(AudioLoopState& s, size_t srcIdx) {
                 return false;
             }
         }
-    return gotPacket && !packet.data.empty();
+    return gotPacket && !packet.data.empty() && !IsHeardThroughAnotherSource(s, packet, srcIdx);
+}
+
+// The same endpoint can reach a track through two sources: one follows the Windows default, the other names the device,
+// and the default can move onto it at any time. Only one of them is recorded there; the sum would be louder and comb. The
+// one that already records the device keeps it, so nothing is audible when the other joins, and the other takes over
+// when it stops delivering.
+bool MediaEngine::IsHeardThroughAnotherSource(AudioLoopState& s, const AudioPacket& packet, size_t srcIdx) {
+    if (packet.endpointKey == 0 || packet.sampleRate <= 0 || packet.blockAlign <= 0)
+        return false;
+    const int track = audioSources[srcIdx].track;
+    const uint64_t duration = (packet.data.size() / static_cast<size_t>(packet.blockAlign)) * 10000000ull /
+                              static_cast<uint64_t>(packet.sampleRate);
+    const auto [entry, first] = s.endpointRecorders.try_emplace({track, packet.endpointKey});
+    auto& recorder = entry->second;
+    if (first) {
+        recorder.source = srcIdx;
+    } else if (recorder.source != srcIdx) {
+        // Two streams deliver the same moment a little apart, so one packet of lag still counts as delivering.
+        if (packet.qpcPosition <= recorder.heardUntil + duration)
+            return true;
+        DLL_Log("[AudioRoute] track %d: src=%zu takes over a device src=%zu no longer hears", track, srcIdx,
+                recorder.source);
+        recorder.source = srcIdx;
+    }
+    recorder.heardUntil = packet.qpcPosition + duration;
+    return false;
 }

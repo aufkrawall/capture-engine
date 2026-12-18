@@ -490,6 +490,7 @@ void AudioCapture::CaptureLoop() {
             AudioPacket packet{};
             FillPacketFormatFromWaveFormat(pwfx, &packet);
             packet.captureEpoch = captureEpoch_.load(std::memory_order_acquire);
+            packet.endpointKey = endpointKey_;
             packet.devicePosition = devicePosition;      // Store for debugging if needed
             packet.rawQpcPosition = rawQpcPosition;      // Store unmodified WASAPI timestamp for debugging
             packet.streamLatency = streamLatency100ns_;  // telemetry only (see below)

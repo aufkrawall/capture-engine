@@ -58,7 +58,7 @@ class Machine;
 // One capture stream on a simulated device, with the records and the order the WASAPI worker produces.
 class Capture final : public ce::audio::EndpointCapture {
 public:
-    explicit Capture(Machine& machine) : machine_(machine) {}
+    explicit Capture(Machine& machine, bool program = false) : machine_(machine), program_(program) {}
 
     bool Start(const std::string& deviceId, bool isLoopback) override {
         requested_ = deviceId;
@@ -94,6 +94,7 @@ private:
     AudioPacket Packet(const Device& device, int64_t firstFrame) const;
 
     Machine& machine_;
+    bool program_ = false;
     std::string requested_;
     bool loopback_ = false;
     bool running_ = false;
@@ -107,7 +108,7 @@ private:
 // What one program plays: a device of its own, heard through process loopback.
 class Program final : public ce::audio::ProgramCapture {
 public:
-    explicit Program(Machine& machine) : capture_(machine) {}
+    explicit Program(Machine& machine) : capture_(machine, true) {}
     void SetRequestedFormat(int, int, uint32_t) override {}
     bool StartByPID(unsigned long) override {
         return false;
@@ -218,6 +219,8 @@ inline AudioPacket Capture::Packet(const Device& device, int64_t firstFrame) con
     packet.rawQpcPosition = packet.qpcPosition;
     packet.timestamp = static_cast<int64_t>(packet.qpcPosition / kMs);
     packet.captureEpoch = epoch_;
+    if (!program_)
+        packet.endpointKey = AudioEndpointKey(std::wstring(device.id.begin(), device.id.end()));
     std::vector<float> samples(static_cast<size_t>(device.periodFrames) * device.channels, 0.0f);
     for (int frame = 0; frame < device.periodFrames; ++frame) {
         const float code = TimeCode(FrameTime(device, firstFrame + frame));

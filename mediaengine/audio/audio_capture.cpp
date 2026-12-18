@@ -343,6 +343,12 @@ bool AudioCapture::ResolveCaptureDevice() {
     }
     // Which physical device a "default" source is: the logs otherwise only say "default".
     deviceName_ = EndpointFriendlyName(pDevice);
+    endpointKey_ = 0;
+    LPWSTR endpointId = nullptr;
+    if (SUCCEEDED(pDevice->GetId(&endpointId)) && endpointId) {
+        endpointKey_ = AudioEndpointKey(endpointId);
+        CoTaskMemFree(endpointId);
+    }
     DLL_Log("[AudioCapture] Endpoint resolved: '%s' (%s)", deviceName_.empty() ? "?" : deviceName_.c_str(),
             isLoopback_ ? "render loopback" : "capture");
     return true;

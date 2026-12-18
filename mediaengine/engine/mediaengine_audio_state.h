@@ -194,5 +194,11 @@ struct AudioLoopState {
     std::vector<std::deque<AudioPacket>> pendingEpochPackets{};
     std::vector<std::deque<AudioPacket>> captureFanoutQueues{};
     std::map<int, int64_t> trackNextTimestamp{};
+    // Who records an endpoint on a track, and until when it was heard (100-ns QPC).
+    struct EndpointRecorder {
+        size_t source = 0;
+        uint64_t heardUntil = 0;
+    };
+    std::map<std::pair<int, uint64_t>, EndpointRecorder> endpointRecorders{};
     AudioPacket packet{};
 };

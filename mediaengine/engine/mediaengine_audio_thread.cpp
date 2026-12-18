@@ -521,6 +521,7 @@ bool MediaEngine::AudioLoopIteration(AudioLoopState& s) {
                     queue.clear();
                 }
                 trackNextTimestamp.clear();
+                s.endpointRecorders.clear();
                 audioOnlyStopTailFinalized = false;
                 lastAudioWorkerIteration = std::chrono::steady_clock::now();
                 audioWorkerSchedulingDiagnosticsArmTime = lastAudioWorkerIteration + std::chrono::seconds(1);
