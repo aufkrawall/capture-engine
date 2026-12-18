@@ -230,9 +230,9 @@ public:
     MediaEngineInstance& instance;
     std::unique_ptr<VideoEncoder> videoEnc;
     std::vector<AudioSource> audioSources;
-    // What the outputs play, to time the programs' own audio against, and the default output when nothing records it.
+    // What the outputs play, to time the programs' own audio against, and the outputs listened to for that alone.
     std::shared_ptr<ce::audio::HeardOutputs> heardOutputs = std::make_shared<ce::audio::HeardOutputs>();
-    std::unique_ptr<ce::audio::EndpointCapture> programReference;
+    std::vector<std::unique_ptr<ce::audio::EndpointCapture>> programReferences;
     // Retargeted by MediaEngine_SetSharedMem while the writer and audio threads run (a session detaching).
     ce::RecordingMemory& sharedMemLayout;
 
@@ -482,7 +482,7 @@ private:
     std::map<int, AudioEncoder*> BuildAudioSources(const AppConfig& appConfig, const PacketSink& onPacket);
     int StartAudioCaptures();
     bool StartAudioCapture(size_t srcIdx);
-    void ObserveProgramReference();
+    void ObserveProgramReferences();
     bool ReadCapture(size_t srcIdx, AudioPacket& packet);
 
     // The audio path's clock in ms (AudioBackend::NowQpc100ns), for intervals.

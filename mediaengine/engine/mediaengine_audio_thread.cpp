@@ -10,8 +10,8 @@ size_t MediaEngine::StopAudioCaptureSources(bool discardPendingPackets) {
 
         std::lock_guard<std::mutex> stopLock(audioSourceStopMutex);
         size_t pendingAfterStop = 0;
-        if (programReference)
-            programReference->Stop(true);
+        for (auto& reference : programReferences)
+            reference->Stop(true);
         for (auto& src : audioSources) {
             if (src.capture) {
                 src.capture->Stop(discardPendingPackets);
@@ -560,7 +560,7 @@ bool MediaEngine::AudioLoopIteration(AudioLoopState& s) {
             now = std::chrono::steady_clock::now();
 
 
-        ObserveProgramReference();
+        ObserveProgramReferences();
 
         // Poll each source and process its packet as one semantic step;
         // the fetch/validation and the resample/ring-write halves live in

@@ -123,35 +123,39 @@ void MediaEngine::CoalesceCaptureRoutes() {
 // Starts every capture and returns how many run.
 int MediaEngine::StartAudioCaptures() {
     int started = 0;
-    bool programs = false;
-    bool defaultOutput = false;
+    std::set<std::string> played;    // the outputs the programs play on
+    std::set<std::string> recorded;  // the outputs that are recorded anyway
     for (size_t srcIdx = 0; srcIdx < audioSources.size(); ++srcIdx) {
         const AudioSource& src = audioSources[srcIdx];
-        programs = programs || src.appCapture != nullptr;
-        defaultOutput = defaultOutput || (src.capture && src.sourceType == AudioConfig::SystemAudio &&
-                                          src.config.device.empty());
+        if (src.appCapture)
+            played.insert(src.config.device);
+        else if (src.capture && src.sourceType == AudioConfig::SystemAudio)
+            recorded.insert(src.config.device);
         started += StartAudioCapture(srcIdx) ? 1 : 0;
     }
     // A program's own stream is placed by comparing it with the output that plays it (program_delay.h). When that
     // output is not recorded anyway it is listened to for this alone; nothing of it reaches the file.
-    programReference.reset();
-    if (programs && !defaultOutput) {
-        programReference = instance.audioBackend->CreateEndpointCapture();
-        const bool listening = programReference->Start("", true);
-        DLL_Log("[ProgramAudio] The default output is %s to time the programs' own audio; it is not recorded",
-                listening ? "listened to" : "not available");
+    programReferences.clear();
+    for (const std::string& output : played) {
+        if (recorded.contains(output))
+            continue;
+        auto reference = instance.audioBackend->CreateEndpointCapture();
+        const bool listening = reference->Start(output, true);
+        DLL_Log("[ProgramAudio] Output %s is %s to time the programs' own audio; it is not recorded",
+                output.empty() ? "default" : output.c_str(), listening ? "listened to" : "not available");
+        programReferences.push_back(std::move(reference));
     }
     return started;
 }
 
-void MediaEngine::ObserveProgramReference() {
+void MediaEngine::ObserveProgramReferences() {
     if (!audioStopDrainRequested.load(std::memory_order_acquire))
         heardOutputs->SetRecordingStart(recordingStartSystemQpc100ns.load(std::memory_order_acquire));
-    if (!programReference)
-        return;
     AudioPacket packet;
-    while (programReference->GetNextPacket(packet))
-        heardOutputs->Observe(audioSources.size(), packet);
+    for (size_t index = 0; index < programReferences.size(); ++index) {
+        while (programReferences[index]->GetNextPacket(packet))
+            heardOutputs->Observe(audioSources.size() + index, packet);
+    }
 }
 
 // Reads the next packet of the capture a route owns. What an output played also times the programs on it.

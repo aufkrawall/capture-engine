@@ -54,6 +54,14 @@ TEST(RenderLatencyPlanTest, EverySourceGetsTheDelayOfItsOwnOutput) {
     EXPECT_FLOAT_EQ(result.longestMs, 190.0f);
 }
 
+TEST(RenderLatencyPlanTest, AProgramTakesTheDelayOfTheOutputItPlaysOn) {
+    std::vector<AudioConfig> sources{Source(AudioConfig::AppAudio, "{headset}"), Source(AudioConfig::SystemAudio, "")};
+    EXPECT_EQ(OutputsToMeasure(sources), (std::vector<std::string>{"", "{headset}"}));
+    GiveRenderLatencies(sources, {{"", 30.0}, {"{headset}", 190.0}});
+    EXPECT_FLOAT_EQ(sources[0].captureLatencyMs, 190.0f);
+    EXPECT_FLOAT_EQ(sources[1].captureLatencyMs, 30.0f);
+}
+
 TEST(RenderLatencyPlanTest, AnOutputThatCannotBeMeasuredTakesTheDefaultsDelay) {
     std::vector<AudioConfig> sources{Source(AudioConfig::SystemAudio, "Busy"), Source(AudioConfig::SystemAudio, "New")};
     auto result = GiveRenderLatencies(sources, {{"", 30.0}, {"Busy", -1.0}});

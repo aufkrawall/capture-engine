@@ -472,6 +472,26 @@ TEST(AudioDeviceSimulationTest, AGameRecordedAloneKeepsItsTimeToo) {
     EXPECT_EQ(Loudest(session, 1, 1, {0.0, 89.0}), 0.0);  // nothing of the output itself is in the file
 }
 
+// The game plays on a slower headset nobody records, next to the recorded default output: it is timed against the
+// headset and gets the headset's delay, so both tracks fit the picture.
+TEST(AudioDeviceSimulationTest, AGameOnAnotherOutputIsTimedAgainstThatOne) {
+    const Device speakers{.id = "speakers"};
+    const Device headset{.id = "headset", .clockPpm = 100.0, .onlyChannel = 1};
+    Device game{.id = "game.exe", .clockPpm = 100.0, .onlyChannel = 0, .captureLag = 6 * kMs};
+    AudioConfig source = Game("game.exe", {2}, 150.0f);
+    source.device = "headset";
+    Session session(Devices({speakers, headset, game}), {Output("", {1}, 30.0f), source});
+    session.machine.SetDefault(true, "speakers");
+    session.Preroll(500 * kMs);
+    session.Start(150 * kMs);
+    session.Record(90 * kSecond);
+    const int64_t length = session.Finish();
+    EXPECT_EQ(static_cast<int64_t>(session.Track(1).size()) / 2, length);
+    EXPECT_EQ(static_cast<int64_t>(session.Track(2).size()) / 2, length);
+    EXPECT_IN_PLACE(Read(session, 1, 0, {1.0, 89.0}, 120.0), 0.5);  // waits for the slower one
+    EXPECT_IN_PLACE(Read(session, 2, 0, {60.0, 89.0}), 2.0);
+}
+
 // A game that pauses its sound: whole packets are missing, and the pause is in the file where it was.
 TEST(AudioDeviceSimulationTest, AGamesPausesStayWhereTheyWere) {
     const auto paused = [](int64_t moment) { return moment < At(40.0) || moment >= At(43.0); };

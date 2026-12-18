@@ -18,10 +18,9 @@ inline bool TakesMeasuredRenderLatency(const AudioConfig& source) {
     return source.enabled && source.sourceType != AudioConfig::Microphone && source.captureLatencyMs == 0.0f;
 }
 
-// The device text of the output a source hears. A program plays where Windows sends it, which is the default output
-// unless its user chose another one, and nothing tells.
+// The device text of the output a source hears; for a program, the one it plays on (program_output.h).
 inline std::string OutputHeardBy(const AudioConfig& source) {
-    return source.sourceType == AudioConfig::SystemAudio ? source.device : std::string();
+    return source.sourceType == AudioConfig::Microphone ? std::string() : source.device;
 }
 
 // The outputs to measure, each once. The default output comes first whenever anything is measured, because it stands in

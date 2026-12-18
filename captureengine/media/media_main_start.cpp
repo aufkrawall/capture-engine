@@ -1,4 +1,5 @@
 #include "media_main_internal.h"
+#include "program_output.h"
 
 #include "common/capture/capture_retarget_policy.h"
 #include "common/config/live_stream_config.h"
@@ -268,6 +269,7 @@ bool MediaProcessSession::ensureMediaEngineReady() {
     // Auto-detect the render-domain delay before Init. The product-safe path is audio-only:
     // no calibration window, no WGC/DX stimulus, and no config.ini delay writeback. Apply the
     // result (or explicit low-confidence reason) before the media engine snapshots config.
+    ce::media::FindProgramOutputs(config.audioSources);
     if (!MediaState().recording.load(std::memory_order_acquire)) {
         MeasureRenderLatencies(config, mediaCacheDir, latencyChannel);
     }
