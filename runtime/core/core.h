@@ -92,6 +92,7 @@ struct RecordingReadings {
     uint32_t framesRepeated = 0;
     uint32_t replayFillPermille = 0;  // 0..1000 of the configured replay length
     uint64_t outputFreeBytes = 0;     // the output folder's volume; 0 = not known
+    uint32_t audioWarnings = 0;       // CE_AUDIO_WARNING_* (API 2.4)
 };
 
 // One coherent publication of the engine's state.

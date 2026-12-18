@@ -31,7 +31,7 @@ extern "C" {
 #endif
 
 #define CE_API_VERSION_MAJOR 2u
-#define CE_API_VERSION_MINOR 3u
+#define CE_API_VERSION_MINOR 4u
 #define CE_API_VERSION ((CE_API_VERSION_MAJOR << 16) | CE_API_VERSION_MINOR)
 
 typedef int32_t ce_status_t;
@@ -146,6 +146,12 @@ CE_API ce_status_t ce_runtime_destroy(ce_runtime_t* runtime);
 #define CE_FG_XEFG 3
 #define CE_FG_SMOOTH_MOTION 4
 
+/* What is wrong with the sound of the running recording (ce_status_info_t.recording_audio_warnings). A bit goes away
+ * once its cause does; the recording itself goes on either way. */
+#define CE_AUDIO_WARNING_OUTPUT_MISSING (1u << 0)     /* a recorded output is not connected */
+#define CE_AUDIO_WARNING_MICROPHONE_MISSING (1u << 1) /* a recorded microphone is not connected, or access is denied */
+#define CE_AUDIO_WARNING_MICROPHONE_SILENT (1u << 2)  /* not one sound from it since the recording began: muted? */
+
 typedef struct ce_status_info {
     uint32_t struct_size;
     int32_t runtime_state;     /* CE_RUNTIME_* */
@@ -166,7 +172,7 @@ typedef struct ce_status_info {
     uint32_t replay_fill_permille;   /* 0..1000 of the configured replay buffer length */
     uint64_t output_free_bytes;      /* free space of the volume holding the active output folder */
     uint32_t streaming_available;    /* 0/1: streaming is set up, so CE_MODE_STREAM can start */
-    uint32_t reserved0;
+    uint32_t recording_audio_warnings; /* API 2.4: CE_AUDIO_WARNING_* bits; always 0 in an API 2.3 runtime */
 } ce_status_info_t;
 
 /* Copies the fields that fit in out->struct_size (the caller's extent); out->struct_size itself is never written.

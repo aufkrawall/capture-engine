@@ -511,6 +511,7 @@ private:
     bool AudioLoopInit(AudioLoopState& s);
     bool AudioLoopIteration(AudioLoopState& s);
     bool AudioLoopPollSource(AudioLoopState& s, size_t srcIdx);
+    void AudioLoopWatchDevices(AudioLoopState& s);
     bool AudioLoopCommitSource(AudioLoopState& s, size_t srcIdx);
     bool IsHeardThroughAnotherSource(AudioLoopState& s, const AudioPacket& packet, size_t srcIdx);
     bool AudioLoopTail(AudioLoopState& s);

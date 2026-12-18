@@ -4,8 +4,15 @@
 
 #include <algorithm>
 
+#include "common/capture/recording_audio_warnings.h"
+
 namespace ce::engine {
 namespace {
+
+static_assert(ce::audio_warning::kOutputMissing == CE_AUDIO_WARNING_OUTPUT_MISSING &&
+                  ce::audio_warning::kMicrophoneMissing == CE_AUDIO_WARNING_MICROPHONE_MISSING &&
+                  ce::audio_warning::kMicrophoneSilent == CE_AUDIO_WARNING_MICROPHONE_SILENT,
+              "the status passes the media engine's bits on as they are");
 
 // The bitrate is the average over this long: short enough to follow the scene, long enough that one keyframe or one
 // muxer flush does not show as a jump.
@@ -40,6 +47,7 @@ RecordingReadings SessionReadings::Read(const CaptureState& state, const AppConf
     readings.framesDropped = state.hostDroppedFrames.load(std::memory_order_relaxed);
     readings.framesRepeated = state.duplicateFrames.load(std::memory_order_relaxed);
     readings.bytes = state.sessionBytes.load(std::memory_order_relaxed);
+    readings.audioWarnings = state.recordingAudioWarnings.load(std::memory_order_relaxed);
     if (state.HasRuntimeFlag(kCaptureRuntimeFlagReplayBufferActive)) {
         // The buffer drops its oldest packets once it is full, so its rate is what it holds over the time it covers.
         const uint64_t bufferedMs = state.replayBufferedMs.load(std::memory_order_relaxed);

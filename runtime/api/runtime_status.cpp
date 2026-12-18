@@ -50,6 +50,8 @@ extern "C" ce_status_t ce_runtime_get_status(const ce_runtime_t* runtime, ce_sta
         ce::capi::StoreWithin(out, extent, &ce_status_info_t::output_free_bytes, snapshot.recording.outputFreeBytes);
         ce::capi::StoreWithin(out, extent, &ce_status_info_t::streaming_available,
                               snapshot.streamingAvailable ? 1u : 0u);
+        ce::capi::StoreWithin(out, extent, &ce_status_info_t::recording_audio_warnings,
+                              snapshot.recording.audioWarnings);
         return CE_OK;
     });
 }

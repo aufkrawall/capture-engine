@@ -42,10 +42,14 @@ TEST_F(SessionReadingsTest, ARecordingReportsItsTimeBytesAndCounters) {
     EXPECT_EQ(live.framesDropped, 2u);
     EXPECT_EQ(live.framesRepeated, 5u);
     EXPECT_EQ(live.replayFillPermille, 0u) << "a recording has no buffer to fill";
+    EXPECT_EQ(live.audioWarnings, 0u);
+    state.recordingAudioWarnings.store(CE_AUDIO_WARNING_MICROPHONE_MISSING);
+    EXPECT_EQ(At(2600, 4096).audioWarnings, CE_AUDIO_WARNING_MICROPHONE_MISSING);
 }
 
 TEST_F(SessionReadingsTest, TheCountersOfAStoppedRecordingAreNotReported) {
     state.hostDroppedFrames.store(7);
+    state.recordingAudioWarnings.store(CE_AUDIO_WARNING_OUTPUT_MISSING);
     EXPECT_NE(At(1000, 5000).bytes, 0u);
     state.recordingStartTime.store(0);
     const RecordingReadings idle = At(2000, 5000);
@@ -53,6 +57,7 @@ TEST_F(SessionReadingsTest, TheCountersOfAStoppedRecordingAreNotReported) {
     EXPECT_EQ(idle.bytes, 0u);
     EXPECT_EQ(idle.bitrateKbps, 0u);
     EXPECT_EQ(idle.framesDropped, 0u);
+    EXPECT_EQ(idle.audioWarnings, 0u);
 }
 
 TEST_F(SessionReadingsTest, ALiveStampAheadOfTheClockIsNotNegativeTime) {

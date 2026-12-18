@@ -107,7 +107,12 @@ class ShellPageSteps:
                          ("700 MB", "48 Mbps", "2 / 1"))
         self.assertTrue(self.page.evaluate("document.querySelector('.meter-row').hidden"),
                         "no buffer level without a replay buffer")
+        self.assertIn("The microphone has not picked up any sound yet",
+                      self.page.evaluate("document.querySelector('.hero__warnings:not([hidden])').textContent"))
         self.page.screenshot("4_recording")
+        self.send("telemetry off")
+        self.page.wait_for("document.querySelector('.hero__warnings').hidden", "a warning leaves with its cause")
+        self.send("telemetry on")
         self.click("Stop recording")
         self.page.wait_for(f"Boolean({BUTTON_JS}('Start recording'))", "the recording stopped")
         self.assertEqual(self.live(), {}, "the figures leave with the recording")

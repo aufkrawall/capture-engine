@@ -35,6 +35,7 @@
 #include "frontend/webui/webui_sse.h"
 #include "frontend/webui/webui_transport.h"
 #include "frontend/webui/webui_worker_pool.h"
+#include "include/cengine/cengine.h"
 
 namespace ce::frontend::webui {
 
@@ -42,7 +43,7 @@ namespace ce::frontend::webui {
 using WebUiLogSink = std::function<void(int32_t level, const std::string& line)>;
 
 struct WebUiServerConfig {
-    std::string api_version = "2.3";
+    std::string api_version = std::to_string(CE_API_VERSION_MAJOR) + "." + std::to_string(CE_API_VERSION_MINOR);
     std::string app_version;
     bool require_csrf = true;
     size_t max_connections = 32;

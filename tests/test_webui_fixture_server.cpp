@@ -482,6 +482,7 @@ public:
         status_.recording.dropped_frames = when(uint32_t{2});
         status_.recording.repeated_frames = when(uint32_t{1});
         status_.recording.replay_fill_permille = when(uint32_t{375});
+        status_.recording.audio_warnings = on ? CE_AUDIO_WARNING_MICROPHONE_SILENT : 0;
     }
     void SetTarget(bool on) {
         std::lock_guard<std::mutex> lock(mutex_);

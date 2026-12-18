@@ -53,6 +53,12 @@ inline ce::pseudo_overlay::RecordingNotificationKind ToPseudoRecordingNotificati
             return ce::pseudo_overlay::RecordingNotificationKind::ReplayBufferInactive;
         case OverlayNotificationType::NoInjectTarget:
             return ce::pseudo_overlay::RecordingNotificationKind::NoInjectTarget;
+        case OverlayNotificationType::MicrophoneMissing:
+            return ce::pseudo_overlay::RecordingNotificationKind::MicrophoneMissing;
+        case OverlayNotificationType::AudioOutputMissing:
+            return ce::pseudo_overlay::RecordingNotificationKind::AudioOutputMissing;
+        case OverlayNotificationType::MicrophoneSilent:
+            return ce::pseudo_overlay::RecordingNotificationKind::MicrophoneSilent;
         default:
             return ce::pseudo_overlay::RecordingNotificationKind::None;
     }
@@ -99,6 +105,12 @@ inline OverlayNotificationType ToOutputCompletionNotification(ce::pseudo_overlay
             return OverlayNotificationType::ReplayBufferInactive;
         case Kind::NoInjectTarget:
             return OverlayNotificationType::NoInjectTarget;
+        case Kind::MicrophoneMissing:
+            return OverlayNotificationType::MicrophoneMissing;
+        case Kind::AudioOutputMissing:
+            return OverlayNotificationType::AudioOutputMissing;
+        case Kind::MicrophoneSilent:
+            return OverlayNotificationType::MicrophoneSilent;
         default:
             return OverlayNotificationType::None;
     }

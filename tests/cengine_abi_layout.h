@@ -56,7 +56,8 @@ CE_ABI_FIELD(ce_status_info_t, video_frames_repeated, 64, 4);
 CE_ABI_FIELD(ce_status_info_t, replay_fill_permille, 68, 4);
 CE_ABI_FIELD(ce_status_info_t, output_free_bytes, 72, 8);
 CE_ABI_FIELD(ce_status_info_t, streaming_available, 80, 4);
-CE_ABI_FIELD(ce_status_info_t, reserved0, 84, 4);
+// API 2.4, in what 2.3 had reserved.
+CE_ABI_FIELD(ce_status_info_t, recording_audio_warnings, 84, 4);
 
 CE_ABI_TYPE(ce_target_info_t, 548, 4);
 CE_ABI_FIELD(ce_target_info_t, struct_size, 0, 4);

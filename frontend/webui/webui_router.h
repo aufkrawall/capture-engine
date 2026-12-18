@@ -34,7 +34,7 @@ namespace ce::frontend::webui {
 struct RouteContext {
     std::string_view session_prefix;
     std::string_view csrf_token;
-    std::string_view api_version;  // "2.3"
+    std::string_view api_version;  // "2.4"
     std::string_view app_version;
     int64_t now_ms = 0;
 };

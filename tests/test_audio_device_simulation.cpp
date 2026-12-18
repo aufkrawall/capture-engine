@@ -276,6 +276,43 @@ TEST(AudioDeviceSimulationTest, ADeviceThatArrivesLateIsRecordedFromThen) {
     EXPECT_IN_PLACE(Read(session, 1, 0, {0.2, 9.9}), 0.5);
 }
 
+// What is wrong with the sound is said while it still can be put right, and taken back once it is: by the overlay for a
+// moment, by the runtime's status for as long as it lasts.
+TEST(AudioDeviceSimulationTest, AMissingOrSilentDeviceIsReportedWhileItIsRecorded) {
+    Session session(Devices({{.id = "speakers"},
+                             {.id = "headset", .connected = [](int64_t moment) { return moment < At(10.0) || moment >= At(13.0); }},
+                             {.id = "mic", .input = true, .channels = 1, .muted = [](int64_t moment) { return moment < At(30.0); }},
+                             {.id = "late mic", .input = true, .connected = [](int64_t moment) { return moment >= At(6.0); }}}),
+                    {Output("speakers", {1}), Output("headset", {2}), Input("mic", {3}), Input("late mic", {4})});
+    const auto memory = std::make_unique<SharedMemoryLayout>();
+    session.instance.recordingMemory.Retarget(memory.get(), nullptr);
+    const CaptureState& state = memory->runtimeState;
+    const auto warnings = [&] { return state.recordingAudioWarnings.load(); };
+    const auto notice = [&] { return static_cast<OverlayNotificationType>(state.notificationType.load()); };
+    session.Preroll(kSecond);
+    session.Start();
+    session.Record(1500 * kMs);
+    EXPECT_EQ(warnings(), 0u) << "a device that only just went missing may be back in a moment";
+    EXPECT_EQ(notice(), OverlayNotificationType::None);
+    session.Record(2 * kSecond);  // 3.5 s in, 4.5 s after the devices started
+    EXPECT_EQ(warnings(), ce::audio_warning::kMicrophoneMissing);
+    EXPECT_EQ(notice(), OverlayNotificationType::MicrophoneMissing);
+    EXPECT_GT(state.notificationExpiry.load(), GetTickCount64());
+    session.Record(3 * kSecond);
+    EXPECT_EQ(warnings(), 0u) << "the microphone was plugged in";
+    session.Record(5 * kSecond);  // at 12.5 s the headset has been gone for 2.5 s
+    EXPECT_EQ(warnings(), ce::audio_warning::kOutputMissing);
+    EXPECT_EQ(notice(), OverlayNotificationType::AudioOutputMissing);
+    session.Record(2 * kSecond);
+    EXPECT_EQ(warnings(), 0u);
+    session.Record(8 * kSecond);
+    EXPECT_EQ(warnings(), ce::audio_warning::kMicrophoneSilent) << "not one sound in over 20 s";
+    EXPECT_EQ(notice(), OverlayNotificationType::MicrophoneSilent);
+    session.Record(9 * kSecond);
+    EXPECT_EQ(warnings(), 0u) << "unmuted";
+    session.Finish();
+}
+
 // The source that follows the Windows default changes cards mid-recording, to one with another format and clock.
 TEST(AudioDeviceSimulationTest, TheDefaultOutputChangesWithoutMovingTheSound) {
     Session session(Devices({{.id = "speakers", .rate = 192000, .periodFrames = 1920},

@@ -40,6 +40,7 @@ struct RecordingSnapshot {
     std::optional<uint32_t> dropped_frames;
     std::optional<uint32_t> repeated_frames;
     std::optional<uint32_t> replay_fill_permille;  // 0..1000
+    uint32_t audio_warnings = 0;                   // CE_AUDIO_WARNING_*; 0 outside a live recording
     std::string path;                              // last or current output file, leaf name used by the UI
 };
 

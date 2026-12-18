@@ -185,7 +185,9 @@
         const size = stat('File size');
         const bitrate = stat('Bitrate');
         const frames = stat('Dropped / repeated');
+        const warnings = dom.el('div', { class: 'hero__warnings', attrs: { role: 'status' }, hidden: true });
         const live = dom.el('div', { class: 'hero__live', hidden: true }, [
+            warnings,
             dom.el('div', { class: 'stats' }, [elapsed.root, size.root, bitrate.root, frames.root]),
             meterRow
         ]);
@@ -218,6 +220,7 @@
             keyHint: keyHint,
             menu: menu,
             live: live,
+            warnings: warnings,
             elapsed: elapsed,
             size: size,
             bitrate: bitrate,
@@ -344,6 +347,20 @@
         hero.bitrate.measured(fmt.bitrate(recording.bitrateKbps));
         hero.frames.measured(recording.mode === 'audio' ? fmt.DASH
             : fmt.framePair(recording.droppedFrames, recording.repeatedFrames));
+
+        const problems = closed ? [] : ce.homeSummary.audioWarnings(recording);
+        dom.show(hero.warnings, problems.length !== 0);
+        // Four status frames a second: the same words are not written again, or a screen reader would repeat them.
+        if (hero.warnings.dataset.shown !== problems.join('|')) {
+            hero.warnings.dataset.shown = problems.join('|');
+            dom.clear(hero.warnings);
+            problems.forEach(function (text) {
+                hero.warnings.appendChild(dom.el('p', { class: 'hero__warning' }, [
+                    ce.icons.create('alert'), dom.el('span', { text: text }),
+                    dom.el('a', { attrs: { href: '#audio/sources' }, text: 'Audio settings' })
+                ]));
+            });
+        }
 
         dom.show(hero.meterRow, replay && fmt.percent(recording.replayFillPermille) !== fmt.DASH);
         hero.fill.style.setProperty('--fill', (fill * 100).toFixed(1) + '%');

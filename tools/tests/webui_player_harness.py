@@ -490,7 +490,8 @@ const sandbox = {
                 return { toggle: makeNode('button'), menu: makeNode('div'), render: function () {} };
             }
         },
-        homeSummary: { build: function () { return { root: makeNode('div') }; }, render: function () {} },
+        homeSummary: { build: function () { return { root: makeNode('div') }; }, render: function () {},
+                       audioWarnings: function () { return []; } },
         shell: { toast: function (msg) { toasts.push(msg); }, banner: function () {} },
         libraryDays: {
             timeOf: function (i) { return i.capturedMs; },

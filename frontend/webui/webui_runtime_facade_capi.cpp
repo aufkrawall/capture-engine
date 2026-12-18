@@ -120,6 +120,7 @@ public:
         if (out.recording.state == RecordingState::Live) {
             out.recording.dropped_frames = info.video_frames_dropped;
             out.recording.repeated_frames = info.video_frames_repeated;
+            out.recording.audio_warnings = info.recording_audio_warnings;
         }
         if (info.replay_fill_permille != 0)
             out.recording.replay_fill_permille = info.replay_fill_permille;

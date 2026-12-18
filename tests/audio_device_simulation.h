@@ -51,6 +51,8 @@ struct Device {
     std::function<bool(int64_t)> playing = [](int64_t) { return true; };
     // Whether the device is connected at that moment.
     std::function<bool(int64_t)> connected = [](int64_t) { return true; };
+    // Whether the device delivers silence at that moment, as a muted microphone does.
+    std::function<bool(int64_t)> muted = [](int64_t) { return false; };
 };
 
 class Machine;
@@ -83,6 +85,9 @@ public:
     }
     size_t PendingPacketCount() override {
         return queue_.size();
+    }
+    bool HasLiveDevice() const override {
+        return active_ != nullptr;
     }
     uint32_t GetDeviceUnavailableEpisodes() const override {
         return episodes_;
@@ -227,7 +232,8 @@ inline AudioPacket Capture::Packet(const Device& device, int64_t firstFrame) con
         packet.endpointKey = AudioEndpointKey(std::wstring(device.id.begin(), device.id.end()));
     std::vector<float> samples(static_cast<size_t>(device.periodFrames) * device.channels, 0.0f);
     for (int frame = 0; frame < device.periodFrames; ++frame) {
-        const float code = TimeCode(FrameTime(device, firstFrame + frame));
+        const double time = FrameTime(device, firstFrame + frame);
+        const float code = device.muted(kBoot + std::llround(time * kSecond)) ? 0.0f : TimeCode(time);
         for (int channel = 0; channel < device.channels; ++channel) {
             if (device.onlyChannel < 0 || device.onlyChannel == channel)
                 samples[static_cast<size_t>(frame) * device.channels + channel] = code;

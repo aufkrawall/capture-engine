@@ -67,6 +67,10 @@ bool MediaEngine::AudioLoopCommitSource(AudioLoopState& s, size_t srcIdx) {
         if (src.resampler->Process(packet.data.data(), (int)packet.data.size(), &resampledData,
                                    &outSamples)) {
             if (outSamples > 0 && resampledData && resampledData[0]) {
+                if (src.sourceType == AudioConfig::Microphone && s.health.IsListeningTo(srcIdx)) {
+                    s.health.Hear(srcIdx, reinterpret_cast<const float*>(resampledData[0]),
+                                  static_cast<size_t>(outSamples) * targetFmt.channels);
+                }
                 // OBSOLETE: sourceBuffers accumulation removed to prevent memory
                 // leak size_t oldSize = sourceBuffers[srcIdx].size();
                 // sourceBuffers[srcIdx].resize(oldSize + numFloats);

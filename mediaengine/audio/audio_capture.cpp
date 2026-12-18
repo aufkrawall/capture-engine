@@ -117,6 +117,7 @@ bool AudioCapture::Start(const std::string& deviceId, bool isLoopback) {
     followedRole_ = ce::audio::FollowedRole(deviceId);
     streamLatency100ns_ = 0;
     deviceUnavailableEpisodes_.store(0, std::memory_order_release);
+    deviceLive_.store(false, std::memory_order_release);
     // Clear any stale packets from previous session
     {
         std::lock_guard<std::mutex> lock(queueMutex);

@@ -203,6 +203,7 @@ void AudioCapture::CaptureLoop() {
     // immediately (a user action, so no backoff); an arriving device lets a
     // source that is waiting for its endpoint retry now.
     bool clientWasLive = pCaptureClient != nullptr;
+    deviceLive_.store(clientWasLive, std::memory_order_release);
     auto serviceEndpointNotifications = [&]() {
         if (defaultDeviceChanged_.exchange(false, std::memory_order_acq_rel)) {
             if (DefaultEndpointDiffersFromActiveOnWorker()) {
@@ -224,6 +225,7 @@ void AudioCapture::CaptureLoop() {
                     isLoopback_ ? "loopback" : "input");
         }
         clientWasLive = clientLive;
+        deviceLive_.store(clientLive, std::memory_order_release);
     };
 
     auto readNextPacketSize = [&](const char* context, bool allowRecovery) -> bool {

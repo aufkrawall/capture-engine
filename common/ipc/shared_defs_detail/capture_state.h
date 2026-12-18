@@ -255,6 +255,9 @@ struct alignas(8) CaptureState {
     // What the running session amounts to so far: the bytes written to a recording's file or sent to its stream, or the
     // bytes the replay buffer holds. Only the runtime's status reads it, no hook.
     std::atomic<uint64_t> sessionBytes{0};
+    // What is wrong with the sound of the running recording (common/capture/recording_audio_warnings.h): media engine ->
+    // the runtime's status, no hook.
+    std::atomic<uint32_t> recordingAudioWarnings{0};
     std::atomic<bool> replayBufferTrimmedByCap{false};
     std::atomic<uint32_t> replaySaveSeq{0};
     std::atomic<int32_t> replaySaveStatus{0};

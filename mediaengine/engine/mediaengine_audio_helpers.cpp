@@ -298,6 +298,36 @@ void MediaEngine::ServiceSourceIngestStarvation(AudioSource& src,  size_t srcIdx
 }
 
 
+// Tells the player what is wrong with the sound while the recording runs, and takes it back once it is right again.
+void MediaEngine::AudioLoopWatchDevices(AudioLoopState& s) {
+    uint32_t warnings = 0;
+    const int64_t nowMs = static_cast<int64_t>(AudioNowMs());
+    for (size_t srcIdx = 0; srcIdx < audioSources.size(); ++srcIdx) {
+        const AudioSource& src = audioSources[srcIdx];
+        if (src.capture)
+            warnings |= s.health.Observe(srcIdx, src.sourceType == AudioConfig::Microphone, src.capture->HasLiveDevice(),
+                                         nowMs);
+    }
+    if (warnings == s.audioWarnings)
+        return;
+    const uint32_t appeared = warnings & ~s.audioWarnings;
+    DLL_Log("[AudioHealth] warnings 0x%x -> 0x%x (output missing=%d microphone missing=%d microphone silent=%d)",
+            s.audioWarnings, warnings, (warnings & ce::audio_warning::kOutputMissing) != 0 ? 1 : 0,
+            (warnings & ce::audio_warning::kMicrophoneMissing) != 0 ? 1 : 0,
+            (warnings & ce::audio_warning::kMicrophoneSilent) != 0 ? 1 : 0);
+    s.audioWarnings = warnings;
+    auto publication = sharedMemLayout.Publish();
+    if (!publication)
+        return;
+    publication->runtimeState.recordingAudioWarnings.store(warnings, std::memory_order_release);
+    const OverlayNotificationType notice = ce::audio_warning::NotificationFor(appeared);
+    if (notice != OverlayNotificationType::None) {
+        publication->runtimeState.notificationType.store(static_cast<uint32_t>(notice), std::memory_order_release);
+        publication->runtimeState.notificationExpiry.store(GetTickCount64() + ce::audio_warning::kNotificationMs,
+                                                           std::memory_order_release);
+    }
+}
+
 bool MediaEngine::AudioSourcesLostTheirDevice() const {
     bool lost = false;
     for (const AudioSource& src : audioSources) {

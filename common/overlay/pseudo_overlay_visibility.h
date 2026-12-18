@@ -46,6 +46,9 @@ enum class RecordingNotificationKind : uint8_t {
     ReplayFailed,
     ReplayBufferInactive,
     NoInjectTarget,
+    MicrophoneMissing,
+    AudioOutputMissing,
+    MicrophoneSilent,
 };
 
 // Pure, Windows-free decision for whether the controller-side pseudo-overlay should have
@@ -109,6 +112,9 @@ enum class OverlayTextKind : uint8_t {
     ReplayFailed,
     ReplayBufferInactive,
     NoInjectTarget,
+    MicrophoneMissing,
+    AudioOutputMissing,
+    MicrophoneSilent,
 };
 
 inline bool IsReplayNotificationKind(RecordingNotificationKind kind) {
@@ -126,6 +132,11 @@ inline bool IsReplayNotificationKind(RecordingNotificationKind kind) {
     }
 }
 
+inline bool IsLiveAudioWarningKind(RecordingNotificationKind kind) {
+    return kind == RecordingNotificationKind::MicrophoneMissing ||
+           kind == RecordingNotificationKind::AudioOutputMissing || kind == RecordingNotificationKind::MicrophoneSilent;
+}
+
 // A replay clip notification belongs to the buffered session that produced it: it is shown
 // while that session starts and while it keeps buffering. A session that has moved on to a
 // plain recording, or that is starting one, has nothing to do with the clip any more.
@@ -141,6 +152,7 @@ inline bool AllowsReplayNotification(ce::recording_indicator::State state) {
 //
 // - Replay feedback follows AllowsReplayNotification.
 // - Screenshots are feedback on the user's own action and are never held back.
+// - A warning about the sound belongs to the recording that runs: it ends with it.
 // - Finalization feedback (in progress or finished) is idle-only: it must not cover a newer
 //   recording, which is why it cannot appear during a buffering or recording state.
 inline bool AllowsOverlayNotification(ce::recording_indicator::State state, OverlayNotificationType type) {
@@ -157,6 +169,9 @@ inline bool AllowsOverlayNotification(ce::recording_indicator::State state, Over
     if (ce::output_completion::IsReplayNotification(static_cast<uint32_t>(type))) {
         return AllowsReplayNotification(state);
     }
+    if (ce::output_completion::IsLiveAudioWarning(static_cast<uint32_t>(type))) {
+        return ce::recording_indicator::IsRecording(state);
+    }
     if (ce::output_completion::IsRecordingFinalizationNotification(static_cast<uint32_t>(type))) {
         return state == ce::recording_indicator::State::Idle;
     }
@@ -166,10 +181,13 @@ inline bool AllowsOverlayNotification(ce::recording_indicator::State state, Over
 }
 
 // The same rule for the pseudo overlay's own vocabulary, which has no separate "other" kind:
-// every non-replay kind it carries is a recording or stream completion.
+// every other kind it carries is a recording or stream completion.
 inline bool AllowsOverlayNotification(ce::recording_indicator::State state, RecordingNotificationKind kind) {
     if (IsReplayNotificationKind(kind)) {
         return AllowsReplayNotification(state);
+    }
+    if (IsLiveAudioWarningKind(kind)) {
+        return ce::recording_indicator::IsRecording(state);
     }
     if (kind == RecordingNotificationKind::None ||
         static_cast<uint32_t>(kind) > static_cast<uint32_t>(RecordingNotificationKind::NoInjectTarget)) {
@@ -231,6 +249,12 @@ inline OverlayTextKind SelectPseudoOverlayText(const OverlayVisibilityInputs& in
                 return OverlayTextKind::ReplayBufferInactive;
             case RecordingNotificationKind::NoInjectTarget:
                 return OverlayTextKind::NoInjectTarget;
+            case RecordingNotificationKind::MicrophoneMissing:
+                return OverlayTextKind::MicrophoneMissing;
+            case RecordingNotificationKind::AudioOutputMissing:
+                return OverlayTextKind::AudioOutputMissing;
+            case RecordingNotificationKind::MicrophoneSilent:
+                return OverlayTextKind::MicrophoneSilent;
             default:
                 break;
         }

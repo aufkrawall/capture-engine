@@ -459,6 +459,10 @@ enum class OverlayNotificationType : uint32_t {
     ScreenshotSavedColorUnverified = 22,
     // Explicit capture_method=inject started while no capture-capable hooked game is active.
     NoInjectTarget = 23,
+    // Shown while the recording runs (common/capture/recording_audio_warnings.h).
+    MicrophoneMissing = 24,
+    AudioOutputMissing = 25,
+    MicrophoneSilent = 26,
 };
 
 enum class ScreenshotPixelFormat : uint32_t {

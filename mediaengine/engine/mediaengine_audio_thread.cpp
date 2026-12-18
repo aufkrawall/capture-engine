@@ -399,6 +399,7 @@ bool MediaEngine::AudioLoopInit(AudioLoopState& s) {
     s.lastPacketTime = std::vector<std::chrono::steady_clock::time_point>(
         audioSources.size(), std::chrono::steady_clock::now());
     s.sourceCaptureEpochs = std::vector<uint64_t>(audioSources.size(), 0);
+    s.health = ce::audio::LiveAudioHealth(audioSources.size());
     s.pendingEpochPackets = std::vector<std::deque<AudioPacket>>(audioSources.size());
     s.captureFanoutQueues = std::vector<std::deque<AudioPacket>>(audioSources.size());
     s.captureFanoutPacketCounts = std::vector<uint64_t>(audioSources.size(), 0);
@@ -570,6 +571,8 @@ bool MediaEngine::AudioLoopIteration(AudioLoopState& s) {
                 continue;
             AudioLoopCommitSource(s, srcIdx);
         }
+        if (!audioStopDrainRequested.load(std::memory_order_acquire))
+            AudioLoopWatchDevices(s);
 
         // ===================================================================
         // PULL MODEL (Phase 2): Legacy audio mixing logic removed

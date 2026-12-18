@@ -1,6 +1,6 @@
 #pragma once
 
-// User-facing text for the end of a recording or stream. The in-game overlay (hook) and
+// User-facing text for the end of a recording or stream, and for what goes wrong with its sound while it runs. The in-game overlay (hook) and
 // the controller's pseudo overlay both render these, so the wording lives in one place.
 // A degraded completion names the track that lost content: an audio-only loss used to be
 // reported as "video degraded" because only one degraded bit existed.
@@ -54,6 +54,12 @@ inline CompletionText DescribeOutputCompletion(OverlayNotificationType type) {
             return {"Replay buffer inactive", true};
         case OverlayNotificationType::NoInjectTarget:
             return {"No injected game active", true};
+        case OverlayNotificationType::MicrophoneMissing:
+            return {"Microphone not connected - not recorded", true};
+        case OverlayNotificationType::AudioOutputMissing:
+            return {"Audio output not connected - not recorded", true};
+        case OverlayNotificationType::MicrophoneSilent:
+            return {"No sound from the microphone", true};
         default:
             return {};
     }
@@ -87,12 +93,20 @@ inline bool IsReplayNotification(uint32_t type) {
     }
 }
 
+// A warning about the sound of the recording that is running right now.
+inline bool IsLiveAudioWarning(uint32_t type) {
+    const auto notification = static_cast<OverlayNotificationType>(type);
+    return notification == OverlayNotificationType::MicrophoneMissing ||
+           notification == OverlayNotificationType::AudioOutputMissing ||
+           notification == OverlayNotificationType::MicrophoneSilent;
+}
+
 // Finalization feedback (in progress or completed) is idle-only: it must not cover a
 // newer recording. Replay notifications are excluded from the idle-only restriction when
 // replay buffering continues.
 inline bool IsRecordingFinalizationNotification(uint32_t type) {
     const auto notification = static_cast<OverlayNotificationType>(type);
-    if (IsReplayNotification(type)) {
+    if (IsReplayNotification(type) || IsLiveAudioWarning(type)) {
         return false;
     }
     return notification == OverlayNotificationType::RecordingFinalizing ||
@@ -120,6 +134,9 @@ inline constexpr OverlayNotificationType kOutputCompletionNotificationTypes[] = 
     OverlayNotificationType::ReplayFailed,
     OverlayNotificationType::ReplayBufferInactive,
     OverlayNotificationType::NoInjectTarget,
+    OverlayNotificationType::MicrophoneMissing,
+    OverlayNotificationType::AudioOutputMissing,
+    OverlayNotificationType::MicrophoneSilent,
 };
 
 }  // namespace ce::output_completion

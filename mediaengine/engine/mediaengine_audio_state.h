@@ -4,6 +4,7 @@
 // function of its own.
 
 #include "mediaengine_internal.h"
+#include "mediaengine/audio/live_audio_health.h"
 
 // Per-call state for PullAndEncodeAudio phases (locals moved out of the
 // 1934-line function so every unit stays <= 800 lines).
@@ -194,6 +195,8 @@ struct AudioLoopState {
     std::vector<std::deque<AudioPacket>> pendingEpochPackets{};
     std::vector<std::deque<AudioPacket>> captureFanoutQueues{};
     std::map<int, int64_t> trackNextTimestamp{};
+    ce::audio::LiveAudioHealth health{};
+    uint32_t audioWarnings{};  // as last published
     // Who records an endpoint on a track, and until when it was heard (100-ns QPC).
     struct EndpointRecorder {
         size_t source = 0;

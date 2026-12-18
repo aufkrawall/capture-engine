@@ -42,6 +42,9 @@ public:
     // Spans in which this source ran without a live endpoint during the current
     // capture: none was available at start, or one was lost and not re-acquired
     // at once. Those spans hold silence, so the recording is reported degraded.
+    bool HasLiveDevice() const override {
+        return deviceLive_.load(std::memory_order_acquire);
+    }
     uint32_t GetDeviceUnavailableEpisodes() const override {
         return deviceUnavailableEpisodes_.load(std::memory_order_acquire);
     }
@@ -121,6 +124,7 @@ private:
     std::atomic<bool> defaultDeviceChanged_{false};
     std::atomic<bool> endpointArrived_{false};
     std::atomic<uint32_t> deviceUnavailableEpisodes_{0};
+    std::atomic<bool> deviceLive_{false};
     void RegisterEndpointListenerOnWorker();
     void UnregisterEndpointListenerOnWorker();
     // True when the default endpoint for this source's flow is a different

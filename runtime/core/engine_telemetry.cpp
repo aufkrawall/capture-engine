@@ -152,7 +152,8 @@ bool SameName(const char* lhs, const char* rhs) {
 bool SameReadings(const RecordingReadings& lhs, const RecordingReadings& rhs) {
     return lhs.elapsedUs == rhs.elapsedUs && lhs.bytes == rhs.bytes && lhs.bitrateKbps == rhs.bitrateKbps &&
            lhs.framesDropped == rhs.framesDropped && lhs.framesRepeated == rhs.framesRepeated &&
-           lhs.replayFillPermille == rhs.replayFillPermille && lhs.outputFreeBytes == rhs.outputFreeBytes;
+           lhs.replayFillPermille == rhs.replayFillPermille && lhs.outputFreeBytes == rhs.outputFreeBytes &&
+           lhs.audioWarnings == rhs.audioWarnings;
 }
 
 // An unchanged PID keeps its place and keeps its recorded identity; only its live readings are refreshed, so the

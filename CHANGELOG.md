@@ -6,6 +6,7 @@ Changes since [v0.1.7168](https://github.com/aufkrawall/capture-engine/releases/
 
 ### New
 
+- **A warning while there is still time:** when a microphone or audio output that is being recorded is not connected, or nothing has been heard from the microphone for 20 seconds, the overlay says so and Home shows it for as long as it lasts. Before, only "audio degraded" after the recording told you, and a muted microphone was never mentioned. Programs using the library read it from `ce_status_info_t.recording_audio_warnings` (API 2.4).
 - **Record the device Windows uses for calls:** the Web UI's device lists offer "Default communications device" for outputs and microphones, so voice chat on a headset can be recorded without naming the headset.
 
 ### Improved

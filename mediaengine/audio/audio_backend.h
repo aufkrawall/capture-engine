@@ -29,6 +29,8 @@ public:
     virtual bool GetNextPacket(AudioPacket& packet) = 0;
     virtual size_t PendingPacketCount() = 0;
 
+    // Whether an endpoint is being recorded right now.
+    virtual bool HasLiveDevice() const = 0;
     // Spans without a live endpoint since Start: none was available, or one was lost and not re-acquired at once.
     virtual uint32_t GetDeviceUnavailableEpisodes() const = 0;
 };

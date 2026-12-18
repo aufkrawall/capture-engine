@@ -232,6 +232,7 @@ void ResetRuntimeDiagnostics(SharedMemoryLayout* sharedMem) {
     state.hostDroppedFrames.store(0, std::memory_order_relaxed);
     state.duplicateFrames.store(0, std::memory_order_relaxed);
     state.sessionBytes.store(0, std::memory_order_relaxed);
+    state.recordingAudioWarnings.store(0, std::memory_order_relaxed);
     state.lateFrames.store(0, std::memory_order_relaxed);
     state.encoderOverloadFlags.store(0, std::memory_order_relaxed);
     state.encoderSustainFpsX100.store(0, std::memory_order_relaxed);

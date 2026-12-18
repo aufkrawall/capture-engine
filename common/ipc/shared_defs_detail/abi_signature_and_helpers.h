@@ -51,6 +51,7 @@ constexpr uint32_t ComputeSharedMemoryAbiSignature() {
     hash = MixSharedMemoryAbiValue(hash, offsetof(CaptureState, vulkanLayerClaim));
     hash = MixSharedMemoryAbiValue(hash, offsetof(CaptureState, vulkanOverlayClaim));
     hash = MixSharedMemoryAbiValue(hash, offsetof(CaptureState, vulkanPresentPublication));
+    hash = MixSharedMemoryAbiValue(hash, offsetof(CaptureState, recordingAudioWarnings));
     hash = MixSharedMemoryAbiValue(hash, offsetof(CaptureState, replaySaveSeq));
     hash = MixSharedMemoryAbiValue(hash, offsetof(CaptureState, replaySavedPath));
     hash = MixSharedMemoryAbiValue(hash, offsetof(SharedMemoryLayout, systemMetrics));

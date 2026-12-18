@@ -146,6 +146,22 @@
         ]);
     }
 
+    // What is wrong with the sound of the running recording, as sentences (the status payload's `audioWarnings`).
+    const AUDIO_WARNINGS = {
+        microphone_missing: 'A microphone is not connected, or Windows refuses access to it. It is recorded once it is ' +
+            'back; until then its track is silent.',
+        output_missing: 'A recorded audio output is not connected. It is recorded once it is back; until then its ' +
+            'sound is missing.',
+        microphone_silent: 'The microphone has not picked up any sound yet. It may be muted.'
+    };
+    function audioWarnings(recording) {
+        const names = recording && recording.state === 'live' && Array.isArray(recording.audioWarnings)
+            ? recording.audioWarnings : [];
+        return Object.keys(AUDIO_WARNINGS).filter(function (name) {
+            return names.indexOf(name) >= 0;
+        }).map(function (name) { return AUDIO_WARNINGS[name]; });
+    }
+
     function render(summary, status) {
         const lines = summary.lines;
         const depth = setting('Video.bit_depth');
@@ -200,6 +216,7 @@
     ce.homeSummary = {
         build: build,
         render: render,
+        audioWarnings: audioWarnings,
         timeLeft: timeLeft,
         expectedKbps: expectedKbps,
         steadyTime: steadyTime

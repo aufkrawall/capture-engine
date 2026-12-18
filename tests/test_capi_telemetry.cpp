@@ -41,6 +41,7 @@ TelemetrySample SampleWithReadings() {
     sample.recordings.framesRepeated = 11;
     sample.recordings.replayFillPermille = 250;
     sample.recordings.outputFreeBytes = 3ULL * 1024ULL * 1024ULL * 1024ULL;
+    sample.recordings.audioWarnings = CE_AUDIO_WARNING_OUTPUT_MISSING | CE_AUDIO_WARNING_MICROPHONE_SILENT;
     return sample;
 }
 
@@ -62,6 +63,7 @@ TEST_F(CapiTelemetryTest, TheStatusReportsTheSampledReadings) {
     EXPECT_EQ(info.replay_fill_permille, 250u);
     EXPECT_EQ(info.output_free_bytes, 3ULL * 1024ULL * 1024ULL * 1024ULL);
     EXPECT_EQ(info.streaming_available, 0u) << "streaming is not set up in these settings";
+    EXPECT_EQ(info.recording_audio_warnings, CE_AUDIO_WARNING_OUTPUT_MISSING | CE_AUDIO_WARNING_MICROPHONE_SILENT);
 }
 
 TEST_F(CapiTelemetryTest, AnApi22ExtentSeesOnlyTheApi22Fields) {
@@ -172,4 +174,9 @@ TEST_F(CapiTelemetryTest, AChangedReadingIsPublishedAgain) {
     EXPECT_EQ(info.recording_elapsed_us, 0);
     EXPECT_EQ(info.video_frames_repeated, 0u);
     EXPECT_EQ(info.output_free_bytes, 1024u);
+    EXPECT_EQ(info.recording_audio_warnings, 0u);
+
+    stopped.recordings.audioWarnings = CE_AUDIO_WARNING_MICROPHONE_MISSING;  // a warning alone is news too
+    SetSample(stopped);
+    EXPECT_EQ(ReadStatus(rt).recording_audio_warnings, CE_AUDIO_WARNING_MICROPHONE_MISSING);
 }

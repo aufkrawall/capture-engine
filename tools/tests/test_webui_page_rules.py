@@ -84,6 +84,12 @@ answer({
     start: rules.expectedKbps({ mode: 'video', elapsedMs: 3000, bytes: 99 }, 50000),
     later: rules.expectedKbps({ mode: 'video', elapsedMs: 20000, bytes: 50000000 }, 50000),
     replay: rules.expectedKbps({ mode: 'replay_buffer', elapsedMs: 20000, bytes: 50000000 }, 50000),
+    warnings: [
+        rules.audioWarnings({ state: 'live', audioWarnings: ['microphone_silent', 'output_missing', 'later'] }),
+        rules.audioWarnings({ state: 'live', audioWarnings: [] }),
+        rules.audioWarnings({ state: 'idle', audioWarnings: ['output_missing'] }),
+        rules.audioWarnings({ state: 'live' })
+    ].map(function (list) { return list.map(function (text) { return text.split(' ').slice(0, 4).join(' '); }); }),
     words: [30, 60, 3 * 3600, 47 * 3600, 3.4 * 86400, 400 * 86400].map(rules.timeLeft)
 });
 """
@@ -195,6 +201,8 @@ class PageRulesTest(unittest.TestCase):
         self.assertEqual(seen["start"], {"kbps": 50000, "basis": "configured"}, "too little was written to average")
         self.assertEqual(seen["later"], {"kbps": 20000, "basis": "measured"})
         self.assertEqual(seen["replay"]["basis"], "configured", "the buffer's size says nothing about a rate")
+        self.assertEqual(seen["warnings"], [["A recorded audio output", "The microphone has not"], [], [], []],
+                         "only what is known to be wrong, and only while it records")
         self.assertEqual(seen["words"], ["less than a minute", "1 minute", "3 hours", "47 hours", "3 days",
                                          "more than 99 days"])
 

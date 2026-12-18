@@ -3,6 +3,7 @@
 #include "frontend/webui/webui_router.h"
 
 #include "frontend/webui/webui_json.h"
+#include "include/cengine/cengine.h"
 
 #include <algorithm>
 #include <optional>
@@ -96,6 +97,15 @@ std::string WebUiRouter::BuildStatusJson(int64_t now_ms, std::optional<uint64_t>
     WriteOptional(writer, "droppedFrames", recording.dropped_frames);
     WriteOptional(writer, "repeatedFrames", recording.repeated_frames);
     WriteOptional(writer, "replayFillPermille", recording.replay_fill_permille);
+    writer.Key("audioWarnings");
+    writer.BeginArray();
+    for (const auto& [bit, name] : {std::pair{CE_AUDIO_WARNING_OUTPUT_MISSING, "output_missing"},
+                                    std::pair{CE_AUDIO_WARNING_MICROPHONE_MISSING, "microphone_missing"},
+                                    std::pair{CE_AUDIO_WARNING_MICROPHONE_SILENT, "microphone_silent"}}) {
+        if ((recording.audio_warnings & bit) != 0)
+            writer.String(name);
+    }
+    writer.EndArray();
     writer.Key("path");
     writer.String(recording.path);
     writer.EndObject();
