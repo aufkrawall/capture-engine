@@ -27,6 +27,7 @@ AudioConfig Program(const char* name, std::vector<int> tracks) {
 
 std::vector<std::pair<size_t, int>> Pairs(const std::vector<ce::audio::AudioRoutePlan::Route>& routes) {
     std::vector<std::pair<size_t, int>> pairs;
+    pairs.reserve(routes.size());
     for (const auto& route : routes)
         pairs.emplace_back(route.source, route.track);
     return pairs;

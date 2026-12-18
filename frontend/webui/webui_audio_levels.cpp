@@ -254,8 +254,11 @@ AudioLevels AudioLevelMeter::Read() {
             return levels;
         for (UINT index = 0; index < count; ++index) {
             Com<IMMDevice> device;
+            if (FAILED(devices->Item(index, device.Out())))
+                continue;
             AudioLevelEntry entry;
-            if (FAILED(devices->Item(index, device.Out())) || (entry.id = IdOf(device.get())).empty())
+            entry.id = IdOf(device.get());
+            if (entry.id.empty())
                 continue;
             entry.capture = flow == eCapture;
             entry.is_default = entry.id == console;

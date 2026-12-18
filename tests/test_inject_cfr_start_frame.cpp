@@ -157,7 +157,6 @@ TEST(InjectCfrLiveAnchorTest, TickOneFollowsFrameZeroInsteadOfSkippingAFrame) {
 // The sound follows the grid: the same start, and the same span left out when the commit came late. It used to be moved by
 // how long the start took, which also counted the content delay, so a slow output was recorded early.
 TEST(InjectCfrLiveAnchorTest, TheSoundJumpsExactlyAsFarAsTheGrid) {
-    constexpr int64_t kInterval = 83'333;
     constexpr int64_t kSelection = 50'000'000;
     for (const int64_t delay : {int64_t{0}, int64_t{300'000}, int64_t{2'000'000}}) {
         const int64_t frame = kSelection - delay;

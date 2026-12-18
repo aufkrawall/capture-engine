@@ -44,20 +44,20 @@ TEST(AudioDeviceSelectorTest, OnlyAPortNumberIsTakenOutOfAName) {
 
 TEST(AudioDeviceSelectorTest, ANameMeansTheDeviceCalledThatOrItsOnlyRenumberedSelf) {
     const std::vector<std::string> names{"Speakers (Card)", "Microphone (2- USB Mic)", "TV (HDMI)", "TV (HDMI)"};
-    ASSERT_TRUE(MatchName(names, "speakers (card)"));
-    EXPECT_EQ(MatchName(names, "speakers (card)")->index, 0u);
-    ASSERT_TRUE(MatchName(names, "Microphone (USB Mic)"));
-    EXPECT_EQ(MatchName(names, "Microphone (USB Mic)")->index, 1u);
-    EXPECT_TRUE(MatchName(names, "Microphone (USB Mic)")->renumbered);
-    EXPECT_TRUE(MatchName(names, "Microphone (3- USB Mic)")->renumbered);
-    ASSERT_TRUE(MatchName(names, "TV (HDMI)"));
-    EXPECT_EQ(MatchName(names, "TV (HDMI)")->index, 2u);
-    EXPECT_EQ(MatchName(names, "TV (HDMI)")->sameName, 2u);
+    const auto match = [](const std::vector<std::string>& list, const char* wanted) {
+        return MatchName(list, wanted).value_or(ce::audio_device::NameMatch{list.size(), 0, false});
+    };
+    EXPECT_EQ(match(names, "speakers (card)").index, 0u);
+    EXPECT_EQ(match(names, "Microphone (USB Mic)").index, 1u);
+    EXPECT_TRUE(match(names, "Microphone (USB Mic)").renumbered);
+    EXPECT_TRUE(match(names, "Microphone (3- USB Mic)").renumbered);
+    EXPECT_EQ(match(names, "TV (HDMI)").index, 2u);
+    EXPECT_EQ(match(names, "TV (HDMI)").sameName, 2u);
     EXPECT_FALSE(MatchName(names, "Headset"));
     EXPECT_FALSE(MatchName({}, "Headset"));
     // Two that differ only in the number: the settings meant one of them, and nothing says which.
     EXPECT_FALSE(MatchName({"Mic (2- USB)", "Mic (3- USB)"}, "Mic (USB)"));
-    EXPECT_EQ(MatchName({"Mic (2- USB)", "Mic (USB)"}, "Mic (USB)")->index, 1u) << "its own name wins";
+    EXPECT_EQ(match({"Mic (2- USB)", "Mic (USB)"}, "Mic (USB)").index, 1u) << "its own name wins";
 }
 
 TEST(AudioDeviceSelectorTest, TheCasesSharedWithTheSettingsPageHold) {
@@ -143,8 +143,8 @@ public:
         ULONG STDMETHODCALLTYPE Release() override {
             return owner_.Release();
         }
-        HRESULT STDMETHODCALLTYPE GetDataFlow(EDataFlow* flow) override {
-            *flow = owner_.flow;
+        HRESULT STDMETHODCALLTYPE GetDataFlow(EDataFlow* answer) override {
+            *answer = owner_.flow;
             return S_OK;
         }
 

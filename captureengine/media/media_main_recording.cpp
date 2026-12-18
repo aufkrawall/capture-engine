@@ -96,6 +96,7 @@ void MeasureRenderLatencies(const AppConfig& config, const std::string& cacheDir
     if (outputs.empty() || !ce::mediaengine_api::MediaEngine_MeasureRenderEndpointLatencies)
         return;
     std::vector<const char*> devices;
+    devices.reserve(outputs.size());
     for (const std::string& output : outputs)
         devices.push_back(output.c_str());
     std::vector<double> latencies(outputs.size(), -1.0);

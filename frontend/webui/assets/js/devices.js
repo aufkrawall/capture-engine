@@ -44,16 +44,20 @@
 
     // What the Audio page's levels say about the connected devices: an unknown or a missing one means the list is old, and
     // the two Windows defaults are taken over at once.
-    let reading = false;
+    // One set of devices asks for one read: the levels arrive several times a second, and a list that cannot be read, or
+    // that leaves a device out, must not be read just as often - it asks Windows for the cameras too.
+    let readFor = null;
     function sawAudio(endpoints) {
         const known = new Map();
         inventory.audio.forEach(function (item) { known.set(item.id, item); });
         if (endpoints.length !== known.size || endpoints.some(function (item) { return !known.has(item.id); })) {
-            if (reading) return;
-            reading = true;
-            load().then(function () { reading = false; });
+            const seen = endpoints.map(function (item) { return item.id; }).sort().join('|');
+            if (readFor === seen) return;
+            readFor = seen;
+            load();
             return;
         }
+        readFor = null;
         let changed = false;
         endpoints.forEach(function (item) {
             const entry = known.get(item.id);

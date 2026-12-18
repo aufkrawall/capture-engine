@@ -49,7 +49,7 @@ inline uint32_t LevelOfPeak(float peak) {
     if (!(peak > 0.0f))
         return 0;
     const float position = (20.0f * std::log10(peak) + 60.0f) / 60.0f * 100.0f;
-    return position <= 0.0f ? 0u : position >= 100.0f ? 100u : static_cast<uint32_t>(position + 0.5f);
+    return position <= 0.0f ? 0u : position >= 100.0f ? 100u : static_cast<uint32_t>(std::lround(position));
 }
 
 // The machine's devices. Safe to call from several threads.

@@ -168,8 +168,25 @@ const seen = function (list, def, calls) {
     listed = DESK;
     ce.devices.sawAudio(seen(DESK, 1, 1));
     ce.devices.sawAudio(seen(DESK, 1, 1));
-    await new Promise(function (done) { setImmediate(done); });
-    answer({ roles: roles, again: again, moved: moved, reads: reads, count: ce.devices.audio().length });
+    const settle = function () { return new Promise(function (done) { setImmediate(done); }); };
+    await settle();
+    const plugged = [reads, ce.devices.audio().length];
+    // A device the list leaves out: asked for once, and again only when something else changes.
+    const ghost = { id: 'ghost', default: false, communications: false };
+    for (let poll = 0; poll < 5; poll += 1) {
+        ce.devices.sawAudio(seen(DESK, 1, 1).concat([ghost]));
+        await settle();
+    }
+    const ghostly = reads;
+    listed = DESK.slice(0, 4);
+    ce.devices.sawAudio(seen(listed, 1, 1));
+    await settle();
+    ce.devices.sawAudio(seen(listed, 1, 1));
+    listed = DESK;
+    ce.devices.sawAudio(seen(DESK, 1, 1));
+    await settle();
+    answer({ roles: roles, again: again, moved: moved, plugged: plugged, ghostly: ghostly, last: reads,
+        count: ce.devices.audio().length });
 }());
 """
 
@@ -254,7 +271,9 @@ class AudioDevicesTest(unittest.TestCase):
         self.assertEqual(seen["roles"], [1, 1, "TV (HDMI)"], "who takes the calls is known without another read")
         self.assertEqual(seen["again"], 1, "the same answer is no news")
         self.assertEqual(seen["moved"], [2, "TV (HDMI)"], "a new Windows default")
-        self.assertEqual((seen["reads"], seen["count"]), (2, 5), "a headset that was plugged in is read once")
+        self.assertEqual(seen["plugged"], [2, 5], "a headset that was plugged in is read once")
+        self.assertEqual(seen["ghostly"], 3, "a device the list never names is not asked for with every level")
+        self.assertEqual((seen["last"], seen["count"]), (5, 5), "unplugged and plugged in again is news each time")
 
 
 if __name__ == "__main__":
