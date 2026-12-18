@@ -13,7 +13,7 @@
 static std::mutex g_LogMutex;
 // Written under g_LogMutex; a crashing thread reads it without. Never destroyed with the module's other
 // statics: an ending process has already killed the writer, which may have died holding its own lock.
-static std::atomic<ce::log::FileWriter*> g_LogWriter{nullptr};
+static ce::log::CurrentWriter g_LogWriter;
 static std::string g_LogDirectory;  // guarded by g_LogMutex
 static std::atomic<bool> g_LoggingEnabled{false};
 static std::atomic<LogLevel> g_LogLevel{LogLevel::Trace};
@@ -37,7 +37,7 @@ void ReplaceProcessLog(std::unique_ptr<ce::log::FileWriter> writer, std::string 
     std::lock_guard<std::mutex> lock(g_LogMutex);
     g_LoggingEnabled.store(writer != nullptr, std::memory_order_release);
     g_LogDirectory = std::move(directory);
-    previous.reset(g_LogWriter.exchange(writer.release(), std::memory_order_acq_rel));
+    previous = g_LogWriter.Replace(std::move(writer));
 }
 }  // namespace
 
@@ -78,9 +78,7 @@ void Log_Shutdown() {
 
 void Log_FlushBeforeCrashDump() {
     // Bounded: the crash may have hit the writer itself or a thread that holds its lock.
-    if (const ce::log::FileWriter* const writer = g_LogWriter.load(std::memory_order_acquire)) {
-        writer->Drain(500);
-    }
+    g_LogWriter.Flush(500);
 }
 
 void Log_SetLevel(LogLevel level) {
@@ -148,7 +146,7 @@ void Log(LogLevel level, const char* format, ...) {
         return;
     }
     std::lock_guard<std::mutex> lock(g_LogMutex);
-    if (ce::log::FileWriter* const writer = g_LogWriter.load(std::memory_order_acquire)) {
+    if (ce::log::FileWriter* const writer = g_LogWriter.Get()) {
         writer->Append(levelStr, line);
     }
 }

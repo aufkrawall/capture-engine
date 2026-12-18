@@ -171,4 +171,21 @@ bool FileWriter::Drain(uint32_t limitMs) const {
     return true;
 }
 
+std::unique_ptr<FileWriter> CurrentWriter::Replace(std::unique_ptr<FileWriter> next) {
+    std::unique_ptr<FileWriter> previous(writer_.exchange(next.release()));
+    // Flush() announces itself before it takes the pointer, so one that is not announced by now has the new one.
+    if (previous && Flushing()) {
+        (void)previous.release();
+    }
+    return previous;
+}
+
+bool CurrentWriter::Flush(uint32_t limitMs) {
+    flushes_.fetch_add(1);
+    const FileWriter* const writer = writer_.load();
+    const bool written = !writer || writer->Drain(limitMs);
+    flushes_.fetch_sub(1);
+    return written;
+}
+
 }  // namespace ce::log

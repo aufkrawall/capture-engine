@@ -165,6 +165,33 @@ TEST(LogFileWriterTest, ThreadsThatLogTogetherKeepTheirOwnOrder) {
     }
 }
 
+// A program that crashes flushes its log without a lock, and the log may be closed at that very moment.
+TEST(LogFileWriterTest, AWriterSomebodyStillFlushesIsNotEndedUnderThem) {
+    auto file = std::make_shared<StallingFile>();
+    file->Stall();
+    ce::log::CurrentWriter current;
+    EXPECT_EQ(current.Replace(std::make_unique<FileWriter>(std::make_unique<StallingFile::Output>(file))), nullptr);
+    FileWriter* const writer = current.Get();
+    writer->Append("[INFO]", "the last line");
+    file->WaitUntilWriterIsInside(1);
+    bool flushed = false;
+    std::thread crashing([&] { flushed = current.Flush(60'000); });
+    while (!current.Flushing())
+        std::this_thread::yield();
+
+    EXPECT_EQ(current.Replace(nullptr), nullptr) << "handed out while a flush may be in it";
+    EXPECT_EQ(current.Get(), nullptr);
+    file->Resume();
+    crashing.join();
+    EXPECT_TRUE(flushed);
+    EXPECT_TRUE(writer->Drain(60'000));
+    EXPECT_NE(file->Text().find("the last line"), std::string::npos);
+
+    // Nobody flushes any more: the next one is handed back and can be ended.
+    EXPECT_EQ(current.Replace(std::make_unique<FileWriter>(std::make_unique<StallingFile::Output>(file))), nullptr);
+    EXPECT_NE(current.Replace(nullptr), nullptr);
+}
+
 TEST(LogFileWriterTest, TheProcessLogIsCompleteAfterShutdownAndReadableAfterAFlush) {
     const std::string path = MakeTestPath("test_log_file_writer.log");
     Log_Init(path, LogLevel::Debug);

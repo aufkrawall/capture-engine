@@ -70,4 +70,26 @@ private:
     std::thread thread_;
 };
 
+// The writer of the process log: replaced under its owner's lock, flushed by a crashing thread without any.
+class CurrentWriter {
+public:
+    // The lock that guards Replace() guards this too.
+    FileWriter* Get() const {
+        return writer_.load();
+    }
+    // Hands the previous writer back to be ended, which writes its last lines. nullptr when there was none, or when a
+    // Flush() is still in it: a crash is no time to wait for the thread that crashed, so it then lives on until the
+    // process ends.
+    std::unique_ptr<FileWriter> Replace(std::unique_ptr<FileWriter> next);
+    // FileWriter::Drain for a thread that may have crashed while it held the owner's lock.
+    bool Flush(uint32_t limitMs);
+    bool Flushing() const {
+        return flushes_.load() != 0;
+    }
+
+private:
+    std::atomic<FileWriter*> writer_{nullptr};
+    std::atomic<uint32_t> flushes_{0};
+};
+
 }  // namespace ce::log
