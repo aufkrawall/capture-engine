@@ -71,7 +71,11 @@ AlignedProgramCapture::AlignedProgramCapture(Create create, std::shared_ptr<cons
     : create_(std::move(create)), outputs_(std::move(outputs)), runAside_(std::move(runAside)), active_(NewStream(0.0)) {}
 
 AlignedProgramCapture::~AlignedProgramCapture() {
-    Stop(true);
+    try {
+        Stop(true);
+    } catch (const std::exception& error) {
+        DLL_Log("[ProgramAudio] Ending the capture failed: %s", error.what());
+    }
 }
 
 const char* AlignedProgramCapture::Name() const {
@@ -402,12 +406,12 @@ void AlignedProgramCapture::TakeOverIn(AudioPacket& packet) {
                 0.5 - 0.5 * std::cos(3.14159265358979323846 * (static_cast<double>(done + frame) + 0.5) /
                                      static_cast<double>(frames)));
             for (size_t channel = 0; channel < channels; ++channel) {
-                float late = 0.0f;
-                float fresh = 0.0f;
+                float lateSample = 0.0f;
+                float freshSample = 0.0f;
                 uint8_t* const target = packet.data.data() + ((done + frame) * channels + channel) * sizeof(float);
-                std::memcpy(&late, target, sizeof(float));
-                std::memcpy(&fresh, from.data.data() + (frame * channels + channel) * sizeof(float), sizeof(float));
-                const float mixed = late + (fresh - late) * share;
+                std::memcpy(&lateSample, target, sizeof(float));
+                std::memcpy(&freshSample, from.data.data() + (frame * channels + channel) * sizeof(float), sizeof(float));
+                const float mixed = lateSample + (freshSample - lateSample) * share;
                 std::memcpy(target, &mixed, sizeof(float));
             }
         }

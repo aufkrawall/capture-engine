@@ -32,10 +32,15 @@ class FfmpegFileShareTest : public ::testing::Test {
 protected:
     void SetUp() override {
         static std::atomic<uint64_t> s_counter{0};
-        directory_ = std::filesystem::temp_directory_path() /
-                     (L"ce_ffmpeg_share_" + std::to_wstring(GetCurrentProcessId()) + L"_" +
-                      std::to_wstring(++s_counter) + L"_ä中");
-        ASSERT_TRUE(std::filesystem::create_directories(directory_));
+        // An earlier process with this id may have left its folder behind (seen once, 2026-12-18): take the next name.
+        bool created = false;
+        for (int attempt = 0; attempt < 100 && !created; ++attempt) {
+            directory_ = std::filesystem::temp_directory_path() /
+                         (L"ce_ffmpeg_share_" + std::to_wstring(GetCurrentProcessId()) + L"_" +
+                          std::to_wstring(++s_counter) + L"_ä中");
+            created = std::filesystem::create_directories(directory_);
+        }
+        ASSERT_TRUE(created);
     }
 
     void TearDown() override {
