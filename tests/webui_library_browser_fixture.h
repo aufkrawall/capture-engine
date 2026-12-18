@@ -297,8 +297,8 @@ inline Folders PrepareFixture(FakeAgent& agent, const std::string& benchmark_fol
                         video ? 2 : 0};
         reply.strings = {path, video ? std::string("matroska") : std::string("png_pipe")};
         if (video) {
-            reply.strings.push_back("0|aac|2|48000|und");
-            reply.strings.push_back("1|flac|1|48000|eng");
+            reply.strings.push_back("0|aac|2|48000|und|System audio");
+            reply.strings.push_back("1|flac|1|48000|eng|Track 2");
         }
         return reply;
     });

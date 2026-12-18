@@ -1,6 +1,7 @@
 #include "mediaengine_internal.h"
 
 #include "mediaengine/audio/audio_route_plan.h"
+#include "mediaengine/audio/track_titles.h"
 
 // Turns the configured audio sources into the engine's routes: one AudioSource per (source, track), one encoder per
 // track, one physical capture per endpoint or program.
@@ -20,6 +21,11 @@ std::map<int, AudioEncoder*> MediaEngine::BuildAudioSources(const AppConfig& app
             dropped.track);
     }
 
+    const std::map<int, std::string> titles =
+        ce::audio::TrackTitles(plan, appConfig.audioSources, [this](const AudioConfig& source) {
+            return instance.audioBackend->EndpointName(source.device, source.sourceType == AudioConfig::SystemAudio);
+        });
+
     for (const auto& route : plan.routes) {
         const AudioConfig& configured = appConfig.audioSources[route.source];
         const TrackAudioFormat trackFormat = GetTrackAudioFormat(route.track);
@@ -28,6 +34,7 @@ std::map<int, AudioEncoder*> MediaEngine::BuildAudioSources(const AppConfig& app
         source.config.outputChannels = configured.downmix ? 2 : trackFormat.channels;
         source.config.outputChannelMask =
             configured.downmix ? DefaultChannelMaskForChannels(2) : trackFormat.channelMask;
+        source.config.trackTitle = titles.at(route.track);
 
         // The first source of a track owns its encoder; the others of that track mix into it.
         const auto known = trackToEncoder.find(route.track);

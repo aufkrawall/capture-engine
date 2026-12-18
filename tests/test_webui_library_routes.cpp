@@ -398,17 +398,17 @@ TEST_F(LibraryFixture, TheProbeRefusesWhatItCannotRead) {
     // An ordinal that skips one, a channel count that is no number, a language with a separator of the record's own in
     // it and a record too short to be one: each is a frame this build cannot read, because the page must never offer a
     // number the op would refuse.
-    for (const std::string& record : {"1|aac|2|48000|und", "0|aac|two|48000|und", "0|aac|2|48000|en|g", "0|aac"}) {
+    for (const std::string& record : {"1|aac|2|48000|und|", "0|aac|two|48000|und|", "0|aac|2|48000|e n|g", "0|aac|2|48000|und", "0|aac"}) {
         agent.tracks = {record};
         EXPECT_EQ(Get(kInfoRoute, std::string("path=") + kRecording).status, 502) << record;
     }
-    agent.tracks = {"0|aac|2|48000|und"};
+    agent.tracks = {"0|aac|2|48000|und|"};
 
     // A count that promises two records where one arrives is the same disagreement, seen from the other side.
     ce::frontend::agent::AgentFrame wrong_count;
     wrong_count.status = AgentStatus::Ok;
     wrong_count.fields = {1, 2, 3, 1, 1, 2};
-    wrong_count.strings = {"p", "mp4", "0|aac|2|48000|und"};
+    wrong_count.strings = {"p", "mp4", "0|aac|2|48000|und|"};
     agent.answer = malformed(wrong_count);
     EXPECT_EQ(Get(kInfoRoute, std::string("path=") + kRecording).status, 502);
 }
@@ -419,7 +419,7 @@ TEST_F(LibraryFixture, TheProbeRefusesWhatItCannotRead) {
 // segmenter could still play. Revert: restoring the route's own copy of the rules (channels from 1, language without '_')
 // turns each of these into a 502.
 TEST_F(LibraryFixture, TheRecordsTheProbeCanWriteAreTheOnesTheRouteReads) {
-    agent.tracks = {"0|aac|0|48000|und", "1|pcm_s16le|2|0|eng_us"};
+    agent.tracks = {"0|aac|0|48000|und|", "1|pcm_s16le|2|0|eng_us|System audio + a|b"};
     const auto response = Get(kInfoRoute, std::string("path=") + kRecording);
     ASSERT_EQ(response.status, 200);
     const JsonValue body = ParseBody(response);
@@ -432,6 +432,8 @@ TEST_F(LibraryFixture, TheRecordsTheProbeCanWriteAreTheOnesTheRouteReads) {
     EXPECT_EQ(TextOf(tracks->items[1], "codec"), "pcm_s16le");
     EXPECT_EQ(IntOf(tracks->items[1], "sampleRate"), 0) << "the file named no rate";
     EXPECT_EQ(TextOf(tracks->items[1], "language"), "eng_us") << "a tag the file really carries";
+    EXPECT_EQ(TextOf(tracks->items[0], "title"), "") << "no name of its own";
+    EXPECT_EQ(TextOf(tracks->items[1], "title"), "System audio + a|b") << "whatever the file calls it, separators included";
     // The page's switcher offers an ordinal only where one exists, so the same record list still has to be exactly the
     // op's own count: nothing here is filled in to make a record read.
     EXPECT_EQ(IntOf(body, "durationMs"), 61234);

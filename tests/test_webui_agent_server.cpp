@@ -294,7 +294,7 @@ TEST(WebUiAgentSession, AnInstalledHandlerReplacesTheDefault) {
         reply.op = request.op;
         reply.status = AgentStatus::Ok;
         reply.fields = {1500, 1920, 1080, 1, 1, 1};
-        reply.strings = {request.strings.front(), "mp4", "0|aac|2|48000|und"};
+        reply.strings = {request.strings.front(), "mp4", "0|aac|2|48000|und|"};
         return reply;
     });
     EXPECT_TRUE(service.implemented(AgentOp::ProbeMedia));
@@ -316,7 +316,7 @@ TEST(WebUiAgentSession, AnInstalledHandlerReplacesTheDefault) {
     EXPECT_EQ(frames[1].status, AgentStatus::Ok);
     EXPECT_EQ(frames[1].fields, (std::vector<int64_t>{1500, 1920, 1080, 1, 1, 1}));
     EXPECT_EQ(frames[1].strings,
-              (std::vector<std::string>{"C:\\videos\\a.mp4", "mp4", "0|aac|2|48000|und"}));
+              (std::vector<std::string>{"C:\\videos\\a.mp4", "mp4", "0|aac|2|48000|und|"}));
 }
 
 TEST(WebUiAgentSession, AParentThatAlreadyEndedIsNotServed) {

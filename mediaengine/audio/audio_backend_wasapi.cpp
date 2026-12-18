@@ -4,6 +4,8 @@
 
 #include "audio_capture.h"
 #include "audio_time_utils.h"
+#include "common/platform/raii_helpers.h"
+#include "endpoint_lookup.h"
 #include "process_loopback_capture.h"
 
 namespace ce::audio {
@@ -27,6 +29,25 @@ public:
 
     bool ProbeMixFormat(const std::string& deviceId, bool isLoopback, AudioPacket* format) override {
         return AudioCapture::ProbeMixFormat(deviceId, isLoopback, format);
+    }
+
+    std::string EndpointName(const std::string& deviceId, bool isLoopback) override {
+        const HRESULT apartment = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        std::string name;
+        {
+            ce::ComGuard<IMMDeviceEnumerator> enumerator;
+            if (SUCCEEDED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
+                                           __uuidof(IMMDeviceEnumerator),
+                                           reinterpret_cast<void**>(enumerator.put()))) &&
+                enumerator) {
+                ce::ComGuard<IMMDevice> device(
+                    FindEndpoint(enumerator.get(), deviceId, isLoopback ? eRender : eCapture));
+                name = EndpointFriendlyName(device.get());
+            }
+        }
+        if (SUCCEEDED(apartment))
+            CoUninitialize();
+        return name;
     }
 
     int64_t NowQpc100ns() const override {

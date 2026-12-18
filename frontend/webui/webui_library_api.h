@@ -55,8 +55,9 @@
 //      body in the product, and this address is the only caller of the op.
 //
 //        {"container":"mp4","durationMs":61234,"width":2560,"height":1440,"video":true,"audio":true,
-//         "audioTracks":[{"index":0,"codec":"aac","channels":2,"sampleRate":48000,"language":"und"},
-//                        {"index":1,"codec":"flac","channels":1,"sampleRate":48000,"language":"eng"}]}
+//         "audioTracks":[{"index":0,"codec":"aac","channels":2,"sampleRate":48000,"language":"und",
+//                         "title":"System audio"},
+//                        {"index":1,"codec":"flac","channels":1,"sampleRate":48000,"language":"eng","title":""}]}
 //        -> 400 {"error":"invalid_request"}  no `path`, or one over kMaxPathBytes
 //        -> 404 {"error":"media_unavailable"} the agent refused the probe (not one of its folders, a link, a folder,
 //                                             gone) - the sentence names the rule and never the path
@@ -69,7 +70,8 @@
 //      listing fewer than it holds - the op truncates at its own bound rather than refusing - and a file with one track
 //      is listed as one, which is what lets the page draw a switcher only where a choice exists. The record itself is
 //      the agent's (agent_protocol.h, ReadAudioTrackRecord), so this route cannot refuse a track the op would answer: a
-//      `channels` or a `sampleRate` of 0 is the file naming none, and `language` is the file's own tag or "und".
+//      `channels` or a `sampleRate` of 0 is the file naming none, `language` is the file's own tag or "und", and
+//      `title` is the file's own name for the track or "".
 //
 //  GET /api/v1/library/image?path=<utf-8 path>
 //      One picture's bytes, for the lightbox: a screenshot is shown at its own size, which the thumbnail route's

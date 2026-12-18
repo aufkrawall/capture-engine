@@ -97,6 +97,17 @@ TEST(AudioDeviceSimulationTest, OneOutputIsRecordedWhereItWasHeard) {
     EXPECT_IN_PLACE(Read(session, 1, 0, {0.1, 4.9}), 0.2);
 }
 
+// The source that owns a track's encoder hands its stream to the muxer, title included.
+TEST(AudioDeviceSimulationTest, EveryTrackGetsTheTitleOfItsDevices) {
+    Session session(Devices({{.id = "Speakers (Card)"}, {.id = "Desk (USB)", .input = true, .channels = 1}}),
+                    {Output("", {1}), Input("Desk (USB)", {1, 2})});
+    ASSERT_EQ(session.EngineSourceCount(), 3u);
+    for (size_t index = 0; index < 3; ++index) {
+        const auto& source = session.EngineSource(index);
+        EXPECT_EQ(source.config.trackTitle, source.track == 1 ? "System audio + Desk" : "Desk");
+    }
+}
+
 // Four devices, each with its own sample rate, layout, packet size and clock error, over a minute: every track is as
 // long as the others, and no device is ever more than a fraction of a video frame from its place.
 TEST(AudioDeviceSimulationTest, SeveralDevicesWithTheirOwnClocksStayInPlaceForAMinute) {

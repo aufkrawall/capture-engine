@@ -169,6 +169,10 @@ public:
         format->isFloat = true;
         return true;
     }
+    std::string EndpointName(const std::string& deviceId, bool isLoopback) override {
+        const Device* device = Resolve(deviceId, isLoopback);
+        return device ? device->id : std::string();
+    }
     int64_t NowQpc100ns() const override {
         return now_;
     }

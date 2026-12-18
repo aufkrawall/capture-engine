@@ -37,6 +37,7 @@ struct AudioConfig {
     bool downmix = false;
     int outputChannels = 0;          // resolved internal track layout; 0 = stereo fallback
     uint32_t outputChannelMask = 0;  // WAVEFORMATEXTENSIBLE/FFmpeg-compatible channel mask
+    std::string trackTitle;          // resolved title of the track this source's encoder writes; "" = its number
     // Per-source capture latency in ms (this source's audio lands this late vs the video
     // content clock). Latency is a per-DEVICE-DOMAIN property, not really per-source:
     //   Domain 1 = default render endpoint: system loopback ([SystemAudio]/[SystemAudio.N]) AND

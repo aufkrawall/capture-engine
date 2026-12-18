@@ -40,6 +40,7 @@
 //   - PutsTheDemuxerLogLevelBack: FFmpeg's own diagnostics may name a file, so the level borrowed for a probe must be
 //     restored even when the probe fails.
 #include "frontend/agent/agent_probe_media.h"
+#include "mediaengine/mux/track_title.h"
 
 #include <gtest/gtest.h>
 
@@ -143,6 +144,7 @@ struct TrackSpec {
     int64_t duration_ms = 0;
     const uint8_t* extradata = nullptr;
     int extradata_size = 0;
+    std::string title;
 };
 
 // An AVC decoder configuration record holding one SPS and one PPS: what the MP4 muxer writes as its `avcC` box. It is
@@ -202,6 +204,7 @@ bool WriteSyntheticMedia(const std::filesystem::path& path, const char* muxer, c
         }
         stream->codecpar->codec_type = spec.type;
         stream->codecpar->codec_id = spec.codec;
+        ce::mux::SetTrackTitle(format, stream, spec.title);
         if (spec.extradata_size > 0) {
             const size_t padding = static_cast<size_t>(spec.extradata_size) + AV_INPUT_BUFFER_PADDING_SIZE;
             stream->codecpar->extradata = static_cast<uint8_t*>(av_mallocz(padding));
@@ -384,7 +387,7 @@ TEST_F(AgentProbeMediaTest, AnswersTheDurationTheSizeTheStreamsAndTheContainer) 
     EXPECT_EQ(reply.strings[1], "mkv");
     // The record the page's switcher is built from: the ordinal media_segment takes, the codec, the channel count, the
     // rate and the language tag the file names (none here, which is "und" rather than an empty part).
-    EXPECT_EQ(reply.strings[2], "0|aac|2|48000|und");
+    EXPECT_EQ(reply.strings[2], "0|aac|2|48000|und|");
 }
 
 TEST_F(AgentProbeMediaTest, AnswersAVideoOnlyFile) {
@@ -422,7 +425,7 @@ TEST_F(AgentProbeMediaTest, AnswersAnAudioOnlyFile) {
     EXPECT_EQ(reply.fields[5], 1);
     ASSERT_EQ(reply.strings.size(), 3u);
     EXPECT_EQ(reply.strings[1], "mka");
-    EXPECT_EQ(reply.strings[2], "0|aac|2|48000|und");
+    EXPECT_EQ(reply.strings[2], "0|aac|2|48000|und|");
 }
 
 // A file with more than one audio track: one record per track, in the file's own order, and each one's ordinal is the
@@ -438,9 +441,25 @@ TEST_F(AgentProbeMediaTest, ListsOneRecordPerAudioTrackInTheFilesOrder) {
     ASSERT_EQ(reply.fields.size(), 6u);
     EXPECT_EQ(reply.fields[5], 3);
     ASSERT_EQ(reply.strings.size(), 5u);
-    EXPECT_EQ(reply.strings[2], "0|aac|2|48000|und");
-    EXPECT_EQ(reply.strings[3], "1|aac|1|44100|und");
-    EXPECT_EQ(reply.strings[4], "2|aac|2|48000|und");
+    EXPECT_EQ(reply.strings[2], "0|aac|2|48000|und|");
+    EXPECT_EQ(reply.strings[3], "1|aac|1|44100|und|");
+    EXPECT_EQ(reply.strings[4], "2|aac|2|48000|und|");
+}
+
+// The titles a recording gives its tracks come back from every container, and what another program's writer leaves in an
+// MP4 is not one of them.
+TEST_F(AgentProbeMediaTest, ATrackIsCalledWhatTheRecordingCallsIt) {
+    TrackSpec titled = Audio(48000, 1500);
+    titled.title = "System audio";
+    for (const char* muxer : {"matroska", "mp4"}) {
+        const std::filesystem::path file = out_ / (std::string("titled.") + muxer);
+        Write(file, muxer, {Video(640, 360, 1500), titled, Audio(48000, 1500)});
+        const AgentFrame reply = MakeOps()->ProbeMedia(Request({Wire(file)}));
+        ExpectOk(reply);
+        ASSERT_EQ(reply.strings.size(), 4u) << muxer;
+        EXPECT_TRUE(reply.strings[2].ends_with("|System audio")) << muxer << ": " << reply.strings[2];
+        EXPECT_TRUE(reply.strings[3].ends_with("|")) << muxer << ": " << reply.strings[3];
+    }
 }
 
 // One record rule for both ends, driven over the tracks a real file can hold: the probe writes through
@@ -455,12 +474,12 @@ TEST(AgentAudioTrackRecordTest, WritesWhatItsOwnReaderReadsBack) {
     using ce::frontend::agent::ReadAudioTrackRecord;
     // A layout the file never named is 0 channels, a rate it never named is 0, and a language tag carries the record's own
     // separators - the three shapes that a second set of bounds on the reader used to refuse.
-    const AgentAudioTrack unnamed_layout{0, "aac", 0, 48000, "und"};
-    EXPECT_EQ(FormatAudioTrackRecord(unnamed_layout), "0|aac|0|48000|und");
-    const AgentAudioTrack tagged{1, "pcm_s16le", 2, 0, "eng_us"};
-    EXPECT_EQ(FormatAudioTrackRecord(tagged), "1|pcm_s16le|2|0|eng_us");
-    const AgentAudioTrack dotted{7, "flac", 6, 192000, "zh-Hant.tw"};
-    EXPECT_EQ(FormatAudioTrackRecord(dotted), "7|flac|6|192000|zh-Hant.tw");
+    const AgentAudioTrack unnamed_layout{0, "aac", 0, 48000, "und", ""};
+    EXPECT_EQ(FormatAudioTrackRecord(unnamed_layout), "0|aac|0|48000|und|");
+    const AgentAudioTrack tagged{1, "pcm_s16le", 2, 0, "eng_us", ""};
+    EXPECT_EQ(FormatAudioTrackRecord(tagged), "1|pcm_s16le|2|0|eng_us|");
+    const AgentAudioTrack dotted{7, "flac", 6, 192000, "zh-Hant.tw", "System audio + Micr\xC3\xB6phone | 2"};
+    EXPECT_EQ(FormatAudioTrackRecord(dotted), "7|flac|6|192000|zh-Hant.tw|System audio + Micr\xC3\xB6phone | 2");
     for (const AgentAudioTrack& written : {unnamed_layout, tagged, dotted}) {
         const std::string record = FormatAudioTrackRecord(written);
         EXPECT_LE(record.size(), kMaxAudioTrackBytes) << record;
@@ -471,17 +490,24 @@ TEST(AgentAudioTrackRecordTest, WritesWhatItsOwnReaderReadsBack) {
         EXPECT_EQ(read.channels, written.channels) << record;
         EXPECT_EQ(read.sample_rate, written.sample_rate) << record;
         EXPECT_EQ(read.language, written.language) << record;
+        EXPECT_EQ(read.title, written.title) << record;
     }
     // What a record cannot say is written as the record's own "not stated" rather than as a part the reader refuses: a
     // codec name that is no token, a language with a separator in it, and numbers past the bounds of what a capture holds.
-    const AgentAudioTrack unspellable{0, "not a codec", 1000000, -1, "no|separator"};
-    EXPECT_EQ(FormatAudioTrackRecord(unspellable), "0|other|0|0|und");
+    const AgentAudioTrack unspellable{0, "not a codec", 1000000, -1, "no|separator", "broken \xFF"};
+    EXPECT_EQ(FormatAudioTrackRecord(unspellable), "0|other|0|0|und|");
     AgentAudioTrack read;
-    ASSERT_TRUE(ReadAudioTrackRecord("0|other|0|0|und", read));
+    ASSERT_TRUE(ReadAudioTrackRecord("0|other|0|0|und|", read));
+    // A title is one line, and one that is too long ends on a whole character: 119 bytes fit, the two of an umlaut do not.
+    EXPECT_EQ(FormatAudioTrackRecord({0, "aac", 2, 48000, "und", "a\tb\nc"}), "0|aac|2|48000|und|a b c");
+    const std::string cut = FormatAudioTrackRecord({0, "aac", 2, 48000, "und", std::string(119, 'x') + "\xC3\xB6y"});
+    EXPECT_EQ(cut, "0|aac|2|48000|und|" + std::string(119, 'x'));
+    EXPECT_TRUE(ReadAudioTrackRecord(cut, read));
+    EXPECT_FALSE(ReadAudioTrackRecord("0|aac|2|48000|und|" + std::string(121, 'x'), read));
     // And the reader is not a guess: a part outside the alphabet, a value past its bound and a record of another shape are
     // all refused, so the route still answers a frame this build did not write.
-    for (const char* broken : {"0|aac|2|48000|", "0|aac|65|48000|und", "0|aac|2|768001|und", "8|aac|2|48000|und",
-                               "0|aac|2|48000|en|g", "0|aac", "0|a ac|2|48000|und"})
+    for (const char* broken : {"0|aac|2|48000||", "0|aac|65|48000|und|", "0|aac|2|768001|und|", "8|aac|2|48000|und|",
+                               "0|aac|2|48000|e n|g", "0|aac|2|48000|und", "0|aac", "0|a ac|2|48000|und|"})
         EXPECT_FALSE(ReadAudioTrackRecord(broken, read)) << broken;
 }
 

@@ -147,9 +147,12 @@
             // A tag the file carries is worth a word; "und" is the probe saying it named none.
             if (language !== '' && language !== 'und') facts.push(language);
             const detail = facts.join(', ');
+            // What the file calls the track, unless that is only its number again (older recordings).
+            const title = pick(record, 'title').trim();
+            const named = title === '' || /^track \d+$/i.test(title) ? '' : ': ' + title;
             choices.push({
                 value: index,
-                label: TRACK_LABEL + String(position + 1) + (detail === '' ? '' : ' (' + detail + ')'),
+                label: TRACK_LABEL + String(position + 1) + named + (detail === '' ? '' : ' (' + detail + ')'),
                 detail: detail
             });
         });

@@ -302,6 +302,22 @@ std::string TrackToken(std::string_view text, std::string_view fallback, size_t 
     return TrackTokenFits(text, max_bytes) ? std::string(text) : std::string(fallback);
 }
 
+// The title as the record carries it: one line of valid UTF-8, at most kMaxAudioTrackTitleBytes of it.
+std::string TrackTitle(std::string_view text) {
+    if (!IsUtf8(text))
+        return {};
+    size_t length = (std::min)(text.size(), kMaxAudioTrackTitleBytes);
+    while (length < text.size() && length > 0 && (static_cast<unsigned char>(text[length]) & 0xC0) == 0x80)
+        --length;  // not inside a character
+    std::string title(text.substr(0, length));
+    for (char& character : title) {
+        const auto byte = static_cast<unsigned char>(character);
+        if (byte < 0x20 || byte == 0x7f)
+            character = ' ';
+    }
+    return title;
+}
+
 // A numeric part as the record carries it: the number when it is inside [0, bound], else 0, which is the record's own
 // "the file did not say" - the answer a container that leaves its layout to the decoder gives.
 int64_t TrackNumber(int64_t value, int64_t bound) { return value >= 0 && value <= bound ? value : 0; }
@@ -413,22 +429,21 @@ std::string FormatAudioTrackRecord(const AgentAudioTrack& track) {
     return std::to_string(track.ordinal) + "|" + TrackToken(track.codec, "other", kMaxAudioTrackCodecBytes) + "|" +
            std::to_string(TrackNumber(track.channels, kMaxAudioTrackChannels)) + "|" +
            std::to_string(TrackNumber(track.sample_rate, kMaxAudioTrackSampleRate)) + "|" +
-           TrackToken(track.language, "und", kMaxAudioTrackLanguageBytes);
+           TrackToken(track.language, "und", kMaxAudioTrackLanguageBytes) + "|" + TrackTitle(track.title);
 }
 
 bool ReadAudioTrackRecord(std::string_view record, AgentAudioTrack& out) {
     if (record.size() > kMaxAudioTrackBytes)
         return false;
     std::string_view parts[5];
-    for (size_t index = 0; index < 4; ++index) {
+    for (size_t index = 0; index < 5; ++index) {
         const size_t separator = record.find('|');
         if (separator == std::string_view::npos)
             return false;
         parts[index] = record.substr(0, separator);
         record.remove_prefix(separator + 1);
     }
-    parts[4] = record;
-    if (parts[4].find('|') != std::string_view::npos)
+    if (record.size() > kMaxAudioTrackTitleBytes)
         return false;
     if (!TrackDecimal(parts[0], static_cast<int64_t>(kMaxAudioTracks) - 1, out.ordinal) ||
         !TrackDecimal(parts[2], kMaxAudioTrackChannels, out.channels) ||
@@ -438,6 +453,7 @@ bool ReadAudioTrackRecord(std::string_view record, AgentAudioTrack& out) {
         return false;
     out.codec = std::string(parts[1]);
     out.language = std::string(parts[4]);
+    out.title = std::string(record);
     return true;
 }
 

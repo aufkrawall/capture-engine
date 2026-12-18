@@ -1,5 +1,7 @@
 #include "mediaengine_internal.h"
 
+#include "mediaengine/mux/track_title.h"
+
 
 void MediaEngine::SyncAudioToFirstVideoFrame(int64_t startQpcMs, int64_t startQpc100ns) {
         audioSyncPending.store(true, std::memory_order_release);
@@ -93,6 +95,9 @@ bool MediaEngine::Init(const AppConfig* config) {
 
         // Audio-only: create muxer streams for each audio track
         if (audioOnly && audioOnlyFmtCtx) {
+            std::map<int, std::string> titles;
+            for (const AudioSource& source : audioSources)
+                titles[source.track] = source.config.trackTitle;
             for (auto& kv : trackToEncoder) {
                 int track = kv.first;
                 AudioEncoder* enc = kv.second;
@@ -103,8 +108,9 @@ bool MediaEngine::Init(const AppConfig* config) {
                     stream->time_base = enc->GetCodecContext()->time_base;
                     stream->codecpar->codec_type = AVMEDIA_TYPE_AUDIO;
                     avcodec_parameters_from_context(stream->codecpar, enc->GetCodecContext());
-                    DLL_Log("MediaEngine: Created audio-only muxer stream for track %d (stream idx %d)", track,
-                            stream->index);
+                    ce::mux::SetTrackTitle(audioOnlyFmtCtx, stream, titles[track]);
+                    DLL_Log("MediaEngine: Created audio-only muxer stream for track %d (stream idx %d, '%s')", track,
+                            stream->index, titles[track].c_str());
                 }
             }
         }

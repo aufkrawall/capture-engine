@@ -598,6 +598,8 @@ void WebUiLibraryRoutes::HandleInfo(const HttpRequest& request, HttpResponse& ou
         writer.Integer(track.sample_rate);
         writer.Key("language");
         writer.String(track.language);
+        writer.Key("title");
+        writer.String(track.title);
         writer.EndObject();
     }
     writer.EndArray();

@@ -68,6 +68,9 @@ public:
     // default's format.
     virtual bool ProbeMixFormat(const std::string& deviceId, bool isLoopback, AudioPacket* format) = 0;
 
+    // The name Windows shows for the endpoint `deviceId` means right now; empty when it is absent.
+    virtual std::string EndpointName(const std::string& deviceId, bool isLoopback) = 0;
+
     // Now on the clock packets are stamped with (AudioPacket::qpcPosition), in 100-ns units.
     virtual int64_t NowQpc100ns() const = 0;
 };

@@ -172,7 +172,7 @@ public:
     int64_t height = 1440;
     int64_t video = 1;
     int64_t audio = 1;
-    std::vector<std::string> tracks = {"0|aac|2|48000|und"};
+    std::vector<std::string> tracks = {"0|aac|2|48000|und|"};
     std::string container = "mp4";
     AgentStatus probe_status = AgentStatus::Ok;
     std::string probe_sentence = "The path is not inside one of the folders the settings name.";

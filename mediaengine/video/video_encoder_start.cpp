@@ -1,6 +1,7 @@
 #include "video_encoder_internal.h"
 #include "common/platform/thread_label.h"
 #include "mediaengine/engine/mediaengine_handles.h"
+#include "mediaengine/mux/track_title.h"
 
 void VideoEncoder::ApplyGpuThreadPriority(int priority, const char* reason) {
     if (!d3d11Device) {
@@ -131,10 +132,9 @@ int VideoEncoder::AddAudioStream(const AudioConfig& config, AVCodecContext* audi
         }
     }
 
-    if (track > 0) {
-        std::string title = "Track " + std::to_string(track);
-        av_dict_set(&st->metadata, "title", title.c_str(), 0);
-    }
+    if (track > 0)
+        ce::mux::SetTrackTitle(fmtCtx, st,
+                               config.trackTitle.empty() ? "Track " + std::to_string(track) : config.trackTitle);
     return st->index;
 }
 

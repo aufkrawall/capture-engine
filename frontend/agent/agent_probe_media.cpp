@@ -145,6 +145,20 @@ bool HasContainerSignature(HANDLE file) {
     return false;
 }
 
+// The file's own name for a track. MP4 and MOV have no other place for one than the handler's name
+// (mediaengine/mux/track_title.h), where a writer without a title leaves the name of its software.
+std::string TitleOf(const AVStream& stream) {
+    const AVDictionaryEntry* title = av_dict_get(stream.metadata, "title", nullptr, 0);
+    if (title != nullptr)
+        return title->value;
+    const AVDictionaryEntry* handler = av_dict_get(stream.metadata, "handler_name", nullptr, 0);
+    if (handler == nullptr)
+        return {};
+    const std::string_view name = handler->value;
+    const bool software = name.find("Handler") != std::string_view::npos || name.find("Core Media") != std::string_view::npos;
+    return software ? std::string() : std::string(name);
+}
+
 // One audio stream's facts, as the record that carries them: `ordinal` counts audio streams in the order the file lists
 // them, which is the number media_segment's field 4 takes, so the page hands back what it read. Everything here comes
 // from the stream's codec parameters, so no packet is read to answer it; the record itself is the protocol's own
@@ -161,6 +175,7 @@ AgentAudioTrack TrackOf(int ordinal, const AVStream& stream) {
     const AVDictionaryEntry* language = av_dict_get(stream.metadata, "language", nullptr, 0);
     if (language != nullptr)
         track.language = language->value;
+    track.title = TitleOf(stream);
     return track;
 }
 

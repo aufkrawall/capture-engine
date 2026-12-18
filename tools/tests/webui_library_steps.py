@@ -272,7 +272,7 @@ class LibraryPageSteps:
         options = self.page.evaluate("""(() => [...document.querySelectorAll('.library__track-select option')]
             .map(option => option.value + '=' + option.textContent))()""")
         self.assertEqual(options[0], "-2=All tracks mixed", options)
-        self.assertTrue(options[1].startswith("0=Track 1 (aac, 2 channels, 48000 Hz)"), options[1])
+        self.assertTrue(options[1].startswith("0=Track 1: System audio (aac, 2 channels, 48000 Hz)"), options[1])
         self.assertTrue(options[2].startswith("1=Track 2 (flac, 1 channel, 48000 Hz, eng)"), options[2])
         self.assertEqual(options[3], "-1=Original track (direct)", options[3])
         self.assertEqual(self.page.evaluate("document.querySelector('.library__track-select').value"), "-1",
