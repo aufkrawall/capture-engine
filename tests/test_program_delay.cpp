@@ -255,7 +255,8 @@ TEST(ProgramDelayTest, AnOutputThatHasStoppedIsNotAskedAgain) {
         playback.delay.Update(playback.outputs);
     }
     EXPECT_LE(playback.delay.Stats().measured, answers + 1);
-    EXPECT_EQ(playback.delay.Stats().unmatched, 0u);
+    EXPECT_GE(playback.delay.AloneHns(), 5 * kSecond) << "nothing plays the program now";
+    EXPECT_LE(playback.delay.AloneHns(), 10 * kSecond);
     EXPECT_NEAR(playback.Ms(), 5.0, 0.05);
 }
 

@@ -261,7 +261,7 @@ bool MediaEngine::AudioLoopCommitSource(AudioLoopState& s, size_t srcIdx) {
                             src.placementDrift,
                             !writeCursorPinnedToExport && src.resampler && src.resampler->IsReady(),
                             steadyPlacementSeam, seamErrorSamples, static_cast<int64_t>(writeSamples),
-                            targetFmt.sampleRate, driftNowMs);
+                            targetFmt.sampleRate, driftNowMs, packet.stampSlew);
                         if (driftPlan.absorbSeam) {
                             timelineAdjustment = {};
                         }

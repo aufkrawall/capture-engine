@@ -82,8 +82,8 @@ public:
 
     // The devices and the clock this pipeline's audio runs on. Never null; a simulation replaces it before Init.
     std::unique_ptr<ce::audio::AudioBackend> audioBackend = ce::audio::CreateWasapiAudioBackend();
-    // Where a program's capture is renewed (AlignedProgramCapture::RunAside); empty: on a thread of its own.
-    std::function<void(std::function<void()>)> audioRenewal;
+    // Runs what the audio does beside reading (SideTasks::Run); empty: on threads of its own.
+    std::function<void(std::function<void()>)> runAudioAside;
 
     // encoder=auto resolutions remembered for this pipeline's provisional names.
     ce::media::AutoEncoderLastResolutions autoEncoderLastResolutions;

@@ -3,6 +3,14 @@
 #include "mediaengine/audio/audio_route_plan.h"
 #include "mediaengine/audio/track_titles.h"
 
+namespace {
+
+int64_t CaptureDelay100ns(const AudioConfig& source) {
+    return std::llround(static_cast<double>(source.captureLatencyMs) * 10'000.0);
+}
+
+}  // namespace
+
 // Turns the configured audio sources into the engine's routes: one AudioSource per (source, track), one encoder per
 // track, one physical capture per endpoint or program.
 
@@ -60,9 +68,17 @@ std::map<int, AudioEncoder*> MediaEngine::BuildAudioSources(const AppConfig& app
                                     ? source.config.outputChannelMask
                                     : DefaultChannelMaskForChannels(source.mixChannels);
         if (configured.sourceType == AudioConfig::AppAudio) {
+            ce::audio::AlignedProgramCapture::Surroundings surroundings;
+            surroundings.outputs = outputWatch.Heard();
+            surroundings.findOutput = [this, name = configured.processName, processId = configured.processId] {
+                outputWatch.Find(name, processId);
+            };
+            if (configured.captureLatencyMeasured)
+                surroundings.outputDelay = CaptureDelay100ns(configured);
+            surroundings.runAside = instance.runAudioAside;
             source.appCapture = std::make_unique<ce::audio::AlignedProgramCapture>(
-                [this] { return instance.audioBackend->CreateProgramCapture(instance.roleHostPath); }, heardOutputs,
-                instance.audioRenewal);
+                [this] { return instance.audioBackend->CreateProgramCapture(instance.roleHostPath); },
+                std::move(surroundings));
             source.appCapture->SetRequestedFormat(48000, source.mixChannels, source.mixChannelMask);
         } else {
             source.capture = instance.audioBackend->CreateEndpointCapture();
@@ -123,50 +139,47 @@ void MediaEngine::CoalesceCaptureRoutes() {
 // Starts every capture and returns how many run.
 int MediaEngine::StartAudioCaptures() {
     int started = 0;
-    std::set<std::string> played;    // the outputs the programs play on
-    std::set<std::string> recorded;  // the outputs that are recorded anyway
-    for (size_t srcIdx = 0; srcIdx < audioSources.size(); ++srcIdx) {
-        const AudioSource& src = audioSources[srcIdx];
+    std::vector<std::string> played;    // the outputs the programs play on
+    std::vector<std::string> recorded;  // the outputs that are recorded anyway
+    bool measured = false;              // somebody's delay depends on the output he hears
+    for (AudioSource& src : audioSources) {
+        src.outputCorrection.Reset();
+        src.heardEndpoint = 0;
         if (src.appCapture)
-            played.insert(src.config.device);
+            played.push_back(src.config.device);
         else if (src.capture && src.sourceType == AudioConfig::SystemAudio)
-            recorded.insert(src.config.device);
+            recorded.push_back(src.config.device);
+        measured = measured || src.config.captureLatencyMeasured;
+    }
+    outputWatch.Start(recorded, played, audioSources.size(), measured);
+    for (size_t srcIdx = 0; srcIdx < audioSources.size(); ++srcIdx)
         started += StartAudioCapture(srcIdx) ? 1 : 0;
-    }
-    // A program's own stream is placed by comparing it with the output that plays it (program_delay.h). When that
-    // output is not recorded anyway it is listened to for this alone; nothing of it reaches the file.
-    programReferences.clear();
-    for (const std::string& output : played) {
-        if (recorded.contains(output))
-            continue;
-        auto reference = instance.audioBackend->CreateEndpointCapture();
-        const bool listening = reference->Start(output, true);
-        DLL_Log("[ProgramAudio] Output %s is %s to time the programs' own audio; it is not recorded",
-                output.empty() ? "default" : output.c_str(), listening ? "listened to" : "not available");
-        programReferences.push_back(std::move(reference));
-    }
     return started;
 }
 
-void MediaEngine::ObserveProgramReferences() {
+void MediaEngine::ObserveOutputs() {
     if (!audioStopDrainRequested.load(std::memory_order_acquire))
-        heardOutputs->SetRecordingStart(recordingStartSystemQpc100ns.load(std::memory_order_acquire));
-    AudioPacket packet;
-    for (size_t index = 0; index < programReferences.size(); ++index) {
-        while (programReferences[index]->GetNextPacket(packet))
-            heardOutputs->Observe(audioSources.size() + index, packet);
-    }
+        outputWatch.Heard()->SetRecordingStart(recordingStartSystemQpc100ns.load(std::memory_order_acquire));
+    outputWatch.Collect();
 }
 
-// Reads the next packet of the capture a route owns. What an output played also times the programs on it.
+// Reads the next packet of the capture a route owns. What an output played also times the programs on it. An output that
+// is another one than when the recording began delivers earlier or later than the recording makes up for; its sound is
+// placed accordingly.
 bool MediaEngine::ReadCapture(size_t srcIdx, AudioPacket& packet) {
     AudioSource& src = audioSources[srcIdx];
     if (src.appCapture)
         return src.appCapture->GetNextPacket(packet);
     if (!src.capture || !src.capture->GetNextPacket(packet))
         return false;
-    if (src.sourceType == AudioConfig::SystemAudio)
-        heardOutputs->Observe(srcIdx, packet);
+    if (src.sourceType != AudioConfig::SystemAudio)
+        return true;
+    const int64_t given = CaptureDelay100ns(src.config);
+    const bool measured = src.config.captureLatencyMeasured;
+    const std::optional<int64_t> delay =
+        outputWatch.Observe(srcIdx, packet, measured ? std::nullopt : std::optional<int64_t>(given));
+    if (measured && ce::audio::IsAudio(packet))
+        src.outputCorrection.Apply(packet, delay.value_or(given) - given, outputWatch.Heard()->RecordingStart());
     return true;
 }
 

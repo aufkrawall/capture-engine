@@ -329,6 +329,54 @@ TEST(AudioDeviceSimulationTest, TheDefaultOutputChangesWithoutMovingTheSound) {
     EXPECT_IN_PLACE(Read(session, 1, 0, {4.1, 7.9}), 0.5);
 }
 
+AudioConfig Measured(AudioConfig source) {
+    source.captureLatencyMeasured = true;
+    return source;
+}
+
+// The new default output hands out its sound later, or earlier, than the one the picture waits for. The sound stays
+// where it belongs next to the picture. A delay named in the settings is left alone.
+TEST(AudioDeviceSimulationTest, ADefaultOutputWithAnotherDelayKeepsTheSoundInPlace) {
+    for (const int64_t delay : {12, 75}) {
+        for (const bool measured : {true, false}) {
+            SCOPED_TRACE(::testing::Message() << delay << " ms, " << (measured ? "measured" : "set by hand"));
+            Session session(Devices({{.id = "speakers", .delay = [](int64_t) { return 30 * kMs; }},
+                                     {.id = "headset", .rate = 44100, .periodFrames = 441,
+                                      .delay = [delay](int64_t) { return delay * kMs; }}}),
+                            {measured ? Measured(Output("", {1}, 30.0f)) : Output("", {1}, 30.0f)});
+            session.machine.SetDefault(true, "speakers");
+            session.Preroll(kSecond);
+            session.Start();
+            session.Record(4 * kSecond);
+            session.machine.SetDefault(true, "headset");
+            session.Record(26 * kSecond);
+            const int64_t length = session.Finish();
+            const double after = measured ? 30.0 : static_cast<double>(delay);
+            EXPECT_EQ(static_cast<int64_t>(session.Track(1).size()) / 2, length);
+            EXPECT_IN_PLACE(Read(session, 1, 0, {0.2, 3.95}, 30.0), 0.5);
+            // Where the sound comes later than the track was waiting for it, the first packets fit to a few milliseconds.
+            EXPECT_IN_PLACE(Read(session, 1, 0, {4.2, 29.8}, after), 5.0);
+            EXPECT_IN_PLACE(Read(session, 1, 0, {24.0, 29.8}, after), 0.5);
+            EXPECT_EQ(session.machine.measured,
+                      measured ? (std::vector<std::string>{"speakers", "headset"}) : std::vector<std::string>{});
+        }
+    }
+}
+
+// The card that was recorded first runs fast, the one the recording moves to does not. What was learned about the first
+// one's clock must not bend the second one's sound.
+TEST(AudioDeviceSimulationTest, ANewOutputIsNotBentByTheOldOnesClock) {
+    Session session(Devices({{.id = "speakers", .clockPpm = 100.0}, {.id = "headset"}}), {Output("", {1})});
+    session.machine.SetDefault(true, "speakers");
+    session.Preroll(kSecond);
+    session.Start();
+    session.Record(150 * kSecond);
+    session.machine.SetDefault(true, "headset");
+    session.Record(40 * kSecond);
+    session.Finish();
+    EXPECT_IN_PLACE(Read(session, 1, 0, {150.5, 189.5}), 0.2);
+}
+
 // An encoder that stands still longer than the buffer holds costs what the buffer could not hold, and nothing more: the
 // rest is where it belongs.
 TEST(AudioDeviceSimulationTest, WhatOutlastsTheBufferKeepsItsPlace) {
@@ -494,6 +542,36 @@ TEST(AudioDeviceSimulationTest, AGameOnAnotherOutputIsTimedAgainstThatOne) {
     EXPECT_EQ(static_cast<int64_t>(session.Track(2).size()) / 2, length);
     EXPECT_IN_PLACE(Read(session, 1, 0, {1.0, 89.0}, 120.0), 0.5);  // waits for the slower one
     EXPECT_IN_PLACE(Read(session, 2, 0, {60.0, 89.0}), 2.0);
+}
+
+// The game is sent from the recorded speakers to a headset nobody records, which delivers later: its new output is
+// looked up, listened to and measured, and the game's track goes back to its place.
+TEST(AudioDeviceSimulationTest, AGameThatMovesToAnotherOutputIsFollowed) {
+    const auto before = [](int64_t moment) { return moment < At(20.0); };
+    const auto after = [](int64_t moment) { return moment >= At(20.0); };
+    const Device speakers{.id = "speakers", .playing = before, .delay = [](int64_t) { return 30 * kMs; }};
+    const Device headset{.id = "headset", .playing = after, .delay = [](int64_t) { return 38 * kMs; }};
+    const Device game{.id = "game.exe", .captureLag = 5 * kMs,
+                      .delay = [before](int64_t moment) { return before(moment) ? 30 * kMs : 38 * kMs; }};
+    Session session(Devices({speakers, headset, game}),
+                    {Measured(Output("speakers", {1}, 30.0f)), Measured(Game("game.exe", {2}, 30.0f))});
+    session.machine.SetDefault(true, "speakers");
+    session.machine.outputsOf = [&](const std::string&) {
+        return std::vector<std::string>{session.machine.NowQpc100ns() < At(20.0) ? "speakers" : "headset"};
+    };
+    session.Preroll(1500 * kMs);
+    session.Start();
+    EXPECT_EQ(session.machine.Captures(), 2u) << "the default output is the recorded one, so nothing else is listened to";
+    session.Record(90 * kSecond);
+    const int64_t length = session.Finish();
+    EXPECT_EQ(static_cast<int64_t>(session.Track(1).size()) / 2, length);
+    EXPECT_EQ(static_cast<int64_t>(session.Track(2).size()) / 2, length);
+    EXPECT_EQ(session.machine.measured, (std::vector<std::string>{"speakers", "headset"}));
+    EXPECT_LE(session.machine.outputsAskedFor, 2);
+    EXPECT_IN_PLACE(Read(session, 2, 0, {0.2, 18.0}, 30.0), 0.3);
+    EXPECT_IN_PLACE(Read(session, 2, 0, {19.0, 89.0}, 30.0), 9.0);  // eight late at first, taken back unheard
+    EXPECT_IN_PLACE(Read(session, 2, 0, {60.0, 89.0}, 30.0), 0.3);
+    EXPECT_LE(WorstPitchError(session, 2, 0, {21.0, 89.0}), 0.0005);
 }
 
 // A game that pauses its sound: whole packets are missing, and the pause is in the file where it was.

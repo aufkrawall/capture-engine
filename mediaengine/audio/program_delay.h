@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include "audio_packet.h"
@@ -41,6 +42,7 @@ public:
     }
     // Copies cells; moments nothing was heard read as silence.
     void Read(int64_t firstCell, size_t count, float* out) const;
+    bool IsSilent(int64_t firstCell, size_t count) const;
 
 private:
     std::vector<float> sums_;
@@ -62,6 +64,17 @@ public:
     }
     void Clear() {
         streams_.clear();
+        delays_.clear();
+        recordingStart_.store(0, std::memory_order_release);
+    }
+
+    // How late the output a stream hears now delivers its sound, in 100-ns units; empty when that is not known.
+    void SetDelay(size_t stream, std::optional<int64_t> hns) {
+        delays_[stream] = hns;
+    }
+    std::optional<int64_t> DelayOf(size_t stream) const {
+        const auto found = delays_.find(stream);
+        return found != delays_.end() ? found->second : std::nullopt;
     }
 
     // The moment the recording's timeline begins, in the packets' time; 0 until it is known. What a program played
@@ -75,6 +88,7 @@ public:
 
 private:
     std::map<size_t, HeardSignal> streams_;
+    std::map<size_t, std::optional<int64_t>> delays_;
     std::atomic<int64_t> recordingStart_{0};
 };
 
@@ -100,13 +114,18 @@ public:
     int64_t Hns() const;
     // How fast the delay grows, as a fraction of time.
     double Drift() const;
+    // For how long the program has been heard playing without any output that plays the same, in 100-ns units; 0 as soon
+    // as one does.
+    int64_t AloneHns() const {
+        return aloneCells_ * HeardSignal::kCellHns;
+    }
 
     struct Statistics {
         uint32_t measured = 0;   // comparisons that gave an answer
-        uint32_t unmatched = 0;  // the program played, but no output was heard playing the same
+        uint32_t unmatched = 0;  // comparisons in which the program played, but no output the same
         uint32_t jumps = 0;
         float score = 0.0f;      // of the last answer: 1 for identical signals, below 0.04 for unrelated ones
-        size_t stream = 0;       // the output that matched
+        size_t stream = 0;       // the output the delay is measured against
     };
     const Statistics& Stats() const {
         return stats_;
@@ -138,6 +157,8 @@ private:
     int candidateCount_ = 0;
     int64_t nextCell_ = 0;          // when the next comparison is due
     int64_t lastMatchCell_ = 0;
+    int64_t aloneCells_ = 0;
+    bool returned_ = false;  // an output plays the program again after none did, and its delay is not settled yet
     std::map<size_t, int64_t> comparedTo_;  // how far each output has been compared
     Statistics stats_;
 };

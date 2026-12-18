@@ -360,6 +360,7 @@ bool AudioCapture::ActivateAndStartClientOnDevice() {
         std::lock_guard<std::mutex> lock(queueMutex);
         AudioPacket epochStart;
         epochStart.captureEpoch = activatedEpoch;
+        epochStart.endpointKey = endpointKey_;
         epochStart.recordType = AudioPacketRecordType::EpochStart;
         packetQueue.emplace_back(std::move(epochStart));
     }

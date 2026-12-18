@@ -79,6 +79,7 @@ inline RenderLatencyResult GiveRenderLatencies(std::vector<AudioConfig>& sources
         const double latency = own > 0.0 ? own : known("");
         ++(own > 0.0 ? result.measured : latency > 0.0 ? result.assumed : result.unknown);
         source.captureLatencyMs = static_cast<float>(latency);
+        source.captureLatencyMeasured = true;
         result.longestMs = std::max(result.longestMs, source.captureLatencyMs);
     }
     return result;

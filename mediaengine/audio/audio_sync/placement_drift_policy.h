@@ -79,9 +79,11 @@ inline double ComputePlacementDriftLanePpm(const PlacementDriftLane& lane, int64
 
 // `seamErrorSamples` is packetStart - writtenTimeline: negative means the packet starts before the
 // samples already written (device fast), positive means a gap (device slow).
+// `stampSlew`: how fast a correction is moving the packets' time (AudioPacket::stampSlew). The rate goes along with it at
+// once, and nothing about the device's clock is learned from it: that would carry on after the correction has arrived.
 inline PlacementDriftPlan PlanPlacementDrift(PlacementDriftLane& lane, bool eligible, bool steadyState,
                                              int64_t seamErrorSamples, int64_t packetSamples, int64_t sampleRate,
-                                             uint64_t nowMs) {
+                                             uint64_t nowMs, double stampSlew = 0.0) {
     PlacementDriftPlan plan;
     if (!eligible || !steadyState || lane.disabled || sampleRate <= 0) {
         return plan;
@@ -141,7 +143,8 @@ inline PlacementDriftPlan PlanPlacementDrift(PlacementDriftLane& lane, bool elig
 
     const int32_t maxDelta = PlacementDriftMaxDelta(sampleRate);
     const double gain = static_cast<double>(controlError * kPlacementDriftGain);
-    const double wanted = gain + lane.learnedDelta;
+    const double wanted =
+        gain + lane.learnedDelta - stampSlew * static_cast<double>(PlacementDriftHorizonSamples(sampleRate));
     if (lane.lastUpdateMs != 0 && std::abs(wanted) < maxDelta) {
         const uint64_t sinceMs = std::min<uint64_t>(nowMs - lane.lastUpdateMs, 4 * kPlacementDriftUpdateIntervalMs);
         lane.learnedDelta = std::clamp(
@@ -167,6 +170,11 @@ inline void NotePlacementDriftResamplerReset(PlacementDriftLane& lane) {
     lane.lastUpdateMs = 0;
     lane.pendingSign = 0;
     lane.pendingPackets = 0;
+}
+
+// The source hears another device now, whose clock nobody knows yet.
+inline void NotePlacementDriftDeviceChange(PlacementDriftLane& lane) {
+    lane.learnedDelta = 0.0;
 }
 
 // Rate-limited log gate: first engagement, or a >= 6 unit (~12 ppm) change at most every 5 s.

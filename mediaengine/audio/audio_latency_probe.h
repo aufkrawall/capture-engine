@@ -16,6 +16,7 @@
 // orchestration lives in audio_latency_probe.cpp.
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <string>
@@ -355,8 +356,10 @@ struct RenderLatencyProbeResult {
 // it and finding it in a loopback capture of the same output. `selector` is the device text of an audio source
 // (common/config/audio_device_selector.h). `sessionChannel` is the pipeline's attached controller-owned channel (nullptr =
 // none). Fail-safe: never throws, ok=false on any error. Plays the marker once per uncached endpoint. Logs through DLL_Log.
+// Once `cancel` is set no further marker is played, and without enough of them there is no answer.
 RenderLatencyProbeResult MeasureRenderEndpointLatency(const std::string& selector,
-                                                      ce::av_sync::LatencyChannelBlock* sessionChannel);
+                                                      ce::av_sync::LatencyChannelBlock* sessionChannel,
+                                                      const std::atomic<bool>* cancel = nullptr);
 
 // The same for several outputs at once, in their order; negative where one could not be measured.
 std::vector<double> MeasureRenderEndpointLatencies(const std::vector<std::string>& selectors,

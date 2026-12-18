@@ -49,6 +49,9 @@ struct AudioConfig {
     // Override per section with capture_latency_ms. Used to equalize sources and delay video to
     // match. Measure with run_av_sync_matrix.py --raw-offset-gate (120 fps).
     float captureLatencyMs = 0.0f;
+    // captureLatencyMs is what was measured for the output this source hears, not a wish of the settings. Where that
+    // output changes during a recording, the new one's delay takes its place.
+    bool captureLatencyMeasured = false;
     // More-specific (or later equally specific) profile selectors that own
     // matching processes instead of this profile-local audio source.
     std::vector<WhitelistEntry> processExclusions;

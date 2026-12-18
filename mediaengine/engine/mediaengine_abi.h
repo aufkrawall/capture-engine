@@ -22,6 +22,9 @@ struct MediaEngineCreateDesc {
     // Optional UTF-16 path of the package's role host (captureengine.exe), which runs per-app audio workers (DR-43).
     // Null or empty: the executable of the process that runs the pipeline.
     const wchar_t* roleHostPath;
+    // Optional session channel of the outputs' delays (common/ipc/av_sync_latency_channel.h); outlives the pipeline. Null:
+    // an output that comes into play during a recording is measured again by every pipeline.
+    void* latencyChannel;
 };
 
 // Outcome of MediaEngine_RecoverRecording (mediaengine/mux/recording_recovery.h, libcengine 11 part 3).

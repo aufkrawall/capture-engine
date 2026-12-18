@@ -23,6 +23,7 @@ constexpr int64_t kMaxWindow = Cells(4.0);
 constexpr int64_t kMinWindow = Cells(0.75);
 constexpr int64_t kIntervalUnknown = Cells(0.25);
 constexpr int64_t kIntervalKnown = Cells(2.0);
+constexpr int64_t kSearch = Cells(30.0);  // how long a program without its output is compared as often as at the start
 
 // A stream can only be late: what it holds was rendered before it was handed out. The start phase and the half packet
 // taken off every time stamp leave at most this much the other way. An output that plays the program's sound later,
@@ -133,6 +134,16 @@ void HeardSignal::Read(int64_t firstCell, size_t count, float* out) const {
                          ? sums_[slot] / static_cast<float>(counts_[slot])
                          : 0.0f;
     }
+}
+
+bool HeardSignal::IsSilent(int64_t firstCell, size_t count) const {
+    double energy = 0.0;
+    for (size_t index = 0; index < count; ++index) {
+        float value = 0.0f;
+        Read(firstCell + static_cast<int64_t>(index), 1, &value);
+        energy += static_cast<double>(value) * value;
+    }
+    return energy <= static_cast<double>(kSilence) * kSilence * static_cast<double>(count);
 }
 
 // Correlation by phase alone: every frequency counts the same, so the answer is a sharp peak instead of the broad hill
@@ -271,7 +282,7 @@ ProgramDelay::Match ProgramDelay::Compare(const HeardOutputs& outputs, int64_t e
                                             (Correlator::kLength - kMaxWindow) / 2);
     const int64_t lowest = std::max(-reach, kEarliest - expected);
     bool compared = false;
-    bool heard = false;
+    bool beginning = false;  // an output is heard, but not for long enough yet
     int64_t loadedEnd = 0;
     int64_t loadedWindow = 0;
     bool loaded = false;
@@ -279,8 +290,12 @@ ProgramDelay::Match ProgramDelay::Compare(const HeardOutputs& outputs, int64_t e
         const int64_t end = std::min(endCell, output.EndCell());
         const int64_t window = std::min(kMaxWindow, end - std::max(beginCell, output.BeginCell()));
         int64_t& comparedTo = comparedTo_[stream];
-        if (window < kMinWindow || end <= comparedTo) {
-            continue;  // too short, or nothing new since the last time: it has stopped
+        if (end <= comparedTo) {
+            continue;  // nothing new since the last time: it has stopped
+        }
+        if (window < kMinWindow) {
+            beginning = beginning || endCell - end < kMinWindow;
+            continue;
         }
         if (!correlator_) {
             correlator_ = std::make_unique<Correlator>();
@@ -298,18 +313,25 @@ ProgramDelay::Match ProgramDelay::Compare(const HeardOutputs& outputs, int64_t e
         if (!loaded || !correlator_->Load(output, end - window, static_cast<size_t>(window), correlator_->output)) {
             continue;
         }
-        heard = true;
         double cells = 0.0;
         float score = 0.0f;
         if (correlator_->Delay(lowest, reach, &cells, &score) && score > best.score) {
             best = {true, (static_cast<double>(expected) + cells) * HeardSignal::kCellHns, score, stream, end, window};
         }
     }
-    if (compared) {
-        nextCell_ = endCell + (known_ ? kIntervalKnown : kIntervalUnknown);
+    const int64_t own = std::min(kMinWindow, endCell - beginCell);
+    if (!compared && (beginning || own < kMinWindow)) {
+        return best;
     }
-    if (!best.valid && heard) {
+    const bool settled = best.valid ? known_ : aloneCells_ >= kSearch;
+    const int64_t interval = settled ? kIntervalKnown : kIntervalUnknown;
+    nextCell_ = endCell + interval;
+    if (best.valid) {
+        returned_ = returned_ || aloneCells_ > 0;
+        aloneCells_ = 0;
+    } else if (!signal_.IsSilent(endCell - own + expected, static_cast<size_t>(own))) {
         ++stats_.unmatched;
+        aloneCells_ += interval;
     }
     return best;
 }
@@ -331,7 +353,6 @@ bool ProgramDelay::Update(const HeardOutputs& outputs) {
     }
     ++stats_.measured;
     stats_.score = match.score;
-    stats_.stream = match.stream;
     lastMatchCell_ = match.endCell;
 
     // The answer is the mean of its window, so it is the delay at the middle.
@@ -349,12 +370,15 @@ bool ProgramDelay::Update(const HeardOutputs& outputs) {
             hnsPerCell_ = std::clamp(hnsPerCell_ + surprise * 6.0 / (n * (n + 1.0)) / cells, -kMaxDrift, kMaxDrift);
         }
         candidateCount_ = 0;
+        returned_ = false;
+        stats_.stream = match.stream;
         return false;
     }
     candidateCount_ = candidateCount_ > 0 && std::abs(match.hns - candidate_) <= kSameHns ? candidateCount_ + 1 : 1;
     candidate_ = match.hns;
-    const bool strongFirst = !known_ && match.score >= kStrongScore;
-    if (!strongFirst && candidateCount_ < (known_ ? kConfirmJump : kConfirmFirst)) {
+    // A program found again on another output has begun anew there. On the same one a jump takes more to be believed.
+    const bool anew = !known_ || (returned_ && match.stream != stats_.stream);
+    if (!(anew && match.score >= kStrongScore) && candidateCount_ < (anew ? kConfirmFirst : kConfirmJump)) {
         return false;
     }
     if (known_) {
@@ -366,6 +390,8 @@ bool ProgramDelay::Update(const HeardOutputs& outputs) {
     hns_ = match.hns;
     measuredCell_ = cell;
     candidateCount_ = 0;
+    returned_ = false;
+    stats_.stream = match.stream;
     return true;
 }
 

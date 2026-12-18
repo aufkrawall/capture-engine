@@ -15,6 +15,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <random>
 #include <string>
 #include <thread>
@@ -151,11 +152,12 @@ struct World {
     // 250 ppm: ten times the card this was found on, 30 ms behind after two minutes.
     explicit World(double ppm = 250.0) : ppm(ppm) {}
 
-    std::unique_ptr<AlignedProgramCapture> Open(AlignedProgramCapture::RunAside aside = nullptr) {
+    std::unique_ptr<AlignedProgramCapture> Open(ce::audio::SideTasks::Run aside = nullptr) {
         if (!aside)
             aside = [](const std::function<void()>& task) { task(); };
-        return std::make_unique<AlignedProgramCapture>([this] { return std::make_unique<Capture>(*this); }, outputs,
-                                                       std::move(aside));
+        return std::make_unique<AlignedProgramCapture>(
+            [this] { return std::make_unique<Capture>(*this); },
+            AlignedProgramCapture::Surroundings{outputs, findOutput, outputDelay, std::move(aside)});
     }
     // One packet from every running capture and from the output.
     void Tick() {
@@ -179,6 +181,8 @@ struct World {
     int64_t tick = 0;
     std::vector<Capture*> captures;
     std::function<void()> onFreshRead;  // while a fresh stream is read beside the late one
+    std::function<void()> findOutput;
+    std::optional<int64_t> outputDelay;
     std::shared_ptr<HeardOutputs> outputs = std::make_shared<HeardOutputs>();
 };
 
@@ -269,6 +273,60 @@ TEST(AlignedProgramCaptureTest, WithoutAMatchingOutputEveryPacketPassesUnchanged
     EXPECT_EQ(world.captures[0]->target, "pid 4711");
 }
 
+TEST(AlignedProgramCaptureTest, AProgramNoOutputPlaysIsLookedForLessAndLess) {
+    World world(0.0);
+    int asked = 0;
+    world.findOutput = [&] { ++asked; };
+    const auto capture = world.Open();
+    ASSERT_TRUE(capture->StartByName("game.exe", {}));
+    AudioPacket packet;
+    const auto play = [&](int seconds) {
+        for (int tick = 0; tick < seconds * 100; ++tick) {
+            world.Tick();
+            while (capture->GetNextPacket(packet)) {
+            }
+        }
+    };
+    play(60);
+    EXPECT_EQ(asked, 0) << "the output plays it";
+    world.outputPlays = false;
+    play(4);
+    EXPECT_GE(asked, 1) << "gone to another one";
+    play(296);
+    EXPECT_GE(asked, 6);
+    EXPECT_LE(asked, 12) << "five minutes of it";
+    world.outputPlays = true;
+    play(20);
+    const int before = asked;
+    world.outputPlays = false;
+    play(4);
+    EXPECT_GT(asked, before) << "gone once more: as fast as the first time";
+}
+
+TEST(AlignedProgramCaptureTest, AnOutputThatDeliversLaterIsPartOfTheCorrection) {
+    // The recording makes up for 30 ms, as measured for the output the program began on. This one takes 38.
+    World world(0.0);
+    world.outputDelay = 30 * kMs;
+    const auto offsetAfterASecond = [&] {
+        const auto capture = world.Open();
+        EXPECT_TRUE(capture->StartByName("game.exe", {}));
+        AudioPacket packet;
+        for (int tick = 0; tick < 200; ++tick) {
+            world.Tick();
+            while (capture->GetNextPacket(packet)) {
+            }
+        }
+        return static_cast<double>(static_cast<int64_t>(packet.rawQpcPosition) - static_cast<int64_t>(packet.qpcPosition)) / kMs;
+    };
+    EXPECT_NEAR(offsetAfterASecond(), 0.0, 0.1) << "nothing is known about the output";
+    world.outputs->SetDelay(0, 38 * kMs);
+    EXPECT_NEAR(offsetAfterASecond(), 8.0, 0.1);
+    world.outputs->SetDelay(0, 10 * kMs);
+    EXPECT_NEAR(offsetAfterASecond(), -20.0, 0.1) << "and earlier than the one before";
+    world.outputDelay.reset();
+    EXPECT_NEAR(offsetAfterASecond(), 0.0, 0.1) << "the settings say how late it is, whatever the output";
+}
+
 TEST(AlignedProgramCaptureTest, WhatIsRecordedMovesTooSlowlyToBeHeard) {
     World world(0.0);
     const auto capture = world.Open();
@@ -288,7 +346,7 @@ TEST(AlignedProgramCaptureTest, WhatIsRecordedMovesTooSlowlyToBeHeard) {
                 continue;
             const int64_t at = static_cast<int64_t>(packet.qpcPosition);
             if (last > 0) {
-                ASSERT_LE(std::abs(at - last - 10 * kMs), 10 * kMs * AlignedProgramCapture::kSlewPerSecond + 1) << tick;
+                ASSERT_LE(std::abs(at - last - 10 * kMs), 10 * kMs * ce::audio::StampCorrection::kSlewPerSecond + 1) << tick;
             }
             last = at;
         }
@@ -486,7 +544,7 @@ TEST(AlignedProgramCaptureTest, AStreamStillStartingNeitherHoldsUpTheSoundNorOut
                 return std::make_unique<World::Capture>(world);
             return std::make_unique<SlowCapture>(gate);
         },
-        world.outputs);
+        AlignedProgramCapture::Surroundings{world.outputs, nullptr, std::nullopt, nullptr});
     ASSERT_TRUE(capture->StartByName("game.exe", {}));
     AudioPacket packet;
     int packets = 0;

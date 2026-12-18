@@ -464,7 +464,8 @@ bool MeasureOnceMs(IMMDevice* device, const WAVEFORMATEX* mixFormat, const Probe
 }  // namespace
 
 RenderLatencyProbeResult MeasureRenderEndpointLatency(const std::string& selector,
-                                                      ce::av_sync::LatencyChannelBlock* sessionChannel) {
+                                                      ce::av_sync::LatencyChannelBlock* sessionChannel,
+                                                      const std::atomic<bool>* cancel) {
     RenderLatencyProbeResult result;
 
     HRESULT hrInit = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
@@ -593,7 +594,7 @@ RenderLatencyProbeResult MeasureRenderEndpointLatency(const std::string& selecto
     const uint64_t probeStartQpc100ns = NowQpc100ns();
     std::vector<double> shots;
     shots.reserve(kProbeShots);
-    for (int i = 0; i < kProbeShots; ++i) {
+    for (int i = 0; i < kProbeShots && !(cancel && cancel->load(std::memory_order_acquire)); ++i) {
         double ms = 0.0;
         if (MeasureOnceMs(device, mixFormat, spec, sampleRate, channels, &ms)) {
             shots.push_back(ms);

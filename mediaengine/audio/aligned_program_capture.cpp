@@ -6,10 +6,7 @@
 #include <exception>
 #include <utility>
 
-#include "audio_time_utils.h"
-#include "common/platform/thread_label.h"
 #include "mediaengine/engine/mediaengine.h"  // DLL_Log
-#include "mediaengine/engine/mediaengine_handles.h"
 
 namespace ce::audio {
 namespace {
@@ -19,40 +16,8 @@ constexpr int64_t kEarliestHns = -150'000;     // a stream starts up to half a p
 constexpr int64_t kRetryRenewHns = 60 * kSecondHns;
 constexpr size_t kMaxStandbyPackets = 300;     // three seconds; it only has to reach back to the late stream
 constexpr uint32_t kStandbyAnswers = 4;        // comparisons before a new stream's delay is trusted to a sample
-constexpr float kSilence = 1e-5f;              // -100 dBFS
-
-bool IsAudio(const AudioPacket& packet) {
-    return packet.recordType == AudioPacketRecordType::Data && !packet.endOfStream && !packet.data.empty() &&
-           packet.sampleRate > 0 && packet.blockAlign > 0;
-}
-
-size_t Frames(const AudioPacket& packet) {
-    return packet.data.size() / static_cast<size_t>(packet.blockAlign);
-}
-
-int64_t FramesToHns(size_t frames, int rate) {
-    return static_cast<int64_t>(std::llround(static_cast<double>(frames) * kSecondHns / rate));
-}
-
-bool IsSilent(const AudioPacket& packet) {
-    if (!packet.isFloat || packet.bitsPerSample != 32) {
-        return std::all_of(packet.data.begin(), packet.data.end(), [](uint8_t byte) { return byte == 0; });
-    }
-    const size_t samples = packet.data.size() / sizeof(float);
-    for (size_t index = 0; index < samples; ++index) {
-        float value = 0.0f;
-        std::memcpy(&value, packet.data.data() + index * sizeof(float), sizeof(value));
-        if (std::abs(value) > kSilence) {
-            return false;
-        }
-    }
-    return true;
-}
-
-void MoveEarlier(AudioPacket& packet, int64_t hns) {
-    packet.qpcPosition = static_cast<uint64_t>(std::max<int64_t>(1, static_cast<int64_t>(packet.qpcPosition) - hns));
-    packet.timestamp = static_cast<int64_t>(HundredNanosecondsToMilliseconds(packet.qpcPosition));
-}
+constexpr int64_t kAskForOutputHns = kSecondHns;           // a program without an output for so long has changed it
+constexpr int64_t kAskForOutputMostHns = 60 * kSecondHns;  // and may do so again
 
 void DropHead(AudioPacket& packet, size_t frames) {
     packet.data.erase(packet.data.begin(),
@@ -66,9 +31,13 @@ double Ms(int64_t hns) {
 
 }  // namespace
 
-AlignedProgramCapture::AlignedProgramCapture(Create create, std::shared_ptr<const HeardOutputs> outputs,
-                                             RunAside runAside)
-    : create_(std::move(create)), outputs_(std::move(outputs)), runAside_(std::move(runAside)), active_(NewStream(0.0)) {}
+AlignedProgramCapture::AlignedProgramCapture(Create create, Surroundings surroundings)
+    : create_(std::move(create)),
+      outputs_(std::move(surroundings.outputs)),
+      findOutput_(std::move(surroundings.findOutput)),
+      outputDelay_(surroundings.outputDelay),
+      active_(NewStream(0.0)),
+      aside_("CE program audio renewal", std::move(surroundings.runAside)) {}
 
 AlignedProgramCapture::~AlignedProgramCapture() {
     try {
@@ -110,6 +79,7 @@ bool AlignedProgramCapture::Started(bool started) {
     restarted_.store(true, std::memory_order_release);
     std::lock_guard<std::mutex> lock(mutex_);
     stopped_ = !started;
+    ++starts_;
     retiredOverrunPackets_ = retiredOverrunFrames_ = 0;
     summary_ = {};
     return started;
@@ -141,7 +111,7 @@ void AlignedProgramCapture::Stop(bool discardPendingPackets) {
         active = active_;
         summary = summary_;
     }
-    FinishAside();  // a capture being started sees that it is no longer wanted
+    aside_.Finish();  // a capture being started sees that it is no longer wanted
     std::shared_ptr<Stream> standby;
     {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -167,9 +137,9 @@ void AlignedProgramCapture::Stop(bool discardPendingPackets) {
 // The stream behind the reported epoch is a new one: its delay starts over, and what it holds joins the recording anew.
 void AlignedProgramCapture::BeginEpoch(uint64_t epoch) {
     activeEpoch_ = epoch;
-    correctionHns_ = 0;
-    silentBefore_ = false;
+    correction_.Reset();
     loggedHns_ = 0;
+    askAtHns_ = kAskForOutputHns;
     nextRenewHns_ = 0;
     Active()->delay = std::make_unique<ProgramDelay>();
     DropStandby("the program's stream started anew");
@@ -224,6 +194,7 @@ bool AlignedProgramCapture::GetNextPacket(AudioPacket& packet) {
                     stats.jumps > 0 ? "jumped" : "first answer");
             loggedHns_ = active->delay->Hns();
         }
+        AskForOutput(*active);
     }
     Align(*active, packet);
     RenewIfLate(*active, packet);
@@ -231,33 +202,40 @@ bool AlignedProgramCapture::GetNextPacket(AudioPacket& packet) {
     return true;
 }
 
+// How much later the output the program plays on now delivers than the one this recording makes up for.
+int64_t AlignedProgramCapture::OutputDifference(const Stream& stream) const {
+    const std::optional<int64_t> now = outputs_->DelayOf(stream.delay->Stats().stream);
+    return outputDelay_ && now ? *now - *outputDelay_ : 0;
+}
+
 void AlignedProgramCapture::Align(Stream& active, AudioPacket& packet) {
-    const bool silent = IsSilent(packet);
-    if (active.delay->Known()) {
-        const int64_t wanted = std::clamp(active.delay->Hns(), kEarliestHns, kMaxCorrectionHns);
-        const int64_t lengthHns = FramesToHns(Frames(packet), packet.sampleRate);
-        const int64_t recordingStart = outputs_->RecordingStart();
-        const bool recorded = recordingStart > 0 &&
-                              static_cast<int64_t>(packet.qpcPosition) + lengthHns - correctionHns_ > recordingStart;
-        if (!recorded) {
-            correctionHns_ = wanted;
-        } else {
-            // In silence the packet may move by half its length: what has to be cut or filled is then inside it,
-            // and the sound that follows keeps its beginning.
-            const int64_t step = silent && silentBefore_
-                                     ? lengthHns / 2
-                                     : std::max<int64_t>(1, static_cast<int64_t>(static_cast<double>(lengthHns) * kSlewPerSecond));
-            correctionHns_ += std::clamp(wanted - correctionHns_, -step, step);
-        }
-        if (std::abs(active.delay->Hns() - loggedHns_) >= 50'000) {
-            loggedHns_ = active.delay->Hns();
-            DLL_Log("[ProgramAudio] %s delay=%.2f ms corrected=%.2f ms score=%.2f answers=%u unmatched=%u", Name(),
-                    Ms(active.delay->Hns()), Ms(correctionHns_), static_cast<double>(active.delay->Stats().score),
-                    active.delay->Stats().measured, active.delay->Stats().unmatched);
+    if (!active.delay->Known()) {
+        correction_.Keep(packet);
+        return;
+    }
+    const int64_t wanted = std::min(std::max(active.delay->Hns(), kEarliestHns) + OutputDifference(active), kMaxCorrectionHns);
+    correction_.Apply(packet, wanted, outputs_->RecordingStart());
+    if (std::abs(active.delay->Hns() - loggedHns_) >= 50'000) {
+        loggedHns_ = active.delay->Hns();
+        DLL_Log("[ProgramAudio] %s delay=%.2f ms output=%+.2f ms corrected=%.2f ms score=%.2f answers=%u unmatched=%u",
+                Name(), Ms(active.delay->Hns()), Ms(OutputDifference(active)), Ms(correction_.Hns()),
+                static_cast<double>(active.delay->Stats().score), active.delay->Stats().measured,
+                active.delay->Stats().unmatched);
+    }
+}
+
+void AlignedProgramCapture::AskForOutput(const Stream& active) {
+    const int64_t alone = active.delay->AloneHns();
+    if (alone == 0) {
+        askAtHns_ = kAskForOutputHns;
+    } else if (alone >= askAtHns_) {
+        askAtHns_ = alone + std::min(alone, kAskForOutputMostHns);
+        DLL_Log("[ProgramAudio] %s has played for %.1f s on none of the outputs heard; looking for its output", Name(),
+                Ms(alone) / 1000.0);
+        if (findOutput_) {
+            findOutput_();
         }
     }
-    silentBefore_ = silent;
-    MoveEarlier(packet, correctionHns_);
 }
 
 void AlignedProgramCapture::RenewIfLate(const Stream& active, const AudioPacket& packet) {
@@ -265,18 +243,20 @@ void AlignedProgramCapture::RenewIfLate(const Stream& active, const AudioPacket&
     if (!active.delay->Known() || active.delay->Hns() < kRenewAtHns || now < nextRenewHns_) {
         return;
     }
+    uint32_t start = 0;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (stopped_ || standby_) {
             return;
         }
+        start = starts_;
     }
     nextRenewHns_ = now + kRetryRenewHns;
     DLL_Log("[ProgramAudio] %s runs %.2f ms late; starting a fresh stream beside it", Name(), Ms(active.delay->Hns()));
-    Aside([this, drift = active.delay->Drift()] {
-        const auto unwanted = [this] {
+    aside_.Add([this, start, drift = active.delay->Drift()] {
+        const auto unwanted = [this, start] {
             std::lock_guard<std::mutex> lock(mutex_);
-            return stopped_;
+            return stopped_ || start != starts_;
         };
         if (unwanted()) {
             return;
@@ -289,7 +269,7 @@ void AlignedProgramCapture::RenewIfLate(const Stream& active, const AudioPacket&
         }
         {
             std::lock_guard<std::mutex> lock(mutex_);
-            if (!stopped_) {
+            if (!stopped_ && start == starts_) {
                 standby_ = fresh;
                 return;
             }
@@ -348,11 +328,13 @@ void AlignedProgramCapture::TakeOverIn(AudioPacket& packet) {
     if (!standby || !standby->delay->Known() || standby->delay->Stats().measured < kStandbyAnswers) {
         return;
     }
-    const int64_t delay = standby->delay->Hns();
+    // The same sound is in the fresh stream that much earlier or later than in the late one. The correction moves along,
+    // so what is still to be made up for by then goes on being made up for slowly.
+    const int64_t delay = correction_.Hns() + standby->delay->Hns() - Active()->delay->Hns();
     const int64_t wantedAt = static_cast<int64_t>(packet.qpcPosition) + delay;  // in the fresh stream's own time
     while (!standbyPackets_.empty() &&
            static_cast<int64_t>(standbyPackets_.front().qpcPosition) +
-                   FramesToHns(Frames(standbyPackets_.front()), standbyPackets_.front().sampleRate) <=
+                   FramesToHns(PacketFrames(standbyPackets_.front()), standbyPackets_.front().sampleRate) <=
                wantedAt) {
         standbyPackets_.pop_front();
     }
@@ -368,7 +350,7 @@ void AlignedProgramCapture::TakeOverIn(AudioPacket& packet) {
     }
     const int64_t headFrames =
         std::llround(static_cast<double>(wantedAt - static_cast<int64_t>(first.qpcPosition)) * first.sampleRate / kSecondHns);
-    const size_t frames = Frames(packet);
+    const size_t frames = PacketFrames(packet);
     size_t held = 0;
     for (size_t index = 0; index < standbyPackets_.size(); ++index) {
         const AudioPacket& part = standbyPackets_[index];
@@ -377,7 +359,7 @@ void AlignedProgramCapture::TakeOverIn(AudioPacket& packet) {
                                   FramesToHns(held, first.sampleRate)) > 5'000) {
             return;
         }
-        held += Frames(part);
+        held += PacketFrames(part);
         if (static_cast<int64_t>(held) >= headFrames + static_cast<int64_t>(frames)) {
             break;
         }
@@ -400,7 +382,7 @@ void AlignedProgramCapture::TakeOverIn(AudioPacket& packet) {
     const size_t channels = static_cast<size_t>(packet.channels);
     for (size_t done = 0; done < frames;) {
         AudioPacket& from = standbyPackets_.front();
-        const size_t count = std::min(frames - done, Frames(from));
+        const size_t count = std::min(frames - done, PacketFrames(from));
         for (size_t frame = 0; frame < count; ++frame) {
             const float share = static_cast<float>(
                 0.5 - 0.5 * std::cos(3.14159265358979323846 * (static_cast<double>(done + frame) + 0.5) /
@@ -416,19 +398,19 @@ void AlignedProgramCapture::TakeOverIn(AudioPacket& packet) {
             }
         }
         done += count;
-        if (count == Frames(from)) {
+        if (count == PacketFrames(from)) {
             standbyPackets_.pop_front();
         } else {
             DropHead(from, count);
         }
     }
 
-    const int64_t before = correctionHns_;
+    const int64_t before = correction_.Hns();
     epochOffset_ += activeEpoch_ - standbyEpoch_;
     activeEpoch_ = standbyEpoch_;
     standbyEpoch_ = 0;
-    correctionHns_ = delay;
-    loggedHns_ = delay;
+    correction_.Set(delay);
+    loggedHns_ = standby->delay->Hns();
     nextRenewHns_ = 0;
     ++renewals_;
     backlog_ = std::move(standbyPackets_);
@@ -454,7 +436,7 @@ void AlignedProgramCapture::DropStandby(const char* reason) {
 }
 
 void AlignedProgramCapture::Retire(std::shared_ptr<Stream> stream) {
-    Aside([this, stream = std::move(stream)]() mutable {
+    aside_.Add([this, stream = std::move(stream)]() mutable {
         stream->capture->Stop(true);
         {
             std::lock_guard<std::mutex> lock(mutex_);
@@ -463,60 +445,6 @@ void AlignedProgramCapture::Retire(std::shared_ptr<Stream> stream) {
         }
         stream.reset();
     });
-}
-
-void AlignedProgramCapture::Aside(std::function<void()> task) {
-    if (runAside_) {
-        runAside_(std::move(task));
-        return;
-    }
-    std::lock_guard<std::mutex> lock(helperMutex_);
-    tasks_.push_back(std::move(task));
-    if (helperRunning_) {
-        return;
-    }
-    if (helper_.joinable()) {
-        helper_.join();  // it has run out of tasks and needs the mutex no more
-    }
-    try {
-        helper_ = std::thread(WithInheritedLogRoute([this] {
-            ce::platform::NameCurrentThread("CE program audio renewal");
-            for (;;) {
-                std::function<void()> next;
-                {
-                    std::lock_guard<std::mutex> tasksLock(helperMutex_);
-                    if (tasks_.empty()) {
-                        helperRunning_ = false;
-                        return;
-                    }
-                    next = std::move(tasks_.front());
-                    tasks_.pop_front();
-                }
-                next();
-            }
-        }));
-        helperRunning_ = true;
-    } catch (const std::exception& error) {
-        DLL_Log("[ProgramAudio] %s: no thread for the fresh stream: %s", Name(), error.what());
-    }
-}
-
-void AlignedProgramCapture::FinishAside() {
-    std::thread helper;
-    std::deque<std::function<void()>> left;
-    {
-        std::lock_guard<std::mutex> lock(helperMutex_);
-        helper = std::move(helper_);
-        if (!helperRunning_) {
-            left.swap(tasks_);  // a thread could not be created for them
-        }
-    }
-    if (helper.joinable()) {
-        helper.join();
-    }
-    for (auto& task : left) {
-        task();
-    }
 }
 
 size_t AlignedProgramCapture::PendingPacketCount() {

@@ -79,6 +79,7 @@ class MediaEngine;
 #include "common/capture/frame_timing_utils.h"
 
 #include "mediaengine/audio/aligned_program_capture.h"
+#include "mediaengine/audio/output_watch.h"
 
 #include "mediaengine/audio/audio_resampler.h"
 
@@ -142,6 +143,8 @@ public:
         uint64_t packetTimelineOverlapSamples = 0;  // Packet-leading samples trimmed to avoid time overlap
         ce::audio::SteadyPlacementCorrectionStats steadyPlacement;  // Post-startup seam corrections
         ce::audio::PlacementDriftLane placementDrift;  // Device-clock drift absorbed by the intake resampler, not cuts
+        uint64_t heardEndpoint = 0;                // AudioPacket::endpointKey of the last sound placed
+        ce::audio::StampCorrection outputCorrection;  // for an output that is another one than when the recording began
         uint64_t lateAppJoinSuppressedGapSamples = 0;  // First app packet gap suppressed to join live timeline
         uint64_t lateAppJoinPreservedGapSamples = 0;   // Small live-join cushion retained for click-free fade-in
         int64_t alignedStartMs = -1;                   // First source packet offset relative to recording start
@@ -229,10 +232,9 @@ public:
     // The pipeline this engine belongs to: the encoder takes its device, D3D11 lock and sequencer from it.
     MediaEngineInstance& instance;
     std::unique_ptr<VideoEncoder> videoEnc;
+    // What the outputs play and how late they deliver it. The programs' captures in audioSources use it.
+    ce::audio::OutputWatch outputWatch{*instance.audioBackend, instance.runAudioAside};
     std::vector<AudioSource> audioSources;
-    // What the outputs play, to time the programs' own audio against, and the outputs listened to for that alone.
-    std::shared_ptr<ce::audio::HeardOutputs> heardOutputs = std::make_shared<ce::audio::HeardOutputs>();
-    std::vector<std::unique_ptr<ce::audio::EndpointCapture>> programReferences;
     // Retargeted by MediaEngine_SetSharedMem while the writer and audio threads run (a session detaching).
     ce::RecordingMemory& sharedMemLayout;
 
@@ -482,7 +484,7 @@ private:
     std::map<int, AudioEncoder*> BuildAudioSources(const AppConfig& appConfig, const PacketSink& onPacket);
     int StartAudioCaptures();
     bool StartAudioCapture(size_t srcIdx);
-    void ObserveProgramReferences();
+    void ObserveOutputs();
     bool ReadCapture(size_t srcIdx, AudioPacket& packet);
 
     // The audio path's clock in ms (AudioBackend::NowQpc100ns), for intervals.

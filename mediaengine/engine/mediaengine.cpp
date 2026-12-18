@@ -120,6 +120,9 @@ MEDIAENGINE_API bool MediaEngine_Create(const MediaEngineCreateDesc* desc, Media
     instance->logRoute = MediaEngineLogRoute{desc->logCallback, desc->logContext};
     if (desc->roleHostPath)
         instance->roleHostPath = desc->roleHostPath;
+    if (desc->latencyChannel)
+        instance->audioBackend =
+            ce::audio::CreateWasapiAudioBackend(ce::audio::AcceptRenderLatencyChannel(desc->latencyChannel));
     const MediaEngineHandle handle = RegisterMediaEngineInstance(std::move(instance));
     if (!handle)
         return false;

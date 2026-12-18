@@ -55,6 +55,10 @@ struct Device {
     std::function<bool(int64_t)> muted = [](int64_t) { return false; };
     // Of a program: how late its sound is in a capture of it that has just begun.
     int64_t captureLag = 0;
+    // How long before the moment a stream holds it in the sound was played, as a loopback delivers it: every output's own
+    // delay, which the engine finds out with MeasureOutputDelayMs. Of a program: of the output it plays on at that moment.
+    std::function<int64_t(int64_t)> delay = [](int64_t) { return int64_t{0}; };
+    bool measurable = true;
 };
 
 class Machine;
@@ -188,6 +192,29 @@ public:
     int64_t NowQpc100ns() const override {
         return now_;
     }
+    static uint64_t KeyOf(const std::string& id) {
+        return AudioEndpointKey(std::wstring(id.begin(), id.end()));
+    }
+    uint64_t EndpointKey(const std::string& deviceId, bool isLoopback) override {
+        const Device* device = Resolve(deviceId, isLoopback);
+        return device ? KeyOf(device->id) : 0;
+    }
+    std::vector<std::string> OutputsOfProgram(const std::string& processName, uint32_t) override {
+        ++outputsAskedFor;
+        return outputsOf ? outputsOf(processName) : std::vector<std::string>{};
+    }
+    double MeasureOutputDelayMs(uint64_t endpointKey, const std::atomic<bool>&) override {
+        for (const auto& device : devices_) {
+            if (KeyOf(device->id) == endpointKey) {
+                measured.push_back(device->id);
+                return device->measurable ? static_cast<double>(device->delay(now_)) / kMs : -1.0;
+            }
+        }
+        return -1.0;
+    }
+    std::function<std::vector<std::string>(const std::string&)> outputsOf;  // where a program plays now
+    int outputsAskedFor = 0;
+    std::vector<std::string> measured;  // the outputs whose delay was asked for
 
     Device& Add(Device device) {
         devices_.push_back(std::make_unique<Device>(std::move(device)));
@@ -196,11 +223,12 @@ public:
     void SetDefault(bool loopback, const std::string& id) {
         defaults_[loopback] = id;
     }
-    const Device* Resolve(const std::string& id, bool loopback) const {
+    // A device called like a program is one program's sound, which no endpoint stands for.
+    const Device* Resolve(const std::string& id, bool loopback, bool program = false) const {
         const auto preset = defaults_.find(loopback);
         const std::string& wanted = !id.empty() || preset == defaults_.end() ? id : preset->second;
         for (const auto& device : devices_) {
-            if (device->input != loopback && device->connected(now_) && (wanted.empty() || device->id == wanted))
+            if (device->id.ends_with(".exe") == program && device->input != loopback && device->connected(now_) && (wanted.empty() || device->id == wanted))
                 return device.get();
         }
         return nullptr;
@@ -257,10 +285,11 @@ inline AudioPacket Capture::Packet(const Device& device, int64_t firstFrame) con
     packet.timestamp = static_cast<int64_t>(packet.qpcPosition / kMs);
     packet.captureEpoch = epoch_;
     if (!program_)
-        packet.endpointKey = AudioEndpointKey(std::wstring(device.id.begin(), device.id.end()));
+        packet.endpointKey = Machine::KeyOf(device.id);
     std::vector<float> samples(static_cast<size_t>(device.periodFrames) * device.channels, 0.0f);
     for (int frame = 0; frame < device.periodFrames; ++frame) {
-        const double time = FrameTime(device, firstFrame + frame);
+        const double stamped = FrameTime(device, firstFrame + frame);
+        const double time = stamped - static_cast<double>(device.delay(kBoot + std::llround(stamped * kSecond))) / kSecond;
         const float code = device.muted(kBoot + std::llround(time * kSecond)) ? 0.0f : TimeCode(time);
         for (int channel = 0; channel < device.channels; ++channel) {
             if (device.onlyChannel < 0 || device.onlyChannel == channel)
@@ -276,7 +305,7 @@ inline void Capture::Service() {
     if (!running_)
         return;
     const int64_t now = machine_.NowQpc100ns();
-    const Device* device = machine_.Resolve(requested_, loopback_);
+    const Device* device = machine_.Resolve(requested_, loopback_, program_);
     if (device != active_) {
         if (!device && active_)
             ++episodes_;
@@ -286,6 +315,7 @@ inline void Capture::Service() {
             AudioPacket start;
             start.recordType = AudioPacketRecordType::EpochStart;
             start.captureEpoch = epoch_;
+            start.endpointKey = program_ ? 0 : Machine::KeyOf(active_->id);
             queue_.push_back(std::move(start));
             // The stream hears the device from now on.
             const double since = static_cast<double>(now - kBoot - active_->phase) / kSecond;
@@ -367,7 +397,7 @@ struct MediaEngineAudioTestAccess {
                                bool constantFrameRate = true)
         : machine(*devices) {
         instance.audioBackend = std::move(devices);
-        instance.audioRenewal = [](const std::function<void()>& task) { task(); };
+        instance.runAudioAside = [](const std::function<void()>& task) { task(); };
         engine = std::make_unique<MediaEngine>(instance);
         engine->qpcFreq = ce::audio_sim::kSecond;
         engine->config.audioSources = std::move(sources);

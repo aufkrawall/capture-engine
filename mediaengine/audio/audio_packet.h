@@ -27,6 +27,7 @@ struct AudioPacket {
     uint64_t qpcPosition = 0;     // Latency-compensated WASAPI packet QPC position in 100-ns units
     uint64_t rawQpcPosition = 0;  // Raw WASAPI GetBuffer QPC position in 100-ns units
     uint64_t streamLatency = 0;   // IAudioClient stream latency in 100-ns units used for compensation
+    double stampSlew = 0.0;       // How fast a correction moves the stamps (stamp_correction.h), per time; > 0: earlier
     uint64_t captureEpoch = 0;    // Successful WASAPI activation generation
     uint64_t endpointKey = 0;     // AudioEndpointKey of the endpoint this was heard on; 0 for a program's own audio
     AudioPacketRecordType recordType = AudioPacketRecordType::Data;

@@ -276,6 +276,11 @@ bool MediaEngine::AudioLoopPollSource(AudioLoopState& s, size_t srcIdx) {
             if (packet.captureEpoch != 0) {
                 sourceCaptureEpochs[srcIdx] = packet.captureEpoch;
             }
+            if (packet.endpointKey != 0 && packet.endpointKey != src.heardEndpoint) {
+                if (src.heardEndpoint != 0)
+                    ce::audio::NotePlacementDriftDeviceChange(src.placementDrift);
+                src.heardEndpoint = packet.endpointKey;
+            }
             if (resumedAfterEnd) {
                 src.appCaptureRouteEnded->store(false, std::memory_order_release);
                 DLL_Log(

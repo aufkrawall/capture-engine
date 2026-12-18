@@ -6,36 +6,47 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
-#include <thread>
 #include <vector>
 
 #include "audio_backend.h"
 #include "program_delay.h"
+#include "side_tasks.h"
+#include "stamp_correction.h"
 
 namespace ce::audio {
 
 // One program's audio with time stamps that say when it was heard.
 //
 // Wraps the captures the backend makes. Every packet's time is corrected by the measured delay of its stream
-// (program_delay.h). The correction moves by at most 0.025 percent of the playing time, 0.4 cent of pitch and far
-// below what can be heard, faster only in silence and at once only before the recording begins. A stream that has
-// fallen kRenewAtHns behind is renewed: a second capture of the same program starts beside it, is measured, and takes
-// over with a fade inside a packet both of them hold, so a recording or replay buffer that runs for days never waits
-// for a stream that is seconds late.
+// (program_delay.h), changing inaudibly slowly (stamp_correction.h). A stream that has fallen kRenewAtHns behind is
+// renewed: a second capture of the same program starts beside it, is measured, and takes over with a fade inside a
+// packet both of them hold, so a recording or replay buffer that runs for days never waits for a stream that is seconds
+// late.
+//
+// The program may go on on another output, which delivers its sound earlier or later than the one it began on. The
+// difference is part of the correction, so the sound keeps its place next to the picture.
 //
 // Without an output that plays the program's sound there is nothing to measure against and the packets pass unchanged.
 class AlignedProgramCapture final : public ProgramCapture {
 public:
     static constexpr int64_t kRenewAtHns = 300'000;         // 30 ms
     static constexpr int64_t kMaxCorrectionHns = 4'000'000;  // what the engine's buffers wait for a late source
-    static constexpr double kSlewPerSecond = 250e-6;
 
     using Create = std::function<std::unique_ptr<ProgramCapture>()>;
-    // Runs a task that may take a while: starting a capture starts a process. nullptr: a thread of its own.
-    using RunAside = std::function<void(std::function<void()>)>;
 
-    AlignedProgramCapture(Create create, std::shared_ptr<const HeardOutputs> outputs, RunAside runAside = nullptr);
+    struct Surroundings {
+        std::shared_ptr<const HeardOutputs> outputs;
+        // Called from GetNextPacket, less and less often, while the program plays on none of the outputs.
+        std::function<void()> findOutput;
+        // The delay the recording makes up for in this source, as measured for the output the program began on. Empty
+        // when the settings name one: it then stays whatever the output.
+        std::optional<int64_t> outputDelay;
+        SideTasks::Run runAside;  // how to start another capture, which starts a process; nullptr: on a thread
+    };
+
+    AlignedProgramCapture(Create create, Surroundings surroundings);
     ~AlignedProgramCapture() override;
     AlignedProgramCapture(const AlignedProgramCapture&) = delete;
     AlignedProgramCapture& operator=(const AlignedProgramCapture&) = delete;
@@ -66,18 +77,19 @@ private:
     bool Started(bool started);
     void BeginEpoch(uint64_t epoch);
     void Align(Stream& active, AudioPacket& packet);
+    int64_t OutputDifference(const Stream& stream) const;
+    void AskForOutput(const Stream& active);
     void RenewIfLate(const Stream& active, const AudioPacket& packet);
     void CollectStandby();
     void TakeOverIn(AudioPacket& packet);
     void DropStandby(const char* reason);
     void Retire(std::shared_ptr<Stream> stream);
-    void Aside(std::function<void()> task);
-    void FinishAside();
     const char* Name() const;
 
     const Create create_;
     const std::shared_ptr<const HeardOutputs> outputs_;
-    const RunAside runAside_;
+    const std::function<void()> findOutput_;
+    const std::optional<int64_t> outputDelay_;
 
     // What a second capture needs to start like the first. Set before a start, constant until the stop.
     int sampleRate_ = 48000;
@@ -91,6 +103,7 @@ private:
     std::shared_ptr<Stream> active_;
     std::shared_ptr<Stream> standby_;
     bool stopped_ = true;
+    uint32_t starts_ = 0;  // tells a task which start it belongs to
     uint64_t retiredOverrunPackets_ = 0;
     uint64_t retiredOverrunFrames_ = 0;
     // The active stream's delay as last measured, for the line a stop writes: it can come from another thread.
@@ -103,8 +116,7 @@ private:
     Summary summary_;
 
     // Of the thread that reads the packets.
-    int64_t correctionHns_ = 0;
-    bool silentBefore_ = false;
+    StampCorrection correction_;
     uint64_t epochOffset_ = 0;  // takes a renewed stream's own epoch count to the one reported
     uint64_t activeEpoch_ = 0;
     std::deque<AudioPacket> standbyPackets_;  // with the time stamps Windows gave them
@@ -114,15 +126,13 @@ private:
     uint32_t renewals_ = 0;
     ProgramDelay::Statistics seen_;
     int64_t loggedHns_ = 0;
+    int64_t askAtHns_ = 0;  // how long without an output before it is asked for again
 
     std::atomic<size_t> backlogCount_{0};
     std::atomic<bool> discardBacklog_{false};
     std::atomic<bool> restarted_{false};
 
-    std::mutex helperMutex_;
-    std::deque<std::function<void()>> tasks_;  // guarded by helperMutex_
-    bool helperRunning_ = false;               // guarded by helperMutex_
-    std::thread helper_;                       // guarded by helperMutex_
+    SideTasks aside_;  // last: its tasks use the rest
 };
 
 }  // namespace ce::audio

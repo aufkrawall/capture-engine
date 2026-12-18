@@ -253,6 +253,7 @@ bool MediaProcessSession::ensureMediaEngineReady() {
     desc.logContext = &MediaState();
     // The package's role host runs per-app audio workers (DR-43); empty means this process's executable.
     desc.roleHostPath = roleContext.roleHostPath.empty() ? nullptr : roleContext.roleHostPath.c_str();
+    desc.latencyChannel = latencyChannel;
     if (!ce::mediaengine_api::MediaEngine_Create(&desc, &MediaState().engine)) {
         LogError("[Media] Failed to create the MediaEngine pipeline");
         releaseMediaEngine();

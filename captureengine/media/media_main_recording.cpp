@@ -110,6 +110,7 @@ bool MediaAudioConfigEquals(const AudioConfig& lhs, const AudioConfig& rhs) {
            lhs.processId == rhs.processId && lhs.sourceType == rhs.sourceType && lhs.tracks == rhs.tracks &&
            lhs.codec == rhs.codec && lhs.bitrate == rhs.bitrate && lhs.sampleRate == rhs.sampleRate &&
            lhs.bitDepth == rhs.bitDepth && lhs.downmix == rhs.downmix && lhs.captureLatencyMs == rhs.captureLatencyMs &&
+           lhs.captureLatencyMeasured == rhs.captureLatencyMeasured &&
            lhs.processExclusions == rhs.processExclusions;
 }
 

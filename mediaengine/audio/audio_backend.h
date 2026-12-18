@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -12,6 +13,10 @@
 // The machine the engine's audio runs on: its output and input devices, and its clock. The engine's routing, timeline,
 // mixing and encoding never reach past this interface, so a simulation with its own devices and its own time
 // (tests/audio_device_simulation.h) runs the very same code as a recording.
+
+namespace ce::av_sync {
+struct LatencyChannelBlock;
+}  // namespace ce::av_sync
 
 namespace ce::audio {
 
@@ -73,11 +78,24 @@ public:
     // The name Windows shows for the endpoint `deviceId` means right now; empty when it is absent.
     virtual std::string EndpointName(const std::string& deviceId, bool isLoopback) = 0;
 
+    // Which endpoint `deviceId` means right now, as AudioPacket::endpointKey tells them apart; 0 when it is absent.
+    virtual uint64_t EndpointKey(const std::string& deviceId, bool isLoopback) = 0;
+
+    // The ids of the outputs a program is playing on right now, by its name or, without one, by its process.
+    virtual std::vector<std::string> OutputsOfProgram(const std::string& processName, uint32_t processId) = 0;
+
+    // How late the loopback of an output delivers what it plays (audio_latency_probe.h), in milliseconds; not positive when
+    // that cannot be found out. Remembered for the session; an output it has not seen plays a near-inaudible marker for
+    // up to a second. Gives up early once `cancel` is set.
+    virtual double MeasureOutputDelayMs(uint64_t endpointKey, const std::atomic<bool>& cancel) = 0;
+
     // Now on the clock packets are stamped with (AudioPacket::qpcPosition), in 100-ns units.
     virtual int64_t NowQpc100ns() const = 0;
 };
 
 // The real machine: WASAPI endpoints and the performance counter.
-std::unique_ptr<AudioBackend> CreateWasapiAudioBackend();
+// `latencies`: where the session keeps its outputs' delays (common/ipc/av_sync_latency_channel.h), or null. It
+// outlives the backend.
+std::unique_ptr<AudioBackend> CreateWasapiAudioBackend(ce::av_sync::LatencyChannelBlock* latencies = nullptr);
 
 }  // namespace ce::audio

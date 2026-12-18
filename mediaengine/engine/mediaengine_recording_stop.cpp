@@ -475,6 +475,7 @@ bool MediaEngine::StopRecording(bool cancelUncommittedVideo) {
         LatchAudioOverrunLossForStop();
 
         // Stop all audio sources
+        outputWatch.Stop();
         for (auto& src : audioSources) {
             if (src.capture) {
                 src.capture->Stop();
