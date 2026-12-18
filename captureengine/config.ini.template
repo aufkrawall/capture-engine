@@ -1177,10 +1177,10 @@ gpu_scheduling_priority=auto
 
 [AudioSync]
 ; Usually leave these settings alone. CaptureEngine can measure how late system
-; and app audio arrives and delay video to match it. It never moves live audio
-; earlier. Microphones have a separate timing value.
+; and app audio arrives and delay video to match it. Microphones have a separate
+; timing value.
 ; With autodetect enabled, audio_capture_latency_ms=0 measures every output that is
-; recorded on its own. A positive value is a manual delay in milliseconds for all of
+; recorded on its own, also one that comes into use during a recording. A positive value is a manual delay in milliseconds for all of
 ; them and skips that test; capture_latency_ms in a source's section sets only its own.
 audio_latency_autodetect=true
 audio_capture_latency_ms=0

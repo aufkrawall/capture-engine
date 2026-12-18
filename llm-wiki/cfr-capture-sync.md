@@ -652,7 +652,8 @@ The 2026-06-16 fix delayed video by `max(per-source captureLatencyMs)` and equal
 
 - **Domain 1 = one value per render endpoint (2026-12-18):** every recorded output is measured on its own
   (`captureengine/media/render_latency_plan.h`); a program's own audio takes the value of the output it plays on
-  (`program_output.h`), and an output that cannot be measured takes the default output's. A manual `[AudioSync] audio_capture_latency_ms` still
+  (`program_output.h`), and an output that cannot be measured takes the default output's. An output that comes into use during
+  the recording gets its own delay by moving that sound's time stamps (`multi-audio-capture.md`); the picture's delay stays. A manual `[AudioSync] audio_capture_latency_ms` still
   applies to all of them, a section's `capture_latency_ms` to its own.
 - **Domain 2 = each mic/input:** its own value (`[General] mic_capture_latency_ms` or per-mic `capture_latency_ms`). Mics no longer inherit the render-endpoint value (`common/config/config.cpp` mic fallback fixed). This is the regression fix.
 

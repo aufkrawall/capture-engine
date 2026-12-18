@@ -1,5 +1,16 @@
 # llm-wiki Log
 
+### 2026-12-18 - Review of the day's commits: what was real, what was not
+
+- Another agent reviewed `1872e1e3..ed15e10b` by reading. Real and fixed: a program on an output that delivers a packet after
+  the others was never matched; the default output and its name were measured at the same time; a log writer could be
+  destroyed under a crashing thread; failed measurements were never repeated; reference captures ran on after some stops;
+  learned clock drift survived a device change; a stream dropped a game on an unrecorded output; several Web UI races.
+- Not changed: the epoch offset of a renewed stream (reporting the number the stream had before is its purpose), one log
+  line in 2^32 that goes to the file directly, lines above 4 KB from a game's thread, a notice replacing another notice.
+- New: outputs that change during a recording are followed. Microphone delays stay as they are, reasons in
+  `multi-audio-capture.md`.
+
 ### 2026-12-18 - First recordings with the new audio engine: clean logs, three older sync faults in the files
 
 - Session `20261218_140856` (0.1.7751, four inject recordings of Heroes of the Storm, one DXGI duplication of Fortnite, 1 to 18

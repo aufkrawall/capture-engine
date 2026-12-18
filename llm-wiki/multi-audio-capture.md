@@ -20,7 +20,8 @@ rebase and the `[AppLatency]`/`[AppDrain]` logs; a remaining mention in an evide
   `tests/audio_device_selector_cases.inc`.
 - Render delay is measured per output (`captureengine/media/render_latency_plan.h`). A program gets the delay of the output
   it plays on: `captureengine/media/program_output.h` asks the volume mixer at every start and writes the endpoint into the
-  source's `device`. A program that changes its output during a recording keeps the delay it started with.
+  source's `device`. Names are resolved to endpoints before measuring: two markers on one device at once spoil both.
+- Outputs may change during a recording, see "Outputs that change during a recording".
 - Every source's clock drift is bent by the intake resampler, program sources included since 2026-12-18. A program's
   packets get their true time first, see "A program's own stream falls behind".
 - `audio/live_audio_health.h`: device gone 2 s, or a microphone without one sound for 20 s ->
@@ -28,8 +29,38 @@ rebase and the `[AppLatency]`/`[AppDrain]` logs; a remaining mention in an evide
 - `audio/track_titles.h` names tracks; the bracketed part of a device name is left out because it can be a person's name.
   MP4/MOV titles are only read back by FFmpeg as `handler_name` (`mux/track_title.h`).
 - Web UI: `api/v1/audio/levels` uses Windows' meters and opens no stream; `api/v1/audio/listen` opens one microphone for 15 s.
+- A live stream has one track. A program next to a recorded output carries `AudioConfig::onlyWhereOutputIsNot` and gives way
+  on that track while the output it plays on is recorded there (`IsHeardThroughAnotherSource`).
 - Rejected: recording all devices by default (Bluetooth call mode, privacy, players play only track 1).
+- Rejected (2026-12-18): finding out a microphone's delay by itself. A microphone's stamps say when Windows recorded it,
+  which is right for the picture; a wired one is expected to be a few milliseconds off, a Bluetooth headset far more and
+  needs `mic_capture_latency_ms`. Matching the speakers' sound in the microphone to the output would give the way through
+  speakers, room and microphone, but correcting by it moves the voice 50 ms or more away from the picture and the face
+  camera. A measurement that needs the user's hands was declined by the user. In five recordings with headphones the
+  microphone held nothing of the output (correlation against the game track, up to 13 minutes each).
 - Open: no hardware run with several devices; the microphone test was never run against a real microphone.
+
+## Outputs that change during a recording (2026-12-18, hardware run pending)
+
+- `audio/output_watch.h` owns the outputs a recording listens to and how late each delivers. Windows moves the default, or
+  the user moves the game: the source's own capture follows by itself, what changes is the delay.
+- `AudioConfig::captureLatencyMeasured` marks a delay that was measured at the start. Only such a source is moved, by the
+  difference to the new output's delay (`audio/stamp_correction.h`). A delay from the settings stays whatever the output.
+- An output this session has not measured plays the marker of `audio_latency_probe.h` during the recording: five bursts of
+  40 ms above 20 kHz within about a second. On a 48 kHz output (22 kHz marker, -36 dB) they end up in a lossless track, above
+  hearing; at 96 kHz and more the resampler removes them.
+- A program heard on no output for 1 s is looked up in the volume mixer (`common/platform/program_audio_sessions.h`), then
+  less and less often. Its new output is listened to and matched after about 3 s; the correction then slews at 250 ppm, so
+  8 ms take half a minute. In a pause of the sound it is done at once.
+- The drift lane gets the slew with each packet (`AudioPacket::stampSlew`) and follows it directly. It used to learn it as
+  clock drift and overshot by up to 1 ms. What it learned about a clock is dropped when the endpoint changes.
+- Every output is compared over the stretch it has delivered itself. Before, the output that was furthest ahead set the
+  window and one that came a packet later was skipped, which is the usual case for a game on a second device.
+- Tests: `tests/test_output_watch.cpp`, and the moving default, moving game and stream cases in
+  `tests/test_audio_device_simulation.cpp`. Where the new output delivers 45 ms later, the first seconds after the change are
+  up to 4 ms off and settle by themselves.
+- **Log lines:** `[ProgramAudio] An output heard in this recording delivers X ms late`, `... has played for X s on none of the
+  outputs heard; looking for its output`, `Output ... is listened to`, `delay= output= corrected=`.
 
 ## A program's own stream falls behind (found and fixed 2026-12-18, hardware run pending)
 
@@ -47,7 +78,7 @@ rebase and the `[AppLatency]`/`[AppDrain]` logs; a remaining mention in an evide
   `audio/aligned_program_capture.h` wraps the program captures: it corrects the time stamps by at most 250 ppm (0.4 cent),
   faster only in silence, and renews a stream that is 30 ms behind. The second capture runs beside the first until it is
   measured, then one packet fades from one to the other, accurate to 0.3 ms in tests. The lane then bends the drift.
-- An output a program plays on that is not recorded is listened to for its time alone (`MediaEngine::programReferences`).
+- An output a program plays on that is not recorded is listened to for its time alone (`audio/output_watch.h`).
 - Real sound gives scores of 0.3 to 0.9, unrelated sound below 0.04; the answer comes after 0.75 s. Windows' stamps for an
   output wander by about 1 ms within a minute, which is why a line is fitted and single answers are not followed.
 - **Log lines:** `[ProgramAudio] ... runs X ms late against output N` (first answer), `delay= corrected= score=`
