@@ -8,6 +8,7 @@
 #include "frontend/agent/agent_link.h"
 #include "frontend/webui/webui_launch.h"
 #include "frontend/webui/webui_server.h"
+#include "tests/scoped_test_directory.h"
 #include "tests/webui_fakes.h"
 
 #include <gtest/gtest.h>
@@ -17,6 +18,7 @@
 #include <cstring>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -151,12 +153,8 @@ bool MakeJunction(const std::filesystem::path& path, const std::filesystem::path
 class AgentLaunchTest : public ::testing::Test {
 protected:
     void SetUp() override {
-        const auto* info = ::testing::UnitTest::GetInstance()->current_test_info();
-        base_ = std::filesystem::temp_directory_path() /
-                ("agent_launch." + std::to_string(GetCurrentProcessId()) + "." + info->name());
-        std::error_code ignored;
-        std::filesystem::remove_all(base_, ignored);
-        ASSERT_TRUE(std::filesystem::create_directories(base_));
+        folder_.emplace("agent_launch");
+        base_ = folder_->path();
         ASSERT_TRUE(std::filesystem::create_directories(base_ / "folder"));
         // FSCTL_SET_REPARSE_POINT converts an empty directory in place, so the link's own folder has to exist first.
         ASSERT_TRUE(std::filesystem::create_directories(base_ / "linked"));
@@ -172,11 +170,6 @@ protected:
         // The canonical spelling of the program the body starts, computed here rather than through the code under test.
         canonical_game_ = CanonicalInTest(base_ / "game.exe");
         ASSERT_FALSE(canonical_game_.empty());
-    }
-
-    void TearDown() override {
-        std::error_code ignored;
-        std::filesystem::remove_all(base_, ignored);
     }
 
     std::unique_ptr<AgentLaunch> MakeBody() {
@@ -230,6 +223,7 @@ protected:
         return text;
     }
 
+    std::optional<ce::test_support::ScopedTestDirectory> folder_;
     std::filesystem::path base_;
     std::wstring canonical_base_;
     std::wstring canonical_game_;

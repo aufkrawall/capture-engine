@@ -6,8 +6,34 @@
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include <system_error>
+#include <vector>
 
 namespace ce::test_support {
+
+// Deletes a test's folder and everything in it, a link itself and never what it points at. The library's remove_all gives
+// up at a directory junction, so every run of a fixture with one used to leave its folder behind. False when something
+// could not be deleted.
+inline bool RemoveTestTree(const std::filesystem::path& path) {
+    const DWORD attributes = GetFileAttributesW(path.c_str());
+    if (attributes == INVALID_FILE_ATTRIBUTES)
+        return GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND;
+    if ((attributes & FILE_ATTRIBUTE_READONLY) != 0)
+        SetFileAttributesW(path.c_str(), FILE_ATTRIBUTE_NORMAL);
+    if ((attributes & FILE_ATTRIBUTE_DIRECTORY) == 0)
+        return DeleteFileW(path.c_str()) != FALSE;
+    bool complete = true;
+    if ((attributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0) {
+        std::vector<std::filesystem::path> entries;
+        std::error_code error;
+        for (std::filesystem::directory_iterator entry(path, error), end; !error && entry != end; entry.increment(error))
+            entries.push_back(entry->path());
+        complete = !error;
+        for (const std::filesystem::path& entry : entries)
+            complete = RemoveTestTree(entry) && complete;
+    }
+    return RemoveDirectoryW(path.c_str()) != FALSE && complete;
+}
 
 // Own only a directory this instance created exclusively. Windows can still
 // retire a deleted DLL/file after its last handle closes, so neither a clock
@@ -39,8 +65,7 @@ public:
     }
 
     ~ScopedTestDirectory() {
-        std::error_code ignored;
-        std::filesystem::remove_all(path_, ignored);
+        RemoveTestTree(path_);
     }
 
     ScopedTestDirectory(const ScopedTestDirectory&) = delete;

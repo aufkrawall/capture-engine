@@ -42,9 +42,15 @@ TEST(ScopedTestDirectoryTest, AHandleHeldOnADeletedDirectoryNeverBlocksTheNextOn
     }
     // The old fixtures' next step. libc++'s remove_all deletes a directory with the legacy delete-on-close
     // disposition, so while another handle is open the name stays delete-pending and cannot be created again.
+    // RemoveTestTree leaves the name free at once.
     std::error_code recreate;
-    const bool recreated = std::filesystem::create_directory(firstPath, recreate);
-    EXPECT_FALSE(recreated) << "the held directory was no longer delete-pending";
+    EXPECT_TRUE(std::filesystem::create_directory(firstPath, recreate)) << recreate.message();
+    const HANDLE again = CreateFileW(firstPath.c_str(), FILE_LIST_DIRECTORY,
+                                     FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                                     FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    ASSERT_NE(again, INVALID_HANDLE_VALUE);
+    std::filesystem::remove_all(firstPath);
+    EXPECT_FALSE(std::filesystem::create_directory(firstPath, recreate)) << "no longer delete-pending";
     EXPECT_TRUE(recreate == std::errc::permission_denied) << recreate.message();
     for (int test = 0; test < 4; ++test) {
         ce::test_support::ScopedTestDirectory next("ce_scoped_directory_held");
@@ -52,5 +58,6 @@ TEST(ScopedTestDirectoryTest, AHandleHeldOnADeletedDirectoryNeverBlocksTheNextOn
         EXPECT_TRUE(std::filesystem::is_directory(next.path()));
         std::ofstream(next.path() / "scanned.bin") << "contents";
     }
+    CloseHandle(again);
     CloseHandle(held);
 }

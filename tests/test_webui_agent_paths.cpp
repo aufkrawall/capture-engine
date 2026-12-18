@@ -6,6 +6,8 @@
 // refusing a junction cannot be tested against a string, and a rule that only holds for text is not a rule.
 #include "frontend/agent/agent_paths.h"
 
+#include "tests/scoped_test_directory.h"
+
 #include <gtest/gtest.h>
 
 #include <winioctl.h>
@@ -14,6 +16,7 @@
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -145,12 +148,8 @@ bool WriteBytes(const std::filesystem::path& path, std::string_view bytes) {
 class AgentPathsTest : public ::testing::Test {
 protected:
     void SetUp() override {
-        const auto* info = ::testing::UnitTest::GetInstance()->current_test_info();
-        base_ = std::filesystem::temp_directory_path() /
-                ("agent_paths." + std::to_string(GetCurrentProcessId()) + "." + info->name());
-        std::error_code ignored;
-        std::filesystem::remove_all(base_, ignored);
-        ASSERT_TRUE(std::filesystem::create_directories(base_));
+        folder_.emplace("agent_paths");
+        base_ = folder_->path();
         // "<base>/roots/out" and "<base>/roots/videos" are the two roots; "out-evil" shares the text prefix of the
         // first one, which is the spelling a plain string compare would wrongly admit.
         out_ = base_ / "roots" / "out";
@@ -178,15 +177,11 @@ protected:
         ASSERT_TRUE(roots_.Add(videos_.wstring(), refusal_)) << AgentPathRefusalName(refusal_);
     }
 
-    void TearDown() override {
-        std::error_code ignored;
-        std::filesystem::remove_all(base_, ignored);
-    }
-
     AgentPathAnswer Admit(const std::filesystem::path& path, AgentPathKind kind) const {
         return AdmitExistingPath(roots_, Wire(path), kind);
     }
 
+    std::optional<ce::test_support::ScopedTestDirectory> folder_;
     std::filesystem::path base_;
     std::filesystem::path out_;
     std::filesystem::path videos_;
@@ -214,6 +209,22 @@ void ExpectRefused(const AgentPathAnswer& answer, AgentPathRefusal expected) {
     EXPECT_TRUE(answer.canonical.empty());
     EXPECT_STRNE(AgentPathRefusalName(expected), "unknown");
     EXPECT_STRNE(AgentPathRefusalSentence(expected), "");
+}
+
+// Every fixture with a link relies on this: the folder goes, what the link points at stays.
+TEST(ScopedTestDirectoryTest, TakesALinkAwayAndLeavesItsTarget) {
+    const ce::test_support::ScopedTestDirectory target("link_target");
+    ASSERT_TRUE(WriteBytes(target.path() / "kept.txt", "kept"));
+    std::filesystem::path folder;
+    {
+        const ce::test_support::ScopedTestDirectory linked("link_holder");
+        folder = linked.path();
+        ASSERT_TRUE(std::filesystem::create_directories(folder / "sub" / "link"));
+        ASSERT_TRUE(MakeJunction(folder / "sub" / "link", target.path()));
+        ASSERT_TRUE(std::filesystem::exists(folder / "sub" / "link" / "kept.txt"));
+    }
+    EXPECT_FALSE(std::filesystem::exists(folder));
+    EXPECT_TRUE(std::filesystem::exists(target.path() / "kept.txt"));
 }
 
 TEST_F(AgentPathsTest, AdmitsAFileInsideARoot) {
