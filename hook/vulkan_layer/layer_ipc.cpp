@@ -121,6 +121,27 @@ void PublishPresentationOwnership(bool active) {
 }
 }  // namespace
 
+// Whether the connected host's logger may be relied on. The layer logs on the game's threads, where a file Windows is
+// slow to write would stop the game.
+static std::atomic<bool> g_HostReadsLogs{false};
+
+// Hands the host one line nobody would miss. Once its logger has taken it, the others follow the same way.
+static void OfferLogsToHost(SharedMemoryLayout& host) {
+    if (!host.GetDebugLogging())
+        return;
+    SYSTEMTIME now;
+    GetLocalTime(&now);
+    char line[160];
+    const int length = snprintf(line, sizeof(line),
+                                "%02u:%02u:%02u.%03u T%04lX p%lu [LOGGING] The host's logger writes this file from here on",
+                                now.wHour, now.wMinute, now.wSecond, now.wMilliseconds,
+                                static_cast<unsigned long>(GetCurrentThreadId()),
+                                static_cast<unsigned long>(GetCurrentProcessId()));
+    if (length > 0 && length < static_cast<int>(sizeof(line)))
+        ce::logging::TryPushLogRecord(host.logs, "vulkan_layer.log", std::string_view(line, static_cast<size_t>(length)));
+    g_HostReadsLogs.store(true, std::memory_order_release);
+}
+
 void LayerIPC_BeginSwapchainCreation() {
     std::lock_guard<std::mutex> lock(g_presentationMutex);
     g_presentationOwnership.BeginCreation(PublishPresentationOwnership);
@@ -163,6 +184,7 @@ bool LayerIPC_Init() {
         SharedMemoryLayout* sharedMemory = g_IPCClient.GetSharedMem();
         const uint64_t hostGeneration = g_LayerHostGeneration.fetch_add(1, std::memory_order_acq_rel) + 1;
         LayerLog("Layer IPC: Connected to Host PID %d", sharedMemory->GetHostPID());
+        OfferLogsToHost(*sharedMemory);
         const uint32_t rendererPid = GetCurrentProcessId();
         const uint32_t clientPid = inheritedParentPid != 0 ? inheritedParentPid : rendererPid;
         g_presentationClientPid = clientPid;
@@ -251,6 +273,7 @@ bool LayerIPC_Init() {
 
 // Shutdown layer IPC
 void LayerIPC_Shutdown() {
+    g_HostReadsLogs.store(false, std::memory_order_release);
     std::lock_guard<std::mutex> lock(g_presentationMutex);
     g_presentationOwnership.SetConnected(false, PublishPresentationOwnership);
     ReleaseVulkanLayerClaim(g_IPCClient.GetSharedMem());
@@ -262,6 +285,14 @@ void LayerIPC_Shutdown() {
 // Check if IPC is connected
 bool LayerIPC_IsConnected() {
     return g_IPCClient.GetSharedMem() != nullptr;
+}
+
+bool LayerIPC_PushLogLine(const char* line, size_t length) {
+    SharedMemoryLayout* sharedMemory = g_IPCClient.GetSharedMem();
+    return sharedMemory && g_HostReadsLogs.load(std::memory_order_acquire) &&
+           ce::logging::HasLogConsumer(sharedMemory->logs) &&
+           ce::logging::TryPushLogRecord(sharedMemory->logs, "vulkan_layer.log", std::string_view(line, length)) ==
+               ce::logging::LogRingPush::Published;
 }
 
 namespace {
@@ -281,6 +312,7 @@ uint32_t GetAdvertisedHostPid() {
 }
 
 void SetLayerDormant(const char* reason) {
+    g_HostReadsLogs.store(false, std::memory_order_release);
     {
         std::lock_guard<std::mutex> lock(g_presentationMutex);
         g_presentationOwnership.SetConnected(false, PublishPresentationOwnership);

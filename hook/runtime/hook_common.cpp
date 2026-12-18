@@ -250,12 +250,24 @@ static std::atomic<uint64_t>& LogSequenceFor(const char* baseFilename) {
     return strcmp(baseFilename, "hook_debug.log") == 0 ? g_HookDebugLogSequence : g_OtherLogSequence;
 }
 
+namespace {
+// How a line leaves this process. The thread that logs is usually the game's own, and a file that Windows is slow to
+// write would stop it, so lines go to the host's logger through shared memory wherever somebody reads it.
+enum class LogRoute {
+    kHost,         // shared memory; the file when it is full or there is none
+    kProvenHost,   // the same, but only once the host is known to read: a line that must not be lost
+    kFile,
+};
+// False from the moment the host is known to be gone until the next one is connected.
+std::atomic<bool> g_HostReadsLogs{true};
+}  // namespace
+
 // Early debug log - writes directly to file without IPC dependency
 // Used for debugging crashes before IPC connects
 // OPTIMIZED: Uses stack buffers and avoids global locks for the hot path (SHM)
-static void LogToFileAtomic(const char* baseFilename, const char* fmt, va_list args, bool forceDirectFile = false)
+static void LogToFileAtomic(const char* baseFilename, const char* fmt, va_list args, LogRoute route = LogRoute::kHost)
     __attribute__((format(printf, 2, 0)));
-static void LogToFileAtomic(const char* baseFilename, const char* fmt, va_list args, bool forceDirectFile) {
+static void LogToFileAtomic(const char* baseFilename, const char* fmt, va_list args, LogRoute route) {
     // Use stack buffers to allow concurrency without locking
     char formatBuffer[4096];
     char lineBuffer[8192];
@@ -315,10 +327,12 @@ static void LogToFileAtomic(const char* baseFilename, const char* fmt, va_list a
     // Accepted complete records go only through the ring. Full/oversized records
     // go only through direct append, so fallback cannot duplicate an accepted line.
     // An isolated test host has no logger service draining the ring: its lines go straight to the file.
-    if (!forceDirectFile && g_IPC && !g_HookIsolatedFromHost.load(std::memory_order_acquire)) {
+    if (route != LogRoute::kFile && g_IPC && !g_HookIsolatedFromHost.load(std::memory_order_acquire)) {
         // Load pointer atomically in case it's being torn down (unlikely but safe)
         SharedMemoryLayout* shm = g_IPC->GetSharedMem();
-        if (shm) {
+        const bool wanted = route == LogRoute::kHost || (shm && g_HostReadsLogs.load(std::memory_order_acquire) &&
+                                                         ce::logging::HasLogConsumer(shm->logs));
+        if (shm && wanted) {
             if (ce::logging::TryPushLogRecord(shm->logs, baseFilename, lineBuffer) ==
                 ce::logging::LogRingPush::Published) {
                 return;  // Done — logger service will write to file.
@@ -354,11 +368,26 @@ static void LogToFileAtomic(const char* baseFilename, const char* fmt, va_list a
     sink.NoteLost();
 }
 
+static void HookLogToFile(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
+static void HookLogToFile(const char* fmt, ...) {
+    if (!HookDebugLoggingEnabled())
+        return;
+    va_list args;
+    va_start(args, fmt);
+    LogToFileAtomic("hook_debug.log", fmt, args, LogRoute::kFile);
+    va_end(args);
+}
+
 void RebindHookDirectLogFiles() {
     const std::string previous = HookDirectLogFiles().Rebind();
     // Written through the rebound sink, so it is the first direct line of the new session.
-    HookLogImportant("[InjectLifecycle] Direct log files follow the replacement host's session now (previous=%s)",
-                     previous.empty() ? "<unbound>" : previous.c_str());
+    HookLogToFile("[InjectLifecycle] Direct log files follow the replacement host's session now (previous=%s)",
+                  previous.empty() ? "<unbound>" : previous.c_str());
+    g_HostReadsLogs.store(true, std::memory_order_release);
+}
+
+void NoteLogHostGone() {
+    g_HostReadsLogs.store(false, std::memory_order_release);
 }
 
 void EarlyLog(const char* fmt, ...) {
@@ -378,7 +407,7 @@ void HookLogImportant(const char* fmt, ...) {
         return;
     va_list args;
     va_start(args, fmt);
-    LogToFileAtomic("hook_debug.log", fmt, args, true);
+    LogToFileAtomic("hook_debug.log", fmt, args, LogRoute::kProvenHost);
     va_end(args);
 }
 

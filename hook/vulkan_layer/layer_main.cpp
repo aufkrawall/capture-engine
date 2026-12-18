@@ -257,18 +257,18 @@ void LayerLog(const char* fmt, ...) {
 
     // Deliberately no write to the host process's stdout/stderr - see LayerEarlyLog.
 
-    // One file per message: vulkan_layer.log when this process could open it, otherwise the host's
-    // vulkan-layer.log through IPC. Writing both duplicated every layer line in the session.
+    // One file per message: vulkan_layer.log, through the host's logger once it reads, before that written here, and
+    // the host's vulkan-layer.log when this process cannot open it. Writing both duplicated every layer line.
     SYSTEMTIME st;
     GetLocalTime(&st);
     char line[2112];
     const int length = snprintf(line, sizeof(line), "%02u:%02u:%02u.%03u T%04lX p%lu %s", st.wHour, st.wMinute,
                                 st.wSecond, st.wMilliseconds, static_cast<unsigned long>(GetCurrentThreadId()),
                                 static_cast<unsigned long>(GetCurrentProcessId()), buf);
-    if (length > 0 &&
-        LayerLogFile().Write("vulkan_layer.log",
-                             std::string_view(line, std::min(static_cast<size_t>(length), sizeof(line) - 1))) ==
-            ce::logging::DirectLogFileSink::Append::kWritten) {
+    const size_t written = length > 0 ? std::min(static_cast<size_t>(length), sizeof(line) - 1) : 0;
+    if (written > 0 && (LayerIPC_PushLogLine(line, written) ||
+                        LayerLogFile().Write("vulkan_layer.log", std::string_view(line, written)) ==
+                            ce::logging::DirectLogFileSink::Append::kWritten)) {
         return;
     }
     if (LayerIPC_IsConnected())

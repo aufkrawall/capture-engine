@@ -223,6 +223,88 @@ TEST(LogRingTest, EventDrivenConsumerDrainsManyRingCapacitiesWithoutOverflow) {
     EXPECT_EQ(ring.overflowCount.load(), 0u);
 }
 
+namespace {
+// As wide as the product's: 16 slots let a record take up to four.
+struct WideRing {
+    static constexpr uint32_t SLOT_COUNT = 16;
+    static constexpr uint32_t SLOT_SIZE = 64;
+    char buffer[SLOT_COUNT][SLOT_SIZE]{};
+    std::atomic<uint8_t> committed[SLOT_COUNT]{};
+    std::atomic<uint32_t> writeIndex{0}, readIndex{0}, overflowCount{0};
+};
+std::string Text(size_t length) {
+    std::string text;
+    for (size_t index = 0; index < length; ++index)
+        text.push_back(static_cast<char>('a' + index % 26));
+    return text;
+}
+}  // namespace
+
+TEST(LogRingTest, ALongRecordArrivesWholeOverSeveralSlots) {
+    using namespace ce::logging;
+    static_assert(MaxSlotsPerLogRecord<WideRing>() == 4 && LogRecordCapacity<WideRing>() == 256);
+    WideRing ring;
+    // Every length around a slot border, and the counters start just before their wrap.
+    ring.readIndex.store(std::numeric_limits<uint32_t>::max() - 5);
+    ring.writeIndex.store(ring.readIndex.load());
+    uint32_t read = ring.readIndex.load();
+    char record[LogRecordCapacity<WideRing>()]{};
+    const size_t longest = (63 - 4 - 1) + 3 * 63;
+    for (size_t length = 0; length <= longest; ++length) {
+        const std::string text = Text(length);
+        ASSERT_EQ(TryPushLogRecord(ring, "f", text), LogRingPush::Published) << length;
+        ASSERT_EQ(TryPushLogRecord(ring, "g", "next"), LogRingPush::Published) << length;
+        ASSERT_TRUE(TryPopLogRecord(ring, read, record)) << length;
+        ASSERT_EQ(std::string(record), "[f] " + text) << length;
+        ASSERT_TRUE(TryPopLogRecord(ring, read, record)) << length;
+        ASSERT_STREQ(record, "[g] next") << length;
+        ASSERT_FALSE(TryPopLogRecord(ring, read, record)) << length;
+        ASSERT_EQ(read, ring.writeIndex.load()) << length;
+    }
+    const uint32_t before = ring.writeIndex.load();
+    EXPECT_EQ(TryPushLogRecord(ring, "f", Text(longest + 1)), LogRingPush::TooLarge);
+    EXPECT_EQ(ring.writeIndex.load(), before);
+    for (const auto& flag : ring.committed)
+        EXPECT_EQ(flag.load(), 0u);
+}
+
+TEST(LogRingTest, ALongRecordIsTakenOnlyWhenAllOfItIsThere) {
+    using namespace ce::logging;
+    WideRing ring;
+    uint32_t read = 0;
+    char record[LogRecordCapacity<WideRing>()]{};
+    ASSERT_EQ(TryPushLogRecord(ring, "f", Text(150)), LogRingPush::Published);
+    ring.committed[2].store(0);  // its producer has not finished the third slot
+    EXPECT_FALSE(TryPopLogRecord(ring, read, record));
+    EXPECT_EQ(read, 0u);
+    ring.committed[2].store(1);
+    EXPECT_TRUE(TryPopLogRecord(ring, read, record));
+    EXPECT_EQ(std::string(record), "[f] " + Text(150));
+    EXPECT_EQ(read, 3u);
+}
+
+TEST(LogRingTest, ALongRecordThatDoesNotFitLeavesNoHole) {
+    using namespace ce::logging;
+    WideRing ring;
+    for (int index = 0; index < 14; ++index)
+        ASSERT_EQ(TryPushLogRecord(ring, "f", "x"), LogRingPush::Published);
+    EXPECT_EQ(TryPushLogRecord(ring, "f", Text(150)), LogRingPush::Full);
+    EXPECT_EQ(ring.writeIndex.load(), 14u);
+    EXPECT_EQ(ring.overflowCount.load(), 1u);
+    EXPECT_EQ(TryPushLogRecord(ring, "f", "y"), LogRingPush::Published);
+}
+
+TEST(LogRingTest, AHostThatNeverReadsIsNotReliedOn) {
+    using namespace ce::logging;
+    WideRing ring;
+    uint32_t read = 0;
+    char record[LogRecordCapacity<WideRing>()]{};
+    ASSERT_EQ(TryPushLogRecord(ring, "f", "first"), LogRingPush::Published);
+    EXPECT_FALSE(HasLogConsumer(ring));
+    ASSERT_TRUE(TryPopLogRecord(ring, read, record));
+    EXPECT_TRUE(HasLogConsumer(ring));
+}
+
 TEST(LogRingSourceTest, ProducersShareTheProtocolAndServiceResumesTheReleasedCursor) {
     for (const char* path : {"hook/runtime/hook_common.cpp", "hook/vulkan_layer/layer_ipc.cpp"}) {
         const auto source = ce::test_source::ReadLogicalSource(std::filesystem::current_path() / path);

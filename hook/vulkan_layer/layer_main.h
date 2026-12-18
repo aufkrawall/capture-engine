@@ -34,6 +34,8 @@ void LayerReportIncompatibleDiscovery(const DiscoveryInfo* discovery);
 bool LayerIPC_Init();
 void LayerIPC_Shutdown();
 bool LayerIPC_IsConnected();
+// Hands a finished line of vulkan_layer.log to the host's logger. False when no host is known to read it.
+bool LayerIPC_PushLogLine(const char* line, size_t length);
 bool LayerIPC_IsProcessEligibleByCurrentHost(DWORD* inheritedParentPid = nullptr);
 // Protect driver WSI creation, retaining ownership only for successful presentation objects.
 void LayerIPC_BeginSwapchainCreation();

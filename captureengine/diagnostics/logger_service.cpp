@@ -141,7 +141,7 @@ int RunLoggerWithRings(ce::role::RoleContext& context, const AppConfig& config, 
                 sawSaturatedRing = true;
             }
 
-            char record[SharedMemoryLayout::LogBuffer::SLOT_SIZE] = {};
+            char record[ce::logging::LogRecordCapacity<SharedMemoryLayout::LogBuffer>()] = {};
             while (readIdx != writeIdx && ce::logging::TryPopLogRecord(shm->logs, readIdx, record)) {
                 const char* entry = record;
 

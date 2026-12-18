@@ -146,6 +146,7 @@ void MarkHookLifecycleBootstrapComplete() {
 }
 
 bool DeactivateHookRuntimeAndWaitForHost(const char* reason, bool previousHostDied, bool launcherOnly) {
+  NoteLogHostGone();
   RequestHookShutdown();
   if (!launcherOnly) {
     g_GraphicsOverridesActive.store(false, std::memory_order_release);

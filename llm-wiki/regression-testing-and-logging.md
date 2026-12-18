@@ -120,7 +120,7 @@ tags remain (`[INFO]` marked nothing). `vulkan_layer.log` uses the same time/tid
 starts each process with `=== Layer DLL Loaded: <exe> pid=<pid> <arch> ===` (again in the new session's
 file after a host reconnect); a layer line goes to the host's `vulkan-layer.log` only when the layer could
 not open `vulkan_layer.log` itself. Hook lines in `hook_debug.log` arrive two ways - the logger drains the
-shared ring, `HookLogImportant`/overflow lines are appended directly - and both follow a reconnect since
+shared ring, overflow lines and those without a reading host are appended directly - and both follow a reconnect since
 2026-10-25 (`dx12-injection-bootstrap.md`).
 Older sessions use `[HH:MM:SS.mmm] [T:x] [S:N] [<exe>]` with a process-global `S` counter.
 
@@ -135,12 +135,16 @@ change-gated with PID/file/error/loss totals and invalidate the cached handle fo
 `LogRecordTest` verifies 400 intact, unique records through concurrent independent Windows append
 handles, plus invalid-handle/size errors; production wiring fails against the former two-write paths.
 
-The shared ring remains ABI-compatible (128 slots of 512 bytes, committed byte and 32-bit cursors).
+The shared ring remains ABI-compatible (128 slots of 512 bytes, committed byte and 32-bit cursors). Since 2026-12-18 a
+record that does not fit a slot takes up to eight in a row (first slot `{n` instead of `[`), and the game's threads use the
+ring for nearly everything: in `20261218_140856` the render thread had written about 1000 such lines per 18 minutes to the
+file itself. `HookLogImportant` and the Vulkan layer use the ring once the host has proven to read it (`HasLogConsumer`)
+and go back to the file when the host is gone, so the lines around its end are kept.
 `common/logging/log_ring.h` supplies the hook/Vulkan producer and service consumer protocol:
 read the released cursor before a fresh write snapshot on every reservation attempt, never reserve
 on full, and commit only after filling a complete record. A stale write snapshot followed by a
 newer read cursor used to underflow unsigned subtraction and falsely report saturation. Records
-that cannot fit take direct append instead of truncating. The service resumes `readIndex`, copies
+longer than eight slots take direct append instead of truncating. The service resumes `readIndex`, copies
 each committed record before releasing its slot, and bounds each drain to the captured write
 snapshot; shutdown gets one final snapshot, never an unbounded wait for a stalled writer.
 `LogRingTest` covers those interleavings, commit order, restart backlog, exact slot boundaries and
@@ -771,8 +775,8 @@ the CRT `abort()`/`std::terminate` pair, so the interesting frame is the third o
   under the process-wide lock, and one write of 1110 ms froze the encoder thread for that long. A log is complete after
   `Log_Shutdown` or with the last reference to its sink; tests read it only then. A crashing helper process flushes for up
   to 0.5 s before its dump (`Log_FlushBeforeCrashDump`); a process killed from outside or by a fail-fast can lose its last
-  millisecond. `[LOGGING] Writing this file took N ms` explains hitches other programs had at that moment. The hook's
-  direct lines (`HookLogImportant`) still write on the calling thread of the game.
+  millisecond. `[LOGGING] Writing this file took N ms` explains hitches other programs had at that moment. A game's
+  own threads hand their lines to the logger through shared memory, see "Hook log line format".
 - Prefer logs that make transition and ownership changes reconstructible later.
 - Keep logs specific enough to compare traces across regressions.
 - Rate-limit logs in per-frame paths so diagnosis stays useful instead of turning into noise.
