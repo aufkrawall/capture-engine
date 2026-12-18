@@ -245,16 +245,16 @@ bool MediaEngine::AudioLoopCommitSource(AudioLoopState& s, size_t srcIdx) {
                             static_cast<size_t>(std::max<int64_t>(1, targetFmt.sampleRate / 750));
                         const bool steadyPlacementSeam = !firstTimelinePacket && !lateJoin.joinLive &&
                                                          packetStartSamples >= (targetFmt.sampleRate * 150) / 1000;
-                        // Device-clock drift (system loopback, microphone) is removed by bending the intake
-                        // resampler's rate, not by deleting a packet's leading samples every ~1 ms of drift.
-                        // App sources keep the cut/insert path: their gaps are real silence, not clock drift.
+                        // Device-clock drift is removed by bending the intake resampler's rate, not by deleting a
+                        // packet's leading samples every ~1 ms of drift. That goes for every source: a program's
+                        // own stream follows its sound card's clock like any other (program_delay.h). Where it
+                        // plays nothing, whole packets are missing, and those gaps still become silence.
                         const uint64_t driftNowMs = AudioNowMs();
                         const int64_t seamErrorSamples =
                             packetStartSamples - static_cast<int64_t>(src.qpcAlignedWrittenSamples);
                         const ce::audio::PlacementDriftPlan driftPlan = ce::audio::PlanPlacementDrift(
                             src.placementDrift,
-                            src.sourceType != AudioConfig::AppAudio && !writeCursorPinnedToExport &&
-                                src.resampler && src.resampler->IsReady(),
+                            !writeCursorPinnedToExport && src.resampler && src.resampler->IsReady(),
                             steadyPlacementSeam, seamErrorSamples, static_cast<int64_t>(writeSamples),
                             targetFmt.sampleRate, driftNowMs);
                         if (driftPlan.absorbSeam) {

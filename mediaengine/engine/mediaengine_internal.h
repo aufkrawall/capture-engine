@@ -78,6 +78,8 @@ class MediaEngine;
 
 #include "common/capture/frame_timing_utils.h"
 
+#include "mediaengine/audio/aligned_program_capture.h"
+
 #include "mediaengine/audio/audio_resampler.h"
 
 #include "mediaengine/audio/audio_ring_buffer.h"  // Pull Model Buffer
@@ -228,6 +230,9 @@ public:
     MediaEngineInstance& instance;
     std::unique_ptr<VideoEncoder> videoEnc;
     std::vector<AudioSource> audioSources;
+    // What the outputs play, to time the programs' own audio against, and the default output when nothing records it.
+    std::shared_ptr<ce::audio::HeardOutputs> heardOutputs = std::make_shared<ce::audio::HeardOutputs>();
+    std::unique_ptr<ce::audio::EndpointCapture> programReference;
     // Retargeted by MediaEngine_SetSharedMem while the writer and audio threads run (a session detaching).
     ce::RecordingMemory& sharedMemLayout;
 
@@ -475,7 +480,10 @@ private:
     // track). Returns each track's encoder; `onPacket` takes the encoded audio.
     using PacketSink = std::function<void(AVPacket*)>;
     std::map<int, AudioEncoder*> BuildAudioSources(const AppConfig& appConfig, const PacketSink& onPacket);
+    int StartAudioCaptures();
     bool StartAudioCapture(size_t srcIdx);
+    void ObserveProgramReference();
+    bool ReadCapture(size_t srcIdx, AudioPacket& packet);
 
     // The audio path's clock in ms (AudioBackend::NowQpc100ns), for intervals.
     uint64_t AudioNowMs() const {

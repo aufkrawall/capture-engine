@@ -415,4 +415,92 @@ TEST(AudioDeviceSimulationTest, TheOtherSourceCarriesOnWhenTheRecordedOneMovesAw
     EXPECT_IN_PLACE(Read(session, 1, 0, {3.1, 5.9}), 0.5);
 }
 
+// How much faster or slower a stretch of sound plays than it was heard, in the worst second of it, as a factor. A
+// trained ear notices 0.3 percent (five cents).
+double WorstPitchError(Session& session, int track, int channel, Span span) {
+    double worst = 0.0;
+    double before = 0.0;
+    for (double at = span.fromSeconds; at + 1.0 <= span.toSeconds; at += 1.0) {
+        const double mean = Read(session, track, channel, {at, at + 1.0}).meanMs;
+        if (at > span.fromSeconds)
+            worst = std::max(worst, std::abs(mean - before) / 1000.0);
+        before = mean;
+    }
+    return worst;
+}
+
+// A game on its own track beside the output it plays on, on a card whose clock is fast. Windows delivers the game's
+// stream later and later without saying so. It has to stay with the output, without a cut, a click or audible pitch,
+// also where a fresh capture takes over.
+TEST(AudioDeviceSimulationTest, AGamesOwnTrackStaysWithTheOutputThatPlaysIt) {
+    const Device speakers{.id = "speakers", .clockPpm = 100.0, .phase = 3 * kMs};
+    Device game = speakers;
+    game.id = "game.exe";
+    game.captureLag = 7 * kMs;
+    Session session(Devices({speakers, game}), {Output("", {1}), Game("game.exe", {2})});
+    session.machine.SetDefault(true, "speakers");
+    session.Preroll(500 * kMs);
+    session.Start();
+    session.Record(320 * kSecond);
+    const int64_t length = session.Finish();
+    EXPECT_EQ(session.machine.ProgramCaptures(), 2) << "the stream is renewed once on the way";
+    EXPECT_EQ(static_cast<int64_t>(session.Track(1).size()) / 2, length);
+    EXPECT_EQ(static_cast<int64_t>(session.Track(2).size()) / 2, length);
+    EXPECT_IN_PLACE(Read(session, 1, 0, {1.0, 319.0}), 2.0);
+    EXPECT_IN_PLACE(Read(session, 2, 0, {0.1, 90.0}), 8.0);  // the start phase fades out inaudibly
+    EXPECT_IN_PLACE(Read(session, 2, 0, {90.0, 319.0}), 2.0);
+    for (double at = 90.0; at < 318.0; at += 4.0) {
+        const double output = Read(session, 1, 0, {at, at + 1.0}).meanMs;
+        const double own = Read(session, 2, 0, {at, at + 1.0}).meanMs;
+        EXPECT_NEAR(own, output, 0.35) << at << " s";
+    }
+    EXPECT_LE(WorstPitchError(session, 2, 0, {0.1, 319.0}), 0.0005);
+}
+
+// Only the game is recorded: the output it plays on is listened to for its time alone.
+TEST(AudioDeviceSimulationTest, AGameRecordedAloneKeepsItsTimeToo) {
+    const Device speakers{.id = "speakers", .clockPpm = 100.0, .onlyChannel = 1};
+    Device game{.id = "game.exe", .clockPpm = 100.0, .onlyChannel = 0, .captureLag = 4 * kMs};
+    Session session(Devices({speakers, game}), {Game("game.exe", {1})});
+    session.machine.SetDefault(true, "speakers");
+    session.Preroll(500 * kMs);
+    session.Start();
+    session.Record(90 * kSecond);
+    const int64_t length = session.Finish();
+    EXPECT_EQ(static_cast<int64_t>(session.Track(1).size()) / 2, length);
+    EXPECT_IN_PLACE(Read(session, 1, 0, {60.0, 89.0}), 2.0);
+    EXPECT_EQ(Loudest(session, 1, 1, {0.0, 89.0}), 0.0);  // nothing of the output itself is in the file
+}
+
+// A game that pauses its sound: whole packets are missing, and the pause is in the file where it was.
+TEST(AudioDeviceSimulationTest, AGamesPausesStayWhereTheyWere) {
+    const auto paused = [](int64_t moment) { return moment < At(40.0) || moment >= At(43.0); };
+    const Device speakers{.id = "speakers", .clockPpm = 100.0, .playing = paused};
+    Device game = speakers;
+    game.id = "game.exe";
+    game.captureLag = 2 * kMs;
+    Session session(Devices({speakers, game}), {Output("", {1}), Game("game.exe", {2})});
+    session.machine.SetDefault(true, "speakers");
+    session.Preroll(500 * kMs);
+    session.Start();
+    session.Record(80 * kSecond);
+    const int64_t length = session.Finish();
+    EXPECT_EQ(static_cast<int64_t>(session.Track(2).size()) / 2, length);
+    EXPECT_IN_PLACE(Read(session, 2, 0, {30.0, 39.4}), 2.0);
+    EXPECT_IN_PLACE(Read(session, 2, 0, {43.3, 79.0}), 2.0);
+    EXPECT_EQ(Loudest(session, 2, 0, {39.7, 42.3}), 0.0);
+}
+
+// A game on an output nothing can listen to: there is nothing to measure, and its sound is recorded as Windows gives it.
+TEST(AudioDeviceSimulationTest, AGameWithoutItsOutputIsRecordedUnchanged) {
+    Session session(Devices({{.id = "game.exe", .captureLag = 5 * kMs}}), {Game("game.exe", {1})});
+    session.Preroll(500 * kMs);
+    session.Start();
+    session.Record(10 * kSecond);
+    session.Finish();
+    const Reading reading = Read(session, 1, 0, {0.1, 9.9});
+    EXPECT_NEAR(reading.meanMs, 5.0, 0.2);
+    EXPECT_NEAR(reading.worstMs, 5.0, 0.2);
+}
+
 }  // namespace

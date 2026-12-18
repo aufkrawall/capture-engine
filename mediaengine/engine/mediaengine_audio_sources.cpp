@@ -60,7 +60,9 @@ std::map<int, AudioEncoder*> MediaEngine::BuildAudioSources(const AppConfig& app
                                     ? source.config.outputChannelMask
                                     : DefaultChannelMaskForChannels(source.mixChannels);
         if (configured.sourceType == AudioConfig::AppAudio) {
-            source.appCapture = instance.audioBackend->CreateProgramCapture(instance.roleHostPath);
+            source.appCapture = std::make_unique<ce::audio::AlignedProgramCapture>(
+                [this] { return instance.audioBackend->CreateProgramCapture(instance.roleHostPath); }, heardOutputs,
+                instance.audioRenewal);
             source.appCapture->SetRequestedFormat(48000, source.mixChannels, source.mixChannelMask);
         } else {
             source.capture = instance.audioBackend->CreateEndpointCapture();
@@ -116,6 +118,52 @@ void MediaEngine::CoalesceCaptureRoutes() {
 
     DLL_Log("[AudioRoute] Capture topology: physical=%zu routedFollowers=%zu totalRoutes=%zu", owners.size(),
             sharedRouteCount, audioSources.size());
+}
+
+// Starts every capture and returns how many run.
+int MediaEngine::StartAudioCaptures() {
+    int started = 0;
+    bool programs = false;
+    bool defaultOutput = false;
+    for (size_t srcIdx = 0; srcIdx < audioSources.size(); ++srcIdx) {
+        const AudioSource& src = audioSources[srcIdx];
+        programs = programs || src.appCapture != nullptr;
+        defaultOutput = defaultOutput || (src.capture && src.sourceType == AudioConfig::SystemAudio &&
+                                          src.config.device.empty());
+        started += StartAudioCapture(srcIdx) ? 1 : 0;
+    }
+    // A program's own stream is placed by comparing it with the output that plays it (program_delay.h). When that
+    // output is not recorded anyway it is listened to for this alone; nothing of it reaches the file.
+    programReference.reset();
+    if (programs && !defaultOutput) {
+        programReference = instance.audioBackend->CreateEndpointCapture();
+        const bool listening = programReference->Start("", true);
+        DLL_Log("[ProgramAudio] The default output is %s to time the programs' own audio; it is not recorded",
+                listening ? "listened to" : "not available");
+    }
+    return started;
+}
+
+void MediaEngine::ObserveProgramReference() {
+    if (!audioStopDrainRequested.load(std::memory_order_acquire))
+        heardOutputs->SetRecordingStart(recordingStartSystemQpc100ns.load(std::memory_order_acquire));
+    if (!programReference)
+        return;
+    AudioPacket packet;
+    while (programReference->GetNextPacket(packet))
+        heardOutputs->Observe(audioSources.size(), packet);
+}
+
+// Reads the next packet of the capture a route owns. What an output played also times the programs on it.
+bool MediaEngine::ReadCapture(size_t srcIdx, AudioPacket& packet) {
+    AudioSource& src = audioSources[srcIdx];
+    if (src.appCapture)
+        return src.appCapture->GetNextPacket(packet);
+    if (!src.capture || !src.capture->GetNextPacket(packet))
+        return false;
+    if (src.sourceType == AudioConfig::SystemAudio)
+        heardOutputs->Observe(srcIdx, packet);
+    return true;
 }
 
 // Starts the capture a route owns; the route's followers are fed from it.

@@ -53,6 +53,8 @@ struct Device {
     std::function<bool(int64_t)> connected = [](int64_t) { return true; };
     // Whether the device delivers silence at that moment, as a muted microphone does.
     std::function<bool(int64_t)> muted = [](int64_t) { return false; };
+    // Of a program: how late its sound is in a capture of it that has just begun.
+    int64_t captureLag = 0;
 };
 
 class Machine;
@@ -60,7 +62,10 @@ class Machine;
 // One capture stream on a simulated device, with the records and the order the WASAPI worker produces.
 class Capture final : public ce::audio::EndpointCapture {
 public:
-    explicit Capture(Machine& machine, bool program = false) : machine_(machine), program_(program) {}
+    explicit Capture(Machine& machine, bool program = false);
+    ~Capture() override;
+    Capture(const Capture&) = delete;
+    Capture& operator=(const Capture&) = delete;
 
     bool Start(const std::string& deviceId, bool isLoopback) override {
         requested_ = deviceId;
@@ -97,6 +102,7 @@ public:
 
 private:
     AudioPacket Packet(const Device& device, int64_t firstFrame) const;
+    void ServiceProgram();
 
     Machine& machine_;
     bool program_ = false;
@@ -105,12 +111,16 @@ private:
     bool running_ = false;
     const Device* active_ = nullptr;
     int64_t nextFrame_ = 0;
+    int64_t nextTick_ = 0;
     uint64_t epoch_ = 0;
     uint32_t episodes_ = 0;
     std::deque<AudioPacket> queue_;
 };
 
-// What one program plays: a device of its own, heard through process loopback.
+// What one program plays: a device of its own with the clock of the output it plays on, heard through process loopback.
+// Windows hands out a packet every 10 ms of the system clock and stamps it with that moment. Inside is whatever the
+// sound card rendered next, so the sound of a fast card comes later and later, and a slow card leaves a tick empty
+// whenever it has fallen a packet behind (as recorded 2026-12-18: 27 ppm over 18 minutes, 57 ms after half an hour).
 class Program final : public ce::audio::ProgramCapture {
 public:
     explicit Program(Machine& machine) : capture_(machine, true) {}
@@ -152,14 +162,11 @@ public:
 class Machine final : public ce::audio::AudioBackend {
 public:
     std::unique_ptr<ce::audio::ProgramCapture> CreateProgramCapture(const std::wstring&) override {
-        auto program = std::make_unique<Program>(*this);
-        captures_.push_back(&program->capture_);
-        return program;
+        ++programCaptures_;
+        return std::make_unique<Program>(*this);
     }
     std::unique_ptr<ce::audio::EndpointCapture> CreateEndpointCapture() override {
-        auto capture = std::make_unique<Capture>(*this);
-        captures_.push_back(capture.get());
-        return capture;
+        return std::make_unique<Capture>(*this);
     }
     bool ProbeMixFormat(const std::string& deviceId, bool isLoopback, AudioPacket* format) override {
         const Device* device = Resolve(deviceId, isLoopback);
@@ -198,6 +205,19 @@ public:
         }
         return nullptr;
     }
+    void Attach(Capture* capture) {
+        captures_.push_back(capture);
+    }
+    void Detach(Capture* capture) {
+        std::erase(captures_, capture);
+    }
+    // How many captures of programs there have been, and how many of any kind are running now.
+    int ProgramCaptures() const {
+        return programCaptures_;
+    }
+    size_t Captures() const {
+        return captures_.size();
+    }
     void AdvanceTo(int64_t now) {
         now_ = now;
         for (Capture* capture : captures_)
@@ -209,7 +229,15 @@ private:
     std::vector<std::unique_ptr<Device>> devices_;
     std::map<bool, std::string> defaults_;
     std::vector<Capture*> captures_;
+    int programCaptures_ = 0;
 };
+
+inline Capture::Capture(Machine& machine, bool program) : machine_(machine), program_(program) {
+    machine_.Attach(this);
+}
+inline Capture::~Capture() {
+    machine_.Detach(this);
+}
 
 inline double FrameTime(const Device& device, int64_t frame) {
     return static_cast<double>(device.phase) / kSecond +
@@ -264,7 +292,12 @@ inline void Capture::Service() {
             const double rate = active_->rate * (1.0 + active_->clockPpm * 1e-6);
             nextFrame_ = std::max<int64_t>(0, static_cast<int64_t>(std::ceil(since * rate)));
             nextFrame_ += (active_->periodFrames - nextFrame_ % active_->periodFrames) % active_->periodFrames;
+            nextTick_ = kBoot + std::llround(FrameTime(*active_, nextFrame_) * kSecond) + active_->captureLag;
         }
+    }
+    if (program_) {
+        ServiceProgram();
+        return;
     }
     while (active_) {
         const int64_t end = nextFrame_ + active_->periodFrames;
@@ -275,6 +308,26 @@ inline void Capture::Service() {
         if (!loopback_ || active_->playing(begins))
             queue_.push_back(Packet(*active_, nextFrame_));
         nextFrame_ = end;
+    }
+}
+
+inline void Capture::ServiceProgram() {
+    while (active_) {
+        const int64_t end = nextFrame_ + active_->periodFrames;
+        const int64_t tickEnds = nextTick_ + kSecond * active_->periodFrames / active_->rate;
+        if (tickEnds + active_->deliveryDelay > machine_.NowQpc100ns())
+            return;
+        const int64_t rendered = kBoot + std::llround(FrameTime(*active_, end) * kSecond);
+        if (rendered <= tickEnds + kMs) {
+            if (active_->playing(kBoot + std::llround(FrameTime(*active_, nextFrame_) * kSecond))) {
+                AudioPacket packet = Packet(*active_, nextFrame_);
+                packet.qpcPosition = packet.rawQpcPosition = static_cast<uint64_t>(nextTick_);
+                packet.timestamp = nextTick_ / kMs;
+                queue_.push_back(std::move(packet));
+            }
+            nextFrame_ = end;
+        }
+        nextTick_ = tickEnds;
     }
 }
 
@@ -314,6 +367,7 @@ struct MediaEngineAudioTestAccess {
                                bool constantFrameRate = true)
         : machine(*devices) {
         instance.audioBackend = std::move(devices);
+        instance.audioRenewal = [](const std::function<void()>& task) { task(); };
         engine = std::make_unique<MediaEngine>(instance);
         engine->qpcFreq = ce::audio_sim::kSecond;
         engine->config.audioSources = std::move(sources);
@@ -327,8 +381,7 @@ struct MediaEngineAudioTestAccess {
         engine->recording = true;
         engine->audioSyncPending = true;
         engine->AudioLoopInit(loop);
-        for (size_t index = 0; index < engine->audioSources.size(); ++index)
-            engine->StartAudioCapture(index);
+        engine->StartAudioCaptures();
     }
     ~MediaEngineAudioTestAccess() {
         engine->recording = false;

@@ -43,7 +43,7 @@ bool MediaEngine::AudioLoopPollSource(AudioLoopState& s, size_t srcIdx) {
             } else {
                 // Poll the one physical capture that owns this route group.
                 if (src.appCapture) {
-                    gotPacket = src.appCapture->GetNextPacket(packet);
+                    gotPacket = ReadCapture(srcIdx, packet);
                     if (!gotPacket && src.appCapture->HasIntegrityFailure() &&
                         !processLoopbackIntegrityFailureSignaled) {
                         processLoopbackIntegrityFailureSignaled = true;
@@ -61,8 +61,7 @@ bool MediaEngine::AudioLoopPollSource(AudioLoopState& s, size_t srcIdx) {
                         }
                     }
                 } else if (src.capture) {
-
-                    gotPacket = src.capture->GetNextPacket(packet);
+                    gotPacket = ReadCapture(srcIdx, packet);
                 }
                 packetCameFromPhysicalCapture = gotPacket;
             }
@@ -89,8 +88,7 @@ bool MediaEngine::AudioLoopPollSource(AudioLoopState& s, size_t srcIdx) {
                 ++batchedDiscards;
                 gotAnyPacket = true;
                 packet = {};
-                gotPacket = src.appCapture ? src.appCapture->GetNextPacket(packet)
-                                           : (src.capture ? src.capture->GetNextPacket(packet) : false);
+                gotPacket = ReadCapture(srcIdx, packet);
             }
             if (batchedDiscards > 0) {
                 batchedPreStartDiscardCounts[srcIdx] += batchedDiscards;

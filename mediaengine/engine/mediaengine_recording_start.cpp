@@ -98,11 +98,7 @@ bool MediaEngine::StartRecording() {
             recordingStartTime = std::chrono::steady_clock::now();
             recording = true;
 
-            int startedCount = 0;
-            for (size_t srcIdx = 0; srcIdx < audioSources.size(); ++srcIdx) {
-                if (StartAudioCapture(srcIdx))
-                    startedCount++;
-            }
+            const int startedCount = StartAudioCaptures();
             // Collect unique encoder pointers for track padding
             trackEncoders.clear();
             int encCount = 0, shmCount = 0;
@@ -289,11 +285,7 @@ bool MediaEngine::StartRecording() {
             }
 
             // Start all audio sources
-            int startedCount = 0;
-            for (size_t srcIdx = 0; srcIdx < audioSources.size(); ++srcIdx) {
-                if (StartAudioCapture(srcIdx))
-                    startedCount++;
-            }
+            const int startedCount = StartAudioCaptures();
 
             if (startedCount > 0) {
                 DLL_Log(
