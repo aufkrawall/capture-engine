@@ -261,33 +261,52 @@ double ProgramDelay::Drift() const {
     return hnsPerCell_ / HeardSignal::kCellHns;
 }
 
-ProgramDelay::Match ProgramDelay::Compare(const HeardOutputs& outputs, int64_t endCell, size_t windowCells) {
+// Every output over what it has in common with the program, [beginCell, endCell) at most: outputs deliver independently of
+// each other, and the one that plays the program may well be the one that is behind.
+ProgramDelay::Match ProgramDelay::Compare(const HeardOutputs& outputs, int64_t expected, int64_t beginCell,
+                                          int64_t endCell) {
     Match best;
-    const int64_t expected = std::llround(At(endCell) / HeardSignal::kCellHns);
     const int64_t unseen = std::max<int64_t>(0, endCell - lastMatchCell_);
     const int64_t reach = std::min<int64_t>(kReach + static_cast<int64_t>(kDriftReach * static_cast<double>(unseen)),
                                             (Correlator::kLength - kMaxWindow) / 2);
     const int64_t lowest = std::max(-reach, kEarliest - expected);
-    const int64_t firstCell = endCell - static_cast<int64_t>(windowCells);
-    if (!correlator_) {
-        correlator_ = std::make_unique<Correlator>();
-    }
-    if (!correlator_->ready ||
-        !correlator_->Load(signal_, firstCell + expected, windowCells, correlator_->program)) {
-        return best;
-    }
+    bool compared = false;
     bool heard = false;
+    int64_t loadedEnd = 0;
+    int64_t loadedWindow = 0;
+    bool loaded = false;
     for (const auto& [stream, output] : outputs.Streams()) {
-        if (output.EndCell() < endCell || output.BeginCell() > firstCell ||
-            !correlator_->Load(output, firstCell, windowCells, correlator_->output)) {
+        const int64_t end = std::min(endCell, output.EndCell());
+        const int64_t window = std::min(kMaxWindow, end - std::max(beginCell, output.BeginCell()));
+        int64_t& comparedTo = comparedTo_[stream];
+        if (window < kMinWindow || end <= comparedTo) {
+            continue;  // too short, or nothing new since the last time: it has stopped
+        }
+        if (!correlator_) {
+            correlator_ = std::make_unique<Correlator>();
+        }
+        if (!correlator_->ready) {
+            break;
+        }
+        comparedTo = end;
+        compared = true;
+        if (end != loadedEnd || window != loadedWindow) {
+            loaded = correlator_->Load(signal_, end - window + expected, static_cast<size_t>(window), correlator_->program);
+            loadedEnd = end;
+            loadedWindow = window;
+        }
+        if (!loaded || !correlator_->Load(output, end - window, static_cast<size_t>(window), correlator_->output)) {
             continue;
         }
         heard = true;
         double cells = 0.0;
         float score = 0.0f;
         if (correlator_->Delay(lowest, reach, &cells, &score) && score > best.score) {
-            best = {true, (static_cast<double>(expected) + cells) * HeardSignal::kCellHns, score, stream};
+            best = {true, (static_cast<double>(expected) + cells) * HeardSignal::kCellHns, score, stream, end, window};
         }
+    }
+    if (compared) {
+        nextCell_ = endCell + (known_ ? kIntervalKnown : kIntervalUnknown);
     }
     if (!best.valid && heard) {
         ++stats_.unmatched;
@@ -296,41 +315,27 @@ ProgramDelay::Match ProgramDelay::Compare(const HeardOutputs& outputs, int64_t e
 }
 
 bool ProgramDelay::Update(const HeardOutputs& outputs) {
-    // Both streams have to cover the window. The program's own end is taken off by the expected delay, since that
-    // much of the output's time is still to come out of it.
+    // The program's own end is taken off by the expected delay, since that much of the output's time is still to come
+    // out of it.
     const int64_t expected = std::llround(At(signal_.EndCell()) / HeardSignal::kCellHns);
-    int64_t endCell = signal_.EndCell() - std::max<int64_t>(0, expected);
-    int64_t beginCell = signal_.BeginCell() - expected;
-    int64_t outputsEnd = 0;
-    int64_t outputsBegin = endCell;
-    for (const auto& [stream, output] : outputs.Streams()) {
-        if (output.EndCell() > outputsEnd) {
-            outputsEnd = output.EndCell();
-            outputsBegin = output.BeginCell();
-        }
-    }
-    endCell = std::min(endCell, outputsEnd);
-    beginCell = std::max(beginCell, outputsBegin);
-    const int64_t window = std::min(kMaxWindow, endCell - beginCell);
-    if (window < kMinWindow || endCell < nextCell_) {
+    const int64_t endCell = signal_.EndCell() - std::max<int64_t>(0, expected);
+    if (endCell < nextCell_) {
         return false;
     }
     if (lastMatchCell_ == 0) {
         lastMatchCell_ = endCell;
     }
-    nextCell_ = endCell + (known_ ? kIntervalKnown : kIntervalUnknown);
-
-    const Match match = Compare(outputs, endCell, static_cast<size_t>(window));
+    const Match match = Compare(outputs, expected, signal_.BeginCell() - expected, endCell);
     if (!match.valid) {
         return false;
     }
     ++stats_.measured;
     stats_.score = match.score;
     stats_.stream = match.stream;
-    lastMatchCell_ = endCell;
+    lastMatchCell_ = match.endCell;
 
     // The answer is the mean of its window, so it is the delay at the middle.
-    const int64_t cell = endCell - window / 2;
+    const int64_t cell = match.endCell - match.windowCells / 2;
     const double surprise = match.hns - At(cell);
     const double follow =
         kFollowHns + kFollowDrift * static_cast<double>(std::max<int64_t>(0, cell - measuredCell_)) * HeardSignal::kCellHns;

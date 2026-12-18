@@ -119,9 +119,11 @@ private:
         double hns = 0.0;
         float score = 0.0f;
         size_t stream = 0;
+        int64_t endCell = 0;      // of the stretch that was compared
+        int64_t windowCells = 0;  // and its length
     };
 
-    Match Compare(const HeardOutputs& outputs, int64_t endCell, size_t windowCells);
+    Match Compare(const HeardOutputs& outputs, int64_t expected, int64_t beginCell, int64_t endCell);
 
     HeardSignal signal_;
     std::unique_ptr<Correlator> correlator_;
@@ -136,6 +138,7 @@ private:
     int candidateCount_ = 0;
     int64_t nextCell_ = 0;          // when the next comparison is due
     int64_t lastMatchCell_ = 0;
+    std::map<size_t, int64_t> comparedTo_;  // how far each output has been compared
     Statistics stats_;
 };
 

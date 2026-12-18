@@ -221,6 +221,44 @@ TEST(ProgramDelayTest, TheBestOfSeveralOutputsDecides) {
     EXPECT_NEAR(static_cast<double>(delay.Hns()) / kMs, 5.0, 0.05);
 }
 
+TEST(ProgramDelayTest, AnOutputThatDeliversLaterThanTheOthersIsStillCompared) {
+    // The game plays on a headset whose packets always come after those of the speakers, which play something else.
+    ProgramDelay delay;
+    HeardOutputs outputs;
+    const Sound game = Noise(4);
+    const Sound other = Noise(5);
+    for (int64_t tick = 0; tick < 1000; ++tick) {
+        const int64_t stamp = kBegin + tick * 10 * kMs;
+        const double second = static_cast<double>(tick) / 100.0;
+        outputs.Observe(0, Packet(other, stamp, second));
+        if (tick >= 5)
+            outputs.Observe(7, Packet(game, stamp - 50 * kMs, second - 0.05));
+        delay.Observe(Packet(game, stamp, second - 0.005));
+        delay.Update(outputs);
+    }
+    ASSERT_TRUE(delay.Known());
+    EXPECT_EQ(delay.Stats().stream, 7u);
+    EXPECT_NEAR(static_cast<double>(delay.Hns()) / kMs, 5.0, 0.05);
+    EXPECT_LE(delay.Stats().unmatched, 1u);
+}
+
+TEST(ProgramDelayTest, AnOutputThatHasStoppedIsNotAskedAgain) {
+    // The headset is unplugged: what it played last must not be found again and again in the same place.
+    Playback playback;
+    playback.lateMs = [](double) { return 5.0; };
+    playback.Run(10.0);
+    const uint32_t answers = playback.delay.Stats().measured;
+    ASSERT_GT(answers, 2u);
+    for (const int64_t end = playback.tick + 1000; playback.tick < end; ++playback.tick) {
+        const double second = static_cast<double>(playback.tick) / 100.0;
+        playback.delay.Observe(Packet(playback.program, kBegin + playback.tick * 10 * kMs, second - 0.005));
+        playback.delay.Update(playback.outputs);
+    }
+    EXPECT_LE(playback.delay.Stats().measured, answers + 1);
+    EXPECT_EQ(playback.delay.Stats().unmatched, 0u);
+    EXPECT_NEAR(playback.Ms(), 5.0, 0.05);
+}
+
 TEST(HeardSignalTest, KeepsTheLastSecondsAndIgnoresWhatIsNotAudio) {
     HeardSignal signal;
     const Sound one = [](double) { return 1.0f; };
