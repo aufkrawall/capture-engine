@@ -1361,6 +1361,12 @@
           "label": "Sources and tracks",
           "cards": [
             {
+              "id": "audio-levels",
+              "title": "Connected devices",
+              "source": "audio_levels",
+              "rows": []
+            },
+            {
               "id": "system-audio",
               "title": "System audio",
               "rows": [

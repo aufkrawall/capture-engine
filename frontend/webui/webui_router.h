@@ -15,6 +15,7 @@
 #include <string_view>
 
 #include "frontend/webui/webui_asset_bundle.h"
+#include "frontend/webui/webui_audio_routes.h"
 #include "frontend/webui/webui_benchmarks_routes.h"
 #include "frontend/webui/webui_diagnostics_routes.h"
 #include "frontend/webui/webui_camera_routes.h"
@@ -82,6 +83,7 @@ private:
     WebUiOverlayRoutes overlay_;
     // The /api/v1/camera/preview route (webui_camera_api.h): the frame the Face camera tab paints.
     WebUiCameraRoutes camera_;
+    WebUiAudioRoutes audio_;
     // The two /api/v1/hotkey/capture routes (webui_hotkey_api.h): the runtime's own capture behind a hotkey row.
     WebUiHotkeyRoutes hotkey_;
     // The four /api/v1/games routes (webui_games_api.h): the installed-game scan, the rescan, the folder choice and the

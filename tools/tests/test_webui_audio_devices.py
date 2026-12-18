@@ -24,7 +24,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 function load(ce, names) {
-    const sandbox = { console: console };
+    const sandbox = { console: console, setImmediate: setImmediate };
     sandbox.window = sandbox;
     sandbox.ce = ce;
     const context = vm.createContext(sandbox);
@@ -105,6 +105,70 @@ const ce = load({ api: { send: async function () { return { ok: true, data: JSON
 """
 
 
+LEVELS = r"""
+const ce = load({ cards: { register: function () {} } },
+    ['audio_devices.js', 'audio_routing_model.js', 'audio_levels.js']);
+const routing = function (device, track, extra) {
+    return ce.audioRoutingModel.build({
+        routes: [{ kind: 'system', state: 'recorded', section: 'SystemAudio', process: '', tracks: [1] },
+            { kind: 'system', state: 'recorded', section: 'SystemAudio.1', process: '', tracks: track },
+            { kind: 'microphone', state: 'disabled', section: 'Microphone', process: '', tracks: [2] }],
+        scope: 'global', profiles: [], endpoints: DESK,
+        read: function (scope, key) { return { value: key === 'SystemAudio.1.device' ? device : '', origin: 'global' }; }
+    });
+};
+const level = function (number, value, flags) {
+    return Object.assign({ id: DESK[number].id, level: value, default: false, communications: false }, flags || {});
+};
+const heard = new Map();
+const at = function (now, levels, model) {
+    return ce.audioLevels.lines(DESK, levels, model || routing('TV (HDMI)', [3, 1]), heard, now);
+};
+const playing = [level(0, 40, { default: true }), level(1, 0), level(3, 30, { communications: true }), level(4, null)];
+const quiet = playing.map(function (item) { return Object.assign({}, item, { level: item.level === null ? null : 0 }); });
+answer({
+    lines: at(1000, playing).map(function (item) {
+        return [item.name, item.output, item.roles, item.level, item.recorded, item.missed];
+    }),
+    pause: at(8000, quiet)[2].missed,
+    over: at(9001, quiet)[2].missed,
+    added: at(1000, playing, routing(DESK[3].id, [4])).map(function (item) { return [item.recorded, item.missed]; }),
+    edits: ce.audioRoutingModel.additionFor(routing('TV (HDMI)', [3]), 'SystemAudio', true, DESK[3].id),
+    taken: ce.audioRoutingModel.additionFor(routing('TV (HDMI)', [3]), 'SystemAudio', true, DESK[0].id)
+});
+"""
+
+HOTPLUG = r"""
+let reads = 0;
+let listed = DESK.slice(0, 2);
+const ce = load({ api: { send: async function () {
+    reads += 1;
+    return { ok: true, data: { monitors: [], audio: JSON.parse(JSON.stringify(listed)), cameras: [], encoders: [] } };
+} } }, ['audio_devices.js', 'devices.js']);
+const seen = function (list, def, calls) {
+    return list.map(function (item) {
+        return { id: item.id, default: item.id === DESK[def].id, communications: item.id === DESK[calls].id };
+    });
+};
+(async function () {
+    await ce.devices.load();
+    let told = 0;
+    ce.devices.onChange(function () { told += 1; });
+    ce.devices.sawAudio(seen(listed, 0, 1));
+    const roles = [reads, told, ce.audioDevices.find('communications', 'render', ce.devices.audio()).name];
+    ce.devices.sawAudio(seen(listed, 0, 1));
+    const again = told;
+    ce.devices.sawAudio(seen(listed, 1, 1));
+    const moved = [told, ce.audioDevices.find('', 'render', ce.devices.audio()).name];
+    listed = DESK;
+    ce.devices.sawAudio(seen(DESK, 1, 1));
+    ce.devices.sawAudio(seen(DESK, 1, 1));
+    await new Promise(function (done) { setImmediate(done); });
+    answer({ roles: roles, again: again, moved: moved, reads: reads, count: ce.devices.audio().length });
+}());
+"""
+
+
 def shared_cases() -> list[dict]:
     with open(CASES, encoding="utf-8") as handle:
         rows = re.findall(r'^CE_DEVICE_CASE\("([^"]*)", "([^"]*)", (-?\d+)\)$', handle.read(), re.M)
@@ -162,6 +226,30 @@ class AudioDevicesTest(unittest.TestCase):
         self.assertEqual(seen["there"], "", "the device is back")
         self.assertEqual(seen["released"], 1, "a released listener hears nothing")
         self.assertEqual(seen["unread"], [None, ""], "a list that could not be read accuses no device")
+
+    def test_every_connected_device_says_what_is_recorded_of_it(self) -> None:
+        seen = self.run_rules(LEVELS)
+        self.assertEqual(seen["lines"], [
+            ["Speakers (Card)", True, ["Default"], 40, "Track 1", False],
+            ["TV (HDMI) (1 of 2)", True, [], 0, "Tracks 1 and 3", False],
+            ["Headset (BT)", True, ["Calls"], 30, "Not recorded", True],
+            ["Microphone (2- USB Mic)", False, [], None, "Not recorded", False],
+        ], "an output that plays unheard is pointed out, a microphone nobody opened has no level")
+        self.assertTrue(seen["pause"], "a pause in the music does not take the hint away")
+        self.assertFalse(seen["over"], "an output that went quiet does")
+        self.assertEqual(seen["added"][2], ["Track 4", False])
+        self.assertEqual(seen["edits"], [
+            {"key": "SystemAudio.2.enabled", "value": "true"}, {"key": "SystemAudio.2.track", "value": "4"},
+            {"key": "SystemAudio.2.device", "value": "Headset (BT)"},
+        ], "the very device the hint was about")
+        self.assertEqual(seen["taken"], [], "a device that is recorded already is not added again")
+
+    def test_the_levels_keep_the_device_list_current(self) -> None:
+        seen = self.run_rules(HOTPLUG)
+        self.assertEqual(seen["roles"], [1, 1, "TV (HDMI)"], "which device takes the calls is known without another read")
+        self.assertEqual(seen["again"], 1, "the same answer is no news")
+        self.assertEqual(seen["moved"], [2, "TV (HDMI)"], "a new Windows default")
+        self.assertEqual((seen["reads"], seen["count"]), (2, 5), "a headset that was plugged in is read once")
 
 
 if __name__ == "__main__":

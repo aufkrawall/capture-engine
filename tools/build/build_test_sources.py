@@ -156,6 +156,8 @@ FRONTEND_TEST_SOURCES = (
     # the agent's folder listing, and one report's bytes over the handle the agent leased. Over a fake AgentLink that
     # duplicates a file the test opened itself, so no agent process and no benchmark folder is read.
     "frontend/webui/webui_benchmarks_routes.cpp",
+    "frontend/webui/webui_audio_levels.cpp",
+    "frontend/webui/webui_audio_routes.cpp",
     "frontend/webui/webui_camera_routes.cpp",
     # The page's event set (plan 5.6): the payload of each event and the plain-data translation the app's loop hands
     # over. Pure JSON and strings, so the payloads are golden-tested without a runtime or a socket.

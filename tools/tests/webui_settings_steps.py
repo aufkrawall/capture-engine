@@ -94,8 +94,8 @@ class SettingsPageSteps:
         self.page.wait_for("Boolean(document.querySelector('.audio-tracks__row'))", "the track overview")
         self.page.screenshot("8i_audio")
         self.assertEqual(texts(".settings__content .card__title")[:5] or texts(".card__title")[:5],
-                         ["System audio", "Microphone", "Application audio", "What ends up on each track",
-                          "More devices"])
+                         ["Connected devices", "System audio", "Microphone", "Application audio",
+                          "What ends up on each track"])
         # Every source offers the same tracks: the ones in use, the gaps below them, and one more.
         self.assertEqual(texts(f"{microphone} .tracks__option"), ["Track 1", "Track 2", "+ Track 3"])
         self.assertEqual(texts(f"{game} .tracks__option"), ["Track 1", "Track 2", "+ Track 3"])
@@ -175,6 +175,51 @@ class SettingsPageSteps:
         self._press("Apply changes")
         self.page.wait_for("ce.store.dirtyScopes().length === 0", "both scopes applied")
         self.assertEqual(self.send("change").split(" ", 2)[2], "Racing Game 1 audio_track=3")
+        self.assertEqual(self.page.evaluate("window.__ceErrors"), [], "no script error on the Audio page")
+
+    def test_8j_the_connected_devices_show_their_levels(self) -> None:
+        def line(number: int) -> str:
+            return f".audio-levels__row[data-device*=\"0000000{number}-\"]"
+
+        def text(number: int) -> str:
+            return self.page.evaluate(f"document.querySelector('{line(number)}')?.textContent || ''")
+
+        self.page.evaluate("location.hash = '#audio'")
+        self.page.wait_for("document.querySelectorAll('.audio-levels__row').length === 4", "one line per device")
+        self.assertIn("Speakers (Card)Default", text(1))
+        self.assertIn("Track 1", text(1))
+        self.assertEqual(self.page.evaluate(
+            f"document.querySelector('{line(1)} .meter').getAttribute('aria-valuenow')"), "40")
+        self.assertIn("Not recorded", text(3))
+        self.assertTrue(self.page.evaluate(f"document.querySelector('{line(3)} .audio-levels__warning').hidden"))
+
+        # A TV nobody records starts to play: the page says so and adds that very device.
+        self.send("audio tv on")
+        self.page.wait_for(f"!document.querySelector('{line(3)} .audio-levels__warning').hidden", "the unheard sound")
+        self.page.screenshot("8j_levels")
+        self.page.evaluate(f"document.querySelector('{line(3)} button').click()")
+        self.assertIn("00000003-", self.page.evaluate("ce.store.value('SystemAudio.1.device')"))
+        self.page.wait_for(f"document.querySelector('{line(3)} .audio-levels__warning').hidden", "it is recorded now")
+        self.page.evaluate("ce.store.resetAll()")
+
+        # The microphone has a level only while it is tested, and leaving the page closes it.
+        self.assertEqual(self.send("audio tv off"), "OK audio closed")
+        press = f"document.querySelector('{line(4)} button')"
+        self.page.evaluate(f"{press}.click()")
+        self.page.wait_for(f"{press}.textContent === 'Stop' && "
+                           f"document.querySelector('{line(4)} .meter').getAttribute('aria-valuenow') === '70'",
+                           "the microphone's level")
+
+        # A headset plugged in meanwhile is a line here and a choice in every device row, without a reload.
+        self.assertEqual(self.send("audio headset on"), "OK audio listening")
+        self.page.wait_for(f"Boolean(document.querySelector('{line(5)}'))", "the headset")
+        self.page.wait_for("[...document.querySelectorAll('[data-key=\"SystemAudio.device\"] option')]"
+                           ".some(o => o.textContent === 'Headset (BT)')", "the headset in the picker")
+        self.send("audio headset off")
+        self.page.wait_for(f"!document.querySelector('{line(5)}')", "the headset is gone again")
+        self.page.evaluate("location.hash = '#home'")
+        self.page.wait_for("Boolean(document.querySelector('.hero__title'))", "Home again")
+        wait_until(lambda: self.send("audio headset off") == "OK audio closed", STEP_TIMEOUT_S, "the closed microphone")
         self.assertEqual(self.page.evaluate("window.__ceErrors"), [], "no script error on the Audio page")
 
     def test_8k_the_backup_tab_shows_a_redacted_summary(self) -> None:

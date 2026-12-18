@@ -385,9 +385,10 @@
         return 0;
     }
 
-    // The first connected device of `family` no source records yet, or null.
-    function unrecorded(model, family) {
+    // The first connected device of `family` no source records yet - or the one with the id `wanted` - or null.
+    function unrecorded(model, family, wanted) {
         return model.endpoints.filter(function (item) {
+            if (wanted && item.id !== wanted) return false;
             return item.kind === FAMILIES[family].endpoints && !model.rows.some(function (row) {
                 return row.enabled && row.endpoint === item;
             });
@@ -406,11 +407,11 @@
     // records yet, because a second source on the default device would only record the same sound again.
     // `mainWritten` says whether the settings file holds the main output's own switch: the loader records that output
     // beside numbered ones only when it does, so the first extra output writes the state it has now instead of silently
-    // replacing it.
-    function additionFor(model, family, mainWritten) {
-        if (additionProblem(model, family) !== '') return [];
+    // replacing it. `wanted` is the id of one device to add instead of the first.
+    function additionFor(model, family, mainWritten, wanted) {
+        const device = unrecorded(model, family, wanted);
+        if (additionProblem(model, family) !== '' || (wanted && !device)) return [];
         const section = family + '.' + nextMember(model, family);
-        const device = unrecorded(model, family);
         const edits = [];
         const extra = model.rows.some(function (row) { return row.member && row.member.family === family; });
         if (family === 'SystemAudio' && !extra && !mainWritten) {

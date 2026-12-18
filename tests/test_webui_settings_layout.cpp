@@ -439,10 +439,11 @@ TEST_F(SettingsLayoutTest, TheSourcesTabGivesEverySourceItsOwnTracks) {
         }
     }
     ASSERT_NE(nullptr, sources) << "the Audio page has no Sources tab";
-    ASSERT_EQ(sources->cards.size(), 5u);
+    ASSERT_EQ(sources->cards.size(), 6u);
+    EXPECT_EQ(sources->cards[0].source, "audio_levels") << "what is connected, before what is recorded of it";
     const char* const sections[] = {"SystemAudio", "Microphone"};
     for (size_t index = 0; index < 2; ++index) {
-        const LayoutCard& card = sources->cards[index];
+        const LayoutCard& card = sources->cards[index + 1];
         ASSERT_GE(card.rows.size(), 2u) << card.id;
         EXPECT_EQ(card.rows[0].key, std::string(sections[index]) + ".enabled");
         EXPECT_EQ(card.rows[1].key, std::string(sections[index]) + ".track");
@@ -451,7 +452,7 @@ TEST_F(SettingsLayoutTest, TheSourcesTabGivesEverySourceItsOwnTracks) {
     }
     const char* const built[] = {"audio_apps", "audio_tracks", "audio_devices"};
     for (size_t index = 0; index < 3; ++index) {
-        const LayoutCard& card = sources->cards[index + 2];
+        const LayoutCard& card = sources->cards[index + 3];
         EXPECT_EQ(card.source, built[index]);
         EXPECT_TRUE(card.rows.empty()) << card.id << " names no keys";
         EXPECT_FALSE(PageSourceNamesRows(built[index]));

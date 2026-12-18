@@ -298,6 +298,17 @@ public:
     }
     std::vector<CameraEntry> EnumerateCameras() override { return detail::EnumerateCamerasCapi(); }
     DeviceInventory EnumerateDevices() override { return detail::EnumerateDevicesCapi(); }
+    AudioLevels ReadAudioLevels() override { return audio_levels_.Read(); }
+    ListenOutcome ListenToMicrophone(std::string_view id) override {
+        const ListenOutcome outcome = audio_levels_.Listen(id);
+        if (runtime_ && outcome != ListenOutcome::Stopped) {
+            ce_runtime_log(runtime_, outcome == ListenOutcome::Listening ? CE_LOG_INFO : CE_LOG_WARN,
+                           outcome == ListenOutcome::Listening ? "[WebUi] Microphone test started"
+                           : outcome == ListenOutcome::Denied  ? "[WebUi] Microphone test refused by Windows privacy settings"
+                                                               : "[WebUi] Microphone test could not open the microphone");
+        }
+        return outcome;
+    }
     PreviewImage RenderCameraPreview(std::string_view device, uint32_t width, uint32_t height) override {
         return detail::RenderCameraPreviewCapi(runtime_, device, width, height);
     }
@@ -415,6 +426,7 @@ private:
 
     ce_runtime_t* runtime_ = nullptr;
     std::wstring settings_file_;
+    AudioLevelMeter audio_levels_;
     // Who performs a launch in this process (webui_launch.h), built once because it captures this facade.
     LaunchOptions launch_;
     ce_setup_status_t setup_{};

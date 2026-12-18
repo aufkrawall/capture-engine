@@ -340,6 +340,7 @@
 
 /* The games' own audio, what each track holds, and the further devices (js/audio_cards.js). */
 .app-audio__card,
+.audio-levels__card,
 .audio-tracks__card,
 .audio-devices__card,
 .audio-devices {
@@ -348,6 +349,7 @@
 }
 
 .app-audio,
+.audio-levels,
 .audio-tracks {
     margin: 0;
     padding: 0;
@@ -381,6 +383,66 @@
     border-bottom: 1px solid var(--border);
 }
 
+.audio-levels__row {
+    display: grid;
+    grid-template-columns: 18px minmax(0, 2fr) minmax(80px, 1fr) 110px 88px;
+    align-items: center;
+    gap: var(--space-2) var(--space-4);
+    min-height: var(--control-height);
+    padding: var(--space-2) 0;
+    border-bottom: 1px solid var(--border);
+}
+
+.audio-levels__row:last-child {
+    border-bottom: 0;
+}
+
+.audio-levels__row > svg {
+    width: 18px;
+    height: 18px;
+    color: var(--text-muted);
+}
+
+.audio-levels__words {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 var(--space-2);
+}
+
+.audio-levels__name {
+    overflow-wrap: anywhere;
+}
+
+.audio-levels__roles,
+.audio-levels__recorded {
+    color: var(--text-muted);
+    font-size: var(--text-meta);
+}
+
+.audio-levels__meter .meter__fill {
+    background: var(--status-green);
+    transition-duration: 200ms;
+}
+
+.audio-levels__meter--off {
+    opacity: 0.5;
+}
+
+@media (max-width: 760px) {
+    .audio-levels__row {
+        grid-template-columns: 18px minmax(0, 1fr) auto;
+    }
+
+    .audio-levels__meter {
+        grid-column: 2 / -1;
+    }
+
+    .audio-levels__recorded {
+        grid-column: 2;
+    }
+}
+
 .audio-tracks__name {
     font-weight: var(--weight-medium);
     font-variant-numeric: tabular-nums;
@@ -408,6 +470,7 @@
     color: var(--text-muted);
 }
 
+.audio-levels__warning,
 .audio-tracks__warning {
     display: flex;
     grid-column: 1 / -1;
@@ -419,6 +482,7 @@
     font-size: var(--text-meta);
 }
 
+.audio-levels__warning svg,
 .audio-tracks__warning svg {
     flex: none;
     width: 16px;

@@ -15,6 +15,7 @@
 #include <string_view>
 #include <vector>
 
+#include "frontend/webui/webui_audio_levels.h"
 #include "frontend/webui/webui_events.h"
 
 namespace ce::frontend::agent {
@@ -339,6 +340,11 @@ public:
     virtual std::vector<CameraEntry> EnumerateCameras() = 0;
     // Enumerates monitors, audio endpoints, cameras, and video encoders for settings device pickers.
     virtual DeviceInventory EnumerateDevices() { return {}; }
+
+    // How loud every connected sound device is right now, and the microphone test that lets one be heard
+    // (frontend/webui/webui_audio_levels.h).
+    virtual AudioLevels ReadAudioLevels() { return {}; }
+    virtual ListenOutcome ListenToMicrophone(std::string_view) { return ListenOutcome::Failed; }
 
     // One frame from a capture device (ce_camera_preview_frame, the Recording page's Face camera tab). `device` is the
     // id from ce_enumerate_cameras the route resolved the row's text to: "" is the camera the settings name, which is

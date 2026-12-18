@@ -50,6 +50,8 @@ and `src` here is relative.
   audio, what ends up on each track, and further devices. `js/track_picker.js` is the control all of them use.
 - `js/audio_devices.js` - which connected device a setting means and what a device picker offers, by the recorder's own
   rules (no DOM). `js/devices.js` holds the list of devices and tells the rows when it changed. `ce.audioDevices`.
+- `js/audio_levels.js` - the Audio page's connected devices with live levels, what is recorded of each, and the microphone
+  test. `ce.audioLevels.lines` is the rule behind every line (no DOM).
 - `js/value_formats.js` - how a stored text reads in a field, what may be typed there and the sentence for what the
   runtime would not understand (no DOM). `ce.valueFormats`.
 - `js/rows.js` - the thirteen row widgets (segmented, toggle, select, number with a unit, slider, choice - words with a

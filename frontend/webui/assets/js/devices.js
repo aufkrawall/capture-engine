@@ -17,6 +17,10 @@
         return Array.isArray(list) ? list : [];
     }
 
+    function announce() {
+        listeners.slice().forEach(function (listener) { listener(); });
+    }
+
     function load() {
         if (!ce.api || typeof ce.api.send !== 'function') return Promise.resolve(false);
         return ce.api.send('GET', 'api/v1/devices').then(function (result) {
@@ -29,15 +33,36 @@
                     encoders: safeArray(result.data.encoders)
                 };
                 loaded = true;
-                if (JSON.stringify(inventory) !== before) {
-                    listeners.slice().forEach(function (listener) { listener(); });
-                }
+                if (JSON.stringify(inventory) !== before) announce();
                 return true;
             }
             return false;
         }, function () {
             return false;
         });
+    }
+
+    // What the Audio page's levels say about the connected devices: an unknown or a missing one means the list is old, and
+    // the two Windows defaults are taken over at once.
+    let reading = false;
+    function sawAudio(endpoints) {
+        const known = new Map();
+        inventory.audio.forEach(function (item) { known.set(item.id, item); });
+        if (endpoints.length !== known.size || endpoints.some(function (item) { return !known.has(item.id); })) {
+            if (reading) return;
+            reading = true;
+            load().then(function () { reading = false; });
+            return;
+        }
+        let changed = false;
+        endpoints.forEach(function (item) {
+            const entry = known.get(item.id);
+            if (entry.isDefault === item.default && entry.isCommunications === item.communications) return;
+            entry.isDefault = item.default;
+            entry.isCommunications = item.communications;
+            changed = true;
+        });
+        if (changed) announce();
     }
 
     // Extra select options appended to static select rows (Capture.monitor).
@@ -102,6 +127,7 @@
         audio: function () {
             return inventory.audio;
         },
+        sawAudio: sawAudio,
         // Calls `listener` after every read that brought other devices; the answer releases it.
         onChange: function (listener) {
             listeners.push(listener);

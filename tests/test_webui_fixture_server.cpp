@@ -20,11 +20,10 @@
 //                                              session a closed page has, which the page can only report as a failed load
 //   opens                                      "OK opens <n>": how often the page asked to open the settings file
 //   preview                                    "OK preview <renders> <sample> <entries> <draft>": what the Overlay
-//                                              page's preview pane asked the route for, the draft as "key=text" pairs
-//                                              joined by ',' (or "-" for a request that carried none)
-//   camera                                     "OK camera <renders> <width> <height> <device>": what the Recording
-//                                              page's Face camera tab asked the camera route for, so a test can count
-//                                              the requests a settled pane makes and read what it named
+//                                              page's preview pane asked for, the draft as "key=text,..." or "-"
+//   camera                                     "OK camera <renders> <width> <height> <device>": what the Face camera tab
+//                                              asked the camera route for, to count and to read
+//   audio headset|tv on|off                    plugs a headset in, lets a TV play (tests/webui_audio_fixture.h)
 //   change                                     "OK change <profile> <count> <key>=<value>;...": the change set the last
 //                                              apply carried, which is how a step pins what Add game wrote; an
 //                                              apply of several (Add selected) joins them with " | "
@@ -156,7 +155,10 @@ public:
         last_launch_.assign(command);
         return CommandResult{CommandOutcome::Accepted, ++request_, "", 0, ""};
     }
-    ce::frontend::webui::DeviceInventory EnumerateDevices() override { return ce::test_webui_audio::Devices(); }
+    ce::frontend::webui::DeviceInventory EnumerateDevices() override { return audio.Devices(); }
+    ce::frontend::webui::AudioLevels ReadAudioLevels() override { return audio.Levels(); }
+    ce::frontend::webui::ListenOutcome ListenToMicrophone(std::string_view id) override { return audio.Listen(id); }
+    ce::test_webui_audio::Machine audio;
     // The launch route records the command; the Games routes read the agent itself below.
     void SetAgentLink(ce::frontend::agent::AgentLink*) override {}
     // The one desktop-user agent the fixture runs: a FakeAgent with the two discovery ops and the folder picker scripted, so
@@ -699,6 +701,9 @@ int ServeWebUiFixture() {
             // The runtime's event, not a ready-made document: the server drains it on its loop thread and publishes
             // the `screenshot` event, which is the path the browser test pins.
             runtime.TakeScreenshotEvent(first.empty() ? std::string("shot-01.png") : first);
+        } else if (command == "audio") {
+            Say("OK audio " + runtime.audio.Script(first, second));
+            continue;
         } else if (command == "opens") {
             Say("OK opens " + std::to_string(runtime.settings_file_opens()));
             continue;

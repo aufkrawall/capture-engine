@@ -263,6 +263,11 @@ public:
         ++device_enumerations;
         return devices;
     }
+    AudioLevels ReadAudioLevels() override { return audio_levels; }
+    ListenOutcome ListenToMicrophone(std::string_view id) override {
+        listened_to.emplace_back(id);
+        return listen_outcome;
+    }
 
     // The camera frame the route asks for: a test sets the image (or the refusal) it wants answered, and the device and
     // the two requested edges the route forwarded are kept, so a test can check the parse rather than the pixels.
@@ -297,6 +302,9 @@ public:
         return result;
     }
 
+    AudioLevels audio_levels;
+    ListenOutcome listen_outcome = ListenOutcome::Listening;
+    std::vector<std::string> listened_to;
     StatusSnapshot status;
     TargetSnapshot target;
     std::vector<TargetSnapshot> recent_targets;  // newest first, what "Recently detected" lists
