@@ -20,8 +20,9 @@
     const model = ce.audioRoutingModel;
     const GLOBAL_SCOPE = 'global';
 
-    // One store subscription per card, released with it.
+    // One store subscription per card, released with it, and one for the connected devices.
     function live(node, paint, release) {
+        const offDevices = ce.devices.onChange(paint);
         const off = ce.store.subscribe(function (kind) {
             if (kind === 'edit' || kind === 'scope' || kind === 'reload' || kind === 'apply' || kind === 'import' ||
                 kind === 'load') {
@@ -33,6 +34,7 @@
             node: node,
             destroy: function () {
                 off();
+                offDevices();
                 if (release) release();
             }
         };
@@ -169,7 +171,8 @@
                     dom.el('div', { class: 'audio-tracks__sources' }, sources),
                     track.warning === '' ? null : dom.el('p', { class: 'audio-tracks__warning', attrs: { role: 'status' } }, [
                         ce.icons.create('alert'), dom.el('span', { text: track.warning })
-                    ])
+                    ]),
+                    track.note === '' ? null : dom.el('p', { class: 'audio-tracks__note', text: track.note })
                 ]));
             });
             list.hidden = tracks.length === 0;
@@ -189,26 +192,18 @@
         const addOutput = button('Add output device', function () { addMember('SystemAudio'); });
         const addMicrophone = button('Add microphone', function () { addMember('Microphone'); });
         const actions = dom.el('div', { class: 'card__actions' }, [addOutput, addMicrophone]);
+        const full = dom.el('p', { class: 'card__hint', attrs: { role: 'status' } });
         // Every device is the same for all games unless a game's profile says otherwise, so a profile edits the ones there
         // are and the global settings own which there are.
-        const node = dom.el('div', { class: 'audio-devices__card' }, [hint, superseded, members, actions]);
+        const node = dom.el('div', { class: 'audio-devices__card' }, [hint, superseded, members, actions, full]);
         let signature = null;
         let binding = null;
 
         function addMember(family) {
-            const routing = ce.trackPicker.routing();
-            const member = model.nextMember(routing, family);
-            if (member === 0) return;
-            const hasOutputMember = routing.rows.some(function (row) {
-                return row.member && row.member.family === 'SystemAudio';
+            const mainWritten = ce.store.globalStored('SystemAudio.enabled') !== null;
+            model.additionFor(ce.trackPicker.routing(), family, mainWritten).forEach(function (item) {
+                settings.set(item.key, item.value);
             });
-            // The loader records the main output beside numbered ones only when its switch is written down, so the first
-            // extra output writes the switch the main source has now instead of silently replacing it.
-            if (family === 'SystemAudio' && !hasOutputMember && ce.store.globalStored('SystemAudio.enabled') === null) {
-                const main = routing.rows.filter(function (row) { return row.section === 'SystemAudio'; })[0];
-                settings.set('SystemAudio.enabled', main && main.enabled ? 'true' : 'false');
-            }
-            model.additionFor(family, member).forEach(function (item) { settings.set(item.key, item.value); });
         }
 
         function removeMember(row) {
@@ -236,7 +231,7 @@
                 add('enabled', 'toggle', 'Record ' + row.label.toLowerCase(), '');
                 add('track', 'tracks', 'Tracks', '');
                 add('device', 'text', isMicrophone ? 'Input device' : 'Output device',
-                    'A device name as Windows lists it. Empty records the default device.');
+                    'A default device follows Windows when you change it there. A device you pick is always recorded.');
             });
             binding = ce.rowBinding.mount(definitions);
             rows.forEach(function (row, index) {
@@ -263,8 +258,13 @@
                 : (extra.length === 0 ? 'There are no further devices.' : 'A change here applies to this game only.') +
                     ' Choose the global settings above to add or remove one.';
             actions.hidden = !global;
-            addOutput.disabled = model.nextMember(routing, 'SystemAudio') === 0;
-            addMicrophone.disabled = model.nextMember(routing, 'Microphone') === 0;
+            const problems = ['SystemAudio', 'Microphone'].map(function (family) {
+                return model.additionProblem(routing, family);
+            });
+            addOutput.disabled = problems[0] !== '';
+            addMicrophone.disabled = problems[1] !== '';
+            full.textContent = problems.filter(function (text) { return text !== ''; }).join(' ');
+            full.hidden = !global || full.textContent === '';
         }, function () {
             if (binding) binding.destroy();
         });

@@ -52,6 +52,13 @@
         return waitsFor(key) === '';
     }
 
+    // A source records from a device that may not be there. One that is switched off records nothing either way.
+    function deviceProblem(key, value) {
+        if (!ce.devices || typeof ce.devices.problem !== 'function' || !/\.device$/i.test(key)) return '';
+        const enabled = fold(String(ce.store.value(key.replace(/device$/i, 'enabled')) || '').trim());
+        return enabled !== '' && !isTrue(enabled) ? '' : ce.devices.problem(key, value);
+    }
+
     // What one row shows: the value, where it comes from, whether it is unsaved, and every sentence about it. The
     // row's own check runs first, because a value the control can see is wrong is reported before the runtime's.
     function stateOf(row) {
@@ -71,6 +78,8 @@
         const omit = ce.valueFormats.omittedWords(placed, gateValue);
         const note = omit.length === 0 ? '' : ce.valueFormats.omitNote(placed, value, gateValue);
         if (note !== '') messages.push(note);
+        const absent = deviceProblem(row.key, value);
+        if (absent !== '') messages.push(absent);
         return {
             value: value,
             inherited: ce.store.inherited(row.key),
@@ -153,6 +162,8 @@
             }
         });
 
+        const releaseDevices = ce.devices && typeof ce.devices.onChange === 'function' ? ce.devices.onChange(update) : null;
+
         update();
 
         return {
@@ -173,6 +184,7 @@
             update: update,
             destroy: function () {
                 release();
+                if (releaseDevices) releaseDevices();
                 controls.forEach(function (control) {
                     control.destroy();
                 });

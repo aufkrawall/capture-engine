@@ -40,6 +40,7 @@
 #include "frontend/agent/agent_link.h"
 #include "frontend/webui/webui_json.h"
 #include "include/cengine/cengine.h"
+#include "tests/webui_audio_fixture.h"
 #include "tests/webui_benchmarks_fixture.h"
 #include "tests/webui_games_browser_fixture.h"
 #include "tests/webui_library_browser_fixture.h"
@@ -155,6 +156,7 @@ public:
         last_launch_.assign(command);
         return CommandResult{CommandOutcome::Accepted, ++request_, "", 0, ""};
     }
+    ce::frontend::webui::DeviceInventory EnumerateDevices() override { return ce::test_webui_audio::Devices(); }
     // The launch route records the command; the Games routes read the agent itself below.
     void SetAgentLink(ce::frontend::agent::AgentLink*) override {}
     // The one desktop-user agent the fixture runs: a FakeAgent with the two discovery ops and the folder picker scripted, so

@@ -4,8 +4,14 @@
 
 Changes since [v0.1.7168](https://github.com/aufkrawall/capture-engine/releases/tag/v0.1.7168).
 
+### New
+
+- **Record the device Windows uses for calls:** the Web UI's device lists offer "Default communications device" for outputs and microphones, so voice chat on a headset can be recorded without naming the headset.
+
 ### Improved
 
+- **Choosing audio devices in the Web UI is unambiguous:** two devices with the same name, such as two TVs, can be told apart, and a device that is not connected is marked as such instead of looking fine. "Add output device" and "Add microphone" start with a connected device that is not recorded yet, on the next free track, where they used to record the default device a second time on track 11 or 21.
+- **Home names every sound source of a recording:** further outputs, microphones and the games' own audio were missing in its audio line, and a main output that is not recorded was listed.
 - **Web UI settings no longer leave open what to type:** the video bitrate is a number with "Mbps" beside it, and typing `125`, `125Mbps` or `125000 kbps` means the same. Audio bit depth, sample rate and the DLSS presets are lists. Settings that take a word or a value of your own (such as lookahead, replay limits, HDR brightness, overlay colors and sensors) are a list with "Custom", which opens the field. `config.ini` keeps its format.
 - **Web UI explains a wrong value instead of saving it:** the setting and the bar at the bottom say what is expected, and "Apply changes" waits for the correction. Before, values such as a bit depth of `16-bit` were silently ignored, and a bitrate of `125` meant 125 bits per second. A `config.ini` that already contains such a value is pointed out as well.
 - **Crash reports from games say more about the cause:** the log now contains when the fault really happened and which modules led to it. Before, this information was often lost because the game only closed seconds later. For games with DLSS frame generation, the crash trace also lists which image buffers were last handed to Streamline.

@@ -101,6 +101,19 @@ class SettingsPageSteps:
         self.assertEqual(texts(f"{game} .tracks__option"), ["Track 1", "Track 2", "+ Track 3"])
         self.assertEqual(texts(".audio-tracks__row .audio-tracks__source"), ["System audio", "Racing Game"])
         self.assertIn("Racing Game would be heard twice", "".join(texts(".audio-tracks__warning")))
+        # A device is picked by its name, two of one name by their ids, and one that is gone is called that.
+        output = "[data-key=\"SystemAudio.device\"]"
+        self.assertEqual(texts(f"{output} option"), [
+            "Default output device", "Default communications device", "Speakers (Card) (Default)",
+            "TV (HDMI) (1 of 2)", "TV (HDMI) (2 of 2)"])
+        self._choose(output, "{0.0.0.00000000}.{00000003-aaaa-bbbb-cccc-000000000000}")
+        self.assertEqual(self.page.evaluate("ce.store.value('SystemAudio.device')"),
+                         "{0.0.0.00000000}.{00000003-aaaa-bbbb-cccc-000000000000}")
+        self.assertTrue(self.page.evaluate(f"document.querySelector('{output} .setting__note').hidden"))
+        self.page.evaluate("ce.store.set('SystemAudio.device', 'Old Headset')")
+        self.assertEqual(texts(f"{output} option:checked"), ["Old Headset (not connected)"])
+        self.assertIn("not connected", "".join(texts(f"{output} .setting__note")))
+        self.page.evaluate("ce.store.reset('SystemAudio.device')")
         # The last track of a source does not let go.
         self.page.evaluate(track(game, 1) + ".click()")
         self.assertEqual(self.page.evaluate("ce.store.dirtyScopes()"), [])
@@ -138,7 +151,10 @@ class SettingsPageSteps:
         self._press("Add output device")
         self.page.wait_for("document.querySelector('.audio-devices__title')?.textContent === 'Output device 1'",
                            "the added device and its own rows")
-        self.assertEqual(self.page.evaluate("ce.store.value('SystemAudio.1.track')"), "11")
+        self.assertEqual(self.page.evaluate("ce.store.value('SystemAudio.1.track')"), "4", "a track of its own")
+        self.assertEqual(texts("[data-key=\"SystemAudio.1.device\"] option:checked"), ["TV (HDMI) (1 of 2)"],
+                         "the first output nobody records yet")
+        self.assertIn("TV (HDMI) (1 of 2)", texts(".audio-tracks__row .audio-tracks__source"))
         self.assertEqual(self.page.evaluate("ce.store.value('SystemAudio.enabled')"), "true",
                          "the first extra output writes the main output's switch so it keeps recording")
         self.page.screenshot("8i_audio_edited")

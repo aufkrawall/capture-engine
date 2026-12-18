@@ -500,18 +500,14 @@
 
     function buildText(row, options) {
         const id = uniqueId('setting');
-        const picker = ce.devices && typeof ce.devices.pickerOptions === 'function'
-            ? ce.devices.pickerOptions(row.key)
-            : null;
+        const offered = function (text) {
+            return ce.devices && typeof ce.devices.pickerOptions === 'function'
+                ? ce.devices.pickerOptions(row.key, text) : null;
+        };
+        const picker = offered('');
         if (picker && picker.length > 0) {
             const select = dom.el('select', { class: 'select', attrs: { id: id } });
-            const known = [];
-            picker.forEach(function (item) {
-                if (known.indexOf(item.value) < 0) {
-                    known.push(item.value);
-                    select.appendChild(dom.el('option', { attrs: { value: item.value }, text: item.label }));
-                }
-            });
+            let shown = '';
             select.addEventListener('change', function () {
                 options.onChange(select.value);
             });
@@ -520,9 +516,21 @@
                 id: id,
                 set: function (text, state) {
                     const value = String(text);
-                    if (known.indexOf(value) < 0) {
-                        known.push(value);
-                        select.appendChild(dom.el('option', { attrs: { value: value }, text: value }));
+                    const list = (offered(value) || []).filter(function (item, at, all) {
+                        return all.findIndex(function (other) { return other.value === item.value; }) === at;
+                    });
+                    if (!list.some(function (item) { return item.value === value; })) {
+                        list.push({ value: value, label: value });
+                    }
+                    // The entries follow the devices that are connected; a list that is the same stays, so an open one
+                    // is not closed under the pointer.
+                    const next = JSON.stringify(list);
+                    if (next !== shown) {
+                        shown = next;
+                        dom.clear(select);
+                        list.forEach(function (item) {
+                            select.appendChild(dom.el('option', { attrs: { value: item.value }, text: item.label }));
+                        });
                     }
                     select.value = value;
                     select.disabled = state.disabled === true;

@@ -28,6 +28,7 @@
                 const settings = store.at(scope);
                 return { value: settings.value(key), origin: settings.origin(key) };
             },
+            endpoints: ce.devices.audio(),
             drafted: store.at('global').diff().filter(function (line) { return line.kind === 'set'; })
                 .map(function (line) { return line.key; })
         });

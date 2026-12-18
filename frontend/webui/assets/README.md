@@ -48,6 +48,8 @@ and `src` here is relative.
 - `js/pending_changes.js` - the unsaved edits of every scope as the one thing the apply bar shows, saves and discards.
 - `js/audio_routing_model.js`, `js/audio_cards.js` - the Audio page's rules (no DOM) and its cards: each game's own
   audio, what ends up on each track, and further devices. `js/track_picker.js` is the control all of them use.
+- `js/audio_devices.js` - which connected device a setting means and what a device picker offers, by the recorder's own
+  rules (no DOM). `js/devices.js` holds the list of devices and tells the rows when it changed. `ce.audioDevices`.
 - `js/value_formats.js` - how a stored text reads in a field, what may be typed there and the sentence for what the
   runtime would not understand (no DOM). `ce.valueFormats`.
 - `js/rows.js` - the thirteen row widgets (segmented, toggle, select, number with a unit, slider, choice - words with a

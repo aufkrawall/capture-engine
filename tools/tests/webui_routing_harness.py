@@ -11,7 +11,7 @@ from __future__ import annotations
 # the rules a person relies on: the draft's tracks and switches over the runtime's answer, a superseded main output that
 # an explicit switch brings back, every game as a line of its own whose edits go to its profile, the track a game gets
 # when it is switched on, the heard-twice warning the settings template documents (judged by the game's own routing),
-# the tracks a new device writes, the refusal to leave a source on no track, and which keys a removed device takes with
+# the track and the device a new source writes, the words Home has for all of it, the refusal to leave a source on no track, and which keys a removed device takes with
 # it - its legacy [Audio.N] spelling included, and never a device whose number merely starts the same way.
 ROUTING_HARNESS = r"""
 const fs = require('node:fs');
@@ -34,10 +34,16 @@ function load() {
     const sandbox = { console: console, window: null };
     sandbox.window = sandbox;
     const context = vm.createContext(sandbox);
-    vm.runInContext(fs.readFileSync(path.join(ASSETS, 'js', 'audio_routing_model.js'), 'utf8'), context,
-                    { filename: 'audio_routing_model.js' });
+    ['audio_devices.js', 'audio_routing_model.js'].forEach(function (name) {
+        vm.runInContext(fs.readFileSync(path.join(ASSETS, 'js', name), 'utf8'), context, { filename: name });
+    });
     return context.ce.audioRoutingModel;
 }
+
+const SPEAKERS = { id: 'a', name: 'Speakers', kind: 'render', isDefault: true };
+const TELEVISION = { id: 'b', name: 'TV', kind: 'render', isDefault: false };
+const HEADSET = { id: 'c', name: 'Headset', kind: 'render', isDefault: false };
+const MICROPHONE = { id: 'd', name: 'USB Mic', kind: 'capture', isDefault: true };
 
 // `values` holds one map per scope; a key a scope does not hold is the default.
 function reader(values) {
@@ -63,9 +69,21 @@ const ROUTES = [
 ];
 const PROFILES = [{ name: 'Game', process: 'Game.exe' }, { name: 'Other', process: 'Other.exe' }];
 
-function build(scope, values, drafted) {
+function build(scope, values, drafted, endpoints) {
     return load.model.build({
-        routes: ROUTES, scope: scope, profiles: PROFILES, read: reader(values || {}), drafted: drafted || []
+        routes: ROUTES, scope: scope, profiles: PROFILES, read: reader(values || {}), drafted: drafted || [],
+        endpoints: endpoints || []
+    });
+}
+
+// What a new install resolves to: system audio on track 1, the microphone switched off.
+function fresh(values, endpoints, drafted) {
+    return load.model.build({
+        routes: [
+            { kind: 'system', state: 'recorded', section: 'SystemAudio', process: '', tracks: [1] },
+            { kind: 'microphone', state: 'disabled', section: 'Microphone', process: '', tracks: [2] }
+        ],
+        scope: 'global', profiles: [], read: reader({ global: values }), drafted: drafted || [], endpoints: endpoints
     });
 }
 
@@ -175,13 +193,53 @@ function main() {
     equal(scoped.tracks.map(function (item) { return [item.track, item.warning !== '']; }), [[2, false], [3, true]],
           'and the overview is that game\'s recording');
 
-    equal(model.nextMember(plain, 'SystemAudio'), 1, 'the lowest free output number');
-    equal(model.nextMember(plain, 'Microphone'), 1, 'and microphone number');
-    equal(model.additionFor('SystemAudio', 3),
-          [{ key: 'SystemAudio.3.enabled', value: 'true' }, { key: 'SystemAudio.3.track', value: '13' }],
-          'a new output writes the loader\'s default track for it');
-    equal(model.additionFor('Microphone', 2)[1].value, '22', 'and a microphone its own');
-    equal(model.additionFor('SystemAudio', 9), [], 'nine devices is past the loader\'s eight');
+    equal(model.additionFor(plain, 'SystemAudio', false),
+          [{ key: 'SystemAudio.1.enabled', value: 'true' }, { key: 'SystemAudio.1.track', value: '13' }],
+          'a new output gets a track of its own, and no device while none is known');
+
+    // A new source starts on a device nobody records yet, and the first extra output keeps the main one recorded.
+    const desk = [SPEAKERS, TELEVISION, HEADSET, MICROPHONE];
+    const start = fresh({}, desk);
+    equal(model.additionFor(start, 'SystemAudio', false), [
+        { key: 'SystemAudio.enabled', value: 'true' }, { key: 'SystemAudio.1.enabled', value: 'true' },
+        { key: 'SystemAudio.1.track', value: '3' }, { key: 'SystemAudio.1.device', value: 'TV' }
+    ], 'the first output beside the default one');
+    equal(model.additionFor(start, 'SystemAudio', true)[0].key, 'SystemAudio.1.enabled', 'a written switch is kept');
+    equal(model.additionFor(start, 'Microphone', false).map(function (edit) { return edit.value; }),
+          ['true', '3', 'USB Mic'], 'a microphone that is switched off leaves its device to a new source');
+    const second = fresh({
+        'SystemAudio.1.enabled': draft('true'), 'SystemAudio.1.track': draft('3'), 'SystemAudio.1.device': draft('TV')
+    }, desk, ['SystemAudio.1.enabled']);
+    equal(model.additionFor(second, 'SystemAudio', false), [
+        { key: 'SystemAudio.2.enabled', value: 'true' }, { key: 'SystemAudio.2.track', value: '4' },
+        { key: 'SystemAudio.2.device', value: 'Headset' }
+    ], 'the next one is the next device');
+    equal(labels(second.tracks[1].sources), ['TV'], 'a further device is called by its name');
+    const all = fresh({
+        'SystemAudio.1.enabled': draft('true'), 'SystemAudio.1.track': draft('1'), 'SystemAudio.1.device': draft('speakers')
+    }, [SPEAKERS, MICROPHONE], ['SystemAudio.1.enabled']);
+    equal(model.additionProblem(all, 'SystemAudio'), 'Every connected output device is recorded already.', 'no device left');
+    equal(model.additionFor(all, 'SystemAudio', false), [], 'and nothing is written');
+    equal(model.additionProblem(all, 'Microphone'), '', 'a microphone is left');
+    equal([all.tracks[0].warning, all.tracks[0].note],
+          ['', 'System audio and Speakers are the same device right now. This track records it once.'],
+          'one device twice on a track is only said');
+    equal(second.tracks[0].note, '', 'and nothing is said about different ones');
+    equal(fresh({}, desk).tracks[0].note, '', 'nor about one source');
+    const full = model.build({
+        routes: [1, 2, 3, 4, 5, 6, 7, 8].map(function (number) {
+            return { kind: 'system', state: 'recorded', section: 'SystemAudio.' + number, process: '', tracks: [number] };
+        }),
+        scope: 'global', profiles: [], read: reader({}), drafted: []
+    });
+    equal(model.additionFor(full, 'SystemAudio', true), [], 'nine devices is past the loader\'s eight');
+
+    // Home's one line: what is recorded, not which switches two of the sources have.
+    equal(model.summary(plain), ['microphone', 'output device 2', 'game audio'], 'a replaced main output is not recorded');
+    equal(model.summary(second), ['system audio', 'TV'], 'one further device by its name');
+    equal(model.summary(drafted), ['system audio', 'microphone', '2 more devices', 'game audio'], 'several by their number');
+    equal(model.summary(fresh({ 'SystemAudio.enabled': draft('false') }, desk)), ['no sound'], 'nothing switched on');
+    equal(model.summary(model.build({})), [], 'settings that could not be read say nothing');
 
     equal(model.toggledTracks([12], 1), '1,12', 'a press adds a track');
     equal(model.toggledTracks([12], 12), null, 'the last track is never taken away');

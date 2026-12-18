@@ -1383,7 +1383,7 @@
                   "tier": "basic",
                   "widget": "text",
                   "label": "Output device",
-                  "help": "Leave blank (or pick Default output device) to record Windows' default output. Otherwise pick or enter a device name."
+                  "help": "Default output device follows Windows when you change the output there. A device you pick here is always recorded."
                 },
                 {
                   "key": "SystemAudio.capture_latency_ms",
@@ -1418,7 +1418,7 @@
                   "tier": "basic",
                   "widget": "text",
                   "label": "Input device",
-                  "help": "Leave blank (or pick Default input device) to record Windows' default microphone. Otherwise pick or enter a device name."
+                  "help": "Default input device follows Windows when you change the input there. A device you pick here is always recorded."
                 },
                 {
                   "key": "Microphone.capture_latency_ms",

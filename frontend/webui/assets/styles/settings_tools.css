@@ -426,6 +426,13 @@
     color: var(--status-amber);
 }
 
+.audio-tracks__note {
+    grid-column: 1 / -1;
+    margin: 0;
+    color: var(--text-muted);
+    font-size: var(--text-meta);
+}
+
 .audio-devices__superseded {
     display: flex;
     flex-wrap: wrap;

@@ -15,7 +15,8 @@
 // profile. A row names the scope its keys belong to. The compatibility [AppAudio.N] sources are Global's alone.
 //
 // The warning is the settings template's own: a game recorded on a track through its own audio and through system audio
-// is heard twice and can sound hollow (captureengine/config.ini.template, profile section).
+// is heard twice and can sound hollow (captureengine/config.ini.template, profile section). Two sources of one device on
+// one track are no such case - the recorder puts a device on a track once - so those only get a note.
 
 (function (ce) {
     'use strict';
@@ -26,11 +27,10 @@
     const MAX_MEMBERS = 8;
     const TRUE_WORDS = ['true', '1', 'yes', 'on'];
     const PROFILE_PREFIX = 'profile.';
-    // The device families a page can add a member to, with the track the loader gives member N by default (N+10 for an
-    // output, N+20 for a microphone): a member the page adds writes that track, so the file says what it records.
+    // The device families a page can add a member to, with the kind of Windows device each records (js/audio_devices.js).
     const FAMILIES = {
-        SystemAudio: { kind: 'system', trackBase: 10 },
-        Microphone: { kind: 'microphone', trackBase: 20 }
+        SystemAudio: { kind: 'system', endpoints: 'render', word: 'output device' },
+        Microphone: { kind: 'microphone', endpoints: 'capture', word: 'microphone' }
     };
 
     function folded(text) {
@@ -208,7 +208,8 @@
     }
 
     // The whole routing. `input`: routes (the snapshot's `audio`), scope, profiles ([{ name, process }], the games the
-    // settings hold), read(scope, key), drafted (the global scope's drafted keys). Answers the rows, the game rows alone
+    // settings hold), read(scope, key), drafted (the global scope's drafted keys), endpoints (the connected devices, empty
+    // while they are unknown). Answers the rows - each with the connected device it records - the game rows alone
     // (one per profile, whether or not it records anything yet), the tracks in use, the next free one, every unused one a
     // source can be put on, and what ends up on each track with its warning.
     function build(input) {
@@ -240,6 +241,12 @@
             if (!row) return;
             if (row.process === '') row.process = profile.process || '';
             if (!known) rows.push(row);
+        });
+        const endpoints = input && Array.isArray(input.endpoints) ? input.endpoints : [];
+        rows.forEach(function (row) {
+            const kind = endpointKindOf(row);
+            row.endpoint = kind === '' ? null : ce.audioDevices.find(row.device, kind, endpoints);
+            row.deviceName = row.endpoint ? ce.audioDevices.labelOf(row.endpoint, endpoints) : '';
         });
 
         const columns = [];
@@ -290,9 +297,14 @@
                     return heardOn(source, row, track);
                 });
             });
+            const same = on.filter(function (row) {
+                return row.endpoint && on.some(function (other) { return other !== row && other.endpoint === row.endpoint; });
+            });
             tracks.push({
                 track: track,
-                sources: on.map(function (row) { return { label: row.label, kind: row.kind }; }),
+                sources: on.map(function (row) { return { label: nameOf(row), kind: row.kind }; }),
+                note: same.length === 0 ? ''
+                    : listOf(same) + ' are the same device right now. This track records it once.',
                 warning: twice.length === 0 ? ''
                     : listOf(twice) + ' would be heard twice here: the output device on this track already contains ' +
                         (twice.length === 1 ? 'it' : 'them') + ', and the two can sound hollow together. Use different ' +
@@ -305,12 +317,42 @@
             columns: columns,
             next: next,
             free: free,
-            tracks: tracks
+            tracks: tracks,
+            endpoints: endpoints
         };
     }
 
+    // The kind of Windows device a source records, '' for a program's own audio.
+    function endpointKindOf(row) {
+        return row.kind === 'system' ? 'render' : row.kind === 'microphone' ? 'capture' : '';
+    }
+
+    // What a person calls a source: a further device by its own name once that is known.
+    function nameOf(row) {
+        return row.member && row.deviceName !== '' ? row.deviceName : row.label;
+    }
+
+    // What a recording hears, in the words of one line: "system audio", "microphone", a further device by its name or
+    // how many there are, and the games' own audio. Empty when no source is known yet.
+    function summary(model) {
+        const on = model.rows.filter(function (row) { return row.enabled; });
+        if (model.rows.length === 0) return [];
+        if (on.length === 0) return ['no sound'];
+        const further = on.filter(function (row) { return row.member; });
+        const has = function (kind) {
+            return on.some(function (row) { return row.kind === kind && !row.member; });
+        };
+        const words = [];
+        if (has('system')) words.push('system audio');
+        if (has('microphone')) words.push('microphone');
+        if (further.length === 1) words.push(further[0].deviceName || further[0].label.toLowerCase());
+        else if (further.length > 1) words.push(further.length + ' more devices');
+        if (has('application')) words.push('game audio');
+        return words;
+    }
+
     function listOf(rows) {
-        const names = rows.map(function (row) { return row.label; });
+        const names = rows.map(nameOf);
         return names.length < 3 ? names.join(' and ')
             : names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1];
     }
@@ -343,15 +385,41 @@
         return 0;
     }
 
-    // The settings a new member writes: its switch, and the track the loader would have given it, spelled out.
-    function additionFor(family, member) {
-        const spec = FAMILIES[family];
-        if (!spec || member < 1 || member > MAX_MEMBERS) return [];
-        const section = family + '.' + member;
-        return [
-            { key: section + '.enabled', value: 'true' },
-            { key: section + '.track', value: String(member + spec.trackBase) }
-        ];
+    // The first connected device of `family` no source records yet, or null.
+    function unrecorded(model, family) {
+        return model.endpoints.filter(function (item) {
+            return item.kind === FAMILIES[family].endpoints && !model.rows.some(function (row) {
+                return row.enabled && row.endpoint === item;
+            });
+        })[0] || null;
+    }
+
+    // Why no further device of `family` can be added, '' when one can. Without a device list nothing is known against it.
+    function additionProblem(model, family) {
+        const word = FAMILIES[family].word;
+        if (nextMember(model, family) === 0) return 'There is no room for another ' + word + '.';
+        if (model.endpoints.length === 0 || unrecorded(model, family)) return '';
+        return 'Every connected ' + word + ' is recorded already.';
+    }
+
+    // The settings a new member writes: its switch, a track of its own, and the device - the first connected one nobody
+    // records yet, because a second source on the default device would only record the same sound again.
+    // `mainWritten` says whether the settings file holds the main output's own switch: the loader records that output
+    // beside numbered ones only when it does, so the first extra output writes the state it has now instead of silently
+    // replacing it.
+    function additionFor(model, family, mainWritten) {
+        if (additionProblem(model, family) !== '') return [];
+        const section = family + '.' + nextMember(model, family);
+        const device = unrecorded(model, family);
+        const edits = [];
+        const extra = model.rows.some(function (row) { return row.member && row.member.family === family; });
+        if (family === 'SystemAudio' && !extra && !mainWritten) {
+            const main = model.rows.filter(function (row) { return row.section === family; })[0];
+            edits.push({ key: family + '.enabled', value: main && main.enabled ? 'true' : 'false' });
+        }
+        edits.push({ key: section + '.enabled', value: 'true' }, { key: section + '.track', value: String(model.next || 1) });
+        if (device) edits.push({ key: section + '.device', value: ce.audioDevices.valueFor(device, model.endpoints) });
+        return edits;
     }
 
     // The track list a press leaves, or null when it would leave a source on no track at all (a source
@@ -385,7 +453,8 @@
         wordsFor: wordsFor,
         build: build,
         gameSwitch: gameSwitch,
-        nextMember: nextMember,
+        summary: summary,
+        additionProblem: additionProblem,
         additionFor: additionFor,
         toggledTracks: toggledTracks,
         memberKeys: memberKeys

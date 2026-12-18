@@ -3,12 +3,15 @@
 
 // Live hardware device inventory from GET api/v1/devices (monitors, audio endpoints, cameras, encoders).
 // Used by js/rows.js to turn device text/select rows into friendly device pickers without changing the settings schema.
+// js/audio_devices.js owns what an audio source's device text means. A list that changed - a headset was plugged in - is
+// announced to whoever asked with onChange, so a row on screen shows it without being built again.
 
 (function (ce) {
     'use strict';
 
     let inventory = { monitors: [], audio: [], cameras: [], encoders: [] };
     let loaded = false;
+    const listeners = [];
 
     function safeArray(list) {
         return Array.isArray(list) ? list : [];
@@ -18,6 +21,7 @@
         if (!ce.api || typeof ce.api.send !== 'function') return Promise.resolve(false);
         return ce.api.send('GET', 'api/v1/devices').then(function (result) {
             if (result && result.ok && result.data && typeof result.data === 'object') {
+                const before = JSON.stringify(inventory);
                 inventory = {
                     monitors: safeArray(result.data.monitors),
                     audio: safeArray(result.data.audio),
@@ -25,6 +29,9 @@
                     encoders: safeArray(result.data.encoders)
                 };
                 loaded = true;
+                if (JSON.stringify(inventory) !== before) {
+                    listeners.slice().forEach(function (listener) { listener(); });
+                }
                 return true;
             }
             return false;
@@ -47,15 +54,9 @@
         return options;
     }
 
-    // Full picker options for device text rows (returns null when no devices were enumerated so the row stays text).
-    function pickerOptions(rawKey) {
-        // A numbered source ("SystemAudio.2.device", "Microphone.1.device") picks from the same endpoints as its
-        // family's main source.
-        const key = typeof rawKey === 'string'
-            ? rawKey.replace(/^(SystemAudio|Microphone)\.[0-9]+\.device$/i, function (whole, family) {
-                return (family.toLowerCase() === 'microphone' ? 'Microphone' : 'SystemAudio') + '.device';
-            })
-            : rawKey;
+    // Full picker options for device text rows while they hold `text` (null when no devices were enumerated, so the row
+    // stays text).
+    function pickerOptions(key, text) {
         if (key === 'FaceCamera.device') {
             if (inventory.cameras.length === 0) return null;
             const list = [{ value: 'default', label: 'Automatic' }];
@@ -65,22 +66,16 @@
             });
             return list;
         }
-        if (key === 'SystemAudio.device' || key === 'Microphone.device') {
-            const wantKind = key === 'Microphone.device' ? 'capture' : 'render';
-            const matches = inventory.audio.filter(function (ep) {
-                return ep && ep.kind === wantKind && typeof ep.name === 'string' && ep.name !== '';
-            });
-            if (matches.length === 0) return null;
-            const list = [{
-                value: '',
-                label: wantKind === 'capture' ? 'Default input device' : 'Default output device'
-            }];
-            matches.forEach(function (ep) {
-                list.push({ value: ep.name, label: ep.name + (ep.isDefault ? ' (Default)' : '') });
-            });
-            return list;
-        }
-        return null;
+        const kind = ce.audioDevices.kindOfKey(key);
+        // No endpoint of either kind is also what a list that could not be read looks like.
+        if (kind === '' || inventory.audio.length === 0) return null;
+        return ce.audioDevices.choices(text, kind, inventory.audio);
+    }
+
+    // What is wrong with the device a key names: the sentence for its row, '' for nothing.
+    function problem(key, text) {
+        const kind = ce.audioDevices.kindOfKey(key);
+        return kind === '' || inventory.audio.length === 0 ? '' : ce.audioDevices.problem(text, kind, inventory.audio);
     }
 
     // Annotates unavailable encoders on Video.encoder, and names the codec and encoder an automatic choice resolves to
@@ -104,8 +99,20 @@
         encoders: function () {
             return inventory.encoders;
         },
+        audio: function () {
+            return inventory.audio;
+        },
+        // Calls `listener` after every read that brought other devices; the answer releases it.
+        onChange: function (listener) {
+            listeners.push(listener);
+            return function () {
+                const at = listeners.indexOf(listener);
+                if (at >= 0) listeners.splice(at, 1);
+            };
+        },
         extraSelectOptions: extraSelectOptions,
         pickerOptions: pickerOptions,
+        problem: problem,
         encoderLabel: encoderLabel,
         selectGroups: selectGroups
     };

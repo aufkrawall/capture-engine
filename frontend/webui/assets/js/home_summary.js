@@ -16,8 +16,6 @@
     const dom = ce.dom;
     const fmt = ce.format;
 
-    const TRUE_WORDS = ['true', '1', 'yes', 'on'];
-
     function setting(key) {
         if (!ce.store || typeof ce.store.value !== 'function') return '';
         const value = ce.store.value(key);
@@ -136,14 +134,12 @@
         return room.seconds;
     }
 
-    // "AAC 320 kbps · system audio + microphone".
+    // "AAC 320 kbps · system audio + microphone": every source a recording opens, as the Audio page resolves them.
     function audioText() {
         const codec = setting('Audio.codec');
         const lossy = codec === 'aac' || codec === 'opus';
         const rate = setting('Audio.bitrate');
-        const sources = [['SystemAudio.enabled', 'system audio'], ['Microphone.enabled', 'microphone']].filter(function (one) {
-            return TRUE_WORDS.indexOf(setting(one[0]).toLowerCase()) >= 0;
-        }).map(function (one) { return one[1]; });
+        const sources = ce.audioRoutingModel.summary(ce.trackPicker.routing());
         return join([
             worded('Audio.codec', codec) + (lossy && rate !== '' ? ' ' + rate + ' kbps' : ''),
             sources.join(' + ')

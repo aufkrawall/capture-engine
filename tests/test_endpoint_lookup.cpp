@@ -9,6 +9,7 @@
 #include <propsys.h>
 #include <windows.h>
 
+#include <algorithm>
 #include <memory>
 #include <string>
 #include <vector>
@@ -57,6 +58,29 @@ TEST(AudioDeviceSelectorTest, ANameMeansTheDeviceCalledThatOrItsOnlyRenumberedSe
     // Two that differ only in the number: the settings meant one of them, and nothing says which.
     EXPECT_FALSE(MatchName({"Mic (2- USB)", "Mic (3- USB)"}, "Mic (USB)"));
     EXPECT_EQ(MatchName({"Mic (2- USB)", "Mic (USB)"}, "Mic (USB)")->index, 1u) << "its own name wins";
+}
+
+TEST(AudioDeviceSelectorTest, TheCasesSharedWithTheSettingsPageHold) {
+    struct Case {
+        std::string names;
+        std::string wanted;
+        int index;
+    };
+    const std::vector<Case> cases = {
+#define CE_DEVICE_CASE(names, wanted, index) {names, wanted, index},
+#include "audio_device_selector_cases.inc"
+#undef CE_DEVICE_CASE
+    };
+    for (const Case& item : cases) {
+        std::vector<std::string> names;
+        for (size_t start = 0; start <= item.names.size();) {
+            const size_t end = (std::min)(item.names.find('|', start), item.names.size());
+            names.push_back(item.names.substr(start, end - start));
+            start = end + 1;
+        }
+        const auto match = MatchName(names, item.wanted);
+        EXPECT_EQ(match ? static_cast<int>(match->index) : -1, item.index) << item.names << " / " << item.wanted;
+    }
 }
 
 // The least of COM that FindEndpoint touches. Objects live on the stack of the test; the counts only prove that every
