@@ -203,3 +203,31 @@ TEST(CfrStallRecoveryTest, AFullBufferGivesUpThePictureThatIsMissedLeast) {
     EXPECT_EQ(choose({100, 200}, 1, 100), 0u);             // nothing between the front and the tail
     EXPECT_EQ(choose({100, 200, 300}, 0, 100), 1u);
 }
+
+TEST(CfrStallRecoveryTest, RoomMadeAtOnceLeavesNoHole) {
+    // Screen capture gives up 17 of 58 pictures at a time when its pool runs short (Fortnite, 2026-12-18). Taking
+    // the newest ones left 118 ms without a picture a moment later.
+    std::vector<int64_t> frames;
+    for (int64_t index = 0; index < 58; ++index)
+        frames.push_back(index * kQpc / 144);
+    const int64_t oldest = frames.front();
+    const int64_t newest = frames.back();
+    for (int given = 0; given < 17; ++given) {
+        const size_t chosen =
+            policy::ChooseFrameMissedLeast(frames.size(), 1, [&](size_t index) { return frames[index]; });
+        ASSERT_LT(chosen, frames.size());
+        frames.erase(frames.begin() + static_cast<std::ptrdiff_t>(chosen));
+    }
+    EXPECT_EQ(frames.front(), oldest);
+    EXPECT_EQ(frames.back(), newest);
+    int64_t widest = 0;
+    for (size_t index = 1; index < frames.size(); ++index)
+        widest = std::max(widest, frames[index] - frames[index - 1]);
+    EXPECT_LE(widest, 2 * kQpc / 144 + 1);
+
+    const auto none = [](size_t) { return int64_t{0}; };
+    EXPECT_EQ(policy::ChooseFrameMissedLeast(0, 1, none), 0u);
+    EXPECT_EQ(policy::ChooseFrameMissedLeast(1, 1, none), 1u);
+    EXPECT_EQ(policy::ChooseFrameMissedLeast(2, 1, none), 2u);
+    EXPECT_EQ(policy::ChooseFrameMissedLeast(3, 5, none), 3u);
+}

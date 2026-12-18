@@ -397,26 +397,18 @@ inline bool ShouldPreserveInjectFrontAtBufferCap(int64_t frontTimestampQpc,
     return frontTimestampQpc >= playoutTargetQpc - leadToleranceQpc;
 }
 
-// Which buffered frame to give up when the buffer is full. A front the slots have passed goes first.
-// Otherwise every buffered frame still has a slot coming, and giving up the newest one each time would
-// keep a short run of pictures followed by a long freeze: while a stalled recording repays its overdue
-// slots, the source runs far ahead of the slot being filled. Giving up the frame whose neighbours are
-// closest together spreads the few pictures that fit evenly over that stretch; among equals the newest
-// goes, so the next slots keep their pictures. The front and the protected tail always stay.
+// Which buffered frame to give up when there is no room for all. Every one still has an output slot coming, and giving
+// up the newest each time would keep a short run of pictures followed by a long freeze: after a stall the source runs far
+// ahead of the slot being filled. The frame whose neighbours are closest together is missed least; giving it up spreads
+// the pictures that fit evenly over the stretch they cover. Among equals the newest goes, so the next slots keep theirs.
+// The oldest frame and the newest `protectedTailFrames` (at least one, the end of the stretch) always stay;
+// `frameCount` when there is nothing between them.
 template <typename TimestampAt>
-size_t ChooseInjectFrameToGiveUp(size_t frameCount, size_t protectedTailFrames, int64_t playoutTargetQpc,
-                                 int64_t leadToleranceQpc, TimestampAt&& timestampAt) {
-    if (frameCount <= protectedTailFrames + 1 ||
-        !ShouldPreserveInjectFrontAtBufferCap(timestampAt(size_t{0}), playoutTargetQpc, leadToleranceQpc)) {
-        return 0;
-    }
-    const size_t lastCandidate = frameCount - protectedTailFrames - 1;
-    size_t chosen = lastCandidate;
+size_t ChooseFrameMissedLeast(size_t frameCount, size_t protectedTailFrames, TimestampAt&& timestampAt) {
+    const size_t tail = std::max<size_t>(1, protectedTailFrames);
+    size_t chosen = frameCount;
     int64_t chosenSpan = std::numeric_limits<int64_t>::max();
-    for (size_t index = lastCandidate; index > 0; --index) {
-        if (index + 1 >= frameCount) {
-            continue;  // without a tail the newest frame bounds the stretch
-        }
+    for (size_t index = frameCount > tail ? frameCount - tail - 1 : 0; index > 0; --index) {
         const int64_t span = timestampAt(index + 1) - timestampAt(index - 1);
         if (span < chosenSpan) {
             chosenSpan = span;
@@ -424,6 +416,18 @@ size_t ChooseInjectFrameToGiveUp(size_t frameCount, size_t protectedTailFrames, 
         }
     }
     return chosen;
+}
+
+// The same for game capture, where a front the slots have already passed goes first.
+template <typename TimestampAt>
+size_t ChooseInjectFrameToGiveUp(size_t frameCount, size_t protectedTailFrames, int64_t playoutTargetQpc,
+                                 int64_t leadToleranceQpc, TimestampAt&& timestampAt) {
+    if (frameCount == 0 ||
+        !ShouldPreserveInjectFrontAtBufferCap(timestampAt(size_t{0}), playoutTargetQpc, leadToleranceQpc)) {
+        return 0;
+    }
+    const size_t chosen = ChooseFrameMissedLeast(frameCount, protectedTailFrames, timestampAt);
+    return chosen < frameCount ? chosen : 0;
 }
 
 inline int64_t GetInjectLiveMaxFrameAgeQpc(bool recordingOutputLive, bool encoderBottlenecked,

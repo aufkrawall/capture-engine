@@ -505,6 +505,18 @@ MediaState().wgcCap->SetRetainedFramePressure(retainedFrames, retainedCap, lowWa
 
 }
 
+// Makes room in the reservoir by the one frame that is missed least.
+void MediaEncoderSession::giveUpBufferedWgcFrame() {
+
+const size_t chosen = ce::capture_policy::ChooseFrameMissedLeast(
+    bufferedWgcFrames.size(), 1, [&](size_t index) { return GetFrameSelectionTimestamp(bufferedWgcFrames[index]); });
+const auto surplus = bufferedWgcFrames.begin() +
+                     static_cast<std::ptrdiff_t>(std::min(chosen, bufferedWgcFrames.size() - 1));
+ReleaseQueuedFrameTexture(*surplus);
+bufferedWgcFrames.erase(surplus);
+
+}
+
 uint32_t MediaEncoderSession::trimBufferedWgcToRetainedCap(const char* reason) {
 
 const uint32_t retainedCap = getWgcRetainedFrameCap();
@@ -514,9 +526,7 @@ if (retainedCap == 0) {
 }
 uint32_t trimmed = 0;
 while (bufferedWgcFrames.size() > retainedCap) {
-    QueuedFrame surplus = std::move(bufferedWgcFrames.back());
-    bufferedWgcFrames.pop_back();
-    ReleaseQueuedFrameTexture(surplus);
+    giveUpBufferedWgcFrame();
     ++trimmed;
 }
 if (trimmed > 0) {
@@ -525,7 +535,7 @@ if (trimmed > 0) {
     const DWORD nowTick = GetTickCount();
     if (trimmed >= 3 || nowTick - wgcRetainedCapTrimLastLogTick >= 1000) {
         LogInfo(
-            "[WGC CFR] retained reservoir capped: trimmedNewest=%u reason=%s retained=%zu cap=%u "
+            "[WGC CFR] retained reservoir capped: trimmed=%u reason=%s retained=%zu cap=%u "
             "reservedFree=%u poolSlots=%u (pool safety protected; surplus source frames become planned CFR "
             "decimation/repeats, audio/PTS unchanged)",
             trimmed, reason ? reason : "unknown", bufferedWgcFrames.size(), retainedCap,
@@ -596,9 +606,7 @@ if (trimTarget == 0 || trimTarget >= retainedCap || bufferedWgcFrames.size() <= 
 
 uint32_t trimmed = 0;
 while (bufferedWgcFrames.size() > trimTarget) {
-    QueuedFrame surplus = std::move(bufferedWgcFrames.back());
-    bufferedWgcFrames.pop_back();
-    ReleaseQueuedFrameTexture(surplus);
+    giveUpBufferedWgcFrame();
     ++trimmed;
 }
 if (trimmed > 0) {
@@ -609,7 +617,7 @@ if (trimmed > 0) {
     const DWORD nowTick = GetTickCount();
     if (trimmed >= 2 || nowTick - wgcPoolPressureTrimLastLogTick >= 1000) {
         LogInfo(
-            "[WGC CFR] retained reservoir pressure trim: trimmedNewest=%u reason=%s retained=%zu "
+            "[WGC CFR] retained reservoir pressure trim: trimmed=%u reason=%s retained=%zu "
             "target=%u cap=%u free=%u reservedFree=%u poolSlots=%u delayTarget=%u "
             "(preserved active-delay target; released surplus copy-pool leases, audio/PTS unchanged)",
             trimmed, reason ? reason : "pool-pressure", bufferedWgcFrames.size(), trimTarget, retainedCap,

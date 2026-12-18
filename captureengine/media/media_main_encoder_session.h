@@ -633,6 +633,7 @@ private:
     uint32_t getWgcDelayReservoirTargetFrames();
     uint32_t getWgcRetainedFrameCap();
     void updateWgcIngressPressure(const char*);
+    void giveUpBufferedWgcFrame();
     uint32_t trimBufferedWgcToRetainedCap(const char* reason);
     uint32_t trimBufferedWgcStartupWaitToRetainedCap(const char* reason);
     uint32_t trimBufferedWgcForPoolPressure(const char* reason);
