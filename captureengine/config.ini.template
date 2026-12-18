@@ -160,7 +160,9 @@ b_frames=0
 ; (encoder=auto picks the best H.264 encoder of the GPU),
 ; CBR, a two-second keyframe interval, 8-bit BT.709 4:2:0, and low-latency
 ; backend settings. All enabled audio sources are mixed through the existing
-; synchronized timeline into one 48 kHz stereo AAC track.
+; synchronized timeline into one 48 kHz stereo AAC track. When system audio is
+; recorded, a game's own audio source is left out, because system audio contains
+; it already.
 
 [Screenshot]
 ; both saves an HDR source twice from the one capture: a native 10-bit
@@ -431,12 +433,17 @@ bit_depth=default
 downmix=false
 
 [SystemAudio]
-; Records the default Windows output device. Set device to a Windows device name
-; to use a specific output instead.
+; Empty records the default Windows output device, also when it changes during a
+; recording. device=communications does the same with the output Windows uses for
+; calls. Any other text is one device, by the name Windows shows for it or by its
+; device ID, which tells two devices of one name apart. A device that is not
+; connected is recorded as soon as it is.
 enabled=true
 device=
 ; Track IDs are 1-255. A list sends this source to more than one track. Sources
-; with the same ID are mixed together.
+; with the same ID are mixed together, and one device is recorded on a track only
+; once even when several sources mean it. The file names each track after what is
+; on it.
 track=1
 ; Usually omit this. See [AudioSync] before changing it.
 ;capture_latency_ms=0
@@ -452,6 +459,7 @@ track=1
 
 [Microphone]
 ; Disabled by default so a new installation never records a microphone by surprise.
+; device works as in [SystemAudio], with Windows' input devices.
 enabled=false
 device=
 track=2
@@ -1171,8 +1179,9 @@ gpu_scheduling_priority=auto
 ; Usually leave these settings alone. CaptureEngine can measure how late system
 ; and app audio arrives and delay video to match it. It never moves live audio
 ; earlier. Microphones have a separate timing value.
-; With autodetect enabled, audio_capture_latency_ms=0 measures the default output
-; device. A positive value is a manual delay in milliseconds and skips that test.
+; With autodetect enabled, audio_capture_latency_ms=0 measures every output that is
+; recorded on its own. A positive value is a manual delay in milliseconds for all of
+; them and skips that test; capture_latency_ms in a source's section sets only its own.
 audio_latency_autodetect=true
 audio_capture_latency_ms=0
 ; WGC and DXGI duplication video times are screen times that already trail the game's frames

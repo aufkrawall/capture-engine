@@ -561,7 +561,8 @@ equal(single[0].value, -2, 'the mix is the first entry, and -2 is what the route
 equal(single[0].label, 'All tracks mixed', 'the mix is named in words a person reads');
 equal(single[1].value, 0, 'a track is named by its ordinal');
 equal(single[1].label, 'Track 1 (aac, 2 channels, 48000 Hz)', 'a track names its own facts');
-const titled = library.audioChoices([{ index: 0, codec: 'aac', title: 'System audio' }, { index: 1, title: 'Track 11' }]);
+const titled = library.audioChoices([
+    { index: 0, codec: 'aac', title: 'System audio' }, { index: 1, title: 'Track 11' }]);
 equal([titled[1].label, titled[2].label], ['Track 1: System audio (aac)', 'Track 2'],
       'a track is called what the file calls it, and a title that is only a number says nothing new');
 equal(single[1].detail, 'aac, 2 channels, 48000 Hz', 'the facts of the track, for the row that names a lone one');

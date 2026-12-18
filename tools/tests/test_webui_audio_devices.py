@@ -33,7 +33,8 @@ function load(ce, names) {
 }
 function answer(value) { process.stdout.write(JSON.stringify(value)); }
 function endpoint(number, name, kind, flags) {
-    const id = '{0.0.' + (kind === 'capture' ? 1 : 0) + '.00000000}.{0000000' + number + '-aaaa-bbbb-cccc-000000000000}';
+    const id = '{0.0.' + (kind === 'capture' ? 1 : 0) + '.00000000}.{0000000' + number +
+        '-aaaa-bbbb-cccc-000000000000}';
     return Object.assign({ id: id, name: name, kind: kind, isDefault: false }, flags || {});
 }
 const DESK = [
@@ -73,8 +74,8 @@ answer({
     }),
     otherKind: rules.missing('Speakers (Card)', 'capture', DESK),
     defaults: [rules.find('', 'render', DESK).name, rules.find('communications', 'render', DESK).name],
-    kinds: ['SystemAudio.device', 'SystemAudio.3.device', 'microphone.2.DEVICE', 'Microphone.track', 'FaceCamera.device']
-        .map(rules.kindOfKey)
+    kinds: ['SystemAudio.device', 'SystemAudio.3.device', 'microphone.2.DEVICE', 'Microphone.track',
+        'FaceCamera.device'].map(rules.kindOfKey)
 });
 """
 
@@ -114,7 +115,9 @@ const routing = function (device, track, extra) {
             { kind: 'system', state: 'recorded', section: 'SystemAudio.1', process: '', tracks: track },
             { kind: 'microphone', state: 'disabled', section: 'Microphone', process: '', tracks: [2] }],
         scope: 'global', profiles: [], endpoints: DESK,
-        read: function (scope, key) { return { value: key === 'SystemAudio.1.device' ? device : '', origin: 'global' }; }
+        read: function (scope, key) {
+            return { value: key === 'SystemAudio.1.device' ? device : '', origin: 'global' };
+        }
     });
 };
 const level = function (number, value, flags) {
@@ -125,7 +128,9 @@ const at = function (now, levels, model) {
     return ce.audioLevels.lines(DESK, levels, model || routing('TV (HDMI)', [3, 1]), heard, now);
 };
 const playing = [level(0, 40, { default: true }), level(1, 0), level(3, 30, { communications: true }), level(4, null)];
-const quiet = playing.map(function (item) { return Object.assign({}, item, { level: item.level === null ? null : 0 }); });
+const quiet = playing.map(function (item) {
+    return Object.assign({}, item, { level: item.level === null ? null : 0 });
+});
 answer({
     lines: at(1000, playing).map(function (item) {
         return [item.name, item.output, item.roles, item.level, item.recorded, item.missed];
@@ -246,7 +251,7 @@ class AudioDevicesTest(unittest.TestCase):
 
     def test_the_levels_keep_the_device_list_current(self) -> None:
         seen = self.run_rules(HOTPLUG)
-        self.assertEqual(seen["roles"], [1, 1, "TV (HDMI)"], "which device takes the calls is known without another read")
+        self.assertEqual(seen["roles"], [1, 1, "TV (HDMI)"], "who takes the calls is known without another read")
         self.assertEqual(seen["again"], 1, "the same answer is no news")
         self.assertEqual(seen["moved"], [2, "TV (HDMI)"], "a new Windows default")
         self.assertEqual((seen["reads"], seen["count"]), (2, 5), "a headset that was plugged in is read once")

@@ -1276,7 +1276,7 @@
                   "tier": "basic",
                   "widget": "toggle",
                   "label": "Offer streaming",
-                  "help": "Adds Start streaming to Home, the Record menu and the tray. It changes nothing about recordings: the recording hotkey always writes a file. A stream writes none, and only one of the two runs at a time."
+                  "help": "Adds Start streaming to Home, the Record menu and the tray. It changes nothing about recordings: the recording hotkey always writes a file. A stream writes none, and only one of the two runs at a time. A stream has one sound track: when system audio is recorded, a game's own audio is left out of it, so nothing is heard twice."
                 },
                 {
                   "key": "Streaming.service",
@@ -1559,7 +1559,7 @@
                   "tier": "basic",
                   "widget": "number",
                   "label": "Audio delay",
-                  "help": "0 measures the default output device while the setting above is on. A positive value is a manual delay and skips that measurement.",
+                  "help": "0 measures each recorded output on its own while the setting above is on. A positive value is a manual delay for all of them and skips the measurement.",
                   "unit": "ms"
                 },
                 {
