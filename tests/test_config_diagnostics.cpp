@@ -71,8 +71,8 @@ std::vector<std::string> WarningLines(const std::string& log) {
         const size_t stamp = line.find("] ");
         if (stamp != std::string::npos && line.find("[WARN]", stamp) == stamp + 2) {
             std::string entry = line.substr(stamp + 2);
-            // Under concurrent --verify disk contention, the logger may emit a slow-mutex notice unrelated to config.
-            if (entry.find("Single Log() call held the log mutex") != std::string::npos)
+            // Under concurrent --verify disk contention, the log may report its own slow write.
+            if (entry.find("[LOGGING] Writing this file took") != std::string::npos)
                 continue;
             lines.push_back(std::move(entry));
         }

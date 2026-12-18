@@ -1,0 +1,73 @@
+#pragma once
+
+#include <atomic>
+#include <condition_variable>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <string_view>
+#include <thread>
+
+namespace ce::log {
+
+// Where the lines of one log go. The product writes a file; tests put a file that does not answer here.
+class LineOutput {
+public:
+    virtual ~LineOutput() = default;
+    // Hands over complete lines and returns once the system has them, so they survive this process.
+    virtual void Write(std::string_view lines) = 0;
+};
+
+// Opens (truncates) `path` as a text file and writes the [BUILD] header line. nullptr when it cannot be opened.
+std::unique_ptr<LineOutput> OpenFileOutput(const std::string& path);
+
+// One log file, written by a thread of its own.
+//
+// The threads that log are the threads that record: a write that Windows holds up for a second (a busy
+// disk, a virus scanner, a file system journal) would stop the encoder for that second, and did (1.1 s,
+// 2026-12-18). Append() therefore only puts the line in memory and never waits for the file. The writer
+// takes everything that has gathered and hands it to the system at once, normally within a millisecond,
+// so a log is still complete when the process crashes or is ended from outside shortly after.
+//
+// Lines keep the order in which Append() was entered; time stamps are taken in that order too. When the file
+// does not answer for so long that kMaxPendingBytes have gathered, further lines are dropped and counted,
+// and the log says so where they are missing. The writer also reports slow writes.
+class FileWriter {
+public:
+    static constexpr size_t kMaxPendingBytes = 16u * 1024u * 1024u;
+
+    explicit FileWriter(std::unique_ptr<LineOutput> output);
+    // Writes what is pending, however long the file takes, and ends the thread. Not under the loader lock.
+    ~FileWriter();
+    FileWriter(const FileWriter&) = delete;
+    FileWriter& operator=(const FileWriter&) = delete;
+
+    // `level` is the bracketed word, e.g. "[INFO]". Any thread.
+    void Append(const char* level, std::string_view message);
+
+    // Waits until every line appended so far has been handed to the system; false after `limitMs`.
+    // Takes no lock and allocates nothing, so a crashing thread may call it.
+    bool Drain(uint32_t limitMs) const;
+
+private:
+    void Run();
+    void AppendLocked(const char* level, std::string_view message);
+    void ReportLocked(int64_t writeUs, uint64_t linesBehind);
+
+    const std::unique_ptr<LineOutput> output_;
+    std::mutex mutex_;
+    std::condition_variable wake_;
+    std::string pending_;         // guarded by mutex_
+    bool writerWaiting_ = false;  // guarded by mutex_
+    bool stopping_ = false;       // guarded by mutex_
+    uint64_t dropped_ = 0;        // guarded by mutex_; lines lost since the last report
+    uint32_t slowReports_ = 0;    // guarded by mutex_
+    std::atomic<uint64_t> appended_{0};
+    std::atomic<uint64_t> written_{0};
+    void* batchWritten_ = nullptr;  // event, set after every batch
+    std::thread thread_;
+};
+
+}  // namespace ce::log

@@ -99,6 +99,7 @@ int RunHelperRole(ProcessMode mode, const char* commandLine) {
 
     if (IsAnyLoggingEnabled(RuntimeConfiguration().logLevel)) {
         Log_Init(logPath, RuntimeConfiguration().logLevel);
+        RegisterCrashPreDumpCallback(&Log_FlushBeforeCrashDump);
         LogInfo("CaptureEngine Starting... Version: %s (Built: %s)", GetCaptureVersion(), GetBuildTimestamp());
         if (!runtimePathsExact) {
             LogWarn(
@@ -165,6 +166,7 @@ int RunHelperRole(ProcessMode mode, const char* commandLine) {
     }
 
     // Cleanup
+    UnregisterCrashPreDumpCallback(&Log_FlushBeforeCrashDump);
     Log_Shutdown();
 
     return result;

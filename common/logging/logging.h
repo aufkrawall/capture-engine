@@ -9,7 +9,11 @@ namespace ce::log {
 // One log file written by the threads bound to it (DR-40). A helper process writes everything to its
 // process log (Log_Init); a role running on a runtime thread binds its own sink, so each role keeps its
 // file and name (`inject.log`, `media_<id>_<pid>.log`, ...) inside one process. The level stays
-// process-wide (Log_SetLevel). Lines are flushed as written, as the process log is.
+// process-wide (Log_SetLevel).
+//
+// No thread that logs ever waits for a file: every log has a writer of its own (log_file_writer.h), which
+// hands the lines to the system normally within a millisecond. A log is complete once Log_Shutdown has
+// returned, or the last reference to its sink has gone.
 class Sink;
 // Opens (truncates) `path` with the same header line as Log_Init. nullptr when it cannot be opened.
 std::shared_ptr<Sink> OpenSink(const std::string& path);
@@ -34,6 +38,9 @@ private:
 // Initialize logging (opens file)
 void Log_Init(const std::string& filename, LogLevel level = LogLevel::Trace);
 void Log_Shutdown();
+// Gives the process log's writer half a second to hand over what is pending. For a crashing thread, right
+// before the dump suspends every other thread (RegisterCrashPreDumpCallback); it takes no lock.
+void Log_FlushBeforeCrashDump();
 void Log_SetLevel(LogLevel level);
 LogLevel Log_GetLevel();
 bool Log_IsEnabled(LogLevel level);

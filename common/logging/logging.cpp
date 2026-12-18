@@ -3,14 +3,17 @@
 #include <atomic>
 #include <cstdarg>
 #include <cstdio>
-#include <filesystem>
 #include <memory>
 #include <mutex>
-#include "common/config/config.h"
+#include "log_file_writer.h"
 #include "log_privacy.h"
 
-static FILE* g_LogFile = nullptr;
+// The process log. g_LogMutex only guards who owns the writer; it is never held while a file is written,
+// so a thread that logs waits for nothing but other threads handing over their own line.
 static std::mutex g_LogMutex;
+// Written under g_LogMutex; a crashing thread reads it without. Never destroyed with the module's other
+// statics: an ending process has already killed the writer, which may have died holding its own lock.
+static std::atomic<ce::log::FileWriter*> g_LogWriter{nullptr};
 static std::string g_LogDirectory;  // guarded by g_LogMutex
 static std::atomic<bool> g_LoggingEnabled{false};
 static std::atomic<LogLevel> g_LogLevel{LogLevel::Trace};
@@ -18,15 +21,8 @@ static std::atomic<LogLevel> g_LogLevel{LogLevel::Trace};
 namespace ce::log {
 class Sink : public std::enable_shared_from_this<Sink> {
 public:
-    explicit Sink(FILE* file) : file(file) {}
-    ~Sink() {
-        fclose(file);
-    }
-    Sink(const Sink&) = delete;
-    Sink& operator=(const Sink&) = delete;
-
-    FILE* const file;
-    std::mutex mutex;  // one Log() call holds it across format, write and flush, as g_LogMutex
+    explicit Sink(std::unique_ptr<LineOutput> output) : writer(std::move(output)) {}
+    FileWriter writer;
 };
 }  // namespace ce::log
 
@@ -35,22 +31,20 @@ namespace {
 // installed it owns a reference for as long as it is bound.
 thread_local ce::log::Sink* t_Sink = nullptr;
 
-FILE* OpenLogFile(const std::string& filename) {
-    FILE* file = fopen(filename.c_str(), "w");  // Overwrite on new run
-    if (file) {
-        // Line-buffered: each newline flushes the buffer without a blocking
-        // fflush() call on the render thread.
-        setvbuf(file, nullptr, _IOLBF, 4096);
-        fprintf(file, "[BUILD] Version=%s Built=%s\n", GetCaptureVersion(), GetBuildTimestamp());
-    }
-    return file;
+// Ends the process log outside the lock: its last lines may wait for a slow disk.
+void ReplaceProcessLog(std::unique_ptr<ce::log::FileWriter> writer, std::string directory) {
+    std::unique_ptr<ce::log::FileWriter> previous;  // destroyed after the lock is released
+    std::lock_guard<std::mutex> lock(g_LogMutex);
+    g_LoggingEnabled.store(writer != nullptr, std::memory_order_release);
+    g_LogDirectory = std::move(directory);
+    previous.reset(g_LogWriter.exchange(writer.release(), std::memory_order_acq_rel));
 }
 }  // namespace
 
 namespace ce::log {
 std::shared_ptr<Sink> OpenSink(const std::string& path) {
-    FILE* file = OpenLogFile(path);
-    return file ? std::make_shared<Sink>(file) : nullptr;
+    std::unique_ptr<LineOutput> output = OpenFileOutput(path);
+    return output ? std::make_shared<Sink>(std::move(output)) : nullptr;
 }
 
 std::shared_ptr<Sink> CurrentSink() {
@@ -67,22 +61,25 @@ SinkScope::~SinkScope() {
 }  // namespace ce::log
 
 void Log_Init(const std::string& filename, LogLevel level) {
-    std::lock_guard<std::mutex> lock(g_LogMutex);
-    if (g_LogFile)
-        fclose(g_LogFile);
-    g_LogFile = OpenLogFile(filename);
-    const size_t separator = filename.find_last_of("\\/");
-    g_LogDirectory = g_LogFile && separator != std::string::npos ? filename.substr(0, separator) : std::string();
+    ReplaceProcessLog(nullptr, {});  // the previous file is complete and closed before this one opens
+    std::unique_ptr<ce::log::LineOutput> output = ce::log::OpenFileOutput(filename);
     g_LogLevel.store(level, std::memory_order_release);
-    g_LoggingEnabled.store(g_LogFile != nullptr, std::memory_order_release);
+    if (!output) {
+        return;
+    }
+    const size_t separator = filename.find_last_of("\\/");
+    ReplaceProcessLog(std::make_unique<ce::log::FileWriter>(std::move(output)),
+                      separator != std::string::npos ? filename.substr(0, separator) : std::string());
 }
 
 void Log_Shutdown() {
-    std::lock_guard<std::mutex> lock(g_LogMutex);
-    g_LoggingEnabled.store(false, std::memory_order_release);
-    if (g_LogFile) {
-        fclose(g_LogFile);
-        g_LogFile = nullptr;
+    ReplaceProcessLog(nullptr, {});
+}
+
+void Log_FlushBeforeCrashDump() {
+    // Bounded: the crash may have hit the writer itself or a thread that holds its lock.
+    if (const ce::log::FileWriter* const writer = g_LogWriter.load(std::memory_order_acquire)) {
+        writer->Drain(500);
     }
 }
 
@@ -104,38 +101,8 @@ bool Log_IsEnabled(LogLevel level) {
            static_cast<int>(level) <= static_cast<int>(g_LogLevel.load(std::memory_order_acquire));
 }
 
-// One Log() call owns its file's mutex across format, redaction, write and flush, so a
-// single slow call blocks every logger in the process. When that happens the log
-// itself has to say so, or the stall episode leaves no trace in the very output
-// at issue. Written directly (never through Log(): the mutex is already held),
-// and rate-limited so a stall storm cannot amplify itself.
-static void LogSlowCallNotice(FILE* file, int64_t elapsedUs) {
-    static std::atomic<uint32_t> notices{0};
-    const uint32_t index = notices.fetch_add(1, std::memory_order_relaxed);
-    if (index >= 4)
-        return;
-
-    char timeBuf[64];
-    SYSTEMTIME localTime = {};
-    GetLocalTime(&localTime);
-    snprintf(timeBuf, sizeof(timeBuf), "%04u-%02u-%02u %02u:%02u:%02u.%03u", localTime.wYear, localTime.wMonth,
-             localTime.wDay, localTime.wHour, localTime.wMinute, localTime.wSecond, localTime.wMilliseconds);
-    fprintf(file,
-            "[%s] [WARN] Single Log() call held the log mutex for %lld ms (lock + format + flush); further slow-log "
-            "notices are suppressed\n",
-            timeBuf, static_cast<long long>(elapsedUs / 1000));
-    // Flush after every write so log is accurate at crash time.
-    fflush(file);
-}
-
 void Log(LogLevel level, const char* format, ...) {
-    const int64_t startUs = Log_GetQpcUs();
-    ce::log::Sink* const sink = t_Sink;
-    std::lock_guard<std::mutex> lock(sink ? sink->mutex : g_LogMutex);
-    FILE* const file = sink ? sink->file : g_LogFile;
-    if (!file)
-        return;
-    if (static_cast<int>(level) > static_cast<int>(g_LogLevel.load(std::memory_order_relaxed)))
+    if (!Log_IsEnabled(level))
         return;
 
     va_list args;
@@ -165,12 +132,6 @@ void Log(LogLevel level, const char* format, ...) {
     va_end(args);
     va_end(retryArgs);
 
-    char timeBuf[64];
-    SYSTEMTIME localTime = {};
-    GetLocalTime(&localTime);
-    snprintf(timeBuf, sizeof(timeBuf), "%04u-%02u-%02u %02u:%02u:%02u.%03u", localTime.wYear, localTime.wMonth,
-             localTime.wDay, localTime.wHour, localTime.wMinute, localTime.wSecond, localTime.wMilliseconds);
-
     const char* levelStr = "[INFO]";
     if (level == LogLevel::Trace)
         levelStr = "[TRACE]";
@@ -181,18 +142,14 @@ void Log(LogLevel level, const char* format, ...) {
     else if (level == LogLevel::Warn)
         levelStr = "[WARN]";
 
-    fprintf(file, "[%s] %s ", timeBuf, levelStr);
-    fwrite(message, 1, messageLen, file);
-    fprintf(file, "\n");
-    // Flush after every write so log is accurate at crash time.
-    // On Windows _IOLBF behaves as full buffering so explicit fflush is needed.
-    fflush(file);
-
-    // Self-timing: this measures the lock wait as well as the write, so the
-    // calls queued behind a slow one report the same episode.
-    const int64_t elapsedUs = Log_GetQpcUs() - startUs;
-    if (elapsedUs >= 50'000) {
-        LogSlowCallNotice(file, elapsedUs);
+    const std::string_view line(message, messageLen);
+    if (ce::log::Sink* const sink = t_Sink) {
+        sink->writer.Append(levelStr, line);
+        return;
+    }
+    std::lock_guard<std::mutex> lock(g_LogMutex);
+    if (ce::log::FileWriter* const writer = g_LogWriter.load(std::memory_order_acquire)) {
+        writer->Append(levelStr, line);
     }
 }
 

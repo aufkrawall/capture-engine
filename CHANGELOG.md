@@ -21,6 +21,7 @@ Changes since [v0.1.7168](https://github.com/aufkrawall/capture-engine/releases/
 
 ### Fixed
 
+- **A slow disk could freeze a recording for a moment:** Capture Engine wrote its log on the same threads that record, so when Windows held up one write to the log file, for example for a second, the video stood still for that long. The log is now written in the background.
 - **The picture ran ahead of the sound after a hitch in game capture:** when the recording itself was held up, for example for a second, the video then showed moments that had not been heard yet, up to as much as the hitch was long, until it had caught up, and stayed up to two frames early for the rest of the recording. Every frame is now shown at its own time, and motion continues during the catch-up instead of freezing.
 - **A second output device was recorded with the delay of the first one:** only the Windows default output was measured, and its delay was used for every other output as well, so a wireless headset next to speakers did not match the picture. Each output's delay is now measured on its own, all at the same time.
 - **A microphone plugged into another USB port was no longer found:** Windows then calls it "Microphone (2- ...)", and the recording stayed silent for that source. It is now recognized as the same device when there is only one like it.
