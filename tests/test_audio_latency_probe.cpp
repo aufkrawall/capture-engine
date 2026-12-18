@@ -311,3 +311,15 @@ TEST(AudioLatencyProbeTest, EarlyStopRejectsInvalidInput) {
     EXPECT_LT(DetectCompletedMarkerCenterFrame(cap.data(), cap.size(), ProbeMarkerSpec{}), 0);
     EXPECT_LT(DetectCompletedMarkerCenterFrame(cap.data(), 10, spec), 0);
 }
+
+// The settings name the default output twice, once as "the default" and once by its name: it plays one marker.
+TEST(AudioLatencyProbeTest, AnEndpointNamedTwiceIsMeasuredOnce) {
+    std::vector<std::string> asked;
+    const auto measure = [&](const std::vector<std::string>& endpoints) {
+        asked = endpoints;
+        return std::vector<double>{31.0, 190.0};
+    };
+    EXPECT_EQ(MeasureEachEndpointOnce({"{speakers}", "{headset}", "", "{speakers}"}, measure),
+              (std::vector<double>{31.0, 190.0, -1.0, 31.0}));
+    EXPECT_EQ(asked, (std::vector<std::string>{"{speakers}", "{headset}"}));
+}

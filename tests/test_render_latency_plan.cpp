@@ -11,7 +11,9 @@
 
 namespace {
 
+using ce::media::ForgetUnmeasuredOutputs;
 using ce::media::GiveRenderLatencies;
+using ce::media::OutputsToAskFor;
 using ce::media::OutputsToMeasure;
 
 AudioConfig Source(AudioConfig::SourceType type, const char* device, float latencyMs = 0.0f) {
@@ -73,6 +75,17 @@ TEST(RenderLatencyPlanTest, AnOutputThatCannotBeMeasuredTakesTheDefaultsDelay) {
     result = GiveRenderLatencies(sources, {{"", -1.0}, {"Busy", -1.0}});
     EXPECT_FLOAT_EQ(sources[0].captureLatencyMs, 0.0f) << "no delay is guessed";
     EXPECT_EQ(result.unknown, 1);
+}
+
+TEST(RenderLatencyPlanTest, OnlyWhatCouldNotBeMeasuredWaitsForTheNextRecording) {
+    const std::vector<AudioConfig> sources{Source(AudioConfig::SystemAudio, ""), Source(AudioConfig::SystemAudio, "Headset"),
+                                           Source(AudioConfig::SystemAudio, "TV")};
+    std::map<std::string, double> latencies{{"", 30.0}, {"Headset", -1.0}};
+    // The default may be another device than it was, so a known delay is no reason not to ask.
+    EXPECT_EQ(OutputsToAskFor(sources, latencies), (std::vector<std::string>{"", "TV"}));
+    ForgetUnmeasuredOutputs(latencies);
+    EXPECT_EQ(latencies, (std::map<std::string, double>{{"", 30.0}}));
+    EXPECT_EQ(OutputsToAskFor(sources, latencies), (std::vector<std::string>{"", "Headset", "TV"}));
 }
 
 TEST(RenderLatencyPlanTest, GivingTheDelaysTwiceChangesNothing) {

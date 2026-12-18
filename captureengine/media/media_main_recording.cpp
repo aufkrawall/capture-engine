@@ -82,8 +82,8 @@ void DeleteLegacyAudioLatencyCacheFileOnce(const std::string& cacheDir) {
     }
 }
 
-// Measures the delay of every output the configuration needs and has not been asked about yet. Call only when NOT
-// recording: an output that is not in the session's cache plays a near-inaudible marker. It never opens a calibration
+// Asks for the delay of every output the configuration needs. Call only when NOT recording: an output that is not in the
+// session's cache plays a near-inaudible marker. It never opens a calibration
 // window or emits a video stimulus.
 void MeasureRenderLatencies(const AppConfig& config, const std::string& cacheDir,
                             ce::av_sync::LatencyChannelBlock* latencyChannel) {
@@ -91,8 +91,7 @@ void MeasureRenderLatencies(const AppConfig& config, const std::string& cacheDir
     if (config.audioCaptureLatencyMs > 0.0f || !config.audioLatencyAutodetect)
         return;
     auto& measured = MediaState().measuredRenderLatencies;
-    std::vector<std::string> outputs = ce::media::OutputsToMeasure(config.audioSources);
-    std::erase_if(outputs, [&](const std::string& output) { return measured.contains(output); });
+    const std::vector<std::string> outputs = ce::media::OutputsToAskFor(config.audioSources, measured);
     if (outputs.empty() || !ce::mediaengine_api::MediaEngine_MeasureRenderEndpointLatencies)
         return;
     std::vector<const char*> devices;

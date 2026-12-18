@@ -26,6 +26,16 @@ std::wstring Wide(const std::string& text) {
     return wide;
 }
 
+std::string Utf8(const wchar_t* wide) {
+    const int length = WideCharToMultiByte(CP_UTF8, 0, wide, -1, nullptr, 0, nullptr, nullptr);
+    if (length <= 1)
+        return {};
+    std::string text(static_cast<size_t>(length), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, wide, -1, text.data(), length, nullptr, nullptr);
+    text.pop_back();  // the terminator
+    return text;
+}
+
 bool IsActive(IMMDevice* device) {
     DWORD state = 0;
     return SUCCEEDED(device->GetState(&state)) && state == DEVICE_STATE_ACTIVE;
@@ -46,16 +56,19 @@ std::string EndpointFriendlyName(IMMDevice* device) {
         return {};
     PROPVARIANT value = {};
     std::string name;
-    if (SUCCEEDED(properties->GetValue(kFriendlyName, &value)) && value.vt == VT_LPWSTR && value.pwszVal) {
-        const int length = WideCharToMultiByte(CP_UTF8, 0, value.pwszVal, -1, nullptr, 0, nullptr, nullptr);
-        if (length > 1) {
-            name.resize(static_cast<size_t>(length));
-            WideCharToMultiByte(CP_UTF8, 0, value.pwszVal, -1, name.data(), length, nullptr, nullptr);
-            name.pop_back();  // the terminator
-        }
-        CoTaskMemFree(value.pwszVal);
-    }
+    if (SUCCEEDED(properties->GetValue(kFriendlyName, &value)) && value.vt == VT_LPWSTR && value.pwszVal)
+        name = Utf8(value.pwszVal);
+    PropVariantClear(&value);
     return name;
+}
+
+std::string EndpointId(IMMDevice* device) {
+    LPWSTR id = nullptr;
+    if (!device || FAILED(device->GetId(&id)) || !id)
+        return {};
+    std::string text = Utf8(id);
+    CoTaskMemFree(id);
+    return text;
 }
 
 std::optional<ERole> FollowedRole(const std::string& selector) {

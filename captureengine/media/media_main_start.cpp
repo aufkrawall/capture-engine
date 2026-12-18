@@ -1,5 +1,6 @@
 #include "media_main_internal.h"
 #include "program_output.h"
+#include "render_latency_plan.h"
 
 #include "common/capture/capture_retarget_policy.h"
 #include "common/config/live_stream_config.h"
@@ -653,6 +654,7 @@ void StopRecording() {
         return;
 
     LogInfo("[Media] Stopping recording...");
+    ce::media::ForgetUnmeasuredOutputs(MediaState().measuredRenderLatencies);
 
     SetInjectVideoCaptureRequestedState(false, "recording stop");
 

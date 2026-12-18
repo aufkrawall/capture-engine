@@ -39,6 +39,24 @@ inline std::vector<std::string> OutputsToMeasure(const std::vector<AudioConfig>&
     return outputs;
 }
 
+// Every start asks for the outputs again, because the default may be another device by now and one that is still the same
+// costs nothing. Only what could not be measured is left alone until the recording is over: it would hold up a start that
+// asks twice.
+inline std::vector<std::string> OutputsToAskFor(const std::vector<AudioConfig>& sources,
+                                                const std::map<std::string, double>& latencies) {
+    std::vector<std::string> outputs = OutputsToMeasure(sources);
+    std::erase_if(outputs, [&](const std::string& output) {
+        const auto found = latencies.find(output);
+        return found != latencies.end() && found->second <= 0.0;
+    });
+    return outputs;
+}
+
+// After a recording: a headset that was switched off or held by another program is tried again for the next one.
+inline void ForgetUnmeasuredOutputs(std::map<std::string, double>& latencies) {
+    std::erase_if(latencies, [](const auto& entry) { return entry.second <= 0.0; });
+}
+
 struct RenderLatencyResult {
     int measured = 0;   // sources that got their own output's delay
     int assumed = 0;    // sources that got the default output's instead

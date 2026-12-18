@@ -20,4 +20,7 @@ std::optional<ERole> FollowedRole(const std::string& selector);
 // The name Windows shows for an endpoint, UTF-8; empty when unreadable.
 std::string EndpointFriendlyName(IMMDevice* device);
 
+// The endpoint's id, UTF-8; empty when there is none.
+std::string EndpointId(IMMDevice* device);
+
 }  // namespace ce::audio

@@ -190,7 +190,7 @@ struct MediaSessionState {
     std::atomic<uint32_t> injectCadenceDroppedFrames{0};
     std::atomic<uint64_t> activePathMismatchFramesDiscarded{0};
     WgcRuntimeLogSnapshot wgcRuntimeLogSnapshot;
-    // Delay of every output asked about in this session, in ms by the source's device text (negative: not measurable).
+    // Delay of every output asked about, in ms by the source's device text (negative: could not be measured).
     std::map<std::string, double> measuredRenderLatencies;
     // Removes the legacy on-disk latency cache once per session (DeleteLegacyAudioLatencyCacheFileOnce).
     bool legacyAudioLatencyCacheCleanupAttempted = false;

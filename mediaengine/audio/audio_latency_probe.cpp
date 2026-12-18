@@ -12,6 +12,7 @@
 
 #include "common/ipc/av_sync_latency_channel.h"
 #include "audio_time_utils.h"
+#include "common/platform/raii_helpers.h"
 #include "endpoint_lookup.h"
 #include "mediaengine/engine/mediaengine.h"  // DLL_Log
 #include "mediaengine/engine/mediaengine_handles.h"
@@ -100,17 +101,28 @@ uint32_t ExtractChannelMask(const WAVEFORMATEX* wf) {
     return 0;
 }
 
-std::string WideToUtf8(const wchar_t* w) {
-    if (!w) {
-        return std::string();
+// The id of the output each selector means right now, so that the default output and the device that is the default are
+// one; empty where there is none.
+std::vector<std::string> ResolveOutputs(const std::vector<std::string>& selectors) {
+    std::vector<std::string> ids(selectors.size());
+    const HRESULT apartment = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    {
+        ce::ComGuard<IMMDeviceEnumerator> enumerator;
+        if (SUCCEEDED(CoCreateInstance(kCLSID_MMDeviceEnumerator, nullptr, CLSCTX_ALL, kIID_IMMDeviceEnumerator,
+                                       reinterpret_cast<void**>(enumerator.put()))) &&
+            enumerator) {
+            for (size_t index = 0; index < selectors.size(); ++index) {
+                const ce::ComGuard<IMMDevice> device(FindEndpoint(enumerator.get(), selectors[index], eRender));
+                ids[index] = EndpointId(device.get());
+                if (ids[index].empty())
+                    DLL_Log("[AVSyncProbe] no output to measure for '%s'",
+                            selectors[index].empty() ? "default" : selectors[index].c_str());
+            }
+        }
     }
-    const int len = WideCharToMultiByte(CP_UTF8, 0, w, -1, nullptr, 0, nullptr, nullptr);
-    if (len <= 1) {
-        return std::string();
-    }
-    std::string out(static_cast<size_t>(len - 1), '\0');
-    WideCharToMultiByte(CP_UTF8, 0, w, -1, out.data(), len, nullptr, nullptr);
-    return out;
+    if (SUCCEEDED(apartment))
+        CoUninitialize();
+    return ids;
 }
 
 // Returns "session" for a value carried over from an earlier media process through the inherited
@@ -469,7 +481,6 @@ RenderLatencyProbeResult MeasureRenderEndpointLatency(const std::string& selecto
     IMMDevice* device = nullptr;
     IAudioClient* probeClient = nullptr;  // transient, only for GetMixFormat
     WAVEFORMATEX* mixFormat = nullptr;
-    wchar_t* deviceIdW = nullptr;
 
     auto cleanup = [&]() {
         SafeRelease(probeClient);
@@ -478,10 +489,6 @@ RenderLatencyProbeResult MeasureRenderEndpointLatency(const std::string& selecto
         if (mixFormat) {
             CoTaskMemFree(mixFormat);
             mixFormat = nullptr;
-        }
-        if (deviceIdW) {
-            CoTaskMemFree(deviceIdW);
-            deviceIdW = nullptr;
         }
         if (coInitOwned) {
             CoUninitialize();
@@ -503,9 +510,7 @@ RenderLatencyProbeResult MeasureRenderEndpointLatency(const std::string& selecto
         return result;
     }
 
-    if (SUCCEEDED(device->GetId(&deviceIdW))) {
-        result.deviceKey = WideToUtf8(deviceIdW);
-    }
+    result.deviceKey = EndpointId(device);
 
     hr = device->Activate(kIID_IAudioClient, CLSCTX_ALL, nullptr, reinterpret_cast<void**>(&probeClient));
     if (FAILED(hr) || !probeClient) {
@@ -630,17 +635,19 @@ RenderLatencyProbeResult MeasureRenderEndpointLatency(const std::string& selecto
     return result;
 }
 
-std::vector<double> MeasureRenderEndpointLatencies(const std::vector<std::string>& selectors,
-                                                   ce::av_sync::LatencyChannelBlock* sessionChannel) {
-    std::vector<double> latencies(selectors.size(), -1.0);
+namespace {
+
+// At the same time, so a recording waits for the slowest endpoint and not for all of them.
+std::vector<double> MeasureAtOnce(const std::vector<std::string>& endpoints,
+                                  ce::av_sync::LatencyChannelBlock* sessionChannel) {
+    std::vector<double> latencies(endpoints.size(), -1.0);
     const auto measure = [&](size_t index) {
-        const RenderLatencyProbeResult result = MeasureRenderEndpointLatency(selectors[index], sessionChannel);
+        const RenderLatencyProbeResult result = MeasureRenderEndpointLatency(endpoints[index], sessionChannel);
         if (result.ok)
             latencies[index] = result.latencyMs;
     };
-    // At the same time, so a recording waits for the slowest endpoint and not for all of them.
     std::vector<std::thread> others;
-    for (size_t index = 1; index < selectors.size(); ++index) {
+    for (size_t index = 1; index < endpoints.size(); ++index) {
         try {
             others.emplace_back(WithInheritedLogRoute([&measure, index] { measure(index); }));
         } catch (const std::exception& error) {
@@ -648,11 +655,20 @@ std::vector<double> MeasureRenderEndpointLatencies(const std::vector<std::string
             measure(index);
         }
     }
-    if (!selectors.empty())
+    if (!endpoints.empty())
         measure(0);
     for (std::thread& other : others)
         other.join();
     return latencies;
+}
+
+}  // namespace
+
+std::vector<double> MeasureRenderEndpointLatencies(const std::vector<std::string>& selectors,
+                                                   ce::av_sync::LatencyChannelBlock* sessionChannel) {
+    return MeasureEachEndpointOnce(ResolveOutputs(selectors), [&](const std::vector<std::string>& endpoints) {
+        return MeasureAtOnce(endpoints, sessionChannel);
+    });
 }
 
 ce::av_sync::LatencyChannelBlock* AcceptRenderLatencyChannel(void* channelBlock) {

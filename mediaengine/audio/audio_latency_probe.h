@@ -362,6 +362,25 @@ RenderLatencyProbeResult MeasureRenderEndpointLatency(const std::string& selecto
 std::vector<double> MeasureRenderEndpointLatencies(const std::vector<std::string>& selectors,
                                                    ce::av_sync::LatencyChannelBlock* sessionChannel);
 
+// Hands `measure` every endpoint of `ids` once and gives each place its answer; negative where the id is empty. Two
+// markers on one endpoint at the same moment would each be taken for the other.
+template <typename Measure>
+std::vector<double> MeasureEachEndpointOnce(const std::vector<std::string>& ids, Measure&& measure) {
+    std::vector<std::string> endpoints;
+    for (const std::string& id : ids) {
+        if (!id.empty() && std::find(endpoints.begin(), endpoints.end(), id) == endpoints.end())
+            endpoints.push_back(id);
+    }
+    const std::vector<double> answers = measure(endpoints);
+    std::vector<double> latencies;
+    latencies.reserve(ids.size());
+    for (const std::string& id : ids) {
+        const size_t at = static_cast<size_t>(std::find(endpoints.begin(), endpoints.end(), id) - endpoints.begin());
+        latencies.push_back(at < answers.size() ? answers[at] : -1.0);
+    }
+    return latencies;
+}
+
 // Validates a controller-owned session latency channel from common/ipc/av_sync_latency_channel.h and
 // returns it for the pipeline to attach (nullptr detaches). Without a channel the cache is process-local,
 // and because the media process is disposable that means every recording pays the full measurement on the
