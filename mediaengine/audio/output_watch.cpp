@@ -36,6 +36,7 @@ void OutputWatch::Start(const std::vector<std::string>& recorded, const std::vec
     // names the device.
     std::vector<std::string> names = recorded;
     std::vector<uint64_t> keys;
+    keys.reserve(recorded.size() + played.size());
     for (const std::string& device : recorded) {
         keys.push_back(backend_.EndpointKey(device, true));
     }
@@ -161,8 +162,8 @@ void OutputWatch::Find(const std::string& processName, uint32_t processId) {
         }
         recording = recording_;
     }
-    aside_.Add([this, processName, processId, recording] {
-        for (const std::string& output : backend_.OutputsOfProgram(processName, processId)) {
+    aside_.Add([this, name = processName, processId, recording] {
+        for (const std::string& output : backend_.OutputsOfProgram(name, processId)) {
             ListenTo(output, backend_.EndpointKey(output, true), recording);
         }
     });

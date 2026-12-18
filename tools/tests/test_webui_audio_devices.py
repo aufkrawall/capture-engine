@@ -230,7 +230,8 @@ let routing = null;
 function element(tag, options, children) {
     return {
         tag: tag, hidden: !!(options && options.hidden), textContent: (options && options.text) || '', attributes: {},
-        children: children || [], listeners: {}, style: { setProperty: function () {} }, classList: { toggle: function () {} },
+        children: children || [], listeners: {}, style: { setProperty: function () {} },
+        classList: { toggle: function () {} },
         setAttribute: function (name, value) { this.attributes[name] = value; },
         addEventListener: function (name, listener) { this.listeners[name] = listener; },
         appendChild: function (child) { this.children.push(child); }, remove: function () {}
@@ -238,7 +239,11 @@ function element(tag, options, children) {
 }
 const globals = {
     document: { hidden: false }, Date: { now: function () { return now; } },
-    setTimeout: function (run, delay) { const timer = { run: run, at: now + delay }; timers.push(timer); return timer; },
+    setTimeout: function (run, delay) {
+        const timer = { run: run, at: now + delay };
+        timers.push(timer);
+        return timer;
+    },
     clearTimeout: function (timer) { timers = timers.filter(function (item) { return item !== timer; }); }
 };
 const ce = load({
@@ -247,7 +252,9 @@ const ce = load({
     icons: { create: function () { return element('icon'); } },
     store: { subscribe: function () { return function () {}; }, scope: function () { return 'global'; } },
     trackPicker: { routing: function () { return routing; } },
-    devices: { audio: function () { return DESK; }, sawAudio: function () {}, onChange: function () { return function () {}; } },
+    devices: {
+        audio: function () { return DESK; }, sawAudio: function () {}, onChange: function () { return function () {}; }
+    },
     api: { send: function (method, path, body) {
         return new Promise(function (done) { sent.push({ path: path, body: body, done: done }); });
     } }

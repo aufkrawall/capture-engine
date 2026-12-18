@@ -14,7 +14,7 @@ namespace ce::test_support {
 // Deletes a test's folder and everything in it, a link itself and never what it points at. The library's remove_all gives
 // up at a directory junction, so every run of a fixture with one used to leave its folder behind. False when something
 // could not be deleted.
-inline bool RemoveTestTree(const std::filesystem::path& path) {
+inline bool RemoveTestTree(const std::filesystem::path& path) noexcept try {
     const DWORD attributes = GetFileAttributesW(path.c_str());
     if (attributes == INVALID_FILE_ATTRIBUTES)
         return GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND;
@@ -33,6 +33,8 @@ inline bool RemoveTestTree(const std::filesystem::path& path) {
             complete = RemoveTestTree(entry) && complete;
     }
     return RemoveDirectoryW(path.c_str()) != FALSE && complete;
+} catch (...) {
+    return false;
 }
 
 // Own only a directory this instance created exclusively. Windows can still

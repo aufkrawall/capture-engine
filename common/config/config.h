@@ -38,16 +38,10 @@ struct AudioConfig {
     int outputChannels = 0;          // resolved internal track layout; 0 = stereo fallback
     uint32_t outputChannelMask = 0;  // WAVEFORMATEXTENSIBLE/FFmpeg-compatible channel mask
     std::string trackTitle;          // resolved title of the track this source's encoder writes; "" = its number
-    // Per-source capture latency in ms (this source's audio lands this late vs the video
-    // content clock). Latency is a per-DEVICE-DOMAIN property, not really per-source:
-    //   Domain 1 = default render endpoint: system loopback ([SystemAudio]/[SystemAudio.N]) AND
-    //              every profile/legacy app process-loopback source capture the same endpoint, so
-    //              they share ONE latency = [AudioSync] audio_capture_latency_ms (optionally
-    //              auto-measured; see audio_latency_probe).
-    //   Domain 2 = each microphone/input device: its own latency ([AudioSync] mic_capture_latency_ms
-    //              or a per-mic capture_latency_ms override); it must NOT inherit the loopback value.
-    // Override per section with capture_latency_ms. Used to equalize sources and delay video to
-    // match. Measure with run_av_sync_matrix.py --raw-offset-gate (120 fps).
+    // How late this source's sound arrives compared to the picture, in ms; the picture and the faster sources wait for the
+    // longest one. It belongs to the device: an output's is measured (audio_latency_probe.h) unless [AudioSync]
+    // audio_capture_latency_ms or the section's capture_latency_ms names it, and a program has that of the output it plays
+    // on. A microphone never takes an output's, only mic_capture_latency_ms or its section's own.
     float captureLatencyMs = 0.0f;
     // captureLatencyMs is what was measured for the output this source hears, not a wish of the settings. Where that
     // output changes during a recording, the new one's delay takes its place.

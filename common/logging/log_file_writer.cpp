@@ -172,12 +172,9 @@ bool FileWriter::Drain(uint32_t limitMs) const {
 }
 
 std::unique_ptr<FileWriter> CurrentWriter::Replace(std::unique_ptr<FileWriter> next) {
-    std::unique_ptr<FileWriter> previous(writer_.exchange(next.release()));
+    FileWriter* const previous = writer_.exchange(next.release());
     // Flush() announces itself before it takes the pointer, so one that is not announced by now has the new one.
-    if (previous && Flushing()) {
-        (void)previous.release();
-    }
-    return previous;
+    return std::unique_ptr<FileWriter>(Flushing() ? nullptr : previous);
 }
 
 bool CurrentWriter::Flush(uint32_t limitMs) {
