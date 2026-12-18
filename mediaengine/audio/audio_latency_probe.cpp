@@ -4,13 +4,17 @@
 #include <mmdeviceapi.h>
 #include <windows.h>
 
+#include <exception>
 #include <mutex>
+#include <thread>
 #include <utility>
 #include <vector>
 
 #include "common/ipc/av_sync_latency_channel.h"
 #include "audio_time_utils.h"
+#include "endpoint_lookup.h"
 #include "mediaengine/engine/mediaengine.h"  // DLL_Log
+#include "mediaengine/engine/mediaengine_handles.h"
 
 // Render->loopback latency self-measurement (WASAPI orchestration). The pure DSP/cache/aggregation
 // logic lives in audio_latency_probe.h and is unit-tested; this file only drives the audio hardware
@@ -45,7 +49,6 @@ constexpr double kProbeMaxSpreadMs = 8.0;  // ~half a 60 fps frame; well within 
 
 std::mutex g_LatencyCacheMutex;
 std::vector<LatencyCacheEntry> g_LatencyMemoryCache;
-bool g_LegacyDiskCacheCleanupAttempted = false;
 uint64_t NowQpc100ns() {
     LARGE_INTEGER freq = {};
     LARGE_INTEGER now = {};
@@ -110,45 +113,6 @@ std::string WideToUtf8(const wchar_t* w) {
     return out;
 }
 
-std::string LegacyCacheFilePath(const std::string& cacheDir) {
-    if (cacheDir.empty()) {
-        return std::string();
-    }
-    std::string path = cacheDir;
-    if (path.back() != '\\' && path.back() != '/') {
-        path += '\\';
-    }
-    path += "audio_latency_cache.ini";
-    return path;
-}
-
-void CleanupLegacyDiskCacheOnce(const std::string& cacheDir) {
-    const std::string path = LegacyCacheFilePath(cacheDir);
-    if (path.empty()) {
-        return;
-    }
-
-    {
-        std::lock_guard<std::mutex> lock(g_LatencyCacheMutex);
-        if (g_LegacyDiskCacheCleanupAttempted) {
-            return;
-        }
-        g_LegacyDiskCacheCleanupAttempted = true;
-    }
-
-    const DWORD attrs = GetFileAttributesA(path.c_str());
-    if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_DIRECTORY)) {
-        return;
-    }
-
-    if (DeleteFileA(path.c_str())) {
-        DLL_Log("[AVSyncProbe] legacyDiskCache=deleted cacheMode=memory file=audio_latency_cache.ini");
-    } else {
-        DLL_Log("[AVSyncProbe] legacyDiskCache=delete_failed cacheMode=memory file=audio_latency_cache.ini error=%lu",
-                static_cast<unsigned long>(GetLastError()));
-    }
-}
-
 // Returns "session" for a value carried over from an earlier media process through the inherited
 // channel, "memory" for this process's own cache, or nullptr on a miss. The session channel is
 // consulted second and folded into the process cache so repeated lookups stay local.
@@ -174,10 +138,9 @@ const char* LookupCache(const std::string& key, double* outMs, ce::av_sync::Late
 }
 
 void StoreMemoryCache(const std::string& key, double latencyMs, ce::av_sync::LatencyChannelBlock* channel) {
-    {
-        std::lock_guard<std::mutex> lock(g_LatencyCacheMutex);
-        UpsertLatencyCache(g_LatencyMemoryCache, key, latencyMs);
-    }
+    // Several endpoints are measured at once, so the lock covers the channel too: its writers must not overlap.
+    std::lock_guard<std::mutex> lock(g_LatencyCacheMutex);
+    UpsertLatencyCache(g_LatencyMemoryCache, key, latencyMs);
     // Publish to the session channel so the NEXT disposable media process starts warm. Best
     // effort: a failure only costs that process a re-probe.
     if (channel && !ce::av_sync::UpsertLatencyChannel(*channel, key, latencyMs)) {
@@ -188,19 +151,6 @@ void StoreMemoryCache(const std::string& key, double latencyMs, ce::av_sync::Lat
 size_t MemoryCacheEntryCount() {
     std::lock_guard<std::mutex> lock(g_LatencyCacheMutex);
     return g_LatencyMemoryCache.size();
-}
-
-void ClearMemoryCacheForForceRemeasure(const std::string& key) {
-    if (key.empty()) {
-        return;
-    }
-    std::lock_guard<std::mutex> lock(g_LatencyCacheMutex);
-    g_LatencyMemoryCache.erase(std::remove_if(g_LatencyMemoryCache.begin(), g_LatencyMemoryCache.end(),
-                                              [&](const LatencyCacheEntry& e) { return e.key == key; }),
-                               g_LatencyMemoryCache.end());
-    // The session channel entry is deliberately left alone: the fresh measurement overwrites it
-    // through StoreMemoryCache, and clearing it first would strand the next process on a miss if
-    // this forced measurement finds no consensus.
 }
 
 // Downmix one interleaved float frame block to mono channel 0 (sufficient for narrowband
@@ -501,7 +451,7 @@ bool MeasureOnceMs(IMMDevice* device, const WAVEFORMATEX* mixFormat, const Probe
 
 }  // namespace
 
-RenderLatencyProbeResult MeasureRenderEndpointLatency(const std::string& cacheDir, bool forceRemeasure,
+RenderLatencyProbeResult MeasureRenderEndpointLatency(const std::string& selector,
                                                       ce::av_sync::LatencyChannelBlock* sessionChannel) {
     RenderLatencyProbeResult result;
 
@@ -546,9 +496,9 @@ RenderLatencyProbeResult MeasureRenderEndpointLatency(const std::string& cacheDi
         return result;
     }
 
-    hr = enumerator->GetDefaultAudioEndpoint(eRender, eConsole, &device);
-    if (FAILED(hr) || !device) {
-        DLL_Log("[AVSyncProbe] GetDefaultAudioEndpoint(eRender) failed: 0x%x", hr);
+    device = FindEndpoint(enumerator, selector, eRender);
+    if (!device) {
+        DLL_Log("[AVSyncProbe] no output to measure for '%s'", selector.empty() ? "default" : selector.c_str());
         cleanup();
         return result;
     }
@@ -591,33 +541,26 @@ RenderLatencyProbeResult MeasureRenderEndpointLatency(const std::string& cacheDi
     const bool sessionChannelAttached = sessionChannel != nullptr;
     DLL_Log(
         "[AVSyncProbe] endpoint: key=%s rate=%d channels=%d bits=%d blockAlign=%d channelMask=0x%x "
-        "devicePeriod=%lluus minPeriod=%lluus force=%d cacheMode=%s cacheDir=deprecated",
+        "devicePeriod=%lluus minPeriod=%lluus cacheMode=%s",
         deviceKey.c_str(), sampleRate, channels, bitsPerSample, blockAlign, channelMask,
         static_cast<unsigned long long>(defaultPeriod100ns / 10), static_cast<unsigned long long>(minPeriod100ns / 10),
-        forceRemeasure ? 1 : 0, sessionChannelAttached ? "memory+session" : "memory");
+        sessionChannelAttached ? "memory+session" : "memory");
 
-    CleanupLegacyDiskCacheOnce(cacheDir);
-
-    // Cache lookup (unless forced): this process's memory first, then the controller-owned session
-    // channel. No persistent endpoint latency file is used.
-    if (!forceRemeasure) {
-        double cached = 0.0;
-        const char* source = LookupCache(deviceKey, &cached, sessionChannel);
-        if (source && IsPlausibleLatencyMs(cached)) {
-            DLL_Log("[AVSyncProbe] cache=%s_hit key=%s latency=%.3f ms entries=%zu (no marker rendered)", source,
-                    deviceKey.c_str(), cached, MemoryCacheEntryCount());
-            result.ok = true;
-            result.fromCache = true;
-            result.latencyMs = cached;
-            cleanup();
-            return result;
-        }
-        DLL_Log("[AVSyncProbe] cache=miss key=%s entries=%zu sessionChannel=%d", deviceKey.c_str(),
-                MemoryCacheEntryCount(), sessionChannelAttached ? 1 : 0);
-    } else {
-        ClearMemoryCacheForForceRemeasure(deviceKey);
-        DLL_Log("[AVSyncProbe] cache=memory_bypass key=%s entries=%zu", deviceKey.c_str(), MemoryCacheEntryCount());
+    // Cache lookup: this process's memory first, then the controller-owned session channel. No persistent endpoint
+    // latency file is used.
+    double cached = 0.0;
+    const char* source = LookupCache(deviceKey, &cached, sessionChannel);
+    if (source && IsPlausibleLatencyMs(cached)) {
+        DLL_Log("[AVSyncProbe] cache=%s_hit key=%s latency=%.3f ms entries=%zu (no marker rendered)", source,
+                deviceKey.c_str(), cached, MemoryCacheEntryCount());
+        result.ok = true;
+        result.fromCache = true;
+        result.latencyMs = cached;
+        cleanup();
+        return result;
     }
+    DLL_Log("[AVSyncProbe] cache=miss key=%s entries=%zu sessionChannel=%d", deviceKey.c_str(), MemoryCacheEntryCount(),
+            sessionChannelAttached ? 1 : 0);
 
     if (!IsIEEEFloatFormat(mixFormat)) {
         DLL_Log("[AVSyncProbe] fallback reason=unsupported_mix_format tag=%u bits=%u",
@@ -685,6 +628,31 @@ RenderLatencyProbeResult MeasureRenderEndpointLatency(const std::string& cacheDi
 
     cleanup();
     return result;
+}
+
+std::vector<double> MeasureRenderEndpointLatencies(const std::vector<std::string>& selectors,
+                                                   ce::av_sync::LatencyChannelBlock* sessionChannel) {
+    std::vector<double> latencies(selectors.size(), -1.0);
+    const auto measure = [&](size_t index) {
+        const RenderLatencyProbeResult result = MeasureRenderEndpointLatency(selectors[index], sessionChannel);
+        if (result.ok)
+            latencies[index] = result.latencyMs;
+    };
+    // At the same time, so a recording waits for the slowest endpoint and not for all of them.
+    std::vector<std::thread> others;
+    for (size_t index = 1; index < selectors.size(); ++index) {
+        try {
+            others.emplace_back(WithInheritedLogRoute([&measure, index] { measure(index); }));
+        } catch (const std::exception& error) {
+            DLL_Log("[AVSyncProbe] measuring in turn, no thread available: %s", error.what());
+            measure(index);
+        }
+    }
+    if (!selectors.empty())
+        measure(0);
+    for (std::thread& other : others)
+        other.join();
+    return latencies;
 }
 
 ce::av_sync::LatencyChannelBlock* AcceptRenderLatencyChannel(void* channelBlock) {

@@ -51,9 +51,10 @@ HRESULT STDMETHODCALLTYPE AudioCapture::EndpointListener::OnDeviceRemoved(LPCWST
 
 HRESULT STDMETHODCALLTYPE AudioCapture::EndpointListener::OnDefaultDeviceChanged(EDataFlow flow, ERole role,
                                                                                 LPCWSTR) {
-    // deviceId_ and isLoopback_ are fixed for the lifetime of a registration
+    // followedRole_ and isLoopback_ are fixed for the lifetime of a registration
     // (set by Start() before the worker registers, cleared only after join).
-    if (ce::audio::IsFollowedDefaultDeviceChange(owner_.deviceId_.empty(), owner_.isLoopback_,
+    if (owner_.followedRole_ &&
+        ce::audio::IsFollowedDefaultDeviceChange(static_cast<int>(*owner_.followedRole_), owner_.isLoopback_,
                                                  static_cast<int>(flow), static_cast<int>(role))) {
         owner_.defaultDeviceChanged_.store(true, std::memory_order_release);
     }
@@ -91,11 +92,11 @@ void AudioCapture::UnregisterEndpointListenerOnWorker() {
 }
 
 bool AudioCapture::DefaultEndpointDiffersFromActiveOnWorker() {
-    if (!pEnumerator) {
+    if (!pEnumerator || !followedRole_) {
         return false;
     }
     IMMDevice* defaultDevice = nullptr;
-    if (FAILED(pEnumerator->GetDefaultAudioEndpoint(isLoopback_ ? eRender : eCapture, eConsole, &defaultDevice)) ||
+    if (FAILED(pEnumerator->GetDefaultAudioEndpoint(isLoopback_ ? eRender : eCapture, *followedRole_, &defaultDevice)) ||
         !defaultDevice) {
         return false;
     }

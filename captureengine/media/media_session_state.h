@@ -10,6 +10,7 @@
 #include <atomic>
 #include <cstdint>
 #include <memory>
+#include <map>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -189,12 +190,8 @@ struct MediaSessionState {
     std::atomic<uint32_t> injectCadenceDroppedFrames{0};
     std::atomic<uint64_t> activePathMismatchFramesDiscarded{0};
     WgcRuntimeLogSnapshot wgcRuntimeLogSnapshot;
-    std::string avSyncConfidence = "low";
-    std::string avSyncReason = "not_measured";
-    bool avSyncUsedAudioProbe = false;
-    // Auto-detected render-endpoint audio latency, measured once per session (<0 = not measured / unavailable).
-    double autoDetectedRenderLatencyMs = -1.0;
-    bool renderLatencyMeasureAttempted = false;
+    // Delay of every output asked about in this session, in ms by the source's device text (negative: not measurable).
+    std::map<std::string, double> measuredRenderLatencies;
     // Removes the legacy on-disk latency cache once per session (DeleteLegacyAudioLatencyCacheFileOnce).
     bool legacyAudioLatencyCacheCleanupAttempted = false;
     std::mutex legacyAudioLatencyCacheCleanupMutex;

@@ -101,7 +101,7 @@ static void ReleaseMediaEngineModule() {
     ce::mediaengine_api::MediaEngine_ConvertToRetainedFrame = nullptr;
     ce::mediaengine_api::MediaEngine_ReleaseRetainedFrameConverter = nullptr;
     ce::mediaengine_api::MediaEngine_ReportCaptureGpuMemory = nullptr;
-    ce::mediaengine_api::MediaEngine_MeasureRenderEndpointLatency = nullptr;
+    ce::mediaengine_api::MediaEngine_MeasureRenderEndpointLatencies = nullptr;
     ce::mediaengine_api::MediaEngine_RecoverRecording = nullptr;
 }
 
@@ -194,8 +194,8 @@ static bool ResolveMediaEngineExports(HMODULE module, Resolver resolve) {
     success &= GetFunc(module, "MediaEngine_SaveReplay", &ce::mediaengine_api::MediaEngine_SaveReplay, resolve);
     success &= GetFunc(module, "MediaEngine_GetReplaySaveResult",
                        &ce::mediaengine_api::MediaEngine_GetReplaySaveResult, resolve);
-    success &= GetFunc(module, "MediaEngine_MeasureRenderEndpointLatency",
-                       &ce::mediaengine_api::MediaEngine_MeasureRenderEndpointLatency, resolve);
+    success &= GetFunc(module, "MediaEngine_MeasureRenderEndpointLatencies",
+                       &ce::mediaengine_api::MediaEngine_MeasureRenderEndpointLatencies, resolve);
     success &= GetFunc(module, "MediaEngine_RecoverRecording", &ce::mediaengine_api::MediaEngine_RecoverRecording,
                        resolve);
 

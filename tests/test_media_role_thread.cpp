@@ -36,7 +36,7 @@ namespace targets = ce::vulkan_layer_targets;
 //
 // Nothing here starts a recording or capture, injects, or opens an audio endpoint. The configuration has no enabled audio
 // source (LoadSafeConfig checks it), and the render-latency probe is off (audio_latency_autodetect=0): the probe is the one
-// step that plays a marker tone, and MeasureRenderLatencyOnce returns before calling it. Case 1 only: a product
+// step that plays a marker tone, and MeasureRenderLatencies returns before calling it. Case 1 only: a product
 // mediaengine.dll is refused by the unit-test build identity (mediaengine_loader.cpp, MediaEngineBuildIdentityMatches).
 
 namespace {

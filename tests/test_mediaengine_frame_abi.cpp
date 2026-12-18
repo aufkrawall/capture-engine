@@ -28,7 +28,7 @@ TEST(MediaEngineFrameAbiTest, DroppedLegacyExportsStayGone) {
                              "MediaEngine_GetBuildIdentity", "MediaEngine_RunProcessLoopbackWorker",
                              "MediaEngine_RunProcessLoopbackWorkerV2",
                              "MediaEngine_RunProcessLoopbackWorkerV3",
-                             "MediaEngine_Create", "MediaEngine_Destroy", "MediaEngine_MeasureRenderEndpointLatency",
+                             "MediaEngine_Create", "MediaEngine_Destroy", "MediaEngine_MeasureRenderEndpointLatencies",
                              "MediaEngine_RecoverRecording"}) {
         SCOPED_TRACE(name);
         EXPECT_NE(GetProcAddress(module, name), nullptr);

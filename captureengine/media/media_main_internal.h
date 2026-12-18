@@ -153,8 +153,8 @@ void ApplyAutoDetectedRenderLatencyToConfig(AppConfig& config);
 
 void DeleteLegacyAudioLatencyCacheFileOnce(const std::string& cacheDir);
 
-void MeasureRenderLatencyOnce(const AppConfig& config, const std::string& cacheDir,
-                              ce::av_sync::LatencyChannelBlock* latencyChannel);
+void MeasureRenderLatencies(const AppConfig& config, const std::string& cacheDir,
+                            ce::av_sync::LatencyChannelBlock* latencyChannel);
 
 const char* WgcIngressAdmissionReasonName(uint32_t code);
 

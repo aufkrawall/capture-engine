@@ -6,7 +6,7 @@
 // buffer latency, not the full render->loopback path, for others), so it cannot reliably tell us
 // how late loopback audio lands vs the video content clock. This module measures the real
 // render-endpoint latency directly: it renders a brief NEAR-INAUDIBLE marker (a short windowed
-// tone near Nyquist / ultrasonic, low amplitude) to the default render endpoint and detects its
+// tone near Nyquist / ultrasonic, low amplitude) to a render endpoint and detects its
 // onset in a LOOPBACK capture of that same endpoint. Loopback taps the DIGITAL render mix before
 // the DAC/speaker, so even an ultrasonic marker is captured perfectly and the measured delay is
 // the driver-hidden render->loopback path latency.
@@ -345,22 +345,22 @@ struct RenderLatencyProbeResult {
     bool ok = false;         // a usable latency is available (cache hit or fresh measurement)
     bool measured = false;   // true if a fresh WASAPI measurement was performed this call
     bool fromCache = false;  // true if served from the process-memory cache
-    double latencyMs = 0.0;  // render->loopback latency for the default render endpoint
+    double latencyMs = 0.0;  // render->loopback latency of the measured output
     std::string deviceKey;   // cache key (deviceId|rate|channels)
     int sampleRate = 0;
     int channels = 0;
 };
 
-// Measure (or load from process-memory cache) the default render endpoint's render->loopback capture latency by
-// rendering a brief near-inaudible marker and detecting its onset in a loopback capture of the
-// same endpoint. `cacheDir` is accepted for ABI compatibility only; no persistent cache is read or
-// written. When `forceRemeasure` is true any process-memory value is ignored. `sessionChannel` is the
-// pipeline's attached controller-owned channel (nullptr = none). This call is
-// fail-safe: it never throws and returns ok=false on any error (caller falls back to config). Plays
-// a faint calibration sound once per uncached endpoint per CE process. Logs every component via
-// DLL_Log.
-RenderLatencyProbeResult MeasureRenderEndpointLatency(const std::string& cacheDir, bool forceRemeasure,
+// Measure (or take from the cache) how late an output's loopback delivers, by rendering a brief near-inaudible marker on
+// it and finding it in a loopback capture of the same output. `selector` is the device text of an audio source
+// (common/config/audio_device_selector.h). `sessionChannel` is the pipeline's attached controller-owned channel (nullptr =
+// none). Fail-safe: never throws, ok=false on any error. Plays the marker once per uncached endpoint. Logs through DLL_Log.
+RenderLatencyProbeResult MeasureRenderEndpointLatency(const std::string& selector,
                                                       ce::av_sync::LatencyChannelBlock* sessionChannel);
+
+// The same for several outputs at once, in their order; negative where one could not be measured.
+std::vector<double> MeasureRenderEndpointLatencies(const std::vector<std::string>& selectors,
+                                                   ce::av_sync::LatencyChannelBlock* sessionChannel);
 
 // Validates a controller-owned session latency channel from common/ipc/av_sync_latency_channel.h and
 // returns it for the pipeline to attach (nullptr detaches). Without a channel the cache is process-local,

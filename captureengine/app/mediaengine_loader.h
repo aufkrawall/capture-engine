@@ -72,8 +72,8 @@ typedef void (*MediaEngine_ReleaseRetainedFrameConverter_t)(MediaEngineHandle en
 typedef void (*MediaEngine_ReportCaptureGpuMemory_t)(MediaEngineHandle engine, uint64_t reservoirBytes,
                                                      uint32_t reservoirSlots, uint64_t otherBytes,
                                                      bool sharedAcrossDevices);
-typedef bool (*MediaEngine_MeasureRenderEndpointLatency_t)(const char* cacheDir, bool forceRemeasure,
-                                                           void* latencyChannel, double* outLatencyMs);
+typedef void (*MediaEngine_MeasureRenderEndpointLatencies_t)(const char* const* devices, uint32_t deviceCount,
+                                                             void* latencyChannel, double* outLatencyMs);
 typedef int (*MediaEngine_RecoverRecording_t)(const wchar_t* stagingPath, wchar_t* outputPath, uint32_t outputCapacity,
                                               int64_t* endUs, const volatile long* cancel);
 
@@ -135,7 +135,7 @@ inline MediaEngine_QueryRetainedFrameRoute_t MediaEngine_QueryRetainedFrameRoute
 inline MediaEngine_ConvertToRetainedFrame_t MediaEngine_ConvertToRetainedFrame = nullptr;
 inline MediaEngine_ReleaseRetainedFrameConverter_t MediaEngine_ReleaseRetainedFrameConverter = nullptr;
 inline MediaEngine_ReportCaptureGpuMemory_t MediaEngine_ReportCaptureGpuMemory = nullptr;
-inline MediaEngine_MeasureRenderEndpointLatency_t MediaEngine_MeasureRenderEndpointLatency = nullptr;
+inline MediaEngine_MeasureRenderEndpointLatencies_t MediaEngine_MeasureRenderEndpointLatencies = nullptr;
 inline MediaEngine_RecoverRecording_t MediaEngine_RecoverRecording = nullptr;
 }  // namespace ce::mediaengine_api
 

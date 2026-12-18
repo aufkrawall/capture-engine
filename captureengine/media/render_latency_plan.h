@@ -1,0 +1,70 @@
+#pragma once
+
+// Each output delivers its loopback later than the sound was played, by an amount of its own. This decides which outputs
+// have to be measured for a configuration, and gives every source the delay of the output it hears.
+
+#include <algorithm>
+#include <map>
+#include <string>
+#include <vector>
+
+#include "common/config/config.h"
+
+namespace ce::media {
+
+// A source whose delay is measured: it hears an output and the settings name no delay for it. Microphones have a timing
+// of their own (mic_capture_latency_ms).
+inline bool TakesMeasuredRenderLatency(const AudioConfig& source) {
+    return source.enabled && source.sourceType != AudioConfig::Microphone && source.captureLatencyMs == 0.0f;
+}
+
+// The device text of the output a source hears. A program plays where Windows sends it, which is the default output
+// unless its user chose another one, and nothing tells.
+inline std::string OutputHeardBy(const AudioConfig& source) {
+    return source.sourceType == AudioConfig::SystemAudio ? source.device : std::string();
+}
+
+// The outputs to measure, each once. The default output comes first whenever anything is measured, because it stands in
+// for an output that cannot be.
+inline std::vector<std::string> OutputsToMeasure(const std::vector<AudioConfig>& sources) {
+    std::vector<std::string> outputs;
+    for (const AudioConfig& source : sources) {
+        if (!TakesMeasuredRenderLatency(source))
+            continue;
+        if (outputs.empty())
+            outputs.emplace_back();
+        const std::string output = OutputHeardBy(source);
+        if (std::find(outputs.begin(), outputs.end(), output) == outputs.end())
+            outputs.push_back(output);
+    }
+    return outputs;
+}
+
+struct RenderLatencyResult {
+    int measured = 0;   // sources that got their own output's delay
+    int assumed = 0;    // sources that got the default output's instead
+    int unknown = 0;    // sources without any
+    float longestMs = 0.0f;
+};
+
+// `latencies`: milliseconds by device text; an output that could not be measured is absent or not positive.
+inline RenderLatencyResult GiveRenderLatencies(std::vector<AudioConfig>& sources,
+                                               const std::map<std::string, double>& latencies) {
+    const auto known = [&](const std::string& output) {
+        const auto found = latencies.find(output);
+        return found != latencies.end() && found->second > 0.0 ? found->second : 0.0;
+    };
+    RenderLatencyResult result;
+    for (AudioConfig& source : sources) {
+        if (!TakesMeasuredRenderLatency(source))
+            continue;
+        const double own = known(OutputHeardBy(source));
+        const double latency = own > 0.0 ? own : known("");
+        ++(own > 0.0 ? result.measured : latency > 0.0 ? result.assumed : result.unknown);
+        source.captureLatencyMs = static_cast<float>(latency);
+        result.longestMs = std::max(result.longestMs, source.captureLatencyMs);
+    }
+    return result;
+}
+
+}  // namespace ce::media

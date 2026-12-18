@@ -83,6 +83,9 @@ std::string MediaProcessSession::refreshActiveConfig(bool forceReload, HWND targ
     // Normalize runtime-only sync state before comparing with the active config. Otherwise a
     // config.ini reload with no real media changes would compare file defaults (usually 0 ms)
     // against the active auto-detected render latency and reload unnecessarily.
+    // A profile can name an output nobody has measured yet.
+    if (!MediaState().recording.load(std::memory_order_acquire))
+        MeasureRenderLatencies(resolvedConfig, mediaCacheDir, latencyChannel);
     ApplyAutoDetectedRenderLatencyToConfig(resolvedConfig);
 
     const bool mediaConfigChanged = !MediaEngineConfigEquals(config, resolvedConfig);

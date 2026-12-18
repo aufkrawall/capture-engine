@@ -56,7 +56,7 @@ TEST(MediaEngineInstanceTest, CaptureGaugesBelongToTheirPipeline) {
     EXPECT_FALSE(fromSecond.captureSharedAcrossDevices);
 }
 
-// The session latency channel reaches the render probe as an argument (MediaEngine_MeasureRenderEndpointLatency),
+// The session latency channel reaches the render probe as an argument (MediaEngine_MeasureRenderEndpointLatencies),
 // so only a compatible block is ever read by it.
 TEST(MediaEngineInstanceTest, SessionLatencyChannelIsAcceptedOnlyWhenCompatible) {
     auto block = std::make_unique<ce::av_sync::LatencyChannelBlock>();

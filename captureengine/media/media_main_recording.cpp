@@ -1,4 +1,5 @@
 #include "media_main_internal.h"
+#include "render_latency_plan.h"
 
 #include "common/capture/detached_live_state.h"
 #include "common/capture/output_completion_notification.h"
@@ -12,66 +13,41 @@ void StampAvSyncStatus(AppConfig& config, const char* confidence, const char* re
     config.avSyncUsedAudioProbe = usedAudioProbe;
 }
 
-// Apply the auto-detected render-endpoint latency to render-domain sources (system loopback + app
-// process loopback only). No-op when autodetect is off, a manual override is configured, or no
-// value has been measured. Microphones (Domain 2) are never touched here. Cheap and idempotent.
+// Gives every output and program source the measured delay of the output it hears (render_latency_plan.h). No-op when
+// autodetect is off, a manual override is configured, or nothing was measured. Cheap and idempotent.
 void ApplyAutoDetectedRenderLatencyToConfig(AppConfig& config) {
-    int renderDomainSources = 0;
-    int micDomainSources = 0;
-    for (const auto& s : config.audioSources) {
-        const bool renderDomain = s.sourceType == AudioConfig::SystemAudio || s.sourceType == AudioConfig::AppAudio;
-        if (renderDomain) {
-            ++renderDomainSources;
-        } else if (s.sourceType == AudioConfig::Microphone) {
-            ++micDomainSources;
-        }
-    }
-
     if (config.audioCaptureLatencyMs > 0.0f) {
         StampAvSyncStatus(config, "medium", "manual_config_override", config.audioCaptureLatencyMs, false);
-        LogInfo(
-            "[AVSyncAuto] passiveInputs renderSources=%d micSources=%d generalRenderLatencyMs=%.3f "
-            "autodetect=%d probe=skipped chosenDelayMs=%.3f confidence=medium reason=manual_config_override",
-            renderDomainSources, micDomainSources, static_cast<double>(config.audioCaptureLatencyMs),
-            config.audioLatencyAutodetect ? 1 : 0, static_cast<double>(config.audioCaptureLatencyMs));
+        LogInfo("[AVSyncAuto] every output: %.3f ms from the settings (audio_capture_latency_ms); nothing is measured",
+                static_cast<double>(config.audioCaptureLatencyMs));
         return;
     }
-
     if (!config.audioLatencyAutodetect) {
         StampAvSyncStatus(config, "low", "autodetect_disabled", 0.0f, false);
-        LogWarn(
-            "[AVSyncAuto] passiveInputs renderSources=%d micSources=%d generalRenderLatencyMs=0.000 "
-            "autodetect=0 probe=disabled chosenDelayMs=0.000 confidence=low reason=autodetect_disabled",
-            renderDomainSources, micDomainSources);
+        LogWarn("[AVSyncAuto] no output delay is applied: measuring is switched off (audio_latency_autodetect)");
         return;
     }
-
-    if (MediaState().autoDetectedRenderLatencyMs <= 0.0) {
-        StampAvSyncStatus(config, MediaState().avSyncConfidence.c_str(), MediaState().avSyncReason.c_str(), 0.0f, MediaState().avSyncUsedAudioProbe);
-        LogWarn(
-            "[AVSyncAuto] passiveInputs renderSources=%d micSources=%d generalRenderLatencyMs=0.000 "
-            "autodetect=1 probe=%s chosenDelayMs=0.000 confidence=%s reason=%s",
-            renderDomainSources, micDomainSources, MediaState().renderLatencyMeasureAttempted ? "unavailable" : "not_attempted",
+    const auto result = ce::media::GiveRenderLatencies(config.audioSources, MediaState().measuredRenderLatencies);
+    if (result.measured + result.assumed + result.unknown == 0)
+        return;  // nothing hears an output, or every source has its delay already
+    const bool known = result.unknown == 0;
+    const bool everyOutputMeasured = known && result.assumed == 0;
+    StampAvSyncStatus(config, everyOutputMeasured ? "high" : known ? "medium" : "low",
+                      everyOutputMeasured ? "audio_probe_render_loopback"
+                      : known             ? "default_output_assumed_for_unmeasured"
+                                          : "probe_unavailable_passive_insufficient",
+                      result.longestMs, known);
+    for (size_t index = 0; index < config.audioSources.size(); ++index) {
+        const AudioConfig& source = config.audioSources[index];
+        if (source.enabled && source.sourceType != AudioConfig::Microphone)
+            LogInfo("[AVSyncAuto] source=%zu device=%s delayMs=%.3f", index,
+                    source.sourceType == AudioConfig::AppAudio ? source.processName.c_str()
+                                                              : (source.device.empty() ? "default" : source.device.c_str()),
+                    static_cast<double>(source.captureLatencyMs));
+    }
+    LogInfo("[AVSyncAuto] outputs measured=%d assumed=%d unknown=%d longestMs=%.3f confidence=%s reason=%s",
+            result.measured, result.assumed, result.unknown, static_cast<double>(result.longestMs),
             config.avSyncConfidence.c_str(), config.avSyncReason.c_str());
-        return;
-    }
-    const float ms = static_cast<float>(MediaState().autoDetectedRenderLatencyMs);
-    config.audioCaptureLatencyMs = ms;
-    int applied = 0;
-    for (auto& s : config.audioSources) {
-        const bool renderDomain = s.sourceType == AudioConfig::SystemAudio || s.sourceType == AudioConfig::AppAudio;
-        if (renderDomain && s.captureLatencyMs == 0.0f) {  // inherited auto default, no per-source override
-            s.captureLatencyMs = ms;
-            ++applied;
-        }
-    }
-    StampAvSyncStatus(config, MediaState().avSyncConfidence.c_str(), MediaState().avSyncReason.c_str(), ms, MediaState().avSyncUsedAudioProbe);
-    LogInfo(
-        "[AVSyncAuto] passiveInputs renderSources=%d micSources=%d generalRenderLatencyMs=0.000 autodetect=1 "
-        "probe=%s chosenDelayMs=%.3f appliedSources=%d confidence=%s reason=%s domain=render_endpoint",
-        renderDomainSources, micDomainSources,
-        config.avSyncUsedAudioProbe ? "audio_render_loopback" : "memory_cache_or_manual", static_cast<double>(ms),
-        applied, config.avSyncConfidence.c_str(), config.avSyncReason.c_str());
 }
 
 void DeleteLegacyAudioLatencyCacheFileOnce(const std::string& cacheDir) {
@@ -106,57 +82,27 @@ void DeleteLegacyAudioLatencyCacheFileOnce(const std::string& cacheDir) {
     }
 }
 
-// Perform the one-time product-safe audio-only render->loopback measurement. Call only when NOT
-// recording. On a cache miss it may render a near-inaudible marker; it never opens a calibration
-// window or emits a video stimulus. Safe to call repeatedly; it runs at most once per process and
-// is a cheap memory cache hit otherwise.
-void MeasureRenderLatencyOnce(const AppConfig& config, const std::string& cacheDir,
-                              ce::av_sync::LatencyChannelBlock* latencyChannel) {
+// Measures the delay of every output the configuration needs and has not been asked about yet. Call only when NOT
+// recording: an output that is not in the session's cache plays a near-inaudible marker. It never opens a calibration
+// window or emits a video stimulus.
+void MeasureRenderLatencies(const AppConfig& config, const std::string& cacheDir,
+                            ce::av_sync::LatencyChannelBlock* latencyChannel) {
     DeleteLegacyAudioLatencyCacheFileOnce(cacheDir);
-    if (MediaState().renderLatencyMeasureAttempted) {
+    if (config.audioCaptureLatencyMs > 0.0f || !config.audioLatencyAutodetect)
         return;
-    }
-    if (config.audioCaptureLatencyMs > 0.0f) {
-        MediaState().renderLatencyMeasureAttempted = true;  // disabled or manual override: never measure
-        MediaState().autoDetectedRenderLatencyMs = -1.0;
-        MediaState().avSyncConfidence = "medium";
-        MediaState().avSyncReason = "manual_config_override";
-        MediaState().avSyncUsedAudioProbe = false;
-        LogInfo("[AVSyncAuto] probe=skipped confidence=medium reason=manual_config_override configuredDelayMs=%.3f",
-                static_cast<double>(config.audioCaptureLatencyMs));
+    auto& measured = MediaState().measuredRenderLatencies;
+    std::vector<std::string> outputs = ce::media::OutputsToMeasure(config.audioSources);
+    std::erase_if(outputs, [&](const std::string& output) { return measured.contains(output); });
+    if (outputs.empty() || !ce::mediaengine_api::MediaEngine_MeasureRenderEndpointLatencies)
         return;
-    }
-    if (!config.audioLatencyAutodetect) {
-        MediaState().renderLatencyMeasureAttempted = true;
-        MediaState().autoDetectedRenderLatencyMs = -1.0;
-        MediaState().avSyncConfidence = "low";
-        MediaState().avSyncReason = "autodetect_disabled";
-        MediaState().avSyncUsedAudioProbe = false;
-        LogWarn("[AVSyncAuto] probe=disabled confidence=low reason=autodetect_disabled chosenDelayMs=0.000");
-        return;
-    }
-    MediaState().renderLatencyMeasureAttempted = true;
-
-    // Audio-only render->loopback probe (Start-anchor) - the default active auto-detect.
-    double ms = 0.0;
-    if (ce::mediaengine_api::MediaEngine_MeasureRenderEndpointLatency &&
-        ce::mediaengine_api::MediaEngine_MeasureRenderEndpointLatency(cacheDir.c_str(), false, latencyChannel, &ms) &&
-            ms > 0.0) {
-        MediaState().autoDetectedRenderLatencyMs = ms;
-        MediaState().avSyncConfidence = "high";
-        MediaState().avSyncReason = "audio_probe_render_loopback";
-        MediaState().avSyncUsedAudioProbe = true;
-        LogInfo("[AVSyncAuto] probe=audio_render_loopback chosenDelayMs=%.3f confidence=high domain=render_endpoint",
-                ms);
-    } else {
-        MediaState().autoDetectedRenderLatencyMs = -1.0;
-        MediaState().avSyncConfidence = "low";
-        MediaState().avSyncReason = "probe_unavailable_passive_insufficient";
-        MediaState().avSyncUsedAudioProbe = false;
-        LogWarn(
-            "[AVSyncAuto] probe=unavailable chosenDelayMs=0.000 confidence=low "
-            "reason=probe_unavailable_passive_insufficient");
-    }
+    std::vector<const char*> devices;
+    for (const std::string& output : outputs)
+        devices.push_back(output.c_str());
+    std::vector<double> latencies(outputs.size(), -1.0);
+    ce::mediaengine_api::MediaEngine_MeasureRenderEndpointLatencies(
+        devices.data(), static_cast<uint32_t>(devices.size()), latencyChannel, latencies.data());
+    for (size_t index = 0; index < outputs.size(); ++index)
+        measured[outputs[index]] = latencies[index];
 }
 
 bool MediaAudioConfigEquals(const AudioConfig& lhs, const AudioConfig& rhs) {

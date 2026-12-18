@@ -124,34 +124,14 @@ inline bool ShouldReactivateForSilentStall(bool activationQualified, uint64_t no
 // when its endpoint disappears; switching the default (volume flyout, a headset
 // that becomes the default while the speakers stay connected) leaves the old
 // stream alive and silent, and the track used to stay on the old endpoint for
-// the rest of the recording. Only the role CaptureEngine resolves (console) on
-// the source's own data flow is followed, and only onto a different endpoint.
-// Flow/role use the EDataFlow/ERole numbering: eRender=0, eCapture=1, eConsole=0.
-inline bool IsFollowedDefaultDeviceChange(bool followsDefault, bool isLoopback, int flow, int role) {
+// the rest of the recording. Only the role the source follows on its own data
+// flow counts, and only a different endpoint. Flow/role use the
+// EDataFlow/ERole numbering: eRender=0, eCapture=1; eConsole=0,
+// eCommunications=2.
+inline bool IsFollowedDefaultDeviceChange(int followedRole, bool isLoopback, int flow, int role) {
     constexpr int kRender = 0;
     constexpr int kCapture = 1;
-    constexpr int kConsole = 0;
-    return followsDefault && role == kConsole && flow == (isLoopback ? kRender : kCapture);
-}
-
-// Endpoint selection. A source configured with an explicit device records that
-// device or nothing: it used to fall back to the Windows default when the device
-// was absent (unplugged, disabled, renamed), so the recording silently held a
-// different microphone or output and the completion said "saved". An absent
-// requested device now leaves the source waiting (silence, reported degraded);
-// device arrival retries it. Only a source without a configured device follows
-// the default.
-enum class EndpointSelection {
-    UseDefaultDevice,
-    UseRequestedDevice,
-    WaitForRequestedDevice,
-};
-
-inline EndpointSelection SelectCaptureEndpoint(bool explicitDeviceRequested, bool requestedDeviceActive) {
-    if (!explicitDeviceRequested) {
-        return EndpointSelection::UseDefaultDevice;
-    }
-    return requestedDeviceActive ? EndpointSelection::UseRequestedDevice : EndpointSelection::WaitForRequestedDevice;
+    return role == followedRole && flow == (isLoopback ? kRender : kCapture);
 }
 
 inline bool ShouldSwitchToNewDefaultEndpoint(bool haveLiveClient, const wchar_t* activeEndpointId,

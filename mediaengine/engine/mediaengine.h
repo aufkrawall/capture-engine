@@ -214,17 +214,15 @@ MEDIAENGINE_API void MediaEngine_SetInjectSourceReadWakeEvent(MediaEngineHandle 
 // timeoutMs for the outstanding source reads. True when none remain.
 MEDIAENGINE_API bool MediaEngine_FinishInjectSourceReads(MediaEngineHandle engine, uint32_t timeoutMs);
 
-// Measure (or load from process-memory cache) the default render endpoint's
-// render->loopback audio capture latency via a brief near-inaudible marker probe. On success
-// returns true and writes the latency in milliseconds to *outLatencyMs. `cacheDir` is accepted for
-// ABI compatibility only; no persistent cache file is read or written. forceRemeasure ignores the
-// process cache. Fail-safe: returns false on any error (caller falls back to the configured value).
-// Used to auto-detect [General] audio_capture_latency_ms. Does not require MediaEngine_Create.
+// Measures how late each output's loopback delivers, via a brief near-inaudible marker probe, all outputs at once.
+// `devices` are device texts of audio sources (common/config/audio_device_selector.h; "" is the Windows default), UTF-8.
+// Writes milliseconds to outLatencyMs in the same order, negative where it could not be measured (caller falls back).
+// Used to auto-detect [AudioSync] audio_capture_latency_ms. Does not require MediaEngine_Create.
 // `latencyChannel` is the controller-owned session A/V latency channel (a ce::av_sync::LatencyChannelBlock
 // view, passed as void* to keep the ABI free of the type) so the probe costs one measurement per CE session
 // rather than one per disposable media process; nullptr measures without one.
-MEDIAENGINE_API bool MediaEngine_MeasureRenderEndpointLatency(const char* cacheDir, bool forceRemeasure,
-                                                              void* latencyChannel, double* outLatencyMs);
+MEDIAENGINE_API void MediaEngine_MeasureRenderEndpointLatencies(const char* const* devices, uint32_t deviceCount,
+                                                                void* latencyChannel, double* outLatencyMs);
 
 // Repairs one interrupted recording's staging file (mediaengine/mux/recording_recovery.h). Returns a
 // ce::media::RecoveryOutcome value; for kRecovered and kKeptIncomplete writes the new file's path (UTF-16,

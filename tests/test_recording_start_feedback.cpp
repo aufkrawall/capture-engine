@@ -353,7 +353,7 @@ TEST(RecordingStartFeedbackSourceTest, RenderLatencyProbeIsSharedAcrossDisposabl
     // The child must map the channel BEFORE the probe can run: the role maps it in Run, before Init reaches
     // ensureMediaEngineReady() and the probe, which receives the channel as an argument.
     const size_t attach = mediaStart.find("latencyChannel = ce::av_sync::MapInheritedLatencyChannel(");
-    const size_t measure = mediaStart.find("MeasureRenderLatencyOnce(config, mediaCacheDir, latencyChannel)");
+    const size_t measure = mediaStart.find("MeasureRenderLatencies(config, mediaCacheDir, latencyChannel)");
     ASSERT_NE(attach, std::string::npos);
     ASSERT_NE(measure, std::string::npos);
     EXPECT_LT(attach, measure);
@@ -367,8 +367,9 @@ TEST(RecordingStartFeedbackSourceTest, RenderLatencyProbeIsSharedAcrossDisposabl
     EXPECT_NE(probe.find("ce::av_sync::LookupLatencyChannel"), std::string::npos);
 
     // The persistent endpoint-latency file stays banned; the channel is memory only.
-    EXPECT_NE(probe.find("cacheDir=deprecated"), std::string::npos);
-    EXPECT_NE(probe.find("legacyDiskCache=deleted"), std::string::npos);
+    EXPECT_EQ(probe.find("audio_latency_cache.ini"), std::string::npos);
+    EXPECT_NE(ReadSource("captureengine/media/media_main_recording.cpp").find("legacyDiskCache=deleted"),
+              std::string::npos);
 }
 
 // Each probe shot stops once its marker burst is fully captured instead of always recording the

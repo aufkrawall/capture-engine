@@ -29,13 +29,13 @@
 namespace ce::av_sync {
 
 inline constexpr uint32_t kLatencyChannelMagic = 0x43415641;  // "AVAC"
-inline constexpr uint32_t kLatencyChannelVersion = 1;
+inline constexpr uint32_t kLatencyChannelVersion = 2;
 // The endpoint key folds in the device id plus format/period metadata; observed keys are ~120
 // chars. The capacity is fixed so the block stays a trivially copyable POD.
 inline constexpr size_t kLatencyChannelKeyCapacity = 256;
-// One entry per distinct render-endpoint configuration seen during a session. A handful covers
-// device switches and format changes; the oldest entry is replaced once full.
-inline constexpr size_t kLatencyChannelMaxEntries = 4;
+// One entry per distinct render-endpoint configuration seen during a session. Enough for every output a configuration can
+// name (the main one and eight numbered ones) plus device switches and format changes; the oldest is replaced once full.
+inline constexpr size_t kLatencyChannelMaxEntries = 16;
 
 struct LatencyChannelEntry {
     char key[kLatencyChannelKeyCapacity];

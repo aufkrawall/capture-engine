@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <deque>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -23,7 +24,7 @@ public:
     AudioCapture();
     ~AudioCapture() override;
 
-    // Start capturing from a specific device (empty ID = Default)
+    // Start capturing from a device (common/config/audio_device_selector.h; empty follows the Windows default)
     // isLoopback: true for System Audio, false for Mic
     bool Start(const std::string& deviceId, bool isLoopback) override;
     static bool ProbeMixFormat(const std::string& deviceId, bool isLoopback, AudioPacket* format);
@@ -81,6 +82,7 @@ private:
     bool isLoopback_ = false;
     std::string deviceId_;  // Stored so the stream can be re-resolved/re-activated after device invalidation.
     std::string deviceName_;  // worker-only: the resolved endpoint's friendly name, for the logs
+    std::optional<ERole> followedRole_;  // the Windows default the source follows; fixed while the worker runs
     uint64_t endpointKey_ = 0;  // worker-only: AudioEndpointKey of the resolved endpoint
     uint64_t streamLatency100ns_ = 0;
     // Endpoint timing reported by WASAPI at Start(), logged for A/V offset diagnosis.

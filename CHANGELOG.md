@@ -12,6 +12,8 @@ Changes since [v0.1.7168](https://github.com/aufkrawall/capture-engine/releases/
 
 ### Fixed
 
+- **A second output device was recorded with the delay of the first one:** only the Windows default output was measured, and its delay was used for every other output as well, so a wireless headset next to speakers did not match the picture. Each output's delay is now measured on its own, all at the same time.
+- **A microphone plugged into another USB port was no longer found:** Windows then calls it "Microphone (2- ...)", and the recording stayed silent for that source. It is now recognized as the same device when there is only one like it.
 - **Sound ran ahead of the picture when an output or microphone has a long delay:** with a delay above roughly 80 ms (a wireless headset, an AV receiver, or a delay set by hand), audio played a tiny bit too fast for the whole recording, so it was 20 ms early after 40 seconds and kept moving; a game's own track moved up to ten times faster. Sound waiting for the picture is now never sped up or cut, in every recording mode.
 - **Audio-only and variable-frame-rate recordings shifted their sources against each other:** each microphone and output was slowed down or sped up by its own small amount, which left them up to 15 ms apart. Every source now stays exactly where it was heard.
 - **Injected recordings could start with the sound in the wrong place:** an output that was silent when the recording started and played later was recorded too early, or lost its first seconds after a long silence, and an output with more than about 50 ms delay was early from the start. The sound belonging to the first picture is now kept instead of being dropped, so nothing has to be shifted.

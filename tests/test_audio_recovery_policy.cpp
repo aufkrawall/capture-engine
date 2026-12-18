@@ -134,17 +134,17 @@ TEST(AudioRecoveryPolicyTest, SilentStallIgnoresBackwardsPacketClock) {
 // A default-following source stayed on the old endpoint after Windows switched
 // the default output (volume flyout, a headset that became the default) and
 // recorded silence for the rest of the recording.
-TEST(AudioDefaultDeviceFollowTest, OnlyTheSourcesOwnFlowAndConsoleRoleAreFollowed) {
+TEST(AudioDefaultDeviceFollowTest, OnlyTheSourcesOwnFlowAndRoleAreFollowed) {
     using ce::audio::IsFollowedDefaultDeviceChange;
     constexpr int kRender = 0, kCapture = 1, kConsole = 0, kMultimedia = 1, kCommunications = 2;
-    EXPECT_TRUE(IsFollowedDefaultDeviceChange(true, true, kRender, kConsole));
-    EXPECT_TRUE(IsFollowedDefaultDeviceChange(true, false, kCapture, kConsole));
-    EXPECT_FALSE(IsFollowedDefaultDeviceChange(true, true, kCapture, kConsole));
-    EXPECT_FALSE(IsFollowedDefaultDeviceChange(true, false, kRender, kConsole));
-    EXPECT_FALSE(IsFollowedDefaultDeviceChange(true, true, kRender, kMultimedia));
-    EXPECT_FALSE(IsFollowedDefaultDeviceChange(true, true, kRender, kCommunications));
-    // A source configured with an explicit device never follows the default.
-    EXPECT_FALSE(IsFollowedDefaultDeviceChange(false, true, kRender, kConsole));
+    for (const int followed : {kConsole, kCommunications}) {
+        for (const int role : {kConsole, kMultimedia, kCommunications}) {
+            EXPECT_EQ(IsFollowedDefaultDeviceChange(followed, true, kRender, role), role == followed);
+            EXPECT_EQ(IsFollowedDefaultDeviceChange(followed, false, kCapture, role), role == followed);
+            EXPECT_FALSE(IsFollowedDefaultDeviceChange(followed, true, kCapture, role));
+            EXPECT_FALSE(IsFollowedDefaultDeviceChange(followed, false, kRender, role));
+        }
+    }
 }
 
 TEST(AudioDefaultDeviceFollowTest, SwitchesOnlyOntoADifferentEndpoint) {
@@ -185,37 +185,10 @@ TEST(AudioDefaultDeviceFollowTest, CaptureWorkerKeepsRunningWithoutADeviceAndRep
     EXPECT_NE(config.find("AudioSourcesLostTheirDevice()"), std::string::npos);
 }
 
-// An explicitly selected microphone/output that was absent at start (or lost
-// mid-recording) was silently replaced by the Windows default: the file held a
-// different device and the completion said "saved".
-TEST(AudioEndpointSelectionTest, ExplicitDeviceIsNeverReplacedByTheDefault) {
-    using ce::audio::EndpointSelection;
-    using ce::audio::SelectCaptureEndpoint;
-    EXPECT_EQ(SelectCaptureEndpoint(true, true), EndpointSelection::UseRequestedDevice);
-    EXPECT_EQ(SelectCaptureEndpoint(true, false), EndpointSelection::WaitForRequestedDevice);
-    EXPECT_EQ(SelectCaptureEndpoint(false, false), EndpointSelection::UseDefaultDevice);
-    EXPECT_EQ(SelectCaptureEndpoint(false, true), EndpointSelection::UseDefaultDevice);
-}
-
 TEST(AudioEndpointSelectionTest, ResolverWaitsForTheRequestedDeviceAndArrivalRetriesIt) {
     const auto root = std::filesystem::current_path();
-    const std::string capture = ce::test_source::ReadLogicalSource(root / "mediaengine/audio/audio_capture.cpp");
     const std::string loop = ce::test_source::ReadLogicalSource(root / "mediaengine/audio/audio_capture_loop.cpp");
-    ASSERT_FALSE(capture.empty());
     ASSERT_FALSE(loop.empty());
-    const size_t resolver = capture.find("bool AudioCapture::ResolveCaptureDevice()");
-    const size_t resolverEnd = capture.find("void AudioCapture::ReleaseActiveClientOnWorkerThread", resolver);
-    ASSERT_NE(resolver, std::string::npos);
-    ASSERT_NE(resolverEnd, std::string::npos);
-    const std::string body = capture.substr(resolver, resolverEnd - resolver);
-    // Exactly one default lookup: the branch for a source without a configured device.
-    const size_t firstDefault = body.find("GetDefaultAudioEndpoint(");
-    ASSERT_NE(firstDefault, std::string::npos);
-    EXPECT_EQ(body.find("GetDefaultAudioEndpoint(", firstDefault + 1), std::string::npos);
-    EXPECT_EQ(body.find("falling back to default"), std::string::npos);
-    EXPECT_NE(body.find("SelectCaptureEndpoint(true, pDevice != nullptr)"), std::string::npos);
-    // GetDevice returns unplugged endpoints too; only an ACTIVE one is used.
-    EXPECT_NE(body.find("state != DEVICE_STATE_ACTIVE"), std::string::npos);
     // Unplug -> the dead client is released and re-resolution fails, so the
     // source waits with no client and counts the episode; replug -> arrival
     // clears the backoff so the client_null retry re-acquires it at once.

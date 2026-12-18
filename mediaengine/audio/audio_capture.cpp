@@ -1,43 +1,12 @@
 #include "audio_capture_internal.h"
+#include "endpoint_lookup.h"
 #include "mediaengine/engine/mediaengine_handles.h"
-
-// PKEY_Device_FriendlyName defined locally to avoid cross-compile link errors
-// (MinGW on Linux needs INITGUID for the header definition, this is portable)
-static const PROPERTYKEY PKEY_Device_FriendlyName = {
-    {0xa45c254e, 0xdf1c, 0x4efd, {0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0}}, 14};
 
     // NOLINTNEXTLINE(bugprone-throwing-static-initialization) - __uuidof resolves to a compile-time constant GUID
 const IID IID_IAudioClient = __uuidof(IAudioClient);
 
     // NOLINTNEXTLINE(bugprone-throwing-static-initialization) - __uuidof resolves to a compile-time constant GUID
 const IID IID_IAudioCaptureClient = __uuidof(IAudioCaptureClient);
-
-namespace {
-
-// UTF-8 friendly name of an endpoint ("Microphone (USB Microphone)"), empty when unreadable.
-std::string EndpointFriendlyName(IMMDevice* device) {
-    std::string name;
-    IPropertyStore* props = nullptr;
-    if (!device || FAILED(device->OpenPropertyStore(STGM_READ, &props)) || !props) {
-        return name;
-    }
-    PROPVARIANT var = {};
-    if (SUCCEEDED(props->GetValue(PKEY_Device_FriendlyName, &var)) && var.vt == VT_LPWSTR && var.pwszVal) {
-        const int length = WideCharToMultiByte(CP_UTF8, 0, var.pwszVal, -1, nullptr, 0, nullptr, nullptr);
-        if (length > 1) {
-            name.resize(static_cast<size_t>(length));
-            WideCharToMultiByte(CP_UTF8, 0, var.pwszVal, -1, name.data(), length, nullptr, nullptr);
-            name.pop_back();  // the terminator
-        }
-    }
-    if (var.vt == VT_LPWSTR && var.pwszVal) {
-        CoTaskMemFree(var.pwszVal);
-    }
-    props->Release();
-    return name;
-}
-
-}  // namespace
 
 AudioCapture::AudioCapture()
     : pEnumerator(NULL),
@@ -101,68 +70,11 @@ bool AudioCapture::ProbeMixFormat(const std::string& deviceId, bool isLoopback, 
         return false;
     }
 
-    if (deviceId.empty()) {
-        hr = enumerator->GetDefaultAudioEndpoint(dataFlow, eConsole, &device);
-    } else {
-        int wideLen = MultiByteToWideChar(CP_UTF8, 0, deviceId.c_str(), -1, nullptr, 0);
-        if (wideLen > 0) {
-            std::wstring wideId(static_cast<size_t>(wideLen), L'\0');
-            MultiByteToWideChar(CP_UTF8, 0, deviceId.c_str(), -1, wideId.data(), wideLen);
-            hr = enumerator->GetDevice(wideId.c_str(), &device);
-        } else {
-            hr = E_FAIL;
-        }
-
-        if (FAILED(hr)) {
-            IMMDeviceCollection* devices = nullptr;
-            HRESULT enumHr = enumerator->EnumAudioEndpoints(dataFlow, DEVICE_STATE_ACTIVE, &devices);
-            if (SUCCEEDED(enumHr) && devices) {
-                UINT count = 0;
-                devices->GetCount(&count);
-                for (UINT i = 0; i < count && !device; ++i) {
-                    IMMDevice* candidate = nullptr;
-                    if (FAILED(devices->Item(i, &candidate)) || !candidate) {
-                        continue;
-                    }
-                    IPropertyStore* props = nullptr;
-                    if (SUCCEEDED(candidate->OpenPropertyStore(STGM_READ, &props)) && props) {
-                        PROPVARIANT var = {};
-                        if (SUCCEEDED(props->GetValue(PKEY_Device_FriendlyName, &var)) && var.vt == VT_LPWSTR &&
-                            var.pwszVal) {
-                            int nameLen =
-                                WideCharToMultiByte(CP_UTF8, 0, var.pwszVal, -1, nullptr, 0, nullptr, nullptr);
-                            if (nameLen > 0) {
-                                std::string friendlyName(static_cast<size_t>(nameLen), '\0');
-                                WideCharToMultiByte(CP_UTF8, 0, var.pwszVal, -1, friendlyName.data(), nameLen, nullptr,
-                                                    nullptr);
-                                if (!friendlyName.empty() && friendlyName.back() == '\0') {
-                                    friendlyName.pop_back();
-                                }
-                                if (friendlyName == deviceId) {
-                                    device = candidate;
-                                    device->AddRef();
-                                    hr = S_OK;
-                                }
-                            }
-                        }
-                        if (var.vt == VT_LPWSTR && var.pwszVal) {
-                            CoTaskMemFree(var.pwszVal);
-                        }
-                        props->Release();
-                    }
-                    candidate->Release();
-                }
-                devices->Release();
-            }
-        }
-
-        if (!device) {
-            hr = enumerator->GetDefaultAudioEndpoint(dataFlow, eConsole, &device);
-        }
-    }
-
-    if (FAILED(hr) || !device) {
-        DLL_Log("[AudioCapture] ProbeMixFormat endpoint lookup failed: 0x%x", hr);
+    device = ce::audio::FindEndpoint(enumerator, deviceId, dataFlow);
+    if (!device)
+        device = ce::audio::FindEndpoint(enumerator, "", dataFlow);
+    if (!device) {
+        DLL_Log("[AudioCapture] ProbeMixFormat found no endpoint for %s", deviceId.empty() ? "default" : deviceId.c_str());
         cleanup();
         return false;
     }
@@ -202,6 +114,7 @@ bool AudioCapture::Start(const std::string& deviceId, bool isLoopback) {
 
     isLoopback_ = isLoopback;
     deviceId_ = deviceId;  // Remembered so CaptureLoop can re-resolve after device invalidation.
+    followedRole_ = ce::audio::FollowedRole(deviceId);
     streamLatency100ns_ = 0;
     deviceUnavailableEpisodes_.store(0, std::memory_order_release);
     // Clear any stale packets from previous session
@@ -254,95 +167,16 @@ void AudioCapture::CompleteStartup(bool succeeded) {
 }
 
 bool AudioCapture::ResolveCaptureDevice() {
-    HRESULT hr;
-    const EDataFlow dataFlow = isLoopback_ ? eRender : eCapture;
-
-    if (deviceId_.empty()) {
-        hr = pEnumerator->GetDefaultAudioEndpoint(dataFlow, eConsole, &pDevice);
-        DLL_Log("[AudioCapture] Using default %s endpoint", isLoopback_ ? "render (loopback)" : "capture (microphone)");
-    } else {
-        // 1. Try exact device ID match (opaque WASAPI device ID string)
-        int wideLen = MultiByteToWideChar(CP_UTF8, 0, deviceId_.c_str(), -1, nullptr, 0);
-        if (wideLen > 0) {
-            std::wstring wideId(static_cast<size_t>(wideLen), L'\0');
-            MultiByteToWideChar(CP_UTF8, 0, deviceId_.c_str(), -1, wideId.data(), wideLen);
-            hr = pEnumerator->GetDevice(wideId.c_str(), &pDevice);
-            if (SUCCEEDED(hr) && pDevice) {
-                // GetDevice also returns unplugged/disabled endpoints; activating one
-                // only fails later with a less useful error, so require ACTIVE here.
-                DWORD state = 0;
-                if (FAILED(pDevice->GetState(&state)) || state != DEVICE_STATE_ACTIVE) {
-                    DLL_Log("[AudioCapture] Device by ID is not active (state=0x%lx): %s",
-                            static_cast<unsigned long>(state), deviceId_.c_str());
-                    pDevice->Release();
-                    pDevice = nullptr;
-                    hr = E_FAIL;
-                } else {
-                    DLL_Log("[AudioCapture] Using device by ID: %s", deviceId_.c_str());
-                }
-            }
-        } else {
-            hr = E_FAIL;
-        }
-
-        // 2. If GetDevice failed, try matching by friendly name
-        if (FAILED(hr)) {
-            IMMDeviceCollection* pDevices = nullptr;
-            HRESULT enumHr = pEnumerator->EnumAudioEndpoints(dataFlow, DEVICE_STATE_ACTIVE, &pDevices);
-            if (SUCCEEDED(enumHr) && pDevices) {
-                UINT count = 0;
-                pDevices->GetCount(&count);
-                for (UINT i = 0; i < count && !pDevice; i++) {
-                    IMMDevice* pCandidate = nullptr;
-                    if (SUCCEEDED(pDevices->Item(i, &pCandidate)) && pCandidate) {
-                        IPropertyStore* pProps = nullptr;
-                        if (SUCCEEDED(pCandidate->OpenPropertyStore(STGM_READ, &pProps)) && pProps) {
-                            PROPVARIANT var = {};
-                            if (SUCCEEDED(pProps->GetValue(PKEY_Device_FriendlyName, &var)) && var.vt == VT_LPWSTR &&
-                                var.pwszVal) {
-                                int nameLen =
-                                    WideCharToMultiByte(CP_UTF8, 0, var.pwszVal, -1, nullptr, 0, nullptr, nullptr);
-                                if (nameLen > 0) {
-                                    std::string friendlyName(static_cast<size_t>(nameLen), L'\0');
-                                    WideCharToMultiByte(CP_UTF8, 0, var.pwszVal, -1, friendlyName.data(), nameLen,
-                                                        nullptr, nullptr);
-                                    if (!friendlyName.empty() && friendlyName.back() == '\0')
-                                        friendlyName.pop_back();
-                                    if (friendlyName == deviceId_) {
-                                        pDevice = pCandidate;
-                                        pDevice->AddRef();
-                                        hr = S_OK;
-                                        DLL_Log("[AudioCapture] Using device by friendly name: %s", deviceId_.c_str());
-                                    }
-                                }
-                            }
-                            if (var.vt == VT_LPWSTR && var.pwszVal)
-                                CoTaskMemFree(var.pwszVal);
-                            pProps->Release();
-                        }
-                        pCandidate->Release();
-                    }
-                }
-                pDevices->Release();
-            }
-        }
-
-        // 3. The requested device is absent: never substitute the Windows default.
-        // The source waits for it (silence, reported degraded) and device arrival
-        // retries it (audio_recovery_policy.h, SelectCaptureEndpoint).
-        if (ce::audio::SelectCaptureEndpoint(true, pDevice != nullptr) ==
-            ce::audio::EndpointSelection::WaitForRequestedDevice) {
-            DLL_Log("[AudioCapture] Requested %s device '%s' is not available; waiting for it (no default fallback)",
-                    isLoopback_ ? "output" : "input", deviceId_.c_str());
-            return false;
-        }
-    }
-    if (FAILED(hr) || !pDevice) {
-        DLL_Log("[AudioCapture] Endpoint resolution failed: 0x%x", hr);
+    pDevice = ce::audio::FindEndpoint(pEnumerator, deviceId_, isLoopback_ ? eRender : eCapture);
+    if (!pDevice) {
+        // A source that names a device records that device or nothing: never the Windows default in its place. It waits
+        // (silence, reported), and the device's arrival retries it.
+        DLL_Log("[AudioCapture] %s device '%s' is not available; waiting for it", isLoopback_ ? "Output" : "Input",
+                deviceId_.empty() ? "default" : deviceId_.c_str());
         return false;
     }
     // Which physical device a "default" source is: the logs otherwise only say "default".
-    deviceName_ = EndpointFriendlyName(pDevice);
+    deviceName_ = ce::audio::EndpointFriendlyName(pDevice);
     endpointKey_ = 0;
     LPWSTR endpointId = nullptr;
     if (SUCCEEDED(pDevice->GetId(&endpointId)) && endpointId) {

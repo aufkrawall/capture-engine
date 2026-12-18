@@ -269,7 +269,7 @@ bool MediaProcessSession::ensureMediaEngineReady() {
     // no calibration window, no WGC/DX stimulus, and no config.ini delay writeback. Apply the
     // result (or explicit low-confidence reason) before the media engine snapshots config.
     if (!MediaState().recording.load(std::memory_order_acquire)) {
-        MeasureRenderLatencyOnce(config, mediaCacheDir, latencyChannel);
+        MeasureRenderLatencies(config, mediaCacheDir, latencyChannel);
     }
     ApplyAutoDetectedRenderLatencyToConfig(config);
 

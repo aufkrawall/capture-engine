@@ -321,20 +321,16 @@ MEDIAENGINE_API void MediaEngine_ReleaseEncoderTextures(MediaEngineHandle engine
         lease->encoderTextures.Release("host request");
 }
 
-MEDIAENGINE_API bool MediaEngine_MeasureRenderEndpointLatency(const char* cacheDir, bool forceRemeasure,
-                                                              void* latencyChannel, double* outLatencyMs) {
+MEDIAENGINE_API void MediaEngine_MeasureRenderEndpointLatencies(const char* const* devices, uint32_t deviceCount,
+                                                                void* latencyChannel, double* outLatencyMs) {
     // Standalone WASAPI probe; intentionally NOT guarded by a pipeline (it can run before MediaEngine_Create).
     // The probe itself is fail-safe and logs all components.
-    const std::string dir = cacheDir ? cacheDir : "";
-    const ce::audio::RenderLatencyProbeResult r = ce::audio::MeasureRenderEndpointLatency(
-        dir, forceRemeasure, ce::audio::AcceptRenderLatencyChannel(latencyChannel));
-    if (!r.ok) {
-        return false;
-    }
-    if (outLatencyMs) {
-        *outLatencyMs = r.latencyMs;
-    }
-    return true;
+    if (!devices || !outLatencyMs || deviceCount == 0)
+        return;
+    const std::vector<std::string> selectors(devices, devices + deviceCount);
+    const std::vector<double> latencies =
+        ce::audio::MeasureRenderEndpointLatencies(selectors, ce::audio::AcceptRenderLatencyChannel(latencyChannel));
+    std::copy(latencies.begin(), latencies.end(), outLatencyMs);
 }
 
 MEDIAENGINE_API int MediaEngine_RecoverRecording(const wchar_t* stagingPath, wchar_t* outputPath,
