@@ -638,9 +638,11 @@ class WebUiInTheBrowser(GamesPageSteps, LibraryPageSteps, SettingsPageSteps, She
 
         # The run beside it: a report written before the meta element existed, read through the `const DATA` fallback.
         self.page.evaluate("document.querySelectorAll('.benchmarks__row input')[0].click()")
-        self.page.wait_for("document.querySelectorAll('.benchmarks__kpi tbody tr').length === 6", "the KPI table")
-        self.assertIn("Older report without run metadata.",
-                      self.page.evaluate("document.querySelectorAll('.benchmarks__row')[0].textContent"))
+        self.page.wait_for("document.querySelectorAll('.benchmarks__row')[0].textContent.includes("
+                           "'Older report without run metadata.')", "the older report's own words")
+        self.page.wait_for("document.querySelectorAll('.benchmarks__kpi tbody tr').length === 6 && "
+                           "document.querySelectorAll('.benchmarks__kpi tbody tr')[0].cells.length === 3",
+                           "both runs in the KPI table")
         rows = self.page.evaluate(BENCHMARK_KPI_JS)
         self.assertTrue(rows[0].startswith("Average|"), rows[0])
         self.assertIn("60.5 fps", rows[0], "the baseline's average")
