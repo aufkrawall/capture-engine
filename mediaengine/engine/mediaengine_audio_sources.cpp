@@ -141,7 +141,7 @@ int MediaEngine::StartAudioCaptures() {
     int started = 0;
     std::vector<std::string> played;    // the outputs the programs play on
     std::vector<std::string> recorded;  // the outputs that are recorded anyway
-    bool measured = false;              // somebody's delay depends on the output he hears
+    bool measured = false;              // a source's delay depends on the output it hears
     for (AudioSource& src : audioSources) {
         src.outputCorrection.Reset();
         src.heardEndpoint = src.sourceType == AudioConfig::Microphone

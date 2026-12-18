@@ -242,6 +242,33 @@ TEST(ProgramDelayTest, AnOutputThatDeliversLaterThanTheOthersIsStillCompared) {
     EXPECT_LE(delay.Stats().unmatched, 1u);
 }
 
+TEST(ProgramDelayTest, OfTwoOutputsWithTheSameSoundTheFirstOneStays) {
+    // Windows can play one output's sound on another one too. Going back and forth would move the sound each time, since
+    // each output has a delay of its own.
+    ProgramDelay delay;
+    HeardOutputs outputs;
+    const Sound game = Noise(4);
+    const Sound hiss = Noise(6);
+    size_t stream = 99;
+    for (int64_t tick = 0; tick < 6000; ++tick) {
+        const int64_t stamp = kBegin + tick * 10 * kMs;
+        const double second = static_cast<double>(tick) / 100.0;
+        // First the one, then the other carries a little other sound as well.
+        const bool late = tick >= 3000;
+        const Sound first = [&](double at) { return game(at) + (late ? 0.2f : 0.0f) * hiss(at); };
+        const Sound other = [&](double at) { return game(at) + (late ? 0.0f : 0.2f) * hiss(at); };
+        outputs.Observe(3, Packet(first, stamp, second));
+        outputs.Observe(5, Packet(other, stamp, second));
+        delay.Observe(Packet(game, stamp, second - 0.005));
+        delay.Update(outputs);
+        if (delay.Known() && stream == 99)
+            stream = delay.Stats().stream;
+    }
+    EXPECT_EQ(stream, 3u);
+    EXPECT_EQ(delay.Stats().stream, 3u);
+    EXPECT_EQ(delay.Stats().jumps, 0u);
+}
+
 TEST(ProgramDelayTest, AnOutputThatHasStoppedIsNotAskedAgain) {
     // The headset is unplugged: what it played last must not be found again and again in the same place.
     Playback playback;

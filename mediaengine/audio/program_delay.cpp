@@ -38,6 +38,7 @@ constexpr float kSilence = 1e-5f;        // -100 dBFS
 constexpr float kMinScore = 0.05f;       // unrelated signals stay below 0.04
 constexpr float kMinDistinction = 3.0f;  // times the best answer elsewhere, which rules out tones and loops
 constexpr float kStrongScore = 0.25f;    // enough on its own for a first answer
+constexpr float kStay = 1.5f;            // how much better another output has to fit to take over
 constexpr int64_t kPeakHalfWidth = Cells(0.001);
 
 constexpr double kSameHns = 5'000.0;    // answers this close confirm each other
@@ -286,6 +287,7 @@ ProgramDelay::Match ProgramDelay::Compare(const HeardOutputs& outputs, int64_t e
     int64_t loadedEnd = 0;
     int64_t loadedWindow = 0;
     bool loaded = false;
+    float bestRank = 0.0f;
     for (const auto& [stream, output] : outputs.Streams()) {
         const int64_t end = std::min(endCell, output.EndCell());
         const int64_t window = std::min(kMaxWindow, end - std::max(beginCell, output.BeginCell()));
@@ -313,9 +315,12 @@ ProgramDelay::Match ProgramDelay::Compare(const HeardOutputs& outputs, int64_t e
         if (!loaded || !correlator_->Load(output, end - window, static_cast<size_t>(window), correlator_->output)) {
             continue;
         }
+        // Two outputs can play the same sound; the program then stays with the one it was found on.
+        const float preference = known_ && stream == stats_.stream ? kStay : 1.0f;
         double cells = 0.0;
         float score = 0.0f;
-        if (correlator_->Delay(lowest, reach, &cells, &score) && score > best.score) {
+        if (correlator_->Delay(lowest, reach, &cells, &score) && score * preference > bestRank) {
+            bestRank = score * preference;
             best = {true, (static_cast<double>(expected) + cells) * HeardSignal::kCellHns, score, stream, end, window};
         }
     }
