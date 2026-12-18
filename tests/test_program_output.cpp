@@ -64,7 +64,7 @@ TEST(ProgramOutputTest, AProgramCanBeGivenByItsProcess) {
 
 TEST(ProgramOutputTest, ReadingTheMixerNeverFailsAndOnlyTouchesPrograms) {
     // Whatever this machine has, or has not: the call returns and every entry is complete.
-    for (const ProgramSession& session : ce::media::ReadProgramSessions()) {
+    for (const ProgramSession& session : ce::platform::ReadProgramSessions()) {
         EXPECT_NE(session.processId, 0u);
         EXPECT_FALSE(session.outputId.empty());
     }
