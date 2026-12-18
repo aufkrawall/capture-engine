@@ -226,6 +226,13 @@ function main() {
     equal([all.tracks[0].warning, all.tracks[0].note],
           ['', 'System audio and Speakers are the same device right now. This track records it once.'],
           'one device twice on a track is only said');
+    const pairs = fresh({
+        'SystemAudio.1.enabled': draft('true'), 'SystemAudio.1.track': draft('1'),
+        'SystemAudio.1.device': draft('speakers'),
+        'SystemAudio.2.enabled': draft('true'), 'SystemAudio.2.track': draft('1'), 'SystemAudio.2.device': draft('TV'),
+        'SystemAudio.3.enabled': draft('true'), 'SystemAudio.3.track': draft('1'), 'SystemAudio.3.device': draft('tv')
+    }, desk, ['SystemAudio.1.enabled', 'SystemAudio.2.enabled', 'SystemAudio.3.enabled']);
+    equal(pairs.tracks[0].note.split(' This track records it once.').length - 1, 2, 'two devices, each named twice');
     equal(second.tracks[0].note, '', 'and nothing is said about different ones');
     equal(fresh({}, desk).tracks[0].note, '', 'nor about one source');
     const full = model.build({

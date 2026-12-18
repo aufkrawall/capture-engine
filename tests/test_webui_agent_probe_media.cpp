@@ -504,6 +504,8 @@ TEST(AgentAudioTrackRecordTest, WritesWhatItsOwnReaderReadsBack) {
     EXPECT_EQ(cut, "0|aac|2|48000|und|" + std::string(119, 'x'));
     EXPECT_TRUE(ReadAudioTrackRecord(cut, read));
     EXPECT_FALSE(ReadAudioTrackRecord("0|aac|2|48000|und|" + std::string(121, 'x'), read));
+    EXPECT_FALSE(ReadAudioTrackRecord("0|aac|2|48000|und|two\nlines", read)) << "never written like that";
+    EXPECT_FALSE(ReadAudioTrackRecord("0|aac|2|48000|und|\xff\xfe", read)) << "no UTF-8";
     // And the reader is not a guess: a part outside the alphabet, a value past its bound and a record of another shape are
     // all refused, so the route still answers a frame this build did not write.
     for (const char* broken : {"0|aac|2|48000||", "0|aac|65|48000|und|", "0|aac|2|768001|und|", "8|aac|2|48000|und|",

@@ -12,6 +12,7 @@
 #include <atomic>
 #include <future>
 #include <mutex>
+#include <system_error>
 #include <thread>
 #include <utility>
 
@@ -31,6 +32,8 @@ struct AudioMeter : IUnknown {
 protected:
     ~AudioMeter() = default;  // released, never deleted
 };
+// KSDATAFORMAT_SUBTYPE_IEEE_FLOAT, defined here because the header's definition needs a library.
+constexpr GUID kFloatSamples = {0x00000003, 0x0000, 0x0010, {0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71}};
 constexpr GUID kAudioMeterId = {0xC02216F6, 0x8C67, 0x4B5B, {0x9D, 0x00, 0xD0, 0x08, 0xE7, 0x3E, 0x00, 0x64}};
 
 // The reference an interface pointer holds.
@@ -108,11 +111,11 @@ float MeteredPeak(IMMDevice* device) {
 
 // The loudest sample of a packet in the format shared streams use; anything else counts as silence.
 float PacketPeak(const BYTE* data, UINT32 frames, const WAVEFORMATEX& format) {
-    // The sub-format of an extensible format starts with the plain format's tag.
     const bool isFloat =
         format.wFormatTag == WAVE_FORMAT_IEEE_FLOAT ||
         (format.wFormatTag == WAVE_FORMAT_EXTENSIBLE &&
-         reinterpret_cast<const WAVEFORMATEXTENSIBLE&>(format).SubFormat.Data1 == WAVE_FORMAT_IEEE_FLOAT);
+         format.cbSize >= sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX) &&
+         IsEqualGUID(reinterpret_cast<const WAVEFORMATEXTENSIBLE&>(format).SubFormat, kFloatSamples));
     if (!isFloat || format.wBitsPerSample != 32)
         return 0.0f;
     const float* samples = reinterpret_cast<const float*>(data);
@@ -129,10 +132,7 @@ class AudioLevelMeter::Microphone {
 public:
     explicit Microphone(std::string id) : id_(std::move(id)), stop_(CreateEventW(nullptr, TRUE, FALSE, nullptr)) {}
     ~Microphone() {
-        if (stop_)
-            SetEvent(stop_);
-        if (thread_.joinable())
-            thread_.join();
+        End();
         if (stop_)
             CloseHandle(stop_);
     }
@@ -144,8 +144,20 @@ public:
             return ListenOutcome::Failed;
         std::promise<ListenOutcome> opened;
         std::future<ListenOutcome> outcome = opened.get_future();
-        thread_ = std::thread([this, opened = std::move(opened)]() mutable { Run(std::move(opened)); });
+        try {
+            thread_ = std::thread([this, opened = std::move(opened)]() mutable { Run(std::move(opened)); });
+        } catch (const std::system_error&) {
+            return ListenOutcome::Failed;
+        }
         return outcome.get();
+    }
+
+    // Closes the microphone. One thread at a time.
+    void End() {
+        if (stop_)
+            SetEvent(stop_);
+        if (thread_.joinable())
+            thread_.join();
     }
 
     // The loudest sample since the last call; nothing once the test is over or when it listens to another device.
@@ -238,7 +250,11 @@ AudioLevelMeter::AudioLevelMeter() = default;
 AudioLevelMeter::~AudioLevelMeter() = default;
 
 AudioLevels AudioLevelMeter::Read() {
-    const std::lock_guard<std::mutex> lock(mutex_);
+    std::shared_ptr<Microphone> microphone;
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        microphone = microphone_;
+    }
     AudioLevels levels;
     const ComApartment apartment;
     const auto enumerator = CreateEnumerator();
@@ -263,7 +279,7 @@ AudioLevels AudioLevelMeter::Read() {
             entry.capture = flow == eCapture;
             entry.is_default = entry.id == console;
             entry.is_communications = entry.id == communications;
-            const std::optional<float> heard = microphone_ ? microphone_->TakePeak(entry.id) : std::nullopt;
+            const std::optional<float> heard = microphone ? microphone->TakePeak(entry.id) : std::nullopt;
             const float peak = heard ? *heard : MeteredPeak(device.get());
             // The meter of a microphone nobody records stands at zero, which is no statement about the microphone.
             if (!entry.capture || heard || peak > 0.0f)
@@ -276,14 +292,24 @@ AudioLevels AudioLevelMeter::Read() {
 }
 
 ListenOutcome AudioLevelMeter::Listen(std::string_view id) {
-    const std::lock_guard<std::mutex> lock(mutex_);
-    microphone_.reset();  // ends the one before
+    // Opening or closing a microphone can take seconds, as when a Bluetooth headset changes to call quality. The levels
+    // go on being read meanwhile.
+    const std::lock_guard<std::mutex> order(listenMutex_);
+    std::shared_ptr<Microphone> before;
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        before = std::move(microphone_);
+    }
+    if (before)
+        before->End();
     if (id.empty())
         return ListenOutcome::Stopped;
-    auto microphone = std::make_unique<Microphone>(std::string(id));
+    auto microphone = std::make_shared<Microphone>(std::string(id));
     const ListenOutcome outcome = microphone->Start();
-    if (outcome == ListenOutcome::Listening)
+    if (outcome == ListenOutcome::Listening) {
+        const std::lock_guard<std::mutex> lock(mutex_);
         microphone_ = std::move(microphone);
+    }
     return outcome;
 }
 

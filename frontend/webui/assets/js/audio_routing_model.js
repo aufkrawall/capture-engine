@@ -297,14 +297,19 @@
                     return heardOn(source, row, track);
                 });
             });
-            const same = on.filter(function (row) {
-                return row.endpoint && on.some(function (other) { return other !== row && other.endpoint === row.endpoint; });
+            // One group of sources for every device that more than one of them means.
+            const same = [];
+            on.forEach(function (row) {
+                if (!row.endpoint || same.some(function (group) { return group.indexOf(row) >= 0; })) return;
+                const group = on.filter(function (other) { return other.endpoint === row.endpoint; });
+                if (group.length > 1) same.push(group);
             });
             tracks.push({
                 track: track,
                 sources: on.map(function (row) { return { label: nameOf(row), kind: row.kind }; }),
-                note: same.length === 0 ? ''
-                    : listOf(same) + ' are the same device right now. This track records it once.',
+                note: same.map(function (group) {
+                    return listOf(group) + ' are the same device right now. This track records it once.';
+                }).join(' '),
                 warning: twice.length === 0 ? ''
                     : listOf(twice) + ' would be heard twice here: the output device on this track already contains ' +
                         (twice.length === 1 ? 'it' : 'them') + ', and the two can sound hollow together. Use different ' +

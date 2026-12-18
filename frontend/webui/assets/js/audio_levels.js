@@ -26,6 +26,7 @@
     // The lines of the card. `endpoints` is the device list, `levels` the latest answer, `routing` what is recorded
     // (js/audio_routing_model.js), `heard` a Map of when each output last played, kept by the caller, `now` the time.
     function lines(endpoints, levels, routing, heard, now) {
+        const full = ce.audioRoutingModel.additionProblem(routing, 'SystemAudio');
         const byId = new Map();
         levels.forEach(function (entry) { byId.set(entry.id, entry); });
         return endpoints.filter(function (item) { return byId.has(item.id); }).map(function (item) {
@@ -51,7 +52,8 @@
                 roles: roles,
                 level: level,
                 recorded: tracks.length === 0 ? 'Not recorded' : trackWords(tracks),
-                missed: output && tracks.length === 0 && heard.has(item.id) && now - heard.get(item.id) < PLAYING_MS
+                missed: output && tracks.length === 0 && heard.has(item.id) && now - heard.get(item.id) < PLAYING_MS,
+                full: output ? full : ''  // why no further output can be recorded; '' when one can
             };
         });
     }
@@ -71,6 +73,7 @@
         const shown = new Map();  // one line per device, kept while it is connected: a repaint must not lose the focus
         let levels = null;
         let testing = '';
+        let testOver = null;  // the timer that takes a finished test off its button
         let timer = null;
         let over = false;
 
@@ -79,17 +82,25 @@
             problem.hidden = text === '';
         }
 
+        function closeMicrophone() {
+            ce.api.send('POST', 'api/v1/audio/listen', { device: '' });
+        }
+
         function test(id) {
             const start = testing !== id;
             ce.api.send('POST', 'api/v1/audio/listen', { device: start ? id : '' }).then(function (result) {
-                if (over) return;
                 const ok = result && result.ok;
+                if (over) {
+                    if (ok && start) closeMicrophone();  // the page was left while it was being opened
+                    return;
+                }
+                window.clearTimeout(testOver);
                 testing = ok && start ? id : '';
                 say(ok ? '' : (result && result.message) || 'The microphone could not be opened.');
                 if (testing !== '') {
-                    window.setTimeout(function () {
-                        if (testing === id) testing = '';
-                        if (!over) paint();
+                    testOver = window.setTimeout(function () {
+                        testing = '';
+                        paint();
                     }, (Number(result.data && result.data.seconds) || 0) * 1000);
                 }
                 paint();
@@ -116,8 +127,9 @@
             const recorded = dom.el('span', { class: 'audio-levels__recorded' });
             const button = dom.el('button', { class: 'button button--quiet', attrs: { type: 'button' } });
             button.addEventListener('click', function () { (item.output ? record : test)(item.id); });
+            const missed = dom.el('span');
             const warning = dom.el('p', { class: 'audio-levels__warning', attrs: { role: 'status' }, hidden: true }, [
-                ce.icons.create('alert'), dom.el('span', { text: 'Sound is playing here, but this device is not recorded.' })
+                ce.icons.create('alert'), missed
             ]);
             const row = dom.el('li', { class: 'audio-levels__row', attrs: { 'data-device': item.id } }, [
                 ce.icons.create(item.output ? 'audio' : 'microphone'),
@@ -135,7 +147,9 @@
                     meter.classList.toggle('audio-levels__meter--off', next.level === null);
                     dom.set(recorded, next.recorded);
                     warning.hidden = !next.missed;
-                    button.hidden = item.output ? !next.missed || ce.store.scope() !== 'global' : false;
+                    dom.set(missed, 'Sound is playing here, but this device is not recorded.' +
+                        (next.full === '' ? '' : ' ' + next.full));
+                    button.hidden = item.output && (!next.missed || next.full !== '' || ce.store.scope() !== 'global');
                     dom.set(button, item.output ? 'Record it' : testing === item.id ? 'Stop' : 'Test');
                     button.setAttribute('aria-label', button.textContent + ': ' + next.name);
                 }
@@ -187,10 +201,11 @@
             destroy: function () {
                 over = true;
                 window.clearTimeout(timer);
+                window.clearTimeout(testOver);
                 release();
                 releaseDevices();
                 // Leaving the page ends a test at once instead of leaving the microphone open.
-                if (testing !== '') ce.api.send('POST', 'api/v1/audio/listen', { device: '' });
+                if (testing !== '') closeMicrophone();
             }
         };
     }

@@ -238,7 +238,7 @@ std::string FormatAudioTrackRecord(const AgentAudioTrack& track);
 
 // Reads what FormatAudioTrackRecord wrote, and nothing else: exactly six parts - everything after the fifth separator is
 // the title - the ordinal inside kMaxAudioTracks, the codec and the language tokens of the record's alphabet and inside
-// their bounds, and both numbers in 0..their bound.
+// their bounds, both numbers in 0..their bound, and a title that is valid UTF-8 without control characters.
 // False for anything else - a record this build did not write is a frame it cannot read rather than a guess.
 bool ReadAudioTrackRecord(std::string_view record, AgentAudioTrack& out);
 

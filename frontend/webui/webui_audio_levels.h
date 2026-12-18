@@ -67,8 +67,9 @@ public:
 
 private:
     class Microphone;
-    std::mutex mutex_;
-    std::unique_ptr<Microphone> microphone_;
+    std::mutex listenMutex_;  // one Listen() after the other
+    std::mutex mutex_;        // microphone_; never held while a device is opened or closed
+    std::shared_ptr<Microphone> microphone_;
 };
 
 }  // namespace ce::frontend::webui

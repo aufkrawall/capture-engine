@@ -443,7 +443,7 @@ bool ReadAudioTrackRecord(std::string_view record, AgentAudioTrack& out) {
         parts[index] = record.substr(0, separator);
         record.remove_prefix(separator + 1);
     }
-    if (record.size() > kMaxAudioTrackTitleBytes)
+    if (TrackTitle(record) != record)
         return false;
     if (!TrackDecimal(parts[0], static_cast<int64_t>(kMaxAudioTracks) - 1, out.ordinal) ||
         !TrackDecimal(parts[2], kMaxAudioTrackChannels, out.channels) ||

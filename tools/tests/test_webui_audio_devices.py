@@ -23,8 +23,8 @@ PRELUDE = r"""
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-function load(ce, names) {
-    const sandbox = { console: console, setImmediate: setImmediate };
+function load(ce, names, globals) {
+    const sandbox = Object.assign({ console: console, setImmediate: setImmediate }, globals || {});
     sandbox.window = sandbox;
     sandbox.ce = ce;
     const context = vm.createContext(sandbox);
@@ -191,6 +191,125 @@ const seen = function (list, def, calls) {
 """
 
 
+RETRY = r"""
+let reads = 0;
+let broken = true;
+let now = 1000;
+const ce = load({ api: { send: async function () {
+    reads += 1;
+    return broken ? { ok: false } : { ok: true, data: { monitors: [], audio: DESK, cameras: [], encoders: [] } };
+} } }, ['audio_devices.js', 'devices.js'], { Date: { now: function () { return now; } } });
+(async function () {
+    const poll = async function (times) {
+        for (let at = 0; at < times; at += 1) {
+            ce.devices.sawAudio(DESK.map(function (item) {
+                return { id: item.id, default: !!item.isDefault, communications: !!item.isCommunications };
+            }));
+            await new Promise(function (done) { setImmediate(done); });
+        }
+        return reads;
+    };
+    const failed = await poll(5);
+    now += 3000;
+    const again = await poll(5);
+    broken = false;
+    now += 3000;
+    const read = await poll(5);
+    answer({ failed: failed, again: again, read: read, count: ce.devices.audio().length });
+}());
+"""
+
+# The card itself, on a page that is only as real as it needs: elements keep what they are given, and the test turns the
+# clock and answers the requests.
+CARD = r"""
+let timers = [];
+let now = 0;
+const sent = [];
+let build = null;
+let routing = null;
+function element(tag, options, children) {
+    return {
+        tag: tag, hidden: !!(options && options.hidden), textContent: (options && options.text) || '', attributes: {},
+        children: children || [], listeners: {}, style: { setProperty: function () {} }, classList: { toggle: function () {} },
+        setAttribute: function (name, value) { this.attributes[name] = value; },
+        addEventListener: function (name, listener) { this.listeners[name] = listener; },
+        appendChild: function (child) { this.children.push(child); }, remove: function () {}
+    };
+}
+const globals = {
+    document: { hidden: false }, Date: { now: function () { return now; } },
+    setTimeout: function (run, delay) { const timer = { run: run, at: now + delay }; timers.push(timer); return timer; },
+    clearTimeout: function (timer) { timers = timers.filter(function (item) { return item !== timer; }); }
+};
+const ce = load({
+    cards: { register: function (name, card) { build = card.build; } },
+    dom: { el: element, set: function (node, value) { node.textContent = value; return node; } },
+    icons: { create: function () { return element('icon'); } },
+    store: { subscribe: function () { return function () {}; }, scope: function () { return 'global'; } },
+    trackPicker: { routing: function () { return routing; } },
+    devices: { audio: function () { return DESK; }, sawAudio: function () {}, onChange: function () { return function () {}; } },
+    api: { send: function (method, path, body) {
+        return new Promise(function (done) { sent.push({ path: path, body: body, done: done }); });
+    } }
+}, ['audio_devices.js', 'audio_routing_model.js', 'audio_levels.js'], globals);
+const model = function (count) {
+    const routes = [];
+    for (let at = 1; at <= count; at += 1) {
+        routes.push({ kind: 'system', state: 'recorded', section: 'SystemAudio.' + at, process: '', tracks: [at] });
+    }
+    return ce.audioRoutingModel.build({ routes: routes, scope: 'global', profiles: [], endpoints: DESK,
+        read: function () { return { value: 'Unplugged', origin: 'global' }; } });
+};
+const settle = function () { return new Promise(function (done) { setImmediate(done); }); };
+const reply = async function (path, data) {
+    const at = sent.findIndex(function (item) { return item.path === path && !item.answered; });
+    sent[at].answered = true;
+    sent[at].done({ ok: true, data: data });
+    await settle();
+};
+const pass = async function (delay) {
+    now += delay;
+    const due = timers.filter(function (timer) { return timer.at <= now; });
+    timers = timers.filter(function (timer) { return timer.at > now; });
+    due.forEach(function (timer) { timer.run(); });
+    await settle();
+};
+const LEVELS_PATH = 'api/v1/audio/levels', LISTEN = 'api/v1/audio/listen';
+const levels = { endpoints: [{ id: DESK[0].id, level: 50 }, { id: DESK[4].id, level: null }] };
+const asked = function () { return sent.filter(function (item) { return item.path === LISTEN; })
+    .map(function (item) { return item.body.device === '' ? 'stop' : 'start'; }); };
+(async function () {
+    routing = model(1);
+    const card = build();
+    await reply(LEVELS_PATH, levels);
+    const list = card.node.children[0];
+    const line = function (number) { return list.children[number].children; };
+    const button = line(1)[4];
+    const press = async function (seconds) {
+        button.listeners.click();
+        await reply(LISTEN, { listening: seconds > 0, seconds: seconds });
+        return button.textContent;
+    };
+    const room = [line(0)[4].hidden, line(0)[5].hidden, line(0)[5].children[1].textContent];
+    const words = [await press(15)];
+    await pass(10000);
+    words.push(await press(0), await press(15));
+    await pass(6000);   // the first test would be over now
+    words.push(button.textContent);
+    await pass(9000);
+    words.push(button.textContent);
+    routing = model(8);
+    await reply(LEVELS_PATH, levels);
+    const full = [line(0)[4].hidden, line(0)[5].hidden, line(0)[5].children[1].textContent];
+    button.listeners.click();
+    card.destroy();
+    const left = asked();
+    await reply(LISTEN, { listening: true, seconds: 15 });
+    answer({ words: words, room: room, full: full, left: left, closed: asked(), timers: timers.length });
+}());
+"""
+
+
 def shared_cases() -> list[dict]:
     with open(CASES, encoding="utf-8") as handle:
         rows = re.findall(r'^CE_DEVICE_CASE\("([^"]*)", "([^"]*)", (-?\d+)\)$', handle.read(), re.M)
@@ -274,6 +393,22 @@ class AudioDevicesTest(unittest.TestCase):
         self.assertEqual(seen["plugged"], [2, 5], "a headset that was plugged in is read once")
         self.assertEqual(seen["ghostly"], 3, "a device the list never names is not asked for with every level")
         self.assertEqual((seen["last"], seen["count"]), (5, 5), "unplugged and plugged in again is news each time")
+
+    def test_a_device_list_that_failed_is_read_again_a_little_later(self) -> None:
+        seen = self.run_rules(RETRY)
+        self.assertEqual(seen["failed"], 1, "not with every level")
+        self.assertEqual(seen["again"], 2)
+        self.assertEqual((seen["read"], seen["count"]), (3, 5))
+
+    def test_a_microphone_test_shows_its_own_state_and_never_outlives_the_page(self) -> None:
+        seen = self.run_rules(CARD)
+        self.assertEqual(seen["words"], ["Stop", "Test", "Stop", "Stop", "Test"],
+                         "an ended test does not take the next one off its button")
+        self.assertEqual(seen["left"][-1], "start")
+        self.assertEqual(seen["closed"][-1], "stop", "the page was left while the microphone was being opened")
+        self.assertEqual(seen["room"], [False, False, "Sound is playing here, but this device is not recorded."])
+        self.assertEqual(seen["full"][:2], [True, False], "a button that could not do anything is not offered")
+        self.assertIn("There is no room for another", seen["full"][2])
 
 
 if __name__ == "__main__":
