@@ -208,6 +208,7 @@ TEST(CfrStallRecoveryTest, RoomMadeAtOnceLeavesNoHole) {
     // Screen capture gives up 17 of 58 pictures at a time when its pool runs short (Fortnite, 2026-12-18). Taking
     // the newest ones left 118 ms without a picture a moment later.
     std::vector<int64_t> frames;
+    frames.reserve(58);
     for (int64_t index = 0; index < 58; ++index)
         frames.push_back(index * kQpc / 144);
     const int64_t oldest = frames.front();

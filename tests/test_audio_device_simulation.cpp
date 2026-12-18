@@ -420,9 +420,11 @@ TEST(AudioDeviceSimulationTest, TheOtherSourceCarriesOnWhenTheRecordedOneMovesAw
 double WorstPitchError(Session& session, int track, int channel, Span span) {
     double worst = 0.0;
     double before = 0.0;
-    for (double at = span.fromSeconds; at + 1.0 <= span.toSeconds; at += 1.0) {
+    const int seconds = static_cast<int>(span.toSeconds - span.fromSeconds);
+    for (int second = 0; second < seconds; ++second) {
+        const double at = span.fromSeconds + second;
         const double mean = Read(session, track, channel, {at, at + 1.0}).meanMs;
-        if (at > span.fromSeconds)
+        if (second > 0)
             worst = std::max(worst, std::abs(mean - before) / 1000.0);
         before = mean;
     }
@@ -449,9 +451,9 @@ TEST(AudioDeviceSimulationTest, AGamesOwnTrackStaysWithTheOutputThatPlaysIt) {
     EXPECT_IN_PLACE(Read(session, 1, 0, {1.0, 319.0}), 2.0);
     EXPECT_IN_PLACE(Read(session, 2, 0, {0.1, 90.0}), 8.0);  // the start phase fades out inaudibly
     EXPECT_IN_PLACE(Read(session, 2, 0, {90.0, 319.0}), 2.0);
-    for (double at = 90.0; at < 318.0; at += 4.0) {
-        const double output = Read(session, 1, 0, {at, at + 1.0}).meanMs;
-        const double own = Read(session, 2, 0, {at, at + 1.0}).meanMs;
+    for (int at = 90; at < 318; at += 4) {
+        const double output = Read(session, 1, 0, {at * 1.0, at + 1.0}).meanMs;
+        const double own = Read(session, 2, 0, {at * 1.0, at + 1.0}).meanMs;
         EXPECT_NEAR(own, output, 0.35) << at << " s";
     }
     EXPECT_LE(WorstPitchError(session, 2, 0, {0.1, 319.0}), 0.0005);

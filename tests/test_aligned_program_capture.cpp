@@ -35,9 +35,9 @@ constexpr int kRate = 48000;
 constexpr int kFrames = 480;
 
 float Sound(int64_t frame) {
-    static const std::vector<float> noise = [] {
+    static const std::vector<float> noise = [](unsigned seed) {
         std::vector<float> samples(kRate * 64);
-        std::mt19937 random(11);
+        std::mt19937 random(seed);
         std::uniform_real_distribution<float> range(-0.3f, 0.3f);
         for (size_t index = 0; index < samples.size(); index += 4) {
             const float value = range(random);
@@ -45,7 +45,7 @@ float Sound(int64_t frame) {
                 samples[index + part] = value;
         }
         return samples;
-    }();
+    }(11);
     return noise[static_cast<size_t>(frame) % noise.size()];
 }
 

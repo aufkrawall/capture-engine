@@ -141,6 +141,7 @@ TEST(LogFileWriterTest, ThreadsThatLogTogetherKeepTheirOwnOrder) {
     {
         FileWriter writer(std::make_unique<StallingFile::Output>(file));
         std::vector<std::thread> threads;
+        threads.reserve(4);
         for (int id = 0; id < 4; ++id) {
             threads.emplace_back([&writer, id] {
                 for (int i = 0; i < 500; ++i) {
