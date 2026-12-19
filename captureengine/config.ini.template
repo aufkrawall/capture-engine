@@ -202,6 +202,9 @@ fps=120
 ; bitrate is empty.
 rate_control=VBR
 bitrate=125Mbps
+; Ceiling for VBR and quality-driven modes. Short clips and single moments can
+; still go above it. Empty or 0 lets the encoder choose its own ceiling, which
+; can be higher than bitrate.
 max_bitrate=200Mbps
 ; Optional VBV/HRD buffer size such as 250Mbps. Empty lets the encoder choose.
 buffer_size=

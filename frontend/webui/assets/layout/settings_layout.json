@@ -223,10 +223,10 @@
                   "tier": "expert",
                   "widget": "number",
                   "label": "Maximum bitrate",
-                  "help": "The ceiling a variable or quality-driven rate control may reach. Empty lets the encoder choose.",
+                  "help": "The ceiling for variable and quality-driven rate control. Short clips and single moments can still go above it. Empty or 0 lets the encoder choose its own ceiling, which can be higher than the bitrate.",
                   "format": "bitrate",
                   "unit": "Mbps",
-                  "min": "0.1"
+                  "min": "0"
                 },
                 {
                   "key": "Video.rate_control",

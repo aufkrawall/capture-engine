@@ -56,6 +56,11 @@ class ValueFormatsTest(unittest.TestCase):
         self.assertEqual(seen, ["125Mbps"] * 7 + ["12500kbps", "12500kbps", "123457bps", "", "0", "fast", "-5",
                                                   "12 parsecs"])
 
+    def test_no_ceiling_is_a_maximum_bitrate_but_not_a_bitrate(self) -> None:
+        seen = self.run_rules("""[edited('Video.max_bitrate', '0'), edited('Video.max_bitrate', '80Mbps'),
+            edited('Video.bitrate', '0'), formats.toField(row('Video.max_bitrate'), '0')]""")
+        self.assertEqual(seen, ["", "", "Enter at least 0.1.", "0"], "the encoder reads 0 as no ceiling of its own")
+
     def test_the_field_shows_the_number_alone(self) -> None:
         seen = self.run_rules("""['125Mbps', '8500kbps', '125000000', '1234567bps', '', '50M'].map(function (text) {
             return formats.toField(row('Video.bitrate'), text); })""")
