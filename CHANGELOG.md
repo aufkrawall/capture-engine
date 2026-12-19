@@ -21,6 +21,7 @@ Changes since [v0.1.7168](https://github.com/aufkrawall/capture-engine/releases/
 
 ### Fixed
 
+- **Web UI offered scaling settings that did nothing:** "Scaling quality" and "Sharpness" were shown although "Record at" was the native size, and all three although "Scale recordings" was off. They now appear only when a recording is really scaled.
 - **A game's own audio track slowly fell behind:** Windows hands out a single program's sound later and later and does not say so, about 1.6 ms per minute on the PC where this was measured, so the game's track was 57 ms late after half an hour, and a replay buffer left running for hours was off by far more. The track is now compared with the output that plays the game and kept at its exact time for as long as you record, without cuts and without audible changes in pitch.
 - **A game that plays on another output than the Windows default was recorded with the default's delay:** for example on a wireless headset beside speakers, its own track did not match the picture. Capture Engine now looks up where the game plays and uses that output's delay.
 - **Changing the output device during a recording could shift the sound:** every output delivers its sound with a delay of its own, and a recording kept using the delay of the device it began with, also after Windows changed the default output to a headset you plugged in, or after you sent the game to other speakers in the volume mixer. The new output's delay is now used from then on, and a game's own track is compared with the output it plays on now.

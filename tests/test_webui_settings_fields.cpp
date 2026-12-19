@@ -17,6 +17,7 @@
 #include <functional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "source_fragment_reader.h"
 
@@ -151,6 +152,30 @@ TEST_F(SettingsFieldsTest, BitrateIsANumberAndBitDepthIsAList) {
     EXPECT_EQ(27u, preset->value_labels.size()) << "the shared set reached the row";
 }
 
+// Scaling quality and sharpness do nothing while scaling is off, which the schema states, or while the recording keeps its
+// native size, which the layout adds: a size can be any WxH, so the condition names the one value that hides the rows.
+TEST_F(SettingsFieldsTest, ScalingRowsWaitForASizeThatIsScaled) {
+    for (const char* key : {"output_resolution", "quality", "sharpness"}) {
+        SCOPED_TRACE(key);
+        const ce::config::SchemaEntry* entry = ce::config::FindSchemaEntry("VideoScaling", key);
+        ASSERT_NE(nullptr, entry);
+        EXPECT_STREQ("VideoScaling.enabled", entry->depends_on.key);
+        ASSERT_EQ(1u, entry->depends_on.value_count);
+        EXPECT_STREQ("true", entry->depends_on.values[0]);
+    }
+    const LayoutRow* size = layout_.FindRow("VideoScaling.output_resolution");
+    ASSERT_NE(nullptr, size);
+    EXPECT_NE("native", size->LabelFor("native")) << "the value that hides the rows is the one the list offers";
+    for (const char* key : {"VideoScaling.quality", "VideoScaling.sharpness"}) {
+        SCOPED_TRACE(key);
+        const LayoutRow* row = layout_.FindRow(key);
+        ASSERT_NE(nullptr, row);
+        EXPECT_EQ("VideoScaling.output_resolution", row->depends_on_key);
+        EXPECT_TRUE(row->depends_on_values.empty());
+        EXPECT_EQ(std::vector<std::string>{"native"}, row->depends_on_except);
+    }
+}
+
 // What the page writes for a bitrate is what the encoder reads (storedBitrate in js/value_formats.js).
 TEST(SettingsFieldSpelling, TheEncoderReadsEveryBitrateThePageWrites) {
     const struct {
@@ -194,6 +219,10 @@ TEST(SettingsFieldDocument, RefusesAFieldItCannotShow) {
         {R"("widget":"select","value_labels":"missing")", "no value set"},
         {R"("widget":"number","depends_on":{"key":"Audio.codec","values":[]})", "depends_on.values"},
         {R"("widget":"number","depends_on":{"key":"codec","values":["aac"]})", "depends_on.key"},
+        {R"("widget":"number","depends_on":{"key":"Audio.codec"})", "depends_on.values"},
+        {R"("widget":"number","depends_on":{"key":"Audio.codec","except":[]})", "depends_on.except"},
+        {R"("widget":"number","depends_on":{"key":"Audio.codec","values":["aac"],"except":["pcm"]})",
+         "depends_on.except"},
     };
     for (const auto& item : cases) {
         EXPECT_FALSE(layout.Parse(OneRow(item.members), error)) << item.members;

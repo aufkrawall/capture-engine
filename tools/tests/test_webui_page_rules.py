@@ -94,6 +94,47 @@ answer({
 });
 """
 
+# Scaling quality and sharpness change nothing while scaling is off or the recording keeps its native size. The gates are
+# the shipped layout's; the schema's own are stated here as common/config/config_schema_capture.cpp declares them.
+SCALING = r"""
+const layout = JSON.parse(fs.readFileSync(path.join(SCRIPTS, '..', 'layout', 'settings_layout.json'), 'utf8'));
+const wanted = { key: 'VideoScaling.enabled', values: ['true'] };
+const schema = {
+    'VideoScaling.enabled': { type: 'bool', default: 'false' },
+    'VideoScaling.output_resolution': { type: 'string', default: 'native', depends_on: wanted },
+    'VideoScaling.quality': { type: 'enum', default: 'normal', depends_on: wanted },
+    'VideoScaling.sharpness': { type: 'int', default: '100', depends_on: wanted },
+    'Video.rate_control': { type: 'enum', default: 'VBR' },
+    'NVENC.qp': { type: 'int', default: '20', depends_on: { key: 'Video.rate_control', values: ['CQ', 'CQP'] } }
+};
+const ce = load({}, ['store_documents.js']);
+const placed = ce.storeDocuments.parseLayout(layout, ['toggle', 'select', 'segmented', 'number']).rows;
+let values = {};
+ce.store = {
+    scope: function () { return 'global'; },
+    entry: function (key) { return schema[key] || null; },
+    rowFor: function (key) { return placed.get(key.toLowerCase()) || null; },
+    value: function (key) { return values[key] === undefined ? schema[key].default : values[key]; }
+};
+vm.runInContext(fs.readFileSync(path.join(SCRIPTS, 'row_binding.js'), 'utf8'),
+    vm.createContext({ window: { ce: ce } }));
+function waits(enabled, size) {
+    values = { 'VideoScaling.enabled': enabled, 'VideoScaling.output_resolution': size };
+    return ['output_resolution', 'quality', 'sharpness'].map(function (key) {
+        return ce.rowBinding.waitsFor('VideoScaling.' + key).replace('VideoScaling.', '');
+    });
+}
+function quantizer(mode) {
+    values = { 'Video.rate_control': mode };
+    return ce.rowBinding.applies('NVENC.qp');
+}
+answer({
+    off: waits('false', '1080p'), native: waits('true', 'native'), spelled: waits('true', ' Native '),
+    blank: waits('true', ''), preset: waits('true', '1080p'), own: waits('on', '1600x900'),
+    quantizer: [quantizer('cq'), quantizer('CQP'), quantizer('VBR'), quantizer('')]
+});
+"""
+
 ROWS_INPUT = r"""
 const rows = load({}, ['value_formats.js']).valueFormats;
 const fine = { min: 0, max: 1, step: '0.1' };
@@ -185,6 +226,15 @@ class PageRulesTest(unittest.TestCase):
         self.assertEqual(seen["enabled"].lower(), "true", "back to what a new settings file holds")
         self.assertEqual(seen["size"], "3", "a key the template does not differ on goes back to the schema's default")
         self.assertFalse(seen["after"], "nothing is left to reset")
+
+    def test_scaling_rows_that_change_nothing_are_not_offered(self) -> None:
+        seen = self.run_rules(SCALING)
+        self.assertEqual(seen["off"], ["enabled"] * 3, "nothing is scaled, so nothing about it can be set")
+        for size in ("native", "spelled", "blank"):
+            self.assertEqual(seen[size], ["", "output_resolution", "output_resolution"], size)
+        self.assertEqual(seen["preset"], ["", "", ""])
+        self.assertEqual(seen["own"], ["", "", ""], "the file's own spelling of on, and a size of its own")
+        self.assertEqual(seen["quantizer"], [True, True, False, False], "a list of values shows its row as before")
 
     def test_one_untimed_frame_and_one_stall_leave_a_readable_chart(self) -> None:
         seen = self.run_rules(UNTIMED)

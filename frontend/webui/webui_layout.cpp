@@ -245,23 +245,34 @@ bool ParseOmittedWords(const JsonValue& value, const std::string& path, LayoutRo
     return true;
 }
 
-// A row's condition of its own, for a key the schema only describes under another section's name.
+bool ParseStoredValues(const JsonValue& value, std::string_view name, const std::string& path,
+                       std::vector<std::string>& out, std::string& error) {
+    const JsonValue* values = nullptr;
+    if (!RequiredArray(value, name, path, values, error) || !Bounded(*values, Where(path, name), 32, false, error))
+        return false;
+    for (const JsonValue& item : values->items) {
+        if (item.kind != JsonKind::String || item.text.empty())
+            return Fail(error, Where(path, name), "expected stored values");
+        out.push_back(item.text);
+    }
+    return true;
+}
+
+// A row's condition of its own, for a key the schema only describes under another section's name or a condition beside
+// the schema's. It names the values that show the row or, as `except`, the ones that hide it.
 bool ParseDependsOn(const JsonValue& value, const std::string& path, LayoutRow& row, std::string& error) {
-    if (!CheckMembers(value, {"key", "values", "omit"}, path, error))
+    if (!CheckMembers(value, {"key", "values", "except", "omit"}, path, error))
         return false;
     if (!RequiredString(value, "key", path, 128, row.depends_on_key, error))
         return false;
     if (!IsSettingsKey(row.depends_on_key))
         return Fail(error, Where(path, "key"), "expected a settings key such as 'Audio.codec'");
-    const JsonValue* values = nullptr;
-    if (!RequiredArray(value, "values", path, values, error) ||
-        !Bounded(*values, Where(path, "values"), 32, false, error))
+    const bool has_except = value.Member("except") != nullptr;
+    if (has_except && value.Member("values") != nullptr)
+        return Fail(error, Where(path, "except"), "states the condition a second time beside \"values\"");
+    if (has_except ? !ParseStoredValues(value, "except", path, row.depends_on_except, error)
+                   : !ParseStoredValues(value, "values", path, row.depends_on_values, error))
         return false;
-    for (const JsonValue& item : values->items) {
-        if (item.kind != JsonKind::String || item.text.empty())
-            return Fail(error, Where(path, "values"), "expected stored values");
-        row.depends_on_values.push_back(item.text);
-    }
     const JsonValue* omit = value.Member("omit");
     if (omit != nullptr && !ParseOmittedWords(*omit, Where(path, "omit"), row, error))
         return false;

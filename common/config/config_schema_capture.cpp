@@ -108,13 +108,17 @@ std::vector<SchemaEntry> BuildCaptureSchema() {
     // ---- [VideoScaling] ----
     entries.push_back(WithAliases(Bool("VideoScaling", "enabled", kScalingEnabled), "Scaling.enabled"));
     // native, 720p, 1080p, 1440p, 4k, or an explicit WxH pair.
-    entries.push_back(
-        WithAliases(Text("VideoScaling", "output_resolution", kScalingOutputResolution), "Scaling.output_resolution"));
-    entries.push_back(WithAliases(Enum("VideoScaling", "quality", kScalingQuality, kScalingQualityValues),
-                                  "Scaling.quality"));
-    entries.push_back(WithAliases(
-        Int("VideoScaling", "sharpness", kScalingSharpness, kScalingSharpnessMin, kScalingSharpnessMax),
-        "Scaling.sharpness"));
+    entries.push_back(WithDependsOn(
+        WithAliases(Text("VideoScaling", "output_resolution", kScalingOutputResolution), "Scaling.output_resolution"),
+        "VideoScaling.enabled", "true"));
+    // Neither applies at the native size either, which the settings layout states (its depends_on has "except").
+    entries.push_back(WithDependsOn(
+        WithAliases(Enum("VideoScaling", "quality", kScalingQuality, kScalingQualityValues), "Scaling.quality"),
+        "VideoScaling.enabled", "true"));
+    entries.push_back(WithDependsOn(
+        WithAliases(Int("VideoScaling", "sharpness", kScalingSharpness, kScalingSharpnessMin, kScalingSharpnessMax),
+                    "Scaling.sharpness"),
+        "VideoScaling.enabled", "true"));
     // The deprecated filter= spelling rewrites quality and sharpness together (lanczos and bicubic only), so
     // an absent key is the empty text rather than a quality name.
     entries.push_back(WithAliases(Text("VideoScaling", "filter", kScalingFilter), "Scaling.filter"));

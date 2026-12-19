@@ -30,7 +30,8 @@
 // number row displays; instead of writing the labels out, rows with the same ones name a `value_sets` entry. `format`
 // says how the stored text is spelled where that is not plain ("bitrate" is the number in the field plus a unit in the
 // file), `start` is the value a choice row's Custom begins with, and `depends_on` hides a row the way the schema's own
-// member does, for a key the schema describes under another section. A card may instead carry `source`, naming the page module that builds its body: "prefs" for
+// member does, for a key the schema describes under another section or a second condition beside the schema's; its
+// `except` names the values that hide the row where `values` would have to list every other one. A card may instead carry `source`, naming the page module that builds its body: "prefs" for
 // the theme and sidebar the shell owns, "file" for the settings file card and "backup" for exporting and importing
 // the settings name no key at all, "overlay_preview" is the Overlay page's sticky preview pane and "camera_preview"
 // the Face camera tab's frame, neither of them naming a key either. "audio_apps", "audio_tracks" and "audio_devices"
@@ -100,9 +101,11 @@ struct LayoutRow {
     std::string max;   // optional decimal upper bound for number rows whose schema type is string; empty = schema bound
     std::string step;  // optional positive decimal step for number rows (e.g. "0.1", "0.01"); empty = default
     std::string start;  // what a choice row's Custom begins with; empty opens an empty field
-    // The key this row waits for and the values that show it; empty unless the layout states a condition of its own.
+    // The key this row waits for, and either the values that show it or (`except`) the ones that hide it; empty unless
+    // the layout states a condition of its own.
     std::string depends_on_key;
     std::vector<std::string> depends_on_values;
+    std::vector<std::string> depends_on_except;
     // The words this row withholds for one of those values, each with the sentence that says what happens instead
     // (assets/js/rows.js drops them from a select, assets/js/row_binding.js shows the sentence).
     std::vector<OmittedLayoutWord> omitted;

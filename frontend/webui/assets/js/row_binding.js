@@ -26,23 +26,37 @@
         return TRUE_WORDS.indexOf(fold(String(text || '').trim())) >= 0;
     }
 
-    // The setting a row waits for, or '' while the row applies: the schema's depends_on (or the layout's, for a key the
-    // schema only knows under another section's name), and for one encoder's own settings the encoder that is used
-    // (js/encoder_rows.js). In a game's profile the global capture method only counts while that profile follows it; the
-    // card on top of the page (js/game_profile.js) holds the game's own.
+    // Whether a depends_on lets its row apply: the setting it names has one of `values`, or none of `except`. The texts
+    // are compared the way the loader reads them, so a file's "1" or "on" is the "true" a switch waits for, and an empty
+    // text is the default.
+    function holds(gate) {
+        if (!gate) return true;
+        const entry = ce.store.entry(gate.key);
+        const stored = String(ce.store.value(gate.key) || '').trim();
+        const value = stored === '' && entry ? entry.default : stored;
+        const has = function (list) {
+            return list.some(function (wanted) { return ce.storeDocuments.sameValue(entry, value, wanted); });
+        };
+        if (Array.isArray(gate.except) && has(gate.except)) return false;
+        return !Array.isArray(gate.values) || gate.values.length === 0 || has(gate.values);
+    }
+
+    // The setting a row waits for, or '' while the row applies: the schema's depends_on and the layout's (for a key the
+    // schema only knows under another section's name, or a second condition), and for one encoder's own settings the
+    // encoder that is used (js/encoder_rows.js). In a game's profile the global capture method only counts while that
+    // profile follows it; the card on top of the page (js/game_profile.js) holds the game's own.
     function waitsFor(key) {
         if (fold(key) === 'capture.capture_method' && ce.store.scope() !== 'global' &&
             ce.gameProfile.editedRoute(ce.store.scope()).capture !== 'inherit') return 'video_capture';
         const entry = ce.store.entry(key);
         const placed = ce.store.rowFor(key);
-        const gate = (entry && entry.depends_on) || (placed && placed.depends_on) || null;
-        const values = gate && Array.isArray(gate.values) ? gate.values.map(fold) : [];
         if (ce.encoderRows) {
             const encoder = ce.encoderRows.ENCODER_KEY;
             const listed = ce.devices && typeof ce.devices.encoders === 'function' ? ce.devices.encoders() : [];
             if (!ce.encoderRows.applies(key, ce.store.value(encoder), listed)) return encoder;
         }
-        if (values.length !== 0 && values.indexOf(fold(ce.store.value(gate.key))) < 0) return gate.key;
+        if (entry && !holds(entry.depends_on)) return entry.depends_on.key;
+        if (placed && !holds(placed.depends_on)) return placed.depends_on.key;
         return '';
     }
 

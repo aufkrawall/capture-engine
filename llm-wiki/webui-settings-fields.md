@@ -1,6 +1,6 @@
 # The fields of the settings pages (web UI)
 
-Last verified: 2026-12-17 against the sources named here. `webui.md` carries the pages around them.
+Last verified: 2026-12-19 against the sources named here. `webui.md` carries the pages around them.
 
 ## Why
 
@@ -22,6 +22,10 @@ file's spelling, and a wrong guess failed in silence:
   chosen (it records 24 whatever it is asked for), and a settings file that already holds `32` keeps its value with the
   sentence that says what is written instead. The layout states both under `depends_on.omit`
   (`frontend/webui/webui_layout.cpp`), so the sentence sits beside the word it explains rather than in a second place.
+- A row that would change nothing is hidden, not explained: `VideoScaling.quality` and `sharpness` need
+  `VideoScaling.enabled` (the schema's `depends_on`) and a size other than `native` (the layout's, with `except`, because
+  a size can be any WxH). Both conditions have to hold, and values compare the way the loader reads them
+  (`holds` in `js/row_binding.js`), so `enabled=on` in a file shows the rows too.
 - The file's spelling does not change: the page still writes `125Mbps` (`12500kbps` for 12.5, because the encoder takes
   whole numbers only). A bare `125` in the file keeps its meaning and is flagged.
 

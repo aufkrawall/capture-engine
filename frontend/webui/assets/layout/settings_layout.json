@@ -931,6 +931,12 @@
                   "widget": "segmented",
                   "label": "Scaling quality",
                   "help": "Best is sharper and costs a little more graphics time.",
+                  "depends_on": {
+                    "key": "VideoScaling.output_resolution",
+                    "except": [
+                      "native"
+                    ]
+                  },
                   "value_labels": {
                     "normal": "Normal",
                     "best": "Best"
@@ -941,7 +947,13 @@
                   "tier": "expert",
                   "widget": "number",
                   "label": "Sharpness",
-                  "help": "0 to 100. Lower it if edges look too sharp."
+                  "help": "0 to 100. Lower it if edges look too sharp.",
+                  "depends_on": {
+                    "key": "VideoScaling.output_resolution",
+                    "except": [
+                      "native"
+                    ]
+                  }
                 }
               ]
             },

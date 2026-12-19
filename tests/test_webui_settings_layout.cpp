@@ -588,6 +588,12 @@ TEST_F(SettingsLayoutTest, EveryRowThatDependsOnAnotherKeyFindsIt) {
         SCOPED_TRACE(Join(entry));
         EXPECT_NE(nullptr, layout_.FindRow(gate)) << "the condition '" << gate << "' is not placed on a page";
     }
+    for (const PlacedRow& placed : Flatten(layout_)) {
+        const std::string& gate = placed.row->depends_on_key;
+        if (gate.empty())
+            continue;
+        EXPECT_NE(nullptr, layout_.FindRow(gate)) << placed.row->key << " waits for '" << gate << "', on no page";
+    }
 }
 
 // A hidden key is a decision, so it carries the reason; "not built yet" is a reason, an empty string is not.
