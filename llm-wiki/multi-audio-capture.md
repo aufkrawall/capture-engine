@@ -65,9 +65,13 @@ rebase and the `[AppLatency]`/`[AppDrain]` logs; a remaining mention in an evide
   `Continuity summary for PID` at the end, `bridged=holes/samples` in `[STOP AUDIO PLACEMENT]`, `[AudioLoop] Audio thread runs
   at real-time`. `gapEvents` still counts every hole.
 - **Rejected:** filling a hole from the output's track. It can contain other programs, at another level.
-- First cover on hardware (`20261219_192207`, desktop duplication run): one hole of 281 samples (5.9 ms) as the user left the game
-  with alt-tab, `bridged=1/281`. The reader reported `losses=0`, so it was a step in the time stamps, not a late reader. Not
-  listened to.
+- **Not every `gapEvents` is a loss.** `20261219_192207` (desktop duplication run) counted 281 samples and `bridged=1/281`, but
+  `losses=0`: `StampCorrection` made up for the stream's delay of -7.05 ms at once, because the game had just gone silent
+  (peak below -110 dBFS there). Nothing was missing and nothing can be heard. A real loss has `losses` above 0.
+- **Open: half the recordings begin with the game's track 3-7 ms early** (3 of the 6 of 2026-12-19, measured in the files: +3.15,
+  +6.06, +7.04 ms against the output's track; the others 0.02). The first answer came 5-14 ms after the recording start, from
+  packets that were already queued, but the first recorded packet had been placed without it. From then on only 250 ppm are
+  made up for, 28 s for 7 ms. Looking at the queued packets before the first one is handed out would avoid it.
 - **Next:** if the log says Windows did not deliver it, priority does not help and only the cover remains.
 
 ## Outputs that change during a recording (2026-12-18, hardware run pending)

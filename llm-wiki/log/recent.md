@@ -4,10 +4,12 @@
 
 - Session `20261219_192207` (Fortnite, 19:37 min WGC, then 23:08 min desktop duplication): keeping both pictures of a pair works,
   0.38 repeats a second (3.46 before) against 0.49. Numbers: `cfr-capture-sync.md`, "Source frames that repeat a timestamp".
-- Tracks exactly as long as the video, bitrate +0.1%. The game's track was covered once for 5.9 ms at an alt-tab
-  (`multi-audio-capture.md`, "Lost packets"). Other repeats are alt-tabs, loading and the game's own 30 and 60 fps screens.
+- Tracks exactly as long as the video, bitrate +0.1%. The 5.9 ms "gap" in the game's track was a correction made in
+  silence, not a loss; its cause, a start 7 ms early, is open (`multi-audio-capture.md`, "Lost packets"). Other repeats are alt-tabs, loading and the game's own 30 and 60 fps screens.
 - Open, rare: the encoder thread was held for 40-75 ms without using CPU, once in play (20:14:31, 2 repeats) and at loading.
-  That single hitch also raised the overload pacer warning although the encoder had time to spare.
+  The graphics driver stalled as a whole: finished packets came up to 100 ms later than usual and the game's frames were
+  missing too. The hitch put `smoothedWgcFreshServiceMs` (weight 0.1 a sample) from 2 to 12 ms, over the 7.9 ms budget, so the
+  overload pacer warned and catch-up repeated 2 frames with 41-47 fresh ones buffered. Same in `20261219_174638`. Open.
 
 ### 2026-12-19 - Frames with a repeated timestamp are pictures of their own
 
