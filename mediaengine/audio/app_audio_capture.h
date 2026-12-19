@@ -6,7 +6,6 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
-#include <deque>
 #include <future>
 #include <memory>
 #include <mutex>
@@ -17,6 +16,7 @@
 // Include for AudioPacket definition
 #include "audio_capture.h"
 #include "audio_recovery_policy.h"
+#include "capture_packet_queue.h"
 #include "common/logging/log_meter.h"
 #include "process_audio_session_monitor.h"
 #include "process_tree_selection.h"
@@ -128,10 +128,6 @@ public:
     static bool IsSupported();
 
 private:
-    // Allow a couple of seconds of capture jitter before we have to drop the
-    // oldest queued audio packet.
-    static constexpr size_t kMaxQueuedPackets = 256;
-
     // Internal activation handler (implements
     // IActivateAudioInterfaceCompletionHandler)
     class ActivationHandler;
@@ -218,8 +214,7 @@ private:
     std::thread monitorThread;
 
     // Packet queue
-    std::mutex queueMutex;
-    std::deque<AudioPacket> packetQueue;
+    ce::audio::CapturePacketQueue packetQueue;  // signals packetReadyEvent_
     std::atomic<uint64_t> queueOverrunPackets{0};
     std::atomic<uint64_t> queueOverrunFrames{0};
     // Incremented after every successful process-loopback activation. Packets carry

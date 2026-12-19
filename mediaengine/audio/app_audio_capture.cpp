@@ -18,6 +18,7 @@ AppAudioCapture::AppAudioCapture() {
     if (!packetReadyEvent_) {
         DLL_Log("[AppAudioCapture] CreateEventW for packet notification failed: 0x%lx", GetLastError());
     }
+    packetQueue.SignalOn(packetReadyEvent_);
 }
 
 AppAudioCapture::~AppAudioCapture() {

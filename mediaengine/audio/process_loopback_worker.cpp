@@ -4,6 +4,7 @@
 #include "process_loopback_protocol.h"
 #include "common/ipc/process_loopback_selector_transport.h"
 #include "common/ipc/process_loopback_selector_validation.h"
+#include "common/platform/realtime_thread_task.h"
 
 #include <windows.h>
 
@@ -81,6 +82,7 @@ static int RunProcessLoopbackWorker(uint64_t mappingHandleValue, uint64_t packet
 
     int exitCode = ERROR_SUCCESS;
     {
+        const ce::platform::RealtimeThreadTask realtime(L"Pro Audio", AVRT_PRIORITY_NORMAL);
         AppAudioCapture capture;
         capture.SetRequestedFormat(sampleRate, channels, channelMask);
         const std::string processName = WideToUtf8(targetProcessName);

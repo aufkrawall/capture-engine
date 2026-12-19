@@ -72,7 +72,7 @@ bool MediaEngine::AudioLoopPollSource(AudioLoopState& s, size_t srcIdx) {
             // hundreds of milliseconds behind. Drain a bounded batch before
             // doing any resampling, while preserving evidence needed by the
             // startup-rebase policy.
-            constexpr size_t kMaxPreStartDiscardBatchPackets = 256;
+            constexpr size_t kMaxPreStartDiscardBatchPackets = 512;
             size_t batchedDiscards = 0;
             int64_t startQPC = recordingStartSystemQPCMs.load(std::memory_order_acquire);
             while (packetCameFromPhysicalCapture && gotPacket && !packet.data.empty() &&

@@ -514,6 +514,7 @@ def compile_project(
                     "-lmmdevapi",
                     "-lversion",
                     "-lwinmm",
+                    "-lavrt",
                     "-luuid",
                     "-lsetupapi",
                     "-lcfgmgr32",

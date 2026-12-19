@@ -118,11 +118,7 @@ bool AudioCapture::Start(const std::string& deviceId, bool isLoopback) {
     streamLatency100ns_ = 0;
     deviceUnavailableEpisodes_.store(0, std::memory_order_release);
     deviceLive_.store(false, std::memory_order_release);
-    // Clear any stale packets from previous session
-    {
-        std::lock_guard<std::mutex> lock(queueMutex);
-        packetQueue.clear();
-    }
+    packetQueue.Clear();  // what a previous session left
 
     {
         std::lock_guard<std::mutex> lock(startupMutex_);
@@ -356,14 +352,11 @@ bool AudioCapture::ActivateAndStartClientOnDevice() {
     }
 
     const uint64_t activatedEpoch = captureEpoch_.fetch_add(1, std::memory_order_acq_rel) + 1;
-    {
-        std::lock_guard<std::mutex> lock(queueMutex);
-        AudioPacket epochStart;
-        epochStart.captureEpoch = activatedEpoch;
-        epochStart.endpointKey = endpointKey_;
-        epochStart.recordType = AudioPacketRecordType::EpochStart;
-        packetQueue.emplace_back(std::move(epochStart));
-    }
+    AudioPacket epochStart;
+    epochStart.captureEpoch = activatedEpoch;
+    epochStart.endpointKey = endpointKey_;
+    epochStart.recordType = AudioPacketRecordType::EpochStart;
+    packetQueue.Push(std::move(epochStart));
 
     const uint64_t bufferDurationUs =
         (pwfx->nSamplesPerSec > 0)

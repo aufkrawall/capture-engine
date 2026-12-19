@@ -1,5 +1,6 @@
 #include "audio_capture_internal.h"
 #include "capture_glitch_monitor.h"
+#include "common/platform/realtime_thread_task.h"
 #include "common/platform/thread_label.h"
 
 void AudioCapture::CaptureLoop() {
@@ -73,8 +74,9 @@ void AudioCapture::CaptureLoop() {
         return;
     }
 
-    DLL_Log("[AudioCapture] CaptureLoop started (workerThread=%lu; all WASAPI interfaces worker-owned)",
-            static_cast<unsigned long>(GetCurrentThreadId()));
+    const ce::platform::RealtimeThreadTask realtime(L"Pro Audio", AVRT_PRIORITY_HIGH);
+    DLL_Log("[AudioCapture] CaptureLoop started (workerThread=%lu; all WASAPI interfaces worker-owned; %s)",
+            static_cast<unsigned long>(GetCurrentThreadId()), realtime.Description());
     CompleteStartup(true);
 
     UINT32 packetLength = 0;
@@ -441,7 +443,15 @@ void AudioCapture::CaptureLoop() {
                 }
                 continue;
             }
-            if ((flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY) != 0 && discontinuityLogCount < kErrLogCap) {
+            // Each activation restarts the device position, and its first packet follows nothing, which Windows flags too.
+            const uint64_t activationEpoch = captureEpoch_.load(std::memory_order_acquire);
+            const bool streamBegins = activationEpoch != glitchMonitorEpoch;
+            if (streamBegins) {
+                glitchMonitorEpoch = activationEpoch;
+                reportGlitch(glitchMonitor.Begin(pwfx ? pwfx->nSamplesPerSec : 0));
+            }
+            const bool discontinuity = !streamBegins && (flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY) != 0;
+            if (discontinuity && discontinuityLogCount < kErrLogCap) {
                 ++discontinuityLogCount;
                 DLL_Log(
                     "[AudioCapture] WASAPI data discontinuity: frames=%u devPos=%llu qpc=%llu loopback=%d "
@@ -449,14 +459,7 @@ void AudioCapture::CaptureLoop() {
                     numFramesAvailable, static_cast<unsigned long long>(devicePosition),
                     static_cast<unsigned long long>(qpcPosition), isLoopback_ ? 1 : 0, discontinuityLogCount);
             }
-            // Each activation restarts the device position.
-            const uint64_t activationEpoch = captureEpoch_.load(std::memory_order_acquire);
-            if (activationEpoch != glitchMonitorEpoch) {
-                glitchMonitorEpoch = activationEpoch;
-                reportGlitch(glitchMonitor.Begin(pwfx ? pwfx->nSamplesPerSec : 0));
-            }
-            reportGlitch(glitchMonitor.Observe(devicePosition, numFramesAvailable,
-                                               (flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY) != 0));
+            reportGlitch(glitchMonitor.Observe(devicePosition, numFramesAvailable, discontinuity));
 
             // Debug: Check drift between Device Position (samples) and QPC time.
             // WASAPI already converts qpcPosition to 100-ns units.
@@ -549,34 +552,17 @@ void AudioCapture::CaptureLoop() {
             uint64_t droppedPacketsToLog = 0;
             uint64_t droppedFramesToLog = 0;
             try {
-                std::lock_guard<std::mutex> lock(queueMutex);
-                // Append first so allocation failure preserves every packet
-                // already queued. Only after the new packet is safely owned do
-                // we trim the oldest one to retain the live edge.
-                packetQueue.emplace_back(std::move(packet));
-                if (packetQueue.size() > kMaxQueuedPackets) {
-                    auto droppedIt = std::find_if(packetQueue.begin(), packetQueue.end(), [](const auto& queued) {
-                        return queued.recordType == AudioPacketRecordType::Data;
-                    });
-                    if (droppedIt == packetQueue.end()) {
-                        --droppedIt;  // The packet just appended above is always a data record.
-                    }
-                    const AudioPacket& droppedPacket = *droppedIt;
-                    if (droppedPacket.blockAlign > 0) {
-                        queueDropFrames += droppedPacket.data.size() / static_cast<size_t>(droppedPacket.blockAlign);
-                    }
-                    queueDropPackets++;
-                    packetQueue.erase(droppedIt);
-
-                    const uint64_t nowTick = GetTickCount64();
-                    if (nowTick - lastQueueDropLogTick >= 1000) {
-                        logQueueDrop = true;
-                        droppedPacketsToLog = queueDropPackets;
-                        droppedFramesToLog = queueDropFrames;
-                        queueDropPackets = 0;
-                        queueDropFrames = 0;
-                        lastQueueDropLogTick = nowTick;
-                    }
+                const ce::audio::CapturePacketQueue::Loss loss = packetQueue.Push(std::move(packet));
+                queueDropPackets += loss.packets;
+                queueDropFrames += loss.frames;
+                const uint64_t nowTick = GetTickCount64();
+                if (loss.packets > 0 && nowTick - lastQueueDropLogTick >= 1000) {
+                    logQueueDrop = true;
+                    droppedPacketsToLog = queueDropPackets;
+                    droppedFramesToLog = queueDropFrames;
+                    queueDropPackets = 0;
+                    queueDropFrames = 0;
+                    lastQueueDropLogTick = nowTick;
                 }
             } catch (const std::exception& error) {
                 if (allocationFailureLogCount++ < kErrLogCap) {
@@ -587,9 +573,10 @@ void AudioCapture::CaptureLoop() {
             if (logQueueDrop) {
                 DLL_Log(
                     "[AudioCapture] WARNING: capture queue overrun - dropped %llu packet(s) / %llu frame(s) "
-                    "while keeping newest audio (depth=%zu)",
+                    "while keeping newest audio; the reader is more than %lld s behind",
                     static_cast<unsigned long long>(droppedPacketsToLog),
-                    static_cast<unsigned long long>(droppedFramesToLog), kMaxQueuedPackets);
+                    static_cast<unsigned long long>(droppedFramesToLog),
+                    static_cast<long long>(ce::audio::CapturePacketQueue::kBacklogHns / 10'000'000));
             }
 
             const HRESULT releaseHr = pCaptureClient->ReleaseBuffer(numFramesAvailable);
@@ -647,32 +634,15 @@ void AudioCapture::CaptureLoop() {
 }
 
 bool AudioCapture::GetNextPacket(AudioPacket& packet) {
-    AudioPacket queuedPacket;
-    {
-        std::lock_guard<std::mutex> lock(queueMutex);
-        if (packetQueue.empty())
-            return false;
-        queuedPacket = std::move(packetQueue.front());
-        packetQueue.pop_front();  // O(1) for deque vs O(n) for vector
-    }
-    // Destroy/replace any storage already held by the caller outside the producer
-    // queue lock so capture is never delayed by an allocator free.
-    packet = std::move(queuedPacket);
-    return true;
+    return packetQueue.Pop(packet);
 }
 
 void AudioCapture::DiscardPendingPackets() {
-    std::deque<AudioPacket> discarded;
-    {
-        std::lock_guard<std::mutex> lock(queueMutex);
-        discarded.swap(packetQueue);
-    }
-    if (!discarded.empty()) {
-        DLL_Log("[AudioCapture] Discarding %zu queued packets", discarded.size());
+    if (const size_t discarded = packetQueue.Clear(); discarded > 0) {
+        DLL_Log("[AudioCapture] Discarding %zu queued packets", discarded);
     }
 }
 
 size_t AudioCapture::PendingPacketCount() {
-    std::lock_guard<std::mutex> lock(queueMutex);
-    return packetQueue.size();
+    return packetQueue.Size();
 }

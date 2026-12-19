@@ -84,6 +84,8 @@ class ScopedMmcssTask;
 
 #include "common/capture/screen_grab_privacy.h"
 
+#include "common/platform/realtime_thread_task.h"
+
 #include "common/platform/secure_dll_loading.h"
 
 #include "common/ipc/shared_defs.h"
@@ -393,35 +395,14 @@ struct ForegroundWgcWindowCandidate {
 
 class ScopedMmcssTask {
 public:
-    ScopedMmcssTask(const wchar_t* taskName, AVRT_PRIORITY priority, const char* role) : role_(role) {
-        DWORD taskIndex = 0;
-        handle_ = AvSetMmThreadCharacteristicsW(taskName, &taskIndex);
-        if (handle_) {
-            if (!AvSetMmThreadPriority(handle_, priority)) {
-                LogWarn("[%s] AvSetMmThreadPriority failed (tid=%lu err=%lu)", role_, GetCurrentThreadId(),
-                        GetLastError());
-            } else {
-                LogInfo("[%s] Thread QoS enabled (tid=%lu task=%ls priority=%d)", role_, GetCurrentThreadId(), taskName,
-                        static_cast<int>(priority));
-            }
+    ScopedMmcssTask(const wchar_t* taskName, AVRT_PRIORITY priority, const char* role) : task_(taskName, priority) {
+        using Outcome = ce::platform::RealtimeThreadTask::Outcome;
+        if (task_.Result() == Outcome::kScheduled) {
+            LogInfo("[%s] Thread QoS enabled (tid=%lu task=%ls priority=%d)", role, GetCurrentThreadId(), taskName,
+                    static_cast<int>(priority));
         } else {
-            const DWORD mmcssError = GetLastError();
-            if (!SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST)) {
-                LogWarn("[%s] MMCSS and THREAD_PRIORITY_HIGHEST setup failed (tid=%lu mmcssErr=%lu priorityErr=%lu)",
-                        role_, GetCurrentThreadId(), mmcssError, GetLastError());
-            } else {
-                LogWarn("[%s] MMCSS setup failed; using THREAD_PRIORITY_HIGHEST (tid=%lu err=%lu)", role_,
-                        GetCurrentThreadId(), mmcssError);
-            }
-        }
-    }
-
-    ~ScopedMmcssTask() {
-        if (handle_) {
-            if (!AvRevertMmThreadCharacteristics(handle_)) {
-                LogWarn("[%s] AvRevertMmThreadCharacteristics failed (tid=%lu err=%lu)", role_, GetCurrentThreadId(),
-                        GetLastError());
-            }
+            LogWarn("[%s] Thread QoS limited: %s (tid=%lu task=%ls err=%lu)", role, task_.Description(),
+                    GetCurrentThreadId(), taskName, task_.Error());
         }
     }
 
@@ -429,8 +410,7 @@ public:
     ScopedMmcssTask& operator=(const ScopedMmcssTask&) = delete;
 
 private:
-    HANDLE handle_ = nullptr;
-    const char* role_ = "Thread";
+    ce::platform::RealtimeThreadTask task_;
 };
 
 class MediaProcessSession {

@@ -51,8 +51,8 @@ TEST(AudioCaptureSourceTest, PacketAllocationFailureCannotEscapeCaptureThread) {
     EXPECT_NE(appSource.find("after packet allocation failure"), std::string::npos);
     EXPECT_NE(endpointSource.find("capture queue insertion failed"), std::string::npos);
     EXPECT_NE(appSource.find("capture queue insertion failed"), std::string::npos);
-    EXPECT_NE(endpointSource.find("packetQueue.emplace_back(std::move(packet));"), std::string::npos);
-    EXPECT_NE(appSource.find("packetQueue.emplace_back(std::move(packet));"), std::string::npos);
+    EXPECT_NE(endpointSource.find("packetQueue.Push(std::move(packet));"), std::string::npos);
+    EXPECT_NE(appSource.find("packetQueue.Push(std::move(packet));"), std::string::npos);
 }
 
 TEST(AudioCaptureSourceTest, UnsupportedStreamLatencyIsReportedAsExpectedTelemetry) {
@@ -127,7 +127,7 @@ TEST(AudioCaptureSourceTest, InitialProcessLoopbackEpochMarkerSurvivesUntilWorke
     ASSERT_NE(threadStart, std::string::npos);
     ASSERT_NE(initialize, std::string::npos);
     const std::string threadStartBody = source.substr(threadStart, initialize - threadStart);
-    EXPECT_EQ(threadStartBody.find("packetQueue.clear()"), std::string::npos);
+    EXPECT_EQ(threadStartBody.find("packetQueue.Clear()"), std::string::npos);
 
     const size_t initializeEnd = source.find("bool AppAudioCapture::ReactivateClientForPID", initialize);
     ASSERT_NE(initializeEnd, std::string::npos);
@@ -198,9 +198,9 @@ TEST(AudioCaptureSourceTest, AppAudioCaptureEndMarkerOrdersEveryFanoutRouteBefor
     ASSERT_FALSE(mediaSource.empty());
 
     const size_t endMarker = appSource.find("marker.endOfStream = recordType == AudioPacketRecordType::EndOfStream");
-    const size_t endMarkerQueue = appSource.find("packetQueue.emplace_back(std::move(marker));", endMarker);
+    const size_t endMarkerQueue = appSource.find("packetQueue.Push(std::move(marker));", endMarker);
     const size_t captureLoop = appSource.find("void AppAudioCapture::CaptureLoop()");
-    const size_t dataQueue = appSource.find("packetQueue.emplace_back(std::move(packet));", captureLoop);
+    const size_t dataQueue = appSource.find("packetQueue.Push(std::move(packet));", captureLoop);
     const size_t orderedEndCall =
         appSource.find("QueueCaptureEpochMarker(AudioPacketRecordType::EndOfStream", dataQueue);
     ASSERT_NE(dataQueue, std::string::npos);

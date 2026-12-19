@@ -1,4 +1,5 @@
 #include "mediaengine_audio_state.h"
+#include "common/platform/realtime_thread_task.h"
 #include "common/platform/thread_label.h"
 
 #include "mediaengine/audio/audio_fault_accounting.h"
@@ -189,6 +190,8 @@ void MediaEngine::AudioThreadEntry() noexcept {
     ce::platform::NameCurrentThread("CE media audio");
 
 
+        const ce::platform::RealtimeThreadTask realtime(L"Pro Audio", AVRT_PRIORITY_NORMAL);
+        DLL_Log("[AudioLoop] Audio thread runs at %s", realtime.Description());
         bool failed = false;
         try {
             AudioLoop();

@@ -118,25 +118,11 @@ bool AppAudioCapture::QueueCaptureEpochMarker(AudioPacketRecordType recordType, 
         marker.captureEpoch = epoch;
         marker.recordType = recordType;
         marker.endOfStream = recordType == AudioPacketRecordType::EndOfStream;
-        size_t markerQueueDepth = 0;
-        DWORD signalError = ERROR_SUCCESS;
-        {
-            std::lock_guard<std::mutex> lock(queueMutex);
-            // Lifecycle markers are ordered with data and are never subject to
-            // the bounded data-packet retention policy.
-            packetQueue.emplace_back(std::move(marker));
-            if (packetReadyEvent_ && !SetEvent(packetReadyEvent_)) {
-                signalError = GetLastError();
-            }
-            markerQueueDepth = packetQueue.size();
-        }
+        // Lifecycle markers are ordered with data, and the queue never drops them.
+        packetQueue.Push(std::move(marker));
         DLL_Log("[AppAudioCapture] Queued ordered capture-%s marker: epoch=%llu queueDepth=%zu reason=%s",
                 recordType == AudioPacketRecordType::EpochStart ? "start" : "end",
-                static_cast<unsigned long long>(epoch), markerQueueDepth, reason ? reason : "unknown");
-        if (signalError != ERROR_SUCCESS) {
-            DLL_Log("[AppAudioCapture] ERROR: Failed to signal queued capture epoch marker: error=0x%lx",
-                    signalError);
-        }
+                static_cast<unsigned long long>(epoch), packetQueue.Size(), reason ? reason : "unknown");
         return true;
     } catch (const std::exception& error) {
         DLL_Log("[AppAudioCapture] ERROR: Failed to queue capture epoch marker: record=%u epoch=%llu reason=%s: %s",

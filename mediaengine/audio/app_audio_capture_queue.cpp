@@ -7,36 +7,15 @@ bool AppAudioCapture::GetNextPacket(AudioPacket& packet) {
         targetPID.load(std::memory_order_acquire) != 0 && !asyncStartInProgress.load(std::memory_order_acquire)) {
         targetPID.store(0, std::memory_order_release);
     }
-    AudioPacket queuedPacket;
-    {
-        std::lock_guard<std::mutex> lock(queueMutex);
-        if (packetQueue.empty())
-            return false;
-        queuedPacket = std::move(packetQueue.front());
-        packetQueue.pop_front();
-        if (!packetQueue.empty() && packetReadyEvent_) {
-            SetEvent(packetReadyEvent_);
-        }
-    }
-    packet = std::move(queuedPacket);
-    return true;
+    return packetQueue.Pop(packet);
 }
 
 void AppAudioCapture::DiscardPendingPackets() {
-    std::deque<AudioPacket> discarded;
-    {
-        std::lock_guard<std::mutex> lock(queueMutex);
-        discarded.swap(packetQueue);
-        if (packetReadyEvent_) {
-            ResetEvent(packetReadyEvent_);
-        }
-    }
-    if (!discarded.empty()) {
-        DLL_Log("[AppAudioCapture] Discarding %zu queued packets for PID %lu", discarded.size(), targetPID.load());
+    if (const size_t discarded = packetQueue.Clear(); discarded > 0) {
+        DLL_Log("[AppAudioCapture] Discarding %zu queued packets for PID %lu", discarded, targetPID.load());
     }
 }
 
 size_t AppAudioCapture::PendingPacketCount() {
-    std::lock_guard<std::mutex> lock(queueMutex);
-    return packetQueue.size();
+    return packetQueue.Size();
 }

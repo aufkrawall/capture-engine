@@ -6,7 +6,6 @@
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
-#include <deque>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -16,6 +15,7 @@
 #include "audio_backend.h"
 #include "audio_packet.h"
 #include "audio_recovery_policy.h"
+#include "capture_packet_queue.h"
 
 // WASAPI capture of one endpoint: a render endpoint through loopback, or an input device. All COM and WASAPI work runs on
 // the capture's own worker thread.
@@ -71,10 +71,6 @@ private:
         std::atomic<ULONG> refs_{1};
     };
 
-    // Allow a couple of seconds of capture jitter before we have to drop the
-    // oldest queued audio packet.
-    static constexpr size_t kMaxQueuedPackets = 256;
-
     IMMDeviceEnumerator* pEnumerator;
     IMMDevice* pDevice;
     IAudioClient* pAudioClient;
@@ -113,8 +109,7 @@ private:
     // activation can begin once shutdown has reached the join phase.
     std::mutex reactivationMutex_;
 
-    std::mutex queueMutex;
-    std::deque<AudioPacket> packetQueue;  // Use deque for O(1) front removal
+    ce::audio::CapturePacketQueue packetQueue;
 
     // Mid-recording stream re-activation policy (endpoint device invalidation).
     ce::audio::StreamRecoveryConfig recoveryConfig_;

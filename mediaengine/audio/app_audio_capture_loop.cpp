@@ -1,5 +1,8 @@
 #include "app_audio_capture_internal.h"
+#include "capture_continuity.h"
+#include "common/platform/realtime_thread_task.h"
 #include "common/platform/thread_label.h"
+#include "poll_timer.h"
 
 void AppAudioCapture::CaptureLoop() {
     ce::platform::NameCurrentThread("CE app audio capture");
@@ -10,7 +13,12 @@ void AppAudioCapture::CaptureLoop() {
         startPendingValid.store(false, std::memory_order_release);
         return;
     }
-    DLL_Log("[AppAudioCapture] Capture loop started for PID %lu", targetPID.load());
+    const ce::platform::RealtimeThreadTask realtime(L"Pro Audio", AVRT_PRIORITY_HIGH);
+    ce::audio::PollTimer pollTimer;
+    constexpr uint32_t kPollMs = 5;  // twice per packet
+    ce::audio::CaptureContinuity continuity;
+    DLL_Log("[AppAudioCapture] Capture loop started for PID %lu (%s, %s)", targetPID.load(), realtime.Description(),
+            pollTimer.IsPrecise() ? "precise polling" : "polling with the system tick");
 
     UINT32 packetLength = 0;
     HRESULT hr;
@@ -46,6 +54,13 @@ void AppAudioCapture::CaptureLoop() {
     LARGE_INTEGER qpcFreqLI = {};
     const uint64_t qpcFreq =
         QueryPerformanceFrequency(&qpcFreqLI) && qpcFreqLI.QuadPart > 0 ? static_cast<uint64_t>(qpcFreqLI.QuadPart) : 0;
+    const auto nowHns = [qpcFreq]() -> int64_t {
+        LARGE_INTEGER now = {};
+        return qpcFreq != 0 && QueryPerformanceCounter(&now) && now.QuadPart >= 0
+                   ? static_cast<int64_t>(
+                         ce::audio::RawQpcToHundredNanoseconds(static_cast<uint64_t>(now.QuadPart), qpcFreq))
+                   : 0;
+    };
     int qpcSanitizeLogCount = 0;
     ce::audio::CaptureQpcSubstitution qpcSubstitution;  // continuity across rejected driver timestamps
     uint32_t qpcSubstitutedPackets = 0;                 // packets in the current rejected-timestamp episode
@@ -119,6 +134,7 @@ void AppAudioCapture::CaptureLoop() {
             ++reactivateSuccesses;
             captureEpochOpen = true;
             firstSet = false;
+            continuity.Restart();
             DLL_Log("[AppAudioCapture] Re-activation succeeded for PID %lu (attempt=%llu mode=%s)", pid,
                     static_cast<unsigned long long>(reactivateAttempts),
                     (activeStreamFlags & AUDCLNT_STREAMFLAGS_EVENTCALLBACK) != 0 ? "event-driven" : "polling");
@@ -211,11 +227,7 @@ void AppAudioCapture::CaptureLoop() {
                 std::this_thread::sleep_for(std::chrono::milliseconds(5));
             }
         } else if (!drainingAfterStop) {
-            if (sessionActivityEvent) {
-                WaitForSingleObject(sessionActivityEvent, 10);
-            } else {
-                std::this_thread::sleep_for(std::chrono::milliseconds(10));
-            }
+            pollTimer.Wait(sessionActivityEvent, kPollMs);
         }
 
         if (!drainingAfterStop) {
@@ -234,6 +246,7 @@ void AppAudioCapture::CaptureLoop() {
             continue;
         }
 
+        continuity.Look(nowHns());
         if (!drainingAfterStop && !readNextPacketSize("outer")) {
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
             continue;
@@ -345,11 +358,7 @@ void AppAudioCapture::CaptureLoop() {
             }
             const uint64_t rawQpcPosition = qpcPosition;
             {
-                LARGE_INTEGER nowQpcLI = {};
-                const uint64_t nowQpc100ns =
-                    qpcFreq != 0 && QueryPerformanceCounter(&nowQpcLI) && nowQpcLI.QuadPart >= 0
-                        ? ce::audio::RawQpcToHundredNanoseconds(static_cast<uint64_t>(nowQpcLI.QuadPart), qpcFreq)
-                        : 0;
+                const uint64_t nowQpc100ns = static_cast<uint64_t>(nowHns());
                 const bool timestampRejected =
                     nowQpc100ns != 0 && ((flags & AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR) != 0 ||
                                          ce::audio::SanitizeCaptureQpcPosition(qpcPosition, nowQpc100ns) != qpcPosition);
@@ -422,6 +431,18 @@ void AppAudioCapture::CaptureLoop() {
                     "(occurrence=%d)",
                     targetPID.load(), numFramesAvailable, static_cast<unsigned long long>(devicePosition),
                     static_cast<unsigned long long>(qpcPosition), discontinuityLogCount);
+            }
+
+            const std::optional<ce::audio::CaptureContinuity::Loss> missing = continuity.Take(
+                static_cast<int64_t>(qpcPosition),
+                static_cast<int64_t>(numFramesAvailable) * 10'000'000 / static_cast<int64_t>(pwfx->nSamplesPerSec));
+            if (missing && continuity.Stats().losses <= static_cast<uint32_t>(kErrLogCap)) {
+                DLL_Log(
+                    "[AppAudioCapture] %.1f ms of audio never arrived before qpc=%llu (PID=%lu): the stream had gone "
+                    "unread for %.1f ms, so %s",
+                    static_cast<double>(missing->missingHns) / 10'000.0, static_cast<unsigned long long>(qpcPosition),
+                    targetPID.load(), static_cast<double>(missing->unreadHns) / 10'000.0,
+                    missing->readerLate ? "this reader was late" : "Windows did not deliver it");
             }
 
             // Healthy, validated delivery: reset the silent-stall window and
@@ -608,40 +629,19 @@ void AppAudioCapture::CaptureLoop() {
             uint64_t droppedPacketsToLog = 0;
             uint64_t droppedFramesToLog = 0;
             try {
-                std::lock_guard<std::mutex> lock(queueMutex);
-                // Transactional live-edge retention: if deque growth fails,
-                // every already-queued packet remains intact.
-                packetQueue.emplace_back(std::move(packet));
-                if (packetReadyEvent_) {
-                    SetEvent(packetReadyEvent_);
-                }
-                if (packetQueue.size() > kMaxQueuedPackets) {
-                    auto droppedIt = std::find_if(packetQueue.begin(), packetQueue.end(), [](const auto& queued) {
-                        return queued.recordType == AudioPacketRecordType::Data;
-                    });
-                    if (droppedIt == packetQueue.end()) {
-                        --droppedIt;  // The packet just appended above is always a data record.
-                    }
-                    const AudioPacket& droppedPacket = *droppedIt;
-                    uint64_t droppedFrames = 0;
-                    if (droppedPacket.blockAlign > 0) {
-                        droppedFrames = droppedPacket.data.size() / static_cast<size_t>(droppedPacket.blockAlign);
-                        queueDropFrames += droppedFrames;
-                    }
-                    queueDropPackets++;
-                    queueOverrunPackets.fetch_add(1, std::memory_order_relaxed);
-                    queueOverrunFrames.fetch_add(droppedFrames, std::memory_order_relaxed);
-                    packetQueue.erase(droppedIt);
-
-                    const uint64_t queueNowTick = GetTickCount64();
-                    if (queueNowTick - lastQueueDropLogTick >= 1000) {
-                        logQueueDrop = true;
-                        droppedPacketsToLog = queueDropPackets;
-                        droppedFramesToLog = queueDropFrames;
-                        queueDropPackets = 0;
-                        queueDropFrames = 0;
-                        lastQueueDropLogTick = queueNowTick;
-                    }
+                const ce::audio::CapturePacketQueue::Loss loss = packetQueue.Push(std::move(packet));
+                queueOverrunPackets.fetch_add(loss.packets, std::memory_order_relaxed);
+                queueOverrunFrames.fetch_add(loss.frames, std::memory_order_relaxed);
+                queueDropPackets += loss.packets;
+                queueDropFrames += loss.frames;
+                const uint64_t queueNowTick = GetTickCount64();
+                if (loss.packets > 0 && queueNowTick - lastQueueDropLogTick >= 1000) {
+                    logQueueDrop = true;
+                    droppedPacketsToLog = queueDropPackets;
+                    droppedFramesToLog = queueDropFrames;
+                    queueDropPackets = 0;
+                    queueDropFrames = 0;
+                    lastQueueDropLogTick = queueNowTick;
                 }
             } catch (const std::exception& error) {
                 if (allocationFailureLogCount++ < kErrLogCap) {
@@ -654,9 +654,10 @@ void AppAudioCapture::CaptureLoop() {
             if (logQueueDrop) {
                 DLL_Log(
                     "[AppAudioCapture] WARNING: capture queue overrun - dropped %llu packet(s) / %llu frame(s) "
-                    "for PID %lu while keeping newest audio (depth=%zu)",
+                    "for PID %lu while keeping newest audio; the reader is more than %lld s behind",
                     static_cast<unsigned long long>(droppedPacketsToLog),
-                    static_cast<unsigned long long>(droppedFramesToLog), targetPID.load(), kMaxQueuedPackets);
+                    static_cast<unsigned long long>(droppedFramesToLog), targetPID.load(),
+                    static_cast<long long>(ce::audio::CapturePacketQueue::kBacklogHns / 10'000'000));
             }
 
             if (devicePosition > 0) {
@@ -695,6 +696,10 @@ void AppAudioCapture::CaptureLoop() {
         static_cast<unsigned long long>(eventFallbackSuccesses), static_cast<unsigned long long>(eventFallbackAttempts),
         static_cast<unsigned long long>(captureEpoch.load(std::memory_order_relaxed)),
         (activeStreamFlags & AUDCLNT_STREAMFLAGS_EVENTCALLBACK) != 0 ? "event-driven" : "polling");
+    DLL_Log(
+        "[AppAudioCapture] Continuity summary for PID %lu: losses=%u missing=%.1f ms readerLate=%u longestUnread=%.1f ms",
+        targetPID.load(), continuity.Stats().losses, static_cast<double>(continuity.Stats().missingHns) / 10'000.0,
+        continuity.Stats().readerLate, static_cast<double>(continuity.Stats().longestUnreadHns) / 10'000.0);
     if (reactivateAttempts > 0) {
         DLL_Log("[AppAudioCapture] Stream recovery summary for PID %lu: %llu re-activation attempt(s), %llu succeeded",
                 targetPID.load(), static_cast<unsigned long long>(reactivateAttempts),
