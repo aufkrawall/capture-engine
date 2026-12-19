@@ -285,7 +285,7 @@ How profiles work:
   through the vendor's own encoder before Media Foundation, preferring one that also encodes 10-bit/HDR. `av1_auto`,
   `hevc_auto`, and `h264_auto` restrict the codec. A named encoder such as `hevc_amf` is used as given and never
   silently switched. MKV is the default and the only actively tested container; MP4 and MOV are compatibility
-  options.
+  options. An interrupted recording is repaired in all three (`[Output] mp4_mode`).
 - **HDR:** `[Video] color_space=auto` preserves a detected HDR source as BT.2020/PQ through HEVC or AV1.
   `color_space=bt709` performs a real HDR-to-SDR tone and gamut map calibrated from the Windows SDR-white setting
   rather than relabeling HDR pixels as SDR. Media Foundation encoders do not carry HDR.

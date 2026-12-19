@@ -4,6 +4,7 @@
 #include "mediaengine/mux/matroska_timing.h"
 #include "mediaengine/mux/recording_recovery.h"
 #include "mediaengine/mux/resilient_output_sink.h"
+#include "tests/recording_fixture.h"
 
 #include <windows.h>
 
@@ -31,8 +32,7 @@ extern "C" {
 namespace {
 using ce::media::RecoveryOutcome;
 using ce::media::RecoveryReport;
-
-constexpr int kSampleRate = 48000;
+using namespace ce::test::recording;
 
 class RecordingRecoveryTest : public ::testing::Test {
 protected:
@@ -52,206 +52,6 @@ protected:
     std::filesystem::path directory_;
 };
 
-struct PacketDeleter {
-    void operator()(AVPacket* packet) const { av_packet_free(&packet); }
-};
-struct CodecDeleter {
-    void operator()(AVCodecContext* context) const { avcodec_free_context(&context); }
-};
-struct FrameDeleter {
-    void operator()(AVFrame* frame) const { av_frame_free(&frame); }
-};
-using PacketPtr = std::unique_ptr<AVPacket, PacketDeleter>;
-
-std::string Utf8(const std::filesystem::path& path) {
-    const std::u8string text = path.u8string();
-    return std::string(reinterpret_cast<const char*>(text.data()), text.size());
-}
-
-struct TrackSpec {
-    const char* encoder;
-    double seconds;
-};
-
-struct EncodedTrack {
-    std::vector<PacketPtr> packets;  // in the encoder's time base
-    AVRational timeBase{1, 1};       // the encoder's; the muxer may pick another at write_header
-    AVStream* stream = nullptr;
-};
-
-// Encodes `seconds` of silence (audio) or gray frames (video) and keeps the packets.
-bool EncodeTrack(AVFormatContext* format, const TrackSpec& spec, EncodedTrack* out, std::string* skipReason) {
-    const AVCodec* codec = avcodec_find_encoder_by_name(spec.encoder);
-    if (!codec) {
-        *skipReason = std::string(spec.encoder) + " is not in this FFmpeg build";
-        return false;
-    }
-    std::unique_ptr<AVCodecContext, CodecDeleter> context(avcodec_alloc_context3(codec));
-    const bool video = codec->type == AVMEDIA_TYPE_VIDEO;
-    int frameSamples = 0;
-    if (video) {
-        context->width = 64;
-        context->height = 64;
-        context->pix_fmt = AV_PIX_FMT_YUV420P;
-        context->time_base = AVRational{1, 30};
-        context->framerate = AVRational{30, 1};
-        context->gop_size = 30;
-        av_opt_set(context->priv_data, "preset", "12", 0);
-    } else {
-        context->sample_rate = kSampleRate;
-        av_channel_layout_default(&context->ch_layout, 2);
-        const void* formats = nullptr;
-        int count = 0;
-        if (avcodec_get_supported_config(context.get(), codec, AV_CODEC_CONFIG_SAMPLE_FORMAT, 0, &formats, &count) >= 0 &&
-            formats && count > 0)
-            context->sample_fmt = static_cast<const AVSampleFormat*>(formats)[0];
-        else
-            context->sample_fmt = AV_SAMPLE_FMT_S16;
-        context->time_base = AVRational{1, kSampleRate};
-    }
-    if (format->oformat->flags & AVFMT_GLOBALHEADER)
-        context->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
-    if (avcodec_open2(context.get(), codec, nullptr) < 0) {
-        *skipReason = std::string(spec.encoder) + " cannot open";
-        return false;
-    }
-    AVStream* stream = avformat_new_stream(format, nullptr);
-    avcodec_parameters_from_context(stream->codecpar, context.get());
-    stream->time_base = context->time_base;
-    out->stream = stream;
-    out->timeBase = context->time_base;
-    if (!video)
-        frameSamples = context->frame_size > 0 ? context->frame_size : 1024;
-    std::unique_ptr<AVFrame, FrameDeleter> frame(av_frame_alloc());
-    const int64_t total = video ? static_cast<int64_t>(spec.seconds * 30.0)
-                                : static_cast<int64_t>(spec.seconds * kSampleRate) / frameSamples;
-    PacketPtr packet(av_packet_alloc());
-    auto drain = [&]() {
-        while (avcodec_receive_packet(context.get(), packet.get()) >= 0) {
-            packet->stream_index = stream->index;
-            out->packets.emplace_back(av_packet_clone(packet.get()));
-            av_packet_unref(packet.get());
-        }
-    };
-    for (int64_t i = 0; i < total; ++i) {
-        av_frame_unref(frame.get());
-        if (video) {
-            frame->format = context->pix_fmt;
-            frame->width = context->width;
-            frame->height = context->height;
-            frame->pts = i;
-        } else {
-            frame->format = context->sample_fmt;
-            av_channel_layout_copy(&frame->ch_layout, &context->ch_layout);
-            frame->sample_rate = kSampleRate;
-            frame->nb_samples = frameSamples;
-            frame->pts = i * frameSamples;
-        }
-        if (av_frame_get_buffer(frame.get(), 0) < 0)
-            return false;
-        if (video) {
-            for (int plane = 0; plane < 3; ++plane)
-                memset(frame->data[plane], 128, static_cast<size_t>(frame->linesize[plane]) * (plane ? 32 : 64));
-        } else {
-            av_samples_set_silence(frame->extended_data, 0, frameSamples, frame->ch_layout.nb_channels,
-                                   static_cast<AVSampleFormat>(frame->format));
-        }
-        if (avcodec_send_frame(context.get(), frame.get()) < 0)
-            return false;
-        drain();
-    }
-    avcodec_send_frame(context.get(), nullptr);
-    drain();
-    return !out->packets.empty();
-}
-
-// Writes the tracks interleaved with the crash-safe options, then closes without a trailer (a crash).
-bool WriteCrashedRecording(const std::filesystem::path& path, const char* muxer, bool fragmentedMp4,
-                           const std::vector<TrackSpec>& specs, std::string* skipReason) {
-    AVFormatContext* format = nullptr;
-    if (avformat_alloc_output_context2(&format, nullptr, muxer, Utf8(path).c_str()) < 0)
-        return false;
-    std::vector<EncodedTrack> tracks(specs.size());
-    for (size_t i = 0; i < specs.size(); ++i) {
-        if (!EncodeTrack(format, specs[i], &tracks[i], skipReason)) {
-            avformat_free_context(format);
-            return false;
-        }
-    }
-    ce::media::RequireMicrosecondMatroskaTimestampPrecision(format);
-    ce::media::ApplyCrashSafeMuxing(format, fragmentedMp4);
-    if (avio_open(&format->pb, Utf8(path).c_str(), AVIO_FLAG_WRITE) < 0 || avformat_write_header(format, nullptr) < 0) {
-        avformat_free_context(format);
-        return false;
-    }
-    // Interleave by time like a recording does, in the time bases the muxer chose.
-    std::vector<std::pair<int64_t, AVPacket*>> order;
-    for (EncodedTrack& track : tracks) {
-        for (PacketPtr& packet : track.packets) {
-            av_packet_rescale_ts(packet.get(), track.timeBase, track.stream->time_base);
-            order.emplace_back(av_rescale_q(packet->dts, track.stream->time_base, AVRational{1, 1000000}),
-                               packet.get());
-        }
-    }
-    std::stable_sort(order.begin(), order.end(),
-                     [](const auto& a, const auto& b) { return a.first < b.first; });
-    for (auto& entry : order)
-        av_write_frame(format, entry.second);
-    avio_flush(format->pb);
-    avio_closep(&format->pb);  // no trailer: the open cluster/fragment is lost, as in a crash
-    avformat_free_context(format);
-    return true;
-}
-
-struct TrackEnd {
-    bool video = false;
-    int64_t endUs = 0;       // video, and audio in microseconds
-    int64_t endSamples = 0;  // audio: the last sample a decoder outputs
-    std::string last;        // the last packet, for failure messages
-};
-
-// Where every track of `path` ends, with each audio packet's end trim applied (what a decoder outputs).
-std::vector<TrackEnd> TrackEnds(const std::filesystem::path& path, int64_t* durationUs, bool* seekable) {
-    AVFormatContext* input = nullptr;
-    std::vector<TrackEnd> ends;
-    if (avformat_open_input(&input, Utf8(path).c_str(), nullptr, nullptr) < 0)
-        return ends;
-    avformat_find_stream_info(input, nullptr);
-    *durationUs = input->duration;
-    ends.resize(input->nb_streams);
-    for (unsigned i = 0; i < input->nb_streams; ++i)
-        ends[i].video = input->streams[i]->codecpar->codec_type == AVMEDIA_TYPE_VIDEO;
-    PacketPtr packet(av_packet_alloc());
-    while (av_read_frame(input, packet.get()) >= 0) {
-        const AVStream* stream = input->streams[packet->stream_index];
-        const int64_t start = packet->pts != AV_NOPTS_VALUE ? packet->pts : packet->dts;
-        TrackEnd& end = ends[packet->stream_index];
-        if (end.video) {
-            int64_t duration = packet->duration;
-            if (duration <= 0 && stream->avg_frame_rate.num > 0)
-                duration = av_rescale_q(1, av_inv_q(stream->avg_frame_rate), stream->time_base);
-            end.endUs = std::max(end.endUs, av_rescale_q(start + duration, stream->time_base, AVRational{1, 1000000}));
-        } else {
-            const int64_t startSamples = av_rescale_q(start, stream->time_base, AVRational{1, kSampleRate});
-            int64_t samples = av_rescale_q(packet->duration, stream->time_base, AVRational{1, kSampleRate});
-            if (stream->codecpar->block_align > 0 && stream->codecpar->codec_id == AV_CODEC_ID_PCM_S16LE)
-                samples = packet->size / stream->codecpar->block_align;
-            size_t size = 0;
-            const uint8_t* skip = av_packet_get_side_data(packet.get(), AV_PKT_DATA_SKIP_SAMPLES, &size);
-            if (skip && size >= 10)
-                samples -= AV_RL32(skip + 4);
-            end.endSamples = std::max(end.endSamples, startSamples + samples);
-            end.endUs = av_rescale(end.endSamples, 1000000, kSampleRate);
-            end.last = "start=" + std::to_string(startSamples) + " duration=" + std::to_string(packet->duration) +
-                       " samples=" + std::to_string(samples) + " skip=" + std::to_string(skip && size >= 10 ? AV_RL32(skip + 4) : 0);
-        }
-        av_packet_unref(packet.get());
-    }
-    *seekable = av_seek_frame(input, -1, 0, AVSEEK_FLAG_BACKWARD) >= 0;
-    avformat_close_input(&input);
-    return ends;
-}
-
 void ExpectEveryTrackEndsAt(const std::vector<TrackEnd>& ends, int64_t endUs) {
     const int64_t endSamples = av_rescale(endUs, kSampleRate, 1000000);
     for (size_t i = 0; i < ends.size(); ++i) {
@@ -270,7 +70,7 @@ TEST_F(RecordingRecoveryTest, AnInterruptedMkvIsRepairedWithAnIndexAndEqualTrack
     const std::filesystem::path staging = Staging(L"mkv");
     std::string skip;
     // Tracks of different lengths: what a crash leaves after FFmpeg's interleaving and the lost open cluster.
-    if (!WriteCrashedRecording(staging, "matroska", false,
+    if (!WriteCrashedRecording(staging, "matroska", ce::config::Mp4Mode::kHybrid,
                                {{"libsvtav1", 3.0}, {"aac", 3.4}, {"flac", 2.7}, {"pcm_s16le", 3.2}}, &skip)) {
         if (!skip.empty())
             GTEST_SKIP() << skip;
@@ -297,7 +97,7 @@ TEST_F(RecordingRecoveryTest, AnInterruptedMkvIsRepairedWithAnIndexAndEqualTrack
 TEST_F(RecordingRecoveryTest, AnInterruptedAudioOnlyMkaEndsEveryTrackTogether) {
     const std::filesystem::path staging = Staging(L"mka");
     std::string skip;
-    if (!WriteCrashedRecording(staging, "matroska", false, {{"libopus", 2.6}, {"pcm_s16le", 2.9}, {"aac", 2.2}},
+    if (!WriteCrashedRecording(staging, "matroska", ce::config::Mp4Mode::kHybrid, {{"libopus", 2.6}, {"pcm_s16le", 2.9}, {"aac", 2.2}},
                                &skip)) {
         if (!skip.empty())
             GTEST_SKIP() << skip;
@@ -315,7 +115,7 @@ TEST_F(RecordingRecoveryTest, AnInterruptedAudioOnlyMkaEndsEveryTrackTogether) {
 TEST_F(RecordingRecoveryTest, AnInterruptedFragmentedMp4BecomesARegularMp4WithEqualTrackEnds) {
     const std::filesystem::path staging = Staging(L"mp4");
     std::string skip;
-    if (!WriteCrashedRecording(staging, "mp4", true, {{"libsvtav1", 3.0}, {"aac", 3.3}}, &skip)) {
+    if (!WriteCrashedRecording(staging, "mp4", ce::config::Mp4Mode::kFragmented, {{"libsvtav1", 3.0}, {"aac", 3.3}}, &skip)) {
         if (!skip.empty())
             GTEST_SKIP() << skip;
         FAIL() << "fixture";
@@ -374,7 +174,7 @@ TEST_F(RecordingRecoveryTest, AMissingFileIsReportedMissing) {
 TEST_F(RecordingRecoveryTest, ACanceledRunLeavesTheStagingFileUntouched) {
     const std::filesystem::path staging = Staging(L"mka");
     std::string skip;
-    if (!WriteCrashedRecording(staging, "matroska", false, {{"pcm_s16le", 2.5}}, &skip)) {
+    if (!WriteCrashedRecording(staging, "matroska", ce::config::Mp4Mode::kHybrid, {{"pcm_s16le", 2.5}}, &skip)) {
         if (!skip.empty())
             GTEST_SKIP() << skip;
         FAIL() << "fixture";
@@ -391,10 +191,14 @@ TEST_F(RecordingRecoveryTest, ACanceledRunLeavesTheStagingFileUntouched) {
 TEST_F(RecordingRecoveryTest, TheCrashSafeOptionsAreAcceptedByTheMuxers) {
     for (const char* muxer : {"matroska", "mp4", "mov"}) {
         SCOPED_TRACE(muxer);
-        AVFormatContext* format = nullptr;
-        ASSERT_GE(avformat_alloc_output_context2(&format, nullptr, muxer, "unused"), 0);
-        EXPECT_TRUE(ce::media::ApplyCrashSafeMuxing(format, true));
-        avformat_free_context(format);
+        for (const ce::config::Mp4Mode mode : {ce::config::Mp4Mode::kHybrid, ce::config::Mp4Mode::kRegular,
+                                               ce::config::Mp4Mode::kFragmented}) {
+            SCOPED_TRACE(ce::config::Mp4ModeName(mode));
+            AVFormatContext* format = nullptr;
+            ASSERT_GE(avformat_alloc_output_context2(&format, nullptr, muxer, "unused"), 0);
+            EXPECT_TRUE(ce::media::ApplyCrashSafeMuxing(format, mode));
+            avformat_free_context(format);
+        }
     }
 }
 
@@ -415,7 +219,7 @@ TEST_F(RecordingRecoveryTest, ResilientOutputSinkReplaysSpooledTailAndTrailerWhe
         FAIL() << "fixture";
     }
     ce::media::RequireMicrosecondMatroskaTimestampPrecision(format);
-    ce::media::ApplyCrashSafeMuxing(format, false);
+    ce::media::ApplyCrashSafeMuxing(format);
 
     ce::mux::ResilientOutputSink sink;
     ce::mux::ResilientOutputSink::Options options;
@@ -425,16 +229,7 @@ TEST_F(RecordingRecoveryTest, ResilientOutputSinkReplaysSpooledTailAndTrailerWhe
     ASSERT_GE(avformat_write_header(format, nullptr), 0);
     avio_flush(format->pb);
 
-    std::vector<std::pair<int64_t, AVPacket*>> order;
-    for (EncodedTrack& track : tracks) {
-        for (PacketPtr& packet : track.packets) {
-            av_packet_rescale_ts(packet.get(), track.timeBase, track.stream->time_base);
-            order.emplace_back(av_rescale_q(packet->dts, track.stream->time_base, AVRational{1, 1000000}),
-                               packet.get());
-        }
-    }
-    std::stable_sort(order.begin(), order.end(),
-                     [](const auto& a, const auto& b) { return a.first < b.first; });
+    const std::vector<AVPacket*> order = InterleaveForMuxer(tracks);
 
     HANDLE blocker = INVALID_HANDLE_VALUE;
     for (size_t i = 0; i < order.size(); ++i) {
@@ -446,7 +241,7 @@ TEST_F(RecordingRecoveryTest, ResilientOutputSinkReplaysSpooledTailAndTrailerWhe
             ASSERT_NE(blocker, INVALID_HANDLE_VALUE);
             ASSERT_TRUE(LockFile(blocker, 0, 0, 0xFFFFFFFFu, 0xFFFFFFFFu));
         }
-        ASSERT_GE(av_interleaved_write_frame(format, order[i].second), 0);
+        ASSERT_GE(av_interleaved_write_frame(format, order[i]), 0);
     }
     avio_flush(format->pb);
     EXPECT_TRUE(sink.IsSpooling());
@@ -492,7 +287,7 @@ TEST_F(RecordingRecoveryTest, UnreachableTargetAtCloseKeepsFinalizedSpoolAndReco
         FAIL() << "fixture";
     }
     ce::media::RequireMicrosecondMatroskaTimestampPrecision(format);
-    ce::media::ApplyCrashSafeMuxing(format, false);
+    ce::media::ApplyCrashSafeMuxing(format);
 
     ce::mux::ResilientOutputSink sink;
     ce::mux::ResilientOutputSink::Options options;
@@ -502,16 +297,7 @@ TEST_F(RecordingRecoveryTest, UnreachableTargetAtCloseKeepsFinalizedSpoolAndReco
     ASSERT_GE(avformat_write_header(format, nullptr), 0);
     avio_flush(format->pb);
 
-    std::vector<std::pair<int64_t, AVPacket*>> order;
-    for (EncodedTrack& track : tracks) {
-        for (PacketPtr& packet : track.packets) {
-            av_packet_rescale_ts(packet.get(), track.timeBase, track.stream->time_base);
-            order.emplace_back(av_rescale_q(packet->dts, track.stream->time_base, AVRational{1, 1000000}),
-                               packet.get());
-        }
-    }
-    std::stable_sort(order.begin(), order.end(),
-                     [](const auto& a, const auto& b) { return a.first < b.first; });
+    const std::vector<AVPacket*> order = InterleaveForMuxer(tracks);
 
     HANDLE blocker = INVALID_HANDLE_VALUE;
     for (size_t i = 0; i < order.size(); ++i) {
@@ -523,7 +309,7 @@ TEST_F(RecordingRecoveryTest, UnreachableTargetAtCloseKeepsFinalizedSpoolAndReco
             ASSERT_NE(blocker, INVALID_HANDLE_VALUE);
             ASSERT_TRUE(LockFile(blocker, 0, 0, 0xFFFFFFFFu, 0xFFFFFFFFu));
         }
-        ASSERT_GE(av_interleaved_write_frame(format, order[i].second), 0);
+        ASSERT_GE(av_interleaved_write_frame(format, order[i]), 0);
     }
     ASSERT_GE(av_write_trailer(format), 0);
 
@@ -578,7 +364,7 @@ TEST_F(RecordingRecoveryTest, LiveSpoolBudgetExhaustionSignalsStopWhileAllowingT
         FAIL() << "fixture";
     }
     ce::media::RequireMicrosecondMatroskaTimestampPrecision(format);
-    ce::media::ApplyCrashSafeMuxing(format, false);
+    ce::media::ApplyCrashSafeMuxing(format);
 
     ce::mux::ResilientOutputSink sink;
     ce::mux::ResilientOutputSink::Options options;

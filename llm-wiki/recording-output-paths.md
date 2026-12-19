@@ -1,6 +1,6 @@
 # Recording Output Paths
 
-Last cross-checked: 2026-12-13 (staging reservation deferred to `OpenOutputAndWriteHeader()`, explicit inject fast-fail `NoInjectTarget`; unit tests run)
+Last cross-checked: 2026-12-19 (MP4/MOV file types; before: 2026-12-13, staging reservation deferred to `OpenOutputAndWriteHeader()`, explicit inject fast-fail `NoInjectTarget`; unit tests run)
 
 ## Summary
 
@@ -46,9 +46,8 @@ All capture outputs use `ce::capture_output::ReservedCaptureOutput`:
   A failed cleanup keeps its entry on purpose. Independent of `log_level`, package ACLs and later `output_dir` edits.
 - **What a crash loses:** FFmpeg's open Matroska cluster (now at most `kCrashSafeClusterMs` = 1000 ms,
   `mediaengine/mux/crash_safe_muxing.h`), up to 32 KiB AVIO buffer, CE's async packet queue and FFmpeg's interleave
-  buffer. MP4/MOV lose everything (moov at the end) unless `[Output] fragmented_mp4=true` (fragments of ~1 s,
-  `delay_moov` for the priming edit list). Fragmented files cannot carry an exact end trim (edit list written up
-  front), which is why the option is off by default.
+  buffer. MP4/MOV lose the fragment that is open (about a second), or everything with `mp4_mode=regular`; see
+  "MP4/MOV file types".
 - **Recovery** (`mediaengine/mux/recording_recovery.h`, export `MediaEngine_RecoverRecording`): exclusive open fails
   while the writer's reservation handle lives (`kWriterAlive`); an unreachable parent directory (offline network share
   or disconnected external drive) returns `kFailed` (non-terminal) so the journal entry and any local `.spool` file stay
@@ -68,6 +67,30 @@ All capture outputs use `ce::capture_output::ReservedCaptureOutput`:
 - Tests: `RecordingRecoveryTest` (crashed MKV with AV1+AAC+FLAC+PCM, MKA with Opus/PCM/AAC, fragmented MP4: equal
   track ends to the sample, index, duration; empty, unreadable, live writer, missing, canceled),
   `InFlightJournalTest`, `RecordingRecoveryRoleTest`, `EngineRecoveryTest`.
+
+## MP4/MOV file types (`[Output] mp4_mode`, 2026-12-19)
+
+- `hybrid` (default): FFmpeg `+hybrid_fragmented+frag_keyframe+delay_moov`, `frag_duration` 1 s. While it runs the file is
+  `ftyp free free moov moof mdat ...`. At stop the muxer appends the full moov, then patches the size of the second `free`
+  so that it becomes one `mdat` over all fragments: `ftyp free mdat moov`. Media data is never rewritten, and the patch is
+  the last write, so a stop interrupted between any two writes is still readable. Not combinable with `faststart`.
+- `regular`: moov only at the end. `fragmented`: stays in fragments, brand `iso5`, no length in Explorer, no full index, and
+  the edit list is written up front, so its audio can end up to one audio frame late.
+- Why hybrid is safe as the default: from identical packets, a finished hybrid file reads the same as a regular one (boxes,
+  brand, lengths, frame counts, every timestamp, decoded audio) for H.264/HEVC with B-frames, uneven frame times, AV1, and
+  AAC/ALAC/FLAC/Opus/PCM in MP4 and AAC/ALAC/PCM in MOV. `default_base_moof` must stay out: it would make the brand `iso5`.
+- `delay_moov` (kept for the priming edit list) means **no fragment is written before every track has a packet**; until then
+  the recording sits in memory. CE's tracks generate silence from the start, so the first fragment comes after about a
+  second. `[VideoEncoder] crash-safe muxing: first fragment written after N ms` says so; `WARN: no fragment written` after
+  10 s means a track has no packets.
+- Replay clips: hybrid means regular there. A clip is written in one go and no recovery looks for a partial one.
+- `fragmented_mp4` is read and ignored. Every config.ini was created with `false`, so it is no choice of regular files.
+- The media engine's config comparison is `VideoConfig::operator==` (defaulted). The hand-kept list it replaced had missed
+  the MP4 switch, so a changed value did not reach a warm engine.
+- Tests: `Mp4ModeTest` (hybrid = regular, cut at every fragment, stop interrupted between any two writes, lost destination byte
+  for byte, > 4 GiB), `VideoEncoderMp4ModeTest` (through the real writer), `AudioMuxIntegrationTest` (exact ends, both
+  modes), `FirstFragmentWatchTest`.
+- Not verified yet: a recording with the real encoders, a network drive, and editors (Premiere, Resolve, Vegas).
 
 ## Mapped Drives And Elevation
 

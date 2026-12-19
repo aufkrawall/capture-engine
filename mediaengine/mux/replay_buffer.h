@@ -2,6 +2,7 @@
 // Copyright (c) 2026 aufkrawall
 #pragma once
 
+#include "common/config/mp4_mode.h"
 #include "common/config/replay_buffer_config.h"
 
 #include <cstdint>
@@ -60,7 +61,7 @@ public:
         std::filesystem::path outputDirectory;
         std::string container = "mkv";
         std::string activeProfile;
-        bool fragmentedMp4 = false;
+        ce::config::Mp4Mode mp4Mode = ce::config::kDefaultMp4Mode;
         int configuredFps = 0;
         bool useVfr = false;
     };

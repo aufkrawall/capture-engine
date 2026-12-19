@@ -232,7 +232,14 @@ void LoadVideo(ConfigReader& reader, AppConfig& config) {
     config.video.encoder = reader.GetStr("Video", "encoder", "auto");
     config.video.fps = reader.GetBoundedInt("Video", "fps", 120, 1, 1000);
     config.video.container = reader.GetStrCompat("Output", "container", "Video", "container", "mkv");
-    config.video.fragmentedMp4 = reader.GetBool("Output", "fragmented_mp4", false);
+    const std::string mp4Mode = reader.GetStr("Output", "mp4_mode", "hybrid");
+    config.video.mp4Mode = ce::config::kDefaultMp4Mode;
+    if (!ce::config::ParseMp4Mode(mp4Mode, &config.video.mp4Mode))
+        LogInvalidConfigBoundary("Output", "mp4_mode", mp4Mode, "hybrid");
+    // The switch mp4_mode replaced. Both of its values lead to hybrid: every config.ini was created with
+    // fragmented_mp4=false, so false is no choice of regular files, and true asked for what hybrid does. Read only so
+    // that a file which still carries it is not reported for an unknown key.
+    (void)reader.GetStr("Output", "fragmented_mp4", "");
     config.video.outputDir = reader.GetStrCompat("Output", "output_dir", "Video", "output_dir", "");
     config.video.rateControl = reader.GetStr("Video", "rate_control", "VBR");
     config.video.bitrate = reader.GetStr("Video", "bitrate", "75Mbps");

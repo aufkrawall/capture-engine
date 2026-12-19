@@ -180,9 +180,33 @@ int VideoEncoder::WriteInterleavedPacket(AVPacket* packet) {
     ClearOutputIoDeadline();
     if (liveOutput && result < 0)
         outputIoAbort.store(true, std::memory_order_release);
-    if (!liveOutput)
+    if (!liveOutput) {
         CheckLocalOutputSpoolHealth();
+        ReportFirstFragment();
+    }
     return result;
+}
+
+void VideoEncoder::ReportFirstFragment() {
+    if (!firstFragmentWatch.Waiting() || !fmtCtx->pb)
+        return;
+    const uint64_t nowMs = GetTickCount64();
+    const int64_t position = avio_tell(fmtCtx->pb);
+    switch (firstFragmentWatch.Observe(position, nowMs)) {
+        case ce::media::FirstFragmentWatch::Event::kWritten:
+            DLL_Log("[VideoEncoder] crash-safe muxing: first fragment written after %llu ms (%lld bytes); an "
+                    "interrupted recording can be repaired from here on",
+                    static_cast<unsigned long long>(firstFragmentWatch.ElapsedMs(nowMs)),
+                    static_cast<long long>(position));
+            break;
+        case ce::media::FirstFragmentWatch::Event::kLate:
+            DLL_Log("[VideoEncoder] WARN: no fragment written after %llu ms: a track has no packet yet, so the muxer "
+                    "keeps the recording in memory and an interruption would lose it",
+                    static_cast<unsigned long long>(firstFragmentWatch.ElapsedMs(nowMs)));
+            break;
+        case ce::media::FirstFragmentWatch::Event::kNone:
+            break;
+    }
 }
 
 void VideoEncoder::RequestOutputFailure(const char* operation, int errorCode) {

@@ -374,10 +374,12 @@ bool VideoEncoder::OpenOutputAndWriteHeader() {
             const char* crashSafety = "none (index at the end)";
             if (ce::media::IsMatroskaMuxer(fmtCtx))
                 crashSafety = "clusters <= 1000 ms";
-            else if (savedConfig.fragmentedMp4 && ce::media::IsMp4FamilyMuxer(fmtCtx))
+            else if (ce::media::WritesMp4Fragments(fmtCtx, savedConfig.mp4Mode))
                 crashSafety = "fragments of ~1 s";
-            if (ce::media::ApplyCrashSafeMuxing(fmtCtx, savedConfig.fragmentedMp4))
-                DLL_Log("[VideoEncoder] crash-safe muxing: %s %s", muxer, crashSafety);
+            if (ce::media::ApplyCrashSafeMuxing(fmtCtx, savedConfig.mp4Mode))
+                DLL_Log("[VideoEncoder] crash-safe muxing: %s %s%s%s", muxer, crashSafety,
+                        ce::media::IsMp4FamilyMuxer(fmtCtx) ? " mp4_mode=" : "",
+                        ce::media::IsMp4FamilyMuxer(fmtCtx) ? ce::config::Mp4ModeName(savedConfig.mp4Mode) : "");
             else
                 DLL_Log("[VideoEncoder] WARN: %s refused the crash-safe muxing options; an interrupted recording may "
                         "lose more of its end", muxer);
@@ -420,6 +422,9 @@ bool VideoEncoder::OpenOutputAndWriteHeader() {
         }
     }
 
+    if (fmtCtx->pb)
+        firstFragmentWatch.Arm(!liveOutput && ce::media::WritesMp4Fragments(fmtCtx, savedConfig.mp4Mode),
+                               avio_tell(fmtCtx->pb), GetTickCount64());
     fileOpened = true;
     lockedGeometryWidth = static_cast<uint32_t>(width);
     lockedGeometryHeight = static_cast<uint32_t>(height);

@@ -45,7 +45,7 @@ bool MediaEngine::StartRecording() {
                 audioOnlyOutputReservation.CleanupOwnedFile();
                 return false;
             }
-            if (!ce::media::ApplyCrashSafeMuxing(audioOnlyFmtCtx, false))
+            if (!ce::media::ApplyCrashSafeMuxing(audioOnlyFmtCtx))
                 DLL_Log("MediaEngine: WARN: matroska cluster limit refused for audio-only output");
             AVDictionary* opts = nullptr;
             const int headerResult = avformat_write_header(audioOnlyFmtCtx, &opts);

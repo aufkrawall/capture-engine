@@ -304,7 +304,7 @@ bool StartReplaySave(VideoEncoderReplayState& state, const VideoConfig& config, 
                                                                          ce::capture_output::GetPackageDirectory());
     options.container = config.container.empty() ? "mkv" : config.container;
     options.activeProfile = config.activeProfile;
-    options.fragmentedMp4 = config.fragmentedMp4;
+    options.mp4Mode = config.mp4Mode;
     options.configuredFps = config.fps;
     options.useVfr = config.useVFR;
     DLL_Log("[ReplayBuffer] Saving clip to '%s' container=%s profile='%s'",

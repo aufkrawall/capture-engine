@@ -13,6 +13,7 @@ namespace {
 using namespace ce::config::defaults;
 
 constexpr const char* kContainerValues[] = {"mkv", "mp4", "mov"};
+constexpr const char* kMp4ModeValues[] = {"hybrid", "regular", "fragmented"};
 constexpr const char* kScreenshotColorSpaceValues[] = {"both", "auto", "bt709"};
 constexpr const char* kScreenshotCaptureMethodValues[] = {"auto", "wgc_monitor", "wgc_window"};
 // The storage spellings are folded to the mode, so a page offers the two modes rather than their aliases.
@@ -29,8 +30,10 @@ std::vector<SchemaEntry> BuildOutputSchema() {
     // to Matroska.
     entries.push_back(
         WithAliases(Enum("Output", "container", kOutputContainer, kContainerValues), "Video.container"));
-    entries.push_back(WithDependsOn(Bool("Output", "fragmented_mp4", kOutputFragmentedMp4),
+    entries.push_back(WithDependsOn(Enum("Output", "mp4_mode", kOutputMp4Mode, kMp4ModeValues),
                                     "Output.container", "mp4", "mov"));
+    // The switch mp4_mode replaced; files that still carry it load without a warning and it changes nothing.
+    entries.push_back(Text("Output", "fragmented_mp4", kOutputFragmentedMp4));
     // An empty folder means the `captures` directory beside the executable.
     entries.push_back(WithAliases(Path("Output", "output_dir", kOutputDir), "Video.output_dir"));
     entries.push_back(WithAliases(Path("Output", "screenshot_dir", kOutputScreenshotDir), "Screenshot.screenshot_dir"));

@@ -1,5 +1,11 @@
 # llm-wiki Log
 
+### 2026-12-19 - MP4/MOV recordings are hybrid: fragments while recording, a regular file at stop
+
+- `[Output] mp4_mode=hybrid|regular|fragmented` replaces `fragmented_mp4` (read, ignored). Facts, proof and log lines:
+  `recording-output-paths.md`, "MP4/MOV file types". User test pending: network drive, long WGC recording, forced end.
+- `VideoConfig` is compared as a whole now; the hand-kept field list had missed the MP4 switch.
+
 ### 2026-12-19 - Stopping a WGC recording no longer waits for Windows to close the capture
 
 - User report on 0.1.7168, Windows 10: recording unfinished after stop, yellow border stays, CE cannot be closed. Most likely

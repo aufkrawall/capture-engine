@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include "mediaengine/audio/audio_encoder.h"
+#include "mediaengine/mux/crash_safe_muxing.h"
 #include "mediaengine/mux/matroska_timing.h"
 
 #include <mmreg.h>
@@ -244,8 +245,9 @@ namespace {
 // Encodes the same signal once per codec into one file of `muxer`, then decodes every
 // stream back and requires the exact recording endpoint and aligned content.
 void ExpectExactEndpointsThroughMuxer(const char* muxer, const wchar_t* extension,
-                                      const std::vector<const char*>& codecs, int kTargetSamples = 4800,
-                                      bool denseTransitions = false) {
+                                      const std::vector<const char*>& codecs, int kTargetSamples,
+                                      bool denseTransitions, ce::config::Mp4Mode mp4Mode) {
+    SCOPED_TRACE(ce::config::Mp4ModeName(mp4Mode));
     TemporaryMka file(extension);
     ASSERT_FALSE(file.path.empty());
     AVFormatContext* format = nullptr;
@@ -291,6 +293,7 @@ void ExpectExactEndpointsThroughMuxer(const char* muxer, const wchar_t* extensio
         tracks.push_back(std::move(track));
     }
 
+    ASSERT_TRUE(ce::media::ApplyCrashSafeMuxing(format, mp4Mode));
     ASSERT_GE(avio_open(&format->pb, file.path.string().c_str(), AVIO_FLAG_WRITE), 0);
     ASSERT_GE(avformat_write_header(format, nullptr), 0) << muxer;
     std::vector<float> source = MakeDeterministicStereoSignal(kTargetSamples, 48000);
@@ -336,6 +339,18 @@ void ExpectExactEndpointsThroughMuxer(const char* muxer, const wchar_t* extensio
         const auto [correlation, lag] = BestCorrelation(reference.mono, decoded[index].mono, 48);
         EXPECT_GE(correlation, 0.85) << muxer << "/" << codecs[index];
         EXPECT_LE(std::abs(lag), 48) << muxer << "/" << codecs[index];
+    }
+}
+
+// Every way a recording is written that can state its exact end; a fragmented mp4/mov cannot ([Output] mp4_mode).
+void ExpectExactEndpointsThroughMuxer(const char* muxer, const wchar_t* extension,
+                                      const std::vector<const char*>& codecs, int targetSamples = 4800,
+                                      bool denseTransitions = false) {
+    ExpectExactEndpointsThroughMuxer(muxer, extension, codecs, targetSamples, denseTransitions,
+                                     ce::config::Mp4Mode::kHybrid);
+    if (std::string(muxer) != "matroska") {
+        ExpectExactEndpointsThroughMuxer(muxer, extension, codecs, targetSamples, denseTransitions,
+                                         ce::config::Mp4Mode::kRegular);
     }
 }
 

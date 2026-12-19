@@ -82,16 +82,20 @@ wgc_same_device_capture=true
 ; folder for recordings and screenshots.
 output_dir=%VIDEOS%\Capture Engine
 screenshot_dir=%VIDEOS%\Capture Engine\Screenshots
-; mkv, mp4, or mov. Only MKV is actively tested. MKV is also the safest choice
-; if recording is interrupted: CaptureEngine repairs an interrupted MKV recording
-; and keeps everything up to about a second before the interruption.
+; mkv, mp4, or mov. Only MKV is actively tested. CaptureEngine repairs an
+; interrupted recording and keeps everything up to about a second before the
+; interruption; for mp4 and mov that depends on mp4_mode.
 container=mkv
-; mp4/mov only. true: write the file in fragments of about a second, so an
-; interrupted recording stays playable and is repaired like an MKV. The audio of a
-; normally stopped fragmented file may then end up to one audio frame (about 20 ms)
-; after the video, because a fragmented file cannot state its exact end.
-; false (default): exact track lengths; an interrupted mp4/mov cannot be repaired.
-fragmented_mp4=false
+; mp4/mov only; mkv ignores it.
+; hybrid (default): written in fragments of about a second and turned into a
+; regular file at stop. An interrupted recording is repaired like an MKV, a
+; finished one has exact track lengths.
+; regular: an interrupted recording is lost. Finished files are like hybrid ones.
+; fragmented: stays in fragments. Repaired like an MKV, but some programs show no
+; length for such a file or cannot open it, and its audio may end up to one audio
+; frame (about 20 ms) after the video. That is no delay: picture and sound stay in
+; sync.
+mp4_mode=hybrid
 
 [ReplayBuffer]
 ; The replay buffer keeps encoding the last duration_seconds in the background

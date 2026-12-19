@@ -14,6 +14,7 @@
 #include "config_diagnostics.h"
 #include "config_ini_reader.h"
 #include "face_camera_config.h"
+#include "mp4_mode.h"
 #include "pseudo_overlay_config.h"
 #include "replay_buffer_config.h"
 #include "streaming_config.h"
@@ -71,9 +72,8 @@ struct VideoConfig {
     std::string encoder;  // "auto" (resolved by the media engine), "av1_nvenc", etc.
     int fps = 0;
     std::string container;
-    // [Output] fragmented_mp4: mp4/mov written in fragments of about a second, so an interrupted recording stays
-    // playable (mediaengine/mux/crash_safe_muxing.h). Off by default: a fragmented file cannot state its exact end.
-    bool fragmentedMp4 = false;
+    // [Output] mp4_mode: how mp4/mov recordings are written; mkv ignores it.
+    ce::config::Mp4Mode mp4Mode = ce::config::kDefaultMp4Mode;
     std::string outputDir;
     std::string activeProfile;  // UTF-8 application profile name, empty for default capture
     std::string rateControl;

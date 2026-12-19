@@ -73,7 +73,8 @@ inline constexpr const char* kVideoHdrNominalPeakNitsMax = "10000";
 
 // ---- [Output] / [Screenshot] ----
 inline constexpr const char* kOutputContainer = "mkv";
-inline constexpr const char* kOutputFragmentedMp4 = "false";
+inline constexpr const char* kOutputMp4Mode = "hybrid";
+inline constexpr const char* kOutputFragmentedMp4 = "";
 inline constexpr const char* kOutputDir = "";
 inline constexpr const char* kOutputScreenshotDir = "";
 inline constexpr const char* kScreenshotColorSpace = "both";

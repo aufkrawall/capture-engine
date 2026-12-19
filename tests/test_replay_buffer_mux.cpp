@@ -11,6 +11,7 @@
 #include "mediaengine/audio/audio_encoder.h"
 #include "mediaengine/mux/replay_buffer_internal.h"
 #include "scoped_test_directory.h"
+#include "tests/recording_fixture.h"
 
 #include <mmreg.h>
 #include <windows.h>
@@ -527,6 +528,11 @@ void ExpectExactReplayClip(const std::vector<const char*>& codecs, const char* c
     const fs::path output = fs::path(result.outputPath);
     ASSERT_TRUE(fs::exists(output)) << result.outputPath;
     EXPECT_EQ(output.filename().wstring().rfind(L"capture_replay", 0), 0u) << "published under the replay name";
+    if (std::string(container) != "mkv") {
+        // Hybrid, the default mp4_mode: its fragments only serve a recording that can be interrupted, not a clip.
+        const std::string boxes = ce::test::recording::BoxTypes(ce::test::recording::ReadBytes(output));
+        EXPECT_EQ(boxes, std::string(container) == "mov" ? "ftyp wide mdat moov" : "ftyp free mdat moov");
+    }
     EXPECT_GT(result.durationUs, 0);
     EXPECT_LE(result.durationUs, static_cast<int64_t>(windowSeconds) * kMicrosPerSecond);
     EXPECT_FALSE(result.audioDegraded) << container;

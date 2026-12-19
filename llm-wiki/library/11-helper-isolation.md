@@ -208,7 +208,8 @@ which no automated test covers.
      re-encoded at the exact length; lossless.
    - PCM: the last packet is cut to the sample.
    - Result: all tracks end at E to the sample, as in a normally stopped recording.
-6. **MP4/MOV crash-safe (fragmented MP4):** with `container=mp4|mov`, recordings use
+6. **MP4/MOV crash-safe (fragmented MP4)** (superseded 2026-12-19 by `[Output] mp4_mode`, default hybrid:
+   `recording-output-paths.md`): with `container=mp4|mov`, recordings use
    `movflags=+frag_keyframe+empty_moov+default_base_moof` with fragments of about 1 s, so a crash leaves every
    complete fragment playable. A normal stop writes the trailer (fragment index). Recovery drops the incomplete
    fragment and writes a regular (non-fragmented) MP4, whose edit list carries the exact end trim. To verify: exact

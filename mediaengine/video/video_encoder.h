@@ -41,6 +41,7 @@
 #include "common/capture/reserved_capture_output.h"
 #include "common/ipc/shared_defs.h"
 #include "mediaengine/engine/mux_flow_snapshot.h"
+#include "mediaengine/mux/crash_safe_muxing.h"
 #include "mediaengine/mux/mux_invariants.h"
 #include "mediaengine/mux/mux_queue_pressure.h"
 #include "mediaengine/mux/resilient_output_sink.h"
@@ -245,6 +246,7 @@ private:
     int OpenOutputIo(AVDictionary** ioOptions);
     int CloseOutputIo();
     void CheckLocalOutputSpoolHealth();
+    void ReportFirstFragment();
     void RequestOutputFailure(const char* operation, int errorCode);
     void RequestLiveOutputFailure(const char* operation, int errorCode);
     void RequestLocalOutputFailure(const char* operation, int errorCode);
@@ -379,6 +381,7 @@ private:
     std::unique_ptr<FaceCameraRenderer> faceCameraRenderer;
     std::string outputFilename;
     ce::capture_output::ReservedCaptureOutput outputReservation;
+    ce::media::FirstFragmentWatch firstFragmentWatch;  // writer thread, armed before the file counts as open
     ce::mux::ResilientOutputSink outputSink;
     std::unique_ptr<ce::media::VideoEncoderReplayState> replayState;  // video_encoder_replay.h
 

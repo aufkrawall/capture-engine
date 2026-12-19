@@ -853,7 +853,7 @@
                   "tier": "basic",
                   "widget": "select",
                   "label": "Container format",
-                  "help": "MKV is the only actively tested container, and the safest one: an interrupted recording is repaired up to about a second before the interruption.",
+                  "help": "MKV is the only actively tested container. Choose MP4 or MOV when another program needs it.",
                   "value_labels": {
                     "mkv": "MKV",
                     "mp4": "MP4",
@@ -861,11 +861,16 @@
                   }
                 },
                 {
-                  "key": "Output.fragmented_mp4",
+                  "key": "Output.mp4_mode",
                   "tier": "basic",
-                  "widget": "toggle",
-                  "label": "Fragmented MP4/MOV (crash-safe)",
-                  "help": "Writes MP4 and MOV in one-second fragments so an interrupted recording stays playable. A normally stopped file may then end about 20 milliseconds late on the audio side."
+                  "widget": "select",
+                  "label": "MP4/MOV file type",
+                  "help": "Hybrid is right for almost everyone: an interrupted recording can be repaired, and a finished one is a regular file. Regular loses the whole recording if it is interrupted. Fragmented can be repaired too, but some programs show no length for it or do not open it.",
+                  "value_labels": {
+                    "hybrid": "Hybrid (recommended)",
+                    "regular": "Regular",
+                    "fragmented": "Fragmented"
+                  }
                 },
                 {
                   "key": "Output.screenshot_dir",
@@ -3553,6 +3558,10 @@
     {
       "key": "Graphics.sgssaa",
       "reason": "An expert graphics override that only a game without its own supersampling control needs."
+    },
+    {
+      "key": "Output.fragmented_mp4",
+      "reason": "Replaced by the MP4/MOV file type and kept for files that still carry it; it changes nothing."
     },
     {
       "key": "Injection.overlay_whitelist",

@@ -259,7 +259,11 @@ ReplayBuffer::SaveResult ReplayBuffer::WriteSnapshotToFile(std::unique_ptr<Repla
         DLL_Log("[ReplayBuffer] ERROR: the Matroska muxer refused microsecond timestamp precision");
         return abort("matroska timestamp precision");
     }
-    ce::media::ApplyCrashSafeMuxing(output.context, options.fragmentedMp4);
+    // A clip is written in one go and dropped if that fails; no recovery looks for one. Hybrid's fragments would buy it
+    // nothing, and its finished file is a regular one anyway.
+    ce::media::ApplyCrashSafeMuxing(output.context, options.mp4Mode == ce::config::Mp4Mode::kHybrid
+                                                        ? ce::config::Mp4Mode::kRegular
+                                                        : options.mp4Mode);
     output.context->interrupt_callback.callback = &replay_detail::InterruptRequested;
     output.context->interrupt_callback.opaque = const_cast<long*>(cancel);
     if (avio_open2(&output.context->pb, stagingPath.c_str(), AVIO_FLAG_WRITE, &output.context->interrupt_callback,
