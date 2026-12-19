@@ -202,7 +202,7 @@ struct OutputContext {
         if (!format)
             return;
         if (ownsIo && format->pb) {
-            av_freep(&format->pb->buffer);
+            av_freep(static_cast<void*>(&format->pb->buffer));
             avio_context_free(&format->pb);
         }
         avformat_free_context(format);
@@ -670,7 +670,7 @@ TEST_F(Mp4ModeTest, AHybridFileLargerThanFourGigabytesHasItsWholeIndex) {
     }
     ASSERT_GE(av_write_trailer(format), 0);
     avio_flush(format->pb);
-    av_freep(&format->pb->buffer);
+    av_freep(static_cast<void*>(&format->pb->buffer));
     avio_context_free(&format->pb);
     avformat_free_context(format);
     ASSERT_GT(output.end, 4ll * 1024 * 1024 * 1024);
@@ -691,7 +691,7 @@ TEST_F(Mp4ModeTest, AHybridFileLargerThanFourGigabytesHasItsWholeIndex) {
         EXPECT_EQ(avio_rb32(io), 0xCE000000u + static_cast<uint32_t>(i)) << "packet " << i << " at " << entry->pos;
     }
     avformat_close_input(&input);
-    av_freep(&io->buffer);
+    av_freep(static_cast<void*>(&io->buffer));
     avio_context_free(&io);
 }
 

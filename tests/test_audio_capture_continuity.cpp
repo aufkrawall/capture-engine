@@ -133,14 +133,16 @@ TEST(CaptureContinuityTest, TellsALateReaderFromAPacketWindowsNeverGave) {
     continuity.Look(base + 1010 * kMs);
     continuity.Look(base + 1015 * kMs);
     auto loss = continuity.Take(base + 1010 * kMs, 10 * kMs);
-    ASSERT_TRUE(loss);
+    if (!loss)
+        FAIL() << "no loss reported";
     EXPECT_EQ(loss->missingHns, 10 * kMs);
     EXPECT_FALSE(loss->readerLate);
     // The reader was away for 60 ms: one look, one packet that was kept, 40 ms missing, the next packet.
     continuity.Look(base + 1080 * kMs);
     EXPECT_FALSE(continuity.Take(base + 1020 * kMs, 10 * kMs));
     loss = continuity.Take(base + 1070 * kMs, 10 * kMs);
-    ASSERT_TRUE(loss);
+    if (!loss)
+        FAIL() << "no loss reported";
     EXPECT_EQ(loss->missingHns, 40 * kMs);
     EXPECT_EQ(loss->unreadHns, 65 * kMs);
     EXPECT_TRUE(loss->readerLate);

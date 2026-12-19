@@ -4,7 +4,8 @@
 //
 // Windows hands out such pairs several times a second while a game runs (14,000 in one recording of 35 minutes). A CFR
 // recording keeps both, because the second one is a picture of its own (948 of 953 in the recording that settled it).
-// Nothing in the timestamps says whether that also holds for the next game or Windows version, so this looks: a few thin rows of each frame are copied to a readback buffer and the pair is compared byte by byte.
+// Nothing in the timestamps says whether that also holds for the next game or Windows version, so this looks: a few thin
+// rows of each frame are copied to a readback buffer and the pair is compared byte by byte.
 // It also counts how often a pair sits next to a hole in the source, that is, whether the second picture belongs to
 // a refresh that has no frame of its own.
 //

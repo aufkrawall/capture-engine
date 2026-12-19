@@ -182,7 +182,7 @@ struct PairedSource {
 };
 
 PairedSource MakePairedSource(double refreshHz, double gameFps, double pairsPerSecond, size_t refreshes) {
-    std::mt19937 random(20261219);
+    std::mt19937 random(20261219);  // NOLINT(bugprone-random-generator-seed) - the same source in every run
     const auto chance = [&](double probability) { return random() < probability * 4294967296.0; };
     PairedSource source;
     const auto stamp = [&](size_t refresh) {

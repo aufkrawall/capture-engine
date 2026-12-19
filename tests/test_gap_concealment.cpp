@@ -16,7 +16,7 @@ namespace {
 using ce::audio::GapConcealer;
 
 // Stereo, the right channel at half the level.
-std::vector<float> Tones(size_t frames, std::vector<double> hertz) {
+std::vector<float> Tones(size_t frames, const std::vector<double>& hertz) {
     std::vector<float> sound(frames * 2);
     for (size_t frame = 0; frame < frames; ++frame) {
         double value = 0.0;
