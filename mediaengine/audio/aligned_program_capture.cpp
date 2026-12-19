@@ -137,6 +137,7 @@ void AlignedProgramCapture::Stop(bool discardPendingPackets) {
 // The stream behind the reported epoch is a new one: its delay starts over, and what it holds joins the recording anew.
 void AlignedProgramCapture::BeginEpoch(uint64_t epoch) {
     activeEpoch_ = epoch;
+    recordingReached_ = false;
     correction_.Reset();
     loggedHns_ = 0;
     askAtHns_ = kAskForOutputHns;
@@ -179,9 +180,12 @@ bool AlignedProgramCapture::GetNextPacket(AudioPacket& packet) {
         }
         return true;
     }
+    bool news = false;
     if (!fromBacklog) {
         active->delay->Observe(packet);
-        const bool news = active->delay->Update(*outputs_);
+        // What is recorded moves only slowly, so a start phase not known by now stays in the file for half a minute.
+        const bool needed = IsLastBeforeRecording(packet) && !active->delay->Known();
+        news = active->delay->Update(*outputs_, needed);
         const ProgramDelay::Statistics& stats = active->delay->Stats();
         if (stats.measured != seen_.measured || stats.unmatched != seen_.unmatched) {
             seen_ = stats;
@@ -189,17 +193,40 @@ bool AlignedProgramCapture::GetNextPacket(AudioPacket& packet) {
             summary_ = {stats, active->delay->Hns(), active->delay->Known(), renewals_};
         }
         if (news) {
-            DLL_Log("[ProgramAudio] %s runs %.2f ms late against output %zu (score %.2f, %s); time stamps are corrected",
-                    Name(), Ms(active->delay->Hns()), stats.stream, static_cast<double>(stats.score),
-                    stats.jumps > 0 ? "jumped" : "first answer");
             loggedHns_ = active->delay->Hns();
         }
         AskForOutput(*active);
     }
     Align(*active, packet);
+    if (news) {
+        ReportAnswer(*active);
+    }
     RenewIfLate(*active, packet);
     TakeOverIn(packet);
     return true;
+}
+
+// True once for a stream: for the last packet that can still be moved freely, whatever its delay turns out to be.
+bool AlignedProgramCapture::IsLastBeforeRecording(const AudioPacket& packet) {
+    const int64_t start = outputs_->RecordingStart();
+    const int64_t end =
+        static_cast<int64_t>(packet.qpcPosition) + FramesToHns(PacketFrames(packet), packet.sampleRate);
+    if (recordingReached_ || start == 0 || end - kEarliestHns <= start) {
+        return false;
+    }
+    recordingReached_ = true;
+    return true;
+}
+
+void AlignedProgramCapture::ReportAnswer(const Stream& active) const {
+    const ProgramDelay::Statistics& stats = active.delay->Stats();
+    const int64_t late = active.delay->Hns();
+    const bool done = std::abs(correction_.Hns() - Wanted(active)) < 1'000;
+    DLL_Log("[ProgramAudio] %s: %s, its own stream is %.2f ms %s against output %zu (score %.2f); %s", Name(),
+            stats.jumps > 0 ? "delay jumped" : "delay found", std::abs(Ms(late)), late < 0 ? "early" : "late", stats.stream,
+            static_cast<double>(stats.score),
+            done ? "corrected before any of it was recorded"
+                 : "already being recorded, so it is corrected inaudibly slowly, or at once when the program is silent");
 }
 
 // How much later the output the program plays on now delivers than the one this recording makes up for.
@@ -208,14 +235,17 @@ int64_t AlignedProgramCapture::OutputDifference(const Stream& stream) const {
     return outputDelay_ && now ? *now - *outputDelay_ : 0;
 }
 
+int64_t AlignedProgramCapture::Wanted(const Stream& active) const {
+    return std::min(std::max(active.delay->Hns(), kEarliestHns) + OutputDifference(active), kMaxCorrectionHns);
+}
+
 void AlignedProgramCapture::Align(Stream& active, AudioPacket& packet) {
     if (!active.delay->Known()) {
         correction_.Keep(packet);
         return;
     }
     packet.playedOn = outputs_->EndpointOf(active.delay->Stats().stream);
-    const int64_t wanted = std::min(std::max(active.delay->Hns(), kEarliestHns) + OutputDifference(active), kMaxCorrectionHns);
-    correction_.Apply(packet, wanted, outputs_->RecordingStart());
+    correction_.Apply(packet, Wanted(active), outputs_->RecordingStart());
     if (std::abs(active.delay->Hns() - loggedHns_) >= 50'000) {
         loggedHns_ = active.delay->Hns();
         DLL_Log("[ProgramAudio] %s delay=%.2f ms output=%+.2f ms corrected=%.2f ms score=%.2f answers=%u unmatched=%u",

@@ -65,7 +65,11 @@ void StampCorrection::Apply(AudioPacket& packet, int64_t wantedHns, int64_t reco
         const int64_t moved = std::clamp(wantedHns - hns_, -step, step);
         hns_ += moved;
         const double slew = static_cast<double>(moved) / static_cast<double>(std::max<int64_t>(1, lengthHns));
-        packet.stampSlew = std::abs(slew) <= 2.0 * kSlewPerSecond ? slew : 0.0;  // in silence it is no slew but a cut
+        if (std::abs(slew) <= 2.0 * kSlewPerSecond) {
+            packet.stampSlew = slew;
+        } else {
+            packet.stampStepHns = moved;
+        }
     }
     epoch_ = packet.captureEpoch;
     silentBefore_ = silent;

@@ -524,6 +524,56 @@ TEST(AudioDeviceSimulationTest, AGamesOwnTrackStaysWithTheOutputThatPlaysIt) {
     EXPECT_LE(WorstPitchError(session, 2, 0, {0.1, 319.0}), 0.0005);
 }
 
+// The game's stream begins with a phase of its own. It is known before the recording begins, whichever source the settings
+// name first, and the first recorded sound is in its place already. The game falls silent before the next comparison would
+// be due, and has been silent when the first one was (session 20261219_192207: 7 ms early for the first seconds).
+TEST(AudioDeviceSimulationTest, AGamesFirstSoundIsInPlaceAlready) {
+    for (const bool gameFirst : {false, true}) {
+        SCOPED_TRACE(::testing::Message() << "game first: " << gameFirst);
+        const Device speakers{.id = "speakers", .muted = [](int64_t moment) { return moment < At(0.76); }};
+        Device game = speakers;
+        game.id = "game.exe";
+        game.captureLag = 7 * kMs;
+        std::vector<AudioConfig> sources{Output("", {1}), Game("game.exe", {2})};
+        if (gameFirst)
+            std::swap(sources[0], sources[1]);
+        Session session(Devices({speakers, game}), sources);
+        session.machine.SetDefault(true, "speakers");
+        session.Preroll(980 * kMs);
+        session.Start();
+        session.Record(10 * kSecond);
+        const int64_t length = session.Finish();
+        EXPECT_EQ(static_cast<int64_t>(session.Track(2).size()) / 2, length);
+        EXPECT_IN_PLACE(Read(session, 1, 0, {0.1, 9.9}), 0.5);
+        EXPECT_IN_PLACE(Read(session, 2, 0, {0.1, 9.9}), 0.5);
+        EXPECT_EQ(session.EngineSource(gameFirst ? 0 : 1).steadyPlacement.gapEvents, 0u);
+    }
+}
+
+// The comparison comes too late for the start here, but the game soon pauses: its time is put right there at once. That
+// is no hole in its sound, and is not counted as one.
+TEST(AudioDeviceSimulationTest, ACorrectionInAPauseIsNoGap) {
+    const Device speakers{.id = "speakers", .muted = [](int64_t moment) { return moment >= At(4.0) && moment < At(5.0); }};
+    Device game = speakers;
+    game.id = "game.exe";
+    game.captureLag = 7 * kMs;
+    Session session(Devices({speakers, game}), {Output("", {1}), Game("game.exe", {2})});
+    session.machine.SetDefault(true, "speakers");
+    session.Preroll(300 * kMs);
+    session.Start();
+    session.Record(10 * kSecond);
+    session.Finish();
+    const auto place = [&](double seconds) { return seconds - static_cast<double>(session.start - kBoot) / kSecond; };
+    EXPECT_IN_PLACE(Read(session, 2, 0, {0.1, 3.5}), 8.0);
+    EXPECT_IN_PLACE(Read(session, 2, 0, {place(5.1), 9.9}), 0.5);
+    const auto& source = session.EngineSource(1);
+    EXPECT_EQ(source.steadyPlacement.gapEvents, 0u);
+    EXPECT_EQ(source.steadyPlacement.overlapEvents, 0u);
+    EXPECT_GE(source.steadyPlacement.silentCorrections, 1u);
+    EXPECT_EQ(source.packetTimelineOverlapSamples, 0u);
+    EXPECT_EQ(source.gapConcealer.Stats().bridges, 0u);
+}
+
 // Only the game is recorded: the output it plays on is listened to for its time alone.
 TEST(AudioDeviceSimulationTest, AGameRecordedAloneKeepsItsTimeToo) {
     const Device speakers{.id = "speakers", .clockPpm = 100.0, .onlyChannel = 1};

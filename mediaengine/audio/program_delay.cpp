@@ -22,6 +22,7 @@ constexpr int64_t Cells(double seconds) {
 constexpr int64_t kMaxWindow = Cells(4.0);
 constexpr int64_t kMinWindow = Cells(0.75);
 constexpr int64_t kIntervalUnknown = Cells(0.25);
+constexpr int64_t kEarlierWhenNeeded = Cells(0.15);  // what is left has to bring news, not the last answer again
 constexpr int64_t kIntervalKnown = Cells(2.0);
 constexpr int64_t kSearch = Cells(30.0);  // how long a program without its output is compared as often as at the start
 
@@ -341,12 +342,12 @@ ProgramDelay::Match ProgramDelay::Compare(const HeardOutputs& outputs, int64_t e
     return best;
 }
 
-bool ProgramDelay::Update(const HeardOutputs& outputs) {
+bool ProgramDelay::Update(const HeardOutputs& outputs, bool now) {
     // The program's own end is taken off by the expected delay, since that much of the output's time is still to come
     // out of it.
     const int64_t expected = std::llround(At(signal_.EndCell()) / HeardSignal::kCellHns);
     const int64_t endCell = signal_.EndCell() - std::max<int64_t>(0, expected);
-    if (endCell < nextCell_) {
+    if (endCell < nextCell_ - (now ? kEarlierWhenNeeded : 0)) {
         return false;
     }
     if (lastMatchCell_ == 0) {

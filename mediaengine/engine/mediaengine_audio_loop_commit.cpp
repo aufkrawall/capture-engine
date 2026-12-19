@@ -260,9 +260,15 @@ bool MediaEngine::AudioLoopCommitSource(AudioLoopState& s, size_t srcIdx) {
                         const uint64_t driftNowMs = AudioNowMs();
                         const int64_t seamErrorSamples =
                             packetStartSamples - static_cast<int64_t>(src.qpcAlignedWrittenSamples);
+                        // Put right at once and by itself: it is no drift, and silence needs no bending.
+                        const bool correctedInSilence =
+                            steadyPlacementSeam &&
+                            ce::audio::IsCorrectionInSilence(
+                                packet.stampStepHns, seamErrorSamples, targetFmt.sampleRate,
+                                targetFmt.sampleRate * ce::audio::kPlacementDriftAbsorbMaxMs / 1000);
                         const ce::audio::PlacementDriftPlan driftPlan = ce::audio::PlanPlacementDrift(
                             src.placementDrift,
-                            !writeCursorPinnedToExport && src.resampler && src.resampler->IsReady(),
+                            !correctedInSilence && !writeCursorPinnedToExport && src.resampler && src.resampler->IsReady(),
                             steadyPlacementSeam, seamErrorSamples, static_cast<int64_t>(writeSamples),
                             targetFmt.sampleRate, driftNowMs, packet.stampSlew);
                         if (driftPlan.absorbSeam) {
@@ -294,9 +300,14 @@ bool MediaEngine::AudioLoopCommitSource(AudioLoopState& s, size_t srcIdx) {
                                     (unsigned long long)src.placementDrift.hardSeams);
                             }
                         }
-                        ce::audio::ObserveSteadyPlacementCorrection(
-                            src.steadyPlacement, timelineAdjustment.gapSamples, timelineAdjustment.overlapSamples,
-                            steadyPlacementSeam);
+                        if (correctedInSilence) {
+                            ce::audio::ObserveCorrectionInSilence(
+                                src.steadyPlacement, timelineAdjustment.gapSamples - timelineAdjustment.overlapSamples);
+                        } else {
+                            ce::audio::ObserveSteadyPlacementCorrection(
+                                src.steadyPlacement, timelineAdjustment.gapSamples, timelineAdjustment.overlapSamples,
+                                steadyPlacementSeam);
+                        }
                         if (timelineAdjustment.gapSamples > 0) {
                             // Defense-in-depth: bound the leading-silence gap to what the ring
                             // buffer can actually retain. WriteRetainNew drops the oldest samples
@@ -320,8 +331,10 @@ bool MediaEngine::AudioLoopCommitSource(AudioLoopState& s, size_t srcIdx) {
                             }
                             const size_t gapSamples = static_cast<size_t>(boundedGapSamples);
                             std::vector<float> cover(gapSamples * targetFmt.channels);
-                            const bool seamless = src.gapConcealer.Fill(cover.data(), gapSamples, writeFloats,
-                                                                        writeSamples, targetFmt.channels);
+                            // In silence there is nothing to cover.
+                            const bool seamless =
+                                correctedInSilence || src.gapConcealer.Fill(cover.data(), gapSamples, writeFloats,
+                                                                            writeSamples, targetFmt.channels);
                             const size_t writtenGapFloats =
                                 src.ringBuffer->WriteRetainNew(cover.data(), cover.size());
                             const size_t writtenGapSamples = writtenGapFloats / targetFmt.channels;
@@ -332,7 +345,7 @@ bool MediaEngine::AudioLoopCommitSource(AudioLoopState& s, size_t srcIdx) {
                                 }
                             }
                             src.qpcAlignedWrittenSamples += writtenGapSamples;
-                            src.packetTimelineGapSamples += writtenGapSamples;
+                            src.packetTimelineGapSamples += correctedInSilence ? 0 : writtenGapSamples;
                             if (writtenGapSamples > 0 && writeSamples > 0 && !seamless) {
                                 src.ingestBoundaryFade.Arm(static_cast<int>(packetTimelineFadeSamples));
                             }
@@ -341,7 +354,7 @@ bool MediaEngine::AudioLoopCommitSource(AudioLoopState& s, size_t srcIdx) {
                                 timelineAdjustment.overlapSamples, static_cast<int64_t>(writeSamples)));
                             writeFloats += overlapSamples * targetFmt.channels;
                             writeSamples -= overlapSamples;
-                            src.packetTimelineOverlapSamples += overlapSamples;
+                            src.packetTimelineOverlapSamples += correctedInSilence ? 0 : overlapSamples;
                             if (overlapSamples > 0 && writeSamples > 0) {
                                 src.ingestBoundaryFade.Arm(static_cast<int>(packetTimelineFadeSamples));
                             }
@@ -361,11 +374,19 @@ bool MediaEngine::AudioLoopCommitSource(AudioLoopState& s, size_t srcIdx) {
                              timelineAdjustment.overlapSamples >= (targetFmt.sampleRate / 200))) {
                             const uint64_t nowTick = AudioNowMs();
                             if (nowTick - src.lastPacketTimelineAdjustWarnTick >= 1000) {
+                                const char* const reason =
+                                    correctedInSilence ? "timing corrected while the source was silent, nothing lost"
+                                    : firstTimelinePacket ? "first packet after the recording start"
+                                    : timelineAdjustment.gapSamples > 0 ? "no packets for this stretch"
+                                                                        : "packet covers what is already there";
                                 DLL_Log(
-                                    "[AudioLoop] Packet timeline adjust src=%d gap=%lld overlap=%lld "
+                                    "[AudioLoop] Packet timeline adjust src=%d gap=%lld overlap=%lld (%.2fms, %s) "
                                     "written=%llu qpcStart=%llu",
                                     (int)srcIdx, (long long)timelineAdjustment.gapSamples,
                                     (long long)timelineAdjustment.overlapSamples,
+                                    (double)(timelineAdjustment.gapSamples + timelineAdjustment.overlapSamples) *
+                                        1000.0 / targetFmt.sampleRate,
+                                    reason,
                                     (unsigned long long)src.qpcAlignedWrittenSamples,
                                     (unsigned long long)packet.qpcPosition);
                                 src.lastPacketTimelineAdjustWarnTick = nowTick;

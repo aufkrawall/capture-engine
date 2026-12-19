@@ -418,7 +418,8 @@ bool MediaEngine::StopRecording(bool cancelUncommittedVideo) {
                     ce::audio::ComputeSamplesPerMinute(src.retainedNewestTrimSamples, expectedVideoUsForStop),
                     (unsigned long long)src.retainedTrimSilenceSamples,
                     (unsigned long long)src.packetTimelineOverlapSamples, (unsigned long long)src.overflowDropSamples);
-                // Seam corrections outside startup. A steady nonzero driftPpm with many
+                // Seam corrections outside startup. silentCorrections is a program's timing put right while it played
+                // nothing: no loss, and not part of gap/overlap. A steady nonzero driftPpm with many
                 // events of one sign means the device clock runs apart from QPC and the
                 // drift is being absorbed as >=1 ms silence insertions or trims. Device-clock sources
                 // hand that drift to the placement drift lane instead (laneEngaged/lanePpm): the
@@ -426,7 +427,8 @@ bool MediaEngine::StopRecording(bool cancelUncommittedVideo) {
                 // discontinuities (> 5 ms) that still took the cut/insert path.
                 DLL_Log(
                     "[STOP AUDIO PLACEMENT] Source %zu: track=%d gapEvents=%llu gapSamples=%llu overlapEvents=%llu "
-                    "overlapSamples=%llu bridged=%llu/%llu driftPpm=%+.2f laneEngaged=%d laneDisabled=%d lanePpm=%+.2f "
+                    "overlapSamples=%llu bridged=%llu/%llu silentCorrections=%llu/%llu driftPpm=%+.2f laneEngaged=%d "
+                    "laneDisabled=%d lanePpm=%+.2f "
                     "laneUpdates=%llu laneOverSlopPackets=%llu laneHardSeams=%llu laneMaxSeamErr=%lld process=%s",
                     i, src.track, (unsigned long long)src.steadyPlacement.gapEvents,
                     (unsigned long long)src.steadyPlacement.gapSamples,
@@ -434,6 +436,8 @@ bool MediaEngine::StopRecording(bool cancelUncommittedVideo) {
                     (unsigned long long)src.steadyPlacement.overlapSamples,
                     (unsigned long long)src.gapConcealer.Stats().bridges,
                     (unsigned long long)src.gapConcealer.Stats().samples,
+                    (unsigned long long)src.steadyPlacement.silentCorrections,
+                    (unsigned long long)src.steadyPlacement.silentCorrectionSamples,
                     ce::audio::ComputePlacementClockMismatchPpm(
                         src.steadyPlacement, static_cast<uint64_t>(std::max<int64_t>(0, encodedSamplesPerSource[i]))),
                     src.placementDrift.engaged ? 1 : 0, src.placementDrift.disabled ? 1 : 0,

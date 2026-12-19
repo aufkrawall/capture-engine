@@ -68,10 +68,8 @@ rebase and the `[AppLatency]`/`[AppDrain]` logs; a remaining mention in an evide
 - **Not every `gapEvents` is a loss.** `20261219_192207` (desktop duplication run) counted 281 samples and `bridged=1/281`, but
   `losses=0`: `StampCorrection` made up for the stream's delay of -7.05 ms at once, because the game had just gone silent
   (peak below -110 dBFS there). Nothing was missing and nothing can be heard. A real loss has `losses` above 0.
-- **Open: half the recordings begin with the game's track 3-7 ms early** (3 of the 6 of 2026-12-19, measured in the files: +3.15,
-  +6.06, +7.04 ms against the output's track; the others 0.02). The first answer came 5-14 ms after the recording start, from
-  packets that were already queued, but the first recorded packet had been placed without it. From then on only 250 ppm are
-  made up for, 28 s for 7 ms. Looking at the queued packets before the first one is handed out would avoid it.
+  Since 0.1.7763 such a step is marked (`AudioPacket::stampStepHns`), done at once instead of by the lane, and counted as
+  `silentCorrections=count/samples`, never as gap, overlap or bridge. `Packet timeline adjust` states the reason of each seam.
 - **Next:** if the log says Windows did not deliver it, priority does not help and only the cover remains.
 
 ## Outputs that change during a recording (2026-12-18, hardware run pending)
@@ -112,10 +110,17 @@ rebase and the `[AppLatency]`/`[AppDrain]` logs; a remaining mention in an evide
   `audio/aligned_program_capture.h` wraps the program captures: it corrects the time stamps by at most 250 ppm (0.4 cent),
   faster only in silence, and renews a stream that is 30 ms behind. The second capture runs beside the first until it is
   measured, then one packet fades from one to the other, accurate to 0.3 ms in tests. The lane then bends the drift.
+- **The first recorded packet (2026-12-19, hardware run pending):** 3 of 6 recordings began with the game's track 3-7 ms early
+  (+3.15, +6.06, +7.04 ms in the files, the others 0.02). Comparisons are due every 250 ms of sound, and the one that gave the
+  answer came 5-14 ms after the recording start; from there on 250 ppm take 28 s for 7 ms. The last packet before the start
+  now asks for a comparison (`ProgramDelay::Update(outputs, now)`) when one is due within 150 ms. Programs are also polled
+  after all outputs, whatever order the settings have, because at the start there must be something to compare with. Not
+  covered: less than 0.75 s of sound before the start, or a game that was silent until then.
 - An output a program plays on that is not recorded is listened to for its time alone (`audio/output_watch.h`).
 - Real sound gives scores of 0.3 to 0.9, unrelated sound below 0.04; the answer comes after 0.75 s. Windows' stamps for an
   output wander by about 1 ms within a minute, which is why a line is fitted and single answers are not followed.
-- **Log lines:** `[ProgramAudio] ... runs X ms late against output N` (first answer), `delay= corrected= score=`
+- **Log lines:** `[ProgramAudio] ...: delay found, its own stream is X ms early|late against output N` and whether that was
+  corrected before any of it was recorded (until 0.1.7762: `runs X ms late`), `delay= corrected= score=`
   every 5 ms of change, `starting a fresh stream beside it`, `continues on the fresh stream`, and one line at the stop with
   `answers= unmatched= jumps= renewals=`. Many `unmatched` with no answer: the program plays where nobody listens.
 - **Rejected:** correcting by the card's clock rate alone. It needs assumptions about Windows' buffering (a pause, a slow

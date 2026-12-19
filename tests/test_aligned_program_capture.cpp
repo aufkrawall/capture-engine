@@ -50,7 +50,7 @@ float Sound(int64_t frame) {
     return noise[static_cast<size_t>(frame) % noise.size()];
 }
 
-AudioPacket Packet(int64_t stamp, int64_t firstFrame, uint64_t epoch) {
+AudioPacket Packet(int64_t stamp, int64_t firstFrame, uint64_t epoch, bool audible = true) {
     AudioPacket packet;
     packet.sampleRate = kRate;
     packet.channels = 1;
@@ -62,7 +62,7 @@ AudioPacket Packet(int64_t stamp, int64_t firstFrame, uint64_t epoch) {
     packet.captureEpoch = epoch;
     packet.data.resize(kFrames * sizeof(float));
     for (int frame = 0; frame < kFrames; ++frame) {
-        const float value = Sound(firstFrame + frame);
+        const float value = audible ? Sound(firstFrame + frame) : 0.0f;
         std::memcpy(packet.data.data() + frame * sizeof(float), &value, sizeof(value));
     }
     return packet;
@@ -164,11 +164,11 @@ struct World {
         const int64_t stamp = kBegin + tick * 10 * kMs;
         const int64_t frame = tick * kFrames;
         if (outputPlays)
-            outputs->Observe(0, Packet(stamp, frame, 1));
+            outputs->Observe(0, Packet(stamp, frame, 1, soundPlays));
         for (Capture* capture : captures) {
             if (capture->running) {
                 const double late = static_cast<double>(tick - capture->started_) * kFrames * ppm * 1e-6;
-                capture->queue.push_back(Packet(stamp, frame - std::llround(late), capture->epoch_));
+                capture->queue.push_back(Packet(stamp, frame - std::llround(late), capture->epoch_, soundPlays));
             }
         }
         ++tick;
@@ -176,6 +176,7 @@ struct World {
 
     double ppm;
     bool outputPlays = true;
+    bool soundPlays = true;  // false: the program runs on, silent
     bool refuseStarts = false;
     int alive = 0;
     int64_t tick = 0;
@@ -352,6 +353,73 @@ TEST(AlignedProgramCaptureTest, WhatIsRecordedMovesTooSlowlyToBeHeard) {
         }
     }
     EXPECT_NEAR(static_cast<double>(last - (kBegin + 5999 * 10 * kMs)) / kMs, 0.0, 0.1);
+}
+
+// Session 20261219_192207: the next comparison was due a few milliseconds after the recording's start, so the first sound
+// was recorded with the stream's start phase of 7 ms, and making up for that took half a minute.
+TEST(AlignedProgramCaptureTest, TheFirstRecordedPacketIsCorrectedAlready) {
+    World world(0.0);
+    const auto capture = world.Open();
+    ASSERT_TRUE(capture->StartByName("game.exe", {}));
+    world.outputs->SetRecordingStart(kBegin + 95 * 10 * kMs);
+    AudioPacket packet;
+    int64_t expected = 0;
+    int recorded = 0;
+    for (int tick = 0; tick < 300; ++tick) {
+        world.soundPlays = tick >= 76;  // nothing to compare when there is enough of both for the first time
+        world.Tick();
+        for (AudioPacket& queued : world.captures[0]->queue) {
+            if (!queued.data.empty())
+                queued.qpcPosition -= 7 * kMs;
+        }
+        while (capture->GetNextPacket(packet)) {
+            if (packet.data.empty())
+                continue;
+            const int64_t at = static_cast<int64_t>(packet.qpcPosition);
+            if (at + 10 * kMs > world.outputs->RecordingStart()) {
+                EXPECT_NEAR(OffsetMs(packet), 0.0, 0.1) << "tick " << tick;
+                if (++recorded > 1) {
+                    EXPECT_LE(std::abs(at - expected), kSecond / kRate) << "tick " << tick;
+                }
+                EXPECT_FALSE(packet.stampStepHns != 0) << "tick " << tick;
+            }
+            expected = at + 10 * kMs;
+        }
+    }
+    EXPECT_GT(recorded, 190);
+}
+
+// What is made up for in silence is a step, and says so: it is no hole in the sound.
+TEST(AlignedProgramCaptureTest, AStepInSilenceSaysHowFarItWent) {
+    World world(0.0);
+    const auto capture = world.Open();
+    ASSERT_TRUE(capture->StartByName("game.exe", {}));
+    world.outputs->SetRecordingStart(kBegin);
+    AudioPacket packet;
+    int64_t stepped = 0;
+    int64_t slewed = 0;
+    int64_t last = 0;
+    for (int tick = 0; tick < 400; ++tick) {
+        world.soundPlays = tick < 300;
+        world.Tick();
+        for (AudioPacket& queued : world.captures[0]->queue) {
+            if (!queued.data.empty())
+                queued.qpcPosition -= 7 * kMs;
+        }
+        while (capture->GetNextPacket(packet)) {
+            if (packet.data.empty())
+                continue;
+            const int64_t at = static_cast<int64_t>(packet.qpcPosition);
+            if (last != 0) {
+                (packet.stampStepHns != 0 ? stepped : slewed) += at - last - 10 * kMs;
+                EXPECT_TRUE(packet.stampStepHns == 0 || packet.stampStepHns == last + 10 * kMs - at) << tick;
+                EXPECT_TRUE(packet.stampStepHns == 0 || tick > 300) << tick;
+            }
+            last = at;
+        }
+    }
+    EXPECT_NEAR(static_cast<double>(stepped + slewed) / kMs, 7.0, 0.1);
+    EXPECT_GT(stepped, 6 * kMs);
 }
 
 TEST(AlignedProgramCaptureTest, AFreshStreamThatFailsLeavesTheLateOneAlone) {

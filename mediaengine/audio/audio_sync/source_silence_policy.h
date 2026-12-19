@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -197,7 +198,27 @@ struct SteadyPlacementCorrectionStats {
     uint64_t gapSamples = 0;
     uint64_t overlapEvents = 0;
     uint64_t overlapSamples = 0;
+    // A program's time put right while it was silent (stamp_correction.h): nothing was lost or cut, so it is no gap.
+    uint64_t silentCorrections = 0;
+    uint64_t silentCorrectionSamples = 0;
 };
+
+// Whether a seam is what a step of the time stamps in silence made (AudioPacket::stampStepHns), and not a hole behind it.
+// `slackSamples`: how far a source may have been off its stamps before.
+inline bool IsCorrectionInSilence(int64_t stampStepHns, int64_t seamSamples, int64_t sampleRate, int64_t slackSamples) {
+    if (stampStepHns == 0) {
+        return false;
+    }
+    const int64_t stepSamples = std::abs(stampStepHns) * sampleRate / 10'000'000;
+    return std::abs(seamSamples) <= stepSamples + slackSamples;
+}
+
+inline void ObserveCorrectionInSilence(SteadyPlacementCorrectionStats& stats, int64_t seamSamples) {
+    if (seamSamples != 0) {
+        ++stats.silentCorrections;
+        stats.silentCorrectionSamples += static_cast<uint64_t>(std::abs(seamSamples));
+    }
+}
 
 inline void ObserveSteadyPlacementCorrection(SteadyPlacementCorrectionStats& stats, int64_t gapSamples,
                                              int64_t overlapSamples, bool steadyState) {

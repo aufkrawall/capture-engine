@@ -114,8 +114,9 @@ public:
 
     void Observe(const AudioPacket& packet);
     // Compares the two when it is time to, which costs about a millisecond every two seconds. True when the delay
-    // has been found, or found to have jumped.
-    bool Update(const HeardOutputs& outputs);
+    // has been found, or found to have jumped. `now`: a little before it would be time as well, because the answer is
+    // needed now.
+    bool Update(const HeardOutputs& outputs, bool now = false);
 
     bool Known() const {
         return known_;

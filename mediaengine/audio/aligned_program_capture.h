@@ -76,8 +76,11 @@ private:
     bool StartStream(Stream& stream) const;
     bool Started(bool started);
     void BeginEpoch(uint64_t epoch);
+    bool IsLastBeforeRecording(const AudioPacket& packet);
     void Align(Stream& active, AudioPacket& packet);
+    void ReportAnswer(const Stream& active) const;
     int64_t OutputDifference(const Stream& stream) const;
+    int64_t Wanted(const Stream& active) const;
     void AskForOutput(const Stream& active);
     void RenewIfLate(const Stream& active, const AudioPacket& packet);
     void CollectStandby();
@@ -119,6 +122,7 @@ private:
     StampCorrection correction_;
     uint64_t epochOffset_ = 0;  // takes a renewed stream's own epoch count to the one reported
     uint64_t activeEpoch_ = 0;
+    bool recordingReached_ = false;  // by the active stream
     std::deque<AudioPacket> standbyPackets_;  // with the time stamps Windows gave them
     uint64_t standbyEpoch_ = 0;
     std::deque<AudioPacket> backlog_;  // what a stream that has taken over delivered before

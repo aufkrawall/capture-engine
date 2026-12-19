@@ -568,15 +568,18 @@ bool MediaEngine::AudioLoopIteration(AudioLoopState& s) {
         // Poll each source and process its packet as one semantic step;
         // the fetch/validation and the resample/ring-write halves live in
         // their own units so the loop body stays readable.
-        for (size_t srcIdx = 0; srcIdx < audioSources.size(); srcIdx++) {
-            auto& src = audioSources[srcIdx];
-            if (!src.sharedEncoderPtr)
-                continue;
-            if (!src.capture && !src.appCapture && captureFanoutQueues[srcIdx].empty())
-                continue;
-            if (!AudioLoopPollSource(s, srcIdx))
-                continue;
-            AudioLoopCommitSource(s, srcIdx);
+        // Programs come last whatever order the settings have: they are timed against what the outputs played.
+        for (const bool programs : {false, true}) {
+            for (size_t srcIdx = 0; srcIdx < audioSources.size(); srcIdx++) {
+                auto& src = audioSources[srcIdx];
+                if (!src.sharedEncoderPtr || (src.sourceType == AudioConfig::AppAudio) != programs)
+                    continue;
+                if (!src.capture && !src.appCapture && captureFanoutQueues[srcIdx].empty())
+                    continue;
+                if (!AudioLoopPollSource(s, srcIdx))
+                    continue;
+                AudioLoopCommitSource(s, srcIdx);
+            }
         }
         if (!audioStopDrainRequested.load(std::memory_order_acquire))
             AudioLoopWatchDevices(s);
