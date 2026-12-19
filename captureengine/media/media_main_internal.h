@@ -164,10 +164,6 @@ void UpdateEncoderBottleneckFlag(double smoothedEncodeMs, double frameIntervalMs
 
 bool MediaAudioConfigEquals(const AudioConfig& lhs, const AudioConfig& rhs);
 
-bool MediaScalingConfigEquals(const ScalingConfig& lhs, const ScalingConfig& rhs);
-
-bool MediaVideoConfigEquals(const VideoConfig& lhs, const VideoConfig& rhs);
-
 bool MediaEngineConfigEquals(const AppConfig& lhs, const AppConfig& rhs);
 
 bool IsExplicitTenBitVideo(const VideoConfig& video);

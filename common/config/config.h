@@ -64,6 +64,7 @@ struct ScalingConfig {
     // Parsed output dimensions (0 = use native/input)
     int outputWidth = 0;
     int outputHeight = 0;
+    bool operator==(const ScalingConfig& other) const = default;
 };
 
 struct VideoConfig {
@@ -143,15 +144,14 @@ struct VideoConfig {
     std::string chromaSubsampling = "auto";  // "auto", "420", "422", "444"
     int hdrNominalPeakNits = 1000;            // nominal compatibility metadata, 100-10000 nits
 
-    // VFR Support
     bool useVFR = false;
     bool useVFR_AudioSync = false;
-
-    // GPU Scaling
     ScalingConfig scaling;
 
     // Replay Buffer settings forwarded to VideoEncoder when replay mode is active.
     ce::replay::Config replayBuffer;
+    // Every field: a changed one reaches a media engine that is already running.
+    bool operator==(const VideoConfig& other) const = default;
 };
 
 // [Runtime] isolated_helpers: whether the helper roles run as separate processes (crash isolation) or on runtime

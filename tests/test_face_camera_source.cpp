@@ -9,6 +9,7 @@
 #include <sstream>
 #include <string>
 
+#include "common/config/config.h"
 #include "mediaengine/video/face_camera_format.h"
 #include "mediaengine/video/face_camera_shader.h"
 #include "source_fragment_reader.h"
@@ -19,13 +20,6 @@ std::string ReadFaceCameraSource(const char* filename) {
     const std::filesystem::path path =
         ce::test_source::FindSource("mediaengine", filename);
     std::ifstream stream(path, std::ios::binary);
-    std::ostringstream contents;
-    contents << stream.rdbuf();
-    return contents.str();
-}
-
-std::string ReadProjectSource(const std::filesystem::path& relativePath) {
-    std::ifstream stream(std::filesystem::current_path() / relativePath, std::ios::binary);
     std::ostringstream contents;
     contents << stream.rdbuf();
     return contents.str();
@@ -297,8 +291,10 @@ TEST(FaceCameraSourceTest, CfrRepeatSourceIsCommittedOnlyAfterAcceptedInjectFram
 }
 
 TEST(FaceCameraSourceTest, ConfigReloadComparisonIncludesCameraSettings) {
-    const std::string reload =
-        ReadProjectSource(std::filesystem::path("captureengine") / "media" / "media_main_recording.cpp");
-    ASSERT_FALSE(reload.empty());
-    EXPECT_NE(reload.find("lhs.faceCamera == rhs.faceCamera"), std::string::npos);
+    // The media engine is reloaded when its video config differs from the one just read.
+    const VideoConfig before{};
+    VideoConfig after{};
+    EXPECT_TRUE(before == after);
+    after.faceCamera.enabled = !before.faceCamera.enabled;
+    EXPECT_FALSE(before == after);
 }

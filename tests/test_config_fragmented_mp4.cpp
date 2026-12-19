@@ -21,6 +21,19 @@ TEST_F(ConfigTest, FragmentedMp4ParsesAsABool) {
     EXPECT_FALSE(config.video.fragmentedMp4);
 }
 
+// The media engine is only told about a config that differs from its own.
+TEST_F(ConfigTest, AChangedFragmentedSwitchMakesTheVideoConfigDiffer) {
+    AppConfig before;
+    AppConfig after;
+    WriteConfig("[Output]\ncontainer=mp4\n");
+    LoadConfig(tempConfigFile, before);
+    LoadConfig(tempConfigFile, after);
+    EXPECT_TRUE(before.video == after.video);
+    WriteConfig("[Output]\ncontainer=mp4\nfragmented_mp4=true\n");
+    LoadConfig(tempConfigFile, after);
+    EXPECT_FALSE(before.video == after.video);
+}
+
 TEST(ConfigSchemaFragmentedMp4Test, DependsOnMp4OrMovContainer) {
     const ce::config::SchemaEntry* entry = ce::config::FindSchemaEntry("Output", "fragmented_mp4");
     ASSERT_NE(entry, nullptr);

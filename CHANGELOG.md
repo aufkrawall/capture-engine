@@ -22,6 +22,7 @@ Changes since [v0.1.7168](https://github.com/aufkrawall/capture-engine/releases/
 
 ### Fixed
 
+- **Changing the fragmented MP4 setting had no effect at first:** Capture Engine did not notice the change while it was ready to record, so new recordings kept the old file type until another video setting was changed or it was restarted.
 - **Stopping a Windows Graphics Capture recording could hang on Windows 10:** the file was left unfinished, the yellow border stayed on the screen, and Capture Engine could only be closed with the Task Manager. Windows 10 sometimes never answers when a program ends a capture, and Capture Engine waited for that answer before it finished the file. The recording is now finished without waiting for Windows, and Capture Engine can always be closed, which also ends the capture. The log says how long Windows took, and a dump is written when it does not answer. Screenshots of the desktop no longer wait for it either.
 - **Web UI offered scaling settings that did nothing:** "Scaling quality" and "Sharpness" were shown although "Record at" was the native size, and all three although "Scale recordings" was off. They now appear only when a recording is really scaled.
 - **"Maximum bitrate" did not say what 0 means, and the Web UI refused it:** 0 works like an empty field, so the encoder chooses its own ceiling, which can be higher than the bitrate. The field now accepts 0 and says so, and also that short clips and single moments can go above the ceiling.
