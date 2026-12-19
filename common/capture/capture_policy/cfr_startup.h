@@ -110,6 +110,14 @@ inline bool ShouldAllowBgra8WgcFallback(bool explicitTenBitVideo, bool hdrCaptur
     return !explicitTenBitVideo && !hdrCapture;
 }
 
+// Windows.Graphics.Capture has no R10G10B10A2 frame pool and answers E_INVALIDARG on every version so far. CE asks
+// once per start in case a later Windows offers it, so this refusal is the normal route to FP16 and not a problem.
+// Any other failure, and the same answer for a format WGC does offer, is one.
+inline bool IsExpectedWgcPoolRefusal(bool tenBitSdrPool, long result) {
+    constexpr long kInvalidArgument = static_cast<long>(0x80070057UL);
+    return tenBitSdrPool && result == kInvalidArgument;
+}
+
 inline bool ShouldUseWgcCfrStartupSyncBarrier(bool useScreenGrab, bool useVfr, int64_t targetIntervalTicks) {
     return useScreenGrab && !useVfr && targetIntervalTicks > 0;
 }

@@ -340,6 +340,7 @@ bool WGCCapture::Impl::StartCapture(uint32_t& width,  uint32_t& height,  bool ca
         const bool highPrecisionRequired = requireHighPrecisionCapture_ || captureIsHDR_;
         bool attemptedFp16Fallback = false;
         bool attemptedBgraFallback = false;
+        bool tenBitPoolRefused = false;  // the known refusal, see IsExpectedWgcPoolRefusal
 
         // CRITICAL: Must use CreateFreeThreaded (not Create) because we have no
         // message pump! Create() requires a DispatcherQueue pumping messages for
@@ -369,6 +370,13 @@ bool WGCCapture::Impl::StartCapture(uint32_t& width,  uint32_t& height,  bool ca
                     return false;
                 } catch (const winrt::hresult_error& e) {
                     const HRESULT failureHr = e.code().value;
+                    if (ce::capture_policy::IsExpectedWgcPoolRefusal(
+                            !captureIsHDR_ && format == winrt::DirectXPixelFormat::R10G10B10A2UIntNormalized,
+                            failureHr)) {
+                        tenBitPoolRefused = true;
+                        framePool_ = nullptr;
+                        return false;
+                    }
                     LogWarn("[WGC] Frame pool creation failed for format=%d buffers=%u: 0x%08X", (int)format,
                             attemptBuffers, (unsigned)failureHr);
                     framePool_ = nullptr;
@@ -414,10 +422,13 @@ bool WGCCapture::Impl::StartCapture(uint32_t& width,  uint32_t& height,  bool ca
                     }
                 }
                 if (!resolved) {
-                    LogWarn(
-                        "[WGC] R10 frame pool unsupported by WGC (API-level), falling back to FP16. "
-                        "FP16 at 2x VRAM cost per source surface preserves >8-bit source content losslessly "
-                        "via shader conversion to R10 for retained copies.");
+                    if (tenBitPoolRefused) {
+                        LogInfo(
+                            "[WGC] This Windows offers no R10 frame pool, using FP16: lossless for 10-bit content, "
+                            "2x VRAM per source surface; retained copies are converted.");
+                    } else {
+                        LogWarn("[WGC] R10 frame pool failed, falling back to FP16 (lossless, 2x VRAM per surface)");
+                    }
                     // SDR 10-bpc: FP16 preserves full >8-bit source content
                     // (e.g. a 10-bit game swapchain re-composed into the pool).
                     // Explicit 10-bit recording never reaches the compact
@@ -486,10 +497,17 @@ bool WGCCapture::Impl::StartCapture(uint32_t& width,  uint32_t& height,  bool ca
                 requestedDxgiFormat == DXGI_FORMAT_R16G16B16A16_FLOAT
                     ? "R16G16B16A16_FLOAT"
                     : (requestedDxgiFormat == DXGI_FORMAT_R10G10B10A2_UNORM ? "R10G10B10A2_UNORM" : "B8G8R8A8_UNORM");
-            LogWarn("[WGC] Frame pool fallback: requested=%s final=%s hdr=%s highPrecision=%s tried(fp16=%d bgra8=%d)",
-                    requestedFormat, DescribeCaptureFormat(), captureIsHDR_ ? "YES" : "NO",
-                    requestedHighPrecision ? "YES" : "NO", attemptedFp16Fallback ? 1 : 0,
-                    attemptedBgraFallback ? 1 : 0);
+            char route[192];
+            snprintf(route, sizeof(route),
+                     "[WGC] Frame pool fallback: requested=%s final=%s hdr=%s highPrecision=%s tried(fp16=%d bgra8=%d)",
+                     requestedFormat, DescribeCaptureFormat(), captureIsHDR_ ? "YES" : "NO",
+                     requestedHighPrecision ? "YES" : "NO", attemptedFp16Fallback ? 1 : 0,
+                     attemptedBgraFallback ? 1 : 0);
+            if (tenBitPoolRefused && !attemptedBgraFallback) {
+                LogInfo("%s", route);
+            } else {
+                LogWarn("%s", route);
+            }
         }
         LogInfo("[WGC] Frame pool format: %s", DescribeCaptureFormat());
 

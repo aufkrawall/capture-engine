@@ -479,6 +479,15 @@ TEST(CapturePipelinePolicyTest, WgcExplicitTenBitDisallowsBgraFallback) {
     EXPECT_TRUE(policy::ShouldAllowBgra8WgcFallback(false, false));
 }
 
+TEST(CapturePipelinePolicyTest, OnlyTheKnownTenBitPoolRefusalIsExpected) {
+    const long invalidArgument = static_cast<long>(0x80070057UL);
+    const long outOfMemory = static_cast<long>(0x8007000EUL);
+    EXPECT_TRUE(policy::IsExpectedWgcPoolRefusal(true, invalidArgument));
+    EXPECT_FALSE(policy::IsExpectedWgcPoolRefusal(true, outOfMemory));
+    EXPECT_FALSE(policy::IsExpectedWgcPoolRefusal(false, invalidArgument));
+    EXPECT_FALSE(policy::IsExpectedWgcPoolRefusal(true, 0));
+}
+
 TEST(CapturePipelinePolicyTest, WgcStartupBarrierDelaysUntilFutureFreshFrame) {
     EXPECT_TRUE(policy::ShouldUseWgcCfrStartupSyncBarrier(true, false, 100));
     EXPECT_FALSE(policy::ShouldUseWgcCfrStartupSyncBarrier(true, true, 100));
