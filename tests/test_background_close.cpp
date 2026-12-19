@@ -209,7 +209,7 @@ struct FakeFramePool
                                                                   foundation::IInspectable> const&) {
         return {kFrameToken};
     }
-    void FrameArrived(winrt::event_token const& token) noexcept {
+    void FrameArrived(winrt::event_token const& token) {
         steps_->Add(token.value == kFrameToken ? "unsubscribe frames" : "unsubscribe frames with a wrong token");
     }
     capture::GraphicsCaptureSession CreateCaptureSession(capture::GraphicsCaptureItem const&) { return nullptr; }
@@ -233,7 +233,7 @@ struct FakeItem : winrt::implements<FakeItem, capture::IGraphicsCaptureItem> {
         foundation::TypedEventHandler<capture::GraphicsCaptureItem, foundation::IInspectable> const&) {
         return {kItemToken};
     }
-    void Closed(winrt::event_token const& token) noexcept {
+    void Closed(winrt::event_token const& token) {
         steps_->Add(token.value == kItemToken ? "unsubscribe item" : "unsubscribe item with a wrong token");
     }
 
