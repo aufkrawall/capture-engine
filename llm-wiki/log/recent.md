@@ -1,5 +1,13 @@
 # llm-wiki Log
 
+### 2026-12-19 - Frames with a repeated timestamp are pictures of their own
+
+- Session `20261219_184509` (0.1.7761, Fortnite, WGC, 15:25 min): 948 of 953 compared second frames showed a new picture and
+  none was shown again, so dropping them loses pictures. Numbers and what a fix has to do: `cfr-capture-sync.md`, "Source
+  frames that repeat a timestamp". The dropping rule is unchanged so far.
+- Rest of the run clean: no lost audio, all tracks as long as the video, bitrate -0.6% of the target. 1,350 black frames are
+  the recording start and an 11 s alt-tab (`[PrivacyBlackout]`), as intended.
+
 ### 2026-12-19 - 35 min WGC run on 0.1.7760: audio clean, one open question about the picture
 
 - Session `20261219_174638` (Fortnite): no lost packet in the game's track, also while loading at 85% CPU; `gapEvents=0`,

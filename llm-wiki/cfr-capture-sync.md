@@ -3,13 +3,18 @@
 Last cross-checked: 2026-12-18 (after a stall); 2026-10-28 (held D3D12 capture completion Signal reverted, the HotS stall was a USB mic; frame-ring hand-off before the detach retarget; `InjectFrameRingIngestCursor` ordering and fault resync; 2026-10-19: display-sample claim rule; post-FSR DLSS-G final-output source groups; source reads polled after AV1 show-existing repeats; inject frame zero by content target + inject encoder prewarm; pre-limiter inject frames carry their present release; final-output clock causality and the in-flight copy tail; 2026-10-17: AV1 show-existing repeats and the pacer; 2026-10-16: inject source-read marker placement and no GPU wait on a CPU-verified fence; 2026-10-15: inject source-read leases and restart after a drain timeout; earlier sections retain their dated evidence).
 Stale-risk: low
 
-## Source frames that repeat a timestamp (2026-12-19, open question, hardware run pending)
+## Source frames that repeat a timestamp (2026-12-19, measured: pictures are lost, not fixed yet)
 
 - WGC hands out pairs of frames with one `SystemRelativeTime`. `PreflightSourceFrame` records the first and drops the second.
   Session `20261219_174638` (Fortnite, 144 Hz, 34:41 min at 120 fps): 13,998 dropped of about 279,000. In normal play 2.4% of
-  the output was repeats, with 120-140 source frames a second. Whether the dropped ones would have filled some of these is
-  **unknown**: the timestamps do not say what a frame shows.
-- `captureengine/media/same_stamp_frames.h` (`SameStampFrames`) answers it. For one second out of eight it copies 16 rows of
+  the output was repeats, with 120-140 source frames a second.
+- **Measured** in `20261219_184509` (0.1.7761, same game, 15:25 min): 7,299 dropped of 127,694, 953 compared, **948 new
+  pictures, 5 the same, 0 shown again by the next frame**. So the second frame is a picture of its own and is lost. Pairs
+  sat next to a hole 3,859 times before and 4,312 times after, out of 17,222 holes (a pair can have both). Normal play had
+  about 3.5 repeats a second (2.9%) with enough source frames, so the upper bound for a fix is about half of them.
+- Consequence for a fix: holes are on both sides about equally often, so the side has to be chosen per pair, from the stamps
+  of its neighbours. The frame after the pair is needed for that, which the playout delay (about 330 ms) leaves time for.
+- `captureengine/media/same_stamp_frames.h` (`SameStampFrames`) measures it. For one second out of eight it copies 16 rows of
   every source frame to staging textures and compares pairs byte by byte, without waiting and without pipeline state. It
   observes every frame of the recording capture before the preflight, for WGC and desktop duplication.
 - Log at capture stop: `[WGC] Frames with a repeated timestamp: dropped= compared= newPicture= samePicture= shownAgainNext=
