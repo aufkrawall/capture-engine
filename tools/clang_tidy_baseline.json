@@ -840,6 +840,7 @@
       "mediaengine/audio/audio_resampler.cpp",
       "mediaengine/audio/audio_ring_buffer.cpp",
       "mediaengine/audio/endpoint_lookup.cpp",
+      "mediaengine/audio/gap_concealment.cpp",
       "mediaengine/audio/output_watch.cpp",
       "mediaengine/audio/process_audio_session_monitor.cpp",
       "mediaengine/audio/process_loopback_capture.cpp",

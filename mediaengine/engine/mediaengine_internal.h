@@ -30,6 +30,8 @@ class MediaEngine;
 
 #include "mediaengine/audio/audio_latency_probe.h"
 
+#include "mediaengine/audio/gap_concealment.h"
+
 #include "mediaengine/mux/matroska_timing.h"
 
 #include "mediaengine/mux/mux_invariants.h"
@@ -128,6 +130,7 @@ public:
         int underrunFadeSamplesRemaining = 0;           // Remaining samples for post-underrun fade-in
         ce::audio::PacketBoundaryFade ingestBoundaryFade;  // AudioLoop owns capture placement corrections
         ce::audio::PacketBoundaryFade outputBoundaryFade;  // Pull owner owns silence-to-output recovery
+        ce::audio::GapConcealer gapConcealer;  // AudioLoop covers holes in the captured sound
         uint64_t overflowDropSamples = 0;               // Newest samples dropped before entering the ring buffer
         uint64_t retainedNewestTrimSamples = 0;         // Oldest samples discarded by ring headroom retention
         uint64_t retainedTrimOwedSilenceSamples = 0;    // CFR: dropped span still owed as silence at its position

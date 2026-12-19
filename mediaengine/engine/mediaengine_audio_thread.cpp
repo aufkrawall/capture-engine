@@ -276,6 +276,7 @@ void MediaEngine::ApplyAudioTimelineReset(uint64_t generation, int64_t startQpcM
             src.syncSamplesOutput = 0;
             src.underrunFadeSamplesRemaining = 0;
             src.ingestBoundaryFade.Arm(0);
+            src.gapConcealer = {};
             src.outputBoundaryFade.Arm(0);
             src.overflowDropSamples = 0;
             src.retainedNewestTrimSamples = 0;

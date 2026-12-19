@@ -1,6 +1,6 @@
 # Multi Audio Capture
 
-Last cross-checked: 2026-12-18 ("Current model" below; of the older sections only statements about deleted code were
+Last cross-checked: 2026-12-19 ("Current model" below; of the older sections only statements about deleted code were
 checked and removed)
 Stale-risk: medium below "Current model". Commit f1088b86 deleted the pull-side drift, drain and trim lanes, the startup
 rebase and the `[AppLatency]`/`[AppDrain]` logs; a remaining mention in an evidence section is history. The analyzers in
@@ -22,6 +22,7 @@ rebase and the `[AppLatency]`/`[AppDrain]` logs; a remaining mention in an evide
   it plays on: `captureengine/media/program_output.h` asks the volume mixer at every start and writes the endpoint into the
   source's `device`. Names are resolved to endpoints before measuring: two markers on one device at once spoil both.
 - Outputs may change during a recording, see "Outputs that change during a recording".
+- Holes in captured sound: see "Lost packets".
 - Every source's clock drift is bent by the intake resampler, program sources included since 2026-12-18. A program's
   packets get their true time first, see "A program's own stream falls behind".
 - `audio/live_audio_health.h`: device gone 2 s, or a microphone without one sound for 20 s ->
@@ -39,6 +40,32 @@ rebase and the `[AppLatency]`/`[AppDrain]` logs; a remaining mention in an evide
   camera. A measurement that needs the user's hands was declined by the user. In five recordings with headphones the
   microphone held nothing of the output (correlation against the game track, up to 13 minutes each).
 - Open: no hardware run with several devices; the microphone test was never run against a real microphone.
+
+## Lost packets (2026-12-19, hardware run pending)
+
+- **Evidence:** session `20261219_073241` (0.1.7759, Fortnite, DXGI duplication). The game's track had 15 holes (313 ms), most
+  of them in the first 12 s at 98% CPU while the game started, up to 100 ms each, and single 10 ms holes later; the second
+  recording had one. In the files the game's track is silent there while the output's track has the game's sound, with the
+  same offset before and after, so it was lost and not paused. Older logs: 109 holes in `20261217_070124` r0004, mostly none.
+  Process loopback flags nothing (no discontinuity); only its time stamps show the hole.
+- **Who lost it is not known.** Process loopback reports a buffer of 480 frames although 200 ms are asked for, and the
+  reader polled with a 10 ms timeout at normal priority. `audio/capture_continuity.h` now tells: a reader can only have
+  missed sound itself when it left the stream unread for longer than what is missing.
+- **Prevention:** `common/platform/realtime_thread_task.h` (MMCSS) for the capture threads, the program worker's hand-over
+  and the engine's audio thread; `audio/poll_timer.h` polls a program every 5 ms, independent of the system tick.
+- **Cover:** `audio/gap_concealment.h` fills holes of up to 120 ms of every source where `AudioLoopCommitSource` used to
+  write silence: the sound before goes on with its period, the sound after is continued backwards, one fades into the other;
+  full level for 10 ms, silent after 60 ms. A longer hole is a pause: the sound ends within 3 ms. Positions and lengths do
+  not change. Nothing is covered across an epoch, a late join or where the export already passed.
+- `audio/capture_packet_queue.h` holds the latest 3 s until the first read, because nothing is read before the first video
+  frame fixes the start; what falls out is no loss and is not reported. Afterwards the reader may be 10 s behind. The limit is
+  time, not packets: 256 packets were 2.56 s, and a slow encoder start (2.9 s) was reported as an overrun.
+- The first packet of an endpoint stream is always flagged as a discontinuity and no longer counts as one.
+- **Log lines:** `[AppAudioCapture] X ms of audio never arrived ... so this reader was late | Windows did not deliver it`,
+  `Continuity summary for PID` at the end, `bridged=holes/samples` in `[STOP AUDIO PLACEMENT]`, `[AudioLoop] Audio thread runs
+  at real-time`. `gapEvents` still counts every hole.
+- **Rejected:** filling a hole from the output's track. It can contain other programs, at another level.
+- **Next:** if the log says Windows did not deliver it, priority does not help and only the cover remains.
 
 ## Outputs that change during a recording (2026-12-18, hardware run pending)
 
@@ -352,7 +379,7 @@ Recording the same source to multiple output tracks is supported, including dupl
 
 One physical source identity now owns exactly one WASAPI/process-loopback capture across configured sections and output routes: app identity is normalized process name/PID, while endpoint identity is source type plus normalized device ID/default endpoint. `MediaEngine::CoalesceCaptureRoutes` keeps route-local rings, resamplers, mix formats, and encoders, but `AudioLoop` copies each immutable raw packet into the follower-route queues before route-local conversion. App loopback requests the widest routed channel layout once and downmixes/converts per route; endpoint sources keep their native layout. This prevents the same microphone/app source from acquiring independent startup phases, packet queues, and QPC histories on different tracks. Diagnostics: `[AudioRoute] Capture topology`, `shares physical capture`, periodic `Fanned packet`, and the stop line with `fannedPackets`, `batchedPreStartDiscards`, and pending follower packets. A nonzero pending-follower count at stop is a failure signal.
 
-When the shared WGC anchor opens, the audio worker removes up to the process queue's full 256-packet retention bound of pre-anchor packets per source pass before resampling. The old one-stale-packet-per-outer-loop behavior let a large preserved startup queue remain hundreds of milliseconds behind live content, especially when every multi-track route started another physical process-loopback client. The bounded batch propagates pre-start evidence to every follower so shared startup rebase/priming semantics remain intact. `[AudioLoop] Batched pre-start discard ... nextPacket=...` distinguishes this expected cleanup from a live queue overrun.
+When the shared WGC anchor opens, the audio worker removes up to 512 pre-anchor packets per source pass (more than the capture queue holds before the start) before resampling. The old one-stale-packet-per-outer-loop behavior let a large preserved startup queue remain hundreds of milliseconds behind live content, especially when every multi-track route started another physical process-loopback client. The bounded batch propagates pre-start evidence to every follower so shared startup rebase/priming semantics remain intact. `[AudioLoop] Batched pre-start discard ... nextPacket=...` distinguishes this expected cleanup from a live queue overrun.
 
 The one narrow exception is two app-audio captures of the *same resolved process feeding the same track*. Those would sum two independent WASAPI process-loopback captures of identical audio (each with its own buffering/packet phase and per-source equalization delay) into one track, which is never desirable: at best +6 dB, in practice comb filtering / a "metallic" timbre. `MediaEngine` dedupes by `ce::audio::AppAudioTrackIdentity` (lowercased process name, or PID when nameless, plus track index): the first capture for a `(process, track)` is created; any later duplicate for the *same track* is skipped with a `WARNING`. This does NOT touch the documented contracts — the same app on track 1 AND track 2 has two distinct identities (different track index) and is preserved, and mixed system/app/mic tracks mix different identities. The runtime per-track source summary `AudioLoop: Track N sources: [...]` plus a duplicate warning surface this at a glance.
 

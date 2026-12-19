@@ -260,6 +260,7 @@ bool MediaEngine::AudioLoopPollSource(AudioLoopState& s, size_t srcIdx) {
                 src.startupSyntheticRingSamples = 0;
                 src.startupGapProtectionSamples = 0;
                 src.ingestBoundaryFade.Arm(0);
+                src.gapConcealer.Reset();
                 // Diagnostics read of a pull-thread-owned cursor: snapshot it under the
                 // leaf lock (see audio_fault_accounting.h).
                 int64_t trackCursorSnapshot = 0;

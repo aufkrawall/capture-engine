@@ -1,5 +1,98 @@
 # llm-wiki Log Archive: 2026-W51b
 
+### 2026-12-15 - Review follow-ups to the day's commits
+
+- **Vulkan live font reload raced the frames in flight** (found by review of `cfd47cc7`, no crash session):
+  `VulkanBackend::UpdateFontTexture` idled the backend's `queue` (the layer's reserved queue), updated the one descriptor
+  set and destroyed the old image, while `RenderOverlay` submits on the present queue whenever it has graphics. Each
+  atlas now owns its image, view, pool and set (`custom_overlay_vk_font.cpp`), and a replaced one goes to
+  `RetiredFontAtlases` (`hook/overlay/retired_font_atlases.h`): it is released when the upload slots whose newest draw
+  sampled it are taken again, the proof the vertex ring already relies on. `tests/test_vulkan_font_reload.cpp` drives
+  the real backend with a fake dispatch table; the `VulkanBackend` stub in `test_stubs.cpp` is gone. The hook DLL also
+  compiles `hook/overlay/custom_overlay_vk*.cpp` but not the layer, so the backend may not call layer functions: the
+  locked submit reaches it as `DeviceDispatch::submitSerialized`.
+- **DX12 live font reloads kept every replaced atlas until shutdown:** both backends now use `RetiredFontAtlases` too. A
+  slot counts as finished when it is reused, or when its own fence guard or inline marker proves it
+  (`IsOverlayUploadSlotProvedFinished`; a zero guard allows reuse but proves nothing). The CPU atlas cache keeps the
+  four last used entries. `FlowFontReload.*` checks on WARP that every reload is followed by a release and no present
+  loses the overlay; WARP cannot show a release that is too early.
+- **A truncated stack walk could hide the overlay** (found by review of `73762ca4`, no session): below a foreign chain,
+  "no originator found" tagged the swapchain as the overlay's helper even when the walk had stopped inside the overlay.
+  The tag now needs a walk that reached the thread start (`IsOverlaysOwnSwapchainCreate`).
+- **Settings page ignored a legacy `font_size`:** the snapshot's effective `Overlay.scale` now carries the loader's size
+  when the file has `font_size` and no `scale` (`ShowLegacyOverlaySizeAsScale`, `settings_introspection.cpp`).
+- **Hotkey tracker could hold a modifier down for good** (found by review of `71ff4d71`, no session): a tracker that only
+  counts events misses releases on the secure desktop (Win+L, Ctrl+Alt+Del, UAC). `SyncWithSystem` now takes the
+  asynchronous state before each event, which is correct for every earlier event CE did not consume; only modifiers in
+  the capture's `consumedDown` table keep the tracker's answer. The end of a capture no longer prunes that table by
+  `GetAsyncKeyState` (it reported every consumed key as up and leaked the modifier's release to the application); an
+  entry now ends with its release or with a later press the application receives.
+
+### 2026-12-15 - Web UI hotkey capture dropped Ctrl/Alt/Shift/Win modifiers
+
+- Session `20261215_143238` (build 0.1.7730): `[Hotkey] capture ended request=1 status=ok combo="4"` after a Web UI
+  capture of a Ctrl+digit chord; the recorded chord carried no modifiers, so Ctrl+7, Alt+3, Ctrl+Shift+U, AltGr+5 and
+  similar combinations could not be assigned from the Settings page.
+- Root cause: `runtime/desktop/hotkey_input_hook.cpp` read modifier state with `GetAsyncKeyState` inside the
+  `WH_KEYBOARD_LL` callback. Windows calls that callback before updating the asynchronous key state, and the capture
+  consumes the modifier press, so the modifier never reaches that state. A local probe confirmed that after a hook
+  consumed LCtrl, `GetAsyncKeyState(VK_CONTROL)` was 0 at the next key while the hook-observed state had Ctrl down.
+  AltGr is delivered by Windows as left Ctrl + right Alt.
+- Fix: `HotkeyModifierTracker` (`common/overlay/hotkey_matcher.h`) is seeded from the physical state once when
+  the hook thread starts and follows every key down/up the hook sees, tracking both sides of Ctrl/Shift/Alt/Win. Both
+  `ObserveHotkeyCaptureKey` and `HotkeyMatcher::Observe` receive that state instead of reading the async table.
+- Coverage: `HotkeyModifierTrackerTest.FollowsEachModifierSideAndKeepsOtherKeysOut`,
+  `HotkeyCaptureTest.TheCapturedChordKeepsModifiersTheCaptureConsumed`,
+  `HotkeyCaptureTest.AnAltGrChordIsTheCtrlAltCombinationWindowsDelivers`,
+  `HotkeyCaptureTest.AModifierConsumedByACaptureStillMatchesTheNextHotkey`, and the hook-source wiring check. An
+  isolated probe also confirmed `RegisterHotKey` requires the exact modifier set and fires for a Ctrl+Alt registration
+  pressed as Ctrl+right Alt (the AltGr shape). Manual Web UI verification by the user pending.
+
+### 2026-12-15 - Injected overlay invisible at startup with all FG off under a ReShade `dxgi.dll` proxy (`dx12_fg_switch_test`)
+
+- Session `20261215_130720` (build 0.1.7729, `dx12_fg_switch_test.exe`, ReShade 6.8.0.2158 as `installed/testapp/dxgi.dll`,
+  all FG off): the game's first native swapchain and the native swapchain recreated when DLSS FG turned off both reached
+  CE with ReShade as the immediate `CreateSwapChainForHwnd` caller (`Overlay chain ownership sc=... helper=1 tagged=0
+  startup=0 action=bypass-helper`), because ReShade hooks the system factory's vtable slot above CE's interception. CE
+  skipped every Present on them, so the overlay stayed invisible until DLSS FG or FSR FG recreated the swapchain; the
+  FSR -> off path only remained visible through the FSR-suspend route, while the DLSS -> off native recreation lost it.
+- Root cause: creation-identity classification trusted the immediate caller (`ShouldTreatCreateSwapchainCallerAsThirdPartyOverlay`)
+  and only the below-chain path recovered the stack originator. Fix (`dx12_hook_swapchain_create_below_chain.cpp`,
+  `dx12_hook_swapchain_create.cpp`, `dx12_factory_slot_policy.h`): a shared stack originator is computed with
+  system-directory modules (`kernel32`/CRT/`user32` scaffolding) excluded; an overlay caller with a non-overlay originator
+  is promoted to that originator (the overlay is a proxy for the application/runtime create), while no originator leaves
+  the swapchain as an overlay helper. Applies to the inline, deep-hook, global `CreateSwapChain` and global
+  `CreateSwapChainForHwnd` paths before descriptor overrides, queue capture and runtime classification.
+- Verified with new flow coverage: `FlowPresentChainOverlays.ReShadeFactoryHookAboveCeKeepsTheGamesOwnCreateAdmitted`
+  (fails without the promotion: `coverage.draws` 0 vs 2) and
+  `FlowSwitch.NativeStartedAndReturnedUnderReShadesFactoryHookKeepsEveryPresent` (native start, DLSS FG, FSR FG, native
+  returns; `ExpectEveryPresentCoveredOnce` clean). Existing ReShade/launcher switch and present-chain flow scenarios
+  passed; unit coverage: `Dx12FactorySlotPolicyTest.SystemDirectoryModulesAreScaffoldingNotCreateOriginators`.
+  Hardware retest by user pending.
+
+### 2026-12-15 - DLSS FG could not be enabled with a stale/missing DLL override path (`dx12_fg_switch_test`)
+
+- Session `20261215_122928`: `dx12_fg_switch_test.exe` launched via Steam (Steam overlay + ReShade `dxgi.dll`) with
+  the inject overlay active could not switch to DLSS FG; the app log said `DLSS init on demand ... state=0` /
+  `Cannot switch to DLSS FG: Streamline DLSS-G was not initialized`, Streamline logged
+  `slValidateFeatureContext 'kFeatureDLSS_G' context is missing`, and NGX logged
+  `nvLoadSignedLibraryW() failed on snippet '...\testapp/nvngx_dlssg.dll' missing or corrupted` before
+  `NGX indicates DLSS-G is not available`. Root cause: the global `[DLSS] dlss_fg_dll_path` pointed at a folder without
+  `nvngx_dlssg.dll`; CE's loader redirect sent the snippet load there and the LoadLibrary hooks returned that failed load
+  instead of trying the caller's path. The app's own `nvngx_dlssg.dll` is loadable and DLSS FG works without CE.
+- Fix (`main_redirect.cpp`, `main_loadlibrary.cpp`, `graphics-overrides-and-frame-pacing.md`): every configured DLL
+  override target is now existence-checked with one log line per distinct missing path and a fallback to the caller's load
+  path; all four LoadLibrary fronts also retry the caller's request when a redirected load fails (`LdrLoadDll` already
+  did), logging the fallback. Verified by `FlowLoaderBootstrap.MissingSnippetOverrideFallsBackToTheCallersLoad` and
+  `FlowLoaderBootstrap.UnloadableSnippetOverrideFallsBackToTheCallersLoad`.
+- VALIDATED 2026-12-15 in session `20261215_130116` (build 0.1.7729, same Steam + ReShade + inject overlay setup):
+  `hook_debug.log` has the single `nvngx_dlssg.dll not found at configured override path ... falling back to the default
+  load path` line, NGX loads the test app's `nvngx_dlssg.dll` (310.6.0), DLSS FG initializes and stays active
+  (`slDLSSGSetOptions ... eOk`, `Mode now DLSS FG` x3, `slDLSSGGetState ... genFrames=1/2`), FSR FG and DLSS FG switch
+  in both directions, `[OVERLAY COVERAGE] FG transition edge ... uncovered=0 longestStreak=0`, the verbose handoff
+  windows all show `covered=1` with no uncovered streak, the process exits 0 with no dump. A single teardown-present
+  ledger line (`unaccounted=1`) at process exit is benign.
+
 ### 2026-12-15 - `vulkan_fg_switch_test` provider present crash contained; `-fms-extensions` for MS SEH in test apps
 
 - Follow-up to the ReShade/DXGI entry below: the *second* crash (`0xC0000005` inside `amd_fidelityfx_vk`

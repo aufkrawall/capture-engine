@@ -650,6 +650,40 @@ TEST(AudioDeviceSimulationTest, AGamesPausesStayWhereTheyWere) {
     EXPECT_EQ(Loudest(session, 2, 0, {39.7, 42.3}), 0.0);
 }
 
+// Windows loses packets of a game while every core is busy (session 20261219_073241: holes of 10 to 100 ms, heard as
+// dropouts). What is around a hole keeps its place to the sample, the hole is covered, and the output's own track, which
+// lost nothing, is untouched.
+TEST(AudioDeviceSimulationTest, LostPacketsAreCoveredAndMoveNothing) {
+    const auto lost = [](int64_t moment) {
+        const double seconds = static_cast<double>(moment - kBoot) / kSecond;
+        return (seconds >= 3.30 && seconds < 3.31) || (seconds >= 5.40 && seconds < 5.44);
+    };
+    Session session(Devices({{.id = "speakers"}, {.id = "game.exe", .lost = lost}}),
+                    {Output("", {1}), Game("game.exe", {2})});
+    session.machine.SetDefault(true, "speakers");
+    session.Preroll(500 * kMs);
+    session.Start();
+    session.Record(8 * kSecond);
+    const int64_t length = session.Finish();
+    EXPECT_EQ(static_cast<int64_t>(session.Track(2).size()) / 2, length);
+    const auto place = [&](double seconds) { return seconds - static_cast<double>(session.start - kBoot) / kSecond; };
+    EXPECT_IN_PLACE(Read(session, 1, 0, {0.2, 7.9}), 0.5);
+    EXPECT_IN_PLACE(Read(session, 2, 0, {0.2, place(3.295)}), 0.5);
+    EXPECT_IN_PLACE(Read(session, 2, 0, {place(3.315), place(5.395)}), 0.5);
+    EXPECT_IN_PLACE(Read(session, 2, 0, {place(5.445), 7.9}), 0.5);
+    const auto& game = session.EngineSource(1);
+    EXPECT_EQ(game.steadyPlacement.gapEvents, 2u);
+    EXPECT_EQ(game.gapConcealer.Stats().bridges, 2u);
+    // The time code is at -0.16 and -0.08 there: neither silent nor torn.
+    const std::vector<float>& samples = session.Track(2);
+    const size_t begin = static_cast<size_t>(std::llround(place(3.295) * kRate));
+    const size_t end = static_cast<size_t>(std::llround(place(3.315) * kRate));
+    for (size_t frame = begin; frame < end; ++frame) {
+        ASSERT_NEAR(samples[frame * 2], -0.16f, 0.03f) << "frame " << frame;
+        ASSERT_LT(std::abs(samples[frame * 2] - samples[frame * 2 - 2]), 0.005f) << "frame " << frame;
+    }
+}
+
 // A game on an output nothing can listen to: there is nothing to measure, and its sound is recorded as Windows gives it.
 TEST(AudioDeviceSimulationTest, AGameWithoutItsOutputIsRecordedUnchanged) {
     Session session(Devices({{.id = "game.exe", .captureLag = 5 * kMs}}), {Game("game.exe", {1})});

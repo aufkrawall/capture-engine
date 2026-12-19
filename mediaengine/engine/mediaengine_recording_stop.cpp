@@ -426,12 +426,14 @@ bool MediaEngine::StopRecording(bool cancelUncommittedVideo) {
                 // discontinuities (> 5 ms) that still took the cut/insert path.
                 DLL_Log(
                     "[STOP AUDIO PLACEMENT] Source %zu: track=%d gapEvents=%llu gapSamples=%llu overlapEvents=%llu "
-                    "overlapSamples=%llu driftPpm=%+.2f laneEngaged=%d laneDisabled=%d lanePpm=%+.2f "
+                    "overlapSamples=%llu bridged=%llu/%llu driftPpm=%+.2f laneEngaged=%d laneDisabled=%d lanePpm=%+.2f "
                     "laneUpdates=%llu laneOverSlopPackets=%llu laneHardSeams=%llu laneMaxSeamErr=%lld process=%s",
                     i, src.track, (unsigned long long)src.steadyPlacement.gapEvents,
                     (unsigned long long)src.steadyPlacement.gapSamples,
                     (unsigned long long)src.steadyPlacement.overlapEvents,
                     (unsigned long long)src.steadyPlacement.overlapSamples,
+                    (unsigned long long)src.gapConcealer.Stats().bridges,
+                    (unsigned long long)src.gapConcealer.Stats().samples,
                     ce::audio::ComputePlacementClockMismatchPpm(
                         src.steadyPlacement, static_cast<uint64_t>(std::max<int64_t>(0, encodedSamplesPerSource[i]))),
                     src.placementDrift.engaged ? 1 : 0, src.placementDrift.disabled ? 1 : 0,
@@ -501,6 +503,7 @@ bool MediaEngine::StopRecording(bool cancelUncommittedVideo) {
             src.syncSamplesOutput = 0;
             src.underrunFadeSamplesRemaining = 0;
             src.ingestBoundaryFade.Arm(0);
+            src.gapConcealer = {};
             src.outputBoundaryFade.Arm(0);
             src.overflowDropSamples = 0;
             src.retainedNewestTrimSamples = 0;

@@ -194,6 +194,9 @@ properties add audio and container. Known reasons for a file above its VBR targe
   maximum too. `[AV1 ShowExisting] summary` has the factors.
 - `max_bitrate=0` or empty sets no maximum, so NVENC keeps the preset's; it does not mean "same as bitrate".
 
+Measured (2026-12-19, av1_nvenc, 4K120, target 125, maximum 200 Mbps): 125.07 over 15 min and 126.43 over 17 min; the highest
+second was 5% and 8% above the maximum.
+
 Open: a user reports 88-89 for 80 Mbps. Encoder, clip length, frame rates and the line above decide which one it is.
 
 ## Diagnostics and runtime validation

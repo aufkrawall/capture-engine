@@ -49,6 +49,8 @@ struct Device {
     int onlyChannel = -1;         // -1: the code on every channel
     // Whether an output renders at that moment; an idle output delivers no loopback packets at all.
     std::function<bool(int64_t)> playing = [](int64_t) { return true; };
+    // Whether a packet of that moment never arrives although the device plays it.
+    std::function<bool(int64_t)> lost = [](int64_t) { return false; };
     // Whether the device is connected at that moment.
     std::function<bool(int64_t)> connected = [](int64_t) { return true; };
     // Whether the device delivers silence at that moment, as a muted microphone does.
@@ -335,7 +337,7 @@ inline void Capture::Service() {
         const int64_t arrives = kBoot + std::llround(FrameTime(*active_, end) * kSecond) + active_->deliveryDelay;
         if (arrives > now)
             return;
-        if (!loopback_ || active_->playing(begins))
+        if ((!loopback_ || active_->playing(begins)) && !active_->lost(begins))
             queue_.push_back(Packet(*active_, nextFrame_));
         nextFrame_ = end;
     }
@@ -349,7 +351,8 @@ inline void Capture::ServiceProgram() {
             return;
         const int64_t rendered = kBoot + std::llround(FrameTime(*active_, end) * kSecond);
         if (rendered <= tickEnds + kMs) {
-            if (active_->playing(kBoot + std::llround(FrameTime(*active_, nextFrame_) * kSecond))) {
+            const int64_t begins = kBoot + std::llround(FrameTime(*active_, nextFrame_) * kSecond);
+            if (active_->playing(begins) && !active_->lost(begins)) {
                 AudioPacket packet = Packet(*active_, nextFrame_);
                 packet.qpcPosition = packet.rawQpcPosition = static_cast<uint64_t>(nextTick_);
                 packet.timestamp = nextTick_ / kMs;

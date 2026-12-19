@@ -231,6 +231,9 @@ bool MediaEngine::AudioLoopCommitSource(AudioLoopState& s, size_t srcIdx) {
                                 (long long)lateJoin.preservedGapSamples,
                                 (unsigned long long)packet.qpcPosition);
                         }
+                        // Nothing before this packet belongs to it: the file already holds something else there.
+                        if (firstTimelinePacket || lateJoin.joinLive || writeCursorPinnedToExport)
+                            src.gapConcealer.Reset();
                         auto timelineAdjustment =
                             ce::audio::ComputeStartupAwarePacketTimelineAdjustment(
                                 packetStartSamples, static_cast<int64_t>(src.qpcAlignedWrittenSamples),
@@ -316,9 +319,11 @@ bool MediaEngine::AudioLoopCommitSource(AudioLoopState& s, size_t srcIdx) {
                                     (unsigned long long)packet.qpcPosition);
                             }
                             const size_t gapSamples = static_cast<size_t>(boundedGapSamples);
-                            std::vector<float> silence(gapSamples * targetFmt.channels, 0.0f);
+                            std::vector<float> cover(gapSamples * targetFmt.channels);
+                            const bool seamless = src.gapConcealer.Fill(cover.data(), gapSamples, writeFloats,
+                                                                        writeSamples, targetFmt.channels);
                             const size_t writtenGapFloats =
-                                src.ringBuffer->WriteRetainNew(silence.data(), silence.size());
+                                src.ringBuffer->WriteRetainNew(cover.data(), cover.size());
                             const size_t writtenGapSamples = writtenGapFloats / targetFmt.channels;
                             if (!src.bootstrapComplete) {
                                 src.startupSyntheticRingSamples += writtenGapSamples;
@@ -328,7 +333,7 @@ bool MediaEngine::AudioLoopCommitSource(AudioLoopState& s, size_t srcIdx) {
                             }
                             src.qpcAlignedWrittenSamples += writtenGapSamples;
                             src.packetTimelineGapSamples += writtenGapSamples;
-                            if (writtenGapSamples > 0 && writeSamples > 0) {
+                            if (writtenGapSamples > 0 && writeSamples > 0 && !seamless) {
                                 src.ingestBoundaryFade.Arm(static_cast<int>(packetTimelineFadeSamples));
                             }
                         } else if (timelineAdjustment.overlapSamples > 0) {
@@ -408,6 +413,7 @@ bool MediaEngine::AudioLoopCommitSource(AudioLoopState& s, size_t srcIdx) {
                     if (writeSamples > 0) {
                         src.ingestBoundaryFade.Apply(writeFloats, writeSamples,
                                                      static_cast<size_t>(targetFmt.channels));
+                        src.gapConcealer.Heard(writeFloats, writeSamples, targetFmt.channels);
                         // WriteRetainNew: atomically drops oldest audio to make room,
                         // then writes new audio. No race between GetFree/Skip/Write.
                         const size_t writtenFloats =
