@@ -249,7 +249,7 @@ struct ResolvedVideoFormat {
 // context and the encoder device are serialized by it.
 class D3D11ScopedLock {
 public:
-    explicit D3D11ScopedLock(std::recursive_mutex& mutex) : mutex_(mutex) {
+    explicit D3D11ScopedLock(PipelineDeviceLock& mutex) : mutex_(mutex) {
         mutex_.lock();
     }
     ~D3D11ScopedLock() {
@@ -259,7 +259,7 @@ public:
     D3D11ScopedLock& operator=(const D3D11ScopedLock&) = delete;
 
 private:
-    std::recursive_mutex& mutex_;
+    PipelineDeviceLock& mutex_;
 };
 
 // Performance timing helper for pipeline analysis

@@ -18,6 +18,7 @@
 #include "common/capture/recording_memory.h"
 #include "mediaengine/audio/audio_backend.h"
 #include "mediaengine/engine/mediaengine_handles.h"
+#include "mediaengine/engine/pipeline_device_lock.h"
 #include "mediaengine/video/encoder_auto_probe.h"
 #include "mediaengine/video/encoder_texture_export.h"
 #include "mediaengine/video/gpu_memory_breakdown.h"
@@ -54,8 +55,9 @@ public:
     // encoder texture export are independent of it.
     std::recursive_mutex apiMutex;
 
-    // Serializes the immediate context and the encoder device. Lock order: this, then retainedConverterMutex.
-    std::recursive_mutex d3d11Mutex;
+    // Serializes the immediate context and the encoder device, with the shared device's own lock (pipeline_device_lock.h).
+    // Lock order: this, then retainedConverterMutex.
+    PipelineDeviceLock d3d11Mutex;
 
     // Shared D3D11 device and immediate context of the screen-grab and framegrab paths. They exist before
     // Init (MediaEngine_GetD3D11Device), so they belong to the instance, not to the engine.

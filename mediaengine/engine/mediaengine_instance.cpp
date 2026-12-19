@@ -99,8 +99,12 @@ ID3D11Device* MediaEngineInstance::GetSharedDevice() {
     ID3D11Multithread* pMultithread = nullptr;
     if (SUCCEEDED(sharedDevice->QueryInterface(__uuidof(ID3D11Multithread), (void**)&pMultithread))) {
         pMultithread->SetMultithreadProtected(TRUE);
+        d3d11Mutex.Bind(pMultithread);
         pMultithread->Release();
-        DLL_Log("[Media] D3D11 Multithread protection ENABLED");
+        DLL_Log("[Media] D3D11 Multithread protection ENABLED; the pipeline lock includes the device's own");
+    } else {
+        DLL_Log("[Media] ERROR: the shared D3D11 device has no multithread lock; capture and encoder are only "
+                "serialized by the pipeline's own");
     }
 
     return sharedDevice;
@@ -109,5 +113,6 @@ ID3D11Device* MediaEngineInstance::GetSharedDevice() {
 void MediaEngineInstance::ReleaseSharedDevice() {
     // The converter holds a device reference, so it is released before the device.
     ReleaseRetainedFrameConverter();
+    d3d11Mutex.Bind(nullptr);
     ReleaseD3D11Objects(sharedDevice, sharedContext);
 }

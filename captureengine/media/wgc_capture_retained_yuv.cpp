@@ -57,6 +57,9 @@ void WGCCapture::Impl::RefreshRetainedRoute(uint32_t width, uint32_t height, DXG
     } else {
         // Never called with the D3D11 context lock held: the query waits for the
         // media engine's API lock, which an encode holds while it takes that lock.
+        // WGC's callback may hold it (pipeline_device_lock.h), so the route is
+        // resolved by the prewarm before the first callback, and a change of its
+        // inputs (size, format, HDR) starts a new capture instead.
         MediaEngineRetainedFrameQuery query;
         query.sourceFormat = static_cast<uint32_t>(sourceFormat);
         query.width = width;

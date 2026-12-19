@@ -24,7 +24,8 @@
 #include <atomic>
 #include <cstdint>
 #include <deque>
-#include <mutex>
+
+class PipelineDeviceLock;
 
 namespace ce::media {
 
@@ -76,7 +77,7 @@ size_t PollSourceReadMarkers(std::deque<SourceReadMarker>& markers, SourceReadSe
 // outstanding marker, then polls. True when nothing is outstanding.
 // `deviceLock` guards the immediate context; the wait itself runs unlocked.
 bool FinishSourceReadMarkers(std::deque<SourceReadMarker>& markers, SourceReadSequencer& sequencer,
-                             DWORD timeoutMs, std::recursive_mutex& deviceLock);
+                             DWORD timeoutMs, PipelineDeviceLock& deviceLock);
 
 void ReleaseSourceReadMarker(SourceReadMarker& marker);
 

@@ -26,9 +26,8 @@
 #define CE_TEST_WGC 0
 #endif
 
-// User report 2026-12-19 (Windows 10): stopping a WGC recording left the file unfinished, the yellow capture border on
-// screen and CaptureEngine impossible to close. GraphicsCaptureSession.Close() is a call into another Windows process
-// that sometimes never returns there, and it ran on the thread that finalizes the recording.
+// GraphicsCaptureSession.Close() is a call into another Windows process that sometimes never returns on Windows 10
+// (background_close.h), and it used to run on the thread that finalizes the recording.
 
 namespace {
 

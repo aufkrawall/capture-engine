@@ -3,9 +3,9 @@
 // Ends Windows capture objects on a thread of their own, so nobody has to wait for Windows.
 //
 // GraphicsCaptureSession.Close() is a COM call into another Windows process, and on Windows 10 it sometimes never
-// returns (user report 2026-12-19; the same hang with its stack: github.com/robmikh/Win32CaptureSample/issues/65).
-// Made on the thread that stops a recording it took everything with it: the file was never finalized, the yellow
-// capture border stayed, and CaptureEngine could not be closed because it waits for its media helper.
+// returns (github.com/robmikh/Win32CaptureSample/issues/65, with a stack). Made on the thread that stops a recording it
+// would take everything with it: the file is never finalized, the yellow capture border stays, and CaptureEngine cannot
+// be closed because it waits for its media helper.
 
 #include <cstdint>
 #include <functional>

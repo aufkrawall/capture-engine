@@ -75,17 +75,9 @@ MEDIAENGINE_API bool MediaEngine_ConvertToRetainedFrame(MediaEngineHandle engine
     source->GetDevice(device.addressof());
     if (!device)
         return false;
-    const bool encoderDevice = device.get() == instance.sharedDevice;
-    if (encoderDevice)
-        instance.d3d11Mutex.lock();
-    struct Unlock {
-        bool locked;
-        std::recursive_mutex& mutex;
-        ~Unlock() {
-            if (locked)
-                mutex.unlock();
-        }
-    } unlock{encoderDevice, instance.d3d11Mutex};
+    std::unique_lock<PipelineDeviceLock> deviceLock(instance.d3d11Mutex, std::defer_lock);
+    if (device.get() == instance.sharedDevice)
+        deviceLock.lock();
     std::lock_guard<std::mutex> converterLock(instance.retainedConverterMutex);
     if (!instance.retainedConverter.EnsureKernels(device.get()))
         return false;
@@ -116,11 +108,7 @@ MEDIAENGINE_API bool MediaEngine_ConvertToRetainedFrame(MediaEngineHandle engine
 }
 
 void MediaEngineInstance::ReleaseRetainedFrameConverter() {
-    d3d11Mutex.lock();
-    struct Unlock {
-        std::recursive_mutex& mutex;
-        ~Unlock() { mutex.unlock(); }
-    } unlock{d3d11Mutex};
+    std::lock_guard<PipelineDeviceLock> deviceLock(d3d11Mutex);
     std::lock_guard<std::mutex> converterLock(retainedConverterMutex);
     if (retainedConverter.ConversionCount() > 0) {
         DLL_Log("[RetainedYuv] Ingress converter released: conversions=%llu packedP010=%llu failures=%llu",

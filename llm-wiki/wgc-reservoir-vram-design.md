@@ -129,6 +129,8 @@ frame) and the HDR RGB10 intermediate, because the retained slot itself is the r
    with only per-call multithread protection: one thread's `OMSetRenderTargets` could land between the other's
    state setup and draw. The pool's slot write now holds `MediaEngine_LockD3D11` (same device only), and the
    encoder's conversion and dynamic-repeat population hold `D3D11ScopedLock`. Not seen in a log; found in review.
+   As a mutex beside the device's own lock this deadlocked on Windows 10; since 2026-12-19 it includes that lock
+   (`wgc-capture.md`, "The capture callback can own the device's lock").
 8. **Logs.** `[RetainedYuv] Route query ...`, `[WGC] Retained reservoir route ...`, `[WGC] Texture pool created ...
    retainedFmt=P010 retainedRoute=...`, `[RetainedYuv] Ingress conversion shaders created`, `[RetainedYuv] Encoder
    consumes retained P010 ...`, every 30 s `[RetainedYuv] frames=... overlayPatched=... patchFailures=...`, failures

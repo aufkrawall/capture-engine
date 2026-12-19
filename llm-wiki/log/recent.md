@@ -1,5 +1,14 @@
 # llm-wiki Log
 
+### 2026-12-19 - The Windows 10 WGC freeze is a deadlock, not the session close
+
+- The reporter's right session (0.1.7168, 19045): callback and encoder stand still 160 s into an MKV recording, minutes before
+  the stop. WGC's callback owns the D3D11 device's lock there and CE's lock order was the opposite. Evidence, fix and what is
+  measured by whom: `wgc-capture.md`, "The capture callback can own the device's lock". Windows 10 run pending.
+- The close-in-background change of the same day addressed a guess. Lesson: a stop that hangs is judged from the last sign of
+  life of every thread, not from the stop's own last line.
+- New: a live CFR recording without an encoded frame for 10 s is logged and dumped (`[RecordingProgress]`).
+
 ### 2026-12-19 - MP4/MOV recordings are hybrid: fragments while recording, a regular file at stop
 
 - `[Output] mp4_mode=hybrid|regular|fragmented` replaces `fragmented_mp4` (read, ignored). Facts, proof and log lines:
@@ -10,9 +19,8 @@
 
 ### 2026-12-19 - Stopping a WGC recording no longer waits for Windows to close the capture
 
-- User report on 0.1.7168, Windows 10: recording unfinished after stop, yellow border stays, CE cannot be closed. Most likely
-  `GraphicsCaptureSession.Close()` never returned; the supplied session was the wrong one, so this is inferred. Design, log
-  lines to look for and what is unproven: `wgc-capture.md`, "Nothing waits for Windows to close a capture".
+- Began as a guess at the Windows 10 report above, which turned out to be a deadlock. Design, log lines and what is unproven:
+  `wgc-capture.md`, "Nothing waits for Windows to close a capture".
 - MP4 is not the cause by itself: the WGC stop waits for nothing a stalled writer holds. The repaired file says
   `fragmented_mp4=true` or a file that was already complete, because a plain MP4 without its index cannot be repaired.
 - Asking for logs: name the folder from before the restart, with a `media_*.log` inside. The newest one is always the wrong one

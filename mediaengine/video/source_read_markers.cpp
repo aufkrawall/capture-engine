@@ -5,6 +5,8 @@
 #include <mutex>
 #include <vector>
 
+#include "mediaengine/engine/pipeline_device_lock.h"
+
 namespace ce::media {
 
 void ReleaseSourceReadMarker(SourceReadMarker& marker) {
@@ -59,8 +61,8 @@ size_t PollSourceReadMarkers(std::deque<SourceReadMarker>& markers, SourceReadSe
 }
 
 bool FinishSourceReadMarkers(std::deque<SourceReadMarker>& markers, SourceReadSequencer& sequencer,
-                             DWORD timeoutMs, std::recursive_mutex& deviceLock) {
-    std::unique_lock<std::recursive_mutex> lock(deviceLock);
+                             DWORD timeoutMs, PipelineDeviceLock& deviceLock) {
+    std::unique_lock<PipelineDeviceLock> lock(deviceLock);
     PollSourceReadMarkers(markers, sequencer);
     // Markers of one context complete in order, so one fence behind the newest
     // marker of each context covers all of them.

@@ -8,6 +8,7 @@
 #include <string>
 
 #include "captureengine/media/inject_source_read.h"
+#include "mediaengine/engine/pipeline_device_lock.h"
 #include "mediaengine/video/source_read_markers.h"
 #include "source_fragment_reader.h"
 
@@ -121,7 +122,7 @@ TEST_F(SourceReadMarkersTest, PollCompletesExecutedMarkersInOrderAndWakesTheRele
 TEST_F(SourceReadMarkersTest, TeardownWaitsForOutstandingMarkersWithoutAnEncoderPoll) {
     const uint64_t first = AddMarker();
     const uint64_t last = AddMarker();
-    std::recursive_mutex deviceLock;
+    PipelineDeviceLock deviceLock;
     EXPECT_TRUE(ce::media::FinishSourceReadMarkers(markers_, sequencer_, 5000, deviceLock));
     EXPECT_TRUE(markers_.empty());
     EXPECT_TRUE(sequencer_.IsComplete(first));
