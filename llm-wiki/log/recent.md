@@ -1,5 +1,11 @@
 # llm-wiki Log
 
+### 2026-12-19 - User report: VBR 10% above its limit, scaling settings shown at the native size
+
+- Scaling rows are hidden while they do nothing (`webui-settings-fields.md`); 0 is accepted and explained as maximum bitrate.
+- Overshoot: rate control unchanged until the cause is known. The log now states achieved against target bitrate; candidate
+  causes in `nvenc-encoding.md`, "Achieved bitrate and overshoot". Waiting for the user's log.
+
 ### 2026-12-18 - Review of the day's commits: what was real, what was not
 
 - Another agent reviewed `1872e1e3..ed15e10b` by reading. Real and fixed: a program on an output that delivers a packet after

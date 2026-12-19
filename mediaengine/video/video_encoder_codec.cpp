@@ -355,6 +355,10 @@ bool VideoEncoder::ConfigureAndOpenCodec() {
             codecCtx->i_quant_offset);
     DLL_Log("[VideoEncoder]   has_b_frames=%d (encoder-reported reorder depth)", codecCtx->has_b_frames);
     LogEncoderPipelineDepth(optionPlan.nvencSurfaces);
+    // Before av1Repeats scales the context's rates to the frames it encodes. A
+    // rate the plan did not set is the encoder's own preset, not a target.
+    videoBitrate.SetTarget(optionPlan.bitRate.has_value() ? codecCtx->bit_rate : 0,
+                           optionPlan.maxBitRate.has_value() ? codecCtx->rc_max_rate : 0);
     av1Repeats.Start(codecCtx, static_cast<uint32_t>(std::max<int64_t>(1, encoderPipelineInFlight)));
     DLL_Log("[VideoEncoder] ================================");
 

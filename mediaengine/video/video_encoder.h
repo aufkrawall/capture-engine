@@ -44,6 +44,7 @@
 #include "mediaengine/mux/mux_invariants.h"
 #include "mediaengine/mux/mux_queue_pressure.h"
 #include "mediaengine/mux/resilient_output_sink.h"
+#include "mediaengine/mux/written_bitrate.h"
 #include "video_format_policy.h"
 
 extern "C" {
@@ -222,7 +223,7 @@ private:
     void UpdateAdaptiveGpuThreadPriority(uint64_t nowMs, double encodeMs, bool encoderPressureActive);
     void ResetPacketTimelineDiagnostics();
     void RecordWrittenPacketTimeline(int streamIndex, int64_t pts, int64_t dts, int64_t duration, AVRational timeBase,
-                                     uint32_t terminalDiscardSamples, int sampleRate);
+                                     uint32_t terminalDiscardSamples, int sampleRate, size_t packetBytes);
     void LogPacketTimelineSummary(int64_t finalDurationUs);
     uint64_t GetWrittenVideoPacketCount() const;
     bool FinalizeOutputPublication(int trailerResult, int closeResult, int64_t finalDurationUs);
@@ -469,6 +470,7 @@ private:
     std::atomic<uint32_t> negativePtsCount{0};
     std::atomic<uint32_t> nonMonotonicPtsCount{0};
     std::vector<ce::mux::PacketTimelineStats> writtenPacketTimelines;
+    ce::mux::WrittenBitrateMeter videoBitrate;
     int64_t lastQueuedVideoPts = AV_NOPTS_VALUE;
     int audioWriteLogCount = 0;
     std::atomic<int64_t> lastMuxerVideoPtsUs{0};

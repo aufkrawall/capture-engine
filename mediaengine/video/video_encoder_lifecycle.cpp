@@ -422,7 +422,8 @@ void VideoEncoder::AsyncWriteLoop() {
                 ObserveMuxWrite(writtenBytes, writeEndUs >= writeStartUs ? writeEndUs - writeStartUs : 0);
                 if (ret >= 0) {
                     RecordWrittenPacketTimeline(writtenStreamIndex, writtenPts, writtenDts, writtenDuration,
-                                                writtenTimeBase, writtenTerminalDiscardSamples, writtenSampleRate);
+                                                writtenTimeBase, writtenTerminalDiscardSamples, writtenSampleRate,
+                                                writtenBytes);
                 }
                 if (ret < 0) {
                     RequestOutputFailure("write_packet", ret);
@@ -513,10 +514,11 @@ void VideoEncoder::AsyncWriteLoop() {
                     const int64_t flushedDts = out->dts;
                     const int64_t flushedDuration = out->duration;
                     const AVRational flushedTimeBase = stream->time_base;
+                    const size_t flushedBytes = static_cast<size_t>(std::max(out->size, 0));
                     const int flushWriteResult = WriteInterleavedPacket(out);
                     if (flushWriteResult >= 0) {
                         RecordWrittenPacketTimeline(flushedStreamIndex, flushedPts, flushedDts, flushedDuration,
-                                                    flushedTimeBase, 0, 0);
+                                                    flushedTimeBase, 0, 0, flushedBytes);
                     } else {
                         RequestOutputFailure("flush_packet", flushWriteResult);
                     }

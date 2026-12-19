@@ -512,11 +512,13 @@ void LogFinalDurationSummary(AVFormatContext* fmtCtx, int64_t finalDurationUs, u
 
 void VideoEncoder::ResetPacketTimelineDiagnostics() {
     writtenPacketTimelines.clear();
+    videoBitrate.ResetWritten();
     lastMuxerVideoPtsUs.store(0, std::memory_order_relaxed);
 }
 
 void VideoEncoder::RecordWrittenPacketTimeline(int streamIndex, int64_t pts, int64_t dts, int64_t duration,
-                                               AVRational timeBase, uint32_t terminalDiscardSamples, int sampleRate) {
+                                               AVRational timeBase, uint32_t terminalDiscardSamples, int sampleRate,
+                                               size_t packetBytes) {
     if (streamIndex < 0 || !fmtCtx || static_cast<unsigned int>(streamIndex) >= fmtCtx->nb_streams ||
         !HasValidStreamTimeBase(fmtCtx->streams[streamIndex])) {
         return;
@@ -547,6 +549,8 @@ void VideoEncoder::RecordWrittenPacketTimeline(int streamIndex, int64_t pts, int
     const int64_t terminalDiscardUs = ce::mux::ComputeAudioPaddingDurationUs(residualDiscard, sampleRate);
     ce::mux::ObservePacketTimeline(writtenPacketTimelines[streamIndex], packetStartUs, packetDurationUs,
                                    terminalDiscardUs);
+    if (stream && streamIndex == stream->index)
+        videoBitrate.Observe(packetStartUs, packetBytes);
 }
 
 void VideoEncoder::LogPacketTimelineSummary(int64_t finalDurationUs) {
@@ -604,6 +608,11 @@ void VideoEncoder::LogPacketTimelineSummary(int64_t finalDurationUs) {
         "audioMaxEnd=%lld us maxPacketDelta=%lld us streams(v=%u a=%u) audioPastTarget=%u rawAudioMaxEnd=%lld us",
         finalDurationUs, maxVideoEndUs, minAudioEndUs, maxAudioEndUs, maxPacketDeltaUs, videoStreamCount,
         audioStreamCount, audioPastTargetCount, maxRawAudioEndUs);
+    if (videoStreamCount > 0) {
+        DLL_Log("[VideoEncoder] Video bitrate: %s encoder=%s rc=%s buffer=%s",
+                videoBitrate.Describe(finalDurationUs).c_str(), savedConfig.encoder.c_str(),
+                savedConfig.rateControl.c_str(), savedConfig.bufferSize.empty() ? "auto" : savedConfig.bufferSize.c_str());
+    }
     if (!savedConfig.useVFR && savedConfig.fps > 0 && videoStreamCount > 0) {
         const int64_t expectedPackets = av_rescale_rnd(finalDurationUs, savedConfig.fps, 1000000, AV_ROUND_NEAR_INF);
         const int64_t emittedPackets = static_cast<int64_t>(validatedVideoPackets);

@@ -181,6 +181,21 @@ copies of their exact pinned FFmpeg target files. Semantic assertions guard the
 invariants above and reject the former unsafe lookahead-margin, capability-
 bypass, blanket-picture-type, and flush-drain behavior.
 
+## Achieved bitrate and overshoot (2026-12-19)
+
+`[VideoEncoder] Video bitrate: achieved=.. target=..(+x%) max=.. peak1s=..(+y% of max)@Ns bytes=.. dur=.. encoder=.. rc=..
+buffer=..` at the end of every recording file (`mediaengine/mux/written_bitrate.h`) counts the video track alone; file
+properties add audio and container. Known reasons for a file above its VBR target, from code, not measured on hardware:
+
+- No `buffer_size`: FFmpeg sets the VBV to 2 x the target rate, so a clip may exceed it by up to 2 s of bits (about 10%
+  at 20 s, nothing over minutes).
+- AV1 show-existing with the game below the recording rate: `SubmittedRateCompensation` simulated over steady and
+  jittering cadences spends 0.96 to 1.05 of the target on average, but up to 1.28 in single seconds, and it scales the
+  maximum too. `[AV1 ShowExisting] summary` has the factors.
+- `max_bitrate=0` or empty sets no maximum, so NVENC keeps the preset's; it does not mean "same as bitrate".
+
+Open: a user reports 88-89 for 80 Mbps. Encoder, clip length, frame rates and the line above decide which one it is.
+
 ## Diagnostics and runtime validation
 
 Startup logs show the configured lookahead, split AQ state/strength, B-frame
