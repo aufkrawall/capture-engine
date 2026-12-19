@@ -1,5 +1,13 @@
 # llm-wiki Log
 
+### 2026-12-19 - 35 min WGC run on 0.1.7760: audio clean, one open question about the picture
+
+- Session `20261219_174638` (Fortnite): no lost packet in the game's track, also while loading at 85% CPU; `gapEvents=0`,
+  `bridged=0/0`; no start warnings. The recording start itself was only at 43% CPU, so the 98% case and the cover have not run.
+  Tracks within 0.45 ms at all sampled points; the program stream was renewed at 22:33 (30.14 -> 1.26 ms) without a cut.
+- Open: whether the second frame of a pair with one timestamp shows a new picture. Now measured and logged, see
+  `cfr-capture-sync.md`, "Source frames that repeat a timestamp". The expected R10 pool refusal is no longer a warning.
+
 ### 2026-12-19 - First VBR and drift run: both fine, but the game's track had holes
 
 - Session `20261219_073241` (0.1.7759, Fortnite twice, 15 and 17 min): bitrate +0.1% and +1.1% of the target with one-second

@@ -106,6 +106,7 @@ void WGCCapture::Impl::ResetStats() {
             sourceToCopyLatencyMaxUsValue_ = 0;
             deliveredRateWindow_.Reset();
             inputRateWindow_.Reset();
+            sameStampFrames_.Reset();
             lastCapturedQPC_ = 0;
             nextCaptureQPC_ = 0;
             ApplyProducerInterval();

@@ -58,6 +58,8 @@ class WGCCapture;
 
 #include "dxgi_dup_capture.h"
 
+#include "same_stamp_frames.h"
+
 #include "wgc_border_access.h"
 
 #include "captureengine/app/mediaengine_loader.h"
@@ -341,6 +343,8 @@ public:
     // rebuilds with the RGB reservoir for the rest of this capture.
     bool retainedSplitShareFailed_ = false;
     bool reportsGpuMemory_ = false;  // the recording capture (not the screenshot one)
+    // What the frames dropped for a repeated timestamp show; under frameProcessingMutex_ while frames arrive.
+    ce::wgc::SameStampFrames sameStampFrames_;
     std::atomic<uint32_t> retainedYuvConvertFailures_{0};
     int32_t poolWidth_ = 0;
     int32_t poolHeight_ = 0;
@@ -665,6 +669,8 @@ public:
         uint32_t sourceFrameSeq = 0;
     };
     SourceFramePreflight PreflightSourceFrame(int64_t rawSourceFrameQpc);
+    // Diagnostics of the recording capture; every source frame, before PreflightSourceFrame decides about it.
+    void ObserveSourceFrame(int64_t rawSourceFrameQpc, ID3D11Texture2D* texture);
 
     // Shared pool copy + delivery for an admitted source texture. The texture
     // only needs to stay valid for the duration of this call (the GPU copy is

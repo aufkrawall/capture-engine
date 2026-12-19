@@ -3,6 +3,24 @@
 Last cross-checked: 2026-12-18 (after a stall); 2026-10-28 (held D3D12 capture completion Signal reverted, the HotS stall was a USB mic; frame-ring hand-off before the detach retarget; `InjectFrameRingIngestCursor` ordering and fault resync; 2026-10-19: display-sample claim rule; post-FSR DLSS-G final-output source groups; source reads polled after AV1 show-existing repeats; inject frame zero by content target + inject encoder prewarm; pre-limiter inject frames carry their present release; final-output clock causality and the in-flight copy tail; 2026-10-17: AV1 show-existing repeats and the pacer; 2026-10-16: inject source-read marker placement and no GPU wait on a CPU-verified fence; 2026-10-15: inject source-read leases and restart after a drain timeout; earlier sections retain their dated evidence).
 Stale-risk: low
 
+## Source frames that repeat a timestamp (2026-12-19, open question, hardware run pending)
+
+- WGC hands out pairs of frames with one `SystemRelativeTime`. `PreflightSourceFrame` records the first and drops the second.
+  Session `20261219_174638` (Fortnite, 144 Hz, 34:41 min at 120 fps): 13,998 dropped of about 279,000. In normal play 2.4% of
+  the output was repeats, with 120-140 source frames a second. Whether the dropped ones would have filled some of these is
+  **unknown**: the timestamps do not say what a frame shows.
+- `captureengine/media/same_stamp_frames.h` (`SameStampFrames`) answers it. For one second out of eight it copies 16 rows of
+  every source frame to staging textures and compares pairs byte by byte, without waiting and without pipeline state. It
+  observes every frame of the recording capture before the preflight, for WGC and desktop duplication.
+- Log at capture stop: `[WGC] Frames with a repeated timestamp: dropped= compared= newPicture= samePicture= shownAgainNext=
+  holeBefore= holeAfter= allHoles=`.
+- **How to read it:** mostly `samePicture` means dropping is right, nothing to do. `newPicture` without `shownAgainNext` means
+  pictures are lost. Then the holes decide the fix: `holeAfter` high means the second picture belongs to the refresh after its
+  stamp, `holeBefore` high means the first belongs to the refresh before. Without holes next to the pairs the second picture
+  is only the newer one of a single refresh, and no free slot exists for it.
+- Comparing rows can miss a change between them, so `samePicture` is an upper bound for menus; a game in motion changes nearly
+  every row.
+
 ## After a stall: pictures for the slot, and no holes (2026-12-18, hardware run pending)
 
 - **One slot per pass.** `ResolveCfrSlotQpc` (`capture_policy/cfr_startup.h`) names the output slot a loop pass fills, for

@@ -103,6 +103,7 @@ CENGINE_ROLE_HOST_SOURCES = (
     "captureengine/media/process_loopback_worker_host.cpp",
     "captureengine/media/program_output.cpp",
     "captureengine/media/recording_recovery_role.cpp",
+    "captureengine/media/same_stamp_frames.cpp",
     "captureengine/media/screen_grab_privacy_runtime.cpp",
     "captureengine/media/screenshot.cpp",
     "captureengine/media/screenshot_encoding.cpp",

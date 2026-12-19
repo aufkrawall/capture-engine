@@ -520,6 +520,10 @@ void WGCCapture::Impl::StopCapture() {
             }
         }
         ReleaseGpuTimingResources();
+        if (const std::string sameStamp = sameStampFrames_.Describe(); !sameStamp.empty()) {
+            LogInfo("[WGC] Frames with a repeated timestamp: %s", sameStamp.c_str());
+        }
+        sameStampFrames_.Reset();
         SafeRelease(d3dContext_);
         if (usingDedicatedCaptureDevice_) {
             ReleaseDedicatedCaptureDevice();

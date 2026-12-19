@@ -149,28 +149,28 @@ bool WGCCapture::Impl::ProcessCapturedFrame(const winrt::Direct3D11CaptureFrame&
             }
         }
 
-        const SourceFramePreflight pre = PreflightSourceFrame(GetFrameSourceQpc(winrtFrame));
-        if (!pre.accepted) {
-            winrtFrame.Close();
-            return false;
-        }
-
-        bool success = false;
+        ID3D11Texture2D* texture = nullptr;
         auto surface = winrtFrame.Surface();
         IDirect3DDxgiInterfaceAccess* access = nullptr;
-
         if (SUCCEEDED(surface.as<IUnknown>()->QueryInterface(IID_IDirect3DDxgiInterfaceAccess, (void**)&access)) &&
             access) {
-            ID3D11Texture2D* texture = nullptr;
-            if (SUCCEEDED(access->GetInterface(__uuidof(ID3D11Texture2D), (void**)&texture)) && texture) {
-                D3D11_TEXTURE2D_DESC desc;
-                texture->GetDesc(&desc);
-                success = DeliverSourceTexture(texture, desc, pre, outputFrame);
-                texture->Release();
+            if (FAILED(access->GetInterface(__uuidof(ID3D11Texture2D), (void**)&texture))) {
+                texture = nullptr;
             }
             access->Release();
         }
 
+        const int64_t rawSourceFrameQpc = GetFrameSourceQpc(winrtFrame);
+        ObserveSourceFrame(rawSourceFrameQpc, texture);
+        const SourceFramePreflight pre = PreflightSourceFrame(rawSourceFrameQpc);
+        bool success = false;
+        if (pre.accepted && texture) {
+            D3D11_TEXTURE2D_DESC desc;
+            texture->GetDesc(&desc);
+            success = DeliverSourceTexture(texture, desc, pre, outputFrame);
+        }
+
+        SafeRelease(texture);
         winrtFrame.Close();
         return success;
 
@@ -216,6 +216,7 @@ void WGCCapture::Impl::OnDuplicationFrame(ID3D11Texture2D* texture,  const D3D11
             WGCCapturedFrame frame{};
             {
                 std::lock_guard<std::mutex> processLock(frameProcessingMutex_);
+                ObserveSourceFrame(rawSourceQpc, texture);
                 const SourceFramePreflight pre = PreflightSourceFrame(rawSourceQpc);
                 if (pre.accepted) {
                     processed = DeliverSourceTexture(texture, desc, pre, &frame) && frame.texture;
@@ -232,6 +233,7 @@ void WGCCapture::Impl::OnDuplicationFrame(ID3D11Texture2D* texture,  const D3D11
                 return;
             }
             std::lock_guard<std::mutex> processLock(frameProcessingMutex_);
+            ObserveSourceFrame(rawSourceQpc, texture);
             const SourceFramePreflight pre = PreflightSourceFrame(rawSourceQpc);
             if (pre.accepted) {
                 processed = DeliverSourceTexture(texture, desc, pre, nullptr);
@@ -366,6 +368,12 @@ void WGCCapture::Impl::OnFrameArrived(winrt::Direct3D11CaptureFramePool const& s
 #endif
 
 #if HAS_WGC
+
+void WGCCapture::Impl::ObserveSourceFrame(int64_t rawSourceFrameQpc, ID3D11Texture2D* texture) {
+        if (reportsGpuMemory_) {
+            sameStampFrames_.Observe(rawSourceFrameQpc, qpcFreq_, d3dDevice_, d3dContext_, texture);
+        }
+}
 
 WGCCapture::Impl::SourceFramePreflight WGCCapture::Impl::PreflightSourceFrame(int64_t rawSourceFrameQpc) {
 
