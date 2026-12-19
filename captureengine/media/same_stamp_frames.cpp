@@ -134,12 +134,12 @@ void SameStampFrames::ReadFinished(ID3D11DeviceContext* context) {
         D3D11_MAPPED_SUBRESOURCE a = {};
         D3D11_MAPPED_SUBRESOURCE b = {};
         // The second copy was submitted last: once it can be read, so can the first.
-        const HRESULT secondResult = context->Map(second, 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &b);
+        const HRESULT secondResult = context->Map(second, 0, D3D11_MAP_READ, mapFlags_, &b);
         if (secondResult == DXGI_ERROR_WAS_STILL_DRAWING) {
             break;
         }
         const HRESULT firstResult = SUCCEEDED(secondResult)
-                                        ? context->Map(first, 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &a)
+                                        ? context->Map(first, 0, D3D11_MAP_READ, mapFlags_, &a)
                                         : secondResult;
         if (firstResult == DXGI_ERROR_WAS_STILL_DRAWING) {
             context->Unmap(second, 0);
@@ -196,7 +196,7 @@ std::string SameStampFrames::Describe() const {
     }
     char text[320];
     std::snprintf(text, sizeof(text),
-                  "dropped=%" PRIu64 " of %" PRIu64 " compared=%" PRIu64 " newPicture=%" PRIu64
+                  "pairs=%" PRIu64 " of %" PRIu64 " compared=%" PRIu64 " newPicture=%" PRIu64
                   " samePicture=%" PRIu64 " shownAgainNext=%" PRIu64 " holeBefore=%" PRIu64 " holeAfter=%" PRIu64
                   " allHoles=%" PRIu64 " (%u rows compared, 1 s of every %lld s)",
                   stats_.pairs, stats_.pairs + stats_.frames, stats_.compared, stats_.newPicture,

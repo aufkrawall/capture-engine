@@ -1,10 +1,10 @@
 #pragma once
 
-// What is in the source frames that screen capture drops because they carry the timestamp of the frame before.
+// What is in the source frames that carry the timestamp of the frame before.
 //
-// Windows hands out such pairs several times a second while a game runs (14,000 in one recording of 35 minutes), and
-// only the first of a pair is recorded. Nothing in the timestamps says whether the second one shows a new picture, so
-// this looks: a few thin rows of each frame are copied to a readback buffer and the pair is compared byte by byte.
+// Windows hands out such pairs several times a second while a game runs (14,000 in one recording of 35 minutes). A CFR
+// recording keeps both, because the second one is a picture of its own (948 of 953 in the recording that settled it).
+// Nothing in the timestamps says whether that also holds for the next game or Windows version, so this looks: a few thin rows of each frame are copied to a readback buffer and the pair is compared byte by byte.
 // It also counts how often a pair sits next to a hole in the source, that is, whether the second picture belongs to
 // a refresh that has no frame of its own.
 //
@@ -38,7 +38,11 @@ public:
         uint64_t holes = 0;          // all holes: more than 1.5 of the usual time between two frames
     };
 
-    // Every source frame in the order it arrived, dropped or not. The texture only has to stay valid for the call;
+    // Capture must never wait for the GPU. Tests do, so that their counts do not depend on how fast it is.
+    explicit SameStampFrames(bool waitForReads = false)
+        : mapFlags_(waitForReads ? 0u : static_cast<UINT>(D3D11_MAP_FLAG_DO_NOT_WAIT)) {}
+
+    // Every source frame in the order it arrived, recorded or not. The texture only has to stay valid for the call;
     // without one the frame is counted but not compared. Calls must not overlap.
     void Observe(int64_t stampQpc, int64_t qpcFrequency, ID3D11Device* device, ID3D11DeviceContext* context,
                  ID3D11Texture2D* texture);
@@ -71,6 +75,7 @@ private:
     void ReadFinished(ID3D11DeviceContext* context);
     void DropReadback();
 
+    UINT mapFlags_;
     Stats stats_;
     int64_t firstStamp_ = 0;
     int64_t lastStamp_ = 0;

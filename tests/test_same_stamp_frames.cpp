@@ -49,31 +49,11 @@ protected:
 
     void Show(int64_t stamp, const ComPtr<ID3D11Texture2D>& picture) {
         frames.Observe(stamp, kQpcFrequency, device.Get(), context.Get(), picture.Get());
-        Drain();
-    }
-
-    // Blocks until the GPU has executed everything queued so far, so the next frame finds the copies readable.
-    void Drain() {
-        if (!staging) {
-            D3D11_TEXTURE2D_DESC desc = {};
-            desc.Width = desc.Height = desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
-            desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-            ASSERT_TRUE(SUCCEEDED(device->CreateTexture2D(&desc, nullptr, &target)));
-            desc.Usage = D3D11_USAGE_STAGING;
-            desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-            ASSERT_TRUE(SUCCEEDED(device->CreateTexture2D(&desc, nullptr, &staging)));
-        }
-        context->CopyResource(staging.Get(), target.Get());
-        D3D11_MAPPED_SUBRESOURCE mapped = {};
-        ASSERT_EQ(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped), S_OK);
-        context->Unmap(staging.Get(), 0);
     }
 
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> context;
-    ComPtr<ID3D11Texture2D> target;
-    ComPtr<ID3D11Texture2D> staging;
-    SameStampFrames frames;
+    SameStampFrames frames{/*waitForReads=*/true};
 };
 
 TEST_F(SameStampFramesTest, TellsANewPictureFromARepeatedOne) {
