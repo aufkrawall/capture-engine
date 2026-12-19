@@ -262,7 +262,7 @@ TESTS_ONLY_MEDIA_ROLE_SOURCES = (
     "media_main_start_shutdown.cpp", "media_main_start_targets.cpp", "media_main_start_targets_config.cpp",
     "media_main_threads_inject.cpp",
     "media_main_threads_wgc.cpp", "media_main_wgc.cpp", "media_main_window.cpp", "media_role_entry.cpp",
-    "program_output.cpp",
+    "program_output.cpp", "recording_progress_watch.cpp",
     "same_stamp_frames.cpp", "screen_grab_privacy_runtime.cpp", "screenshot.cpp", "wgc_border_access.cpp",
     "wgc_capture.cpp",
     "wgc_capture_duplication.cpp",

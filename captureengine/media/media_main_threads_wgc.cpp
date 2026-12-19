@@ -1,4 +1,5 @@
 #include "media_main_internal.h"
+#include "recording_progress_watch.h"
 
 void WgcCaptureThreadFunc(const AppConfig& config) {
     LogInfo("[WGC CaptureThread] Started (diagnostics logger)");
@@ -44,9 +45,11 @@ void WgcCaptureThreadFunc(const AppConfig& config) {
     uint32_t lastDuplicateCount = 0;
     uint32_t lastLateCount = 0;
     bool sessionPrimed = false;
+    RecordingProgressWatch progressWatch;
 
     while (!MediaState().wgcCaptureShutdown) {
         Sleep(1000);
+        WatchRecordingProgress(progressWatch);
 
         if (!MediaState().recording || !MediaState().wgcCap) {
             sessionPrimed = false;
