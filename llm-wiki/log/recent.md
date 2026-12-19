@@ -1,5 +1,15 @@
 # llm-wiki Log
 
+### 2026-12-19 - Stopping a WGC recording no longer waits for Windows to close the capture
+
+- User report on 0.1.7168, Windows 10: recording unfinished after stop, yellow border stays, CE cannot be closed. Most likely
+  `GraphicsCaptureSession.Close()` never returned; the supplied session was the wrong one, so this is inferred. Design, log
+  lines to look for and what is unproven: `wgc-capture.md`, "Nothing waits for Windows to close a capture".
+- MP4 is not the cause by itself: the WGC stop waits for nothing a stalled writer holds. The repaired file says
+  `fragmented_mp4=true` or a file that was already complete, because a plain MP4 without its index cannot be repaired.
+- Asking for logs: name the folder from before the restart, with a `media_*.log` inside. The newest one is always the wrong one
+  after a hang.
+
 ### 2026-12-19 - A game's track starts in place, and a driver stall is no overload
 
 - Both follow from `20261219_192207` and are fixed, hardware run pending. `multi-audio-capture.md`, "The first recorded packet":
