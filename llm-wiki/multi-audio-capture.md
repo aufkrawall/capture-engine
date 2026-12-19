@@ -65,6 +65,9 @@ rebase and the `[AppLatency]`/`[AppDrain]` logs; a remaining mention in an evide
   `Continuity summary for PID` at the end, `bridged=holes/samples` in `[STOP AUDIO PLACEMENT]`, `[AudioLoop] Audio thread runs
   at real-time`. `gapEvents` still counts every hole.
 - **Rejected:** filling a hole from the output's track. It can contain other programs, at another level.
+- First cover on hardware (`20261219_192207`, desktop duplication run): one hole of 281 samples (5.9 ms) as the user left the game
+  with alt-tab, `bridged=1/281`. The reader reported `losses=0`, so it was a step in the time stamps, not a late reader. Not
+  listened to.
 - **Next:** if the log says Windows did not deliver it, priority does not help and only the cover remains.
 
 ## Outputs that change during a recording (2026-12-18, hardware run pending)

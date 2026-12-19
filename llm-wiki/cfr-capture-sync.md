@@ -3,7 +3,7 @@
 Last cross-checked: 2026-12-18 (after a stall); 2026-10-28 (held D3D12 capture completion Signal reverted, the HotS stall was a USB mic; frame-ring hand-off before the detach retarget; `InjectFrameRingIngestCursor` ordering and fault resync; 2026-10-19: display-sample claim rule; post-FSR DLSS-G final-output source groups; source reads polled after AV1 show-existing repeats; inject frame zero by content target + inject encoder prewarm; pre-limiter inject frames carry their present release; final-output clock causality and the in-flight copy tail; 2026-10-17: AV1 show-existing repeats and the pacer; 2026-10-16: inject source-read marker placement and no GPU wait on a CPU-verified fence; 2026-10-15: inject source-read leases and restart after a drain timeout; earlier sections retain their dated evidence).
 Stale-risk: low
 
-## Source frames that repeat a timestamp (2026-12-19, fixed, hardware run pending)
+## Source frames that repeat a timestamp (2026-12-19, fixed, validated on hardware)
 
 - WGC hands out pairs of frames with one `SystemRelativeTime`, about 8 a second in Fortnite at 140 fps on 144 Hz. Desktop
   duplication never does (0 in 18 logged recordings). Until 0.1.7761 `PreflightSourceFrame` dropped the second of each pair.
@@ -20,7 +20,11 @@ Stale-risk: low
   passed on as `sourceFrameSpan`, so only the picture itself was missing.
 - Test: `tests/test_frame_timestamp_smoothing.cpp` replays the recorded pattern through smoother and playout: 2.8 repeats a second
   when dropping, 0.25 when keeping; never worse at 120-240 Hz, 50-100% of the refresh rate and 1-20 pairs a second.
-- **Check on hardware:** `[WGC CFR] Pictures with a repeated timestamp: seen= skipped=0 shown=` and `Dup` in `[WGC Perf]` (expected
+- **Hardware run** `20261219_192207` (0.1.7762, Fortnite, 140 fps on 144 Hz): all 9,371 pairs kept (`skipped=0`, 1,135 of 1,144
+  compared were new pictures). Repeats a second with at least 120 source frames: WGC 0.38, down from 3.46 the run before;
+  desktop duplication right after it 0.49. WGC stamps stay less regular (`JitAvg` about 2 ms against 0.8 ms); the distance of the
+  chosen picture from its slot is about the same (median 1.9 against 1.8 ms).
+- **To check a later run:** `[WGC CFR] Pictures with a repeated timestamp: seen= skipped=0 shown=` and `Dup` in `[WGC Perf]` (expected
   well below 1 a second in normal play). `[WGC] Frames with a repeated timestamp: pairs= compared= newPicture= ...`
   (`same_stamp_frames.h`, 16 rows, one second in eight) keeps watching whether the pictures are new in other games too. Many
   `samePicture` there would mean hidden repeats that the repeat counters cannot see.

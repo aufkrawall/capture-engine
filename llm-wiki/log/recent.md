@@ -1,5 +1,14 @@
 # llm-wiki Log
 
+### 2026-12-19 - WGC against desktop duplication on 0.1.7762: equally smooth
+
+- Session `20261219_192207` (Fortnite, 19:37 min WGC, then 23:08 min desktop duplication): keeping both pictures of a pair works,
+  0.38 repeats a second (3.46 before) against 0.49. Numbers: `cfr-capture-sync.md`, "Source frames that repeat a timestamp".
+- Tracks exactly as long as the video, bitrate +0.1%. The game's track was covered once for 5.9 ms at an alt-tab
+  (`multi-audio-capture.md`, "Lost packets"). Other repeats are alt-tabs, loading and the game's own 30 and 60 fps screens.
+- Open, rare: the encoder thread was held for 40-75 ms without using CPU, once in play (20:14:31, 2 repeats) and at loading.
+  That single hitch also raised the overload pacer warning although the encoder had time to spare.
+
 ### 2026-12-19 - Frames with a repeated timestamp are pictures of their own
 
 - Session `20261219_184509` (0.1.7761, Fortnite, WGC, 15:25 min): 948 of 953 compared second frames showed a new picture and
