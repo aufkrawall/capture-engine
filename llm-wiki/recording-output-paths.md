@@ -1,6 +1,6 @@
 # Recording Output Paths
 
-Last cross-checked: 2026-12-19 (MP4/MOV file types; before: 2026-12-13, staging reservation deferred to `OpenOutputAndWriteHeader()`, explicit inject fast-fail `NoInjectTarget`; unit tests run)
+Last cross-checked: 2026-12-19 (MP4/MOV file types and the recovery of a torn fragment; before: 2026-12-13, staging reservation deferred to `OpenOutputAndWriteHeader()`, explicit inject fast-fail `NoInjectTarget`; unit tests run)
 
 ## Summary
 
@@ -85,9 +85,11 @@ All capture outputs use `ce::capture_output::ReservedCaptureOutput`:
   10 s means a track has no packets.
 - Replay clips: hybrid means regular there. A clip is written in one go and no recovery looks for a partial one.
 - `fragmented_mp4` is read and ignored. Every config.ini was created with `false`, so it is no choice of regular files.
+- **FFmpeg refuses a whole file that ends inside a `moof`**, with every complete fragment in it. The recovery cuts that
+  rest off first (`DropUnfinishedFragmentIndex`). A torn `mdat`, a torn final `moov` and a second `moov` read fine.
 - The media engine's config comparison is `VideoConfig::operator==` (defaulted). The hand-kept list it replaced had missed
   the MP4 switch, so a changed value did not reach a warm engine.
-- Tests: `Mp4ModeTest` (hybrid = regular, cut at every fragment, stop interrupted between any two writes, lost destination byte
+- Tests: `Mp4ModeTest` (hybrid = regular, cut at every box, stop interrupted between any two writes, lost destination byte
   for byte, > 4 GiB), `VideoEncoderMp4ModeTest` (through the real writer), `AudioMuxIntegrationTest` (exact ends, both
   modes), `FirstFragmentWatchTest`.
 - Not verified yet: a recording with the real encoders, a network drive, and editors (Premiere, Resolve, Vegas).

@@ -4,6 +4,8 @@
 
 - `[Output] mp4_mode=hybrid|regular|fragmented` replaces `fragmented_mp4` (read, ignored). Facts, proof and log lines:
   `recording-output-paths.md`, "MP4/MOV file types". User test pending: network drive, long WGC recording, forced end.
+- Found on the way: FFmpeg refuses a file that ends inside a `moof`, so some interrupted fragmented recordings were kept as
+  `capture_incomplete_*` although all earlier fragments were intact.
 - `VideoConfig` is compared as a whole now; the hand-kept field list had missed the MP4 switch.
 
 ### 2026-12-19 - Stopping a WGC recording no longer waits for Windows to close the capture

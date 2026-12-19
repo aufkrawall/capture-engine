@@ -418,8 +418,9 @@ TEST_F(Mp4ModeTest, AFinishedHybridFileReadsExactlyLikeARegularOne) {
     }
 }
 
-// A crash keeps everything up to the last finished fragment.
-TEST_F(Mp4ModeTest, AnInterruptedFileIsRepairedUpToItsLastFragment) {
+// A crash keeps everything up to the last finished fragment, wherever in the file it hits - also inside a fragment's
+// index, where FFmpeg refuses the whole file until the recovery has cut that rest off.
+TEST_F(Mp4ModeTest, AnInterruptedFileIsRepairedWhereverItWasCutOff) {
     const struct {
         const char* muxer;
         Mp4Mode mode;
@@ -445,9 +446,8 @@ TEST_F(Mp4ModeTest, AnInterruptedFileIsRepairedUpToItsLastFragment) {
         for (const Box& box : TopLevelBoxes(running)) {
             if (box.type == "mdat" && firstFragmentEnd == 0)
                 firstFragmentEnd = box.offset + box.size;
-            if (box.type != "mdat")
-                continue;
-            for (const uint64_t cut : {box.offset + 4, box.offset + box.size / 2, box.offset + box.size})
+            for (const uint64_t cut : {box.offset + 4, box.offset + 12, box.offset + box.size / 2,
+                                       box.offset + box.size - 1, box.offset + box.size})
                 cuts.push_back(static_cast<size_t>(std::min<uint64_t>(cut, running.size())));
         }
         ASSERT_GT(firstFragmentEnd, 0u);
@@ -494,6 +494,12 @@ TEST_F(Mp4ModeTest, AStopInterruptedBetweenAnyTwoWritesLosesNothing) {
     const std::vector<Box> finishedBoxes = TopLevelBoxes(finishedFile);
     ASSERT_EQ(finishedBoxes.back().type, "moov");
     const uint64_t mediaEnd = finishedBoxes.back().offset;
+    const auto expectEverything = [&](const Bytes& partial) {
+        const RecoveryReport report = ce::media::RecoverInterruptedRecording(Save(partial, L"partial.mp4"));
+        ASSERT_EQ(report.outcome, RecoveryOutcome::kRecovered) << report.detail;
+        EXPECT_EQ(report.endUs, whole.endUs);
+        EXPECT_EQ(report.streams, expected.tracks.size());
+    };
     int checked = 0;
     for (size_t count = output.writesBeforeTrailer; count < output.writes.size(); ++count) {
         const Bytes partial = output.FileAfter(count);
@@ -501,12 +507,16 @@ TEST_F(Mp4ModeTest, AStopInterruptedBetweenAnyTwoWritesLosesNothing) {
             continue;
         SCOPED_TRACE("after write " + std::to_string(count) + " of " + std::to_string(output.writes.size()));
         ++checked;
-        const RecoveryReport report = ce::media::RecoverInterruptedRecording(Save(partial, L"partial.mp4"));
-        ASSERT_EQ(report.outcome, RecoveryOutcome::kRecovered) << report.detail;
-        EXPECT_EQ(report.endUs, whole.endUs);
-        EXPECT_EQ(report.streams, expected.tracks.size());
+        expectEverything(partial);
     }
     EXPECT_GT(checked, 0) << "the index and the patch are separate writes";
+    // A long recording's index is many writes, so it can also end in the middle.
+    const Bytes unpatched = output.FileAfter(output.writes.size() - 1);
+    const uint64_t indexBytes = unpatched.size() - mediaEnd;
+    for (const uint64_t written : {uint64_t{4}, uint64_t{12}, indexBytes / 2, indexBytes - 1}) {
+        SCOPED_TRACE(std::to_string(written) + " bytes of the index");
+        expectEverything(Bytes(unpatched.begin(), unpatched.begin() + static_cast<ptrdiff_t>(mediaEnd + written)));
+    }
 }
 
 // A destination that stops answering in the middle of the recording: the rest, the index and the patch at the front go

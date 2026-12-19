@@ -16,6 +16,7 @@ extern "C" {
 }
 
 #include <algorithm>
+#include <cstring>
 #include <cwctype>
 #include <limits>
 #include <memory>
@@ -75,6 +76,49 @@ bool Canceled(const volatile long* cancel) {
 // FFmpeg polls this during blocking reads and writes.
 int InterruptRequested(void* opaque) {
     return Canceled(static_cast<const volatile long*>(opaque)) ? 1 : 0;
+}
+
+// A fragment is written as its index box (moof), then its media. FFmpeg refuses a file that ends inside such an index
+// box, with every complete fragment in front of it, and nothing can be read from the rest: its media was never written.
+// So the rest is cut off. Any other unfinished box at the end (media, the index a stop writes last) reads fine.
+void DropUnfinishedFragmentIndex(const std::filesystem::path& staging, const volatile long* cancel) {
+    const std::string muxer = MuxerFor(staging);
+    if (muxer != "mp4" && muxer != "mov")
+        return;
+    HANDLE file = CreateFileW(staging.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                              FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE)
+        return;  // the open that follows reports what is wrong with it
+    constexpr int64_t kBoxHeader = 8;
+    constexpr int64_t kLongBoxHeader = 16;
+    LARGE_INTEGER size{};
+    GetFileSizeEx(file, &size);
+    for (int64_t offset = 0; size.QuadPart - offset >= kBoxHeader && !Canceled(cancel);) {
+        uint8_t header[kLongBoxHeader] = {};
+        LARGE_INTEGER position{};
+        position.QuadPart = offset;
+        DWORD read = 0;
+        if (!SetFilePointerEx(file, position, nullptr, FILE_BEGIN) ||
+            !ReadFile(file, header, sizeof(header), &read, nullptr) || read < kBoxHeader)
+            break;
+        int64_t boxSize = AV_RB32(header);
+        if (boxSize == 1 && read == sizeof(header))
+            boxSize = static_cast<int64_t>(AV_RB64(header + kBoxHeader));
+        if (boxSize < kBoxHeader)
+            break;  // runs to the end of the file, or no box at all
+        if (boxSize <= size.QuadPart - offset) {
+            offset += boxSize;
+            continue;
+        }
+        if (std::memcmp(header + 4, "moof", 4) == 0) {
+            const bool cut = SetFilePointerEx(file, position, nullptr, FILE_BEGIN) && SetEndOfFile(file);
+            DLL_Log("[RecordingRecovery] staging=%s ends inside a fragment's index at %lld of %lld bytes; %s",
+                    Leaf(staging).c_str(), static_cast<long long>(offset), static_cast<long long>(size.QuadPart),
+                    cut ? "cut off" : "ERROR: it could not be cut off");
+        }
+        break;
+    }
+    CloseHandle(file);
 }
 
 InputContext OpenInput(const std::string& path, const volatile long* cancel) {
@@ -425,6 +469,7 @@ RecoveryReport RecoverInterruptedRecording(const std::filesystem::path& staging,
         report.detail = "canceled";
         return report;
     }
+    DropUnfinishedFragmentIndex(staging, cancel);
     InputContext input = OpenInput(Utf8(staging), cancel);
     if (!input) {
         if (Canceled(cancel)) {

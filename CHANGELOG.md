@@ -23,6 +23,7 @@ Changes since [v0.1.7168](https://github.com/aufkrawall/capture-engine/releases/
 
 ### Fixed
 
+- **An interrupted MP4 or MOV recording was sometimes not repaired:** if the file happened to end inside the short index of its last piece, Capture Engine kept it as `capture_incomplete` although everything before was intact. Quiet, low-bitrate recordings were the most likely to be hit. Only the unfinished piece is dropped now.
 - **Changing the fragmented MP4 setting had no effect at first:** Capture Engine did not notice the change while it was ready to record, so new recordings kept the old file type until another video setting was changed or it was restarted.
 - **Stopping a Windows Graphics Capture recording could hang on Windows 10:** the file was left unfinished, the yellow border stayed on the screen, and Capture Engine could only be closed with the Task Manager. Windows 10 sometimes never answers when a program ends a capture, and Capture Engine waited for that answer before it finished the file. The recording is now finished without waiting for Windows, and Capture Engine can always be closed, which also ends the capture. The log says how long Windows took, and a dump is written when it does not answer. Screenshots of the desktop no longer wait for it either.
 - **Web UI offered scaling settings that did nothing:** "Scaling quality" and "Sharpness" were shown although "Record at" was the native size, and all three although "Scale recordings" was off. They now appear only when a recording is really scaled.
