@@ -3,28 +3,27 @@
 Last cross-checked: 2026-12-18 (after a stall); 2026-10-28 (held D3D12 capture completion Signal reverted, the HotS stall was a USB mic; frame-ring hand-off before the detach retarget; `InjectFrameRingIngestCursor` ordering and fault resync; 2026-10-19: display-sample claim rule; post-FSR DLSS-G final-output source groups; source reads polled after AV1 show-existing repeats; inject frame zero by content target + inject encoder prewarm; pre-limiter inject frames carry their present release; final-output clock causality and the in-flight copy tail; 2026-10-17: AV1 show-existing repeats and the pacer; 2026-10-16: inject source-read marker placement and no GPU wait on a CPU-verified fence; 2026-10-15: inject source-read leases and restart after a drain timeout; earlier sections retain their dated evidence).
 Stale-risk: low
 
-## Source frames that repeat a timestamp (2026-12-19, measured: pictures are lost, not fixed yet)
+## Source frames that repeat a timestamp (2026-12-19, fixed, hardware run pending)
 
-- WGC hands out pairs of frames with one `SystemRelativeTime`. `PreflightSourceFrame` records the first and drops the second.
-  Session `20261219_174638` (Fortnite, 144 Hz, 34:41 min at 120 fps): 13,998 dropped of about 279,000. In normal play 2.4% of
-  the output was repeats, with 120-140 source frames a second.
-- **Measured** in `20261219_184509` (0.1.7761, same game, 15:25 min): 7,299 dropped of 127,694, 953 compared, **948 new
-  pictures, 5 the same, 0 shown again by the next frame**. So the second frame is a picture of its own and is lost. Pairs
-  sat next to a hole 3,859 times before and 4,312 times after, out of 17,222 holes (a pair can have both). Normal play had
-  about 3.5 repeats a second (2.9%) with enough source frames, so the upper bound for a fix is about half of them.
-- Consequence for a fix: holes are on both sides about equally often, so the side has to be chosen per pair, from the stamps
-  of its neighbours. The frame after the pair is needed for that, which the playout delay (about 330 ms) leaves time for.
-- `captureengine/media/same_stamp_frames.h` (`SameStampFrames`) measures it. For one second out of eight it copies 16 rows of
-  every source frame to staging textures and compares pairs byte by byte, without waiting and without pipeline state. It
-  observes every frame of the recording capture before the preflight, for WGC and desktop duplication.
-- Log at capture stop: `[WGC] Frames with a repeated timestamp: dropped= compared= newPicture= samePicture= shownAgainNext=
-  holeBefore= holeAfter= allHoles=`.
-- **How to read it:** mostly `samePicture` means dropping is right, nothing to do. `newPicture` without `shownAgainNext` means
-  pictures are lost. Then the holes decide the fix: `holeAfter` high means the second picture belongs to the refresh after its
-  stamp, `holeBefore` high means the first belongs to the refresh before. Without holes next to the pairs the second picture
-  is only the newer one of a single refresh, and no free slot exists for it.
-- Comparing rows can miss a change between them, so `samePicture` is an upper bound for menus; a game in motion changes nearly
-  every row.
+- WGC hands out pairs of frames with one `SystemRelativeTime`, about 8 a second in Fortnite at 140 fps on 144 Hz. Desktop
+  duplication never does (0 in 18 logged recordings). Until 0.1.7761 `PreflightSourceFrame` dropped the second of each pair.
+- **The second one is a picture of its own.** Measured in `20261219_184509` (0.1.7761, 15:25 min): 953 pairs compared, 948 new
+  pictures, 0 shown again by the next frame. Pairs sat next to a hole about equally often before (3,859) and after (4,312).
+- Cost: with at least 120 source frames a second for a 120 fps output, WGC recordings repeated 2.5-3.5 pictures a second, desktop
+  duplication 0.0-1.4. The user also saw WGC as less smooth.
+- **Fix:** a CFR recording keeps both (`SetKeepSameTimestampFrames`; VFR uses the stamps as PTS and still drops). The second
+  frame's `timestamp` is one tick on, so every strict source-order check holds; `rawTimestamp` stays what Windows said.
+  `InputFrameRatePredictor::SmoothSameTimestampPicture` counts the pair as two source frames, so the phase fit places both: with
+  a hole before, the first moves back into it; with a hole after, the second moves forward. No frame has to wait for a later one,
+  and the limit of 3/4 interval from the raw stamp stays.
+- Rejected: holding each frame until the next stamp is known. The fit already had the right frame numbers, because the drop was
+  passed on as `sourceFrameSpan`, so only the picture itself was missing.
+- Test: `tests/test_frame_timestamp_smoothing.cpp` replays the recorded pattern through smoother and playout: 2.8 repeats a second
+  when dropping, 0.25 when keeping; never worse at 120-240 Hz, 50-100% of the refresh rate and 1-20 pairs a second.
+- **Check on hardware:** `[WGC CFR] Pictures with a repeated timestamp: seen= skipped=0 shown=` and `Dup` in `[WGC Perf]` (expected
+  well below 1 a second in normal play). `[WGC] Frames with a repeated timestamp: pairs= compared= newPicture= ...`
+  (`same_stamp_frames.h`, 16 rows, one second in eight) keeps watching whether the pictures are new in other games too. Many
+  `samePicture` there would mean hidden repeats that the repeat counters cannot see.
 
 ## After a stall: pictures for the slot, and no holes (2026-12-18, hardware run pending)
 

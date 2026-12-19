@@ -468,6 +468,7 @@ private:
     uint64_t wgcFreshCatchupTotal;
     uint32_t wgcSelectFreshCount;
     uint32_t wgcSelectDuplicateSourceCount;
+    uint64_t wgcSameTimestampFramesShown = 0;  // second pictures of a pair with one timestamp that reached the video
     uint32_t wgcDropObsoleteCount;
     uint32_t wgcDropStaleDebtCount;
     uint64_t wgcDropStaleDebtTotal;

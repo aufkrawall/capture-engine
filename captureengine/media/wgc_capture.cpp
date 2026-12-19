@@ -535,6 +535,7 @@ void WGCCapture::ForceReset() {
         const bool retainedPackedP010Enabled = impl_->retainedPackedP010Enabled_;
         const auto videoMemoryReservationMode = impl_->videoMemoryReservationMode_;
         const bool reportsGpuMemory = impl_->reportsGpuMemory_;
+        const bool keepSameTimestampFrames = impl_->keepSameTimestampFrames_;
         const uint32_t targetFps = impl_->targetFps_;
         const uint32_t producerTargetFps = impl_->producerTargetFps_;
         const auto* throttleFlag = impl_->throttleFlag_;
@@ -567,6 +568,7 @@ void WGCCapture::ForceReset() {
         impl_->retainedPackedP010Enabled_ = retainedPackedP010Enabled;
         impl_->videoMemoryReservationMode_ = videoMemoryReservationMode;
         impl_->reportsGpuMemory_ = reportsGpuMemory;
+        impl_->keepSameTimestampFrames_ = keepSameTimestampFrames;
         impl_->targetFps_ = targetFps;
         impl_->producerTargetFps_ = producerTargetFps;
         impl_->throttleFlag_ = throttleFlag;
@@ -703,6 +705,16 @@ void WGCCapture::SetSmoothnessBufferBudget(bool enabled, uint32_t outputFps, uin
     (void)maxMs;
     (void)vramBudgetMb;
     (void)syncDelayFrames;
+#endif
+}
+
+void WGCCapture::SetKeepSameTimestampFrames(bool enabled) {
+#if HAS_WGC
+    if (impl_) {
+        impl_->keepSameTimestampFrames_ = enabled;
+    }
+#else
+    (void)enabled;
 #endif
 }
 

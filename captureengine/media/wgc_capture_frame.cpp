@@ -393,7 +393,10 @@ WGCCapture::Impl::SourceFramePreflight WGCCapture::Impl::PreflightSourceFrame(in
 
         pre.sourceFrameQpc = NormalizeSourceFrameQpc(rawSourceFrameQpc, &pre.duplicateSourceTimestamp);
         const int64_t lastDeliveredRawSourceQpc = lastDeliveredRawSourceQpc_.load(std::memory_order_relaxed);
-        if (pre.duplicateSourceTimestamp ||
+        if (pre.duplicateSourceTimestamp && keepSameTimestampFrames_) {
+            // The consumer finds its place by the raw stamp. This one only has to stay in order, one tick on.
+            pre.sourceFrameQpc = lastAssignedSourceQpc_.fetch_add(1, std::memory_order_relaxed) + 1;
+        } else if (pre.duplicateSourceTimestamp ||
             ce::capture_policy::ShouldSkipDeliveredDuplicateWgcSourceTimestamp(
                 pre.duplicateSourceTimestamp, rawSourceFrameQpc, lastDeliveredRawSourceQpc, targetIntervalQPC_ > 0)) {
             skippedFrameCount_.fetch_add(1, std::memory_order_relaxed);

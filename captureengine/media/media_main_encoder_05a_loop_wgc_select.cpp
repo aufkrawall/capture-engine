@@ -140,7 +140,14 @@ if (!drainedScreenGrabFrames.empty()) {
                 LogInfo("[WGC CFR] Selection timestamp smoother: model=source_phase_fit sourceSpans=1 rawUnchanged=1");
                 wgcTsSmoothModelLogged = true;
             }
-            wgcInputPredictor.Update(drainedFrame.timestamp, qpcFreq.QuadPart, drainedFrame.sourceFrameSpan);
+            // The second picture of a pair with one timestamp. If the first was lost on the way, it is an ordinary frame.
+            const bool sharesTimestamp = drainedFrame.duplicateSourceTimestamp &&
+                                         wgcInputPredictor.IsLastRawTimestamp(drainedFrame.rawTimestamp);
+            const int64_t sourceStampQpc =
+                drainedFrame.duplicateSourceTimestamp ? drainedFrame.rawTimestamp : drainedFrame.timestamp;
+            if (!sharesTimestamp) {
+                wgcInputPredictor.Update(sourceStampQpc, qpcFreq.QuadPart, drainedFrame.sourceFrameSpan);
+            }
             // Monotonic bounded-deviation smoothing of the raw compositor timestamp.
             // WGC/DXGI timestamps are DWM composition times and arrive quantized
             // under VRR/composed presentation even when the game presents perfectly
@@ -148,8 +155,10 @@ if (!drainedScreenGrabFrames.empty()) {
             // source into constant single-tick repeats (fortistutter root cause).
             // The raw timestamp stays untouched for sync validation/diagnostics.
             drainedFrame.selectionTimestamp =
-                wgcInputPredictor.SmoothMonotonicTimestamp(drainedFrame.timestamp, targetIntervalTicks,
-                                                           drainedFrame.sourceFrameSpan);
+                sharesTimestamp
+                    ? wgcInputPredictor.SmoothSameTimestampPicture(targetIntervalTicks, drainedFrame.sourceFrameSpan)
+                    : wgcInputPredictor.SmoothMonotonicTimestamp(sourceStampQpc, targetIntervalTicks,
+                                                                 drainedFrame.sourceFrameSpan);
             observeCaptureSyncPhaseSource(
                 "screen_grab", wgcCfrPhaseLock, GetFrameSelectionTimestamp(drainedFrame));
             if (drainedFrame.selectionTimestamp > 0 && qpcFreq.QuadPart > 0) {
@@ -168,10 +177,9 @@ if (!drainedScreenGrabFrames.empty()) {
                     wgcTsSmoothSnapCountTotal = snapTotal;
                 }
             }
-            if (drainedFrame.timestamp == MediaState().lastWgcSrcQpc) {
+            if (drainedFrame.duplicateSourceTimestamp) {
                 ++dupTimestampCount;
             }
-            MediaState().lastWgcSrcQpc = drainedFrame.timestamp;
         }
         keptFrames.push_back(std::move(drainedFrame));
     }
@@ -180,7 +188,8 @@ if (!drainedScreenGrabFrames.empty()) {
         static uint64_t s_lastPostStopWgcDropLogTick = 0;
         const uint64_t nowTick = GetTickCount64();
         if (nowTick - s_lastPostStopWgcDropLogTick >= 1000 || postStopDropped >= 4) {
-            LogWarn(
+            // Not a loss: these frames are newer than the moment the recording was stopped.
+            LogInfo(
                 "[EncoderThread] WGC CFR post-stop frame drop: dropped=%zu stopQpc=%lld maxLead=%uus "
                 "total=%llu",
                 postStopDropped, static_cast<long long>(stopBoundaryQpc), postStopMaxLeadUs,

@@ -304,6 +304,9 @@ public:
     void SetRetainedPackedP010Enabled(bool enabled);
     // The recording's capture reports its pool to the encoder's [GpuMemory] line.
     void SetReportsGpuMemory(bool enabled);
+    // Deliver a frame that carries the timestamp of the one before instead of dropping it: it is a picture of its own.
+    // For a consumer that gives each frame its own time (CFR); one that uses the timestamps as they are cannot take it.
+    void SetKeepSameTimestampFrames(bool enabled);
     void SetRetainedFramePressure(uint32_t retainedFrames, uint32_t retainedFrameCap, uint32_t lowWaterFrames,
                                   bool recovering, bool uniformPlayoutOwnsSurplus);
 

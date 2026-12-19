@@ -298,6 +298,7 @@ public:
         lastSmoothedQpc_ = 0;
         lastSmoothedRawQpc_ = 0;
         smoothingSnapCount_ = 0;
+        sameStampSpanForInterval_ = 0;
         ResetSmoothingPhase();
     }
 
@@ -328,10 +329,13 @@ public:
             lastInputQpc_ = frameQpc;
             gridOriginQpc_ = frameQpc;
             frameCount_ = 0;
+            sameStampSpanForInterval_ = 0;
             return 0;
         }
 
-        const int64_t sourceSpan = static_cast<int64_t>(std::max<uint32_t>(1u, sourceFramesSincePrevious));
+        const int64_t sourceSpan =
+            static_cast<int64_t>(std::max<uint32_t>(1u, sourceFramesSincePrevious)) + sameStampSpanForInterval_;
+        sameStampSpanForInterval_ = 0;
         const int64_t rawInterval = (frameQpc - lastInputQpc_ + sourceSpan / 2) / sourceSpan;
         lastInputQpc_ = frameQpc;
         ++frameCount_;
@@ -437,10 +441,12 @@ public:
             lastSmoothedRawQpc_ <= 0 || rawQpc < lastSmoothedRawQpc_) {
             lastSmoothedQpc_ = std::max(rawQpc, lastSmoothedQpc_ + 1);
             lastSmoothedRawQpc_ = rawQpc;
+            sameStampSpanForGap_ = 0;
             return lastSmoothedQpc_;
         }
 
-        const int64_t sourceSpan = static_cast<int64_t>(std::max<uint32_t>(1u, sourceFramesSincePrevious));
+        const int64_t sourceSpan =
+            static_cast<int64_t>(std::max<uint32_t>(1u, sourceFramesSincePrevious)) + sameStampSpanForGap_;
         const int64_t rawGapQpc = rawQpc - lastSmoothedRawQpc_;
         if (rawGapQpc == 0) {
             // Compositor timestamp collision: content time did not advance, so
@@ -449,6 +455,7 @@ public:
             lastSmoothedQpc_ += 1;
             return lastSmoothedQpc_;
         }
+        sameStampSpanForGap_ = 0;
         if (rawGapQpc > intervalQpc * (sourceSpan + 1) + maxDeviationQpc) {
             // Genuine delivery stall / regime change: relock to the raw time so
             // post-stall content is not shown early by a stale prediction.
@@ -465,6 +472,35 @@ public:
         smoothedQpc = std::max(smoothedQpc, lastSmoothedQpc_ + 1);
         lastSmoothedQpc_ = smoothedQpc;
         lastSmoothedRawQpc_ = rawQpc;
+        return smoothedQpc;
+    }
+
+    // Whether the last smoothed frame had this raw timestamp, so that another one with it is the second of a pair.
+    bool IsLastRawTimestamp(int64_t rawQpc) const {
+        return rawQpc > 0 && rawQpc == lastSmoothedRawQpc_;
+    }
+
+    // Time for a picture of its own that came with the raw timestamp of the frame before (screen capture hands out
+    // such pairs when two refreshes get one stamp). Call it instead of Update() and SmoothMonotonicTimestamp(), and
+    // only when IsLastRawTimestamp().
+    //
+    // The pair counts as two source frames, so the fit already knows where each belongs: with a hole before the pair
+    // the first is pulled back into it and this one takes the stamp, with a hole after it this one moves forward.
+    // The same limits apply as for any other frame: bounded deviation from the raw stamp and strict order.
+    int64_t SmoothSameTimestampPicture(int64_t outputIntervalQpc, uint32_t sourceFramesSincePrevious = 1) {
+        const uint32_t span = std::max<uint32_t>(1u, sourceFramesSincePrevious);
+        ++frameCount_;
+        sameStampSpanForInterval_ += span;
+        sameStampSpanForGap_ += span;
+        RecordSmoothingPhase(lastSmoothedRawQpc_, span);
+        const int64_t maxDeviationQpc = GetSmoothingMaxDeviationQpc(outputIntervalQpc);
+        int64_t smoothedQpc = lastSmoothedQpc_ + 1;
+        if (IsCalibrated() && maxDeviationQpc > 0) {
+            smoothedQpc = std::max(smoothedQpc, std::clamp(EstimateSmoothingPhase(lastSmoothedRawQpc_),
+                                                           lastSmoothedRawQpc_ - maxDeviationQpc,
+                                                           lastSmoothedRawQpc_ + maxDeviationQpc));
+        }
+        lastSmoothedQpc_ = smoothedQpc;
         return smoothedQpc;
     }
 
@@ -562,4 +598,7 @@ private:
     int64_t lastSmoothedQpc_ = 0;
     int64_t lastSmoothedRawQpc_ = 0;
     uint64_t smoothingSnapCount_ = 0;
+    // Source frames that shared the last raw timestamp, owed to the next interval and to the next stall check.
+    int64_t sameStampSpanForInterval_ = 0;
+    int64_t sameStampSpanForGap_ = 0;
 };

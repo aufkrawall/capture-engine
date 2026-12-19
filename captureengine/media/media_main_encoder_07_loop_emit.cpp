@@ -644,6 +644,7 @@ for (uint32_t extraTick = 1; extraTick < catchupTicksThisLoop; ++extraTick) {
             cadenceCounters.frameAgeMaxUs =
                 std::max(cadenceCounters.frameAgeMaxUs, SaturatingToUint32(frameAgeUs));
             lastEmittedWgcSourceQpc = MediaState().lastFrame.timestamp;
+            wgcSameTimestampFramesShown += MediaState().lastFrame.duplicateSourceTimestamp ? 1u : 0u;
             lastEmittedWgcSelectionQpc = selectedQpc;
             lastSuccessfulWgcCursorEmbedded = MediaState().lastFrame.wgcCursorEmbedded;
             hasSuccessfulWgcCursorMetadata = true;

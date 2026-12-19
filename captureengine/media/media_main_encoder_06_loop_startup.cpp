@@ -336,6 +336,7 @@ wgcRepeatCatchupCount = 0;
 wgcFreshCatchupCount = 0;
 wgcSelectFreshCount = 0;
 wgcSelectDuplicateSourceCount = 0;
+wgcSameTimestampFramesShown = 0;
 wgcDropObsoleteCount = 0;
 wgcEncoderLimitedSourceDropThisWindow = 0;
 wgcEncoderLimitedSourceDropTotal = 0;

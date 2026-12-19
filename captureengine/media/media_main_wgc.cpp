@@ -645,6 +645,7 @@ bool StartWgcRecordingCapture(const AppConfig& config) {
     capture->SetRetainedYuvEnabled(config.wgcRetainedYuv);
     capture->SetRetainedPackedP010Enabled(config.wgcRetainedPackedP010);
     capture->SetReportsGpuMemory(true);
+    capture->SetKeepSameTimestampFrames(!config.video.useVFR);
     if (config.video.useVFR) {
         capture->SetDirectFrameCallback(QueueWgcFrame);
     } else {

@@ -307,6 +307,7 @@ void MediaEncoderSession::LoopEncode() {
                 }
                 lastSuccessfulWgcCursorEmbedded = frameToProcess->wgcCursorEmbedded;
                 hasSuccessfulWgcCursorMetadata = true;
+                wgcSameTimestampFramesShown += frameToProcess->duplicateSourceTimestamp ? 1u : 0u;
             }
 
             if (submission.Accepted() && !isDuplicate && frameToProcess) {

@@ -150,7 +150,7 @@ void WGCCapture::Impl::EnqueueFrameInternal(WGCCapturedFrame&& frame) {
         if (!pendingFrames_.empty()) {
             WGCCapturedFrame& lastPending = pendingFrames_.back();
             const int64_t lastKey = lastPending.rawTimestamp > 0 ? lastPending.rawTimestamp : lastPending.timestamp;
-            if (frameKey > 0 && lastKey > 0 && frameKey == lastKey) {
+            if (frameKey > 0 && lastKey > 0 && frameKey == lastKey && !frame.duplicateSourceTimestamp) {
                 ReleaseCapturedFrame(lastPending);
                 lastPending = std::move(frame);
                 return;

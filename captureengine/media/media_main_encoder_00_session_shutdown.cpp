@@ -462,6 +462,11 @@ void MediaEncoderSession::Shutdown() {
                 wgcSummaryCompactRetained, wgcSummarySourceFormat, wgcSummaryRetainedFormat,
                 static_cast<long long>(wgcSummaryConvertUs),
                 MediaState().wgcCap && MediaState().wgcCap->IsUsingDesktopDuplication() ? "dxgi_dup" : "wgc");
+            if (wgcSummaryDuplicateTimestampsSeen > 0) {
+                LogInfo("[WGC CFR] Pictures with a repeated timestamp: seen=%u skipped=%u shown=%llu",
+                        wgcSummaryDuplicateTimestampsSeen, wgcSummaryDuplicateTimestampsSkipped,
+                        static_cast<unsigned long long>(wgcSameTimestampFramesShown));
+            }
             LogInfo(
                 "[WGC CFR SOURCE COVERAGE] coverage=%s reason=%s bestEffort=%d outputFps=%u "
                 "duplicates=%llu/%llu sourceLimitedRepeats=%llu sourceRepeatLowerBound=%llu "

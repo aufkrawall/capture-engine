@@ -343,7 +343,8 @@ public:
     // rebuilds with the RGB reservoir for the rest of this capture.
     bool retainedSplitShareFailed_ = false;
     bool reportsGpuMemory_ = false;  // the recording capture (not the screenshot one)
-    // What the frames dropped for a repeated timestamp show; under frameProcessingMutex_ while frames arrive.
+    bool keepSameTimestampFrames_ = false;  // see SetKeepSameTimestampFrames
+    // What the frames with a repeated timestamp show; under frameProcessingMutex_ while frames arrive.
     ce::wgc::SameStampFrames sameStampFrames_;
     std::atomic<uint32_t> retainedYuvConvertFailures_{0};
     int32_t poolWidth_ = 0;

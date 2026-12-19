@@ -4,7 +4,10 @@
 
 - Session `20261219_184509` (0.1.7761, Fortnite, WGC, 15:25 min): 948 of 953 compared second frames showed a new picture and
   none was shown again, so dropping them loses pictures. Numbers and what a fix has to do: `cfr-capture-sync.md`, "Source
-  frames that repeat a timestamp". The dropping rule is unchanged so far.
+  frames that repeat a timestamp".
+- Fixed the same day: CFR recordings keep both and the smoother places them. Desktop duplication has no such pairs and was the
+  smoother one in the old logs (0.0-1.4 against 2.5-3.5 repeats a second). Hardware run pending.
+- `SameStampFramesTest` was flaky (it read back without waiting); the tests now wait, capture still never does.
 - Rest of the run clean: no lost audio, all tracks as long as the video, bitrate -0.6% of the target. 1,350 black frames are
   the recording start and an 11 s alt-tab (`[PrivacyBlackout]`), as intended.
 

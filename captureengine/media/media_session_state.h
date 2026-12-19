@@ -212,7 +212,6 @@ struct MediaSessionState {
     bool sharedTexturesCreated = false;
     // Encoder loop (media_main_encoder_05a/05c/09).
     uint64_t retiredPullFrameDrops = 0;
-    int64_t lastWgcSrcQpc = 0;
     uint64_t freshEncodeRecoveryCount = 0;
     uint32_t wgcCapacityLimitedStreakSeconds = 0;
     // Inject and WGC threads (media_main_threads_inject.cpp, media_main_wgc.cpp, inject_source_read.cpp).
