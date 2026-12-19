@@ -9,6 +9,7 @@
 #include "role_host_command_line.h"
 
 #include "captureengine/elevation/startup_control.h"
+#include "captureengine/media/background_close.h"
 #include "captureengine/roles/role_entries.h"
 #include "common/platform/package_module.h"
 #include "common/platform/path_utils.h"
@@ -168,6 +169,12 @@ int RunHelperRole(ProcessMode mode, const char* commandLine) {
     // Cleanup
     UnregisterCrashPreDumpCallback(&Log_FlushBeforeCrashDump);
     Log_Shutdown();
+
+    // A capture Windows never finished closing has a thread inside that call (media/background_close.h). The helper's
+    // work, its result and its logs are complete; a normal exit would kill that thread wherever it is and then run the
+    // detach code of every module around it. Ending here also makes Windows drop the capture and its yellow border.
+    if (ce::wgc::SystemCaptureClose().HasStuck())
+        TerminateProcess(GetCurrentProcess(), static_cast<UINT>(result));
 
     return result;
 }

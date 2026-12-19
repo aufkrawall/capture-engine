@@ -36,6 +36,8 @@ class WGCCapture;
 
 #include <string>
 
+#include <utility>
+
 #include <vector>
 
 #include "common/platform/callback_epoch.h"
@@ -61,6 +63,10 @@ class WGCCapture;
 #include "same_stamp_frames.h"
 
 #include "wgc_border_access.h"
+
+#include "background_close.h"
+
+#include "wgc_ended_capture.h"
 
 #include "captureengine/app/mediaengine_loader.h"
 
@@ -303,7 +309,7 @@ public:
         : itemCallbackState_(ce::CallbackEpoch<Impl>::Create()),
           frameCallbackState_(ce::CallbackEpoch<Impl>::Create()) {}~Impl();
 
-    std::atomic<bool> alive_{true};
+    std::atomic<bool> alive_{true};  // frames may be taken; false from StopCapture until the next StartCapture
     std::shared_ptr<ce::CallbackEpoch<Impl>> itemCallbackState_;
     std::shared_ptr<ce::CallbackEpoch<Impl>> frameCallbackState_;
     winrt::GraphicsCaptureItem item_{nullptr};

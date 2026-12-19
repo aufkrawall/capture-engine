@@ -1,6 +1,25 @@
 #include "media_main_internal.h"
 
+#include "background_close.h"
 #include "media_gpu_priority_claims.h"
+
+#include "common/crash/crash_dump_policy.h"
+#include "common/crash/crash_handler.h"
+
+namespace {
+
+// How long the end of a media session waits for Windows to close its captures. Windows normally needs milliseconds,
+// and nothing but a clean exit depends on it: the recording is complete and the engine is gone by then.
+constexpr DWORD kCaptureCloseGraceMs = 5000;
+
+// Where the closing thread is stuck, with the handles that name the process it waits for.
+bool WriteStuckCloseDump() {
+    const std::string name = "wgc_close_stuck_" + std::to_string(GetCurrentProcessId()) + ".dmp";
+    return WriteSupplementalCrashDump(name.c_str(), GetCurrentProcess(), GetCurrentProcessId(),
+                                      ce::crash_dump_policy::kRichFreezeDumpType);
+}
+
+}  // namespace
 
 void MediaProcessSession::Shutdown() {
     if (auto capture = MediaState().wgcCap.LockExclusive()) {
@@ -63,6 +82,10 @@ void MediaProcessSession::Shutdown() {
     // Both hosts give back what the session raised; a helper process does so just before it exits.
     RestoreMediaProcessPriority();
     RestoreMediaGpuSchedulingPriority();
+
+    // Last, so a close that never returns holds up nothing. A client's own process is not dumped for it.
+    ce::wgc::FinishCaptureCloses(ce::wgc::SystemCaptureClose(), kCaptureCloseGraceMs,
+                                 roleContext.ownsProcess ? &WriteStuckCloseDump : nullptr);
     LogInfo("[Media] Process exiting");
 }
 

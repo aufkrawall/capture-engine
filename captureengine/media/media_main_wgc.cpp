@@ -558,10 +558,11 @@ void StopWgcCapturePipeline() {
     if (capture) {
         capture->SetDirectFrameCallback(nullptr);
         capture->SetDirectCursorCallback(nullptr);
-        capture->SetTargetFps(0);
         if (capture->IsCapturing()) {
             capture->StopCapture();
         }
+        // After the stop: on a live session this is one more call into Windows.
+        capture->SetTargetFps(0);
     }
 }
 

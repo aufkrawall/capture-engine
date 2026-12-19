@@ -15,8 +15,13 @@ WGCCapture::Impl::~Impl() {
 
         alive_.store(false, std::memory_order_release);
         StopCapture();
-        UnsubscribeItemClosed();
         itemCallbackState_->DetachAndDrain();
+        if (item_) {
+            ce::wgc::EndedCapture ended;
+            ended.item = std::exchange(item_, nullptr);
+            ended.itemClosed = std::exchange(itemClosedToken_, {});
+            ce::wgc::CloseEndedCapture("capture item", std::move(ended), ce::wgc::SystemCaptureClose());
+        }
         ReleaseTexturePool();
         SafeRelease(latestFrame_);
         SafeRelease(cachedTexture_);

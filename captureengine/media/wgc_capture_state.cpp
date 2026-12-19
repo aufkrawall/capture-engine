@@ -279,6 +279,7 @@ void WGCCapture::Impl::ApplyConfiguredGpuPriority(const char* role) {
 bool WGCCapture::Impl::StartCapture(uint32_t& width,  uint32_t& height,  bool captureCursor) {
 
 
+        alive_.store(true, std::memory_order_release);
         if (useDuplicationBackend_) {
             if (StartDuplicationCapture(width, height)) {
                 return true;

@@ -443,40 +443,13 @@ void WGCCapture::Impl::StopCapture() {
             dupSource_.reset();
         }
 
-        // Stop the producer before closing the callback epoch. Queued handlers
-        // still retain the shared gate, but once StopAndDrain invalidates this
-        // epoch they can no longer acquire Impl. No timeout/polling is needed:
-        // active callback leases notify the gate when they leave.
-        if (session_) {
-            try {
-                session_.Close();
-            } catch (const winrt::hresult_error& e) {
-                LogWarn("[WGC] Capture session close failed: 0x%08lX", static_cast<unsigned long>(e.code().value));
-            } catch (...) {
-                LogWarn("[WGC] Capture session close failed");
-            }
-            session_ = nullptr;
-        }
-
+        // End our own side first: no callback takes another frame, and after
+        // the drain none is inside this Impl or inside a Windows call it made.
+        // Active callback leases notify the gate when they leave; no timeout or
+        // polling is needed. Only then are the Windows objects closed, at the
+        // end and on a thread of their own (wgc_ended_capture.h).
+        alive_.store(false, std::memory_order_release);
         frameCallbackState_->StopAndDrain();
-
-        if (framePool_) {
-            try {
-                framePool_.FrameArrived(frameArrivedToken_);
-            } catch (const winrt::hresult_error& e) {
-                LogWarn("[WGC] FrameArrived unsubscribe failed: 0x%08lX", static_cast<unsigned long>(e.code().value));
-            } catch (...) {
-                LogWarn("[WGC] FrameArrived unsubscribe failed");
-            }
-            try {
-                framePool_.Close();
-            } catch (const winrt::hresult_error& e) {
-                LogWarn("[WGC] Frame pool close failed: 0x%08lX", static_cast<unsigned long>(e.code().value));
-            } catch (...) {
-                LogWarn("[WGC] Frame pool close failed");
-            }
-            framePool_ = nullptr;
-        }
 
         // Safe to clear callback now - no more concurrent readers
         frameCallback_.store(nullptr, std::memory_order_release);
@@ -506,18 +479,9 @@ void WGCCapture::Impl::StopCapture() {
         // Drop idle WGC device state between recordings so desktop capture
         // releases its D3D/WinRT memory footprint instead of keeping standby
         // resources resident until process shutdown.
-        winrtDevice_ = nullptr;
         if (d3dContext_) {
             d3dContext_->ClearState();
             d3dContext_->Flush();
-        }
-        if (d3dDevice_) {
-            IDXGIDevice3* dxgiDevice3 = nullptr;
-            if (SUCCEEDED(d3dDevice_->QueryInterface(IID_PPV_ARGS(&dxgiDevice3))) && dxgiDevice3) {
-                dxgiDevice3->Trim();
-                dxgiDevice3->Release();
-                LogInfo("[WGC] Trimmed capture-device residency");
-            }
         }
         ReleaseGpuTimingResources();
         if (const std::string sameStamp = sameStampFrames_.Describe(); !sameStamp.empty()) {
@@ -525,6 +489,21 @@ void WGCCapture::Impl::StopCapture() {
         }
         sameStampFrames_.Reset();
         SafeRelease(d3dContext_);
+
+        if (framePool_ || session_) {
+            ce::wgc::EndedCapture ended;
+            ended.framePool = std::exchange(framePool_, nullptr);
+            ended.frameArrived = std::exchange(frameArrivedToken_, {});
+            ended.session = std::exchange(session_, nullptr);
+            ended.winrtDevice = std::exchange(winrtDevice_, nullptr);
+            if (usingDedicatedCaptureDevice_) {
+                // Trimmed and released behind the session that still uses it.
+                ended.ownDevice.attach(std::exchange(d3dDevice_, nullptr));
+            }
+            ce::wgc::CloseEndedCapture("capture session", std::move(ended), ce::wgc::SystemCaptureClose());
+        }
+        winrtDevice_ = nullptr;
+        ce::wgc::TrimCaptureDevice(d3dDevice_);
         if (usingDedicatedCaptureDevice_) {
             ReleaseDedicatedCaptureDevice();
         } else {
