@@ -385,7 +385,7 @@ void MediaEncoderSession::LoopHealth() {
                 nonMonotonicPts - lastNonMonotonicPtsCount, MediaState().wgcProducerTargetFps.load(std::memory_order_relaxed),
                 wgcProducerRateRetuneCount, overloadFlags, (muxQueueBytes + 1023u) / 1024u, muxQueuePackets,
                 muxBackpressureCount, muxBackpressureWaitUs, muxBackpressureMaxWaitUs, smoothedEncodeMs,
-                smoothedWgcFreshServiceMs, encoderBudgetUtilizationPermille, sustainableOutputFps,
+                wgcFreshService.Ms(), encoderBudgetUtilizationPermille, sustainableOutputFps,
                 encoderTooSlowForTarget ? 1 : 0,
                 MediaState().isEncoderBottlenecked.load(std::memory_order_relaxed) ? 1 : 0, wgcLowSourceModeActive ? 1 : 0,
                 wgcLiveRecoveryModeActive ? 1 : 0, wgcSourceStarvedCurrent ? 1 : 0, wgcSchedulerLimitedCurrent ? 1 : 0,

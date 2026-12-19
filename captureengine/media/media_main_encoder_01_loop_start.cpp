@@ -125,9 +125,8 @@ void MediaEncoderSession::LoopStart() {
             wgcLowSourceModeActive = false;
             wgcLiveRecoveryModeActive = false;
             wgcSourceStarvedCurrent = false;
-            smoothedWgcFreshServiceMs = 0.0;
-            smoothedWgcRepeatServiceMs = 0.0;
-            wgcFreshServiceSamples = wgcRepeatServiceSamples = 0;
+            wgcFreshService = {};
+            wgcRepeatService = {};
             wgcOverloadRepeatPacer.ResetActivePacing();
             lastSuccessfulWgcCursorEmbedded = false;
             hasSuccessfulWgcCursorMetadata = false;
@@ -328,8 +327,8 @@ void MediaEncoderSession::LoopCatchup() {
                 ce::capture_policy::ShouldAllowCfrRepeatCatchupUnderFreshPressure(
                     injectOverloadRepeatRuntime.pacer.active,
                     (catchupOverloadFlags & ce::capture_policy::kEncoderOverloadFlagMux) != 0,
-                    injectOverloadRepeatRuntime.repeatServiceMs, frameIntervalMs,
-                    injectOverloadRepeatRuntime.repeatServiceSamples);
+                    injectOverloadRepeatRuntime.repeatService.Ms(), frameIntervalMs,
+                    injectOverloadRepeatRuntime.repeatService.Samples());
             const bool nextInjectCfrRecoveryActive = ce::capture_policy::GetInjectCfrRecoveryActive(
                 injectCfrRecoveryActive, recordingOutputLive && !activeScreenGrab, config.video.useVFR,
                 outputShortfallTicks);

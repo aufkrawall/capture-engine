@@ -122,6 +122,15 @@ private:
     int64_t wakeLateQpc_ = 0;
 };
 
+// What a slow iteration spent its time on. Windows counts a thread's CPU time in ticks of up to 15.6 ms, so this is a
+// rough answer.
+constexpr const char* WhatHeldTheThread(double workMs, double cpuMs) {
+    if (cpuMs * 4.0 < workMs) {
+        return "waiting(lock, GPU or driver)";
+    }
+    return cpuMs * 4.0 > workMs * 3.0 ? "computing" : "partly waiting";
+}
+
 // Rate limit for slow-iteration lines: the first kBurstLines log unconditionally,
 // later ones at most once per kIntervalMs. A logged line carries how many slow
 // iterations were suppressed since the previous line and the worst work among
@@ -136,12 +145,15 @@ public:
         uint64_t total = 0;            // slow iterations this session, this one included
         uint64_t suppressed = 0;       // slow iterations not logged since the previous line
         int64_t suppressedWorstQpc = 0;
+        bool single = true;  // no other one within kIntervalMs before it
     };
 
     Decision Observe(uint64_t nowMs, int64_t workQpc) {
         ++total_;
         Decision decision;
         decision.total = total_;
+        decision.single = total_ == 1 || nowMs - lastSlowMs_ >= kIntervalMs;
+        lastSlowMs_ = nowMs;
         const bool burst = total_ <= kBurstLines;
         if (burst || !hasLogged_ || nowMs - lastLogMs_ >= kIntervalMs) {
             decision.log = true;
@@ -165,6 +177,7 @@ private:
     uint64_t suppressed_ = 0;
     int64_t suppressedWorstQpc_ = 0;
     uint64_t lastLogMs_ = 0;
+    uint64_t lastSlowMs_ = 0;
     bool hasLogged_ = false;
 };
 

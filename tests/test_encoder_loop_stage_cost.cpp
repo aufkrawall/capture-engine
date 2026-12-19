@@ -130,6 +130,18 @@ TEST(EncoderLoopStageCostTest, LogGateBurstsThenSummarizesSuppressedIterations) 
     EXPECT_EQ(next.suppressedWorstQpc, 0);
 }
 
+// The line has to say what it means: one stall from outside looks like an overload otherwise.
+TEST(EncoderLoopStageCostTest, ASlowIterationSaysWhetherItIsAloneAndWhatTheThreadDid) {
+    cost::SlowIterationLogGate gate;
+    EXPECT_TRUE(gate.Observe(50, 1'000).single);
+    EXPECT_FALSE(gate.Observe(50 + cost::SlowIterationLogGate::kIntervalMs - 1, 1'000).single);
+    EXPECT_TRUE(gate.Observe(50 + 2 * cost::SlowIterationLogGate::kIntervalMs, 1'000).single);
+
+    EXPECT_STREQ(cost::WhatHeldTheThread(60.4, 0.0), "waiting(lock, GPU or driver)");
+    EXPECT_STREQ(cost::WhatHeldTheThread(42.7, 15.6), "partly waiting");
+    EXPECT_STREQ(cost::WhatHeldTheThread(40.0, 46.8), "computing");
+}
+
 // The encoder thread's MMCSS registration was a local of MediaEncoderSession::Init(), so it
 // was reverted as soon as Init() returned and the recording loop ran at ordinary priority.
 TEST(EncoderLoopStageCostTest, EncoderThreadQosSpansTheWholeSession) {

@@ -53,10 +53,8 @@ private:
     double smoothedEncodeMs;
     ce::capture_policy::RecordingHealthState recordingHealthState{};
     ce::capture_policy::VideoOutputFailureStreak videoOutputFailureStreak{};
-    double smoothedWgcFreshServiceMs;
-    double smoothedWgcRepeatServiceMs;
-    uint32_t wgcFreshServiceSamples;
-    uint32_t wgcRepeatServiceSamples;
+    ce::capture_policy::ServiceTime wgcFreshService;
+    ce::capture_policy::ServiceTime wgcRepeatService;
     ce::capture_policy::WgcOverloadRepeatPacerState wgcOverloadRepeatPacer{};
     ce::capture_policy::CfrMuxByteBudgetState cfrMuxByteBudget{};
     uint64_t cfrMuxByteBudgetActiveSinceMs = 0;

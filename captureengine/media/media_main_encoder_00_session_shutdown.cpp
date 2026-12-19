@@ -134,11 +134,11 @@ void MediaEncoderSession::Shutdown() {
                 "[WGC CFR RECOVERY] GridFresh=%llu Held=%llu FreshSvcEma=%.2fms ServiceHeadroomRatio=%.2f "
                 "PtsGrid=immutable AudioTimeline=unchanged",
                 static_cast<unsigned long long>(wgcFreshCatchupTotal),
-                static_cast<unsigned long long>(wgcRepeatCatchupTotal), smoothedWgcFreshServiceMs,
+                static_cast<unsigned long long>(wgcRepeatCatchupTotal), wgcFreshService.Ms(),
                 ce::capture_policy::kWgcFreshCatchupServiceBudgetRatio);
             LogInfo(
                 "[WGC CFR OVERLOAD PACER] Episodes=%llu RepeatDecisions=%llu Probes=%llu Emitted=%llu FreshGrants=%llu MaxRepeatRun=%u "
-                "MinFreshFraction=%.3f FreshSvcEma=%.2fms/%u RepeatSvcEma=%.2fms/%u BudgetRatio=%.2f "
+                "MinFreshFraction=%.3f FreshSvcEma=%.2fms/%u RepeatSvcEma=%.2fms/%u SingleStalls=%u BudgetRatio=%.2f "
                 "PtsGrid=immutable AudioTimeline=unchanged",
                 static_cast<unsigned long long>(wgcOverloadRepeatPacer.episodes),
                 static_cast<unsigned long long>(wgcOverloadRepeatPacer.proactiveRepeats),
@@ -146,8 +146,9 @@ void MediaEncoderSession::Shutdown() {
                 static_cast<unsigned long long>(wgcOverloadRepeatPacer.emittedRepeats),
                 static_cast<unsigned long long>(wgcOverloadRepeatPacer.freshGrants),
                 wgcOverloadRepeatPacer.maxConsecutiveProactiveRepeats,
-                wgcOverloadRepeatPacer.minimumFreshFraction, smoothedWgcFreshServiceMs, wgcFreshServiceSamples,
-                smoothedWgcRepeatServiceMs, wgcRepeatServiceSamples,
+                wgcOverloadRepeatPacer.minimumFreshFraction, wgcFreshService.Ms(), wgcFreshService.Samples(),
+                wgcRepeatService.Ms(), wgcRepeatService.Samples(),
+                wgcFreshService.Stalls() + wgcRepeatService.Stalls(),
                 ce::capture_policy::kWgcOverloadRepeatPacerBudgetRatio);
             const int64_t wgcAvSyncStartupDelayUs =
                 qpcFreq.QuadPart > 0 && wgcAvSyncStartupEffectiveDelayQpc > 0
@@ -676,8 +677,8 @@ void MediaEncoderSession::Shutdown() {
                 static_cast<unsigned long long>(injectOverloadRepeatRuntime.pacer.freshGrants),
                 injectOverloadRepeatRuntime.pacer.maxConsecutiveProactiveRepeats,
                 injectOverloadRepeatRuntime.pacer.minimumFreshFraction,
-                injectOverloadRepeatRuntime.freshServiceMs, injectOverloadRepeatRuntime.freshServiceSamples,
-                injectOverloadRepeatRuntime.repeatServiceMs, injectOverloadRepeatRuntime.repeatServiceSamples);
+                injectOverloadRepeatRuntime.freshService.Ms(), injectOverloadRepeatRuntime.freshService.Samples(),
+                injectOverloadRepeatRuntime.repeatService.Ms(), injectOverloadRepeatRuntime.repeatService.Samples());
             LogInfo(
                 "[Inject CFR QUALITY SUMMARY] TargetSelect=%llu Superseded=%llu TargetHold=%llu "
                 "HoldWithCandidate=%llu BufferCapTrim=%llu TargetResidualMax=%uus "

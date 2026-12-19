@@ -5,6 +5,7 @@
 #include <cstdint>
 
 #include "cfr_scheduling.h"
+#include "service_time.h"
 
 // Backend-neutral CFR overload recovery helpers. The immutable output/audio
 // timeline remains owned by the caller; these policies change only which
@@ -13,10 +14,8 @@
 namespace ce::capture_policy {
 
 struct CfrOverloadRepeatRuntime {
-    double freshServiceMs = 0.0;
-    double repeatServiceMs = 0.0;
-    uint32_t freshServiceSamples = 0;
-    uint32_t repeatServiceSamples = 0;
+    ServiceTime freshService;
+    ServiceTime repeatService;
     CfrOverloadRepeatPacerState pacer{};
 };
 

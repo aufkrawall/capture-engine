@@ -279,9 +279,9 @@ TEST(CfrMuxByteBudgetTest, EncoderLoopFeedsTheByteCapIntoBothBackendPacers) {
     EXPECT_NE(source.find("MediaEngine_GetMuxFlowSnapshotV1(MediaState().engine, &snapshot)"), std::string::npos);
     EXPECT_NE(source.find("ce::media::submission::GetAcceptedOutputCounts()"), std::string::npos);
     // Both the WGC/DXGI and the inject pacer spend it.
-    EXPECT_NE(source.find("wgcFreshServiceSamples, wgcRepeatServiceSamples,\n        cfrMuxFreshFractionCap());"),
+    EXPECT_NE(source.find("wgcFreshService.Samples(), wgcRepeatService.Samples(),\n        cfrMuxFreshFractionCap());"),
               std::string::npos);
-    EXPECT_NE(source.find("runtime.freshServiceSamples, runtime.repeatServiceSamples, cfrMuxFreshFractionCap());"),
+    EXPECT_NE(source.find("runtime.freshService.Samples(), runtime.repeatService.Samples(), cfrMuxFreshFractionCap());"),
               std::string::npos);
     // An active budget is mux pressure for recording health, and the stop summary reports it.
     EXPECT_NE(source.find("kEncoderOverloadFlagMux) != 0 || cfrMuxByteBudget.active;"), std::string::npos);

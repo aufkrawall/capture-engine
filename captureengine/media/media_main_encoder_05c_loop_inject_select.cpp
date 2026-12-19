@@ -733,8 +733,8 @@ MediaEncoderSession::updateInjectOverloadRepeatPacer(bool freshCandidateAvailabl
     const auto decision = ce::capture_policy::UpdateCfrOverloadRepeatPacer(
         runtime.pacer, recordingOutputLive && !activeScreenGrab && !config.video.useVFR,
         sourceHealthy, capacityPressure, freshCandidateAvailable, repeatAvailable,
-        runtime.freshServiceMs, runtime.repeatServiceMs, frameIntervalMs,
-        runtime.freshServiceSamples, runtime.repeatServiceSamples, cfrMuxFreshFractionCap());
+        runtime.freshService.Ms(), runtime.repeatService.Ms(), frameIntervalMs,
+        runtime.freshService.Samples(), runtime.repeatService.Samples(), cfrMuxFreshFractionCap());
     injectProactiveOverloadRepeatThisTick = decision.repeat;
 
     if (decision.entered || decision.exited) {
@@ -743,8 +743,8 @@ MediaEncoderSession::updateInjectOverloadRepeatPacer(bool freshCandidateAvailabl
             "budget=%.2fms freshFraction=%.3f shortfall=%u buffered=%zu source=%.1ffps/%.2f "
             "repeats=%llu probes=%llu (CFR PTS and audio timeline unchanged)",
             decision.entered ? "entered" : "exited", decision.reason,
-            runtime.freshServiceMs, runtime.freshServiceSamples, runtime.repeatServiceMs,
-            runtime.repeatServiceSamples, decision.serviceBudgetMs, decision.freshFraction,
+            runtime.freshService.Ms(), runtime.freshService.Samples(), runtime.repeatService.Ms(),
+            runtime.repeatService.Samples(), decision.serviceBudgetMs, decision.freshFraction,
             outputShortfallTicks, bufferedInjectFrames.size(), predictedFps, smoothedInputPerTick,
             static_cast<unsigned long long>(runtime.pacer.proactiveRepeats),
             static_cast<unsigned long long>(runtime.pacer.probeRepeats));
@@ -753,20 +753,18 @@ MediaEncoderSession::updateInjectOverloadRepeatPacer(bool freshCandidateAvailabl
         LogInfo(
             "[Inject CFR] Measuring cached-repeat service: probe=%llu fresh=%.2fms/%u "
             "shortfall=%u buffered=%zu",
-            static_cast<unsigned long long>(runtime.pacer.probeRepeats), runtime.freshServiceMs,
-            runtime.freshServiceSamples, outputShortfallTicks, bufferedInjectFrames.size());
+            static_cast<unsigned long long>(runtime.pacer.probeRepeats), runtime.freshService.Ms(),
+            runtime.freshService.Samples(), outputShortfallTicks, bufferedInjectFrames.size());
     }
     return decision;
 }
 
 void MediaEncoderSession::observeInjectFreshService(double wallServiceMs, double pureServiceMs) {
-    ce::capture_policy::UpdateCfrServiceTimeEma(
-        wallServiceMs, pureServiceMs, media_main_kEncodeEmaAlpha,
-        injectOverloadRepeatRuntime.freshServiceMs, injectOverloadRepeatRuntime.freshServiceSamples);
+    injectOverloadRepeatRuntime.freshService.Observe(wallServiceMs, pureServiceMs, media_main_kEncodeEmaAlpha,
+                                                      frameIntervalMs);
 }
 
 void MediaEncoderSession::observeInjectRepeatService(double wallServiceMs, double pureServiceMs) {
-    ce::capture_policy::UpdateCfrServiceTimeEma(
-        wallServiceMs, pureServiceMs, media_main_kEncodeEmaAlpha,
-        injectOverloadRepeatRuntime.repeatServiceMs, injectOverloadRepeatRuntime.repeatServiceSamples);
+    injectOverloadRepeatRuntime.repeatService.Observe(wallServiceMs, pureServiceMs, media_main_kEncodeEmaAlpha,
+                                                      frameIntervalMs);
 }

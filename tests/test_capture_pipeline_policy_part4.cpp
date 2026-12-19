@@ -605,24 +605,6 @@ TEST(CapturePipelinePolicyTest, WgcOverloadRepeatPacerBoundsLivenessWhenEvenRepe
     EXPECT_LE(state.maxConsecutiveProactiveRepeats, 20u);
 }
 
-TEST(CapturePipelinePolicyTest, WgcOverloadRepeatPacerServiceEmaUsesConservativeValidSamples) {
-    double serviceMs = 0.0;
-    uint32_t samples = 0;
-
-    policy::UpdateWgcServiceTimeEma(4.0, 6.0, 0.25, serviceMs, samples);
-    EXPECT_DOUBLE_EQ(serviceMs, 6.0);
-    EXPECT_EQ(samples, 1u);
-
-    policy::UpdateWgcServiceTimeEma(10.0, 8.0, 0.25, serviceMs, samples);
-    EXPECT_DOUBLE_EQ(serviceMs, 7.0);
-    EXPECT_EQ(samples, 2u);
-
-    policy::UpdateWgcServiceTimeEma(std::numeric_limits<double>::quiet_NaN(), 8.0, 0.25, serviceMs, samples);
-    policy::UpdateWgcServiceTimeEma(8.0, 8.0, 0.0, serviceMs, samples);
-    EXPECT_DOUBLE_EQ(serviceMs, 7.0);
-    EXPECT_EQ(samples, 2u);
-}
-
 TEST(CapturePipelinePolicyTest, WgcForceShortfallRepeatCatchupIsIndependentOfSourceRecovery) {
     EXPECT_TRUE(policy::IsWgcSourceRecoveredEnoughForSmoothAudioLeadCatchup(120, 116, 116, 40));
     EXPECT_FALSE(policy::IsWgcSourceRecoveredEnoughForSmoothAudioLeadCatchup(120, 115, 116, 40));

@@ -68,10 +68,13 @@ void ReportSlowEncoderIteration(const ce::encoder_loop_cost::IterationCost& loop
     // shapes nothing in the file: keep it as INFO evidence, warn only once output is live.
     char line[768];
     snprintf(line, sizeof(line),
-             "[EncoderThread] Slow loop iteration: work=%.1fms dominant=%s cpu=%.1fms wakeLate=%.1fms "
+             "[EncoderThread] Slow loop iteration: %s, thread %s; work=%.1fms dominant=%s cpu=%.1fms wakeLate=%.1fms "
              "wait=%.1fms phases(start=%.1f pressure=%.1f catchup=%.1f wgcTarget=%.1f wgcSelect=%.1f "
              "startup=%.1f emit=%.1f encode=%.1f health=%.1f) emitted=%llu lastEncode=%lldus lastFence=%lldus "
              "live=%d frameInterval=%.2fms slowTotal=%llu suppressed=%llu suppressedWorst=%.1fms",
+             decision.single ? "the only one within a second" : "one of several within a second",
+             ce::encoder_loop_cost::WhatHeldTheThread(QpcToMs(workQpc, freq),
+                                                      static_cast<double>(threadCpu100ns) / 10000.0),
              QpcToMs(workQpc, freq), ce::encoder_loop_cost::PhaseName(loopCost.DominantWorkPhase()),
              static_cast<double>(threadCpu100ns) / 10000.0, QpcToMs(loopCost.WakeLateQpc(), freq),
              phaseMs(EncoderLoopPhase::kTimerWait), phaseMs(EncoderLoopPhase::kStart),
@@ -189,10 +192,8 @@ bool MediaEncoderSession::Init() {
     }
 
     smoothedEncodeMs = 0.0;
-    smoothedWgcFreshServiceMs = 0.0;
-    smoothedWgcRepeatServiceMs = 0.0;
-    wgcFreshServiceSamples = 0;
-    wgcRepeatServiceSamples = 0;
+    wgcFreshService = {};
+    wgcRepeatService = {};
     frameIntervalMs = 1000.0 / config.video.fps;
     encoderWakeLateAccumUs = 0;
     encoderWakeLateSamples = 0;

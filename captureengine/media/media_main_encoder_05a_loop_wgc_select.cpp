@@ -581,35 +581,41 @@ if (scheduledWgcTelemetryTick) {
         wgcCapacityPressureActiveCurrent || outputShortfallTicks > 0;
     const auto overloadPacerDecision = ce::capture_policy::UpdateWgcOverloadRepeatPacer(
         wgcOverloadRepeatPacer, true, wgcSourceHealthyForPacing, wgcPacingCapacityPressure,
-        wgcFreshAvailableAtTickStart, wgcRepeatAvailableForPacer, smoothedWgcFreshServiceMs,
-        smoothedWgcRepeatServiceMs, frameIntervalMs, wgcFreshServiceSamples, wgcRepeatServiceSamples,
+        wgcFreshAvailableAtTickStart, wgcRepeatAvailableForPacer, wgcFreshService.Ms(),
+        wgcRepeatService.Ms(), frameIntervalMs, wgcFreshService.Samples(), wgcRepeatService.Samples(),
         cfrMuxFreshFractionCap());
     wgcProactiveOverloadRepeatThisTick = overloadPacerDecision.repeat;
 
     static uint64_t s_lastWgcOverloadPacerLogTick = 0;
+    static bool s_wgcOverloadPacerEntryLogged = false;  // every entry in the log gets its exit
     const uint64_t overloadPacerNowTick = GetTickCount64();
     if (overloadPacerDecision.entered &&
         overloadPacerNowTick - s_lastWgcOverloadPacerLogTick >= 1000) {
         LogWarn(
-            "[WGC CFR] Overload repeat pacer entered: reason=%s backend=%s fresh=%.2fms/%u repeat=%.2fms/%u "
+            "[WGC CFR] Overload repeat pacer entered, %s too slow for the frame rate: "
+            "reason=%s backend=%s fresh=%.2fms/%u repeat=%.2fms/%u "
             "budget=%.2fms freshFraction=%.3f shortfall=%u buffered=%zu source=%u/%u "
             "repeats=%llu maxRun=%u (CFR PTS and audio timeline unchanged)",
+            std::string_view(overloadPacerDecision.reason).starts_with("mux_byte_budget")
+                ? "writing the file is"
+                : "encoding one frame after another is",
             overloadPacerDecision.reason,
             MediaState().wgcCap && MediaState().wgcCap->IsUsingDesktopDuplication() ? "dxgi_dup" : "wgc",
-            smoothedWgcFreshServiceMs, wgcFreshServiceSamples, smoothedWgcRepeatServiceMs,
-            wgcRepeatServiceSamples, overloadPacerDecision.serviceBudgetMs,
+            wgcFreshService.Ms(), wgcFreshService.Samples(), wgcRepeatService.Ms(),
+            wgcRepeatService.Samples(), overloadPacerDecision.serviceBudgetMs,
             overloadPacerDecision.freshFraction, outputShortfallTicks, bufferedWgcFrames.size(),
             wgcRecentInputMin250Fps, wgcRecentInputMin500Fps,
             static_cast<unsigned long long>(wgcOverloadRepeatPacer.proactiveRepeats),
             wgcOverloadRepeatPacer.maxConsecutiveProactiveRepeats);
         s_lastWgcOverloadPacerLogTick = overloadPacerNowTick;
-    } else if (overloadPacerDecision.exited &&
-               overloadPacerNowTick - s_lastWgcOverloadPacerLogTick >= 1000) {
+        s_wgcOverloadPacerEntryLogged = true;
+    } else if (overloadPacerDecision.exited && s_wgcOverloadPacerEntryLogged) {
+        s_wgcOverloadPacerEntryLogged = false;
         LogInfo(
             "[WGC CFR] Overload repeat pacer exited: reason=%s fresh=%.2fms repeat=%.2fms "
 
             "freshFraction=%.3f shortfall=%u repeats=%llu",
-            overloadPacerDecision.reason, smoothedWgcFreshServiceMs, smoothedWgcRepeatServiceMs,
+            overloadPacerDecision.reason, wgcFreshService.Ms(), wgcRepeatService.Ms(),
             overloadPacerDecision.freshFraction, outputShortfallTicks,
             static_cast<unsigned long long>(wgcOverloadRepeatPacer.proactiveRepeats));
         s_lastWgcOverloadPacerLogTick = overloadPacerNowTick;

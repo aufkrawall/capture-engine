@@ -156,8 +156,7 @@ void MediaEncoderSession::LoopEncode() {
                 }
             }
             if (attemptedFreshWgcCandidate && submission.Accepted() && !recoveredFreshEncodeFailure) {
-                ce::capture_policy::UpdateWgcServiceTimeEma(currentEncodeMs, pureEncodeMs, media_main_kEncodeEmaAlpha,
-                                                            smoothedWgcFreshServiceMs, wgcFreshServiceSamples);
+                wgcFreshService.Observe(currentEncodeMs, pureEncodeMs, media_main_kEncodeEmaAlpha, frameIntervalMs);
             }
             if (attemptedFreshInjectCandidate && submission.Accepted() && !recoveredFreshEncodeFailure) {
                 observeInjectFreshService(currentEncodeMs, pureEncodeMs);

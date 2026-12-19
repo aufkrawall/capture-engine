@@ -629,19 +629,6 @@ inline WgcOverloadRepeatPacerDecision UpdateWgcOverloadRepeatPacer(
     return SpendWgcOverloadRepeatPacerCredit(state, decision, freshCandidateAvailable);
 }
 
-inline void UpdateWgcServiceTimeEma(double wallServiceMs, double pureServiceMs, double smoothingAlpha,
-                                    double& smoothedServiceMs, uint32_t& serviceSamples) {
-    const double serviceMs = std::max(wallServiceMs, pureServiceMs);
-    if (!std::isfinite(serviceMs) || serviceMs <= 0.0 || !std::isfinite(smoothingAlpha) ||
-        smoothingAlpha <= 0.0 || smoothingAlpha > 1.0) {
-        return;
-    }
-    smoothedServiceMs = smoothedServiceMs == 0.0
-                            ? serviceMs
-                            : smoothedServiceMs * (1.0 - smoothingAlpha) + serviceMs * smoothingAlpha;
-    serviceSamples = serviceSamples < UINT32_MAX ? serviceSamples + 1u : UINT32_MAX;
-}
-
 using CfrOverloadRepeatPacerState = WgcOverloadRepeatPacerState;
 using CfrOverloadRepeatPacerDecision = WgcOverloadRepeatPacerDecision;
 
@@ -654,11 +641,6 @@ inline CfrOverloadRepeatPacerDecision UpdateCfrOverloadRepeatPacer(
         state, liveCfr, sourceHealthy, capacityPressure, freshCandidateAvailable, repeatAvailable,
         freshServiceMs, repeatServiceMs, frameIntervalMs, freshServiceSamples, repeatServiceSamples,
         byteFreshFractionCap);
-}
-
-inline void UpdateCfrServiceTimeEma(double wallServiceMs, double pureServiceMs, double smoothingAlpha,
-                                    double& smoothedServiceMs, uint32_t& serviceSamples) {
-    UpdateWgcServiceTimeEma(wallServiceMs, pureServiceMs, smoothingAlpha, smoothedServiceMs, serviceSamples);
 }
 
 inline uint32_t GetWgcCatchupTicksThisLoop(bool encoderBottlenecked, bool encoderActivelyTooSlow,

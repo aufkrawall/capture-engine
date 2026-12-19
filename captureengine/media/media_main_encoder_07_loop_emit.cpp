@@ -85,9 +85,7 @@ void MediaEncoderSession::LoopEmit() {
                     smoothedEncodeMs = smoothedEncodeMs * (1.0 - media_main_kEncodeEmaAlpha) + pureEncodeMs * media_main_kEncodeEmaAlpha;
                 }
                 if (useScreenGrab) {
-                    ce::capture_policy::UpdateWgcServiceTimeEma(
-                        currentEncodeMs, pureEncodeMs, media_main_kEncodeEmaAlpha, smoothedWgcRepeatServiceMs,
-                        wgcRepeatServiceSamples);
+                    wgcRepeatService.Observe(currentEncodeMs, pureEncodeMs, media_main_kEncodeEmaAlpha, frameIntervalMs);
                 } else {
                     observeInjectRepeatService(currentEncodeMs, pureEncodeMs);
                     if (injectProactiveOverloadRepeatThisTick) {
@@ -209,7 +207,7 @@ if (!scheduledLiveCfrTick || catchupTicksThisLoop <= 1 || !MediaState().hasLastF
 
 const size_t freshCatchupReserveFrames =
     useScreenGrab && isWgcEffectiveContentDelayActive() ? getWgcDelayReservoirLowWaterFrames() : 0u;
-const double freshCatchupServiceMs = std::max(smoothedWgcFreshServiceMs, smoothedEncodeMs);
+const double freshCatchupServiceMs = std::max(wgcFreshService.Ms(), smoothedEncodeMs);
 const bool freshCatchupServiceTooSlow = ce::capture_policy::IsEncoderTooSlowForTargetFps(
     freshCatchupServiceMs, frameIntervalMs, outputFps);
 uint32_t remainingFreshCatchupBudget =
@@ -576,9 +574,7 @@ for (uint32_t extraTick = 1; extraTick < catchupTicksThisLoop; ++extraTick) {
                                              pureEncodeMs * media_main_kEncodeEmaAlpha;
             }
             if (freshAccepted && !recoveredCatchupEncodeFailure) {
-                ce::capture_policy::UpdateWgcServiceTimeEma(
-                    currentEncodeMs, pureEncodeMs, media_main_kEncodeEmaAlpha, smoothedWgcFreshServiceMs,
-                    wgcFreshServiceSamples);
+                wgcFreshService.Observe(currentEncodeMs, pureEncodeMs, media_main_kEncodeEmaAlpha, frameIntervalMs);
             }
             UpdateEncoderBottleneckFlag(smoothedEncodeMs, frameIntervalMs,
                                         ce::capture_policy::IsEncoderStartupWindow(
@@ -657,7 +653,7 @@ for (uint32_t extraTick = 1; extraTick < catchupTicksThisLoop; ++extraTick) {
                     "shortfall=%u buffered=%zu reserve=%zu freshSvcEma=%.2fms",
                     static_cast<long long>(signedSelectionErrorUs),
                     static_cast<long long>(signedRawSelectionErrorUs), outputShortfallTicks,
-                    bufferedWgcFrames.size(), freshCatchupReserveFrames, smoothedWgcFreshServiceMs);
+                    bufferedWgcFrames.size(), freshCatchupReserveFrames, wgcFreshService.Ms());
                 s_lastGridCatchupLogTick = gridCatchupNowTick;
             }
 
@@ -674,7 +670,7 @@ for (uint32_t extraTick = 1; extraTick < catchupTicksThisLoop; ++extraTick) {
             ++wgcFreshCatchupTotal;
             --remainingFreshCatchupBudget;
             if (MediaState().isEncoderBottlenecked.load(std::memory_order_relaxed) ||
-                smoothedWgcFreshServiceMs >=
+                wgcFreshService.Ms() >=
                     frameIntervalMs * ce::capture_policy::kWgcFreshCatchupServiceBudgetRatio) {
                 remainingFreshCatchupBudget = 0;
             }
@@ -715,9 +711,7 @@ for (uint32_t extraTick = 1; extraTick < catchupTicksThisLoop; ++extraTick) {
         }
     }
     if (useScreenGrab) {
-        ce::capture_policy::UpdateWgcServiceTimeEma(
-            currentEncodeMs, pureEncodeMs, media_main_kEncodeEmaAlpha, smoothedWgcRepeatServiceMs,
-            wgcRepeatServiceSamples);
+        wgcRepeatService.Observe(currentEncodeMs, pureEncodeMs, media_main_kEncodeEmaAlpha, frameIntervalMs);
     } else {
         observeInjectRepeatService(currentEncodeMs, pureEncodeMs);
     }

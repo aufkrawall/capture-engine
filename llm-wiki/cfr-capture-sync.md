@@ -29,6 +29,21 @@ Stale-risk: low
   (`same_stamp_frames.h`, 16 rows, one second in eight) keeps watching whether the pictures are new in other games too. Many
   `samePicture` there would mean hidden repeats that the repeat counters cannot see.
 
+## A stall is no overload (2026-12-19, fixed, hardware run pending)
+
+- `20261219_192207` at 20:14:31: the encoder thread waited 60 and 43 ms with 0 ms of CPU. Finished packets came back 90 ms later
+  than usual and the game's frames were missing too, so the driver or GPU stood still; nothing of CE held the thread.
+- The reaction was CE's: the smoothed cost of a fresh frame (weight 0.1) rose from 2 to 12 ms, over the budget of 7.9. The
+  overload pacer started and warned, and catch-up refused the fresh frames it had (41-47 buffered), so 2 pictures were shown
+  twice. Also in `20261219_174638`.
+- **Fix:** `capture_policy/service_time.h` (`ServiceTime`, also for inject). A frame of more than two intervals counts as two
+  unless the one before it was as slow. A lasting overload counts in full from its second frame; the tests start pacing after 9,
+  5 and 2 frames at 12, 18 and 55 ms, as before.
+- Rejected: a median of the last three. Where every third frame is expensive it would never see the overload.
+- **Log lines:** `Slow loop iteration` says whether it was the only one within a second and whether the thread waited or computed;
+  `pacer entered` says whether encoding or writing is too slow, and each logged entry has its exit; `SingleStalls=` in
+  `[WGC CFR OVERLOAD PACER]` counts what did not count in full.
+
 ## After a stall: pictures for the slot, and no holes (2026-12-18, hardware run pending)
 
 - **One slot per pass.** `ResolveCfrSlotQpc` (`capture_policy/cfr_startup.h`) names the output slot a loop pass fills, for

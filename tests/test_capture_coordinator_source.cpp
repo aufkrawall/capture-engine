@@ -286,8 +286,8 @@ TEST(CaptureCoordinatorSourceTest, WgcCatchupRecoveryChangesPixelsOnlyOnTheImmut
     EXPECT_NE(recovery.find("GetWgcFreshCatchupBudgetThisLoop"), std::string::npos);
     EXPECT_NE(recovery.find("getWgcDelayReservoirLowWaterFrames"), std::string::npos);
     EXPECT_NE(recovery.find("isWgcEffectiveContentDelayActive"), std::string::npos);
-    EXPECT_NE(recovery.find("smoothedWgcFreshServiceMs"), std::string::npos);
-    EXPECT_NE(recovery.find("UpdateWgcServiceTimeEma("), std::string::npos);
+    EXPECT_NE(recovery.find("wgcFreshService.Ms()"), std::string::npos);
+    EXPECT_NE(recovery.find("wgcFreshService.Observe("), std::string::npos);
     EXPECT_NE(recovery.find("currentEncodeMs, pureEncodeMs, media_main_kEncodeEmaAlpha"), std::string::npos);
     EXPECT_NE(recovery.find("ShouldUseFreshWgcCatchupFrame"), std::string::npos);
     EXPECT_NE(recovery.find("ApplyCfrCaptureSyncPhaseLock"), std::string::npos);
@@ -338,8 +338,8 @@ TEST(CaptureCoordinatorSourceTest, ScreenGrabOverloadPacingRepeatsWithoutMovingT
     const std::string pacerIntegration = source.substr(telemetryTick, ordinarySelection - telemetryTick);
     EXPECT_NE(pacerIntegration.find("IsWgcIngressSourceAtOrAboveCfrTarget"), std::string::npos);
     EXPECT_NE(pacerIntegration.find("wgcFreshAvailableAtTickStart"), std::string::npos);
-    EXPECT_NE(pacerIntegration.find("smoothedWgcFreshServiceMs"), std::string::npos);
-    EXPECT_NE(pacerIntegration.find("smoothedWgcRepeatServiceMs"), std::string::npos);
+    EXPECT_NE(pacerIntegration.find("wgcFreshService.Ms()"), std::string::npos);
+    EXPECT_NE(pacerIntegration.find("wgcRepeatService.Ms()"), std::string::npos);
     EXPECT_NE(pacerIntegration.find("CFR PTS and audio timeline unchanged"), std::string::npos);
     EXPECT_EQ(pacerIntegration.find("++liveTicksOutput"), std::string::npos);
     EXPECT_EQ(pacerIntegration.find("scheduledOutputQpc ="), std::string::npos);
