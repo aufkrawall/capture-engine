@@ -53,14 +53,75 @@ struct FinalOutputTimelineState {
 // state without pulling the hook logging/runtime declarations into public API
 // headers. The hook-side capture-pacing helper aliases this exact type.
 struct FinalOutputCadenceState {
+    // Phase-advancing grid anchor (microseconds). The next frame is eligible at
+    // lastCaptureUs + minSpacingUs; on acceptance the anchor advances by one
+    // targetIntervalUs (clamped against stalls and bursts) instead of resetting
+    // greedily to nowUs, which would halve rates slightly above publicationFps.
     std::atomic<int64_t> lastCaptureUs{0};
     std::atomic<uint64_t> pacedCaptureSkipCount{0};
+    std::atomic<uint64_t> acceptedCaptureCount{0};
 
     void Reset() {
         lastCaptureUs.store(0, std::memory_order_release);
         pacedCaptureSkipCount.store(0, std::memory_order_release);
+        acceptedCaptureCount.store(0, std::memory_order_release);
     }
 };
+
+struct CaptureCadenceStep {
+    bool skip = false;
+    int64_t nextAnchorUs = 0;
+    int64_t untilUs = 0;
+};
+
+// Evaluate one frame arrival against the phase-advancing publication gate.
+//
+// A greedy min-spacing gate (`lastCaptureUs = nowUs` on accept) drops every
+// second frame whenever the source interval sits just below `minSpacingUs`
+// (for example 138.4 fps / 7225 us against a 120 fps gate with minSpacing
+// 7292 us collapses to 69.3 fps and oscillates at 137.1 fps). Advancing the
+// anchor by one targetIntervalUs preserves the fractional phase so the
+// accepted stream stays near publicationFps across all higher source rates,
+// while clamping against stalls (`>= 2 * targetIntervalUs`) and sudden bursts
+// (`nowUs - targetIntervalUs / 2`).
+inline CaptureCadenceStep EvaluateCaptureCadenceStep(int64_t previousAnchorUs, int64_t nowUs,
+                                                     int64_t targetIntervalUs, int64_t minSpacingUs,
+                                                     int64_t resetThresholdUs) {
+    CaptureCadenceStep step;
+    if (targetIntervalUs <= 0 || minSpacingUs <= 0) {
+        step.nextAnchorUs = nowUs;
+        return step;
+    }
+
+    // Rebase on first frame, real backwards clock jump (> 1 target interval;
+    // an early arrival inside earlySlackUs can legitimately place the anchor
+    // slightly ahead of nowUs without being a rollback), or a long stall.
+    const bool realRollback = previousAnchorUs > 0 && nowUs < previousAnchorUs - targetIntervalUs;
+    const bool longStall = previousAnchorUs > 0 && nowUs > previousAnchorUs &&
+                           (nowUs - previousAnchorUs) > resetThresholdUs;
+    if (previousAnchorUs == 0 || realRollback || longStall) {
+        step.nextAnchorUs = nowUs;
+        return step;
+    }
+
+    const int64_t elapsedUs = nowUs - previousAnchorUs;
+    if (elapsedUs < minSpacingUs) {
+        step.skip = true;
+        step.nextAnchorUs = previousAnchorUs;
+        step.untilUs = minSpacingUs - elapsedUs;
+        return step;
+    }
+
+    if (elapsedUs >= targetIntervalUs * 2) {
+        step.nextAnchorUs = nowUs;
+        return step;
+    }
+
+    const int64_t gridAdvanceUs = previousAnchorUs + targetIntervalUs;
+    const int64_t burstFloorUs = nowUs - (targetIntervalUs / 2);
+    step.nextAnchorUs = std::max(gridAdvanceUs, burstFloorUs);
+    return step;
+}
 
 inline void ResetFinalOutputTimelineClock(FinalOutputTimelineState& state) {
     state.lastTimestampQpc.store(0, std::memory_order_release);

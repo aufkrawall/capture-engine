@@ -60,32 +60,26 @@ inline bool ShouldSkipCaptureForTargetCadenceAtUs(
     const int64_t resetThresholdUs = targetIntervalUs * 8;
     int64_t lastCaptureUs = gate.lastCaptureUs.load(std::memory_order_acquire);
     for (;;) {
-        // Rebase on first frame, time jump, or a long source stall.
-        if (lastCaptureUs == 0 || nowUs < lastCaptureUs || nowUs - lastCaptureUs > resetThresholdUs) {
-            if (gate.lastCaptureUs.compare_exchange_weak(lastCaptureUs, nowUs, std::memory_order_acq_rel,
-                                                         std::memory_order_acquire)) {
-                return false;  // Capture this frame
-            }
-            continue;
-        }
-
-        const int64_t elapsedUs = nowUs - lastCaptureUs;
-        if (elapsedUs < minSpacingUs) {
-            uint64_t skipCount = gate.pacedCaptureSkipCount.fetch_add(1, std::memory_order_relaxed) + 1;
+        const auto step = ce::capture_policy::EvaluateCaptureCadenceStep(
+            lastCaptureUs, nowUs, targetIntervalUs, minSpacingUs, resetThresholdUs);
+        if (step.skip) {
+            const uint64_t skipCount = gate.pacedCaptureSkipCount.fetch_add(1, std::memory_order_relaxed) + 1;
             if (skipCount <= 10 || (skipCount % 1000) == 0) {
+                const uint64_t acceptedCount = gate.acceptedCaptureCount.load(std::memory_order_relaxed);
                 HookLogImportant(
                     "%s: Pacing capture skip #%llu (until=%lldus interval=%lldus minSpacing=%lldus slack=%lldus "
-                    "captureFps=%d publicationFps=%u)",
+                    "captureFps=%d publicationFps=%u accepted=%llu)",
                     apiTag, static_cast<unsigned long long>(skipCount),
-                    static_cast<long long>(minSpacingUs - elapsedUs), static_cast<long long>(targetIntervalUs),
+                    static_cast<long long>(step.untilUs), static_cast<long long>(targetIntervalUs),
                     static_cast<long long>(minSpacingUs), static_cast<long long>(earlySlackUs), captureFps,
-                    publicationFps);
+                    publicationFps, static_cast<unsigned long long>(acceptedCount));
             }
             return true;  // Skip
         }
 
-        if (gate.lastCaptureUs.compare_exchange_weak(lastCaptureUs, nowUs, std::memory_order_acq_rel,
+        if (gate.lastCaptureUs.compare_exchange_weak(lastCaptureUs, step.nextAnchorUs, std::memory_order_acq_rel,
                                                      std::memory_order_acquire)) {
+            gate.acceptedCaptureCount.fetch_add(1, std::memory_order_relaxed);
             return false;  // Capture this frame
         }
     }
