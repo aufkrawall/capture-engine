@@ -183,7 +183,7 @@ bypass, blanket-picture-type, and flush-drain behavior.
 
 ## Achieved bitrate and overshoot (2026-12-19)
 
-`[VideoEncoder] Video bitrate: achieved=.. target=..(+x%) max=.. peak1s=..(+y% of max)@Ns bytes=.. dur=.. encoder=.. rc=..
+`[VideoEncoder] Video bitrate: achieved=.. target=..(+x%) max=.. peak1s=..(+y% of max)@Ns peak10s=..(+z% of max)@Ns bytes=.. dur=.. encoder=.. rc=..
 buffer=..` at the end of every recording file (`mediaengine/mux/written_bitrate.h`) counts the video track alone; file
 properties add audio and container. Known reasons for a file above its VBR target, from code, not measured on hardware:
 
@@ -195,7 +195,9 @@ properties add audio and container. Known reasons for a file above its VBR targe
 - `max_bitrate=0` or empty sets no maximum, so NVENC keeps the preset's; it does not mean "same as bitrate".
 
 Measured (2026-12-19, av1_nvenc, 4K120, target 125, maximum 200 Mbps): 125.07 over 15 min and 126.43 over 17 min; the highest
-second was 5% and 8% above the maximum.
+second was 5% and 8% above the maximum. 2026-12-20, maximum 150: 124.5 over 34 min and 123.8 over 44 min; the highest
+rolling second was 14% and 19% above the maximum, both at the hard cut of returning to the game, the highest ten seconds
+0.7% and 0.6%. So judge a rate control by `peak10s` (ten whole seconds; absent below 10 s), not by `peak1s`.
 
 Open: a user reports 88-89 for 80 Mbps. Encoder, clip length, frame rates and the line above decide which one it is.
 

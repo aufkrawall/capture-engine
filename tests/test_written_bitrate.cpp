@@ -33,7 +33,37 @@ TEST(WrittenBitrateTest, StatesTheOvershootAndTheHighestSecond) {
     EXPECT_EQ(meter.PeakSecondBps(), 160'000'000);
     EXPECT_EQ(meter.Describe(10'000'000),
               "achieved=88.00Mbps target=80.00Mbps(+10.0%) max=80.00Mbps peak1s=160.00Mbps(+100.0% of max)@9s "
-              "bytes=110000000 dur=10.0s");
+              "peak10s=88.00Mbps(+10.0% of max)@0s bytes=110000000 dur=10.0s");
+}
+
+TEST(WrittenBitrateTest, TheHighestTenSecondsTellAMomentFromALastingOvershoot) {
+    WrittenBitrateMeter moment;
+    moment.SetTarget(100'000'000, 100'000'000);
+    Write(moment, 0, 20, 90);
+    Write(moment, 20, 1, 190);
+    Write(moment, 21, 19, 90);
+    EXPECT_EQ(moment.PeakSecondBps(), 190'000'000);
+    EXPECT_EQ(moment.PeakWindowBps(), 100'000'000);
+
+    WrittenBitrateMeter lasting;
+    lasting.SetTarget(100'000'000, 100'000'000);
+    Write(lasting, 0, 20, 90);
+    Write(lasting, 20, 12, 120);
+    Write(lasting, 32, 8, 90);
+    EXPECT_EQ(lasting.PeakWindowBps(), 120'000'000);
+    EXPECT_NE(lasting.Describe(40'000'000).find("peak10s=120.00Mbps(+20.0% of max)@20s"), std::string::npos)
+        << lasting.Describe(40'000'000);
+}
+
+TEST(WrittenBitrateTest, SecondsWithoutPacketsCountInTheTenSeconds) {
+    WrittenBitrateMeter meter;
+    Write(meter, 0, 5, 100);
+    Write(meter, 8, 2, 100);  // three empty seconds inside the window
+    EXPECT_EQ(meter.PeakWindowBps(), 70'000'000);
+    Write(meter, 40, 6, 100);  // and nothing left of it after a long hole
+    EXPECT_EQ(meter.PeakWindowBps(), 70'000'000);
+    Write(meter, 46, 2, 100);
+    EXPECT_EQ(meter.PeakWindowBps(), 80'000'000);
 }
 
 TEST(WrittenBitrateTest, ARateTheEncoderWasNotGivenIsNotCompared) {
@@ -62,6 +92,7 @@ TEST(WrittenBitrateTest, TheNextRecordingStartsEmptyAndKeepsItsTarget) {
     meter.ResetWritten();
     EXPECT_EQ(meter.Bytes(), 0u);
     EXPECT_EQ(meter.PeakSecondBps(), 0);
+    EXPECT_EQ(meter.PeakWindowBps(), 0);
     EXPECT_EQ(meter.AverageBps(0), 0) << "a recording without a length has no rate";
     Write(meter, 0, 1, 40);
     EXPECT_EQ(meter.Describe(1'000'000),
