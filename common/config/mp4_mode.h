@@ -39,7 +39,8 @@ inline bool ParseMp4Mode(std::string_view text, Mp4Mode* mode) {
         ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
     for (const Mp4Mode candidate : {Mp4Mode::kHybrid, Mp4Mode::kRegular, Mp4Mode::kFragmented}) {
         if (folded == Mp4ModeName(candidate)) {
-            *mode = candidate;
+            if (mode)
+                *mode = candidate;
             return true;
         }
     }

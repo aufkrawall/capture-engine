@@ -188,7 +188,7 @@ int VideoEncoder::WriteInterleavedPacket(AVPacket* packet) {
 }
 
 void VideoEncoder::ReportFirstFragment() {
-    if (!firstFragmentWatch.Waiting() || !fmtCtx->pb)
+    if (!firstFragmentWatch.Waiting() || !fmtCtx || !fmtCtx->pb)
         return;
     const uint64_t nowMs = GetTickCount64();
     const int64_t position = avio_tell(fmtCtx->pb);

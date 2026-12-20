@@ -84,4 +84,6 @@ TEST(ConfigSchemaMp4ModeTest, DependsOnMp4OrMovContainer) {
         EXPECT_TRUE(ce::config::ParseMp4Mode(entry->values[i], &mode)) << entry->values[i];
         EXPECT_STREQ(ce::config::Mp4ModeName(mode), entry->values[i]);
     }
+    EXPECT_TRUE(ce::config::ParseMp4Mode("hybrid", nullptr));
+    EXPECT_FALSE(ce::config::ParseMp4Mode("invalid", nullptr));
 }

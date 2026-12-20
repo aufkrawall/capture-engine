@@ -474,6 +474,23 @@ TEST_F(Mp4ModeTest, AnInterruptedFileIsRepairedWhereverItWasCutOff) {
     }
 }
 
+TEST_F(Mp4ModeTest, AFragmentIndexCutOffInsideItsExtendedSizeHeaderIsStillRepaired) {
+    RecordingSpec spec;
+    spec.mode = Mp4Mode::kHybrid;
+    spec.video = Video::kHevc;
+    spec.audio = {"aac"};
+    RecordedOutput output;
+    ASSERT_TRUE(Record(spec, &output));
+    Bytes running = output.FileAfter(output.writesBeforeTrailer);
+    // Append a 12-byte truncated 64-bit extended-size moof header (size=1, type="moof", partial largesize).
+    const uint8_t partialMoof[12] = {0, 0, 0, 1, 'm', 'o', 'o', 'f', 0, 0, 0, 0};
+    running.insert(running.end(), std::begin(partialMoof), std::end(partialMoof));
+    const std::filesystem::path staging = Save(running, L"capture_stage_ext_moof.mp4");
+    const RecoveryReport report = ce::media::RecoverInterruptedRecording(staging);
+    ASSERT_EQ(report.outcome, RecoveryOutcome::kRecovered) << report.detail;
+    EXPECT_EQ(BoxTypes(ReadBytes(report.output)).find("moof"), std::string::npos);
+}
+
 // The stop writes the index behind the fragments and then patches one size in front of them. Ended by force between any
 // two of these writes, the file must still be readable in full.
 TEST_F(Mp4ModeTest, AStopInterruptedBetweenAnyTwoWritesLosesNothing) {

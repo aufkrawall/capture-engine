@@ -39,7 +39,7 @@ bool TryReserveLogSlot(Ring& ring, uint32_t& index, uint32_t slots = 1) {
         // turn unsigned subtraction into a false full-ring verdict.
         const uint32_t read = ring.readIndex.load(std::memory_order_acquire);
         uint32_t write = ring.writeIndex.load(std::memory_order_relaxed);
-        if (static_cast<uint32_t>(write - read) + slots > Ring::SLOT_COUNT)
+        if (slots > Ring::SLOT_COUNT || static_cast<uint32_t>(write - read) > Ring::SLOT_COUNT - slots)
             return false;
         if (ring.writeIndex.compare_exchange_weak(write, write + slots, std::memory_order_acq_rel,
                                                   std::memory_order_relaxed)) {
@@ -110,7 +110,8 @@ template <class Ring, size_t Size>
 bool TryPopLogRecord(Ring& ring, uint32_t& read, char (&record)[Size]) {
     static_assert(Ring::SLOT_COUNT > 0 && (Ring::SLOT_COUNT & (Ring::SLOT_COUNT - 1)) == 0);
     static_assert(Size >= LogRecordCapacity<Ring>());
-    if (read == ring.writeIndex.load(std::memory_order_acquire))
+    const uint32_t write = ring.writeIndex.load(std::memory_order_acquire);
+    if (read == write)
         return false;
     if (!ring.committed[read % Ring::SLOT_COUNT].load(std::memory_order_acquire))
         return false;
@@ -118,6 +119,8 @@ bool TryPopLogRecord(Ring& ring, uint32_t& read, char (&record)[Size]) {
     const uint32_t announced = head[0] == '{' ? static_cast<uint32_t>(static_cast<unsigned char>(head[1]) - '0') : 1;
     const bool several = announced >= 2 && announced <= MaxSlotsPerLogRecord<Ring>();
     const uint32_t slots = several ? announced : 1;
+    if (static_cast<uint32_t>(write - read) < slots)
+        return false;
     for (uint32_t part = 1; part < slots; ++part) {
         if (!ring.committed[(read + part) % Ring::SLOT_COUNT].load(std::memory_order_acquire))
             return false;

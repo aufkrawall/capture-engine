@@ -62,7 +62,15 @@ std::unique_ptr<LineOutput> OpenFileOutput(const std::string& path) {
 
 FileWriter::FileWriter(std::unique_ptr<LineOutput> output)
     : output_(std::move(output)), batchWritten_(CreateEventW(nullptr, FALSE, FALSE, nullptr)) {
-    thread_ = std::thread([this] { Run(); });
+    try {
+        thread_ = std::thread([this] { Run(); });
+    } catch (...) {
+        if (batchWritten_) {
+            CloseHandle(batchWritten_);
+            batchWritten_ = nullptr;
+        }
+        throw;
+    }
 }
 
 FileWriter::~FileWriter() {
@@ -161,12 +169,18 @@ void FileWriter::Run() {
 bool FileWriter::Drain(uint32_t limitMs) const {
     const uint64_t target = appended_.load(std::memory_order_acquire);
     const uint64_t deadline = GetTickCount64() + limitMs;
+    bool waited = false;
     while (written_.load(std::memory_order_acquire) < target) {
         const uint64_t now = GetTickCount64();
         if (!batchWritten_ || now >= deadline) {
             return false;
         }
+        waited = true;
         WaitForSingleObject(batchWritten_, static_cast<DWORD>(deadline - now));
+    }
+    // Pass the auto-reset event on to any other concurrent Drain() waiter.
+    if (waited && batchWritten_) {
+        SetEvent(batchWritten_);
     }
     return true;
 }

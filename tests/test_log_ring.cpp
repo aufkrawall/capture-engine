@@ -305,6 +305,20 @@ TEST(LogRingTest, AHostThatNeverReadsIsNotReliedOn) {
     EXPECT_TRUE(HasLogConsumer(ring));
 }
 
+TEST(LogRingTest, ARecordClaimingMoreSlotsThanPublishedDoesNotAdvancePastWrite) {
+    using namespace ce::logging;
+    WideRing ring;
+    std::strcpy(ring.buffer[0], "{3f] truncated");
+    ring.committed[0].store(1, std::memory_order_release);
+    ring.committed[1].store(1, std::memory_order_release);
+    ring.committed[2].store(1, std::memory_order_release);
+    ring.writeIndex.store(1, std::memory_order_release);
+    uint32_t read = 0;
+    char record[LogRecordCapacity<WideRing>()]{};
+    EXPECT_FALSE(TryPopLogRecord(ring, read, record));
+    EXPECT_EQ(read, 0u);
+}
+
 TEST(LogRingSourceTest, ProducersShareTheProtocolAndServiceResumesTheReleasedCursor) {
     for (const char* path : {"hook/runtime/hook_common.cpp", "hook/vulkan_layer/layer_ipc.cpp"}) {
         const auto source = ce::test_source::ReadLogicalSource(std::filesystem::current_path() / path);

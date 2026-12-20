@@ -89,33 +89,48 @@ void DropUnfinishedFragmentIndex(const std::filesystem::path& staging, const vol
                               FILE_ATTRIBUTE_NORMAL, nullptr);
     if (file == INVALID_HANDLE_VALUE)
         return;  // the open that follows reports what is wrong with it
-    constexpr int64_t kBoxHeader = 8;
-    constexpr int64_t kLongBoxHeader = 16;
+    constexpr uint64_t kBoxHeader = 8;
+    constexpr uint64_t kLongBoxHeader = 16;
     LARGE_INTEGER size{};
-    GetFileSizeEx(file, &size);
-    for (int64_t offset = 0; size.QuadPart - offset >= kBoxHeader && !Canceled(cancel);) {
+    if (!GetFileSizeEx(file, &size) || size.QuadPart < 0) {
+        CloseHandle(file);
+        return;
+    }
+    const uint64_t fileSize = static_cast<uint64_t>(size.QuadPart);
+    const auto truncateAt = [&](LARGE_INTEGER position, uint64_t offset) {
+        const bool cut = SetFilePointerEx(file, position, nullptr, FILE_BEGIN) && SetEndOfFile(file);
+        DLL_Log("[RecordingRecovery] staging=%s ends inside a fragment's index at %llu of %llu bytes; %s",
+                Leaf(staging).c_str(), static_cast<unsigned long long>(offset),
+                static_cast<unsigned long long>(fileSize), cut ? "cut off" : "ERROR: it could not be cut off");
+    };
+    for (uint64_t offset = 0; fileSize - offset >= kBoxHeader && !Canceled(cancel);) {
         uint8_t header[kLongBoxHeader] = {};
         LARGE_INTEGER position{};
-        position.QuadPart = offset;
+        position.QuadPart = static_cast<LONGLONG>(offset);
         DWORD read = 0;
         if (!SetFilePointerEx(file, position, nullptr, FILE_BEGIN) ||
             !ReadFile(file, header, sizeof(header), &read, nullptr) || read < kBoxHeader)
             break;
-        int64_t boxSize = AV_RB32(header);
-        if (boxSize == 1 && read == sizeof(header))
-            boxSize = static_cast<int64_t>(AV_RB64(header + kBoxHeader));
-        if (boxSize < kBoxHeader)
+        const bool isMoof = std::memcmp(header + 4, "moof", 4) == 0;
+        uint64_t boxSize = AV_RB32(header);
+        if (boxSize == 1) {
+            if (read < sizeof(header)) {
+                if (isMoof)
+                    truncateAt(position, offset);
+                break;
+            }
+            boxSize = AV_RB64(header + kBoxHeader);
+            if (boxSize < kLongBoxHeader)
+                break;
+        } else if (boxSize < kBoxHeader) {
             break;  // runs to the end of the file, or no box at all
-        if (boxSize <= size.QuadPart - offset) {
+        }
+        if (boxSize <= fileSize - offset) {
             offset += boxSize;
             continue;
         }
-        if (std::memcmp(header + 4, "moof", 4) == 0) {
-            const bool cut = SetFilePointerEx(file, position, nullptr, FILE_BEGIN) && SetEndOfFile(file);
-            DLL_Log("[RecordingRecovery] staging=%s ends inside a fragment's index at %lld of %lld bytes; %s",
-                    Leaf(staging).c_str(), static_cast<long long>(offset), static_cast<long long>(size.QuadPart),
-                    cut ? "cut off" : "ERROR: it could not be cut off");
-        }
+        if (isMoof)
+            truncateAt(position, offset);
         break;
     }
     CloseHandle(file);

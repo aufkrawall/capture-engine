@@ -513,6 +513,7 @@ void LogFinalDurationSummary(AVFormatContext* fmtCtx, int64_t finalDurationUs, u
 void VideoEncoder::ResetPacketTimelineDiagnostics() {
     writtenPacketTimelines.clear();
     videoBitrate.ResetWritten();
+    firstFragmentWatch = {};
     lastMuxerVideoPtsUs.store(0, std::memory_order_relaxed);
 }
 
