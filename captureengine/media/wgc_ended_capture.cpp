@@ -30,13 +30,14 @@ void CloseNow(const char* what, EndedCapture& ended) {
     // No more frame events first, then the frames, then the session. The other way round Windows closes a session that
     // still delivers frames to us.
     if (ended.framePool) {
-        RunStep("FrameArrived unsubscribe", [&] { ended.framePool.FrameArrived(ended.frameArrived); });
+        if (ended.frameArrived)
+            RunStep("FrameArrived unsubscribe", [&] { ended.framePool.FrameArrived(ended.frameArrived); });
         RunStep("Frame pool close", [&] { ended.framePool.Close(); });
     }
     const ULONGLONG poolClosed = GetTickCount64();
     if (ended.session)
         RunStep("Capture session close", [&] { ended.session.Close(); });
-    if (ended.item)
+    if (ended.item && ended.itemClosed)
         RunStep("Capture-item Closed unsubscribe", [&] { ended.item.Closed(ended.itemClosed); });
     ended.framePool = nullptr;
     ended.session = nullptr;

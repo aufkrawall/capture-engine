@@ -169,4 +169,29 @@ TEST_F(SameStampFramesTest, ResetForgetsEverything) {
     EXPECT_EQ(frames.Counts().pairs, 0u);
 }
 
+TEST_F(SameStampFramesTest, AnUncomparedPairDoesNotInheritAnEarlierPairsResult) {
+    // First pair is new and not shown again; second pair's first frame has no readback (size changed? no, skipped via
+    // null texture), so the pair cannot be compared. The frame after it must not reuse the earlier pair's flag.
+    Show(kStart, Picture(1));
+    Show(kStart, Picture(2));
+    Show(kStart + kRefresh, Picture(3));
+    ASSERT_EQ(frames.Counts().newPicture, 1u);
+    ASSERT_EQ(frames.Counts().shownNext, 0u);
+
+    Show(kStart + 2 * kRefresh, Picture(1));
+    Show(kStart + 2 * kRefresh, Picture(2));
+    Show(kStart + 3 * kRefresh, Picture(2));
+    Show(kStart + 4 * kRefresh, Picture(4));
+    ASSERT_EQ(frames.Counts().newPicture, 2u);
+    ASSERT_EQ(frames.Counts().shownNext, 1u);
+
+    frames.Observe(kStart + 5 * kRefresh, kQpcFrequency, device.Get(), context.Get(), nullptr);
+    Show(kStart + 5 * kRefresh, Picture(5));
+    Show(kStart + 6 * kRefresh, Picture(5));
+    Show(kStart + 7 * kRefresh, Picture(6));
+    EXPECT_EQ(frames.Counts().compared, 2u);
+    EXPECT_EQ(frames.Counts().shownNext, 1u);
+    EXPECT_NE(frames.Describe().find("pairs=3 of 11"), std::string::npos) << frames.Describe();
+}
+
 }  // namespace

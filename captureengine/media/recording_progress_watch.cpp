@@ -48,10 +48,11 @@ void WatchRecordingProgress(RecordingProgressWatch& watch) {
     }
     if (event != RecordingProgressWatch::Event::Stalled)
         return;
+    const auto capture = MediaState().wgcCap.Load();
     LogError("[RecordingProgress] ERROR: no frame encoded for %llu ms although the recording is live (encoded=%u "
              "captured=%u queued=%zu): a recording thread stands still",
              static_cast<unsigned long long>(watch.StillMs()), encodedFrames,
-             MediaState().wgcCap ? MediaState().wgcCap->GetInputFrameCount() : 0u, MediaState().frameQueue.Size());
+             capture ? capture->GetInputFrameCount() : 0u, MediaState().frameQueue.Size());
     // A client's own process is not dumped, and one dump says it all.
     static std::atomic<bool> dumped{false};
     if (!MediaState().ownsProcess || dumped.exchange(true))

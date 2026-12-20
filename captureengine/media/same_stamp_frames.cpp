@@ -71,17 +71,20 @@ void SameStampFrames::Observe(int64_t stampQpc, int64_t qpcFrequency, ID3D11Devi
     const bool sampling =
         qpcFrequency > 0 && ((stampQpc - firstStamp_) / qpcFrequency) % kSampleEverySeconds == 0;
     size_t slot = kNone;
-    if (device && context && texture && (sampling || (followsPair && lastSlot_ != kNone))) {
+    if (device && context && texture && (sampling || (followsPair && lastPairCompared_ && lastSlot_ != kNone))) {
         slot = CopyRows(device, context, texture);
     }
-    if (slot != kNone && lastSlot_ != kNone && (pair || followsPair)) {
+    bool pairCompared = false;
+    if (slot != kNone && lastSlot_ != kNone && (pair || (followsPair && lastPairCompared_))) {
         ++slots_[slot].users;
         ++slots_[lastSlot_].users;
         waiting_.push_back({lastSlot_, slot, followsPair});
+        pairCompared = pair;
     }
     lastSlot_ = slot;
     lastStamp_ = stampQpc;
     lastWasPair_ = pair;
+    lastPairCompared_ = pairCompared;
 }
 
 size_t SameStampFrames::CopyRows(ID3D11Device* device, ID3D11DeviceContext* context, ID3D11Texture2D* texture) {
@@ -177,6 +180,7 @@ void SameStampFrames::DropReadback() {
     waiting_.clear();
     slots_ = {};
     lastSlot_ = kNone;
+    lastPairCompared_ = false;
     lastPairWasNew_ = false;
 }
 

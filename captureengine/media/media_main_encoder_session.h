@@ -56,6 +56,8 @@ private:
     ce::capture_policy::ServiceTime wgcFreshService;
     ce::capture_policy::ServiceTime wgcRepeatService;
     ce::capture_policy::WgcOverloadRepeatPacerState wgcOverloadRepeatPacer{};
+    uint64_t lastWgcOverloadPacerLogTick = 0;
+    bool wgcOverloadPacerEntryLogged = false;  // every entry in the log gets its exit
     ce::capture_policy::CfrMuxByteBudgetState cfrMuxByteBudget{};
     uint64_t cfrMuxByteBudgetActiveSinceMs = 0;
     uint64_t cfrMuxByteBudgetLastProgressLogMs = 0;

@@ -87,6 +87,7 @@ private:
     std::array<Slot, kSlots> slots_;
     std::vector<Comparison> waiting_;
     size_t lastSlot_ = kNone;
+    bool lastPairCompared_ = false;
     bool lastPairWasNew_ = false;
     ID3D11Device* device_ = nullptr;  // not owned, only compared
     UINT width_ = 0;
