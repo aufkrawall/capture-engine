@@ -81,14 +81,19 @@ TEST(FinalOutputCaptureSourceTest, VulkanGeneratedPresentsUseVirtualAndScheduled
 
     const std::string correlator =
         ReadSource("captureengine/media/media_main_encoder_inject_display_timing.cpp");
+    const std::string engineSource =
+        ReadSource("common/capture/capture_policy/final_output_display_timing_engine.h");
     ASSERT_FALSE(correlator.empty());
-    EXPECT_NE(correlator.find("queuedFrame.frameIndex == observation.frameIndex"),
+    ASSERT_FALSE(engineSource.empty());
+    EXPECT_NE(correlator.find("injectDisplayTimingEngine.Refresh("), std::string::npos)
+        << "media session must delegate final-output timing to FinalOutputDisplayTimingEngine";
+    EXPECT_NE(engineSource.find("queuedFrame.frameIndex == observation.frameIndex"),
               std::string::npos)
         << "delayed display evidence must not retime a reused ring slot";
-    EXPECT_NE(correlator.find("NormalizeFinalOutputDisplayTimestampQpc"),
+    EXPECT_NE(engineSource.find("NormalizeFinalOutputDisplayTimestampQpc"),
               std::string::npos)
         << "display cadence must be retained without adding absolute driver queue latency";
-    EXPECT_NE(correlator.find("matchedScreenTime ? ce::capture_policy::NormalizeFinalOutputDisplayTimestampQpc"),
+    EXPECT_NE(engineSource.find("matchedScreenTime ? NormalizeFinalOutputDisplayTimestampQpc"),
               std::string::npos)
         << "a flip-latch timestamp is not a cadence; its residual must not reach the recording timeline";
 
