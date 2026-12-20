@@ -1,6 +1,14 @@
 # Overlay FG Status
 
-Last cross-checked: 2026-09-14 (Smooth Motion status now comes from the present interposer's output cadence, not from command-list work populations or paired Present gaps; the 2026-07-29 heuristics survive only as the DX11/Vulkan fallback. PID-scoped Vulkan/DLSS FG publication and shared ABI 53 unchanged.)
+Last cross-checked: 2026-12-20 (FFX routing map linkage fix so stale effect-context destruction preserves active FSR FG status); 2026-09-14 (Smooth Motion status now comes from the present interposer's output cadence, not from command-list work populations or paired Present gaps; the 2026-07-29 heuristics survive only as the DX11/Vulkan fallback. PID-scoped Vulkan/DLSS FG publication and shared ABI 53 unchanged.)
+
+### Stale FFX effect context destruction preserving active FSR FG (2026-12-20, fixed, HW retest pending)
+
+- Session `20261220_201446` (0.1.7777, Talos DX12, DLSS ↔ FSR ↔ XeFG switching): on the second FSR FG activation (`20:19:54.547`), the game created and enabled a replacement FSR FG effect context (`00000194474C0000`), then 454 ms later (`20:19:55.001`) lazily destroyed the retired effect context from the first activation (`0000019385AB0000`).
+- **Root cause:** `FrameGenerationRoutingState` in `hook/ffx/ffx_hook_internal.h` was wrapped in an unnamed `namespace { ... }`, giving `inline std::unordered_map<ffxContext, FrameGenerationRoutingState> ffx_hook_g_FrameGenerationRoutingByContext` **internal linkage** per TU (`ffx_hook_context.cpp`, `ffx_hook_context_destroy.cpp`, and `ffx_hook_api.cpp` each got a separate map). `Hooked_ffxDestroyContext` therefore always saw an empty map (`otherEnabledEffect=false`), cleared direct FFX API confirmation and turned FSR FG OFF globally, while `Hooked_ffxConfigure` kept logging `configure unchanged` on its own TU-local map for the next 14 s.
+- **Fix:** renamed to external-linkage `struct FfxFrameGenerationRoutingState` in `hook/ffx/ffx_hook_internal.h`, added self-healing re-latch in `Hooked_ffxConfigure(enabled=1)` if global FFX confirmation is absent, and logged stale effect-context destruction in `hook/ffx/ffx_hook_context_destroy.cpp`.
+- **Invariant:** never put a type referenced by an `inline` header variable inside an anonymous namespace.
+- **Test:** FG flow scenario `FlowFSR.DestroyingStaleEffectContextPreservesActiveFSRFGStatus` (`tests/flow/test_flow_fsr.cpp`).
 
 Primary sources:
 - `hook/present/present_interposer_cadence.h`

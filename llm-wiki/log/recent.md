@@ -1,5 +1,11 @@
 # llm-wiki Log
 
+### 2026-12-20 - Hardcore FG switch validation (`20261220_201446`), stale FFX context linkage fix, and display-timing engine tests
+
+- `20261220_201446` (0.1.7777, Talos DX12, 4m25s @ 120 fps AV1 hybrid MP4 across DLSS 2x–6x ↔ FSR ↔ XeFG): validated timestamp-ordering fix (0 freezes, 0 media warnings, exact `265000000 us` A/V duration, `orderShiftUs=0/10280` caught cleanly at `20:17:32.166`, `uncovered=0` across all 5 swapchain handoffs).
+- Found and fixed stale FSR FG status drop at `20:19:55`: `FrameGenerationRoutingState` in an anonymous namespace in `hook/ffx/ffx_hook_internal.h` gave `ffx_hook_g_FrameGenerationRoutingByContext` per-TU internal linkage, so destroying a retired effect context always saw an empty map and cleared global FSR FG status (`overlay-fg-status.md`). Added `FlowFSR.DestroyingStaleEffectContextPreservesActiveFSRFGStatus`.
+- Extracted `FinalOutputDisplayTimingEngine` (`common/capture/capture_policy/final_output_display_timing_engine.h`) from `MediaEncoderSession`, added multi-second stateful replay unit tests and FG flow bridge `FlowDLSSDynamicFactor.SixToTwoSwitchWithCfrGateFeedsMediaDisplayTimingEngineCleanly` (`cfr-capture-sync.md`).
+
 ### 2026-12-20 - Inject video freeze on 6x→2x DLSS FG switch (`20261220_194939`)
 
 - `20261220_194939` (0.1.7776, Talos DX12, 120 fps AV1 hybrid MP4): first 77 s under 6x MFG were smooth (0 dup/s, 0 lead clamps), then switching 6x→2x froze the video on `frame=9976` for the rest of the recording (`frame=9975` held +8.5 s, `frame=9977` +9,096 s, `timestampCorrectionUs` wrapping `int64_t` every ~8 s).
