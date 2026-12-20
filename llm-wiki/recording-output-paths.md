@@ -1,6 +1,6 @@
 # Recording Output Paths
 
-Last cross-checked: 2026-12-19 (MP4/MOV file types and the recovery of a torn fragment; before: 2026-12-13, staging reservation deferred to `OpenOutputAndWriteHeader()`, explicit inject fast-fail `NoInjectTarget`; unit tests run)
+Last cross-checked: 2026-12-20 (fragment length; 2026-12-19 MP4/MOV file types and the recovery of a torn fragment; before: 2026-12-13, staging reservation deferred to `OpenOutputAndWriteHeader()`, explicit inject fast-fail `NoInjectTarget`; unit tests run)
 
 ## Summary
 
@@ -46,7 +46,7 @@ All capture outputs use `ce::capture_output::ReservedCaptureOutput`:
   A failed cleanup keeps its entry on purpose. Independent of `log_level`, package ACLs and later `output_dir` edits.
 - **What a crash loses:** FFmpeg's open Matroska cluster (now at most `kCrashSafeClusterMs` = 1000 ms,
   `mediaengine/mux/crash_safe_muxing.h`), up to 32 KiB AVIO buffer, CE's async packet queue and FFmpeg's interleave
-  buffer. MP4/MOV lose the fragment that is open (about a second), or everything with `mp4_mode=regular`; see
+  buffer. MP4/MOV lose the fragment that is open (a quarter of a second, plus what waits in the queue), or everything with `mp4_mode=regular`; see
   "MP4/MOV file types".
 - **Recovery** (`mediaengine/mux/recording_recovery.h`, export `MediaEngine_RecoverRecording`): exclusive open fails
   while the writer's reservation handle lives (`kWriterAlive`); an unreachable parent directory (offline network share
@@ -70,7 +70,7 @@ All capture outputs use `ce::capture_output::ReservedCaptureOutput`:
 
 ## MP4/MOV file types (`[Output] mp4_mode`, 2026-12-19)
 
-- `hybrid` (default): FFmpeg `+hybrid_fragmented+frag_keyframe+delay_moov`, `frag_duration` 1 s. While it runs the file is
+- `hybrid` (default): FFmpeg `+hybrid_fragmented+frag_keyframe+delay_moov`, `frag_duration` 0.25 s. While it runs the file is
   `ftyp free free moov moof mdat ...`. At stop the muxer appends the full moov, then patches the size of the second `free`
   so that it becomes one `mdat` over all fragments: `ftyp free mdat moov`. Media data is never rewritten, and the patch is
   the last write, so a stop interrupted between any two writes is still readable. Not combinable with `faststart`.
@@ -80,9 +80,16 @@ All capture outputs use `ce::capture_output::ReservedCaptureOutput`:
   brand, lengths, frame counts, every timestamp, decoded audio) for H.264/HEVC with B-frames, uneven frame times, AV1, and
   AAC/ALAC/FLAC/Opus/PCM in MP4 and AAC/ALAC/PCM in MOV. `default_base_moof` must stay out: it would make the brand `iso5`.
 - `delay_moov` (kept for the priming edit list) means **no fragment is written before every track has a packet**; until then
-  the recording sits in memory. CE's tracks generate silence from the start, so the first fragment comes after about a
-  second. `[VideoEncoder] crash-safe muxing: first fragment written after N ms` says so; `WARN: no fragment written` after
+  the recording sits in memory. CE's tracks generate silence from the start, so the first fragment comes as soon as
+  the encoder delivers. `[VideoEncoder] crash-safe muxing: first fragment written after N ms` says so; `WARN: no fragment written` after
   10 s means a track has no packets.
+- **Why a quarter of a second (2026-12-20):** FFmpeg writes a fragment in one go inside `av_interleaved_write_frame`. At
+  125 Mbit/s the 1 s fragments were 15-25 MB, and a network drive blocked the writer 105 times in 29 min for 0.25-2 s
+  (session 20261220_100517; MKV to the same drive, with 5 MiB clusters: 1-4 times). Nothing was lost: queue peak 49 of
+  512 MB. A quarter is 4-6 MB there and costs a few KB/s of index. Effect on that drive not measured yet.
+- **Do not use `frag_size`.** It can end a fragment on a packet whose own track has none in it yet; FFmpeg n9.1 then takes
+  the packet after it for the track's end and moves the current one's decode time by a frame. The time and keyframe limits
+  ask for an entry first, so they are exact (`AFinishedHybridFileReadsExactlyLikeARegularOne`, also with 20 ms fragments).
 - Replay clips: hybrid means regular there. A clip is written in one go and no recovery looks for a partial one.
 - `fragmented_mp4` is read and ignored. Every config.ini was created with `false`, so it is no choice of regular files.
 - **FFmpeg refuses a whole file that ends inside a `moof`**, with every complete fragment in it. The recovery cuts that
@@ -92,7 +99,8 @@ All capture outputs use `ce::capture_output::ReservedCaptureOutput`:
 - Tests: `Mp4ModeTest` (hybrid = regular, cut at every box, stop interrupted between any two writes, lost destination byte
   for byte, > 4 GiB), `VideoEncoderMp4ModeTest` (through the real writer), `AudioMuxIntegrationTest` (exact ends, both
   modes), `FirstFragmentWatchTest`.
-- Not verified yet: a recording with the real encoders, a network drive, and editors (Premiere, Resolve, Vegas).
+- A real one: 29 min, AV1 + 2x AAC, 27 GB to a network drive, all tracks exact to the sample (session 20261220_100517).
+- Not verified yet: editors (Premiere, Resolve, Vegas).
 
 ## Mapped Drives And Elevation
 

@@ -375,7 +375,7 @@ bool VideoEncoder::OpenOutputAndWriteHeader() {
             if (ce::media::IsMatroskaMuxer(fmtCtx))
                 crashSafety = "clusters <= 1000 ms";
             else if (ce::media::WritesMp4Fragments(fmtCtx, savedConfig.mp4Mode))
-                crashSafety = "fragments of ~1 s";
+                crashSafety = "fragments of ~0.25 s";
             if (ce::media::ApplyCrashSafeMuxing(fmtCtx, savedConfig.mp4Mode))
                 DLL_Log("[VideoEncoder] crash-safe muxing: %s %s%s%s", muxer, crashSafety,
                         ce::media::IsMp4FamilyMuxer(fmtCtx) ? " mp4_mode=" : "",

@@ -210,7 +210,7 @@ which no automated test covers.
    - Result: all tracks end at E to the sample, as in a normally stopped recording.
 6. **MP4/MOV crash-safe (fragmented MP4)** (superseded 2026-12-19 by `[Output] mp4_mode`, default hybrid:
    `recording-output-paths.md`): with `container=mp4|mov`, recordings use
-   `movflags=+frag_keyframe+empty_moov+default_base_moof` with fragments of about 1 s, so a crash leaves every
+   `movflags=+frag_keyframe+empty_moov+default_base_moof` with short fragments (0.25 s since 2026-12-20), so a crash leaves every
    complete fragment playable. A normal stop writes the trailer (fragment index). Recovery drops the incomplete
    fragment and writes a regular (non-fragmented) MP4, whose edit list carries the exact end trim. To verify: exact
    end trim in a normally stopped fragmented file (the moov is written up front, so its edit list cannot hold the

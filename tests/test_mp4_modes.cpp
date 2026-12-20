@@ -199,6 +199,7 @@ struct RecordingSpec {
     Video video = Video::kH264;
     std::vector<const char*> audio;
     double seconds = 3.4;
+    int64_t fragmentUs = 0;  // 0 = the product's length
 };
 
 // Creates the streams and their packets. The packets are the same for every mode.
@@ -230,6 +231,8 @@ bool BuildTracks(const RecordingSpec& spec, AVFormatContext* format, std::vector
         return ::testing::AssertionFailure() << "fixture packets";
     if (!ce::media::ApplyCrashSafeMuxing(context.format, spec.mode))
         return ::testing::AssertionFailure() << "muxer options refused";
+    if (spec.fragmentUs > 0)
+        av_opt_set_int(context.format->priv_data, "frag_duration", spec.fragmentUs, 0);
     auto* buffer = static_cast<unsigned char*>(av_malloc(kAvioBufferBytes));
     context.format->pb = avio_alloc_context(buffer, kAvioBufferBytes, 1, output, nullptr, &RecordedOutput::Write_,
                                             &RecordedOutput::Seek);
@@ -373,24 +376,28 @@ TEST_F(Mp4ModeTest, AFinishedHybridFileReadsExactlyLikeARegularOne) {
             spec.video = video;
             spec.audio = AudioEncodersFor(muxer);
             RecordedOutput regular;
-            RecordedOutput hybrid;
             spec.mode = Mp4Mode::kRegular;
             ASSERT_TRUE(Record(spec, &regular));
-            spec.mode = Mp4Mode::kHybrid;
-            ASSERT_TRUE(Record(spec, &hybrid));
-
             const Bytes regularFile = regular.Finished();
-            const Bytes hybridFile = hybrid.Finished();
-            EXPECT_EQ(BoxTypes(hybridFile), BoxTypes(regularFile));
-            EXPECT_EQ(BoxTypes(hybridFile).find("moof"), std::string::npos);
-            EXPECT_EQ(MajorBrand(hybridFile), MajorBrand(regularFile));
-
             const FileFacts expected = ReadFacts(Save(regularFile, L"regular.mp4"));
-            const FileFacts actual = ReadFacts(Save(hybridFile, L"hybrid.mp4"));
             ASSERT_EQ(expected.tracks.size(), 1 + spec.audio.size());
-            ExpectSameTracks(actual, expected);
-            for (size_t i = 1; i < actual.tracks.size(); ++i)
-                EXPECT_GT(actual.tracks[i].decodedSamples, 3 * kSampleRate) << actual.tracks[i].summary;
+            spec.mode = Mp4Mode::kHybrid;
+            // Also so short that many fragments lack a track and end on any track's packet.
+            for (const int64_t fragmentUs : {int64_t{0}, int64_t{20000}}) {
+                SCOPED_TRACE("fragment us " + std::to_string(fragmentUs));
+                spec.fragmentUs = fragmentUs;
+                RecordedOutput hybrid;
+                ASSERT_TRUE(Record(spec, &hybrid));
+                const Bytes hybridFile = hybrid.Finished();
+                EXPECT_EQ(BoxTypes(hybridFile), BoxTypes(regularFile));
+                EXPECT_EQ(BoxTypes(hybridFile).find("moof"), std::string::npos);
+                EXPECT_EQ(MajorBrand(hybridFile), MajorBrand(regularFile));
+
+                const FileFacts actual = ReadFacts(Save(hybridFile, L"hybrid.mp4"));
+                ExpectSameTracks(actual, expected);
+                for (size_t i = 1; i < actual.tracks.size(); ++i)
+                    EXPECT_GT(actual.tracks[i].decodedSamples, 3 * kSampleRate) << actual.tracks[i].summary;
+            }
         }
     }
 }
@@ -402,15 +409,18 @@ TEST_F(Mp4ModeTest, AnInterruptedFileIsRepairedWhereverItWasCutOff) {
         const char* muxer;
         Mp4Mode mode;
         const char* boxes;
-    } cases[] = {{"mp4", Mp4Mode::kHybrid, "ftyp free free moov moof mdat moof"},
-                 {"mov", Mp4Mode::kHybrid, "ftyp wide wide moov moof mdat moof"},
-                 {"mp4", Mp4Mode::kFragmented, "ftyp moov moof mdat moof"}};
+        int64_t fragmentUs;
+    } cases[] = {{"mp4", Mp4Mode::kHybrid, "ftyp free free moov moof mdat moof", 0},
+                 {"mp4", Mp4Mode::kHybrid, "ftyp free free moov moof mdat moof", 1000000},
+                 {"mov", Mp4Mode::kHybrid, "ftyp wide wide moov moof mdat moof", 0},
+                 {"mp4", Mp4Mode::kFragmented, "ftyp moov moof mdat moof", 0}};
     for (const auto& entry : cases) {
         const char* muxer = entry.muxer;
         SCOPED_TRACE(std::string(muxer) + " " + ce::config::Mp4ModeName(entry.mode));
         RecordingSpec spec;
         spec.muxer = muxer;
         spec.mode = entry.mode;
+        spec.fragmentUs = entry.fragmentUs;
         spec.video = Video::kHevc;
         spec.audio = {"aac", "alac"};
         RecordedOutput output;
@@ -588,6 +598,46 @@ TEST_F(Mp4ModeTest, AFinishedFragmentedFileHoldsTheSameMediaInFragments) {
         EXPECT_EQ(actual.tracks[i].packets.size(), expected.tracks[i].packets.size());
         EXPECT_GE(actual.tracks[i].decodedSamples, expected.tracks[i].decodedSamples);
         EXPECT_LE(actual.tracks[i].decodedSamples, expected.tracks[i].decodedSamples + 4096);
+    }
+}
+
+// What reaches the file while one packet is handed over is what the writer thread waits for. At 120 fps and 200 Mbit/s
+// a fragment of a second was 25 MB of it.
+TEST_F(Mp4ModeTest, AHighBitrateReachesTheFileInSmallPieces) {
+    constexpr int kFrameBytes = 208 * 1024;
+    for (const Mp4Mode mode : {Mp4Mode::kHybrid, Mp4Mode::kFragmented}) {
+        SCOPED_TRACE(ce::config::Mp4ModeName(mode));
+        RecordedOutput output;
+        OutputContext context;
+        ASSERT_GE(avformat_alloc_output_context2(&context.format, nullptr, "mp4", nullptr), 0);
+        AVStream* stream = avformat_new_stream(context.format, nullptr);
+        stream->codecpar->codec_type = AVMEDIA_TYPE_VIDEO;
+        stream->codecpar->codec_id = AV_CODEC_ID_MPEG4;  // copied unread; MJPEG would make every frame a keyframe
+        stream->codecpar->width = 64;
+        stream->codecpar->height = 64;
+        stream->time_base = AVRational{1, 120};
+        ASSERT_TRUE(ce::media::ApplyCrashSafeMuxing(context.format, mode));
+        context.format->pb = avio_alloc_context(static_cast<unsigned char*>(av_malloc(kAvioBufferBytes)),
+                                                kAvioBufferBytes, 1, &output, nullptr, &RecordedOutput::Write_,
+                                                &RecordedOutput::Seek);
+        context.ownsIo = true;
+        ASSERT_GE(avformat_write_header(context.format, nullptr), 0);
+        int64_t largest = 0;
+        for (int i = 0; i < 240; ++i) {
+            PacketPtr packet(av_packet_alloc());
+            ASSERT_GE(av_new_packet(packet.get(), kFrameBytes), 0);
+            std::memset(packet->data, i, kFrameBytes);
+            packet->pts = packet->dts = av_rescale_q(i, AVRational{1, 120}, stream->time_base);
+            packet->duration = av_rescale_q(1, AVRational{1, 120}, stream->time_base);
+            if (i == 0)
+                packet->flags |= AV_PKT_FLAG_KEY;
+            const int64_t before = output.end;
+            ASSERT_GE(av_interleaved_write_frame(context.format, packet.get()), 0);
+            largest = std::max(largest, output.end - before);
+        }
+        EXPECT_GT(largest, 0);
+        EXPECT_LE(largest, int64_t{200} * 1000 * 1000 / 8 * 3 / 10);
+        ASSERT_GE(av_write_trailer(context.format), 0);
     }
 }
 

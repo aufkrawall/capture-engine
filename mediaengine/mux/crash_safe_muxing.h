@@ -8,7 +8,11 @@
 // 5 MiB), so a crash lost up to five seconds. Clusters of at most one second cost a few bytes each.
 //
 // MP4/MOV ([Output] mp4_mode, common/config/mp4_mode.h): a regular file gets its only index at the end, which a crash
-// never writes. The two other modes write fragments of about a second.
+// never writes. The two other modes write fragments of a quarter of a second. FFmpeg collects a fragment in memory and
+// writes it in one go, and the writer thread waits for that: a whole second is 15-25 MB at recording bitrates, which
+// kept a network drive busy for over a second. A quarter is about what a Matroska cluster holds (5 MiB).
+// FFmpeg's own size limit (frag_size) must not be used for this: it can also end a fragment on a packet whose track has
+// none in it yet, and then gives that packet the decode time of the one after it (seen with n9.1).
 // - hybrid: at stop the muxer appends the full index and then turns the fragments into one media box by patching the
 //   size in front of them. Media data is never rewritten, and until that last write the fragments stay readable.
 //   default_base_moof is left out on purpose: it would give the finished file the brand iso5 instead of isom.
@@ -32,7 +36,7 @@ namespace ce::media {
 using ce::config::Mp4Mode;
 
 inline constexpr int kCrashSafeClusterMs = 1000;
-inline constexpr int64_t kCrashSafeFragmentUs = 1000000;
+inline constexpr int64_t kCrashSafeFragmentUs = 250000;
 inline constexpr const char* kHybridMp4Flags = "+hybrid_fragmented+frag_keyframe+delay_moov";
 inline constexpr const char* kFragmentedMp4Flags = "+frag_keyframe+empty_moov+default_base_moof+delay_moov";
 
@@ -70,7 +74,7 @@ class FirstFragmentWatch {
 public:
     enum class Event { kNone, kWritten, kLate };
 
-    static constexpr uint64_t kLateAfterMs = 10 * static_cast<uint64_t>(kCrashSafeFragmentUs) / 1000;
+    static constexpr uint64_t kLateAfterMs = 10000;
 
     // `headerEnd` is the output position after the header; a muxer without fragments leaves the watch disarmed.
     void Arm(bool writesFragments, int64_t headerEnd, uint64_t nowMs) {
