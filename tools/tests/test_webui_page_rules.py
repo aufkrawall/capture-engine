@@ -155,7 +155,9 @@ ce.store = {
     scope: function () { return 'global'; },
     entry: function (key) { return schema[key] || null; },
     rowFor: function (key) { return placed.get(key.toLowerCase()) || null; },
-    value: function (key) { return values[key] === undefined ? (schema[key] || { default: '' }).default : values[key]; },
+    value: function (key) {
+        return values[key] === undefined ? (schema[key] || { default: '' }).default : values[key];
+    },
     origin: function () { return 'global'; }, diagnosticsFor: function () { return []; },
     inherited: none, overridden: none, canReset: none, inheritedFrom: function () { return ''; }
 };

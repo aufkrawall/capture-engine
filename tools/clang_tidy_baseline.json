@@ -49,7 +49,7 @@
   "total": 154,
   "clang_tidy_version": "22.1.8",
   "scope": {
-    "entries": 1868,
+    "entries": 1870,
     "translation_units": [
       "captureengine/app/gpu_load_sampler.cpp",
       "captureengine/app/host_metrics.cpp",
@@ -877,6 +877,7 @@
       "mediaengine/engine/mediaengine_transport.cpp",
       "mediaengine/engine/pipeline_device_lock.cpp",
       "mediaengine/engine/screen_grab_adapter.cpp",
+      "mediaengine/mux/post_mux_probe.cpp",
       "mediaengine/mux/recording_recovery.cpp",
       "mediaengine/mux/replay_buffer.cpp",
       "mediaengine/mux/replay_buffer_disk.cpp",
@@ -1633,6 +1634,7 @@
       "tests/test_performance_metrics.cpp",
       "tests/test_performance_metrics_composed_handoff.cpp",
       "tests/test_pipeline_device_lock.cpp",
+      "tests/test_post_mux_probe.cpp",
       "tests/test_post_process_route_policy.cpp",
       "tests/test_postsl_lifecycle.cpp",
       "tests/test_postsl_post_fsr_startup_takeover.cpp",
