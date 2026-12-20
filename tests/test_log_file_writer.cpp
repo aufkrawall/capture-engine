@@ -192,6 +192,29 @@ TEST(LogFileWriterTest, AWriterSomebodyStillFlushesIsNotEndedUnderThem) {
     EXPECT_NE(current.Replace(nullptr), nullptr);
 }
 
+TEST(LogFileWriterTest, ConcurrentDrainWaitersAllWakeFromOneCompletedBatch) {
+    auto file = std::make_shared<StallingFile>();
+    file->Stall();
+    FileWriter writer(std::make_unique<StallingFile::Output>(file));
+    writer.Append("[INFO]", "shared batch");
+    file->WaitUntilWriterIsInside(1);
+    std::atomic<int> passed{0};
+    std::vector<std::thread> waiters;
+    for (int i = 0; i < 4; ++i) {
+        waiters.emplace_back([&] {
+            if (writer.Drain(60'000)) {
+                passed.fetch_add(1, std::memory_order_relaxed);
+            }
+        });
+    }
+    file->Resume();
+    for (std::thread& waiter : waiters) {
+        waiter.join();
+    }
+    EXPECT_EQ(passed.load(), 4);
+    EXPECT_NE(file->Text().find("shared batch"), std::string::npos);
+}
+
 TEST(LogFileWriterTest, TheProcessLogIsCompleteAfterShutdownAndReadableAfterAFlush) {
     const std::string path = MakeTestPath("test_log_file_writer.log");
     Log_Init(path, LogLevel::Debug);

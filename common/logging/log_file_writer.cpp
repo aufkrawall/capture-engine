@@ -169,19 +169,24 @@ void FileWriter::Run() {
 bool FileWriter::Drain(uint32_t limitMs) const {
     const uint64_t target = appended_.load(std::memory_order_acquire);
     const uint64_t deadline = GetTickCount64() + limitMs;
-    bool waited = false;
+    bool consumed = false;
+    const auto passBaton = [&] {
+        // Pass the auto-reset event on to any other concurrent Drain() waiter.
+        if (consumed && batchWritten_) {
+            SetEvent(batchWritten_);
+        }
+    };
     while (written_.load(std::memory_order_acquire) < target) {
         const uint64_t now = GetTickCount64();
         if (!batchWritten_ || now >= deadline) {
+            passBaton();
             return false;
         }
-        waited = true;
-        WaitForSingleObject(batchWritten_, static_cast<DWORD>(deadline - now));
+        if (WaitForSingleObject(batchWritten_, static_cast<DWORD>(deadline - now)) == WAIT_OBJECT_0) {
+            consumed = true;
+        }
     }
-    // Pass the auto-reset event on to any other concurrent Drain() waiter.
-    if (waited && batchWritten_) {
-        SetEvent(batchWritten_);
-    }
+    passBaton();
     return true;
 }
 
