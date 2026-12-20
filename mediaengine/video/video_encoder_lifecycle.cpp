@@ -416,11 +416,15 @@ void VideoEncoder::AsyncWriteLoop() {
                                                   : 0;
                 // The muxer takes ownership of the payload, so size it before the call.
                 const size_t writtenBytes = static_cast<size_t>(std::max(pkt->size, 0));
+                // What one call puts into the file is a whole cluster or fragment, or nothing.
+                const int64_t fileStart = fmtCtx->pb ? avio_tell(fmtCtx->pb) : 0;
                 const uint64_t writeStartUs = ce::mux::MuxSteadyNowUs();
                 muxWriterActivity.BeginWrite(writeStartUs);
                 int ret = WriteInterleavedPacket(pkt);
                 const uint64_t writeEndUs = ce::mux::MuxSteadyNowUs();
-                ObserveMuxWrite(writtenBytes, writeEndUs >= writeStartUs ? writeEndUs - writeStartUs : 0);
+                const int64_t fileEnd = fmtCtx->pb ? avio_tell(fmtCtx->pb) : 0;
+                ObserveMuxWrite(writtenBytes, static_cast<uint64_t>(std::max<int64_t>(0, fileEnd - fileStart)),
+                                writeEndUs >= writeStartUs ? writeEndUs - writeStartUs : 0);
                 if (ret >= 0) {
                     RecordWrittenPacketTimeline(writtenStreamIndex, writtenPts, writtenDts, writtenDuration,
                                                 writtenTimeBase, writtenTerminalDiscardSamples, writtenSampleRate,
@@ -449,6 +453,8 @@ void VideoEncoder::AsyncWriteLoop() {
             const bool replayFinalize = replayState && replayState->enabled.load(std::memory_order_acquire);
             outputSink.EnterFinalizePhase();
             SetWriterFinalizePhase(kWriterPhaseFinalizeStarting);
+            if (ce::mux::SlowMuxWriteReport rest; slowMuxWrites.TakeRest(&rest))
+                LogSlowMuxWrites(rest);
             DLL_Log("[VideoEncoder] Async Finalize: %s",
                     replayFinalize ? "Starting replay buffer teardown..." : "Starting...");
 

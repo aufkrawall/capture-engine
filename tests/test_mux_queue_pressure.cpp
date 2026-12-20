@@ -6,7 +6,6 @@ namespace {
 
 using ce::mux::ComputeMuxQueueFillPermille;
 using ce::mux::ComputeMuxWriterWindowRates;
-using ce::mux::IsSlowMuxWrite;
 using ce::mux::MuxQueuePressureEvent;
 using ce::mux::MuxQueuePressureTracker;
 using ce::mux::MuxQueuePressureUpdate;
@@ -14,7 +13,8 @@ using ce::mux::MuxWriterActivitySnapshot;
 using ce::mux::MuxWriterActivityTracker;
 using ce::mux::MuxWriterWindowRates;
 using ce::mux::SelectMuxQueuePressureBandPermille;
-using ce::mux::ShouldLogSlowMuxWrite;
+using ce::mux::SlowMuxWriteLog;
+using ce::mux::SlowMuxWriteReport;
 
 constexpr size_t kMiB = 1024u * 1024u;
 constexpr size_t kLimit = 512u * kMiB;
@@ -134,14 +134,38 @@ TEST(MuxQueuePressureTest, WindowRatesSeparateAStalledWriterFromAnIdleOne) {
     EXPECT_EQ(ComputeMuxWriterWindowRates(0, 0, 9000000, 5000000).busyPermille, 1000u);
 }
 
-TEST(MuxQueuePressureTest, SlowWriteThresholdAndRateLimit) {
-    EXPECT_FALSE(IsSlowMuxWrite(249999));
-    EXPECT_TRUE(IsSlowMuxWrite(250000));
+TEST(MuxQueuePressureTest, SlowWritesAreReportedOnceThenSummedUpPerMinuteAndAtTheEnd) {
+    SlowMuxWriteLog log;
+    SlowMuxWriteReport report;
+    EXPECT_FALSE(log.Observe(249999, kMiB, 1000, &report));
+    ASSERT_TRUE(log.Observe(250000, 5 * kMiB, 2000, &report));
+    EXPECT_EQ(report.writes, 1u);
+    EXPECT_EQ(report.longestUs, 250000u);
 
-    EXPECT_TRUE(ShouldLogSlowMuxWrite(1000, 0));
-    EXPECT_FALSE(ShouldLogSlowMuxWrite(5999, 1000));
-    EXPECT_TRUE(ShouldLogSlowMuxWrite(6000, 1000));
-    EXPECT_TRUE(ShouldLogSlowMuxWrite(500, 1000));  // clock went backwards
+    EXPECT_FALSE(log.Observe(300000, 5 * kMiB, 10000, &report));
+    EXPECT_FALSE(log.Observe(900000, 6 * kMiB, 20000, &report));
+    EXPECT_FALSE(log.Observe(400000, 4 * kMiB, 61999, &report));
+    ASSERT_TRUE(log.Observe(100, 0, 62000, &report)) << "due without another slow one";
+    EXPECT_EQ(report.writes, 3u);
+    EXPECT_EQ(report.blockedUs, 1600000u);
+    EXPECT_EQ(report.longestUs, 900000u);
+    EXPECT_EQ(report.longestFileBytes, 6u * kMiB);
+
+    EXPECT_FALSE(log.Observe(100, 0, 200000, &report)) << "a minute without slow writes says nothing";
+    EXPECT_TRUE(log.Observe(260000, kMiB, 200100, &report));
+    EXPECT_TRUE(log.Observe(260000, kMiB, 500, &report)) << "the clock went backwards";
+    EXPECT_FALSE(log.TakeRest(&report));
+    EXPECT_FALSE(log.Observe(270000, kMiB, 600, &report));
+    ASSERT_TRUE(log.TakeRest(&report)) << "the end of the recording";
+    EXPECT_EQ(report.writes, 1u);
+}
+
+// Session 20261220_100517: 105 writes of about 1.3 s to a network drive that filled at most 49 of 512 MB. That is no
+// warning; a queue that reaches a quarter of its limit is.
+TEST(MuxQueuePressureTest, APausingTargetWarnsOnlyThroughTheQueue) {
+    MuxQueuePressureTracker tracker;
+    EXPECT_EQ(tracker.Observe(49 * kMiB, kLimit, 1000).event, MuxQueuePressureEvent::kNone);
+    EXPECT_EQ(tracker.Observe(128 * kMiB, kLimit, 2000).event, MuxQueuePressureEvent::kRaised);
 }
 
 // Regression for session 20261103_004120: a single write to a network share

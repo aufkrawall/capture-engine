@@ -1,5 +1,14 @@
 # llm-wiki Log
 
+### 2026-12-20 - First long hybrid MP4 to a network drive: two false alarms, smaller fragments
+
+- Session 20261220_100517 (29 min WGC, Fortnite, 27 GB): file exact, 0.1-0.2 repeats/s in play, game track in step from the
+  first second (+0.06 ms), seven single stalls without a false overload. That validates the fixes of 2026-12-19.
+- False `Post-mux audio duration mismatch` on every MP4: padding taken off twice. `cfr-capture-sync.md`, post-mux probe.
+- 105 `Mux write blocked` warnings: 1 s fragments. Now 0.25 s, and why not `frag_size`: `recording-output-paths.md`. Pauses
+  are information now, the queue warns (`regression-testing-and-logging.md`).
+- Pending: the effect of the shorter fragments on that drive.
+
 ### 2026-12-19 - The Windows 10 WGC freeze is a deadlock, not the session close
 
 - The reporter's right session (0.1.7168, 19045): callback and encoder stand still 160 s into an MKV recording, minutes before

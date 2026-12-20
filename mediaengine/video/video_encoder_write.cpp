@@ -392,8 +392,7 @@ void VideoEncoder::ResetMuxQueuePressure() {
     muxPressureWindowWrittenBytes = 0;
     muxPressureWindowBusyUs = 0;
     muxWriterActivity.Reset();
-    lastSlowMuxWriteLogMs = 0;
-    suppressedSlowMuxWrites = 0;
+    slowMuxWrites = {};
 }
 
 ce::media::MuxFlowSnapshotV1 VideoEncoder::GetMuxFlowSnapshot() const {
@@ -461,25 +460,26 @@ void VideoEncoder::LogMuxQueuePressure(const ce::mux::MuxQueuePressureUpdate& up
         rates.busyPermille / 10u, rates.busyPermille % 10u, static_cast<double>(window.maxWriteUs) / 1000.0);
 }
 
-void VideoEncoder::ObserveMuxWrite(size_t packetBytes, uint64_t writeUs) {
+void VideoEncoder::ObserveMuxWrite(size_t packetBytes, uint64_t fileBytes, uint64_t writeUs) {
     muxWriterActivity.EndWrite(packetBytes, writeUs);
-    if (!ce::mux::IsSlowMuxWrite(writeUs)) {
-        return;
+    ce::mux::SlowMuxWriteReport report;
+    if (slowMuxWrites.Observe(writeUs, fileBytes, GetTickCount64(), &report)) {
+        LogSlowMuxWrites(report);
     }
-    const uint64_t nowMs = GetTickCount64();
-    if (!ce::mux::ShouldLogSlowMuxWrite(nowMs, lastSlowMuxWriteLogMs)) {
-        ++suppressedSlowMuxWrites;
-        return;
-    }
+}
+
+void VideoEncoder::LogSlowMuxWrites(const ce::mux::SlowMuxWriteReport& report) const {
     constexpr double kMiB = 1024.0 * 1024.0;
     DLL_Log(
-        "[VideoEncoder] WARNING: Mux write blocked for %.1fms (%zu bytes; queue %.1f/%.1f MB; %u further slow "
-        "write(s) since the last report). The output target stalled.",
-        static_cast<double>(writeUs) / 1000.0, packetBytes,
+        "[VideoEncoder] Output target paused: %u write(s) took %.0f ms or more since the last report, %.1f ms in "
+        "total, longest %.1f ms for %.1f MB. Nothing is lost, packets wait in the queue (now %.1f MB, peak %.1f MB "
+        "of %.1f MB); a WARNING follows if it fills to %u%%",
+        report.writes, static_cast<double>(ce::mux::kSlowMuxWriteThresholdUs) / 1000.0,
+        static_cast<double>(report.blockedUs) / 1000.0, static_cast<double>(report.longestUs) / 1000.0,
+        static_cast<double>(report.longestFileBytes) / kMiB,
         static_cast<double>(currentQueueBytes.load(std::memory_order_relaxed)) / kMiB,
-        static_cast<double>(ActiveQueueLimitBytes()) / kMiB, suppressedSlowMuxWrites);
-    lastSlowMuxWriteLogMs = nowMs;
-    suppressedSlowMuxWrites = 0;
+        static_cast<double>(peakQueueBytes.load(std::memory_order_relaxed)) / kMiB,
+        static_cast<double>(ActiveQueueLimitBytes()) / kMiB, ce::mux::kMuxQueuePressureBandsPermille[0] / 10u);
 }
 
 void VideoEncoder::PublishRuntimeState() {

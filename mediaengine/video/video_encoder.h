@@ -467,8 +467,7 @@ private:
     uint64_t muxPressureWindowBusyUs = 0;
     std::atomic<uint64_t> muxEnqueuedPayloadBytes{0};  // GetMuxFlowSnapshot's lock-free view
     ce::mux::MuxWriterActivityTracker muxWriterActivity;
-    uint64_t lastSlowMuxWriteLogMs = 0;
-    uint32_t suppressedSlowMuxWrites = 0;
+    ce::mux::SlowMuxWriteLog slowMuxWrites;  // writer thread; reset before it starts
     std::atomic<uint32_t> packetDurationClampCount{0};
     std::atomic<uint32_t> negativePtsCount{0};
     std::atomic<uint32_t> nonMonotonicPtsCount{0};
@@ -773,5 +772,6 @@ private:
     MuxPressureWindow TakeMuxPressureWindowLocked(uint64_t nowMs);
     void LogMuxQueuePressure(const ce::mux::MuxQueuePressureUpdate& update, const MuxPressureWindow& window,
                              size_t queuedBytes, uint32_t queuedPackets, size_t limitBytes);
-    void ObserveMuxWrite(size_t packetBytes, uint64_t writeUs);
+    void ObserveMuxWrite(size_t packetBytes, uint64_t fileBytes, uint64_t writeUs);
+    void LogSlowMuxWrites(const ce::mux::SlowMuxWriteReport& report) const;
 };

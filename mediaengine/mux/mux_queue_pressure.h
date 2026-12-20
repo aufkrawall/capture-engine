@@ -129,18 +129,55 @@ inline MuxWriterWindowRates ComputeMuxWriterWindowRates(uint64_t writtenBytes, u
     return rates;
 }
 
-// One mux write that blocks this long already queues a noticeable amount of
-// encoded output; report it, rate-limited, with the count of suppressed ones.
+// Writes that keep the writer waiting this long. The output target pausing is
+// normal (a network drive flushing its cache) and costs nothing while the
+// queue has room, so it is information; MuxQueuePressureTracker warns when the
+// queue really fills. The first one is reported at once, the others summed up
+// once a minute, and whatever is left when the recording ends.
 inline constexpr uint64_t kSlowMuxWriteThresholdUs = 250000;
-inline constexpr uint64_t kSlowMuxWriteLogIntervalMs = 5000;
+inline constexpr uint64_t kSlowMuxWriteReportIntervalMs = 60000;
 
-inline bool IsSlowMuxWrite(uint64_t writeUs) {
-    return writeUs >= kSlowMuxWriteThresholdUs;
-}
+struct SlowMuxWriteReport {
+    uint32_t writes = 0;
+    uint64_t blockedUs = 0;
+    uint64_t longestUs = 0;
+    uint64_t longestFileBytes = 0;  // what reached the file in the longest one
+};
 
-inline bool ShouldLogSlowMuxWrite(uint64_t nowMs, uint64_t lastLogMs) {
-    return lastLogMs == 0 || nowMs < lastLogMs || nowMs - lastLogMs >= kSlowMuxWriteLogIntervalMs;
-}
+class SlowMuxWriteLog {
+public:
+    // True when `*report` is due; it then covers everything since the last one.
+    bool Observe(uint64_t writeUs, uint64_t fileBytes, uint64_t nowMs, SlowMuxWriteReport* report) {
+        if (writeUs >= kSlowMuxWriteThresholdUs) {
+            ++pending_.writes;
+            pending_.blockedUs += writeUs;
+            if (writeUs > pending_.longestUs) {
+                pending_.longestUs = writeUs;
+                pending_.longestFileBytes = fileBytes;
+            }
+        }
+        const bool due = !reported_ || nowMs < lastReportMs_ || nowMs - lastReportMs_ >= kSlowMuxWriteReportIntervalMs;
+        if (!due || !TakeRest(report))
+            return false;
+        reported_ = true;
+        lastReportMs_ = nowMs;
+        return true;
+    }
+
+    // The writes no report has covered yet. False when there are none.
+    bool TakeRest(SlowMuxWriteReport* report) {
+        if (pending_.writes == 0)
+            return false;
+        *report = pending_;
+        pending_ = {};
+        return true;
+    }
+
+private:
+    SlowMuxWriteReport pending_;
+    uint64_t lastReportMs_ = 0;
+    bool reported_ = false;
+};
 
 inline uint64_t MuxSteadyNowUs() {
     const auto now = std::chrono::steady_clock::now().time_since_epoch();

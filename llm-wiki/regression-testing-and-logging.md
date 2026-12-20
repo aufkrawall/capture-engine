@@ -298,7 +298,9 @@ Measured volume and the families fixed on 2026-10-02 are in `refactor-roadmap.md
   `Mux write queue reached N% of its limit` fires once per 25/50/75% band per episode and
   `Mux write queue recovered` once below 12.5%, each with writer-vs-encoder MB/s, writer
   busy share inside `av_interleaved_write_frame` (>=90% = output target stalling) and the
-  slowest write; a single write >=250 ms logs `Mux write blocked` at most every 5 s. Added
+  slowest write. Single writes >=250 ms are information, not a warning (`Output target paused: N write(s)
+  took ...`, the first at once, then one sum per minute and the rest at the end, `SlowMuxWriteLog`); until
+  2026-12-20 they were `WARNING: Mux write blocked` every 5 s, also with the queue 10% full. Added
   after `logs/20260927_040737` r0005 reached 421/512 MB during a network-share stall with
   only `QUEUE STATS` INFO lines to show it. The CFR byte budget that acts on this pressure logs
   `[CFR MUX BUDGET] entered|pacing|exited` (fill, writer/capacity/enqueue MB/s, writer busy,
