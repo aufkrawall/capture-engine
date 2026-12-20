@@ -121,7 +121,7 @@ void MediaEncoderSession::refreshInjectCopyPipelineDelayForStart(bool logLock) {
         return;
     }
 
-    bool finalOutputPath = injectTimestampFinalOutputPathActive;
+    bool finalOutputPath = injectDisplayTimingEngine.IsFinalOutputPathActive();
     if (!finalOutputPath) {
         for (const auto& queued : bufferedInjectFrames) {
             if ((queued.captureFlags & SHARED_FRAME_CAPTURE_FINAL_PRESENTED_OUTPUT) != 0) {

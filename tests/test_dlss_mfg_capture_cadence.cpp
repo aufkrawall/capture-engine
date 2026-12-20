@@ -407,4 +407,303 @@ TEST(DlssMfgCaptureCadenceTest, PreserveFinalOutputTimestampOrderSaturatesNearIn
               1'001);
 }
 
+TEST(DlssMfgCaptureCadenceTest, EngineReplaySixToTwoMfgSwitchWithClaimedSamplesNeverFreezes) {
+    // Drives the exact production FinalOutputDisplayTimingEngine against a synthetic SharedDisplayTiming
+    // stream reproducing Talos's 6x -> 2x -> 4x -> 6x DLSS MFG switches at 120 fps CFR (138.4 fps output,
+    // 32 ms audio delay, 24 ms ETW display latency, and dropped/claimed display samples during transitions).
+    struct ReplayFrame {
+        uint32_t ringIndex = 0;
+        uint32_t frameIndex = 0;
+        uint32_t captureFlags = 0;
+        uint64_t displayTimingSequence = 0;
+        uint32_t displayTimingGeneration = 0;
+        int64_t rawTimestamp = 0;
+        int64_t resolvedTimestamp = 0;
+        int64_t timestamp = 0;
+    };
+
+    constexpr int64_t kQpcFreq = 10'000'000;
+    constexpr int64_t kCfrStepQpc = 83'333;    // 120 fps CFR
+    constexpr int64_t kOutStepQpc = 72'250;    // 138.4 fps output
+    constexpr int64_t kAvDelayQpc = 320'000;   // 32 ms
+    constexpr int64_t kEtwDelayQpc = 240'000;  // 24 ms ETW reordering delay
+    constexpr int64_t kLeadTolQpc = kCfrStepQpc / 2;
+
+    SharedDisplayTiming timing{};
+    timing.Reset(100, 100, DisplayTimingStatus::Active);
+
+    policy::FinalOutputDisplayTimingEngine engine;
+    std::deque<ReplayFrame> buffered;
+    struct PendingDisplaySample {
+        int64_t publishAtQpc = 0;
+        int64_t displayQpc = 0;
+    };
+    std::deque<PendingDisplaySample> pendingDisplay;
+
+    int64_t wall = 3'800'000'000;
+    int64_t nextProduceQpc = wall;
+    uint32_t frameIdx = 1;
+    int64_t lastEmitted = 0;
+    int64_t maxFutureLeadQpc = 0;
+    int64_t maxDeviationFromRawQpc = 0;
+    int consecutiveDups = 0;
+    int maxConsecutiveDups = 0;
+    int totalEmitted = 0;
+
+    // 4 seconds at 120 fps = 480 CFR ticks.
+    for (int tick = 0; tick < 480; ++tick) {
+        wall += kCfrStepQpc;
+
+        // Multiplier phase profile: 6x (-32 ms) -> 2x (-22 ms, +10 ms jump) -> 4x (-28 ms) -> 6x (-32 ms).
+        int64_t phaseOffsetQpc = -320'000;
+        if (tick >= 120 && tick < 240)
+            phaseOffsetQpc = -220'000;
+        else if (tick >= 240 && tick < 360)
+            phaseOffsetQpc = -280'000;
+
+        // Publish any delayed ETW display samples whose arrival time has passed.
+        while (!pendingDisplay.empty() && pendingDisplay.front().publishAtQpc <= wall) {
+            const int64_t dispUs = pendingDisplay.front().displayQpc / 10;
+            timing.Publish(dispUs, dispUs, 0, /*screenTimeResolved=*/true);
+            pendingDisplay.pop_front();
+        }
+
+        // Produce new final-output frames due by `wall`.
+        const size_t firstNew = buffered.size();
+        while (nextProduceQpc <= wall) {
+            const auto watermark = policy::CaptureDisplayTimingPublicationWatermark(timing);
+            ReplayFrame f;
+            f.ringIndex = frameIdx;
+            f.frameIndex = frameIdx;
+            f.captureFlags = SHARED_FRAME_CAPTURE_FINAL_PRESENTED_OUTPUT |
+                             SHARED_FRAME_CAPTURE_DISPLAY_TIMING_WATERMARK;
+            f.displayTimingSequence = watermark.sequence;
+            f.displayTimingGeneration = watermark.generation;
+            f.rawTimestamp = nextProduceQpc;
+            f.timestamp = nextProduceQpc;
+            buffered.push_back(f);
+
+            // Drop occasional display samples right around the 6x -> 2x switch so kClaimed/fallback
+            // frames interleave with resolved frames (exact trigger from session 20261220_194939).
+            const bool dropSample = (tick >= 118 && tick <= 150 && (frameIdx % 3 == 0));
+            if (!dropSample) {
+                pendingDisplay.push_back(PendingDisplaySample{
+                    nextProduceQpc + kEtwDelayQpc, nextProduceQpc + phaseOffsetQpc});
+            }
+            nextProduceQpc += kOutStepQpc;
+            ++frameIdx;
+        }
+
+        engine.Refresh(timing, buffered, firstNew, lastEmitted, kQpcFreq);
+
+        // Verify strict monotonicity and bounded deviation from rawTimestamp on every tick.
+        for (size_t i = 0; i < buffered.size(); ++i) {
+            if (i > 0) {
+                ASSERT_GT(buffered[i].timestamp, buffered[i - 1].timestamp)
+                    << "non-monotonic timestamp at tick=" << tick << " idx=" << i;
+            }
+            if (lastEmitted > 0) {
+                ASSERT_GT(buffered[i].timestamp, lastEmitted)
+                    << "regressed behind lastEmitted at tick=" << tick << " idx=" << i;
+            }
+            const int64_t dev = std::llabs(buffered[i].timestamp - buffered[i].rawTimestamp);
+            maxDeviationFromRawQpc = std::max(maxDeviationFromRawQpc, dev);
+        }
+
+        // Cap retention to 14 frames (same as 16-slot shared texture pool).
+        while (buffered.size() > 14) {
+            buffered.pop_front();
+        }
+
+        if (tick < 6 || buffered.empty())
+            continue;
+
+        const int64_t target = wall - kAvDelayQpc;
+        size_t best = 0;
+        int64_t bestDist = std::llabs(buffered[0].timestamp - target);
+        for (size_t i = 1; i < buffered.size(); ++i) {
+            const int64_t dist = std::llabs(buffered[i].timestamp - target);
+            if (dist < bestDist) {
+                best = i;
+                bestDist = dist;
+            }
+        }
+        const auto decision =
+            policy::DecideCfrNearestPlayout(buffered[best].timestamp, target, kLeadTolQpc, lastEmitted);
+        if (decision.emit) {
+            ASSERT_GT(buffered[best].timestamp, lastEmitted);
+            lastEmitted = buffered[best].timestamp;
+            buffered.erase(buffered.begin(), buffered.begin() + static_cast<std::ptrdiff_t>(best + 1));
+            consecutiveDups = 0;
+            ++totalEmitted;
+        } else {
+            maxFutureLeadQpc = std::max(maxFutureLeadQpc, buffered[best].timestamp - target);
+            ++consecutiveDups;
+            maxConsecutiveDups = std::max(maxConsecutiveDups, consecutiveDups);
+        }
+    }
+
+    const auto& metrics = engine.Metrics();
+    EXPECT_GT(metrics.resolvedCount, 300u);
+    EXPECT_GT(metrics.claimedCount + metrics.fallbackCount, 0u)
+        << "test must exercise interleaved fallback/claimed frames";
+    EXPECT_LT(maxDeviationFromRawQpc, 400'000) << "timestamps must stay within 40 ms of virtual clock";
+    EXPECT_LT(maxFutureLeadQpc, 400'000) << "no frame may be held far in the future";
+    EXPECT_LE(maxConsecutiveDups, 2) << "6x -> 2x -> 4x -> 6x switching must never freeze on a stale frame";
+    EXPECT_GT(totalEmitted, 460);
+}
+
+TEST(DlssMfgCaptureCadenceTest, EngineReplayDynamicMfgPathTransitionsAndGenerationReset) {
+    struct ReplayFrame {
+        uint32_t ringIndex = 0;
+        uint32_t frameIndex = 0;
+        uint32_t captureFlags = 0;
+        uint64_t displayTimingSequence = 0;
+        uint32_t displayTimingGeneration = 0;
+        int64_t rawTimestamp = 0;
+        int64_t resolvedTimestamp = 0;
+        int64_t timestamp = 0;
+    };
+
+    constexpr int64_t kQpcFreq = 10'000'000;
+    constexpr int64_t kOutStepQpc = 72'250;
+    SharedDisplayTiming timing{};
+    timing.Reset(200, 200, DisplayTimingStatus::Active);
+
+    policy::FinalOutputDisplayTimingEngine engine;
+    std::deque<ReplayFrame> buffered;
+    int64_t t = 4'000'000'000;
+    int64_t lastEmitted = 0;
+    uint32_t frameIdx = 1;
+    std::vector<policy::FinalOutputPathTransitionEvent> pathEvents;
+
+    // 3 phases: 0..59 DLSS final-output (dynamic 2x..6x), 60..119 base-present (FSR/XeFG/cutscene),
+    // 120..179 DLSS final-output again after a display-timing generation reset at frame 140.
+    for (int step = 0; step < 180; ++step) {
+        if (step == 140) {
+            timing.Reset(200, 200, DisplayTimingStatus::Active);
+        }
+        const bool isFinalOutput = (step < 60 || step >= 120);
+        const auto watermark = policy::CaptureDisplayTimingPublicationWatermark(timing);
+        ReplayFrame f;
+        f.ringIndex = frameIdx;
+        f.frameIndex = frameIdx;
+        f.captureFlags = isFinalOutput
+                             ? (SHARED_FRAME_CAPTURE_FINAL_PRESENTED_OUTPUT |
+                                SHARED_FRAME_CAPTURE_DISPLAY_TIMING_WATERMARK)
+                             : SHARED_FRAME_CAPTURE_NONE;
+        f.displayTimingSequence = watermark.sequence;
+        f.displayTimingGeneration = watermark.generation;
+        // Simulate slight step back on final-output -> base-present boundary (virtual lead cleared).
+        f.rawTimestamp = (step == 60) ? (t - 250'000) : t;
+        f.timestamp = f.rawTimestamp;
+        const size_t firstNew = buffered.size();
+        buffered.push_back(f);
+
+        if (isFinalOutput) {
+            // Dynamic MFG changes virtual lead smoothly between -10 ms (2x) and -35 ms (6x).
+            const int64_t dynamicPhase = -100'000 - ((step % 5) * 60'000);
+            const int64_t dispUs = (f.rawTimestamp + dynamicPhase) / 10;
+            timing.Publish(dispUs, dispUs, 0, /*screenTimeResolved=*/(step % 7 != 0));
+        }
+
+        engine.Refresh(
+            timing, buffered, firstNew, lastEmitted, kQpcFreq,
+            [&](const policy::FinalOutputPathTransitionEvent& ev) { pathEvents.push_back(ev); },
+            [](const policy::FinalOutputPhaseReacquireEvent&) {});
+
+        for (size_t i = 0; i < buffered.size(); ++i) {
+            if (i > 0)
+                ASSERT_GT(buffered[i].timestamp, buffered[i - 1].timestamp);
+            if (lastEmitted > 0)
+                ASSERT_GT(buffered[i].timestamp, lastEmitted);
+        }
+
+        if (buffered.size() >= 4) {
+            lastEmitted = buffered.front().timestamp;
+            buffered.pop_front();
+        }
+        t += kOutStepQpc;
+        ++frameIdx;
+    }
+
+    ASSERT_EQ(pathEvents.size(), 2u);
+    EXPECT_TRUE(pathEvents[0].previousFinalOutput);
+    EXPECT_FALSE(pathEvents[0].finalOutput);
+    EXPECT_GT(pathEvents[0].continuityOffsetQpc, 0);
+    EXPECT_FALSE(pathEvents[1].previousFinalOutput);
+    EXPECT_TRUE(pathEvents[1].finalOutput);
+    EXPECT_EQ(engine.Metrics().pathTransitionCount, 2u);
+    EXPECT_GT(engine.Metrics().resolvedCount, 40u);
+    EXPECT_GT(engine.Metrics().latchOnlyCount, 0u);
+}
+
+TEST(DlssMfgCaptureCadenceTest, EngineReplayPhaseMismatchReacquiresWithoutStallingPlayout) {
+    struct ReplayFrame {
+        uint32_t ringIndex = 0;
+        uint32_t frameIndex = 0;
+        uint32_t captureFlags = 0;
+        uint64_t displayTimingSequence = 0;
+        uint32_t displayTimingGeneration = 0;
+        int64_t rawTimestamp = 0;
+        int64_t resolvedTimestamp = 0;
+        int64_t timestamp = 0;
+    };
+
+    constexpr int64_t kQpcFreq = 10'000'000;
+    constexpr int64_t kOutStepQpc = 72'250;
+    SharedDisplayTiming timing{};
+    timing.Reset(300, 300, DisplayTimingStatus::Active);
+
+    policy::FinalOutputDisplayTimingEngine engine;
+    std::deque<ReplayFrame> buffered;
+    int64_t t = 5'000'000'000;
+    int64_t lastEmitted = 0;
+    uint32_t frameIdx = 1;
+    std::vector<policy::FinalOutputPhaseReacquireEvent> reacquireEvents;
+
+    // 0..29: phase = +10 ms; 30..89: sudden +70 ms jump (> 20 ms max distance -> kPhaseMismatch x4 -> reacquire).
+    for (int step = 0; step < 90; ++step) {
+        const auto watermark = policy::CaptureDisplayTimingPublicationWatermark(timing);
+        ReplayFrame f;
+        f.ringIndex = frameIdx;
+        f.frameIndex = frameIdx;
+        f.captureFlags =
+            SHARED_FRAME_CAPTURE_FINAL_PRESENTED_OUTPUT | SHARED_FRAME_CAPTURE_DISPLAY_TIMING_WATERMARK;
+        f.displayTimingSequence = watermark.sequence;
+        f.displayTimingGeneration = watermark.generation;
+        f.rawTimestamp = t;
+        f.timestamp = t;
+        const size_t firstNew = buffered.size();
+        buffered.push_back(f);
+
+        const int64_t phase = (step < 30) ? 100'000 : 700'000;
+        const int64_t dispUs = (t + phase) / 10;
+        timing.Publish(dispUs, dispUs, 0, /*screenTimeResolved=*/true);
+
+        engine.Refresh(
+            timing, buffered, firstNew, lastEmitted, kQpcFreq,
+            [](const policy::FinalOutputPathTransitionEvent&) {},
+            [&](const policy::FinalOutputPhaseReacquireEvent& ev) { reacquireEvents.push_back(ev); });
+
+        for (size_t i = 0; i < buffered.size(); ++i) {
+            if (i > 0)
+                ASSERT_GT(buffered[i].timestamp, buffered[i - 1].timestamp);
+            EXPECT_LT(std::llabs(buffered[i].timestamp - buffered[i].rawTimestamp), 300'000);
+        }
+        if (buffered.size() >= 4) {
+            lastEmitted = buffered.front().timestamp;
+            buffered.pop_front();
+        }
+        t += kOutStepQpc;
+        ++frameIdx;
+    }
+
+    EXPECT_GE(reacquireEvents.size(), 1u);
+    EXPECT_EQ(engine.Metrics().phaseReacquireCount, reacquireEvents.size());
+    EXPECT_GT(engine.Metrics().resolvedCount, 60u);
+    EXPECT_TRUE(engine.Metrics().offsetValid);
+    EXPECT_GT(engine.Metrics().offsetQpc, 500'000) << "engine must reacquire the new +70 ms transport phase";
+}
+
 }  // namespace

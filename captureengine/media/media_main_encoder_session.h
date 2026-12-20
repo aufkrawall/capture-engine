@@ -104,34 +104,9 @@ private:
     InputFrameRatePredictor injectInputPredictor{};
     ce::capture_policy::CfrCadencePhaseLockState injectCfrPhaseLock{};
     ce::capture_policy::CfrCadencePhaseLockState wgcCfrPhaseLock{};
-    struct InjectDisplayTimingObservation {
-        uint64_t publicationWatermark = 0;
-        uint32_t generation = 0;
-        int64_t virtualTimestampQpc = 0;
-        uint32_t ringIndex = 0;
-        uint32_t frameIndex = 0;
-    };
-    std::deque<InjectDisplayTimingObservation> injectDisplayTimingObservations{};
-    uint32_t injectDisplayTimingActiveGeneration;
-    uint64_t injectDisplayTimingLastMatchedSequence;
-    bool injectDisplayTimingOffsetValid;
-    int64_t injectDisplayTimingOffsetQpc;
-    uint64_t injectDisplayTimingResolvedCount;
-    // Of the resolved correlations, how many matched a display sample carrying a
-    // flip-latch timestamp rather than a screen time, so its per-sample cadence
-    // residual was deliberately not written onto the recording timeline.
-    uint64_t injectDisplayTimingLatchOnlyCount;
-    uint64_t injectDisplayTimingFallbackCount;
-    uint64_t injectDisplayTimingPendingCount;
-    uint32_t injectDisplayTimingPhaseMismatchStreak;
-    uint64_t injectDisplayTimingPhaseReacquireCount;
-    uint64_t injectDisplayTimingClaimedCount;  // outputs whose nearest sample the previous one owned
+    ce::capture_policy::FinalOutputDisplayTimingEngine injectDisplayTimingEngine{};
     uint64_t injectProducerThrottleTransitionCount;
     DWORD injectDisplayTimingLastLog;
-    bool injectTimestampPathKnown;
-    bool injectTimestampFinalOutputPathActive;
-    int64_t injectNonFinalTimestampOffsetQpc;
-    uint64_t injectTimestampPathTransitionCount;
     size_t injectTimestampRetentionLimit;
     size_t injectTimestampPhaseReservePeak;
     int64_t injectTimestampPhaseCurrentQpc;
