@@ -174,11 +174,23 @@ function maximum(mode) {
     values = { 'Video.rate_control': mode };
     return ce.rowBinding.applies('Video.max_bitrate');
 }
+function notedWithDefault(key, fallback, value) {
+    const previous = schema[key];
+    schema[key] = { type: previous.type, default: fallback };
+    try {
+        values = {};
+        values[key] = value;
+        return ce.rowBinding.stateOf(placed.get(key.toLowerCase())).loadNote !== '';
+    } finally {
+        schema[key] = previous;
+    }
+}
 answer({
     frames: noted('Video.b_frames', ['0', '', ' 0 ', '2']),
     lookahead: noted('NVENC.lookahead', ['off', 'Off', '', 'auto', '20']),
     multipass: noted('NVENC.multipass', ['disabled', 'auto', 'qres']),
     spatial: noted('NVENC.spatial_aq', ['false', 'no', '', 'true', 'on']),
+    primitives: [notedWithDefault('Video.b_frames', '2', 0), notedWithDefault('NVENC.spatial_aq', 'true', false)],
     unknown: noted('NVENC.temporal_aq', ['']),
     plain: noted('Video.max_bitrate', ['200Mbps']),
     maximum: ['VBR', '', 'CQ', 'QVBR', 'cbr', 'CQP', 'constqp'].map(maximum)
@@ -283,6 +295,7 @@ class PageRulesTest(unittest.TestCase):
         self.assertEqual(seen["lookahead"], [False, False, False, True, True])
         self.assertEqual(seen["multipass"], [False, True, True])
         self.assertEqual(seen["spatial"], [False, False, False, True, True])
+        self.assertEqual(seen["primitives"], [False, False], "0 and false must not fall back to a non-off default")
         self.assertEqual(seen["plain"], [False])
         self.assertEqual(seen["unknown"], [False], "a value nobody knows is no reason to warn")
         self.assertEqual(seen["maximum"], [True, True, True, True, False, False, False], "what ignores it hides it")

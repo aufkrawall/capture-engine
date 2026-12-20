@@ -70,7 +70,7 @@
     // or is not known.
     function loadNote(row, entry, value) {
         if (!row.load_note) return '';
-        const text = String(value || '').trim();
+        const text = value === null || value === undefined ? '' : String(value).trim();
         const used = text === '' && entry ? entry.default : text;
         const off = used === '' || row.load_note.off.some(function (word) {
             return ce.storeDocuments.sameValue(entry, used, word);

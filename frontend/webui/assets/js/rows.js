@@ -735,8 +735,14 @@
             origin.hidden = words.length === 0;
             reset.hidden = current.canReset !== true;
             const cost = current.loadNote || '';
-            if (cost === '') dom.clear(load);
-            else if (load.hidden) load.append(ce.icons.create('alert'), dom.el('span', { text: cost }));
+            if (cost === '') {
+                dom.clear(load);
+                delete load.dataset.note;
+            } else if (load.hidden || load.dataset.note !== cost) {
+                dom.clear(load);
+                load.append(ce.icons.create('alert'), dom.el('span', { text: cost }));
+                load.dataset.note = cost;
+            }
             load.hidden = cost === '';
             const messages = (current.diagnostics || []).slice();
             note.textContent = messages.join(' ');
