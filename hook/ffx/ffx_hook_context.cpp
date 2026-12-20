@@ -682,6 +682,10 @@ ffxReturnCode_t Hooked_ffxConfigure(ffxContext* ffx_hook_context,  const ffxConf
         const auto existing = ffx_hook_g_FrameGenerationRoutingByContext.find(contextHandle);
         if (existing != ffx_hook_g_FrameGenerationRoutingByContext.end()) {
             enabledStateChanged = existing->second.enabled != parsed.enabled;
+            if (!enabledStateChanged && parsed.enabled &&
+                (!g_FGCompat.IsFSRFGApiActive() || !g_FGCompat.HasDirectFFXApiConfirmation())) {
+                enabledStateChanged = true;
+            }
             routingStateChanged = enabledStateChanged || existing->second.bridgeActive != bridgeActiveForConfigure ||
                                   existing->second.appCallbackProvided != appPresentCallbackProvided;
             existing->second = {parsed.enabled, bridgeActiveForConfigure, appPresentCallbackProvided};
@@ -691,7 +695,7 @@ ffxReturnCode_t Hooked_ffxConfigure(ffxContext* ffx_hook_context,  const ffxConf
             enabledStateChanged = parsed.enabled;
             ffx_hook_g_FrameGenerationRoutingByContext.emplace(
                 contextHandle,
-                FrameGenerationRoutingState{parsed.enabled, bridgeActiveForConfigure, appPresentCallbackProvided});
+                FfxFrameGenerationRoutingState{parsed.enabled, bridgeActiveForConfigure, appPresentCallbackProvided});
         }
     }
 

@@ -32,6 +32,7 @@ struct FidelityFXGame {
     bool foreignInputs = false;
     ffxContext swapchainContext = nullptr;
     ffxContext frameGenerationContext = nullptr;
+    ffxContext retiredFrameGenerationContext = nullptr;
     ffxContext auxiliaryComputeContext = nullptr;
     uint64_t auxiliaryFrameId = 1;
     bool enabled = false;
@@ -384,6 +385,34 @@ bool FlowGame::RecreateFSREffectContext() {
     return true;
 }
 
+bool FlowGame::ReplaceFSREffectContextKeepingOld() {
+    if (!fidelityfx_ || !fidelityfx_->frameGenerationContext || fidelityfx_->retiredFrameGenerationContext ||
+        !fidelityfx_->createContext) {
+        return false;
+    }
+    ffxContext replacement = nullptr;
+    ffxCreateContextDescFrameGeneration frameGeneration{};
+    frameGeneration.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_FRAMEGENERATION;
+    frameGeneration.displaySize = {width_, height_};
+    frameGeneration.maxRenderSize = {width_, height_};
+    frameGeneration.backBufferFormat = FFXSurfaceFormat(backBufferFormat_);
+    if (fidelityfx_->createContext(&replacement, &frameGeneration.header, nullptr) != FFX_API_RETURN_OK ||
+        !replacement) {
+        return false;
+    }
+    fidelityfx_->retiredFrameGenerationContext = fidelityfx_->frameGenerationContext;
+    fidelityfx_->frameGenerationContext = replacement;
+    return true;
+}
+
+bool FlowGame::DestroyRetiredFSREffectContext() {
+    if (!fidelityfx_ || !fidelityfx_->retiredFrameGenerationContext || !fidelityfx_->destroyContext)
+        return false;
+    const auto result = fidelityfx_->destroyContext(&fidelityfx_->retiredFrameGenerationContext, nullptr);
+    fidelityfx_->retiredFrameGenerationContext = nullptr;
+    return result == FFX_API_RETURN_OK;
+}
+
 bool FlowGame::SendRejectedFSRConfigure() {
     if (!fidelityfx_ || !fidelityfx_->frameGenerationContext || !fidelityfx_->configure)
         return false;
@@ -523,6 +552,8 @@ void FlowGame::DestroyFidelityFXContexts() {
         return;
     if (fidelityfx_->auxiliaryComputeContext)
         fidelityfx_->destroyContext(&fidelityfx_->auxiliaryComputeContext, nullptr);
+    if (fidelityfx_->retiredFrameGenerationContext)
+        fidelityfx_->destroyContext(&fidelityfx_->retiredFrameGenerationContext, nullptr);
     if (fidelityfx_->frameGenerationContext)
         fidelityfx_->destroyContext(&fidelityfx_->frameGenerationContext, nullptr);
     if (fidelityfx_->swapchainContext)

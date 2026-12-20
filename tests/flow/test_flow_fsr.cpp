@@ -368,4 +368,42 @@ TEST(FlowFSR, DriverDelegatedBackendKeepsTheOverlayAcrossToggleAndSuspension) {
     ExpectNoDebugLayerErrors();
 }
 
+// Reproduces Talos Principle Reawakened's second FSR FG activation (session 20261220_201446 at 20:19:55):
+// the game creates and enables a replacement FSR FG effect context before lazily destroying the previous
+// effect context. Because ffx_hook_g_FrameGenerationRoutingByContext previously had internal linkage per TU,
+// Hooked_ffxDestroyContext saw an empty routing map and turned FSR FG OFF globally while the new context
+// stayed enabled.
+TEST(FlowFSR, DestroyingStaleEffectContextPreservesActiveFSRFGStatus) {
+    FlowGame game(CurrentTestName());
+    ASSERT_TRUE(game.CreateDeviceAndSwapchain(FidelityFXGameOptions(FSRUiResource::kNone, FSRUiBuffering::kSwapchainCopy)))
+        << game.Error();
+    ASSERT_TRUE(game.RenderFrames(180)) << game.Error();
+
+    ASSERT_TRUE(game.SetFSRFrameGeneration(true, /*presentCallback=*/true)) << game.Error();
+    ASSERT_TRUE(game.RenderFrames(180)) << game.Error();
+    ExpectPublished(game, 2, 2, "initial FSR FG effect context enabled");
+
+    ASSERT_TRUE(game.ReplaceFSREffectContextKeepingOld()) << game.Error();
+    ASSERT_TRUE(game.SetFSRFrameGeneration(true, /*presentCallback=*/true)) << game.Error();
+    ASSERT_TRUE(game.RenderFrames(90)) << game.Error();
+    ExpectPublished(game, 2, 2, "replacement FSR FG effect context enabled before stale destroy");
+
+    ASSERT_TRUE(game.DestroyRetiredFSREffectContext()) << game.Error();
+    ASSERT_TRUE(game.RenderFrames(180)) << game.Error();
+    ExpectPublished(game, 2, 2, "FSR FG must remain active after destroying the retired effect context");
+
+    std::ifstream log(game.LogDirectory() + "/hook_debug.log");
+    ASSERT_TRUE(log.is_open());
+    const std::string text{std::istreambuf_iterator<char>(log), std::istreambuf_iterator<char>()};
+    EXPECT_NE(text.find("Stale FSR Frame Generation effect context"), std::string::npos)
+        << "logs: " << game.LogDirectory();
+    EXPECT_EQ(text.find("Cleared direct FFX API confirmation"), std::string::npos)
+        << "destroying a retired effect context must not clear direct FFX confirmation; logs: " << game.LogDirectory();
+
+    ASSERT_TRUE(game.SetFSRFrameGeneration(false, /*presentCallback=*/true)) << game.Error();
+    ASSERT_TRUE(game.RenderFrames(90)) << game.Error();
+    ExpectEveryPresentCoveredOnce(game);
+    ExpectNoDebugLayerErrors();
+}
+
 }  // namespace

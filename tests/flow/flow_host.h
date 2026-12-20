@@ -250,6 +250,8 @@ public:
     bool WaitForFSRPresents();
     bool DestroyFSREffectContextOnly();
     bool RecreateFSREffectContext();
+    bool ReplaceFSREffectContextKeepingOld();
+    bool DestroyRetiredFSREffectContext();
     bool SendRejectedFSRConfigure();
     unsigned FSRAppPresentCallbackCalls() const;
     uint64_t FSRUiRegistrations(bool enabled) const;

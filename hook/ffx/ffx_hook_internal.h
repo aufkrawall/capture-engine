@@ -155,15 +155,16 @@ inline std::unordered_set<ffxContext> ffx_hook_g_StreamlineAuxiliaryContextSet;
 // configure from multiple threads; CE's global routing/session mutations must never overlap or race context erasure.
 inline std::mutex ffx_hook_g_FrameGenerationRoutingTransitionMutex;
 
-namespace {
-struct FrameGenerationRoutingState {
+// Named struct (NOT anonymous namespace): `inline` globals parameterized on an unnamed-namespace
+// type get internal linkage per TU, splitting ffx_hook_g_FrameGenerationRoutingByContext across
+// ffx_hook_context.cpp, ffx_hook_context_destroy.cpp, and ffx_hook_api.cpp.
+struct FfxFrameGenerationRoutingState {
     bool enabled = false;
     bool bridgeActive = false;
     bool appCallbackProvided = false;
 };
-}
 
-inline std::unordered_map<ffxContext, FrameGenerationRoutingState> ffx_hook_g_FrameGenerationRoutingByContext;
+inline std::unordered_map<ffxContext, FfxFrameGenerationRoutingState> ffx_hook_g_FrameGenerationRoutingByContext;
 
 inline std::mutex ffx_hook_g_PresentCallbackBridgeMutex;
 

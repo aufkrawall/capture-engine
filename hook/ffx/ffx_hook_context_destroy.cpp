@@ -142,6 +142,11 @@ ffxReturnCode_t Hooked_ffxDestroyContext(ffxContext* ffx_hook_context, const ffx
             HookLog("FFX Hook: FSR Frame Generation effect context destroyed; presentation remains live");
             DX12_OnNativeFSRPresentCallbackRoutingConfigured(false, false, false);
             DX12_OnNativeFSRFrameGenerationConfigured(false, false);
+        } else if (!isFGSwapchainContext && otherEnabledEffect && !allNativeFSRContextsGone) {
+            HookLogImportant(
+                "FFX Hook: Stale FSR Frame Generation effect context %p destroyed while another FG effect context "
+                "remains enabled (liveContexts=%d); preserving active native FSR state",
+                contextHandle, newCount);
         }
 
         // Signal FG deactivation when all native FSR contexts are destroyed
