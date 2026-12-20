@@ -1,6 +1,6 @@
 # The fields of the settings pages (web UI)
 
-Last verified: 2026-12-19 against the sources named here. `webui.md` carries the pages around them.
+Last verified: 2026-12-20 against the sources named here. `webui.md` carries the pages around them.
 
 ## Why
 
@@ -38,6 +38,12 @@ file's spelling, and a wrong guess failed in silence:
   `start` (where Custom begins), a `depends_on` of its own for keys the schema describes under another section
   (`Audio.bit_depth` is `SystemAudio.bit_depth` there), whose `omit` withholds a word from the list and carries the
   sentence a file that already holds it gets, and `value_labels` as a name from the document's `value_sets`.
+- `load_note` in a row: what the setting costs the graphics card, shown in amber under the row while its value is known and
+  none of the note's `off`. Multi-pass, lookahead, adaptive quantization and B-frames have one, because they let encoders
+  starve beside a game that fills the GPU. NVIDIA's NVENC guide (13.0) names the first three as users of CUDA and calls the
+  cost minimal; how much it is at full load is not measured here. AMD's `spatial_aq` has none: without pre-analysis it is the
+  encoder's own (VBAQ/CAQ). A default must never carry its own note (`OptionsThatLoadTheGpuSaySoWhileTheyAreOn`).
+- `Video.max_bitrate` is a basic row and hidden for the rate controls that ignore it (CBR, CQP, HQCBR, ICQ).
 - `js/pending_changes.js` `problems()` keeps an edit that `check` rejects from being applied, in every scope; the apply
   bar names it, because it may sit on another page.
 

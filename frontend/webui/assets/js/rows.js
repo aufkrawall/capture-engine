@@ -700,6 +700,8 @@
             if (typeof spec.onReset === 'function') spec.onReset();
         });
         const note = dom.el('p', { class: 'setting__note', attrs: { role: 'alert' }, hidden: true });
+        // What the setting costs while it is on. It is advice and not an error, so it does not look or sound like one.
+        const load = dom.el('p', { class: 'setting__load', attrs: { role: 'status' }, hidden: true });
         const node = dom.el('div', {
             class: row.expert ? 'setting setting--expert' : 'setting',
             attrs: { 'data-key': row.key }
@@ -708,6 +710,7 @@
                 dom.el('div', { class: 'setting__words' }, [title, keyChip, help]),
                 dom.el('div', { class: 'setting__control' }, [control.node, reset])
             ]),
+            load,
             note
         ]);
         control.node.setAttribute('aria-describedby', helpId);
@@ -731,6 +734,10 @@
             origin.textContent = words.join(' · ');
             origin.hidden = words.length === 0;
             reset.hidden = current.canReset !== true;
+            const cost = current.loadNote || '';
+            if (cost === '') dom.clear(load);
+            else if (load.hidden) load.append(ce.icons.create('alert'), dom.el('span', { text: cost }));
+            load.hidden = cost === '';
             const messages = (current.diagnostics || []).slice();
             note.textContent = messages.join(' ');
             note.hidden = messages.length === 0;

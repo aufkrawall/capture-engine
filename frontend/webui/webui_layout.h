@@ -31,7 +31,8 @@
 // says how the stored text is spelled where that is not plain ("bitrate" is the number in the field plus a unit in the
 // file), `start` is the value a choice row's Custom begins with, and `depends_on` hides a row the way the schema's own
 // member does, for a key the schema describes under another section or a second condition beside the schema's; its
-// `except` names the values that hide the row where `values` would have to list every other one. A card may instead carry `source`, naming the page module that builds its body: "prefs" for
+// `except` names the values that hide the row where `values` would have to list every other one. `load_note` is what a
+// setting costs the graphics card, shown under the row while its value is none of the note's `off`. A card may instead carry `source`, naming the page module that builds its body: "prefs" for
 // the theme and sidebar the shell owns, "file" for the settings file card and "backup" for exporting and importing
 // the settings name no key at all, "overlay_preview" is the Overlay page's sticky preview pane and "camera_preview"
 // the Face camera tab's frame, neither of them naming a key either. "audio_apps", "audio_tracks" and "audio_devices"
@@ -112,6 +113,9 @@ struct LayoutRow {
     // The on/off key this number also stands for: 0 switches it off, anything else on. Empty for a row of one key. The
     // layout lists that key as hidden, because this row is where it is edited.
     std::string switch_key;
+    // What the setting costs while it is in use, and the values that are not "in use" (assets/js/row_binding.js).
+    std::string load_note;
+    std::vector<std::string> load_note_off;
     std::vector<std::pair<std::string, std::string>> value_labels;
 
     // The friendly text for a stored value: its label, or the value itself when the layout has none, because a

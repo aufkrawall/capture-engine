@@ -295,6 +295,27 @@
     font-size: var(--text-meta);
 }
 
+/* What a setting costs while it is on: amber like every other "know this first", never the red of a refused value. */
+.setting__load {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-2);
+    max-width: 72ch;
+    color: var(--text-muted);
+    font-size: var(--text-meta);
+    line-height: var(--leading-body);
+}
+
+.setting__load[hidden] {
+    display: none;
+}
+
+.setting__load .icon {
+    flex: none;
+    margin-top: 1px;
+    color: var(--status-amber);
+}
+
 /* Where a jump from the search landed (js/dom.js pointOut): a ring and a tint that fade out. The ring is drawn outside
    the box, so the row does not move. */
 .pointed-out {

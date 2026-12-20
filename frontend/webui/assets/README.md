@@ -125,7 +125,8 @@ is the suffix a number row displays. A row that only applies for some values of 
 `depends_on`: `values` lists the ones that show it, `except` the ones that hide it, and a condition the schema states
 for the row has to hold as well. Its `omit` also keeps a word out of the list while that key has one value (the
 bit-depth row offers no 32-bit for ALAC, which records 24) and carries the sentence a settings file that already holds
-the word gets instead. A card may instead carry `source`: `prefs` is the theme and sidebar card the
+the word gets instead. `load_note` is what the setting costs the graphics card: its `text` stands under the row while
+the value is none of the note's `off`. A card may instead carry `source`: `prefs` is the theme and sidebar card the
 shell builds (they are page preferences, not settings-file keys), `file` is the settings-file card, `backup` is the
 export and import card, and `overlay_preview` is the Overlay page's pane, which names no key either. The other two,
 `dlss_matrix` and `third_party_list`, name the rows they present and lay them out as a grid and as a numbered load

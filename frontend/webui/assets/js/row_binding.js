@@ -66,6 +66,18 @@
         return waitsFor(key) === '';
     }
 
+    // What the setting costs the graphics card, or '' while its value switches it off (the layout's load_note)
+    // or is not known.
+    function loadNote(row, entry, value) {
+        if (!row.load_note) return '';
+        const text = String(value || '').trim();
+        const used = text === '' && entry ? entry.default : text;
+        const off = used === '' || row.load_note.off.some(function (word) {
+            return ce.storeDocuments.sameValue(entry, used, word);
+        });
+        return off ? '' : row.load_note.text;
+    }
+
     // A source records from a device that may not be there. One that is switched off records nothing either way.
     function deviceProblem(key, value) {
         if (!ce.devices || typeof ce.devices.problem !== 'function' || !/\.device$/i.test(key)) return '';
@@ -104,6 +116,7 @@
             canReset: ce.store.canReset(row.key),
             showConfigKey: isTrue(ce.store.value('UI.show_config_keys')),
             omit: omit,
+            loadNote: loadNote(placed, entry, value),
             diagnostics: messages
         };
     }

@@ -135,6 +135,54 @@ answer({
 });
 """
 
+# What a setting costs the GPU stands under its row while the setting is on, whichever spelling the file uses.
+LOAD_NOTES = r"""
+const layout = JSON.parse(fs.readFileSync(path.join(SCRIPTS, '..', 'layout', 'settings_layout.json'), 'utf8'));
+const schema = {
+    'Video.b_frames': { type: 'int', default: '0' },
+    'Video.rate_control': { type: 'enum', default: 'VBR' },
+    'Video.max_bitrate': { type: 'string', default: '150Mbps' },
+    'NVENC.lookahead': { type: 'string', default: 'off' },
+    'NVENC.multipass': { type: 'string', default: 'disabled' },
+    'NVENC.spatial_aq': { type: 'bool', default: 'false' }
+};
+const ce = load({}, ['store_documents.js', 'value_formats.js']);
+const widgets = ['toggle', 'select', 'segmented', 'number', 'choice'];
+const placed = ce.storeDocuments.parseLayout(layout, widgets).rows;
+let values = {};
+const none = function () { return false; };
+ce.store = {
+    scope: function () { return 'global'; },
+    entry: function (key) { return schema[key] || null; },
+    rowFor: function (key) { return placed.get(key.toLowerCase()) || null; },
+    value: function (key) { return values[key] === undefined ? (schema[key] || { default: '' }).default : values[key]; },
+    origin: function () { return 'global'; }, diagnosticsFor: function () { return []; },
+    inherited: none, overridden: none, canReset: none, inheritedFrom: function () { return ''; }
+};
+vm.runInContext(fs.readFileSync(path.join(SCRIPTS, 'row_binding.js'), 'utf8'),
+    vm.createContext({ window: { ce: ce } }));
+function noted(key, texts) {
+    return texts.map(function (text) {
+        values = {};
+        values[key] = text;
+        return ce.rowBinding.stateOf(placed.get(key.toLowerCase())).loadNote !== '';
+    });
+}
+function maximum(mode) {
+    values = { 'Video.rate_control': mode };
+    return ce.rowBinding.applies('Video.max_bitrate');
+}
+answer({
+    frames: noted('Video.b_frames', ['0', '', ' 0 ', '2']),
+    lookahead: noted('NVENC.lookahead', ['off', 'Off', '', 'auto', '20']),
+    multipass: noted('NVENC.multipass', ['disabled', 'auto', 'qres']),
+    spatial: noted('NVENC.spatial_aq', ['false', 'no', '', 'true', 'on']),
+    unknown: noted('NVENC.temporal_aq', ['']),
+    plain: noted('Video.max_bitrate', ['200Mbps']),
+    maximum: ['VBR', '', 'CQ', 'QVBR', 'cbr', 'CQP', 'constqp'].map(maximum)
+});
+"""
+
 ROWS_INPUT = r"""
 const rows = load({}, ['value_formats.js']).valueFormats;
 const fine = { min: 0, max: 1, step: '0.1' };
@@ -226,6 +274,16 @@ class PageRulesTest(unittest.TestCase):
         self.assertEqual(seen["enabled"].lower(), "true", "back to what a new settings file holds")
         self.assertEqual(seen["size"], "3", "a key the template does not differ on goes back to the schema's default")
         self.assertFalse(seen["after"], "nothing is left to reset")
+
+    def test_an_option_says_what_it_costs_only_while_it_is_on(self) -> None:
+        seen = self.run_rules(LOAD_NOTES)
+        self.assertEqual(seen["frames"], [False, False, False, True])
+        self.assertEqual(seen["lookahead"], [False, False, False, True, True])
+        self.assertEqual(seen["multipass"], [False, True, True])
+        self.assertEqual(seen["spatial"], [False, False, False, True, True])
+        self.assertEqual(seen["plain"], [False])
+        self.assertEqual(seen["unknown"], [False], "a value nobody knows is no reason to warn")
+        self.assertEqual(seen["maximum"], [True, True, True, True, False, False, False], "what ignores it hides it")
 
     def test_scaling_rows_that_change_nothing_are_not_offered(self) -> None:
         seen = self.run_rules(SCALING)

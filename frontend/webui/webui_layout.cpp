@@ -279,6 +279,13 @@ bool ParseDependsOn(const JsonValue& value, const std::string& path, LayoutRow& 
     return true;
 }
 
+// What a setting costs while it is in use: the sentence, and the stored values that switch the setting off.
+bool ParseLoadNote(const JsonValue& value, const std::string& path, LayoutRow& row, std::string& error) {
+    return CheckMembers(value, {"off", "text"}, path, error) &&
+           ParseStoredValues(value, "off", path, row.load_note_off, error) &&
+           RequiredString(value, "text", path, kMaxHelpBytes, row.load_note, error);
+}
+
 template <size_t kCount>
 bool Contains(const char* const (&names)[kCount], std::string_view name) {
     return std::any_of(std::begin(names), std::end(names), [name](const char* known) { return name == known; });
@@ -289,7 +296,7 @@ bool ParseRow(const JsonValue& value, std::string_view path, const ValueSets& se
               std::string& error) {
     if (!CheckMembers(value,
                       {"key", "tier", "widget", "label", "help", "format", "unit", "min", "max", "step", "start",
-                       "value_labels", "switch_key", "depends_on"},
+                       "value_labels", "switch_key", "depends_on", "load_note"},
                       path, error))
         return false;
     if (!RequiredString(value, "key", path, 128, row.key, error))
@@ -375,6 +382,9 @@ bool ParseRow(const JsonValue& value, std::string_view path, const ValueSets& se
 
     const JsonValue* depends_on = value.Member("depends_on");
     if (depends_on != nullptr && !ParseDependsOn(*depends_on, Where(path, "depends_on"), row, error))
+        return false;
+    const JsonValue* load_note = value.Member("load_note");
+    if (load_note != nullptr && !ParseLoadNote(*load_note, Where(path, "load_note"), row, error))
         return false;
 
     bool has_switch = false;

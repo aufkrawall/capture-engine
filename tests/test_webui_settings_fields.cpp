@@ -12,6 +12,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -126,6 +127,7 @@ TEST_F(SettingsFieldsTest, BitrateIsANumberAndBitDepthIsAList) {
         EXPECT_EQ(LayoutWidget::kNumber, row->widget) << key;
         EXPECT_EQ("bitrate", row->format) << key;
         EXPECT_EQ("Mbps", row->unit) << key;
+        EXPECT_FALSE(row->expert) << key << " is looked for by everyone who sets a bitrate";
     }
     const LayoutRow* depth = layout_.FindRow("Audio.bit_depth");
     ASSERT_NE(nullptr, depth);
@@ -176,6 +178,43 @@ TEST_F(SettingsFieldsTest, ScalingRowsWaitForASizeThatIsScaled) {
     }
 }
 
+// A constant bitrate and the constant quality and quantizer modes ignore the maximum, as AddRateControlOptions says for
+// every vendor (mediaengine/video/video_encoder_options_bitrate.cpp, video_encoder_backend_options.cpp).
+TEST_F(SettingsFieldsTest, TheMaximumBitrateIsShownWhereTheEncoderReadsIt) {
+    const LayoutRow* row = layout_.FindRow("Video.max_bitrate");
+    ASSERT_NE(nullptr, row);
+    EXPECT_EQ("Video.rate_control", row->depends_on_key);
+    EXPECT_TRUE(row->depends_on_values.empty());
+    EXPECT_EQ((std::vector<std::string>{"CBR", "CQP", "constqp", "HQCBR", "ICQ"}), row->depends_on_except);
+}
+
+// The options that can push an encoder over its limit beside a demanding game say so while they are on, and only then.
+TEST_F(SettingsFieldsTest, OptionsThatLoadTheGpuSaySoWhileTheyAreOn) {
+    std::vector<std::string> noted;
+    EachRow([&](const LayoutRow& row) {
+        if (row.load_note.empty())
+            return;
+        SCOPED_TRACE(row.key);
+        noted.push_back(row.key);
+        EXPECT_LE(row.load_note.size(), 200u) << "it stands under the row all the time";
+        EXPECT_EQ('.', row.load_note.back()) << "a note is made of sentences";
+        for (const char c : row.load_note) {
+            EXPECT_GE(static_cast<unsigned char>(c), 0x20u) << "no control characters";
+            EXPECT_LE(static_cast<unsigned char>(c), 0x7Eu) << "ASCII only";
+        }
+        const SchemaEntry* entry = SchemaOf(row.key);
+        ASSERT_NE(nullptr, entry);
+        const std::string initial = entry->default_text ? entry->default_text : "";
+        EXPECT_NE(row.load_note_off.end(), std::find(row.load_note_off.begin(), row.load_note_off.end(), initial))
+            << "a fresh install would warn about its own default '" << initial << "'";
+    });
+    std::sort(noted.begin(), noted.end());
+    EXPECT_EQ((std::vector<std::string>{"AMF.lookahead", "AMF.temporal_aq", "NVENC.lookahead", "NVENC.multipass",
+                                        "NVENC.spatial_aq", "NVENC.temporal_aq", "QuickSync.lookahead",
+                                        "Streaming.b_frames", "Video.b_frames"}),
+              noted);
+}
+
 // What the page writes for a bitrate is what the encoder reads (storedBitrate in js/value_formats.js).
 TEST(SettingsFieldSpelling, TheEncoderReadsEveryBitrateThePageWrites) {
     const struct {
@@ -223,6 +262,9 @@ TEST(SettingsFieldDocument, RefusesAFieldItCannotShow) {
         {R"("widget":"number","depends_on":{"key":"Audio.codec","except":[]})", "depends_on.except"},
         {R"("widget":"number","depends_on":{"key":"Audio.codec","values":["aac"],"except":["pcm"]})",
          "depends_on.except"},
+        {R"("widget":"number","load_note":{"text":"Costs time."})", "load_note.off"},
+        {R"("widget":"number","load_note":{"off":["0"]})", "load_note.text"},
+        {R"("widget":"number","load_note":{"off":["0"],"text":"Costs time.","when":"on"})", "load_note"},
     };
     for (const auto& item : cases) {
         EXPECT_FALSE(layout.Parse(OneRow(item.members), error)) << item.members;

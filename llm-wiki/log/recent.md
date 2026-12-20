@@ -1,5 +1,13 @@
 # llm-wiki Log
 
+### 2026-12-20 - Two long recordings clean; a miscounted seam, peak10s, load notes
+
+- Sessions 20261220_124435 (34 min, `dxgi_dup`) and 20261220_134054 (44 min, WGC) to the same network drive: no warning, all
+  tracks end on the same sample, repeats in play 0.76% and 0.55%, none of them ours. The shorter fragments are validated:
+  longest write 608 and 735 ms (was 2052), queue at most 18 MB (was 49).
+- A hard seam that cut nothing: `multi-audio-capture.md`, drift lane. `peak10s`: `nvenc-encoding.md`. Notes for options that
+  load the GPU, maximum bitrate as a basic setting: `webui-settings-fields.md`.
+
 ### 2026-12-20 - First long hybrid MP4 to a network drive: two false alarms, smaller fragments
 
 - Session 20261220_100517 (29 min WGC, Fortnite, 27 GB): file exact, 0.1-0.2 repeats/s in play, game track in step from the
@@ -7,7 +15,6 @@
 - False `Post-mux audio duration mismatch` on every MP4: padding taken off twice. `cfr-capture-sync.md`, post-mux probe.
 - 105 `Mux write blocked` warnings: 1 s fragments. Now 0.25 s, and why not `frag_size`: `recording-output-paths.md`. Pauses
   are information now, the queue warns (`regression-testing-and-logging.md`).
-- Pending: the effect of the shorter fragments on that drive.
 
 ### 2026-12-19 - The Windows 10 WGC freeze is a deadlock, not the session close
 

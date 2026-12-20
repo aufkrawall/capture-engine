@@ -34,6 +34,11 @@
         return family + '.*' + name.slice(second);
     }
 
+    // What a setting costs while it is in use ({off: [values], text}), or null for a row without such a note.
+    function loadNoteOf(raw) {
+        return raw && typeof raw.text === 'string' && Array.isArray(raw.off) ? raw : null;
+    }
+
     // The server validates the same document before it is packed, so this is a safety net rather than the rule: a
     // malformed entry is dropped instead of taking the page down with it. Answers the layout and the index of every
     // row a page places (a card that is not itself a row - the backup card - names a setting with the row's words).
@@ -74,6 +79,7 @@
                             start: typeof rawRow.start === 'string' ? rawRow.start : '',
                             depends_on: rawRow.depends_on && typeof rawRow.depends_on.key === 'string'
                                 ? rawRow.depends_on : null,
+                            load_note: loadNoteOf(rawRow.load_note),
                             value_labels: wordsOf(rawRow.value_labels),
                             // The on/off key a number row also stands for: 0 is off (js/row_binding.js).
                             switch_key: typeof rawRow.switch_key === 'string' ? rawRow.switch_key : ''

@@ -505,6 +505,37 @@ class SettingsPageSteps:
             self.page.evaluate("ce.store.resetAll()")
             self.page.evaluate("location.hash = '#home'")
 
+    def test_8p2_an_option_that_loads_the_gpu_says_so_while_it_is_on(self) -> None:
+        maximum = '[data-key="Video.max_bitrate"]'
+        note = "document.querySelector('[data-key=\"NVENC.spatial_aq\"] .setting__load')"
+        try:
+            self.page.evaluate("location.hash = '#recording'")
+            self.page.wait_for(f"Boolean(document.querySelector('{maximum} .number__input'))", "the maximum bitrate")
+            self.assertFalse(self.page.evaluate(f"Boolean(document.querySelector('{maximum} .setting__tag'))"),
+                             "it is no advanced setting")
+            self.assertGreater(
+                self.page.evaluate(f"document.querySelector('{maximum}').getBoundingClientRect().height"), 0)
+            self.page.evaluate("ce.store.set('Video.rate_control', 'CBR')")
+            self.assertTrue(self.page.evaluate(f"document.querySelector('{maximum}').hidden"), "CBR has no maximum")
+            self.page.evaluate("ce.store.resetAll()")
+
+            self.page.evaluate("ce.store.set('Video.encoder', 'av1_nvenc')")
+            self.assertTrue(self.page.evaluate(f"{note}.hidden"), "nothing is said about an option that is off")
+            for value, shown in (("true", True), ("false", False), ("true", True)):
+                self.page.evaluate(f"ce.store.set('NVENC.spatial_aq', '{value}')")
+                self.assertEqual(self.page.evaluate(f"!{note}.hidden"), shown, value)
+            self.assertIn("compute units", self.page.evaluate(f"{note}.textContent"))
+            self.assertEqual(self.page.evaluate(f"{note}.querySelectorAll('.icon').length"), 1)
+            self.page.evaluate("ce.store.set('NVENC.lookahead', 'auto')")
+            self.page.evaluate(f"{note}.scrollIntoView({{ block: 'center' }})")
+            self.page.screenshot("8p2_load_notes")
+            self.page.evaluate(f"document.querySelector('{maximum}').scrollIntoView({{ block: 'center' }})")
+            self.page.screenshot("8p2_max_bitrate")
+            self.assertEqual(self.page.evaluate("window.__ceErrors"), [], "no script error")
+        finally:
+            self.page.evaluate("ce.store.resetAll()")
+            self.page.evaluate("location.hash = '#home'")
+
     def test_8q_the_bit_depth_list_follows_the_codec(self) -> None:
         """A codec is not offered a depth it cannot write: ALAC stores 16 or 24 bits per sample and records 24 whatever
         it is asked for, so its list leaves 32-bit out, and a settings file that already says 32 keeps its value with

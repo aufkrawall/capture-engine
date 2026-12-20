@@ -220,13 +220,23 @@
                 },
                 {
                   "key": "Video.max_bitrate",
-                  "tier": "expert",
+                  "tier": "basic",
                   "widget": "number",
                   "label": "Maximum bitrate",
                   "help": "The ceiling for variable and quality-driven rate control. Short clips and single moments can still go above it. Empty or 0 lets the encoder choose its own ceiling, which can be higher than the bitrate.",
                   "format": "bitrate",
                   "unit": "Mbps",
-                  "min": "0"
+                  "min": "0",
+                  "depends_on": {
+                    "key": "Video.rate_control",
+                    "except": [
+                      "CBR",
+                      "CQP",
+                      "constqp",
+                      "HQCBR",
+                      "ICQ"
+                    ]
+                  }
                 },
                 {
                   "key": "Video.rate_control",
@@ -274,7 +284,13 @@
                   "tier": "expert",
                   "widget": "number",
                   "label": "B-frames",
-                  "help": "Frames the encoder may reorder for better compression, 0 to 4."
+                  "help": "Frames the encoder may reorder for better compression, 0 to 4.",
+                  "load_note": {
+                    "off": [
+                      "0"
+                    ],
+                    "text": "B-frames give the encoder more work and need more video memory. When the GPU is at its limit, the encoder can fall behind and the recording stutters."
+                  }
                 },
                 {
                   "key": "Video.bit_depth",
@@ -402,6 +418,12 @@
                     "disabled": "Single pass",
                     "qres": "Quarter resolution",
                     "fullres": "Full resolution"
+                  },
+                  "load_note": {
+                    "off": [
+                      "disabled"
+                    ],
+                    "text": "A second pass also uses the GPU's compute units, which the game needs too. When the GPU is at its limit, the encoder can fall behind and the recording stutters."
                   }
                 },
                 {
@@ -439,6 +461,12 @@
                   "value_labels": {
                     "off": "Off",
                     "auto": "Automatic"
+                  },
+                  "load_note": {
+                    "off": [
+                      "off"
+                    ],
+                    "text": "Uses the GPU's compute units, which the game needs too. When the GPU is at its limit, the encoder can fall behind and the recording stutters."
                   }
                 },
                 {
@@ -446,14 +474,26 @@
                   "tier": "basic",
                   "widget": "toggle",
                   "label": "Spatial adaptive quantization",
-                  "help": "Spends more bits on detailed parts of each frame."
+                  "help": "Spends more bits on detailed parts of each frame.",
+                  "load_note": {
+                    "off": [
+                      "false"
+                    ],
+                    "text": "Uses the GPU's compute units, which the game needs too. When the GPU is at its limit, the encoder can fall behind and the recording stutters."
+                  }
                 },
                 {
                   "key": "NVENC.temporal_aq",
                   "tier": "basic",
                   "widget": "toggle",
                   "label": "Temporal adaptive quantization",
-                  "help": "Shifts bits between frames according to motion."
+                  "help": "Shifts bits between frames according to motion.",
+                  "load_note": {
+                    "off": [
+                      "false"
+                    ],
+                    "text": "Uses the GPU's compute units, which the game needs too. When the GPU is at its limit, the encoder can fall behind and the recording stutters."
+                  }
                 },
                 {
                   "key": "NVENC.aq_strength",
@@ -530,6 +570,12 @@
                   "value_labels": {
                     "off": "Off",
                     "auto": "Automatic"
+                  },
+                  "load_note": {
+                    "off": [
+                      "off"
+                    ],
+                    "text": "Its pre-analysis uses the GPU's compute units, which the game needs too. When the GPU is at its limit, the encoder can fall behind and the recording stutters."
                   }
                 },
                 {
@@ -544,7 +590,13 @@
                   "tier": "basic",
                   "widget": "toggle",
                   "label": "Temporal adaptive quantization",
-                  "help": "Shifts bits between frames according to motion."
+                  "help": "Shifts bits between frames according to motion.",
+                  "load_note": {
+                    "off": [
+                      "false"
+                    ],
+                    "text": "Its pre-analysis uses the GPU's compute units, which the game needs too. When the GPU is at its limit, the encoder can fall behind and the recording stutters."
+                  }
                 },
                 {
                   "key": "AMF.aq_strength",
@@ -690,6 +742,12 @@
                   "value_labels": {
                     "off": "Off",
                     "auto": "Automatic"
+                  },
+                  "load_note": {
+                    "off": [
+                      "off"
+                    ],
+                    "text": "Analyzing frames in advance takes extra GPU time and memory. When the GPU is at its limit, the encoder can fall behind and the recording stutters."
                   }
                 },
                 {
@@ -1360,7 +1418,13 @@
                   "tier": "expert",
                   "widget": "number",
                   "label": "B-frames",
-                  "help": "0 gives the lowest latency; 1 or 2 trade some latency for better compression."
+                  "help": "0 gives the lowest latency; 1 or 2 trade some latency for better compression.",
+                  "load_note": {
+                    "off": [
+                      "0"
+                    ],
+                    "text": "B-frames give the encoder more work and need more video memory. When the GPU is at its limit, the encoder can fall behind and the recording stutters."
+                  }
                 }
               ]
             }
