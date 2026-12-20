@@ -506,9 +506,10 @@ TEST(VideoEncoderSourceTest, ForcedSdrToneMapPlacesConfiguredPaperWhiteAtSdrHead
     const int green = (packed >> 10) & 0x3ff;
     // NOLINTNEXTLINE(bugprone-narrowing-conversions) - intentional narrowing; value is range-bounded by the surrounding API/geometry contract
     const int blue = (packed >> 20) & 0x3ff;
-    EXPECT_NEAR(red, 927, 1);
-    EXPECT_NEAR(green, 927, 1);
-    EXPECT_NEAR(blue, 927, 1);
+    // BT.2390 EETF (203-nit diffuse white -> 1000-nit mastering peak): linear ~0.7835 -> sRGB ~0.898 -> 919/1023.
+    EXPECT_NEAR(red, 919, 2);
+    EXPECT_NEAR(green, 919, 2);
+    EXPECT_NEAR(blue, 919, 2);
     EXPECT_EQ(packed >> 30, 3u);
 }
 
@@ -624,8 +625,9 @@ TEST(VideoEncoderSourceTest, ForcedSdrPackedHdr10OverlayGreenRemainsColoredAndOp
     const uint32_t packed = *static_cast<const uint32_t*>(mapped.pData);
     context->Unmap(stagingTexture.get(), 0);
 
+    // BT.2390 maxRGB EETF with BT.2408 203-nit HDR10 diffuse white maps 320-nit green to ~983/1023 without chroma washout.
     EXPECT_NEAR(static_cast<int>(packed & 0x3ff), 0, 2);
-    EXPECT_NEAR(static_cast<int>((packed >> 10) & 0x3ff), 927, 2);
+    EXPECT_NEAR(static_cast<int>((packed >> 10) & 0x3ff), 983, 2);
     EXPECT_NEAR(static_cast<int>((packed >> 20) & 0x3ff), 4, 2);
     EXPECT_EQ(packed >> 30, 3u);
 }

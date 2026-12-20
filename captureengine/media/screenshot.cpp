@@ -749,7 +749,14 @@ ScreenshotResult TakeScreenshot(const std::string& screenshotDirectory, const st
                     "colours are unverified");
             colorUnverified = true;
         }
-        const float sdrWhiteNits = toneMap ? QuerySdrWhiteNits(hookMonitor) : kPreservedSourcePaperWhiteNits;
+        // Native HDR10 swapchains emit absolute ST.2084 PQ nits (ITU-R BT.2408
+        // 203-nit diffuse white) independent of Windows' desktop SDR slider;
+        // only scRGB captures carry DWM-scaled SDR desktop content.
+        const bool isAbsoluteHdr10 =
+            screenshot.header.pixelFormat == static_cast<uint32_t>(ScreenshotPixelFormat::R10G10B10A2) &&
+            screenshot.header.colorEncoding == static_cast<uint32_t>(ScreenshotColorEncoding::BT2020_PQ);
+        const float sdrWhiteNits =
+            (!toneMap || isAbsoluteHdr10) ? kPreservedSourcePaperWhiteNits : QuerySdrWhiteNits(hookMonitor);
         if (SaveRawScreenshot(outputDirectory, screenshot, published, outputColorSpace, sdrWhiteNits)) {
             LogPublication("hook", published);
             return {true, PublishedScreenshotPaths(published), colorUnverified};

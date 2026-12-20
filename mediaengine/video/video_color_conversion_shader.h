@@ -101,20 +101,51 @@ float3 CompressRec709Gamut(float3 rgb, float luminance)
     return saturate(rgb);
 }
 
+float ToneMapBt2390Nits(float nits, float dstPeakNits, float srcPeakNits)
+{
+    if (nits <= 0.0)
+        return 0.0;
+    float eMax = LinearNitsToPQ(srcPeakNits);
+    if (eMax <= 0.000001)
+        return min(nits, dstPeakNits);
+    float maxLum = LinearNitsToPQ(dstPeakNits) / eMax;
+    float ks = 1.5 * maxLum - 0.5;
+    float e1 = min(LinearNitsToPQ(nits) / eMax, 1.0);
+    if (e1 <= ks)
+        return nits;
+    float t = (e1 - ks) / max(1.0 - ks, 0.000001);
+    float t2 = t * t;
+    float t3 = t2 * t;
+    float e2 = (2.0 * t3 - 3.0 * t2 + 1.0) * ks + (t3 - 2.0 * t2 + t) * (1.0 - ks) +
+               (-2.0 * t3 + 3.0 * t2) * maxLum;
+    return PQToLinearNits(e2 * eMax);
+}
+
+float3 AbsoluteNitsToSdrWithWhite(float3 rec709Nits, float whiteNits)
+{
+    // Pull negative Rec.2020->Rec.709 out-of-gamut channels toward equal-luminance
+    // neutral, then apply ITU-R BT.2390 EETF on max(R, G, B) so midtones stay 1:1
+    // linear and bright saturated HDR colors keep their chroma without grey washout.
+    float lum = max(dot(rec709Nits, float3(0.2126, 0.7152, 0.0722)), 0.0);
+    float3 rgb = rec709Nits;
+    float minChannel = min(rgb.r, min(rgb.g, rgb.b));
+    if (minChannel < 0.0) {
+        float chromaScale = lum / max(lum - minChannel, 0.000001);
+        rgb = lerp(lum.xxx, rgb, saturate(chromaScale));
+    }
+    rgb = max(rgb, 0.0);
+    float maxChannel = max(rgb.r, max(rgb.g, rgb.b));
+    if (maxChannel <= 0.000001)
+        return float3(0.0, 0.0, 0.0);
+    float srcPeak = max(1000.0, whiteNits * 4.0);
+    float mappedPeak = ToneMapBt2390Nits(maxChannel, whiteNits, srcPeak);
+    float scale = (mappedPeak / whiteNits) / maxChannel;
+    return LinearToSRGB(saturate(rgb * scale));
+}
+
 float3 AbsoluteNitsToSdr(float3 rec709Nits)
 {
-    // Preserve linear SDR contrast below the configured Windows SDR white,
-    // placing that white at 80% linear output. The remaining headroom uses a
-    // smooth luminance knee so native HDR highlights remain distinguishable.
-    float3 relative = rec709Nits / max(sdrWhiteNits, 80.0);
-    float luminance = max(dot(relative, float3(0.2126, 0.7152, 0.0722)), 0.0);
-    float mappedLuminance = luminance * 0.8;
-    if (luminance > 1.0) {
-        float highlight = luminance - 1.0;
-        mappedLuminance = 0.8 + 0.2 * highlight / (highlight + 1.0);
-    }
-    float scale = luminance > 0.000001 ? mappedLuminance / luminance : 0.0;
-    return LinearToSRGB(CompressRec709Gamut(relative * scale, mappedLuminance));
+    return AbsoluteNitsToSdrWithWhite(rec709Nits, max(sdrWhiteNits, 80.0));
 }
 
 float3 ScRgbToSdr(float3 scRgb)
@@ -127,7 +158,7 @@ float3 Hdr10ToSdr(float3 pqRec2020)
 {
     float3 rec2020Nits = float3(PQToLinearNits(pqRec2020.r), PQToLinearNits(pqRec2020.g),
                                 PQToLinearNits(pqRec2020.b));
-    return AbsoluteNitsToSdr(Rec2020ToRec709(rec2020Nits));
+    return AbsoluteNitsToSdrWithWhite(Rec2020ToRec709(rec2020Nits), 203.0);
 }
 
 uint ChromaLayout()

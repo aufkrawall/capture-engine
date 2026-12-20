@@ -432,7 +432,7 @@ double LinearToSrgb(double value) {
     return value < 0.0031308 ? value * 12.92 : 1.055 * std::pow(value, 1.0 / 2.4) - 0.055;
 }
 
-void CompressRec709Gamut(double& red, double& green, double& blue, double luminance) {
+void PullNegativeRec709Gamut(double& red, double& green, double& blue, double luminance) {
     const double minimum = std::min(red, std::min(green, blue));
     if (minimum < 0.0) {
         const double scale = std::clamp(luminance / std::max(luminance - minimum, 0.000001), 0.0, 1.0);
@@ -440,17 +440,30 @@ void CompressRec709Gamut(double& red, double& green, double& blue, double lumina
         green = luminance + (green - luminance) * scale;
         blue = luminance + (blue - luminance) * scale;
     }
-    const double maximum = std::max(red, std::max(green, blue));
-    if (maximum > 1.0) {
-        const double scale =
-            std::clamp((1.0 - luminance) / std::max(maximum - luminance, 0.000001), 0.0, 1.0);
-        red = luminance + (red - luminance) * scale;
-        green = luminance + (green - luminance) * scale;
-        blue = luminance + (blue - luminance) * scale;
-    }
-    red = std::clamp(red, 0.0, 1.0);
-    green = std::clamp(green, 0.0, 1.0);
-    blue = std::clamp(blue, 0.0, 1.0);
+    red = std::max(red, 0.0);
+    green = std::max(green, 0.0);
+    blue = std::max(blue, 0.0);
+}
+
+// ITU-R BT.2390 EETF in PQ space: 1:1 linear below the knee (preserving shadow
+// and midtone brightness) with a C1 Hermite rolloff from KS to dstPeak at srcPeak.
+double ToneMapBt2390Nits(double nits, double dstPeakNits, double srcPeakNits) {
+    if (nits <= 0.0)
+        return 0.0;
+    const double eMax = EncodeSt2084(srcPeakNits);
+    if (eMax <= 0.000001)
+        return std::min(nits, dstPeakNits);
+    const double maxLum = EncodeSt2084(dstPeakNits) / eMax;
+    const double kneeStart = 1.5 * maxLum - 0.5;
+    const double e1 = std::min(EncodeSt2084(nits) / eMax, 1.0);
+    if (e1 <= kneeStart)
+        return nits;
+    const double t = (e1 - kneeStart) / std::max(1.0 - kneeStart, 0.000001);
+    const double t2 = t * t;
+    const double t3 = t2 * t;
+    const double e2 = (2.0 * t3 - 3.0 * t2 + 1.0) * kneeStart + (t3 - 2.0 * t2 + t) * (1.0 - kneeStart) +
+                      (-2.0 * t3 + 3.0 * t2) * maxLum;
+    return DecodeSt2084(e2 * eMax);
 }
 
 uint8_t Quantize8(double value) {
@@ -663,20 +676,20 @@ bool ConvertHdrPixelToSdrBgra(ScreenshotPixelFormat format, const uint8_t* pixel
 
     const double whiteNits = std::clamp(std::isfinite(sdrWhiteNits) ? static_cast<double>(sdrWhiteNits) : 203.0,
                                         80.0, 1000.0);
-    double red = redNits / whiteNits;
-    double green = greenNits / whiteNits;
-    double blue = blueNits / whiteNits;
-    const double luminance = std::max(0.2126 * red + 0.7152 * green + 0.0722 * blue, 0.0);
-    double mappedLuminance = luminance * 0.8;
-    if (luminance > 1.0) {
-        const double highlight = luminance - 1.0;
-        mappedLuminance = 0.8 + 0.2 * highlight / (highlight + 1.0);
+    const double luminanceNits = std::max(0.2126 * redNits + 0.7152 * greenNits + 0.0722 * blueNits, 0.0);
+    PullNegativeRec709Gamut(redNits, greenNits, blueNits, luminanceNits);
+    const double maxChannelNits = std::max(redNits, std::max(greenNits, blueNits));
+    double red = 0.0;
+    double green = 0.0;
+    double blue = 0.0;
+    if (maxChannelNits > 0.000001) {
+        const double srcPeakNits = std::max(1000.0, whiteNits * 4.0);
+        const double mappedPeakNits = ToneMapBt2390Nits(maxChannelNits, whiteNits, srcPeakNits);
+        const double scale = (mappedPeakNits / whiteNits) / maxChannelNits;
+        red = std::clamp(redNits * scale, 0.0, 1.0);
+        green = std::clamp(greenNits * scale, 0.0, 1.0);
+        blue = std::clamp(blueNits * scale, 0.0, 1.0);
     }
-    const double scale = luminance > 0.000001 ? mappedLuminance / luminance : 0.0;
-    red *= scale;
-    green *= scale;
-    blue *= scale;
-    CompressRec709Gamut(red, green, blue, mappedLuminance);
 
     converted.r = Quantize8(LinearToSrgb(red));
     converted.g = Quantize8(LinearToSrgb(green));

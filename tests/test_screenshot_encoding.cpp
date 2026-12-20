@@ -478,15 +478,42 @@ TEST(ScreenshotColorTest, SanitizesNonFiniteScRgbAndRejectsUnsupportedInput) {
     EXPECT_FALSE(ce::screenshot::ConvertHdrPixelToYuv10(ScreenshotPixelFormat::RGBA16F, nullptr, converted));
 }
 
-TEST(ScreenshotColorTest, ToneMapsHdrToSdrWithTheVideoPaperWhiteContract) {
-    const std::array<uint16_t, 4> linearGray{0x3C00u, 0x3C00u, 0x3C00u, 0x3C00u};
+TEST(ScreenshotColorTest, ToneMapsHdrToSdrWithBt2390PreservingMidtonesAndHighlights) {
+    // 18% middle grey at BT.2408 203-nit diffuse white (36.54 nits = 0.45675 scRGB)
+    // stays 1:1 linear below the BT.2390 knee (sRGB ~118/255, not darkened).
+    const std::array<uint16_t, 4> midGray{0x374Eu, 0x374Eu, 0x374Eu, 0x3C00u};
     ce::screenshot::Bgra8Pixel converted{};
     ASSERT_TRUE(ce::screenshot::ConvertHdrPixelToSdrBgra(
-        ScreenshotPixelFormat::RGBA16F, reinterpret_cast<const uint8_t*>(linearGray.data()), 80.0f, converted));
-    EXPECT_NEAR(converted.r, 231, 1);
-    EXPECT_NEAR(converted.g, 231, 1);
-    EXPECT_NEAR(converted.b, 231, 1);
+        ScreenshotPixelFormat::RGBA16F, reinterpret_cast<const uint8_t*>(midGray.data()), 203.0f, converted));
+    EXPECT_NEAR(converted.r, 118, 1);
+    EXPECT_NEAR(converted.g, 118, 1);
+    EXPECT_NEAR(converted.b, 118, 1);
     EXPECT_EQ(converted.a, 255);
+
+    // 203-nit diffuse white maps cleanly near the top of SDR with highlight rolloff,
+    // and a 1000-nit HDR peak reaches full 255 white.
+    const std::array<uint16_t, 4> diffuseWhite{0x4113u, 0x4113u, 0x4113u, 0x3C00u};  // ~2.5375 * 80 = 203 nits
+    ASSERT_TRUE(ce::screenshot::ConvertHdrPixelToSdrBgra(
+        ScreenshotPixelFormat::RGBA16F, reinterpret_cast<const uint8_t*>(diffuseWhite.data()), 203.0f, converted));
+    EXPECT_NEAR(converted.r, 229, 2);
+    EXPECT_EQ(converted.r, converted.g);
+    EXPECT_EQ(converted.g, converted.b);
+
+    const std::array<uint16_t, 4> peak1000{0x4A40u, 0x4A40u, 0x4A40u, 0x3C00u};  // 12.5 * 80 = 1000 nits
+    ASSERT_TRUE(ce::screenshot::ConvertHdrPixelToSdrBgra(
+        ScreenshotPixelFormat::RGBA16F, reinterpret_cast<const uint8_t*>(peak1000.data()), 203.0f, converted));
+    EXPECT_EQ(converted.r, 255);
+    EXPECT_EQ(converted.g, 255);
+    EXPECT_EQ(converted.b, 255);
+
+    // Saturated bright HDR fire (800, 250, 20 nits = 10.0, 3.125, 0.25 scRGB) keeps
+    // vivid orange chroma via maxRGB EETF instead of desaturating toward pale pink-white.
+    const std::array<uint16_t, 4> fireOrange{0x4900u, 0x4240u, 0x3400u, 0x3C00u};
+    ASSERT_TRUE(ce::screenshot::ConvertHdrPixelToSdrBgra(
+        ScreenshotPixelFormat::RGBA16F, reinterpret_cast<const uint8_t*>(fireOrange.data()), 203.0f, converted));
+    EXPECT_GE(converted.r, 250);
+    EXPECT_LE(converted.g, 165);
+    EXPECT_LE(converted.b, 55);
 
     const std::array<uint16_t, 4> nanPixel{0x7E00u, 0x7E00u, 0x7E00u, 0x3C00u};
     ASSERT_TRUE(ce::screenshot::ConvertHdrPixelToSdrBgra(
@@ -495,23 +522,30 @@ TEST(ScreenshotColorTest, ToneMapsHdrToSdrWithTheVideoPaperWhiteContract) {
     EXPECT_EQ(converted.g, 0);
     EXPECT_EQ(converted.b, 0);
     EXPECT_FALSE(ce::screenshot::ConvertHdrPixelToSdrBgra(
-        ScreenshotPixelFormat::BGRA8, reinterpret_cast<const uint8_t*>(linearGray.data()), 203.0f, converted));
+        ScreenshotPixelFormat::BGRA8, reinterpret_cast<const uint8_t*>(midGray.data()), 203.0f, converted));
     EXPECT_FALSE(ce::screenshot::ConvertHdrPixelToSdrBgra(ScreenshotPixelFormat::RGBA16F, nullptr, 203.0f,
                                                           converted));
 }
 
 TEST(ScreenshotColorTest, ToneMapsCorrectlyEncodedHdrOverlayGreenWithoutLosingChroma) {
     // Rec.709 green at 320 nits, transformed to Rec.2020 then PQ/RGB10 by the
-    // HDR10 overlay shader. Alpha is deliberately zero because screenshot
-    // publication and video-frame preparation both treat the captured frame as
-    // an opaque image rather than trusting a game's backbuffer alpha channel.
+    // HDR10 overlay shader. Under both 203-nit BT.2408 HDR10 reference white and
+    // 320-nit white, maxRGB BT.2390 preserves saturated green without washing out.
     constexpr uint32_t kHdr10OverlayGreen = 0x18c9ea0du;
     ce::screenshot::Bgra8Pixel converted{};
     ASSERT_TRUE(ce::screenshot::ConvertHdrPixelToSdrBgra(
         ScreenshotPixelFormat::R10G10B10A2, reinterpret_cast<const uint8_t*>(&kHdr10OverlayGreen), 320.0f,
         converted));
     EXPECT_NEAR(converted.r, 0, 1);
-    EXPECT_NEAR(converted.g, 231, 1);
+    EXPECT_NEAR(converted.g, 232, 2);
+    EXPECT_NEAR(converted.b, 1, 1);
+    EXPECT_EQ(converted.a, 255);
+
+    ASSERT_TRUE(ce::screenshot::ConvertHdrPixelToSdrBgra(
+        ScreenshotPixelFormat::R10G10B10A2, reinterpret_cast<const uint8_t*>(&kHdr10OverlayGreen), 203.0f,
+        converted));
+    EXPECT_NEAR(converted.r, 0, 1);
+    EXPECT_NEAR(converted.g, 245, 2);
     EXPECT_NEAR(converted.b, 1, 1);
     EXPECT_EQ(converted.a, 255);
 }
