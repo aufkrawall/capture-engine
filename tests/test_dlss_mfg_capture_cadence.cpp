@@ -706,4 +706,65 @@ TEST(DlssMfgCaptureCadenceTest, EngineReplayPhaseMismatchReacquiresWithoutStalli
     EXPECT_GT(engine.Metrics().offsetQpc, 500'000) << "engine must reacquire the new +70 ms transport phase";
 }
 
+// dargo7 (HFW + OptiScaler, 180.00 fps = 2x FG from 90 fps base, 60 fps CFR):
+// The old greedy capture gate (publicationFps=120, minSpacing=7292 us) skipped
+// every second 5556 us frame and collapsed publication to 90.00 fps, forcing
+// 60 fps CFR to alternate 11.1 ms / 22.2 ms steps (100% 3:2 judder on smooth
+// camera pans). Verify the phase-advancing gate keeps ~120 fps publication and
+// yields uniform ~16.67 ms CFR steps across all phase offsets.
+TEST(DlssMfgCaptureCadenceTest, PhaseAdvancingGateEliminates180To60FpsThreeTwoJudder) {
+    SharedMemoryLayout shm;
+    InitRecordingShm(shm, 60);
+
+    constexpr int kDurationSec = 4;
+    constexpr int kSourceFrames = 180 * kDurationSec;
+    constexpr int kOutputSlots = 60 * kDurationSec;
+    constexpr double kSourceStepUs = 1'000'000.0 / 180.0;
+    constexpr double kSlotStepUs = 1'000'000.0 / 60.0;
+    constexpr int64_t kJitterUs[6] = {0, 80, -110, 60, -70, 40};
+
+    for (int phaseIdx = 0; phaseIdx < 8; ++phaseIdx) {
+        CaptureCadenceGateState gate;
+        std::vector<int64_t> publishedUs;
+        publishedUs.reserve(120 * kDurationSec + 8);
+        const int64_t baseStartUs = 2'000'000 + phaseIdx * 2'083;
+        for (int i = 0; i < kSourceFrames; ++i) {
+            const int64_t nowUs =
+                baseStartUs + static_cast<int64_t>(std::llround(i * kSourceStepUs)) + kJitterUs[i % 6];
+            if (!ShouldSkipCaptureForTargetCadenceAtUs(&shm, "test", nowUs, gate,
+                                                       policy::kFinalOutputCfrPublicationHeadroomPermille)) {
+                publishedUs.push_back(nowUs);
+            }
+        }
+
+        const double publishedFps = static_cast<double>(publishedUs.size()) / static_cast<double>(kDurationSec);
+        EXPECT_GE(publishedFps, 118.0) << "phaseIdx=" << phaseIdx << " collapsed below ~120 fps";
+        EXPECT_LE(publishedFps, 121.0) << "phaseIdx=" << phaseIdx;
+
+        // Nearest-timestamp 60 fps CFR selection after 100 ms warmup.
+        int judderSteps = 0;
+        int duplicateSteps = 0;
+        int64_t prevChosenUs = -1;
+        size_t cursor = 0;
+        for (int slot = 6; slot < kOutputSlots - 2; ++slot) {
+            const int64_t slotUs = baseStartUs + static_cast<int64_t>(std::llround(slot * kSlotStepUs));
+            while (cursor + 1 < publishedUs.size() &&
+                   std::llabs(publishedUs[cursor + 1] - slotUs) <= std::llabs(publishedUs[cursor] - slotUs)) {
+                ++cursor;
+            }
+            const int64_t chosenUs = publishedUs[cursor];
+            if (prevChosenUs >= 0) {
+                const int64_t deltaUs = chosenUs - prevChosenUs;
+                if (deltaUs == 0)
+                    ++duplicateSteps;
+                if (std::llabs(deltaUs - 16'667) > 2'500)
+                    ++judderSteps;
+            }
+            prevChosenUs = chosenUs;
+        }
+        EXPECT_EQ(duplicateSteps, 0) << "phaseIdx=" << phaseIdx;
+        EXPECT_EQ(judderSteps, 0) << "phaseIdx=" << phaseIdx << " suffered 3:2 judder";
+    }
+}
+
 }  // namespace
