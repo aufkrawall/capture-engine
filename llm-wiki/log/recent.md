@@ -1,5 +1,10 @@
 # llm-wiki Log
 
+### 2026-12-20 - HFW + OptiScaler `120/2x` instead of `80/3x`, and silent `pclSetMarkerHooked=0` (`dargo6`)
+
+- `dargo6` (build 0.1.7744, HFW SL 2.2.1 + OptiScaler `WINHTTP.dll` co-resident SL 2.14.16, RX 9070 XT, 240 Hz): `SetOptions` asked for 2x (`generated=1`) while producing 3x (`512` `SetOptions` / `6.400s` = 80.0 Hz, `sessionEpoch` +`1536` = 240.0 Hz). `appStream=stale` and `pclSetMarkerHooked=0` forced `240/2=120`. Fixed via `ApplicationTagCadence` + `ResolveMeasuredFGMultiplier` (`overlay-fg-status.md`).
+- PC latency stayed estimated because (1) `TryResolvePCLFeatureHook` failed silently against HFW's SL 2.2.1 interposer despite co-resident `sl.pcl.dll`, (2) `slReflexSleep` ran on `T3898` while `T3EC0`/`T3B80` presented (`sleepOtherThread=6548`), and (3) `NvAPI_D3D_GetLatency` yields no Streamline markers on AMD. Added rate-limited query diagnostics + pinned co-resident `sl.interposer.dll` fallback under `proactiveScan`. Live retest pending.
+
 ### 2026-12-20 - Two long recordings clean; a miscounted seam, peak10s, load notes
 
 - Sessions 20261220_124435 (34 min, `dxgi_dup`) and 20261220_134054 (44 min, WGC) to the same network drive: no warning, all

@@ -200,6 +200,7 @@ This page records how the current tree publishes visible FG status to the overla
 - If a runtime path can produce stale status for even a few frames, add a regression test before assuming the behavior is acceptable.
 
 ## Open Questions / Stale-Risk
+- **Tag-derived DLSS-G cadence & multiplier (2026-12-20, `dargo6`):** HFW (SL 2.2.1) + OptiScaler (`WINHTTP.dll`, co-resident SL 2.14.16) requested `numFramesToGenerate=1` (2x) while producing 3x (80 base -> 240 output). Because Streamline's presenter thread owned `Present` (`appStream=stale`) and `pclSetMarkerHooked=0`, CE divided 240 by 2 and showed `120 / 2x`. `ApplicationTagCadence` (`hook/metrics/application_tag_cadence.h`) now observes `slSetTagForFrame` (deduplicated by `frameToken`, preferred) or legacy Depth `slSetTag` separately from `Tracker::applicationPresents_`, preserves it across display-ring resets, quantizes the DLSS-G multiplier with ±0.15x half-integer dead zones, and propagates it via `PublishOverlayFGMetrics` -> `g_FGCompat.NoteDLSSFGRuntimeMultiplier`. `TryResolvePCLFeatureHook` now logs failures via `StreamChangeGate` and probes pinned co-resident `sl.interposer.dll` instances during `proactiveScan`. Live HFW + OptiScaler retest pending.
 - Stale risk is medium because publication correctness still depends on runtime classification and call ordering
   across the API paths. The direct DX11/Vulkan bridge and NvPresent dormant-mode wakeup are offline-tested; a fresh
   Strange Brigade x64 DX12 rerun plus native DX11 and Vulkan Smooth Motion validation remain required.

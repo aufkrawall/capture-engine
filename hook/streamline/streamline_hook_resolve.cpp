@@ -140,6 +140,9 @@ public:
         return skip_;
     }
 
+    size_t PinnedCount() const { return pinCount_; }
+    const void* PinnedModule(size_t index) const { return index < pinCount_ ? pins_[index] : nullptr; }
+
 private:
     void ReleasePins() {
         for (size_t i = 0; i < pinCount_; ++i) {
@@ -654,17 +657,35 @@ bool TryResolvePCLFeatureHook(bool proactiveScan) {
         originalGetFeatureFunction(streamline_hook_kSLFeaturePCL, "slPCLSetMarker", markerFunction);
     const bool teardownObservedDuringQuery =
         streamline_hook_g_StreamlineModuleUnloadGeneration.load(std::memory_order_acquire) != queryGenerationBefore;
-    if (result != streamline_hook_kSlResultOk || !markerFunction || teardownObservedDuringQuery ||
-        !DoesAddressBelongToLoadedModule(markerFunction, nullptr, nullptr, 0, nullptr)) {
-        streamline_hook_g_PCLUnavailableQueries.fetch_add(1, std::memory_order_acq_rel);
-        return false;
+    char ownerPath[MAX_PATH] = {};
+    const bool inLoadedModule = markerFunction && !teardownObservedDuringQuery &&
+                                DoesAddressBelongToLoadedModule(markerFunction, nullptr, ownerPath,
+                                                                static_cast<DWORD>(sizeof(ownerPath)), nullptr);
+    const HMODULE primaryInterposer =
+        ce::streamline_interposer_takeover::ActiveInterposerOr(GetModuleHandleA("sl.interposer.dll"));
+    if (result == streamline_hook_kSlResultOk && markerFunction && !teardownObservedDuringQuery && inLoadedModule) {
+        streamline_hook_g_PCLUnavailableQueries.store(0, std::memory_order_release);
+        const bool hooked = MaybeHookPCLSetMarker(markerFunction, false);
+        const bool ready = hooked || IsPCLSetMarkerHookReady();
+        LogPCLFeatureResolutionAttempt("primary", primaryInterposer, result, markerFunction,
+                                       teardownObservedDuringQuery, inLoadedModule, ownerPath, 0, ready);
+        if (!ready)
+            LogPCLProactiveFeatureHookGap(markerFunction);
+        return ready;
     }
 
-    streamline_hook_g_PCLUnavailableQueries.store(0, std::memory_order_release);
-    const bool hooked = MaybeHookPCLSetMarker(markerFunction, false);
-    if (!hooked && !IsPCLSetMarkerHookReady())
-        LogPCLProactiveFeatureHookGap(markerFunction);
-    return hooked || IsPCLSetMarkerHookReady();
+    if (proactiveScan) {
+        const void* pinnedModules[kMaxPinnedStreamlineFeatureQueryModules] = {};
+        for (size_t i = 0; i < teardownGuard.PinnedCount(); ++i)
+            pinnedModules[i] = teardownGuard.PinnedModule(i);
+        if (TryResolvePCLViaCoResidentInterposers(primaryInterposer, pinnedModules, teardownGuard.PinnedCount()))
+            return true;
+    }
+
+    const int unavailable = streamline_hook_g_PCLUnavailableQueries.fetch_add(1, std::memory_order_acq_rel) + 1;
+    LogPCLFeatureResolutionAttempt("primary", primaryInterposer, result, markerFunction, teardownObservedDuringQuery,
+                                   inLoadedModule, ownerPath, unavailable, false);
+    return false;
 }
 
 

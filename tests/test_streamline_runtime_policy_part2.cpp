@@ -724,4 +724,27 @@ TEST(StreamlineRuntimePolicyTest, RuntimeReflexRetryEnforcesBoundedAttemptsAndQu
     EXPECT_NE(install.find("streamline_hook_g_InstalledModuleMask.fetch_or(moduleBit"), std::string::npos);
 }
 
+TEST(StreamlineRuntimePolicyTest, PclResolutionLogsFailuresAndQueriesPinnedCoResidentInterposers) {
+    namespace fs = std::filesystem;
+    const std::string resolve =
+        ce::test_source::ReadFile(fs::current_path() / "hook" / "streamline" / "streamline_hook_resolve.cpp");
+    const std::string pcl =
+        ce::test_source::ReadFile(fs::current_path() / "hook" / "streamline" / "streamline_hook_pcl.cpp");
+    ASSERT_FALSE(resolve.empty());
+    ASSERT_FALSE(pcl.empty());
+
+    const size_t fnStart = resolve.find("bool TryResolvePCLFeatureHook(");
+    ASSERT_NE(fnStart, std::string::npos);
+    const size_t fnEnd = resolve.find("\n}\n", fnStart);
+    ASSERT_NE(fnEnd, std::string::npos);
+    const std::string fnBody = resolve.substr(fnStart, fnEnd - fnStart);
+    EXPECT_NE(fnBody.find("LogPCLFeatureResolutionAttempt(\"primary\""), std::string::npos);
+    const size_t proactiveGuard = fnBody.find("if (proactiveScan)");
+    ASSERT_NE(proactiveGuard, std::string::npos);
+    EXPECT_NE(fnBody.find("TryResolvePCLViaCoResidentInterposers(", proactiveGuard), std::string::npos);
+    EXPECT_NE(pcl.find("IsSupersededInterposerModule"), std::string::npos);
+    EXPECT_NE(pcl.find("LogPCLFeatureResolutionAttempt"), std::string::npos);
+    EXPECT_NE(pcl.find("StreamChangeGate"), std::string::npos);
+}
+
 }  // namespace
