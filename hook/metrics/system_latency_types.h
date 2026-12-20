@@ -227,9 +227,20 @@ using SupplementalNativeReportProvider = bool (*)(NativeReport& report);
 // Implemented separately for the injected DirectX hook and Vulkan layer.
 bool QueryNativeReport(void* device, NativeReport& report);
 
+// Acquires an AddRef'd COM graphics device (IUnknown*) to try if the caller's
+// primary device yields no native NvAPI latency report (e.g. when Streamline
+// wraps D3D12CreateDevice and a Reflex/FakeNVAPI layer keys on the device
+// passed to slSetD3DDevice). Callers must Release() non-null pointers.
+using FallbackLatencyDeviceProvider = void* (*)();
+
 namespace detail {
 inline std::atomic<SupplementalNativeReportProvider>& SupplementalNativeReportProviderSlot() {
     static std::atomic<SupplementalNativeReportProvider> provider{nullptr};
+    return provider;
+}
+
+inline std::atomic<FallbackLatencyDeviceProvider>& FallbackLatencyDeviceProviderSlot() {
+    static std::atomic<FallbackLatencyDeviceProvider> provider{nullptr};
     return provider;
 }
 }  // namespace detail
@@ -244,6 +255,14 @@ inline void SetSupplementalNativeReportProvider(SupplementalNativeReportProvider
 // device, so callers must not gate the telemetry poll on having resolved one.
 inline SupplementalNativeReportProvider GetSupplementalNativeReportProvider() {
     return detail::SupplementalNativeReportProviderSlot().load(std::memory_order_acquire);
+}
+
+inline void SetFallbackLatencyDeviceProvider(FallbackLatencyDeviceProvider provider) {
+    detail::FallbackLatencyDeviceProviderSlot().store(provider, std::memory_order_release);
+}
+
+inline FallbackLatencyDeviceProvider GetFallbackLatencyDeviceProvider() {
+    return detail::FallbackLatencyDeviceProviderSlot().load(std::memory_order_acquire);
 }
 
 // A window of measurements older than this no longer describes the current

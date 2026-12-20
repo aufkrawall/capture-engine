@@ -81,4 +81,25 @@ TEST(StreamlineRuntimePolicyTest, DLSSGStateMaxFramesAndCompletionFenceAreGatedO
     EXPECT_FALSE(eval.update.shouldUpdate);
 }
 
+TEST(StreamlineRuntimePolicyTest, PclFeatureQueryStaysEligibleWhenReflexOrHooksRemainWithoutSlPclDll) {
+    using ce::streamline_runtime_policy::IsPclFeatureQueryEligible;
+    using ce::streamline_runtime_policy::IsPclFeatureResolutionComplete;
+    using ce::streamline_runtime_policy::kReflexFeatureQueryUnavailableLimit;
+
+    // Neither sl.pcl.dll nor sl.reflex.dll nor Reflex hooks -> no PCL query needed.
+    EXPECT_FALSE(IsPclFeatureQueryEligible(false, false, false));
+    EXPECT_TRUE(IsPclFeatureResolutionComplete(IsPclFeatureQueryEligible(false, false, false), false, 0, 0));
+
+    // OptiScaler/wrapper scenario (dargo8): sl.pcl.dll was probed and unloaded while
+    // sl.reflex.dll or hooked Reflex feature exports stay active. PCL resolution must
+    // still query slGetFeatureFunction(kFeaturePCL, "slPCLSetMarker", ...) and bound retries.
+    EXPECT_TRUE(IsPclFeatureQueryEligible(true, false, false));
+    EXPECT_TRUE(IsPclFeatureQueryEligible(false, true, false));
+    EXPECT_TRUE(IsPclFeatureQueryEligible(false, false, true));
+    EXPECT_FALSE(IsPclFeatureResolutionComplete(IsPclFeatureQueryEligible(false, true, false), false, 0, 0));
+    EXPECT_TRUE(IsPclFeatureResolutionComplete(IsPclFeatureQueryEligible(false, true, false), true, 0, 0));
+    EXPECT_TRUE(IsPclFeatureResolutionComplete(IsPclFeatureQueryEligible(false, true, false), false, 0,
+                                               kReflexFeatureQueryUnavailableLimit));
+}
+
 }  // namespace

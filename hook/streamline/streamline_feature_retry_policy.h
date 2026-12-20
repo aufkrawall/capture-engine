@@ -32,9 +32,16 @@ inline bool IsReflexFeatureResolutionComplete(bool sleepHooked, bool setOptionsH
     return sleepDone && setOptionsDone && setConstantsDone;
 }
 
-inline bool IsPclFeatureResolutionComplete(bool pclModuleLoaded, bool pclHookReady, uint32_t pclFailedAttempts,
+inline bool IsPclFeatureQueryEligible(bool pclModuleLoaded, bool reflexModuleLoaded, bool reflexHooksReady) {
+    // An interposer hook (e.g. OptiScaler) can serve kFeaturePCL even after
+    // sl.pcl.dll was probed and unloaded, while sl.reflex.dll or Reflex hooks
+    // remain active in the process.
+    return pclModuleLoaded || reflexModuleLoaded || reflexHooksReady;
+}
+
+inline bool IsPclFeatureResolutionComplete(bool pclQueryEligible, bool pclHookReady, uint32_t pclFailedAttempts,
                                            int pclUnavailableQueries) {
-    if (!pclModuleLoaded) {
+    if (!pclQueryEligible) {
         return true;
     }
     return pclHookReady || pclFailedAttempts >= kMaxInlineHookAttemptsPerTarget ||

@@ -764,3 +764,13 @@ TEST(SystemLatencyMetricsTest, SampleWindowTrimsMisPairedOutliersFromBothTails) 
     EXPECT_FLOAT_EQ(snapshot.minimumMilliseconds, 2.0f);
     EXPECT_FLOAT_EQ(snapshot.maximumMilliseconds, 400.0f);
 }
+
+TEST(SystemLatencyMetricsTest, FallbackLatencyDeviceProviderRegistersAndClears) {
+    auto dummyProvider = []() -> void* { return nullptr; };
+    const auto previous = ce::system_latency::GetFallbackLatencyDeviceProvider();
+    ce::system_latency::SetFallbackLatencyDeviceProvider(dummyProvider);
+    EXPECT_EQ(ce::system_latency::GetFallbackLatencyDeviceProvider(), dummyProvider);
+    ce::system_latency::SetFallbackLatencyDeviceProvider(nullptr);
+    EXPECT_EQ(ce::system_latency::GetFallbackLatencyDeviceProvider(), nullptr);
+    ce::system_latency::SetFallbackLatencyDeviceProvider(previous);
+}

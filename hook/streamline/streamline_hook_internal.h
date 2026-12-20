@@ -86,6 +86,7 @@ bool IsExternalOverlayPluginLookupGuardReady();
 
 namespace StreamlineHook {
 bool IsAcceptedD3D12Device(IUnknown* device);
+void* AcquireAcceptedD3D12DeviceForLatency();
 }
 
 namespace StreamlineHook {

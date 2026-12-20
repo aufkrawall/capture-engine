@@ -142,9 +142,13 @@ bool IsPCLSetMarkerHookReady() {
 }
 
 bool IsPCLSetMarkerHookComplete() {
+    const bool pclEligible = ce::streamline_runtime_policy::IsPclFeatureQueryEligible(
+        GetModuleHandleA("sl.pcl.dll") != nullptr, GetModuleHandleA("sl.reflex.dll") != nullptr,
+        streamline_hook_g_ReflexSleepHooked.load(std::memory_order_acquire) ||
+            streamline_hook_g_ReflexSetOptionsHooked.load(std::memory_order_acquire) ||
+            streamline_hook_g_ReflexSetConstantsHooked.load(std::memory_order_acquire));
     return ce::streamline_runtime_policy::IsPclFeatureResolutionComplete(
-        GetModuleHandleA("sl.pcl.dll") != nullptr,
-        g_pclSetMarkerHooked.load(std::memory_order_acquire),
+        pclEligible, g_pclSetMarkerHooked.load(std::memory_order_acquire),
         streamline_hook_g_PCLSetMarkerFailedAttempts.load(std::memory_order_acquire),
         streamline_hook_g_PCLUnavailableQueries.load(std::memory_order_acquire));
 }

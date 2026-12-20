@@ -1,4 +1,5 @@
 #include "streamline_hook_internal.h"
+#include "hook/metrics/system_latency_types.h"
 #include "hook/runtime/hook_clock.h"
 #include "hook/overlay/overlay_compat.h"
 #include "streamline_hook_lifecycle.h"
@@ -53,6 +54,15 @@ bool IsAcceptedD3D12Device(IUnknown* device) {
     }
     candidateIdentity->Release();
     return matches;
+}
+
+void* AcquireAcceptedD3D12DeviceForLatency() {
+    std::lock_guard<std::mutex> lock(streamline_hook_g_AcceptedD3D12DeviceMutex);
+    if (!streamline_hook_g_AcceptedD3D12Device) {
+        return nullptr;
+    }
+    streamline_hook_g_AcceptedD3D12Device->AddRef();
+    return streamline_hook_g_AcceptedD3D12Device;
 }
 }
 
@@ -252,6 +262,10 @@ void OnModuleLoaded(HMODULE module, const char* moduleNameOrPath) {
     streamline_hook_g_StreamlineTeardownInFlight.store(false, std::memory_order_release);
     streamline_hook_g_NoModulesLogged.store(false, std::memory_order_release);
     streamline_hook_g_RuntimeReflexRetryAttempts.store(0, std::memory_order_release);
+    const char* loadedBaseName = GetModuleBaseName(moduleNameOrPath);
+    if (loadedBaseName && _stricmp(loadedBaseName, "sl.pcl.dll") == 0 && !IsPCLSetMarkerHookReady()) {
+        streamline_hook_g_PCLUnavailableQueries.store(0, std::memory_order_release);
+    }
     const bool inspectedModule = InstallHooksForModule(module, moduleNameOrPath);
     bool resolvedDLSSG = false;
     bool resolvedReflex = false;
@@ -410,6 +424,7 @@ void Shutdown() {
     g_FGCompat.SetStreamlineSupportPresent(false);
     DXGIShared::g_StreamlineFGRunning.store(false, std::memory_order_release);
     streamline_hook_g_StreamlineUsesD3D12.store(false, std::memory_order_release);
+    ce::system_latency::SetFallbackLatencyDeviceProvider(nullptr);
     ID3D12Device* acceptedDevice = nullptr;
     {
         std::lock_guard<std::mutex> deviceLock(streamline_hook_g_AcceptedD3D12DeviceMutex);

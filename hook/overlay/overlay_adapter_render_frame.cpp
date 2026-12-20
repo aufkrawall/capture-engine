@@ -190,7 +190,8 @@ void OverlayAdapter::RenderOverlay(int viewportWidth, int viewportHeight, GraphO
                 // game's own PCL markers whenever the device is unavailable.
                 const bool nativeLatencySourceAvailable =
                     latencyDevice != nullptr ||
-                    ce::system_latency::GetSupplementalNativeReportProvider() != nullptr;
+                    ce::system_latency::GetSupplementalNativeReportProvider() != nullptr ||
+                    ce::system_latency::GetFallbackLatencyDeviceProvider() != nullptr;
                 if (nativeLatencySourceAvailable &&
                     (lastNativeLatencyQueryTime == 0 ||
                      now - lastNativeLatencyQueryTime >= kNativeLatencyQueryIntervalMs)) {

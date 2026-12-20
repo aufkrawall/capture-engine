@@ -1,6 +1,7 @@
 #include "streamline_hook_internal.h"
 #include "hook/metrics/perf_logger.h"
 #include "hook/metrics/performance_metrics.h"
+#include "hook/metrics/system_latency_types.h"
 #include "hook/runtime/hook_clock.h"
 #include "common/logging/log_meter.h"
 #include "hook/streamline/streamline_ui_tag_log.h"
@@ -85,6 +86,20 @@ slResult Hooked_slGetFeatureFunction(uint32_t feature,  const char* streamline_h
         return streamline_hook_kSlResultOk;
     }
     if (result != streamline_hook_kSlResultOk || !streamline_hook_functionName || !streamline_hook_function) {
+        if (streamline_hook_functionName &&
+            (feature == streamline_hook_kSLFeaturePCL ||
+             (feature == streamline_hook_kSLFeatureReflex &&
+              strcmp(streamline_hook_functionName, "slReflexSetMarker") == 0))) {
+            static ce::log_meter::StreamChangeGate<8> s_markerLookupFailGate;
+            if (const auto verdict = s_markerLookupFailGate.Observe(
+                    ce::log_meter::FieldKey(feature, streamline_hook_functionName),
+                    ce::log_meter::FieldKey(result, streamline_hook_function != nullptr))) {
+                HookLogImportant("Streamline Hook: app slGetFeatureFunction(feature=%u name=%s) failed "
+                                 "result=%d ptr=%p%s",
+                                 feature, streamline_hook_functionName, result, streamline_hook_function,
+                                 ce::log_meter::SuppressedNote(verdict.suppressed).c_str());
+            }
+        }
         return result;
     }
 
@@ -144,13 +159,32 @@ slResult Hooked_slGetFeatureFunction(uint32_t feature,  const char* streamline_h
             const bool hookReady = MaybeHookReflexSetConstants(streamline_hook_function, allowReturnedWrapperFallback);
             LogFeatureLookupOutcomeOnce(streamline_hook_g_ReflexSetConstantsLookupLogged, "slReflexSetConstants", originalFunction,
                                         streamline_hook_function, hookReady);
+        } else if (strcmp(streamline_hook_functionName, "slReflexSetMarker") == 0) {
+            static ce::log_meter::StreamChangeGate<4> s_reflexMarkerLookupGate;
+            if (const auto verdict = s_reflexMarkerLookupGate.Observe(
+                    ce::log_meter::FieldKey(feature, streamline_hook_functionName),
+                    ce::log_meter::FieldKey(streamline_hook_function))) {
+                HookLogImportant("Streamline Hook: app slGetFeatureFunction observed unhandled %s ptr=%p%s",
+                                 streamline_hook_functionName, streamline_hook_function,
+                                 ce::log_meter::SuppressedNote(verdict.suppressed).c_str());
+            }
         }
     }
-    else if (feature == streamline_hook_kSLFeaturePCL &&
-             strcmp(streamline_hook_functionName, "slPCLSetMarker") == 0) {
-        void* originalFunction = streamline_hook_function;
-        const bool hookReady = MaybeHookPCLSetMarker(streamline_hook_function, allowReturnedWrapperFallback);
-        LogPCLFeatureLookupOutcome(originalFunction, streamline_hook_function, hookReady);
+    else if (feature == streamline_hook_kSLFeaturePCL) {
+        if (strcmp(streamline_hook_functionName, "slPCLSetMarker") == 0) {
+            void* originalFunction = streamline_hook_function;
+            const bool hookReady = MaybeHookPCLSetMarker(streamline_hook_function, allowReturnedWrapperFallback);
+            LogPCLFeatureLookupOutcome(originalFunction, streamline_hook_function, hookReady);
+        } else {
+            static ce::log_meter::StreamChangeGate<8> s_pclOtherLookupGate;
+            if (const auto verdict = s_pclOtherLookupGate.Observe(
+                    ce::log_meter::FieldKey(feature, streamline_hook_functionName),
+                    ce::log_meter::FieldKey(streamline_hook_function))) {
+                HookLogImportant("Streamline Hook: app slGetFeatureFunction observed kFeaturePCL %s ptr=%p%s",
+                                 streamline_hook_functionName, streamline_hook_function,
+                                 ce::log_meter::SuppressedNote(verdict.suppressed).c_str());
+            }
+        }
     }
 
     return result;
@@ -187,6 +221,8 @@ slResult Hooked_slSetD3DDevice(void* streamline_hook_d3dDevice) {
             previousAcceptedDevice->Release();
         }
         streamline_hook_g_StreamlineUsesD3D12.store(isD3D12, std::memory_order_release);
+        ce::system_latency::SetFallbackLatencyDeviceProvider(
+            isD3D12 ? StreamlineHook::AcquireAcceptedD3D12DeviceForLatency : nullptr);
         if (isD3D12 && !ShouldKeepPureObserverOnlyStreamlineBehavior()) {
             // Resource tags are legal immediately after Streamline accepts the device. Some
             // integrations (Talos) publish their reusable UI tag before resolving any DLSS-G

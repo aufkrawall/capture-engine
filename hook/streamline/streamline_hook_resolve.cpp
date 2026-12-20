@@ -48,8 +48,9 @@ HMODULE PinLoadedStreamlineModule(HMODULE module) {
 // (generation counter).
 class ScopedStreamlineFeatureQueryGuard {
 public:
-    explicit ScopedStreamlineFeatureQueryGuard(const char* featureModuleName) {
-        if (!featureModuleName || !featureModuleName[0]) {
+    explicit ScopedStreamlineFeatureQueryGuard(const char* featureModuleName, bool pinWithoutFeatureModule = false) {
+        const bool requireFeatureModule = featureModuleName && featureModuleName[0];
+        if (!requireFeatureModule && !pinWithoutFeatureModule) {
             return;
         }
         if (streamline_hook_g_StreamlineTeardownInFlight.load(std::memory_order_acquire)) {
@@ -58,12 +59,12 @@ public:
         }
         const uint64_t generationBefore =
             streamline_hook_g_StreamlineModuleUnloadGeneration.load(std::memory_order_acquire);
-        HMODULE featureModule = GetModuleHandleA(featureModuleName);
+        HMODULE featureModule = requireFeatureModule ? GetModuleHandleA(featureModuleName) : nullptr;
         HMODULE interposerModule =
             ce::streamline_interposer_takeover::ActiveInterposerOr(GetModuleHandleA("sl.interposer.dll"));
-        if (!featureModule || !interposerModule) {
+        if ((requireFeatureModule && !featureModule) || !interposerModule) {
             // No plugin / no interposer: nothing to resolve through yet.
-            skip_ = featureModule ? Skip::NoInterposer : Skip::FeatureNotLoaded;
+            skip_ = (!requireFeatureModule || featureModule) ? Skip::NoInterposer : Skip::FeatureNotLoaded;
             return;
         }
         // Pin EVERY loaded Streamline runtime module, not only the interposer and the queried
@@ -83,7 +84,7 @@ public:
             return;
         }
         bool interposerPinned = false;
-        bool featureModulePinned = false;
+        bool featureModulePinned = !requireFeatureModule;
         do {
             const char* moduleNameOrPath = entry.szExePath[0] != '\0' ? entry.szExePath : entry.szModule;
             if (!ce::streamline_runtime_policy::IsStreamlineModuleNameForFeatureHooking(moduleNameOrPath)) {
@@ -106,7 +107,7 @@ public:
             if (pinned == interposerModule) {
                 interposerPinned = true;
             }
-            if (pinned == featureModule) {
+            if (requireFeatureModule && pinned == featureModule) {
                 featureModulePinned = true;
             }
         } while (Module32Next(snapshot, &entry));
@@ -415,13 +416,9 @@ bool MaybeHookReflexSetConstants(void*& streamline_hook_function,  bool fallback
     }
 
     return streamline_hook_g_ReflexSetConstantsHooked.load(std::memory_order_acquire);
-
 }
 
-
 bool TryResolveDLSSGFeatureHooks(bool proactiveScan) {
-
-
     auto originalGetFeatureFunction = GetCallableOriginalGetFeatureFunction();
     if (!originalGetFeatureFunction) {
         return false;
@@ -488,13 +485,9 @@ bool TryResolveDLSSGFeatureHooks(bool proactiveScan) {
 
     return hookedAnything || streamline_hook_g_DLSSGSetOptionsHooked.load(std::memory_order_acquire) ||
            streamline_hook_g_DLSSGGetStateHooked.load(std::memory_order_acquire);
-
 }
 
-
 bool TryResolveReflexFeatureHooks(bool proactiveScan) {
-
-
     auto originalGetFeatureFunction = GetCallableOriginalGetFeatureFunction();
     if (!originalGetFeatureFunction) {
         return false;
@@ -622,9 +615,7 @@ bool TryResolveReflexFeatureHooks(bool proactiveScan) {
     }
 
     return hooksReady;
-
 }
-
 
 bool TryResolvePCLFeatureHook(bool proactiveScan) {
     if (IsPCLSetMarkerHookReady())
@@ -640,14 +631,26 @@ bool TryResolvePCLFeatureHook(bool proactiveScan) {
         return false;
     }
 
-    ScopedStreamlineFeatureQueryGuard teardownGuard(proactiveScan ? "sl.pcl.dll" : nullptr);
+    const bool pclModuleLoaded = GetModuleHandleA("sl.pcl.dll") != nullptr;
+    const bool reflexModuleLoaded = GetModuleHandleA("sl.reflex.dll") != nullptr;
+    const bool reflexHooksReady =
+        streamline_hook_g_ReflexSleepHooked.load(std::memory_order_acquire) ||
+        streamline_hook_g_ReflexSetOptionsHooked.load(std::memory_order_acquire) ||
+        streamline_hook_g_ReflexSetConstantsHooked.load(std::memory_order_acquire);
+    if (!ce::streamline_runtime_policy::IsPclFeatureQueryEligible(pclModuleLoaded, reflexModuleLoaded,
+                                                                  reflexHooksReady)) {
+        return false;
+    }
+
+    const char* guardModuleName = pclModuleLoaded ? "sl.pcl.dll" : (reflexModuleLoaded ? "sl.reflex.dll" : nullptr);
+    ScopedStreamlineFeatureQueryGuard teardownGuard(proactiveScan ? guardModuleName : nullptr,
+                                                    proactiveScan && !guardModuleName);
     if (proactiveScan) {
         if (!teardownGuard.IsValid()) {
-            LogSkippedFeatureResolution("sl.pcl.dll", "PCL", teardownGuard.SkipReason());
+            LogSkippedFeatureResolution(guardModuleName ? guardModuleName : "sl.interposer.dll", "PCL",
+                                        teardownGuard.SkipReason());
             return false;
         }
-    } else if (!GetModuleHandleA("sl.pcl.dll")) {
-        return false;
     }
 
     void* markerFunction = nullptr;
@@ -697,10 +700,7 @@ bool TryResolvePCLFeatureHook(bool proactiveScan) {
     return false;
 }
 
-
 uint32_t QueryCapabilityMax(const slViewportHandle& viewport,  const slDLSSGOptions* streamline_hook_options) {
-
-
     if (!GetCallableOriginalDLSSGGetState() && !TryResolveDLSSGFeatureHooks()) {
         return 0;
     }
@@ -735,7 +735,7 @@ bool AreReflexFeatureHooksComplete() {
 
 void RetryResolveReflexFeatureHooksForRuntimeActivity(const char* source) {
     const bool reflexComplete = AreReflexFeatureHooksComplete();
-    const bool pclComplete = !GetModuleHandleA("sl.pcl.dll") || IsPCLSetMarkerHookComplete();
+    const bool pclComplete = IsPCLSetMarkerHookComplete();
     const uint64_t nowMs = ce::hook_clock::TickCount64();
     const uint64_t previousMs = streamline_hook_g_ReflexFeatureHookRetryLastMs.load(std::memory_order_acquire);
     const uint32_t currentAttempts = streamline_hook_g_RuntimeReflexRetryAttempts.load(std::memory_order_acquire);
