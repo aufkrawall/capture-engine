@@ -386,6 +386,7 @@ inline bool ShouldReacquireFinalOutputDisplayPhase(uint32_t consecutivePhaseMism
 struct FinalOutputTimestampOrderState {
     int64_t previousQpc = 0;
     int64_t accumulatedShiftQpc = 0;
+    int64_t virtualAccumulatedShiftQpc = 0;
 };
 
 // Rebase a newly selected capture path exactly once when it enters a timestamp
@@ -400,16 +401,49 @@ inline int64_t GetCapturePathContinuityOffsetQpc(int64_t previousAdjustedQpc,
     return previousAdjustedQpc - firstRawQpc + 1;
 }
 
+inline int64_t SaturatingAddFinalOutputQpc(int64_t lhs, int64_t rhs) {
+    if (rhs > 0 && lhs > std::numeric_limits<int64_t>::max() - rhs)
+        return std::numeric_limits<int64_t>::max();
+    if (rhs < 0 && lhs < std::numeric_limits<int64_t>::min() - rhs)
+        return std::numeric_limits<int64_t>::min();
+    return lhs + rhs;
+}
+
+// Pick the immutable base timestamp for the monotonic ordering pass. Resolved
+// frames keep their display-normalized timestamp in resolvedTimestampQpc rather
+// than reading back the previously shifted presentation timestamp, so repeated
+// passes over the same buffered frames remain strictly idempotent.
+inline int64_t SelectFinalOutputOrderCandidateQpc(int64_t virtualTimestampQpc,
+                                                  int64_t resolvedTimestampQpc,
+                                                  bool alreadyResolved) {
+    return (alreadyResolved && resolvedTimestampQpc > 0) ? resolvedTimestampQpc
+                                                         : virtualTimestampQpc;
+}
+
 // A delayed display sample can move the pending source timeline behind a frame
 // the encoder already committed. Shift the remaining buffered run as a unit so
-// order stays strict without compressing its generated-output intervals.
+// order stays strict without compressing its generated-output intervals. Keep
+// resolved and unresolved (virtual-clock) shifts in separate domains so a
+// fallback/pending frame dipped behind a positive display residual never
+// ratchets subsequent resolved frames further into the future.
 inline int64_t PreserveFinalOutputTimestampOrder(FinalOutputTimestampOrderState& state,
-                                                 int64_t candidateQpc) {
-    int64_t shiftedQpc = candidateQpc + state.accumulatedShiftQpc;
+                                                 int64_t candidateQpc,
+                                                 bool resolvedDomain = true) {
+    int64_t& domainShiftQpc =
+        resolvedDomain ? state.accumulatedShiftQpc : state.virtualAccumulatedShiftQpc;
+    int64_t shiftedQpc = SaturatingAddFinalOutputQpc(candidateQpc, domainShiftQpc);
     if (state.previousQpc > 0 && shiftedQpc <= state.previousQpc) {
-        const int64_t adjustmentQpc = state.previousQpc - shiftedQpc + 1;
-        state.accumulatedShiftQpc += adjustmentQpc;
-        shiftedQpc += adjustmentQpc;
+        if (state.previousQpc == std::numeric_limits<int64_t>::max()) {
+            shiftedQpc = std::numeric_limits<int64_t>::max();
+        } else {
+            const int64_t targetQpc = state.previousQpc + 1;
+            const int64_t adjustmentQpc =
+                (shiftedQpc < 0 && targetQpc > std::numeric_limits<int64_t>::max() + shiftedQpc)
+                    ? std::numeric_limits<int64_t>::max()
+                    : targetQpc - shiftedQpc;
+            domainShiftQpc = SaturatingAddFinalOutputQpc(domainShiftQpc, adjustmentQpc);
+            shiftedQpc = targetQpc;
+        }
     }
     state.previousQpc = shiftedQpc;
     return shiftedQpc;

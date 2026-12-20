@@ -73,6 +73,8 @@ struct QueuedFrame {
             other.timestamp = 0;
             rawTimestamp = other.rawTimestamp;
             other.rawTimestamp = 0;
+            resolvedTimestamp = other.resolvedTimestamp;
+            other.resolvedTimestamp = 0;
             selectionTimestamp = other.selectionTimestamp;
             other.selectionTimestamp = 0;
             width = other.width;
@@ -131,6 +133,7 @@ struct QueuedFrame {
     // Common fields
     int64_t timestamp = 0;
     int64_t rawTimestamp = 0;
+    int64_t resolvedTimestamp = 0;
     int64_t selectionTimestamp = 0;
     uint32_t width = 0;
     uint32_t height = 0;

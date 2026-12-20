@@ -317,4 +317,94 @@ TEST(DlssMfgCaptureCadenceTest, EndToEndSixTimesMfgReplayEliminatesPendingCopySt
     EXPECT_LE(maxBufNew, 14u) << "must stay inside the 16-slot shared texture retention ceiling";
 }
 
+TEST(DlssMfgCaptureCadenceTest, FinalOutputOrderingPassIsIdempotentAndDoesNotRatchetOnMixedDomains) {
+    struct BufferedSlot {
+        int64_t rawTimestamp = 0;
+        int64_t resolvedTimestamp = 0;
+        int64_t timestamp = 0;
+        bool resolved = false;
+    };
+
+    // Reproduces the 6x -> 2x DLSS FG switch where correlationPhaseUs shifts by +10 ms
+    // while kClaimed/fallback frames remain on the virtual clock interleaved with resolved frames.
+    constexpr int64_t kBaseQpc = 381'296'000'000;
+    constexpr int64_t kStepQpc = 72'250;     // 7.225 ms at 10 MHz QPC
+    constexpr int64_t kResidualQpc = 100'000;  // +10.0 ms transient cadence residual
+    std::vector<BufferedSlot> slots;
+    for (int i = 0; i < 12; ++i) {
+        BufferedSlot s;
+        s.rawTimestamp = kBaseQpc + static_cast<int64_t>(i) * kStepQpc;
+        s.resolved = (i % 2 == 0);  // alternating resolved and fallback/claimed frames
+        s.resolvedTimestamp = s.resolved ? s.rawTimestamp + kResidualQpc : 0;
+        s.timestamp = s.resolved ? s.resolvedTimestamp : s.rawTimestamp;
+        slots.push_back(s);
+    }
+
+    auto runOrderingPass = [&](int64_t lastEmittedQpc) {
+        policy::FinalOutputTimestampOrderState order;
+        order.previousQpc = lastEmittedQpc;
+        for (auto& s : slots) {
+            const bool hasResolved = s.resolved && s.resolvedTimestamp > 0;
+            const int64_t candidate =
+                policy::SelectFinalOutputOrderCandidateQpc(s.rawTimestamp, s.resolvedTimestamp, s.resolved);
+            s.timestamp = policy::PreserveFinalOutputTimestampOrder(order, candidate, hasResolved);
+        }
+        return order;
+    };
+
+    const int64_t initialLastEmitted = kBaseQpc - kStepQpc;
+    const auto firstOrder = runOrderingPass(initialLastEmitted);
+    std::vector<int64_t> firstPassTimestamps;
+    firstPassTimestamps.reserve(slots.size());
+    for (const auto& s : slots) {
+        firstPassTimestamps.push_back(s.timestamp);
+    }
+
+    // Repeated encoder ticks (1000 passes = ~8.3s at 120 fps) must be bit-identical:
+    // previously, mutating timestamp in place compounded shifts exponentially into int64 overflow.
+    for (int pass = 0; pass < 1000; ++pass) {
+        runOrderingPass(initialLastEmitted);
+    }
+    for (size_t i = 0; i < slots.size(); ++i) {
+        EXPECT_EQ(slots[i].timestamp, firstPassTimestamps[i]) << "pass idempotence broke at index=" << i;
+        if (i > 0) {
+            EXPECT_GT(slots[i].timestamp, slots[i - 1].timestamp) << "strict order broke at index=" << i;
+        }
+        if (slots[i].resolved) {
+            EXPECT_EQ(slots[i].timestamp, slots[i].resolvedTimestamp)
+                << "fallback dip must not ratchet subsequent resolved frame at index=" << i;
+        }
+    }
+    EXPECT_EQ(firstOrder.accumulatedShiftQpc, 0);
+    EXPECT_GT(firstOrder.virtualAccumulatedShiftQpc, 0);
+
+    // Emitting frames one by one must never ratchet the remaining tail forward either.
+    int64_t lastEmitted = initialLastEmitted;
+    while (!slots.empty()) {
+        runOrderingPass(lastEmitted);
+        EXPECT_GT(slots.front().timestamp, lastEmitted);
+        if (slots.front().resolved) {
+            EXPECT_EQ(slots.front().timestamp, slots.front().resolvedTimestamp);
+        }
+        lastEmitted = slots.front().timestamp;
+        slots.erase(slots.begin());
+    }
+}
+
+TEST(DlssMfgCaptureCadenceTest, PreserveFinalOutputTimestampOrderSaturatesNearInt64Limits) {
+    policy::FinalOutputTimestampOrderState state;
+    state.previousQpc = std::numeric_limits<int64_t>::max() - 2;
+    EXPECT_EQ(policy::PreserveFinalOutputTimestampOrder(state, 100, true),
+              std::numeric_limits<int64_t>::max() - 1);
+    EXPECT_EQ(policy::PreserveFinalOutputTimestampOrder(state, 200, true),
+              std::numeric_limits<int64_t>::max());
+    EXPECT_EQ(policy::PreserveFinalOutputTimestampOrder(state, 300, true),
+              std::numeric_limits<int64_t>::max());
+
+    policy::FinalOutputTimestampOrderState minState;
+    minState.previousQpc = 1'000;
+    EXPECT_EQ(policy::PreserveFinalOutputTimestampOrder(minState, std::numeric_limits<int64_t>::min() + 10, false),
+              1'001);
+}
+
 }  // namespace

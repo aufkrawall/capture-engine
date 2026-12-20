@@ -392,6 +392,7 @@ TEST(FrameTimingUtilsTest, QueuedFrameMovePreservesCaptureOrigin) {
     input.enqueueQpc = 12345;
     input.deferCount = 2;
     input.rawTimestamp = 54321;
+    input.resolvedTimestamp = 54399;
     input.duplicateSourceTimestamp = true;
 
     QueuedFrame moved(std::move(input));
@@ -402,6 +403,7 @@ TEST(FrameTimingUtilsTest, QueuedFrameMovePreservesCaptureOrigin) {
     EXPECT_EQ(moved.enqueueQpc, 12345);
     EXPECT_EQ(moved.deferCount, 2u);
     EXPECT_EQ(moved.rawTimestamp, 54321);
+    EXPECT_EQ(moved.resolvedTimestamp, 54399);
     EXPECT_TRUE(moved.duplicateSourceTimestamp);
     // NOLINTNEXTLINE(bugprone-use-after-move) - intentionally verify the moved-from QueuedFrame contract
     EXPECT_EQ(input.captureLeft, 0);
@@ -411,6 +413,7 @@ TEST(FrameTimingUtilsTest, QueuedFrameMovePreservesCaptureOrigin) {
     EXPECT_EQ(input.enqueueQpc, 0);
     EXPECT_EQ(input.deferCount, 0u);
     EXPECT_EQ(input.rawTimestamp, 0);
+    EXPECT_EQ(input.resolvedTimestamp, 0);
     EXPECT_FALSE(input.duplicateSourceTimestamp);
 }
 

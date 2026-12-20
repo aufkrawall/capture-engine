@@ -1,5 +1,10 @@
 # llm-wiki Log
 
+### 2026-12-20 - Inject video freeze on 6x→2x DLSS FG switch (`20261220_194939`)
+
+- `20261220_194939` (0.1.7776, Talos DX12, 120 fps AV1 hybrid MP4): first 77 s under 6x MFG were smooth (0 dup/s, 0 lead clamps), then switching 6x→2x froze the video on `frame=9976` for the rest of the recording (`frame=9975` held +8.5 s, `frame=9977` +9,096 s, `timestampCorrectionUs` wrapping `int64_t` every ~8 s).
+- Pre-existing bug in `RefreshInjectFinalOutputDisplayTiming`: `PreserveFinalOutputTimestampOrder` overwrote `queuedFrame.timestamp` in place and fed it back in on every tick for resolved frames, compounding shifts exponentially whenever a fallback/claimed frame trailed a resolved frame, and shared one shift across resolved and virtual domains. Fixed via immutable `QueuedFrame::resolvedTimestamp`, separate resolved/virtual shifts, saturating math, and `orderShiftUs`/`resolvedTimestamp` logs (`cfr-capture-sync.md`). HW retest pending.
+
 ### 2026-12-20 - 6x DLSS MFG inject recording stutter (`white2`): virtual lead, cadence gate, copy-pipeline reserve
 
 - `white2` (0.1.7774, DX12, 6x MFG 23.1→138.4 fps, 60 fps CFR, 16.4 ms audio delay): game display pacing was smooth (`displayJagUs ~0.2 ms`, 0 slow Presents), but recording had 90 `DupSrc` repeats (up to 12/s) with `bufferedI=3`, `HoldWithCandidate=0`, `leadClamps=1480` (100% of bursts), `Input=69.3 fps`, and GPU copy completion `by=19.8/27.3/29.8 ms`.

@@ -404,11 +404,12 @@ if (!config.video.useVFR) {
                         LogWarn(
                             "[EncoderThread] Inject candidate held far in the future: leadUs=%lld "
                             "targetQpc=%lld frame=%u tex=%d timestamp=%lld rawTimestamp=%lld "
-                            "captureFlags=0x%X avail=%zu fenceTail=%zu count=%llu",
+                            "resolvedTimestamp=%lld captureFlags=0x%X avail=%zu fenceTail=%zu count=%llu",
                             static_cast<long long>(qpcToUs(futureLeadQpc)),
                             static_cast<long long>(playoutTargetQpc), heldFrame.frameIndex,
                             heldFrame.textureIndex, static_cast<long long>(heldFrame.timestamp),
-                            static_cast<long long>(heldFrame.rawTimestamp), heldFrame.captureFlags,
+                            static_cast<long long>(heldFrame.rawTimestamp),
+                            static_cast<long long>(heldFrame.resolvedTimestamp), heldFrame.captureFlags,
                             availableCount, protectedInjectTailFrames,
                             static_cast<unsigned long long>(s_largeFutureHoldLogCount));
                     }

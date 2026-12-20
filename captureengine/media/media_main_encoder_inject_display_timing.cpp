@@ -211,11 +211,13 @@ void MediaEncoderSession::RefreshInjectFinalOutputDisplayTiming(size_t firstNewB
                 // it would be measurement noise written onto the recording's
                 // source timeline, which the virtual final-output cadence
                 // already carries correctly from the presents themselves.
-                buffered->timestamp =
+                const int64_t resolvedTimestampQpc =
                     matchedScreenTime ? ce::capture_policy::NormalizeFinalOutputDisplayTimestampQpc(
                                             it->virtualTimestampQpc, displayTimestampQpc,
                                             injectDisplayTimingOffsetQpc)
                                       : it->virtualTimestampQpc;
+                buffered->resolvedTimestamp = resolvedTimestampQpc;
+                buffered->timestamp = resolvedTimestampQpc;
                 buffered->captureFlags &= ~SHARED_FRAME_CAPTURE_DISPLAY_TIMING_WATERMARK;
                 buffered->captureFlags |= SHARED_FRAME_CAPTURE_DISPLAY_TIMING_RESOLVED;
             }
@@ -259,6 +261,8 @@ void MediaEncoderSession::RefreshInjectFinalOutputDisplayTiming(size_t firstNewB
     injectDisplayTimingPendingCount += pendingThisPass;
     ce::capture_policy::FinalOutputTimestampOrderState timestampOrder;
     timestampOrder.previousQpc = lastEmittedInjectSourceQpc;
+    int64_t maxResolvedOrderShiftQpc = 0;
+    int64_t maxVirtualOrderShiftQpc = 0;
     for (size_t index = 0; index < bufferedInjectFrames.size(); ++index) {
         QueuedFrame& queuedFrame = bufferedInjectFrames[index];
         const bool finalOutput =
@@ -268,6 +272,7 @@ void MediaEncoderSession::RefreshInjectFinalOutputDisplayTiming(size_t firstNewB
         if (!activeFinalOutput) {
             timestampOrder.previousQpc = std::max(timestampOrder.previousQpc, queuedFrame.timestamp);
             timestampOrder.accumulatedShiftQpc = 0;
+            timestampOrder.virtualAccumulatedShiftQpc = 0;
             sawFinalOutput = sawFinalOutput || finalOutput;
             continue;
         }
@@ -277,23 +282,28 @@ void MediaEncoderSession::RefreshInjectFinalOutputDisplayTiming(size_t firstNewB
             queuedFrame.rawTimestamp > 0 ? queuedFrame.rawTimestamp : queuedFrame.timestamp;
         const bool alreadyResolved =
             (queuedFrame.captureFlags & SHARED_FRAME_CAPTURE_DISPLAY_TIMING_RESOLVED) != 0;
-        int64_t candidateTimestamp =
-            alreadyResolved ? queuedFrame.timestamp : virtualTimestamp;
+        const bool hasResolvedTimestamp = alreadyResolved && queuedFrame.resolvedTimestamp > 0;
+        const int64_t candidateTimestamp = ce::capture_policy::SelectFinalOutputOrderCandidateQpc(
+            virtualTimestamp, queuedFrame.resolvedTimestamp, alreadyResolved);
 
         // Resolved frames retain display-cadence residuals around the virtual
-        // clock. Pending frames remain on that virtual clock; the common
-        // virtual-to-display phase is correlation evidence only and must never
-        // deepen the recording's leased texture history.
-        queuedFrame.timestamp =
-            ce::capture_policy::PreserveFinalOutputTimestampOrder(timestampOrder, candidateTimestamp);
+        // clock via immutable resolvedTimestamp. Pending/fallback frames remain
+        // on the virtual clock; the common virtual-to-display phase is
+        // correlation evidence only and must never deepen the recording's
+        // leased texture history.
+        queuedFrame.timestamp = ce::capture_policy::PreserveFinalOutputTimestampOrder(
+            timestampOrder, candidateTimestamp, hasResolvedTimestamp);
+        maxResolvedOrderShiftQpc = std::max(maxResolvedOrderShiftQpc, timestampOrder.accumulatedShiftQpc);
+        maxVirtualOrderShiftQpc =
+            std::max(maxVirtualOrderShiftQpc, timestampOrder.virtualAccumulatedShiftQpc);
     }
 
     const DWORD now = GetTickCount();
     if (sawFinalOutput && now - injectDisplayTimingLastLog >= 1000) {
         LogInfo(
             "[Inject DLSS FG] final-output timing: resolved=%llu latchOnly=%llu fallback=%llu pendingNow=%llu "
-            "pendingPassSum=%llu correlationPhaseUs=%lld timestampCorrectionUs=%lld displayStatus=%u "
-            "writeSequence=%llu retentionCap=%zu phaseReservePeak=%zu path=%s transitions=%llu "
+            "pendingPassSum=%llu correlationPhaseUs=%lld timestampCorrectionUs=%lld orderShiftUs=%lld/%lld "
+            "displayStatus=%u writeSequence=%llu retentionCap=%zu phaseReservePeak=%zu path=%s transitions=%llu "
             "phaseReacquire=%llu mismatchStreak=%u claimed=%llu",
             static_cast<unsigned long long>(injectDisplayTimingResolvedCount),
             static_cast<unsigned long long>(injectDisplayTimingLatchOnlyCount),
@@ -302,6 +312,8 @@ void MediaEncoderSession::RefreshInjectFinalOutputDisplayTiming(size_t firstNewB
             static_cast<unsigned long long>(injectDisplayTimingPendingCount),
             static_cast<long long>(injectDisplayTimingOffsetValid ? qpcToUs(injectDisplayTimingOffsetQpc) : 0),
             static_cast<long long>(qpcToUs(injectTimestampPhaseCurrentQpc)),
+            static_cast<long long>(qpcToUs(maxResolvedOrderShiftQpc)),
+            static_cast<long long>(qpcToUs(maxVirtualOrderShiftQpc)),
             static_cast<unsigned>(MediaState().pSharedMem->displayTiming.GetStatus()),
             static_cast<unsigned long long>(
                 MediaState().pSharedMem->displayTiming.writeSequence.load(std::memory_order_acquire)),
