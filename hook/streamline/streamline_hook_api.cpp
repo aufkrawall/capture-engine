@@ -1,4 +1,6 @@
 #include "streamline_hook_internal.h"
+#include "hook/metrics/perf_logger.h"
+#include "hook/metrics/performance_metrics.h"
 #include "hook/runtime/hook_clock.h"
 #include "common/logging/log_meter.h"
 #include "hook/streamline/streamline_ui_tag_log.h"
@@ -356,6 +358,22 @@ slResult Hooked_slSetTag(const slViewportHandle& viewport,  const slResourceTag*
     static std::atomic<uintptr_t> s_legacyTagToken{1};
     const uintptr_t tokenValue = s_legacyTagToken.fetch_add(1, std::memory_order_relaxed);
     const void* frameToken = reinterpret_cast<const void*>((tokenValue << 1u) | 1u);
+    if (tags && numTags > 0 && DXGIShared::g_StreamlineFGRunning.load(std::memory_order_acquire)) {
+        if (auto* perf = DXGIShared::GetPerformanceMetrics()) {
+            const uint32_t inspected = std::min(numTags, 64u);
+            bool hasDepthTag = false;
+            for (uint32_t i = 0; i < inspected; ++i) {
+                if (tags[i].type == 0) {  // sl::kBufferTypeDepth
+                    hasDepthTag = true;
+                    break;
+                }
+            }
+            if (hasDepthTag) {
+                perf->ObserveApplicationTagFrame(PerfLogger::GetQpcUs(), GetViewportKey(viewport), nullptr, false,
+                                                 true);
+            }
+        }
+    }
     TryRecordOfficialUiTag("slSetTag", frameToken, viewport, tags, numTags, streamline_hook_commandBuffer);
 
     return originalSetTag(viewport, tags, numTags, streamline_hook_commandBuffer);
@@ -374,6 +392,12 @@ slResult Hooked_slSetTagForFrame(const slBaseStructure& streamline_hook_frame,  
     if (HookIsShuttingDown())
         return originalSetTagForFrame(streamline_hook_frame, viewport, tags, numTags, streamline_hook_commandBuffer);
 
+    if (tags && numTags > 0 && DXGIShared::g_StreamlineFGRunning.load(std::memory_order_acquire)) {
+        if (auto* perf = DXGIShared::GetPerformanceMetrics()) {
+            perf->ObserveApplicationTagFrame(PerfLogger::GetQpcUs(), GetViewportKey(viewport), &streamline_hook_frame,
+                                             true, false);
+        }
+    }
     TryRecordOfficialUiTag("slSetTagForFrame", &streamline_hook_frame, viewport, tags, numTags, streamline_hook_commandBuffer);
 
     // Streamline observes the resource only after CE's commands have been appended. For volatile

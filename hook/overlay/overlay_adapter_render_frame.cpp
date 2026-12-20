@@ -242,8 +242,9 @@ void OverlayAdapter::RenderOverlay(int viewportWidth, int viewportHeight, GraphO
                         cachedSystemMetrics.gpuUsageValid ? "" : "?", cachedSystemMetrics.gpuUsage);
                     HookLogImportant(
                         "[Overlay] PC latency chain: frameBegin=%s anchorToPresent=%lldus presentToDisplay=%lldus "
-                        "inputWait=%lldus baseInterval=%lldus applicationInterval=%lldus frameBeginInterval=%lldus "
-                        "displayInterval=%lldus outputRatio=%dpermille generationObserved=%d generatorHold=%s appStream=%s "
+                        "inputWait=%lldus baseInterval=%lldus applicationInterval=%lldus tagInterval=%lldus "
+                        "frameBeginInterval=%lldus displayInterval=%lldus outputRatio=%dpermille measuredMult=%d "
+                        "generationObserved=%d generatorHold=%s appStream=%s tagStream=%s "
                         "appQueue=%u "
                         "markerInterval=%lldus markerTrusted=%d markerAssociated=%d displays=%llu associated=%llu "
                         "unmatched=%llu droppedPresents=%llu rejected=%llu (p2d=%llu base=%llu total=%llu) "
@@ -257,9 +258,11 @@ void OverlayAdapter::RenderOverlay(int viewportWidth, int viewportHeight, GraphO
                         static_cast<long long>(latencyDiagnostics.lastInputWaitUs),
                         static_cast<long long>(latencyDiagnostics.lastBaseIntervalUs),
                         static_cast<long long>(latencyDiagnostics.applicationIntervalUs),
+                        static_cast<long long>(latencyDiagnostics.tagIntervalUs),
                         static_cast<long long>(latencyDiagnostics.frameBeginIntervalUs),
                         static_cast<long long>(latencyDiagnostics.displayIntervalUs),
                         latencyDiagnostics.observedOutputRatioPermille,
+                        latencyDiagnostics.measuredFgMultiplier,
                         latencyDiagnostics.frameGenerationObserved ? 1 : 0,
                         // "modelled" while a generator is pacing means no application-source Present
                         // reached the correlator, so the hold is a floor of one output interval rather
@@ -270,6 +273,7 @@ void OverlayAdapter::RenderOverlay(int viewportWidth, int viewportHeight, GraphO
                         // "stale" means the application cadence was dropped for the
                         // marker or published-base cadence shown as applicationInterval.
                         latencyDiagnostics.applicationPresentStreamFresh ? "fresh" : "stale",
+                        latencyDiagnostics.tagStreamFresh ? "fresh" : "stale",
                         latencyDiagnostics.applicationFramesInFlight,
                         static_cast<long long>(latencyDiagnostics.markerIntervalUs),
                         latencyDiagnostics.markerCadenceTrusted ? 1 : 0,

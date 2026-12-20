@@ -26,6 +26,10 @@ public:
     // A proven application-rendered source Present. Required while FG is active
     // because Update also sees generated/final-output presents.
     void ObserveApplicationPresent(int64_t currentQpcUs);
+    // Streamline slSetTagForFrame/slSetTag cadence for DLSS FG when neither DXGI
+    // Present nor slPCLSetMarker reaches CE (e.g. a runtime presenter thread owns Present).
+    void ObserveApplicationTagFrame(int64_t currentQpcUs, uint32_t viewportKey, const void* frameToken,
+                                    bool isFrameScopedApi, bool hasDepthTag);
 
     // Import actual screen-change timestamps published by the sensor service.
     // This is intentionally called from the overlay render path so the display
@@ -172,7 +176,7 @@ public:
             if (measuredBase > 0.0f)
                 return measuredBase;
             const float measuredOutput = m_measuredFgOutputFPS.load(std::memory_order_relaxed);
-            const int multiplier = m_fgMultiplier.load(std::memory_order_relaxed);
+            const int multiplier = GetFGMultiplier();
             if (measuredOutput > 0.0f && multiplier >= 2)
                 return measuredOutput / static_cast<float>(multiplier);
         }
@@ -184,8 +188,17 @@ public:
     float GetReportedFGBaseFPS() const {
         return m_fgBaseFPS.load(std::memory_order_relaxed);
     }
+    int GetMeasuredFGMultiplier() const {
+        return m_measuredFgMultiplier.load(std::memory_order_relaxed);
+    }
     int GetFGMultiplier() const {
-        return m_fgMultiplier.load(std::memory_order_relaxed);
+        const int reported = m_fgMultiplier.load(std::memory_order_relaxed);
+        if (m_fgType.load(std::memory_order_relaxed) == 1 && reported >= 2) {
+            const int measured = m_measuredFgMultiplier.load(std::memory_order_relaxed);
+            if (measured >= 2)
+                return measured;
+        }
+        return reported;
     }
     bool IsFGActive() const {
         return m_fgMultiplier.load(std::memory_order_relaxed) >= 2;
@@ -344,6 +357,7 @@ private:
     std::atomic<int> m_fgType{0};
     std::atomic<float> m_measuredFgOutputFPS{0.0f};
     std::atomic<float> m_measuredFgBaseFPS{0.0f};
+    std::atomic<int> m_measuredFgMultiplier{0};
     bool m_fgRatesDiverged = false;
     int64_t m_fgRatesLoggedUs = 0;
     std::atomic<uint64_t> m_callbackAppDraws{0};

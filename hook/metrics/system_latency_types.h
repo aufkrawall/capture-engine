@@ -104,11 +104,13 @@ struct Diagnostics {
     int framesQueuedAhead = 0;
     int framesQueuedAheadMax = 0;
     int64_t applicationIntervalUs = 0;
+    int64_t tagIntervalUs = 0;
     int64_t frameBeginIntervalUs = 0;
     int64_t markerIntervalUs = 0;
     // Measured output/application cadence ratio. 1000 means no generated
     // output, 2000/3000/4000 are the expected steady 2x/3x/4x families.
     int observedOutputRatioPermille = 0;
+    int measuredFgMultiplier = 0;
     // Application frames handed to a pacing generator that had not yet reached
     // the screen. Zero means the queue state is not measurable from the current
     // epoch, not that the queue is empty; the correlator then holds the
@@ -118,6 +120,7 @@ struct Diagnostics {
     // stream's cadence is ignored, so applicationIntervalUs then reports the
     // marker or published-base cadence that replaced it.
     bool applicationPresentStreamFresh = false;
+    bool tagStreamFresh = false;
     bool frameGenerationObserved = false;
     bool markerCadenceTrusted = true;
     // A generator is holding the application frame back behind the frames it
@@ -200,6 +203,9 @@ struct Diagnostics {
 struct MeasuredRates {
     int64_t outputIntervalUs = 0;
     int64_t sourceIntervalUs = 0;
+    // Quantized integer multiplier (2..6) for DLSS FG when both display and
+    // source streams hold enough fresh samples; 0 when unproven or idle.
+    int measuredMultiplier = 0;
 };
 
 struct NativeFrameReport {

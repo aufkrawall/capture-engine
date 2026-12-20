@@ -11,6 +11,76 @@
 
 namespace ce::system_latency {
 
+inline MeasuredRates Tracker::GetMeasuredRates(int64_t currentQpcUs) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    MeasuredRates rates;
+    if (currentQpcUs <= 0 || displays_.Empty() || currentQpcUs - displays_.Back() > kMaximumIntervalUs)
+        return rates;
+    rates.outputIntervalUs = CadenceIntervalRing(displayIntervals_);
+    size_t sourceSamples = 0;
+    if (IsApplicationPresentStreamFreshLocked()) {
+        rates.sourceIntervalUs = MedianRing(applicationPresentIntervals_);
+        sourceSamples = applicationPresentIntervals_.Size();
+    } else if (markerCadenceTrusted_ && markerIntervalUs_ > 0 &&
+               currentQpcUs - lastMarkerReportPresentUs_ <= kSampleFreshnessUs) {
+        rates.sourceIntervalUs = markerIntervalUs_;
+        sourceSamples = ApplicationTagCadence::kMinIntervalsForMultiplier;
+    } else if (const int64_t tagUs = tagCadence_.FreshIntervalUs(NewestObservationUsLocked()); tagUs > 0) {
+        rates.sourceIntervalUs = tagUs;
+        sourceSamples = tagCadence_.IntervalCount();
+    }
+    if (fgType_.load(std::memory_order_relaxed) == 1 && fgMultiplier_.load(std::memory_order_relaxed) >= 2 &&
+        displayIntervals_.Size() >= ApplicationTagCadence::kMinIntervalsForMultiplier &&
+        sourceSamples >= ApplicationTagCadence::kMinIntervalsForMultiplier) {
+        rates.measuredMultiplier = ResolveMeasuredFGMultiplier(rates.sourceIntervalUs, rates.outputIntervalUs);
+    }
+    return rates;
+}
+
+inline int Tracker::EffectiveFgMultiplierLocked() const {
+    const int reported = fgMultiplier_.load(std::memory_order_relaxed);
+    if (fgType_.load(std::memory_order_relaxed) != 1 || reported < 2 ||
+        displayIntervals_.Size() < ApplicationTagCadence::kMinIntervalsForMultiplier)
+        return reported;
+    int64_t sourceUs = 0;
+    if (IsApplicationPresentStreamFreshLocked() &&
+        applicationPresentIntervals_.Size() >= ApplicationTagCadence::kMinIntervalsForMultiplier) {
+        sourceUs = MedianRing(applicationPresentIntervals_);
+    } else if (markerCadenceTrusted_ && markerIntervalUs_ > 0) {
+        sourceUs = markerIntervalUs_;
+    } else {
+        sourceUs =
+            tagCadence_.FreshIntervalUs(NewestObservationUsLocked(), ApplicationTagCadence::kMinIntervalsForMultiplier);
+    }
+    const int measured = ResolveMeasuredFGMultiplier(sourceUs, CadenceIntervalRing(displayIntervals_));
+    return measured >= 2 ? measured : reported;
+}
+
+inline int64_t Tracker::ResolveWorkIntervalLocked() const {
+    const int fgMultiplier = fgMultiplier_.load(std::memory_order_relaxed);
+    const int64_t fgBaseInterval = ResolveFgBaseIntervalLocked();
+    const int64_t applicationIntervalUs =
+        IsApplicationPresentStreamFreshLocked() ? MedianRing(applicationPresentIntervals_) : 0;
+    if (fgMultiplier >= 2) {
+        if (applicationIntervalUs > 0 && (fgBaseInterval <= 0 || applicationIntervalUs >= fgBaseInterval / 2))
+            return applicationIntervalUs;
+        if (markerCadenceTrusted_ && markerIntervalUs_ > 0)
+            return markerIntervalUs_;
+        if (const int64_t tagUs = tagCadence_.FreshIntervalUs(NewestObservationUsLocked()); tagUs > 0)
+            return tagUs;
+        if (fgBaseInterval > 0)
+            return fgBaseInterval;
+        const int64_t displayInterval = CadenceIntervalRing(displayIntervals_);
+        if (displayInterval > 0)
+            return displayInterval * fgMultiplier;
+    }
+    if (applicationIntervalUs > 0)
+        return applicationIntervalUs;
+    if (markerCadenceTrusted_ && markerIntervalUs_ > 0)
+        return markerIntervalUs_;
+    return (std::max)(MedianRing(presentIntervals_), ResolveFgBaseIntervalLocked());
+}
+
 // Returns false when this displayed transition cannot be attributed to an
 // observed Present.
 inline bool Tracker::MatchPresentLocked(int64_t screenTimeUs, int64_t associatedPresentStartUs,
@@ -245,7 +315,7 @@ inline void Tracker::UpdateFallbackLocked(int64_t screenTimeUs, int64_t associat
     }
 
     if (IsGeneratorPacingOutputLocked()) {
-        const int fgMultiplier = fgMultiplier_.load(std::memory_order_relaxed);
+        const int fgMultiplier = EffectiveFgMultiplierLocked();
         const int64_t displayIntervalUs = CadenceIntervalRing(displayIntervals_);
         const int64_t effectiveDisplayIntervalUs =
             displayIntervalUs > 0 ? displayIntervalUs : (baseIntervalUs / fgMultiplier);

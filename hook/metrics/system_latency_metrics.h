@@ -27,6 +27,7 @@
 // application renders at a fraction of it. The sensor's runtime PresentStart is
 // the same quantity measured where it is unambiguous.
 
+#include "application_tag_cadence.h"
 #include "system_latency_frame_begin.h"
 #include "system_latency_types.h"
 #include "system_latency_windows.h"
@@ -111,6 +112,16 @@ public:
         RecordApplicationPresentLocked(presentTimeUs, frameBegin, threadId);
     }
 
+    // Streamline slSetTagForFrame/slSetTag cadence only; never enters applicationPresents_.
+    void ObserveApplicationTagFrame(int64_t timeUs, uint32_t viewportKey, const void* frameToken,
+                                    bool isFrameScopedApi, bool hasDepthTag) {
+        std::unique_lock<std::mutex> lock(mutex_, std::try_to_lock);
+        if (!lock.owns_lock() || fgType_.load(std::memory_order_relaxed) != 1 ||
+            fgMultiplier_.load(std::memory_order_relaxed) < 2)
+            return;
+        tagCadence_.Observe(timeUs, viewportKey, frameToken, isFrameScopedApi, hasDepthTag);
+    }
+
     // generatorFrameToken names the application frame the runtime Present behind
     // this transition carried, when a frame generator reported it (0 otherwise).
     void ObserveDisplay(int64_t screenTimeUs, int64_t presentStartTimeUs = 0, uint64_t generatorFrameToken = 0) {
@@ -152,20 +163,7 @@ public:
                                std::memory_order_relaxed);
     }
 
-    MeasuredRates GetMeasuredRates(int64_t currentQpcUs) const {
-        std::lock_guard<std::mutex> lock(mutex_);
-        MeasuredRates rates;
-        if (currentQpcUs <= 0 || displays_.Empty() || currentQpcUs - displays_.Back() > kMaximumIntervalUs)
-            return rates;
-        rates.outputIntervalUs = CadenceIntervalRing(displayIntervals_);
-        if (IsApplicationPresentStreamFreshLocked()) {
-            rates.sourceIntervalUs = MedianRing(applicationPresentIntervals_);
-        } else if (markerCadenceTrusted_ && markerIntervalUs_ > 0 &&
-                   currentQpcUs - lastMarkerReportPresentUs_ <= kSampleFreshnessUs) {
-            rates.sourceIntervalUs = markerIntervalUs_;
-        }
-        return rates;
-    }
+    MeasuredRates GetMeasuredRates(int64_t currentQpcUs) const;
 
     // The end of one input-message retrieval burst on threadId (Win32k ETW).
     // Arrives in time order per publication; a frame's anchor is resolved
@@ -290,6 +288,10 @@ public:
         diagnostics.framesQueuedAheadMax = static_cast<int>(MaximumRing(framesQueuedAhead_));
         diagnostics.applicationIntervalUs = ResolveWorkIntervalLocked();
         diagnostics.applicationPresentStreamFresh = IsApplicationPresentStreamFreshLocked();
+        const int64_t newestObsUs = NewestObservationUsLocked();
+        diagnostics.tagIntervalUs = tagCadence_.FreshIntervalUs(newestObsUs);
+        diagnostics.tagStreamFresh = diagnostics.tagIntervalUs > 0;
+        diagnostics.measuredFgMultiplier = EffectiveFgMultiplierLocked();
         diagnostics.frameBeginIntervalUs = MedianRing(frameBeginIntervals_);
         diagnostics.markerIntervalUs = markerIntervalUs_;
         if (diagnostics.displayIntervalUs > 0 && diagnostics.applicationIntervalUs > 0) {
@@ -322,7 +324,9 @@ public:
 
     void ResetDisplayHistory() {
         std::lock_guard<std::mutex> lock(mutex_);
-        ResetMeasurementsLocked();
+        // A display-timing generation change restarts the display ring, not the
+        // game's Streamline tag stream (which ages out on its own if it stops).
+        ResetMeasurementsLocked(/*resetTagCadence=*/false);
         ++measurementEpochResets_;
     }
 
@@ -377,41 +381,20 @@ private:
     // sampling bound, so every estimate was rejected, and made the game's
     // 28.9 ms PCL markers look like output-rate markers, so the marker path was
     // rejected too: no PC latency for the rest of the session.
-    bool IsApplicationPresentStreamFreshLocked() const {
-        if (applicationPresents_.Empty())
-            return false;
-        const int64_t newestApplicationUs = applicationPresents_.Back();
-        int64_t newestObservationUs = newestApplicationUs;
-        if (!presents_.Empty())
-            newestObservationUs = (std::max)(newestObservationUs, presents_.Back());
-        if (!displays_.Empty())
-            newestObservationUs = (std::max)(newestObservationUs, displays_.Back());
-        return newestObservationUs - newestApplicationUs <= kMaximumIntervalUs;
+    int64_t NewestObservationUsLocked() const {
+        int64_t newest = 0;
+        if (!presents_.Empty()) newest = (std::max)(newest, presents_.Back());
+        if (!displays_.Empty()) newest = (std::max)(newest, displays_.Back());
+        return newest;
     }
 
-    int64_t ResolveWorkIntervalLocked() const {
-        const int fgMultiplier = fgMultiplier_.load(std::memory_order_relaxed);
-        const int64_t fgBaseInterval = ResolveFgBaseIntervalLocked();
-        const int64_t applicationIntervalUs =
-            IsApplicationPresentStreamFreshLocked() ? MedianRing(applicationPresentIntervals_) : 0;
-        if (fgMultiplier >= 2) {
-            const int64_t appInterval = applicationIntervalUs;
-            if (appInterval > 0 && (fgBaseInterval <= 0 || appInterval >= fgBaseInterval / 2))
-                return appInterval;
-            if (markerCadenceTrusted_ && markerIntervalUs_ > 0)
-                return markerIntervalUs_;
-            if (fgBaseInterval > 0)
-                return fgBaseInterval;
-            const int64_t displayInterval = CadenceIntervalRing(displayIntervals_);
-            if (displayInterval > 0)
-                return displayInterval * fgMultiplier;
-        }
-        if (applicationIntervalUs > 0)
-            return applicationIntervalUs;
-        if (markerCadenceTrusted_ && markerIntervalUs_ > 0)
-            return markerIntervalUs_;
-        return (std::max)(MedianRing(presentIntervals_), ResolveFgBaseIntervalLocked());
+    int EffectiveFgMultiplierLocked() const;
+    bool IsApplicationPresentStreamFreshLocked() const {
+        if (applicationPresents_.Empty()) return false;
+        const int64_t newestApp = applicationPresents_.Back();
+        return (std::max)(newestApp, NewestObservationUsLocked()) - newestApp <= kMaximumIntervalUs;
     }
+    int64_t ResolveWorkIntervalLocked() const;
 
     bool IsGeneratorPacingOutputLocked() const {
         const int fgMultiplier = fgMultiplier_.load(std::memory_order_relaxed);
@@ -644,7 +627,7 @@ private:
     bool FindInputRetrievalLocked(size_t applicationIndex, int64_t& retrievalUs);
     int64_t LearnedAnchorSpanLocked(int64_t applicationPresentUs) const;
 
-    void ResetMeasurementsLocked() {
+    void ResetMeasurementsLocked(bool resetTagCadence = true) {
         presents_.Clear(); presentIntervals_.Clear();
         applicationPresents_.Clear(); applicationPresentIntervals_.Clear();
         applicationAnchors_.Clear(); applicationAnchorKinds_.Clear(); applicationPresentThreads_.Clear();
@@ -672,9 +655,12 @@ private:
         displaysSinceQueueSeed_ = 0;
         queueDepthMeasurable_ = false;
         nativeGeneratorHoldApplied_ = false;
+        if (resetTagCadence)
+            tagCadence_.Reset();
     }
 
     mutable std::mutex mutex_;
+    ApplicationTagCadence tagCadence_;
     ValueRing<256> presents_;
     ValueRing<32> presentIntervals_;
     ValueRing<256> applicationPresents_;

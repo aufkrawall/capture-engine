@@ -131,6 +131,8 @@ void PerformanceMetrics::SetFGMetrics(float outputFPS, float baseFPS, int multip
     m_fgBaseFPS.store(baseFPS, std::memory_order_relaxed);
     m_fgMultiplier.store(multiplier, std::memory_order_relaxed);
     m_fgType.store(fgType, std::memory_order_relaxed);
+    if (fgType != 1 || multiplier < 2)
+        m_measuredFgMultiplier.store(0, std::memory_order_relaxed);
     // The tracker falls back to this cadence only where it measures none of its
     // own, and a measured one is never worse than the reported figure.
     m_systemLatency.SetFrameGeneration(GetFGBaseFPS(), multiplier, fgType);
@@ -146,20 +148,27 @@ void PerformanceMetrics::RefreshMeasuredFGRates(int64_t currentQpcUs) {
         baseFps = outputFps;
     m_measuredFgOutputFPS.store(outputFps, std::memory_order_relaxed);
     m_measuredFgBaseFPS.store(baseFps, std::memory_order_relaxed);
+    const int fgType = m_fgType.load(std::memory_order_relaxed);
+    const int reportedMultiplier = m_fgMultiplier.load(std::memory_order_relaxed);
+    const int measuredMultiplier =
+        (fgType == 1 && reportedMultiplier >= 2) ? rates.measuredMultiplier : 0;
+    m_measuredFgMultiplier.store(measuredMultiplier, std::memory_order_relaxed);
 
     // Say when the runtime-reported figures stop describing the screen, and
     // when they agree again; at most every ten seconds.
     const float reportedOutput = m_fgOutputFPS.load(std::memory_order_relaxed);
-    const bool diverged = UsesMeasuredFGRates() && outputFps > 0.0f && reportedOutput > 0.0f &&
-                          std::fabs(outputFps - reportedOutput) > reportedOutput * 0.15f;
+    const bool multiplierDiverged = measuredMultiplier >= 2 && measuredMultiplier != reportedMultiplier;
+    const bool diverged = UsesMeasuredFGRates() &&
+                          (multiplierDiverged || (outputFps > 0.0f && reportedOutput > 0.0f &&
+                                                  std::fabs(outputFps - reportedOutput) > reportedOutput * 0.15f));
     if (diverged != m_fgRatesDiverged && currentQpcUs - m_fgRatesLoggedUs >= 10'000'000) {
         m_fgRatesDiverged = diverged;
         m_fgRatesLoggedUs = currentQpcUs;
-        HookLogImportant("[Overlay] FG rates %s: measured base=%.1f output=%.1f, runtime-reported base=%.1f "
+        HookLogImportant("[Overlay] FG rates %s: measured base=%.1f output=%.1f mult=%d, runtime-reported base=%.1f "
                          "output=%.1f (type=%d multiplier=%d)",
                          diverged ? "diverged from the runtime's figures" : "agree with the runtime's figures again",
-                         baseFps, outputFps, m_fgBaseFPS.load(std::memory_order_relaxed), reportedOutput,
-                         m_fgType.load(std::memory_order_relaxed), m_fgMultiplier.load(std::memory_order_relaxed));
+                         baseFps, outputFps, measuredMultiplier, m_fgBaseFPS.load(std::memory_order_relaxed),
+                         reportedOutput, fgType, reportedMultiplier);
     }
 }
 
@@ -183,6 +192,13 @@ void PerformanceMetrics::ObserveApplicationPresent(int64_t currentQpcUs) {
     auto frameBegin = ce::system_latency::ObserveFrameBegin(currentQpcUs, threadId);
     frameBegin.generatorFrameToken = ce::system_latency::ConsumeGeneratorFrameConfigured();
     m_systemLatency.ObserveApplicationPresent(currentQpcUs, frameBegin, threadId);
+}
+
+void PerformanceMetrics::ObserveApplicationTagFrame(int64_t currentQpcUs, uint32_t viewportKey, const void* frameToken,
+                                                    bool isFrameScopedApi, bool hasDepthTag) {
+    if (m_fgType.load(std::memory_order_relaxed) != 1 || m_fgMultiplier.load(std::memory_order_relaxed) < 2)
+        return;
+    m_systemLatency.ObserveApplicationTagFrame(currentQpcUs, viewportKey, frameToken, isFrameScopedApi, hasDepthTag);
 }
 
 void PerformanceMetrics::SubmitNativeLatencyReport(const ce::system_latency::NativeReport& report) {
