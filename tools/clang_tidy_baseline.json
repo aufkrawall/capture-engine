@@ -49,7 +49,7 @@
   "total": 154,
   "clang_tidy_version": "22.1.8",
   "scope": {
-    "entries": 1852,
+    "entries": 1868,
     "translation_units": [
       "captureengine/app/gpu_load_sampler.cpp",
       "captureengine/app/host_metrics.cpp",
@@ -98,6 +98,7 @@
       "captureengine/injection/injection_wmi_events.cpp",
       "captureengine/injection/process_start_etw.cpp",
       "captureengine/injection/process_start_poll.cpp",
+      "captureengine/media/background_close.cpp",
       "captureengine/media/dxgi_dup_capture.cpp",
       "captureengine/media/frame_submission_d3d11.cpp",
       "captureengine/media/frame_submission_inject.cpp",
@@ -143,6 +144,7 @@
       "captureengine/media/program_output.cpp",
       "captureengine/media/recording_progress_watch.cpp",
       "captureengine/media/recording_recovery_role.cpp",
+      "captureengine/media/same_stamp_frames.cpp",
       "captureengine/media/screen_grab_privacy_runtime.cpp",
       "captureengine/media/screenshot.cpp",
       "captureengine/media/screenshot_encoding.cpp",
@@ -166,6 +168,7 @@
       "captureengine/media/wgc_capture_session.cpp",
       "captureengine/media/wgc_capture_state.cpp",
       "captureengine/media/wgc_capture_stats.cpp",
+      "captureengine/media/wgc_ended_capture.cpp",
       "captureengine/sensors/clr_interop.cpp",
       "captureengine/sensors/native_sensors.cpp",
       "captureengine/sensors/pawnio_driver.cpp",
@@ -1144,6 +1147,7 @@
       "tests/test_app_audio_apartment.cpp",
       "tests/test_atomic_shared_owner.cpp",
       "tests/test_audio_bootstrap_liveness.cpp",
+      "tests/test_audio_capture_continuity.cpp",
       "tests/test_audio_capture_source.cpp",
       "tests/test_audio_device_simulation.cpp",
       "tests/test_audio_encoder.cpp",
@@ -1171,6 +1175,7 @@
       "tests/test_av_sync_latency_channel.cpp",
       "tests/test_av_sync_stimulus.cpp",
       "tests/test_backbuffer_reference_trace.cpp",
+      "tests/test_background_close.cpp",
       "tests/test_benchmark_manager.cpp",
       "tests/test_build_identity.cpp",
       "tests/test_build_identity_check.cpp",
@@ -1208,6 +1213,7 @@
       "tests/test_cfr_horizon_playout.cpp",
       "tests/test_cfr_mux_byte_budget.cpp",
       "tests/test_cfr_rational_grid.cpp",
+      "tests/test_cfr_service_time.cpp",
       "tests/test_cfr_stall_recovery.cpp",
       "tests/test_child_process_lifecycle.cpp",
       "tests/test_child_process_owner_job.cpp",
@@ -1463,6 +1469,7 @@
       "tests/test_gamma_policy.cpp",
       "tests/test_gamma_present_scope.cpp",
       "tests/test_gamma_shader.cpp",
+      "tests/test_gap_concealment.cpp",
       "tests/test_gl_overlay_state_policy.cpp",
       "tests/test_global_hotkeys.cpp",
       "tests/test_globals.cpp",
@@ -1716,6 +1723,7 @@
       "tests/test_runtime_presented_swapchain_policy.cpp",
       "tests/test_runtime_process_identity.cpp",
       "tests/test_runtime_session.cpp",
+      "tests/test_same_stamp_frames.cpp",
       "tests/test_sampler_hook_arming_policy.cpp",
       "tests/test_sampler_override_utils.cpp",
       "tests/test_scale_kernel.cpp",
@@ -1909,7 +1917,8 @@
       "tests/test_wgc_border_access.cpp",
       "tests/test_wgc_retained_yuv_budget.cpp",
       "tests/test_window_heartbeat.cpp",
-      "tests/test_wow64_stack_range_policy.cpp"
+      "tests/test_wow64_stack_range_policy.cpp",
+      "tests/test_written_bitrate.cpp"
     ]
   }
 }
