@@ -138,6 +138,8 @@ public:
             generations.insert(current);
             timestamps.insert(slot.timestamp);
             timeline.push_back(slot.timestamp);
+            consumed.push_back(ConsumedSlot{read, slot.frameIndex, slot.captureFlags, slot.displayTimingSequence,
+                                            slot.displayTimingGeneration, slot.timestamp, 0, slot.timestamp});
             ce::CompleteInjectFrameRingSlot(ring, read);
         }
         return true;
@@ -149,6 +151,17 @@ public:
     // Every pixel any consumed frame changed against its background, for failure messages.
     D3D12_RECT changedBounds{LONG_MAX, LONG_MAX, LONG_MIN, LONG_MIN};
 
+    struct ConsumedSlot {
+        uint32_t ringIndex = 0;
+        uint32_t frameIndex = 0;
+        uint32_t captureFlags = 0;
+        uint64_t displayTimingSequence = 0;
+        uint32_t displayTimingGeneration = 0;
+        int64_t rawTimestamp = 0;
+        int64_t resolvedTimestamp = 0;
+        int64_t timestamp = 0;
+    };
+
     uint64_t frames = 0;
     uint64_t framesWithOverlay = 0;
     uint64_t framesWithForeignRegionTouched = 0;
@@ -158,6 +171,7 @@ public:
     std::set<uint32_t> generations;
     std::set<uint64_t> timestamps;
     std::vector<int64_t> timeline;  // every consumed frame's QPC timestamp, in ring order
+    std::vector<ConsumedSlot> consumed;
 
 private:
     SharedMemoryLayout* memory;
