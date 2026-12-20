@@ -254,13 +254,13 @@ layers below it never. Details: [guardrails](frame-generation/guardrails.md#nest
 ## PC latency source hierarchy
 
 - `[Overlay] show_system_latency=true` adds one independent row. A fresh marker-enhanced sample renders as `PC Latency~`, the no-marker path renders as `Latency est.`, and an unavailable sample renders as `PC Latency --`; the labels deliberately do not imply an exact end-to-end instrument reading. When frame generation is configured and known but not actively producing extra displayed frames, the label adds `(FG idle)` (`PC Latency~ (FG idle)` or `Latency est. (FG idle)`) to disclose that the generator is not active instead of attributing no-FG latency to frame generation.
-- The D3D preferred path consumes the game's real Streamline `slPCLSetMarker` SimulationStart/PresentStart calls when
-  `sl.pcl.dll` is present, otherwise it queries `NvAPI_D3D_GetLatency` only from an already-loaded NVAPI module.
-  Streamline PCL does not populate `NvAPI_D3D_GetLatency`: the latter reports markers submitted through
-  `NvAPI_D3D_SetLatencyMarker`. CE therefore intercepts the existing PCL calls with a lock-free fixed-capacity history;
-  it does not fabricate or inject a competing marker stream. A PCL history expires after two seconds so plugin unload,
-  stopped traffic, or an integration without usable pairs returns naturally to native NVAPI or the fallback estimate.
-  Vulkan continues to query `vkGetLatencyTimingsNV` when the game exposes `VK_NV_low_latency2`.
+- The D3D preferred path consumes the game's real Streamline `slPCLSetMarker` SimulationStart/PresentStart calls
+  whenever `sl.pcl.dll`, `sl.reflex.dll`, or Reflex feature hooks are active (wrappers like OptiScaler can unload
+  `sl.pcl.dll` while serving `kFeaturePCL` via `slGetFeatureFunction`; late `sl.pcl.dll` loads reset the retry cap),
+  otherwise it queries `NvAPI_D3D_GetLatency` from an already-loaded NVAPI module, falling back from the swapchain
+  device to Streamline's accepted D3D12 device with `ChangeGate` diagnostics. CE intercepts existing PCL calls with a
+  lock-free history (2 s expiry) and never fabricates competing markers. Vulkan queries `vkGetLatencyTimingsNV` when
+  the game exposes `VK_NV_low_latency2`.
 - The marker-enhanced path correlates each displayed frame with simulation-start and present-start markers in the
   display-timing QPC domain, bounded by the reducer's associated runtime `PresentStart` when available. A report's
   measured marker cadence is authoritative; nominal FG metadata is only a fallback when the report has no usable

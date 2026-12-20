@@ -1,0 +1,130 @@
+# llm-wiki Log Archive: 2026-W51c (2026-12-15 .. 2026-12-18)
+
+### 2026-12-18 - Review of the day's commits: what was real, what was not
+
+- Another agent reviewed `1872e1e3..ed15e10b` by reading. Real and fixed: a program on an output that delivers a packet after
+  the others was never matched; the default output and its name were measured at the same time; a log writer could be
+  destroyed under a crashing thread; failed measurements were never repeated; reference captures ran on after some stops;
+  learned clock drift survived a device change; a stream dropped a game on an unrecorded output; several Web UI races.
+- Not changed: the epoch offset of a renewed stream (reporting the number the stream had before is its purpose), one log
+  line in 2^32 that goes to the file directly, lines above 4 KB from a game's thread, a notice replacing another notice.
+- New: outputs that change during a recording are followed. Microphone delays stay as they are, reasons in
+  `multi-audio-capture.md`.
+
+### 2026-12-18 - First recordings with the new audio engine: clean logs, three older sync faults in the files
+
+- Session `20261218_140856` (0.1.7751, four inject recordings of Heroes of the Storm, one DXGI duplication of Fortnite, 1 to 18
+  min): no losses, every track exactly as long as the video, and the user found nothing. Comparing the two audio tracks in the
+  files still showed the game's track drifting by 27 ppm, which recordings of older builds have too. Lesson: counters and time
+  stamps cannot prove sync; compare tracks in the file (both contain the game's sound).
+- Fixed in 6b635225 to 7d1616b0: the program's stream is timed against its output (`multi-audio-capture.md`), pictures after a
+  stall are chosen for their slot and reservoirs thin evenly (`cfr-capture-sync.md`), logs are written in the background
+  (`regression-testing-and-logging.md`), a program takes its own output's delay.
+- Older issues met on the way, also fixed: the drift lane left every device a steady offset (0.28 ms at 28 ppm) and the
+  resampler's 16 held samples another 0.33 ms; a game's render thread wrote long and important log lines to the file itself
+  (4c3849b0); 230 s of the unit suite were idle waits of the telemetry fixture.
+- Next hardware run: one recording of 15 minutes or more with a game track. `[ProgramAudio]` names the delay; two tracks must
+  stay within about 1 ms of each other.
+
+### 2026-12-18 - Several sound devices at once: engine, page and warnings
+
+- Audit and full implementation, f1088b86 to 6e569fb3. The engine now runs in tests against simulated sound cards that emit a
+  time code; that exposed what reading had missed, a pull-side "drift" lane that sped sound up whenever the picture trailed.
+- One recorder per endpoint and track, delay per output, device picker by the recorder's rules, track titles, live warnings
+  (API 2.4) and the connected-devices card. Current state and rejected ideas: `multi-audio-capture.md`, "Current model".
+- No hardware run with several devices yet, and the microphone test never met a real microphone.
+
+### 2026-12-17 - Web UI: nobody has to guess how to spell a setting
+
+- User report: is `125` or `125Mbps`, `16` or `16-bit` right? Some guesses were silently misread (125 bits per second,
+  24-bit). Numbers now carry their unit, words are picked, Custom opens a field, and a wrong edit keeps Apply off.
+- Rules, sources, traps and tests: `webui-settings-fields.md`. Verified in the headless browser suite only.
+
+### 2026-12-16 - Spiky display graph with MFG on a Radeon is real flip bunching, not a CE timing fault
+
+- `dargo4`/`dargo5` (RX 9070 XT, 240 Hz, OptiScaler + DLSS Enabler): flat with V-Sync on, spiky with it off at the same frame
+  rate, while presents stay even. No AMD FSR swapchain is involved. No code changed. Numbers, mechanism and the open CE-closed
+  check: `dxgi-late-overlay-injection.md` (Round 3).
+
+### 2026-12-16 - Alan Wake 2 + OptiScaler crash blamed on the FPS limiter is the focus-return crash from `dargo4`
+
+- Session `dargo5` (0.1.7168): same `sl.dlss_g+0x3f429` null read as `dargo4`, where the limiter was off throughout. It follows the
+  DLSS-G OFF/ON pair on alt-tab return in 2x/4x MFG (Enabler re-creating its FFX context); 3x returns survived. No CE code changed.
+  Evidence, the CE-side checks and the open CE-closed test: `dxgi-late-overlay-injection.md` (Round 3). CE PDBs for 0.1.7168 were
+  not matched; no CE frame is in the faulting stack.
+- Follow-up the same day: the gaps this analysis hit are closed (fault time and call chain saved when the fault is raised, last
+  Streamline tag calls in the FG trace, process id in pre-termination dump names). See `debug-tools.md`. Not yet seen in a game.
+
+### 2026-12-15 - Stable release 0.1.7168 (55 min 12 s, six assets attested)
+
+- Run `49608610637` on `b071a033`, dispatched with `python tools/stable_release.py dispatch --yes` once the
+  preflight below was green. Every step passed on the first attempt: sync, toolchain junctions, FFmpeg retire,
+  resolve version (0.1.7168), preflight, the clean verify gate (unit suite green, 310/310 flow scenarios with the
+  full-frame post-process pass in 403 s), attest, publish, summary. Six assets; `gh attestation verify` accepts
+  `captureengine-setup-0.1.7168.exe`.
+- The preflight needed two rounds before it dispatched: the size-ratchet splits below, then the cold-lint findings
+  in units the clang-tidy cache had never covered (see `stable-release.md`, invariants). Both rounds re-ran the
+  full local gate, so the state that shipped was tested, not assumed.
+- Changelog promoted to `## v0.1.7168` and committed via a PR, as the procedure prescribes.
+
+### 2026-12-15 - Three units split at the size ceiling (stable-release preflight)
+
+- `python tools/stable_release.py dispatch` failed its preflight on `size_ratchets` (and the same check repeated as
+  `clang_tidy_ratchet`) for three files that grew past 800 lines without an accepted baseline entry:
+  `llm-wiki/dx12-overlay-third-party-coexistence.md` (825), `testapp/vulkan_fg_switch_wsi.cpp` (806) and
+  `tests/test_streamline_runtime_policy_part2.cpp` (804). Contents moved unchanged: part2 -> `tests/test_streamline_runtime_policy_part3.cpp`
+  (the slDLSSGState struct-version group; 727 + 84 lines), the swapchain unit -> `testapp/vulkan_fg_switch_wsi_present.cpp`
+  (the FidelityFX present path with its provider fault filter; 703 + 104), and the coexistence page ->
+  `llm-wiki/steam-overlay-bypass.md` (the non-SL Steam bypass record; 473 + 366).
+- Follow-ups the split required: `VulkanFgBuildPolicyTest.AsyncPresentUsesValidQueueAndPerImageSemaphoreOwnership` read
+  the present path from the swapchain unit and now reads both files, and the new test app unit is registered in
+  `tools/build/build_testapps.py` between the swapchain and the renderer unit.
+- **Intermittent, not a regression:**
+  `FlowDLSSUnloadOrder.GTAOrderLetsStreamlineDispatchTheDestroyBeforeTheReplacementChain` failed once in an unfiltered
+  gate (8 scenarios at a time) with three D3D12 debug-layer ERRORs: id=907 x2 (`ExecuteCommandLists ... may only be
+  executed on the command queue associated with that buffer`; buffer queue `FlowGame_GameQueue`, attempted
+  `FakeDLSSG_PresentQueue`, `ceSubmission=post-process insideECL=1`) and id=232 x1. The same scenario passed 6/6
+  standalone runs and in the next full gate (310/310). Reproduce by hand with a clean log directory: the runner
+  rmtree's `build/flow_tests/logs/<Suite.Test>` first, and a stale `hook_debug.log` fails the `[SL UNLOAD ORDER]
+  forwarded` count assertion for the wrong reason.
+
+### 2026-12-15 - DLSS MFG 5x shown as 4x and 6x as 2x
+
+- Session `20261215_164927` (build 0.1.7734, W3, `nvngx_dlssg` 310.9.16): the game requested 3, 4 and 5 generated frames
+  (`slDLSSGSetOptions generated=4->4`, `5->5`, `capabilityMax=5`) and the driver presented matching batches
+  (`SetFlipConfig numFramesPerBatch=5`, `6`), while CE published 4x and 2x.
+- Root cause: every place that read the live factor had its own upper limit of 4x (3 generated frames). Streamline's
+  request fell back to the 2x default, and the NGX evaluation's count was dropped as "no evidence". 5x then read 4x because
+  NGX's parameter object still held the previous activation's count (3) at `CreateFeature`; at 6x it held 4, also out of
+  range, so the default 2x stayed. **The count read at creation can be the previous activation's; the first evaluation
+  corrects it.**
+- Fix: `kMaxDLSSFGMultiplier` (6) and `NormalizeDLSSFGFactor` in `dlss_frame_generation_policy.h` bound every factor: NGX,
+  Streamline, `FGCompatibility`, the limiter's groups/cadence/driver target, the final-output clock and the Vulkan layer. An
+  unsupported count now logs `NVNGX FG: ignoring DLSSG.MultiFrameCount=`.
+- **`dlss_fg_factor` takes 5x and 6x too** (user: no difference to 2x-4x). Only Streamline's options were limited to what
+  the runtime supports; NGX evaluations got the configured count regardless, so a forced 6x on a 4x runtime would have told
+  each evaluation the wrong group length. `hook/ngx/dlssg_capability.h` holds the runtime's own limit
+  (`DLSSG.MultiFrameCountMax`, `numFramesToGenerateMax`) and the NGX and Remix routes stop there
+  (`FlowNGX.AForcedFactorStopsAtTheRuntimesLimit`; log `configured Nx is above what this GPU and runtime support`).
+- Coverage: `FlowNGX.FiveAndSixTimesFactorsArePublishedThroughTheMenuSwitch` (before: 5x published as 4x) plus the policy
+  tests; the fake `sl.dlss_g` reports `numFramesToGenerateMax=5` like the shipped one. No hardware run yet.
+
+### 2026-12-15 - Overlay gone for 1.2 s and 0.5 s while Talos started with DLSS FG
+
+- Session `20261215_154927` (build 0.1.7733, Talos PID 400, Steam overlay + OptiScaler as `WINMM.dll`, DLSS-G 4x): after
+  PostSL had drawn outputs 31-37, present 38 (after a 439 ms gap) carried no overlay and stayed on screen for 1207 ms;
+  39 was drawn on DLSS-G's worker thread; then 63 presents on the title's thread had none until 500 ms after the second
+  gap. Evidence: `overlay_us=0` in `perf_metrics` rows 32-94, `PostSL warmup stall service could not run`, next PostSL
+  submit (#9) 511 ms after #8. The launch before it (PID 8692) had no gap while PostSL settled and lost nothing.
+- Root cause: `ShouldTreatStreamlinePresentAsSyntheticReentrant` exempts a Streamline present on the monitored thread for
+  500 ms after a Present gap above 250 ms inside the startup window, as a top-level bootstrap candidate. The candidate
+  route refuses a confirmed PostSL, the standalone route waits for the end of settling (9 confirmed frames), and the normal
+  route skips its draw because PostSL is confirmed: no route drew. The exemption now ends with PostSL's confirmation.
+- **The coverage ledger hid it** (`uncovered=0`): every undrawn Streamline present inherited coverage. With PostSL
+  confirmed and no official UI tag coverage there is no drawn frame to inherit from, so such a present now counts as
+  uncovered (`gate=postsl-owned-output-undrawn`, `ShouldInheritFGComposedCoverage`).
+- Coverage: `FlowDLSS.LoadingGapsWhilePostSLSettlesKeepTheOverlayOnEveryOutput` (before: 111 of 402 outputs drawn),
+  `DXGISharedTest.EveryConfirmedPostSLStreamlinePresentHasADrawingRouteAfterALargeGap`, `OverlayCoverageInheritanceTest`.
+  All 308 flow scenarios pass with the stricter ledger. Hardware: Talos session `20261215_163530` (0.1.7734) drew every
+  present (2701 rows, no uncovered line), but its 455/887 ms gaps came after PostSL had settled, so the fixed case itself
+  (a gap above 250 ms within PostSL's first 8 confirmed frames) has not recurred on hardware yet.
