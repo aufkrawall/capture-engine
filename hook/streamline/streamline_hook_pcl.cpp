@@ -1,6 +1,8 @@
 #include "streamline_hook_internal.h"
 #include "streamline_interposer_takeover.h"
 
+#include "common/logging/log_privacy.h"
+
 #include "hook/metrics/perf_logger.h"
 #include "hook/metrics/streamline_pcl_latency.h"
 #include "hook/metrics/system_latency_frame_begin.h"
@@ -166,57 +168,73 @@ void LogPCLFeatureResolutionAttempt(const char* interposerSource, const void* in
     const auto verdict = s_attemptGate.Observe(streamKey, stateKey);
     if (!verdict)
         return;
+    const std::string displayOwner =
+        (ownerPath && ownerPath[0]) ? ce::privacy::CollapsePathForLog(ownerPath) : std::string("none");
     HookLogImportant(
         "Streamline Hook: slPCLSetMarker query via %s (%p) result=%d ptr=%p teardown=%d inLoadedModule=%d "
         "owner=%s hooked=%d unavailable=%d/%d%s",
         interposerSource ? interposerSource : "unknown", interposerModule, result, markerFunction,
-        teardownObserved ? 1 : 0, inLoadedModule ? 1 : 0, (ownerPath && ownerPath[0]) ? ownerPath : "none",
+        teardownObserved ? 1 : 0, inLoadedModule ? 1 : 0, displayOwner.c_str(),
         hooked ? 1 : 0, unavailableQueries, ce::streamline_runtime_policy::kReflexFeatureQueryUnavailableLimit,
         ce::log_meter::SuppressedNote(verdict.suppressed).c_str());
 }
 
-bool TryResolvePCLViaCoResidentInterposers(const void* primaryInterposer, const void* const* pinnedModules,
-                                            size_t pinnedCount) {
-    if (!pinnedModules || pinnedCount == 0)
-        return false;
-    for (size_t i = 0; i < pinnedCount; ++i) {
-        auto mod = reinterpret_cast<HMODULE>(const_cast<void*>(pinnedModules[i]));
-        if (!mod || mod == primaryInterposer || ce::streamline_interposer_takeover::IsSupersededInterposerModule(mod))
-            continue;
-        char path[MAX_PATH] = {};
-        if (!GetModuleFileNameA(mod, path, static_cast<DWORD>(sizeof(path))))
-            continue;
-        const char* baseName = GetModuleBaseName(path);
-        if (!baseName || _stricmp(baseName, "sl.interposer.dll") != 0)
-            continue;
-        auto getFeature = reinterpret_cast<::PFN_slGetFeatureFunction>(GetProcAddress(mod, "slGetFeatureFunction"));
-        if (!getFeature)
-            continue;
-        void* markerFunction = nullptr;
-        const uint64_t queryGenerationBefore =
-            streamline_hook_g_StreamlineModuleUnloadGeneration.load(std::memory_order_acquire);
-        const slResult result = getFeature(streamline_hook_kSLFeaturePCL, "slPCLSetMarker", markerFunction);
-        const bool teardownObserved =
-            streamline_hook_g_StreamlineModuleUnloadGeneration.load(std::memory_order_acquire) != queryGenerationBefore;
-        char ownerPath[MAX_PATH] = {};
-        const bool inLoadedModule = markerFunction && !teardownObserved &&
-                                    DoesAddressBelongToLoadedModule(markerFunction, nullptr, ownerPath,
-                                                                    static_cast<DWORD>(sizeof(ownerPath)), nullptr);
-        if (result == streamline_hook_kSlResultOk && markerFunction && !teardownObserved && inLoadedModule) {
-            streamline_hook_g_PCLUnavailableQueries.store(0, std::memory_order_release);
+ce::streamline_runtime_policy::CoResidentPclResult TryResolvePCLViaCoResidentInterposers(
+    const void* primaryInterposer, const void* const* pinnedModules, size_t pinnedCount) {
+    return ce::streamline_runtime_policy::TryResolveCoResidentPclModules(
+        pinnedModules, pinnedCount,
+        [&](const void* modulePtr) -> void* {
+            auto mod = reinterpret_cast<HMODULE>(const_cast<void*>(modulePtr));
+            if (!mod || mod == primaryInterposer ||
+                ce::streamline_interposer_takeover::IsSupersededInterposerModule(mod))
+                return nullptr;
+            char path[MAX_PATH] = {};
+            if (!GetModuleFileNameA(mod, path, static_cast<DWORD>(sizeof(path))))
+                return nullptr;
+            const char* baseName = GetModuleBaseName(path);
+            if (!baseName || _stricmp(baseName, "sl.interposer.dll") != 0)
+                return nullptr;
+            auto getFeature = reinterpret_cast<::PFN_slGetFeatureFunction>(GetProcAddress(mod, "slGetFeatureFunction"));
+            if (!getFeature)
+                return nullptr;
+            void* markerFunction = nullptr;
+            const uint64_t queryGenerationBefore =
+                streamline_hook_g_StreamlineModuleUnloadGeneration.load(std::memory_order_acquire);
+            const slResult result = getFeature(streamline_hook_kSLFeaturePCL, "slPCLSetMarker", markerFunction);
+            const bool teardownObserved =
+                streamline_hook_g_StreamlineModuleUnloadGeneration.load(std::memory_order_acquire) !=
+                queryGenerationBefore;
+            char ownerPath[MAX_PATH] = {};
+            const bool inLoadedModule =
+                markerFunction && !teardownObserved &&
+                DoesAddressBelongToLoadedModule(markerFunction, nullptr, ownerPath,
+                                                static_cast<DWORD>(sizeof(ownerPath)), nullptr);
+            if (result == streamline_hook_kSlResultOk && markerFunction && !teardownObserved && inLoadedModule) {
+                return markerFunction;
+            }
+            LogPCLFeatureResolutionAttempt(
+                "co-resident", mod, result, markerFunction, teardownObserved, inLoadedModule, ownerPath,
+                streamline_hook_g_PCLUnavailableQueries.load(std::memory_order_acquire), false);
+            return nullptr;
+        },
+        [&](const void* modulePtr, void* markerFunction) -> bool {
+            auto mod = reinterpret_cast<HMODULE>(const_cast<void*>(modulePtr));
+            char ownerPath[MAX_PATH] = {};
+            DoesAddressBelongToLoadedModule(markerFunction, nullptr, ownerPath,
+                                            static_cast<DWORD>(sizeof(ownerPath)), nullptr);
             const bool hooked = MaybeHookPCLSetMarker(markerFunction, false);
             const bool ready = hooked || IsPCLSetMarkerHookReady();
-            LogPCLFeatureResolutionAttempt("co-resident", mod, result, markerFunction, teardownObserved,
-                                           inLoadedModule, ownerPath, 0, ready);
-            if (!ready)
+            if (ready) {
+                streamline_hook_g_PCLUnavailableQueries.store(0, std::memory_order_release);
+            }
+            LogPCLFeatureResolutionAttempt(
+                "co-resident", mod, streamline_hook_kSlResultOk, markerFunction, false, true, ownerPath,
+                ready ? 0 : streamline_hook_g_PCLUnavailableQueries.load(std::memory_order_acquire), ready);
+            if (!ready) {
                 LogPCLProactiveFeatureHookGap(markerFunction);
+            }
             return ready;
-        }
-        LogPCLFeatureResolutionAttempt(
-            "co-resident", mod, result, markerFunction, teardownObserved, inLoadedModule, ownerPath,
-            streamline_hook_g_PCLUnavailableQueries.load(std::memory_order_acquire), false);
-    }
-    return false;
+        });
 }
 
 bool InvalidatePCLFeatureHookForModule(const void* moduleBase, size_t moduleSizeBytes, const char* moduleBaseName) {

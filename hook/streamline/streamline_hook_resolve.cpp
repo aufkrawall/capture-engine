@@ -664,25 +664,34 @@ bool TryResolvePCLFeatureHook(bool proactiveScan) {
     const HMODULE primaryInterposer =
         ce::streamline_interposer_takeover::ActiveInterposerOr(GetModuleHandleA("sl.interposer.dll"));
     if (result == streamline_hook_kSlResultOk && markerFunction && !teardownObservedDuringQuery && inLoadedModule) {
-        streamline_hook_g_PCLUnavailableQueries.store(0, std::memory_order_release);
         const bool hooked = MaybeHookPCLSetMarker(markerFunction, false);
         const bool ready = hooked || IsPCLSetMarkerHookReady();
-        LogPCLFeatureResolutionAttempt("primary", primaryInterposer, result, markerFunction,
-                                       teardownObservedDuringQuery, inLoadedModule, ownerPath, 0, ready);
+        if (ready)
+            streamline_hook_g_PCLUnavailableQueries.store(0, std::memory_order_release);
+        LogPCLFeatureResolutionAttempt(
+            "primary", primaryInterposer, result, markerFunction, teardownObservedDuringQuery, inLoadedModule,
+            ownerPath, ready ? 0 : streamline_hook_g_PCLUnavailableQueries.load(std::memory_order_acquire), ready);
         if (!ready)
             LogPCLProactiveFeatureHookGap(markerFunction);
         return ready;
     }
 
+    bool coResidentFoundCandidate = false;
     if (proactiveScan) {
         const void* pinnedModules[kMaxPinnedStreamlineFeatureQueryModules] = {};
         for (size_t i = 0; i < teardownGuard.PinnedCount(); ++i)
             pinnedModules[i] = teardownGuard.PinnedModule(i);
-        if (TryResolvePCLViaCoResidentInterposers(primaryInterposer, pinnedModules, teardownGuard.PinnedCount()))
+        const auto coResident =
+            TryResolvePCLViaCoResidentInterposers(primaryInterposer, pinnedModules, teardownGuard.PinnedCount());
+        if (coResident == ce::streamline_runtime_policy::CoResidentPclResult::kHooked)
             return true;
+        coResidentFoundCandidate =
+            coResident == ce::streamline_runtime_policy::CoResidentPclResult::kFoundNotHooked;
     }
 
-    const int unavailable = streamline_hook_g_PCLUnavailableQueries.fetch_add(1, std::memory_order_acq_rel) + 1;
+    const int unavailable = coResidentFoundCandidate
+                                ? streamline_hook_g_PCLUnavailableQueries.load(std::memory_order_acquire)
+                                : streamline_hook_g_PCLUnavailableQueries.fetch_add(1, std::memory_order_acq_rel) + 1;
     LogPCLFeatureResolutionAttempt("primary", primaryInterposer, result, markerFunction, teardownObservedDuringQuery,
                                    inLoadedModule, ownerPath, unavailable, false);
     return false;

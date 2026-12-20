@@ -724,6 +724,50 @@ TEST(StreamlineRuntimePolicyTest, RuntimeReflexRetryEnforcesBoundedAttemptsAndQu
     EXPECT_NE(install.find("streamline_hook_g_InstalledModuleMask.fetch_or(moduleBit"), std::string::npos);
 }
 
+TEST(StreamlineRuntimePolicyTest, CoResidentPclScanContinuesPastUnhookableCandidateAndDistinguishesOutcomes) {
+    using ce::streamline_runtime_policy::CoResidentPclResult;
+    using ce::streamline_runtime_policy::TryResolveCoResidentPclModules;
+    int modA = 0, modB = 0, modC = 0;
+    int markerA = 0, markerC = 0;
+    const void* modules[] = {&modA, &modB, &modC};
+
+    // First candidate fails to hook -> scan must continue past unavailable modB and hook modC.
+    std::vector<const void*> queried;
+    std::vector<const void*> hooked;
+    const auto resHooked = TryResolveCoResidentPclModules(
+        modules, 3,
+        [&](const void* mod) -> void* {
+            queried.push_back(mod);
+            if (mod == &modA) return &markerA;
+            if (mod == &modC) return &markerC;
+            return nullptr;
+        },
+        [&](const void* mod, void* marker) {
+            hooked.push_back(marker);
+            return mod == &modC;
+        });
+    EXPECT_EQ(resHooked, CoResidentPclResult::kHooked);
+    EXPECT_EQ(queried, (std::vector<const void*>{&modA, &modB, &modC}));
+    EXPECT_EQ(hooked, (std::vector<const void*>{&markerA, &markerC}));
+
+    // When a candidate was found but none hooked, report kFoundNotHooked (not kUnavailable).
+    const auto resNotHooked = TryResolveCoResidentPclModules(
+        modules, 2,
+        [&](const void* mod) -> void* { return mod == &modA ? &markerA : nullptr; },
+        [](const void*, void*) { return false; });
+    EXPECT_EQ(resNotHooked, CoResidentPclResult::kFoundNotHooked);
+
+    // When no module returns a marker, report kUnavailable.
+    const auto resUnavailable = TryResolveCoResidentPclModules(
+        modules, 3, [](const void*) -> void* { return nullptr; },
+        [](const void*, void*) { return true; });
+    EXPECT_EQ(resUnavailable, CoResidentPclResult::kUnavailable);
+    EXPECT_EQ(TryResolveCoResidentPclModules(
+                  nullptr, 0, [](const void*) -> void* { return nullptr; },
+                  [](const void*, void*) { return true; }),
+              CoResidentPclResult::kUnavailable);
+}
+
 TEST(StreamlineRuntimePolicyTest, PclResolutionLogsFailuresAndQueriesPinnedCoResidentInterposers) {
     namespace fs = std::filesystem;
     const std::string resolve =
@@ -743,7 +787,8 @@ TEST(StreamlineRuntimePolicyTest, PclResolutionLogsFailuresAndQueriesPinnedCoRes
     ASSERT_NE(proactiveGuard, std::string::npos);
     EXPECT_NE(fnBody.find("TryResolvePCLViaCoResidentInterposers(", proactiveGuard), std::string::npos);
     EXPECT_NE(pcl.find("IsSupersededInterposerModule"), std::string::npos);
-    EXPECT_NE(pcl.find("LogPCLFeatureResolutionAttempt"), std::string::npos);
+    EXPECT_NE(pcl.find("CollapsePathForLog"), std::string::npos);
+    EXPECT_NE(pcl.find("TryResolveCoResidentPclModules"), std::string::npos);
     EXPECT_NE(pcl.find("StreamChangeGate"), std::string::npos);
 }
 

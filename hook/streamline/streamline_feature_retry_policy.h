@@ -41,6 +41,31 @@ inline bool IsPclFeatureResolutionComplete(bool pclModuleLoaded, bool pclHookRea
            pclUnavailableQueries >= kReflexFeatureQueryUnavailableLimit;
 }
 
+enum class CoResidentPclResult { kUnavailable, kFoundNotHooked, kHooked };
+
+// Probes co-resident interposers in order. A candidate whose marker pointer
+// cannot be hooked does not abort the scan or reset the unavailable counter;
+// the next interposer is still tried.
+template <typename QueryFn, typename HookFn>
+inline CoResidentPclResult TryResolveCoResidentPclModules(const void* const* modules, size_t count,
+                                                          QueryFn&& queryModule, HookFn&& hookMarker) {
+    if (!modules || count == 0) {
+        return CoResidentPclResult::kUnavailable;
+    }
+    bool foundCandidate = false;
+    for (size_t i = 0; i < count; ++i) {
+        void* marker = queryModule(modules[i]);
+        if (!marker) {
+            continue;
+        }
+        foundCandidate = true;
+        if (hookMarker(modules[i], marker)) {
+            return CoResidentPclResult::kHooked;
+        }
+    }
+    return foundCandidate ? CoResidentPclResult::kFoundNotHooked : CoResidentPclResult::kUnavailable;
+}
+
 inline bool ShouldRetryRuntimeReflexResolution(bool reflexComplete, bool pclComplete, uint32_t retryAttempts,
                                                uint64_t nowMs, uint64_t lastRetryMs,
                                                uint64_t retryIntervalMs = 2500) {
