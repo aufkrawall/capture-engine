@@ -42,6 +42,7 @@ if (!config.video.useVFR) {
     for (size_t index = firstNewBufferedFrame; index < bufferedInjectFrames.size(); ++index) {
         const QueuedFrame& queuedFrame = bufferedInjectFrames[index];
         if (queuedFrame.isInjectMode && queuedFrame.timestamp > 0) {
+            injectCopyLagTracker.ObserveFrameLead(queuedFrame.timestamp, queuedFrame.enqueueQpc, recordingOutputLive);
             injectInputPredictor.Update(queuedFrame.timestamp, qpcFreq.QuadPart);
             observeCaptureSyncPhaseSource("inject", injectCfrPhaseLock, queuedFrame.timestamp);
         }
@@ -94,7 +95,7 @@ if (!config.video.useVFR) {
                 : ComputeIdealOutputQpcOnRationalGrid(encoderGridStartQpc, selectionGridTick, qpcFreq.QuadPart,
                                                       config.video.fps);
         const int64_t basePlayoutTargetQpc =
-            ComputeDelayedContentGridStartQpc(liveTargetQpc, avContentDelayQpc);
+            ComputeDelayedContentGridStartQpc(liveTargetQpc, getInjectEffectiveContentDelayQpc());
         const int64_t phaseReferenceQpc =
             bufferedInjectFrames.empty() ? 0 : bufferedInjectFrames.back().timestamp;
         livePlayoutTargetQpc = applyCaptureSyncPhaseTarget(
@@ -254,9 +255,17 @@ if (!config.video.useVFR) {
     // The newest copies can still be in flight beyond the measured reserve (DLSS MFG keeps
     // two or three); a selected one would only defer into a repeat and then be superseded.
     const size_t measuredInjectTailFrames = protectedInjectTailFrames;
+    LARGE_INTEGER copyCheckNow{};
+    QueryPerformanceCounter(&copyCheckNow);
     protectedInjectTailFrames = ce::capture_policy::ExtendInjectTailOverPendingCopies(
         bufferedInjectFrames.size(), protectedInjectTailFrames, [&](size_t index) {
-            return queryInjectFrameCopyCompletion(bufferedInjectFrames[index]);
+            const auto completion = queryInjectFrameCopyCompletion(bufferedInjectFrames[index]);
+            if (completion == ce::capture_policy::InjectFrameCopyCompletion::kPending) {
+                const auto& candidate = bufferedInjectFrames[index];
+                injectCopyLagTracker.ObservePendingFrame(copyCheckNow.QuadPart, candidate.timestamp,
+                                                         candidate.enqueueQpc, recordingOutputLive);
+            }
+            return completion;
         });
     if (protectedInjectTailFrames > measuredInjectTailFrames) {
         ++injectPendingCopyTailTicksThisWindow;
@@ -356,7 +365,7 @@ if (!config.video.useVFR) {
                             static_cast<long long>(selectedTimestamp),
                             static_cast<long long>(bufferedInjectFrames.front().timestamp), availableCount,
                             protectedInjectTailFrames, injectContentDelayFrames,
-                            static_cast<long long>(qpcToUs(avContentDelayQpc)),
+                            static_cast<long long>(qpcToUs(getInjectEffectiveContentDelayQpc())),
                             usedDeferredFallback ? " fallback=deferred-only" : "");
                     }
                 }
@@ -411,6 +420,9 @@ if (!config.video.useVFR) {
             updateInjectOverloadRepeatPacer(false);
             ++injectTargetHoldThisWindow;
             ++injectTargetHoldTotal;
+            if (!bufferedInjectFrames.empty() && protectedInjectTailFrames >= bufferedInjectFrames.size()) {
+                injectCopyLagTracker.RecordPendingTailStarvation();
+            }
         }
     }
 } else {
@@ -441,7 +453,9 @@ ce::cursor::CaptureState cursorState = referenceFrame.cursorState;
 // capture, the face camera select there, so both stay in sync with the delayed
 // video and audio on either backend.
 const int64_t slotContentQpc =
-    ComputeSlotContentQpc(scheduledQpc, useScreenGrab, avContentDelayQpc, wgcSmoothnessActiveDelayQpc);
+    ComputeSlotContentQpc(scheduledQpc, useScreenGrab,
+                          useScreenGrab ? avContentDelayQpc : getInjectEffectiveContentDelayQpc(),
+                          wgcSmoothnessActiveDelayQpc);
 if (config.video.captureCursor && scheduledQpc > 0) {
     const uint32_t captureWidth = referenceFrame.cursorState.captureWidth != 0
                                       ? referenceFrame.cursorState.captureWidth

@@ -24,7 +24,34 @@ bool MediaEncoderSession::SelectInjectCfrStartFrame() {
     }
     const size_t requiredReserve =
         ce::capture_policy::GetInjectReserveFrames(false, smoothedInjectFenceMs, frameIntervalMs);
-    const size_t protectedTail = ce::capture_policy::GetMinBufferedInjectFrames(requiredReserve, false);
+    size_t protectedTail = ce::capture_policy::GetMinBufferedInjectFrames(requiredReserve, false);
+    auto queryCopyCompletion = [&](size_t index) {
+        using ce::capture_policy::InjectFrameCopyCompletion;
+        const QueuedFrame& candidate = bufferedInjectFrames[index];
+        injectCopyLagTracker.ObserveFrameLead(candidate.timestamp, candidate.enqueueQpc, false);
+        if (candidate.isShmem) {
+            return InjectFrameCopyCompletion::kComplete;
+        }
+        if (!ce::mediaengine_api::MediaEngine_QueryInjectFrameCopyCompletion) {
+            return InjectFrameCopyCompletion::kUnknown;
+        }
+        const int32_t completion = ce::mediaengine_api::MediaEngine_QueryInjectFrameCopyCompletion(
+            MediaState().engine, reinterpret_cast<uint64_t>(candidate.fenceHandle), candidate.fenceValue,
+            candidate.sourcePid, candidate.transportGeneration);
+        if (completion > 0) {
+            return InjectFrameCopyCompletion::kComplete;
+        }
+        if (completion == 0) {
+            injectCopyLagTracker.ObservePendingFrame(now.QuadPart, candidate.timestamp, candidate.enqueueQpc, false);
+            return InjectFrameCopyCompletion::kPending;
+        }
+        return InjectFrameCopyCompletion::kUnknown;
+    };
+    protectedTail = ce::capture_policy::ExtendInjectTailOverPendingCopies(bufferedInjectFrames.size(), protectedTail,
+                                                                          queryCopyCompletion);
+    protectedTail = ce::capture_policy::ReleaseSettledInjectTailFrames(bufferedInjectFrames.size(), protectedTail,
+                                                                       queryCopyCompletion);
+    refreshInjectCopyPipelineDelayForStart(/*logLock=*/false);
     const size_t eligible =
         bufferedInjectFrames.size() > protectedTail ? bufferedInjectFrames.size() - protectedTail : 0;
     std::vector<int64_t> timestamps;
@@ -33,8 +60,8 @@ bool MediaEncoderSession::SelectInjectCfrStartFrame() {
         timestamps.push_back(bufferedInjectFrames[i].timestamp);
     }
     // The first live tick is anchored at the end of frame zero's encode (prewarmed: a few ms), so frame
-    // zero's content belongs one content delay before now.
-    const int64_t targetQpc = now.QuadPart - std::max<int64_t>(0, avContentDelayQpc);
+    // zero's content belongs one effective content delay before now.
+    const int64_t targetQpc = now.QuadPart - getInjectEffectiveContentDelayQpc();
     const int64_t sourceIntervalQpc =
         injectInputPredictor.IsCalibrated()
             ? std::max<int64_t>(1, static_cast<int64_t>(std::llround(injectInputPredictor.SmoothedIntervalQpc())))
@@ -58,26 +85,29 @@ bool MediaEncoderSession::SelectInjectCfrStartFrame() {
         if (injectStartWaitTicks <= 4 || (injectStartWaitTicks % 30) == 0) {
             LogInfo(
                 "[EncoderThread] Inject CFR start waiting for a frame near the content target: "
-                "candidateAgeUs=%lld hasCandidate=%d buffered=%zu tail=%zu discardedStale=%llu waitTicks=%u",
+                "candidateAgeUs=%lld hasCandidate=%d buffered=%zu tail=%zu discardedStale=%llu waitTicks=%u "
+                "pipelineDelayUs=%lld",
                 static_cast<long long>(qpcToUs(decision.ageQpc)), decision.hasCandidate ? 1 : 0,
                 bufferedInjectFrames.size(), protectedTail,
-                static_cast<unsigned long long>(injectStartStaleDiscards), injectStartWaitTicks);
+                static_cast<unsigned long long>(injectStartStaleDiscards), injectStartWaitTicks,
+                static_cast<long long>(qpcToUs(injectCopyPipelineDelayQpc)));
         }
         return false;
     }
 
+    refreshInjectCopyPipelineDelayForStart(/*logLock=*/true);
     frame = std::move(bufferedInjectFrames.front());
     bufferedInjectFrames.pop_front();
     popped = true;
     injectStartSelectionQpc = now.QuadPart;
     LogInfo(
         "[EncoderThread] Inject CFR start frame: ageUs=%lld fresh=%d budgetSpent=%d discardedStale=%llu "
-        "waitedMs=%lld waitTicks=%u buffered=%zu tail=%zu frame=%u ts=%lld targetQpc=%lld",
+        "waitedMs=%lld waitTicks=%u buffered=%zu tail=%zu frame=%u ts=%lld targetQpc=%lld pipelineDelayUs=%lld",
         static_cast<long long>(qpcToUs(decision.ageQpc)), decision.fresh ? 1 : 0, waitBudgetSpent ? 1 : 0,
         static_cast<unsigned long long>(injectStartStaleDiscards),
         static_cast<long long>(qpcToUs(now.QuadPart - injectStartWaitStartQpc) / 1000), injectStartWaitTicks,
         bufferedInjectFrames.size(), protectedTail, frame.frameIndex, static_cast<long long>(frame.timestamp),
-        static_cast<long long>(targetQpc));
+        static_cast<long long>(targetQpc), static_cast<long long>(qpcToUs(injectCopyPipelineDelayQpc)));
     injectStartWaitStartQpc = 0;
     injectStartWaitTicks = 0;
     return true;

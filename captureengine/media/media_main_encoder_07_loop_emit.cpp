@@ -289,7 +289,7 @@ for (uint32_t extraTick = 1; extraTick < catchupTicksThisLoop; ++extraTick) {
         if (allowFreshInjectCatchup) {
             size_t availableCount = bufferedInjectFrames.size() - catchupMinBufferedInjectFrames;
             const int64_t baseCatchupPlayoutTargetQpc =
-                ComputeDelayedContentGridStartQpc(repeatScheduledQpc, avContentDelayQpc);
+                ComputeDelayedContentGridStartQpc(repeatScheduledQpc, getInjectEffectiveContentDelayQpc());
             const int64_t catchupPhaseReferenceQpc =
                 bufferedInjectFrames.empty() ? 0 : bufferedInjectFrames.back().timestamp;
             const int64_t catchupPlayoutTargetQpc = applyCaptureSyncPhaseTarget(

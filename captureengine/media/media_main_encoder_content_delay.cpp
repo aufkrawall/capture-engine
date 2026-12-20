@@ -57,6 +57,9 @@ void MediaEncoderSession::RefreshCaptureContentDelay(bool screenGrab) {
                                                 static_cast<double>(qpcFreq.QuadPart)))
             : 0;
     avContentDelayActive = avContentDelayQpc > 0;
+    injectCopyPipelineDelayQpc = 0;
+    injectCopyPipelineDelayReason = "none";
+    injectCopyLagTracker.ResetAll();
     // Smoothness FLOOR (WGC only): engage the active-delay jitter-absorbing playout even when there
     // is no audio-latency content delay. Configured = auto or explicit > 0; only meaningful for the
     // Screen-grab smoothness can arm without an A/V delay; the floor magnitude is resolved once
@@ -105,6 +108,115 @@ void MediaEncoderSession::RefreshCaptureContentDelay(bool screenGrab) {
             config.avSyncReason.c_str());
     }
 
+}
+
+int64_t MediaEncoderSession::getInjectEffectiveContentDelayQpc() const {
+    return std::max<int64_t>(0, avContentDelayQpc) + std::max<int64_t>(0, injectCopyPipelineDelayQpc);
+}
+
+void MediaEncoderSession::refreshInjectCopyPipelineDelayForStart(bool logLock) {
+    if (useScreenGrab || config.video.useVFR || qpcFreq.QuadPart <= 0 || targetIntervalTicks <= 0) {
+        injectCopyPipelineDelayQpc = 0;
+        injectCopyPipelineDelayReason = "none";
+        return;
+    }
+
+    bool finalOutputPath = injectTimestampFinalOutputPathActive;
+    if (!finalOutputPath) {
+        for (const auto& queued : bufferedInjectFrames) {
+            if ((queued.captureFlags & SHARED_FRAME_CAPTURE_FINAL_PRESENTED_OUTPUT) != 0) {
+                finalOutputPath = true;
+                break;
+            }
+        }
+    }
+
+    const size_t requiredReserve =
+        ce::capture_policy::GetInjectReserveFrames(false, smoothedInjectFenceMs, frameIntervalMs);
+    const size_t minimumRequired = requiredReserve + injectContentDelayFrames + 2;
+    const size_t retentionCeiling = ce::capture_policy::GetInjectRetentionCeiling(
+        minimumRequired, static_cast<size_t>(FRAME_RING_SIZE), static_cast<size_t>(SHARED_TEXTURE_SLOT_COUNT));
+    const uint32_t headroomPermille = finalOutputPath
+                                          ? ce::capture_policy::kFinalOutputCfrPublicationHeadroomPermille
+                                          : ce::capture_policy::kInjectCfrPublicationHeadroomPermille;
+    const int64_t publicationIntervalQpc = ce::capture_policy::GetInjectCfrSourcePublicationIntervalQpc(
+        static_cast<uint32_t>(std::max(1, config.video.fps)), qpcFreq.QuadPart, headroomPermille);
+    const int64_t sourceIntervalQpc =
+        injectInputPredictor.IsCalibrated()
+            ? std::max<int64_t>(1, static_cast<int64_t>(std::llround(injectInputPredictor.SmoothedIntervalQpc())))
+            : targetIntervalTicks;
+
+    ce::capture_policy::InjectCopyPipelineDelayInputs inputs;
+    inputs.avContentDelayQpc = avContentDelayQpc;
+    inputs.observedCopyWallLagQpc = injectCopyLagTracker.warmupMaxCopyWallQpc;
+    inputs.observedVirtualLeadQpc = injectCopyLagTracker.warmupMaxVirtualLeadQpc;
+    inputs.sourceIntervalQpc = sourceIntervalQpc;
+    inputs.outputIntervalQpc = targetIntervalTicks;
+    inputs.publicationIntervalQpc = publicationIntervalQpc;
+    inputs.qpcFrequency = qpcFreq.QuadPart;
+    inputs.retentionCeilingFrames = retentionCeiling;
+    inputs.finalOutputPath = finalOutputPath;
+
+    const auto decision = ce::capture_policy::ComputeInjectCopyPipelineDelay(inputs);
+    injectCopyPipelineDelayQpc = decision.extraDelayQpc;
+    injectCopyPipelineDelayReason = decision.reason;
+
+    if (logLock) {
+        LogInfo(
+            "[AVSyncApply] inject_copy_pipeline_delay: avDelayUs=%lld pipelineDelayUs=%lld effectiveDelayUs=%lld "
+            "maxSafeDelayUs=%lld observedCopyWallMaxUs=%lld observedCopyTsLagMaxUs=%lld "
+            "observedVirtualLeadUs=%lld finalOutput=%d retentionCeiling=%zu reason=%s",
+            static_cast<long long>(qpcToUs(std::max<int64_t>(0, avContentDelayQpc))),
+            static_cast<long long>(qpcToUs(injectCopyPipelineDelayQpc)),
+            static_cast<long long>(qpcToUs(decision.effectiveDelayQpc)),
+            static_cast<long long>(qpcToUs(decision.maxSafeTotalDelayQpc)),
+            static_cast<long long>(qpcToUs(injectCopyLagTracker.warmupMaxCopyWallQpc)),
+            static_cast<long long>(qpcToUs(injectCopyLagTracker.warmupMaxCopyTimestampLagQpc)),
+            static_cast<long long>(qpcToUs(injectCopyLagTracker.warmupMaxVirtualLeadQpc)),
+            finalOutputPath ? 1 : 0, retentionCeiling, injectCopyPipelineDelayReason);
+    }
+}
+
+void MediaEncoderSession::logInjectRepeatPressureWindow(uint32_t dupNoSource, uint32_t dupDeferred, uint32_t dupTimer,
+                                                        uint32_t overloadFlags, uint32_t srcFpsX100Val,
+                                                        double sustainableOutputFps) {
+    static uint64_t s_lastInjectRepeatPressureInfoTick = 0;
+    const uint32_t duplicateTicksThisWindow = cadenceCounters.liveTickDuplicateCount;
+    const uint32_t deferredRepeatsThisWindow = dupDeferred - lastDuplicateReasonDeferred;
+    const uint32_t sourceRepeatsThisWindow = dupNoSource - lastDuplicateReasonNoSource;
+    const bool hardEncoderPressure =
+        (overloadFlags & ce::capture_policy::kEncoderOverloadFlagEncoder) != 0 ||
+        (overloadFlags & ce::capture_policy::kEncoderOverloadFlagMux) != 0 ||
+        MediaState().isEncoderBottlenecked.load(std::memory_order_relaxed);
+    const uint64_t nowTick = GetTickCount64();
+    if ((duplicateTicksThisWindow > 0 || injectDeferredRequeuedThisWindow > 0 ||
+         injectFreshCatchupThisWindow > 0 || injectLiveStaleTrimThisWindow > 0 ||
+         injectTargetSupersededThisWindow > 0 || injectTargetHoldWithCandidateThisWindow > 0 ||
+         injectCopyLagTracker.livePendingTailStarvedWindow > 0) &&
+        (nowTick - s_lastInjectRepeatPressureInfoTick) >= 5000) {
+        LogInfo(
+            "[Inject CFR] Repeat pressure: hardEncoderOverload=%d dup=%u srcLimited=%u fenceDeferred=%u "
+            "timer=%u freshCatchup=%u repeatCatchup=%u staleTrim=%u recovery=%d/%u requeued=%u "
+            "droppedDeferred=%u targetSelect=%u targetSuperseded=%u targetHold=%u holdWithCandidate=%u "
+            "targetResidualMax=%uus pendingCopyTail=%u/%zu pendingStarved=%u copyWallMax=%lldus "
+            "copyTsLagMax=%lldus tickEmit=%u unique=%u sourceFps=%.2f enc=%.2fms service=%.2fms "
+            "cycle=%.2fms sustain=%.1ffps overload=0x%X",
+            hardEncoderPressure ? 1 : 0, duplicateTicksThisWindow, sourceRepeatsThisWindow,
+            deferredRepeatsThisWindow, dupTimer - lastDuplicateReasonTimerRebase,
+            injectFreshCatchupThisWindow, injectRepeatCatchupThisWindow, injectLiveStaleTrimThisWindow,
+            injectCfrRecoveryActive ? 1 : 0, injectCfrRecoveryEpisodesThisWindow,
+            injectDeferredRequeuedThisWindow, injectDeferredDroppedThisWindow, injectTargetSelectThisWindow,
+            injectTargetSupersededThisWindow, injectTargetHoldThisWindow,
+            injectTargetHoldWithCandidateThisWindow, injectTargetResidualMaxUs,
+            injectPendingCopyTailTicksThisWindow, injectPendingCopyTailPeakThisWindow,
+            injectCopyLagTracker.livePendingTailStarvedWindow,
+            static_cast<long long>(qpcToUs(injectCopyLagTracker.liveWindowMaxCopyWallQpc)),
+            static_cast<long long>(qpcToUs(injectCopyLagTracker.liveWindowMaxCopyTimestampLagQpc)),
+            cadenceCounters.liveTickEmitCount, cadenceCounters.liveTickUniqueCount, srcFpsX100Val / 100.0,
+            smoothedEncodeMs, smoothedInjectServiceMs, smoothedEncCycleMs, sustainableOutputFps,
+            overloadFlags);
+        s_lastInjectRepeatPressureInfoTick = nowTick;
+    }
 }
 
 void MediaEncoderSession::ReleaseQueuedFrameTexture(QueuedFrame& queuedFrame) {

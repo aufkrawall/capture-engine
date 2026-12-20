@@ -186,6 +186,9 @@ private:
     size_t injectPendingCopyTailPeakThisWindow;
     uint64_t injectPendingCopyTailTickTotal;
     size_t injectPendingCopyTailPeak;
+    int64_t injectCopyPipelineDelayQpc = 0;
+    const char* injectCopyPipelineDelayReason = "none";
+    ce::capture_policy::InjectCopyLagTracker injectCopyLagTracker{};
     // Slots where the pair-avoiding horizon replaced the nearest decision (5 s log window and totals).
     uint32_t injectHorizonAvoidedHoldWindow;
     uint32_t injectHorizonAvoidedSkipWindow;
@@ -619,6 +622,10 @@ private:
                                                  int64_t baseTargetQpc, int64_t sourceReferenceQpc);
     int64_t getWgcRawSelectionTimestamp(const QueuedFrame& frame);
     int64_t getWgcEffectiveContentDelayQpc();
+    int64_t getInjectEffectiveContentDelayQpc() const;
+    void refreshInjectCopyPipelineDelayForStart(bool logLock);
+    void logInjectRepeatPressureWindow(uint32_t dupNoSource, uint32_t dupDeferred, uint32_t dupTimer,
+                                       uint32_t overloadFlags, uint32_t srcFpsX100Val, double sustainableOutputFps);
     bool isWgcEffectiveContentDelayActive();
     uint32_t getWgcSmoothnessOutputFps();
     bool shouldUseWgcSmoothnessBaseConfig();
