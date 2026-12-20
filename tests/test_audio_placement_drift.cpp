@@ -202,6 +202,24 @@ TEST(PlacementDriftPolicyTest, RealDiscontinuitiesStillTakeTheCutInsertPath) {
     EXPECT_EQ(lane.hardSeams, 3u);
 }
 
+// Changing to a program's fresh stream leaves a packet of a few samples. Its offset is the ordinary one of the packets
+// around it, but as long as the packet itself, which counted as a break in the sound.
+TEST(PlacementDriftPolicyTest, AShortPacketWithAnOrdinaryOffsetIsNoDiscontinuity) {
+    ce::audio::PlacementDriftLane lane;
+    uint64_t now = 10000;
+    for (int i = 0; i < ce::audio::kPlacementDriftConfirmPackets; ++i) {
+        ce::audio::PlanPlacementDrift(lane, true, true, -60, kPacket, kRate, now);
+        now += 10;
+    }
+    ASSERT_TRUE(lane.engaged);
+    for (const int64_t packet : {int64_t{1}, int64_t{12}, int64_t{60}}) {
+        const auto plan = ce::audio::PlanPlacementDrift(lane, true, true, -60, packet, kRate, now);
+        EXPECT_TRUE(plan.absorbSeam) << "packet=" << packet;
+        now += 10;
+    }
+    EXPECT_EQ(lane.hardSeams, 0u);
+}
+
 TEST(PlacementDriftLoopTest, FastDeviceClockIsAbsorbedWithoutAnyCut) {
     LoopOptions opt;
     opt.fastPpm = 28.0;

@@ -99,9 +99,11 @@ inline PlacementDriftPlan PlanPlacementDrift(PlacementDriftLane& lane, bool elig
         lane.weightedSamples += static_cast<uint64_t>(std::max<int64_t>(0, packetSamples));
     }
 
-    // A seam that swallows the whole packet or exceeds the window is a real discontinuity: the legacy
-    // path repositions the source onto QPC, so the lane's error input restarts from zero.
-    const bool hardSeam = absError > absorbMaxSamples || (seamErrorSamples < 0 && -seamErrorSamples >= packetSamples);
+    // A seam that exceeds the window is a real discontinuity: the legacy path repositions the source onto QPC, so
+    // the lane's error input restarts from zero. The packet's length says nothing about that: the few samples left
+    // over where a program changes to a fresh stream (aligned_program_capture.cpp) carry the same small offset as
+    // the packets around them, and cutting them would drop sound that belongs there.
+    const bool hardSeam = absError > absorbMaxSamples;
     int64_t controlError = seamErrorSamples;
     if (hardSeam) {
         if (lane.engaged) {
