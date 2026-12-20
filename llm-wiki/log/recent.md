@@ -1,5 +1,10 @@
 # llm-wiki Log
 
+### 2026-12-20 - 6x DLSS MFG inject recording stutter (`white2`): virtual lead, cadence gate, copy-pipeline reserve
+
+- `white2` (0.1.7774, DX12, 6x MFG 23.1→138.4 fps, 60 fps CFR, 16.4 ms audio delay): game display pacing was smooth (`displayJagUs ~0.2 ms`, 0 slow Presents), but recording had 90 `DupSrc` repeats (up to 12/s) with `bufferedI=3`, `HoldWithCandidate=0`, `leadClamps=1480` (100% of bursts), `Input=69.3 fps`, and GPU copy completion `by=19.8/27.3/29.8 ms`.
+- Fixed all three causes (`cfr-capture-sync.md`): raised `maximumVirtualLead` to `kMaxDLSSFGMultiplier` (6) + `intervalUs`/`maxVirtualLeadUs` logs; replaced greedy capture cadence gate with phase-advancing `EvaluateCaptureCadenceStep` + `accepted=` log; added texture-pool-bounded startup `ComputeInjectCopyPipelineDelay` reserve + pending-tail starvation and copy-lag diagnostics (`[AVSyncApply] inject_copy_pipeline_delay`, `PendingTailStarved`, `CopyWallMax`/`CopyTsLagMax`). Unit + replay tests pass; hardware retest pending.
+
 ### 2026-12-20 - HFW + OptiScaler `120/2x` instead of `80/3x`, and silent `pclSetMarkerHooked=0` (`dargo6`)
 
 - `dargo6` (build 0.1.7744, HFW SL 2.2.1 + OptiScaler `WINHTTP.dll` co-resident SL 2.14.16, RX 9070 XT, 240 Hz): `SetOptions` asked for 2x (`generated=1`) while producing 3x (`512` `SetOptions` / `6.400s` = 80.0 Hz, `sessionEpoch` +`1536` = 240.0 Hz). `appStream=stale` and `pclSetMarkerHooked=0` forced `240/2=120`. Fixed via `ApplicationTagCadence` + `ResolveMeasuredFGMultiplier` (`overlay-fg-status.md`).
