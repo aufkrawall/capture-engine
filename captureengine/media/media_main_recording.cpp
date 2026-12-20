@@ -513,6 +513,8 @@ void DetachFromSharedLiveState(const char* reason) {
     // A worker may have reached live while the owner was handing over ingest.
     // Both publication routes are now private, so this is the final visible state.
     live->runtimeState.isRecording.store(false, std::memory_order_release);
+    live->runtimeState.capturePhase.store(static_cast<uint32_t>(CapturePipelinePhase::kIdle),
+                                          std::memory_order_release);
     live->runtimeState.recordingStartTime.store(0, std::memory_order_release);
     live->runtimeState.audioOnly.store(false, std::memory_order_release);
     ClearReplayBufferLiveState(live, reason);

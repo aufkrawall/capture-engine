@@ -81,6 +81,11 @@ inline void CopyForDetachedSession(const SharedMemoryLayout& live, SharedMemoryL
     Copy(state.muxBackpressureCount, own.muxBackpressureCount);
     Copy(state.muxBackpressureWaitUs, own.muxBackpressureWaitUs);
     Copy(state.muxBackpressureMaxWaitUs, own.muxBackpressureMaxWaitUs);
+    Copy(state.injectProducerCaptureLockDrops, own.injectProducerCaptureLockDrops);
+    Copy(state.injectProducerCpuLeaseBusyDrops, own.injectProducerCpuLeaseBusyDrops);
+    Copy(state.injectProducerGpuBusyDrops, own.injectProducerGpuBusyDrops);
+    Copy(state.injectProducerMetadataFullDrops, own.injectProducerMetadataFullDrops);
+    Copy(state.injectFrameReadySignals, own.injectFrameReadySignals);
     Copy(state.wgcAudioLeadExcessSamples, own.wgcAudioLeadExcessSamples);
     Copy(state.recordingHealthFlags, own.recordingHealthFlags);
     Copy(state.recordingTimelineDebtMs, own.recordingTimelineDebtMs);

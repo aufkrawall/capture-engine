@@ -89,6 +89,11 @@ TEST(DetachedLiveStateTest, TheCopyCarriesWhatTheFinishingSessionStillReads) {
     live->runtimeState.liveFramesEncoded.store(77);
     live->runtimeState.encoderOverloadFlags.store(0x5);
     live->runtimeState.muxQueueBytes.store(123456);
+    live->runtimeState.injectProducerCaptureLockDrops.store(3);
+    live->runtimeState.injectProducerCpuLeaseBusyDrops.store(40);
+    live->runtimeState.injectProducerGpuBusyDrops.store(2);
+    live->runtimeState.injectProducerMetadataFullDrops.store(1);
+    live->runtimeState.injectFrameReadySignals.store(9558);
     live->runtimeState.recordingStartTime.store(987654321);
     live->encoderTextures.SetTextureHandle(ENCODER_TEXTURE_SLOT_COUNT - 1, 0x99);
     live->encoderTextures.SetKmtTextureHandle(0, 0x42);
@@ -113,6 +118,11 @@ TEST(DetachedLiveStateTest, TheCopyCarriesWhatTheFinishingSessionStillReads) {
     EXPECT_EQ(detached->runtimeState.liveFramesEncoded.load(), 77u);
     EXPECT_EQ(detached->runtimeState.encoderOverloadFlags.load(), 0x5u);
     EXPECT_EQ(detached->runtimeState.muxQueueBytes.load(), 123456u);
+    EXPECT_EQ(detached->runtimeState.injectProducerCaptureLockDrops.load(), 3u);
+    EXPECT_EQ(detached->runtimeState.injectProducerCpuLeaseBusyDrops.load(), 40u);
+    EXPECT_EQ(detached->runtimeState.injectProducerGpuBusyDrops.load(), 2u);
+    EXPECT_EQ(detached->runtimeState.injectProducerMetadataFullDrops.load(), 1u);
+    EXPECT_EQ(detached->runtimeState.injectFrameReadySignals.load(), 9558u);
     EXPECT_EQ(detached->runtimeState.recordingStartTime.load(), 987654321);
     EXPECT_EQ(detached->encoderTextures.GetTextureHandle(ENCODER_TEXTURE_SLOT_COUNT - 1), 0x99u);
     EXPECT_EQ(detached->encoderTextures.GetKmtTextureHandle(0), 0x42u);

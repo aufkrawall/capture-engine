@@ -167,3 +167,33 @@ TEST_F(DetachFrameRingHandoffTest, ASessionThatNeverConsumedTheRingLeavesItAlone
     EXPECT_EQ(ring.readIndex.load(std::memory_order_acquire), 0u);
     EXPECT_EQ(ring.slots[0].valid.load(std::memory_order_acquire), 1u);
 }
+
+TEST_F(DetachFrameRingHandoffTest, DetachResetsLiveCapturePhaseToIdleAndPreservesContentionCounters) {
+    live_->runtimeState.isRecording.store(true, std::memory_order_release);
+    live_->runtimeState.capturePhase.store(static_cast<uint32_t>(CapturePipelinePhase::kLive),
+                                           std::memory_order_release);
+    live_->runtimeState.injectProducerCaptureLockDrops.store(2, std::memory_order_relaxed);
+    live_->runtimeState.injectProducerCpuLeaseBusyDrops.store(40, std::memory_order_relaxed);
+    live_->runtimeState.injectProducerGpuBusyDrops.store(1, std::memory_order_relaxed);
+    live_->runtimeState.injectProducerMetadataFullDrops.store(3, std::memory_order_relaxed);
+    live_->runtimeState.injectFrameReadySignals.store(9558, std::memory_order_relaxed);
+
+    DetachFromSharedLiveState("test stop");
+
+    ASSERT_EQ(session_.pSharedMem.get(), session_.detachedSharedMem.get());
+    EXPECT_FALSE(live_->runtimeState.isRecording.load(std::memory_order_acquire));
+    EXPECT_EQ(live_->runtimeState.capturePhase.load(std::memory_order_acquire),
+              static_cast<uint32_t>(CapturePipelinePhase::kIdle));
+    EXPECT_EQ(session_.detachedSharedMem->runtimeState.capturePhase.load(std::memory_order_acquire),
+              static_cast<uint32_t>(CapturePipelinePhase::kLive));
+    EXPECT_EQ(session_.detachedSharedMem->runtimeState.injectProducerCaptureLockDrops.load(std::memory_order_relaxed),
+              2u);
+    EXPECT_EQ(session_.detachedSharedMem->runtimeState.injectProducerCpuLeaseBusyDrops.load(std::memory_order_relaxed),
+              40u);
+    EXPECT_EQ(session_.detachedSharedMem->runtimeState.injectProducerGpuBusyDrops.load(std::memory_order_relaxed),
+              1u);
+    EXPECT_EQ(
+        session_.detachedSharedMem->runtimeState.injectProducerMetadataFullDrops.load(std::memory_order_relaxed), 3u);
+    EXPECT_EQ(session_.detachedSharedMem->runtimeState.injectFrameReadySignals.load(std::memory_order_relaxed),
+              9558u);
+}
