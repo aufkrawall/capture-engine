@@ -94,8 +94,8 @@ answer({
 });
 """
 
-# Scaling quality and sharpness change nothing while scaling is off or the recording keeps its native size. The gates are
-# the shipped layout's; the schema's own are stated here as common/config/config_schema_capture.cpp declares them.
+# Scaling quality and sharpness change nothing while scaling is off or the recording keeps its native size.
+# The gates are the shipped layout's; the schema's own are stated here as common/config/config_schema_capture.cpp does.
 SCALING = r"""
 const layout = JSON.parse(fs.readFileSync(path.join(SCRIPTS, '..', 'layout', 'settings_layout.json'), 'utf8'));
 const wanted = { key: 'VideoScaling.enabled', values: ['true'] };
