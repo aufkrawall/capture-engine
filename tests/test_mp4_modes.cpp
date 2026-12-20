@@ -43,7 +43,6 @@ using ce::media::RecoveryReport;
 using namespace ce::test::recording;
 
 constexpr int kAvioBufferBytes = 32 * 1024;  // the size of the recording's own output buffer
-constexpr uint32_t kEndTrimSamples = 300;    // cut off the last audio packet, the way a recording ends every track
 
 // Parameter sets of 64x64 streams (x264, x265); the packets behind them are made up, as no muxer reads pictures.
 constexpr uint8_t kH264Headers[] = {0x00, 0x00, 0x00, 0x01, 0x67, 0x42, 0xc0, 0x0a, 0xda, 0x10, 0x9a,
@@ -131,28 +130,6 @@ void AddMadeUpVideo(AVFormatContext* format, Video video, double seconds, Encode
             packet->flags |= AV_PKT_FLAG_KEY;
         out->packets.push_back(std::move(packet));
     }
-}
-
-// Finishes an audio track the way CE's audio encoder does: every PCM packet states its length, and the last packet of
-// another codec states the samples to cut, on top of what the codec already cuts.
-void FinishAudioTrack(EncodedTrack* track) {
-    const AVCodecParameters* parameters = track->stream->codecpar;
-    if (track->packets.empty())
-        return;
-    if (parameters->frame_size <= 0) {
-        const int bytesPerFrame = av_get_bits_per_sample(parameters->codec_id) / 8 * parameters->ch_layout.nb_channels;
-        for (PacketPtr& packet : track->packets)
-            packet->duration = packet->size / bytesPerFrame;
-        return;
-    }
-    AVPacket* last = track->packets.back().get();
-    size_t size = 0;
-    uint8_t* side = av_packet_get_side_data(last, AV_PKT_DATA_SKIP_SAMPLES, &size);
-    if (!side || size < 10) {
-        side = av_packet_new_side_data(last, AV_PKT_DATA_SKIP_SAMPLES, 10);
-        std::memset(side, 0, 10);
-    }
-    AV_WL32(side + 4, AV_RL32(side + 4) + kEndTrimSamples);
 }
 
 // What a muxer writes, write by write, so a file can be rebuilt as it was at any moment.

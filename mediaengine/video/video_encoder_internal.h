@@ -1,7 +1,5 @@
 #pragma once
 
-struct PostMuxProbeControl;
-
 struct HandleFailureCache;
 
 struct ResolvedVideoFormat;
@@ -129,20 +127,6 @@ bool WriterFinishedWithin(std::future<void>& finished, uint64_t timeoutMs);
 
 bool HasValidStreamTimeBase(const AVStream* stream);
 
-bool ShouldCancelPostMuxProbe(const PostMuxProbeControl* control);
-
-int PostMuxProbeInterrupt(void* opaque);
-
-int64_t ParseDurationTagUs(const char* value);
-
-int64_t GetStreamStartUs(const AVStream* stream);
-
-int64_t GetStreamDurationUs(const AVStream* stream);
-
-uint32_t GetPacketTerminalDiscardSamples(const AVPacket* packet);
-
-bool LogPostMuxDurationProbe(const std::string& filename, int64_t finalDurationUs, PostMuxProbeControl* control = nullptr);
-
 void RunPostMuxDurationProbeBounded(const std::string& filename, int64_t finalDurationUs, uint64_t timeoutMs);
 
 bool ValidateFormatContextForHeader(const AVFormatContext* fmtCtx);
@@ -221,11 +205,6 @@ extern "C" {
 #include <libavutil/pixdesc.h>
 #include <libavutil/pixfmt.h>
 }
-
-struct PostMuxProbeControl {
-    std::atomic<bool> cancel{false};
-    uint64_t deadlineTickMs = 0;
-};
 
 template <typename AtomicT>
 void UpdateAtomicPeak(AtomicT& peak, uint32_t value) {

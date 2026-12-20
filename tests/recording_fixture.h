@@ -29,6 +29,7 @@ extern "C" {
 namespace ce::test::recording {
 
 inline constexpr int kSampleRate = 48000;
+inline constexpr uint32_t kEndTrimSamples = 300;  // cut off the last audio packet, the way a recording ends every track
 
 struct PacketDeleter {
     void operator()(AVPacket* packet) const { av_packet_free(&packet); }
@@ -142,6 +143,28 @@ inline bool EncodeTrack(AVFormatContext* format, const TrackSpec& spec, EncodedT
     avcodec_send_frame(context.get(), nullptr);
     drain();
     return !out->packets.empty();
+}
+
+// Finishes an audio track the way CE's audio encoder does: every PCM packet states its length, and the last packet of
+// another codec states the samples to cut, on top of what the codec already cuts.
+inline void FinishAudioTrack(EncodedTrack* track) {
+    const AVCodecParameters* parameters = track->stream->codecpar;
+    if (track->packets.empty())
+        return;
+    if (parameters->frame_size <= 0) {
+        const int bytesPerFrame = av_get_bits_per_sample(parameters->codec_id) / 8 * parameters->ch_layout.nb_channels;
+        for (PacketPtr& packet : track->packets)
+            packet->duration = packet->size / bytesPerFrame;
+        return;
+    }
+    AVPacket* last = track->packets.back().get();
+    size_t size = 0;
+    uint8_t* side = av_packet_get_side_data(last, AV_PKT_DATA_SKIP_SAMPLES, &size);
+    if (!side || size < 10) {
+        side = av_packet_new_side_data(last, AV_PKT_DATA_SKIP_SAMPLES, 10);
+        std::memset(side, 0, 10);
+    }
+    AV_WL32(side + 4, AV_RL32(side + 4) + kEndTrimSamples);
 }
 
 // Every track's packets in the order a recording hands them to the muxer, in the time bases the muxer chose at

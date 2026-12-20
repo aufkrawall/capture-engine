@@ -1,4 +1,5 @@
 #include "video_encoder_internal.h"
+#include "mediaengine/mux/post_mux_probe.h"
 
 void VideoEncoder::CleanupResources() {
     // Replay buffering owns no recording file: wait for its save worker and free the ring here, the one place
@@ -409,7 +410,7 @@ void VideoEncoder::AsyncWriteLoop() {
                 const int64_t writtenDts = pkt->dts;
                 const int64_t writtenDuration = pkt->duration;
                 const AVRational writtenTimeBase = fmtCtx->streams[pkt->stream_index]->time_base;
-                const uint32_t writtenTerminalDiscardSamples = GetPacketTerminalDiscardSamples(pkt);
+                const uint32_t writtenTerminalDiscardSamples = ce::mux::TerminalDiscardSamples(pkt);
                 const int writtenSampleRate = fmtCtx->streams[pkt->stream_index]->codecpar
                                                   ? fmtCtx->streams[pkt->stream_index]->codecpar->sample_rate
                                                   : 0;

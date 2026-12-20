@@ -67,9 +67,11 @@ TEST(VideoEncoderSourceTest, PostMuxProbeNeverOutlivesMediaEngineCode) {
 
     EXPECT_EQ(source.find("std::thread probeThread"), std::string::npos);
     EXPECT_EQ(source.find("probeFuture.wait_for"), std::string::npos);
-    EXPECT_NE(source.find("probeCtx->interrupt_callback.callback = PostMuxProbeInterrupt"), std::string::npos);
-    EXPECT_NE(source.find("kPostMuxProbeMaxPackets"), std::string::npos);
     EXPECT_NE(source.find("Run on the already-owned writer/finalizer thread"), std::string::npos);
+    const std::string probe = ce::test_source::ReadFile(ce::test_source::FindSource("mediaengine", "post_mux_probe.cpp"));
+    EXPECT_NE(probe.find("probeCtx->interrupt_callback.callback = PostMuxProbeInterrupt"), std::string::npos);
+    EXPECT_NE(probe.find("kPostMuxProbeMaxPackets"), std::string::npos);
+    EXPECT_EQ(probe.find("std::thread"), std::string::npos);
 }
 
 TEST(VideoEncoderSourceTest, EveryCfrSubmissionAdvancesOneContiguousPacketTick) {
