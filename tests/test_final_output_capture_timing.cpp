@@ -72,6 +72,38 @@ TEST(FinalOutputCaptureTimingTest, ValidFourOutputBurstDoesNotHitVirtualLeadGuar
     EXPECT_EQ(state.virtualLeadClampCount.load(), 0u);
 }
 
+// 6x DLSS MFG at 23.1 base fps -> 138.6 output fps bursts 6 Presents in ~2 ms
+// every 43.3 ms. The 6th output leads its callback by ~5 intervals (~34 ms);
+// clamping at 4 intervals crushed every burst's 6th stamp ~5 ms early and
+// forced a causal anchor on every following burst.
+TEST(FinalOutputCaptureTimingTest, ValidSixOutputBurstDoesNotHitVirtualLeadGuard) {
+    policy::FinalOutputTimelineState state;
+    constexpr int64_t kFrequency = 10'000'000;
+    constexpr float kOutputFps = 138.6f;
+    constexpr int64_t kIntervalQpc = 72'150;  // 7.215 ms
+    constexpr int64_t kBurstPeriodQpc = kIntervalQpc * 6;
+    constexpr int64_t kIntraBurstStepQpc = 4'000;  // 400 us between bursted Presents
+    int64_t burstStart = 100'000'000;
+    int64_t previous = 0;
+
+    for (int burst = 0; burst < 20; ++burst) {
+        for (int output = 0; output < 6; ++output) {
+            const int64_t cb = burstStart + output * kIntraBurstStepQpc;
+            const int64_t ts = policy::NextFinalOutputTimestampQpc(state, cb, kFrequency, kOutputFps);
+            if (previous > 0) {
+                EXPECT_NEAR(ts - previous, kIntervalQpc, 50) << "burst " << burst << " output " << output;
+            }
+            previous = ts;
+        }
+        burstStart += kBurstPeriodQpc;
+    }
+
+    EXPECT_EQ(state.virtualLeadClampCount.load(), 0u);
+    EXPECT_EQ(state.causalAnchorCount.load(), 0u);
+    EXPECT_GT(state.maxVirtualLeadQpc.load(), kIntervalQpc * 4);
+    EXPECT_LE(state.maxVirtualLeadQpc.load(), kIntervalQpc * 6);
+}
+
 // Talos 3x/4x MFG (logs/20261018_222704): with an interval estimate shorter than
 // the real output cadence the clock fell up to 8 intervals behind its callbacks
 // (virtualLeadUs down to -27888), so frames reached media after their own
@@ -192,7 +224,8 @@ TEST(FinalOutputCaptureTimingTest, StaleSourceGroupCannotRunVirtualClockIntoFutu
     EXPECT_GE(state.virtualLeadClampCount.load(), 1u);
     EXPECT_FALSE(state.sourceGroupIntervalValid.load());
     EXPECT_NEAR(state.estimatedIntervalQpc.load(), kActualOutputIntervalQpc, 1000);
-    EXPECT_LE(previousTimestamp - callbackQpc, state.estimatedIntervalQpc.load() * 4);
+    EXPECT_LE(previousTimestamp - callbackQpc,
+              state.estimatedIntervalQpc.load() * policy::kFinalOutputMaxVirtualLeadIntervals);
 }
 
 TEST(FinalOutputCaptureTimingTest, CompletedSourceGroupRefinesUnknownOutputRate) {

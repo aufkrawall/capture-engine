@@ -54,19 +54,26 @@ float ObservedFinalOutputFps(VkDevice queueDevice, int finalOutputMultiplier) {
     return 60.0f * static_cast<float>((std::min)((std::max)(finalOutputMultiplier, 2), kMaxDLSSFGMultiplier));
 }
 
-void LogCapturedFinalOutput(const VulkanFinalOutputCaptureState& state, const FrameCaptureMetadata& metadata,
+void LogCapturedFinalOutput(VulkanFinalOutputCaptureState& state, const FrameCaptureMetadata& metadata,
                             const VulkanFinalOutputCapturePlan& plan, float outputFps, int multiplier) {
     static std::atomic<uint64_t> s_captureCount{0};
     const uint64_t captureCount = s_captureCount.fetch_add(1, std::memory_order_relaxed) + 1;
     if (captureCount > 10 && (captureCount % 600) != 0)
         return;
+    const int64_t qpcFrequency = GetQpcFrequency();
+    const int64_t maxVirtualLeadUs =
+        QpcDeltaToUs(state.timeline.maxVirtualLeadQpc.exchange(0, std::memory_order_relaxed), qpcFrequency);
+    const int64_t intervalUs =
+        QpcDeltaToUs(state.timeline.estimatedIntervalQpc.load(std::memory_order_relaxed), qpcFrequency);
     LayerLog(
         "Vulkan Layer: captured generated final output #%llu "
         "(timestamp=%lld displaySequence=%llu/%u skipped=%u outputFps=%.1f multiplier=%d "
-        "virtualLeadUs=%lld sourceExpiry=%llu leadClamps=%llu causalAnchors=%llu)",
+        "intervalUs=%lld virtualLeadUs=%lld maxVirtualLeadUs=%lld sourceExpiry=%llu leadClamps=%llu "
+        "causalAnchors=%llu)",
         static_cast<unsigned long long>(captureCount), static_cast<long long>(metadata.timestampQpc),
         static_cast<unsigned long long>(metadata.displayTimingSequence), metadata.displayTimingGeneration,
-        plan.skippedOutputs, outputFps, multiplier, static_cast<long long>(plan.virtualLeadUs),
+        plan.skippedOutputs, outputFps, multiplier, static_cast<long long>(intervalUs),
+        static_cast<long long>(plan.virtualLeadUs), static_cast<long long>(maxVirtualLeadUs),
         static_cast<unsigned long long>(state.timeline.sourceGroupExpiryCount.load(std::memory_order_relaxed)),
         static_cast<unsigned long long>(state.timeline.virtualLeadClampCount.load(std::memory_order_relaxed)),
         static_cast<unsigned long long>(state.timeline.causalAnchorCount.load(std::memory_order_relaxed)));

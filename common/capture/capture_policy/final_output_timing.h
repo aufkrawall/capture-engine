@@ -7,8 +7,14 @@
 #include <limits>
 
 #include "common/ipc/display_timing_shared.h"
+#include "common/ipc/shared_defs_detail/dlss_frame_generation_policy.h"
 
 namespace ce::capture_policy {
+
+// A burst of M generated+real outputs for one source frame spans (M - 1)
+// intervals ahead of the burst's callbacks; one extra interval of slack covers
+// boundary jitter without letting a stale clock run arbitrarily into the future.
+inline constexpr int64_t kFinalOutputMaxVirtualLeadIntervals = kMaxDLSSFGMultiplier;
 
 // Streamline can issue all Presents in one generated-output group in a short
 // CPU burst even though the driver schedules those images on separate refresh
@@ -38,6 +44,9 @@ struct FinalOutputTimelineState {
     // the window maximum is taken (exchanged to zero) by the periodic log.
     std::atomic<uint64_t> causalAnchorCount{0};
     std::atomic<int64_t> maxCausalAnchorQpc{0};
+    // Peak positive virtual lead (timestamp minus callback) over the current log
+    // window; exchanged to zero by the periodic log.
+    std::atomic<int64_t> maxVirtualLeadQpc{0};
 };
 
 // Kept in the common policy layer so final-output producers can embed the
@@ -64,6 +73,7 @@ inline void ResetFinalOutputTimelineClock(FinalOutputTimelineState& state) {
     state.virtualLeadClampCount.store(0, std::memory_order_release);
     state.causalAnchorCount.store(0, std::memory_order_release);
     state.maxCausalAnchorQpc.store(0, std::memory_order_release);
+    state.maxVirtualLeadQpc.store(0, std::memory_order_release);
 }
 
 inline void ResetFinalOutputTimeline(FinalOutputTimelineState& state) {
@@ -191,12 +201,13 @@ inline int64_t NextFinalOutputTimestampQpc(FinalOutputTimelineState& state, int6
                 causalAnchorQpc = callbackQpc - next;
                 next = callbackQpc;
             } else if (callbackQpc > 0) {
-                // DLSS 4x can burst at most four outputs for one source frame.
-                // One extra interval of slack covers boundary jitter, but no
-                // physically meaningful schedule can run arbitrarily ahead of
-                // the callback that supplied its pixels. Keep timestamps
-                // monotonic while compressing any already-invalid lead.
-                const int64_t maximumVirtualLead = std::max<int64_t>(1, interval * 4);
+                // Multi-frame generation can burst up to kMaxDLSSFGMultiplier
+                // outputs for one source frame (spanning M - 1 intervals). One
+                // extra interval of slack covers boundary jitter, while still
+                // bounding a stale clock from running arbitrarily into the
+                // future. Keep timestamps monotonic when compressing invalid lead.
+                const int64_t maximumVirtualLead =
+                    std::max<int64_t>(1, interval * kFinalOutputMaxVirtualLeadIntervals);
                 const int64_t latestAllowedTimestamp = callbackQpc + maximumVirtualLead;
                 if (next > latestAllowedTimestamp) {
                     next = std::max(previous + 1, latestAllowedTimestamp);
@@ -208,6 +219,14 @@ inline int64_t NextFinalOutputTimestampQpc(FinalOutputTimelineState& state, int6
                                                          std::memory_order_acquire)) {
             if (clampedVirtualLead)
                 state.virtualLeadClampCount.fetch_add(1, std::memory_order_relaxed);
+            if (callbackQpc > 0 && next > callbackQpc) {
+                const int64_t virtualLeadQpc = next - callbackQpc;
+                int64_t maximum = state.maxVirtualLeadQpc.load(std::memory_order_relaxed);
+                while (virtualLeadQpc > maximum &&
+                       !state.maxVirtualLeadQpc.compare_exchange_weak(maximum, virtualLeadQpc,
+                                                                      std::memory_order_relaxed)) {
+                }
+            }
             if (causalAnchorQpc > 0) {
                 state.causalAnchorCount.fetch_add(1, std::memory_order_relaxed);
                 int64_t maximum = state.maxCausalAnchorQpc.load(std::memory_order_relaxed);

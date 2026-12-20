@@ -119,15 +119,21 @@ DX12FinalOutputCapturePlan DX12_PlanStreamlineFinalOutputCapture(SharedMemoryLay
     if (planCount <= 10 || (planCount % 600) == 0) {
         const int64_t virtualLeadQpc = plan.metadata.timestampQpc - callbackQpc;
         const int64_t virtualLeadUs = QpcDeltaToUs(virtualLeadQpc, qpcFrequency);
+        const int64_t maxVirtualLeadUs = QpcDeltaToUs(
+            g_finalOutputTimeline.maxVirtualLeadQpc.exchange(0, std::memory_order_relaxed), qpcFrequency);
+        const int64_t intervalUs = QpcDeltaToUs(
+            g_finalOutputTimeline.estimatedIntervalQpc.load(std::memory_order_relaxed), qpcFrequency);
         HookLogImportant(
             "DX12: Final Streamline output #%llu planned (capture=%d includeOverlay=%d timestamp=%lld "
             "displayWatermark=%llu generation=%u skippedCallbacks=%u outputFps=%.1f multiplier=%d "
-            "virtualLeadUs=%lld sourceExpiry=%llu leadClamps=%llu causalAnchors=%llu maxCausalAnchorUs=%lld)",
+            "intervalUs=%lld virtualLeadUs=%lld maxVirtualLeadUs=%lld sourceExpiry=%llu leadClamps=%llu "
+            "causalAnchors=%llu maxCausalAnchorUs=%lld)",
             static_cast<unsigned long long>(planCount), plan.captureCandidate ? 1 : 0,
             plan.includeOverlay ? 1 : 0, static_cast<long long>(plan.metadata.timestampQpc),
             static_cast<unsigned long long>(plan.metadata.displayTimingSequence),
             plan.metadata.displayTimingGeneration, skippedOutputs, outputFps, g_FGCompat.GetFGMultiplier(),
-            static_cast<long long>(virtualLeadUs),
+            static_cast<long long>(intervalUs), static_cast<long long>(virtualLeadUs),
+            static_cast<long long>(maxVirtualLeadUs),
             static_cast<unsigned long long>(
                 g_finalOutputTimeline.sourceGroupExpiryCount.load(std::memory_order_relaxed)),
             static_cast<unsigned long long>(

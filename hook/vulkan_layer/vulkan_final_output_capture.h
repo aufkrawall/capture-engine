@@ -51,5 +51,5 @@ float ObservedFinalOutputFps(VkDevice queueDevice, int finalOutputMultiplier);
 // One sparse line per captured generated output, with the virtual lead it was
 // given and the timeline corrections behind it. Emitted from whichever site
 // captured the output, so a recording's cadence can be audited afterwards.
-void LogCapturedFinalOutput(const VulkanFinalOutputCaptureState& state, const FrameCaptureMetadata& metadata,
+void LogCapturedFinalOutput(VulkanFinalOutputCaptureState& state, const FrameCaptureMetadata& metadata,
                             const VulkanFinalOutputCapturePlan& plan, float outputFps, int multiplier);
