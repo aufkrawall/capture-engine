@@ -29,11 +29,15 @@ void PublishOverlayFGMetrics(PerformanceMetrics* metrics, const PublicationInput
         dlssGIdle ? 0 : static_cast<int>(ResolveFGMetricType(input.effectiveFGActive, input.runtimeMode));
     const bool publishedActive = publishedType != 0;
     int publishedMultiplier = publishedActive ? (input.multiplier >= 2 ? input.multiplier : 2) : 1;
+    int reportedMultiplier = publishedMultiplier;
     // When Streamline/display cadence measures a different DLSS FG factor than
     // slDLSSGSetOptions reported (e.g. a foreign wrapper or override between the
     // game and the generator), propagate the measured factor as a runtime
     // observation so overlay, latency, capture, and pacing agree.
     if (publishedActive && input.runtimeMode == fg_runtime::RuntimeMode::kDLSSFG) {
+        const int requested = g_FGCompat.GetDLSSFGRequestedMultiplier();
+        if (requested >= 2)
+            reportedMultiplier = requested;
         const int measuredMultiplier = metrics->GetMeasuredFGMultiplier();
         if (measuredMultiplier >= 2 && measuredMultiplier != publishedMultiplier) {
             publishedMultiplier = measuredMultiplier;
@@ -51,7 +55,8 @@ void PublishOverlayFGMetrics(PerformanceMetrics* metrics, const PublicationInput
                          ce::fg_runtime::GetRuntimeModeName(input.runtimeMode), input.multiplier);
     }
 
-    metrics->SetFGMetrics(publishedOutputFPS, publishedBaseFPS, publishedMultiplier, publishedType);
+    metrics->SetFGMetrics(publishedOutputFPS, publishedBaseFPS, publishedMultiplier, publishedType,
+                          reportedMultiplier);
 
     static FGPublicationLogGate logGate;
     if (const auto verdict = logGate.Observe(publishedActive, static_cast<int>(loggedRuntimeMode), publishedType,

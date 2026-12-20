@@ -11,6 +11,11 @@
 
 namespace ce::system_latency {
 
+inline bool Tracker::IsMarkerCadenceFreshLocked(int64_t referenceUs) const {
+    return markerCadenceTrusted_ && markerIntervalUs_ > 0 && lastMarkerReportPresentUs_ > 0 && referenceUs > 0 &&
+           referenceUs - lastMarkerReportPresentUs_ <= kSampleFreshnessUs;
+}
+
 inline MeasuredRates Tracker::GetMeasuredRates(int64_t currentQpcUs) const {
     std::lock_guard<std::mutex> lock(mutex_);
     MeasuredRates rates;
@@ -21,8 +26,7 @@ inline MeasuredRates Tracker::GetMeasuredRates(int64_t currentQpcUs) const {
     if (IsApplicationPresentStreamFreshLocked()) {
         rates.sourceIntervalUs = MedianRing(applicationPresentIntervals_);
         sourceSamples = applicationPresentIntervals_.Size();
-    } else if (markerCadenceTrusted_ && markerIntervalUs_ > 0 &&
-               currentQpcUs - lastMarkerReportPresentUs_ <= kSampleFreshnessUs) {
+    } else if (IsMarkerCadenceFreshLocked(currentQpcUs)) {
         rates.sourceIntervalUs = markerIntervalUs_;
         sourceSamples = ApplicationTagCadence::kMinIntervalsForMultiplier;
     } else if (const int64_t tagUs = tagCadence_.FreshIntervalUs(NewestObservationUsLocked()); tagUs > 0) {
@@ -42,15 +46,15 @@ inline int Tracker::EffectiveFgMultiplierLocked() const {
     if (fgType_.load(std::memory_order_relaxed) != 1 || reported < 2 ||
         displayIntervals_.Size() < ApplicationTagCadence::kMinIntervalsForMultiplier)
         return reported;
+    const int64_t newestObsUs = NewestObservationUsLocked();
     int64_t sourceUs = 0;
     if (IsApplicationPresentStreamFreshLocked() &&
         applicationPresentIntervals_.Size() >= ApplicationTagCadence::kMinIntervalsForMultiplier) {
         sourceUs = MedianRing(applicationPresentIntervals_);
-    } else if (markerCadenceTrusted_ && markerIntervalUs_ > 0) {
+    } else if (IsMarkerCadenceFreshLocked(newestObsUs)) {
         sourceUs = markerIntervalUs_;
     } else {
-        sourceUs =
-            tagCadence_.FreshIntervalUs(NewestObservationUsLocked(), ApplicationTagCadence::kMinIntervalsForMultiplier);
+        sourceUs = tagCadence_.FreshIntervalUs(newestObsUs, ApplicationTagCadence::kMinIntervalsForMultiplier);
     }
     const int measured = ResolveMeasuredFGMultiplier(sourceUs, CadenceIntervalRing(displayIntervals_));
     return measured >= 2 ? measured : reported;
@@ -61,12 +65,13 @@ inline int64_t Tracker::ResolveWorkIntervalLocked() const {
     const int64_t fgBaseInterval = ResolveFgBaseIntervalLocked();
     const int64_t applicationIntervalUs =
         IsApplicationPresentStreamFreshLocked() ? MedianRing(applicationPresentIntervals_) : 0;
+    const int64_t newestObsUs = NewestObservationUsLocked();
     if (fgMultiplier >= 2) {
         if (applicationIntervalUs > 0 && (fgBaseInterval <= 0 || applicationIntervalUs >= fgBaseInterval / 2))
             return applicationIntervalUs;
-        if (markerCadenceTrusted_ && markerIntervalUs_ > 0)
+        if (IsMarkerCadenceFreshLocked(newestObsUs))
             return markerIntervalUs_;
-        if (const int64_t tagUs = tagCadence_.FreshIntervalUs(NewestObservationUsLocked()); tagUs > 0)
+        if (const int64_t tagUs = tagCadence_.FreshIntervalUs(newestObsUs); tagUs > 0)
             return tagUs;
         if (fgBaseInterval > 0)
             return fgBaseInterval;
@@ -76,7 +81,7 @@ inline int64_t Tracker::ResolveWorkIntervalLocked() const {
     }
     if (applicationIntervalUs > 0)
         return applicationIntervalUs;
-    if (markerCadenceTrusted_ && markerIntervalUs_ > 0)
+    if (IsMarkerCadenceFreshLocked(newestObsUs))
         return markerIntervalUs_;
     return (std::max)(MedianRing(presentIntervals_), ResolveFgBaseIntervalLocked());
 }

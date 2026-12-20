@@ -65,15 +65,28 @@ public:
         if (isFrameScopedApi) {
             if (!frameToken)
                 return;
-            if (lastFrameScopedUs_ > 0 && timeUs < lastFrameScopedUs_ &&
-                lastFrameScopedUs_ - timeUs > kClockResetThresholdUs) {
-                Reset();
-            }
             if (!hasFrameScopedViewport_) {
                 hasFrameScopedViewport_ = true;
                 frameScopedViewport_ = viewportKey;
             } else if (viewportKey != frameScopedViewport_) {
-                return;
+                // Allow a new viewport to take over once the latched one stops arriving,
+                // while ignoring concurrent secondary viewports so streams never mix.
+                if (lastFrameScopedUs_ > 0 && timeUs > lastFrameScopedUs_ &&
+                    timeUs - lastFrameScopedUs_ > kMaximumIntervalUs) {
+                    intervals_.Clear();
+                    lastFrameUs_ = 0;
+                    recentTokens_ = {};
+                    recentTokenWrite_ = 0;
+                    frameScopedViewport_ = viewportKey;
+                } else {
+                    return;
+                }
+            }
+            if (lastFrameScopedUs_ > 0 && timeUs < lastFrameScopedUs_ &&
+                lastFrameScopedUs_ - timeUs > kClockResetThresholdUs) {
+                Reset();
+                hasFrameScopedViewport_ = true;
+                frameScopedViewport_ = viewportKey;
             }
             if (usingLegacy_) {
                 intervals_.Clear();
@@ -174,6 +187,9 @@ private:
     ValueRing<32> intervals_;
     int64_t lastFrameUs_ = 0;
     int64_t lastFrameScopedUs_ = 0;
+    // Kept at 2 slots intentionally: slGetNewFrameToken commonly rotates a 3-6
+    // token pool, so a larger pointer-only ring collides with past frames and
+    // stalls cadence collection.
     std::array<const void*, 2> recentTokens_{};
     size_t recentTokenWrite_ = 0;
     uint32_t frameScopedViewport_ = 0;

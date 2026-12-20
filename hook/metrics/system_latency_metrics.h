@@ -388,6 +388,7 @@ private:
         return newest;
     }
 
+    bool IsMarkerCadenceFreshLocked(int64_t referenceUs) const;
     int EffectiveFgMultiplierLocked() const;
     bool IsApplicationPresentStreamFreshLocked() const {
         if (applicationPresents_.Empty()) return false;

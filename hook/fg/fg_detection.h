@@ -215,6 +215,9 @@ public:
     int GetDLSSFGMultiplier() const {
         return static_cast<int>(dlssFGMultiplierState.load(std::memory_order_acquire) >> 8);
     }
+    int GetDLSSFGRequestedMultiplier() const {
+        return static_cast<int>(dlssFGMultiplierState.load(std::memory_order_acquire) & 0xffu);
+    }
     void SetFSRFGActive(bool active);
     void SetFSRFGMultiplier(int multiplier);
     void SetHeuristicFSRFGActive(bool active);

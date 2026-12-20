@@ -150,7 +150,7 @@ public:
 
     // Frame Generation metrics (for displaying base vs output FPS)
     // fgType: 0=None, 1=DLSS_FG, 2=FSR_FG, 3=NVIDIA_SM, 4=XeFG (ce::overlay_metrics::FGMetricType)
-    void SetFGMetrics(float outputFPS, float baseFPS, int multiplier, int fgType = 0);
+    void SetFGMetrics(float outputFPS, float baseFPS, int multiplier, int fgType = 0, int reportedMultiplier = 0);
     // Base and output rates under DLSS or FSR frame generation: measured from
     // the display stream and the application (or Reflex marker) cadence while
     // those arrive, the runtime-reported figures only when they do not. The
@@ -190,6 +190,9 @@ public:
     }
     int GetMeasuredFGMultiplier() const {
         return m_measuredFgMultiplier.load(std::memory_order_relaxed);
+    }
+    int GetReportedFGMultiplier() const {
+        return m_reportedFgMultiplier.load(std::memory_order_relaxed);
     }
     int GetFGMultiplier() const {
         const int reported = m_fgMultiplier.load(std::memory_order_relaxed);
@@ -354,6 +357,7 @@ private:
     std::atomic<float> m_fgOutputFPS{0.0f};
     std::atomic<float> m_fgBaseFPS{0.0f};
     std::atomic<int> m_fgMultiplier{1};
+    std::atomic<int> m_reportedFgMultiplier{1};
     std::atomic<int> m_fgType{0};
     std::atomic<float> m_measuredFgOutputFPS{0.0f};
     std::atomic<float> m_measuredFgBaseFPS{0.0f};

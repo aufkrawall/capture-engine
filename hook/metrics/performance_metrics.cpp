@@ -126,10 +126,12 @@ void PerformanceMetrics::ApplyRecordingTransition(MetricSeries& series) {
     series.recordingState = requested;
 }
 
-void PerformanceMetrics::SetFGMetrics(float outputFPS, float baseFPS, int multiplier, int fgType) {
+void PerformanceMetrics::SetFGMetrics(float outputFPS, float baseFPS, int multiplier, int fgType,
+                                      int reportedMultiplier) {
     m_fgOutputFPS.store(outputFPS, std::memory_order_relaxed);
     m_fgBaseFPS.store(baseFPS, std::memory_order_relaxed);
     m_fgMultiplier.store(multiplier, std::memory_order_relaxed);
+    m_reportedFgMultiplier.store(reportedMultiplier >= 2 ? reportedMultiplier : multiplier, std::memory_order_relaxed);
     m_fgType.store(fgType, std::memory_order_relaxed);
     if (fgType != 1 || multiplier < 2)
         m_measuredFgMultiplier.store(0, std::memory_order_relaxed);
@@ -149,9 +151,10 @@ void PerformanceMetrics::RefreshMeasuredFGRates(int64_t currentQpcUs) {
     m_measuredFgOutputFPS.store(outputFps, std::memory_order_relaxed);
     m_measuredFgBaseFPS.store(baseFps, std::memory_order_relaxed);
     const int fgType = m_fgType.load(std::memory_order_relaxed);
-    const int reportedMultiplier = m_fgMultiplier.load(std::memory_order_relaxed);
+    const int activeMultiplier = m_fgMultiplier.load(std::memory_order_relaxed);
+    const int reportedMultiplier = m_reportedFgMultiplier.load(std::memory_order_relaxed);
     const int measuredMultiplier =
-        (fgType == 1 && reportedMultiplier >= 2) ? rates.measuredMultiplier : 0;
+        (fgType == 1 && activeMultiplier >= 2) ? rates.measuredMultiplier : 0;
     m_measuredFgMultiplier.store(measuredMultiplier, std::memory_order_relaxed);
 
     // Say when the runtime-reported figures stop describing the screen, and

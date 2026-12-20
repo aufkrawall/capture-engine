@@ -156,6 +156,8 @@ TEST(ApplicationTagCadenceTest, PerformanceMetricsAndPublisherCorrectReportedTwo
                                                                .publicationSource = "test",
                                                            });
     EXPECT_EQ(g_FGCompat.GetFGMultiplier(), 3);
+    EXPECT_EQ(g_FGCompat.GetDLSSFGRequestedMultiplier(), 2);
+    EXPECT_EQ(metrics.GetReportedFGMultiplier(), 2);
     // Repeated SetOptions(2x) poll must not overwrite the measured runtime multiplier.
     g_FGCompat.SetDLSSFGMultiplier(2);
     EXPECT_EQ(g_FGCompat.GetFGMultiplier(), 3);
@@ -190,6 +192,66 @@ TEST(ApplicationTagCadenceTest, IgnoresNonDlssFgAndIdleOneToOneTagCadence) {
         nowUs += 12'500;
     }
     EXPECT_EQ(idle.GetMeasuredRates(nowUs).measuredMultiplier, 0);
+}
+
+TEST(ApplicationTagCadenceTest, IgnoresConcurrentSecondaryViewportAndSwitchesAfterStaleness) {
+    ApplicationTagCadence cadence;
+    std::array<uint8_t, 4> tokenPool{};
+    int64_t timeUs = 60'000'000;
+    for (int frame = 0; frame < 14; ++frame) {
+        const void* token = &tokenPool[static_cast<size_t>(frame) % tokenPool.size()];
+        cadence.Observe(timeUs, 0, token, true, false);
+        // A stale/backward timestamp from an inactive secondary viewport must not reset viewport 0.
+        cadence.Observe(timeUs - 5'000'000, 1, &tokenPool[3], true, false);
+        timeUs += 12'500;
+    }
+    EXPECT_EQ(cadence.IntervalCount(), 13u);
+    EXPECT_EQ(cadence.FreshIntervalUs(timeUs), 12'500);
+
+    // Once viewport 0 stops past freshness, viewport 1 takes over cleanly with fresh intervals.
+    timeUs += ApplicationTagCadence::kMaximumIntervalUs + 50'000;
+    for (int frame = 0; frame < 12; ++frame) {
+        cadence.Observe(timeUs, 1, &tokenPool[static_cast<size_t>(frame) % tokenPool.size()], true, false);
+        timeUs += 10'000;
+    }
+    EXPECT_EQ(cadence.IntervalCount(), 11u);
+    EXPECT_EQ(cadence.FreshIntervalUs(timeUs), 10'000);
+}
+
+TEST(ApplicationTagCadenceTest, StaleMarkerReportFallsBackToTagCadenceForEffectiveMultiplier) {
+    Tracker tracker;
+    tracker.SetFrameGeneration(120.0f, 2, /*fgType=*/1);
+    int64_t nowUs = 70'000'000;
+
+    // Submit one trusted 2x PCL marker report (8.333 ms simulation interval).
+    ce::system_latency::NativeReport report{};
+    report.count = 4;
+    for (size_t i = 0; i < 4; ++i) {
+        const uint64_t base = static_cast<uint64_t>(nowUs + static_cast<int64_t>(i) * 8'333);
+        report.frames[i].frameId = i + 1;
+        report.frames[i].inputSampleTimeUs = base;
+        report.frames[i].simulationStartTimeUs = base + 1'000;
+        report.frames[i].presentStartTimeUs = base + 2'000;
+        report.frames[i].gpuRenderEndTimeUs = base + 3'000;
+    }
+    tracker.SubmitNativeReport(report);
+
+    // Advance well past kSampleFreshnessUs (2 s) with 3x display/tag cadence (80 Hz -> 240 Hz).
+    nowUs += ce::system_latency::kSampleFreshnessUs + 500'000;
+    std::array<uint8_t, 6> tokens{};
+    for (int frame = 0; frame < 20; ++frame) {
+        tracker.ObserveApplicationTagFrame(nowUs, 0, &tokens[static_cast<size_t>(frame) % tokens.size()], true, false);
+        for (int out = 0; out < 3; ++out) {
+            const int64_t displayUs = nowUs + 4'166 * (out + 1);
+            tracker.ObservePresent(displayUs - 1'000, 0, ce::system_latency::FrameBeginKind::Modelled);
+            tracker.ObserveDisplay(displayUs, displayUs - 1'000);
+        }
+        nowUs += 12'498;
+    }
+
+    EXPECT_EQ(tracker.GetMeasuredRates(nowUs).measuredMultiplier, 3);
+    EXPECT_EQ(tracker.GetDiagnostics(nowUs).measuredFgMultiplier, 3);
+    EXPECT_EQ(tracker.GetDiagnostics(nowUs).applicationIntervalUs, 12'498);
 }
 
 }  // namespace
