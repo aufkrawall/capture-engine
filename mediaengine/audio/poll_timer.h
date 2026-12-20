@@ -28,6 +28,10 @@ public:
             if (WaitForMultipleObjects(event ? 2 : 1, handles, FALSE, milliseconds + 100) != WAIT_FAILED)
                 return;
         }
+        if (event) {
+            WaitForSingleObject(event, milliseconds);
+            return;
+        }
         Sleep(milliseconds);
     }
 

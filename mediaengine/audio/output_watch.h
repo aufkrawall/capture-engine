@@ -75,7 +75,7 @@ private:
     bool measure_ = false;
     uint64_t recording_ = 0;  // counts them; tasks of an earlier one do nothing more
     bool running_ = false;
-    std::atomic<bool> stopping_{false};  // ends a measurement under way
+    std::shared_ptr<std::atomic<bool>> stopping_;  // one per recording, so a restart never un-cancels an older task
 
     SideTasks aside_;  // last: its tasks use the rest
 };

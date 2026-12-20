@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -204,13 +205,16 @@ struct SteadyPlacementCorrectionStats {
 };
 
 // Whether a seam is what a step of the time stamps in silence made (AudioPacket::stampStepHns), and not a hole behind it.
-// `slackSamples`: how far a source may have been off its stamps before.
+// `stampStepHns > 0` moved the packet earlier (negative seam); `slackSamples` bounds any unrelated jitter around it.
 inline bool IsCorrectionInSilence(int64_t stampStepHns, int64_t seamSamples, int64_t sampleRate, int64_t slackSamples) {
-    if (stampStepHns == 0) {
+    if (stampStepHns == 0 || sampleRate <= 0 || slackSamples < 0) {
         return false;
     }
-    const int64_t stepSamples = std::abs(stampStepHns) * sampleRate / 10'000'000;
-    return std::abs(seamSamples) <= stepSamples + slackSamples;
+    const int64_t whole = stampStepHns / 10'000'000;
+    const int64_t rem = stampStepHns % 10'000'000;
+    const long double signedStep = static_cast<long double>(whole) * static_cast<long double>(sampleRate) +
+                                   static_cast<long double>(rem) * static_cast<long double>(sampleRate) / 10'000'000.0L;
+    return std::fabs(static_cast<long double>(seamSamples) + signedStep) <= static_cast<long double>(slackSamples);
 }
 
 inline void ObserveCorrectionInSilence(SteadyPlacementCorrectionStats& stats, int64_t seamSamples) {

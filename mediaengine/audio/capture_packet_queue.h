@@ -55,7 +55,9 @@ public:
                 loss.frames += Frames(packets_[index]);
             }
             heldHns_ -= oldest;
-            packets_.erase(packets_.begin() + static_cast<std::ptrdiff_t>(index));
+            const auto evicted = packets_.begin() + static_cast<std::ptrdiff_t>(index);
+            dropped.push_back(std::move(*evicted));
+            packets_.erase(evicted);
         }
         if (ready_)
             SetEvent(ready_);

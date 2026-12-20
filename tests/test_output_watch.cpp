@@ -44,6 +44,10 @@ public:
             backend_.opened.push_back(deviceId);
             backend_.changed.notify_all();
             backend_.changed.wait(lock, [&] { return !backend_.held; });
+            if (backend_.failNextStart) {
+                backend_.failNextStart = false;
+                return false;
+            }
             return true;
         }
         void Stop(bool) override {
@@ -103,6 +107,7 @@ public:
     std::vector<std::string> opened;  // guarded by mutex
     int closed = 0;                   // guarded by mutex
     bool held = false;                // guarded by mutex: opening a device does not return
+    bool failNextStart = false;       // guarded by mutex: the next reference open fails
 };
 
 SideTasks::Run AtOnce() {
@@ -165,6 +170,20 @@ TEST(OutputWatchTest, EveryOutputsDelayIsAskedForOnce) {
     watch.Start({""}, {}, 1, false);
     EXPECT_EQ(watch.Observe(0, From(2), std::nullopt), std::nullopt);
     EXPECT_EQ(backend.asked.size(), 2u) << "measuring is switched off";
+}
+
+TEST(OutputWatchTest, AFailedOpenCanBeRetriedAndRestartClosesPreviousReferences) {
+    FakeBackend backend;
+    OutputWatch watch(backend, AtOnce());
+    backend.failNextStart = true;
+    watch.Start({""}, {"{headset}"}, 1, false);
+    EXPECT_EQ(backend.opened, (std::vector<std::string>{"{headset}"}));
+    backend.playsOn = {"{headset}"};
+    watch.Find("game.exe", 0);
+    EXPECT_EQ(backend.opened.size(), 2u) << "a failed open must not block retrying that endpoint";
+    EXPECT_EQ(backend.closed, 0);
+    watch.Start({""}, {}, 1, false);
+    EXPECT_EQ(backend.closed, 1) << "restarting without Stop closes the previous recording's references";
 }
 
 TEST(OutputWatchTest, AnOutputStillBeingOpenedDoesNotOutliveTheRecording) {

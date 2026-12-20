@@ -17,13 +17,15 @@ OutputWatch::~OutputWatch() {
 
 void OutputWatch::Start(const std::vector<std::string>& recorded, const std::vector<std::string>& played,
                         size_t firstStream, bool measure) {
+    Stop();
     heard_->Clear();
     uint64_t recording = 0;
+    auto stopping = std::make_shared<std::atomic<bool>>(false);
     {
         std::lock_guard<std::mutex> lock(mutex_);
         recording = ++recording_;
         running_ = true;
-        stopping_.store(false, std::memory_order_release);
+        stopping_ = std::move(stopping);
         nextStream_ = firstStream;
         measure_ = measure;
         hears_.clear();
@@ -67,9 +69,14 @@ void OutputWatch::ListenTo(const std::string& device, uint64_t endpointKey, uint
     const bool listening = capture->Start(device, true);
     DLL_Log("[ProgramAudio] Output %s is %s to time the programs' own audio; it is not recorded",
             device.empty() ? "default" : device.c_str(), listening ? "listened to" : "not available");
+    if (!listening) {
+        return;
+    }
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        if (running_ && recording == recording_) {
+        const auto hearsIt = [endpointKey](const auto& entry) { return entry.second == endpointKey; };
+        if (running_ && recording == recording_ &&
+            (endpointKey == 0 || std::none_of(hears_.begin(), hears_.end(), hearsIt))) {
             hears_[nextStream_] = endpointKey;
             references_.push_back({nextStream_++, capture});
             return;
@@ -80,12 +87,16 @@ void OutputWatch::ListenTo(const std::string& device, uint64_t endpointKey, uint
 
 void OutputWatch::Stop() {
     std::vector<Reference> references;
+    std::shared_ptr<std::atomic<bool>> stopping;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         running_ = false;
         references.swap(references_);
+        stopping = stopping_;
     }
-    stopping_.store(true, std::memory_order_release);
+    if (stopping) {
+        stopping->store(true, std::memory_order_release);
+    }
     for (const Reference& reference : references) {
         reference.capture->Stop(true);
     }
@@ -93,6 +104,7 @@ void OutputWatch::Stop() {
 
 std::optional<int64_t> OutputWatch::DelayOf(uint64_t endpointKey) {
     uint64_t recording = 0;
+    std::shared_ptr<std::atomic<bool>> stopping;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (!measure_ || endpointKey == 0) {
@@ -103,11 +115,12 @@ std::optional<int64_t> OutputWatch::DelayOf(uint64_t endpointKey) {
             return entry->second;
         }
         recording = recording_;
+        stopping = stopping_;
     }
-    aside_.Add([this, endpointKey, recording] {
-        const double milliseconds = backend_.MeasureOutputDelayMs(endpointKey, stopping_);
+    aside_.Add([this, endpointKey, recording, stopping] {
+        const double milliseconds = backend_.MeasureOutputDelayMs(endpointKey, *stopping);
         std::lock_guard<std::mutex> lock(mutex_);
-        if (recording != recording_ || stopping_.load(std::memory_order_acquire)) {
+        if (recording != recording_ || stopping->load(std::memory_order_acquire)) {
             return;
         }
         if (milliseconds > 0.0) {

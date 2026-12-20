@@ -78,7 +78,7 @@ private:
     void BeginEpoch(uint64_t epoch);
     bool IsLastBeforeRecording(const AudioPacket& packet);
     void Align(Stream& active, AudioPacket& packet);
-    void ReportAnswer(const Stream& active) const;
+    void ReportAnswer(const Stream& active, bool beforeRecording) const;
     int64_t OutputDifference(const Stream& stream) const;
     int64_t Wanted(const Stream& active) const;
     void AskForOutput(const Stream& active);

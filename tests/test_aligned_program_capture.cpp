@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "mediaengine/audio/aligned_program_capture.h"
+#include "mediaengine/audio/audio_sync/source_silence_policy.h"
 
 namespace {
 
@@ -420,6 +421,20 @@ TEST(AlignedProgramCaptureTest, AStepInSilenceSaysHowFarItWent) {
     }
     EXPECT_NEAR(static_cast<double>(stepped + slewed) / kMs, 7.0, 0.1);
     EXPECT_GT(stepped, 6 * kMs);
+}
+
+TEST(AlignedProgramCaptureTest, CorrectionInSilenceChecksTheDirectionOfTheStep) {
+    constexpr int64_t kRateHz = 48'000;
+    constexpr int64_t kSlack = kRateHz * 5 / 1000;  // 5 ms
+    // Moving 10 ms earlier (+10 ms step) explains a -10 ms seam (and small jitter), not a real +10 ms gap.
+    EXPECT_TRUE(ce::audio::IsCorrectionInSilence(10 * kMs, -480, kRateHz, kSlack));
+    EXPECT_FALSE(ce::audio::IsCorrectionInSilence(10 * kMs, 480, kRateHz, kSlack));
+    EXPECT_FALSE(ce::audio::IsCorrectionInSilence(10 * kMs, 0, kRateHz, kSlack));
+    // Moving 10 ms later (-10 ms step) explains a +10 ms seam, not a real -10 ms overlap.
+    EXPECT_TRUE(ce::audio::IsCorrectionInSilence(-10 * kMs, 480, kRateHz, kSlack));
+    EXPECT_FALSE(ce::audio::IsCorrectionInSilence(-10 * kMs, -480, kRateHz, kSlack));
+    EXPECT_FALSE(ce::audio::IsCorrectionInSilence(0, 0, kRateHz, kSlack));
+    EXPECT_FALSE(ce::audio::IsCorrectionInSilence(10 * kMs, -480, 0, kSlack));
 }
 
 TEST(AlignedProgramCaptureTest, AFreshStreamThatFailsLeavesTheLateOneAlone) {

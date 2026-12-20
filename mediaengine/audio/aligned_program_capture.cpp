@@ -181,6 +181,7 @@ bool AlignedProgramCapture::GetNextPacket(AudioPacket& packet) {
         return true;
     }
     bool news = false;
+    const bool wasRecorded = recordingReached_;
     if (!fromBacklog) {
         active->delay->Observe(packet);
         // What is recorded moves only slowly, so a start phase not known by now stays in the file for half a minute.
@@ -199,7 +200,7 @@ bool AlignedProgramCapture::GetNextPacket(AudioPacket& packet) {
     }
     Align(*active, packet);
     if (news) {
-        ReportAnswer(*active);
+        ReportAnswer(*active, !wasRecorded);
     }
     RenewIfLate(*active, packet);
     TakeOverIn(packet);
@@ -218,15 +219,17 @@ bool AlignedProgramCapture::IsLastBeforeRecording(const AudioPacket& packet) {
     return true;
 }
 
-void AlignedProgramCapture::ReportAnswer(const Stream& active) const {
+void AlignedProgramCapture::ReportAnswer(const Stream& active, bool beforeRecording) const {
     const ProgramDelay::Statistics& stats = active.delay->Stats();
     const int64_t late = active.delay->Hns();
     const bool done = std::abs(correction_.Hns() - Wanted(active)) < 1'000;
+    const char* const outcome =
+        !done ? "already being recorded, so it is corrected inaudibly slowly, or at once when the program is silent"
+              : (beforeRecording ? "corrected before any of it was recorded"
+                                 : "already being recorded, corrected at once while the program was silent");
     DLL_Log("[ProgramAudio] %s: %s, its own stream is %.2f ms %s against output %zu (score %.2f); %s", Name(),
-            stats.jumps > 0 ? "delay jumped" : "delay found", std::abs(Ms(late)), late < 0 ? "early" : "late", stats.stream,
-            static_cast<double>(stats.score),
-            done ? "corrected before any of it was recorded"
-                 : "already being recorded, so it is corrected inaudibly slowly, or at once when the program is silent");
+            stats.jumps > 0 ? "delay jumped" : "delay found", std::abs(Ms(late)), late < 0 ? "early" : "late",
+            stats.stream, static_cast<double>(stats.score), outcome);
 }
 
 // How much later the output the program plays on now delivers than the one this recording makes up for.
@@ -444,6 +447,11 @@ void AlignedProgramCapture::TakeOverIn(AudioPacket& packet) {
     loggedHns_ = standby->delay->Hns();
     nextRenewHns_ = 0;
     ++renewals_;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        seen_ = standby->delay->Stats();
+        summary_ = {seen_, standby->delay->Hns(), standby->delay->Known(), renewals_};
+    }
     backlog_ = std::move(standbyPackets_);
     standbyPackets_.clear();
     backlogCount_.store(backlog_.size(), std::memory_order_release);
