@@ -95,7 +95,7 @@ TEST(PostMuxProbeTest, EveryAudioTrackEndsWhereADecoderEndsIt) {
         ASSERT_TRUE(WriteRecording(path, entry.muxer, entry.mode, entry.audio));
         const std::vector<int64_t> expected = DecodedEndsUs(path);
         RecordingEnds ends;
-        ASSERT_TRUE(ReadRecordingEnds(Utf8(path), nullptr, &ends)) << ends.note;
+        ASSERT_TRUE(ReadRecordingEnds(Utf8(path), nullptr, &ends, 7300000)) << ends.note;
         EXPECT_TRUE(ends.tailRead) << ends.note;
         ASSERT_EQ(ends.tracks.size(), entry.audio.size());
         ASSERT_EQ(expected.size(), entry.audio.size());

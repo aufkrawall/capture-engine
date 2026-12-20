@@ -16,6 +16,7 @@ extern "C" {
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <limits>
 #include <memory>
 
@@ -58,6 +59,10 @@ std::string ErrorText(int error) {
 
 bool HasTimeBase(const AVStream* stream) {
     return stream->time_base.num > 0 && stream->time_base.den > 0;
+}
+
+bool IsMatroskaInput(const AVFormatContext* input) {
+    return input && input->iformat && input->iformat->name && std::strstr(input->iformat->name, "matroska") != nullptr;
 }
 
 // "00:00:16.938666667"
@@ -154,7 +159,7 @@ bool ReadTails(AVFormatContext* input, int64_t expectedEndUs, const PostMuxProbe
     return false;
 }
 
-ProbedTrack ProbeAudio(const AVStream* stream, int64_t statedStartUs, int64_t statedUs, bool tagged,
+ProbedTrack ProbeAudio(const AVStream* stream, int64_t statedStartUs, int64_t statedUs, bool matroskaTagged,
                        const TrackTail* tail) {
     ProbedTrack track;
     const int rate = stream->codecpar->sample_rate;
@@ -166,7 +171,7 @@ ProbedTrack ProbeAudio(const AVStream* stream, int64_t statedStartUs, int64_t st
         return track;
     track.terminalPaddingSamples =
         ComputeResidualTerminalDiscardSamples(tail->discardSamples, tail->lastPacketSamples, tail->longestPacketSamples);
-    if (tagged) {
+    if (matroskaTagged) {
         track.endUs = std::max<int64_t>(0, statedStartUs) +
                       ComputeDecodedAudioDurationUs(statedUs, rate, track.initialPaddingSamples,
                                                     track.terminalPaddingSamples);
@@ -192,7 +197,8 @@ uint32_t TerminalDiscardSamples(const AVPacket* packet) {
     return skip && size >= 8 ? AV_RL32(skip + 4) : 0;
 }
 
-bool ReadRecordingEnds(const std::string& filename, const PostMuxProbeControl* control, RecordingEnds* ends) {
+bool ReadRecordingEnds(const std::string& filename, const PostMuxProbeControl* control, RecordingEnds* ends,
+                       int64_t expectedDurationUs) {
     *ends = {};
     AVFormatContext* probeCtx = avformat_alloc_context();
     if (!probeCtx) {
@@ -216,19 +222,21 @@ bool ReadRecordingEnds(const std::string& filename, const PostMuxProbeControl* c
     }
 
     const std::vector<int64_t> firstPackets = ReadFirstPackets(input.get(), control);
+    const int64_t tailHintUs =
+        expectedDurationUs > 0 ? expectedDurationUs : (input->duration == AV_NOPTS_VALUE ? 0 : input->duration);
     std::vector<TrackTail> tails;
-    ends->tailRead =
-        ReadTails(input.get(), input->duration == AV_NOPTS_VALUE ? 0 : input->duration, control, &tails, &ends->note);
+    ends->tailRead = ReadTails(input.get(), tailHintUs, control, &tails, &ends->note);
     if (control && control->ShouldCancel()) {
         ends->note = "cancelled";
         return false;
     }
+    const bool isMatroska = IsMatroskaInput(input.get());
     for (unsigned i = 0; i < input->nb_streams; ++i) {
         const AVStream* stream = input->streams[i];
         const AVMediaType type = stream->codecpar->codec_type;
         if (!HasTimeBase(stream) || (type != AVMEDIA_TYPE_VIDEO && type != AVMEDIA_TYPE_AUDIO))
             continue;
-        const int64_t taggedUs = TaggedDurationUs(stream);
+        const int64_t taggedUs = isMatroska ? TaggedDurationUs(stream) : 0;
         const int64_t statedUs =
             taggedUs > 0 ? taggedUs
                          : (stream->duration > 0 ? av_rescale_q(stream->duration, stream->time_base, kMicroseconds) : 0);
@@ -237,7 +245,7 @@ bool ReadRecordingEnds(const std::string& filename, const PostMuxProbeControl* c
         const int64_t startUs = StatedStartUs(stream, firstPackets[i]);
         if (type == AVMEDIA_TYPE_AUDIO) {
             ends->tracks.push_back(
-                ProbeAudio(stream, startUs, statedUs, taggedUs > 0, ends->tailRead ? &tails[i] : nullptr));
+                ProbeAudio(stream, startUs, statedUs, isMatroska && taggedUs > 0, ends->tailRead ? &tails[i] : nullptr));
             continue;
         }
         ProbedTrack track;

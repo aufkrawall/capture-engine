@@ -476,6 +476,15 @@ TEST_F(Mp4ModeTest, AFragmentIndexCutOffInsideItsExtendedSizeHeaderIsStillRepair
     const RecoveryReport report = ce::media::RecoverInterruptedRecording(staging);
     ASSERT_EQ(report.outcome, RecoveryOutcome::kRecovered) << report.detail;
     EXPECT_EQ(BoxTypes(ReadBytes(report.output)).find("moof"), std::string::npos);
+
+    // Also drop a corrupt 16-byte extended-size moof header whose largesize (< 16) is impossible.
+    Bytes corruptExt = output.FileAfter(output.writesBeforeTrailer);
+    const uint8_t badExtMoof[16] = {0, 0, 0, 1, 'm', 'o', 'o', 'f', 0, 0, 0, 0, 0, 0, 0, 8};
+    corruptExt.insert(corruptExt.end(), std::begin(badExtMoof), std::end(badExtMoof));
+    const RecoveryReport corruptReport =
+        ce::media::RecoverInterruptedRecording(Save(corruptExt, L"capture_stage_bad_ext_moof.mp4"));
+    ASSERT_EQ(corruptReport.outcome, RecoveryOutcome::kRecovered) << corruptReport.detail;
+    EXPECT_EQ(BoxTypes(ReadBytes(corruptReport.output)).find("moof"), std::string::npos);
 }
 
 // The stop writes the index behind the fragments and then patches one size in front of them. Ended by force between any

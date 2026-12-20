@@ -471,10 +471,11 @@ void VideoEncoder::ObserveMuxWrite(size_t packetBytes, uint64_t fileBytes, uint6
 void VideoEncoder::LogSlowMuxWrites(const ce::mux::SlowMuxWriteReport& report) const {
     constexpr double kMiB = 1024.0 * 1024.0;
     DLL_Log(
-        "[VideoEncoder] Output target paused: %u write(s) took %.0f ms or more since the last report, %.1f ms in "
+        "[VideoEncoder] Output target paused: %u write(s) took %.0f ms or more%s, %.1f ms in "
         "total, longest %.1f ms for %.1f MB. Nothing is lost, packets wait in the queue (now %.1f MB, peak %.1f MB "
         "of %.1f MB); a WARNING follows if it fills to %u%%",
         report.writes, static_cast<double>(ce::mux::kSlowMuxWriteThresholdUs) / 1000.0,
+        report.firstReport ? "" : " since the last report",
         static_cast<double>(report.blockedUs) / 1000.0, static_cast<double>(report.longestUs) / 1000.0,
         static_cast<double>(report.longestFileBytes) / kMiB,
         static_cast<double>(currentQueueBytes.load(std::memory_order_relaxed)) / kMiB,

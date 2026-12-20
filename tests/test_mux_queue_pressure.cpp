@@ -139,6 +139,7 @@ TEST(MuxQueuePressureTest, SlowWritesAreReportedOnceThenSummedUpPerMinuteAndAtTh
     SlowMuxWriteReport report;
     EXPECT_FALSE(log.Observe(249999, kMiB, 1000, &report));
     ASSERT_TRUE(log.Observe(250000, 5 * kMiB, 2000, &report));
+    EXPECT_TRUE(report.firstReport);
     EXPECT_EQ(report.writes, 1u);
     EXPECT_EQ(report.longestUs, 250000u);
 
@@ -146,6 +147,7 @@ TEST(MuxQueuePressureTest, SlowWritesAreReportedOnceThenSummedUpPerMinuteAndAtTh
     EXPECT_FALSE(log.Observe(900000, 6 * kMiB, 20000, &report));
     EXPECT_FALSE(log.Observe(400000, 4 * kMiB, 61999, &report));
     ASSERT_TRUE(log.Observe(100, 0, 62000, &report)) << "due without another slow one";
+    EXPECT_FALSE(report.firstReport);
     EXPECT_EQ(report.writes, 3u);
     EXPECT_EQ(report.blockedUs, 1600000u);
     EXPECT_EQ(report.longestUs, 900000u);

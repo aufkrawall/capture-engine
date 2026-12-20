@@ -45,7 +45,9 @@ struct RecordingEnds {
 };
 
 // False when the file cannot be opened or the probe was cancelled; `ends->note` says which.
-bool ReadRecordingEnds(const std::string& filename, const PostMuxProbeControl* control, RecordingEnds* ends);
+// `expectedDurationUs` hints where the tail begins when the container states no duration (0 = use container duration).
+bool ReadRecordingEnds(const std::string& filename, const PostMuxProbeControl* control, RecordingEnds* ends,
+                       int64_t expectedDurationUs = 0);
 
 // The samples this packet tells a decoder to drop at its end.
 uint32_t TerminalDiscardSamples(const AVPacket* packet);

@@ -46,7 +46,7 @@ static bool LogPostMuxDurationProbe(const std::string& filename, int64_t finalDu
     // Log privacy: probe diagnostics correlate by timestamped leaf name only.
     const std::string logFilename = ce::privacy::CollapsePathForLog(filename);
     ce::mux::RecordingEnds ends;
-    if (!ce::mux::ReadRecordingEnds(filename, &control, &ends)) {
+    if (!ce::mux::ReadRecordingEnds(filename, &control, &ends, finalDurationUs)) {
         if (control.ShouldCancel())
             DLL_Log("[VideoEncoder] post_mux_probe_cancelled file='%s'", logFilename.c_str());
         else

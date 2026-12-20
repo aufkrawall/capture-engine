@@ -120,8 +120,11 @@ void DropUnfinishedFragmentIndex(const std::filesystem::path& staging, const vol
                 break;
             }
             boxSize = AV_RB64(header + kBoxHeader);
-            if (boxSize < kLongBoxHeader)
+            if (boxSize < kLongBoxHeader) {
+                if (isMoof)
+                    truncateAt(position, offset);
                 break;
+            }
         } else if (boxSize < kBoxHeader) {
             break;  // runs to the end of the file, or no box at all
         }

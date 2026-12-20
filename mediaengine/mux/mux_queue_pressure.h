@@ -142,6 +142,7 @@ struct SlowMuxWriteReport {
     uint64_t blockedUs = 0;
     uint64_t longestUs = 0;
     uint64_t longestFileBytes = 0;  // what reached the file in the longest one
+    bool firstReport = false;
 };
 
 class SlowMuxWriteLog {
@@ -159,6 +160,7 @@ public:
         const bool due = !reported_ || nowMs < lastReportMs_ || nowMs - lastReportMs_ >= kSlowMuxWriteReportIntervalMs;
         if (!due || !TakeRest(report))
             return false;
+        report->firstReport = !reported_;
         reported_ = true;
         lastReportMs_ = nowMs;
         return true;
