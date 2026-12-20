@@ -178,9 +178,12 @@ TEST(CaptureCoordinatorSourceTest, FreshAndRepeatedCfrFramesShareScheduledCursor
     ASSERT_NE(recovery, std::string::npos);
 
     const std::string resolverBody = source.substr(resolver, repeat - resolver);
-    // Cursor and face camera share one content time that delays inject too.
-    EXPECT_NE(resolverBody.find("ComputeSlotContentQpc(scheduledQpc, useScreenGrab, avContentDelayQpc, "
-                                "wgcSmoothnessActiveDelayQpc)"), std::string::npos);
+    // Cursor and face camera share one content time that delays inject too (including inject copy-pipeline reserve).
+    EXPECT_NE(resolverBody.find("ComputeSlotContentQpc(scheduledQpc, useScreenGrab,\n"
+                                "                          useScreenGrab ? avContentDelayQpc : "
+                                "getInjectEffectiveContentDelayQpc(),\n"
+                                "                          wgcSmoothnessActiveDelayQpc)"),
+              std::string::npos);
     EXPECT_NE(resolverBody.find("timeline.SelectAtOrBefore(slotContentQpc, &cursorState)"), std::string::npos);
     EXPECT_NE(resolverBody.find("cursorState.contentQpc = slotContentQpc;"), std::string::npos);
     EXPECT_EQ(resolverBody.find(": scheduledQpc;"), std::string::npos);
