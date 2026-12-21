@@ -81,6 +81,13 @@ public:
     // identity only; no reference on it outlives the call.
     bool Initialize(ID3D12Device* pDevice, IDXGISwapChain* pSwapChain, bool embeddedCopy = false);
 
+    enum class RebindResult : uint8_t { kAlreadyBound, kRebound, kDeferredInFlight, kRequiresReinit };
+    // Rebinds an existing live capture generation to another swapchain (or copy mode)
+    // when device, back-buffer dimensions, and format match, avoiding reallocation of
+    // the shared textures and transport generation. Never blocks Present while a prior
+    // copy is still in flight on the previous queue.
+    RebindResult TryRebind(ID3D12Device* pDevice, IDXGISwapChain* pSwapChain, bool embeddedCopy = false);
+
     // How a copy reaches the consumer. kHeld withholds it - no fence signal, no current frame - until
     // ReleaseHeldFrame, so CE can draw onto it first: the clean copy taken before a third-party overlay draws
     // precedes CE's own overlay as well (hook/d3d12/dx12_pre_third_party_capture.cpp). Embedded copies (inline
@@ -261,6 +268,7 @@ private:
     std::atomic<bool> m_AbandonResourcesOnReset{false};
     std::vector<RetiredGeneration> m_RetiredGenerations;
     CaptureLeaseDeferralEpisode m_LeaseDeferral;  // guarded by m_StateLock
+    CaptureLeaseDeferralEpisode m_RebindDeferral;  // guarded by m_StateLock
     // Taken alone or inside m_StateLock, never the other way round: the release signals with only this lock, so a
     // resize waiting for that signal under m_StateLock cannot hold it up.
     mutable std::mutex m_HeldLock;

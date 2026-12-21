@@ -335,7 +335,20 @@ if (!embeddedCopy && dx12_hook_g_ExplicitNativeFSROffPendingRuntimeOwnedTeardown
 ID3D12Device* captureDevice = embeddedCopy ? queueDevice.Get() : g_Device.load(std::memory_order_acquire);
 // A replacement host's mapping (possibly at the same address) starts at 0; the
 // handles below are republished into it every frame, under a generation of ours.
-const bool captureInitialized = dx12_hook_g_SharedCaptureD3D12.IsInitializedFor(captureDevice, pSwapChain, embeddedCopy);
+bool captureInitialized = dx12_hook_g_SharedCaptureD3D12.IsInitializedFor(captureDevice, pSwapChain, embeddedCopy);
+bool captureRebound = false;
+if (!captureInitialized) {
+    const auto rebind = dx12_hook_g_SharedCaptureD3D12.TryRebind(captureDevice, pSwapChain, embeddedCopy);
+    if (rebind == SharedCaptureD3D12::RebindResult::kDeferredInFlight) {
+        return false;
+    }
+    if (rebind == SharedCaptureD3D12::RebindResult::kRebound) {
+        captureInitialized = true;
+        captureRebound = true;
+    } else if (rebind == SharedCaptureD3D12::RebindResult::kAlreadyBound) {
+        captureInitialized = true;
+    }
+}
 const bool newTransportGeneration = ce::ShouldBeginInjectTransportGeneration(
     captureInitialized, g_TransportGenerationShm == shm, shm->GetTransportGeneration(), g_TransportGeneration);
 if (newTransportGeneration) {
@@ -351,6 +364,10 @@ if (!captureInitialized && !dx12_hook_g_SharedCaptureD3D12.Initialize(captureDev
 if (newTransportGeneration) {
     HookLogImportant("DX12: Shared capture initialized for swapchain generation sc=%p device=%p transport=%u",
                      pSwapChain, captureDevice, g_TransportGeneration);
+} else if (captureRebound) {
+    HookLogImportant("DX12: Shared capture rebound swapchain without reallocating textures "
+                     "(sc=%p device=%p embedded=%d transport=%u)",
+                     pSwapChain, captureDevice, embeddedCopy ? 1 : 0, g_TransportGeneration);
 }
 
 UINT bbIdx = 0;

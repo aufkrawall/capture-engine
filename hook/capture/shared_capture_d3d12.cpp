@@ -176,6 +176,7 @@ bool SharedCaptureD3D12::Reset(bool force) {
                  static_cast<unsigned long long>(ended.deferrals), static_cast<unsigned long long>(ended.waitedMs),
                  force ? 1 : 0);
     }
+    m_RebindDeferral.End(ce::hook_clock::TickCount64());
 
     bool abandonComResources = m_AbandonResourcesOnReset.exchange(false, std::memory_order_acq_rel);
 
@@ -333,8 +334,160 @@ SharedCaptureD3D12::ResizeRelease SharedCaptureD3D12::ReleaseForSwapChainResize(
     return result;
 }
 
+SharedCaptureD3D12::RebindResult SharedCaptureD3D12::TryRebind(ID3D12Device* pDevice, IDXGISwapChain* pSwapChain,
+                                                               bool embeddedCopy) {
+    constexpr uint64_t kMaxRebindDeferrals = 16;
+    constexpr uint64_t kMaxRebindWaitMs = 100;
+
+    std::lock_guard<std::recursive_mutex> stateLock(m_StateLock);
+    const uint64_t nowMs = ce::hook_clock::TickCount64();
+    if (!pDevice || !pSwapChain) {
+        return RebindResult::kRequiresReinit;
+    }
+    if (IsInitializedFor(pDevice, pSwapChain, embeddedCopy)) {
+        m_RebindDeferral.End(nowMs);
+        return RebindResult::kAlreadyBound;
+    }
+
+    ReapRetiredGenerations();
+    if (m_InlineCompletion && FAILED(m_InlineCompletion->Refresh(m_Fence.Get()))) {
+        m_Active.store(false, std::memory_order_release);
+        m_RebindDeferral.End(nowMs);
+        return RebindResult::kRequiresReinit;
+    }
+
+    bool resourcesReady = m_Active.load(std::memory_order_acquire) && m_pDevice.Get() == pDevice && m_Fence &&
+                          m_FenceShareHandle && m_CommandList && m_RtvHeap &&
+                          !m_AbandonResourcesOnReset.load(std::memory_order_acquire);
+    for (UINT i = 0; resourcesReady && i < kSharedTextureCount; ++i) {
+        resourcesReady = m_SharedResources[i] && m_SharedHandles[i] && m_CommandAllocators[i];
+    }
+    if (!resourcesReady) {
+        m_RebindDeferral.End(nowMs);
+        return RebindResult::kRequiresReinit;
+    }
+
+    const UINT64 completedFenceValue = m_Fence->GetCompletedValue();
+    if (completedFenceValue == UINT64_MAX) {
+        m_Active.store(false, std::memory_order_release);
+        m_RebindDeferral.End(nowMs);
+        return RebindResult::kRequiresReinit;
+    }
+
+    ComPtr<ID3D12Resource> backBuffer;
+    const HRESULT hr = pSwapChain->GetBuffer(0, IID_PPV_ARGS(&backBuffer));
+    if (FAILED(hr) || !backBuffer) {
+        m_RebindDeferral.End(nowMs);
+        return RebindResult::kRequiresReinit;
+    }
+    const D3D12_RESOURCE_DESC backBufferDesc = backBuffer->GetDesc();
+    const D3D12_RESOURCE_DESC sharedDesc = m_SharedResources[0]->GetDesc();
+    if (backBufferDesc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || backBufferDesc.Width == 0 ||
+        backBufferDesc.Height == 0 || backBufferDesc.Format == DXGI_FORMAT_UNKNOWN ||
+        backBufferDesc.SampleDesc.Count != 1 || backBufferDesc.Width != sharedDesc.Width ||
+        backBufferDesc.Height != sharedDesc.Height || backBufferDesc.Format != sharedDesc.Format) {
+        m_RebindDeferral.End(nowMs);
+        return RebindResult::kRequiresReinit;
+    }
+
+    // Switching queues or completion modes while an old copy is still executing would allow the
+    // new queue to signal m_Fence past the unfinished copy. Wait asynchronously across Presents.
+    UINT64 pendingFenceValue = 0;
+    for (UINT64 fenceValue : m_FenceValues) {
+        pendingFenceValue = (fenceValue > pendingFenceValue) ? fenceValue : pendingFenceValue;
+    }
+    const bool heldFrame = HasHeldFrame();
+    if (heldFrame || pendingFenceValue > completedFenceValue) {
+        m_RebindDeferral.NoteDeferral(nowMs);
+        const uint64_t deferrals = m_RebindDeferral.Deferrals();
+        const uint64_t waitedMs = m_RebindDeferral.WaitedMs(nowMs);
+        if (deferrals <= kMaxRebindDeferrals && waitedMs < kMaxRebindWaitMs) {
+            if (deferrals == 1) {
+                EarlyLog("DX12: SharedCapture deferring in-place swapchain rebind while prior copy finishes "
+                         "(sc=%p held=%d fence=%llu completed=%llu)",
+                         pSwapChain, heldFrame ? 1 : 0, static_cast<unsigned long long>(pendingFenceValue),
+                         static_cast<unsigned long long>(completedFenceValue));
+            }
+            return RebindResult::kDeferredInFlight;
+        }
+        EarlyLog("DX12: SharedCapture in-place rebind fallback to full reinit after %llu deferral(s) over %llu ms "
+                 "(sc=%p held=%d fence=%llu completed=%llu)",
+                 static_cast<unsigned long long>(deferrals), static_cast<unsigned long long>(waitedMs), pSwapChain,
+                 heldFrame ? 1 : 0, static_cast<unsigned long long>(pendingFenceValue),
+                 static_cast<unsigned long long>(completedFenceValue));
+        m_RebindDeferral.End(nowMs);
+        return RebindResult::kRequiresReinit;
+    }
+
+    if (m_RebindDeferral.Open()) {
+        const auto ended = m_RebindDeferral.End(nowMs);
+        EarlyLog("DX12: SharedCapture in-place rebind proceeds after %llu deferral(s) over %llu ms",
+                 static_cast<unsigned long long>(ended.deferrals), static_cast<unsigned long long>(ended.waitedMs));
+    }
+
+    std::unique_ptr<InlineCaptureCompletion<kSharedTextureCount>> newInlineCompletion;
+    if (embeddedCopy && !m_InlineCompletion) {
+        newInlineCompletion = std::make_unique<InlineCaptureCompletion<kSharedTextureCount>>();
+        if (!newInlineCompletion->Initialize(pDevice)) {
+            EarlyLog("DX12: SharedCapture in-place rebind embedded completion initialization failed; falling back");
+            return RebindResult::kRequiresReinit;
+        }
+    }
+
+    const bool reusedAddress =
+        m_SwapChainBinding.Classify(pSwapChain) == ce::capture::SwapChainBindingMatch::kReusedAddress;
+    const void* previousKey = m_SwapChainBinding.Key();
+    const uint64_t previousStamp = m_SwapChainBinding.Stamp();
+    const bool wasEmbedded = static_cast<bool>(m_InlineCompletion);
+    if (!m_SwapChainBinding.Bind(pSwapChain)) {
+        EarlyLog("DX12: SharedCapture - swapchain answered no IUnknown identity during rebind sc=%p", pSwapChain);
+        return RebindResult::kRequiresReinit;
+    }
+    if (reusedAddress) {
+        static uint64_t s_lastReboundReusedStamp = 0;  // guarded by m_StateLock
+        if (s_lastReboundReusedStamp != previousStamp) {
+            s_lastReboundReusedStamp = previousStamp;
+            EarlyLog("DX12: SharedCapture - new swapchain at the bound identity address %p (stamp=%llu) "
+                     "rebound in place (sc=%p)",
+                     previousKey, static_cast<unsigned long long>(previousStamp), pSwapChain);
+        }
+    }
+
+    if (embeddedCopy) {
+        if (newInlineCompletion) {
+            m_InlineCompletion = std::move(newInlineCompletion);
+        }
+        m_CopyGpuTimer.Reset();
+    } else {
+        m_InlineCompletion.reset();
+        if (m_CopyGpuTimer.Enabled()) {
+            // Pair out any old pending copy so it never attaches to the new chain's first Present.
+            m_CopyGpuTimer.NotePresent(nullptr);
+        } else if (!m_CopyGpuTimer.Initialize(pDevice, kSharedTextureCount)) {
+            static std::atomic<int> s_rebindTimerFailureLog{0};
+            if (s_rebindTimerFailureLog.fetch_add(1, std::memory_order_relaxed) < 4)
+                EarlyLog("DX12: SharedCapture copy GPU timestamps unavailable after rebind; copy timing stays off");
+        }
+    }
+
+    m_EmbeddedQueue.Reset();
+    m_LastCopyQueue.Reset();
+    {
+        std::lock_guard<std::mutex> lock(m_Lock);
+        m_CurrentFrame = {};
+    }
+    m_Active.store(true, std::memory_order_release);
+    EarlyLog("DX12: SharedCapture rebound swapchain identity %p without reallocating textures "
+             "(sc=%p %llux%u fmt=%d embedded=%d->%d stamp=%llu)",
+             m_SwapChainBinding.Key(), pSwapChain, static_cast<unsigned long long>(backBufferDesc.Width),
+             backBufferDesc.Height, static_cast<int>(backBufferDesc.Format), wasEmbedded ? 1 : 0, embeddedCopy ? 1 : 0,
+             static_cast<unsigned long long>(m_SwapChainBinding.Stamp()));
+    return RebindResult::kRebound;
+}
+
 bool SharedCaptureD3D12::Initialize(ID3D12Device* pDevice, IDXGISwapChain* pSwapChain, bool embeddedCopy) {
     std::lock_guard<std::recursive_mutex> stateLock(m_StateLock);
+    m_RebindDeferral.End(ce::hook_clock::TickCount64());
     if (!pDevice || !pSwapChain)
         return false;
 

@@ -51,8 +51,9 @@ void SwitchRecording(bool includeOverlay, bool callback) {
     ASSERT_TRUE(game.SetFSRFrameGeneration(true, callback)) << game.Error();
     ASSERT_TRUE(record(120)) << game.Error();
     EXPECT_GT(reader.frames - dlssFrames, 170u) << "capture must include generated FSR outputs";
-    EXPECT_GT(reader.generations.size(), dlssGenerations)
-        << "the FSR swapchain must publish a new transport generation";
+    EXPECT_EQ(reader.generations.size(), dlssGenerations)
+        << "switching between Streamline and FSR swapchains with the same device, size and format must reuse the "
+           "shared capture textures and transport generation";
     const uint64_t fsrFrames = reader.frames;
     EXPECT_GT(reader.gammaFrames - dlssGammaFrames, 170u) << "recording must preserve display gamma";
     if (!includeOverlay)
@@ -79,8 +80,9 @@ void SwitchRecording(bool includeOverlay, bool callback) {
     ASSERT_TRUE(record(120)) << game.Error();
     EXPECT_GT(reader.frames - beforeReturn, 100u);
     // Also when the allocator places the returning chain at the departing chain's address.
-    EXPECT_GT(reader.generations.size(), beforeReturnGenerations)
-        << "the returning Streamline swapchain must publish a new transport generation";
+    EXPECT_EQ(reader.generations.size(), beforeReturnGenerations)
+        << "returning to Streamline with the same device, size and format must reuse the shared capture textures "
+           "and transport generation";
 
     EXPECT_GT(reader.timestamps.size(), reader.frames / 2);
     if (includeOverlay)
