@@ -82,25 +82,6 @@ float3 Rec2020ToRec709(float3 rec2020)
                   -0.0181508 * rec2020.r - 0.1005789 * rec2020.g + 1.1187297 * rec2020.b);
 }
 
-float3 CompressRec709Gamut(float3 rgb, float luminance)
-{
-    // Pull only out-of-gamut chroma toward the equal-luminance neutral axis.
-    // This preserves luminance and hue direction much better than clipping
-    // individual channels, at negligible cost and without another GPU pass.
-    float3 neutral = luminance.xxx;
-    float minChannel = min(rgb.r, min(rgb.g, rgb.b));
-    if (minChannel < 0.0) {
-        float chromaScale = luminance / max(luminance - minChannel, 0.000001);
-        rgb = lerp(neutral, rgb, saturate(chromaScale));
-    }
-    float maxChannel = max(rgb.r, max(rgb.g, rgb.b));
-    if (maxChannel > 1.0) {
-        float chromaScale = (1.0 - luminance) / max(maxChannel - luminance, 0.000001);
-        rgb = lerp(neutral, rgb, saturate(chromaScale));
-    }
-    return saturate(rgb);
-}
-
 float ToneMapBt2390Nits(float nits, float dstPeakNits, float srcPeakNits)
 {
     if (nits <= 0.0)

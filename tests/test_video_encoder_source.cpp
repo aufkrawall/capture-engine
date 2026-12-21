@@ -342,8 +342,7 @@ TEST(VideoEncoderSourceTest, ExplicitBt709ToneMapsHdrBeforeSdrVideoProcessorConv
     EXPECT_NE(source.find("DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL"), std::string::npos);
     EXPECT_NE(source.find("[HDR->SDR] Whole-frame shader tone map active"), std::string::npos);
     EXPECT_NE(shader.find("float3 AbsoluteNitsToSdr(float3 rec709Nits)"), std::string::npos);
-    EXPECT_NE(shader.find("float3 CompressRec709Gamut(float3 rgb, float luminance)"), std::string::npos);
-    EXPECT_NE(shader.find("lerp(neutral, rgb, saturate(chromaScale))"), std::string::npos);
+    EXPECT_NE(shader.find("lerp(lum.xxx, rgb, saturate(chromaScale))"), std::string::npos);
     EXPECT_NE(shader.find("float3 ScRgbToSdr(float3 scRgb)"), std::string::npos);
     EXPECT_NE(shader.find("float3 Hdr10ToSdr(float3 pqRec2020)"), std::string::npos);
     EXPECT_NE(shader.find("colorTransform == 3"), std::string::npos);
