@@ -200,4 +200,64 @@ TEST(RuntimeFinalOutputCadenceTest, RuntimeOwnedOutputWiringRoutesThroughFinalOu
     EXPECT_NE(xefgHook.find("DX12_ResetRuntimeOwnedOutputCaptureTiming("), std::string::npos);
 }
 
+TEST(RuntimeFinalOutputCadenceTest, JitteredIntraBurstGapsOverTwoMsDoNotUnderestimateBurstArrivalInterval) {
+    policy::FinalOutputTimelineState timeline;
+    constexpr int64_t kBurstPeriodQpc = 480'000;  // 48.0 ms per 4-frame burst -> 12.0 ms/output (83.33 fps)
+    constexpr int64_t kTrueIntervalQpc = 120'000;
+    int64_t burstStart = 100'000'000;
+
+    // Seed steady state at 83.33 fps.
+    for (int burst = 0; burst < 6; ++burst) {
+        const int64_t intraOffsets[4] = {0, 25'000, 50'000, 58'000};  // 2.5 ms jittered intra-burst gaps
+        for (int out = 0; out < 4; ++out) {
+            policy::NextFinalOutputTimestampQpc(timeline, burstStart + intraOffsets[out], kQpcFreq, 83.333f);
+            EXPECT_NEAR(static_cast<double>(timeline.estimatedIntervalQpc.load()),
+                        static_cast<double>(kTrueIntervalQpc), 4'000.0)
+                << "burst=" << burst << " out=" << out;
+        }
+        burstStart += kBurstPeriodQpc;
+    }
+    EXPECT_NEAR(static_cast<double>(timeline.measuredArrivalIntervalQpc.load()),
+                static_cast<double>(kTrueIntervalQpc), 1'000.0);
+}
+
+TEST(RuntimeFinalOutputCadenceTest, RateDropAndStallClearStaleFasterArrivalAuthority) {
+    // 1. Smooth drop from 240 fps (4.167 ms) to 60 fps (16.667 ms) without a >167 ms stall.
+    {
+        policy::FinalOutputTimelineState timeline;
+        int64_t nowQpc = 100'000'000;
+        for (int i = 0; i < 20; ++i) {
+            policy::NextFinalOutputTimestampQpc(timeline, nowQpc, kQpcFreq, 240.0f);
+            nowQpc += 41'667;
+        }
+        ASSERT_NEAR(static_cast<double>(timeline.measuredArrivalIntervalQpc.load()), 41'667.0, 500.0);
+
+        // Drop immediately to 60 fps: even before 4 callbacks close a new window, the stale 4.167 ms
+        // arrival authority must not override observedOutputFps=60 and ratchet the estimate back down.
+        nowQpc += 166'667 - 41'667;
+        for (int i = 0; i < 3; ++i) {
+            policy::NextFinalOutputTimestampQpc(timeline, nowQpc, kQpcFreq, 60.0f);
+            EXPECT_GT(timeline.estimatedIntervalQpc.load(), 140'000) << "60 fps frame " << i;
+            nowQpc += 166'667;
+        }
+    }
+
+    // 2. Stall > 167 ms after 240 fps clears the pre-stall arrival authority immediately.
+    {
+        policy::FinalOutputTimelineState timeline;
+        int64_t nowQpc = 100'000'000;
+        for (int i = 0; i < 20; ++i) {
+            policy::NextFinalOutputTimestampQpc(timeline, nowQpc, kQpcFreq, 240.0f);
+            nowQpc += 41'667;
+        }
+        ASSERT_GT(timeline.measuredArrivalIntervalQpc.load(), 0);
+
+        nowQpc += 2'000'000;  // 200 ms stall (> 167 ms maxGapQpc)
+        policy::NextFinalOutputTimestampQpc(timeline, nowQpc, kQpcFreq, 60.0f);
+        EXPECT_EQ(timeline.measuredArrivalIntervalQpc.load(), 0);
+        EXPECT_EQ(timeline.arrivalIntervalAuthorityQpc.load(), 0);
+        EXPECT_NEAR(static_cast<double>(timeline.estimatedIntervalQpc.load()), 166'667.0, 2'000.0);
+    }
+}
+
 }  // namespace

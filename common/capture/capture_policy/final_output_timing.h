@@ -54,6 +54,9 @@ struct FinalOutputTimelineState {
     std::atomic<int64_t> lastCallbackQpc{0};
     std::atomic<int64_t> arrivalWindowStartQpc{0};
     std::atomic<uint32_t> arrivalWindowCallbacks{0};
+    std::atomic<int64_t> arrivalWindowMaxGapQpc{0};
+    std::atomic<int64_t> arrivalBurstHeadQpc{0};
+    std::atomic<uint32_t> arrivalBurstCallbacks{0};
     std::atomic<int64_t> measuredArrivalIntervalQpc{0};
     std::atomic<int64_t> arrivalIntervalAuthorityQpc{0};
 };
@@ -147,6 +150,9 @@ inline void ResetFinalOutputTimelineClock(FinalOutputTimelineState& state) {
     state.lastCallbackQpc.store(0, std::memory_order_release);
     state.arrivalWindowStartQpc.store(0, std::memory_order_release);
     state.arrivalWindowCallbacks.store(0, std::memory_order_release);
+    state.arrivalWindowMaxGapQpc.store(0, std::memory_order_release);
+    state.arrivalBurstHeadQpc.store(0, std::memory_order_release);
+    state.arrivalBurstCallbacks.store(0, std::memory_order_release);
     state.measuredArrivalIntervalQpc.store(0, std::memory_order_release);
     state.arrivalIntervalAuthorityQpc.store(0, std::memory_order_release);
 }
@@ -229,26 +235,79 @@ inline void ObserveFinalOutputCallbackArrival(FinalOutputTimelineState& state, i
         (callbackQpc - previousCallbackQpc) > maxGapQpc) {
         state.arrivalWindowStartQpc.store(callbackQpc, std::memory_order_release);
         state.arrivalWindowCallbacks.store(0, std::memory_order_release);
+        state.arrivalWindowMaxGapQpc.store(0, std::memory_order_release);
+        state.arrivalBurstHeadQpc.store(callbackQpc, std::memory_order_release);
+        state.arrivalBurstCallbacks.store(0, std::memory_order_release);
+        state.measuredArrivalIntervalQpc.store(0, std::memory_order_release);
+        state.arrivalIntervalAuthorityQpc.store(0, std::memory_order_release);
         return;
     }
 
+    const int64_t gapQpc = callbackQpc - previousCallbackQpc;
     const uint32_t callbacks = state.arrivalWindowCallbacks.fetch_add(1, std::memory_order_acq_rel) + 1;
+    const uint32_t burstCallbacks = state.arrivalBurstCallbacks.fetch_add(1, std::memory_order_acq_rel) + 1;
+    int64_t windowMaxGapQpc = state.arrivalWindowMaxGapQpc.load(std::memory_order_acquire);
+    while (gapQpc > windowMaxGapQpc &&
+           !state.arrivalWindowMaxGapQpc.compare_exchange_weak(windowMaxGapQpc, gapQpc,
+                                                               std::memory_order_acq_rel,
+                                                               std::memory_order_acquire)) {
+    }
+    windowMaxGapQpc = std::max(windowMaxGapQpc, gapQpc);
+
     const int64_t currentEstimate = state.estimatedIntervalQpc.load(std::memory_order_acquire);
     const int64_t halfEstimate = currentEstimate > 0 ? currentEstimate / 2 : (qpcFrequency / 500);
-    const int64_t burstGapThresholdQpc =
+    const int64_t baseGapThresholdQpc =
         std::clamp<int64_t>(halfEstimate, std::max<int64_t>(1, qpcFrequency / 2000),
                             std::max<int64_t>(1, qpcFrequency / 500));
-    if ((callbackQpc - previousCallbackQpc) < burstGapThresholdQpc) {
-        return;  // intra-burst submission: sample only at burst heads so burst spacing never aliases
+    // Raise the burst-head threshold to half the largest gap already observed in this window so
+    // >= 2 ms CPU scheduling jitter inside a burst never closes the window mid-burst.
+    const int64_t burstGapThresholdQpc = std::max(baseGapThresholdQpc, windowMaxGapQpc / 2);
+
+    // Check per-burst slowdown against the cached faster arrival authority before deciding whether
+    // to close the window. Using cachedArrivalQpc / 2 as a floor for burst-head tracking keeps
+    // jittered intra-burst gaps below half the known output interval from splitting a burst.
+    const int64_t cachedArrivalQpc = state.measuredArrivalIntervalQpc.load(std::memory_order_acquire);
+    const int64_t burstTrackThresholdQpc =
+        cachedArrivalQpc > 0 ? std::max(burstGapThresholdQpc, cachedArrivalQpc / 2) : burstGapThresholdQpc;
+    if (gapQpc >= burstTrackThresholdQpc) {
+        const int64_t previousBurstHeadQpc = state.arrivalBurstHeadQpc.exchange(callbackQpc, std::memory_order_acq_rel);
+        state.arrivalBurstCallbacks.store(0, std::memory_order_release);
+        if (cachedArrivalQpc > 0 && previousBurstHeadQpc > 0 && callbackQpc > previousBurstHeadQpc) {
+            const int64_t burstSpanQpc = callbackQpc - previousBurstHeadQpc;
+            if ((burstSpanQpc / static_cast<int64_t>(burstCallbacks)) * 2 > cachedArrivalQpc * 3) {
+                // The just-completed burst is already materially slower than the cached faster
+                // authority (e.g. 240 -> 60 fps drop): clear the stale authority and rebase the
+                // window so prior faster callbacks cannot blend into the next window close.
+                state.measuredArrivalIntervalQpc.store(0, std::memory_order_release);
+                state.arrivalIntervalAuthorityQpc.store(0, std::memory_order_release);
+                state.arrivalWindowStartQpc.store(callbackQpc, std::memory_order_release);
+                state.arrivalWindowCallbacks.store(0, std::memory_order_release);
+                state.arrivalWindowMaxGapQpc.store(0, std::memory_order_release);
+                return;
+            }
+        }
     }
 
     const int64_t windowStartQpc = state.arrivalWindowStartQpc.load(std::memory_order_acquire);
     if (windowStartQpc <= 0 || callbackQpc <= windowStartQpc) {
         state.arrivalWindowStartQpc.store(callbackQpc, std::memory_order_release);
         state.arrivalWindowCallbacks.store(0, std::memory_order_release);
+        state.arrivalWindowMaxGapQpc.store(0, std::memory_order_release);
         return;
     }
     const int64_t spanQpc = callbackQpc - windowStartQpc;
+    const int64_t maxWindowSpanQpc = std::max<int64_t>(1, qpcFrequency / 4);  // 250 ms
+    if (gapQpc < burstGapThresholdQpc) {
+        // A one-off hitch early in the window can lift windowMaxGapQpc above normal gaps;
+        // rebase if the window stays open past 250 ms.
+        if (spanQpc > maxWindowSpanQpc) {
+            state.arrivalWindowStartQpc.store(callbackQpc, std::memory_order_release);
+            state.arrivalWindowCallbacks.store(0, std::memory_order_release);
+            state.arrivalWindowMaxGapQpc.store(0, std::memory_order_release);
+        }
+        return;  // intra-burst submission: sample only at burst heads so burst spacing never aliases
+    }
+
     const int64_t minWindowSpanQpc = std::max<int64_t>(1, qpcFrequency / 20);  // 50 ms
     if (callbacks < 4 || spanQpc < minWindowSpanQpc) {
         return;
@@ -257,6 +316,7 @@ inline void ObserveFinalOutputCallbackArrival(FinalOutputTimelineState& state, i
     const int64_t arrivalIntervalQpc = spanQpc / static_cast<int64_t>(callbacks);
     state.arrivalWindowStartQpc.store(callbackQpc, std::memory_order_release);
     state.arrivalWindowCallbacks.store(0, std::memory_order_release);
+    state.arrivalWindowMaxGapQpc.store(0, std::memory_order_release);
     if (arrivalIntervalQpc >= qpcFrequency / 1000 && arrivalIntervalQpc <= qpcFrequency / 10) {
         state.measuredArrivalIntervalQpc.store(arrivalIntervalQpc, std::memory_order_release);
         state.arrivalIntervalAuthorityQpc.store(callbackQpc, std::memory_order_release);
@@ -312,9 +372,14 @@ inline int64_t NextFinalOutputTimestampQpc(FinalOutputTimelineState& state, int6
         uint32_t oldWeight = sourceGroupExpired ? 0u : 7u;
         const int64_t arrivalInterval = state.measuredArrivalIntervalQpc.load(std::memory_order_acquire);
         const int64_t arrivalAuthority = state.arrivalIntervalAuthorityQpc.load(std::memory_order_acquire);
+        const int64_t arrivalTtlQpc =
+            qpcFrequency > 0 && arrivalInterval > 0
+                ? std::clamp<int64_t>(arrivalInterval * 8, std::max<int64_t>(1, qpcFrequency / 10),
+                                      std::max<int64_t>(1, qpcFrequency / 2))
+                : 0;
         const bool arrivalFresh = qpcFrequency > 0 && arrivalInterval > 0 && arrivalAuthority > 0 &&
                                   callbackQpc >= arrivalAuthority &&
-                                  (callbackQpc - arrivalAuthority) <= (qpcFrequency / 2);
+                                  (callbackQpc - arrivalAuthority) <= arrivalTtlQpc;
         if (arrivalFresh && (sampleInterval <= 0 || arrivalInterval < sampleInterval)) {
             sampleInterval = arrivalInterval;
             const int64_t currentEstimate = state.estimatedIntervalQpc.load(std::memory_order_acquire);
