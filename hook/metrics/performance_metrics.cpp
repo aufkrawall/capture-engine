@@ -133,8 +133,6 @@ void PerformanceMetrics::SetFGMetrics(float outputFPS, float baseFPS, int multip
     m_fgMultiplier.store(multiplier, std::memory_order_relaxed);
     m_reportedFgMultiplier.store(reportedMultiplier >= 2 ? reportedMultiplier : multiplier, std::memory_order_relaxed);
     m_fgType.store(fgType, std::memory_order_relaxed);
-    if (fgType != 1 || multiplier < 2)
-        m_measuredFgMultiplier.store(0, std::memory_order_relaxed);
     // The tracker falls back to this cadence only where it measures none of its
     // own, and a measured one is never worse than the reported figure.
     m_systemLatency.SetFrameGeneration(GetFGBaseFPS(), multiplier, fgType);
@@ -155,7 +153,6 @@ void PerformanceMetrics::RefreshMeasuredFGRates(int64_t currentQpcUs) {
     const int reportedMultiplier = m_reportedFgMultiplier.load(std::memory_order_relaxed);
     const int measuredMultiplier =
         (fgType == 1 && activeMultiplier >= 2) ? rates.measuredMultiplier : 0;
-    m_measuredFgMultiplier.store(measuredMultiplier, std::memory_order_relaxed);
 
     // Say when the runtime-reported figures stop describing the screen, and
     // when they agree again; at most every ten seconds.
@@ -411,7 +408,7 @@ void PerformanceMetrics::ConsumeDisplayTiming(const SharedDisplayTiming& timing,
         const bool associated =
             presentStartTimeUs > 0 && ce::present_association::Find(presentStartTimeUs, association);
         m_systemLatency.ObserveDisplay(screenTimeUs, presentStartTimeUs,
-                                       associated ? association.generatorFrameToken : 0);
+                                       associated ? association.generatorFrameToken : 0, composed);
         ce::pacing_trace::Record(ce::pacing_trace::Kind::DisplayPair, m_nextDisplaySequence, nullptr,
             presentStartTimeUs, generationBefore, graphTimeUs, screenTimeResolved ? 1u : 0u, screenTimeUs);
         const uint64_t fsrTag = m_fsrPacingTag.load(std::memory_order_acquire);

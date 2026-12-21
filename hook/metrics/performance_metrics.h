@@ -188,20 +188,15 @@ public:
     float GetReportedFGBaseFPS() const {
         return m_fgBaseFPS.load(std::memory_order_relaxed);
     }
-    int GetMeasuredFGMultiplier() const {
-        return m_measuredFgMultiplier.load(std::memory_order_relaxed);
+    // See Tracker::ProvenGeneratorFactor. Evidence only: what is shown and paced on is GetFGMultiplier().
+    int ProvenFGMultiplier(int requestedMultiplier) {
+        return m_systemLatency.ProvenGeneratorFactor(requestedMultiplier);
     }
     int GetReportedFGMultiplier() const {
         return m_reportedFgMultiplier.load(std::memory_order_relaxed);
     }
     int GetFGMultiplier() const {
-        const int reported = m_fgMultiplier.load(std::memory_order_relaxed);
-        if (m_fgType.load(std::memory_order_relaxed) == 1 && reported >= 2) {
-            const int measured = m_measuredFgMultiplier.load(std::memory_order_relaxed);
-            if (measured >= 2)
-                return measured;
-        }
-        return reported;
+        return m_fgMultiplier.load(std::memory_order_relaxed);
     }
     bool IsFGActive() const {
         return m_fgMultiplier.load(std::memory_order_relaxed) >= 2;
@@ -361,7 +356,6 @@ private:
     std::atomic<int> m_fgType{0};
     std::atomic<float> m_measuredFgOutputFPS{0.0f};
     std::atomic<float> m_measuredFgBaseFPS{0.0f};
-    std::atomic<int> m_measuredFgMultiplier{0};
     bool m_fgRatesDiverged = false;
     int64_t m_fgRatesLoggedUs = 0;
     std::atomic<uint64_t> m_callbackAppDraws{0};

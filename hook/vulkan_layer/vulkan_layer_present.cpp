@@ -167,7 +167,10 @@ VKAPI_ATTR VkResult VKAPI_CALL Capture_vkQueuePresentKHR(VkQueue queue, const Vk
             }
         }
         if (sharedDLSSFGActive) {
-            g_FGCompat.SetDLSSFGActive(true, std::clamp(sharedDLSSFGMultiplier, 2, kMaxDLSSFGMultiplier));
+            // The hook DLL sees the runtime's evaluations and has weighed the factor already; the layer's own cadence
+            // measurement must not overrule it.
+            g_FGCompat.SetDLSSFGActive(true, std::clamp(sharedDLSSFGMultiplier, 2, kMaxDLSSFGMultiplier),
+                                       FGCompatibility::DLSSFactorSource::kEvaluation);
         } else if (g_FGCompat.IsDLSSFGApiActive()) {
             g_FGCompat.SetDLSSFGActive(false);
         }

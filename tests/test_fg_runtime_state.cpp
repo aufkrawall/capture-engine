@@ -269,6 +269,35 @@ TEST(FGRuntimeStateTest, TheRuntimesFactorOutranksARepeatedRequestUntilTheReques
     EXPECT_EQ(fg.GetDLSSFGMultiplier(), 2) << "off forgets the runtime's factor";
 }
 
+// Cadences only prove what reached the screen; the runtime's evaluation says what was generated.
+TEST(FGRuntimeStateTest, AMeasuredFactorCorrectsARequestButNeverAnEvaluation) {
+    using Source = FGCompatibility::DLSSFactorSource;
+    FGCompatibility fg;
+    EXPECT_FALSE(fg.NoteDLSSFGMeasuredMultiplier(3)) << "DLSS FG is off";
+    EXPECT_EQ(fg.GetDLSSFGMultiplier(), 0);
+
+    fg.SetDLSSFGActive(true, 2);
+    EXPECT_TRUE(fg.NoteDLSSFGMeasuredMultiplier(3));
+    EXPECT_EQ(fg.GetDLSSFGMultiplier(), 3);
+    EXPECT_EQ(fg.GetDLSSFGRequestedMultiplier(), 2);
+    fg.SetDLSSFGMultiplier(2);
+    EXPECT_EQ(fg.GetDLSSFGMultiplier(), 3) << "a repeated request says nothing new";
+
+    fg.SetDLSSFGActive(true, 2, Source::kCreation);
+    EXPECT_TRUE(fg.NoteDLSSFGMeasuredMultiplier(3)) << "a feature's creation is no evaluation";
+
+    fg.SetDLSSFGActive(true, 4, Source::kEvaluation);
+    EXPECT_FALSE(fg.NoteDLSSFGMeasuredMultiplier(3));
+    EXPECT_EQ(fg.GetDLSSFGMultiplier(), 4);
+    fg.SetDLSSFGMultiplier(6);
+    EXPECT_FALSE(fg.NoteDLSSFGMeasuredMultiplier(3)) << "evaluations go on after a changed request";
+    EXPECT_EQ(fg.GetDLSSFGMultiplier(), 6);
+
+    fg.SetDLSSFGActive(false);
+    fg.SetDLSSFGActive(true, 2);
+    EXPECT_TRUE(fg.NoteDLSSFGMeasuredMultiplier(3)) << "off forgets that evaluations were seen";
+}
+
 TEST(FGRuntimeStateTest, DeactivatingDLSSFGForgetsTheRuntimesFactor) {
     FGCompatibility fg;
     fg.SetDLSSFGMultiplier(2);

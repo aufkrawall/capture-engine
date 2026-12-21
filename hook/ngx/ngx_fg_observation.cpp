@@ -42,7 +42,9 @@ void PublishObservation(int multiplier, ObservationKind kind, const char* source
                          static_cast<unsigned long long>(verdict.suppressed));
     }
 
-    g_FGCompat.SetDLSSFGActive(true, multiplier, /*runtimeObservation=*/true);
+    using Source = FGCompatibility::DLSSFactorSource;
+    g_FGCompat.SetDLSSFGActive(true, multiplier,
+                               kind == ObservationKind::kEvaluation ? Source::kEvaluation : Source::kCreation);
     if (g_IPC && g_IPC->GetSharedMem()) {
         if (kind == ObservationKind::kCreation && g_IPC->GetSharedMem()->GetDebugLogging()) {
             NVNGXLog("NVNGX FG: accepted feature creation ID 0x%X (%dx multiplier)", featureId, multiplier);

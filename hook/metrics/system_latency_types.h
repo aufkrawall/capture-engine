@@ -203,8 +203,8 @@ struct Diagnostics {
 struct MeasuredRates {
     int64_t outputIntervalUs = 0;
     int64_t sourceIntervalUs = 0;
-    // Quantized integer multiplier (2..6) for DLSS FG when both display and
-    // source streams hold enough fresh samples; 0 when unproven or idle.
+    // The DLSS FG factor (2..6) the cadences prove (GeneratorFactorMeasurement);
+    // 0 while there is no proof.
     int measuredMultiplier = 0;
 };
 

@@ -30,18 +30,16 @@ void PublishOverlayFGMetrics(PerformanceMetrics* metrics, const PublicationInput
     const bool publishedActive = publishedType != 0;
     int publishedMultiplier = publishedActive ? (input.multiplier >= 2 ? input.multiplier : 2) : 1;
     int reportedMultiplier = publishedMultiplier;
-    // When Streamline/display cadence measures a different DLSS FG factor than
-    // slDLSSGSetOptions reported (e.g. a foreign wrapper or override between the
-    // game and the generator), propagate the measured factor as a runtime
-    // observation so overlay, latency, capture, and pacing agree.
+    // Something between the game and the generator can change the factor the game asked for, without any evaluation CE
+    // sees (Horizon with OptiScaler: 2x asked, 3x generated). What the cadences prove then replaces the request.
+    // FGCompatibility decides, so overlay, latency, capture and pacing always use one factor.
     if (publishedActive && input.runtimeMode == fg_runtime::RuntimeMode::kDLSSFG) {
         const int requested = g_FGCompat.GetDLSSFGRequestedMultiplier();
         if (requested >= 2)
             reportedMultiplier = requested;
-        const int measuredMultiplier = metrics->GetMeasuredFGMultiplier();
-        if (measuredMultiplier >= 2 && measuredMultiplier != publishedMultiplier) {
-            publishedMultiplier = measuredMultiplier;
-            g_FGCompat.NoteDLSSFGRuntimeMultiplier(measuredMultiplier);
+        const int proven = metrics->ProvenFGMultiplier(requested);
+        if (proven >= 2 && proven != publishedMultiplier && g_FGCompat.NoteDLSSFGMeasuredMultiplier(proven)) {
+            publishedMultiplier = proven;
         }
     }
     const float publishedOutputFPS = publishedActive ? input.outputFPS : 0.0f;

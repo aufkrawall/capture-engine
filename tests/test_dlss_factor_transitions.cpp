@@ -1,0 +1,173 @@
+// The DLSS FG factor on the overlay and in the limiter while generation turns on and off, while the base rate changes,
+// and while the screen does not show every generated frame. A fixed factor must never read as another one: a game set to
+// 4x showed 2x, 5x and 6x in between and changed the factor 512 times in seven seconds (session 20261220_154614); 6x
+// showed 2x to 5x (session 20261220_214808).
+
+#include <gtest/gtest.h>
+
+#include "hook/fg/fg_detection.h"
+#include "hook/metrics/performance_metrics.h"
+#include "hook/overlay/overlay_metrics_publisher.h"
+
+#include <array>
+#include <cstdint>
+#include <set>
+
+namespace {
+
+constexpr int64_t kBaseIntervalUs = 16'668;  // 60 fps
+
+// Drives metrics, publication and the factor's owner the way a running game does, on a clock of its own.
+class FactorScenario {
+public:
+    FactorScenario(int request, bool evaluationsSeen) : request_(request), evaluationsSeen_(evaluationsSeen) {
+        timing_.Reset(1, 1, DisplayTimingStatus::Active);
+        g_FGCompat.SetDLSSFGActive(false);
+        g_FGCompat.SetDLSSGHealthIdle(false);
+    }
+    ~FactorScenario() {
+        g_FGCompat.SetDLSSFGActive(false);
+    }
+    FactorScenario(const FactorScenario&) = delete;
+    FactorScenario& operator=(const FactorScenario&) = delete;
+
+    void Enable() {
+        active_ = true;
+        g_FGCompat.SetDLSSFGActive(true, request_);
+        Publish();
+    }
+    void Disable() {
+        active_ = false;
+        g_FGCompat.SetDLSSFGActive(false);
+        Publish();
+    }
+
+    // `outputs` per source frame, as the runtime generates and evaluates them; `shown` is how many reach the screen.
+    void Run(int frames, int outputs, int shown, bool composed = false, int64_t baseIntervalUs = kBaseIntervalUs) {
+        for (int frame = 0; frame < frames; ++frame) {
+            const void* token = &tokens_[static_cast<size_t>(frame) % tokens_.size()];
+            metrics_.ObserveApplicationTagFrame(nowUs_, 0, token, true, false);
+            // The game restates its option every frame.
+            if (active_)
+                g_FGCompat.SetDLSSFGMultiplier(request_);
+            if (active_ && evaluationsSeen_ && outputs >= 2)
+                g_FGCompat.NoteDLSSFGRuntimeMultiplier(outputs);
+            for (int output = 1; output <= shown; ++output) {
+                const int64_t screenUs = nowUs_ + baseIntervalUs * output / shown;
+                timing_.Publish(screenUs, screenUs, screenUs - 1'000, true, 0, composed);
+                metrics_.ConsumeDisplayTiming(timing_, screenUs);
+                Publish();
+            }
+            nowUs_ += baseIntervalUs;
+        }
+    }
+
+    // Every factor anything could have read while DLSS FG was on.
+    const std::set<int>& Factors() const {
+        return factors_;
+    }
+
+private:
+    void Publish() {
+        ce::overlay_metrics::PublishOverlayFGMetrics(
+            &metrics_, {
+                           .effectiveFGActive = active_,
+                           .runtimeMode = active_ ? ce::fg_runtime::RuntimeMode::kDLSSFG
+                                                  : ce::fg_runtime::RuntimeMode::kOff,
+                           .outputFPS = active_ ? 240.0f : 0.0f,
+                           .baseFPS = active_ ? 60.0f : 0.0f,
+                           .multiplier = active_ ? g_FGCompat.GetDLSSFGMultiplier() : 1,
+                           .publicationSource = "test",
+                       });
+        if (active_) {
+            factors_.insert(metrics_.GetFGMultiplier());
+            factors_.insert(g_FGCompat.GetDLSSFGMultiplier());
+        }
+    }
+
+    PerformanceMetrics metrics_;
+    SharedDisplayTiming timing_{};
+    std::array<uint8_t, 6> tokens_{};
+    std::set<int> factors_;
+    int request_;
+    bool evaluationsSeen_;
+    bool active_ = false;
+    int64_t nowUs_ = 50'000'000;
+};
+
+class DlssFactorTransitionTest : public ::testing::TestWithParam<std::tuple<int, bool>> {};
+
+// Generation starts some frames after the option and stops some frames before it, so both windows mix single and
+// generated frames.
+TEST_P(DlssFactorTransitionTest, AFixedFactorNeverReadsAsAnother) {
+    const auto [factor, evaluationsSeen] = GetParam();
+    FactorScenario game(factor, evaluationsSeen);
+    game.Run(60, 1, 1);
+    for (int toggle = 0; toggle < 3; ++toggle) {
+        game.Enable();
+        game.Run(24, 1, 1);
+        game.Run(200, factor, factor);
+        game.Run(40, 1, 1);  // a menu: still on, nothing generated
+        game.Run(200, factor, factor);
+        game.Run(24, 1, 1);
+        game.Disable();
+        game.Run(60, 1, 1);
+    }
+    EXPECT_EQ(game.Factors(), std::set<int>{factor});
+}
+
+TEST_P(DlssFactorTransitionTest, AChangedBaseRateIsNoOtherFactor) {
+    const auto [factor, evaluationsSeen] = GetParam();
+    FactorScenario game(factor, evaluationsSeen);
+    game.Enable();
+    for (const int64_t baseIntervalUs : {16'668, 11'112, 33'336, 12'000, 24'000}) {
+        game.Run(150, factor, factor, false, baseIntervalUs);
+    }
+    EXPECT_EQ(game.Factors(), std::set<int>{factor});
+}
+
+// 4x of 48 fps composed at 144 Hz shows exactly three pictures for each source frame.
+TEST_P(DlssFactorTransitionTest, TheCompositorsRateIsNoFactor) {
+    const auto [factor, evaluationsSeen] = GetParam();
+    FactorScenario game(factor, evaluationsSeen);
+    game.Enable();
+    game.Run(300, factor, factor - 1, /*composed=*/true, 20'832);
+    game.Run(300, factor, factor);
+    EXPECT_EQ(game.Factors(), std::set<int>{factor});
+}
+
+INSTANTIATE_TEST_SUITE_P(Factors, DlssFactorTransitionTest,
+                         ::testing::Combine(::testing::Values(3, 4, 6), ::testing::Bool()),
+                         [](const auto& info) {
+                             return std::to_string(std::get<0>(info.param)) + "x" +
+                                    (std::get<1>(info.param) ? "WithEvaluations" : "WithoutEvaluations");
+                         });
+
+TEST(DlssFactorAuthorityTest, EvaluationsStandWhenGeneratedFramesNeverReachTheScreen) {
+    FactorScenario game(4, /*evaluationsSeen=*/true);
+    game.Enable();
+    game.Run(300, 4, 3);
+    EXPECT_EQ(game.Factors(), std::set<int>{4});
+}
+
+// Dynamic MFG: the runtime's evaluations name each change at once, whatever the game asked for.
+TEST(DlssFactorAuthorityTest, EvaluatedChangesShowWithoutWaitingForAProof) {
+    FactorScenario game(2, /*evaluationsSeen=*/true);
+    game.Enable();
+    game.Run(1, 4, 4);
+    EXPECT_EQ(g_FGCompat.GetDLSSFGMultiplier(), 4);
+    game.Run(1, 3, 3);
+    EXPECT_EQ(g_FGCompat.GetDLSSFGMultiplier(), 3);
+}
+
+// Horizon with a wrapper that generates 3x for a requested 2x, and no evaluation CE can see.
+TEST(DlssFactorAuthorityTest, WithoutEvaluationsASteadyMeasurementCorrectsTheRequest) {
+    FactorScenario game(2, /*evaluationsSeen=*/false);
+    game.Enable();
+    game.Run(24, 1, 1);
+    game.Run(200, 3, 3);
+    EXPECT_EQ(g_FGCompat.GetDLSSFGMultiplier(), 3);
+    EXPECT_EQ(game.Factors(), (std::set<int>{2, 3}));
+}
+
+}  // namespace

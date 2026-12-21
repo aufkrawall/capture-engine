@@ -206,14 +206,22 @@ public:
     // These are called when FG is actually created/destroyed via the APIs
     // NOTE: These still work in dormant mode - they just report API state
     // =========================================================================
-    void SetDLSSFGActive(bool active, int multiplier = 0, bool runtimeObservation = false);
+    // What a DLSS FG factor comes from, weakest first. A request is what the game asks for. Creation is the factor a
+    // feature was created with. An evaluation is what the runtime generates, so no measurement replaces it
+    // until DLSS FG turns off.
+    enum class DLSSFactorSource : uint8_t { kRequest, kCreation, kEvaluation };
+    void SetDLSSFGActive(bool active, int multiplier = 0, DLSSFactorSource source = DLSSFactorSource::kRequest);
     // The factor the game asks for through Streamline's options. It stands until the runtime's own evaluation is seen.
     void SetDLSSFGMultiplier(int multiplier);
     // The factor the runtime's evaluation consumed: what it generates, whatever the game keeps asking for (dynamic MFG
     // and driver overrides answer differently). It stands until a changed request or the next evaluation.
     void NoteDLSSFGRuntimeMultiplier(int multiplier);
+    // A factor proven from cadences only (Tracker::ProvenGeneratorFactor). It corrects a request that something between
+    // the game and the generator changed, and is refused (false) while the runtime's own evaluations are known: those
+    // are right even when the screen does not show every generated frame.
+    bool NoteDLSSFGMeasuredMultiplier(int multiplier);
     int GetDLSSFGMultiplier() const {
-        return static_cast<int>(dlssFGMultiplierState.load(std::memory_order_acquire) >> 8);
+        return static_cast<int>((dlssFGMultiplierState.load(std::memory_order_acquire) >> 8) & 0xffu);
     }
     int GetDLSSFGRequestedMultiplier() const {
         return static_cast<int>(dlssFGMultiplierState.load(std::memory_order_acquire) & 0xffu);
@@ -384,11 +392,13 @@ private:
     std::atomic<bool> heuristicFSRFGActive{false};
     std::atomic<bool> directFFXApiConfirmed{false};
     std::atomic<bool> fsrFGAuthoritativeApiOff{false};
-    void UpdateDLSSFGActive(bool active, int multiplier, bool runtimeObservation);
-    void UpdateDLSSFGMultiplier(int multiplier, bool runtimeObservation);
+    void UpdateDLSSFGActive(bool active, int multiplier, DLSSFactorSource source);
+    void UpdateDLSSFGMultiplier(int multiplier, DLSSFactorSource source);
+    void StoreDLSSFGMultiplier(uint32_t request, uint32_t effective, bool evaluated, const char* origin);
     void PublishDLSSFGSharedState();
     std::mutex fgApiTransitionLock;
-    // Low byte: last request. High byte: effective factor. Readers need no lock.
+    // Bits 0-7: last request. Bits 8-15: effective factor. Bit 16: an evaluation was seen since DLSS FG turned on.
+    // Readers need no lock.
     std::atomic<uint32_t> dlssFGMultiplierState{0};
     // Dynamic multi-frame generation can vary the factor per frame, so the
     // transition log is metered rather than per-change; these carry the

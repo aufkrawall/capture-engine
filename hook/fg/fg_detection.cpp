@@ -46,6 +46,9 @@ FGCompatibility::FGType RuntimeModeToFGType(ce::fg_runtime::RuntimeMode mode, in
     }
 }
 
+// dlssFGMultiplierState: an evaluation was seen since DLSS FG turned on.
+constexpr uint32_t kDLSSFactorEvaluated = 1u << 16;
+
 }  // namespace
 
 int64_t FGCompatibility::GetCurrentTimeUs() const {
@@ -110,12 +113,12 @@ bool FGCompatibility::IsFGActive() const {
     return ce::fg_runtime::IsRuntimeFGActive(GetRuntimeMode());
 }
 
-void FGCompatibility::SetDLSSFGActive(bool active, int multiplier, bool runtimeObservation) {
+void FGCompatibility::SetDLSSFGActive(bool active, int multiplier, DLSSFactorSource source) {
     std::lock_guard transitionLock(fgApiTransitionLock);
-    UpdateDLSSFGActive(active, multiplier, runtimeObservation);
+    UpdateDLSSFGActive(active, multiplier, source);
 }
 
-void FGCompatibility::UpdateDLSSFGActive(bool active, int multiplier, bool runtimeObservation) {
+void FGCompatibility::UpdateDLSSFGActive(bool active, int multiplier, DLSSFactorSource source) {
     if (active) {
         // If heuristic FSR FG is active BUT the Streamline hook has NOT
         // signaled FG, suppress — the SL API call might be spurious.
@@ -149,7 +152,7 @@ void FGCompatibility::UpdateDLSSFGActive(bool active, int multiplier, bool runti
     if (!active) {
         dlssFGMultiplierState.store(0, std::memory_order_release);
     } else if (multiplier >= 2) {
-        UpdateDLSSFGMultiplier(multiplier, runtimeObservation);
+        UpdateDLSSFGMultiplier(multiplier, source);
     }
     const bool wasActive = dlssFGApiActive.exchange(active, std::memory_order_acq_rel);
     PublishDLSSFGSharedState();
@@ -175,14 +178,26 @@ void FGCompatibility::UpdateDLSSFGActive(bool active, int multiplier, bool runti
 
 void FGCompatibility::SetDLSSFGMultiplier(int multiplier) {
     std::lock_guard lock(fgApiTransitionLock);
-    UpdateDLSSFGMultiplier(multiplier, false);
+    UpdateDLSSFGMultiplier(multiplier, DLSSFactorSource::kRequest);
     PublishDLSSFGSharedState();
 }
 
 void FGCompatibility::NoteDLSSFGRuntimeMultiplier(int multiplier) {
     std::lock_guard lock(fgApiTransitionLock);
-    UpdateDLSSFGMultiplier(multiplier, true);
+    UpdateDLSSFGMultiplier(multiplier, DLSSFactorSource::kEvaluation);
     PublishDLSSFGSharedState();
+}
+
+bool FGCompatibility::NoteDLSSFGMeasuredMultiplier(int multiplier) {
+    std::lock_guard lock(fgApiTransitionLock);
+    const uint32_t normalized = static_cast<uint32_t>(NormalizeDLSSFGFactor(multiplier));
+    const uint32_t state = dlssFGMultiplierState.load(std::memory_order_relaxed);
+    if (normalized < 2 || (state & kDLSSFactorEvaluated) != 0 || !dlssFGApiActive.load(std::memory_order_acquire)) {
+        return false;
+    }
+    StoreDLSSFGMultiplier(state & 0xffu, normalized, false, "measured");
+    PublishDLSSFGSharedState();
+    return true;
 }
 
 void FGCompatibility::PublishDLSSFGSharedState() {
@@ -193,7 +208,8 @@ void FGCompatibility::PublishDLSSFGSharedState() {
 #endif
 }
 
-void FGCompatibility::UpdateDLSSFGMultiplier(int multiplier, bool runtimeObservation) {
+void FGCompatibility::UpdateDLSSFGMultiplier(int multiplier, DLSSFactorSource source) {
+    const bool runtimeObservation = source != DLSSFactorSource::kRequest;
     const uint32_t normalized = static_cast<uint32_t>(NormalizeDLSSFGFactor(multiplier));
     // A request the game changed may be what the runtime does next, and the runtime's next evaluation says so either
     // way. A repeated one is the game's poll restating its option, which says nothing about the runtime: W3 asked for
@@ -201,14 +217,24 @@ void FGCompatibility::UpdateDLSSFGMultiplier(int multiplier, bool runtimeObserva
     // 20261106_195839: 3680 false factor flips in three minutes, every game frame still 4 outputs).
     const uint32_t previous = dlssFGMultiplierState.load(std::memory_order_relaxed);
     const uint32_t previousRequest = previous & 0xffu;
-    const uint32_t previousEffective = previous >> 8;
+    const uint32_t previousEffective = (previous >> 8) & 0xffu;
     const uint32_t request = runtimeObservation ? previousRequest : normalized;
     const uint32_t effective =
         runtimeObservation || normalized == 0 || previousRequest != normalized || previousEffective < 2
             ? normalized : previousEffective;
-    dlssFGMultiplierState.store(request | (effective << 8), std::memory_order_release);
+    const bool evaluated = effective != 0 && (source == DLSSFactorSource::kEvaluation ||
+                                              (previous & kDLSSFactorEvaluated) != 0);
+    StoreDLSSFGMultiplier(request, effective, evaluated,
+                          source == DLSSFactorSource::kEvaluation ? "evaluation"
+                          : source == DLSSFactorSource::kCreation ? "creation"
+                                                                  : "request");
+}
+
+void FGCompatibility::StoreDLSSFGMultiplier(uint32_t request, uint32_t effective, bool evaluated, const char* origin) {
+    const uint32_t previous = dlssFGMultiplierState.exchange(
+        request | (effective << 8) | (evaluated ? kDLSSFactorEvaluated : 0u), std::memory_order_acq_rel);
     const int normalizedMultiplier = static_cast<int>(effective);
-    const int previousMultiplier = static_cast<int>(previous >> 8);
+    const int previousMultiplier = static_cast<int>((previous >> 8) & 0xffu);
     if (previousMultiplier == normalizedMultiplier) {
         return;
     }
@@ -232,9 +258,9 @@ void FGCompatibility::UpdateDLSSFGMultiplier(int multiplier, bool runtimeObserva
     if (!ce::log_meter::ShouldLogCadence(changeIndex, kDLSSFGMultiplierLogBurst, kDLSSFGMultiplierLogStride)) {
         return;
     }
-    HookLog("FG: DLSS FG multiplier %d -> %d (change %u, observed %dx..%dx)", previousMultiplier,
+    HookLog("FG: DLSS FG multiplier %d -> %d (change %u, observed %dx..%dx, source=%s)", previousMultiplier,
             normalizedMultiplier, changeIndex, dlssFGMultiplierObservedLow.load(std::memory_order_relaxed),
-            dlssFGMultiplierObservedHigh.load(std::memory_order_relaxed));
+            dlssFGMultiplierObservedHigh.load(std::memory_order_relaxed), origin);
 }
 
 void FGCompatibility::SetFSRFGMultiplier(int multiplier) {
@@ -257,7 +283,7 @@ void FGCompatibility::SetHeuristicFSRFGActive(bool active) {
         // and the DLSS FG API state may toggle transiently during the switch.
         if (active && dlssFGApiActive.load(std::memory_order_acquire)) {
             HookLog("FG: Clearing DLSS FG API state — heuristic FSR FG takes priority");
-            UpdateDLSSFGActive(false, 0, false);
+            UpdateDLSSFGActive(false, 0, DLSSFactorSource::kRequest);
         }
 
         // Enable metrics computation when FG is confirmed active.  Dormant mode
@@ -310,7 +336,7 @@ void FGCompatibility::SetFSRFGActive(bool active) {
 
         if (active && dlssFGApiActive.load(std::memory_order_acquire)) {
             HookLog("FG: Clearing DLSS FG API state - FSR FG API takes priority");
-            UpdateDLSSFGActive(false, 0, false);
+            UpdateDLSSFGActive(false, 0, DLSSFactorSource::kRequest);
         }
 
         if (active && heuristicFSRFGActive.load(std::memory_order_acquire)) {

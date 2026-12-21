@@ -14,6 +14,9 @@ using ce::system_latency::ApplicationTagCadence;
 using ce::system_latency::ResolveMeasuredFGMultiplier;
 using ce::system_latency::Tracker;
 
+// Long enough for the tag cadence to fill and for a factor to be proven after it.
+constexpr int kProvingFrames = 2 * ce::system_latency::GeneratorFactorMeasurement::kProvingSourceFrames;
+
 TEST(ApplicationTagCadenceTest, ResolveMeasuredFGMultiplierQuantizesWithDeadZones) {
     EXPECT_EQ(ResolveMeasuredFGMultiplier(8'333, 4'166), 2);
     EXPECT_EQ(ResolveMeasuredFGMultiplier(16'667, 8'333), 2);
@@ -88,7 +91,7 @@ TEST(ApplicationTagCadenceTest, TrackerMeasuresThreeXOverTwoXRequestWithoutPrese
     tracker.SetFrameGeneration(120.0f, 2, /*fgType=*/1);
     std::array<uint8_t, 6> tokenPool{};
     int64_t nowUs = 30'000'000;
-    for (int frame = 0; frame < 20; ++frame) {
+    for (int frame = 0; frame < kProvingFrames; ++frame) {
         const void* token = &tokenPool[static_cast<size_t>(frame) % tokenPool.size()];
         tracker.ObserveApplicationTagFrame(nowUs, 0, token, true, false);
         tracker.ObserveApplicationTagFrame(nowUs + 40, 0, token, true, false);
@@ -125,12 +128,12 @@ TEST(ApplicationTagCadenceTest, PerformanceMetricsAndPublisherCorrectReportedTwo
 
     const bool prevActive = g_FGCompat.IsDLSSFGApiActive();
     g_FGCompat.SetDLSSGHealthIdle(false);
-    g_FGCompat.SetDLSSFGActive(true, 2, false);
+    g_FGCompat.SetDLSSFGActive(true, 2);
     metrics.SetFGMetrics(240.0f, 120.0f, 2, /*fgType=*/1);
 
     std::array<uint8_t, 6> tokenPool{};
     int64_t nowUs = 40'000'000;
-    for (int frame = 0; frame < 20; ++frame) {
+    for (int frame = 0; frame < kProvingFrames; ++frame) {
         const void* token = &tokenPool[static_cast<size_t>(frame) % tokenPool.size()];
         metrics.ObserveApplicationTagFrame(nowUs, 0, token, true, false);
         metrics.ObserveApplicationTagFrame(nowUs + 40, 0, token, true, false);
@@ -139,11 +142,13 @@ TEST(ApplicationTagCadenceTest, PerformanceMetricsAndPublisherCorrectReportedTwo
             timing.Publish(displayUs, displayUs, displayUs - 1'000);
         }
         nowUs += 12'498;
+        metrics.ConsumeDisplayTiming(timing, nowUs);
+        // Publication asks for the proof on every Present, under the same request.
+        (void)metrics.ProvenFGMultiplier(2);
     }
 
-    metrics.ConsumeDisplayTiming(timing, nowUs);
-    EXPECT_EQ(metrics.GetFGMultiplier(), 3);
-    EXPECT_EQ(metrics.GetMeasuredFGMultiplier(), 3);
+    EXPECT_EQ(metrics.GetFGMultiplier(), 2) << "a measurement alone changes nothing; the owner decides";
+    EXPECT_EQ(metrics.ProvenFGMultiplier(2), 3);
     EXPECT_NEAR(metrics.GetFGBaseFPS(), 80.0f, 0.5f);
     EXPECT_NEAR(metrics.GetFGOutputFPS(), 240.0f, 1.0f);
 
@@ -157,16 +162,20 @@ TEST(ApplicationTagCadenceTest, PerformanceMetricsAndPublisherCorrectReportedTwo
                                                            });
     EXPECT_EQ(g_FGCompat.GetFGMultiplier(), 3);
     EXPECT_EQ(g_FGCompat.GetDLSSFGRequestedMultiplier(), 2);
+    EXPECT_EQ(metrics.GetFGMultiplier(), 3);
     EXPECT_EQ(metrics.GetReportedFGMultiplier(), 2);
     // Repeated SetOptions(2x) poll must not overwrite the measured runtime multiplier.
     g_FGCompat.SetDLSSFGMultiplier(2);
     EXPECT_EQ(g_FGCompat.GetFGMultiplier(), 3);
 
+    // A changed request makes the wrapper start over, so the old proof is void.
+    EXPECT_EQ(metrics.ProvenFGMultiplier(4), 0);
+
     // Turning DLSS FG off clears the measured multiplier.
     metrics.SetFGMetrics(0.0f, 0.0f, 1, 0);
-    EXPECT_EQ(metrics.GetMeasuredFGMultiplier(), 0);
+    EXPECT_EQ(metrics.ProvenFGMultiplier(4), 0);
     EXPECT_EQ(metrics.GetFGMultiplier(), 1);
-    g_FGCompat.SetDLSSFGActive(prevActive, 0, false);
+    g_FGCompat.SetDLSSFGActive(prevActive);
 }
 
 TEST(ApplicationTagCadenceTest, IgnoresNonDlssFgAndIdleOneToOneTagCadence) {
@@ -239,7 +248,7 @@ TEST(ApplicationTagCadenceTest, StaleMarkerReportFallsBackToTagCadenceForEffecti
     // Advance well past kSampleFreshnessUs (2 s) with 3x display/tag cadence (80 Hz -> 240 Hz).
     nowUs += ce::system_latency::kSampleFreshnessUs + 500'000;
     std::array<uint8_t, 6> tokens{};
-    for (int frame = 0; frame < 20; ++frame) {
+    for (int frame = 0; frame < kProvingFrames; ++frame) {
         tracker.ObserveApplicationTagFrame(nowUs, 0, &tokens[static_cast<size_t>(frame) % tokens.size()], true, false);
         for (int out = 0; out < 3; ++out) {
             const int64_t displayUs = nowUs + 4'166 * (out + 1);

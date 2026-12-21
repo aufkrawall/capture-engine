@@ -28,6 +28,7 @@
 // the same quantity measured where it is unambiguous.
 
 #include "application_tag_cadence.h"
+#include "generator_factor_measurement.h"
 #include "system_latency_frame_begin.h"
 #include "system_latency_types.h"
 #include "system_latency_windows.h"
@@ -124,7 +125,10 @@ public:
 
     // generatorFrameToken names the application frame the runtime Present behind
     // this transition carried, when a frame generator reported it (0 otherwise).
-    void ObserveDisplay(int64_t screenTimeUs, int64_t presentStartTimeUs = 0, uint64_t generatorFrameToken = 0) {
+    // composed: the desktop compositor showed it at its own rate, which is no
+    // cadence of the generator.
+    void ObserveDisplay(int64_t screenTimeUs, int64_t presentStartTimeUs = 0, uint64_t generatorFrameToken = 0,
+                        bool composed = false) {
         std::lock_guard<std::mutex> lock(mutex_);
         if (screenTimeUs <= 0)
             return;
@@ -135,8 +139,9 @@ public:
                 return;
         }
 
+        int64_t displayIntervalUs = 0;
         if (!displays_.Empty()) {
-            const int64_t displayIntervalUs = screenTimeUs - displays_.Back();
+            displayIntervalUs = screenTimeUs - displays_.Back();
             if (displayIntervalUs >= kDuplicateThresholdUs && displayIntervalUs <= kMaximumIntervalUs)
                 displayIntervals_.Push(displayIntervalUs);
             else if (displayIntervalUs > kMaximumIntervalUs)
@@ -145,6 +150,7 @@ public:
         ObserveFramesQueuedAheadLocked(presentStartTimeUs);
         displays_.Push(screenTimeUs);
         displayPresentStarts_.Push(presentStartTimeUs);
+        MeasureGeneratorFactorLocked(displayIntervalUs, composed);
         ++displaysSinceQueueSeed_;
         RejectImpossibleQueueCountLocked();
         ++displaysObserved_;
@@ -164,6 +170,21 @@ public:
     }
 
     MeasuredRates GetMeasuredRates(int64_t currentQpcUs) const;
+
+    // The DLSS FG factor the cadences prove while the game requests
+    // requestedMultiplier, 0 without a proof. A changed request makes the
+    // generator start over, and so does the proof. Asked on the Present path,
+    // so it never waits: a contended call has no answer.
+    int ProvenGeneratorFactor(int requestedMultiplier) {
+        std::unique_lock<std::mutex> lock(mutex_, std::try_to_lock);
+        if (!lock.owns_lock())
+            return 0;
+        if (requestedMultiplier != factorRequest_) {
+            factorRequest_ = requestedMultiplier;
+            generatorFactor_.Restart();
+        }
+        return generatorFactor_.Proven();
+    }
 
     // The end of one input-message retrieval burst on threadId (Win32k ETW).
     // Arrives in time order per publication; a frame's anchor is resolved
@@ -188,6 +209,7 @@ public:
     void NoteDisplayStreamGap() {
         std::lock_guard<std::mutex> lock(mutex_);
         queueDepthMeasurable_ = false;
+        generatorFactor_.Restart();
     }
 
     void SetFrameGeneration(float baseFps, int multiplier, int fgType = 0) {
@@ -291,7 +313,7 @@ public:
         const int64_t newestObsUs = NewestObservationUsLocked();
         diagnostics.tagIntervalUs = tagCadence_.FreshIntervalUs(newestObsUs);
         diagnostics.tagStreamFresh = diagnostics.tagIntervalUs > 0;
-        diagnostics.measuredFgMultiplier = EffectiveFgMultiplierLocked();
+        diagnostics.measuredFgMultiplier = generatorFactor_.Proven();
         diagnostics.frameBeginIntervalUs = MedianRing(frameBeginIntervals_);
         diagnostics.markerIntervalUs = markerIntervalUs_;
         if (diagnostics.displayIntervalUs > 0 && diagnostics.applicationIntervalUs > 0) {
@@ -389,7 +411,10 @@ private:
     }
 
     bool IsMarkerCadenceFreshLocked(int64_t referenceUs) const;
-    int EffectiveFgMultiplierLocked() const;
+    // The application-frame cadence (0 = unknown) and how many samples stand
+    // behind it.
+    int64_t SourceIntervalUsLocked(int64_t referenceUs, size_t& samples) const;
+    void MeasureGeneratorFactorLocked(int64_t displayIntervalUs, bool composed);
     bool IsApplicationPresentStreamFreshLocked() const {
         if (applicationPresents_.Empty()) return false;
         const int64_t newestApp = applicationPresents_.Back();
@@ -656,12 +681,17 @@ private:
         displaysSinceQueueSeed_ = 0;
         queueDepthMeasurable_ = false;
         nativeGeneratorHoldApplied_ = false;
+        generatorFactor_.Restart();
+        lastDisplayComposed_ = false;
         if (resetTagCadence)
             tagCadence_.Reset();
     }
 
     mutable std::mutex mutex_;
     ApplicationTagCadence tagCadence_;
+    GeneratorFactorMeasurement generatorFactor_;
+    int factorRequest_ = 0;
+    bool lastDisplayComposed_ = false;
     ValueRing<256> presents_;
     ValueRing<32> presentIntervals_;
     ValueRing<256> applicationPresents_;
