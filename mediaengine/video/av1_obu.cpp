@@ -240,8 +240,97 @@ ParseResult ParseSequenceHeaderObu(const uint8_t* payload, size_t size, Sequence
     }
     if (bits.overrun())
         return Fail(ParseStatus::Truncated, "sequence_header");
+
+    // enable_superres, enable_cdef, enable_restoration (spec 5.5.1), followed
+    // by color_config() (spec 5.5.2).
+    bits.Read(3);
+    ColorConfig color;
+    const bool highBitdepth = bits.Flag();
+    if (seq.profile == 2 && highBitdepth) {
+        const bool twelveBit = bits.Flag();
+        color.bitDepth = twelveBit ? 12 : 10;
+    } else {
+        color.bitDepth = highBitdepth ? 10 : 8;
+    }
+    color.monoChrome = (seq.profile == 1) ? false : bits.Flag();
+    color.colorDescriptionPresent = bits.Flag();
+    if (color.colorDescriptionPresent) {
+        color.colorPrimaries = static_cast<uint8_t>(bits.Read(8));
+        color.transferCharacteristics = static_cast<uint8_t>(bits.Read(8));
+        color.matrixCoefficients = static_cast<uint8_t>(bits.Read(8));
+    }
+    if (color.monoChrome) {
+        color.fullRange = bits.Flag();
+        color.subsamplingX = 1;
+        color.subsamplingY = 1;
+        color.chromaSamplePosition = 0;
+    } else if (color.colorPrimaries == 1 && color.transferCharacteristics == 13 && color.matrixCoefficients == 0) {
+        color.fullRange = true;
+        color.subsamplingX = 0;
+        color.subsamplingY = 0;
+        color.chromaSamplePosition = 0;
+    } else {
+        color.fullRange = bits.Flag();
+        if (seq.profile == 0) {
+            color.subsamplingX = 1;
+            color.subsamplingY = 1;
+        } else if (seq.profile == 1) {
+            color.subsamplingX = 0;
+            color.subsamplingY = 0;
+        } else if (color.bitDepth == 12) {
+            color.subsamplingX = static_cast<uint8_t>(bits.Read(1));
+            color.subsamplingY = color.subsamplingX ? static_cast<uint8_t>(bits.Read(1)) : 0;
+        } else {
+            color.subsamplingX = 1;
+            color.subsamplingY = 0;
+        }
+        if (color.subsamplingX && color.subsamplingY)
+            color.chromaSamplePosition = static_cast<uint8_t>(bits.Read(2));
+        bits.Read(1);  // separate_uv_delta_q
+    }
+    if (!bits.overrun()) {
+        color.valid = true;
+        seq.colorConfig = color;
+    }
     seq.valid = true;
     *out = seq;
+    return {};
+}
+
+ParseResult FindSequenceHeader(const uint8_t* data, size_t size, bool* found, SequenceHeader* out) {
+    if (found)
+        *found = false;
+    if (!data || size == 0 || !out)
+        return {};
+    size_t offset = 0;
+    while (offset < size) {
+        const uint8_t header = data[offset++];
+        if (header & 0x80)
+            return Fail(ParseStatus::Truncated, "obu_forbidden_bit");
+        const uint8_t type = (header >> 3) & 0x0f;
+        const bool extension = (header & 0x04) != 0;
+        const bool hasSize = (header & 0x02) != 0;
+        if (extension) {
+            if (offset >= size)
+                return Fail(ParseStatus::Truncated, "obu_extension");
+            ++offset;
+        }
+        uint64_t payloadSize = size - offset;
+        if (hasSize && !ReadLeb128(data, size, &offset, &payloadSize))
+            return Fail(ParseStatus::Truncated, "obu_size");
+        if (payloadSize > size - offset)
+            return Fail(ParseStatus::Truncated, "obu_payload");
+        const uint8_t* payload = data + offset;
+        const size_t payloadBytes = static_cast<size_t>(payloadSize);
+        offset += payloadBytes;
+        if (type == kObuSequenceHeader) {
+            const ParseResult parsed = ParseSequenceHeaderObu(payload, payloadBytes, out);
+            if (parsed.status != ParseStatus::Ok)
+                return parsed;
+            if (found)
+                *found = true;
+        }
+    }
     return {};
 }
 

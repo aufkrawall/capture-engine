@@ -473,7 +473,7 @@ void VideoEncoder::AsyncWriteLoop() {
                     // Note: We use the same write logic as WriteFrame but simplified
                     out->stream_index = stream->index;
 
-                    if (!NormalizeHdrPacketIfNeeded(out))
+                    if (!NormalizePacketColorMetadataIfNeeded(out))
                         return;
 
                     av_packet_rescale_ts(out, codecCtx->time_base, stream->time_base);

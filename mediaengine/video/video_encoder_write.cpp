@@ -1,12 +1,13 @@
 #include "video_encoder_internal.h"
 
-bool VideoEncoder::NormalizeHdrPacketIfNeeded(AVPacket* packet) {
-    if (!packet || !stream || packet->stream_index != stream->index || !ShouldEncodeHdrOutput()) {
+bool VideoEncoder::NormalizePacketColorMetadataIfNeeded(AVPacket* packet) {
+    if (!packet || !stream || packet->stream_index != stream->index ||
+        !ce::video_metadata::SupportsCodecColorHeaderNormalization(stream->codecpar->codec_id)) {
         return true;
     }
 
     const int result =
-        ce::video_metadata::NormalizeHdrPacketMetadata(packet, stream->codecpar, codecCtx->time_base);
+        ce::video_metadata::NormalizePacketColorMetadata(packet, stream->codecpar, codecCtx->time_base);
     if (result < 0) {
         char error[AV_ERROR_MAX_STRING_SIZE] = {};
         av_strerror(result, error, sizeof(error));
@@ -14,16 +15,17 @@ bool VideoEncoder::NormalizeHdrPacketIfNeeded(AVPacket* packet) {
         // flag is never set here: one unnormalizable metadata packet must not
         // delete a recording's committed frames (see ce::mux disposition).
         DLL_Log(
-            "[HDR Metadata] ERROR: Failed to normalize packet-carried sequence header: %d (%s); dropping this "
+            "[%s Metadata] ERROR: Failed to normalize packet-carried sequence header: %d (%s); dropping this "
             "packet, output will report as degraded",
-            result, error);
+            ShouldEncodeHdrOutput() ? "HDR" : "SDR", result, error);
         hdrMetadataDropCount.fetch_add(1, std::memory_order_relaxed);
         return false;
     }
     if (result > 0 && !hdrPacketMetadataLogged) {
         DLL_Log(
-            "[HDR Metadata] Normalized packet-carried sequence header and NEW_EXTRADATA; ordinary packets bypass "
-            "the metadata filter");
+            "[%s Metadata] Normalized packet-carried sequence header; matching and ordinary packets bypass "
+            "the metadata filter",
+            ShouldEncodeHdrOutput() ? "HDR" : "SDR");
         hdrPacketMetadataLogged = true;
     }
     return true;
@@ -38,7 +40,7 @@ void VideoEncoder::WriteFrame(AVPacket* pkt) {
     // another thread can break it, and this is the one producing every packet.
     CancelExpiredOutputIo("write_frame");
 
-    if (!NormalizeHdrPacketIfNeeded(pkt)) {
+    if (!NormalizePacketColorMetadataIfNeeded(pkt)) {
         return;
     }
 

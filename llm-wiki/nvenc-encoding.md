@@ -12,6 +12,7 @@ Primary sources:
 - `tools/patches/ffmpeg/0001-matroska-add-timestamp-precision-option.patch`
 - `tools/patches/ffmpeg/0002-nvenc-bframe-cfr-improvements.patch`
 - `tools/patches/ffmpeg/0005-nvenc-idr-free-dynamic-bitrate.patch`
+- `tools/patches/ffmpeg/0009-nvenc-chroma-sample-location.patch`
 - `mediaengine/video/{av1_obu,av1_show_existing,av1_show_existing_session,encoder_rate_compensation}.{h,cpp}`
 - `ffmpeg_build/working/ffmpeg/libavcodec/{nvenc.c,nvenc_av1.c,utils.c}`
 - `tests/test_{config,video_encoder_options,video_encoder_source}.cpp`
@@ -131,9 +132,10 @@ HDR does not use NVENC-private `mastering-display`, `cll`, or
 `content_light_level` dictionary keys: those are not options exposed by the
 bundled NVENC wrappers. The shared metadata layer instead installs static
 side data on the codec context before open (the path NVENC actually consumes),
-on every frame, and on the stream parameters. HEVC/AV1 global headers are then
-normalized to limited/full range as configured, BT.2020-NCL/PQ, and Rec.2100
-top-left 4:2:0 siting. H.264 HDR is rejected; NVENC HDR uses HEVC or AV1.
+on every frame, and on the stream parameters. Global headers for both SDR
+(4:2:0 left / MPEG-2/4/H.264 siting) and HDR (BT.2020-NCL/PQ, Rec.2100 top-left
+4:2:0 siting) are normalized across H.264, HEVC, and AV1. H.264 HDR is rejected;
+NVENC HDR uses HEVC or AV1.
 
 The older `[Video] custom_options=split_encode_mode=...` route remains usable
 and wins over the dedicated setting, with a migration warning. HEVC weighted
@@ -175,6 +177,18 @@ dynamic bitrate support, bitrate reconfigures keep the GOP and rate-control stat
 instead of `resetEncoder=1, forceIDR=1`; read-only `dyn_bitrate_supported`,
 `bitrate_reconfigs` and `bitrate_reconfig_failures` report the outcome (AV1
 show-existing repeats, below).
+
+Patch 0009 (`0009-nvenc-chroma-sample-location.patch`, 2026-12-21) forwards
+`AVCodecContext::chroma_sample_location` to NVENC for 4:2:0 non-RGB inputs:
+`vui->chromaSampleLocationFlag/Top/Bot` for H.264/HEVC (Annex E `loc - 1`) and
+`av1->chromaSamplePosition` (`1 = vertical` for `AVCHROMA_LOC_LEFT`, `2 = colocated`
+for `AVCHROMA_LOC_TOPLEFT`). Because `nvenc.c` sets `av1->repeatSeqHdr = 1`,
+this fixes both `av1C` global headers and every repeated in-band AV1 keyframe
+sequence header at zero CPU cost; previously full-range SDR AV1 `.mp4` files
+(including HDR->SDR tone-mapped recordings) carried `CSP_UNKNOWN`, causing
+players like `mpv` to fall back to `mpeg1/jpeg` (`center`) on `left`-sited
+pixels. Verified on RTX 5070 in `VideoMetadataNvencTest` across AV1, HEVC, and
+H.264 (SDR full/limited and HDR).
 
 `tools/tests/test_ffmpeg_patch_utils.py` strictly applies the source-controlled patches, in order, to
 copies of their exact pinned FFmpeg target files. Semantic assertions guard the

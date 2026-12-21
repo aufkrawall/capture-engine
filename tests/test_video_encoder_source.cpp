@@ -171,9 +171,10 @@ TEST(VideoEncoderSourceTest, HdrFramesCarryBackendNeutralStaticMetadata) {
     ASSERT_NE(openCodec, std::string::npos);
     EXPECT_LT(configureMetadata, openCodec);
     EXPECT_NE(source.find("AddNominalHdrMetadataToCodecParameters"), std::string::npos);
-    EXPECT_NE(source.find("NormalizeHdrCodecExtradata"), std::string::npos);
-    EXPECT_NE(source.find("NormalizeHdrPacketMetadata"), std::string::npos);
-    EXPECT_NE(source.find("NormalizeHdrPacketIfNeeded"), std::string::npos);
+    EXPECT_NE(source.find("NormalizeCodecColorExtradata"), std::string::npos);
+    EXPECT_NE(source.find("NormalizePacketColorMetadata"), std::string::npos);
+    EXPECT_NE(source.find("NormalizePacketColorMetadataIfNeeded"), std::string::npos);
+    EXPECT_NE(source.find("[SDR Metadata] encoder/container/header contract:"), std::string::npos);
     EXPECT_NE(metadata.find("av_packet_get_side_data(packet, AV_PKT_DATA_NEW_EXTRADATA"), std::string::npos);
     EXPECT_NE(metadata.find("av_mastering_display_metadata_create_side_data(frame)"), std::string::npos);
     EXPECT_NE(metadata.find("av_content_light_metadata_create_side_data(frame)"), std::string::npos);

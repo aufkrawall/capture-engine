@@ -61,6 +61,13 @@ struct Sequence {
     uint8_t integerMv = 2;      // 0, 1 or 2 (SELECT), when screenContent > 0
     bool orderHint = true;
     uint8_t orderHintBits = 7;
+    bool highBitdepth = false;
+    bool colorDescriptionPresent = true;
+    uint8_t colorPrimaries = 1;           // BT.709
+    uint8_t transferCharacteristics = 1;  // BT.709
+    uint8_t matrixCoefficients = 1;       // BT.709
+    bool fullRange = false;
+    uint8_t chromaSamplePosition = 1;     // vertical (left)
 };
 
 struct Frame {
@@ -153,7 +160,19 @@ inline std::vector<uint8_t> SequencePayload(const Sequence& s) {
         if (s.orderHint)
             b.Put(s.orderHintBits - 1, 3);
     }
-    b.Put(0x2a5, 10);  // superres/cdef/restoration/color config (not parsed)
+    b.Put(0, 3);  // enable_superres, enable_cdef, enable_restoration
+    b.Put(s.highBitdepth, 1);
+    b.Put(0, 1);  // mono_chrome
+    b.Put(s.colorDescriptionPresent, 1);
+    if (s.colorDescriptionPresent) {
+        b.Put(s.colorPrimaries, 8);
+        b.Put(s.transferCharacteristics, 8);
+        b.Put(s.matrixCoefficients, 8);
+    }
+    b.Put(s.fullRange, 1);
+    b.Put(s.chromaSamplePosition, 2);
+    b.Put(0, 1);  // separate_uv_delta_q
+    b.Put(0, 1);  // film_grain_params_present
     return b.Finish();
 }
 

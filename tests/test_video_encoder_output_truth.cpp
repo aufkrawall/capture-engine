@@ -9,7 +9,7 @@ TEST(VideoEncoderOutputTruthTest, HdrMetadataFailureDropsOnlyThePacket) {
     const std::string source = ReadVideoEncoderSource();
     ASSERT_FALSE(source.empty());
 
-    const size_t function = source.find("bool VideoEncoder::NormalizeHdrPacketIfNeeded");
+    const size_t function = source.find("bool VideoEncoder::NormalizePacketColorMetadataIfNeeded");
     const size_t functionEnd = source.find("void VideoEncoder::WriteFrame", function);
     ASSERT_NE(function, std::string::npos);
     ASSERT_NE(functionEnd, std::string::npos);

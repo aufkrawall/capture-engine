@@ -152,6 +152,58 @@ TEST(Av1ObuTest, IntraOnlyAndSwitchFramesFollowTheSpecialCases) {
     EXPECT_EQ(info.frame.refreshFrameFlags, 0xff);
 }
 
+TEST(Av1ObuTest, SequenceHeaderParsesColorConfigAndChromaSamplePosition) {
+    struct ColorCase {
+        const char* name;
+        bool highBitdepth;
+        uint8_t primaries;
+        uint8_t trc;
+        uint8_t matrix;
+        bool fullRange;
+        uint8_t chromaSamplePosition;
+    };
+    const ColorCase cases[] = {
+        {"sdr_bt709_full_left", true, 1, 1, 1, true, 1},
+        {"sdr_bt709_limited_unknown", false, 1, 1, 1, false, 0},
+        {"hdr_bt2020_pq_topleft", true, 9, 16, 9, false, 2},
+    };
+    for (const ColorCase& c : cases) {
+        SCOPED_TRACE(c.name);
+        av1_test::Sequence s;
+        s.highBitdepth = c.highBitdepth;
+        s.colorDescriptionPresent = true;
+        s.colorPrimaries = c.primaries;
+        s.transferCharacteristics = c.trc;
+        s.matrixCoefficients = c.matrix;
+        s.fullRange = c.fullRange;
+        s.chromaSamplePosition = c.chromaSamplePosition;
+
+        const auto unit = av1_test::TemporalUnit(s, av1_test::Frame{}, true);
+        SequenceHeader seq;
+        bool found = false;
+        ASSERT_EQ(FindSequenceHeader(unit.data(), unit.size(), &found, &seq).status, ParseStatus::Ok);
+        ASSERT_TRUE(found);
+        ASSERT_TRUE(seq.colorConfig.valid);
+        EXPECT_EQ(seq.colorConfig.bitDepth, c.highBitdepth ? 10 : 8);
+        EXPECT_FALSE(seq.colorConfig.monoChrome);
+        EXPECT_TRUE(seq.colorConfig.colorDescriptionPresent);
+        EXPECT_EQ(seq.colorConfig.colorPrimaries, c.primaries);
+        EXPECT_EQ(seq.colorConfig.transferCharacteristics, c.trc);
+        EXPECT_EQ(seq.colorConfig.matrixCoefficients, c.matrix);
+        EXPECT_EQ(seq.colorConfig.fullRange, c.fullRange);
+        EXPECT_EQ(seq.colorConfig.subsamplingX, 1);
+        EXPECT_EQ(seq.colorConfig.subsamplingY, 1);
+        EXPECT_EQ(seq.colorConfig.chromaSamplePosition, c.chromaSamplePosition);
+    }
+
+    // A temporal unit without a sequence header reports found=false cleanly.
+    const auto frameOnly = av1_test::TemporalUnit({}, av1_test::Frame{}, false);
+    SequenceHeader seq;
+    bool found = true;
+    ASSERT_EQ(FindSequenceHeader(frameOnly.data(), frameOnly.size(), &found, &seq).status, ParseStatus::Ok);
+    EXPECT_FALSE(found);
+}
+
 TEST(Av1ObuTest, UnsupportedAndMalformedInputFailsClosed) {
     av1_test::Sequence reduced;
     reduced.reducedStill = true;

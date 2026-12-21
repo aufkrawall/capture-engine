@@ -206,18 +206,25 @@ for Matroska/MP4/MOV. This ordering is material: NVENC reads global HDR data at
 open, while AMF and QSV consume frame data. The directly mapped QSV frame keeps
 all properties through `av_frame_copy_props`.
 
-The coded color fields describe the pixels exactly. Static values are an
-explicit compatibility convention because post-DWM screen capture has neither
-source mastering data nor measured MaxCLL/MaxFALL: Display P3-D65, zero minimum,
-and the configurable `[Video] hdr_nominal_peak_nits` value (default 1000) for
-mastering maximum, MaxCLL, and MaxFALL. Logs call these values nominal rather
-than content-measured. HEVC and AV1 global headers are normalized with the
-bundled metadata BSFs so backend omissions cannot contradict the container.
-QSV AV1 supplies its sequence header in `AV_PKT_DATA_NEW_EXTRADATA`; only those
-rare header-bearing packets enter the same filter, while ordinary packets stay
-on the unchanged hot path. HDR H.264 is rejected as non-interoperable and Media
-Foundation remains SDR-only; supported HDR output is HEVC/AV1 through NVENC,
-AMF, or QSV.
+The coded color fields describe the pixels exactly across both SDR and HDR.
+Neither AMD AMF, Intel oneVPL/QSV, nor Media Foundation exposes a chroma-siting
+property in their FFmpeg wrappers or vendor SDK headers, so
+`mediaengine/video/video_metadata.cpp` normalizes H.264, HEVC, and AV1 global
+headers via the bundled `h264_metadata`, `hevc_metadata`, and `av1_metadata`
+BSFs for both SDR (4:2:0 left / `vertical` / type 0) and HDR (4:2:0 top-left /
+`colocated` / type 2). Packet normalization runs only for packets carrying
+`AV_PKT_DATA_NEW_EXTRADATA` (such as QSV AV1's deferred first-packet sequence
+header) or AV1 keyframes whose in-band `OBU_SEQUENCE_HEADER` disagrees with
+`stream->codecpar` (parsed via `av1_obu::FindSequenceHeader`, so patched
+`av1_nvenc` keyframes take zero BSF work while AMF/QSV/MF in-band sequence
+headers stay aligned). Ordinary packets stay on the unchanged hot path. Static
+HDR values are an explicit compatibility convention because post-DWM screen
+capture has neither source mastering data nor measured MaxCLL/MaxFALL: Display
+P3-D65, zero minimum, and the configurable `[Video] hdr_nominal_peak_nits` value
+(default 1000) for mastering maximum, MaxCLL, and MaxFALL. Logs call these
+values nominal rather than content-measured. HDR H.264 is rejected as
+non-interoperable and Media Foundation remains SDR-only; supported HDR output is
+HEVC/AV1 through NVENC, AMF, or QSV.
 
 In-band static HDR metadata is written by the encoders, not by CE: the global
 header BSFs above touch only color/range/siting. The mastering-display units

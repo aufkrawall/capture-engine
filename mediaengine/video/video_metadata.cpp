@@ -1,5 +1,7 @@
 #include "video_metadata.h"
 
+#include "av1_obu.h"
+
 extern "C" {
 #include <libavcodec/bsf.h>
 #include <libavcodec/packet.h>
@@ -46,15 +48,54 @@ int SetBsfInt(AVBSFContext* bsf, const char* name, int64_t value) {
     return av_opt_set_int(bsf->priv_data, name, value, 0);
 }
 
-int AllocateConfiguredHdrBsf(const AVCodecParameters* parameters, AVRational timeBase, AVBSFContext** output) {
-    if (!parameters || !output || parameters->chroma_location != AVCHROMA_LOC_TOPLEFT ||
-        parameters->color_primaries != AVCOL_PRI_BT2020 || parameters->color_trc != AVCOL_TRC_SMPTE2084 ||
-        parameters->color_space != AVCOL_SPC_BT2020_NCL) {
+const char* Av1ChromaSamplePositionOption(AVChromaLocation location, bool* valid) {
+    *valid = true;
+    switch (location) {
+        case AVCHROMA_LOC_UNSPECIFIED:
+            return nullptr;
+        case AVCHROMA_LOC_LEFT:
+            return "vertical";
+        case AVCHROMA_LOC_TOPLEFT:
+            return "colocated";
+        default:
+            // AV1 color_config() only encodes unknown (0), vertical/left (1),
+            // and colocated/top-left (2); center/other values have no code.
+            *valid = false;
+            return nullptr;
+    }
+}
+
+bool Av1SequenceHeaderMatchesParameters(const ce::media::av1::SequenceHeader& seq,
+                                        const AVCodecParameters* parameters) {
+    if (!seq.valid || !seq.colorConfig.valid || !parameters)
+        return false;
+    const ce::media::av1::ColorConfig& color = seq.colorConfig;
+    const bool expectFullRange = parameters->color_range == AVCOL_RANGE_JPEG;
+    if (!color.colorDescriptionPresent || color.colorPrimaries != static_cast<uint8_t>(parameters->color_primaries) ||
+        color.transferCharacteristics != static_cast<uint8_t>(parameters->color_trc) ||
+        color.matrixCoefficients != static_cast<uint8_t>(parameters->color_space) ||
+        color.fullRange != expectFullRange) {
+        return false;
+    }
+    if (!color.monoChrome && color.subsamplingX != 0 && color.subsamplingY != 0) {
+        if (parameters->chroma_location == AVCHROMA_LOC_LEFT && color.chromaSamplePosition != 1)
+            return false;
+        if (parameters->chroma_location == AVCHROMA_LOC_TOPLEFT && color.chromaSamplePosition != 2)
+            return false;
+    }
+    return true;
+}
+
+int AllocateConfiguredColorBsf(const AVCodecParameters* parameters, AVRational timeBase, AVBSFContext** output) {
+    if (!parameters || !output || parameters->color_primaries == AVCOL_PRI_UNSPECIFIED ||
+        parameters->color_trc == AVCOL_TRC_UNSPECIFIED || parameters->color_space == AVCOL_SPC_UNSPECIFIED) {
         return AVERROR(EINVAL);
     }
 
     const char* filterName = nullptr;
-    if (parameters->codec_id == AV_CODEC_ID_HEVC) {
+    if (parameters->codec_id == AV_CODEC_ID_H264) {
+        filterName = "h264_metadata";
+    } else if (parameters->codec_id == AV_CODEC_ID_HEVC) {
         filterName = "hevc_metadata";
     } else if (parameters->codec_id == AV_CODEC_ID_AV1) {
         filterName = "av1_metadata";
@@ -85,21 +126,36 @@ int AllocateConfiguredHdrBsf(const AVCodecParameters* parameters, AVRational tim
         result = rc;
         return result < 0;
     };
-    if (parameters->codec_id == AV_CODEC_ID_HEVC) {
+    if (parameters->codec_id == AV_CODEC_ID_H264 || parameters->codec_id == AV_CODEC_ID_HEVC) {
         if (setFailed(SetBsfInt(bsf, "video_full_range_flag", fullRange)) ||
             setFailed(SetBsfInt(bsf, "colour_primaries", parameters->color_primaries)) ||
             setFailed(SetBsfInt(bsf, "transfer_characteristics", parameters->color_trc)) ||
-            setFailed(SetBsfInt(bsf, "matrix_coefficients", parameters->color_space)) ||
-            setFailed(SetBsfInt(bsf, "chroma_sample_loc_type", 2))) {
+            setFailed(SetBsfInt(bsf, "matrix_coefficients", parameters->color_space))) {
             av_bsf_free(&bsf);
             return result;
         }
+        if (parameters->chroma_location >= AVCHROMA_LOC_LEFT && parameters->chroma_location <= AVCHROMA_LOC_BOTTOM) {
+            if (setFailed(SetBsfInt(bsf, "chroma_sample_loc_type",
+                                    static_cast<int64_t>(parameters->chroma_location) - 1))) {
+                av_bsf_free(&bsf);
+                return result;
+            }
+        } else if (parameters->chroma_location != AVCHROMA_LOC_UNSPECIFIED) {
+            av_bsf_free(&bsf);
+            return AVERROR(EINVAL);
+        }
     } else {
+        bool chromaValid = false;
+        const char* av1ChromaPos = Av1ChromaSamplePositionOption(parameters->chroma_location, &chromaValid);
+        if (!chromaValid) {
+            av_bsf_free(&bsf);
+            return AVERROR(EINVAL);
+        }
         if (setFailed(SetBsfInt(bsf, "color_range", fullRange)) ||
             setFailed(SetBsfInt(bsf, "color_primaries", parameters->color_primaries)) ||
             setFailed(SetBsfInt(bsf, "transfer_characteristics", parameters->color_trc)) ||
             setFailed(SetBsfInt(bsf, "matrix_coefficients", parameters->color_space)) ||
-            setFailed(av_opt_set(bsf->priv_data, "chroma_sample_position", "colocated", 0))) {
+            (av1ChromaPos && setFailed(av_opt_set(bsf->priv_data, "chroma_sample_position", av1ChromaPos, 0)))) {
             av_bsf_free(&bsf);
             return result;
         }
@@ -118,6 +174,10 @@ int AllocateConfiguredHdrBsf(const AVCodecParameters* parameters, AVRational tim
 
 int ClampHdrNominalPeakNits(int nominalPeakNits) {
     return std::clamp(nominalPeakNits, kMinHdrNominalPeakNits, kMaxHdrNominalPeakNits);
+}
+
+bool SupportsCodecColorHeaderNormalization(AVCodecID codecId) {
+    return codecId == AV_CODEC_ID_H264 || codecId == AV_CODEC_ID_HEVC || codecId == AV_CODEC_ID_AV1;
 }
 
 int AddNominalHdrMetadataToCodecContext(AVCodecContext* codec, int nominalPeakNits) {
@@ -210,18 +270,19 @@ int AddNominalHdrMetadataToCodecParameters(AVCodecParameters* parameters, int no
     return 0;
 }
 
-int NormalizeHdrCodecExtradata(AVCodecParameters* parameters, AVRational timeBase) {
+int NormalizeCodecColorExtradata(AVCodecParameters* parameters, AVRational timeBase) {
     if (!parameters) {
         return AVERROR(EINVAL);
     }
     if (!parameters->extradata || parameters->extradata_size <= 0) {
         // QSV AV1 supplies its sequence header as NEW_EXTRADATA on the first
-        // packet. NormalizeHdrPacketMetadata handles that path.
+        // packet. NormalizePacketColorMetadata handles that path.
         return 0;
     }
 
+    const AVChromaLocation requestedChroma = parameters->chroma_location;
     AVBSFContext* bsf = nullptr;
-    int result = AllocateConfiguredHdrBsf(parameters, timeBase, &bsf);
+    int result = AllocateConfiguredColorBsf(parameters, timeBase, &bsf);
     if (result < 0) {
         return result;
     }
@@ -236,21 +297,34 @@ int NormalizeHdrCodecExtradata(AVCodecParameters* parameters, AVRational timeBas
 
     result = avcodec_parameters_copy(parameters, bsf->par_out);
     if (result >= 0) {
-        parameters->chroma_location = AVCHROMA_LOC_TOPLEFT;
+        parameters->chroma_location = requestedChroma;
     }
     return finish(result);
 }
 
-int NormalizeHdrPacketMetadata(AVPacket* packet, const AVCodecParameters* parameters, AVRational timeBase) {
+int NormalizePacketColorMetadata(AVPacket* packet, const AVCodecParameters* parameters, AVRational timeBase) {
     if (!packet || !parameters) {
         return AVERROR(EINVAL);
     }
-    if (!av_packet_get_side_data(packet, AV_PKT_DATA_NEW_EXTRADATA, nullptr)) {
+    const bool hasNewExtradata = av_packet_get_side_data(packet, AV_PKT_DATA_NEW_EXTRADATA, nullptr) != nullptr;
+    bool needsInbandAv1SequenceFix = false;
+    if (!hasNewExtradata && parameters->codec_id == AV_CODEC_ID_AV1 && (packet->flags & AV_PKT_FLAG_KEY) != 0 &&
+        packet->data && packet->size > 0) {
+        ce::media::av1::SequenceHeader seq;
+        bool foundSeq = false;
+        const ce::media::av1::ParseResult parsed =
+            ce::media::av1::FindSequenceHeader(packet->data, static_cast<size_t>(packet->size), &foundSeq, &seq);
+        if (parsed.status == ce::media::av1::ParseStatus::Ok && foundSeq &&
+            !Av1SequenceHeaderMatchesParameters(seq, parameters)) {
+            needsInbandAv1SequenceFix = true;
+        }
+    }
+    if (!hasNewExtradata && !needsInbandAv1SequenceFix) {
         return 0;
     }
 
     AVBSFContext* bsf = nullptr;
-    int result = AllocateConfiguredHdrBsf(parameters, timeBase, &bsf);
+    int result = AllocateConfiguredColorBsf(parameters, timeBase, &bsf);
     if (result < 0) {
         return result;
     }

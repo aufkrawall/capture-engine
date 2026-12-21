@@ -22,14 +22,24 @@ int AddNominalHdrMetadataToCodecContext(AVCodecContext* codec, int nominalPeakNi
 int AddNominalHdrMetadataToFrame(AVFrame* frame, int nominalPeakNits);
 int AddNominalHdrMetadataToCodecParameters(AVCodecParameters* parameters, int nominalPeakNits);
 
-// Rewrite only global-header extradata. No packet/per-frame bitstream filter is
-// retained, so chroma/color normalization adds no steady-state encode cost.
-int NormalizeHdrCodecExtradata(AVCodecParameters* parameters, AVRational timeBase);
+// True for codecs whose bitstream headers carry explicit color/range/chroma
+// siting normalized by CE's bundled FFmpeg metadata BSFs (H.264, HEVC, AV1).
+bool SupportsCodecColorHeaderNormalization(AVCodecID codecId);
 
-// Some encoders (notably QSV AV1) publish their sequence header as
-// AV_PKT_DATA_NEW_EXTRADATA on the first packet rather than at codec open.
-// Normalize only packets carrying that side data; ordinary encoded packets do
-// not enter the bitstream filter.
-int NormalizeHdrPacketMetadata(AVPacket* packet, const AVCodecParameters* parameters, AVRational timeBase);
+// Rewrite global-header extradata for both SDR and HDR streams so coded color,
+// range, and 4:2:0 chroma siting match the pixels regardless of encoder backend
+// (NVENC, AMF, QSV, MF) or container (including MP4, which has no chroma-siting
+// container box). No persistent per-frame bitstream filter is retained.
+int NormalizeCodecColorExtradata(AVCodecParameters* parameters, AVRational timeBase);
+
+// Normalize packet-carried headers when needed:
+//   - packets carrying AV_PKT_DATA_NEW_EXTRADATA (e.g. QSV AV1's deferred
+//     sequence header on the first packet), and
+//   - AV1 keyframe packets whose in-band OBU_SEQUENCE_HEADER disagrees with
+//     `parameters` (e.g. backends that repeat sequence headers with unknown
+//     chroma_sample_position).
+// Ordinary packets bypass the bitstream filter completely; matching AV1
+// keyframes (such as patched av1_nvenc) also return 0 with no BSF allocation.
+int NormalizePacketColorMetadata(AVPacket* packet, const AVCodecParameters* parameters, AVRational timeBase);
 
 }  // namespace ce::video_metadata

@@ -228,7 +228,7 @@ private:
     void LogPacketTimelineSummary(int64_t finalDurationUs);
     uint64_t GetWrittenVideoPacketCount() const;
     bool FinalizeOutputPublication(int trailerResult, int closeResult, int64_t finalDurationUs);
-    bool NormalizeHdrPacketIfNeeded(AVPacket* packet);
+    bool NormalizePacketColorMetadataIfNeeded(AVPacket* packet);
     bool IsLiveOutput() const;
     std::string OutputTargetForLog() const;
     void ArmOutputIoDeadline();

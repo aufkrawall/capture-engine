@@ -155,8 +155,8 @@ bool VideoEncoder::ConfigureAndOpenCodec() {
     bd = resolvedFormat.bitDepth;
     chroma = resolvedFormat.chroma;
     bool use10bit = resolvedFormat.use10Bit;
-    // Rec.2100 4:2:0 uses top-left siting. The direct HDR shader implements
-    // that phase; the SDR VideoProcessor uses the conventional left position.
+    // Rec.2100 4:2:0 uses top-left siting; SDR 4:2:0 uses conventional left
+    // (MPEG-2/4/H.264) siting. Both CE's shaders and the VP fallback match.
     codecCtx->chroma_sample_location = (resolvedFormat.chroma == "420")
                                            ? (outputIsHDR ? AVCHROMA_LOC_TOPLEFT : AVCHROMA_LOC_LEFT)
                                            : AVCHROMA_LOC_UNSPECIFIED;
@@ -375,14 +375,18 @@ bool VideoEncoder::ConfigureAndOpenCodec() {
         return false;
     }
     stream->codecpar->chroma_location = codecCtx->chroma_sample_location;
-    if (outputIsHDR) {
-        const bool hasOpenTimeGlobalHeader = stream->codecpar->extradata && stream->codecpar->extradata_size > 0;
-        ret = ce::video_metadata::NormalizeHdrCodecExtradata(stream->codecpar, codecCtx->time_base);
+    const bool hasOpenTimeGlobalHeader = stream->codecpar->extradata && stream->codecpar->extradata_size > 0;
+    const bool normalizeColorHeaders =
+        ce::video_metadata::SupportsCodecColorHeaderNormalization(stream->codecpar->codec_id);
+    if (normalizeColorHeaders) {
+        ret = ce::video_metadata::NormalizeCodecColorExtradata(stream->codecpar, codecCtx->time_base);
         if (ret < 0) {
-            DLL_Log("[HDR Metadata] Failed to normalize global codec headers: %d", ret);
+            DLL_Log("[%s Metadata] Failed to normalize global codec headers: %d", outputIsHDR ? "HDR" : "SDR", ret);
             codecOpenFailed = true;
             return false;
         }
+    }
+    if (outputIsHDR) {
         ret = ce::video_metadata::AddNominalHdrMetadataToCodecParameters(stream->codecpar,
                                                                          savedConfig.hdrNominalPeakNits);
         if (ret < 0) {
@@ -396,6 +400,11 @@ bool VideoEncoder::ConfigureAndOpenCodec() {
             "mastering=P3-D65 min=0 max=%d-nit MaxCLL=%d MaxFALL=%d "
             "values=nominal-not-content-measured",
             hasOpenTimeGlobalHeader ? "normalized-at-open" : "normalize-new-extradata-packets", peak, peak, peak);
+    } else if (normalizeColorHeaders) {
+        const char* chromaName = av_chroma_location_name(stream->codecpar->chroma_location);
+        DLL_Log("[SDR Metadata] encoder/container/header contract: space=%s range=%s chroma=%s header=%s", cs.c_str(),
+                DescribeOutputRange(outputRange), chromaName ? chromaName : "unspecified",
+                hasOpenTimeGlobalHeader ? "normalized-at-open" : "normalize-new-extradata-packets");
     }
     stream->time_base = codecCtx->time_base;
     stream->avg_frame_rate = codecCtx->framerate;

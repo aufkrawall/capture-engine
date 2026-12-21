@@ -32,6 +32,20 @@ enum class ParseStatus : uint8_t {
     Unsupported,  // valid AV1 outside the supported subset (see reason)
 };
 
+struct ColorConfig {
+    bool valid = false;
+    uint8_t bitDepth = 8;
+    bool monoChrome = false;
+    bool colorDescriptionPresent = false;
+    uint8_t colorPrimaries = 2;           // AVCOL_PRI_UNSPECIFIED
+    uint8_t transferCharacteristics = 2;  // AVCOL_TRC_UNSPECIFIED
+    uint8_t matrixCoefficients = 2;       // AVCOL_SPC_UNSPECIFIED
+    bool fullRange = false;
+    uint8_t subsamplingX = 1;
+    uint8_t subsamplingY = 1;
+    uint8_t chromaSamplePosition = 0;  // 0: unknown, 1: vertical (left), 2: colocated (top-left)
+};
+
 struct SequenceHeader {
     bool valid = false;
     uint8_t profile = 0;
@@ -49,6 +63,7 @@ struct SequenceHeader {
     uint8_t forceScreenContentTools = 0;
     uint8_t forceIntegerMv = 0;
     uint8_t orderHintBits = 0;
+    ColorConfig colorConfig;
 };
 
 struct FrameHeader {
@@ -76,6 +91,11 @@ struct ParseResult {
 };
 
 ParseResult ParseSequenceHeaderObu(const uint8_t* payload, size_t size, SequenceHeader* out);
+
+// Walks OBU framing in `data` and parses only OBU_SEQUENCE_HEADER OBUs without
+// parsing frame headers. Sets `*found = true` if at least one sequence header
+// OBU was present (returning the last one in `*out`).
+ParseResult FindSequenceHeader(const uint8_t* data, size_t size, bool* found, SequenceHeader* out);
 
 // Walks every OBU of `data`. A sequence header OBU replaces `sequence`; the
 // frame header uses the sequence valid at that point. `extradata` style input
