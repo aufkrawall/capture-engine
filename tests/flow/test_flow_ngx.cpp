@@ -192,7 +192,14 @@ TEST(FlowNGX, CreationAndEvaluationPreserveObservedFactorsAndLegacyLatch) {
         void* handle = runtime.Create(feature);
         ASSERT_NE(handle, nullptr);
         EXPECT_TRUE(game.PublishedNGX().fgActive);
-        EXPECT_EQ(game.PublishedNGX().fgMultiplier, 3) << "creation, feature " << feature;
+        if (feature == 9) {
+            EXPECT_EQ(game.PublishedNGX().fgMultiplier, 3) << "creation seeds feature 9 while no factor is known";
+        } else {
+            EXPECT_EQ(game.PublishedNGX().fgMultiplier, 4)
+                << "creation must preserve the already-evaluated factor from feature 9";
+            ASSERT_TRUE(runtime.Evaluate(handle));
+            EXPECT_EQ(game.PublishedNGX().fgMultiplier, 3) << "evaluation updates feature 11 to 3x";
+        }
         runtime.SetGeneratedFrames(3);
         ASSERT_TRUE(runtime.Evaluate(handle));
         EXPECT_EQ(game.PublishedNGX().fgMultiplier, 4) << "evaluation, feature " << feature;
@@ -208,7 +215,7 @@ TEST(FlowNGX, CreationAndEvaluationPreserveObservedFactorsAndLegacyLatch) {
     ASSERT_TRUE(runtime.Release(legacy));
     ASSERT_TRUE(runtime.Close());
     EXPECT_EQ(runtime.Counters().creates, 3u);
-    EXPECT_EQ(runtime.Counters().evaluations, 4u);
+    EXPECT_EQ(runtime.Counters().evaluations, 5u);
     ExpectEveryPresentCoveredOnce(game);
     ExpectNoDebugLayerErrors();
 }

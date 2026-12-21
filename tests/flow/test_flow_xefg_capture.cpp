@@ -102,8 +102,8 @@ void RecordXeFG(bool includeOverlay) {
     ASSERT_TRUE(game.SetXeFGFrameGeneration(true, 1)) << game.Error();
     ASSERT_TRUE(record(60)) << game.Error();
     EXPECT_GE(reader.frames - before, AllOutputs(60, 2) - 2) << "the returning XeFG swapchain must record every output";
-    EXPECT_GT(reader.generations.size(), nativeGenerations)
-        << "the returning XeFG swapchain must publish a new transport generation";
+    EXPECT_EQ(reader.generations.size(), nativeGenerations)
+        << "returning to XeFG with the same device, size and format must reuse the shared capture textures";
     ExpectPublished(game, kXeFGStatusType, 2, "XeFG on after returning");
 
     EXPECT_GT(reader.shades.size(), 12u) << "published textures must contain advancing pixels";
