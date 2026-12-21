@@ -34,6 +34,7 @@ class FfmpegCustomPatchTest(unittest.TestCase):
             PATCH_DIR / "0005-nvenc-idr-free-dynamic-bitrate.patch",
             PATCH_DIR / "0006-amfenc-av1-hdr-mastering-units.patch",
             PATCH_DIR / "0007-aac-nmr-bounded-frame-legality.patch",
+            PATCH_DIR / "0009-nvenc-chroma-sample-location.patch",
         ]
         targets = [
             Path("libavcodec/amfenc.c"),
@@ -95,6 +96,9 @@ class FfmpegCustomPatchTest(unittest.TestCase):
             self.assertIn("Automatic B-reference mode", nvenc)
             self.assertIn("params.forceIDR = !ctx->idr_free_bitrate_change;", nvenc)
             self.assertIn("max_qp_b is ignored in constant-QP mode", nvenc)
+            self.assertIn("vui->chromaSampleLocationFlag = 1;", nvenc)
+            self.assertIn("av1->chromaSamplePosition = 1;", nvenc)
+            self.assertIn("av1->chromaSamplePosition = 2;", nvenc)
             self.assertIn("timestamp_precision", matroska)
             self.assertIn('"?tcp_nodelay=%d", rt->tcp_nodelay', rtmp)
 
@@ -163,6 +167,20 @@ class FfmpegCustomPatchTest(unittest.TestCase):
         self.assertEqual(added.count("amf_av1_hdr_mastering_units(frame, hdrmeta);"), 1)
         self.assertNotIn("ContentLightLevel", added)
         self.assertNotIn("FrameAverageLightLevel", added)
+        self.assertEqual(removed, [])
+
+    def test_nvenc_chroma_location_patch_maps_420_siting_across_all_three_codecs(self) -> None:
+        patch_text = (PATCH_DIR / "0009-nvenc-chroma-sample-location.patch").read_text(encoding="utf-8")
+        added = added_patch_lines(patch_text)
+        removed = [line for line in patch_text.splitlines() if line.startswith("-") and not line.startswith("---")]
+
+        self.assertEqual(added.count("vui->chromaSampleLocationFlag = 1;"), 2)
+        self.assertEqual(added.count("avctx->chroma_sample_location - 1;"), 4)
+        self.assertIn("h264->chromaFormatIDC == 1", added)
+        self.assertIn("hevc->chromaFormatIDC == 1", added)
+        self.assertIn("av1->chromaFormatIDC == 1", added)
+        self.assertIn("av1->chromaSamplePosition = 1;", added)
+        self.assertIn("av1->chromaSamplePosition = 2;", added)
         self.assertEqual(removed, [])
 
     def test_rtmps_patch_forwards_low_latency_socket_policy(self) -> None:

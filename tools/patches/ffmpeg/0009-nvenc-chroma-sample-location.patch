@@ -1,0 +1,50 @@
+diff --git a/libavcodec/nvenc.c b/libavcodec/nvenc.c
+--- a/libavcodec/nvenc.c
++++ b/libavcodec/nvenc.c
+@@ -1312,7 +1312,15 @@ static av_cold int nvenc_setup_h264_config(AVCodecContext *avctx)
+ 
+     vui->bitstreamRestrictionFlag = cc->gopLength != 1 || avctx->profile < AV_PROFILE_H264_HIGH;
+ 
+     h264->chromaFormatIDC = IS_YUV444(ctx->data_pix_fmt) ? 3 : IS_YUV422(ctx->data_pix_fmt) ? 2 : 1;
++
++    if (h264->chromaFormatIDC == 1 && !(pixdesc->flags & AV_PIX_FMT_FLAG_RGB) &&
++        avctx->chroma_sample_location >= AVCHROMA_LOC_LEFT &&
++        avctx->chroma_sample_location <= AVCHROMA_LOC_BOTTOM) {
++        vui->chromaSampleLocationFlag = 1;
++        vui->chromaSampleLocationTop  = avctx->chroma_sample_location - 1;
++        vui->chromaSampleLocationBot  = avctx->chroma_sample_location - 1;
++    }
+ 
+     h264->level = ctx->level;
+ 
+@@ -1504,7 +1512,15 @@ static av_cold int nvenc_setup_hevc_config(AVCodecContext *avctx)
+     }
+ #endif
+ 
+     hevc->chromaFormatIDC = IS_YUV444(ctx->data_pix_fmt) ? 3 : IS_YUV422(ctx->data_pix_fmt) ? 2 : 1;
++
++    if (hevc->chromaFormatIDC == 1 && !(pixdesc->flags & AV_PIX_FMT_FLAG_RGB) &&
++        avctx->chroma_sample_location >= AVCHROMA_LOC_LEFT &&
++        avctx->chroma_sample_location <= AVCHROMA_LOC_BOTTOM) {
++        vui->chromaSampleLocationFlag = 1;
++        vui->chromaSampleLocationTop  = avctx->chroma_sample_location - 1;
++        vui->chromaSampleLocationBot  = avctx->chroma_sample_location - 1;
++    }
+ 
+ #ifdef NVENC_HAVE_NEW_BIT_DEPTH_API
+     hevc->inputBitDepth = IS_10BIT(ctx->data_pix_fmt) ? NV_ENC_BIT_DEPTH_10 : NV_ENC_BIT_DEPTH_8;
+@@ -1609,7 +1625,14 @@ static av_cold int nvenc_setup_av1_config(AVCodecContext *avctx)
+     av1->disableSeqHdr = 0;
+     av1->repeatSeqHdr  = 1;
+ 
+     av1->chromaFormatIDC = IS_YUV444(ctx->data_pix_fmt) ? 3 : 1;
++
++    if (av1->chromaFormatIDC == 1 && !(pixdesc->flags & AV_PIX_FMT_FLAG_RGB)) {
++        if (avctx->chroma_sample_location == AVCHROMA_LOC_LEFT)
++            av1->chromaSamplePosition = 1;
++        else if (avctx->chroma_sample_location == AVCHROMA_LOC_TOPLEFT)
++            av1->chromaSamplePosition = 2;
++    }
+ 
+ #ifdef NVENC_HAVE_NEW_BIT_DEPTH_API
+     av1->inputBitDepth = IS_10BIT(ctx->data_pix_fmt) ? NV_ENC_BIT_DEPTH_10 : NV_ENC_BIT_DEPTH_8;

@@ -152,7 +152,7 @@ class FfmpegDependencyManifestTest(unittest.TestCase):
         self.assertIn('"--enable-encoder=libaom_av1"', build_source)
         self.assertIn('"--enable-decoder=libaom_av1"', build_source)
         self.assertNotIn('"--enable-encoder=libaom-av1"', build_source)
-        self.assertIn('"--enable-bsf=hevc_metadata,av1_metadata"', build_source)
+        self.assertIn('"--enable-bsf=h264_metadata,hevc_metadata,av1_metadata"', build_source)
         self.assertIn('"--enable-schannel"', build_source)
         self.assertIn('"--enable-protocol=file,rtmp,rtmps,tcp,tls"', build_source)
         self.assertIn('"--disable-protocol=dtls,udp,udplite"', build_source)
@@ -160,7 +160,7 @@ class FfmpegDependencyManifestTest(unittest.TestCase):
         # cache-version bump, so this pin is updated by hand when that happens.
         self.assertIn('f"--build-suffix={FFMPEG_BUILD_SUFFIX}"', build_source)
         self.assertIn('"--pkg-config-flags=--static"', build_source)
-        self.assertIn("FFMPEG_BUILD_CONFIGURATION_VERSION = 14", build_source)
+        self.assertIn("FFMPEG_BUILD_CONFIGURATION_VERSION = 15", build_source)
 
 
 class PrivateFfmpegNamesTest(unittest.TestCase):

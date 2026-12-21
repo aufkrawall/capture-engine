@@ -189,6 +189,28 @@ mono ABR at 160 kbps and the near-cap CBR run could not reach a legal frame with
 32 passes and all three runtime tests failed with `AVERROR_BUG`. `AudioMuxIntegrationTest` checks dense
 320 kbps AAC transitions and exact track endpoints through Matroska and MP4.
 
+### 0009-nvenc-chroma-sample-location.patch
+
+Forwards `AVCodecContext::chroma_sample_location` to NVENC for 4:2:0 YUV inputs
+across H.264, HEVC, and AV1:
+
+- **H.264 / HEVC:** sets `vui->chromaSampleLocationFlag = 1` and
+  `chromaSampleLocationTop = chromaSampleLocationBot = avctx->chroma_sample_location - 1`
+  (ITU-T Annex E `chroma_sample_loc_type` 0..5) when `chromaFormatIDC == 1` and
+  the input is non-RGB.
+- **AV1:** sets `av1->chromaSamplePosition` to `1` (`CSP_VERTICAL`, left) for
+  `AVCHROMA_LOC_LEFT` and `2` (`CSP_COLOCATED`, top-left) for
+  `AVCHROMA_LOC_TOPLEFT` when `chromaFormatIDC == 1` and the input is non-RGB.
+
+**Problem:** stock FFmpeg's `nvenc.c` never populates these NVENC fields, so
+`av1_nvenc` wrote `chroma_sample_position = 0` (`CSP_UNKNOWN`) into both `av1C`
+extradata and every repeated keyframe `OBU_SEQUENCE_HEADER` (`repeatSeqHdr = 1`).
+In `.mp4` (which has no container-level chroma-siting box) with `color_range=full`,
+players such as `mpv` then fell back to `mpeg1/jpeg` (`center`) siting even
+though CaptureEngine's SDR shaders produce `left`-sited (`mpeg2/4/h264`) chroma.
+Wiring the native NVENC fields fixes both global headers and every repeated
+in-band keyframe header at zero CPU cost.
+
 ## Applying Patches
 
 Patches are automatically applied by `build.py` during the FFmpeg build step.

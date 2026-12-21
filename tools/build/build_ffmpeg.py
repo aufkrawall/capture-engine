@@ -628,7 +628,7 @@ class FFmpegBuilder:
             # dependency even after --disable-protocols. Publishing uses only
             # stream TLS; the local Schannel patch makes that closure linkable.
             "--disable-protocol=dtls,udp,udplite",
-            "--enable-bsf=hevc_metadata,av1_metadata",
+            "--enable-bsf=h264_metadata,hevc_metadata,av1_metadata",
             "--enable-muxer=mp4,matroska,mov,flv,ts,avif",
             "--enable-demuxer=concat,matroska,mov,mp4",
             # SW Encoders (Audio)
@@ -716,7 +716,7 @@ def _is_commit_ref(ref):
     return bool(re.fullmatch(r"[0-9a-fA-F]{40}", ref or ""))
 
 
-FFMPEG_BUILD_CONFIGURATION_VERSION = 14  # 13: --build-suffix, static dependencies; 14: static view first in LDFLAGS
+FFMPEG_BUILD_CONFIGURATION_VERSION = 15  # 14: static view first in LDFLAGS; 15: enable h264_metadata BSF
 
 
 def ffmpeg_build_configuration_fingerprint():
