@@ -4,7 +4,8 @@
 
 void ProcessFrame(IDXGISwapChain* pSwapChain, bool processCapture, bool applicationSourcePresent,
                   bool frameGenerationPresentationActive,
-                  ce::dx12_process_frame_diagnostics::StageTimings* diagnostics) {
+                  ce::dx12_process_frame_diagnostics::StageTimings* diagnostics,
+                  const FrameCaptureMetadata* finalOutputMetadata) {
     static thread_local bool s_inProcessFrame = false;
     if (s_inProcessFrame) {
         if (diagnostics) {
@@ -26,7 +27,7 @@ void ProcessFrame(IDXGISwapChain* pSwapChain, bool processCapture, bool applicat
             "gated on the overlay fence)");
     }
     FrameProcessSession session(pSwapChain, processCapture, applicationSourcePresent,
-                               frameGenerationPresentationActive, diagnostics);
+                               frameGenerationPresentationActive, diagnostics, finalOutputMetadata);
     session.Run();
 }
 

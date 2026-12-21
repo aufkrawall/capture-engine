@@ -2,10 +2,13 @@
 
 #include <cmath>
 #include <cstdint>
+#include <filesystem>
+#include <string>
 #include <vector>
 
 #include "common/capture/capture_pipeline_policy.h"
 #include "hook/pacing/capture_pacing.h"
+#include "source_fragment_reader.h"
 
 namespace {
 
@@ -102,6 +105,99 @@ TEST(RuntimeFinalOutputCadenceTest, VirtualLeadClampBypassRespectsPublicationCei
         EXPECT_EQ(gate.acceptedCaptureCount.load(), 1u);
         EXPECT_EQ(gate.pacedCaptureSkipCount.load(), 1u);
     }
+}
+
+// Reproduces Talos 20261221_152250 XeFG 2x (15:29:32-15:29:44, perf_metrics_4828.csv rows 7800-7829):
+// 55 fps base (18.2 ms per application frame) where XeFG submits its generated + real pair ~1.4 ms apart
+// on the CPU while the GPU/flip queue paces them ~9.1 ms apart (~110 output fps).
+// The raw CPU cadence gate (minSpacing = 1823 us at 120 fps CFR / 3646 us at 60 fps CFR) dropped Output 2
+// of every pair (recording ~55 fps instead of ~110 fps). Spreading the pair with FinalOutputTimelineState
+// refined by SetPresentId preserves 100% of outputs with ~9.1 ms spacing under both 60 and 120 fps CFR.
+TEST(RuntimeFinalOutputCadenceTest, XeFGTwoOutputCpuBurstAt55BaseFpsRetainsEveryOutputUnder120And60FpsCfr) {
+    constexpr int64_t kBasePeriodQpc = 182'000;   // 18.2 ms (~54.95 base fps -> ~109.9 output fps)
+    constexpr int64_t kIntraPairQpc = 14'000;     // 1.4 ms between generated and real Present1 on CPU
+    constexpr int kBaseFrames = 60;
+
+    // Baseline check: the raw CPU cadence gate drops Output 2 of every pair at 120 fps CFR.
+    {
+        SharedMemoryLayout shm;
+        InitRecordingShm(shm, 120);
+        CaptureCadenceGateState rawGate;
+        int rawAccepted = 0;
+        int64_t tQpc = 100'000'000;
+        for (int f = 0; f < kBaseFrames; ++f) {
+            for (int out = 0; out < 2; ++out) {
+                const int64_t cbUs = (tQpc + out * kIntraPairQpc) / 10;
+                if (!ShouldSkipCaptureForTargetCadenceAtUs(&shm, "raw", cbUs, rawGate)) {
+                    ++rawAccepted;
+                }
+            }
+            tQpc += kBasePeriodQpc;
+        }
+        EXPECT_EQ(rawAccepted, kBaseFrames);  // Half the outputs lost on the old raw-CPU path
+    }
+
+    for (const int captureFps : {60, 120}) {
+        SharedMemoryLayout shm;
+        InitRecordingShm(shm, captureFps);
+        policy::FinalOutputTimelineState timeline;
+        CaptureCadenceGateState gate;
+
+        int accepted = 0;
+        int skipped = 0;
+        std::vector<int64_t> publishedUs;
+        publishedUs.reserve(kBaseFrames * 2);
+
+        int64_t tQpc = 100'000'000;
+        for (int f = 0; f < kBaseFrames; ++f) {
+            policy::ObserveFinalOutputSourcePresent(timeline, tQpc, kQpcFreq);
+            for (int out = 0; out < 2; ++out) {
+                const int64_t cbQpc = tQpc + out * kIntraPairQpc;
+                bool clamped = false;
+                const int64_t tsQpc =
+                    policy::NextFinalOutputTimestampQpc(timeline, cbQpc, kQpcFreq, 110.0f, true, &clamped);
+                const int64_t estUs = timeline.estimatedIntervalQpc.load() / 10;
+                const int64_t tsUs = tsQpc / 10;
+                if (ShouldSkipFinalOutputCaptureForTargetCadenceAtUs(&shm, "xefg", tsUs, gate, clamped, estUs)) {
+                    ++skipped;
+                } else {
+                    ++accepted;
+                    publishedUs.push_back(tsUs);
+                }
+            }
+            tQpc += kBasePeriodQpc;
+        }
+
+        EXPECT_EQ(skipped, 0) << "captureFps=" << captureFps;
+        EXPECT_EQ(accepted, kBaseFrames * 2) << "captureFps=" << captureFps;
+        EXPECT_EQ(timeline.virtualLeadClampCount.load(), 0u) << "captureFps=" << captureFps;
+        ASSERT_EQ(publishedUs.size(), static_cast<size_t>(kBaseFrames * 2));
+        for (size_t i = 4; i < publishedUs.size(); ++i) {
+            EXPECT_NEAR(static_cast<double>(publishedUs[i] - publishedUs[i - 1]), 9100.0, 200.0)
+                << "captureFps=" << captureFps << " i=" << i;
+        }
+    }
+}
+
+TEST(RuntimeFinalOutputCadenceTest, RuntimeOwnedOutputWiringRoutesThroughFinalOutputCapturePlan) {
+    const auto read = [](const char* rel) {
+        return ce::test_source::ReadLogicalSource(std::filesystem::current_path() / rel);
+    };
+    const std::string runtimeSwapchain = read("hook/d3d12/dx12_hook_runtime_swapchain.cpp");
+    const std::string stage4 = read("hook/d3d12/dx12_hook_process_session_stage4_sync_focus_hold.cpp");
+    const std::string drawMain = read("hook/d3d12/dx12_hook_process_session_draw_main.cpp");
+    const std::string drawCapture = read("hook/d3d12/dx12_hook_process_session_draw_capture.cpp");
+    const std::string preThirdParty = read("hook/d3d12/dx12_pre_third_party_capture.cpp");
+    const std::string xefgHook = read("hook/xefg/xefg_hook.cpp");
+
+    EXPECT_NE(runtimeSwapchain.find("DX12_PlanRuntimeOwnedOutputCapture("), std::string::npos);
+    EXPECT_NE(runtimeSwapchain.find("DX12_ShouldUseRuntimeOwnedFinalOutputCapture()"), std::string::npos);
+    EXPECT_NE(stage4.find("cadenceSettledByFinalOutputPlan"), std::string::npos);
+    EXPECT_NE(drawMain.find("currentBackBufferIdx, finalOutputMetadata)"), std::string::npos);
+    EXPECT_NE(drawCapture.find("currentBackBufferIdx, finalOutputMetadata)"), std::string::npos);
+    EXPECT_NE(preThirdParty.find("DX12_ShouldUseRuntimeOwnedFinalOutputCapture()"), std::string::npos);
+    EXPECT_NE(xefgHook.find("DX12_ObserveRuntimeOwnedOutputSourcePresent()"), std::string::npos);
+    EXPECT_NE(xefgHook.find("DX12_ResetRuntimeOwnedOutputCaptureTiming("), std::string::npos);
 }
 
 }  // namespace

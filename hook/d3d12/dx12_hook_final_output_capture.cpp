@@ -1,4 +1,6 @@
 #include "dx12_hook_internal.h"
+#include "dx12_runtime_swapchain.h"
+#include "hook/fg/fg_presenter.h"
 #include "hook/runtime/hook_clock.h"
 
 namespace {
@@ -6,6 +8,8 @@ namespace {
 ce::capture_policy::FinalOutputTimelineState g_finalOutputTimeline;
 CaptureCadenceGateState g_finalOutputCadenceGate;
 std::atomic<uint32_t> g_skippedFinalOutputs{0};
+ce::capture_policy::FinalOutputTimelineState g_runtimeOutputTimeline;
+CaptureCadenceGateState g_runtimeOutputCadenceGate;
 
 int64_t GetQpcFrequency() {
     static const int64_t frequency = []() {
@@ -38,6 +42,26 @@ float GetObservedFinalOutputFps() {
     const float detectedOutputFps = g_FGCompat.GetOutputFPS();
     if (detectedOutputFps >= 10.0f && detectedOutputFps <= 1000.0f)
         return detectedOutputFps;
+
+    return 60.0f * static_cast<float>(std::clamp(g_FGCompat.GetFGMultiplier(), 2, kMaxDLSSFGMultiplier));
+}
+
+float GetObservedRuntimeOwnedOutputFps() {
+    const float detectedOutputFps = g_FGCompat.GetOutputFPS();
+    if (detectedOutputFps >= 10.0f && detectedOutputFps <= 1000.0f)
+        return detectedOutputFps;
+
+    if (auto* metrics = DXGIShared::GetPerformanceMetrics()) {
+        const float presentationFps = metrics->GetCurrentFPS();
+        if (presentationFps >= 10.0f && presentationFps <= 1000.0f) {
+            if (ce::fg_presenter::HasRuntimeInputBoundary()) {
+                const float mult =
+                    static_cast<float>(std::clamp(g_FGCompat.GetFGMultiplier(), 2, kMaxDLSSFGMultiplier));
+                return std::min(1000.0f, presentationFps * mult);
+            }
+            return presentationFps;
+        }
+    }
 
     return 60.0f * static_cast<float>(std::clamp(g_FGCompat.GetFGMultiplier(), 2, kMaxDLSSFGMultiplier));
 }
@@ -196,4 +220,81 @@ bool DX12_ShouldUseStreamlineFinalOutputCapture() {
         !HookOverlayObserverOnlyEnabled() && !dx12_hook_g_DeviceRemoved.load(std::memory_order_acquire);
     g_SharedFpsLimiter.SetInjectFinalOutputCaptureAvailable(available || DX12_IsNoCallbackFSRFinalOutputCaptureAvailable());
     return available;
+}
+
+bool DX12_ShouldUseRuntimeOwnedFinalOutputCapture() {
+    return ce::fg_presenter::HasRuntimeOwnedOutputPresenter() &&
+           g_FGCompat.GetRuntimeMode() == ce::fg_runtime::RuntimeMode::kXeFG && g_FGCompat.IsFGActive() &&
+           !DX12_ShouldUseStreamlineFinalOutputCapture() &&
+           !dx12_hook_g_DeviceRemoved.load(std::memory_order_acquire);
+}
+
+void DX12_ObserveRuntimeOwnedOutputSourcePresent() {
+    if (!ce::fg_presenter::HasRuntimeOwnedOutputPresenter())
+        return;
+    ce::capture_policy::ObserveFinalOutputSourcePresent(g_runtimeOutputTimeline, GetCurrentQpc(), GetQpcFrequency());
+}
+
+void DX12_ResetRuntimeOwnedOutputCaptureTiming(const char* reason) {
+    ce::capture_policy::ResetFinalOutputTimeline(g_runtimeOutputTimeline);
+    g_runtimeOutputCadenceGate.Reset();
+    HookLogImportant("DX12: Reset runtime-owned final-output capture timing (%s)", reason ? reason : "state change");
+}
+
+bool DX12_PlanRuntimeOwnedOutputCapture(SharedMemoryLayout* shm, bool generating, FrameCaptureMetadata* outMetadata,
+                                        bool* outShouldCapture) {
+    const bool captureCandidate =
+        generating && shm && g_IPC && g_IPC->IsRecording() && shm->runtimeState.IsInjectVideoCaptureRequested();
+    if (ce::capture_policy::UpdateFinalOutputCaptureEpoch(g_runtimeOutputTimeline, captureCandidate)) {
+        g_runtimeOutputCadenceGate.Reset();
+        HookLogImportant("DX12: Final runtime-owned output clock reset for new recording capture epoch");
+    }
+    if (!captureCandidate || !outMetadata || !outShouldCapture)
+        return false;
+
+    const int64_t qpcFrequency = GetQpcFrequency();
+    const int64_t callbackQpc = GetCurrentQpc();
+    const float outputFps = GetObservedRuntimeOwnedOutputFps();
+    bool clampedVirtualLead = false;
+    outMetadata->timestampQpc = ce::capture_policy::NextFinalOutputTimestampQpc(
+        g_runtimeOutputTimeline, callbackQpc, qpcFrequency, outputFps, true, &clampedVirtualLead);
+    const int64_t estimatedIntervalUs =
+        QpcDeltaToUs(g_runtimeOutputTimeline.estimatedIntervalQpc.load(std::memory_order_relaxed), qpcFrequency);
+    outMetadata->captureFlags = SHARED_FRAME_CAPTURE_FINAL_PRESENTED_OUTPUT;
+    outMetadata->displayTimingSequence = 0;
+    outMetadata->displayTimingGeneration = 0;
+    if (const auto watermark = ce::capture_policy::CaptureDisplayTimingPublicationWatermark(shm->displayTiming)) {
+        outMetadata->displayTimingSequence = watermark.sequence;
+        outMetadata->displayTimingGeneration = watermark.generation;
+        outMetadata->captureFlags |= SHARED_FRAME_CAPTURE_DISPLAY_TIMING_WATERMARK;
+    }
+
+    const int64_t timestampUs = DisplayTimingQpcToUs(outMetadata->timestampQpc, qpcFrequency);
+    *outShouldCapture = !ShouldSkipFinalOutputCaptureForTargetCadenceAtUs(
+        shm, "DX12 runtime final output", timestampUs, g_runtimeOutputCadenceGate, clampedVirtualLead,
+        estimatedIntervalUs, ce::capture_policy::kFinalOutputCfrPublicationHeadroomPermille);
+
+    static std::atomic<uint64_t> s_runtimePlanCount{0};
+    const uint64_t planCount = s_runtimePlanCount.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (planCount <= 10 || (planCount % 600) == 0) {
+        const int64_t virtualLeadUs = QpcDeltaToUs(outMetadata->timestampQpc - callbackQpc, qpcFrequency);
+        const int64_t maxVirtualLeadUs = QpcDeltaToUs(
+            g_runtimeOutputTimeline.maxVirtualLeadQpc.exchange(0, std::memory_order_relaxed), qpcFrequency);
+        HookLogImportant(
+            "DX12: Final runtime-owned output #%llu planned (capture=%d timestamp=%lld "
+            "displayWatermark=%llu generation=%u outputFps=%.1f multiplier=%d intervalUs=%lld "
+            "virtualLeadUs=%lld maxVirtualLeadUs=%lld sourceExpiry=%llu leadClamps=%llu causalAnchors=%llu)",
+            static_cast<unsigned long long>(planCount), *outShouldCapture ? 1 : 0,
+            static_cast<long long>(outMetadata->timestampQpc),
+            static_cast<unsigned long long>(outMetadata->displayTimingSequence), outMetadata->displayTimingGeneration,
+            outputFps, g_FGCompat.GetFGMultiplier(), static_cast<long long>(estimatedIntervalUs),
+            static_cast<long long>(virtualLeadUs), static_cast<long long>(maxVirtualLeadUs),
+            static_cast<unsigned long long>(
+                g_runtimeOutputTimeline.sourceGroupExpiryCount.load(std::memory_order_relaxed)),
+            static_cast<unsigned long long>(
+                g_runtimeOutputTimeline.virtualLeadClampCount.load(std::memory_order_relaxed)),
+            static_cast<unsigned long long>(
+                g_runtimeOutputTimeline.causalAnchorCount.load(std::memory_order_relaxed)));
+    }
+    return true;
 }

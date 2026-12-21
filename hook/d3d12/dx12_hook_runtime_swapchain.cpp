@@ -69,12 +69,24 @@ void HandleDX12RuntimeOwnedOutputFrame(IDXGISwapChain* pSwapChain) {
     g_FGCompat.RecordFrame(count);
     auto overlayCoverageGuard = ce::make_scope_guard(
         [pSwapChain]() { AccountPresentForOverlayCoverage(false, "RuntimeOwnedOutput", pSwapChain); });
-    const bool processCapture = !DX12_ShouldUseStreamlineFinalOutputCapture();
-    SharedMemoryLayout* screenshotShm = g_IPC ? g_IPC->GetSharedMem() : nullptr;
-    const uint64_t screenshotRequestId = GetPendingScreenshotRequestId(screenshotShm);
-    ProcessFrame(sc3, processCapture, /*applicationSourcePresent=*/false, /*frameGenerationPresentationActive=*/true);
-    if (screenshotRequestId != 0 && GetPendingScreenshotRequestId(screenshotShm) == screenshotRequestId) {
-        CaptureRequestedDX12Screenshot(sc3, screenshotShm, screenshotRequestId);
+    bool processCapture = !DX12_ShouldUseStreamlineFinalOutputCapture();
+    SharedMemoryLayout* shm = g_IPC ? g_IPC->GetSharedMem() : nullptr;
+    FrameCaptureMetadata runtimeOutputMetadata{};
+    bool hasRuntimeOutputMetadata = false;
+    if (processCapture) {
+        // Runtime-owned frame generation (XeFG) can submit its generated+real pair in a tight
+        // CPU burst (~1.3 ms apart) while the GPU/flip queue paces them across refresh intervals.
+        // Spread those outputs with the final-output virtual clock and display-timing watermark
+        // so the capture cadence gate paces on display cadence instead of dropping the pair's
+        // second Present.
+        hasRuntimeOutputMetadata = DX12_PlanRuntimeOwnedOutputCapture(
+            shm, DX12_ShouldUseRuntimeOwnedFinalOutputCapture(), &runtimeOutputMetadata, &processCapture);
+    }
+    const uint64_t screenshotRequestId = GetPendingScreenshotRequestId(shm);
+    ProcessFrame(sc3, processCapture, /*applicationSourcePresent=*/false, /*frameGenerationPresentationActive=*/true,
+                 nullptr, hasRuntimeOutputMetadata ? &runtimeOutputMetadata : nullptr);
+    if (screenshotRequestId != 0 && GetPendingScreenshotRequestId(shm) == screenshotRequestId) {
+        CaptureRequestedDX12Screenshot(sc3, shm, screenshotRequestId);
     }
     sc3->Release();
 }

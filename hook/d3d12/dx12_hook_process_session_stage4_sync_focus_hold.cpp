@@ -329,8 +329,9 @@ ProcessFrameFlow FrameProcessSession::InitOverlaySyncAndFocusHold() {
     // 5.2 ms frame) opened the gate here, and the next frame's clean copy came too soon after it and was skipped -
     // the recording kept ~60 of 190 frames per second (20261202_152459).
     const bool cadenceSettledBeforeThirdParty = thirdPartyFrameState.preThirdPartyVideoCaptured;
+    const bool cadenceSettledByFinalOutputPlan = finalOutputMetadata != nullptr;
     if (processCapture && recording && !captureUsePostSL && !cadenceSettledBeforeThirdParty &&
-        ShouldSkipCaptureForTargetCadence()) {
+        !cadenceSettledByFinalOutputPlan && ShouldSkipCaptureForTargetCadence()) {
         processCapture = false;
     }
     captureAfterOverlay = processCapture && recording && captureWantsOverlay &&

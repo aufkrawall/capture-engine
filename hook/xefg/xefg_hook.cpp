@@ -378,6 +378,7 @@ Result Detour_Destroy(Handle handle) {
         PublishStateLocked();
     }
     ce::fg_presenter::ResetRuntimeCadence();
+    DX12_ResetRuntimeOwnedOutputCaptureTiming("xefgSwapChainDestroy");
     HookLogImportant("XeFG: Destroy context=%p native=%p result=%d (%s)", handle, native, result, ResultName(result));
     return result;
 }
@@ -518,6 +519,7 @@ void NoteApplicationFrame(Handle handle, uint32_t presentId) {
     }
     DXGIShared::NoteRuntimeInputApplicationFrame();
     ce::fg_presenter::NoteRuntimeApplicationFrame(PerfLogger::GetQpcUs());
+    DX12_ObserveRuntimeOwnedOutputSourcePresent();
 }
 
 void OnModuleLoaded(HMODULE module, const char* moduleNameOrPath) {

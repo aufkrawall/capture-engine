@@ -470,11 +470,13 @@ void MaybeCaptureBeforeThirdPartyOverlayECL(ID3D12CommandQueue* queue, UINT numL
     // clean frame: copying again here would duplicate its work in an order its pacing depends on.
     const bool runtimeCapturedBeforeOverlays =
         DX12_IsNativeFSRInternalNoCallbackCompositionActive() || DX12_IsFFXComposingFrameOwnedByTopmost();
-    // Streamline's final output (DLSS frame generation, on or off) is captured at CE's Present site, below
-    // this overlay, with the output's own timing: the clean copy is held for that capture to adopt.
-    // FSR with a present callback and XeFG capture there without such timing, as a plain chain does.
+    // Streamline's final output (DLSS frame generation, on or off) and runtime-owned
+    // generated output (XeFG) are captured at CE's Present site, below this overlay,
+    // with the output's own final-output timing: the clean copy is held for that capture to adopt.
+    // FSR with a present callback captures there without such timing, as a plain chain does.
     const bool presentSiteCapturesFinalOutput =
-        DX12_ShouldUseStreamlineFinalOutputCapture() || g_PostSLLifecycle.RouteActive();
+        DX12_ShouldUseStreamlineFinalOutputCapture() || g_PostSLLifecycle.RouteActive() ||
+        DX12_ShouldUseRuntimeOwnedFinalOutputCapture();
     ce::dx12_pre_third_party_capture::SubmitInspectionInputs inputs;
     inputs.demandNeeded = demand.AnyNeeded();
     inputs.shuttingDown = HookIsShuttingDown();

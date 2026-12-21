@@ -37,7 +37,7 @@ ProcessFrameFlow FrameProcessSession::PublishPostOverlayCapture() {
             ce::present_stage_cost::StageScope captureStage(ce::present_stage_cost::Stage::kCapture);
             int64_t captureStartUs = PerfLogger::GetQpcUs();
             if (PublishDX12CapturedFrame(pSwapChain, captureShm, gameQueue, hasCurrentBackBufferIdx,
-                                         currentBackBufferIdx)) {
+                                         currentBackBufferIdx, finalOutputMetadata)) {
                 // The frame is taken for this Present; an overlay submission forwarded later must
                 // not copy it a second time.
                 ce::dx12_pre_third_party_capture::NotePresentFrameVideoCaptured();

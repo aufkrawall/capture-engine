@@ -26,3 +26,8 @@ bool DX12_NoteFrameGenerationRuntimeSwapchainCreate(const char* context, IDXGISw
 // reference it holds to the swapchain and its buffers first (the overlay's render targets, the capture copy
 // source, the tracking maps), exactly as before a ResizeBuffers.
 void DX12_ReleaseSwapchainForRuntimeTakeover(IDXGISwapChain* swapchain, const char* reason);
+
+// Application source-frame boundary for a runtime-owned output swapchain (XeFG SetPresentId): refines the
+// final-output virtual clock's exact per-output interval across generated bursts.
+void DX12_ObserveRuntimeOwnedOutputSourcePresent();
+void DX12_ResetRuntimeOwnedOutputCaptureTiming(const char* reason);

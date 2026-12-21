@@ -11,11 +11,12 @@ class FrameProcessSession {
 public:
     FrameProcessSession(IDXGISwapChain* pSwapChain, bool processCapture,
                        bool applicationSourcePresent, bool frameGenerationPresentationActive,
-                       ce::dx12_process_frame_diagnostics::StageTimings* diagnostics)
+                       ce::dx12_process_frame_diagnostics::StageTimings* diagnostics,
+                       const FrameCaptureMetadata* finalOutputMetadata = nullptr)
         : pSwapChain(pSwapChain), processCapture(processCapture),
           applicationSourcePresent(applicationSourcePresent),
           frameGenerationPresentationActive(frameGenerationPresentationActive),
-          diagnostics(diagnostics) {}
+          diagnostics(diagnostics), finalOutputMetadata(finalOutputMetadata) {}
 
     ~FrameProcessSession() = default;
 
@@ -29,6 +30,7 @@ private:
     bool applicationSourcePresent;
     bool frameGenerationPresentationActive;
     ce::dx12_process_frame_diagnostics::StageTimings* diagnostics;
+    const FrameCaptureMetadata* finalOutputMetadata;
     // Metrics completion stays inside the frame transaction.
     bool metricsGuardArmed = false;
 

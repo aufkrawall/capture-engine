@@ -393,7 +393,10 @@ bool DX12_TryRenderExactPostSLOffKeepAliveBeforePresent(IDXGISwapChain* pSwapCha
 
 extern "C" __declspec(dllexport) void DX12_NoteWrappedD3D12PresentResult(const char* presentName, int callCount, UINT syncInterval, UINT presentFlags, HRESULT presentHr, BOOL isFullscreen, BOOL isIconic, BOOL hasZeroSize, HWND gameWindow);
 
-void ProcessFrame(IDXGISwapChain* pSwapChain, bool processCapture, bool applicationSourcePresent, bool frameGenerationPresentationActive, ce::dx12_process_frame_diagnostics::StageTimings* diagnostics = nullptr);
+void ProcessFrame(IDXGISwapChain* pSwapChain, bool processCapture, bool applicationSourcePresent,
+                  bool frameGenerationPresentationActive,
+                  ce::dx12_process_frame_diagnostics::StageTimings* diagnostics = nullptr,
+                  const FrameCaptureMetadata* finalOutputMetadata = nullptr);
 
 void DX12_ResetImGuiFrameCounter();
 
@@ -603,6 +606,9 @@ bool DX12_TryClaimStreamlineFinalOutputCapture(DX12FinalOutputCapturePlan& plan)
 void DX12_ObserveApplicationSourcePresentTiming();
 void DX12_ResetStreamlineFinalOutputCaptureTiming(const char* reason);
 bool DX12_ShouldUseStreamlineFinalOutputCapture();
+bool DX12_ShouldUseRuntimeOwnedFinalOutputCapture();
+bool DX12_PlanRuntimeOwnedOutputCapture(SharedMemoryLayout* shm, bool generating, FrameCaptureMetadata* outMetadata,
+                                        bool* outShouldCapture);
 // Filters the frame this Present will put on screen, before capture and before
 // the overlay draws. See hook/d3d12/dx12_hook_sharpen.cpp.
 bool DX12_PostProcessAlreadyRendered(IDXGISwapChain* swapchain);
