@@ -431,6 +431,14 @@ inline bool ShouldTreatFFXConfigureAsStreamlineHostedAuxiliaryCompute(
            !hasLiveFFXSwapchainContext && !runtimeOwnedSwapchainActive && streamlineFGRunning;
 }
 
+// A configure that repeats "enabled" changes nothing, unless CE lost the FSR FG state although the context stayed
+// enabled: then it has to be taken as a new activation. Turning DLSS FG on clears that state on purpose, so while DLSS
+// FG is active a repeated configure is a leftover of the departing FSR route. Taking it as an activation turned DLSS FG
+// off again. Once DLSS FG is off, the next one restores FSR FG.
+inline bool ShouldRestoreFSRFGFromRepeatedEnable(bool fsrFGActive, bool directApiConfirmed, bool dlssFGActive) {
+    return !dlssFGActive && (!fsrFGActive || !directApiConfirmed);
+}
+
 // When a compute-only FFX effect context hosted under Streamline DLSS-G is later destroyed (either on the next
 // Streamline activation or seconds after pausing into the menu), skip native FSR swapchain/runtime teardown so it
 // never clears Streamline's presentation monitor or arms post-FSR swapchain recovery flags.

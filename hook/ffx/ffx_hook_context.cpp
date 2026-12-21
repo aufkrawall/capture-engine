@@ -676,6 +676,7 @@ ffxReturnCode_t Hooked_ffxConfigure(ffxContext* ffx_hook_context,  const ffxConf
         ffx_hook_g_StreamlineAuxiliaryContextSet.erase(contextHandle);
     }
     bool enabledStateChanged = parsed.enabled;
+    bool restoredByRepeatedEnable = false;
     bool routingStateChanged = true;
     {
         std::lock_guard<std::mutex> lock(ffx_hook_g_ContextMapMutex);
@@ -683,8 +684,11 @@ ffxReturnCode_t Hooked_ffxConfigure(ffxContext* ffx_hook_context,  const ffxConf
         if (existing != ffx_hook_g_FrameGenerationRoutingByContext.end()) {
             enabledStateChanged = existing->second.enabled != parsed.enabled;
             if (!enabledStateChanged && parsed.enabled &&
-                (!g_FGCompat.IsFSRFGApiActive() || !g_FGCompat.HasDirectFFXApiConfirmation())) {
+                ce::ffx_api::ShouldRestoreFSRFGFromRepeatedEnable(g_FGCompat.IsFSRFGApiActive(),
+                                                                 g_FGCompat.HasDirectFFXApiConfirmation(),
+                                                                 g_FGCompat.IsDLSSFGApiActive())) {
                 enabledStateChanged = true;
+                restoredByRepeatedEnable = true;
             }
             routingStateChanged = enabledStateChanged || existing->second.bridgeActive != bridgeActiveForConfigure ||
                                   existing->second.appCallbackProvided != appPresentCallbackProvided;
@@ -700,8 +704,9 @@ ffxReturnCode_t Hooked_ffxConfigure(ffxContext* ffx_hook_context,  const ffxConf
     }
 
     if (enabledStateChanged) {
-        HookLogImportant("FFX Hook: Frame Generation configure transition %s (context=%p frameID=%llu type=0x%llx)",
-                         parsed.enabled ? "ENABLED" : "DISABLED", ffx_hook_context,
+        HookLogImportant("FFX Hook: Frame Generation configure transition %s%s (context=%p frameID=%llu type=0x%llx)",
+                         parsed.enabled ? "ENABLED" : "DISABLED",
+                         restoredByRepeatedEnable ? " again, its state was lost" : "", ffx_hook_context,
                          static_cast<unsigned long long>(parsed.frameId), static_cast<unsigned long long>(ffx_hook_desc->type));
         if (auto* perf = DXGIShared::GetPerformanceMetrics()) {
             perf->NotifyFSRFrameGenerationTransition(parsed.enabled, "ffxConfigure");

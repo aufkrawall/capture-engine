@@ -7,6 +7,7 @@
 #include "hook/ffx/ffx_cached_pointer_router.h"
 #include "hook/ffx/ffx_hook.h"
 #include "hook/ffx/ffx_api_parsing.h"
+#include "hook/fg/fg_detection.h"
 
 namespace {
 
@@ -338,6 +339,31 @@ TEST(FFXApiParsingTest, DualBackendFFXModulesSkipMismatchedGraphicsApi) {
     EXPECT_TRUE(ShouldSkipFFXModuleForActiveGraphicsApi("amd_fidelityfx_framegeneration_dx12.dll", true, false));
     EXPECT_TRUE(ShouldSkipFFXModuleForActiveGraphicsApi("amd_fidelityfx_dx12.dll", true, false));
     EXPECT_FALSE(ShouldSkipFFXModuleForActiveGraphicsApi("amd_fidelityfx_framegeneration_vk.dll", true, false));
+}
+
+// FSR -> DLSS switch: a configure of the departing FSR context can still arrive after DLSS FG turned on. DLSS FG has
+// cleared the FSR state by then, which must not read as a loss to repair.
+TEST(FFXApiParsingTest, ARepeatedEnableRestoresLostFSRButNeverTakesOverFromDLSS) {
+    using ce::ffx_api::ShouldRestoreFSRFGFromRepeatedEnable;
+    FGCompatibility fg;
+    const auto restores = [&fg] {
+        return ShouldRestoreFSRFGFromRepeatedEnable(fg.IsFSRFGApiActive(), fg.HasDirectFFXApiConfirmation(),
+                                                    fg.IsDLSSFGApiActive());
+    };
+    fg.SetFSRFGActive(true);
+    fg.MarkDirectFFXApiConfirmation();
+    EXPECT_FALSE(restores()) << "nothing is lost";
+
+    fg.SetDLSSFGActive(true, 4);
+    ASSERT_FALSE(fg.IsFSRFGApiActive());
+    EXPECT_FALSE(restores()) << "DLSS FG owns presentation now";
+
+    fg.SetDLSSFGActive(false);
+    EXPECT_TRUE(restores()) << "back to an FSR context that was never disabled";
+    fg.SetFSRFGActive(true);
+    EXPECT_TRUE(restores()) << "the confirmation is still missing";
+    fg.MarkDirectFFXApiConfirmation();
+    EXPECT_FALSE(restores());
 }
 
 // Alan Wake 2 + OptiScaler (`FG Input=DLSSG via Streamline`, `FG Output=DLSSG (FFX + Enabler)`, 2x/4x FG):
