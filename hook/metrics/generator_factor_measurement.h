@@ -33,10 +33,17 @@ public:
         const int64_t outputCadenceUs = CadenceIntervalRing(outputs_);
         const int factor = ResolveMeasuredFGMultiplier(sourceIntervalUs, outputCadenceUs);
         if (factor < 2) {
-            if (IsBelowGeneratedOutputRatio(sourceIntervalUs, outputCadenceUs))
+            if (IsBelowGeneratedOutputRatio(sourceIntervalUs, outputCadenceUs)) {
                 candidate_ = 0;
+                readings_ = 0;
+                if (++belowRatioReadings_ >= kProvingSourceFrames) {
+                    belowRatioReadings_ = kProvingSourceFrames;
+                    proven_ = 0;
+                }
+            }
             return;
         }
+        belowRatioReadings_ = 0;
         if (factor != candidate_) {
             candidate_ = factor;
             readings_ = 0;
@@ -56,6 +63,7 @@ private:
     ValueRing<32> outputs_;
     int candidate_ = 0;
     int readings_ = 0;
+    int belowRatioReadings_ = 0;
     int proven_ = 0;
 };
 

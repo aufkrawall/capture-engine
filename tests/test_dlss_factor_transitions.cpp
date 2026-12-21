@@ -199,4 +199,31 @@ TEST(DlssFactorAuthorityTest, WithoutEvaluationsASteadyMeasurementCorrectsTheReq
     EXPECT_EQ(game.Factors(), (std::set<int>{2, 3}));
 }
 
+// A brief menu pause (1x output) must not clear a proven factor, while a sustained drop to 1x
+// must clear Proven() so diagnostics and divergence logs do not report the old factor forever.
+TEST(DlssFactorAuthorityTest, ProvenFactorSurvivesBriefMenuAndClearsAfterSustainedOneX) {
+    constexpr int64_t kSourceUs = 16'668;
+    ce::system_latency::GeneratorFactorMeasurement measurement;
+    for (int output = 0; output < ce::system_latency::GeneratorFactorMeasurement::kProvingSourceFrames * 3 + 32;
+         ++output) {
+        measurement.Observe(kSourceUs / 3, kSourceUs);
+    }
+    ASSERT_EQ(measurement.Proven(), 3);
+
+    // Brief 40-frame 1x pause keeps proven_.
+    for (int frame = 0; frame < 40; ++frame)
+        measurement.Observe(kSourceUs, kSourceUs);
+    EXPECT_EQ(measurement.Proven(), 3);
+
+    // Returning to 3x resets the 1x counter.
+    for (int output = 0; output < 32; ++output)
+        measurement.Observe(kSourceUs / 3, kSourceUs);
+    EXPECT_EQ(measurement.Proven(), 3);
+
+    // Sustained 1x output clears proven_ once the cadence window turns over plus kProvingSourceFrames.
+    for (int frame = 0; frame < ce::system_latency::GeneratorFactorMeasurement::kProvingSourceFrames + 32; ++frame)
+        measurement.Observe(kSourceUs, kSourceUs);
+    EXPECT_EQ(measurement.Proven(), 0);
+}
+
 }  // namespace
