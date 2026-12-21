@@ -198,6 +198,9 @@ TEST(RuntimeFinalOutputCadenceTest, RuntimeOwnedOutputWiringRoutesThroughFinalOu
     EXPECT_NE(preThirdParty.find("DX12_ShouldUseRuntimeOwnedFinalOutputCapture()"), std::string::npos);
     EXPECT_NE(xefgHook.find("DX12_ObserveRuntimeOwnedOutputSourcePresent()"), std::string::npos);
     EXPECT_NE(xefgHook.find("DX12_ResetRuntimeOwnedOutputCaptureTiming("), std::string::npos);
+    EXPECT_NE(xefgHook.find("xefgSwapChainSetEnabled(1)"), std::string::npos);
+    EXPECT_NE(xefgHook.find("xefgSwapChainSetNumInterpolatedFrames"), std::string::npos);
+    EXPECT_NE(xefgHook.find("xefgSwapChainGetLastPresentStatus"), std::string::npos);
 }
 
 TEST(RuntimeFinalOutputCadenceTest, JitteredIntraBurstGapsOverTwoMsDoNotUnderestimateBurstArrivalInterval) {

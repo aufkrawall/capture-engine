@@ -239,6 +239,10 @@ Result Detour_SetEnabled(Handle handle, uint32_t enabled) {
         }
         PublishStateLocked();
     }
+    if (changed && handle == g_presentingContext.load(std::memory_order_acquire)) {
+        DX12_ResetRuntimeOwnedOutputCaptureTiming(enabled ? "xefgSwapChainSetEnabled(1)"
+                                                          : "xefgSwapChainSetEnabled(0)");
+    }
     static ce::log_meter::ChangeGate s_gate;
     if (const auto verdict = s_gate.Observe(ce::log_meter::FieldKey(handle, enabled, result)); verdict || changed) {
         HookLogImportant("XeFG: SetEnabled(%u) context=%p result=%d (%s)%s", enabled, handle, result,
@@ -254,16 +258,22 @@ Result Detour_SetNumInterpolatedFrames(Handle handle, uint32_t frames) {
     }
     const Result result = original(handle, frames);
     uint32_t applied = 1;
+    bool changed = false;
     {
         std::lock_guard<std::mutex> lock(g_contextsMutex);
         ContextState& context = g_contexts[handle];
         if (result >= kSuccess && frames >= 1) {
             // UINT32_MAX requests the maximum the context supports.
-            context.interpolatedFrames =
+            const uint32_t nextFrames =
                 frames == UINT32_MAX && context.maxInterpolatedFrames >= 1 ? context.maxInterpolatedFrames : frames;
+            changed = context.interpolatedFrames != nextFrames;
+            context.interpolatedFrames = nextFrames;
         }
         applied = context.interpolatedFrames;
         PublishStateLocked();
+    }
+    if (changed && handle == g_presentingContext.load(std::memory_order_acquire)) {
+        DX12_ResetRuntimeOwnedOutputCaptureTiming("xefgSwapChainSetNumInterpolatedFrames");
     }
     static ce::log_meter::ChangeGate s_gate;
     if (const auto verdict = s_gate.Observe(ce::log_meter::FieldKey(handle, frames, result))) {
@@ -314,16 +324,23 @@ Result Detour_GetLastPresentStatus(Handle handle, PresentStatus* status) {
         // our enable evidence. Once CE sees an accepted setter on this context, a late report of a
         // previous Present cannot override that newer intent.
         if (handle && handle == g_presentingContext.load(std::memory_order_acquire)) {
-            std::lock_guard<std::mutex> lock(g_contextsMutex);
-            const auto it = g_contexts.find(handle);
-            const bool enabled = status->isFrameGenEnabled != 0;
-            if (it != g_contexts.end() && it->second.initialized && !it->second.enableCallObserved &&
-                it->second.enabled != enabled &&
-                handle == g_presentingContext.load(std::memory_order_relaxed)) {
-                it->second.enabled = enabled;
-                PublishStateLocked();
-                HookLogImportant("XeFG: recovered generation=%d from last present status (context=%p frames=%u)",
-                                 enabled, handle, status->framesPresented);
+            bool recoveredEnabledChange = false;
+            {
+                std::lock_guard<std::mutex> lock(g_contextsMutex);
+                const auto it = g_contexts.find(handle);
+                const bool enabled = status->isFrameGenEnabled != 0;
+                if (it != g_contexts.end() && it->second.initialized && !it->second.enableCallObserved &&
+                    it->second.enabled != enabled &&
+                    handle == g_presentingContext.load(std::memory_order_relaxed)) {
+                    it->second.enabled = enabled;
+                    PublishStateLocked();
+                    recoveredEnabledChange = true;
+                    HookLogImportant("XeFG: recovered generation=%d from last present status (context=%p frames=%u)",
+                                     enabled, handle, status->framesPresented);
+                }
+            }
+            if (recoveredEnabledChange) {
+                DX12_ResetRuntimeOwnedOutputCaptureTiming("xefgSwapChainGetLastPresentStatus");
             }
         }
         static ce::log_meter::ChangeGate s_gate;
