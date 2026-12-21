@@ -259,8 +259,8 @@ TEST(VulkanRendererPolicySourceTest, SwapchainRegistrationIsScopedToLiveVulkanSu
         root / "hook" / "wrappers" / "vulkan_dxgi_fifo_present.cpp");
     const std::string layerState =
         ce::test_source::ReadFile(root / "hook" / "vulkan_layer" / "vulkan_layer_state.cpp");
-    const std::string layerPresent =
-        ce::test_source::ReadFile(root / "hook" / "vulkan_layer" / "vulkan_layer_present.cpp");
+    const std::string layerSwapchain =
+        ce::test_source::ReadFile(root / "hook" / "vulkan_layer" / "vulkan_layer_swapchain.cpp");
     const std::string layerMain =
         ce::test_source::ReadFile(root / "hook" / "vulkan_layer" / "layer_main.cpp");
     const std::string layerBridgeHeader =
@@ -271,7 +271,7 @@ TEST(VulkanRendererPolicySourceTest, SwapchainRegistrationIsScopedToLiveVulkanSu
         ce::test_source::ReadFile(root / "hook" / "present" / "vulkan_wsi_surface_table.h");
     ASSERT_FALSE(finalPresent.empty());
     ASSERT_FALSE(layerState.empty());
-    ASSERT_FALSE(layerPresent.empty());
+    ASSERT_FALSE(layerSwapchain.empty());
     ASSERT_FALSE(layerMain.empty());
     ASSERT_FALSE(layerBridgeHeader.empty());
     ASSERT_FALSE(layerBridge.empty());
@@ -334,8 +334,8 @@ TEST(VulkanRendererPolicySourceTest, SwapchainRegistrationIsScopedToLiveVulkanSu
     EXPECT_NE(layerState.find("ce::vulkan_wsi::PublishLiveSurfaceHwnd(window)"), std::string::npos);
     EXPECT_NE(layerState.find("ce::vulkan_wsi::RetireLiveSurfaceHwnd(window)"), std::string::npos);
     EXPECT_NE(layerMain.find("Capture_vkDestroySurfaceKHR"), std::string::npos);
-    const size_t destroyHook = layerPresent.find("Capture_vkDestroySurfaceKHR(VkInstance instance");
-    const size_t unregister = layerPresent.find("UnregisterSurface(surface)");
+    const size_t destroyHook = layerSwapchain.find("Capture_vkDestroySurfaceKHR(VkInstance instance");
+    const size_t unregister = layerSwapchain.find("UnregisterSurface(surface)");
     ASSERT_NE(destroyHook, std::string::npos);
     ASSERT_NE(unregister, std::string::npos);
     EXPECT_LT(destroyHook, unregister);
@@ -354,7 +354,7 @@ TEST(VulkanRendererPolicySourceTest, SwapchainRegistrationIsScopedToLiveVulkanSu
     EXPECT_NE(layerState.find(
                   "void VulkanLayerState::RegisterSurface(VkSurfaceKHR surface, HWND window, VkInstance instance)"),
               std::string::npos);
-    EXPECT_NE(layerPresent.find("RegisterSurface(*pSurface, pCreateInfo->hwnd, instance)"), std::string::npos);
+    EXPECT_NE(layerSwapchain.find("RegisterSurface(*pSurface, pCreateInfo->hwnd, instance)"), std::string::npos);
     const std::string surfaceTableHeader =
         ce::test_source::ReadFile(root / "hook" / "present" / "vulkan_wsi_surface_table.h");
     ASSERT_FALSE(surfaceTableHeader.empty());

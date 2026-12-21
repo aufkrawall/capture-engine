@@ -771,33 +771,3 @@ VKAPI_ATTR VkResult VKAPI_CALL Capture_vkCreateSampler(VkDevice device, const Vk
     }
     return result;
 }
-
-#ifdef VK_USE_PLATFORM_WIN32_KHR
-VKAPI_ATTR VkResult VKAPI_CALL Capture_vkCreateWin32SurfaceKHR(VkInstance instance,
-                                                               const VkWin32SurfaceCreateInfoKHR* pCreateInfo,
-                                                               const VkAllocationCallbacks* pAllocator,
-                                                               VkSurfaceKHR* pSurface) {
-    InstanceDispatch* disp = VulkanLayerState::Get().GetInstanceDispatch(instance);
-    if (!disp || !disp->fp_vkCreateWin32SurfaceKHR)
-        return VK_ERROR_INITIALIZATION_FAILED;
-
-    VkResult res = disp->fp_vkCreateWin32SurfaceKHR(instance, pCreateInfo, pAllocator, pSurface);
-    if (res == VK_SUCCESS) {
-        // The owning instance is recorded with the surface so vkDestroyInstance
-        // can retire surfaces the application never destroyed explicitly.
-        VulkanLayerState::Get().RegisterSurface(*pSurface, pCreateInfo->hwnd, instance);
-    }
-    return res;
-}
-
-// Forwarding destroy hook so the WSI bridge can retire the surface's window:
-// without it, a recycled HWND value would stay authorized after the surface
-// that made it a Vulkan target is gone.
-VKAPI_ATTR void VKAPI_CALL Capture_vkDestroySurfaceKHR(VkInstance instance, VkSurfaceKHR surface,
-                                                       const VkAllocationCallbacks* pAllocator) {
-    InstanceDispatch* disp = VulkanLayerState::Get().GetInstanceDispatch(instance);
-    if (disp && disp->fp_vkDestroySurfaceKHR)
-        disp->fp_vkDestroySurfaceKHR(instance, surface, pAllocator);
-    VulkanLayerState::Get().UnregisterSurface(surface);
-}
-#endif
