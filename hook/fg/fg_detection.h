@@ -207,8 +207,8 @@ public:
     // NOTE: These still work in dormant mode - they just report API state
     // =========================================================================
     // What a DLSS FG factor comes from, weakest first. A request is what the game asks for. Creation is the factor a
-    // feature was created with. An evaluation is what the runtime generates, so no measurement replaces it
-    // until DLSS FG turns off.
+    // feature was created with. An evaluation is what the runtime generates, so neither a
+    // creation nor a measurement replaces it until DLSS FG turns off.
     enum class DLSSFactorSource : uint8_t { kRequest, kCreation, kEvaluation };
     void SetDLSSFGActive(bool active, int multiplier = 0, DLSSFactorSource source = DLSSFactorSource::kRequest);
     // The factor the game asks for through Streamline's options. It stands until the runtime's own evaluation is seen.

@@ -23,6 +23,11 @@
 
 namespace ce::system_latency {
 
+// Fewer than 1.65 outputs for each source frame: nothing is being generated. False without both cadences.
+inline bool IsBelowGeneratedOutputRatio(int64_t sourceIntervalUs, int64_t outputIntervalUs) {
+    return sourceIntervalUs > 0 && outputIntervalUs > 0 && sourceIntervalUs * 100 < outputIntervalUs * 165;
+}
+
 // Quantizes sourceIntervalUs / outputIntervalUs into a whole frame-generation
 // multiplier within [2, maxMultiplier]. Returns 0 when the ratio is below 1.65x
 // (not proven generating / idle) or sits in the ±0.15x dead zone around half
@@ -34,7 +39,7 @@ inline int ResolveMeasuredFGMultiplier(int64_t sourceIntervalUs, int64_t outputI
     if (sourceIntervalUs > 250'000 || outputIntervalUs > 250'000)
         return 0;
     // Reject ratios below 1.65x before rounding so near-1x idle frames never publish 2x.
-    if (sourceIntervalUs * 100 < outputIntervalUs * 165)
+    if (IsBelowGeneratedOutputRatio(sourceIntervalUs, outputIntervalUs))
         return 0;
 
     const int64_t rounded = (sourceIntervalUs * 2 + outputIntervalUs) / (outputIntervalUs * 2);

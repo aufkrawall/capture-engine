@@ -6,8 +6,9 @@
 // generated and single frames at once and its ratio passes through every factor in between: 4x read 2x, 6x read 2x
 // and 3x (sessions 20261220_154614 and 20261220_214808). A change of the base rate does the same, because the output
 // window turns over faster than the source window. So a factor counts only once it has been read for longer than
-// either window needs to turn over, without another factor in between. Ratios that fit no factor neither help nor
-// hurt: a real 3x reads that way now and then (session dargo8).
+// either window needs to turn over, without another factor in between. Ratios between two factors neither help nor
+// hurt: a real 3x reads that way now and then (session dargo8). One output per source frame ends the attempt, or the
+// readings on the way into and out of many menus would add up to a proof.
 
 #include "application_tag_cadence.h"
 
@@ -29,9 +30,13 @@ public:
         outputs_.Push(outputIntervalUs);
         if (outputs_.Size() < ApplicationTagCadence::kMinIntervalsForMultiplier)
             return;
-        const int factor = ResolveMeasuredFGMultiplier(sourceIntervalUs, CadenceIntervalRing(outputs_));
-        if (factor < 2)
+        const int64_t outputCadenceUs = CadenceIntervalRing(outputs_);
+        const int factor = ResolveMeasuredFGMultiplier(sourceIntervalUs, outputCadenceUs);
+        if (factor < 2) {
+            if (IsBelowGeneratedOutputRatio(sourceIntervalUs, outputCadenceUs))
+                candidate_ = 0;
             return;
+        }
         if (factor != candidate_) {
             candidate_ = factor;
             readings_ = 0;

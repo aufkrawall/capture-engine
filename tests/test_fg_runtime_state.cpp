@@ -298,6 +298,27 @@ TEST(FGRuntimeStateTest, AMeasuredFactorCorrectsARequestButNeverAnEvaluation) {
     EXPECT_TRUE(fg.NoteDLSSFGMeasuredMultiplier(3)) << "off forgets that evaluations were seen";
 }
 
+// A feature is created with a factor of its own when the game recreates it (resize, menu). What the runtime last
+// evaluated stands until its next evaluation.
+TEST(FGRuntimeStateTest, AFeaturesCreationNeverReplacesAnEvaluation) {
+    using Source = FGCompatibility::DLSSFactorSource;
+    FGCompatibility fg;
+    fg.SetDLSSFGActive(true, 2);
+    fg.SetDLSSFGActive(true, 3, Source::kCreation);
+    EXPECT_EQ(fg.GetDLSSFGMultiplier(), 3) << "stronger than the request";
+
+    fg.SetDLSSFGActive(true, 4, Source::kEvaluation);
+    fg.SetDLSSFGActive(true, 3, Source::kCreation);
+    EXPECT_EQ(fg.GetDLSSFGMultiplier(), 4);
+    EXPECT_EQ(fg.GetDLSSFGRequestedMultiplier(), 2);
+    fg.SetDLSSFGActive(true, 3, Source::kEvaluation);
+    EXPECT_EQ(fg.GetDLSSFGMultiplier(), 3);
+
+    fg.SetDLSSFGActive(false);
+    fg.SetDLSSFGActive(true, 6, Source::kCreation);
+    EXPECT_EQ(fg.GetDLSSFGMultiplier(), 6) << "off forgets the evaluation";
+}
+
 TEST(FGRuntimeStateTest, DeactivatingDLSSFGForgetsTheRuntimesFactor) {
     FGCompatibility fg;
     fg.SetDLSSFGMultiplier(2);

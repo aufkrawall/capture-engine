@@ -6,6 +6,7 @@
 #include <gtest/gtest.h>
 
 #include "hook/fg/fg_detection.h"
+#include "hook/metrics/generator_factor_measurement.h"
 #include "hook/metrics/performance_metrics.h"
 #include "hook/overlay/overlay_metrics_publisher.h"
 
@@ -158,6 +159,34 @@ TEST(DlssFactorAuthorityTest, EvaluatedChangesShowWithoutWaitingForAProof) {
     EXPECT_EQ(g_FGCompat.GetDLSSFGMultiplier(), 4);
     game.Run(1, 3, 3);
     EXPECT_EQ(g_FGCompat.GetDLSSFGMultiplier(), 3);
+}
+
+// Five pictures for two source frames fit no factor. Each way into and out of a menu passes 2x on the way to 1x, and
+// those readings must not add up to a proof over many menus.
+TEST(DlssFactorAuthorityTest, ManyMenusDoNotAddUpToAProof) {
+    constexpr int64_t kSourceUs = 16'668;
+    constexpr int64_t kOutputUs = kSourceUs * 2 / 5;
+    ce::system_latency::GeneratorFactorMeasurement measurement;
+    for (int menu = 0; menu < 50; ++menu) {
+        for (int frame = 0; frame < 60; ++frame)
+            measurement.Observe(kSourceUs, kSourceUs);
+        for (int output = 0; output < 100; ++output)
+            measurement.Observe(kOutputUs, kSourceUs);
+        ASSERT_EQ(measurement.Proven(), 0) << "menu " << menu;
+    }
+}
+
+// Readings that fit no factor only pause a proof: Horizon's real 3x reads about 2.6x now and then (session dargo8).
+TEST(DlssFactorAuthorityTest, ReadingsBetweenFactorsDoNotRestartAProof) {
+    constexpr int64_t kSourceUs = 13'000;
+    ce::system_latency::GeneratorFactorMeasurement measurement;
+    for (int stretch = 0; stretch < 4; ++stretch) {
+        for (int output = 0; output < 90; ++output)
+            measurement.Observe(kSourceUs / 3, kSourceUs);
+        for (int output = 0; output < 40; ++output)
+            measurement.Observe(kSourceUs * 10 / 26, kSourceUs);
+    }
+    EXPECT_EQ(measurement.Proven(), 3);
 }
 
 // Horizon with a wrapper that generates 3x for a requested 2x, and no evaluation CE can see.

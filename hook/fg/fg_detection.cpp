@@ -216,6 +216,9 @@ void FGCompatibility::UpdateDLSSFGMultiplier(int multiplier, DLSSFactorSource so
     // 2x on the game thread at every poll while its evaluations ran 4x on the presenter thread (session
     // 20261106_195839: 3680 false factor flips in three minutes, every game frame still 4 outputs).
     const uint32_t previous = dlssFGMultiplierState.load(std::memory_order_relaxed);
+    if (source == DLSSFactorSource::kCreation && (previous & kDLSSFactorEvaluated) != 0) {
+        return;
+    }
     const uint32_t previousRequest = previous & 0xffu;
     const uint32_t previousEffective = (previous >> 8) & 0xffu;
     const uint32_t request = runtimeObservation ? previousRequest : normalized;
