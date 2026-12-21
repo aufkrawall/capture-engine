@@ -238,7 +238,7 @@ bool ConvertHdrToSdrScreenshot(const RawScreenshot& screenshot, float sdrWhiteNi
         ScanHdrPeakRows(screenshot, format, 0, height, totalHistogram, globalMaxCode);
         peakStats = ResolveFramePeakStats(format, totalPixels, totalHistogram, globalMaxCode);
         resolvedSourcePeakNits = static_cast<float>(ce::hdr_tonemap::SelectScreenshotToneMapPeakNits(
-            static_cast<double>(sdrWhiteNits), peakStats.maxNits, peakStats.p999Nits, isScRgb));
+            static_cast<double>(sdrWhiteNits), peakStats.p999Nits, isScRgb));
         convertedOk = convertRowRange(0, height, resolvedSourcePeakNits, nullptr);
     } else {
         // One worker wave runs both phases (peak histogram scan -> barrier -> HDR-to-SDR row
@@ -279,7 +279,7 @@ bool ConvertHdrToSdrScreenshot(const RawScreenshot& screenshot, float sdrWhiteNi
                             peakStats = ResolveFramePeakStats(format, totalPixels, totalHistogram, globalMaxCode);
                             resolvedSourcePeakNits = static_cast<float>(
                                 ce::hdr_tonemap::SelectScreenshotToneMapPeakNits(
-                                    static_cast<double>(sdrWhiteNits), peakStats.maxNits, peakStats.p999Nits, isScRgb));
+                                    static_cast<double>(sdrWhiteNits), peakStats.p999Nits, isScRgb));
                             peakReady = true;
                             phaseCv.notify_all();
                         } else {
@@ -312,7 +312,7 @@ bool ConvertHdrToSdrScreenshot(const RawScreenshot& screenshot, float sdrWhiteNi
             ScanHdrPeakRows(screenshot, format, 0, height, totalHistogram, globalMaxCode);
             peakStats = ResolveFramePeakStats(format, totalPixels, totalHistogram, globalMaxCode);
             resolvedSourcePeakNits = static_cast<float>(ce::hdr_tonemap::SelectScreenshotToneMapPeakNits(
-                static_cast<double>(sdrWhiteNits), peakStats.maxNits, peakStats.p999Nits, isScRgb));
+                static_cast<double>(sdrWhiteNits), peakStats.p999Nits, isScRgb));
             convertedOk = convertRowRange(0, height, resolvedSourcePeakNits, nullptr);
         }
         for (std::thread& worker : workers) {

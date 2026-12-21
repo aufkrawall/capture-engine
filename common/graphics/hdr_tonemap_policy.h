@@ -47,18 +47,27 @@ inline double ResolveSourcePeakNits(double whiteNits, double configuredPeakNits 
 
 // Selects the screenshot tone-map peak ceiling from full-frame statistics:
 // - Pure-SDR scRGB captures (e.g. SDR Windows desktop while HDR is enabled) have
-//   no content above sdrWhiteNits; returning whiteNits sets w = 1.0 so Extended
-//   Reinhard reduces to an exact 1:1 SDR identity (#FFFFFF stays #FFFFFF).
-// - HDR captures keep the static floor (>= max(1000, white * 4)) so dark scenes
-//   and 400-500 nit daylight shots are never lifted/re-overexposed, while
-//   extending upward to p99.9 for 2000-4000+ nit games (ignoring 1-pixel outliers).
-inline double SelectScreenshotToneMapPeakNits(double sdrWhiteNits, double frameMaxNits, double frameP999Nits,
-                                              bool isScRgb) {
+//   no material content above sdrWhiteNits; using frameP999Nits (ignoring stray
+//   1-pixel outliers) returns whiteNits so Extended Reinhard reduces to an exact
+//   1:1 SDR identity (#FFFFFF stays #FFFFFF).
+// - Slightly-above-white scRGB captures in (1.05 * white, 1.50 * white) ramp
+//   smoothly from whiteNits to the static HDR floor so there is no abrupt cliff
+//   at the 1.05x boundary while real HDR scenes (>= 1.50 * white, including
+//   400-500 nit daylight shots) keep the static floor (>= max(1000, white * 4))
+//   and extend upward to p99.9 for 2000-4000+ nit games.
+inline double SelectScreenshotToneMapPeakNits(double sdrWhiteNits, double frameP999Nits, bool isScRgb) {
     const double whiteNits = ClampWhiteNits(sdrWhiteNits);
-    if (isScRgb && std::isfinite(frameMaxNits) && frameMaxNits >= 0.0 && frameMaxNits <= whiteNits * 1.05) {
-        return whiteNits;
-    }
     const double basePeak = ResolveSourcePeakNits(whiteNits);
+    if (isScRgb && std::isfinite(frameP999Nits) && frameP999Nits >= 0.0) {
+        const double sdrCeilingNits = whiteNits * 1.05;
+        const double hdrFloorThresholdNits = whiteNits * 1.50;
+        if (frameP999Nits <= sdrCeilingNits)
+            return whiteNits;
+        if (frameP999Nits < hdrFloorThresholdNits) {
+            const double blend = (frameP999Nits - sdrCeilingNits) / (hdrFloorThresholdNits - sdrCeilingNits);
+            return whiteNits + blend * (basePeak - whiteNits);
+        }
+    }
     if (std::isfinite(frameP999Nits) && frameP999Nits > basePeak)
         return std::min(frameP999Nits, kPqPeakNits);
     return basePeak;

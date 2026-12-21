@@ -303,23 +303,35 @@ TEST(HdrTonemapParityTest, ForcedSdrHlslMatchesScreenshotCpuForHdr10AndScRgb) {
 }
 
 TEST(HdrTonemapPolicyTest, ScreenshotPeakSelectionHandlesSdrDesktopNormalHdrHighPeakAndOutliers) {
-    // Pure-SDR scRGB desktop (no pixel above Windows SDR white) maps 1:1 (#FFFFFF stays #FFFFFF).
-    EXPECT_DOUBLE_EQ(ce::hdr_tonemap::SelectScreenshotToneMapPeakNits(240.0, 240.0, 240.0, true), 240.0);
+    // Pure-SDR scRGB desktop (p99.9 <= 1.05 * white) maps 1:1 (#FFFFFF stays #FFFFFF).
+    EXPECT_DOUBLE_EQ(ce::hdr_tonemap::SelectScreenshotToneMapPeakNits(240.0, 240.0, true), 240.0);
+    EXPECT_DOUBLE_EQ(ce::hdr_tonemap::SelectScreenshotToneMapPeakNits(203.0, 203.0 * 1.05, true), 203.0);
+    // Slightly above 1.05 * white ramps continuously instead of jumping straight to 1000 nits.
+    const double justAboveSdr = ce::hdr_tonemap::SelectScreenshotToneMapPeakNits(203.0, 215.0, true);
+    const double midRamp = ce::hdr_tonemap::SelectScreenshotToneMapPeakNits(203.0, 260.0, true);
+    EXPECT_GT(justAboveSdr, 203.0);
+    EXPECT_LT(justAboveSdr, 250.0);
+    EXPECT_GT(midRamp, justAboveSdr);
+    EXPECT_LT(midRamp, 1000.0);
+    // Real scRGB HDR (>= 1.50 * white, e.g. 400-500 nit daylight) keeps the full 1000-nit floor.
+    EXPECT_DOUBLE_EQ(ce::hdr_tonemap::SelectScreenshotToneMapPeakNits(203.0, 203.0 * 1.50, true), 1000.0);
+    EXPECT_DOUBLE_EQ(ce::hdr_tonemap::SelectScreenshotToneMapPeakNits(203.0, 480.0, true), 1000.0);
     // Dark HDR10 cave stays at 1000-nit floor (never artificially brightened).
-    EXPECT_DOUBLE_EQ(ce::hdr_tonemap::SelectScreenshotToneMapPeakNits(203.0, 150.0, 140.0, false), 1000.0);
-    // Normal 1000-nit HDR scene with 1-pixel 10000-nit outlier stays at 1000 nits.
-    EXPECT_DOUBLE_EQ(ce::hdr_tonemap::SelectScreenshotToneMapPeakNits(203.0, 10000.0, 480.0, false), 1000.0);
+    EXPECT_DOUBLE_EQ(ce::hdr_tonemap::SelectScreenshotToneMapPeakNits(203.0, 140.0, false), 1000.0);
+    // Normal 1000-nit HDR scene stays at 1000 nits even with bright outliers (p99.9 = 480).
+    EXPECT_DOUBLE_EQ(ce::hdr_tonemap::SelectScreenshotToneMapPeakNits(203.0, 480.0, false), 1000.0);
     // Genuine high-peak HDR scene extends upward to p99.9.
-    EXPECT_DOUBLE_EQ(ce::hdr_tonemap::SelectScreenshotToneMapPeakNits(203.0, 4000.0, 3000.0, false), 3000.0);
-    EXPECT_DOUBLE_EQ(ce::hdr_tonemap::SelectScreenshotToneMapPeakNits(203.0, 12000.0, 12000.0, true), 10000.0);
+    EXPECT_DOUBLE_EQ(ce::hdr_tonemap::SelectScreenshotToneMapPeakNits(203.0, 3000.0, false), 3000.0);
+    EXPECT_DOUBLE_EQ(ce::hdr_tonemap::SelectScreenshotToneMapPeakNits(203.0, 12000.0, true), 10000.0);
 }
 
 TEST(HdrTonemapPolicyTest, ConvertHdrToSdrScreenshotPreservesPureSdrDesktopWhiteAndExtendsHighPeak) {
-    // 1. Pure-SDR scRGB desktop frame (white = 240 nits, 18% grey = 43.2 nits).
+    // 1. Pure-SDR scRGB desktop frame (white = 240 nits, 18% grey = 43.2 nits) with a single
+    // 10,000-nit outlier pixel: p99.9 ignores the outlier so white windows still stay #FFFFFF.
     constexpr uint32_t kDim = 32;
     std::vector<uint16_t> sdrDesktop(kDim * kDim * 4);
     for (uint32_t i = 0; i < kDim * kDim; ++i) {
-        const float sc = (i == 0) ? (43.2f / 80.0f) : (240.0f / 80.0f);
+        const float sc = (i == 0) ? (43.2f / 80.0f) : (i == 2 ? (10000.0f / 80.0f) : (240.0f / 80.0f));
         sdrDesktop[i * 4 + 0] = FloatToHalf(sc);
         sdrDesktop[i * 4 + 1] = FloatToHalf(sc);
         sdrDesktop[i * 4 + 2] = FloatToHalf(sc);
