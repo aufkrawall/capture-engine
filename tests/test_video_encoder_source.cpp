@@ -505,10 +505,10 @@ TEST(VideoEncoderSourceTest, ForcedSdrToneMapPlacesConfiguredPaperWhiteAtSdrHead
     const int green = (packed >> 10) & 0x3ff;
     // NOLINTNEXTLINE(bugprone-narrowing-conversions) - intentional narrowing; value is range-bounded by the surrounding API/geometry contract
     const int blue = (packed >> 20) & 0x3ff;
-    // BT.2390 EETF (203-nit diffuse white -> 1000-nit mastering peak): linear ~0.7835 -> sRGB ~0.898 -> 919/1023.
-    EXPECT_NEAR(red, 919, 2);
-    EXPECT_NEAR(green, 919, 2);
-    EXPECT_NEAR(blue, 919, 2);
+    // Extended Reinhard (203-nit diffuse white -> 1000-nit peak): linear ~0.5206 -> sRGB ~0.7488 -> 766/1023.
+    EXPECT_NEAR(red, 766, 2);
+    EXPECT_NEAR(green, 766, 2);
+    EXPECT_NEAR(blue, 766, 2);
     EXPECT_EQ(packed >> 30, 3u);
 }
 
@@ -624,9 +624,132 @@ TEST(VideoEncoderSourceTest, ForcedSdrPackedHdr10OverlayGreenRemainsColoredAndOp
     const uint32_t packed = *static_cast<const uint32_t*>(mapped.pData);
     context->Unmap(stagingTexture.get(), 0);
 
-    // BT.2390 maxRGB EETF with BT.2408 203-nit HDR10 diffuse white maps 320-nit green to ~983/1023 without chroma washout.
+    // Extended Reinhard maxRGB with BT.2408 203-nit HDR10 diffuse white maps 320-nit green to ~846/1023 without chroma washout.
     EXPECT_NEAR(static_cast<int>(packed & 0x3ff), 0, 2);
-    EXPECT_NEAR(static_cast<int>((packed >> 10) & 0x3ff), 983, 2);
+    EXPECT_NEAR(static_cast<int>((packed >> 10) & 0x3ff), 846, 2);
     EXPECT_NEAR(static_cast<int>((packed >> 20) & 0x3ff), 4, 2);
     EXPECT_EQ(packed >> 30, 3u);
+}
+
+TEST(VideoEncoderSourceTest, ForcedSdrToneMapPreservesHighlightHeadroomAboveFourHundredNits) {
+    ce::ComGuard<ID3D11Device> device;
+    ce::ComGuard<ID3D11DeviceContext> context;
+    // NOLINTNEXTLINE(bugprone-invalid-enum-default-initialization) - zero-initialized placeholder; enum fields are assigned before use
+    D3D_FEATURE_LEVEL featureLevel = {};
+    const HRESULT deviceHr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr,
+                                                D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0, D3D11_SDK_VERSION,
+                                                device.addressof(), &featureLevel, context.addressof());
+    ASSERT_TRUE(SUCCEEDED(deviceHr)) << std::hex << deviceHr;
+    ASSERT_GE(featureLevel, D3D_FEATURE_LEVEL_11_0);
+
+    // Two pixels in scRGB: 500 nits (6.25 * 80) and 1000 nits (12.5 * 80).
+    // Under the prior BT.2390 curve, 500 nits collapsed to ~1013/1023 (10 steps below peak).
+    // Extended Reinhard leaves >100 10-bit steps (~919/1023 vs 1023/1023) so bright sunlit
+    // highlights retain texture and contrast.
+    constexpr float kSdrWhiteNits = 203.0f;
+    const float sourcePixels[8] = {6.25f, 6.25f, 6.25f, 1.0f, 12.5f, 12.5f, 12.5f, 1.0f};
+    D3D11_TEXTURE2D_DESC sourceDesc = {};
+    sourceDesc.Width = 2;
+    sourceDesc.Height = 1;
+    sourceDesc.MipLevels = 1;
+    sourceDesc.ArraySize = 1;
+    sourceDesc.Format = DXGI_FORMAT_R32G32B32A32_FLOAT;
+    sourceDesc.SampleDesc.Count = 1;
+    sourceDesc.Usage = D3D11_USAGE_IMMUTABLE;
+    sourceDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    D3D11_SUBRESOURCE_DATA sourceData = {};
+    sourceData.pSysMem = sourcePixels;
+    sourceData.SysMemPitch = sizeof(sourcePixels);
+    ce::ComGuard<ID3D11Texture2D> sourceTexture;
+    ASSERT_TRUE(SUCCEEDED(device->CreateTexture2D(&sourceDesc, &sourceData, sourceTexture.addressof())));
+
+    D3D11_TEXTURE2D_DESC outputDesc = sourceDesc;
+    outputDesc.Format = DXGI_FORMAT_R10G10B10A2_UNORM;
+    outputDesc.Usage = D3D11_USAGE_DEFAULT;
+    outputDesc.BindFlags = D3D11_BIND_RENDER_TARGET;
+    ce::ComGuard<ID3D11Texture2D> outputTexture;
+    ASSERT_TRUE(SUCCEEDED(device->CreateTexture2D(&outputDesc, nullptr, outputTexture.addressof())));
+    ce::ComGuard<ID3D11ShaderResourceView> sourceView;
+    ce::ComGuard<ID3D11RenderTargetView> outputView;
+    ASSERT_TRUE(SUCCEEDED(device->CreateShaderResourceView(sourceTexture.get(), nullptr, sourceView.addressof())));
+    ASSERT_TRUE(SUCCEEDED(device->CreateRenderTargetView(outputTexture.get(), nullptr, outputView.addressof())));
+
+    ce::ComGuard<ID3DBlob> vertexBlob;
+    ce::ComGuard<ID3DBlob> pixelBlob;
+    ce::ComGuard<ID3DBlob> errors;
+    ASSERT_TRUE(SUCCEEDED(D3DCompile(ce::video_color::kRgbColorConversionShaderSource,
+                                     sizeof(ce::video_color::kRgbColorConversionShaderSource) - 1, nullptr, nullptr,
+                                     nullptr, "VS_Main", "vs_4_0", 0, 0, vertexBlob.addressof(), errors.addressof())));
+    errors.reset();
+    ASSERT_TRUE(SUCCEEDED(D3DCompile(ce::video_color::kRgbColorConversionShaderSource,
+                                     sizeof(ce::video_color::kRgbColorConversionShaderSource) - 1, nullptr, nullptr,
+                                     nullptr, "PS_Main", "ps_4_0", 0, 0, pixelBlob.addressof(), errors.addressof())));
+    ce::ComGuard<ID3D11VertexShader> vertexShader;
+    ce::ComGuard<ID3D11PixelShader> pixelShader;
+    ASSERT_TRUE(SUCCEEDED(device->CreateVertexShader(vertexBlob->GetBufferPointer(), vertexBlob->GetBufferSize(),
+                                                     nullptr, vertexShader.addressof())));
+    ASSERT_TRUE(SUCCEEDED(device->CreatePixelShader(pixelBlob->GetBufferPointer(), pixelBlob->GetBufferSize(), nullptr,
+                                                    pixelShader.addressof())));
+
+    // NOLINTNEXTLINE(bugprone-invalid-enum-default-initialization) - zero-initialized placeholder; enum fields are assigned before use
+    D3D11_SAMPLER_DESC samplerDesc = {};
+    samplerDesc.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
+    samplerDesc.AddressU = samplerDesc.AddressV = samplerDesc.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+    ce::ComGuard<ID3D11SamplerState> sampler;
+    ASSERT_TRUE(SUCCEEDED(device->CreateSamplerState(&samplerDesc, sampler.addressof())));
+    struct CopyConstants {
+        uint32_t colorTransform;
+        uint32_t padding;
+        float outputInvWidth;
+        float outputInvHeight;
+        float reserved;
+        float sdrWhiteNits;
+        float padding2[2];
+    };
+    const CopyConstants constants = {3, 0, 0.5f, 1.0f, 0.0f, kSdrWhiteNits, {0.0f, 0.0f}};
+    D3D11_BUFFER_DESC constantsDesc = {};
+    constantsDesc.ByteWidth = sizeof(constants);
+    constantsDesc.Usage = D3D11_USAGE_IMMUTABLE;
+    constantsDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+    D3D11_SUBRESOURCE_DATA constantsData = {};
+    constantsData.pSysMem = &constants;
+    ce::ComGuard<ID3D11Buffer> constantsBuffer;
+    ASSERT_TRUE(SUCCEEDED(device->CreateBuffer(&constantsDesc, &constantsData, constantsBuffer.addressof())));
+
+    D3D11_VIEWPORT viewport = {0.0f, 0.0f, 2.0f, 1.0f, 0.0f, 1.0f};
+    ID3D11RenderTargetView* outputViewRaw = outputView.get();
+    ID3D11ShaderResourceView* sourceViewRaw = sourceView.get();
+    ID3D11SamplerState* samplerRaw = sampler.get();
+    ID3D11Buffer* constantsRaw = constantsBuffer.get();
+    context->RSSetViewports(1, &viewport);
+    context->OMSetRenderTargets(1, &outputViewRaw, nullptr);
+    context->VSSetShader(vertexShader.get(), nullptr, 0);
+    context->PSSetShader(pixelShader.get(), nullptr, 0);
+    context->PSSetShaderResources(0, 1, &sourceViewRaw);
+    context->PSSetSamplers(0, 1, &samplerRaw);
+    context->PSSetConstantBuffers(0, 1, &constantsRaw);
+    context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    context->Draw(3, 0);
+    ID3D11RenderTargetView* nullRtv = nullptr;
+    ID3D11ShaderResourceView* nullSrv = nullptr;
+    context->OMSetRenderTargets(1, &nullRtv, nullptr);
+    context->PSSetShaderResources(0, 1, &nullSrv);
+
+    D3D11_TEXTURE2D_DESC stagingDesc = outputDesc;
+    stagingDesc.Usage = D3D11_USAGE_STAGING;
+    stagingDesc.BindFlags = 0;
+    stagingDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    ce::ComGuard<ID3D11Texture2D> stagingTexture;
+    ASSERT_TRUE(SUCCEEDED(device->CreateTexture2D(&stagingDesc, nullptr, stagingTexture.addressof())));
+    context->CopyResource(stagingTexture.get(), outputTexture.get());
+    D3D11_MAPPED_SUBRESOURCE mapped = {};
+    ASSERT_TRUE(SUCCEEDED(context->Map(stagingTexture.get(), 0, D3D11_MAP_READ, 0, &mapped)));
+    const auto* packed = static_cast<const uint32_t*>(mapped.pData);
+    const int highlight500 = static_cast<int>(packed[0] & 0x3ff);
+    const int peak1000 = static_cast<int>(packed[1] & 0x3ff);
+    context->Unmap(stagingTexture.get(), 0);
+
+    EXPECT_NEAR(highlight500, 919, 2);
+    EXPECT_EQ(peak1000, 1023);
+    EXPECT_GE(peak1000 - highlight500, 100);
 }

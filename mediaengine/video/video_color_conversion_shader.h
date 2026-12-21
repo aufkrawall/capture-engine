@@ -82,31 +82,21 @@ float3 Rec2020ToRec709(float3 rec2020)
                   -0.0181508 * rec2020.r - 0.1005789 * rec2020.g + 1.1187297 * rec2020.b);
 }
 
-float ToneMapBt2390Nits(float nits, float dstPeakNits, float srcPeakNits)
+float ToneMapReinhardExtended(float nits, float whiteNits, float srcPeakNits)
 {
-    if (nits <= 0.0)
+    if (nits <= 0.0 || whiteNits <= 0.0)
         return 0.0;
-    float eMax = LinearNitsToPQ(srcPeakNits);
-    if (eMax <= 0.000001)
-        return min(nits, dstPeakNits);
-    float maxLum = LinearNitsToPQ(dstPeakNits) / eMax;
-    float ks = 1.5 * maxLum - 0.5;
-    float e1 = min(LinearNitsToPQ(nits) / eMax, 1.0);
-    if (e1 <= ks)
-        return nits;
-    float t = (e1 - ks) / max(1.0 - ks, 0.000001);
-    float t2 = t * t;
-    float t3 = t2 * t;
-    float e2 = (2.0 * t3 - 3.0 * t2 + 1.0) * ks + (t3 - 2.0 * t2 + t) * (1.0 - ks) +
-               (-2.0 * t3 + 3.0 * t2) * maxLum;
-    return PQToLinearNits(e2 * eMax);
+    float x = nits / whiteNits;
+    float w = max(srcPeakNits / whiteNits, 1.0);
+    return saturate((x * (1.0 + x / (w * w))) / (1.0 + x));
 }
 
 float3 AbsoluteNitsToSdrWithWhite(float3 rec709Nits, float whiteNits)
 {
     // Pull negative Rec.2020->Rec.709 out-of-gamut channels toward equal-luminance
-    // neutral, then apply ITU-R BT.2390 EETF on max(R, G, B) so midtones stay 1:1
-    // linear and bright saturated HDR colors keep their chroma without grey washout.
+    // neutral, then apply Extended Reinhard on max(R, G, B) so shadows keep 1:1
+    // slope, daylight highlights keep generous headroom without blowing out, and
+    // bright saturated HDR colors retain their chroma without grey washout.
     float lum = max(dot(rec709Nits, float3(0.2126, 0.7152, 0.0722)), 0.0);
     float3 rgb = rec709Nits;
     float minChannel = min(rgb.r, min(rgb.g, rgb.b));
@@ -119,8 +109,8 @@ float3 AbsoluteNitsToSdrWithWhite(float3 rec709Nits, float whiteNits)
     if (maxChannel <= 0.000001)
         return float3(0.0, 0.0, 0.0);
     float srcPeak = max(1000.0, whiteNits * 4.0);
-    float mappedPeak = ToneMapBt2390Nits(maxChannel, whiteNits, srcPeak);
-    float scale = (mappedPeak / whiteNits) / maxChannel;
+    float mappedLinear = ToneMapReinhardExtended(maxChannel, whiteNits, srcPeak);
+    float scale = mappedLinear / maxChannel;
     return LinearToSRGB(saturate(rgb * scale));
 }
 
