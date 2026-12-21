@@ -606,6 +606,7 @@ bool DX12_TryClaimStreamlineFinalOutputCapture(DX12FinalOutputCapturePlan& plan)
 void DX12_ObserveApplicationSourcePresentTiming();
 void DX12_ResetStreamlineFinalOutputCaptureTiming(const char* reason);
 bool DX12_ShouldUseStreamlineFinalOutputCapture();
+bool DX12_IsRuntimeOwnedFinalOutputCaptureGenerating();
 bool DX12_ShouldUseRuntimeOwnedFinalOutputCapture();
 bool DX12_PlanRuntimeOwnedOutputCapture(SharedMemoryLayout* shm, bool generating, FrameCaptureMetadata* outMetadata,
                                         bool* outShouldCapture);

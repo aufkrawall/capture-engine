@@ -191,7 +191,12 @@ TEST(RuntimeFinalOutputCadenceTest, RuntimeOwnedOutputWiringRoutesThroughFinalOu
     const std::string xefgHook = read("hook/xefg/xefg_hook.cpp");
 
     EXPECT_NE(runtimeSwapchain.find("DX12_PlanRuntimeOwnedOutputCapture("), std::string::npos);
-    EXPECT_NE(runtimeSwapchain.find("DX12_ShouldUseRuntimeOwnedFinalOutputCapture()"), std::string::npos);
+    EXPECT_NE(runtimeSwapchain.find("DX12_IsRuntimeOwnedFinalOutputCaptureGenerating()"), std::string::npos);
+    EXPECT_EQ(runtimeSwapchain.find("if (processCapture)"), std::string::npos);
+    const size_t firstSlCheck = runtimeSwapchain.find("DX12_ShouldUseStreamlineFinalOutputCapture()");
+    ASSERT_NE(firstSlCheck, std::string::npos);
+    EXPECT_EQ(runtimeSwapchain.find("DX12_ShouldUseStreamlineFinalOutputCapture()", firstSlCheck + 1),
+              std::string::npos);
     EXPECT_NE(stage4.find("cadenceSettledByFinalOutputPlan"), std::string::npos);
     EXPECT_NE(drawMain.find("currentBackBufferIdx, finalOutputMetadata)"), std::string::npos);
     EXPECT_NE(drawCapture.find("currentBackBufferIdx, finalOutputMetadata)"), std::string::npos);
@@ -222,6 +227,75 @@ TEST(RuntimeFinalOutputCadenceTest, JitteredIntraBurstGapsOverTwoMsDoNotUnderest
     }
     EXPECT_NEAR(static_cast<double>(timeline.measuredArrivalIntervalQpc.load()),
                 static_cast<double>(kTrueIntervalQpc), 1'000.0);
+
+    // 6x MFG (5 intra-burst gaps per burst) with 2.5 ms jitter must not trip the stale-threshold rebase.
+    policy::FinalOutputTimelineState timeline6x;
+    constexpr int64_t kBurstPeriod6xQpc = 600'000;  // 60.0 ms per 6-frame burst -> 10.0 ms/output (100 fps)
+    constexpr int64_t kTrueInterval6xQpc = 100'000;
+    int64_t burstStart6x = 100'000'000;
+    for (int burst = 0; burst < 6; ++burst) {
+        const int64_t intraOffsets[6] = {0, 25'000, 50'000, 75'000, 100'000, 110'000};
+        for (int out = 0; out < 6; ++out) {
+            policy::NextFinalOutputTimestampQpc(timeline6x, burstStart6x + intraOffsets[out], kQpcFreq, 100.0f);
+        }
+        burstStart6x += kBurstPeriod6xQpc;
+    }
+    EXPECT_NEAR(static_cast<double>(timeline6x.measuredArrivalIntervalQpc.load()),
+                static_cast<double>(kTrueInterval6xQpc), 1'000.0);
+}
+
+TEST(RuntimeFinalOutputCadenceTest, LargeBurstHeadOrNonStallHitchDoesNotBlockSlowdownClearOrWindowClose) {
+    // 1. Bursted 83.33 fps 4x (42.2 ms burst-head gap -> old burstGapThresholdQpc = 21.1 ms)
+    // dropping to 50 fps 1x (20.0 ms gaps < 21.1 ms) must immediately clear the stale 12 ms
+    // arrival authority instead of keeping it until TTL/250 ms rebase.
+    {
+        policy::FinalOutputTimelineState timeline;
+        constexpr int64_t kBurstPeriodQpc = 480'000;
+        const int64_t intraOffsets[4] = {0, 25'000, 50'000, 58'000};
+        int64_t burstStart = 100'000'000;
+        // 3 bursts close a window at burst 2 head (measured = 12 ms), then burst 3 head lifts
+        // arrivalWindowMaxGapQpc to 42.2 ms while the new window is still open (< 50 ms span).
+        for (int burst = 0; burst < 4; ++burst) {
+            const int count = (burst == 3) ? 1 : 4;
+            for (int out = 0; out < count; ++out) {
+                policy::NextFinalOutputTimestampQpc(timeline, burstStart + intraOffsets[out], kQpcFreq, 83.333f);
+            }
+            if (burst < 3)
+                burstStart += kBurstPeriodQpc;
+        }
+        ASSERT_NEAR(static_cast<double>(timeline.measuredArrivalIntervalQpc.load()), 120'000.0, 1'000.0);
+        ASSERT_GT(timeline.arrivalWindowMaxGapQpc.load(), 400'000);
+
+        int64_t nowQpc = burstStart + 200'000;  // 50 fps 1x (20 ms gap < 42.2 / 2 = 21.1 ms)
+        policy::NextFinalOutputTimestampQpc(timeline, nowQpc, kQpcFreq, 50.0f);
+        EXPECT_EQ(timeline.measuredArrivalIntervalQpc.load(), 0)
+            << "50 fps 1x gap after 42.2 ms burst-head gap must clear stale 12 ms authority";
+        EXPECT_EQ(timeline.arrivalWindowMaxGapQpc.load(), 0);
+    }
+
+    // 2. Single 100 ms non-stall hitch (< 167 ms) followed by steady 120 fps (8.33 ms gaps)
+    // must rebase after kMaxDLSSFGMultiplier sub-threshold gaps and close a fresh arrival window
+    // well before the 250 ms span fallback.
+    {
+        policy::FinalOutputTimelineState timeline;
+        int64_t nowQpc = 100'000'000;
+        policy::NextFinalOutputTimestampQpc(timeline, nowQpc, kQpcFreq, 60.0f);
+        nowQpc += 1'000'000;  // 100 ms hitch (< 167 ms stall boundary) -> windowMaxGapQpc = 100 ms
+        policy::NextFinalOutputTimestampQpc(timeline, nowQpc, kQpcFreq, 60.0f);
+        ASSERT_EQ(timeline.arrivalWindowMaxGapQpc.load(), 1'000'000);
+
+        // Resume steady 120 fps for 18 frames (~150 ms total, well under 250 ms).
+        constexpr int64_t k120FpsGapQpc = 83'333;
+        for (int i = 0; i < 18; ++i) {
+            nowQpc += k120FpsGapQpc;
+            policy::NextFinalOutputTimestampQpc(timeline, nowQpc, kQpcFreq, 60.0f);
+        }
+        EXPECT_NEAR(static_cast<double>(timeline.measuredArrivalIntervalQpc.load()),
+                    static_cast<double>(k120FpsGapQpc), 1'000.0)
+            << "steady 120 fps after a 100 ms hitch must close a fresh window before 250 ms";
+        EXPECT_NEAR(static_cast<double>(timeline.estimatedIntervalQpc.load()),
+                    static_cast<double>(k120FpsGapQpc), 2'000.0);
+    }
 }
 
 TEST(RuntimeFinalOutputCadenceTest, RateDropAndStallClearStaleFasterArrivalAuthority) {

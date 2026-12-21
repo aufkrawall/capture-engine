@@ -55,6 +55,7 @@ struct FinalOutputTimelineState {
     std::atomic<int64_t> arrivalWindowStartQpc{0};
     std::atomic<uint32_t> arrivalWindowCallbacks{0};
     std::atomic<int64_t> arrivalWindowMaxGapQpc{0};
+    std::atomic<uint32_t> arrivalSubThresholdRun{0};
     std::atomic<int64_t> arrivalBurstHeadQpc{0};
     std::atomic<uint32_t> arrivalBurstCallbacks{0};
     std::atomic<int64_t> measuredArrivalIntervalQpc{0};
@@ -151,6 +152,7 @@ inline void ResetFinalOutputTimelineClock(FinalOutputTimelineState& state) {
     state.arrivalWindowStartQpc.store(0, std::memory_order_release);
     state.arrivalWindowCallbacks.store(0, std::memory_order_release);
     state.arrivalWindowMaxGapQpc.store(0, std::memory_order_release);
+    state.arrivalSubThresholdRun.store(0, std::memory_order_release);
     state.arrivalBurstHeadQpc.store(0, std::memory_order_release);
     state.arrivalBurstCallbacks.store(0, std::memory_order_release);
     state.measuredArrivalIntervalQpc.store(0, std::memory_order_release);
@@ -236,6 +238,7 @@ inline void ObserveFinalOutputCallbackArrival(FinalOutputTimelineState& state, i
         state.arrivalWindowStartQpc.store(callbackQpc, std::memory_order_release);
         state.arrivalWindowCallbacks.store(0, std::memory_order_release);
         state.arrivalWindowMaxGapQpc.store(0, std::memory_order_release);
+        state.arrivalSubThresholdRun.store(0, std::memory_order_release);
         state.arrivalBurstHeadQpc.store(callbackQpc, std::memory_order_release);
         state.arrivalBurstCallbacks.store(0, std::memory_order_release);
         state.measuredArrivalIntervalQpc.store(0, std::memory_order_release);
@@ -264,11 +267,13 @@ inline void ObserveFinalOutputCallbackArrival(FinalOutputTimelineState& state, i
     const int64_t burstGapThresholdQpc = std::max(baseGapThresholdQpc, windowMaxGapQpc / 2);
 
     // Check per-burst slowdown against the cached faster arrival authority before deciding whether
-    // to close the window. Using cachedArrivalQpc / 2 as a floor for burst-head tracking keeps
-    // jittered intra-burst gaps below half the known output interval from splitting a burst.
+    // to close the window. Decouple burst-head tracking from windowMaxGapQpc when cachedArrivalQpc
+    // is known so a large prior burst-head gap or non-stall hitch cannot mask a drop to steady 1x
+    // gaps that sit below windowMaxGapQpc / 2 while still resisting intra-burst jitter below
+    // cachedArrivalQpc / 2.
     const int64_t cachedArrivalQpc = state.measuredArrivalIntervalQpc.load(std::memory_order_acquire);
     const int64_t burstTrackThresholdQpc =
-        cachedArrivalQpc > 0 ? std::max(burstGapThresholdQpc, cachedArrivalQpc / 2) : burstGapThresholdQpc;
+        cachedArrivalQpc > 0 ? std::max(baseGapThresholdQpc, cachedArrivalQpc / 2) : burstGapThresholdQpc;
     if (gapQpc >= burstTrackThresholdQpc) {
         const int64_t previousBurstHeadQpc = state.arrivalBurstHeadQpc.exchange(callbackQpc, std::memory_order_acq_rel);
         state.arrivalBurstCallbacks.store(0, std::memory_order_release);
@@ -276,13 +281,14 @@ inline void ObserveFinalOutputCallbackArrival(FinalOutputTimelineState& state, i
             const int64_t burstSpanQpc = callbackQpc - previousBurstHeadQpc;
             if ((burstSpanQpc / static_cast<int64_t>(burstCallbacks)) * 2 > cachedArrivalQpc * 3) {
                 // The just-completed burst is already materially slower than the cached faster
-                // authority (e.g. 240 -> 60 fps drop): clear the stale authority and rebase the
-                // window so prior faster callbacks cannot blend into the next window close.
+                // authority (e.g. 240 -> 60 fps or bursted 4x -> 1x drop): clear the stale
+                // authority and rebase the window so prior faster callbacks cannot blend in.
                 state.measuredArrivalIntervalQpc.store(0, std::memory_order_release);
                 state.arrivalIntervalAuthorityQpc.store(0, std::memory_order_release);
                 state.arrivalWindowStartQpc.store(callbackQpc, std::memory_order_release);
                 state.arrivalWindowCallbacks.store(0, std::memory_order_release);
                 state.arrivalWindowMaxGapQpc.store(0, std::memory_order_release);
+                state.arrivalSubThresholdRun.store(0, std::memory_order_release);
                 return;
             }
         }
@@ -293,20 +299,26 @@ inline void ObserveFinalOutputCallbackArrival(FinalOutputTimelineState& state, i
         state.arrivalWindowStartQpc.store(callbackQpc, std::memory_order_release);
         state.arrivalWindowCallbacks.store(0, std::memory_order_release);
         state.arrivalWindowMaxGapQpc.store(0, std::memory_order_release);
+        state.arrivalSubThresholdRun.store(0, std::memory_order_release);
         return;
     }
     const int64_t spanQpc = callbackQpc - windowStartQpc;
     const int64_t maxWindowSpanQpc = std::max<int64_t>(1, qpcFrequency / 4);  // 250 ms
     if (gapQpc < burstGapThresholdQpc) {
-        // A one-off hitch early in the window can lift windowMaxGapQpc above normal gaps;
-        // rebase if the window stays open past 250 ms.
-        if (spanQpc > maxWindowSpanQpc) {
+        const uint32_t subThresholdRun = state.arrivalSubThresholdRun.fetch_add(1, std::memory_order_acq_rel) + 1;
+        // A valid <= kMaxDLSSFGMultiplier burst has at most (kMaxDLSSFGMultiplier - 1) consecutive
+        // intra-burst gaps; reaching kMaxDLSSFGMultiplier consecutive sub-threshold gaps (or
+        // staying open past 250 ms) means windowMaxGapQpc is stale from an earlier hitch or wider
+        // burst mode, so rebase immediately.
+        if (subThresholdRun >= static_cast<uint32_t>(kMaxDLSSFGMultiplier) || spanQpc > maxWindowSpanQpc) {
             state.arrivalWindowStartQpc.store(callbackQpc, std::memory_order_release);
             state.arrivalWindowCallbacks.store(0, std::memory_order_release);
             state.arrivalWindowMaxGapQpc.store(0, std::memory_order_release);
+            state.arrivalSubThresholdRun.store(0, std::memory_order_release);
         }
         return;  // intra-burst submission: sample only at burst heads so burst spacing never aliases
     }
+    state.arrivalSubThresholdRun.store(0, std::memory_order_release);
 
     const int64_t minWindowSpanQpc = std::max<int64_t>(1, qpcFrequency / 20);  // 50 ms
     if (callbacks < 4 || spanQpc < minWindowSpanQpc) {
@@ -317,6 +329,7 @@ inline void ObserveFinalOutputCallbackArrival(FinalOutputTimelineState& state, i
     state.arrivalWindowStartQpc.store(callbackQpc, std::memory_order_release);
     state.arrivalWindowCallbacks.store(0, std::memory_order_release);
     state.arrivalWindowMaxGapQpc.store(0, std::memory_order_release);
+    state.arrivalSubThresholdRun.store(0, std::memory_order_release);
     if (arrivalIntervalQpc >= qpcFrequency / 1000 && arrivalIntervalQpc <= qpcFrequency / 10) {
         state.measuredArrivalIntervalQpc.store(arrivalIntervalQpc, std::memory_order_release);
         state.arrivalIntervalAuthorityQpc.store(callbackQpc, std::memory_order_release);

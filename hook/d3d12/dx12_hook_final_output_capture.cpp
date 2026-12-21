@@ -222,11 +222,14 @@ bool DX12_ShouldUseStreamlineFinalOutputCapture() {
     return available;
 }
 
-bool DX12_ShouldUseRuntimeOwnedFinalOutputCapture() {
+bool DX12_IsRuntimeOwnedFinalOutputCaptureGenerating() {
     return ce::fg_presenter::HasRuntimeOwnedOutputPresenter() &&
            g_FGCompat.GetRuntimeMode() == ce::fg_runtime::RuntimeMode::kXeFG && g_FGCompat.IsFGActive() &&
-           !DX12_ShouldUseStreamlineFinalOutputCapture() &&
            !dx12_hook_g_DeviceRemoved.load(std::memory_order_acquire);
+}
+
+bool DX12_ShouldUseRuntimeOwnedFinalOutputCapture() {
+    return !DX12_ShouldUseStreamlineFinalOutputCapture() && DX12_IsRuntimeOwnedFinalOutputCaptureGenerating();
 }
 
 void DX12_ObserveRuntimeOwnedOutputSourcePresent() {

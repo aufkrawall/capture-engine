@@ -69,19 +69,16 @@ void HandleDX12RuntimeOwnedOutputFrame(IDXGISwapChain* pSwapChain) {
     g_FGCompat.RecordFrame(count);
     auto overlayCoverageGuard = ce::make_scope_guard(
         [pSwapChain]() { AccountPresentForOverlayCoverage(false, "RuntimeOwnedOutput", pSwapChain); });
-    bool processCapture = !DX12_ShouldUseStreamlineFinalOutputCapture();
+    const bool streamlineOwnsCapture = DX12_ShouldUseStreamlineFinalOutputCapture();
+    bool processCapture = !streamlineOwnsCapture;
     SharedMemoryLayout* shm = g_IPC ? g_IPC->GetSharedMem() : nullptr;
     FrameCaptureMetadata runtimeOutputMetadata{};
-    bool hasRuntimeOutputMetadata = false;
-    if (processCapture) {
-        // Runtime-owned frame generation (XeFG) can submit its generated+real pair in a tight
-        // CPU burst (~1.3 ms apart) while the GPU/flip queue paces them across refresh intervals.
-        // Spread those outputs with the final-output virtual clock and display-timing watermark
-        // so the capture cadence gate paces on display cadence instead of dropping the pair's
-        // second Present.
-        hasRuntimeOutputMetadata = DX12_PlanRuntimeOwnedOutputCapture(
-            shm, DX12_ShouldUseRuntimeOwnedFinalOutputCapture(), &runtimeOutputMetadata, &processCapture);
-    }
+    // Always run the planner (passing generating=false while Streamline owns capture) so
+    // g_runtimeOutputTimeline.captureEpochActive closes immediately on handoff to DLSS FG,
+    // while keeping runtime-owned XeFG outputs on the spread virtual clock when active.
+    const bool runtimeOwnedGenerating = !streamlineOwnsCapture && DX12_IsRuntimeOwnedFinalOutputCaptureGenerating();
+    const bool hasRuntimeOutputMetadata =
+        DX12_PlanRuntimeOwnedOutputCapture(shm, runtimeOwnedGenerating, &runtimeOutputMetadata, &processCapture);
     const uint64_t screenshotRequestId = GetPendingScreenshotRequestId(shm);
     ProcessFrame(sc3, processCapture, /*applicationSourcePresent=*/false, /*frameGenerationPresentationActive=*/true,
                  nullptr, hasRuntimeOutputMetadata ? &runtimeOutputMetadata : nullptr);
