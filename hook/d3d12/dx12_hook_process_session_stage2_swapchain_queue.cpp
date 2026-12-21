@@ -178,7 +178,10 @@ if (processLogicalSwapchainReplacement) {
                 dx12_hook_g_PreserveOverlayAdapterAcrossResize.store(g_OverlayAdapter.IsInitialized(),
                                                                     std::memory_order_release);
             }
-            if (!g_IPC || !g_IPC->IsRecording()) {
+            SharedMemoryLayout* swapchainShm = g_IPC ? g_IPC->GetSharedMem() : nullptr;
+            const bool keepSharedCaptureForRebind =
+                swapchainShm && g_IPC->IsRecording() && swapchainShm->runtimeState.IsInjectVideoCaptureRequested();
+            if (!keepSharedCaptureForRebind) {
                 std::lock_guard<std::recursive_mutex> capLock(dx12_hook_g_DX12CaptureMutex);
                 dx12_hook_g_SharedCaptureD3D12.Reset();
             }

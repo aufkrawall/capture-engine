@@ -483,17 +483,11 @@ SharedCaptureD3D12::RebindResult SharedCaptureD3D12::TryRebind(ID3D12Device* pDe
         return RebindResult::kRequiresReinit;
     }
 
-    if (m_RebindDeferral.Open()) {
-        const auto ended = m_RebindDeferral.End(nowMs);
-        m_RebindDeferralEpoch = 0;
-        EarlyLog("DX12: SharedCapture in-place rebind proceeds after %llu deferral(s) over %llu ms",
-                 static_cast<unsigned long long>(ended.deferrals), static_cast<unsigned long long>(ended.waitedMs));
-    }
-
     std::unique_ptr<InlineCaptureCompletion<kSharedTextureCount>> newInlineCompletion;
     if (embeddedCopy && !m_InlineCompletion) {
         newInlineCompletion = std::make_unique<InlineCaptureCompletion<kSharedTextureCount>>();
         if (!newInlineCompletion->Initialize(pDevice)) {
+            CancelRebindDeferralLocked("embedded completion initialization failed");
             EarlyLog("DX12: SharedCapture in-place rebind embedded completion initialization failed; falling back");
             return RebindResult::kRequiresReinit;
         }
@@ -506,6 +500,7 @@ SharedCaptureD3D12::RebindResult SharedCaptureD3D12::TryRebind(ID3D12Device* pDe
     std::array<ComPtr<ID3D12CommandAllocator>, kSharedTextureCount> newAllocators;
     ComPtr<ID3D12GraphicsCommandList> newCommandList;
     if (!CreateSharedCaptureCommandObjects(pDevice, newAllocators, newCommandList)) {
+        CancelRebindDeferralLocked("command object recreation failed");
         EarlyLog("DX12: SharedCapture in-place rebind command object recreation failed; falling back");
         return RebindResult::kRequiresReinit;
     }
@@ -516,8 +511,16 @@ SharedCaptureD3D12::RebindResult SharedCaptureD3D12::TryRebind(ID3D12Device* pDe
     const uint64_t previousStamp = m_SwapChainBinding.Stamp();
     const bool wasEmbedded = static_cast<bool>(m_InlineCompletion);
     if (!m_SwapChainBinding.Bind(pSwapChain)) {
+        CancelRebindDeferralLocked("swapchain answered no IUnknown identity");
         EarlyLog("DX12: SharedCapture - swapchain answered no IUnknown identity during rebind sc=%p", pSwapChain);
         return RebindResult::kRequiresReinit;
+    }
+
+    if (m_RebindDeferral.Open()) {
+        const auto ended = m_RebindDeferral.End(nowMs);
+        m_RebindDeferralEpoch = 0;
+        EarlyLog("DX12: SharedCapture in-place rebind proceeds after %llu deferral(s) over %llu ms",
+                 static_cast<unsigned long long>(ended.deferrals), static_cast<unsigned long long>(ended.waitedMs));
     }
 
     // Drop the old command list before its allocators, then install the fresh ones.

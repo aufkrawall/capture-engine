@@ -269,8 +269,20 @@ TEST(CaptureSwapChainBindingTest, D3D12SharedCaptureRebindChecksInFlightWorkWith
     EXPECT_NE(rebind.find("CreateSharedCaptureCommandObjects("), std::string::npos);
     EXPECT_NE(rebind.find("m_CommandList.Reset()"), std::string::npos);
     EXPECT_NE(rebind.find("m_CommandAllocators[i].Reset()"), std::string::npos);
-    EXPECT_NE(rebind.find("m_SwapChainBinding.Bind(pSwapChain)"), std::string::npos);
+    const size_t bindPos = rebind.find("m_SwapChainBinding.Bind(pSwapChain)");
+    const size_t proceedsPos = rebind.find("SharedCapture in-place rebind proceeds");
+    ASSERT_NE(bindPos, std::string::npos);
+    ASSERT_NE(proceedsPos, std::string::npos);
+    EXPECT_LT(bindPos, proceedsPos);
     EXPECT_NE(rebind.find("m_CopyGpuTimer.NotePresent(nullptr)"), std::string::npos);
+
+    const std::string stage2 = ReadSource("hook/d3d12/dx12_hook_process_session_stage2_swapchain_queue.cpp");
+    ASSERT_FALSE(stage2.empty());
+    const size_t resetPos = stage2.find("dx12_hook_g_SharedCaptureD3D12.Reset()");
+    const size_t injectReqPos = stage2.find("IsInjectVideoCaptureRequested()");
+    ASSERT_NE(resetPos, std::string::npos);
+    ASSERT_NE(injectReqPos, std::string::npos);
+    EXPECT_LT(injectReqPos, resetPos);
 
     const std::string publish = FunctionBody(screenshot, "bool PublishDX12CapturedFrame(",
                                              "void DX12_PublishCaptureAtPresent(");
