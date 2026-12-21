@@ -141,8 +141,9 @@ ID3D11Texture2D* VideoEncoder::RenderFullscreenCopy(ID3D11Texture2D* input, uint
         return nullptr;
     }
 
-    const bool drawn = ce::video_color::DrawRgbNormalize(d3d11Context, ConversionDrawKernels(), srv, cachedRTV, w, h,
-                                                         colorTransform, toneMapSdrWhiteNits);
+    const bool drawn = ce::video_color::DrawRgbNormalize(
+        d3d11Context, ConversionDrawKernels(), srv, cachedRTV, w, h, colorTransform, toneMapSdrWhiteNits,
+        static_cast<float>(savedConfig.hdrNominalPeakNits));
     srv->Release();
     if (!drawn) {
         DLL_Log("[%s] Failed to map shader constant buffer", logPrefix);

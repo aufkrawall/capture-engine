@@ -82,7 +82,7 @@ bool MakeRawScreenshot(const uint8_t* pixels, uint32_t width, uint32_t height, u
                        ScreenshotPixelFormat format, ScreenshotColorEncoding encoding, RawScreenshot& screenshot);
 bool ConvertHdrPixelToYuv10(ScreenshotPixelFormat format, const uint8_t* pixel, Yuv10Pixel& converted);
 bool ConvertHdrPixelToSdrBgra(ScreenshotPixelFormat format, const uint8_t* pixel, float sdrWhiteNits,
-                              Bgra8Pixel& converted);
+                              Bgra8Pixel& converted, float sourcePeakNits = 0.0f);
 // The hook could not see how the game set its colour space (it attached after the game did), so the image's
 // encoding is DXGI's default guess - SDR for 10-bit storage that may well hold HDR10 (session 20261212_092059:
 // a washed-out PNG). On an HDR display the composed desktop has the true colours, so the capture is retaken

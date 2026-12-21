@@ -13,7 +13,7 @@ cbuffer CopyCB : register(b0)
     // PS_P010UV): chroma layout, 0 = 4:2:0, 1 = 4:2:2, 2 = 4:4:4 (ChromaLayout()).
     uint yuvFlags;
     float2 outputInvSize;  // 1 / luma size
-    float _reserved;
+    float hdrPeakNits;     // PS_Main HDR->SDR: nominal source peak (>0), 0 = default max(1000, white*4)
     float sdrWhiteNits;
     float2 _pad1;
 };
@@ -111,7 +111,8 @@ float3 AbsoluteNitsToSdrWithWhite(float3 rec709Nits, float whiteNits)
     float maxChannel = max(rgb.r, max(rgb.g, rgb.b));
     if (maxChannel <= 0.000001)
         return float3(0.0, 0.0, 0.0);
-    float srcPeak = max(1000.0, whiteNits * 4.0);
+    float configuredPeak = hdrPeakNits > 0.0 ? clamp(hdrPeakNits, 100.0, 10000.0) : 1000.0;
+    float srcPeak = max(configuredPeak, max(1000.0, whiteNits * 4.0));
     float mappedLinear = ToneMapReinhardExtended(maxChannel, whiteNits, srcPeak);
     float scale = mappedLinear / maxChannel;
     return LinearToSRGB(saturate(rgb * scale));

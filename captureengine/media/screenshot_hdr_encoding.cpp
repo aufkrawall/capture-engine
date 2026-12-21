@@ -22,10 +22,13 @@ extern "C" {
 }
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -121,6 +124,137 @@ bool EncoderSupportsYuv444p10(const AVCodec* codec) {
     return false;
 }
 
+struct FramePeakStats {
+    double maxNits = 0.0;
+    double p999Nits = 0.0;
+};
+
+// Decodes a positive finite IEEE-754 binary16 bit pattern to float.
+float PositiveFiniteHalfToFloat(uint16_t half) {
+    uint32_t exponent = (half >> 10) & 0x1Fu;
+    uint32_t mantissa = half & 0x3FFu;
+    uint32_t bits = 0;
+    if (exponent == 0) {
+        if (mantissa != 0) {
+            int shift = 0;
+            while ((mantissa & 0x400u) == 0) {
+                mantissa <<= 1;
+                ++shift;
+            }
+            mantissa &= 0x3FFu;
+            bits = (static_cast<uint32_t>(127 - 14 - shift) << 23) | (mantissa << 13);
+        }
+    } else if (exponent < 0x1Fu) {
+        bits = ((exponent + (127 - 15)) << 23) | (mantissa << 13);
+    }
+    float result = 0.0f;
+    std::memcpy(&result, &bits, sizeof(result));
+    return result;
+}
+
+uint16_t SanitizePositiveHalf(uint16_t half) {
+    // Drop negative values, NaN, and +/-Inf (exponent == 0x1F).
+    return ((half & 0x8000u) != 0u || (half & 0x7C00u) == 0x7C00u) ? 0u : half;
+}
+
+// Fast integer-only full-frame peak scan (max + 99.9th percentile) using a
+// 1024-bin monotonic histogram (exact 10-bit PQ codes for R10G10B10A2; upper
+// 10 bits of positive finite FP16 for RGBA16F).
+FramePeakStats AnalyzeHdrFramePeak(const RawScreenshot& screenshot, uint32_t workerCount) {
+    const auto format = static_cast<ScreenshotPixelFormat>(screenshot.header.pixelFormat);
+    const uint64_t totalPixels = static_cast<uint64_t>(screenshot.header.width) * screenshot.header.height;
+    if (totalPixels == 0)
+        return {};
+
+    std::array<uint64_t, 1024> totalHistogram{};
+    uint32_t globalMaxCode = 0;
+    std::mutex mergeMutex;
+
+    std::vector<std::thread> workers;
+    workers.reserve(workerCount);
+    auto processSlice = [&](uint32_t workerIndex) {
+        std::array<uint64_t, 1024> localHistogram{};
+        uint32_t localMaxCode = 0;
+        const uint32_t firstRow =
+            static_cast<uint32_t>((static_cast<uint64_t>(screenshot.header.height) * workerIndex) / workerCount);
+        const uint32_t endRow =
+            static_cast<uint32_t>((static_cast<uint64_t>(screenshot.header.height) * (workerIndex + 1)) / workerCount);
+        for (uint32_t row = firstRow; row < endRow; ++row) {
+            const uint8_t* source = screenshot.pixels.data() + static_cast<size_t>(row) * screenshot.header.rowPitch;
+            if (format == ScreenshotPixelFormat::R10G10B10A2) {
+                for (uint32_t col = 0; col < screenshot.header.width; ++col) {
+                    uint32_t packed = 0;
+                    std::memcpy(&packed, source + static_cast<size_t>(col) * 4, sizeof(packed));
+                    const uint32_t code =
+                        std::max(packed & 0x3FFu, std::max((packed >> 10) & 0x3FFu, (packed >> 20) & 0x3FFu));
+                    ++localHistogram[code];
+                    localMaxCode = std::max(localMaxCode, code);
+                }
+            } else {
+                for (uint32_t col = 0; col < screenshot.header.width; ++col) {
+                    uint16_t components[4]{};
+                    std::memcpy(components, source + static_cast<size_t>(col) * 8, sizeof(components));
+                    const uint16_t maxHalf =
+                        std::max(SanitizePositiveHalf(components[0]),
+                                 std::max(SanitizePositiveHalf(components[1]), SanitizePositiveHalf(components[2])));
+                    ++localHistogram[maxHalf >> 5];
+                    localMaxCode = std::max<uint32_t>(localMaxCode, maxHalf);
+                }
+            }
+        }
+        std::lock_guard<std::mutex> lock(mergeMutex);
+        for (size_t bin = 0; bin < totalHistogram.size(); ++bin)
+            totalHistogram[bin] += localHistogram[bin];
+        globalMaxCode = std::max(globalMaxCode, localMaxCode);
+    };
+
+    try {
+        for (uint32_t workerIndex = 0; workerIndex < workerCount; ++workerIndex) {
+            workers.emplace_back([&, workerIndex]() {
+                ce::platform::NameCurrentThread("CE screenshot peak");
+                processSlice(workerIndex);
+            });
+        }
+    } catch (const std::system_error&) {
+        for (std::thread& worker : workers) {
+            if (worker.joinable())
+                worker.join();
+        }
+        totalHistogram.fill(0);
+        globalMaxCode = 0;
+        workerCount = 1;
+        processSlice(0);
+    }
+    for (std::thread& worker : workers) {
+        if (worker.joinable())
+            worker.join();
+    }
+
+    const uint64_t targetCount = (totalPixels * 999ULL + 999ULL) / 1000ULL;
+    uint64_t cumulative = 0;
+    size_t p999Bin = 0;
+    for (size_t bin = 0; bin < totalHistogram.size(); ++bin) {
+        cumulative += totalHistogram[bin];
+        if (cumulative >= targetCount) {
+            p999Bin = bin;
+            break;
+        }
+    }
+
+    FramePeakStats stats;
+    if (format == ScreenshotPixelFormat::R10G10B10A2) {
+        stats.maxNits = ce::hdr_tonemap::DecodeSt2084Code10(globalMaxCode);
+        stats.p999Nits = ce::hdr_tonemap::DecodeSt2084Code10(static_cast<uint32_t>(p999Bin));
+    } else {
+        stats.maxNits = static_cast<double>(PositiveFiniteHalfToFloat(static_cast<uint16_t>(globalMaxCode))) *
+                        ce::hdr_tonemap::kScRgbUnitNits;
+        const uint16_t upperHalf = static_cast<uint16_t>(std::min<size_t>((p999Bin << 5) | 0x1Fu, 0x7BFFu));
+        stats.p999Nits =
+            static_cast<double>(PositiveFiniteHalfToFloat(upperHalf)) * ce::hdr_tonemap::kScRgbUnitNits;
+    }
+    return stats;
+}
+
 }  // namespace
 
 bool ConvertHdrToSdrScreenshot(const RawScreenshot& screenshot, float sdrWhiteNits, RawScreenshot& converted) {
@@ -136,29 +270,34 @@ bool ConvertHdrToSdrScreenshot(const RawScreenshot& screenshot, float sdrWhiteNi
     const unsigned hardwareThreads = std::max(1u, std::thread::hardware_concurrency());
     const unsigned workerCount =
         std::min<unsigned>({16u, hardwareThreads, std::max(1u, screenshot.header.height)});
+    const auto started = std::chrono::steady_clock::now();
+    const FramePeakStats peakStats = AnalyzeHdrFramePeak(screenshot, workerCount);
+    const bool isScRgb = format == ScreenshotPixelFormat::RGBA16F;
+    const float resolvedSourcePeakNits = static_cast<float>(ce::hdr_tonemap::SelectScreenshotToneMapPeakNits(
+        static_cast<double>(sdrWhiteNits), peakStats.maxNits, peakStats.p999Nits, isScRgb));
     auto convertRow = [&](uint32_t row) {
         const uint8_t* source = screenshot.pixels.data() + static_cast<size_t>(row) * screenshot.header.rowPitch;
         auto* destination =
             reinterpret_cast<Bgra8Pixel*>(pixels.data() + static_cast<size_t>(row) * outputRowPitch);
         for (uint32_t column = 0; column < screenshot.header.width; ++column) {
             if (!ConvertHdrPixelToSdrBgra(format, source + static_cast<size_t>(column) * pixelSize, sdrWhiteNits,
-                                          destination[column])) {
+                                          destination[column], resolvedSourcePeakNits)) {
                 return false;
             }
         }
         return true;
     };
-    const auto started = std::chrono::steady_clock::now();
     if (!RunParallelRows(screenshot.header.height, workerCount, "HDR-to-SDR conversion", convertRow))
         return false;
 
     const auto elapsedUs = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() -
                                                                                  started)
                                .count();
-    LogInfo("[Screenshot] HDR->SDR conversion: %ux%u white=%.1f-nit curve=%s workers=%u duration=%.3fms",
+    LogInfo("[Screenshot] HDR->SDR conversion: %ux%u white=%.1f-nit peak=%.1f-nit (frameMax=%.1f p999=%.1f) "
+            "curve=%s workers=%u duration=%.3fms",
             // NOLINTNEXTLINE(bugprone-narrowing-conversions) - intentional narrowing; value is range-bounded by the surrounding API/geometry contract
-            screenshot.header.width, screenshot.header.height, sdrWhiteNits, ce::hdr_tonemap::kCurveLogName,
-            workerCount, elapsedUs / 1000.0);
+            screenshot.header.width, screenshot.header.height, sdrWhiteNits, resolvedSourcePeakNits, peakStats.maxNits,
+            peakStats.p999Nits, ce::hdr_tonemap::kCurveLogName, workerCount, elapsedUs / 1000.0);
     return MakeRawScreenshot(pixels.data(), screenshot.header.width, screenshot.header.height, outputRowPitch,
                              ScreenshotPixelFormat::BGRA8, ScreenshotColorEncoding::SRGB, converted);
 }

@@ -1,4 +1,5 @@
 #include "captureengine/media/screenshot_encoding.h"
+#include "captureengine/media/screenshot_encoding_internal.h"
 #include "common/graphics/hdr_tonemap_policy.h"
 #include "common/platform/raii_helpers.h"
 #include "mediaengine/video/video_color_conversion_shader.h"
@@ -61,7 +62,7 @@ bool CreateTestD3D11Device(ce::ComGuard<ID3D11Device>& device, ce::ComGuard<ID3D
 
 bool RunHlslNormalizeRow(ID3D11Device* device, ID3D11DeviceContext* context, DXGI_FORMAT sourceFormat,
                          const void* sourceBytes, UINT pixelStride, UINT width, uint32_t colorTransform,
-                         float sdrWhiteNits, std::vector<uint32_t>& outPackedRgb10) {
+                         float sdrWhiteNits, std::vector<uint32_t>& outPackedRgb10, float hdrPeakNits = 0.0f) {
     D3D11_TEXTURE2D_DESC sourceDesc = {};
     sourceDesc.Width = width;
     sourceDesc.Height = 1;
@@ -129,12 +130,12 @@ bool RunHlslNormalizeRow(ID3D11Device* device, ID3D11DeviceContext* context, DXG
         uint32_t yuvFlags;
         float outputInvWidth;
         float outputInvHeight;
-        float reserved;
+        float hdrPeakNits;
         float sdrWhiteNits;
         float padding[2];
     };
-    const CopyConstants constants = {colorTransform, 0u, 1.0f / static_cast<float>(width), 1.0f, 0.0f, sdrWhiteNits,
-                                     {0.0f, 0.0f}};
+    const CopyConstants constants = {colorTransform, 0u, 1.0f / static_cast<float>(width), 1.0f, hdrPeakNits,
+                                     sdrWhiteNits,   {0.0f, 0.0f}};
     D3D11_BUFFER_DESC constantsDesc = {};
     constantsDesc.ByteWidth = sizeof(constants);
     constantsDesc.Usage = D3D11_USAGE_IMMUTABLE;
@@ -298,5 +299,103 @@ TEST(HdrTonemapParityTest, ForcedSdrHlslMatchesScreenshotCpuForHdr10AndScRgb) {
         EXPECT_NEAR(UnpackRgb10ChannelToSrgb8(gpuHdr10Row[i], 20), cpu.b, 1) << "HDR10 B index=" << i;
         EXPECT_EQ(gpuHdr10Row[i] >> 30, 3u) << "HDR10 alpha index=" << i;
         EXPECT_EQ(cpu.a, 255);
+    }
+}
+
+TEST(HdrTonemapPolicyTest, ScreenshotPeakSelectionHandlesSdrDesktopNormalHdrHighPeakAndOutliers) {
+    // Pure-SDR scRGB desktop (no pixel above Windows SDR white) maps 1:1 (#FFFFFF stays #FFFFFF).
+    EXPECT_DOUBLE_EQ(ce::hdr_tonemap::SelectScreenshotToneMapPeakNits(240.0, 240.0, 240.0, true), 240.0);
+    // Dark HDR10 cave stays at 1000-nit floor (never artificially brightened).
+    EXPECT_DOUBLE_EQ(ce::hdr_tonemap::SelectScreenshotToneMapPeakNits(203.0, 150.0, 140.0, false), 1000.0);
+    // Normal 1000-nit HDR scene with 1-pixel 10000-nit outlier stays at 1000 nits.
+    EXPECT_DOUBLE_EQ(ce::hdr_tonemap::SelectScreenshotToneMapPeakNits(203.0, 10000.0, 480.0, false), 1000.0);
+    // Genuine high-peak HDR scene extends upward to p99.9.
+    EXPECT_DOUBLE_EQ(ce::hdr_tonemap::SelectScreenshotToneMapPeakNits(203.0, 4000.0, 3000.0, false), 3000.0);
+    EXPECT_DOUBLE_EQ(ce::hdr_tonemap::SelectScreenshotToneMapPeakNits(203.0, 12000.0, 12000.0, true), 10000.0);
+}
+
+TEST(HdrTonemapPolicyTest, ConvertHdrToSdrScreenshotPreservesPureSdrDesktopWhiteAndExtendsHighPeak) {
+    // 1. Pure-SDR scRGB desktop frame (white = 240 nits, 18% grey = 43.2 nits).
+    constexpr uint32_t kDim = 32;
+    std::vector<uint16_t> sdrDesktop(kDim * kDim * 4);
+    for (uint32_t i = 0; i < kDim * kDim; ++i) {
+        const float sc = (i == 0) ? (43.2f / 80.0f) : (240.0f / 80.0f);
+        sdrDesktop[i * 4 + 0] = FloatToHalf(sc);
+        sdrDesktop[i * 4 + 1] = FloatToHalf(sc);
+        sdrDesktop[i * 4 + 2] = FloatToHalf(sc);
+        sdrDesktop[i * 4 + 3] = FloatToHalf(1.0f);
+    }
+    ce::screenshot::RawScreenshot rawDesktop;
+    ASSERT_TRUE(ce::screenshot::MakeRawScreenshot(reinterpret_cast<const uint8_t*>(sdrDesktop.data()), kDim, kDim,
+                                                  kDim * 8, ScreenshotPixelFormat::RGBA16F,
+                                                  ScreenshotColorEncoding::LinearScRGB, rawDesktop));
+    ce::screenshot::RawScreenshot convertedDesktop;
+    ASSERT_TRUE(ce::screenshot::ConvertHdrToSdrScreenshot(rawDesktop, 240.0f, convertedDesktop));
+    const auto* bgraDesktop = reinterpret_cast<const ce::screenshot::Bgra8Pixel*>(convertedDesktop.pixels.data());
+    EXPECT_NEAR(bgraDesktop[0].r, 118, 1);  // 18% grey stays 1:1 SDR (~118/255)
+    EXPECT_EQ(bgraDesktop[1].r, 255);       // Pure white window stays #FFFFFF (not #BFBFBF)
+    EXPECT_EQ(bgraDesktop[1].g, 255);
+    EXPECT_EQ(bgraDesktop[1].b, 255);
+
+    // 2. High-peak 3000-nit HDR10 frame (20/1024 pixels >= 3000 nits -> p99.9 = 3000).
+    std::vector<uint32_t> highPeak(kDim * kDim, PackPqRec2020Nits(203.0, 203.0, 203.0));
+    highPeak[0] = PackPqRec2020Nits(1000.0, 1000.0, 1000.0);
+    highPeak[1] = PackPqRec2020Nits(2000.0, 2000.0, 2000.0);
+    for (uint32_t i = 2; i < 22; ++i)
+        highPeak[i] = PackPqRec2020Nits(3000.0, 3000.0, 3000.0);
+    ce::screenshot::RawScreenshot rawHighPeak;
+    ASSERT_TRUE(ce::screenshot::MakeRawScreenshot(reinterpret_cast<const uint8_t*>(highPeak.data()), kDim, kDim,
+                                                  kDim * 4, ScreenshotPixelFormat::R10G10B10A2,
+                                                  ScreenshotColorEncoding::BT2020_PQ, rawHighPeak));
+    ce::screenshot::RawScreenshot convertedHighPeak;
+    ASSERT_TRUE(ce::screenshot::ConvertHdrToSdrScreenshot(rawHighPeak, 203.0f, convertedHighPeak));
+    const auto* bgraHigh = reinterpret_cast<const ce::screenshot::Bgra8Pixel*>(convertedHighPeak.pixels.data());
+    EXPECT_LT(bgraHigh[0].r, bgraHigh[1].r);  // 1000 nits < 2000 nits (not clipped flat at 1000)
+    EXPECT_LT(bgraHigh[1].r, bgraHigh[2].r);  // 2000 nits < 3000 nits
+    EXPECT_EQ(bgraHigh[2].r, 255);            // 3000-nit peak reaches full SDR white
+
+    // 3. Single 10,000-nit outlier in a 2048-pixel 1000-nit frame must not raise the ceiling.
+    std::vector<uint32_t> outlierFrame(64 * 32, PackPqRec2020Nits(203.0, 203.0, 203.0));
+    outlierFrame[0] = PackPqRec2020Nits(10000.0, 10000.0, 10000.0);
+    outlierFrame[1] = PackPqRec2020Nits(1000.0, 1000.0, 1000.0);
+    ce::screenshot::RawScreenshot rawOutlier;
+    ASSERT_TRUE(ce::screenshot::MakeRawScreenshot(reinterpret_cast<const uint8_t*>(outlierFrame.data()), 64, 32,
+                                                  64 * 4, ScreenshotPixelFormat::R10G10B10A2,
+                                                  ScreenshotColorEncoding::BT2020_PQ, rawOutlier));
+    ce::screenshot::RawScreenshot convertedOutlier;
+    ASSERT_TRUE(ce::screenshot::ConvertHdrToSdrScreenshot(rawOutlier, 203.0f, convertedOutlier));
+    const auto* bgraOutlier = reinterpret_cast<const ce::screenshot::Bgra8Pixel*>(convertedOutlier.pixels.data());
+    EXPECT_EQ(bgraOutlier[1].r, 255);  // 1000 nits still reaches 255 despite single 10000-nit outlier
+}
+
+TEST(HdrTonemapParityTest, ForcedSdrHlslHonorsConfiguredHdrPeakAndMatchesCpu) {
+    ce::ComGuard<ID3D11Device> device;
+    ce::ComGuard<ID3D11DeviceContext> context;
+    ASSERT_TRUE(CreateTestD3D11Device(device, context));
+
+    constexpr float kConfiguredPeakNits = 4000.0f;
+    const std::array<float, 4> testNits = {203.0f, 1000.0f, 2000.0f, 4000.0f};
+    std::vector<uint32_t> hdr10Pixels;
+    for (float nits : testNits)
+        hdr10Pixels.push_back(PackPqRec2020Nits(nits, nits, nits));
+
+    std::vector<uint32_t> gpuRow;
+    ASSERT_TRUE(RunHlslNormalizeRow(device.get(), context.get(), DXGI_FORMAT_R10G10B10A2_UNORM, hdr10Pixels.data(), 4u,
+                                    static_cast<UINT>(hdr10Pixels.size()), 4u, 203.0f, gpuRow, kConfiguredPeakNits));
+    ASSERT_EQ(gpuRow.size(), hdr10Pixels.size());
+
+    const int s1000 = UnpackRgb10ChannelToSrgb8(gpuRow[1], 0);
+    const int s2000 = UnpackRgb10ChannelToSrgb8(gpuRow[2], 0);
+    const int s4000 = UnpackRgb10ChannelToSrgb8(gpuRow[3], 0);
+    EXPECT_LT(s1000, s2000);
+    EXPECT_LT(s2000, s4000);
+    EXPECT_EQ(s4000, 255);
+
+    for (size_t i = 0; i < hdr10Pixels.size(); ++i) {
+        ce::screenshot::Bgra8Pixel cpu{};
+        ASSERT_TRUE(ce::screenshot::ConvertHdrPixelToSdrBgra(
+            ScreenshotPixelFormat::R10G10B10A2, reinterpret_cast<const uint8_t*>(&hdr10Pixels[i]),
+            ce::hdr_tonemap::kReferenceDiffuseWhiteNitsF, cpu, kConfiguredPeakNits));
+        EXPECT_NEAR(UnpackRgb10ChannelToSrgb8(gpuRow[i], 0), cpu.r, 1) << "peak=4000 index=" << i;
     }
 }

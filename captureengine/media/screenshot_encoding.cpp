@@ -570,7 +570,7 @@ bool ConvertHdrPixelToYuv10(ScreenshotPixelFormat format, const uint8_t* pixel, 
 }
 
 bool ConvertHdrPixelToSdrBgra(ScreenshotPixelFormat format, const uint8_t* pixel, float sdrWhiteNits,
-                              Bgra8Pixel& converted) {
+                              Bgra8Pixel& converted, float sourcePeakNits) {
     if (!pixel)
         return false;
 
@@ -591,8 +591,8 @@ bool ConvertHdrPixelToSdrBgra(ScreenshotPixelFormat format, const uint8_t* pixel
         return false;
     }
 
-    const ce::hdr_tonemap::RgbLinear mapped =
-        ce::hdr_tonemap::ToneMapRec709NitsToLinearSdr(rec709Nits, static_cast<double>(sdrWhiteNits));
+    const ce::hdr_tonemap::RgbLinear mapped = ce::hdr_tonemap::ToneMapRec709NitsToLinearSdr(
+        rec709Nits, static_cast<double>(sdrWhiteNits), static_cast<double>(sourcePeakNits));
     converted.r = ce::hdr_tonemap::QuantizeLinearToSrgb8(mapped.r);
     converted.g = ce::hdr_tonemap::QuantizeLinearToSrgb8(mapped.g);
     converted.b = ce::hdr_tonemap::QuantizeLinearToSrgb8(mapped.b);

@@ -38,8 +38,30 @@ inline double ClampWhiteNits(double whiteNits) {
     return std::clamp(std::isfinite(whiteNits) ? whiteNits : kReferenceDiffuseWhiteNits, kMinWhiteNits, kMaxWhiteNits);
 }
 
-inline double ResolveSourcePeakNits(double whiteNits) {
-    return std::max(kMinSourcePeakNits, whiteNits * kSourcePeakWhiteMultiplier);
+inline double ResolveSourcePeakNits(double whiteNits, double configuredPeakNits = 0.0) {
+    const double floorPeak = std::max(kMinSourcePeakNits, whiteNits * kSourcePeakWhiteMultiplier);
+    if (std::isfinite(configuredPeakNits) && configuredPeakNits > 0.0)
+        return std::max(floorPeak, std::clamp(configuredPeakNits, 100.0, kPqPeakNits));
+    return floorPeak;
+}
+
+// Selects the screenshot tone-map peak ceiling from full-frame statistics:
+// - Pure-SDR scRGB captures (e.g. SDR Windows desktop while HDR is enabled) have
+//   no content above sdrWhiteNits; returning whiteNits sets w = 1.0 so Extended
+//   Reinhard reduces to an exact 1:1 SDR identity (#FFFFFF stays #FFFFFF).
+// - HDR captures keep the static floor (>= max(1000, white * 4)) so dark scenes
+//   and 400-500 nit daylight shots are never lifted/re-overexposed, while
+//   extending upward to p99.9 for 2000-4000+ nit games (ignoring 1-pixel outliers).
+inline double SelectScreenshotToneMapPeakNits(double sdrWhiteNits, double frameMaxNits, double frameP999Nits,
+                                              bool isScRgb) {
+    const double whiteNits = ClampWhiteNits(sdrWhiteNits);
+    if (isScRgb && std::isfinite(frameMaxNits) && frameMaxNits >= 0.0 && frameMaxNits <= whiteNits * 1.05) {
+        return whiteNits;
+    }
+    const double basePeak = ResolveSourcePeakNits(whiteNits);
+    if (std::isfinite(frameP999Nits) && frameP999Nits > basePeak)
+        return std::min(frameP999Nits, kPqPeakNits);
+    return basePeak;
 }
 
 inline double EncodeSt2084(double nits) {
@@ -145,7 +167,8 @@ inline double ToneMapReinhardExtended(double nits, double whiteNits, double srcP
     return std::clamp((x * (1.0 + x / (w * w))) / (1.0 + x), 0.0, 1.0);
 }
 
-inline RgbLinear ToneMapRec709NitsToLinearSdr(RgbLinear rec709Nits, double sdrWhiteNits) {
+inline RgbLinear ToneMapRec709NitsToLinearSdr(RgbLinear rec709Nits, double sdrWhiteNits,
+                                              double overrideSourcePeakNits = 0.0) {
     if (!std::isfinite(rec709Nits.r))
         rec709Nits.r = 0.0;
     if (!std::isfinite(rec709Nits.g))
@@ -158,7 +181,10 @@ inline RgbLinear ToneMapRec709NitsToLinearSdr(RgbLinear rec709Nits, double sdrWh
     const double maxChannelNits = std::max(rec709Nits.r, std::max(rec709Nits.g, rec709Nits.b));
     if (maxChannelNits <= 0.000001)
         return {};
-    const double srcPeakNits = ResolveSourcePeakNits(whiteNits);
+    const double srcPeakNits =
+        (std::isfinite(overrideSourcePeakNits) && overrideSourcePeakNits > 0.0)
+            ? std::clamp(overrideSourcePeakNits, whiteNits, kPqPeakNits)
+            : ResolveSourcePeakNits(whiteNits);
     const double mappedLinear = ToneMapReinhardExtended(maxChannelNits, whiteNits, srcPeakNits);
     const double scale = mappedLinear / maxChannelNits;
     return {std::clamp(rec709Nits.r * scale, 0.0, 1.0), std::clamp(rec709Nits.g * scale, 0.0, 1.0),

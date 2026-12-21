@@ -58,11 +58,11 @@ struct PackedP010Targets {
 
 uint32_t SdrYuvFlags(bool eightBit, bool bt2020, bool fullRange);
 
-// Full-screen PS_Main pass (colorTransform, sdrWhiteNits clamped to 80..1000)
-// into `target`, point sampled.
+// Full-screen PS_Main pass (colorTransform, sdrWhiteNits clamped to 80..1000,
+// optional hdrPeakNits > 0 clamped to 100..10000) into `target`, point sampled.
 bool DrawRgbNormalize(ID3D11DeviceContext* context, const RgbYuvDrawKernels& kernels, ID3D11ShaderResourceView* input,
                       ID3D11RenderTargetView* target, UINT width, UINT height,
-                      ce::video_format::RgbColorTransform transform, float sdrWhiteNits);
+                      ce::video_format::RgbColorTransform transform, float sdrWhiteNits, float hdrPeakNits = 0.0f);
 
 // Gamma-encoded SDR RGB -> 8/10-bit semi-planar YUV in the targets' chroma
 // layout (NV12/P010 for 4:2:0), bilinear sampled at output size.
