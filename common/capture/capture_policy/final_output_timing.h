@@ -47,6 +47,15 @@ struct FinalOutputTimelineState {
     // Peak positive virtual lead (timestamp minus callback) over the current log
     // window; exchanged to zero by the periodic log.
     std::atomic<int64_t> maxVirtualLeadQpc{0};
+    // Burst-head arrival window: measures the wall-clock inter-output interval
+    // across burst periods (ignoring intra-burst spacing and long stalls) so an
+    // overestimated startup or lagging 1 s presentation-FPS estimate shrinks in
+    // ~50 ms instead of clamping virtual lead for dozens of frames.
+    std::atomic<int64_t> lastCallbackQpc{0};
+    std::atomic<int64_t> arrivalWindowStartQpc{0};
+    std::atomic<uint32_t> arrivalWindowCallbacks{0};
+    std::atomic<int64_t> measuredArrivalIntervalQpc{0};
+    std::atomic<int64_t> arrivalIntervalAuthorityQpc{0};
 };
 
 // Kept in the common policy layer so final-output producers can embed the
@@ -135,6 +144,11 @@ inline void ResetFinalOutputTimelineClock(FinalOutputTimelineState& state) {
     state.causalAnchorCount.store(0, std::memory_order_release);
     state.maxCausalAnchorQpc.store(0, std::memory_order_release);
     state.maxVirtualLeadQpc.store(0, std::memory_order_release);
+    state.lastCallbackQpc.store(0, std::memory_order_release);
+    state.arrivalWindowStartQpc.store(0, std::memory_order_release);
+    state.arrivalWindowCallbacks.store(0, std::memory_order_release);
+    state.measuredArrivalIntervalQpc.store(0, std::memory_order_release);
+    state.arrivalIntervalAuthorityQpc.store(0, std::memory_order_release);
 }
 
 inline void ResetFinalOutputTimeline(FinalOutputTimelineState& state) {
@@ -204,11 +218,71 @@ inline void RefineFinalOutputInterval(FinalOutputTimelineState& state, int64_t s
     }
 }
 
+inline void ObserveFinalOutputCallbackArrival(FinalOutputTimelineState& state, int64_t callbackQpc,
+                                              int64_t qpcFrequency) {
+    if (callbackQpc <= 0 || qpcFrequency <= 0) {
+        return;
+    }
+    const int64_t previousCallbackQpc = state.lastCallbackQpc.exchange(callbackQpc, std::memory_order_acq_rel);
+    const int64_t maxGapQpc = std::max<int64_t>(1, qpcFrequency / 6);  // ~167 ms stall boundary
+    if (previousCallbackQpc <= 0 || callbackQpc < previousCallbackQpc ||
+        (callbackQpc - previousCallbackQpc) > maxGapQpc) {
+        state.arrivalWindowStartQpc.store(callbackQpc, std::memory_order_release);
+        state.arrivalWindowCallbacks.store(0, std::memory_order_release);
+        return;
+    }
+
+    const uint32_t callbacks = state.arrivalWindowCallbacks.fetch_add(1, std::memory_order_acq_rel) + 1;
+    const int64_t currentEstimate = state.estimatedIntervalQpc.load(std::memory_order_acquire);
+    const int64_t halfEstimate = currentEstimate > 0 ? currentEstimate / 2 : (qpcFrequency / 500);
+    const int64_t burstGapThresholdQpc =
+        std::clamp<int64_t>(halfEstimate, std::max<int64_t>(1, qpcFrequency / 2000),
+                            std::max<int64_t>(1, qpcFrequency / 500));
+    if ((callbackQpc - previousCallbackQpc) < burstGapThresholdQpc) {
+        return;  // intra-burst submission: sample only at burst heads so burst spacing never aliases
+    }
+
+    const int64_t windowStartQpc = state.arrivalWindowStartQpc.load(std::memory_order_acquire);
+    if (windowStartQpc <= 0 || callbackQpc <= windowStartQpc) {
+        state.arrivalWindowStartQpc.store(callbackQpc, std::memory_order_release);
+        state.arrivalWindowCallbacks.store(0, std::memory_order_release);
+        return;
+    }
+    const int64_t spanQpc = callbackQpc - windowStartQpc;
+    const int64_t minWindowSpanQpc = std::max<int64_t>(1, qpcFrequency / 20);  // 50 ms
+    if (callbacks < 4 || spanQpc < minWindowSpanQpc) {
+        return;
+    }
+
+    const int64_t arrivalIntervalQpc = spanQpc / static_cast<int64_t>(callbacks);
+    state.arrivalWindowStartQpc.store(callbackQpc, std::memory_order_release);
+    state.arrivalWindowCallbacks.store(0, std::memory_order_release);
+    if (arrivalIntervalQpc >= qpcFrequency / 1000 && arrivalIntervalQpc <= qpcFrequency / 10) {
+        state.measuredArrivalIntervalQpc.store(arrivalIntervalQpc, std::memory_order_release);
+        state.arrivalIntervalAuthorityQpc.store(callbackQpc, std::memory_order_release);
+    }
+}
+
+// When virtual-lead clamping compresses consecutive burst timestamps below
+// minSpacingUs while the stream's own output interval is already at or below
+// the publication cap (estimatedIntervalUs >= minSpacingUs), the tight spacing
+// is a clock-convergence artifact rather than an above-cap frame rate.
+inline bool ShouldBypassCadenceSkipForVirtualLeadClamp(bool clampedVirtualLead, int64_t estimatedIntervalUs,
+                                                       int64_t minSpacingUs) {
+    return clampedVirtualLead && estimatedIntervalUs > 0 && minSpacingUs > 0 &&
+           estimatedIntervalUs >= minSpacingUs;
+}
+
 inline int64_t NextFinalOutputTimestampQpc(FinalOutputTimelineState& state, int64_t callbackQpc,
                                            int64_t qpcFrequency, float observedOutputFps,
-                                           bool countForSourceGroup = true) {
-    if (countForSourceGroup)
+                                           bool countForSourceGroup = true,
+                                           bool* clampedVirtualLeadOut = nullptr) {
+    if (clampedVirtualLeadOut)
+        *clampedVirtualLeadOut = false;
+    if (countForSourceGroup) {
         state.callbacksSinceSourcePresent.fetch_add(1, std::memory_order_relaxed);
+        ObserveFinalOutputCallbackArrival(state, callbackQpc, qpcFrequency);
+    }
 
     const int64_t observedInterval = FinalOutputIntervalFromFps(qpcFrequency, observedOutputFps);
     bool sourceGroupExpired = false;
@@ -233,8 +307,23 @@ inline int64_t NextFinalOutputTimestampQpc(FinalOutputTimelineState& state, int6
     // group is authoritative only while source boundaries keep arriving. Some
     // Streamline topologies hand every later Present to a worker, so a last
     // transition-era group must expire instead of owning the clock forever.
-    if (observedInterval > 0 && !state.sourceGroupIntervalValid.load(std::memory_order_acquire))
-        RefineFinalOutputInterval(state, observedInterval, qpcFrequency, sourceGroupExpired ? 0 : 7);
+    if (!state.sourceGroupIntervalValid.load(std::memory_order_acquire)) {
+        int64_t sampleInterval = observedInterval;
+        uint32_t oldWeight = sourceGroupExpired ? 0u : 7u;
+        const int64_t arrivalInterval = state.measuredArrivalIntervalQpc.load(std::memory_order_acquire);
+        const int64_t arrivalAuthority = state.arrivalIntervalAuthorityQpc.load(std::memory_order_acquire);
+        const bool arrivalFresh = qpcFrequency > 0 && arrivalInterval > 0 && arrivalAuthority > 0 &&
+                                  callbackQpc >= arrivalAuthority &&
+                                  (callbackQpc - arrivalAuthority) <= (qpcFrequency / 2);
+        if (arrivalFresh && (sampleInterval <= 0 || arrivalInterval < sampleInterval)) {
+            sampleInterval = arrivalInterval;
+            const int64_t currentEstimate = state.estimatedIntervalQpc.load(std::memory_order_acquire);
+            const bool bigDrop = currentEstimate > 0 && arrivalInterval * 4 < currentEstimate * 3;
+            oldWeight = (sourceGroupExpired || bigDrop) ? 0u : 1u;
+        }
+        if (sampleInterval > 0)
+            RefineFinalOutputInterval(state, sampleInterval, qpcFrequency, oldWeight);
+    }
 
     int64_t interval = state.estimatedIntervalQpc.load(std::memory_order_acquire);
     if (interval <= 0)
@@ -296,6 +385,8 @@ inline int64_t NextFinalOutputTimestampQpc(FinalOutputTimelineState& state, int6
                                                                        std::memory_order_relaxed)) {
                 }
             }
+            if (clampedVirtualLeadOut)
+                *clampedVirtualLeadOut = clampedVirtualLead;
             return next;
         }
     }

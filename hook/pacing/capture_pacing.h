@@ -109,3 +109,24 @@ inline void NoteCaptureCadenceFrameTaken(CaptureCadenceGateState& gate, int64_t 
 inline bool ShouldSkipCaptureForTargetCadence(SharedMemoryLayout* shm, const char* apiTag) {
     return ShouldSkipCaptureForTargetCadenceAtUs(shm, apiTag, PerfLogger::GetQpcUs(), DefaultCaptureCadenceGate());
 }
+
+inline bool ShouldSkipFinalOutputCaptureForTargetCadenceAtUs(
+    SharedMemoryLayout* shm, const char* apiTag, int64_t nowUs, CaptureCadenceGateState& gate,
+    bool clampedVirtualLead, int64_t estimatedIntervalUs,
+    uint32_t headroomPermille = ce::capture_policy::kFinalOutputCfrPublicationHeadroomPermille) {
+    if (shm && shm->runtimeState.IsInjectVideoCaptureRequested()) {
+        const int captureFps = shm->fpsLimiter.GetCaptureFps();
+        if (captureFps > 0) {
+            const int64_t targetIntervalUs = ce::capture_policy::GetInjectCfrSourcePublicationIntervalUs(
+                static_cast<uint32_t>(captureFps), headroomPermille);
+            const int64_t minSpacingUs = ce::capture_policy::GetInjectCfrPublicationMinSpacingUs(targetIntervalUs);
+            if (ce::capture_policy::ShouldBypassCadenceSkipForVirtualLeadClamp(clampedVirtualLead,
+                                                                               estimatedIntervalUs, minSpacingUs)) {
+                NoteCaptureCadenceFrameTaken(gate, nowUs);
+                gate.acceptedCaptureCount.fetch_add(1, std::memory_order_relaxed);
+                return false;
+            }
+        }
+    }
+    return ShouldSkipCaptureForTargetCadenceAtUs(shm, apiTag, nowUs, gate, headroomPermille);
+}

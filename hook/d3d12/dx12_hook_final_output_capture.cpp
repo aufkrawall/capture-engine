@@ -102,7 +102,9 @@ DX12FinalOutputCapturePlan DX12_PlanStreamlineFinalOutputCapture(SharedMemoryLay
     for (uint32_t i = 0; i < skippedOutputs; ++i)
         ce::capture_policy::AdvanceFinalOutputTimelineForSkippedOutput(g_finalOutputTimeline, qpcFrequency, outputFps);
     plan.metadata.timestampQpc = ce::capture_policy::NextFinalOutputTimestampQpc(
-        g_finalOutputTimeline, callbackQpc, qpcFrequency, outputFps);
+        g_finalOutputTimeline, callbackQpc, qpcFrequency, outputFps, true, &plan.clampedVirtualLead);
+    plan.estimatedIntervalUs =
+        QpcDeltaToUs(g_finalOutputTimeline.estimatedIntervalQpc.load(std::memory_order_relaxed), qpcFrequency);
     g_FGCompat.NoteRuntimeOutput();  // counted where the timeline counts it into its source group
     plan.metadata.captureFlags = SHARED_FRAME_CAPTURE_FINAL_PRESENTED_OUTPUT;
     if (shm) {
@@ -162,9 +164,9 @@ bool DX12_TryClaimStreamlineFinalOutputCapture(DX12FinalOutputCapturePlan& plan)
 
     SharedMemoryLayout* shm = g_IPC ? g_IPC->GetSharedMem() : nullptr;
     const int64_t timestampUs = DisplayTimingQpcToUs(plan.metadata.timestampQpc, GetQpcFrequency());
-    return !ShouldSkipCaptureForTargetCadenceAtUs(
-        shm, "DX12 PostSL final output", timestampUs, g_finalOutputCadenceGate,
-        ce::capture_policy::kFinalOutputCfrPublicationHeadroomPermille);
+    return !ShouldSkipFinalOutputCaptureForTargetCadenceAtUs(
+        shm, "DX12 PostSL final output", timestampUs, g_finalOutputCadenceGate, plan.clampedVirtualLead,
+        plan.estimatedIntervalUs, ce::capture_policy::kFinalOutputCfrPublicationHeadroomPermille);
 }
 
 void DX12_ObserveApplicationSourcePresentTiming() {

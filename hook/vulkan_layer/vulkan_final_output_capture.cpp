@@ -119,9 +119,11 @@ VulkanFinalOutputCapturePlan PlanVulkanFinalOutputCapture(VulkanFinalOutputCaptu
         ce::capture_policy::AdvanceFinalOutputTimelineForSkippedOutput(state.timeline, qpcFrequency,
                                                                        observedOutputFps);
     }
+    bool clampedVirtualLead = false;
     plan.metadata.timestampQpc = ce::capture_policy::NextFinalOutputTimestampQpc(
-        state.timeline, callbackQpc, qpcFrequency, observedOutputFps,
-        meteredBatchOutput);
+        state.timeline, callbackQpc, qpcFrequency, observedOutputFps, meteredBatchOutput, &clampedVirtualLead);
+    const int64_t estimatedIntervalUs =
+        QpcDeltaToUs(state.timeline.estimatedIntervalQpc.load(std::memory_order_relaxed), qpcFrequency);
     plan.consumedOrdinal = true;
     plan.virtualLeadUs = QpcDeltaToUs(plan.metadata.timestampQpc - callbackQpc, qpcFrequency);
     plan.metadata.captureFlags = SHARED_FRAME_CAPTURE_FINAL_PRESENTED_OUTPUT;
@@ -136,8 +138,8 @@ VulkanFinalOutputCapturePlan PlanVulkanFinalOutputCapture(VulkanFinalOutputCaptu
     }
 
     const int64_t timestampUs = DisplayTimingQpcToUs(plan.metadata.timestampQpc, qpcFrequency);
-    plan.shouldCapture = !ShouldSkipCaptureForTargetCadenceAtUs(
-        sharedMemory, "Vulkan final output", timestampUs, state.cadenceGate,
+    plan.shouldCapture = !ShouldSkipFinalOutputCaptureForTargetCadenceAtUs(
+        sharedMemory, "Vulkan final output", timestampUs, state.cadenceGate, clampedVirtualLead, estimatedIntervalUs,
         ce::capture_policy::kFinalOutputCfrPublicationHeadroomPermille);
     return plan;
 }

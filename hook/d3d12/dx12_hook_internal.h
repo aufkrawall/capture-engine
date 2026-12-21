@@ -588,10 +588,12 @@ bool DX12_SubmitFSRBatchWithCapture(IDXGISwapChain* swapChain, ID3D12CommandQueu
                                   ID3D12CommandList* postProcessList = nullptr);
 struct DX12FinalOutputCapturePlan {
     FrameCaptureMetadata metadata{};
+    int64_t estimatedIntervalUs = 0;
     bool captureCandidate = false;
     bool includeOverlay = false;
     bool claimEvaluated = false;
     bool basePresentedOutput = false;
+    bool clampedVirtualLead = false;
 };
 void DX12_NoteSkippedStreamlineFinalOutput();
 DX12FinalOutputCapturePlan DX12_PlanStreamlineFinalOutputCapture(SharedMemoryLayout* shm,
