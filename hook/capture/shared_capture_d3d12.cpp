@@ -19,6 +19,36 @@
 #include <string>
 #include <unordered_map>
 
+namespace {
+
+bool CreateSharedCaptureCommandObjects(
+    ID3D12Device* pDevice,
+    std::array<ComPtr<ID3D12CommandAllocator>, SharedCaptureD3D12::kSharedTextureCount>& allocators,
+    ComPtr<ID3D12GraphicsCommandList>& commandList) {
+    for (UINT i = 0; i < SharedCaptureD3D12::kSharedTextureCount; ++i) {
+        const HRESULT hr =
+            pDevice->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocators[i]));
+        if (FAILED(hr) || !allocators[i]) {
+            EarlyLog("DX12: SharedCapture - Failed to Create Command Allocator %u hr=0x%08X", i, hr);
+            return false;
+        }
+    }
+    HRESULT hr = pDevice->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocators[0].Get(), nullptr,
+                                            IID_PPV_ARGS(&commandList));
+    if (FAILED(hr) || !commandList) {
+        EarlyLog("DX12: SharedCapture - Failed to Create Command List hr=0x%08X", hr);
+        return false;
+    }
+    hr = commandList->Close();
+    if (FAILED(hr)) {
+        EarlyLog("DX12: SharedCapture - Initial command-list Close failed hr=0x%08X", hr);
+        return false;
+    }
+    return true;
+}
+
+}  // namespace
+
 // ============================================================================
 // SharedCaptureD3D12 Implementation
 // ============================================================================
@@ -409,6 +439,7 @@ SharedCaptureD3D12::RebindResult SharedCaptureD3D12::TryRebind(ID3D12Device* pDe
         return RebindResult::kRequiresReinit;
     }
     const D3D12_RESOURCE_DESC backBufferDesc = backBuffer->GetDesc();
+    backBuffer.Reset();
     const D3D12_RESOURCE_DESC sharedDesc = m_SharedResources[0]->GetDesc();
     if (backBufferDesc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || backBufferDesc.Width == 0 ||
         backBufferDesc.Height == 0 || backBufferDesc.Format == DXGI_FORMAT_UNKNOWN ||
@@ -468,6 +499,17 @@ SharedCaptureD3D12::RebindResult SharedCaptureD3D12::TryRebind(ID3D12Device* pDe
         }
     }
 
+    // All prior copies on the old swapchain have completed (verified above).
+    // Recreate the command list and allocators so nothing that recorded copies
+    // from the old chain survives after ReleaseForSwapChainResize stops
+    // targeting it.
+    std::array<ComPtr<ID3D12CommandAllocator>, kSharedTextureCount> newAllocators;
+    ComPtr<ID3D12GraphicsCommandList> newCommandList;
+    if (!CreateSharedCaptureCommandObjects(pDevice, newAllocators, newCommandList)) {
+        EarlyLog("DX12: SharedCapture in-place rebind command object recreation failed; falling back");
+        return RebindResult::kRequiresReinit;
+    }
+
     const bool reusedAddress =
         m_SwapChainBinding.Classify(pSwapChain) == ce::capture::SwapChainBindingMatch::kReusedAddress;
     const void* previousKey = m_SwapChainBinding.Key();
@@ -477,6 +519,15 @@ SharedCaptureD3D12::RebindResult SharedCaptureD3D12::TryRebind(ID3D12Device* pDe
         EarlyLog("DX12: SharedCapture - swapchain answered no IUnknown identity during rebind sc=%p", pSwapChain);
         return RebindResult::kRequiresReinit;
     }
+
+    // Drop the old command list before its allocators, then install the fresh ones.
+    m_CommandList.Reset();
+    for (UINT i = 0; i < kSharedTextureCount; ++i) {
+        m_CommandAllocators[i].Reset();
+        m_CommandAllocators[i] = std::move(newAllocators[i]);
+        m_FenceValues[i] = 0;
+    }
+    m_CommandList = std::move(newCommandList);
     if (reusedAddress) {
         static uint64_t s_lastReboundReusedStamp = 0;  // guarded by m_StateLock
         if (s_lastReboundReusedStamp != previousStamp) {
@@ -605,28 +656,16 @@ bool SharedCaptureD3D12::Initialize(ID3D12Device* pDevice, IDXGISwapChain* pSwap
 
     // Create one allocator per capture slot so multiple frames can stay in flight
     // while the GPU drains earlier copy work.
+    std::array<ComPtr<ID3D12CommandAllocator>, kSharedTextureCount> newAllocators;
+    ComPtr<ID3D12GraphicsCommandList> newCommandList;
+    if (!CreateSharedCaptureCommandObjects(pDevice, newAllocators, newCommandList)) {
+        Reset();
+        return false;
+    }
     for (UINT i = 0; i < kSharedTextureCount; ++i) {
-        hr = pDevice->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&m_CommandAllocators[i]));
-        if (FAILED(hr) || !m_CommandAllocators[i]) {
-            EarlyLog("DX12: SharedCapture - Failed to Create Command Allocator %u hr=0x%08X", i, hr);
-            Reset();
-            return false;
-        }
+        m_CommandAllocators[i] = std::move(newAllocators[i]);
     }
-
-    hr = pDevice->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, m_CommandAllocators[0].Get(), nullptr,
-                                    IID_PPV_ARGS(&m_CommandList));
-    if (FAILED(hr) || !m_CommandList) {
-        EarlyLog("DX12: SharedCapture - Failed to Create Command List hr=0x%08X", hr);
-        Reset();
-        return false;
-    }
-    hr = m_CommandList->Close();
-    if (FAILED(hr)) {
-        EarlyLog("DX12: SharedCapture - Initial command-list Close failed hr=0x%08X", hr);
-        Reset();
-        return false;
-    }
+    m_CommandList = std::move(newCommandList);
 
     // Create D3D12 shared resources with correct flags (proven to work in old
     // code)
@@ -738,47 +777,4 @@ bool SharedCaptureD3D12::CreateSharedResources(UINT width, UINT height, DXGI_FOR
     }
 
     return true;
-}
-
-void SharedCaptureD3D12::RefreshEmbeddedCopies() {
-    std::unique_lock<std::recursive_mutex> stateLock(m_StateLock, std::try_to_lock);
-    if (!stateLock.owns_lock())
-        return;
-    ReapRetiredGenerations();
-    if (!CaptureManager::Get().IsCaptureEnabled()) {
-        CancelRebindDeferralLocked("capture disabled");
-    }
-    if (m_InlineCompletion && FAILED(m_InlineCompletion->Refresh(m_Fence.Get())))
-        m_Active.store(false, std::memory_order_release);
-}
-
-ComPtr<ID3D12CommandQueue> SharedCaptureD3D12::AcquireBoundCopyQueue(IDXGISwapChain* swapChain) const {
-    std::unique_lock<std::recursive_mutex> stateLock(m_StateLock, std::try_to_lock);
-    if (!stateLock.owns_lock() || !m_SwapChainBinding.Matches(swapChain))
-        return {};
-    return m_LastCopyQueue;
-}
-
-CaptureCopyProgress SharedCaptureD3D12::SampleCopyProgress() const {
-    CaptureCopyProgress progress;
-    std::unique_lock<std::recursive_mutex> stateLock(m_StateLock, std::try_to_lock);
-    if (!stateLock.owns_lock() || !m_Active.load(std::memory_order_acquire) || !m_Fence)
-        return progress;
-    const UINT64 completed = m_Fence->GetCompletedValue();
-    if (completed == UINT64_MAX)
-        return progress;
-    progress.valid = true;
-    progress.submitted = m_FenceValue.load(std::memory_order_relaxed);
-    progress.completed = completed;
-    progress.framesCaptured = m_FrameCounter;
-    return progress;
-}
-
-size_t SharedCaptureD3D12::NotePresentDownCall(const CapturePresentDownCall* present, CaptureCopyGpuSample* out,
-                                               size_t capacity) {
-    std::unique_lock<std::recursive_mutex> stateLock(m_StateLock, std::try_to_lock);
-    if (!stateLock.owns_lock() || !m_Fence || !m_CopyGpuTimer.Enabled())
-        return 0;
-    m_CopyGpuTimer.NotePresent(present);
-    return m_CopyGpuTimer.Harvest(m_Fence->GetCompletedValue(), out, capacity);
 }

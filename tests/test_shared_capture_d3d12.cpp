@@ -11,6 +11,7 @@
 
 #include "hook/capture/capture_swapchain_binding.h"
 #include "hook/capture/shared_capture.h"
+#include "hook/present/resize_reference_probe.h"
 #include "hook/runtime/hook_clock.h"
 
 namespace {
@@ -272,6 +273,95 @@ void STDMETHODCALLTYPE WithholdExecuteCommandLists(ID3D12CommandQueue* queue, UI
 void STDMETHODCALLTYPE ForwardExecuteCommandLists(ID3D12CommandQueue* queue, UINT count,
                                                   ID3D12CommandList* const* lists) {
     queue->ExecuteCommandLists(count, lists);
+}
+
+// {9B43269F-74D3-48F7-9A14-4C9404A98B0A}
+constexpr GUID kCommandListSentinelGuid = {
+    0x9b43269f, 0x74d3, 0x48f7, {0x9a, 0x14, 0x4c, 0x94, 0x04, 0xa9, 0x8b, 0x0a}};
+
+class LifetimeSentinel final : public IUnknown {
+public:
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** out) override {
+        if (!out) {
+            return E_POINTER;
+        }
+        *out = nullptr;
+        if (riid == __uuidof(IUnknown)) {
+            AddRef();
+            *out = static_cast<IUnknown*>(this);
+            return S_OK;
+        }
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++refs_; }
+    ULONG STDMETHODCALLTYPE Release() override { return --refs_; }
+    ULONG Refs() const { return refs_; }
+
+private:
+    ULONG refs_ = 1;
+};
+
+struct ObservedCommandList {
+    LifetimeSentinel* attachSentinel = nullptr;
+    bool attached = false;
+    bool sawSentinel = false;
+};
+
+ObservedCommandList* g_observedCommandList = nullptr;
+
+void STDMETHODCALLTYPE ObserveAndForwardExecuteCommandLists(ID3D12CommandQueue* queue, UINT count,
+                                                            ID3D12CommandList* const* lists) {
+    if (g_observedCommandList && count == 1 && lists && lists[0]) {
+        ComPtr<IUnknown> existing;
+        UINT size = sizeof(existing);
+        IUnknown* raw = nullptr;
+        if (SUCCEEDED(lists[0]->GetPrivateData(kCommandListSentinelGuid, &size, &raw)) && raw) {
+            existing.Attach(raw);
+            g_observedCommandList->sawSentinel = true;
+        }
+        if (g_observedCommandList->attachSentinel && !g_observedCommandList->attached) {
+            g_observedCommandList->attached =
+                SUCCEEDED(lists[0]->SetPrivateDataInterface(kCommandListSentinelGuid,
+                                                            g_observedCommandList->attachSentinel));
+        }
+    }
+    queue->ExecuteCommandLists(count, lists);
+}
+
+struct ScopedHiddenWindow {
+    HWND hwnd = nullptr;
+    ScopedHiddenWindow() {
+        hwnd = CreateWindowExW(0, L"STATIC", L"ce_rebind_test", WS_POPUP, 0, 0, 64, 64, nullptr, nullptr,
+                               GetModuleHandleW(nullptr), nullptr);
+    }
+    ~ScopedHiddenWindow() {
+        if (hwnd) {
+            DestroyWindow(hwnd);
+        }
+    }
+    ScopedHiddenWindow(const ScopedHiddenWindow&) = delete;
+    ScopedHiddenWindow& operator=(const ScopedHiddenWindow&) = delete;
+};
+
+ComPtr<IDXGISwapChain3> CreateWarpSwapChain(IDXGIFactory4* factory, ID3D12CommandQueue* queue, HWND hwnd, UINT width,
+                                            UINT height, DXGI_FORMAT format) {
+    DXGI_SWAP_CHAIN_DESC1 desc{};
+    desc.Width = width;
+    desc.Height = height;
+    desc.Format = format;
+    desc.SampleDesc.Count = 1;
+    desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+    desc.BufferCount = 2;
+    desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+    ComPtr<IDXGISwapChain1> sc1;
+    if (FAILED(factory->CreateSwapChainForHwnd(queue, hwnd, &desc, nullptr, nullptr, &sc1)) || !sc1) {
+        return {};
+    }
+    ComPtr<IDXGISwapChain3> sc3;
+    if (FAILED(sc1.As(&sc3))) {
+        return {};
+    }
+    return sc3;
 }
 
 TEST(SharedCaptureD3D12Test, RebindsMatchingSwapChainCopyModesAndReusedAddressWithoutReallocating) {
@@ -592,6 +682,106 @@ TEST(SharedCaptureD3D12Test, ClosesRebindDeferralWhenRecordingStopsDuringDeferra
         EXPECT_EQ(SnapshotHandles(capture), initialHandles);
         EXPECT_TRUE(capture.Reset(true));
     }
+}
+
+TEST(SharedCaptureD3D12Test, RebindDropsOldCommandListAndLeavesOldBackBuffersUnreferenced) {
+    ScopedCaptureEnable enable;
+    auto device = CreateWarpDevice();
+    ASSERT_NE(device, nullptr);
+    auto queue = CreateDirectQueue(device.Get());
+    ASSERT_NE(queue, nullptr);
+
+    auto bbA = CreateBackBuffer(device.Get(), 64, 64, DXGI_FORMAT_R8G8B8A8_UNORM);
+    auto bbB = CreateBackBuffer(device.Get(), 64, 64, DXGI_FORMAT_R8G8B8A8_UNORM);
+    ASSERT_NE(bbA, nullptr);
+    ASSERT_NE(bbB, nullptr);
+
+    FakeBackBufferSwapChain scA(bbA);
+    FakeBackBufferSwapChain scB(bbB);
+    SharedCaptureD3D12 capture;
+
+    ASSERT_TRUE(capture.Initialize(device.Get(), &scA, false));
+    const CapturedHandles initialHandles = SnapshotHandles(capture);
+    const ULONG baselineRefs = ce::resize_reference_probe::HeldByOthersBesidesCaller(bbA.Get());
+    EXPECT_EQ(baselineRefs, 1u);  // scA's own reference
+
+    LifetimeSentinel sentinel;
+    ObservedCommandList beforeRebind;
+    beforeRebind.attachSentinel = &sentinel;
+    g_observedCommandList = &beforeRebind;
+    for (UINT i = 0; i < SharedCaptureD3D12::kSharedTextureCount; ++i) {
+        ASSERT_TRUE(capture.CaptureFrame(queue.Get(), &scA, 0, 0, &ObserveAndForwardExecuteCommandLists));
+    }
+    g_observedCommandList = nullptr;
+    ASSERT_TRUE(beforeRebind.attached);
+    EXPECT_EQ(sentinel.Refs(), 2u);
+    ASSERT_TRUE(DrainQueue(device.Get(), queue.Get()));
+
+    EXPECT_EQ(capture.TryRebind(device.Get(), &scB, false), SharedCaptureD3D12::RebindResult::kRebound);
+    EXPECT_EQ(SnapshotHandles(capture), initialHandles);
+    // The old command list that recorded copies from scA must have been released on rebind.
+    EXPECT_EQ(sentinel.Refs(), 1u);
+    EXPECT_EQ(ce::resize_reference_probe::HeldByOthersBesidesCaller(bbA.Get()), baselineRefs);
+
+    ObservedCommandList afterRebind;
+    g_observedCommandList = &afterRebind;
+    ASSERT_TRUE(capture.CaptureFrame(queue.Get(), &scB, 0, 0, &ObserveAndForwardExecuteCommandLists));
+    g_observedCommandList = nullptr;
+    EXPECT_FALSE(afterRebind.sawSentinel);
+    ASSERT_TRUE(DrainQueue(device.Get(), queue.Get()));
+    EXPECT_TRUE(capture.Reset(true));
+}
+
+TEST(SharedCaptureD3D12Test, RebindAllowsResizingPreviousRealWarpSwapChainWhileBoundToNewChain) {
+    ScopedCaptureEnable enable;
+    ComPtr<IDXGIFactory4> factory;
+    ASSERT_HRESULT_SUCCEEDED(CreateDXGIFactory1(IID_PPV_ARGS(&factory)));
+    ComPtr<IDXGIAdapter> adapter;
+    ASSERT_HRESULT_SUCCEEDED(factory->EnumWarpAdapter(IID_PPV_ARGS(&adapter)));
+    ComPtr<ID3D12Device> device;
+    ASSERT_HRESULT_SUCCEEDED(D3D12CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device)));
+    auto queue = CreateDirectQueue(device.Get());
+    ASSERT_NE(queue, nullptr);
+
+    ScopedHiddenWindow winA;
+    ScopedHiddenWindow winB;
+    ASSERT_NE(winA.hwnd, nullptr);
+    ASSERT_NE(winB.hwnd, nullptr);
+    auto scA = CreateWarpSwapChain(factory.Get(), queue.Get(), winA.hwnd, 64, 64, DXGI_FORMAT_R8G8B8A8_UNORM);
+    auto scB = CreateWarpSwapChain(factory.Get(), queue.Get(), winB.hwnd, 64, 64, DXGI_FORMAT_R8G8B8A8_UNORM);
+    ASSERT_NE(scA, nullptr);
+    ASSERT_NE(scB, nullptr);
+
+    const auto baselineA =
+        ce::resize_reference_probe::Probe<ID3D12Resource>(scA.Get(), 2, __uuidof(ID3D12Resource));
+    ASSERT_EQ(baselineA.probed, 2u);
+
+    SharedCaptureD3D12 capture;
+    ASSERT_TRUE(capture.Initialize(device.Get(), scA.Get(), false));
+    const CapturedHandles initialHandles = SnapshotHandles(capture);
+
+    for (UINT i = 0; i < SharedCaptureD3D12::kSharedTextureCount; ++i) {
+        ASSERT_TRUE(capture.CaptureFrame(queue.Get(), scA.Get(), scA->GetCurrentBackBufferIndex()));
+        ASSERT_HRESULT_SUCCEEDED(scA->Present(0, 0));
+    }
+    ASSERT_TRUE(DrainQueue(device.Get(), queue.Get()));
+
+    EXPECT_EQ(capture.TryRebind(device.Get(), scB.Get(), false), SharedCaptureD3D12::RebindResult::kRebound);
+    EXPECT_EQ(SnapshotHandles(capture), initialHandles);
+
+    // ReleaseForSwapChainResize no longer targets scA once capture rebound to scB; scA must
+    // still have no extra back-buffer references and resize cleanly.
+    EXPECT_FALSE(capture.ReleaseForSwapChainResize(scA.Get()).targeted);
+    const auto afterRebindA =
+        ce::resize_reference_probe::Probe<ID3D12Resource>(scA.Get(), 2, __uuidof(ID3D12Resource));
+    ASSERT_EQ(afterRebindA.probed, 2u);
+    EXPECT_EQ(afterRebindA.heldByOthers[0], baselineA.heldByOthers[0]);
+    EXPECT_EQ(afterRebindA.heldByOthers[1], baselineA.heldByOthers[1]);
+    EXPECT_HRESULT_SUCCEEDED(scA->ResizeBuffers(2, 128, 128, DXGI_FORMAT_R8G8B8A8_UNORM, 0));
+
+    ASSERT_TRUE(capture.CaptureFrame(queue.Get(), scB.Get(), scB->GetCurrentBackBufferIndex()));
+    ASSERT_TRUE(DrainQueue(device.Get(), queue.Get()));
+    EXPECT_TRUE(capture.Reset(true));
 }
 
 }  // namespace

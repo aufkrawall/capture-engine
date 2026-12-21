@@ -266,6 +266,9 @@ TEST(CaptureSwapChainBindingTest, D3D12SharedCaptureRebindChecksInFlightWorkWith
     EXPECT_NE(rebind.find("RebindResult::kDeferredInFlight"), std::string::npos);
     EXPECT_NE(rebind.find("m_EmbeddedQueue.Reset()"), std::string::npos);
     EXPECT_NE(rebind.find("m_LastCopyQueue.Reset()"), std::string::npos);
+    EXPECT_NE(rebind.find("CreateSharedCaptureCommandObjects("), std::string::npos);
+    EXPECT_NE(rebind.find("m_CommandList.Reset()"), std::string::npos);
+    EXPECT_NE(rebind.find("m_CommandAllocators[i].Reset()"), std::string::npos);
     EXPECT_NE(rebind.find("m_SwapChainBinding.Bind(pSwapChain)"), std::string::npos);
     EXPECT_NE(rebind.find("m_CopyGpuTimer.NotePresent(nullptr)"), std::string::npos);
 

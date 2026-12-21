@@ -197,7 +197,8 @@ TEST(InjectCaptureSourceTest, D3D12SharedCaptureInitializationAndSubmissionAreTr
 
     EXPECT_NE(init.find("Reset();"), std::string::npos);
     EXPECT_NE(init.find("pSwapChain->GetBuffer(0"), std::string::npos);
-    EXPECT_NE(init.find("Initial command-list Close failed"), std::string::npos);
+    EXPECT_NE(init.find("CreateSharedCaptureCommandObjects("), std::string::npos);
+    EXPECT_NE(source.find("Initial command-list Close failed"), std::string::npos);
     EXPECT_EQ(reset.find("WaitForSingleObject"), std::string::npos);
     EXPECT_NE(reset.find("m_RetiredGenerations.emplace_back"), std::string::npos);
     EXPECT_NE(init.find("kMaxRetiredGenerations"), std::string::npos);

@@ -369,3 +369,46 @@ void SharedCaptureD3D12::ReleaseFrame(UINT frameNumber) {
         m_CurrentFrame.ready = false;
     }
 }
+
+void SharedCaptureD3D12::RefreshEmbeddedCopies() {
+    std::unique_lock<std::recursive_mutex> stateLock(m_StateLock, std::try_to_lock);
+    if (!stateLock.owns_lock())
+        return;
+    ReapRetiredGenerations();
+    if (!CaptureManager::Get().IsCaptureEnabled()) {
+        CancelRebindDeferralLocked("capture disabled");
+    }
+    if (m_InlineCompletion && FAILED(m_InlineCompletion->Refresh(m_Fence.Get())))
+        m_Active.store(false, std::memory_order_release);
+}
+
+ComPtr<ID3D12CommandQueue> SharedCaptureD3D12::AcquireBoundCopyQueue(IDXGISwapChain* swapChain) const {
+    std::unique_lock<std::recursive_mutex> stateLock(m_StateLock, std::try_to_lock);
+    if (!stateLock.owns_lock() || !m_SwapChainBinding.Matches(swapChain))
+        return {};
+    return m_LastCopyQueue;
+}
+
+CaptureCopyProgress SharedCaptureD3D12::SampleCopyProgress() const {
+    CaptureCopyProgress progress;
+    std::unique_lock<std::recursive_mutex> stateLock(m_StateLock, std::try_to_lock);
+    if (!stateLock.owns_lock() || !m_Active.load(std::memory_order_acquire) || !m_Fence)
+        return progress;
+    const UINT64 completed = m_Fence->GetCompletedValue();
+    if (completed == UINT64_MAX)
+        return progress;
+    progress.valid = true;
+    progress.submitted = m_FenceValue.load(std::memory_order_relaxed);
+    progress.completed = completed;
+    progress.framesCaptured = m_FrameCounter;
+    return progress;
+}
+
+size_t SharedCaptureD3D12::NotePresentDownCall(const CapturePresentDownCall* present, CaptureCopyGpuSample* out,
+                                               size_t capacity) {
+    std::unique_lock<std::recursive_mutex> stateLock(m_StateLock, std::try_to_lock);
+    if (!stateLock.owns_lock() || !m_Fence || !m_CopyGpuTimer.Enabled())
+        return 0;
+    m_CopyGpuTimer.NotePresent(present);
+    return m_CopyGpuTimer.Harvest(m_Fence->GetCompletedValue(), out, capacity);
+}
