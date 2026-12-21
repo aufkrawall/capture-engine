@@ -85,7 +85,7 @@ bool VideoEncoder::Init(const VideoConfig& config, int frameWidth, int frameHeig
         DLL_Log("[LiveStream] Network output initialized endpoint=<redacted> queueBudget=%zuKB",
                 liveQueueLimitBytes / 1024);
     }
-    hdrPacketMetadataLogged = false;
+    packetColorMetadataLogged = false;
 
     // Initialize cursor renderer if cursor capture enabled
     if (captureCursor) {

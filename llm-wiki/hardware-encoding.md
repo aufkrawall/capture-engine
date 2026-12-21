@@ -214,10 +214,11 @@ headers via the bundled `h264_metadata`, `hevc_metadata`, and `av1_metadata`
 BSFs for both SDR (4:2:0 left / `vertical` / type 0) and HDR (4:2:0 top-left /
 `colocated` / type 2). Packet normalization runs only for packets carrying
 `AV_PKT_DATA_NEW_EXTRADATA` (such as QSV AV1's deferred first-packet sequence
-header) or AV1 keyframes whose in-band `OBU_SEQUENCE_HEADER` disagrees with
-`stream->codecpar` (parsed via `av1_obu::FindSequenceHeader`, so patched
-`av1_nvenc` keyframes take zero BSF work while AMF/QSV/MF in-band sequence
-headers stay aligned). Ordinary packets stay on the unchanged hot path. Static
+header) or AV1 packets carrying any in-band `OBU_SEQUENCE_HEADER` that disagrees
+with `stream->codecpar` (scanned via `av1_obu::VisitSequenceHeaders` across both
+keyframes and non-key packets in O(OBUs), so matching `av1_nvenc` keyframes and
+ordinary packets take zero BSF work while AMF/QSV/MF in-band sequence headers
+stay aligned). Ordinary packets stay on the unchanged hot path. Static
 HDR values are an explicit compatibility convention because post-DWM screen
 capture has neither source mastering data nor measured MaxCLL/MaxFALL: Display
 P3-D65, zero minimum, and the configurable `[Video] hdr_nominal_peak_nits` value

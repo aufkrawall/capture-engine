@@ -297,10 +297,9 @@ ParseResult ParseSequenceHeaderObu(const uint8_t* payload, size_t size, Sequence
     return {};
 }
 
-ParseResult FindSequenceHeader(const uint8_t* data, size_t size, bool* found, SequenceHeader* out) {
-    if (found)
-        *found = false;
-    if (!data || size == 0 || !out)
+ParseResult VisitSequenceHeaders(const uint8_t* data, size_t size,
+                                 bool (*visitor)(const SequenceHeader&, void*), void* userData) {
+    if (!data || size == 0 || !visitor)
         return {};
     size_t offset = 0;
     while (offset < size) {
@@ -324,14 +323,36 @@ ParseResult FindSequenceHeader(const uint8_t* data, size_t size, bool* found, Se
         const size_t payloadBytes = static_cast<size_t>(payloadSize);
         offset += payloadBytes;
         if (type == kObuSequenceHeader) {
-            const ParseResult parsed = ParseSequenceHeaderObu(payload, payloadBytes, out);
+            SequenceHeader seq;
+            const ParseResult parsed = ParseSequenceHeaderObu(payload, payloadBytes, &seq);
             if (parsed.status != ParseStatus::Ok)
                 return parsed;
-            if (found)
-                *found = true;
+            if (!visitor(seq, userData))
+                return {};
         }
     }
     return {};
+}
+
+ParseResult FindSequenceHeader(const uint8_t* data, size_t size, bool* found, SequenceHeader* out) {
+    if (found)
+        *found = false;
+    if (!data || size == 0 || !out)
+        return {};
+    struct State {
+        bool* found;
+        SequenceHeader* out;
+    } state{found, out};
+    return VisitSequenceHeaders(
+        data, size,
+        [](const SequenceHeader& seq, void* userData) {
+            auto* s = static_cast<State*>(userData);
+            *s->out = seq;
+            if (s->found)
+                *s->found = true;
+            return true;
+        },
+        &state);
 }
 
 ParseResult ParseTemporalUnit(const uint8_t* data, size_t size, SequenceHeader* sequence, TemporalUnitInfo* out) {

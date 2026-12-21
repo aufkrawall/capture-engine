@@ -343,7 +343,7 @@ std::string VideoEncoder::PublishedOutputPath() const {
 
 bool VideoEncoder::WasLastOutputDegraded() const {
     return ce::mux::IsFinalizedOutputDegraded(muxOutputErrorCount.load(std::memory_order_acquire),
-                                              hdrMetadataDropCount.load(std::memory_order_acquire),
+                                              colorMetadataDropCount.load(std::memory_order_acquire),
                                               cfrCoverageIncomplete.load(std::memory_order_acquire),
                                               lastStopFinalizeTimedOut.load(std::memory_order_acquire)) ||
            sourceContractChanged.load(std::memory_order_acquire) ||

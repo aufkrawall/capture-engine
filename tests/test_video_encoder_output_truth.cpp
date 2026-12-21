@@ -18,7 +18,7 @@ TEST(VideoEncoderOutputTruthTest, HdrMetadataFailureDropsOnlyThePacket) {
     // The session-level discard flag used to be set here, deleting recordings
     // with committed frames over one unnormalizable metadata packet.
     EXPECT_EQ(body.find("discardOutputRequested.store"), std::string::npos);
-    EXPECT_NE(body.find("hdrMetadataDropCount.fetch_add"), std::string::npos);
+    EXPECT_NE(body.find("colorMetadataDropCount.fetch_add"), std::string::npos);
 }
 
 TEST(VideoEncoderOutputTruthTest, RecordingPacketsAreNeverDroppedSilently) {

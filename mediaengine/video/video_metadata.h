@@ -35,11 +35,11 @@ int NormalizeCodecColorExtradata(AVCodecParameters* parameters, AVRational timeB
 // Normalize packet-carried headers when needed:
 //   - packets carrying AV_PKT_DATA_NEW_EXTRADATA (e.g. QSV AV1's deferred
 //     sequence header on the first packet), and
-//   - AV1 keyframe packets whose in-band OBU_SEQUENCE_HEADER disagrees with
-//     `parameters` (e.g. backends that repeat sequence headers with unknown
-//     chroma_sample_position).
+//   - AV1 packets containing any in-band OBU_SEQUENCE_HEADER (keyframes,
+//     intra-only, switch, or repeated headers) that disagrees with `parameters`.
 // Ordinary packets bypass the bitstream filter completely; matching AV1
-// keyframes (such as patched av1_nvenc) also return 0 with no BSF allocation.
+// packets (such as patched av1_nvenc keyframes) also return 0 with no BSF
+// allocation.
 int NormalizePacketColorMetadata(AVPacket* packet, const AVCodecParameters* parameters, AVRational timeBase);
 
 }  // namespace ce::video_metadata

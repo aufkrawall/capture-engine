@@ -18,15 +18,15 @@ bool VideoEncoder::NormalizePacketColorMetadataIfNeeded(AVPacket* packet) {
             "[%s Metadata] ERROR: Failed to normalize packet-carried sequence header: %d (%s); dropping this "
             "packet, output will report as degraded",
             ShouldEncodeHdrOutput() ? "HDR" : "SDR", result, error);
-        hdrMetadataDropCount.fetch_add(1, std::memory_order_relaxed);
+        colorMetadataDropCount.fetch_add(1, std::memory_order_relaxed);
         return false;
     }
-    if (result > 0 && !hdrPacketMetadataLogged) {
+    if (result > 0 && !packetColorMetadataLogged) {
         DLL_Log(
             "[%s Metadata] Normalized packet-carried sequence header; matching and ordinary packets bypass "
             "the metadata filter",
             ShouldEncodeHdrOutput() ? "HDR" : "SDR");
-        hdrPacketMetadataLogged = true;
+        packetColorMetadataLogged = true;
     }
     return true;
 }

@@ -308,14 +308,23 @@ int NormalizePacketColorMetadata(AVPacket* packet, const AVCodecParameters* para
     }
     const bool hasNewExtradata = av_packet_get_side_data(packet, AV_PKT_DATA_NEW_EXTRADATA, nullptr) != nullptr;
     bool needsInbandAv1SequenceFix = false;
-    if (!hasNewExtradata && parameters->codec_id == AV_CODEC_ID_AV1 && (packet->flags & AV_PKT_FLAG_KEY) != 0 &&
-        packet->data && packet->size > 0) {
-        ce::media::av1::SequenceHeader seq;
-        bool foundSeq = false;
-        const ce::media::av1::ParseResult parsed =
-            ce::media::av1::FindSequenceHeader(packet->data, static_cast<size_t>(packet->size), &foundSeq, &seq);
-        if (parsed.status == ce::media::av1::ParseStatus::Ok && foundSeq &&
-            !Av1SequenceHeaderMatchesParameters(seq, parameters)) {
+    if (!hasNewExtradata && parameters->codec_id == AV_CODEC_ID_AV1 && packet->data && packet->size > 0) {
+        struct InspectState {
+            const AVCodecParameters* parameters;
+            bool mismatch;
+        } inspect{parameters, false};
+        const ce::media::av1::ParseResult parsed = ce::media::av1::VisitSequenceHeaders(
+            packet->data, static_cast<size_t>(packet->size),
+            [](const ce::media::av1::SequenceHeader& seq, void* userData) {
+                auto* state = static_cast<InspectState*>(userData);
+                if (!Av1SequenceHeaderMatchesParameters(seq, state->parameters)) {
+                    state->mismatch = true;
+                    return false;
+                }
+                return true;
+            },
+            &inspect);
+        if (parsed.status == ce::media::av1::ParseStatus::Ok && inspect.mismatch) {
             needsInbandAv1SequenceFix = true;
         }
     }

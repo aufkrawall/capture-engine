@@ -341,11 +341,11 @@ private:
     std::atomic<bool> codecOpenFailed{false};  // Prevent infinite retry loop if codec fails to open
     bool qsvSurfaceMappingLogged = false;
     uint32_t qsvSurfaceMappingFailures = 0;
-    bool hdrPacketMetadataLogged = false;
+    bool packetColorMetadataLogged = false;
     std::atomic<bool> discardOutputRequested{false};
     std::atomic<bool> outputPublished{false};
     std::atomic<uint32_t> muxOutputErrorCount{0};
-    std::atomic<uint32_t> hdrMetadataDropCount{0};
+    std::atomic<uint32_t> colorMetadataDropCount{0};
     std::atomic<bool> cfrCoverageIncomplete{false};
     std::atomic<bool> lastStopFinalizeTimedOut{false};
     // The capture's colour contract (HDR / 10-bit input) changed after the output

@@ -202,6 +202,46 @@ TEST(Av1ObuTest, SequenceHeaderParsesColorConfigAndChromaSamplePosition) {
     bool found = true;
     ASSERT_EQ(FindSequenceHeader(frameOnly.data(), frameOnly.size(), &found, &seq).status, ParseStatus::Ok);
     EXPECT_FALSE(found);
+
+    // VisitSequenceHeaders visits every OBU_SEQUENCE_HEADER in order and supports early stop.
+    av1_test::Sequence firstSeq;
+    firstSeq.colorDescriptionPresent = true;
+    firstSeq.colorPrimaries = 1;
+    firstSeq.transferCharacteristics = 1;
+    firstSeq.matrixCoefficients = 1;
+    firstSeq.fullRange = true;
+    firstSeq.chromaSamplePosition = 0;
+    av1_test::Sequence secondSeq = firstSeq;
+    secondSeq.chromaSamplePosition = 1;
+    std::vector<uint8_t> twoSeqUnit = av1_test::Obu(1, av1_test::SequencePayload(firstSeq));
+    const auto secondObu = av1_test::Obu(1, av1_test::SequencePayload(secondSeq));
+    twoSeqUnit.insert(twoSeqUnit.end(), secondObu.begin(), secondObu.end());
+
+    std::vector<uint8_t> visitedCsps;
+    ASSERT_EQ(VisitSequenceHeaders(
+                  twoSeqUnit.data(), twoSeqUnit.size(),
+                  [](const SequenceHeader& header, void* userData) {
+                      static_cast<std::vector<uint8_t>*>(userData)->push_back(header.colorConfig.chromaSamplePosition);
+                      return true;
+                  },
+                  &visitedCsps)
+                  .status,
+              ParseStatus::Ok);
+    ASSERT_EQ(visitedCsps.size(), 2u);
+    EXPECT_EQ(visitedCsps[0], 0u);
+    EXPECT_EQ(visitedCsps[1], 1u);
+
+    int earlyStopVisits = 0;
+    ASSERT_EQ(VisitSequenceHeaders(
+                  twoSeqUnit.data(), twoSeqUnit.size(),
+                  [](const SequenceHeader&, void* userData) {
+                      ++(*static_cast<int*>(userData));
+                      return false;
+                  },
+                  &earlyStopVisits)
+                  .status,
+              ParseStatus::Ok);
+    EXPECT_EQ(earlyStopVisits, 1);
 }
 
 TEST(Av1ObuTest, UnsupportedAndMalformedInputFailsClosed) {

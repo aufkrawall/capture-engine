@@ -10,8 +10,11 @@ extern "C" {
 #include <libavutil/mem.h>
 }
 
+#include <atomic>
 #include <cstring>
 #include <filesystem>
+#include <map>
+#include <process.h>
 #include <string>
 #include <vector>
 
@@ -128,20 +131,43 @@ void FillNeutralYuvFrame(AVFrame* frame) {
     }
 }
 
+struct ScopedTempFile {
+    std::filesystem::path path;
+    explicit ScopedTempFile(std::filesystem::path p) : path(std::move(p)) {
+        std::error_code ec;
+        std::filesystem::remove(path, ec);
+    }
+    ~ScopedTempFile() {
+        std::error_code ec;
+        std::filesystem::remove(path, ec);
+    }
+    ScopedTempFile(const ScopedTempFile&) = delete;
+    ScopedTempFile& operator=(const ScopedTempFile&) = delete;
+};
+
+std::filesystem::path MakeUniqueTempMp4Path(const char* caseName) {
+    static std::atomic<uint64_t> s_counter{0};
+    const uint64_t id = s_counter.fetch_add(1, std::memory_order_relaxed) + 1;
+    return std::filesystem::temp_directory_path() /
+           ("ce_chroma_meta_" + std::to_string(_getpid()) + "_" + std::to_string(id) + "_" + caseName + ".mp4");
+}
+
 void ExpectDecodedMp4ColorMetadata(const std::filesystem::path& mp4Path, AVColorRange expectedRange,
                                    AVColorPrimaries expectedPrimaries, AVColorTransferCharacteristic expectedTrc,
                                    AVColorSpace expectedSpace, AVChromaLocation expectedChroma,
                                    uint8_t expectedAv1Csp) {
-    AVFormatContext* inFmt = nullptr;
-    ASSERT_EQ(avformat_open_input(&inFmt, mp4Path.string().c_str(), nullptr, nullptr), 0);
-    ASSERT_NE(inFmt, nullptr);
-    auto closeIn = [&]() {
-        if (inFmt)
-            avformat_close_input(&inFmt);
-    };
-    ASSERT_GE(avformat_find_stream_info(inFmt, nullptr), 0);
-    ASSERT_EQ(inFmt->nb_streams, 1u);
-    AVStream* st = inFmt->streams[0];
+    struct FormatCloser {
+        AVFormatContext* ctx = nullptr;
+        ~FormatCloser() {
+            if (ctx)
+                avformat_close_input(&ctx);
+        }
+    } inFmt;
+    ASSERT_EQ(avformat_open_input(&inFmt.ctx, mp4Path.string().c_str(), nullptr, nullptr), 0);
+    ASSERT_NE(inFmt.ctx, nullptr);
+    ASSERT_GE(avformat_find_stream_info(inFmt.ctx, nullptr), 0);
+    ASSERT_EQ(inFmt.ctx->nb_streams, 1u);
+    AVStream* st = inFmt.ctx->streams[0];
     EXPECT_EQ(st->codecpar->color_range, expectedRange);
     EXPECT_EQ(st->codecpar->color_primaries, expectedPrimaries);
     EXPECT_EQ(st->codecpar->color_trc, expectedTrc);
@@ -159,20 +185,26 @@ void ExpectDecodedMp4ColorMetadata(const std::filesystem::path& mp4Path, AVColor
         EXPECT_EQ(extradataSeq.colorConfig.transferCharacteristics, static_cast<uint8_t>(expectedTrc));
         EXPECT_EQ(extradataSeq.colorConfig.matrixCoefficients, static_cast<uint8_t>(expectedSpace));
 
-        AVPacket* pkt = av_packet_alloc();
-        ASSERT_NE(pkt, nullptr);
-        ASSERT_EQ(av_read_frame(inFmt, pkt), 0);
+        struct PacketGuard {
+            AVPacket* pkt = av_packet_alloc();
+            ~PacketGuard() { av_packet_free(&pkt); }
+        } pkt;
+        ASSERT_NE(pkt.pkt, nullptr);
+        ASSERT_EQ(av_read_frame(inFmt.ctx, pkt.pkt), 0);
+        EXPECT_NE(pkt.pkt->flags & AV_PKT_FLAG_KEY, 0);
         ce::media::av1::SequenceHeader pktSeq;
         bool foundInband = false;
-        ASSERT_EQ(ce::media::av1::FindSequenceHeader(pkt->data, static_cast<size_t>(pkt->size), &foundInband, &pktSeq)
-                      .status,
-                  ce::media::av1::ParseStatus::Ok);
+        ASSERT_EQ(
+            ce::media::av1::FindSequenceHeader(pkt.pkt->data, static_cast<size_t>(pkt.pkt->size), &foundInband, &pktSeq)
+                .status,
+            ce::media::av1::ParseStatus::Ok);
         ASSERT_TRUE(foundInband);
         ASSERT_TRUE(pktSeq.colorConfig.valid);
         EXPECT_EQ(pktSeq.colorConfig.chromaSamplePosition, expectedAv1Csp);
         EXPECT_EQ(pktSeq.colorConfig.fullRange, expectedRange == AVCOL_RANGE_JPEG);
-        av_packet_free(&pkt);
-        closeIn();
+        EXPECT_EQ(pktSeq.colorConfig.colorPrimaries, static_cast<uint8_t>(expectedPrimaries));
+        EXPECT_EQ(pktSeq.colorConfig.transferCharacteristics, static_cast<uint8_t>(expectedTrc));
+        EXPECT_EQ(pktSeq.colorConfig.matrixCoefficients, static_cast<uint8_t>(expectedSpace));
         return;
     }
 
@@ -180,38 +212,43 @@ void ExpectDecodedMp4ColorMetadata(const std::filesystem::path& mp4Path, AVColor
 
     const AVCodec* decoder = avcodec_find_decoder(st->codecpar->codec_id);
     ASSERT_NE(decoder, nullptr);
-    AVCodecContext* dec = avcodec_alloc_context3(decoder);
-    ASSERT_NE(dec, nullptr);
-    ASSERT_EQ(avcodec_parameters_to_context(dec, st->codecpar), 0);
-    ASSERT_EQ(avcodec_open2(dec, decoder, nullptr), 0);
+    struct CodecGuard {
+        AVCodecContext* ctx = nullptr;
+        explicit CodecGuard(const AVCodec* codec) : ctx(avcodec_alloc_context3(codec)) {}
+        ~CodecGuard() { avcodec_free_context(&ctx); }
+    } dec(decoder);
+    ASSERT_NE(dec.ctx, nullptr);
+    ASSERT_EQ(avcodec_parameters_to_context(dec.ctx, st->codecpar), 0);
+    ASSERT_EQ(avcodec_open2(dec.ctx, decoder, nullptr), 0);
 
-    AVPacket* pkt = av_packet_alloc();
-    AVFrame* frame = av_frame_alloc();
-    ASSERT_NE(pkt, nullptr);
-    ASSERT_NE(frame, nullptr);
+    struct PacketFrameGuard {
+        AVPacket* pkt = av_packet_alloc();
+        AVFrame* frame = av_frame_alloc();
+        ~PacketFrameGuard() {
+            av_frame_free(&frame);
+            av_packet_free(&pkt);
+        }
+    } io;
+    ASSERT_NE(io.pkt, nullptr);
+    ASSERT_NE(io.frame, nullptr);
     bool gotFrame = false;
-    while (!gotFrame && av_read_frame(inFmt, pkt) >= 0) {
-        ASSERT_EQ(avcodec_send_packet(dec, pkt), 0);
-        av_packet_unref(pkt);
-        if (avcodec_receive_frame(dec, frame) == 0)
+    while (!gotFrame && av_read_frame(inFmt.ctx, io.pkt) >= 0) {
+        ASSERT_EQ(avcodec_send_packet(dec.ctx, io.pkt), 0);
+        av_packet_unref(io.pkt);
+        if (avcodec_receive_frame(dec.ctx, io.frame) == 0)
             gotFrame = true;
     }
     if (!gotFrame) {
-        ASSERT_EQ(avcodec_send_packet(dec, nullptr), 0);
-        if (avcodec_receive_frame(dec, frame) == 0)
+        ASSERT_EQ(avcodec_send_packet(dec.ctx, nullptr), 0);
+        if (avcodec_receive_frame(dec.ctx, io.frame) == 0)
             gotFrame = true;
     }
     ASSERT_TRUE(gotFrame);
-    EXPECT_EQ(frame->color_range, expectedRange);
-    EXPECT_EQ(frame->color_primaries, expectedPrimaries);
-    EXPECT_EQ(frame->color_trc, expectedTrc);
-    EXPECT_EQ(frame->colorspace, expectedSpace);
-    EXPECT_EQ(frame->chroma_location, expectedChroma);
-
-    av_frame_free(&frame);
-    av_packet_free(&pkt);
-    avcodec_free_context(&dec);
-    closeIn();
+    EXPECT_EQ(io.frame->color_range, expectedRange);
+    EXPECT_EQ(io.frame->color_primaries, expectedPrimaries);
+    EXPECT_EQ(io.frame->color_trc, expectedTrc);
+    EXPECT_EQ(io.frame->colorspace, expectedSpace);
+    EXPECT_EQ(io.frame->chroma_location, expectedChroma);
 }
 
 }  // namespace
@@ -414,6 +451,29 @@ TEST(VideoMetadataTest, PacketCarriedAndInbandAv1HeadersAreNormalizedWhenNeeded)
     // 3. Running again on the already-matching keyframe packet is a zero-cost no-op (returns 0).
     EXPECT_EQ(ce::video_metadata::NormalizePacketColorMetadata(mismatchedKey, parameters, AVRational{1, 60}), 0);
 
+    // 4. Non-key AV1 packets carrying an in-band sequence header (e.g. intra-only/switch) are also normalized.
+    AVPacket* mismatchedNonKey = av_packet_alloc();
+    ASSERT_NE(mismatchedNonKey, nullptr);
+    ASSERT_EQ(av_new_packet(mismatchedNonKey, static_cast<int>(sequenceHeaderSize)), 0);
+    std::memcpy(mismatchedNonKey->data, sequenceHeader, sequenceHeaderSize);
+    mismatchedNonKey->flags = 0;
+    ASSERT_EQ(ce::video_metadata::NormalizePacketColorMetadata(mismatchedNonKey, parameters, AVRational{1, 60}), 1);
+    EXPECT_EQ(ce::video_metadata::NormalizePacketColorMetadata(mismatchedNonKey, parameters, AVRational{1, 60}), 0);
+    av_packet_free(&mismatchedNonKey);
+
+    // 5. A packet containing an earlier mismatched OBU_SEQUENCE_HEADER followed by a matching one
+    // must still trigger normalization so every sequence header in the packet matches.
+    AVPacket* mixedSeqPkt = av_packet_alloc();
+    ASSERT_NE(mixedSeqPkt, nullptr);
+    const size_t mixedSize = sequenceHeaderSize + static_cast<size_t>(mismatchedKey->size);
+    ASSERT_EQ(av_new_packet(mixedSeqPkt, static_cast<int>(mixedSize)), 0);
+    std::memcpy(mixedSeqPkt->data, sequenceHeader, sequenceHeaderSize);
+    std::memcpy(mixedSeqPkt->data + sequenceHeaderSize, mismatchedKey->data, static_cast<size_t>(mismatchedKey->size));
+    mixedSeqPkt->flags = AV_PKT_FLAG_KEY;
+    ASSERT_EQ(ce::video_metadata::NormalizePacketColorMetadata(mixedSeqPkt, parameters, AVRational{1, 60}), 1);
+    EXPECT_EQ(ce::video_metadata::NormalizePacketColorMetadata(mixedSeqPkt, parameters, AVRational{1, 60}), 0);
+    av_packet_free(&mixedSeqPkt);
+
     av_packet_free(&mismatchedKey);
     av_packet_free(&headerPacket);
     avcodec_parameters_free(&parameters);
@@ -447,12 +507,21 @@ TEST(VideoMetadataNvencTest, NvencSignalsExactChromaLocationInMp4ForSdrFullAndHd
     };
 
     int ranCount = 0;
+    std::map<std::string, int> openedByCodec;
+    std::map<std::string, std::vector<std::string>> failedByCodec;
     for (const NvencCase& c : cases) {
         SCOPED_TRACE(c.name);
         const AVCodec* encoder = avcodec_find_encoder_by_name(c.encoderName);
-        if (!encoder)
+        if (!encoder) {
+            failedByCodec[c.encoderName].push_back(std::string(c.name) + " (encoder not found)");
             continue;
-        AVCodecContext* enc = avcodec_alloc_context3(encoder);
+        }
+        struct EncGuard {
+            AVCodecContext* ctx = nullptr;
+            explicit EncGuard(const AVCodec* codec) : ctx(avcodec_alloc_context3(codec)) {}
+            ~EncGuard() { avcodec_free_context(&ctx); }
+        } encGuard(encoder);
+        AVCodecContext* enc = encGuard.ctx;
         ASSERT_NE(enc, nullptr);
         enc->width = 256;
         enc->height = 144;
@@ -475,10 +544,13 @@ TEST(VideoMetadataNvencTest, NvencSignalsExactChromaLocationInMp4ForSdrFullAndHd
         const int opened = avcodec_open2(enc, encoder, &opts);
         av_dict_free(&opts);
         if (opened < 0) {
-            avcodec_free_context(&enc);
+            char errBuf[AV_ERROR_MAX_STRING_SIZE] = {};
+            av_strerror(opened, errBuf, sizeof(errBuf));
+            failedByCodec[c.encoderName].push_back(std::string(c.name) + ": " + errBuf);
             continue;
         }
         ++ranCount;
+        ++openedByCodec[c.encoderName];
 
         // Verify NVENC wrote chroma_sample_position natively into AV1 extradata before any BSF.
         if (enc->codec_id == AV_CODEC_ID_AV1 && enc->extradata && enc->extradata_size > 0) {
@@ -487,83 +559,103 @@ TEST(VideoMetadataNvencTest, NvencSignalsExactChromaLocationInMp4ForSdrFullAndHd
             EXPECT_EQ(seq.colorConfig.chromaSamplePosition, c.expectedAv1Csp);
         }
 
-        const std::filesystem::path mp4Path =
-            std::filesystem::temp_directory_path() / (std::string("ce_chroma_meta_") + c.name + ".mp4");
-        std::error_code ec;
-        std::filesystem::remove(mp4Path, ec);
-
-        AVFormatContext* outFmt = nullptr;
-        ASSERT_EQ(avformat_alloc_output_context2(&outFmt, nullptr, "mp4", mp4Path.string().c_str()), 0);
-        AVStream* stream = avformat_new_stream(outFmt, encoder);
-        ASSERT_NE(stream, nullptr);
-        ASSERT_EQ(avcodec_parameters_from_context(stream->codecpar, enc), 0);
-        stream->codecpar->chroma_location = enc->chroma_sample_location;
-        ASSERT_EQ(ce::video_metadata::NormalizeCodecColorExtradata(stream->codecpar, enc->time_base), 0);
-        stream->time_base = enc->time_base;
-
-        ASSERT_GE(avio_open(&outFmt->pb, mp4Path.string().c_str(), AVIO_FLAG_WRITE), 0);
-        ASSERT_GE(avformat_write_header(outFmt, nullptr), 0);
-
-        AVFrame* frame = av_frame_alloc();
-        AVPacket* pkt = av_packet_alloc();
-        ASSERT_NE(frame, nullptr);
-        ASSERT_NE(pkt, nullptr);
-        frame->format = c.pixFmt;
-        frame->width = enc->width;
-        frame->height = enc->height;
-        frame->color_range = enc->color_range;
-        frame->color_primaries = enc->color_primaries;
-        frame->color_trc = enc->color_trc;
-        frame->colorspace = enc->colorspace;
-        frame->chroma_location = enc->chroma_sample_location;
-        ASSERT_EQ(av_frame_get_buffer(frame, 0), 0);
-        FillNeutralYuvFrame(frame);
-
-        auto drain = [&]() {
-            while (avcodec_receive_packet(enc, pkt) == 0) {
-                // Patched NVENC already writes exact in-band AV1 sequence headers (returns 0).
-                const int normRc =
-                    ce::video_metadata::NormalizePacketColorMetadata(pkt, stream->codecpar, enc->time_base);
-                EXPECT_EQ(normRc, 0);
-                if (enc->codec_id == AV_CODEC_ID_AV1 && (pkt->flags & AV_PKT_FLAG_KEY) != 0) {
-                    ce::media::av1::SequenceHeader pktSeq;
-                    bool foundInband = false;
-                    ASSERT_EQ(
-                        ce::media::av1::FindSequenceHeader(pkt->data, static_cast<size_t>(pkt->size), &foundInband,
-                                                           &pktSeq)
-                            .status,
-                        ce::media::av1::ParseStatus::Ok);
-                    if (foundInband) {
-                        ASSERT_TRUE(pktSeq.colorConfig.valid);
-                        EXPECT_EQ(pktSeq.colorConfig.chromaSamplePosition, c.expectedAv1Csp);
+        // Declared before FFmpeg mux resources so handles close before the temp file is unlinked.
+        const ScopedTempFile tempMp4(MakeUniqueTempMp4Path(c.name));
+        {
+            struct MuxGuard {
+                AVFormatContext* fmt = nullptr;
+                AVFrame* frame = nullptr;
+                AVPacket* pkt = nullptr;
+                ~MuxGuard() {
+                    av_frame_free(&frame);
+                    av_packet_free(&pkt);
+                    if (fmt) {
+                        if (fmt->pb)
+                            avio_closep(&fmt->pb);
+                        avformat_free_context(fmt);
                     }
                 }
-                pkt->stream_index = stream->index;
-                av_packet_rescale_ts(pkt, enc->time_base, stream->time_base);
-                ASSERT_EQ(av_interleaved_write_frame(outFmt, pkt), 0);
-                av_packet_unref(pkt);
+            } mux;
+
+            ASSERT_EQ(avformat_alloc_output_context2(&mux.fmt, nullptr, "mp4", tempMp4.path.string().c_str()), 0);
+            AVStream* stream = avformat_new_stream(mux.fmt, encoder);
+            ASSERT_NE(stream, nullptr);
+            ASSERT_EQ(avcodec_parameters_from_context(stream->codecpar, enc), 0);
+            stream->codecpar->chroma_location = enc->chroma_sample_location;
+            ASSERT_EQ(ce::video_metadata::NormalizeCodecColorExtradata(stream->codecpar, enc->time_base), 0);
+            stream->time_base = enc->time_base;
+
+            ASSERT_GE(avio_open(&mux.fmt->pb, tempMp4.path.string().c_str(), AVIO_FLAG_WRITE), 0);
+            ASSERT_GE(avformat_write_header(mux.fmt, nullptr), 0);
+
+            mux.frame = av_frame_alloc();
+            mux.pkt = av_packet_alloc();
+            ASSERT_NE(mux.frame, nullptr);
+            ASSERT_NE(mux.pkt, nullptr);
+            mux.frame->format = c.pixFmt;
+            mux.frame->width = enc->width;
+            mux.frame->height = enc->height;
+            mux.frame->color_range = enc->color_range;
+            mux.frame->color_primaries = enc->color_primaries;
+            mux.frame->color_trc = enc->color_trc;
+            mux.frame->colorspace = enc->colorspace;
+            mux.frame->chroma_location = enc->chroma_sample_location;
+            ASSERT_EQ(av_frame_get_buffer(mux.frame, 0), 0);
+            FillNeutralYuvFrame(mux.frame);
+
+            auto drain = [&]() {
+                while (avcodec_receive_packet(enc, mux.pkt) == 0) {
+                    // Patched NVENC already writes exact in-band AV1 sequence headers (returns 0).
+                    const int normRc =
+                        ce::video_metadata::NormalizePacketColorMetadata(mux.pkt, stream->codecpar, enc->time_base);
+                    EXPECT_EQ(normRc, 0);
+                    if (enc->codec_id == AV_CODEC_ID_AV1 && (mux.pkt->flags & AV_PKT_FLAG_KEY) != 0) {
+                        ce::media::av1::SequenceHeader pktSeq;
+                        bool foundInband = false;
+                        ASSERT_EQ(
+                            ce::media::av1::FindSequenceHeader(mux.pkt->data, static_cast<size_t>(mux.pkt->size),
+                                                               &foundInband, &pktSeq)
+                                .status,
+                            ce::media::av1::ParseStatus::Ok);
+                        if (foundInband) {
+                            ASSERT_TRUE(pktSeq.colorConfig.valid);
+                            EXPECT_EQ(pktSeq.colorConfig.chromaSamplePosition, c.expectedAv1Csp);
+                        }
+                    }
+                    mux.pkt->stream_index = stream->index;
+                    av_packet_rescale_ts(mux.pkt, enc->time_base, stream->time_base);
+                    ASSERT_EQ(av_interleaved_write_frame(mux.fmt, mux.pkt), 0);
+                    av_packet_unref(mux.pkt);
+                }
+            };
+
+            for (int i = 0; i < 3; ++i) {
+                mux.frame->pts = i;
+                ASSERT_EQ(avcodec_send_frame(enc, mux.frame), 0);
+                drain();
             }
-        };
-
-        for (int i = 0; i < 3; ++i) {
-            frame->pts = i;
-            ASSERT_EQ(avcodec_send_frame(enc, frame), 0);
+            ASSERT_EQ(avcodec_send_frame(enc, nullptr), 0);
             drain();
+
+            ASSERT_EQ(av_write_trailer(mux.fmt), 0);
+            ASSERT_EQ(avio_closep(&mux.fmt->pb), 0);
         }
-        ASSERT_EQ(avcodec_send_frame(enc, nullptr), 0);
-        drain();
 
-        ASSERT_EQ(av_write_trailer(outFmt), 0);
-        avio_closep(&outFmt->pb);
-        avformat_free_context(outFmt);
-        av_frame_free(&frame);
-        av_packet_free(&pkt);
-        avcodec_free_context(&enc);
-
-        ExpectDecodedMp4ColorMetadata(mp4Path, c.range, c.primaries, c.trc, c.space, c.chroma, c.expectedAv1Csp);
-        std::filesystem::remove(mp4Path, ec);
+        ExpectDecodedMp4ColorMetadata(tempMp4.path, c.range, c.primaries, c.trc, c.space, c.chroma, c.expectedAv1Csp);
     }
 
     if (ranCount == 0)
         GTEST_SKIP() << "NVENC hardware encoders unavailable on this host";
+
+    // Catch partial regressions on NVENC-capable hardware: an encoder that opened for one case
+    // must not silently fail on another case, and H.264 NV12 must succeed whenever HEVC/AV1 did.
+    for (const auto& [codecName, failures] : failedByCodec) {
+        if (openedByCodec[codecName] > 0) {
+            ADD_FAILURE() << codecName << " opened for " << openedByCodec[codecName]
+                          << " case(s) but failed for: " << failures.front();
+        }
+    }
+    if (openedByCodec["h264_nvenc"] == 0 && (openedByCodec["hevc_nvenc"] > 0 || openedByCodec["av1_nvenc"] > 0)) {
+        ADD_FAILURE() << "h264_nvenc failed while newer NVENC codecs opened";
+    }
 }

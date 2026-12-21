@@ -92,6 +92,12 @@ struct ParseResult {
 
 ParseResult ParseSequenceHeaderObu(const uint8_t* payload, size_t size, SequenceHeader* out);
 
+// Walks OBU framing in `data` and invokes `visitor(seq, userData)` for every
+// OBU_SEQUENCE_HEADER OBU without parsing frame headers. Stops early (returning
+// ParseStatus::Ok) when `visitor` returns false.
+ParseResult VisitSequenceHeaders(const uint8_t* data, size_t size,
+                                 bool (*visitor)(const SequenceHeader&, void*), void* userData);
+
 // Walks OBU framing in `data` and parses only OBU_SEQUENCE_HEADER OBUs without
 // parsing frame headers. Sets `*found = true` if at least one sequence header
 // OBU was present (returning the last one in `*out`).
