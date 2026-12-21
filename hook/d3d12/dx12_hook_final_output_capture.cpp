@@ -239,7 +239,13 @@ void DX12_ObserveRuntimeOwnedOutputSourcePresent() {
 }
 
 void DX12_ResetRuntimeOwnedOutputCaptureTiming(const char* reason) {
-    ce::capture_policy::ResetFinalOutputTimeline(g_runtimeOutputTimeline);
+    // Reset only the clock/interval state and keep captureEpochActive intact: during a live
+    // recording (e.g. xefgSwapChainSetNumInterpolatedFrames 2x -> 4x), clearing captureEpochActive
+    // caused the next output's UpdateFinalOutputCaptureEpoch(true) to run a second reset after
+    // Frame 0's SetPresentId had already recorded lastSourcePresentQpc, delaying source-group
+    // convergence by an extra frame and tripping the virtual-lead clamp. Non-generating or idle
+    // frames still close captureEpochActive via DX12_PlanRuntimeOwnedOutputCapture.
+    ce::capture_policy::ResetFinalOutputTimelineClock(g_runtimeOutputTimeline);
     g_runtimeOutputCadenceGate.Reset();
     HookLogImportant("DX12: Reset runtime-owned final-output capture timing (%s)", reason ? reason : "state change");
 }

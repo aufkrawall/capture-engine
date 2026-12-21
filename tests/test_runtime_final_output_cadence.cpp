@@ -298,6 +298,42 @@ TEST(RuntimeFinalOutputCadenceTest, LargeBurstHeadOrNonStallHitchDoesNotBlockSlo
     }
 }
 
+// Reproduces FlowXeFGCapture's mid-recording 2x -> 4x switch at 144 Hz base:
+// resetting only the clock (preserving captureEpochActive) keeps Frame 0's SetPresentId
+// source boundary intact across Output 0 so Frame 1 locks the 1736 us 4x interval immediately
+// without accumulating >6 intervals of stale 2x virtual lead and clamping to previous + 1 (0.1 us).
+TEST(RuntimeFinalOutputCadenceTest, MidRecordingFactorSwitchPreservesFirstSourcePresentBoundary) {
+    policy::FinalOutputTimelineState timeline;
+    ASSERT_TRUE(policy::UpdateFinalOutputCaptureEpoch(timeline, true));
+
+    // Mid-recording factor switch (2x -> 4x) resets clock state while keeping the recording epoch open.
+    policy::ResetFinalOutputTimelineClock(timeline);
+
+    constexpr int64_t kBasePeriodQpc = 69'444;  // 144 Hz base
+    constexpr int64_t kOutputSpacingQpc = 17'361;  // 576 Hz 4x
+    int64_t frameStartQpc = 100'000'000;
+    std::vector<int64_t> timestamps;
+    for (int frame = 0; frame < 6; ++frame) {
+        policy::ObserveFinalOutputSourcePresent(timeline, frameStartQpc, kQpcFreq);
+        for (int out = 0; out < 4; ++out) {
+            ASSERT_FALSE(policy::UpdateFinalOutputCaptureEpoch(timeline, true));
+            bool clamped = false;
+            const int64_t tsQpc = policy::NextFinalOutputTimestampQpc(
+                timeline, frameStartQpc + out * kOutputSpacingQpc, kQpcFreq, 288.0f /* stale 2x FPS */, true, &clamped);
+            EXPECT_FALSE(clamped) << "frame=" << frame << " out=" << out;
+            timestamps.push_back(tsQpc);
+        }
+        frameStartQpc += kBasePeriodQpc;
+    }
+
+    EXPECT_EQ(timeline.virtualLeadClampCount.load(), 0u);
+    ASSERT_GE(timestamps.size(), 24u);
+    for (size_t i = 8; i < timestamps.size(); ++i) {
+        EXPECT_NEAR(static_cast<double>(timestamps[i] - timestamps[i - 1]), static_cast<double>(kOutputSpacingQpc), 100.0)
+            << "i=" << i;
+    }
+}
+
 TEST(RuntimeFinalOutputCadenceTest, RateDropAndStallClearStaleFasterArrivalAuthority) {
     // 1. Smooth drop from 240 fps (4.167 ms) to 60 fps (16.667 ms) without a >167 ms stall.
     {
