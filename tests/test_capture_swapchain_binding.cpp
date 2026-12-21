@@ -250,6 +250,38 @@ TEST(CaptureSwapChainBindingTest, D3D12SharedCaptureOwnsNoSwapChainReference) {
     EXPECT_LT(match, getBuffer);
 }
 
+TEST(CaptureSwapChainBindingTest, D3D12SharedCaptureRebindChecksInFlightWorkWithoutBlocking) {
+    const std::string source = ReadSource("hook/capture/shared_capture_d3d12.cpp");
+    const std::string screenshot = ReadSource("hook/d3d12/dx12_hook_screenshot.cpp");
+    ASSERT_FALSE(source.empty());
+    ASSERT_FALSE(screenshot.empty());
+
+    const std::string rebind =
+        FunctionBody(source, "SharedCaptureD3D12::RebindResult SharedCaptureD3D12::TryRebind(",
+                     "bool SharedCaptureD3D12::Initialize(");
+    ASSERT_FALSE(rebind.empty());
+    EXPECT_EQ(rebind.find("WaitForSingleObject"), std::string::npos);
+    EXPECT_NE(rebind.find("HasHeldFrame()"), std::string::npos);
+    EXPECT_NE(rebind.find("pendingFenceValue > completedFenceValue"), std::string::npos);
+    EXPECT_NE(rebind.find("RebindResult::kDeferredInFlight"), std::string::npos);
+    EXPECT_NE(rebind.find("m_EmbeddedQueue.Reset()"), std::string::npos);
+    EXPECT_NE(rebind.find("m_LastCopyQueue.Reset()"), std::string::npos);
+    EXPECT_NE(rebind.find("m_SwapChainBinding.Bind(pSwapChain)"), std::string::npos);
+    EXPECT_NE(rebind.find("m_CopyGpuTimer.NotePresent(nullptr)"), std::string::npos);
+
+    const std::string publish = FunctionBody(screenshot, "bool PublishDX12CapturedFrame(",
+                                             "void DX12_PublishCaptureAtPresent(");
+    ASSERT_FALSE(publish.empty());
+    const size_t tryRebind = publish.find("dx12_hook_g_SharedCaptureD3D12.TryRebind(");
+    const size_t beginGeneration = publish.find("ce::ShouldBeginInjectTransportGeneration(");
+    const size_t init = publish.find("dx12_hook_g_SharedCaptureD3D12.Initialize(");
+    ASSERT_NE(tryRebind, std::string::npos);
+    ASSERT_NE(beginGeneration, std::string::npos);
+    ASSERT_NE(init, std::string::npos);
+    EXPECT_LT(tryRebind, beginGeneration);
+    EXPECT_LT(tryRebind, init);
+}
+
 // The never-instantiated SharedCaptureD3D11 kept a ComPtr<IDXGISwapChain> for
 // its whole lifetime, the pattern that denied Talos its FSR FG swapchain. No
 // shared capture target may own a swapchain reference.
