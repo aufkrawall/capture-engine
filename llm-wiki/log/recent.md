@@ -1,5 +1,10 @@
 # llm-wiki Log
 
+### 2026-12-21 - Session `20261221_140328` (Talos DX12, VRAM-constrained): in-place capture rebind and stale NGX creation factor
+
+- **FSR FG switch stall (`381.6ms` at `14:07:33`, `403.0ms` at `14:09:31`):** `SharedCaptureD3D12::IsInitializedFor` and generic swapchain-change cleanup forced tearing down and reallocating all 16 `3840x2160` `R10G10B10A2` shared textures 8 times in 4 minutes on the same device/size/format (~530 MB each, amplified by ~11.5/11.9 GB VRAM pressure). Added `SharedCaptureD3D12::TryRebind` (defers non-blockingly while a held copy or prior copy fence is in flight, resets per-swapchain queues and unpaired GPU timer state, preserves textures/handles/fence/transport generation) and kept the live generation across generic swapchain changes while recording (`de308144`).
+- **DLSS 2x→4x→2x blip (`14:08:14.793`–`14:08:15.346`):** Streamline reused an `NVSDK_NGX_Parameter` block carrying `DLSSG.MultiFrameCount=3` (4x) from an earlier activation when creating the new DLSS FG feature after a fresh `2x` `SetOptions` request; `58e23738` only blocked `kCreation` once an evaluation had been seen. Reordered `DLSSFactorSource` so `kCreation` only seeds when `previousEffective < 2` (late injection / unhooked Streamline), with `ChangeGate` logging when a conflicting creation factor is ignored (`overlay-fg-status.md`).
+
 ### 2026-12-21 - Review of the 2026-12-20 commits: DLSS FG factor flips, FSR self-heal over DLSS FG
 
 - The measured DLSS FG factor (`76e27f96`) overwrote the runtime's evaluated one and flipped during every FG switch (`20261220_154614`: 4x, 512 changes in 7 s; `20261220_214808`: 6x). `FGCompatibility` now decides alone and a measurement has to be proven (`overlay-fg-status.md`). 19 of 22 new transition tests fail on the old code.

@@ -206,10 +206,11 @@ public:
     // These are called when FG is actually created/destroyed via the APIs
     // NOTE: These still work in dormant mode - they just report API state
     // =========================================================================
-    // What a DLSS FG factor comes from, weakest first. A request is what the game asks for. Creation is the factor a
-    // feature was created with. An evaluation is what the runtime generates, so neither a
-    // creation nor a measurement replaces it until DLSS FG turns off.
-    enum class DLSSFactorSource : uint8_t { kRequest, kCreation, kEvaluation };
+    // What a DLSS FG factor comes from, weakest first. Creation only seeds the factor when nothing else is known yet
+    // (late injection or unhooked Streamline), because Streamline reuses NGX parameter blocks across activations. A
+    // request is what the game asks for. An evaluation is what the runtime generates, so neither a creation nor a
+    // measurement replaces it until DLSS FG turns off.
+    enum class DLSSFactorSource : uint8_t { kCreation, kRequest, kEvaluation };
     void SetDLSSFGActive(bool active, int multiplier = 0, DLSSFactorSource source = DLSSFactorSource::kRequest);
     // The factor the game asks for through Streamline's options. It stands until the runtime's own evaluation is seen.
     void SetDLSSFGMultiplier(int multiplier);

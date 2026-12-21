@@ -284,7 +284,12 @@ TEST(FGRuntimeStateTest, AMeasuredFactorCorrectsARequestButNeverAnEvaluation) {
     EXPECT_EQ(fg.GetDLSSFGMultiplier(), 3) << "a repeated request says nothing new";
 
     fg.SetDLSSFGActive(true, 2, Source::kCreation);
+    EXPECT_EQ(fg.GetDLSSFGMultiplier(), 3) << "creation must not overwrite a known measured factor";
     EXPECT_TRUE(fg.NoteDLSSFGMeasuredMultiplier(3)) << "a feature's creation is no evaluation";
+
+    fg.SetDLSSFGActive(false);
+    fg.SetDLSSFGActive(true, 2, Source::kCreation);
+    EXPECT_TRUE(fg.NoteDLSSFGMeasuredMultiplier(3)) << "creation alone still allows measurement";
 
     fg.SetDLSSFGActive(true, 4, Source::kEvaluation);
     EXPECT_FALSE(fg.NoteDLSSFGMeasuredMultiplier(3));
@@ -298,14 +303,14 @@ TEST(FGRuntimeStateTest, AMeasuredFactorCorrectsARequestButNeverAnEvaluation) {
     EXPECT_TRUE(fg.NoteDLSSFGMeasuredMultiplier(3)) << "off forgets that evaluations were seen";
 }
 
-// A feature is created with a factor of its own when the game recreates it (resize, menu). What the runtime last
-// evaluated stands until its next evaluation.
-TEST(FGRuntimeStateTest, AFeaturesCreationNeverReplacesAnEvaluation) {
+// Streamline reuses NGX parameter blocks across activations (session 20261221_140328: a fresh 2x request was briefly
+// overwritten to 4x by a leftover CreateFeature parameter). Creation only seeds when no factor is known yet.
+TEST(FGRuntimeStateTest, AFeaturesCreationNeverReplacesAKnownFactor) {
     using Source = FGCompatibility::DLSSFactorSource;
     FGCompatibility fg;
     fg.SetDLSSFGActive(true, 2);
-    fg.SetDLSSFGActive(true, 3, Source::kCreation);
-    EXPECT_EQ(fg.GetDLSSFGMultiplier(), 3) << "stronger than the request";
+    fg.SetDLSSFGActive(true, 4, Source::kCreation);
+    EXPECT_EQ(fg.GetDLSSFGMultiplier(), 2) << "stale creation must not overwrite a fresh request";
 
     fg.SetDLSSFGActive(true, 4, Source::kEvaluation);
     fg.SetDLSSFGActive(true, 3, Source::kCreation);
@@ -316,7 +321,7 @@ TEST(FGRuntimeStateTest, AFeaturesCreationNeverReplacesAnEvaluation) {
 
     fg.SetDLSSFGActive(false);
     fg.SetDLSSFGActive(true, 6, Source::kCreation);
-    EXPECT_EQ(fg.GetDLSSFGMultiplier(), 6) << "off forgets the evaluation";
+    EXPECT_EQ(fg.GetDLSSFGMultiplier(), 6) << "creation seeds when no factor is known yet (late injection)";
 }
 
 TEST(FGRuntimeStateTest, DeactivatingDLSSFGForgetsTheRuntimesFactor) {

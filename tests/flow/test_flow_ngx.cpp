@@ -226,9 +226,11 @@ TEST(FlowNGX, FiveAndSixTimesFactorsArePublishedThroughTheMenuSwitch) {
     ASSERT_TRUE(runtime.Ready());
     for (const int generated : {3, 4, 5, 1}) {
         ASSERT_TRUE(game.SetDLSSFrameGeneration(true, static_cast<uint32_t>(generated))) << game.Error();
-        // The parameters still carry the previous activation's count here, as they did in W3.
+        // The parameters still carry the previous activation's count here, as they did in W3 and Talos 20261221_140328.
         void* fg = runtime.Create(11);
         ASSERT_NE(fg, nullptr);
+        EXPECT_EQ(game.PublishedNGX().fgMultiplier, generated + 1)
+            << "stale creation parameters must not replace the fresh request";
         runtime.SetGeneratedFrames(generated);
         for (int frame = 0; frame < 600; ++frame) {
             ASSERT_TRUE(runtime.Evaluate(fg));

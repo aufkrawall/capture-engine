@@ -216,11 +216,21 @@ void FGCompatibility::UpdateDLSSFGMultiplier(int multiplier, DLSSFactorSource so
     // 2x on the game thread at every poll while its evaluations ran 4x on the presenter thread (session
     // 20261106_195839: 3680 false factor flips in three minutes, every game frame still 4 outputs).
     const uint32_t previous = dlssFGMultiplierState.load(std::memory_order_relaxed);
-    if (source == DLSSFactorSource::kCreation && (previous & kDLSSFactorEvaluated) != 0) {
-        return;
-    }
     const uint32_t previousRequest = previous & 0xffu;
     const uint32_t previousEffective = (previous >> 8) & 0xffu;
+    // Streamline reuses NGX parameter blocks across activations (session 20261221_140328).
+    if (source == DLSSFactorSource::kCreation && previousEffective >= 2) {
+        if (normalized >= 2 && normalized != previousEffective) {
+            static ce::log_meter::ChangeGate s_ignoredCreation;
+            if (const auto verdict = s_ignoredCreation.Observe(
+                    ce::log_meter::FieldKey(previousEffective, normalized, (previous & kDLSSFactorEvaluated) != 0))) {
+                HookLog("FG: Ignored DLSS FG creation multiplier %ux; keeping %s %ux%s", normalized,
+                        (previous & kDLSSFactorEvaluated) != 0 ? "evaluated" : "known", previousEffective,
+                        ce::log_meter::SuppressedNote(verdict.suppressed).c_str());
+            }
+        }
+        return;
+    }
     const uint32_t request = runtimeObservation ? previousRequest : normalized;
     const uint32_t effective =
         runtimeObservation || normalized == 0 || previousRequest != normalized || previousEffective < 2
