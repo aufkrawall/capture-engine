@@ -272,6 +272,9 @@ TEST(CaptureSwapChainBindingTest, D3D12SharedCaptureRebindChecksInFlightWorkWith
     const std::string publish = FunctionBody(screenshot, "bool PublishDX12CapturedFrame(",
                                              "void DX12_PublishCaptureAtPresent(");
     ASSERT_FALSE(publish.empty());
+    // PublishDX12CapturedFrame must call TryRebind unconditionally so returning to
+    // the already-bound chain reaches kAlreadyBound and closes any deferral episode.
+    EXPECT_EQ(publish.find("IsInitializedFor("), std::string::npos);
     const size_t tryRebind = publish.find("dx12_hook_g_SharedCaptureD3D12.TryRebind(");
     const size_t beginGeneration = publish.find("ce::ShouldBeginInjectTransportGeneration(");
     const size_t init = publish.find("dx12_hook_g_SharedCaptureD3D12.Initialize(");

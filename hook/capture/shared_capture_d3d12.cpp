@@ -176,6 +176,7 @@ bool SharedCaptureD3D12::Reset(bool force) {
                  force ? 1 : 0);
     }
     m_RebindDeferral.End(ce::hook_clock::TickCount64());
+    m_RebindDeferralEpoch = 0;
 
     bool abandonComResources = m_AbandonResourcesOnReset.exchange(false, std::memory_order_acq_rel);
 
@@ -256,11 +257,27 @@ bool SharedCaptureD3D12::Reset(bool force) {
 
 bool SharedCaptureD3D12::IsInitializedFor(ID3D12Device* pDevice, IDXGISwapChain* pSwapChain, bool embeddedCopy) const {
     std::lock_guard<std::recursive_mutex> stateLock(m_StateLock);
+    return IsInitializedForLocked(pDevice, pSwapChain, embeddedCopy);
+}
+
+bool SharedCaptureD3D12::IsInitializedForLocked(ID3D12Device* pDevice, IDXGISwapChain* pSwapChain,
+                                                bool embeddedCopy) const {
     if (!m_Active.load(std::memory_order_acquire) || !pDevice || !pSwapChain || pDevice != m_pDevice.Get() ||
         embeddedCopy != static_cast<bool>(m_InlineCompletion)) {
         return false;
     }
     return m_SwapChainBinding.Matches(pSwapChain);
+}
+
+void SharedCaptureD3D12::CancelRebindDeferralLocked(const char* reason) {
+    if (!m_RebindDeferral.Open()) {
+        return;
+    }
+    const auto ended = m_RebindDeferral.End(ce::hook_clock::TickCount64());
+    m_RebindDeferralEpoch = 0;
+    EarlyLog("DX12: SharedCapture cancelled deferred in-place rebind after %llu deferral(s) over %llu ms (%s)",
+             static_cast<unsigned long long>(ended.deferrals), static_cast<unsigned long long>(ended.waitedMs),
+             reason ? reason : "cancelled");
 }
 
 SharedCaptureD3D12::SwapChainBinding SharedCaptureD3D12::DescribeSwapChainBinding(IDXGISwapChain* pSwapChain) {
@@ -330,6 +347,8 @@ SharedCaptureD3D12::ResizeRelease SharedCaptureD3D12::ReleaseForSwapChainResize(
             allocator.Reset();
     }
     m_SwapChainBinding.Clear();
+    m_RebindDeferral.End(ce::hook_clock::TickCount64());
+    m_RebindDeferralEpoch = 0;
     return result;
 }
 
@@ -339,19 +358,26 @@ SharedCaptureD3D12::RebindResult SharedCaptureD3D12::TryRebind(ID3D12Device* pDe
     constexpr uint64_t kMaxRebindWaitMs = 100;
 
     std::lock_guard<std::recursive_mutex> stateLock(m_StateLock);
-    const uint64_t nowMs = ce::hook_clock::TickCount64();
     if (!pDevice || !pSwapChain) {
+        CancelRebindDeferralLocked("missing device or swapchain");
         return RebindResult::kRequiresReinit;
     }
-    if (IsInitializedFor(pDevice, pSwapChain, embeddedCopy)) {
-        m_RebindDeferral.End(nowMs);
+    if (IsInitializedForLocked(pDevice, pSwapChain, embeddedCopy)) {
+        CancelRebindDeferralLocked("bound swapchain resumed");
         return RebindResult::kAlreadyBound;
     }
 
+    const uint64_t captureEpoch = CaptureManager::Get().GetCaptureEnableEpoch();
+    if (m_RebindDeferral.Open() && m_RebindDeferralEpoch != captureEpoch) {
+        CancelRebindDeferralLocked("capture enable state changed");
+    }
+
+    const uint64_t nowMs = ce::hook_clock::TickCount64();
     ReapRetiredGenerations();
     if (m_InlineCompletion && FAILED(m_InlineCompletion->Refresh(m_Fence.Get()))) {
         m_Active.store(false, std::memory_order_release);
         m_RebindDeferral.End(nowMs);
+        m_RebindDeferralEpoch = 0;
         return RebindResult::kRequiresReinit;
     }
 
@@ -363,6 +389,7 @@ SharedCaptureD3D12::RebindResult SharedCaptureD3D12::TryRebind(ID3D12Device* pDe
     }
     if (!resourcesReady) {
         m_RebindDeferral.End(nowMs);
+        m_RebindDeferralEpoch = 0;
         return RebindResult::kRequiresReinit;
     }
 
@@ -370,6 +397,7 @@ SharedCaptureD3D12::RebindResult SharedCaptureD3D12::TryRebind(ID3D12Device* pDe
     if (completedFenceValue == UINT64_MAX) {
         m_Active.store(false, std::memory_order_release);
         m_RebindDeferral.End(nowMs);
+        m_RebindDeferralEpoch = 0;
         return RebindResult::kRequiresReinit;
     }
 
@@ -377,6 +405,7 @@ SharedCaptureD3D12::RebindResult SharedCaptureD3D12::TryRebind(ID3D12Device* pDe
     const HRESULT hr = pSwapChain->GetBuffer(0, IID_PPV_ARGS(&backBuffer));
     if (FAILED(hr) || !backBuffer) {
         m_RebindDeferral.End(nowMs);
+        m_RebindDeferralEpoch = 0;
         return RebindResult::kRequiresReinit;
     }
     const D3D12_RESOURCE_DESC backBufferDesc = backBuffer->GetDesc();
@@ -386,6 +415,7 @@ SharedCaptureD3D12::RebindResult SharedCaptureD3D12::TryRebind(ID3D12Device* pDe
         backBufferDesc.SampleDesc.Count != 1 || backBufferDesc.Width != sharedDesc.Width ||
         backBufferDesc.Height != sharedDesc.Height || backBufferDesc.Format != sharedDesc.Format) {
         m_RebindDeferral.End(nowMs);
+        m_RebindDeferralEpoch = 0;
         return RebindResult::kRequiresReinit;
     }
 
@@ -397,6 +427,9 @@ SharedCaptureD3D12::RebindResult SharedCaptureD3D12::TryRebind(ID3D12Device* pDe
     }
     const bool heldFrame = HasHeldFrame();
     if (heldFrame || pendingFenceValue > completedFenceValue) {
+        if (!m_RebindDeferral.Open()) {
+            m_RebindDeferralEpoch = captureEpoch;
+        }
         m_RebindDeferral.NoteDeferral(nowMs);
         const uint64_t deferrals = m_RebindDeferral.Deferrals();
         const uint64_t waitedMs = m_RebindDeferral.WaitedMs(nowMs);
@@ -415,11 +448,13 @@ SharedCaptureD3D12::RebindResult SharedCaptureD3D12::TryRebind(ID3D12Device* pDe
                  heldFrame ? 1 : 0, static_cast<unsigned long long>(pendingFenceValue),
                  static_cast<unsigned long long>(completedFenceValue));
         m_RebindDeferral.End(nowMs);
+        m_RebindDeferralEpoch = 0;
         return RebindResult::kRequiresReinit;
     }
 
     if (m_RebindDeferral.Open()) {
         const auto ended = m_RebindDeferral.End(nowMs);
+        m_RebindDeferralEpoch = 0;
         EarlyLog("DX12: SharedCapture in-place rebind proceeds after %llu deferral(s) over %llu ms",
                  static_cast<unsigned long long>(ended.deferrals), static_cast<unsigned long long>(ended.waitedMs));
     }
@@ -487,6 +522,7 @@ SharedCaptureD3D12::RebindResult SharedCaptureD3D12::TryRebind(ID3D12Device* pDe
 bool SharedCaptureD3D12::Initialize(ID3D12Device* pDevice, IDXGISwapChain* pSwapChain, bool embeddedCopy) {
     std::lock_guard<std::recursive_mutex> stateLock(m_StateLock);
     m_RebindDeferral.End(ce::hook_clock::TickCount64());
+    m_RebindDeferralEpoch = 0;
     if (!pDevice || !pSwapChain)
         return false;
 
@@ -709,6 +745,9 @@ void SharedCaptureD3D12::RefreshEmbeddedCopies() {
     if (!stateLock.owns_lock())
         return;
     ReapRetiredGenerations();
+    if (!CaptureManager::Get().IsCaptureEnabled()) {
+        CancelRebindDeferralLocked("capture disabled");
+    }
     if (m_InlineCompletion && FAILED(m_InlineCompletion->Refresh(m_Fence.Get())))
         m_Active.store(false, std::memory_order_release);
 }

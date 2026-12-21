@@ -18,8 +18,11 @@ bool SharedCaptureD3D12::CaptureFrame(ID3D12CommandQueue* pCommandQueue, IDXGISw
     ReapRetiredGenerations();
     if (m_InlineCompletion && FAILED(m_InlineCompletion->Refresh(m_Fence.Get())))
         return false;
-    if (!m_Active.load(std::memory_order_acquire) || !CaptureManager::Get().IsCaptureEnabled() || !pCommandQueue ||
-        !pSwapChain) {
+    if (!CaptureManager::Get().IsCaptureEnabled()) {
+        CancelRebindDeferralLocked("capture disabled");
+        return false;
+    }
+    if (!m_Active.load(std::memory_order_acquire) || !pCommandQueue || !pSwapChain) {
         return false;
     }
     if (!m_SwapChainBinding.Matches(pSwapChain)) {
@@ -31,6 +34,7 @@ bool SharedCaptureD3D12::CaptureFrame(ID3D12CommandQueue* pCommandQueue, IDXGISw
         }
         return false;
     }
+    CancelRebindDeferralLocked("bound swapchain captured");
 
     ComPtr<ID3D12Device> queueDevice;
     HRESULT hr = pCommandQueue->GetDevice(IID_PPV_ARGS(&queueDevice));

@@ -466,4 +466,132 @@ TEST(SharedCaptureD3D12Test, DefersRebindWhileEmbeddedCopyIsInFlightAndRespectsA
     }
 }
 
+TEST(SharedCaptureD3D12Test, ClosesRebindDeferralWhenBoundChainResumesOrCapturesAgain) {
+    ScopedCaptureEnable enable;
+    auto device = CreateWarpDevice();
+    ASSERT_NE(device, nullptr);
+    auto queue = CreateDirectQueue(device.Get());
+    ASSERT_NE(queue, nullptr);
+
+    FakeBackBufferSwapChain scA(CreateBackBuffer(device.Get(), 64, 64, DXGI_FORMAT_R8G8B8A8_UNORM));
+    FakeBackBufferSwapChain scB(CreateBackBuffer(device.Get(), 64, 64, DXGI_FORMAT_R8G8B8A8_UNORM));
+
+    // Subcase 1: A (in-flight) -> deferred B -> A resumes via TryRebind -> minutes later B rebinds in place.
+    {
+        ScopedVirtualClock clock;
+        SharedCaptureD3D12 capture;
+        ASSERT_TRUE(capture.Initialize(device.Get(), &scA, true));
+        const CapturedHandles initialHandles = SnapshotHandles(capture);
+        WithheldSubmission withheld;
+        g_withheld = &withheld;
+        const bool captured = capture.CaptureFrame(queue.Get(), &scA, 0, 0, &WithholdExecuteCommandLists);
+        g_withheld = nullptr;
+        ASSERT_TRUE(captured);
+        ASSERT_NE(withheld.list, nullptr);
+
+        EXPECT_EQ(capture.TryRebind(device.Get(), &scB, false), SharedCaptureD3D12::RebindResult::kDeferredInFlight);
+        EXPECT_EQ(capture.TryRebind(device.Get(), &scA, true), SharedCaptureD3D12::RebindResult::kAlreadyBound);
+
+        // Minutes later a real switch to B begins while A still has work in flight: it must open
+        // a fresh deferral window instead of immediately falling back to kRequiresReinit.
+        ce::hook_clock::AdvanceMicroseconds(300'000'000);
+        EXPECT_EQ(capture.TryRebind(device.Get(), &scB, false), SharedCaptureD3D12::RebindResult::kDeferredInFlight);
+        ASSERT_TRUE(withheld.SubmitAndDrain(device.Get()));
+        EXPECT_EQ(capture.TryRebind(device.Get(), &scB, false), SharedCaptureD3D12::RebindResult::kRebound);
+        EXPECT_EQ(SnapshotHandles(capture), initialHandles);
+        EXPECT_TRUE(capture.Reset(true));
+    }
+
+    // Subcase 2: A (in-flight) -> deferred B -> A captures directly (CaptureFrame) -> minutes later B rebinds.
+    {
+        ScopedVirtualClock clock;
+        SharedCaptureD3D12 capture;
+        ASSERT_TRUE(capture.Initialize(device.Get(), &scA, true));
+        const CapturedHandles initialHandles = SnapshotHandles(capture);
+        WithheldSubmission firstWithheld;
+        g_withheld = &firstWithheld;
+        const bool firstCaptured = capture.CaptureFrame(queue.Get(), &scA, 0, 0, &WithholdExecuteCommandLists);
+        g_withheld = nullptr;
+        ASSERT_TRUE(firstCaptured);
+        ASSERT_NE(firstWithheld.list, nullptr);
+
+        EXPECT_EQ(capture.TryRebind(device.Get(), &scB, false), SharedCaptureD3D12::RebindResult::kDeferredInFlight);
+        // Submit the first copy before recording the second (both share m_CommandList).
+        ASSERT_TRUE(firstWithheld.SubmitAndDrain(device.Get()));
+        WithheldSubmission secondWithheld;
+        g_withheld = &secondWithheld;
+        const bool secondCaptured = capture.CaptureFrame(queue.Get(), &scA, 0, 0, &WithholdExecuteCommandLists);
+        g_withheld = nullptr;
+        ASSERT_TRUE(secondCaptured);
+        ASSERT_NE(secondWithheld.list, nullptr);
+
+        ce::hook_clock::AdvanceMicroseconds(300'000'000);
+        EXPECT_EQ(capture.TryRebind(device.Get(), &scB, false), SharedCaptureD3D12::RebindResult::kDeferredInFlight);
+        ASSERT_TRUE(secondWithheld.SubmitAndDrain(device.Get()));
+        EXPECT_EQ(capture.TryRebind(device.Get(), &scB, false), SharedCaptureD3D12::RebindResult::kRebound);
+        EXPECT_EQ(SnapshotHandles(capture), initialHandles);
+        EXPECT_TRUE(capture.Reset(true));
+    }
+}
+
+TEST(SharedCaptureD3D12Test, ClosesRebindDeferralWhenRecordingStopsDuringDeferral) {
+    ScopedCaptureEnable enable;
+    auto device = CreateWarpDevice();
+    ASSERT_NE(device, nullptr);
+    auto queue = CreateDirectQueue(device.Get());
+    ASSERT_NE(queue, nullptr);
+
+    FakeBackBufferSwapChain scA(CreateBackBuffer(device.Get(), 64, 64, DXGI_FORMAT_R8G8B8A8_UNORM));
+    FakeBackBufferSwapChain scB(CreateBackBuffer(device.Get(), 64, 64, DXGI_FORMAT_R8G8B8A8_UNORM));
+
+    // Subcase 1: recording stops and restarts minutes later without RefreshEmbeddedCopies in between.
+    {
+        ScopedVirtualClock clock;
+        SharedCaptureD3D12 capture;
+        ASSERT_TRUE(capture.Initialize(device.Get(), &scA, true));
+        const CapturedHandles initialHandles = SnapshotHandles(capture);
+        WithheldSubmission withheld;
+        g_withheld = &withheld;
+        const bool captured = capture.CaptureFrame(queue.Get(), &scA, 0, 0, &WithholdExecuteCommandLists);
+        g_withheld = nullptr;
+        ASSERT_TRUE(captured);
+
+        EXPECT_EQ(capture.TryRebind(device.Get(), &scB, false), SharedCaptureD3D12::RebindResult::kDeferredInFlight);
+        CaptureManager::Get().SetCaptureEnabled(false);
+        ce::hook_clock::AdvanceMicroseconds(300'000'000);
+        CaptureManager::Get().SetCaptureEnabled(true);
+
+        EXPECT_EQ(capture.TryRebind(device.Get(), &scB, false), SharedCaptureD3D12::RebindResult::kDeferredInFlight);
+        ASSERT_TRUE(withheld.SubmitAndDrain(device.Get()));
+        EXPECT_EQ(capture.TryRebind(device.Get(), &scB, false), SharedCaptureD3D12::RebindResult::kRebound);
+        EXPECT_EQ(SnapshotHandles(capture), initialHandles);
+        EXPECT_TRUE(capture.Reset(true));
+    }
+
+    // Subcase 2: RefreshEmbeddedCopies runs while recording is disabled.
+    {
+        ScopedVirtualClock clock;
+        SharedCaptureD3D12 capture;
+        ASSERT_TRUE(capture.Initialize(device.Get(), &scA, true));
+        const CapturedHandles initialHandles = SnapshotHandles(capture);
+        WithheldSubmission withheld;
+        g_withheld = &withheld;
+        const bool captured = capture.CaptureFrame(queue.Get(), &scA, 0, 0, &WithholdExecuteCommandLists);
+        g_withheld = nullptr;
+        ASSERT_TRUE(captured);
+
+        EXPECT_EQ(capture.TryRebind(device.Get(), &scB, false), SharedCaptureD3D12::RebindResult::kDeferredInFlight);
+        CaptureManager::Get().SetCaptureEnabled(false);
+        capture.RefreshEmbeddedCopies();
+        ce::hook_clock::AdvanceMicroseconds(300'000'000);
+        CaptureManager::Get().SetCaptureEnabled(true);
+
+        EXPECT_EQ(capture.TryRebind(device.Get(), &scB, false), SharedCaptureD3D12::RebindResult::kDeferredInFlight);
+        ASSERT_TRUE(withheld.SubmitAndDrain(device.Get()));
+        EXPECT_EQ(capture.TryRebind(device.Get(), &scB, false), SharedCaptureD3D12::RebindResult::kRebound);
+        EXPECT_EQ(SnapshotHandles(capture), initialHandles);
+        EXPECT_TRUE(capture.Reset(true));
+    }
+}
+
 }  // namespace

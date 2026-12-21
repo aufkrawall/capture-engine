@@ -227,6 +227,8 @@ private:
     };
 
     bool CreateSharedResources(UINT width, UINT height, DXGI_FORMAT format);
+    bool IsInitializedForLocked(ID3D12Device* pDevice, IDXGISwapChain* pSwapChain, bool embeddedCopy) const;
+    void CancelRebindDeferralLocked(const char* reason);
     void ReapRetiredGenerations();
     void AbandonRetiredGenerations();
 
@@ -269,6 +271,7 @@ private:
     std::vector<RetiredGeneration> m_RetiredGenerations;
     CaptureLeaseDeferralEpisode m_LeaseDeferral;  // guarded by m_StateLock
     CaptureLeaseDeferralEpisode m_RebindDeferral;  // guarded by m_StateLock
+    uint64_t m_RebindDeferralEpoch = 0;            // guarded by m_StateLock
     // Taken alone or inside m_StateLock, never the other way round: the release signals with only this lock, so a
     // resize waiting for that signal under m_StateLock cannot hold it up.
     mutable std::mutex m_HeldLock;
@@ -293,7 +296,10 @@ public:
     // Signal capture enabled/disabled
     void SetCaptureEnabled(bool enabled);
     bool IsCaptureEnabled() const {
-        return m_CaptureEnabled;
+        return m_CaptureEnabled.load(std::memory_order_acquire);
+    }
+    uint64_t GetCaptureEnableEpoch() const {
+        return m_CaptureEnableEpoch.load(std::memory_order_acquire);
     }
 
 private:
@@ -302,4 +308,5 @@ private:
     std::mutex m_Lock;
     std::unordered_map<std::string, ISharedCaptureTarget*> m_Targets;
     std::atomic<bool> m_CaptureEnabled;
+    std::atomic<uint64_t> m_CaptureEnableEpoch{0};
 };

@@ -49,5 +49,8 @@ ISharedCaptureTarget* CaptureManager::GetCaptureTarget(const char* name) {
 }
 
 void CaptureManager::SetCaptureEnabled(bool enabled) {
-    m_CaptureEnabled = enabled;
+    const bool previous = m_CaptureEnabled.exchange(enabled, std::memory_order_acq_rel);
+    if (previous != enabled) {
+        m_CaptureEnableEpoch.fetch_add(1, std::memory_order_acq_rel);
+    }
 }
