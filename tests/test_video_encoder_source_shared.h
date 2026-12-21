@@ -53,4 +53,29 @@ namespace {
     return count;
 }
 
+struct VideoEncoderTestCopyConstants {
+    uint32_t colorTransform;
+    uint32_t yuvFlags;
+    float outputInvWidth;
+    float outputInvHeight;
+    float hdrPeakNits;
+    float sdrWhiteNits;
+    float padding2[2];
+};
+
+[[maybe_unused]] bool CreateVideoEncoderTestD3D11Device(ce::ComGuard<ID3D11Device>& device,
+                                                        ce::ComGuard<ID3D11DeviceContext>& context) {
+    for (D3D_DRIVER_TYPE driver : {D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP}) {
+        // NOLINTNEXTLINE(bugprone-invalid-enum-default-initialization) - output parameter written by D3D11CreateDevice
+        D3D_FEATURE_LEVEL featureLevel = {};
+        const HRESULT hr = D3D11CreateDevice(nullptr, driver, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0,
+                                             D3D11_SDK_VERSION, device.addressof(), &featureLevel, context.addressof());
+        if (SUCCEEDED(hr) && featureLevel >= D3D_FEATURE_LEVEL_11_0)
+            return true;
+        device.reset();
+        context.reset();
+    }
+    return false;
+}
+
 }  // namespace

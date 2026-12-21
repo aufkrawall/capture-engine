@@ -164,7 +164,6 @@ bool ReadExact(HANDLE file, void* destination, uint64_t size) {
 }
 
 uint8_t Quantize8(double value);
-float HalfToFloat(uint16_t half);
 
 bool ConvertSdrToTightBgra(const RawScreenshot& screenshot, std::vector<uint8_t>& bgra) {
     const auto format = static_cast<ScreenshotPixelFormat>(screenshot.header.pixelFormat);
@@ -378,6 +377,28 @@ bool SavePixelsAsPng(const std::filesystem::path& outputDirectory, const RawScre
     return true;
 }
 
+uint8_t Quantize8(double value) {
+    return static_cast<uint8_t>(std::lround(std::clamp(value, 0.0, 1.0) * 255.0));
+}
+
+uint16_t Quantize10(double value) {
+    return static_cast<uint16_t>(std::lround(std::clamp(value, 0.0, 1.0) * 1023.0));
+}
+
+void RgbPqToYuv(double red, double green, double blue, Yuv10Pixel& converted) {
+    constexpr double kr = 0.2627;
+    constexpr double kb = 0.0593;
+    constexpr double kg = 1.0 - kr - kb;
+    const double luma = kr * red + kg * green + kb * blue;
+    const double cb = (blue - luma) / (2.0 * (1.0 - kb)) + 0.5;
+    const double cr = (red - luma) / (2.0 * (1.0 - kr)) + 0.5;
+    converted.y = Quantize10(luma);
+    converted.u = Quantize10(cb);
+    converted.v = Quantize10(cr);
+}
+
+}  // namespace
+
 float HalfToFloat(uint16_t half) {
     const uint32_t sign = static_cast<uint32_t>(half & 0x8000u) << 16;
     uint32_t exponent = (half >> 10) & 0x1Fu;
@@ -404,28 +425,6 @@ float HalfToFloat(uint16_t half) {
     memcpy(&result, &bits, sizeof(result));
     return result;
 }
-
-uint8_t Quantize8(double value) {
-    return static_cast<uint8_t>(std::lround(std::clamp(value, 0.0, 1.0) * 255.0));
-}
-
-uint16_t Quantize10(double value) {
-    return static_cast<uint16_t>(std::lround(std::clamp(value, 0.0, 1.0) * 1023.0));
-}
-
-void RgbPqToYuv(double red, double green, double blue, Yuv10Pixel& converted) {
-    constexpr double kr = 0.2627;
-    constexpr double kb = 0.0593;
-    constexpr double kg = 1.0 - kr - kb;
-    const double luma = kr * red + kg * green + kb * blue;
-    const double cb = (blue - luma) / (2.0 * (1.0 - kb)) + 0.5;
-    const double cr = (red - luma) / (2.0 * (1.0 - kr)) + 0.5;
-    converted.y = Quantize10(luma);
-    converted.u = Quantize10(cb);
-    converted.v = Quantize10(cr);
-}
-
-}  // namespace
 
 uint32_t BytesPerPixel(ScreenshotPixelFormat format) {
     switch (format) {

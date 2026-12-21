@@ -3,13 +3,7 @@
 TEST(VideoEncoderSourceTest, DirectHdrP010ShaderWritesCanonicalRedCodes) {
     ce::ComGuard<ID3D11Device> baseDevice;
     ce::ComGuard<ID3D11DeviceContext> context;
-    // NOLINTNEXTLINE(bugprone-invalid-enum-default-initialization) - zero-initialized placeholder; enum fields are assigned before use
-    D3D_FEATURE_LEVEL featureLevel = {};
-    const HRESULT deviceHr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr,
-                                                D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0, D3D11_SDK_VERSION,
-                                                baseDevice.addressof(), &featureLevel, context.addressof());
-    ASSERT_TRUE(SUCCEEDED(deviceHr)) << std::hex << deviceHr;
-    ASSERT_GE(featureLevel, D3D_FEATURE_LEVEL_11_0);
+    ASSERT_TRUE(CreateVideoEncoderTestD3D11Device(baseDevice, context));
 
     ce::ComGuard<ID3D11Device3> device;
     ASSERT_TRUE(SUCCEEDED(baseDevice->QueryInterface(IID_PPV_ARGS(device.addressof()))));
@@ -96,17 +90,8 @@ TEST(VideoEncoderSourceTest, DirectHdrP010ShaderWritesCanonicalRedCodes) {
     ce::ComGuard<ID3D11SamplerState> sampler;
     ASSERT_TRUE(SUCCEEDED(device->CreateSamplerState(&samplerDesc, sampler.addressof())));
 
-    struct CopyConstants {
-        uint32_t colorTransform;
-        uint32_t padding;
-        float outputInvWidth;
-        float outputInvHeight;
-        float reserved;
-        float sdrWhiteNits;
-        float padding2[2];
-    };
     // sdrWhiteNits=0 selects limited range (default for P010); sdrWhiteNits>=1 selects full range.
-    const CopyConstants constants = {0, 0, 1.0f / kWidth, 1.0f / kHeight, 0.0f, 0.0f, {0.0f, 0.0f}};
+    const VideoEncoderTestCopyConstants constants = {0, 0, 1.0f / kWidth, 1.0f / kHeight, 0.0f, 0.0f, {0.0f, 0.0f}};
     D3D11_BUFFER_DESC constantsDesc = {};
     constantsDesc.ByteWidth = sizeof(constants);
     constantsDesc.Usage = D3D11_USAGE_IMMUTABLE;
@@ -173,13 +158,7 @@ TEST(VideoEncoderSourceTest, DirectHdrP010ShaderWritesCanonicalRedCodes) {
 TEST(VideoEncoderSourceTest, DirectHdrP010ShaderProducesNeutralChromaForWhite) {
     ce::ComGuard<ID3D11Device> baseDevice;
     ce::ComGuard<ID3D11DeviceContext> context;
-    // NOLINTNEXTLINE(bugprone-invalid-enum-default-initialization) - zero-initialized placeholder; enum fields are assigned before use
-    D3D_FEATURE_LEVEL featureLevel = {};
-    const HRESULT deviceHr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr,
-                                                D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0, D3D11_SDK_VERSION,
-                                                baseDevice.addressof(), &featureLevel, context.addressof());
-    ASSERT_TRUE(SUCCEEDED(deviceHr)) << std::hex << deviceHr;
-    ASSERT_GE(featureLevel, D3D_FEATURE_LEVEL_11_0);
+    ASSERT_TRUE(CreateVideoEncoderTestD3D11Device(baseDevice, context));
 
     ce::ComGuard<ID3D11Device3> device;
     ASSERT_TRUE(SUCCEEDED(baseDevice->QueryInterface(IID_PPV_ARGS(device.addressof()))));
@@ -261,7 +240,6 @@ TEST(VideoEncoderSourceTest, DirectHdrP010ShaderProducesNeutralChromaForWhite) {
     ASSERT_TRUE(SUCCEEDED(device->CreatePixelShader(chromaBlob->GetBufferPointer(), chromaBlob->GetBufferSize(), nullptr,
                                                     chromaShader.addressof())));
 
-// NOLINTNEXTLINE(bugprone-invalid-enum-default-initialization) - zero-initialized placeholder; enum fields are assigned before use
     // NOLINTNEXTLINE(bugprone-invalid-enum-default-initialization) - zero-initialized placeholder; enum fields are assigned before use
     D3D11_SAMPLER_DESC samplerDesc = {};
     samplerDesc.Filter = D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT;
@@ -269,16 +247,7 @@ TEST(VideoEncoderSourceTest, DirectHdrP010ShaderProducesNeutralChromaForWhite) {
     ce::ComGuard<ID3D11SamplerState> sampler;
     ASSERT_TRUE(SUCCEEDED(device->CreateSamplerState(&samplerDesc, sampler.addressof())));
 
-    struct CopyConstants {
-        uint32_t colorTransform;
-        uint32_t padding;
-        float outputInvWidth;
-        float outputInvHeight;
-        float reserved;
-        float sdrWhiteNits;
-        float padding2[2];
-    };
-    const CopyConstants constants = {0, 0, 1.0f / kWidth, 1.0f / kHeight, 0.0f, 0.0f, {0.0f, 0.0f}};
+    const VideoEncoderTestCopyConstants constants = {0, 0, 1.0f / kWidth, 1.0f / kHeight, 0.0f, 0.0f, {0.0f, 0.0f}};
     D3D11_BUFFER_DESC constantsDesc = {};
     constantsDesc.ByteWidth = sizeof(constants);
     constantsDesc.Usage = D3D11_USAGE_IMMUTABLE;
