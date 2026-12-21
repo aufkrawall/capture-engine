@@ -127,9 +127,9 @@ DX12FinalOutputCapturePlan DX12_PlanStreamlineFinalOutputCapture(SharedMemoryLay
         ce::capture_policy::AdvanceFinalOutputTimelineForSkippedOutput(g_finalOutputTimeline, qpcFrequency, outputFps);
     plan.metadata.timestampQpc = ce::capture_policy::NextFinalOutputTimestampQpc(
         g_finalOutputTimeline, callbackQpc, qpcFrequency, outputFps, true, &plan.clampedVirtualLead);
+    g_FGCompat.NoteRuntimeOutput();  // counted where the timeline counts it into its source group
     plan.estimatedIntervalUs =
         QpcDeltaToUs(g_finalOutputTimeline.estimatedIntervalQpc.load(std::memory_order_relaxed), qpcFrequency);
-    g_FGCompat.NoteRuntimeOutput();  // counted where the timeline counts it into its source group
     plan.metadata.captureFlags = SHARED_FRAME_CAPTURE_FINAL_PRESENTED_OUTPUT;
     if (shm) {
         const auto watermark =
