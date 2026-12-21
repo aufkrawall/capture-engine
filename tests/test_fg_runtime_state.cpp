@@ -322,6 +322,8 @@ TEST(FGRuntimeStateTest, AFeaturesCreationNeverReplacesAKnownFactor) {
     fg.SetDLSSFGActive(false);
     fg.SetDLSSFGActive(true, 6, Source::kCreation);
     EXPECT_EQ(fg.GetDLSSFGMultiplier(), 6) << "creation seeds when no factor is known yet (late injection)";
+    fg.SetDLSSFGMultiplier(2);
+    EXPECT_EQ(fg.GetDLSSFGMultiplier(), 2) << "a request overrides a creation-seeded factor";
 }
 
 TEST(FGRuntimeStateTest, DeactivatingDLSSFGForgetsTheRuntimesFactor) {

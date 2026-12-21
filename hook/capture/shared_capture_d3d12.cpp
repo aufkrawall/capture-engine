@@ -18,7 +18,6 @@
 #include <iterator>
 #include <string>
 #include <unordered_map>
-#include "hook/d3d11/dx11_hook.h"
 
 // ============================================================================
 // SharedCaptureD3D12 Implementation
