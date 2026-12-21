@@ -376,6 +376,7 @@ TEST(HdrTonemapParityTest, ForcedSdrHlslHonorsConfiguredHdrPeakAndMatchesCpu) {
     constexpr float kConfiguredPeakNits = 4000.0f;
     const std::array<float, 4> testNits = {203.0f, 1000.0f, 2000.0f, 4000.0f};
     std::vector<uint32_t> hdr10Pixels;
+    hdr10Pixels.reserve(testNits.size());
     for (float nits : testNits)
         hdr10Pixels.push_back(PackPqRec2020Nits(nits, nits, nits));
 

@@ -330,9 +330,9 @@ bool ConvertHdrToSdrScreenshot(const RawScreenshot& screenshot, float sdrWhiteNi
                                .count();
     LogInfo("[Screenshot] HDR->SDR conversion: %ux%u white=%.1f-nit peak=%.1f-nit (frameMax=%.1f p999=%.1f) "
             "curve=%s workers=%u duration=%.3fms",
-            // NOLINTNEXTLINE(bugprone-narrowing-conversions) - intentional narrowing; value is range-bounded by the surrounding API/geometry contract
             screenshot.header.width, screenshot.header.height, sdrWhiteNits, resolvedSourcePeakNits, peakStats.maxNits,
-            peakStats.p999Nits, ce::hdr_tonemap::kCurveLogName, workerCount, elapsedUs / 1000.0);
+            peakStats.p999Nits, ce::hdr_tonemap::kCurveLogName, workerCount,
+            static_cast<double>(elapsedUs) / 1000.0);
     return MakeRawScreenshot(pixels.data(), screenshot.header.width, screenshot.header.height, outputRowPitch,
                              ScreenshotPixelFormat::BGRA8, ScreenshotColorEncoding::SRGB, converted);
 }

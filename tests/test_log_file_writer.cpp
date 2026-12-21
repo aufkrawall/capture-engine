@@ -200,6 +200,7 @@ TEST(LogFileWriterTest, ConcurrentDrainWaitersAllWakeFromOneCompletedBatch) {
     file->WaitUntilWriterIsInside(1);
     std::atomic<int> passed{0};
     std::vector<std::thread> waiters;
+    waiters.reserve(4);
     for (int i = 0; i < 4; ++i) {
         waiters.emplace_back([&] {
             if (writer.Drain(60'000)) {
