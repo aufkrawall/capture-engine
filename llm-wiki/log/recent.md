@@ -1,5 +1,12 @@
 # llm-wiki Log
 
+### 2026-12-21 - Review of the 2026-12-20 commits: DLSS FG factor flips, FSR self-heal over DLSS FG
+
+- The measured DLSS FG factor (`76e27f96`) overwrote the runtime's evaluated one and flipped during every FG switch (`20261220_154614`: 4x, 512 changes in 7 s; `20261220_214808`: 6x). `FGCompatibility` now decides alone and a measurement has to be proven (`overlay-fg-status.md`). 19 of 22 new transition tests fail on the old code.
+- The FSR self-heal (`187da839`) no longer applies while DLSS FG is on.
+- Removed the HLSL `CompressRec709Gamut`, unused since `b75e6fb4`.
+- Pending on hardware: a static 4x or 6x switched on and off (one `DLSS FG multiplier` line per switch), FSR <-> DLSS in Talos and GTA, and Horizon with OptiScaler still correcting 2x to 3x (`source=measured`).
+
 ### 2026-12-20 - HFW + OptiScaler (`dargo7`/`dargo8`): 180->60 judder, dark/pale HDR->SDR PNG, and PCL/NvAPI latency
 
 - `dargo7` (0.1.7744) and `dargo8` (0.1.7774, built 16:18:35, predating `17ea5940`), HFW DX12 on RX 9070 XT 240 Hz with OptiScaler (`WINHTTP.dll`) + FakeNVAPI (`nvapi64.dll`):

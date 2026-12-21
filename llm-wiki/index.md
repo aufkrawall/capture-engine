@@ -81,7 +81,7 @@ DX12 overlay/injection/FG work needs, in order: `dx12-injection-bootstrap.md`,
 | `steam-overlay-bypass.md` | 36 | the non-Streamline Steam overlay bypass on DX12 (Strange Brigade): vtable[8] fixup and E9-JMP experiments, explicit guarded invoke, Steam null-callback slot recovery, external-chain trampoline, DLSS-FG queue routing; superseded attempts marked, newest build first (split out 2026-12-15) |
 | `dxgi-late-overlay-injection.md` | 12 | native entry reservation (x86 since 2026-10-17), late RTSS/DXUP evidence, output admission and restore/re-patch regression (2026-10-12); FG proxy swapchain refusal, vtable-scoped Present retry, non-cyclic nested vtable forwarding and OptiScaler-hosted Streamline identity (2026-12-13) |
 | `present-interposers.md` | 21 | NVIDIA Smooth Motion topology, where the overlay goes, its status evidence, and how the FPS limiter paces it (2026-11-06) |
-| `overlay-fg-status.md` | 26 | visible FG status publication across DX11/DX12/Vulkan; NGX Neural Rendering is not FG (2026-10-28) |
+| `overlay-fg-status.md` | 26 | visible FG status publication across DX11/DX12/Vulkan; NGX Neural Rendering is not FG (2026-10-28); one owner for the DLSS FG factor (2026-12-21) |
 | `frame-generation/guardrails.md` | 241 | FG switching invariants (DLSS-G/FSR FG/PostSL/FFX), Streamline startup and teardown evidence (2026-11-10), nested presenter under FSR FG (2026-11-12); search, do not read whole |
 | `frame-generation/case-studies.md` | 202 | FG incident case studies with evidence |
 | `frame-generation/dlss-driver-settings.md` | 15 | DLSS-G DRS keys (`dlss_fg_*`), indicator decoding |
