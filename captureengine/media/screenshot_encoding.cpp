@@ -3,6 +3,7 @@
 // conversion and AVIF encoding live in screenshot_hdr_encoding.cpp.
 
 #include "screenshot_encoding.h"
+#include "common/graphics/hdr_tonemap_policy.h"
 #include "common/platform/thread_label.h"
 
 #include "common/logging/logging.h"
@@ -162,7 +163,6 @@ bool ReadExact(HANDLE file, void* destination, uint64_t size) {
     return true;
 }
 
-double LinearToSrgb(double value);
 uint8_t Quantize8(double value);
 float HalfToFloat(uint16_t half);
 
@@ -222,20 +222,20 @@ bool ConvertSdrToTightBgra(const RawScreenshot& screenshot, std::vector<uint8_t>
                 const double green = static_cast<double>((packed >> 10) & 0x3FFu) / 1023.0;
                 const double blue = static_cast<double>((packed >> 20) & 0x3FFu) / 1023.0;
                 destination[x * 4 + 0] =
-                    Quantize8(isTenBitGamma22 ? LinearToSrgb(std::pow(blue, 2.2)) : blue);
+                    isTenBitGamma22 ? ce::hdr_tonemap::QuantizeLinearToSrgb8(std::pow(blue, 2.2)) : Quantize8(blue);
                 destination[x * 4 + 1] =
-                    Quantize8(isTenBitGamma22 ? LinearToSrgb(std::pow(green, 2.2)) : green);
+                    isTenBitGamma22 ? ce::hdr_tonemap::QuantizeLinearToSrgb8(std::pow(green, 2.2)) : Quantize8(green);
                 destination[x * 4 + 2] =
-                    Quantize8(isTenBitGamma22 ? LinearToSrgb(std::pow(red, 2.2)) : red);
+                    isTenBitGamma22 ? ce::hdr_tonemap::QuantizeLinearToSrgb8(std::pow(red, 2.2)) : Quantize8(red);
                 destination[x * 4 + 3] = 255;
             }
         } else {
             for (uint32_t x = 0; x < screenshot.header.width; ++x) {
                 uint16_t components[4]{};
                 memcpy(components, source + static_cast<size_t>(x) * 8, sizeof(components));
-                destination[x * 4 + 0] = Quantize8(LinearToSrgb(HalfToFloat(components[2])));
-                destination[x * 4 + 1] = Quantize8(LinearToSrgb(HalfToFloat(components[1])));
-                destination[x * 4 + 2] = Quantize8(LinearToSrgb(HalfToFloat(components[0])));
+                destination[x * 4 + 0] = ce::hdr_tonemap::QuantizeLinearToSrgb8(HalfToFloat(components[2]));
+                destination[x * 4 + 1] = ce::hdr_tonemap::QuantizeLinearToSrgb8(HalfToFloat(components[1]));
+                destination[x * 4 + 2] = ce::hdr_tonemap::QuantizeLinearToSrgb8(HalfToFloat(components[0]));
                 destination[x * 4 + 3] = 255;
             }
         }
@@ -405,59 +405,6 @@ float HalfToFloat(uint16_t half) {
     return result;
 }
 
-double EncodeSt2084(double nits) {
-    constexpr double m1 = 2610.0 / 16384.0;
-    constexpr double m2 = 2523.0 / 32.0;
-    constexpr double c1 = 3424.0 / 4096.0;
-    constexpr double c2 = 2413.0 / 128.0;
-    constexpr double c3 = 2392.0 / 128.0;
-    const double normalized = std::clamp(nits, 0.0, 10000.0) / 10000.0;
-    const double powered = std::pow(normalized, m1);
-    return std::pow((c1 + c2 * powered) / (1.0 + c3 * powered), m2);
-}
-
-double DecodeSt2084(double pq) {
-    constexpr double m1 = 2610.0 / 16384.0;
-    constexpr double m2 = 2523.0 / 32.0;
-    constexpr double c1 = 3424.0 / 4096.0;
-    constexpr double c2 = 2413.0 / 128.0;
-    constexpr double c3 = 2392.0 / 128.0;
-    const double powered = std::pow(std::clamp(pq, 0.0, 1.0), 1.0 / m2);
-    const double denominator = std::max(c2 - c3 * powered, 0.000001);
-    return std::pow(std::max(powered - c1, 0.0) / denominator, 1.0 / m1) * 10000.0;
-}
-
-double LinearToSrgb(double value) {
-    value = std::max(value, 0.0);
-    return value < 0.0031308 ? value * 12.92 : 1.055 * std::pow(value, 1.0 / 2.4) - 0.055;
-}
-
-void PullNegativeRec709Gamut(double& red, double& green, double& blue, double luminance) {
-    const double minimum = std::min(red, std::min(green, blue));
-    if (minimum < 0.0) {
-        const double scale = std::clamp(luminance / std::max(luminance - minimum, 0.000001), 0.0, 1.0);
-        red = luminance + (red - luminance) * scale;
-        green = luminance + (green - luminance) * scale;
-        blue = luminance + (blue - luminance) * scale;
-    }
-    red = std::max(red, 0.0);
-    green = std::max(green, 0.0);
-    blue = std::max(blue, 0.0);
-}
-
-// Extended Reinhard tone mapping on linear luminance relative to reference white:
-// f(x) = x * (1 + x / w^2) / (1 + x), with f'(0) = 1 (preserving shadows and
-// dark midtones), generous highlight headroom above diffuse white (203 nits ->
-// ~191/255 sRGB instead of crushing 400-1000 nits into 250-255), and exact 1.0
-// output at srcPeakNits.
-double ToneMapReinhardExtended(double nits, double whiteNits, double srcPeakNits) {
-    if (nits <= 0.0 || whiteNits <= 0.0)
-        return 0.0;
-    const double x = nits / whiteNits;
-    const double w = std::max(srcPeakNits / whiteNits, 1.0);
-    return std::clamp((x * (1.0 + x / (w * w))) / (1.0 + x), 0.0, 1.0);
-}
-
 uint8_t Quantize8(double value) {
     return static_cast<uint8_t>(std::lround(std::clamp(value, 0.0, 1.0) * 255.0));
 }
@@ -611,21 +558,10 @@ bool ConvertHdrPixelToYuv10(ScreenshotPixelFormat format, const uint8_t* pixel, 
             green709 = 0.0;
         if (!std::isfinite(blue709))
             blue709 = 0.0;
-        constexpr double redFromRed = 0.6274038959;
-        constexpr double redFromGreen = 0.3292830384;
-        constexpr double greenFromRed = 0.0690972894;
-        constexpr double greenFromGreen = 0.9195403951;
-        constexpr double blueFromRed = 0.0163914389;
-        constexpr double blueFromGreen = 0.0880133079;
-        const double red2020 =
-            redFromRed * red709 + redFromGreen * green709 + (1.0 - redFromRed - redFromGreen) * blue709;
-        const double green2020 =
-            greenFromRed * red709 + greenFromGreen * green709 + (1.0 - greenFromRed - greenFromGreen) * blue709;
-        const double blue2020 =
-            blueFromRed * red709 + blueFromGreen * green709 + (1.0 - blueFromRed - blueFromGreen) * blue709;
-        red = EncodeSt2084(red2020 * 80.0);
-        green = EncodeSt2084(green2020 * 80.0);
-        blue = EncodeSt2084(blue2020 * 80.0);
+        const ce::hdr_tonemap::RgbLinear rec2020 = ce::hdr_tonemap::Rec709ToRec2020({red709, green709, blue709});
+        red = ce::hdr_tonemap::EncodeSt2084(rec2020.r * ce::hdr_tonemap::kScRgbUnitNits);
+        green = ce::hdr_tonemap::EncodeSt2084(rec2020.g * ce::hdr_tonemap::kScRgbUnitNits);
+        blue = ce::hdr_tonemap::EncodeSt2084(rec2020.b * ce::hdr_tonemap::kScRgbUnitNits);
     } else {
         return false;
     }
@@ -638,54 +574,28 @@ bool ConvertHdrPixelToSdrBgra(ScreenshotPixelFormat format, const uint8_t* pixel
     if (!pixel)
         return false;
 
-    double redNits = 0.0;
-    double greenNits = 0.0;
-    double blueNits = 0.0;
+    ce::hdr_tonemap::RgbLinear rec709Nits{};
     if (format == ScreenshotPixelFormat::R10G10B10A2) {
         uint32_t packed = 0;
         memcpy(&packed, pixel, sizeof(packed));
-        const double red2020 = DecodeSt2084(static_cast<double>(packed & 0x3FFu) / 1023.0);
-        const double green2020 = DecodeSt2084(static_cast<double>((packed >> 10) & 0x3FFu) / 1023.0);
-        const double blue2020 = DecodeSt2084(static_cast<double>((packed >> 20) & 0x3FFu) / 1023.0);
-        redNits = 1.6604910 * red2020 - 0.5876411 * green2020 - 0.0728499 * blue2020;
-        greenNits = -0.1245505 * red2020 + 1.1328999 * green2020 - 0.0083494 * blue2020;
-        blueNits = -0.0181508 * red2020 - 0.1005789 * green2020 + 1.1187297 * blue2020;
+        rec709Nits = ce::hdr_tonemap::Rec2020ToRec709({ce::hdr_tonemap::DecodeSt2084Code10(packed & 0x3FFu),
+                                                       ce::hdr_tonemap::DecodeSt2084Code10((packed >> 10) & 0x3FFu),
+                                                       ce::hdr_tonemap::DecodeSt2084Code10((packed >> 20) & 0x3FFu)});
     } else if (format == ScreenshotPixelFormat::RGBA16F) {
         uint16_t components[4]{};
         memcpy(components, pixel, sizeof(components));
-        redNits = static_cast<double>(HalfToFloat(components[0])) * 80.0;
-        greenNits = static_cast<double>(HalfToFloat(components[1])) * 80.0;
-        blueNits = static_cast<double>(HalfToFloat(components[2])) * 80.0;
+        rec709Nits = {static_cast<double>(HalfToFloat(components[0])) * ce::hdr_tonemap::kScRgbUnitNits,
+                      static_cast<double>(HalfToFloat(components[1])) * ce::hdr_tonemap::kScRgbUnitNits,
+                      static_cast<double>(HalfToFloat(components[2])) * ce::hdr_tonemap::kScRgbUnitNits};
     } else {
         return false;
     }
-    if (!std::isfinite(redNits))
-        redNits = 0.0;
-    if (!std::isfinite(greenNits))
-        greenNits = 0.0;
-    if (!std::isfinite(blueNits))
-        blueNits = 0.0;
 
-    const double whiteNits = std::clamp(std::isfinite(sdrWhiteNits) ? static_cast<double>(sdrWhiteNits) : 203.0,
-                                        80.0, 1000.0);
-    const double luminanceNits = std::max(0.2126 * redNits + 0.7152 * greenNits + 0.0722 * blueNits, 0.0);
-    PullNegativeRec709Gamut(redNits, greenNits, blueNits, luminanceNits);
-    const double maxChannelNits = std::max(redNits, std::max(greenNits, blueNits));
-    double red = 0.0;
-    double green = 0.0;
-    double blue = 0.0;
-    if (maxChannelNits > 0.000001) {
-        const double srcPeakNits = std::max(1000.0, whiteNits * 4.0);
-        const double mappedLinear = ToneMapReinhardExtended(maxChannelNits, whiteNits, srcPeakNits);
-        const double scale = mappedLinear / maxChannelNits;
-        red = std::clamp(redNits * scale, 0.0, 1.0);
-        green = std::clamp(greenNits * scale, 0.0, 1.0);
-        blue = std::clamp(blueNits * scale, 0.0, 1.0);
-    }
-
-    converted.r = Quantize8(LinearToSrgb(red));
-    converted.g = Quantize8(LinearToSrgb(green));
-    converted.b = Quantize8(LinearToSrgb(blue));
+    const ce::hdr_tonemap::RgbLinear mapped =
+        ce::hdr_tonemap::ToneMapRec709NitsToLinearSdr(rec709Nits, static_cast<double>(sdrWhiteNits));
+    converted.r = ce::hdr_tonemap::QuantizeLinearToSrgb8(mapped.r);
+    converted.g = ce::hdr_tonemap::QuantizeLinearToSrgb8(mapped.g);
+    converted.b = ce::hdr_tonemap::QuantizeLinearToSrgb8(mapped.b);
     converted.a = 255;
     return true;
 }

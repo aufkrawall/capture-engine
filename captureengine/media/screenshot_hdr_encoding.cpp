@@ -3,6 +3,7 @@
 // through and the public entry points live in screenshot_encoding.cpp.
 
 #include "screenshot_encoding_internal.h"
+#include "common/graphics/hdr_tonemap_policy.h"
 #include "common/platform/thread_label.h"
 
 #include "common/logging/logging.h"
@@ -154,9 +155,10 @@ bool ConvertHdrToSdrScreenshot(const RawScreenshot& screenshot, float sdrWhiteNi
     const auto elapsedUs = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() -
                                                                                  started)
                                .count();
-    LogInfo("[Screenshot] HDR->SDR conversion: %ux%u white=%.1f-nit curve=reinhard-ext-maxrgb workers=%u duration=%.3fms",
+    LogInfo("[Screenshot] HDR->SDR conversion: %ux%u white=%.1f-nit curve=%s workers=%u duration=%.3fms",
             // NOLINTNEXTLINE(bugprone-narrowing-conversions) - intentional narrowing; value is range-bounded by the surrounding API/geometry contract
-            screenshot.header.width, screenshot.header.height, sdrWhiteNits, workerCount, elapsedUs / 1000.0);
+            screenshot.header.width, screenshot.header.height, sdrWhiteNits, ce::hdr_tonemap::kCurveLogName,
+            workerCount, elapsedUs / 1000.0);
     return MakeRawScreenshot(pixels.data(), screenshot.header.width, screenshot.header.height, outputRowPitch,
                              ScreenshotPixelFormat::BGRA8, ScreenshotColorEncoding::SRGB, converted);
 }

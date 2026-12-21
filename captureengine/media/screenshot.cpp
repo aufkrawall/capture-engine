@@ -1,5 +1,6 @@
 #include "screenshot.h"
 
+#include "common/graphics/hdr_tonemap_policy.h"
 #include "common/platform/ffmpeg_runtime_names.h"
 #include "common/logging/log_privacy.h"
 #include "common/logging/logging.h"
@@ -684,7 +685,7 @@ ScreenshotResult TakeScreenshot(const std::string& screenshotDirectory, const st
     // SDR white level of the CAPTURED display makes that tone map match
     // forced-SDR video ("SDR content brightness" is per monitor). "auto"
     // preserves the source encoding and needs no measured calibration.
-    constexpr float kPreservedSourcePaperWhiteNits = 203.0f;
+    constexpr float kPreservedSourcePaperWhiteNits = ce::hdr_tonemap::kReferenceDiffuseWhiteNitsF;
     const bool toneMap = outputColorSpace != ScreenshotOutputColorSpace::PreserveSource;
     const ce::screenshot::ScreenshotCaptureMethod resolvedMethod =
         ce::screenshot::ResolveScreenshotCaptureMethod(captureMethod);

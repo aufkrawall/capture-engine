@@ -82,6 +82,9 @@ float3 Rec2020ToRec709(float3 rec2020)
                   -0.0181508 * rec2020.r - 0.1005789 * rec2020.g + 1.1187297 * rec2020.b);
 }
 
+// HLSL implementation of the shared HDR-to-SDR tone-mapping contract defined in
+// common/graphics/hdr_tonemap_policy.h; HdrTonemapParityTest verifies +-1 LSB
+// CPU-vs-GPU parity across HDR10 PQ and scRGB fixtures.
 float ToneMapReinhardExtended(float nits, float whiteNits, float srcPeakNits)
 {
     if (nits <= 0.0 || whiteNits <= 0.0)

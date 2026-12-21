@@ -1,0 +1,302 @@
+#include "captureengine/media/screenshot_encoding.h"
+#include "common/graphics/hdr_tonemap_policy.h"
+#include "common/platform/raii_helpers.h"
+#include "mediaengine/video/video_color_conversion_shader.h"
+
+#include <gtest/gtest.h>
+
+// clang-format off
+#include <windows.h>
+#include <d3d11.h>
+#include <d3dcompiler.h>
+// clang-format on
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <limits>
+#include <vector>
+
+namespace {
+
+uint16_t FloatToHalf(float value) {
+    uint32_t bits = 0;
+    std::memcpy(&bits, &value, sizeof(bits));
+    const uint32_t sign = (bits >> 16) & 0x8000u;
+    const int32_t exponent = static_cast<int32_t>((bits >> 23) & 0xFFu) - 127 + 15;
+    const uint32_t mantissa = bits & 0x7FFFFFu;
+    if (exponent <= 0) {
+        if (exponent < -10)
+            return static_cast<uint16_t>(sign);
+        const uint32_t subnormal = (mantissa | 0x800000u) >> (14 - exponent);
+        return static_cast<uint16_t>(sign | subnormal);
+    }
+    if (exponent >= 31)
+        return static_cast<uint16_t>(sign | 0x7C00u);
+    return static_cast<uint16_t>(sign | (static_cast<uint32_t>(exponent) << 10) | ((mantissa + 0x1000u) >> 13));
+}
+
+uint32_t PackPqRec2020Nits(double rNits, double gNits, double bNits) {
+    const auto q10 = [](double nits) -> uint32_t {
+        return static_cast<uint32_t>(std::lround(std::clamp(ce::hdr_tonemap::EncodeSt2084(nits), 0.0, 1.0) * 1023.0));
+    };
+    return q10(rNits) | (q10(gNits) << 10) | (q10(bNits) << 20);
+}
+
+bool CreateTestD3D11Device(ce::ComGuard<ID3D11Device>& device, ce::ComGuard<ID3D11DeviceContext>& context) {
+    for (D3D_DRIVER_TYPE driver : {D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP}) {
+        // NOLINTNEXTLINE(bugprone-invalid-enum-default-initialization) - output parameter written by D3D11CreateDevice
+        D3D_FEATURE_LEVEL featureLevel = {};
+        const HRESULT hr = D3D11CreateDevice(nullptr, driver, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0,
+                                             D3D11_SDK_VERSION, device.addressof(), &featureLevel, context.addressof());
+        if (SUCCEEDED(hr) && featureLevel >= D3D_FEATURE_LEVEL_11_0)
+            return true;
+        device.reset();
+        context.reset();
+    }
+    return false;
+}
+
+bool RunHlslNormalizeRow(ID3D11Device* device, ID3D11DeviceContext* context, DXGI_FORMAT sourceFormat,
+                         const void* sourceBytes, UINT pixelStride, UINT width, uint32_t colorTransform,
+                         float sdrWhiteNits, std::vector<uint32_t>& outPackedRgb10) {
+    D3D11_TEXTURE2D_DESC sourceDesc = {};
+    sourceDesc.Width = width;
+    sourceDesc.Height = 1;
+    sourceDesc.MipLevels = 1;
+    sourceDesc.ArraySize = 1;
+    sourceDesc.Format = sourceFormat;
+    sourceDesc.SampleDesc.Count = 1;
+    sourceDesc.Usage = D3D11_USAGE_IMMUTABLE;
+    sourceDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    D3D11_SUBRESOURCE_DATA sourceData = {};
+    sourceData.pSysMem = sourceBytes;
+    sourceData.SysMemPitch = width * pixelStride;
+    ce::ComGuard<ID3D11Texture2D> sourceTexture;
+    if (FAILED(device->CreateTexture2D(&sourceDesc, &sourceData, sourceTexture.addressof())))
+        return false;
+
+    D3D11_TEXTURE2D_DESC outputDesc = sourceDesc;
+    outputDesc.Format = DXGI_FORMAT_R10G10B10A2_UNORM;
+    outputDesc.Usage = D3D11_USAGE_DEFAULT;
+    outputDesc.BindFlags = D3D11_BIND_RENDER_TARGET;
+    ce::ComGuard<ID3D11Texture2D> outputTexture;
+    if (FAILED(device->CreateTexture2D(&outputDesc, nullptr, outputTexture.addressof())))
+        return false;
+
+    ce::ComGuard<ID3D11ShaderResourceView> sourceView;
+    ce::ComGuard<ID3D11RenderTargetView> outputView;
+    if (FAILED(device->CreateShaderResourceView(sourceTexture.get(), nullptr, sourceView.addressof())) ||
+        FAILED(device->CreateRenderTargetView(outputTexture.get(), nullptr, outputView.addressof()))) {
+        return false;
+    }
+
+    ce::ComGuard<ID3DBlob> vertexBlob;
+    ce::ComGuard<ID3DBlob> pixelBlob;
+    ce::ComGuard<ID3DBlob> errors;
+    if (FAILED(D3DCompile(ce::video_color::kRgbColorConversionShaderSource,
+                          sizeof(ce::video_color::kRgbColorConversionShaderSource) - 1, nullptr, nullptr, nullptr,
+                          "VS_Main", "vs_4_0", 0, 0, vertexBlob.addressof(), errors.addressof()))) {
+        return false;
+    }
+    errors.reset();
+    if (FAILED(D3DCompile(ce::video_color::kRgbColorConversionShaderSource,
+                          sizeof(ce::video_color::kRgbColorConversionShaderSource) - 1, nullptr, nullptr, nullptr,
+                          "PS_Main", "ps_4_0", 0, 0, pixelBlob.addressof(), errors.addressof()))) {
+        return false;
+    }
+    ce::ComGuard<ID3D11VertexShader> vertexShader;
+    ce::ComGuard<ID3D11PixelShader> pixelShader;
+    if (FAILED(device->CreateVertexShader(vertexBlob->GetBufferPointer(), vertexBlob->GetBufferSize(), nullptr,
+                                          vertexShader.addressof())) ||
+        FAILED(device->CreatePixelShader(pixelBlob->GetBufferPointer(), pixelBlob->GetBufferSize(), nullptr,
+                                         pixelShader.addressof()))) {
+        return false;
+    }
+
+    // NOLINTNEXTLINE(bugprone-invalid-enum-default-initialization) - zero-initialized placeholder; fields assigned below
+    D3D11_SAMPLER_DESC samplerDesc = {};
+    samplerDesc.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
+    samplerDesc.AddressU = samplerDesc.AddressV = samplerDesc.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+    ce::ComGuard<ID3D11SamplerState> sampler;
+    if (FAILED(device->CreateSamplerState(&samplerDesc, sampler.addressof())))
+        return false;
+
+    struct CopyConstants {
+        uint32_t colorTransform;
+        uint32_t yuvFlags;
+        float outputInvWidth;
+        float outputInvHeight;
+        float reserved;
+        float sdrWhiteNits;
+        float padding[2];
+    };
+    const CopyConstants constants = {colorTransform, 0u, 1.0f / static_cast<float>(width), 1.0f, 0.0f, sdrWhiteNits,
+                                     {0.0f, 0.0f}};
+    D3D11_BUFFER_DESC constantsDesc = {};
+    constantsDesc.ByteWidth = sizeof(constants);
+    constantsDesc.Usage = D3D11_USAGE_IMMUTABLE;
+    constantsDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+    D3D11_SUBRESOURCE_DATA constantsData = {};
+    constantsData.pSysMem = &constants;
+    ce::ComGuard<ID3D11Buffer> constantsBuffer;
+    if (FAILED(device->CreateBuffer(&constantsDesc, &constantsData, constantsBuffer.addressof())))
+        return false;
+
+    D3D11_VIEWPORT viewport = {0.0f, 0.0f, static_cast<float>(width), 1.0f, 0.0f, 1.0f};
+    ID3D11RenderTargetView* outputViewRaw = outputView.get();
+    ID3D11ShaderResourceView* sourceViewRaw = sourceView.get();
+    ID3D11SamplerState* samplerRaw = sampler.get();
+    ID3D11Buffer* constantsRaw = constantsBuffer.get();
+    context->RSSetViewports(1, &viewport);
+    context->OMSetRenderTargets(1, &outputViewRaw, nullptr);
+    context->VSSetShader(vertexShader.get(), nullptr, 0);
+    context->PSSetShader(pixelShader.get(), nullptr, 0);
+    context->PSSetShaderResources(0, 1, &sourceViewRaw);
+    context->PSSetSamplers(0, 1, &samplerRaw);
+    context->PSSetConstantBuffers(0, 1, &constantsRaw);
+    context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    context->Draw(3, 0);
+    ID3D11RenderTargetView* nullRtv = nullptr;
+    ID3D11ShaderResourceView* nullSrv = nullptr;
+    context->OMSetRenderTargets(1, &nullRtv, nullptr);
+    context->PSSetShaderResources(0, 1, &nullSrv);
+
+    D3D11_TEXTURE2D_DESC stagingDesc = outputDesc;
+    stagingDesc.Usage = D3D11_USAGE_STAGING;
+    stagingDesc.BindFlags = 0;
+    stagingDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    ce::ComGuard<ID3D11Texture2D> stagingTexture;
+    if (FAILED(device->CreateTexture2D(&stagingDesc, nullptr, stagingTexture.addressof())))
+        return false;
+    context->CopyResource(stagingTexture.get(), outputTexture.get());
+    D3D11_MAPPED_SUBRESOURCE mapped = {};
+    if (FAILED(context->Map(stagingTexture.get(), 0, D3D11_MAP_READ, 0, &mapped)))
+        return false;
+    outPackedRgb10.resize(width);
+    std::memcpy(outPackedRgb10.data(), mapped.pData, static_cast<size_t>(width) * sizeof(uint32_t));
+    context->Unmap(stagingTexture.get(), 0);
+    return true;
+}
+
+int UnpackRgb10ChannelToSrgb8(uint32_t packed, int shift) {
+    const double normalized = static_cast<double>((packed >> shift) & 0x3FFu) / 1023.0;
+    return static_cast<int>(std::lround(normalized * 255.0));
+}
+
+}  // namespace
+
+TEST(HdrTonemapPolicyTest, Pq10LutMatchesExactSt2084DecodeForAll1024Codes) {
+    for (uint32_t code = 0; code < 1024u; ++code) {
+        const double expected = ce::hdr_tonemap::DecodeSt2084(static_cast<double>(code) / 1023.0);
+        EXPECT_NEAR(ce::hdr_tonemap::DecodeSt2084Code10(code), expected, 1e-12) << "code=" << code;
+    }
+}
+
+TEST(HdrTonemapPolicyTest, Srgb8ThresholdLutMatchesReferenceLinearToSrgb) {
+    EXPECT_EQ(ce::hdr_tonemap::QuantizeLinearToSrgb8(-0.25), 0);
+    EXPECT_EQ(ce::hdr_tonemap::QuantizeLinearToSrgb8(0.0), 0);
+    EXPECT_EQ(ce::hdr_tonemap::QuantizeLinearToSrgb8(1.0), 255);
+    EXPECT_EQ(ce::hdr_tonemap::QuantizeLinearToSrgb8(1.5), 255);
+    EXPECT_EQ(ce::hdr_tonemap::QuantizeLinearToSrgb8(std::numeric_limits<double>::quiet_NaN()), 0);
+
+    for (int i = 0; i <= 10000; ++i) {
+        const double linear = static_cast<double>(i) / 10000.0;
+        const uint8_t reference = static_cast<uint8_t>(std::lround(ce::hdr_tonemap::LinearToSrgb(linear) * 255.0));
+        EXPECT_EQ(ce::hdr_tonemap::QuantizeLinearToSrgb8(linear), reference) << "linear=" << linear;
+    }
+}
+
+TEST(HdrTonemapParityTest, ForcedSdrHlslMatchesScreenshotCpuForHdr10AndScRgb) {
+    ce::ComGuard<ID3D11Device> device;
+    ce::ComGuard<ID3D11DeviceContext> context;
+    ASSERT_TRUE(CreateTestD3D11Device(device, context));
+
+    // Diverse Rec.709 nits swatches spanning shadows, 18% grey, daylight sky/sand/hair,
+    // diffuse white, bright highlights, over-peak speculars, and saturated fire.
+    struct NitsSwatch {
+        const char* name;
+        float rNits;
+        float gNits;
+        float bNits;
+    };
+    const std::array<NitsSwatch, 13> scRgbSwatches = {{
+        {"black", 0.0f, 0.0f, 0.0f},
+        {"deep_shadow", 1.0f, 1.0f, 1.0f},
+        {"shadow_5nit", 5.0f, 5.0f, 5.0f},
+        {"mid_grey_18pct", 36.54f, 36.54f, 36.54f},
+        {"daylight_median", 51.0f, 51.0f, 51.0f},
+        {"daylight_sky", 75.0f, 168.5f, 266.8f},
+        {"diffuse_white", 203.0f, 203.0f, 203.0f},
+        {"highlight_400", 400.0f, 400.0f, 400.0f},
+        {"highlight_500", 500.0f, 500.0f, 500.0f},
+        {"sunlit_sand", 516.0f, 345.0f, 181.0f},
+        {"fire_orange", 800.0f, 250.0f, 20.0f},
+        {"peak_1000", 1000.0f, 1000.0f, 1000.0f},
+        {"over_peak", 1500.0f, 400.0f, 100.0f},
+    }};
+
+    for (float whiteNits : {203.0f, 320.0f}) {
+        std::vector<uint16_t> fp16Pixels;
+        fp16Pixels.reserve(scRgbSwatches.size() * 4);
+        for (const auto& swatch : scRgbSwatches) {
+            fp16Pixels.push_back(FloatToHalf(swatch.rNits / 80.0f));
+            fp16Pixels.push_back(FloatToHalf(swatch.gNits / 80.0f));
+            fp16Pixels.push_back(FloatToHalf(swatch.bNits / 80.0f));
+            fp16Pixels.push_back(FloatToHalf(0.0f));
+        }
+
+        std::vector<uint32_t> gpuRow;
+        ASSERT_TRUE(RunHlslNormalizeRow(device.get(), context.get(), DXGI_FORMAT_R16G16B16A16_FLOAT, fp16Pixels.data(),
+                                        8u, static_cast<UINT>(scRgbSwatches.size()), 3u, whiteNits, gpuRow));
+        ASSERT_EQ(gpuRow.size(), scRgbSwatches.size());
+
+        for (size_t i = 0; i < scRgbSwatches.size(); ++i) {
+            ce::screenshot::Bgra8Pixel cpu{};
+            ASSERT_TRUE(ce::screenshot::ConvertHdrPixelToSdrBgra(
+                ScreenshotPixelFormat::RGBA16F, reinterpret_cast<const uint8_t*>(&fp16Pixels[i * 4]), whiteNits, cpu));
+            EXPECT_NEAR(UnpackRgb10ChannelToSrgb8(gpuRow[i], 0), cpu.r, 1)
+                << "scRGB R swatch=" << scRgbSwatches[i].name << " white=" << whiteNits;
+            EXPECT_NEAR(UnpackRgb10ChannelToSrgb8(gpuRow[i], 10), cpu.g, 1)
+                << "scRGB G swatch=" << scRgbSwatches[i].name << " white=" << whiteNits;
+            EXPECT_NEAR(UnpackRgb10ChannelToSrgb8(gpuRow[i], 20), cpu.b, 1)
+                << "scRGB B swatch=" << scRgbSwatches[i].name << " white=" << whiteNits;
+            EXPECT_EQ(gpuRow[i] >> 30, 3u) << "scRGB alpha swatch=" << scRgbSwatches[i].name;
+            EXPECT_EQ(cpu.a, 255);
+        }
+    }
+
+    // Native HDR10 (R10G10B10A2 BT.2020/PQ), including wide-gamut Rec.2020 primaries
+    // that produce negative Rec.709 channels before gamut pull and the overlay green fixture.
+    // Pass 320 nits as sdrWhiteNits in the shader constant buffer to verify both paths ignore
+    // the Windows desktop slider for HDR10 and lock to BT.2408 203 nits.
+    std::vector<uint32_t> hdr10Pixels;
+    for (const auto& swatch : scRgbSwatches) {
+        const ce::hdr_tonemap::RgbLinear p2020 =
+            ce::hdr_tonemap::Rec709ToRec2020({swatch.rNits, swatch.gNits, swatch.bNits});
+        hdr10Pixels.push_back(PackPqRec2020Nits(p2020.r, p2020.g, p2020.b));
+    }
+    hdr10Pixels.push_back(PackPqRec2020Nits(400.0, 0.0, 0.0));    // Wide-gamut Rec.2020 red
+    hdr10Pixels.push_back(PackPqRec2020Nits(0.0, 320.0, 0.0));    // Wide-gamut Rec.2020 green
+    hdr10Pixels.push_back(PackPqRec2020Nits(0.0, 0.0, 260.0));    // Wide-gamut Rec.2020 blue
+    hdr10Pixels.push_back(0x18c9ea0du);                           // 320-nit HDR10 overlay green
+
+    std::vector<uint32_t> gpuHdr10Row;
+    ASSERT_TRUE(RunHlslNormalizeRow(device.get(), context.get(), DXGI_FORMAT_R10G10B10A2_UNORM, hdr10Pixels.data(), 4u,
+                                    static_cast<UINT>(hdr10Pixels.size()), 4u, 320.0f, gpuHdr10Row));
+    ASSERT_EQ(gpuHdr10Row.size(), hdr10Pixels.size());
+
+    for (size_t i = 0; i < hdr10Pixels.size(); ++i) {
+        ce::screenshot::Bgra8Pixel cpu{};
+        ASSERT_TRUE(ce::screenshot::ConvertHdrPixelToSdrBgra(
+            ScreenshotPixelFormat::R10G10B10A2, reinterpret_cast<const uint8_t*>(&hdr10Pixels[i]),
+            ce::hdr_tonemap::kReferenceDiffuseWhiteNitsF, cpu));
+        EXPECT_NEAR(UnpackRgb10ChannelToSrgb8(gpuHdr10Row[i], 0), cpu.r, 1) << "HDR10 R index=" << i;
+        EXPECT_NEAR(UnpackRgb10ChannelToSrgb8(gpuHdr10Row[i], 10), cpu.g, 1) << "HDR10 G index=" << i;
+        EXPECT_NEAR(UnpackRgb10ChannelToSrgb8(gpuHdr10Row[i], 20), cpu.b, 1) << "HDR10 B index=" << i;
+        EXPECT_EQ(gpuHdr10Row[i] >> 30, 3u) << "HDR10 alpha index=" << i;
+        EXPECT_EQ(cpu.a, 255);
+    }
+}

@@ -1,5 +1,6 @@
 #include "video_encoder_internal.h"
 
+#include "common/graphics/hdr_tonemap_policy.h"
 #include "shader_conversion_route.h"
 
 // RGB -> NV12/P010 with CE's own pixel shaders instead of
@@ -114,13 +115,15 @@ bool VideoEncoder::ConvertRgbWithShaders(ID3D11Texture2D* source, ID3D11Texture2
             return false;
         input = normalized.get();
         if (!outputIsHDR && currentIsHDR && !hdrToSdrLogged) {
-            const float effectiveWhiteNits =
-                route.normalize == ce::video_format::RgbColorTransform::kHdr10ToSdr ? 203.0f : sdrWhiteNits;
+            const float effectiveWhiteNits = route.normalize == ce::video_format::RgbColorTransform::kHdr10ToSdr
+                                                 ? ce::hdr_tonemap::kReferenceDiffuseWhiteNitsF
+                                                 : sdrWhiteNits;
             DLL_Log(
                 "[HDR->SDR] Whole-frame shader tone map active: transform=%s sourceWhite=%.1f-nit "
-                "output=BT709-sRGB curve=reinhard-ext-maxrgb passes=1 intermediate=RGB10 gamut=luminance-preserving "
+                "output=BT709-sRGB curve=%s passes=1 intermediate=RGB10 gamut=luminance-preserving "
                 "driverVPTransfer=0 cpuWait=0 frameAlpha=opaque",
-                ce::video_format::DescribeRgbColorTransform(route.normalize), effectiveWhiteNits);
+                ce::video_format::DescribeRgbColorTransform(route.normalize), effectiveWhiteNits,
+                ce::hdr_tonemap::kCurveLogName);
             hdrToSdrLogged = true;
         }
     }
