@@ -41,6 +41,7 @@ def _commands(project_root: str, python_executable: str) -> List[tuple[str, List
         ("build_resume_policy", unittest_command("test_build_resume")),
         ("build_tests_only_coverage", unittest_command("test_build_tests_only_coverage")),
         ("flow_failure_logs", unittest_command("test_flow_failure_logs")),
+        ("verification_retention", unittest_command("test_verification_retention")),
         ("build_gtest_link_inputs", unittest_command("test_build_gtest_link_inputs")),
         # The app delay-loads every FFmpeg runtime DLL so WinMain can register ffmpeg/ first; a static one fails at
         # launch, before any code runs. This reads the built exe's import table to keep that true.

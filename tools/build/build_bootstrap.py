@@ -41,6 +41,13 @@ def init_verification_context(args: List[str], build_number: int, verify_mode: b
         atexit.register(finalize_verification_on_exit)
         VERIFICATION_ATEXIT_REGISTERED = True
 
+    removed, leftovers = prune_verification_runs(VERIFICATION_DIR, protected=[run_dir])
+    if removed or leftovers:
+        log(
+            f"Verification run retention: removed {removed} old run folder(s), "
+            f"{len(leftovers)} not removable{': ' + ', '.join(leftovers[:3]) if leftovers else ''}"
+        )
+
 
 def finalize_verification_on_exit() -> None:
     global VERIFICATION_FINALIZED

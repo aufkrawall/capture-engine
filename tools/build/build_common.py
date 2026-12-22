@@ -81,6 +81,7 @@ from tools import toolchain_state
 from tools.machine_lock import MachineLock
 from tools.shared_cache import shared_cache_path
 from tools.source_download import source_archive_dir
+from tools.verification_retention import prune_verification_runs
 
 sys.modules.setdefault("build", sys.modules[__name__])
 

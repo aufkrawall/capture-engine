@@ -281,6 +281,8 @@ runs clang-format/flake8/pyright plus the clang-tidy ratchet with no rebuild. Tw
 
 clang-format findings are advisory: the stage reports style differences without failing (92 files differed as of 2026-07-25) and `step.lint=warning` does not fail `--verify`. Wrap-column differences on newly added lines are not worth an edit or a rebuild, and `AGENTS.md` forbids running the formatter over existing files. Since 2026-08-13 clang-format checks only C++ sources changed in the worktree (`collect_changed_lintable_cpp_sources`: `git diff HEAD` plus untracked files, with a full-set fallback when git is unavailable), so the ~17 s scan over 575 unchanged files is gone; a run with no changed C++ sources logs `clang-format: no changed C++ sources to check`.
 
+Run folders are bounded (`tools/verification_retention.py`, run by every invocation): the newest 100, up to 30 older failed or unfinished ones, the current run and the one `latest_run_dir.txt` names. Only `<date>_<time>_build_<n>` folders are removed; copy evidence out of a run folder if it must outlive that. Regression: `tools/tests/test_verification_retention.py`.
+
 Console output is concise by default. `build.log` is the durable stage-summary/warning log; complete commands and successful/failed subprocess output go to `build/verification/<run>/build.details.log`, with bounded failure tails kept visible. `--verbose-commands` mirrors detail to the console for diagnosis. `--concise` remains accepted and is presentation-only: adding it, `--jobs`, or log-path overrides to an otherwise no-argument invocation cannot disable default-quality work.
 
 Default quality mode currently:
