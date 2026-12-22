@@ -39,7 +39,7 @@ void MediaEngine::SyncAudioToFirstVideoFrame(int64_t startQpcMs, int64_t startQp
 }
 
 
-bool MediaEngine::Init(const AppConfig* config) {
+bool MediaEngine::Init(const AppConfig* appConfig) {
 
 
         std::lock_guard<std::recursive_mutex> lock(muxMutex);
@@ -51,11 +51,11 @@ bool MediaEngine::Init(const AppConfig* config) {
         qpcFreq = f.QuadPart;
         DLL_Log("MediaEngine: Trusted QPC Frequency: %lld", qpcFreq);
 
-        this->config = *config;
-        trackAudioFormats = ResolveTrackAudioFormats(*config);
+        config = *appConfig;
+        trackAudioFormats = ResolveTrackAudioFormats(*appConfig);
         DLL_Log("[AVSyncAuto] engine_config: resolvedRenderLatencyMs=%.3f confidence=%s reason=%s usedAudioProbe=%d",
-                static_cast<double>(this->config.avSyncResolvedRenderLatencyMs), this->config.avSyncConfidence.c_str(),
-                this->config.avSyncReason.c_str(), this->config.avSyncUsedAudioProbe ? 1 : 0);
+                static_cast<double>(config.avSyncResolvedRenderLatencyMs), config.avSyncConfidence.c_str(),
+                config.avSyncReason.c_str(), config.avSyncUsedAudioProbe ? 1 : 0);
 
         // Setup Video (Alloc Only) - skip for audio-only
         if (audioOnly) {
@@ -67,7 +67,7 @@ bool MediaEngine::Init(const AppConfig* config) {
                 replayBuffer = false;
                 DLL_Log("[ReplayBuffer] Audio-only mode excludes replay buffering; replay request dropped");
             }
-            InitAudioOnlyMuxer(config);
+            InitAudioOnlyMuxer(appConfig);
         } else {
             DLL_Log("MediaEngine::Init creating VideoEncoder");
             videoEnc = std::make_unique<VideoEncoder>(instance);
@@ -77,7 +77,7 @@ bool MediaEngine::Init(const AppConfig* config) {
             if (replayBuffer)
                 videoEnc->SetReplayBufferMode(true);
             DLL_Log("MediaEngine::Init calling VideoEncoder::Init");
-            bool vRes = videoEnc->Init(config->video, 0, 0, config->video.fps, VideoPacketSink());
+            bool vRes = videoEnc->Init(appConfig->video, 0, 0, appConfig->video.fps, VideoPacketSink());
             if (!vRes) {
                 DLL_Log("MediaEngine::Init VideoEncoder init failed");
                 return false;
@@ -86,8 +86,8 @@ bool MediaEngine::Init(const AppConfig* config) {
         }
 
         // Setup Audio Sources (supports multiple: system audio, microphone, etc.)
-        DLL_Log("MediaEngine::Init audio sources count=%d", (int)config->audioSources.size());
-        const auto trackToEncoder = BuildAudioSources(*config, [this](AVPacket* pkt) { this->WritePacket(pkt); });
+        DLL_Log("MediaEngine::Init audio sources count=%d", (int)appConfig->audioSources.size());
+        const auto trackToEncoder = BuildAudioSources(*appConfig, [this](AVPacket* pkt) { this->WritePacket(pkt); });
 
         DLL_Log("MediaEngine::Init complete. Audio sources: %zu, unique tracks: %zu", audioSources.size(),
                 trackToEncoder.size());

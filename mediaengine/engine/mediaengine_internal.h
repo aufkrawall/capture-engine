@@ -437,7 +437,7 @@ public:
 
     // Trusted System QPC Frequency
     int64_t qpcFreq = 0;
-    bool Init(const AppConfig* config);
+    bool Init(const AppConfig* appConfig);
     int64_t GetLastVideoFenceWaitUs() const;
     void ResetAudioPullStateForRecording();
     bool StartRecording();
