@@ -195,7 +195,8 @@ FramePeakStats ResolveFramePeakStats(ScreenshotPixelFormat format, uint64_t tota
 
 }  // namespace
 
-bool ConvertHdrToSdrScreenshot(const RawScreenshot& screenshot, float sdrWhiteNits, RawScreenshot& converted) {
+bool ConvertHdrToSdrScreenshot(const RawScreenshot& screenshot, float sdrWhiteNits, RawScreenshot& converted,
+                               ScreenshotHdrCalibration hdrCalibration) {
     const auto format = static_cast<ScreenshotPixelFormat>(screenshot.header.pixelFormat);
     const size_t pixelSize = BytesPerPixel(format);
     if ((format != ScreenshotPixelFormat::R10G10B10A2 && format != ScreenshotPixelFormat::RGBA16F) ||
@@ -209,12 +210,13 @@ bool ConvertHdrToSdrScreenshot(const RawScreenshot& screenshot, float sdrWhiteNi
     std::vector<uint8_t> pixels(static_cast<size_t>(outputRowPitch) * height);
     const unsigned hardwareThreads = std::max(1u, std::thread::hardware_concurrency());
     unsigned workerCount = std::min<unsigned>({16u, hardwareThreads, std::max(1u, height)});
-    const bool isScRgb = format == ScreenshotPixelFormat::RGBA16F;
+    const bool allowSdrDesktopCalibration =
+        format == ScreenshotPixelFormat::RGBA16F && hdrCalibration == ScreenshotHdrCalibration::DwmComposedAuto;
     const auto started = std::chrono::steady_clock::now();
 
     FramePeakStats peakStats{};
-    float resolvedSourcePeakNits = 0.0f;
-    auto convertRowRange = [&](uint32_t firstRow, uint32_t endRow, float peakNits,
+    ce::hdr_tonemap::ScreenshotToneMapParams toneMapParams{};
+    auto convertRowRange = [&](uint32_t firstRow, uint32_t endRow, float whiteNits, float peakNits,
                                const std::atomic<bool>* keepGoing) {
         for (uint32_t row = firstRow;
              row < endRow && (!keepGoing || keepGoing->load(std::memory_order_relaxed)); ++row) {
@@ -222,7 +224,7 @@ bool ConvertHdrToSdrScreenshot(const RawScreenshot& screenshot, float sdrWhiteNi
             auto* destination =
                 reinterpret_cast<Bgra8Pixel*>(pixels.data() + static_cast<size_t>(row) * outputRowPitch);
             for (uint32_t column = 0; column < screenshot.header.width; ++column) {
-                if (!ConvertHdrPixelToSdrBgra(format, source + static_cast<size_t>(column) * pixelSize, sdrWhiteNits,
+                if (!ConvertHdrPixelToSdrBgra(format, source + static_cast<size_t>(column) * pixelSize, whiteNits,
                                               destination[column], peakNits)) {
                     return false;
                 }
@@ -237,9 +239,10 @@ bool ConvertHdrToSdrScreenshot(const RawScreenshot& screenshot, float sdrWhiteNi
         uint32_t globalMaxCode = 0;
         ScanHdrPeakRows(screenshot, format, 0, height, totalHistogram, globalMaxCode);
         peakStats = ResolveFramePeakStats(format, totalPixels, totalHistogram, globalMaxCode);
-        resolvedSourcePeakNits = static_cast<float>(ce::hdr_tonemap::SelectScreenshotToneMapPeakNits(
-            static_cast<double>(sdrWhiteNits), peakStats.p999Nits, isScRgb));
-        convertedOk = convertRowRange(0, height, resolvedSourcePeakNits, nullptr);
+        toneMapParams = ce::hdr_tonemap::SelectScreenshotToneMapParams(static_cast<double>(sdrWhiteNits),
+                                                                       peakStats.p999Nits, allowSdrDesktopCalibration);
+        convertedOk = convertRowRange(0, height, static_cast<float>(toneMapParams.whiteNits),
+                                      static_cast<float>(toneMapParams.peakNits), nullptr);
     } else {
         // One worker wave runs both phases (peak histogram scan -> barrier -> HDR-to-SDR row
         // conversion on the same row slice), avoiding spawning and joining threads twice per shot.
@@ -267,6 +270,7 @@ bool ConvertHdrToSdrScreenshot(const RawScreenshot& screenshot, float sdrWhiteNi
                     uint32_t localMaxCode = 0;
                     ScanHdrPeakRows(screenshot, format, firstRow, endRow, localHistogram, localMaxCode);
 
+                    float localWhiteNits = 0.0f;
                     float localPeakNits = 0.0f;
                     {
                         std::unique_lock<std::mutex> lock(phaseMutex);
@@ -277,9 +281,8 @@ bool ConvertHdrToSdrScreenshot(const RawScreenshot& screenshot, float sdrWhiteNi
                         globalMaxCode = std::max(globalMaxCode, localMaxCode);
                         if (++scannedWorkers == workerCount) {
                             peakStats = ResolveFramePeakStats(format, totalPixels, totalHistogram, globalMaxCode);
-                            resolvedSourcePeakNits = static_cast<float>(
-                                ce::hdr_tonemap::SelectScreenshotToneMapPeakNits(
-                                    static_cast<double>(sdrWhiteNits), peakStats.p999Nits, isScRgb));
+                            toneMapParams = ce::hdr_tonemap::SelectScreenshotToneMapParams(
+                                static_cast<double>(sdrWhiteNits), peakStats.p999Nits, allowSdrDesktopCalibration);
                             peakReady = true;
                             phaseCv.notify_all();
                         } else {
@@ -287,10 +290,11 @@ bool ConvertHdrToSdrScreenshot(const RawScreenshot& screenshot, float sdrWhiteNi
                         }
                         if (spawnAborted)
                             return;
-                        localPeakNits = resolvedSourcePeakNits;
+                        localWhiteNits = static_cast<float>(toneMapParams.whiteNits);
+                        localPeakNits = static_cast<float>(toneMapParams.peakNits);
                     }
 
-                    if (!convertRowRange(firstRow, endRow, localPeakNits, &success))
+                    if (!convertRowRange(firstRow, endRow, localWhiteNits, localPeakNits, &success))
                         success.store(false, std::memory_order_relaxed);
                 });
             }
@@ -311,9 +315,10 @@ bool ConvertHdrToSdrScreenshot(const RawScreenshot& screenshot, float sdrWhiteNi
             globalMaxCode = 0;
             ScanHdrPeakRows(screenshot, format, 0, height, totalHistogram, globalMaxCode);
             peakStats = ResolveFramePeakStats(format, totalPixels, totalHistogram, globalMaxCode);
-            resolvedSourcePeakNits = static_cast<float>(ce::hdr_tonemap::SelectScreenshotToneMapPeakNits(
-                static_cast<double>(sdrWhiteNits), peakStats.p999Nits, isScRgb));
-            convertedOk = convertRowRange(0, height, resolvedSourcePeakNits, nullptr);
+            toneMapParams = ce::hdr_tonemap::SelectScreenshotToneMapParams(
+                static_cast<double>(sdrWhiteNits), peakStats.p999Nits, allowSdrDesktopCalibration);
+            convertedOk = convertRowRange(0, height, static_cast<float>(toneMapParams.whiteNits),
+                                          static_cast<float>(toneMapParams.peakNits), nullptr);
         }
         for (std::thread& worker : workers) {
             if (worker.joinable())
@@ -328,10 +333,11 @@ bool ConvertHdrToSdrScreenshot(const RawScreenshot& screenshot, float sdrWhiteNi
     const auto elapsedUs = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() -
                                                                                  started)
                                .count();
-    LogInfo("[Screenshot] HDR->SDR conversion: %ux%u white=%.1f-nit peak=%.1f-nit (frameMax=%.1f p999=%.1f) "
-            "curve=%s workers=%u duration=%.3fms",
-            screenshot.header.width, screenshot.header.height, sdrWhiteNits, resolvedSourcePeakNits, peakStats.maxNits,
-            peakStats.p999Nits, ce::hdr_tonemap::kCurveLogName, workerCount,
+    LogInfo("[Screenshot] HDR->SDR conversion: %ux%u white=%.1f-nit peak=%.1f-nit "
+            "(frameMax=%.1f p999=%.1f sdrSlider=%.1f mode=%s) curve=%s workers=%u duration=%.3fms",
+            screenshot.header.width, screenshot.header.height, toneMapParams.whiteNits, toneMapParams.peakNits,
+            peakStats.maxNits, peakStats.p999Nits, sdrWhiteNits,
+            allowSdrDesktopCalibration ? "dwm-scrgb" : "absolute-hdr", ce::hdr_tonemap::kCurveLogName, workerCount,
             static_cast<double>(elapsedUs) / 1000.0);
     return MakeRawScreenshot(pixels.data(), screenshot.header.width, screenshot.header.height, outputRowPitch,
                              ScreenshotPixelFormat::BGRA8, ScreenshotColorEncoding::SRGB, converted);

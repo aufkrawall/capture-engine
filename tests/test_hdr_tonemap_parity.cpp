@@ -323,6 +323,147 @@ TEST(HdrTonemapPolicyTest, ScreenshotPeakSelectionHandlesSdrDesktopNormalHdrHigh
     // Genuine high-peak HDR scene extends upward to p99.9.
     EXPECT_DOUBLE_EQ(ce::hdr_tonemap::SelectScreenshotToneMapPeakNits(203.0, 3000.0, false), 3000.0);
     EXPECT_DOUBLE_EQ(ce::hdr_tonemap::SelectScreenshotToneMapPeakNits(203.0, 12000.0, true), 10000.0);
+
+    // Session 20261222_091900: WGC scRGB capture of an HDR game on a 400-nit Windows SDR
+    // slider (or an 80-nit / 480-nit slider) must switch BOTH white and peak to BT.2408
+    // 203-nit / 1000-nit absolute HDR so WGC matches inject HDR10 instead of darkening
+    // with white=400 / peak=1600.
+    const auto wgcHdrHighSlider = ce::hdr_tonemap::SelectScreenshotToneMapParams(400.0, 639.7, true);
+    EXPECT_DOUBLE_EQ(wgcHdrHighSlider.whiteNits, 203.0);
+    EXPECT_DOUBLE_EQ(wgcHdrHighSlider.peakNits, 1000.0);
+    const auto wgcHdrLowSlider = ce::hdr_tonemap::SelectScreenshotToneMapParams(80.0, 639.7, true);
+    EXPECT_DOUBLE_EQ(wgcHdrLowSlider.whiteNits, 203.0);
+    EXPECT_DOUBLE_EQ(wgcHdrLowSlider.peakNits, 1000.0);
+    const auto wgcHdrMaxSlider = ce::hdr_tonemap::SelectScreenshotToneMapParams(480.0, 630.0, true);
+    EXPECT_DOUBLE_EQ(wgcHdrMaxSlider.whiteNits, 203.0);
+    EXPECT_DOUBLE_EQ(wgcHdrMaxSlider.peakNits, 1000.0);
+    // Pure-SDR desktop at 400 nits (including FP16 upper-bin rounding ~410 nits) stays 1:1.
+    const auto sdr400 = ce::hdr_tonemap::SelectScreenshotToneMapParams(400.0, 410.0, true);
+    EXPECT_DOUBLE_EQ(sdr400.whiteNits, 400.0);
+    EXPECT_DOUBLE_EQ(sdr400.peakNits, 400.0);
+    // Smooth transition band at 400-nit slider interpolates both white and peak cleanly.
+    const auto mid400 = ce::hdr_tonemap::SelectScreenshotToneMapParams(400.0, 470.0, true);
+    EXPECT_GT(mid400.whiteNits, 203.0);
+    EXPECT_LT(mid400.whiteNits, 400.0);
+    EXPECT_GT(mid400.peakNits, 400.0);
+    EXPECT_LT(mid400.peakNits, 1000.0);
+    EXPECT_GT(mid400.peakNits, mid400.whiteNits);
+    // Known absolute HDR (hook HDR10/scRGB or WGC targeting a known HDR game) ignores the
+    // Windows SDR slider even in a dark cave (p99.9 = 140 nits < 400-nit desktop slider).
+    const auto knownHdrCave = ce::hdr_tonemap::SelectScreenshotToneMapParams(400.0, 140.0, false);
+    EXPECT_DOUBLE_EQ(knownHdrCave.whiteNits, 203.0);
+    EXPECT_DOUBLE_EQ(knownHdrCave.peakNits, 1000.0);
+}
+
+TEST(HdrTonemapPolicyTest, WgcScRgbHdrScreenshotMatchesInjectHdr10AcrossWindowsSdrSliders) {
+    // Reproduces 20261222_091900 (Witcher 3 HDR10 vs WGC scRGB on a 400-nit Windows SDR
+    // slider): the same physical-nit HDR scene captured as R10G10B10A2 BT.2020/PQ (inject)
+    // and as RGBA16F LinearScRGB (WGC) must tone-map to the same SDR values regardless of
+    // whether the Windows SDR brightness slider is 80, 203, or 400 nits.
+    constexpr uint32_t kDim = 32;
+    constexpr uint32_t kPixels = kDim * kDim;
+    const std::array<float, 5> swatchNits = {51.0f, 203.0f, 400.0f, 500.0f, 640.0f};
+
+    std::vector<uint32_t> pqPixels(kPixels, PackPqRec2020Nits(51.0, 51.0, 51.0));
+    std::vector<uint16_t> scRgbPixels(kPixels * 4);
+    auto writeScRgb = [&](uint32_t index, float nits) {
+        const uint16_t half = FloatToHalf(nits / 80.0f);
+        scRgbPixels[index * 4 + 0] = half;
+        scRgbPixels[index * 4 + 1] = half;
+        scRgbPixels[index * 4 + 2] = half;
+        scRgbPixels[index * 4 + 3] = FloatToHalf(1.0f);
+    };
+    for (uint32_t i = 0; i < kPixels; ++i)
+        writeScRgb(i, 51.0f);
+    for (size_t i = 0; i < swatchNits.size(); ++i) {
+        pqPixels[i] = PackPqRec2020Nits(swatchNits[i], swatchNits[i], swatchNits[i]);
+        writeScRgb(static_cast<uint32_t>(i), swatchNits[i]);
+    }
+    // Give ~2% of pixels 640-nit sky highlights so p99.9 = 640 nits (like Witcher 3).
+    for (uint32_t i = 10; i < 30; ++i) {
+        pqPixels[i] = PackPqRec2020Nits(640.0, 640.0, 640.0);
+        writeScRgb(i, 640.0f);
+    }
+
+    ce::screenshot::RawScreenshot rawPq;
+    ce::screenshot::RawScreenshot rawScRgb;
+    ASSERT_TRUE(ce::screenshot::MakeRawScreenshot(reinterpret_cast<const uint8_t*>(pqPixels.data()), kDim, kDim,
+                                                  kDim * 4, ScreenshotPixelFormat::R10G10B10A2,
+                                                  ScreenshotColorEncoding::BT2020_PQ, rawPq));
+    ASSERT_TRUE(ce::screenshot::MakeRawScreenshot(reinterpret_cast<const uint8_t*>(scRgbPixels.data()), kDim, kDim,
+                                                  kDim * 8, ScreenshotPixelFormat::RGBA16F,
+                                                  ScreenshotColorEncoding::LinearScRGB, rawScRgb));
+
+    ce::screenshot::RawScreenshot convertedPq;
+    ASSERT_TRUE(ce::screenshot::ConvertHdrToSdrScreenshot(
+        rawPq, 203.0f, convertedPq, ce::screenshot::ScreenshotHdrCalibration::AbsoluteHdr));
+    const auto* bgraPq = reinterpret_cast<const ce::screenshot::Bgra8Pixel*>(convertedPq.pixels.data());
+
+    for (float sliderNits : {80.0f, 203.0f, 400.0f}) {
+        ce::screenshot::RawScreenshot convertedWgc;
+        ASSERT_TRUE(ce::screenshot::ConvertHdrToSdrScreenshot(
+            rawScRgb, sliderNits, convertedWgc, ce::screenshot::ScreenshotHdrCalibration::DwmComposedAuto));
+        const auto* bgraWgc = reinterpret_cast<const ce::screenshot::Bgra8Pixel*>(convertedWgc.pixels.data());
+        for (size_t i = 0; i < swatchNits.size(); ++i) {
+            EXPECT_NEAR(bgraWgc[i].r, bgraPq[i].r, 1) << "slider=" << sliderNits << " nits=" << swatchNits[i];
+            EXPECT_NEAR(bgraWgc[i].g, bgraPq[i].g, 1) << "slider=" << sliderNits << " nits=" << swatchNits[i];
+            EXPECT_NEAR(bgraWgc[i].b, bgraPq[i].b, 1) << "slider=" << sliderNits << " nits=" << swatchNits[i];
+        }
+    }
+
+    // Dark HDR cave (p99.9 = 140 nits < 400-nit slider) captured with AbsoluteHdr calibration
+    // (known HDR game via hook scRGB or WGC targeting an active injected HDR game) must also
+    // match inject HDR10 instead of being treated as a dark 400-nit SDR desktop.
+    std::vector<uint32_t> darkPq(kPixels, PackPqRec2020Nits(40.0, 40.0, 40.0));
+    std::vector<uint16_t> darkScRgb(kPixels * 4);
+    for (uint32_t i = 0; i < kPixels; ++i) {
+        const float nits = (i < 20) ? 140.0f : 40.0f;
+        darkPq[i] = PackPqRec2020Nits(nits, nits, nits);
+        const uint16_t half = FloatToHalf(nits / 80.0f);
+        darkScRgb[i * 4 + 0] = half;
+        darkScRgb[i * 4 + 1] = half;
+        darkScRgb[i * 4 + 2] = half;
+        darkScRgb[i * 4 + 3] = FloatToHalf(1.0f);
+    }
+    ce::screenshot::RawScreenshot rawDarkPq;
+    ce::screenshot::RawScreenshot rawDarkScRgb;
+    ASSERT_TRUE(ce::screenshot::MakeRawScreenshot(reinterpret_cast<const uint8_t*>(darkPq.data()), kDim, kDim, kDim * 4,
+                                                  ScreenshotPixelFormat::R10G10B10A2,
+                                                  ScreenshotColorEncoding::BT2020_PQ, rawDarkPq));
+    ASSERT_TRUE(ce::screenshot::MakeRawScreenshot(reinterpret_cast<const uint8_t*>(darkScRgb.data()), kDim, kDim,
+                                                  kDim * 8, ScreenshotPixelFormat::RGBA16F,
+                                                  ScreenshotColorEncoding::LinearScRGB, rawDarkScRgb));
+    ce::screenshot::RawScreenshot convertedDarkPq;
+    ce::screenshot::RawScreenshot convertedDarkWgc;
+    ASSERT_TRUE(ce::screenshot::ConvertHdrToSdrScreenshot(
+        rawDarkPq, 203.0f, convertedDarkPq, ce::screenshot::ScreenshotHdrCalibration::AbsoluteHdr));
+    ASSERT_TRUE(ce::screenshot::ConvertHdrToSdrScreenshot(
+        rawDarkScRgb, 400.0f, convertedDarkWgc, ce::screenshot::ScreenshotHdrCalibration::AbsoluteHdr));
+    const auto* bgraDarkPq = reinterpret_cast<const ce::screenshot::Bgra8Pixel*>(convertedDarkPq.pixels.data());
+    const auto* bgraDarkWgc = reinterpret_cast<const ce::screenshot::Bgra8Pixel*>(convertedDarkWgc.pixels.data());
+    EXPECT_NEAR(bgraDarkWgc[0].r, bgraDarkPq[0].r, 1);
+    EXPECT_NEAR(bgraDarkWgc[25].r, bgraDarkPq[25].r, 1);
+
+    // Pure-SDR desktop on a 400-nit slider (with 1-pixel 10,000-nit outlier) must still stay 1:1.
+    std::vector<uint16_t> sdr400Desktop(kPixels * 4);
+    for (uint32_t i = 0; i < kPixels; ++i) {
+        const float nits = (i == 0) ? 72.0f : (i == 2 ? 10000.0f : 400.0f);
+        const uint16_t half = FloatToHalf(nits / 80.0f);
+        sdr400Desktop[i * 4 + 0] = half;
+        sdr400Desktop[i * 4 + 1] = half;
+        sdr400Desktop[i * 4 + 2] = half;
+        sdr400Desktop[i * 4 + 3] = FloatToHalf(1.0f);
+    }
+    ce::screenshot::RawScreenshot rawSdr400;
+    ce::screenshot::RawScreenshot convertedSdr400;
+    ASSERT_TRUE(ce::screenshot::MakeRawScreenshot(reinterpret_cast<const uint8_t*>(sdr400Desktop.data()), kDim, kDim,
+                                                  kDim * 8, ScreenshotPixelFormat::RGBA16F,
+                                                  ScreenshotColorEncoding::LinearScRGB, rawSdr400));
+    ASSERT_TRUE(ce::screenshot::ConvertHdrToSdrScreenshot(
+        rawSdr400, 400.0f, convertedSdr400, ce::screenshot::ScreenshotHdrCalibration::DwmComposedAuto));
+    const auto* bgraSdr400 = reinterpret_cast<const ce::screenshot::Bgra8Pixel*>(convertedSdr400.pixels.data());
+    EXPECT_NEAR(bgraSdr400[0].r, 118, 1);
+    EXPECT_EQ(bgraSdr400[1].r, 255);
 }
 
 TEST(HdrTonemapPolicyTest, ConvertHdrToSdrScreenshotPreservesPureSdrDesktopWhiteAndExtendsHighPeak) {

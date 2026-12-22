@@ -45,32 +45,49 @@ inline double ResolveSourcePeakNits(double whiteNits, double configuredPeakNits 
     return floorPeak;
 }
 
-// Selects the screenshot tone-map peak ceiling from full-frame statistics:
-// - Pure-SDR scRGB captures (e.g. SDR Windows desktop while HDR is enabled) have
-//   no material content above sdrWhiteNits; using frameP999Nits (ignoring stray
-//   1-pixel outliers) returns whiteNits so Extended Reinhard reduces to an exact
-//   1:1 SDR identity (#FFFFFF stays #FFFFFF).
-// - Slightly-above-white scRGB captures in (1.05 * white, 1.50 * white) ramp
-//   smoothly from whiteNits to the static HDR floor so there is no abrupt cliff
-//   at the 1.05x boundary while real HDR scenes (>= 1.50 * white, including
-//   400-500 nit daylight shots) keep the static floor (>= max(1000, white * 4))
-//   and extend upward to p99.9 for 2000-4000+ nit games.
-inline double SelectScreenshotToneMapPeakNits(double sdrWhiteNits, double frameP999Nits, bool isScRgb) {
-    const double whiteNits = ClampWhiteNits(sdrWhiteNits);
-    const double basePeak = ResolveSourcePeakNits(whiteNits);
-    if (isScRgb && std::isfinite(frameP999Nits) && frameP999Nits >= 0.0) {
-        const double sdrCeilingNits = whiteNits * 1.05;
-        const double hdrFloorThresholdNits = whiteNits * 1.50;
-        if (frameP999Nits <= sdrCeilingNits)
-            return whiteNits;
-        if (frameP999Nits < hdrFloorThresholdNits) {
-            const double blend = (frameP999Nits - sdrCeilingNits) / (hdrFloorThresholdNits - sdrCeilingNits);
-            return whiteNits + blend * (basePeak - whiteNits);
-        }
+struct ScreenshotToneMapParams {
+    double whiteNits = kReferenceDiffuseWhiteNits;
+    double peakNits = kMinSourcePeakNits;
+};
+
+// Selects both diffuse-white calibration and peak ceiling for screenshot tone-mapping:
+// - Known absolute-luminance HDR sources (allowSdrDesktopCalibration == false:
+//   native HDR10 PQ, native scRGB HDR swapchains, or WGC targeting a known HDR
+//   game) calibrate against ITU-R BT.2408 203-nit diffuse white independent of
+//   Windows' desktop SDR brightness slider, keeping the static 1000-nit floor
+//   and extending upward to p99.9 for >1000-nit HDR scenes.
+// - DWM-composed scRGB captures whose content may be SDR desktop or HDR
+//   (allowSdrDesktopCalibration == true: WGC desktop/window/retake) keep
+//   pure-SDR frames (p99.9 <= sdrWhite * 1.05, ignoring stray 1-pixel outliers)
+//   at exact 1:1 SDR calibrated to sdrWhite (#FFFFFF stays #FFFFFF), ramp both
+//   white and peak smoothly across (1.05 * sdrWhite, hdrFloorThreshold), and
+//   switch to BT.2408 203-nit absolute HDR calibration once p99.9 proves real
+//   HDR content (>= hdrFloorThreshold), matching inject HDR10 screenshots
+//   regardless of Windows' SDR content brightness slider.
+inline ScreenshotToneMapParams SelectScreenshotToneMapParams(double windowsSdrWhiteNits, double frameP999Nits,
+                                                             bool allowSdrDesktopCalibration) {
+    const double hdrWhite = kReferenceDiffuseWhiteNits;
+    const double hdrBasePeak = ResolveSourcePeakNits(hdrWhite);
+    const double hdrPeak = (std::isfinite(frameP999Nits) && frameP999Nits > hdrBasePeak)
+                               ? std::min(frameP999Nits, kPqPeakNits)
+                               : hdrBasePeak;
+    if (!allowSdrDesktopCalibration || !std::isfinite(frameP999Nits) || frameP999Nits < 0.0)
+        return {hdrWhite, hdrPeak};
+
+    const double sdrWhite = ClampWhiteNits(windowsSdrWhiteNits);
+    const double sdrCeilingNits = sdrWhite * 1.05;
+    const double hdrFloorThresholdNits = sdrCeilingNits + std::min(sdrWhite * 0.45, 100.0);
+    if (frameP999Nits <= sdrCeilingNits)
+        return {sdrWhite, sdrWhite};
+    if (frameP999Nits < hdrFloorThresholdNits) {
+        const double blend = (frameP999Nits - sdrCeilingNits) / (hdrFloorThresholdNits - sdrCeilingNits);
+        return {sdrWhite + blend * (hdrWhite - sdrWhite), sdrWhite + blend * (hdrPeak - sdrWhite)};
     }
-    if (std::isfinite(frameP999Nits) && frameP999Nits > basePeak)
-        return std::min(frameP999Nits, kPqPeakNits);
-    return basePeak;
+    return {hdrWhite, hdrPeak};
+}
+
+inline double SelectScreenshotToneMapPeakNits(double sdrWhiteNits, double frameP999Nits, bool isScRgb) {
+    return SelectScreenshotToneMapParams(sdrWhiteNits, frameP999Nits, isScRgb).peakNits;
 }
 
 inline double EncodeSt2084(double nits) {

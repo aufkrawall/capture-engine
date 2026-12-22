@@ -25,7 +25,8 @@ ReservedCaptureOutput ReserveScreenshotStaging(const std::filesystem::path& outp
 
 // Defined in screenshot_hdr_encoding.cpp. A non-null nameSeed publishes under a
 // caller-chosen name so both variants of one capture share it.
-bool ConvertHdrToSdrScreenshot(const RawScreenshot& screenshot, float sdrWhiteNits, RawScreenshot& converted);
+bool ConvertHdrToSdrScreenshot(const RawScreenshot& screenshot, float sdrWhiteNits, RawScreenshot& converted,
+                               ScreenshotHdrCalibration hdrCalibration = ScreenshotHdrCalibration::DwmComposedAuto);
 bool SaveHdrAvif(const std::filesystem::path& outputDirectory, const RawScreenshot& screenshot,
                  const OutputNameSeed* nameSeed, std::filesystem::path& publishedPath);
 

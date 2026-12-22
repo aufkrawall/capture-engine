@@ -39,6 +39,15 @@ enum class ScreenshotOutputColorSpace : uint8_t {
     SourceAndBt709 = 2,
 };
 
+enum class ScreenshotHdrCalibration : uint8_t {
+    // DWM-composed scRGB (WGC / desktop readback) that may hold either pure-SDR
+    // desktop windows scaled by Windows' SDR slider or absolute-nit HDR content.
+    DwmComposedAuto = 0,
+    // Known absolute-luminance HDR (native HDR10 PQ, native scRGB HDR swapchain,
+    // or WGC targeting an active HDR game): always use BT.2408 203-nit white.
+    AbsoluteHdr = 1,
+};
+
 enum class ScreenshotCaptureMethod : uint8_t {
     Auto = 0,
     WgcMonitor = 1,
@@ -98,6 +107,7 @@ bool IsHdrScreenshotSource(const RawScreenshot& screenshot);
 bool SaveRawScreenshot(const std::filesystem::path& outputDirectory, const RawScreenshot& screenshot,
                        ScreenshotPublication& published,
                        ScreenshotOutputColorSpace outputColorSpace = ScreenshotOutputColorSpace::PreserveSource,
-                       float sdrWhiteNits = 203.0f);
+                       float sdrWhiteNits = 203.0f,
+                       ScreenshotHdrCalibration hdrCalibration = ScreenshotHdrCalibration::DwmComposedAuto);
 
 }  // namespace ce::screenshot

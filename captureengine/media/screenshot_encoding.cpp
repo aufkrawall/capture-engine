@@ -609,9 +609,10 @@ bool IsHdrScreenshotSource(const RawScreenshot& screenshot) {
 namespace {
 
 bool SaveToneMappedPng(const std::filesystem::path& outputDirectory, const RawScreenshot& screenshot,
-                       float sdrWhiteNits, const OutputNameSeed* nameSeed, std::filesystem::path& publishedPath) {
+                       float sdrWhiteNits, ScreenshotHdrCalibration hdrCalibration, const OutputNameSeed* nameSeed,
+                       std::filesystem::path& publishedPath) {
     RawScreenshot converted;
-    return ConvertHdrToSdrScreenshot(screenshot, sdrWhiteNits, converted) &&
+    return ConvertHdrToSdrScreenshot(screenshot, sdrWhiteNits, converted, hdrCalibration) &&
            SavePixelsAsPng(outputDirectory, converted, nameSeed, publishedPath);
 }
 
@@ -623,7 +624,8 @@ bool SaveToneMappedPng(const std::filesystem::path& outputDirectory, const RawSc
 // Both variants publish under one shared name seed, so the pair differs only by
 // extension. Neither branch is allowed to mask the other's failure.
 bool SaveHdrAndSdrScreenshots(const std::filesystem::path& outputDirectory, const RawScreenshot& screenshot,
-                              float sdrWhiteNits, ScreenshotPublication& published) {
+                              float sdrWhiteNits, ScreenshotHdrCalibration hdrCalibration,
+                              ScreenshotPublication& published) {
     const OutputNameSeed nameSeed = ce::capture_output::MakeOutputNameSeed();
     std::filesystem::path hdrPath;
     bool hdrSaved = false;
@@ -642,7 +644,7 @@ bool SaveHdrAndSdrScreenshots(const std::filesystem::path& outputDirectory, cons
     std::filesystem::path sdrPath;
     bool sdrSaved = false;
     try {
-        sdrSaved = SaveToneMappedPng(outputDirectory, screenshot, sdrWhiteNits, &nameSeed, sdrPath);
+        sdrSaved = SaveToneMappedPng(outputDirectory, screenshot, sdrWhiteNits, hdrCalibration, &nameSeed, sdrPath);
     } catch (...) {
         if (hdrWorker.joinable()) {
             hdrWorker.join();
@@ -671,7 +673,7 @@ bool SaveHdrAndSdrScreenshots(const std::filesystem::path& outputDirectory, cons
 
 bool SaveRawScreenshot(const std::filesystem::path& outputDirectory, const RawScreenshot& screenshot,
                        ScreenshotPublication& published, ScreenshotOutputColorSpace outputColorSpace,
-                       float sdrWhiteNits) {
+                       float sdrWhiteNits, ScreenshotHdrCalibration hdrCalibration) {
     published = {};
     if (screenshot.pixels.size() != screenshot.header.payloadSize ||
         !ValidateRawHeader(screenshot.header, screenshot.header.totalSize, screenshot.header.requestId)) {
@@ -690,9 +692,9 @@ bool SaveRawScreenshot(const std::filesystem::path& outputDirectory, const RawSc
     if (!IsHdrScreenshotSource(screenshot))
         return false;
     if (outputColorSpace == ScreenshotOutputColorSpace::Bt709)
-        return SaveToneMappedPng(outputDirectory, screenshot, sdrWhiteNits, nullptr, published.sdrPath);
+        return SaveToneMappedPng(outputDirectory, screenshot, sdrWhiteNits, hdrCalibration, nullptr, published.sdrPath);
     if (outputColorSpace == ScreenshotOutputColorSpace::SourceAndBt709)
-        return SaveHdrAndSdrScreenshots(outputDirectory, screenshot, sdrWhiteNits, published);
+        return SaveHdrAndSdrScreenshots(outputDirectory, screenshot, sdrWhiteNits, hdrCalibration, published);
     return SaveHdrAvif(outputDirectory, screenshot, nullptr, published.hdrPath);
 }
 

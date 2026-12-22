@@ -12,6 +12,7 @@
 #include "common/ipc/session_ipc_security.h"
 #include "common/ipc/shared_defs.h"
 #include "screenshot_encoding.h"
+#include "screenshot_encoding_internal.h"
 #include "wgc_capture.h"
 
 // clang-format off
@@ -50,31 +51,8 @@ constexpr DWORD kHookScreenshotTimeoutMs = 15000;
 std::atomic<uint64_t> g_screenshotRequestSequence{1};
 std::mutex g_screenshotMutex;
 
-template <typename T>
-void SafeRelease(T*& object) {
-    if (object) {
-        object->Release();
-        object = nullptr;
-    }
-}
-
-class HandleGuard {
-public:
-    HandleGuard() = default;
-    explicit HandleGuard(HANDLE handle) : handle_(handle) {}
-    ~HandleGuard() {
-        if (handle_ && handle_ != INVALID_HANDLE_VALUE)
-            CloseHandle(handle_);
-    }
-    HandleGuard(const HandleGuard&) = delete;
-    HandleGuard& operator=(const HandleGuard&) = delete;
-    HANDLE Get() const {
-        return handle_;
-    }
-
-private:
-    HANDLE handle_ = nullptr;
-};
+using ce::HandleGuard;
+using ce::screenshot::WideToUtf8;
 
 class MappedViewGuard {
 public:
@@ -102,21 +80,6 @@ public:
 private:
     HRESULT result_ = E_FAIL;
 };
-
-std::string WideToUtf8(const std::wstring& text) {
-    if (text.empty())
-        return {};
-    const int length = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, text.data(), static_cast<int>(text.size()),
-                                           nullptr, 0, nullptr, nullptr);
-    if (length <= 0)
-        return {};
-    std::string result(static_cast<size_t>(length), '\0');
-    if (WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, text.data(), static_cast<int>(text.size()), result.data(),
-                            length, nullptr, nullptr) != length) {
-        return {};
-    }
-    return result;
-}
 
 bool CaptureD3D11Texture(ID3D11Texture2D* texture, bool isHdrPresentation, RawScreenshot& screenshot) {
     if (!texture)
@@ -291,10 +254,10 @@ bool TryHookScreenshot(const std::filesystem::path& outputDirectory, RawScreensh
                        HMONITOR& sourceMonitor) {
     sourceMonitor = nullptr;
     HandleGuard discovery(OpenFileMappingW(FILE_MAP_READ, FALSE, SHARED_MEM_DISCOVERY));
-    if (!discovery.Get())
+    if (!discovery.get())
         return false;
     auto* discoveryInfo =
-        static_cast<DiscoveryInfo*>(MapViewOfFile(discovery.Get(), FILE_MAP_READ, 0, 0, sizeof(DiscoveryInfo)));
+        static_cast<DiscoveryInfo*>(MapViewOfFile(discovery.get(), FILE_MAP_READ, 0, 0, sizeof(DiscoveryInfo)));
     if (!discoveryInfo)
         return false;
     MappedViewGuard discoveryView(discoveryInfo);
@@ -304,10 +267,10 @@ bool TryHookScreenshot(const std::filesystem::path& outputDirectory, RawScreensh
     wchar_t sharedMemoryName[64]{};
     GenerateSharedMemName(sharedMemoryName, std::size(sharedMemoryName), discoveryInfo->GetInjectPid());
     HandleGuard mapping(OpenFileMappingW(FILE_MAP_READ | FILE_MAP_WRITE, FALSE, sharedMemoryName));
-    if (!mapping.Get())
+    if (!mapping.get())
         return false;
     auto* sharedMemory = static_cast<SharedMemoryLayout*>(
-        MapViewOfFile(mapping.Get(), FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, sizeof(SharedMemoryLayout)));
+        MapViewOfFile(mapping.get(), FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, sizeof(SharedMemoryLayout)));
     if (!sharedMemory)
         return false;
     MappedViewGuard sharedMemoryView(sharedMemory);
@@ -353,7 +316,7 @@ bool TryHookScreenshot(const std::filesystem::path& outputDirectory, RawScreensh
                  static_cast<unsigned long long>(requestId));
         HandleGuard completionEvent(
             CreateEventA(ce::session_ipc_security::SharedSecurityAttributes(), FALSE, FALSE, eventName));
-        if (!completionEvent.Get() || GetLastError() == ERROR_ALREADY_EXISTS)
+        if (!completionEvent.get() || GetLastError() == ERROR_ALREADY_EXISTS)
             continue;
 
         sharedMemory->runtimeState.screenshotRequestId.store(0, std::memory_order_release);
@@ -369,7 +332,7 @@ bool TryHookScreenshot(const std::filesystem::path& outputDirectory, RawScreensh
                                                           std::memory_order_release);
         sharedMemory->runtimeState.screenshotRequestId.store(requestId, std::memory_order_release);
 
-        const DWORD waitResult = WaitForSingleObject(completionEvent.Get(), kHookScreenshotTimeoutMs);
+        const DWORD waitResult = WaitForSingleObject(completionEvent.get(), kHookScreenshotTimeoutMs);
         const bool completed =
             waitResult == WAIT_OBJECT_0 &&
             sharedMemory->runtimeState.screenshotCompletedRequestId.load(std::memory_order_acquire) == requestId;
@@ -470,44 +433,71 @@ bool IsCapturableWindow(HWND hwnd) {
            hwnd != GetShellWindow();
 }
 
-uint32_t QueryActiveInjectSourcePid() {
+struct ActiveInjectSource {
+    uint32_t pid = 0;
+    bool isHdr = false;
+};
+
+ActiveInjectSource QueryActiveInjectSource() {
     HandleGuard discovery(OpenFileMappingW(FILE_MAP_READ, FALSE, SHARED_MEM_DISCOVERY));
-    if (!discovery.Get())
-        return 0;
+    if (!discovery.get())
+        return {};
     auto* discoveryInfo =
-        static_cast<DiscoveryInfo*>(MapViewOfFile(discovery.Get(), FILE_MAP_READ, 0, 0, sizeof(DiscoveryInfo)));
+        static_cast<DiscoveryInfo*>(MapViewOfFile(discovery.get(), FILE_MAP_READ, 0, 0, sizeof(DiscoveryInfo)));
     if (!discoveryInfo)
-        return 0;
+        return {};
     MappedViewGuard discoveryView(discoveryInfo);
     if (!ValidateDiscoveryInfo(discoveryInfo) || discoveryInfo->GetInjectPid() == 0)
-        return 0;
+        return {};
 
     wchar_t sharedMemoryName[64]{};
     GenerateSharedMemName(sharedMemoryName, std::size(sharedMemoryName), discoveryInfo->GetInjectPid());
     HandleGuard mapping(OpenFileMappingW(FILE_MAP_READ, FALSE, sharedMemoryName));
-    if (!mapping.Get())
-        return 0;
+    if (!mapping.get())
+        return {};
     auto* sharedMemory =
-        static_cast<SharedMemoryLayout*>(MapViewOfFile(mapping.Get(), FILE_MAP_READ, 0, 0, sizeof(SharedMemoryLayout)));
+        static_cast<SharedMemoryLayout*>(MapViewOfFile(mapping.get(), FILE_MAP_READ, 0, 0, sizeof(SharedMemoryLayout)));
     if (!sharedMemory)
-        return 0;
+        return {};
     MappedViewGuard sharedMemoryView(sharedMemory);
     if (!ValidateSharedMemory(sharedMemory) || sharedMemory->GetVersion() != SHARED_MEMORY_VERSION)
-        return 0;
+        return {};
     const uint32_t sourcePid = sharedMemory->GetSourcePid();
-    return (sourcePid != 0 && IsSourceProcessAlive(sourcePid)) ? sourcePid : 0;
+    if (sourcePid == 0 || !IsSourceProcessAlive(sourcePid))
+        return {};
+    return {sourcePid, sharedMemory->GetIsHDR()};
 }
 
-HWND ResolveWgcTargetWindow() {
+bool IsWindowOwnedByPid(HWND hwnd, uint32_t pid) {
+    if (!hwnd || pid == 0)
+        return false;
+    DWORD windowPid = 0;
+    GetWindowThreadProcessId(hwnd, &windowPid);
+    return windowPid == pid;
+}
+
+bool IsWindowCoveringMonitor(HWND hwnd, HMONITOR monitor) {
+    if (!hwnd || !monitor || MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) != monitor)
+        return false;
+    RECT windowRect{};
+    RECT covered{};
+    MONITORINFO monitorInfo{};
+    monitorInfo.cbSize = sizeof(monitorInfo);
+    if (!GetWindowRect(hwnd, &windowRect) || !GetMonitorInfoW(monitor, &monitorInfo) ||
+        !IntersectRect(&covered, &windowRect, &monitorInfo.rcMonitor)) {
+        return false;
+    }
+    const LONG monW = monitorInfo.rcMonitor.right - monitorInfo.rcMonitor.left;
+    const LONG monH = monitorInfo.rcMonitor.bottom - monitorInfo.rcMonitor.top;
+    return monW > 0 && monH > 0 && (covered.right - covered.left) * 10 >= monW * 9 &&
+           (covered.bottom - covered.top) * 10 >= monH * 9;
+}
+
+HWND ResolveWgcTargetWindow(uint32_t hookedPid) {
     HWND foreground = GetForegroundWindow();
-    const uint32_t hookedPid = QueryActiveInjectSourcePid();
     if (hookedPid != 0) {
-        if (IsCapturableWindow(foreground)) {
-            DWORD fgPid = 0;
-            GetWindowThreadProcessId(foreground, &fgPid);
-            if (fgPid == hookedPid)
-                return foreground;
-        }
+        if (IsCapturableWindow(foreground) && IsWindowOwnedByPid(foreground, hookedPid))
+            return foreground;
         HWND hookedWindow = GetMainWindowForProcess(hookedPid);
         if (IsCapturableWindow(hookedWindow))
             return hookedWindow;
@@ -530,19 +520,17 @@ HMONITOR ResolveWgcTargetMonitor(HWND targetWindow) {
 bool TryWgcScreenshot(RawScreenshot& screenshot, HMONITOR& capturedMonitor, HMONITOR targetMonitor = nullptr,
                       HWND targetWindow = nullptr) {
     capturedMonitor = nullptr;
-    ID3D11Device* device = nullptr;
-    ID3D11DeviceContext* context = nullptr;
+    ce::ComGuard<ID3D11Device> deviceGuard;
+    ce::ComGuard<ID3D11DeviceContext> contextGuard;
     // NOLINTNEXTLINE(bugprone-invalid-enum-default-initialization) - zero-initialized placeholder; enum fields are assigned before use
     D3D_FEATURE_LEVEL featureLevel{};
     const HRESULT createResult =
         D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0,
-                          D3D11_SDK_VERSION, &device, &featureLevel, &context);
-    if (FAILED(createResult) || !device || !context) {
-        SafeRelease(context);
-        SafeRelease(device);
+                          D3D11_SDK_VERSION, deviceGuard.addressof(), &featureLevel, contextGuard.addressof());
+    if (FAILED(createResult) || !deviceGuard || !contextGuard)
         return false;
-    }
 
+    ID3D11Device* device = deviceGuard.get();
     bool captured = false;
     WGCCapture wgc;
     const bool initialized = targetWindow    ? wgc.InitForWindow(device, targetWindow)
@@ -563,8 +551,6 @@ bool TryWgcScreenshot(RawScreenshot& screenshot, HMONITOR& capturedMonitor, HMON
         }
         wgc.StopCapture();
     }
-    context->Release();
-    device->Release();
     return captured;
 }
 
@@ -693,14 +679,17 @@ ScreenshotResult TakeScreenshot(const std::string& screenshotDirectory, const st
             DescribeOutputColorSpace(outputColorSpace), captureMethod.c_str());
 
     if (resolvedMethod != ce::screenshot::ScreenshotCaptureMethod::Auto) {
-        const HWND targetWindow = ResolveWgcTargetWindow();
+        const ActiveInjectSource activeSource = QueryActiveInjectSource();
+        const HWND targetWindow = ResolveWgcTargetWindow(activeSource.pid);
         const HMONITOR targetMonitor = ResolveWgcTargetMonitor(targetWindow);
         HMONITOR wgcMonitor = nullptr;
         bool captured = false;
+        bool capturedWindow = false;
         const char* sourceLabel = "WGC monitor";
         if (resolvedMethod == ce::screenshot::ScreenshotCaptureMethod::WgcWindow) {
             if (targetWindow && TryWgcScreenshot(screenshot, wgcMonitor, nullptr, targetWindow)) {
                 captured = true;
+                capturedWindow = true;
                 sourceLabel = "WGC window";
             } else {
                 LogWarn("[Screenshot] WGC window capture %s; falling back to WGC monitor capture",
@@ -710,9 +699,19 @@ ScreenshotResult TakeScreenshot(const std::string& screenshotDirectory, const st
         if (!captured)
             captured = TryWgcScreenshot(screenshot, wgcMonitor, targetMonitor, nullptr);
         if (captured) {
-            const float sdrWhiteNits = toneMap ? QuerySdrWhiteNits(wgcMonitor ? wgcMonitor : targetMonitor)
-                                               : kPreservedSourcePaperWhiteNits;
-            if (SaveRawScreenshot(outputDirectory, screenshot, published, outputColorSpace, sdrWhiteNits)) {
+            const HMONITOR effectiveMonitor = wgcMonitor ? wgcMonitor : targetMonitor;
+            const HWND foreground = capturedWindow ? nullptr : GetForegroundWindow();
+            const bool knownHdrTarget =
+                activeSource.isHdr &&
+                (capturedWindow ? IsWindowOwnedByPid(targetWindow, activeSource.pid)
+                                : (IsWindowOwnedByPid(foreground, activeSource.pid) &&
+                                   IsWindowCoveringMonitor(foreground, effectiveMonitor)));
+            const auto hdrCalibration = knownHdrTarget ? ce::screenshot::ScreenshotHdrCalibration::AbsoluteHdr
+                                                       : ce::screenshot::ScreenshotHdrCalibration::DwmComposedAuto;
+            const float sdrWhiteNits =
+                (toneMap && !knownHdrTarget) ? QuerySdrWhiteNits(effectiveMonitor) : kPreservedSourcePaperWhiteNits;
+            if (SaveRawScreenshot(outputDirectory, screenshot, published, outputColorSpace, sdrWhiteNits,
+                                  hdrCalibration)) {
                 LogPublication(sourceLabel, published);
                 return {true, PublishedScreenshotPaths(published)};
             }
@@ -750,15 +749,11 @@ ScreenshotResult TakeScreenshot(const std::string& screenshotDirectory, const st
                     "colours are unverified");
             colorUnverified = true;
         }
-        // Native HDR10 swapchains emit absolute ST.2084 PQ nits (ITU-R BT.2408
-        // 203-nit diffuse white) independent of Windows' desktop SDR slider;
-        // only scRGB captures carry DWM-scaled SDR desktop content.
-        const bool isAbsoluteHdr10 =
-            screenshot.header.pixelFormat == static_cast<uint32_t>(ScreenshotPixelFormat::R10G10B10A2) &&
-            screenshot.header.colorEncoding == static_cast<uint32_t>(ScreenshotColorEncoding::BT2020_PQ);
-        const float sdrWhiteNits =
-            (!toneMap || isAbsoluteHdr10) ? kPreservedSourcePaperWhiteNits : QuerySdrWhiteNits(hookMonitor);
-        if (SaveRawScreenshot(outputDirectory, screenshot, published, outputColorSpace, sdrWhiteNits)) {
+        // Direct swapchain HDR captures (HDR10 PQ and native scRGB) emit absolute
+        // luminance calibrated to ITU-R BT.2408 203-nit diffuse white independent
+        // of Windows' desktop SDR slider.
+        if (SaveRawScreenshot(outputDirectory, screenshot, published, outputColorSpace, kPreservedSourcePaperWhiteNits,
+                              ce::screenshot::ScreenshotHdrCalibration::AbsoluteHdr)) {
             LogPublication("hook", published);
             return {true, PublishedScreenshotPaths(published), colorUnverified};
         }
@@ -784,9 +779,8 @@ ScreenshotResult TakeScreenshot(const std::string& screenshotDirectory, const st
         return {false, PublishedScreenshotPaths(published)};
     }
 
-    const float sdrWhiteNits = toneMap ? QuerySdrWhiteNits(desktopMonitor) : kPreservedSourcePaperWhiteNits;
     if (!TakeGdiScreenshot(screenshot) ||
-        !SaveRawScreenshot(outputDirectory, screenshot, published, outputColorSpace, sdrWhiteNits)) {
+        !SaveRawScreenshot(outputDirectory, screenshot, published, outputColorSpace, kPreservedSourcePaperWhiteNits)) {
         LogPublication("GDI", published);
         LogError("[Screenshot] GDI capture failed%s",
                  (!published.hdrPath.empty() || !published.sdrPath.empty()) ? "" : "; no partial output was published");
