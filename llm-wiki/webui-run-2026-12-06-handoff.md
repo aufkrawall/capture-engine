@@ -42,9 +42,8 @@ says which integrations are allowed: squash or rebase, never a merge commit.
    squash carried the run's whole delta - 346 files changed, 47582 insertions, 634 deletions, the
    squash commit's own diffstat - and the
    one artifact the unit's port had dropped - its browser step - landed as `test_8m`, together with the
-   `js/boot.js` guard that step needs. The 1.3 MB bundle of both lines stays at
-   `build/webui-run-2026-12-06.bundle` (gitignored), and the commits also survive in this checkout's
-   `refs/t3/orchestration-v2/checkpoints/*`.
+   `js/boot.js` guard that step needs. The local bundle of both lines was deleted in the 2026-12-22
+   cleanup; the commits survive only in this checkout's `refs/t3/orchestration-v2/checkpoints/*`.
 
 ## The workflow to use instead
 

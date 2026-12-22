@@ -32,6 +32,9 @@
 *.old
 *.xz
 
+# SPIR-V intermediates written by tools/compile_*_shaders.py; the generated headers are what is committed.
+/hook/vulkan_layer/shaders/*.spv
+
 # Runtime/generated data
 *.log
 *.csv
