@@ -48,17 +48,20 @@ using CrashExecutionFaultHandler = LONG (*)(EXCEPTION_POINTERS* pExceptionPointe
                                             ULONG_PTR faultAddr);
 void RegisterCrashExecutionFaultHandler(CrashExecutionFaultHandler handler);
 
-// Optional callback run on the fatal-crash path right before this process
-// writes its own dump. Writing the dump suspends the process's other threads,
-// so anything the rest of the desktop waits on - the controller's low-level
-// keyboard hook - has to be released first, or every keystroke on the machine
-// waits for the system hook timeout until the dump is done. The callback runs
-// on the crashing thread with the process in an unknown state: it must be
-// idempotent, must not allocate or log, and must not wait unboundedly.
-// Passing nullptr unregisters it.
+// Optional callbacks run on the fatal-crash path right before this process
+// writes its own dump, which suspends the process's other threads. One for each
+// stage, in this order:
+// - Release: what the rest of the desktop waits on. Without it - the
+//   controller's low-level keyboard hook - every keystroke on the machine waits
+//   for the system hook timeout until the dump is done. Must not wait.
+// - Flush: what is worth a short, bounded wait, such as the last log lines.
+// A callback runs on the crashing thread with the process in an unknown state:
+// it must be idempotent and must not allocate or log. Passing nullptr
+// unregisters the stage's callback.
 using CrashPreDumpCallback = void (*)();
-void RegisterCrashPreDumpCallback(CrashPreDumpCallback callback);
-// Unregisters `callback` only if it is still the registered one, so a component
+enum class CrashPreDumpStage { Release, Flush };
+void RegisterCrashPreDumpCallback(CrashPreDumpCallback callback, CrashPreDumpStage stage);
+// Unregisters `callback` only where it is still the registered one, so a component
 // tearing down cannot clear a callback another component registered since.
 void UnregisterCrashPreDumpCallback(CrashPreDumpCallback callback);
 

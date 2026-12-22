@@ -92,4 +92,20 @@ private:
     std::atomic<uint32_t> flushes_{0};
 };
 
+// The writers of the other logs a process has open, so that a crashing thread can flush all of them.
+class OpenWriters {
+public:
+    static constexpr size_t kMost = 32;
+
+    // Takes the writer and returns its place; its owner ends it with Replace(nullptr) there. nullptr when there is no
+    // place left: `writer` then stays with the caller, and a crash does not wait for its last lines.
+    CurrentWriter* Add(std::unique_ptr<FileWriter>& writer);
+    // CurrentWriter::Flush for all of them, `limitMs` in all. They write at the same time, each to its own file.
+    bool Flush(uint32_t limitMs);
+
+private:
+    std::mutex mutex_;  // two that look for a place
+    CurrentWriter places_[kMost];
+};
+
 }  // namespace ce::log

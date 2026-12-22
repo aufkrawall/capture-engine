@@ -38,6 +38,14 @@ void CountPreDump() {
     ++g_PreDumpCalls;
 }
 
+std::string g_PreDumpOrder;
+void NoteRelease() {
+    g_PreDumpOrder += "release ";
+}
+void NoteFlush() {
+    g_PreDumpOrder += "flush ";
+}
+
 }  // namespace
 
 TEST(KeyboardHookPolicyTest, TimeoutFollowsTheUserSettingWithinTheSystemCap) {
@@ -74,11 +82,11 @@ TEST(CrashPreDumpCallbackTest, RunsWhenRegisteredAndNotAfterUnregistering) {
     NotifyCrashPreDumpForTesting();
     EXPECT_EQ(g_PreDumpCalls, 0);
 
-    RegisterCrashPreDumpCallback(CountPreDump);
+    RegisterCrashPreDumpCallback(CountPreDump, CrashPreDumpStage::Release);
     NotifyCrashPreDumpForTesting();
     EXPECT_EQ(g_PreDumpCalls, 1);
 
-    RegisterCrashPreDumpCallback(nullptr);
+    RegisterCrashPreDumpCallback(nullptr, CrashPreDumpStage::Release);
     NotifyCrashPreDumpForTesting();
     EXPECT_EQ(g_PreDumpCalls, 1);
 }
@@ -88,7 +96,7 @@ void OtherPreDump() {}
 // A component tearing down must only remove its own callback.
 TEST(CrashPreDumpCallbackTest, UnregisteringLeavesAnotherComponentsCallbackInPlace) {
     g_PreDumpCalls = 0;
-    RegisterCrashPreDumpCallback(CountPreDump);
+    RegisterCrashPreDumpCallback(CountPreDump, CrashPreDumpStage::Release);
     UnregisterCrashPreDumpCallback(OtherPreDump);
     NotifyCrashPreDumpForTesting();
     EXPECT_EQ(g_PreDumpCalls, 1) << "a callback that was never registered removed the registered one";
@@ -97,6 +105,32 @@ TEST(CrashPreDumpCallbackTest, UnregisteringLeavesAnotherComponentsCallbackInPla
     NotifyCrashPreDumpForTesting();
     EXPECT_EQ(g_PreDumpCalls, 1);
     UnregisterCrashPreDumpCallback(CountPreDump);  // idempotent
+}
+
+// The controller has both: its log is opened first, but nobody's keyboard may wait for the disk.
+TEST(CrashPreDumpCallbackTest, TheKeyboardIsReleasedBeforeTheLogsAreFlushedWhateverRegisteredFirst) {
+    g_PreDumpOrder.clear();
+    RegisterCrashPreDumpCallback(NoteFlush, CrashPreDumpStage::Flush);
+    RegisterCrashPreDumpCallback(NoteRelease, CrashPreDumpStage::Release);
+    NotifyCrashPreDumpForTesting();
+    EXPECT_EQ(g_PreDumpOrder, "release flush ");
+
+    g_PreDumpOrder.clear();
+    UnregisterCrashPreDumpCallback(NoteRelease);
+    NotifyCrashPreDumpForTesting();
+    EXPECT_EQ(g_PreDumpOrder, "flush ") << "the hotkeys end before the log does";
+
+    UnregisterCrashPreDumpCallback(NoteFlush);
+    NotifyCrashPreDumpForTesting();
+    EXPECT_EQ(g_PreDumpOrder, "flush ");
+
+    // Every process that opens a log of its own flushes it.
+    for (const char* owner : {"runtime/platform/diagnostics_session.cpp", "captureengine/app/role_host.cpp"}) {
+        const std::string source = ReadSource(owner);
+        EXPECT_NE(source.find("RegisterCrashPreDumpCallback(&Log_FlushBeforeCrashDump, CrashPreDumpStage::Flush)"),
+                  std::string::npos) << owner;
+        EXPECT_NE(source.find("UnregisterCrashPreDumpCallback(&Log_FlushBeforeCrashDump)"), std::string::npos) << owner;
+    }
 }
 
 // The dump worker suspends the process; the release has to come first.
@@ -131,7 +165,7 @@ TEST(KeyboardHookSourceTest, HookThreadNeverLogsAndOutranksNormalThreads) {
     // An event the system already passed on is bookkept, never consumed.
     EXPECT_NE(callbackPath.find("if (pastTimeout)\n        return false;"), std::string::npos);
 
-    EXPECT_NE(hook.find("RegisterCrashPreDumpCallback(ReleaseHotkeyInputHookForCrash)"), std::string::npos);
+    EXPECT_NE(hook.find("RegisterCrashPreDumpCallback(ReleaseHotkeyInputHookForCrash, CrashPreDumpStage::Release)"), std::string::npos);
     EXPECT_NE(hook.find("UnregisterCrashPreDumpCallback(ReleaseHotkeyInputHookForCrash)"), std::string::npos);
 
     // The engine reports what the hook thread counted; the hotkey component logs each hook delivery.

@@ -38,8 +38,9 @@ private:
 // Initialize logging (opens file)
 void Log_Init(const std::string& filename, LogLevel level = LogLevel::Trace);
 void Log_Shutdown();
-// Gives the process log's writer half a second to hand over what is pending. For a crashing thread, right
-// before the dump suspends every other thread (RegisterCrashPreDumpCallback); it takes no lock.
+// Gives the writers of the process log and of every open sink half a second, in all, to hand over what is pending.
+// For a crashing thread, right before the dump suspends every other thread (CrashPreDumpStage::Flush); it takes no
+// lock.
 void Log_FlushBeforeCrashDump();
 void Log_SetLevel(LogLevel level);
 LogLevel Log_GetLevel();

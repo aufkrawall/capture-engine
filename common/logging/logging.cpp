@@ -14,6 +14,7 @@ static std::mutex g_LogMutex;
 // Written under g_LogMutex; a crashing thread reads it without. Never destroyed with the module's other
 // statics: an ending process has already killed the writer, which may have died holding its own lock.
 static ce::log::CurrentWriter g_LogWriter;
+static ce::log::OpenWriters g_SinkWriters;  // of every open Sink
 static std::string g_LogDirectory;  // guarded by g_LogMutex
 static std::atomic<bool> g_LoggingEnabled{false};
 static std::atomic<LogLevel> g_LogLevel{LogLevel::Trace};
@@ -21,8 +22,23 @@ static std::atomic<LogLevel> g_LogLevel{LogLevel::Trace};
 namespace ce::log {
 class Sink : public std::enable_shared_from_this<Sink> {
 public:
-    explicit Sink(std::unique_ptr<LineOutput> output) : writer(std::move(output)) {}
-    FileWriter writer;
+    explicit Sink(std::unique_ptr<LineOutput> output)
+        : own_(std::make_unique<FileWriter>(std::move(output))), writer(*own_), place_(g_SinkWriters.Add(own_)) {}
+    ~Sink() {
+        if (place_)
+            own_ = place_->Replace(nullptr);  // ended here, unless a crashing thread is still in it
+    }
+    Sink(const Sink&) = delete;
+    Sink& operator=(const Sink&) = delete;
+
+private:
+    std::unique_ptr<FileWriter> own_;  // while it has no place
+
+public:
+    FileWriter& writer;
+
+private:
+    CurrentWriter* const place_;
 };
 }  // namespace ce::log
 
@@ -77,8 +93,12 @@ void Log_Shutdown() {
 }
 
 void Log_FlushBeforeCrashDump() {
-    // Bounded: the crash may have hit the writer itself or a thread that holds its lock.
-    g_LogWriter.Flush(500);
+    // Bounded: the crash may have hit a writer itself or a thread that holds its lock.
+    constexpr uint64_t kLimitMs = 500;
+    const uint64_t begin = GetTickCount64();
+    g_LogWriter.Flush(static_cast<uint32_t>(kLimitMs));
+    const uint64_t taken = GetTickCount64() - begin;
+    g_SinkWriters.Flush(taken < kLimitMs ? static_cast<uint32_t>(kLimitMs - taken) : 0);
 }
 
 void Log_SetLevel(LogLevel level) {

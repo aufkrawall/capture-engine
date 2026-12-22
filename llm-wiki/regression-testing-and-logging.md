@@ -775,8 +775,9 @@ the CRT `abort()`/`std::terminate` pair, so the interesting frame is the third o
 - **A thread that logs never waits for a file (2026-12-18).** `common/logging/log_file_writer.h`: `Append` queues the line,
   one writer thread per file hands it to the system, normally within a millisecond. Before, every `Log()` wrote and flushed
   under the process-wide lock, and one write of 1110 ms froze the encoder thread for that long. A log is complete after
-  `Log_Shutdown` or with the last reference to its sink; tests read it only then. A crashing helper process flushes for up
-  to 0.5 s before its dump (`Log_FlushBeforeCrashDump`); a process killed from outside or by a fail-fast can lose its last
+  `Log_Shutdown` or with the last reference to its sink; tests read it only then. A crashing process flushes the
+  process log and every open sink (`OpenWriters`) for up to 0.5 s in all before its dump (`Log_FlushBeforeCrashDump`,
+  `CrashPreDumpStage::Flush`, after the keyboard hook's `Release`; the main process only since 2026-12-22); a process killed from outside or by a fail-fast can lose its last
   millisecond. `[LOGGING] Writing this file took N ms` explains hitches other programs had at that moment. A game's
   own threads hand their lines to the logger through shared memory, see "Hook log line format".
 - Prefer logs that make transition and ownership changes reconstructible later.

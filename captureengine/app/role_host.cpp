@@ -100,7 +100,7 @@ int RunHelperRole(ProcessMode mode, const char* commandLine) {
 
     if (IsAnyLoggingEnabled(RuntimeConfiguration().logLevel)) {
         Log_Init(logPath, RuntimeConfiguration().logLevel);
-        RegisterCrashPreDumpCallback(&Log_FlushBeforeCrashDump);
+        RegisterCrashPreDumpCallback(&Log_FlushBeforeCrashDump, CrashPreDumpStage::Flush);
         LogInfo("CaptureEngine Starting... Version: %s (Built: %s)", GetCaptureVersion(), GetBuildTimestamp());
         if (!runtimePathsExact) {
             LogWarn(

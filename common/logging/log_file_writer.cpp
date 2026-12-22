@@ -204,4 +204,25 @@ bool CurrentWriter::Flush(uint32_t limitMs) {
     return written;
 }
 
+CurrentWriter* OpenWriters::Add(std::unique_ptr<FileWriter>& writer) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    for (CurrentWriter& place : places_) {
+        if (!place.Get()) {
+            place.Replace(std::move(writer));
+            return &place;
+        }
+    }
+    return nullptr;
+}
+
+bool OpenWriters::Flush(uint32_t limitMs) {
+    const uint64_t deadline = GetTickCount64() + limitMs;
+    bool written = true;
+    for (CurrentWriter& place : places_) {
+        const uint64_t now = GetTickCount64();
+        written = place.Flush(now < deadline ? static_cast<uint32_t>(deadline - now) : 0) && written;
+    }
+    return written;
+}
+
 }  // namespace ce::log

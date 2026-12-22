@@ -134,6 +134,7 @@ std::unique_ptr<DiagnosticsSession> DiagnosticsSession::Open(const DiagnosticsOp
     }
     WriteSessionManifest(sessionDir, config, options.loggerEnabled, options.sensorEnabled);
     Log_Init(session->logPath_, config.logLevel);
+    RegisterCrashPreDumpCallback(&Log_FlushBeforeCrashDump, CrashPreDumpStage::Flush);
     session->logOpened_ = true;
     LogInfo("CaptureEngine Starting... Version: %s (Built: %s)", GetCaptureVersion(), GetBuildTimestamp());
     LogInfo("Process Mode: Controller (runtime, crash handler %s)", options.crashHandler ? "installed" : "not requested");
@@ -144,8 +145,10 @@ std::unique_ptr<DiagnosticsSession> DiagnosticsSession::Open(const DiagnosticsOp
 }
 
 DiagnosticsSession::~DiagnosticsSession() {
-    if (logOpened_)
+    if (logOpened_) {
+        UnregisterCrashPreDumpCallback(&Log_FlushBeforeCrashDump);
         Log_Shutdown();
+    }
 }
 
 }  // namespace ce::runtime

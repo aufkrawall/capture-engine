@@ -536,7 +536,7 @@ bool StartHotkeyInputHook(HotkeyDeliveryTarget target) {
         StopHotkeyInputHook();
         return false;
     }
-    RegisterCrashPreDumpCallback(ReleaseHotkeyInputHookForCrash);
+    RegisterCrashPreDumpCallback(ReleaseHotkeyInputHookForCrash, CrashPreDumpStage::Release);
     LogInfo(
         "[Hotkey] Keyboard hook installed; hotkeys also reach applications that suppress them "
         "(systemTimeout=%lu ms, timeCritical=%d)",

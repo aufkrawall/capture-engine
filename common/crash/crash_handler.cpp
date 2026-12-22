@@ -28,7 +28,7 @@ std::atomic<bool> g_DumpSuccessfullyWritten{false};
 std::atomic<bool> g_ForceUnhandledDump{false};
 static std::atomic<bool> g_CrashTraceActive{false};
 static std::atomic<CrashExecutionFaultHandler> g_ExecutionFaultHandler{nullptr};
-static std::atomic<CrashPreDumpCallback> g_PreDumpCallback{nullptr};
+static std::atomic<CrashPreDumpCallback> g_PreDumpCallbacks[2] = {};  // by CrashPreDumpStage
 static std::atomic<bool (*)(const char*, ce::crash_dump_policy::ExternalDumpScope, const ExternalDumpException*)>
     g_ExternalCrashDumpCapture{nullptr};
 static std::atomic<bool (*)()> g_ForeignOverlayLoadedQuery{nullptr};
@@ -495,21 +495,26 @@ void RegisterCrashExecutionFaultHandler(CrashExecutionFaultHandler handler) {
     g_ExecutionFaultHandler.store(handler, std::memory_order_release);
 }
 
-void RegisterCrashPreDumpCallback(CrashPreDumpCallback callback) {
-    g_PreDumpCallback.store(callback, std::memory_order_release);
+void RegisterCrashPreDumpCallback(CrashPreDumpCallback callback, CrashPreDumpStage stage) {
+    g_PreDumpCallbacks[static_cast<size_t>(stage)].store(callback, std::memory_order_release);
 }
 
 void UnregisterCrashPreDumpCallback(CrashPreDumpCallback callback) {
-    CrashPreDumpCallback expected = callback;
-    g_PreDumpCallback.compare_exchange_strong(expected, nullptr, std::memory_order_acq_rel);
+    for (auto& registered : g_PreDumpCallbacks) {
+        CrashPreDumpCallback expected = callback;
+        registered.compare_exchange_strong(expected, nullptr, std::memory_order_acq_rel);
+    }
 }
 
 void NotifyCrashPreDump() {
-    const CrashPreDumpCallback callback = g_PreDumpCallback.load(std::memory_order_acquire);
-    if (!callback)
-        return;
-    TraceCrash("Running pre-dump release callback");
-    callback();
+    for (const auto& registered : g_PreDumpCallbacks) {
+        const CrashPreDumpCallback callback = registered.load(std::memory_order_acquire);
+        if (!callback)
+            continue;
+        TraceCrash(&registered == &g_PreDumpCallbacks[0] ? "Running pre-dump release callback"
+                                                         : "Running pre-dump flush callback");
+        callback();
+    }
 }
 
 void RegisterCrashDumpEnvironmentHooks(const CrashDumpEnvironmentHooks& hooks) {

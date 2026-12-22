@@ -192,6 +192,55 @@ TEST(LogFileWriterTest, AWriterSomebodyStillFlushesIsNotEndedUnderThem) {
     EXPECT_NE(current.Replace(nullptr), nullptr);
 }
 
+// The roles of a recording write their own files inside the main process, and a crash must not lose the end of any.
+TEST(LogFileWriterTest, AFlushOfEveryOpenLogWaitsForAllOfThem) {
+    ce::log::OpenWriters open;
+    EXPECT_TRUE(open.Flush(0)) << "nothing is open";
+    std::vector<std::shared_ptr<StallingFile>> files;
+    std::vector<ce::log::CurrentWriter*> places;
+    for (int index = 0; index < 3; ++index) {
+        files.push_back(std::make_shared<StallingFile>());
+        files.back()->Stall();
+        auto writer = std::make_unique<FileWriter>(std::make_unique<StallingFile::Output>(files.back()));
+        FileWriter* const added = writer.get();
+        places.push_back(open.Add(writer));
+        ASSERT_NE(places.back(), nullptr);
+        EXPECT_EQ(writer, nullptr);
+        EXPECT_EQ(places.back()->Get(), added);
+        added->Append("[INFO]", "the last line");
+        files.back()->WaitUntilWriterIsInside(1);
+    }
+    EXPECT_FALSE(open.Flush(0));
+    files[0]->Resume();
+    files[1]->Resume();
+    EXPECT_FALSE(open.Flush(20)) << "one of them still does not answer, and that has to end";
+    files[2]->Resume();
+    EXPECT_TRUE(open.Flush(60'000));
+    for (const auto& file : files)
+        EXPECT_NE(file->Text().find("the last line"), std::string::npos);
+    for (ce::log::CurrentWriter* place : places)
+        EXPECT_NE(place->Replace(nullptr), nullptr) << "ended by its owner";
+}
+
+TEST(LogFileWriterTest, ALogWithoutAPlaceStaysWithItsOwner) {
+    ce::log::OpenWriters open;
+    auto file = std::make_shared<StallingFile>();
+    const auto another = [&] { return std::make_unique<FileWriter>(std::make_unique<StallingFile::Output>(file)); };
+    std::vector<ce::log::CurrentWriter*> places;
+    for (size_t index = 0; index < ce::log::OpenWriters::kMost; ++index) {
+        auto writer = another();
+        places.push_back(open.Add(writer));
+        ASSERT_NE(places.back(), nullptr);
+    }
+    auto oneMore = another();
+    EXPECT_EQ(open.Add(oneMore), nullptr);
+    ASSERT_NE(oneMore, nullptr);
+    EXPECT_NE(places[5]->Replace(nullptr), nullptr);
+    EXPECT_EQ(open.Add(oneMore), places[5]) << "a closed log makes room";
+    for (ce::log::CurrentWriter* place : places)
+        EXPECT_NE(place->Replace(nullptr), nullptr);
+}
+
 TEST(LogFileWriterTest, ConcurrentDrainWaitersAllWakeFromOneCompletedBatch) {
     auto file = std::make_shared<StallingFile>();
     file->Stall();
@@ -220,8 +269,18 @@ TEST(LogFileWriterTest, TheProcessLogIsCompleteAfterShutdownAndReadableAfterAFlu
     const std::string path = MakeTestPath("test_log_file_writer.log");
     Log_Init(path, LogLevel::Debug);
     LogInfo("before the flush");
+    const std::string rolePath = MakeTestPath("test_log_file_writer_role.log");
+    auto role = ce::log::OpenSink(rolePath);
+    ASSERT_NE(role, nullptr);
+    {
+        ce::log::SinkScope scope(role);
+        LogInfo("a role before the flush");
+    }
     Log_FlushBeforeCrashDump();
     EXPECT_NE(ReadTextFile(path).find("[INFO] before the flush"), std::string::npos);
+    EXPECT_NE(ReadTextFile(rolePath).find("[INFO] a role before the flush"), std::string::npos);
+    role.reset();
+    remove(rolePath.c_str());
     for (int i = 0; i < 200; ++i) {
         LogDebug("tail %d;", i);
     }
