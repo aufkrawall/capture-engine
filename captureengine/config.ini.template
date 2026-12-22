@@ -164,9 +164,9 @@ b_frames=0
 ; (encoder=auto picks the best H.264 encoder of the GPU),
 ; CBR, a two-second keyframe interval, 8-bit BT.709 4:2:0, and low-latency
 ; backend settings. All enabled audio sources are mixed through the existing
-; synchronized timeline into one 48 kHz stereo AAC track. When system audio is
-; recorded, a game's own audio source is left out, because system audio contains
-; it already.
+; synchronized timeline into one 48 kHz stereo AAC track. A game's own audio
+; source is left out while the game plays on an output that is recorded as well,
+; because that sound contains it already. On any other output it is added.
 
 [Screenshot]
 ; both saves an HDR source twice from the one capture: a native 10-bit
@@ -1187,8 +1187,9 @@ gpu_scheduling_priority=auto
 ; and app audio arrives and delay video to match it. Microphones have a separate
 ; timing value.
 ; With autodetect enabled, audio_capture_latency_ms=0 measures every output that is
-; recorded on its own, also one that comes into use during a recording. A positive value is a manual delay in milliseconds for all of
-; them and skips that test; capture_latency_ms in a source's section sets only its own.
+; recorded on its own, also one that comes into use during a recording. A positive
+; value is a manual delay in milliseconds for all of them and skips that test;
+; capture_latency_ms in a source's section sets only its own.
 audio_latency_autodetect=true
 audio_capture_latency_ms=0
 ; WGC and DXGI duplication video times are screen times that already trail the game's frames

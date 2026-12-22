@@ -1351,7 +1351,7 @@
                   "tier": "basic",
                   "widget": "toggle",
                   "label": "Offer streaming",
-                  "help": "Adds Start streaming to Home, the Record menu and the tray. It changes nothing about recordings: the recording hotkey always writes a file. A stream writes none, and only one of the two runs at a time. A stream has one sound track: when system audio is recorded, a game's own audio is left out of it, so nothing is heard twice."
+                  "help": "Adds Start streaming to Home, the Record menu and the tray. It changes nothing about recordings: the recording hotkey always writes a file. A stream writes none, and only one of the two runs at a time. A stream has one sound track: a game's own audio is left out while the game plays on an output that is recorded as well, so nothing is heard twice, and added when it plays on another one."
                 },
                 {
                   "key": "Streaming.service",
