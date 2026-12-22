@@ -74,6 +74,7 @@ struct ScreenshotPublication {
 
 // UTF-8 paths of what a capture published: the HDR variant first, then the SDR one. Empty when nothing
 // was published. A path that cannot be converted to UTF-8 is left out rather than reported wrong.
+std::string WideToUtf8(const std::wstring& text);
 std::vector<std::string> PublishedScreenshotPaths(const ScreenshotPublication& published);
 
 struct AvifEncodingPlan {

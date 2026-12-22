@@ -12,7 +12,6 @@
 #include "common/ipc/session_ipc_security.h"
 #include "common/ipc/shared_defs.h"
 #include "screenshot_encoding.h"
-#include "screenshot_encoding_internal.h"
 #include "wgc_capture.h"
 
 // clang-format off

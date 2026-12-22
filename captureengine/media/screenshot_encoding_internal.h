@@ -18,7 +18,6 @@ using ce::capture_output::OutputNameSeed;
 using ce::capture_output::ReservedCaptureOutput;
 
 // Defined in screenshot_encoding.cpp.
-std::string WideToUtf8(const std::wstring& text);
 bool FlushPath(const std::filesystem::path& path);
 float HalfToFloat(uint16_t half);
 ReservedCaptureOutput ReserveScreenshotStaging(const std::filesystem::path& outputDirectory);
