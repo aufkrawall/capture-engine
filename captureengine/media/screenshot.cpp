@@ -500,6 +500,11 @@ HMONITOR ResolveWgcTargetMonitor(HWND targetWindow) {
     return ResolveDesktopCaptureMonitor();
 }
 
+// Asked before a capture, which takes a moment: the image shows what was on the screen when it began.
+bool HdrGameFillsMonitor(const ActiveInjectSource& source, HMONITOR monitor) {
+    return source.isHdr && ProcessFillsMonitor(source.pid, monitor);
+}
+
 bool TryWgcScreenshot(RawScreenshot& screenshot, HMONITOR& capturedMonitor, HMONITOR targetMonitor = nullptr,
                       HWND targetWindow = nullptr) {
     capturedMonitor = nullptr;
@@ -535,6 +540,18 @@ bool TryWgcScreenshot(RawScreenshot& screenshot, HMONITOR& capturedMonitor, HMON
         wgc.StopCapture();
     }
     return captured;
+}
+
+// Saves what WGC took from `monitor`. An HDR game is in absolute nits; anything else may be the SDR desktop, whose
+// white is where the Windows slider of that monitor puts it.
+bool SaveWgcScreenshot(const std::filesystem::path& outputDirectory, const RawScreenshot& screenshot,
+                       ScreenshotPublication& published, ScreenshotOutputColorSpace outputColorSpace, HMONITOR monitor,
+                       bool showsHdrGame) {
+    const bool needsSlider = !showsHdrGame && outputColorSpace != ScreenshotOutputColorSpace::PreserveSource;
+    return SaveRawScreenshot(outputDirectory, screenshot, published, outputColorSpace,
+                             needsSlider ? QuerySdrWhiteNits(monitor) : ce::hdr_tonemap::kReferenceDiffuseWhiteNitsF,
+                             showsHdrGame ? ce::screenshot::ScreenshotHdrCalibration::AbsoluteHdr
+                                          : ce::screenshot::ScreenshotHdrCalibration::DwmComposedAuto);
 }
 
 ScreenshotOutputColorSpace ResolveOutputColorSpace(const std::string& colorSpace) {
@@ -650,12 +667,6 @@ ScreenshotResult TakeScreenshot(const std::string& screenshotDirectory, const st
     ScreenshotPublication published;
     const ScreenshotOutputColorSpace outputColorSpace = ResolveOutputColorSpace(colorSpace);
     const HMONITOR desktopMonitor = ResolveDesktopCaptureMonitor();
-    // Every policy but plain "auto" can tone-map, and only a measured Windows
-    // SDR white level of the CAPTURED display makes that tone map match
-    // forced-SDR video ("SDR content brightness" is per monitor). "auto"
-    // preserves the source encoding and needs no measured calibration.
-    constexpr float kPreservedSourcePaperWhiteNits = ce::hdr_tonemap::kReferenceDiffuseWhiteNitsF;
-    const bool toneMap = outputColorSpace != ScreenshotOutputColorSpace::PreserveSource;
     const ce::screenshot::ScreenshotCaptureMethod resolvedMethod =
         ce::screenshot::ResolveScreenshotCaptureMethod(captureMethod);
     LogInfo("[Screenshot] Output color policy: requested=%s resolved=%s capture_method=%s", colorSpace.c_str(),
@@ -665,8 +676,7 @@ ScreenshotResult TakeScreenshot(const std::string& screenshotDirectory, const st
         const ActiveInjectSource activeSource = QueryActiveInjectSource();
         const HWND targetWindow = ResolveWgcTargetWindow(activeSource.pid);
         const HMONITOR targetMonitor = ResolveWgcTargetMonitor(targetWindow);
-        // Asked before the capture, which takes a moment: the image shows what was on the screen when it began.
-        const bool hdrGameFillsMonitor = activeSource.isHdr && ProcessFillsMonitor(activeSource.pid, targetMonitor);
+        const bool hdrGameFillsMonitor = HdrGameFillsMonitor(activeSource, targetMonitor);
         HMONITOR wgcMonitor = nullptr;
         bool captured = false;
         bool capturedWindow = false;
@@ -684,16 +694,11 @@ ScreenshotResult TakeScreenshot(const std::string& screenshotDirectory, const st
         if (!captured)
             captured = TryWgcScreenshot(screenshot, wgcMonitor, targetMonitor, nullptr);
         if (captured) {
-            const HMONITOR effectiveMonitor = wgcMonitor ? wgcMonitor : targetMonitor;
-            const bool knownHdrTarget =
-                capturedWindow ? activeSource.isHdr && IsWindowOwnedByPid(targetWindow, activeSource.pid)
-                               : hdrGameFillsMonitor;
-            const auto hdrCalibration = knownHdrTarget ? ce::screenshot::ScreenshotHdrCalibration::AbsoluteHdr
-                                                       : ce::screenshot::ScreenshotHdrCalibration::DwmComposedAuto;
-            const float sdrWhiteNits =
-                (toneMap && !knownHdrTarget) ? QuerySdrWhiteNits(effectiveMonitor) : kPreservedSourcePaperWhiteNits;
-            if (SaveRawScreenshot(outputDirectory, screenshot, published, outputColorSpace, sdrWhiteNits,
-                                  hdrCalibration)) {
+            const bool showsHdrGame = capturedWindow
+                                          ? activeSource.isHdr && IsWindowOwnedByPid(targetWindow, activeSource.pid)
+                                          : hdrGameFillsMonitor;
+            if (SaveWgcScreenshot(outputDirectory, screenshot, published, outputColorSpace,
+                                  wgcMonitor ? wgcMonitor : targetMonitor, showsHdrGame)) {
                 LogPublication(sourceLabel, published);
                 return {true, PublishedScreenshotPaths(published)};
             }
@@ -715,9 +720,9 @@ ScreenshotResult TakeScreenshot(const std::string& screenshotDirectory, const st
             RawScreenshot desktopShot;
             HMONITOR wgcMonitor = nullptr;
             if (TryWgcScreenshot(desktopShot, wgcMonitor, hookMonitor, nullptr)) {
-                const float wgcWhiteNits = toneMap ? QuerySdrWhiteNits(wgcMonitor ? wgcMonitor : hookMonitor)
-                                                   : kPreservedSourcePaperWhiteNits;
-                if (SaveRawScreenshot(outputDirectory, desktopShot, published, outputColorSpace, wgcWhiteNits)) {
+                // Whether the game shows HDR is what the hook does not know here.
+                if (SaveWgcScreenshot(outputDirectory, desktopShot, published, outputColorSpace,
+                                      wgcMonitor ? wgcMonitor : hookMonitor, false)) {
                     LogPublication("WGC retake", published);
                     return {true, PublishedScreenshotPaths(published)};
                 }
@@ -734,7 +739,8 @@ ScreenshotResult TakeScreenshot(const std::string& screenshotDirectory, const st
         // Direct swapchain HDR captures (HDR10 PQ and native scRGB) emit absolute
         // luminance calibrated to ITU-R BT.2408 203-nit diffuse white independent
         // of Windows' desktop SDR slider.
-        if (SaveRawScreenshot(outputDirectory, screenshot, published, outputColorSpace, kPreservedSourcePaperWhiteNits,
+        if (SaveRawScreenshot(outputDirectory, screenshot, published, outputColorSpace,
+                              ce::hdr_tonemap::kReferenceDiffuseWhiteNitsF,
                               ce::screenshot::ScreenshotHdrCalibration::AbsoluteHdr)) {
             LogPublication("hook", published);
             return {true, PublishedScreenshotPaths(published), colorUnverified};
@@ -746,12 +752,13 @@ ScreenshotResult TakeScreenshot(const std::string& screenshotDirectory, const st
     }
 
     if (IsHdrDesktop()) {
-        LogInfo("[Screenshot] HDR desktop detected; using WGC readback");
+        // A game whose hook did not deliver its screenshot is still on this screen.
+        const bool showsHdrGame = HdrGameFillsMonitor(QueryActiveInjectSource(), desktopMonitor);
+        LogInfo("[Screenshot] HDR desktop detected; using WGC readback (hdrGame=%d)", showsHdrGame ? 1 : 0);
         HMONITOR wgcMonitor = nullptr;
         if (TryWgcScreenshot(screenshot, wgcMonitor)) {
-            const float sdrWhiteNits = toneMap ? QuerySdrWhiteNits(wgcMonitor ? wgcMonitor : desktopMonitor)
-                                               : kPreservedSourcePaperWhiteNits;
-            if (SaveRawScreenshot(outputDirectory, screenshot, published, outputColorSpace, sdrWhiteNits)) {
+            if (SaveWgcScreenshot(outputDirectory, screenshot, published, outputColorSpace,
+                                  wgcMonitor ? wgcMonitor : desktopMonitor, showsHdrGame)) {
                 LogPublication("WGC", published);
                 return {true, PublishedScreenshotPaths(published)};
             }
@@ -762,7 +769,7 @@ ScreenshotResult TakeScreenshot(const std::string& screenshotDirectory, const st
     }
 
     if (!TakeGdiScreenshot(screenshot) ||
-        !SaveRawScreenshot(outputDirectory, screenshot, published, outputColorSpace, kPreservedSourcePaperWhiteNits)) {
+        !SaveRawScreenshot(outputDirectory, screenshot, published, outputColorSpace)) {
         LogPublication("GDI", published);
         LogError("[Screenshot] GDI capture failed%s",
                  (!published.hdrPath.empty() || !published.sdrPath.empty()) ? "" : "; no partial output was published");

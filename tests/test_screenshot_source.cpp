@@ -162,3 +162,17 @@ TEST(ScreenshotSourceTest, ExplicitWgcCaptureMethodBypassesHookAndSupportsMonito
     EXPECT_NE(source.find("wgc.InitForWindow(device, targetWindow)"), std::string::npos);
     EXPECT_NE(source.find("wgc.InitForMonitor(device, targetMonitor)"), std::string::npos);
 }
+
+// The hook of an HDR game that did not deliver leaves the game on the screen. Its picture used to be judged by how
+// bright the frame was, so a dark scene was calibrated as the SDR desktop.
+TEST(ScreenshotSourceTest, TheDesktopFallbackOfAutoAlsoKnowsTheHdrGame) {
+    const std::string source = ReadScreenshotSource();
+    const size_t fallback = source.find("HDR desktop detected; using WGC readback");
+    ASSERT_NE(fallback, std::string::npos);
+    const size_t asked = source.rfind("HdrGameFillsMonitor(QueryActiveInjectSource(), desktopMonitor)", fallback);
+    ASSERT_NE(asked, std::string::npos) << "before the capture, which takes a moment";
+    EXPECT_GT(asked, source.rfind("if (IsHdrDesktop())", fallback));
+    const size_t capture = source.find("TryWgcScreenshot(screenshot, wgcMonitor)", fallback);
+    ASSERT_NE(capture, std::string::npos);
+    EXPECT_NE(source.substr(capture, 300).find("showsHdrGame)"), std::string::npos);
+}
