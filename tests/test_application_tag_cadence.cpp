@@ -227,6 +227,38 @@ TEST(ApplicationTagCadenceTest, IgnoresConcurrentSecondaryViewportAndSwitchesAft
     EXPECT_EQ(cadence.FreshIntervalUs(timeUs), 10'000);
 }
 
+TEST(ApplicationTagCadenceTest, LegacyTagsFollowAViewportThatReplacesTheirs) {
+    ApplicationTagCadence cadence;
+    int64_t timeUs = 60'000'000;
+    for (int frame = 0; frame < 14; ++frame) {
+        cadence.Observe(timeUs, 0, nullptr, false, true);
+        // A second viewport beside the first one, on time or with an old time stamp, never counts.
+        cadence.Observe(timeUs + 5'000, 1, nullptr, false, true);
+        cadence.Observe(timeUs - 5'000'000, 1, nullptr, false, true);
+        timeUs += 12'500;
+    }
+    EXPECT_EQ(cadence.IntervalCount(), 13u);
+    EXPECT_EQ(cadence.FreshIntervalUs(timeUs), 12'500);
+
+    // The game has made a new viewport: the first one never comes back.
+    timeUs += ApplicationTagCadence::kMaximumIntervalUs + 50'000;
+    for (int frame = 0; frame < 12; ++frame) {
+        cadence.Observe(timeUs, 1, nullptr, false, true);
+        cadence.Observe(timeUs + 5'000, 2, nullptr, false, true);
+        timeUs += 10'000;
+    }
+    EXPECT_EQ(cadence.IntervalCount(), 11u);
+    EXPECT_EQ(cadence.FreshIntervalUs(timeUs), 10'000);
+
+    // A clock that starts again is followed by the latched viewport, which begins anew.
+    timeUs = 1'000'000;
+    for (int frame = 0; frame < 13; ++frame) {
+        cadence.Observe(timeUs, 1, nullptr, false, true);
+        timeUs += 8'000;
+    }
+    EXPECT_EQ(cadence.FreshIntervalUs(timeUs), 8'000);
+}
+
 TEST(ApplicationTagCadenceTest, StaleMarkerReportFallsBackToTagCadenceForEffectiveMultiplier) {
     Tracker tracker;
     tracker.SetFrameGeneration(120.0f, 2, /*fgType=*/1);

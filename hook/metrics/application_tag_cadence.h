@@ -127,8 +127,14 @@ public:
             hasLegacyViewport_ = true;
             legacyViewport_ = viewportKey;
         } else if (viewportKey != legacyViewport_) {
-            return;
+            // As above: the next viewport takes over once the latched one has stopped arriving.
+            if (timeUs <= lastLegacyUs_ || timeUs - lastLegacyUs_ <= kMaximumIntervalUs)
+                return;
+            intervals_.Clear();
+            lastFrameUs_ = 0;
+            legacyViewport_ = viewportKey;
         }
+        lastLegacyUs_ = timeUs;
         if (!usingLegacy_) {
             intervals_.Clear();
             lastFrameUs_ = 0;
@@ -159,6 +165,7 @@ public:
         intervals_.Clear();
         lastFrameUs_ = 0;
         lastFrameScopedUs_ = 0;
+        lastLegacyUs_ = 0;
         recentTokens_ = {};
         recentTokenWrite_ = 0;
         frameScopedViewport_ = 0;
@@ -192,6 +199,7 @@ private:
     ValueRing<32> intervals_;
     int64_t lastFrameUs_ = 0;
     int64_t lastFrameScopedUs_ = 0;
+    int64_t lastLegacyUs_ = 0;
     // Kept at 2 slots intentionally: slGetNewFrameToken commonly rotates a 3-6
     // token pool, so a larger pointer-only ring collides with past frames and
     // stalls cadence collection.
