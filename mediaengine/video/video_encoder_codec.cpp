@@ -381,9 +381,14 @@ bool VideoEncoder::ConfigureAndOpenCodec() {
     if (normalizeColorHeaders) {
         ret = ce::video_metadata::NormalizeCodecColorExtradata(stream->codecpar, codecCtx->time_base);
         if (ret < 0) {
-            DLL_Log("[%s Metadata] Failed to normalize global codec headers: %d", outputIsHDR ? "HDR" : "SDR", ret);
-            codecOpenFailed = true;
-            return false;
+            // HDR shown without its colour signalling is unusable. SDR is what every player assumes anyway: at worst
+            // the chroma siting is not stated, and that is no reason to refuse the recording.
+            DLL_Log("[%s Metadata] %s: Failed to normalize global codec headers: %d%s", outputIsHDR ? "HDR" : "SDR",
+                    outputIsHDR ? "ERROR" : "WARNING", ret, outputIsHDR ? "" : "; the encoder's own headers are kept");
+            if (outputIsHDR) {
+                codecOpenFailed = true;
+                return false;
+            }
         }
     }
     if (outputIsHDR) {

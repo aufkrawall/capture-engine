@@ -259,3 +259,10 @@ coverage are available, but real AMF and QSV codec-open/encode/finalize testing
 still requires current AMD and Intel systems. Runtime validation should cover
 all three codecs where supported, 8/10-bit and HDR capability boundaries,
 rate-control modes, B-frames, lookahead/AQ, overload, repeats, and stop/drain.
+
+## When a colour header cannot be rewritten
+
+`NormalizeCodecColorExtradata` and `NormalizePacketColorMetadata` leave their input as it was when they fail (the bitstream
+filter gets a second reference; it used to swallow the packet). HDR then refuses to open, or drops the packet and reports the
+output as degraded. SDR keeps the encoder's own header and logs `[SDR Metadata] WARNING`: players assume BT.709 anyway, and a
+dropped AV1 packet with an in-band header is a keyframe. No encoder is known to trigger either (2026-12-22, from review).

@@ -15,6 +15,7 @@ extern "C" {
 #include <algorithm>
 #include <cerrno>
 #include <cstring>
+#include <utility>
 
 namespace ce::video_metadata {
 namespace {
@@ -295,10 +296,13 @@ int NormalizeCodecColorExtradata(AVCodecParameters* parameters, AVRational timeB
         return finish(AVERROR_INVALIDDATA);
     }
 
-    result = avcodec_parameters_copy(parameters, bsf->par_out);
+    AVCodecParameters* normalized = avcodec_parameters_alloc();
+    result = normalized ? avcodec_parameters_copy(normalized, bsf->par_out) : AVERROR(ENOMEM);
     if (result >= 0) {
+        std::swap(*parameters, *normalized);
         parameters->chroma_location = requestedChroma;
     }
+    avcodec_parameters_free(&normalized);
     return finish(result);
 }
 
@@ -338,21 +342,27 @@ int NormalizePacketColorMetadata(AVPacket* packet, const AVCodecParameters* para
         return result;
     }
 
+    // The filter takes what it is sent, also when it then fails: it gets a second reference to the same data.
     AVPacket* filtered = av_packet_alloc();
-    if (!filtered) {
+    AVPacket* sent = av_packet_clone(packet);
+    if (!filtered || !sent) {
+        av_packet_free(&filtered);
+        av_packet_free(&sent);
         av_bsf_free(&bsf);
         return AVERROR(ENOMEM);
     }
 
-    result = av_bsf_send_packet(bsf, packet);
+    result = av_bsf_send_packet(bsf, sent);
     if (result >= 0) {
         result = av_bsf_receive_packet(bsf, filtered);
     }
     if (result >= 0) {
+        av_packet_unref(packet);
         av_packet_move_ref(packet, filtered);
         result = 1;
     }
     av_packet_free(&filtered);
+    av_packet_free(&sent);
     av_bsf_free(&bsf);
     return result;
 }

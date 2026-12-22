@@ -352,6 +352,7 @@ private:
     std::atomic<bool> outputPublished{false};
     std::atomic<uint32_t> muxOutputErrorCount{0};
     std::atomic<uint32_t> colorMetadataDropCount{0};
+    ce::log_meter::ChangeGate colorHeaderKeptLog;
     std::atomic<bool> cfrCoverageIncomplete{false};
     std::atomic<bool> lastStopFinalizeTimedOut{false};
     // The capture's colour contract (HDR / 10-bit input) changed after the output

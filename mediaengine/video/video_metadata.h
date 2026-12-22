@@ -30,6 +30,7 @@ bool SupportsCodecColorHeaderNormalization(AVCodecID codecId);
 // range, and 4:2:0 chroma siting match the pixels regardless of encoder backend
 // (NVENC, AMF, QSV, MF) or container (including MP4, which has no chroma-siting
 // container box). No persistent per-frame bitstream filter is retained.
+// On failure `parameters` are as they were.
 int NormalizeCodecColorExtradata(AVCodecParameters* parameters, AVRational timeBase);
 
 // Normalize packet-carried headers when needed:
@@ -39,7 +40,7 @@ int NormalizeCodecColorExtradata(AVCodecParameters* parameters, AVRational timeB
 //     intra-only, switch, or repeated headers) that disagrees with `parameters`.
 // Ordinary packets bypass the bitstream filter completely; matching AV1
 // packets (such as patched av1_nvenc keyframes) also return 0 with no BSF
-// allocation.
+// allocation. On failure `packet` is as it was.
 int NormalizePacketColorMetadata(AVPacket* packet, const AVCodecParameters* parameters, AVRational timeBase);
 
 }  // namespace ce::video_metadata

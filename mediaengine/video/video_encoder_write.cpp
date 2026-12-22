@@ -11,13 +11,22 @@ bool VideoEncoder::NormalizePacketColorMetadataIfNeeded(AVPacket* packet) {
     if (result < 0) {
         char error[AV_ERROR_MAX_STRING_SIZE] = {};
         av_strerror(result, error, sizeof(error));
+        if (!ShouldEncodeHdrOutput()) {
+            // As at the open (video_encoder_codec.cpp): the picture matters more than how its header describes SDR.
+            if (const auto log = colorHeaderKeptLog.Observe(ce::log_meter::FieldKey(result))) {
+                DLL_Log("[SDR Metadata] WARNING: Failed to normalize packet-carried sequence header: %d (%s); the packet "
+                        "is written with the encoder's own%s",
+                        result, error, ce::log_meter::SuppressedNote(log.suppressed).c_str());
+            }
+            return true;
+        }
         // Drop only this packet and record the loss. The session-level discard
         // flag is never set here: one unnormalizable metadata packet must not
         // delete a recording's committed frames (see ce::mux disposition).
         DLL_Log(
-            "[%s Metadata] ERROR: Failed to normalize packet-carried sequence header: %d (%s); dropping this "
+            "[HDR Metadata] ERROR: Failed to normalize packet-carried sequence header: %d (%s); dropping this "
             "packet, output will report as degraded",
-            ShouldEncodeHdrOutput() ? "HDR" : "SDR", result, error);
+            result, error);
         colorMetadataDropCount.fetch_add(1, std::memory_order_relaxed);
         return false;
     }

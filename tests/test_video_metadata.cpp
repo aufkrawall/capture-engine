@@ -379,6 +379,8 @@ TEST(VideoMetadataTest, HdrAndSdrGlobalHeadersAreNormalizedAcrossH264HevcAndAv1)
     invalidAv1->color_space = AVCOL_SPC_BT709;
     invalidAv1->chroma_location = AVCHROMA_LOC_CENTER;
     EXPECT_EQ(ce::video_metadata::NormalizeCodecColorExtradata(invalidAv1, AVRational{1, 60}), AVERROR(EINVAL));
+    ASSERT_EQ(invalidAv1->extradata_size, static_cast<int>(sizeof(kAv1Extradata))) << "an SDR recording keeps using it";
+    EXPECT_EQ(std::memcmp(invalidAv1->extradata, kAv1Extradata, sizeof(kAv1Extradata)), 0);
     avcodec_parameters_free(&invalidAv1);
 }
 
@@ -473,6 +475,23 @@ TEST(VideoMetadataTest, PacketCarriedAndInbandAv1HeadersAreNormalizedWhenNeeded)
     ASSERT_EQ(ce::video_metadata::NormalizePacketColorMetadata(mixedSeqPkt, parameters, AVRational{1, 60}), 1);
     EXPECT_EQ(ce::video_metadata::NormalizePacketColorMetadata(mixedSeqPkt, parameters, AVRational{1, 60}), 0);
     av_packet_free(&mixedSeqPkt);
+
+    // 6. A packet the bitstream filter cannot read stays whole: an SDR recording writes it as it is, and for AV1 it is a
+    // keyframe. The filter used to take it along when it failed.
+    AVPacket* unreadable = av_packet_alloc();
+    ASSERT_NE(unreadable, nullptr);
+    std::vector<uint8_t> unreadableBytes = originalHeader;
+    unreadableBytes.insert(unreadableBytes.end(), {0x32, 0x7F, 0x00});  // a frame OBU that claims more than there is
+    ASSERT_EQ(av_new_packet(unreadable, static_cast<int>(unreadableBytes.size())), 0);
+    std::memcpy(unreadable->data, unreadableBytes.data(), unreadableBytes.size());
+    unreadable->flags = AV_PKT_FLAG_KEY;
+    unreadable->pts = 42;
+    EXPECT_LT(ce::video_metadata::NormalizePacketColorMetadata(unreadable, parameters, AVRational{1, 60}), 0);
+    ASSERT_EQ(unreadable->size, static_cast<int>(unreadableBytes.size()));
+    EXPECT_EQ(std::memcmp(unreadable->data, unreadableBytes.data(), unreadableBytes.size()), 0);
+    EXPECT_EQ(unreadable->flags, AV_PKT_FLAG_KEY);
+    EXPECT_EQ(unreadable->pts, 42);
+    av_packet_free(&unreadable);
 
     av_packet_free(&mismatchedKey);
     av_packet_free(&headerPacket);

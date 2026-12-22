@@ -216,6 +216,7 @@ void VideoEncoder::BeginDeferredRecording() {
     outputPublished.store(false, std::memory_order_relaxed);
     muxOutputErrorCount.store(0, std::memory_order_relaxed);
     colorMetadataDropCount.store(0, std::memory_order_relaxed);
+    colorHeaderKeptLog.Reset();
     cfrCoverageIncomplete.store(false, std::memory_order_relaxed);
     lastStopFinalizeTimedOut.store(false, std::memory_order_relaxed);
     sourceContractChanged.store(false, std::memory_order_relaxed);

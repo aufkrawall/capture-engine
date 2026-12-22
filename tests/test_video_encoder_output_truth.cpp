@@ -19,6 +19,16 @@ TEST(VideoEncoderOutputTruthTest, HdrMetadataFailureDropsOnlyThePacket) {
     // with committed frames over one unnormalizable metadata packet.
     EXPECT_EQ(body.find("discardOutputRequested.store"), std::string::npos);
     EXPECT_NE(body.find("colorMetadataDropCount.fetch_add"), std::string::npos);
+
+    // SDR needs no colour signalling to be watchable: its packet is written as the encoder made it.
+    const size_t sdr = body.find("if (!ShouldEncodeHdrOutput())");
+    const size_t kept = body.find("return true;", sdr);
+    ASSERT_NE(sdr, std::string::npos);
+    EXPECT_LT(kept, body.find("colorMetadataDropCount.fetch_add"));
+    const size_t open = source.find("NormalizeCodecColorExtradata(stream->codecpar");
+    const size_t refuse = source.find("codecOpenFailed = true", open);
+    ASSERT_NE(open, std::string::npos);
+    EXPECT_LT(source.find("if (outputIsHDR) {", open), refuse) << "only HDR refuses to record over its headers";
 }
 
 TEST(VideoEncoderOutputTruthTest, RecordingPacketsAreNeverDroppedSilently) {
