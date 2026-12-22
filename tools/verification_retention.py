@@ -74,5 +74,7 @@ def prune_verification_runs(
             shutil.rmtree(run_dir)
             removed += 1
         except OSError:
-            failed_to_remove.append(name)
+            # Someone else removing the same folder is not a failure.
+            if os.path.lexists(run_dir):
+                failed_to_remove.append(name)
     return removed, failed_to_remove

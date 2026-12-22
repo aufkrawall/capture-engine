@@ -1,4 +1,5 @@
 import json
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -64,6 +65,22 @@ class VerificationRetentionTests(unittest.TestCase):
                                 keep_recent=0, keep_older_failed=0)
 
         self.assertEqual(names(self.root), {pointed_at, current, "latest_run_dir.txt"})
+
+    def test_a_run_removed_by_someone_else_meanwhile_is_not_reported(self) -> None:
+        stuck = make_run(self.root, 0)
+        make_run(self.root, 1)
+        real_rmtree = shutil.rmtree
+
+        def rmtree(path):
+            if path.endswith(stuck):
+                raise PermissionError(path)
+            real_rmtree(path)
+            raise FileNotFoundError(path)
+
+        with mock.patch("tools.verification_retention.shutil.rmtree", rmtree):
+            removed, leftovers = prune_verification_runs(str(self.root), keep_recent=0, keep_older_failed=0)
+
+        self.assertEqual((removed, leftovers), (0, [stuck]))
 
     def test_missing_directory_is_not_an_error(self) -> None:
         self.assertEqual(prune_verification_runs(str(self.root / "absent")), (0, []))
