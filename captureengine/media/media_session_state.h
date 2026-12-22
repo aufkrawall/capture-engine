@@ -24,6 +24,7 @@
 #include "common/platform/atomic_shared_owner.h"
 #include "mediaengine/engine/mediaengine_abi.h"
 
+#include "captured_hdr_game.h"
 #include "inject_source_read.h"
 #include "thread_scope.h"
 #include "wgc_capture.h"
@@ -155,6 +156,10 @@ struct MediaSessionState {
     std::atomic<bool> injectDeliveredFirstFrame{false};
     std::atomic<bool> rejectInjectFrames{false};
     std::atomic<uint32_t> wgcProducerTargetFps{0};
+    // What a screen grab shows (captured_hdr_game.h): decided on the loop thread, read by the capture threads.
+    CapturedHdrGame capturedHdrGame;
+    uint64_t capturedHdrGameLookedMs = 0;
+    std::atomic<bool> capturesHdrGame{false};
     // Preserve several seconds even with a 1000 Hz DXGI hardware pointer so normal delayed screen-grab
     // targets retain the source history they still need.
     ce::cursor::Timeline wgcCursorTimeline{8192};

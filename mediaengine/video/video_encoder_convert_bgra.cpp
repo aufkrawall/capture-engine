@@ -156,8 +156,7 @@ bool VideoEncoder::ConvertBGRAtoNV12(ID3D11Texture2D* bgraTexture, AVFrame* outp
         ID3D11Texture2D* converted =
             RenderFullscreenCopy(vpInputTexture, vpInputDesc.Width, vpInputDesc.Height, inputSrvFormat,
                                  DXGI_FORMAT_R10G10B10A2_UNORM, rgb10IntermediateTexture, rgb10IntermediateRTV,
-                                 rgb10IntermediateWidth, rgb10IntermediateHeight, "RGB10", colorTransform,
-                                 sdrWhiteNits);
+                                 rgb10IntermediateWidth, rgb10IntermediateHeight, "RGB10", colorTransform);
         if (!converted) {
             DLL_Log("[VP] Failed to convert high-precision input to RGB10A2 before VP (srcFmt=%d srvFmt=%d)",
                     sourceFormat, inputSrvFormat);

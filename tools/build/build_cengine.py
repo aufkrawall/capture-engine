@@ -60,6 +60,7 @@ CENGINE_ROLE_HOST_SOURCES = (
     "captureengine/injection/process_start_etw.cpp",
     "captureengine/injection/process_start_poll.cpp",
     "captureengine/media/background_close.cpp",
+    "captureengine/media/captured_hdr_game.cpp",
     "captureengine/media/dxgi_dup_capture.cpp",
     "captureengine/media/frame_submission_d3d11.cpp",
     "captureengine/media/frame_submission_inject.cpp",

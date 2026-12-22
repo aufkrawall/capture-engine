@@ -81,8 +81,7 @@ ID3D11Texture2D* VideoEncoder::RenderFullscreenCopy(ID3D11Texture2D* input, uint
                                                     ID3D11Texture2D*& cachedTexture, ID3D11RenderTargetView*& cachedRTV,
                                                     uint32_t& cachedWidth, uint32_t& cachedHeight,
                                                     const char* logPrefix,
-                                                    ce::video_format::RgbColorTransform colorTransform,
-                                                    float toneMapSdrWhiteNits) {
+                                                    ce::video_format::RgbColorTransform colorTransform) {
     if (!EnsureSwapRBShader())
         return nullptr;
 
@@ -141,9 +140,10 @@ ID3D11Texture2D* VideoEncoder::RenderFullscreenCopy(ID3D11Texture2D* input, uint
         return nullptr;
     }
 
-    const bool drawn = ce::video_color::DrawRgbNormalize(
-        d3d11Context, ConversionDrawKernels(), srv, cachedRTV, w, h, colorTransform, toneMapSdrWhiteNits,
-        static_cast<float>(savedConfig.hdrNominalPeakNits));
+    const ce::hdr_tonemap::ToneMapParams toneMap = ToneMapFor(colorTransform);
+    const bool drawn = ce::video_color::DrawRgbNormalize(d3d11Context, ConversionDrawKernels(), srv, cachedRTV, w, h,
+                                                         colorTransform, static_cast<float>(toneMap.whiteNits),
+                                                         static_cast<float>(toneMap.peakNits));
     srv->Release();
     if (!drawn) {
         DLL_Log("[%s] Failed to map shader constant buffer", logPrefix);
@@ -152,6 +152,12 @@ ID3D11Texture2D* VideoEncoder::RenderFullscreenCopy(ID3D11Texture2D* input, uint
 
     cachedTexture->AddRef();  // Caller releases
     return cachedTexture;
+}
+
+ce::hdr_tonemap::ToneMapParams VideoEncoder::ToneMapFor(ce::video_format::RgbColorTransform transform) const {
+    const bool absolute = sourceIsAbsoluteHdr || transform == ce::video_format::RgbColorTransform::kHdr10ToSdr;
+    return ce::hdr_tonemap::SelectVideoToneMapParams(absolute, static_cast<double>(sdrWhiteNits),
+                                                     static_cast<double>(savedConfig.hdrNominalPeakNits));
 }
 
 ce::video_color::RgbYuvDrawKernels VideoEncoder::ConversionDrawKernels() const {

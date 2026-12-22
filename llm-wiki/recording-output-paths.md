@@ -221,3 +221,24 @@ and audio loss stay separate: `MediaEngine_GetLastOutputDegradedFlags` returns `
 coverage now exists next to Matroska in `tests/test_audio_mux_integration.cpp` (mp4: aac/alac/flac/opus; mov:
 aac/alac/pcm) - exact at 2026-09-24.
 Hardware validation of all of this is pending.
+
+## Forced-SDR video (`color_space=bt709` on an HDR source)
+
+`SelectVideoToneMapParams` (`common/graphics/hdr_tonemap_policy.h`) chooses white and peak by *what* is captured, never by
+a frame's own brightness, which would pulse:
+
+- **An HDR game's own picture** (inject capture, any HDR10 input, or a screen grab the game fills): BT.2408 white (203 nits)
+  and `max(1000, hdr_nominal_peak_nits)`, whatever the Windows SDR slider says.
+- **The desktop DWM composed:** white = peak = the slider's white, so the curve is the identity and #FFFFFF stays #FFFFFF.
+  Until 2026-12-22 it got the HDR curve with the slider's white: desktop white became 191, 18% grey 109, and an HDR game
+  at a 400-nit slider had its 203-nit white at 159 instead of 191.
+
+A screen grab learns which of the two it shows from `captureengine/media/captured_hdr_game.*`: the hooked game presents
+HDR, and its window is the topmost one filling the monitor (or is the captured window). Focus does not count, so a click on
+another monitor changes nothing. It is looked at ten times a second and stamped on each frame when it is queued
+(`QueuedFrame::showsHdrGame` -> `D3D11FrameSubmissionDesc::absoluteHdr`), because a replay buffer outlives games. SDR
+frames of a mode switch are bridged for 2 s; a minimized game is the desktop at once. Log: `[Media] The captured picture is
+...` and `[HDR->SDR] ... content=absolute-HDR|desktop-1:1`, both on change.
+
+Limits: an HDR game CE is not hooked into counts as the desktop, so its highlights above the slider's white are cut off. The
+slider is read when the captured monitor changes, not while a recording runs. No hardware run yet (2026-12-22).

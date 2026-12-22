@@ -215,7 +215,7 @@ bool ConvertHdrToSdrScreenshot(const RawScreenshot& screenshot, float sdrWhiteNi
     const auto started = std::chrono::steady_clock::now();
 
     FramePeakStats peakStats{};
-    ce::hdr_tonemap::ScreenshotToneMapParams toneMapParams{};
+    ce::hdr_tonemap::ToneMapParams toneMapParams{};
     auto convertRowRange = [&](uint32_t firstRow, uint32_t endRow, float whiteNits, float peakNits,
                                const std::atomic<bool>* keepGoing) {
         for (uint32_t row = firstRow;

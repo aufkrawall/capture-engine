@@ -247,7 +247,7 @@ TESTS_ONLY_INJECT_ROLE_SOURCES = (
 # repeated here. frame_submission_inject.cpp and frame_submission_d3d11.cpp are compiled into
 # test_frame_submission_adapters.cpp's own object (it includes them), so they stay out.
 TESTS_ONLY_MEDIA_ROLE_SOURCES = (
-    "background_close.cpp", "dxgi_dup_capture.cpp", "inject_source_read.cpp",
+    "background_close.cpp", "captured_hdr_game.cpp", "dxgi_dup_capture.cpp", "inject_source_read.cpp",
     "media_main.cpp", "media_main_encoder_00_session.cpp", "media_main_encoder_00_session_diagnostics.cpp",
     "media_main_encoder_00_session_shutdown.cpp", "media_main_encoder_01_loop_start.cpp",
     "media_main_encoder_04_loop_wgc_target.cpp", "media_main_encoder_04_loop_wgc_target_pop.cpp",

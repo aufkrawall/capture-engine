@@ -120,9 +120,19 @@ TEST_F(FrameSubmissionAdapterTest, ScreenGrabSeparatesMediaTimestampAndScheduled
     EXPECT_EQ(lastScreen.timelineElapsedUs, 50000); EXPECT_EQ(lastScreen.captureLeft, -400);
     EXPECT_EQ(lastScreen.captureTop, 30); EXPECT_EQ(lastScreen.cursorState, &frame.cursorState);
     EXPECT_TRUE(lastScreen.isHDR);
+    EXPECT_FALSE(lastScreen.absoluteHdr) << "the desktop, unless the frame says that it shows an HDR game";
+    frame.showsHdrGame = true;
+    QueuedFrame moved = std::move(frame);
+    EXPECT_TRUE(submission::ScreenGrab(moved, 78, 50001, nullptr).Accepted());
+    EXPECT_TRUE(lastScreen.absoluteHdr);
+    frame = std::move(moved);
     EXPECT_TRUE(submission::Black({frame.texture, 640, 480, true}, 88, 60000, nullptr).Accepted());
     EXPECT_EQ(lastScreen.timestamp, 88); EXPECT_EQ(lastScreen.timelineElapsedUs, 60000);
     EXPECT_EQ(lastScreen.captureLeft, 0); EXPECT_EQ(lastScreen.captureTop, 0);
+    EXPECT_FALSE(lastScreen.absoluteHdr);
+    session_.capturesHdrGame.store(true);
+    EXPECT_TRUE(submission::Black({frame.texture, 640, 480, true}, 89, 60001, nullptr).Accepted());
+    EXPECT_TRUE(lastScreen.absoluteHdr) << "a privacy frame does not switch the calibration back and forth";
 }
 
 TEST_F(FrameSubmissionAdapterTest, RepeatCarriesExplicitTimingAndInvalidBoundaryCannotAdmitOutput) {

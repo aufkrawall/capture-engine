@@ -17,13 +17,14 @@ FrameSubmissionResultV1 Submit(const D3D11FrameSubmissionDesc& desc) {
 FrameSubmissionResultV1 ScreenGrab(const QueuedFrame& frame, int64_t mediaTimestampQpc,
                                     int64_t timelineElapsedUs, const ce::cursor::CaptureState* cursor) {
     return Submit({frame.texture, mediaTimestampQpc, frame.width, frame.height, frame.isHDR,
-                   frame.captureLeft, frame.captureTop, timelineElapsedUs, cursor});
+                   frame.captureLeft, frame.captureTop, timelineElapsedUs, cursor, frame.showsHdrGame});
 }
 
 FrameSubmissionResultV1 Black(const BlackFrameSource& frame, int64_t mediaTimestampQpc,
                                int64_t timelineElapsedUs, const ce::cursor::CaptureState* hiddenCursor) {
     return Submit({frame.texture, mediaTimestampQpc, frame.width, frame.height, frame.isHdr,
-                   0, 0, timelineElapsedUs, hiddenCursor});
+                   0, 0, timelineElapsedUs, hiddenCursor,
+                   MediaState().capturesHdrGame.load(std::memory_order_acquire)});
 }
 
 FrameSubmissionResultV1 Repeat(int64_t scheduledQpc, int64_t timelineElapsedUs,

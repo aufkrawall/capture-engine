@@ -85,6 +85,8 @@ struct QueuedFrame {
             other.isInjectMode = false;
             isHDR = other.isHDR;
             other.isHDR = false;
+            showsHdrGame = other.showsHdrGame;
+            other.showsHdrGame = false;
             duplicateSourceTimestamp = other.duplicateSourceTimestamp;
             other.duplicateSourceTimestamp = false;
             sourceFrameSpan = other.sourceFrameSpan;
@@ -139,6 +141,7 @@ struct QueuedFrame {
     uint32_t height = 0;
     bool isInjectMode = false;  // true = use inject fields, false = use framegrab fields
     bool isHDR = false;         // New: Signals Rec.2100 PQ content
+    bool showsHdrGame = false;  // screen grab: an HDR game's own picture, not the desktop (captured_hdr_game.h)
     bool duplicateSourceTimestamp = false;
     // Source frames this WGC frame stands for (1 + frames dropped before it since the previous kept
     // frame); keeps cadence estimation on the source rate when ingress thins the stream.

@@ -137,12 +137,12 @@ uint32_t SdrYuvFlags(bool eightBit, bool bt2020, bool fullRange) {
 
 bool DrawRgbNormalize(ID3D11DeviceContext* context, const RgbYuvDrawKernels& kernels, ID3D11ShaderResourceView* input,
                       ID3D11RenderTargetView* target, UINT width, UINT height,
-                      ce::video_format::RgbColorTransform transform, float sdrWhiteNits, float hdrPeakNits) {
+                      ce::video_format::RgbColorTransform transform, float sdrWhiteNits, float peakNits) {
     if (!context || !input || !target || !kernels.constants)
         return false;
     CopyConstants constants = {};
     constants.colorTransform = static_cast<uint32_t>(transform);
-    constants.hdrPeakNits = hdrPeakNits > 0.0f ? std::clamp(hdrPeakNits, 100.0f, 10000.0f) : 0.0f;
+    constants.hdrPeakNits = peakNits > 0.0f ? std::clamp(peakNits, 80.0f, 10000.0f) : 0.0f;
     constants.sdrWhiteNits = std::clamp(sdrWhiteNits, 80.0f, 1000.0f);
     if (!WriteConstants(context, kernels.constants, constants))
         return false;

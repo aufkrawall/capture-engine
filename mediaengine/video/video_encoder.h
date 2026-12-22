@@ -39,7 +39,9 @@
 #include "common/capture/capture_policy/cfr_overload_recovery.h"
 #include "common/capture/cursor_capture_state.h"
 #include "common/capture/reserved_capture_output.h"
+#include "common/graphics/hdr_tonemap_policy.h"
 #include "common/ipc/shared_defs.h"
+#include "common/logging/log_meter.h"
 #include "mediaengine/engine/mux_flow_snapshot.h"
 #include "mediaengine/mux/crash_safe_muxing.h"
 #include "mediaengine/mux/mux_invariants.h"
@@ -95,6 +97,10 @@ public:
     // Encode a D3D11 texture directly (framegrab mode - zero copy)
     bool EncodeFrameD3D11(ID3D11Texture2D* texture, int64_t pts, uint32_t frameWidth, uint32_t frameHeight, bool isHDR,
                           int32_t captureLeft, int32_t captureTop, bool useExplicitCfrTimeline = false);
+
+    // Whether the HDR frames from now on are a game's own picture in absolute nits or the desktop as DWM composed it. An
+    // SDR recording is calibrated for it.
+    void SetSourceIsAbsoluteHdr(bool absolute) { sourceIsAbsoluteHdr = absolute; }
 
     // Write a packet (already encoded)
     void WriteFrame(AVPacket* pkt);
@@ -631,9 +637,11 @@ private:
     bool vpFp16CompatLogged = false;
     bool vpColorContractLogged = false;
     bool hdrP010DirectLogged = false;
-    bool hdrToSdrLogged = false;
+    ce::log_meter::ChangeGate hdrToSdrLog;
     HMONITOR sdrWhiteMonitor = nullptr;
     float sdrWhiteNits = 203.0f;
+    bool sourceIsAbsoluteHdr = false;  // SetSourceIsAbsoluteHdr
+    ce::hdr_tonemap::ToneMapParams ToneMapFor(ce::video_format::RgbColorTransform transform) const;
     enum class Fp16VpInputStrategy {
         kUnknown,
         kUseStaging,
@@ -736,8 +744,7 @@ private:
                                           ID3D11RenderTargetView*& cachedRTV, uint32_t& cachedWidth,
                                           uint32_t& cachedHeight, const char* logPrefix,
                                           ce::video_format::RgbColorTransform colorTransform =
-                                              ce::video_format::RgbColorTransform::kNone,
-                                          float toneMapSdrWhiteNits = 203.0f);
+                                              ce::video_format::RgbColorTransform::kNone);
     ID3D11Texture2D* SwapRBChannels(ID3D11Texture2D* input, uint32_t w, uint32_t h);
 
     // ASYNC PACKET WRITER

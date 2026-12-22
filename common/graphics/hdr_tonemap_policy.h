@@ -45,7 +45,7 @@ inline double ResolveSourcePeakNits(double whiteNits, double configuredPeakNits 
     return floorPeak;
 }
 
-struct ScreenshotToneMapParams {
+struct ToneMapParams {
     double whiteNits = kReferenceDiffuseWhiteNits;
     double peakNits = kMinSourcePeakNits;
 };
@@ -64,8 +64,8 @@ struct ScreenshotToneMapParams {
 //   switch to BT.2408 203-nit absolute HDR calibration once p99.9 proves real
 //   HDR content (>= hdrFloorThreshold), matching inject HDR10 screenshots
 //   regardless of Windows' SDR content brightness slider.
-inline ScreenshotToneMapParams SelectScreenshotToneMapParams(double windowsSdrWhiteNits, double frameP999Nits,
-                                                             bool allowSdrDesktopCalibration) {
+inline ToneMapParams SelectScreenshotToneMapParams(double windowsSdrWhiteNits, double frameP999Nits,
+                                                   bool allowSdrDesktopCalibration) {
     const double hdrWhite = kReferenceDiffuseWhiteNits;
     const double hdrBasePeak = ResolveSourcePeakNits(hdrWhite);
     const double hdrPeak = (std::isfinite(frameP999Nits) && frameP999Nits > hdrBasePeak)
@@ -88,6 +88,19 @@ inline ScreenshotToneMapParams SelectScreenshotToneMapParams(double windowsSdrWh
 
 inline double SelectScreenshotToneMapPeakNits(double sdrWhiteNits, double frameP999Nits, bool isScRgb) {
     return SelectScreenshotToneMapParams(sdrWhiteNits, frameP999Nits, isScRgb).peakNits;
+}
+
+// The same choice for a recording made as SDR. It never looks at a frame's own brightness, which would make the picture
+// pulse, but goes by what is being captured:
+// - an HDR game's picture (inject capture, HDR10 of any origin, or a screen grab the game fills) is in absolute nits and
+//   gets the BT.2408 white and the configured nominal peak, whatever the Windows SDR slider says;
+// - anything else is the desktop DWM composed, where the slider's white is white: 1:1, so #FFFFFF stays #FFFFFF. HDR
+//   highlights shown on that desktop are cut off at that white, as on an SDR monitor.
+inline ToneMapParams SelectVideoToneMapParams(bool absoluteHdr, double windowsSdrWhiteNits, double configuredPeakNits) {
+    if (absoluteHdr)
+        return {kReferenceDiffuseWhiteNits, ResolveSourcePeakNits(kReferenceDiffuseWhiteNits, configuredPeakNits)};
+    const double white = ClampWhiteNits(windowsSdrWhiteNits);
+    return {white, white};
 }
 
 inline double EncodeSt2084(double nits) {

@@ -80,14 +80,12 @@ bool VideoEncoder::PrepareD3D11TextureForEncode(ID3D11Texture2D* srcTexture, ID3
     if (dstDesc.Format == DXGI_FORMAT_B8G8R8A8_UNORM) {
         normalizedTexture = RenderFullscreenCopy(srvSourceTexture, dstDesc.Width, dstDesc.Height, inputSrvFormat,
                                                  DXGI_FORMAT_B8G8R8A8_UNORM, swapRBTexture, swapRBTextureRTV,
-                                                 swapRBTexWidth, swapRBTexHeight, "RGB444-BGRA", colorTransform,
-                                                 sdrWhiteNits);
+                                                 swapRBTexWidth, swapRBTexHeight, "RGB444-BGRA", colorTransform);
     } else if (dstDesc.Format == DXGI_FORMAT_R10G10B10A2_UNORM) {
         normalizedTexture =
             RenderFullscreenCopy(srvSourceTexture, dstDesc.Width, dstDesc.Height, inputSrvFormat,
                                  DXGI_FORMAT_R10G10B10A2_UNORM, rgb10IntermediateTexture, rgb10IntermediateRTV,
-                                 rgb10IntermediateWidth, rgb10IntermediateHeight, "RGB444-RGB10", colorTransform,
-                                 sdrWhiteNits);
+                                 rgb10IntermediateWidth, rgb10IntermediateHeight, "RGB444-RGB10", colorTransform);
     } else {
         DLL_Log("[VideoEncoder] Direct D3D11 encode path encountered unsupported destination format %d",
                 dstDesc.Format);

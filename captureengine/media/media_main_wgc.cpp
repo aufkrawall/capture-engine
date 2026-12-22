@@ -378,6 +378,7 @@ void QueueWgcFrame(ID3D11Texture2D* texture, uint32_t width, uint32_t height, in
     QueryPerformanceCounter(&enqueueQpc);
     qf.enqueueQpc = enqueueQpc.QuadPart;
     qf.isHDR = isHDR;
+    qf.showsHdrGame = MediaState().capturesHdrGame.load(std::memory_order_acquire);
     qf.wgcCursorEmbedded = cursorEmbedded;
     qf.captureLeft = captureLeft;
     qf.captureTop = captureTop;
@@ -423,6 +424,7 @@ QueuedFrame MakeQueuedWgcFrame(WGCCapturedFrame&& frame) {
     QueryPerformanceCounter(&enqueueQpc);
     qf.enqueueQpc = enqueueQpc.QuadPart;
     qf.isHDR = frame.isHDR;
+    qf.showsHdrGame = MediaState().capturesHdrGame.load(std::memory_order_acquire);
     qf.wgcCursorEmbedded = frame.cursorEmbedded;
     qf.duplicateSourceTimestamp = frame.duplicateSourceTimestamp;
     qf.captureLeft = frame.captureLeft;
@@ -575,6 +577,7 @@ bool StartWgcRecordingCapture(const AppConfig& config) {
         JoinThreadWithTimeout(MediaState().wgcCaptureThread, 5000, "WGC capture");
     }
 
+    WatchCapturedHdrGame(true);  // before the first frame, and before this holds the capture
     auto captureAccess = MediaState().wgcCap.LockExclusive();
     WGCCapture* capture = captureAccess.get();
     if (!capture) {

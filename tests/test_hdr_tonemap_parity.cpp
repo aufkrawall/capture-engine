@@ -553,3 +553,68 @@ TEST(HdrTonemapParityTest, ForcedSdrHlslHonorsConfiguredHdrPeakAndMatchesCpu) {
         EXPECT_NEAR(UnpackRgb10ChannelToSrgb8(gpuRow[i], 0), cpu.r, 1) << "peak=4000 index=" << i;
     }
 }
+
+// A forced-SDR recording of the desktop: DWM puts an SDR window's white at the Windows slider, so the slider's white is
+// white. The curve for absolute HDR made it #BFBFBF and darkened everything below.
+TEST(HdrTonemapParityTest, ForcedSdrVideoKeepsTheDesktopAsItIs) {
+    ce::ComGuard<ID3D11Device> device;
+    ce::ComGuard<ID3D11DeviceContext> context;
+    ASSERT_TRUE(CreateTestD3D11Device(device, context));
+
+    const std::array<int, 6> codes = {0, 16, 64, 118, 200, 255};
+    for (const double slider : {80.0, 200.0, 240.0, 480.0}) {
+        for (const double configuredPeak : {400.0, 1000.0, 4000.0}) {
+            const ce::hdr_tonemap::ToneMapParams params =
+                ce::hdr_tonemap::SelectVideoToneMapParams(false, slider, configuredPeak);
+            std::vector<uint16_t> pixels;
+            for (const int code : codes) {
+                const auto scRgb = static_cast<float>(ce::hdr_tonemap::SrgbToLinear(code / 255.0) * slider / 80.0);
+                pixels.insert(pixels.end(), {FloatToHalf(scRgb), FloatToHalf(scRgb), FloatToHalf(scRgb), 0});
+            }
+            const uint16_t highlight = FloatToHalf(static_cast<float>(slider * 3.0 / 80.0));
+            pixels.insert(pixels.end(), {highlight, highlight, highlight, 0});
+
+            std::vector<uint32_t> row;
+            ASSERT_TRUE(RunHlslNormalizeRow(device.get(), context.get(), DXGI_FORMAT_R16G16B16A16_FLOAT, pixels.data(),
+                                            8u, static_cast<UINT>(codes.size() + 1), 3u,
+                                            static_cast<float>(params.whiteNits), row,
+                                            static_cast<float>(params.peakNits)));
+            for (size_t i = 0; i < codes.size(); ++i)
+                EXPECT_NEAR(UnpackRgb10ChannelToSrgb8(row[i], 0), codes[i], 1) << "slider=" << slider;
+            EXPECT_EQ(UnpackRgb10ChannelToSrgb8(row[codes.size()], 0), 255);
+        }
+    }
+}
+
+// The same HDR game recorded as SDR looks the same through a screen grab (scRGB) as through inject capture (HDR10),
+// wherever the Windows slider stands.
+TEST(HdrTonemapParityTest, ForcedSdrVideoOfAnHdrGameDoesNotDependOnTheRouteOrTheSlider) {
+    ce::ComGuard<ID3D11Device> device;
+    ce::ComGuard<ID3D11DeviceContext> context;
+    ASSERT_TRUE(CreateTestD3D11Device(device, context));
+
+    const std::array<float, 6> nits = {5.0f, 36.54f, 100.0f, 203.0f, 600.0f, 1000.0f};
+    std::vector<uint16_t> scRgb;
+    std::vector<uint32_t> hdr10;
+    for (const float value : nits) {
+        const uint16_t half = FloatToHalf(value / 80.0f);
+        scRgb.insert(scRgb.end(), {half, half, half, 0});
+        hdr10.push_back(PackPqRec2020Nits(value, value, value));
+    }
+    for (const double slider : {80.0, 203.0, 400.0}) {
+        const ce::hdr_tonemap::ToneMapParams params = ce::hdr_tonemap::SelectVideoToneMapParams(true, slider, 1000.0);
+        std::vector<uint32_t> grabbed;
+        std::vector<uint32_t> injected;
+        ASSERT_TRUE(RunHlslNormalizeRow(device.get(), context.get(), DXGI_FORMAT_R16G16B16A16_FLOAT, scRgb.data(), 8u,
+                                        static_cast<UINT>(nits.size()), 3u, static_cast<float>(params.whiteNits),
+                                        grabbed, static_cast<float>(params.peakNits)));
+        ASSERT_TRUE(RunHlslNormalizeRow(device.get(), context.get(), DXGI_FORMAT_R10G10B10A2_UNORM, hdr10.data(), 4u,
+                                        static_cast<UINT>(nits.size()), 4u, static_cast<float>(params.whiteNits),
+                                        injected, static_cast<float>(params.peakNits)));
+        for (size_t i = 0; i < nits.size(); ++i)
+            EXPECT_NEAR(UnpackRgb10ChannelToSrgb8(grabbed[i], 0), UnpackRgb10ChannelToSrgb8(injected[i], 0), 1)
+                << "nits=" << nits[i] << " slider=" << slider;
+        EXPECT_NEAR(UnpackRgb10ChannelToSrgb8(grabbed[3], 0), 191, 1);
+        EXPECT_EQ(UnpackRgb10ChannelToSrgb8(grabbed[5], 0), 255);
+    }
+}

@@ -57,6 +57,7 @@ FrameSubmissionResultV1 MediaEngine::SubmitInjectFrame(const VideoFrameSubmissio
     if (desc.cursorState) {
         videoEnc->SetCursorCaptureState(*desc.cursorState);
     }
+    videoEnc->SetSourceIsAbsoluteHdr(true);  // the game's own back buffer, before DWM
     // Preserve the encoder's signed geometry/format contract at the descriptor boundary.
     return ce::media::detail::SubmitAndCommit(true, [&] {
         return videoEnc->EncodeFrame((HANDLE)desc.textureHandle, (HANDLE)desc.fenceHandle, desc.fenceValue,
@@ -402,6 +403,7 @@ FrameSubmissionResultV1 MediaEngine::SubmitD3D11Frame(const D3D11FrameSubmission
         if (cursorState) {
             videoEnc->SetCursorCaptureState(*cursorState);
         }
+        videoEnc->SetSourceIsAbsoluteHdr(desc.absoluteHdr);
         return ce::media::detail::SubmitAndCommit(true, [&] {
             const bool accepted = videoEnc->EncodeFrameD3D11((ID3D11Texture2D*)texture, realElapsedUs, width,
                 height, isHDR, captureLeft, captureTop, useExplicitWgcCfrTimeline);

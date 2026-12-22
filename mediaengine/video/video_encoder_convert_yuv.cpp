@@ -110,23 +110,21 @@ bool VideoEncoder::ConvertRgbWithShaders(ID3D11Texture2D* source, ID3D11Texture2
         normalized.reset(RenderFullscreenCopy(
             input, inputDesc.Width, inputDesc.Height, ce::video_format::GetRgbShaderResourceViewFormat(inputDesc.Format),
             DXGI_FORMAT_R10G10B10A2_UNORM, rgb10IntermediateTexture, rgb10IntermediateRTV, rgb10IntermediateWidth,
-            rgb10IntermediateHeight, "RGB10", route.normalize, sdrWhiteNits));
+            rgb10IntermediateHeight, "RGB10", route.normalize));
         if (!normalized)
             return false;
         input = normalized.get();
-        if (!outputIsHDR && currentIsHDR && !hdrToSdrLogged) {
-            const float effectiveWhiteNits = route.normalize == ce::video_format::RgbColorTransform::kHdr10ToSdr
-                                                 ? ce::hdr_tonemap::kReferenceDiffuseWhiteNitsF
-                                                 : sdrWhiteNits;
-            const double effectivePeakNits = ce::hdr_tonemap::ResolveSourcePeakNits(
-                static_cast<double>(effectiveWhiteNits), static_cast<double>(savedConfig.hdrNominalPeakNits));
+        const ce::hdr_tonemap::ToneMapParams toneMap = ToneMapFor(route.normalize);
+        if (!outputIsHDR && currentIsHDR &&
+            hdrToSdrLog.Observe(ce::log_meter::FieldKey(static_cast<int>(route.normalize), std::lround(toneMap.whiteNits),
+                                                        std::lround(toneMap.peakNits)))) {
             DLL_Log(
-                "[HDR->SDR] Whole-frame shader tone map active: transform=%s sourceWhite=%.1f-nit peak=%.0f-nit "
+                "[HDR->SDR] Whole-frame shader tone map active: transform=%s content=%s sourceWhite=%.1f-nit peak=%.0f-nit "
                 "output=BT709-sRGB curve=%s passes=1 intermediate=RGB10 gamut=luminance-preserving "
                 "driverVPTransfer=0 cpuWait=0 frameAlpha=opaque",
-                ce::video_format::DescribeRgbColorTransform(route.normalize), effectiveWhiteNits, effectivePeakNits,
-                ce::hdr_tonemap::kCurveLogName);
-            hdrToSdrLogged = true;
+                ce::video_format::DescribeRgbColorTransform(route.normalize),
+                toneMap.peakNits > toneMap.whiteNits ? "absolute-HDR" : "desktop-1:1", toneMap.whiteNits,
+                toneMap.peakNits, ce::hdr_tonemap::kCurveLogName);
         }
     }
 
