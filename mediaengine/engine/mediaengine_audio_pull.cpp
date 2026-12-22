@@ -305,10 +305,8 @@ bool MediaEngine::PullTrackBootstrap(AudioPullState& s, int track, const std::ve
                 forceDrain ? 0
                            : ce::audio::ComputeAudioPullLatencyMs(effectiveAudioPullLatencyMs, trackStartupSettled,
                                                                   trackMaxObservedLateStartMs);
-            {
-                trackAudioPullLatencyMs = ce::audio::ComputeSettledCfrAudioPullLatencyMs(
-                    trackAudioPullLatencyMs, trackStartupSettled, trackAllPrimed, effectiveAudioPullLatencyMs);
-            }
+            trackAudioPullLatencyMs = ce::audio::ComputeSettledCfrAudioPullLatencyMs(
+                trackAudioPullLatencyMs, trackStartupSettled, trackAllPrimed, effectiveAudioPullLatencyMs);
             trackAudioTargetUs = audioTargetUs - (std::max<int64_t>(trackAudioPullLatencyMs, 0) * 1000);
             trackAudioTargetMs = trackAudioTargetUs > 0 ? (trackAudioTargetUs / 1000) : 0;
             if (trackAudioTargetUs <= 0) {

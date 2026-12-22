@@ -1,7 +1,7 @@
 #pragma once
 
-// User-facing text for the end of a recording or stream, and for what goes wrong with its sound while it runs. The in-game overlay (hook) and
-// the controller's pseudo overlay both render these, so the wording lives in one place.
+// User-facing text for the end of a recording or stream, and for what goes wrong with its sound while it runs. The in-game
+// overlay (hook) and the controller's pseudo overlay both render these, so the wording lives in one place.
 // A degraded completion names the track that lost content: an audio-only loss used to be
 // reported as "video degraded" because only one degraded bit existed.
 
