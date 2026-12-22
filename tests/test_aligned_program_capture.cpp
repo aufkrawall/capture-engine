@@ -69,6 +69,16 @@ AudioPacket Packet(int64_t stamp, int64_t firstFrame, uint64_t epoch, bool audib
     return packet;
 }
 
+// Another program's sound, on top and half as loud.
+void MixIn(AudioPacket& packet, int64_t firstFrame) {
+    for (int frame = 0; frame < kFrames; ++frame) {
+        float value = 0.0f;
+        std::memcpy(&value, packet.data.data() + frame * sizeof(float), sizeof(value));
+        value += Sound(firstFrame + frame) / 2.0f;
+        std::memcpy(packet.data.data() + frame * sizeof(float), &value, sizeof(value));
+    }
+}
+
 // A program on a fast card, every capture of which starts punctual and falls behind, and the output that plays it.
 struct World {
     class Capture final : public ProgramCapture {
@@ -164,8 +174,14 @@ struct World {
     void Tick() {
         const int64_t stamp = kBegin + tick * 10 * kMs;
         const int64_t frame = tick * kFrames;
-        if (outputPlays)
-            outputs->Observe(0, Packet(stamp, frame, 1, soundPlays));
+        if (outputPlays) {
+            AudioPacket heard = Packet(stamp, frame, 1, soundPlays);
+            if (otherProgramPlays)
+                MixIn(heard, frame + 20 * kRate);
+            outputs->Observe(0, heard);
+        }
+        if (secondOutputPlays)
+            outputs->Observe(1, Packet(stamp, frame - kSecondOutputLate * kRate / kSecond, 1, soundPlays));
         for (Capture* capture : captures) {
             if (capture->running) {
                 const double late = static_cast<double>(tick - capture->started_) * kFrames * ppm * 1e-6;
@@ -175,8 +191,12 @@ struct World {
         ++tick;
     }
 
+    static constexpr int64_t kSecondOutputLate = 8 * kMs;
+
     double ppm;
     bool outputPlays = true;
+    bool otherProgramPlays = false;  // on the first output, half as loud
+    bool secondOutputPlays = false;  // the same sound, that much later
     bool soundPlays = true;  // false: the program runs on, silent
     bool refuseStarts = false;
     int alive = 0;
@@ -253,6 +273,41 @@ TEST(AlignedProgramCaptureTest, RenewsAStreamBeforeItIsFarBehindWithoutAnyoneNot
     EXPECT_EQ(world.captures[0]->target, "game.exe");
     EXPECT_EQ(world.captures[0]->requestedChannels, 1);
     EXPECT_GE(capture->GetQueueOverrunPacketCount(), 9u) << "losses of ended streams still count";
+}
+
+// A second output joins in with the same sound, 8 ms later, and fits a little better because nothing else plays there.
+// The late stream stays with the output it was found on, the fresh one is timed against the better one.
+TEST(AlignedProgramCaptureTest, AFreshStreamTimedAgainstAnotherOutputTakesOverInPlace) {
+    World world(100.0);  // 30 ms behind after five minutes
+    world.outputs->SetRecordingStart(kBegin + 10 * kSecond);
+    world.outputDelay = 30 * kMs;
+    world.outputs->SetDelay(0, 30 * kMs);
+    world.outputs->SetDelay(1, 30 * kMs + World::kSecondOutputLate);
+    world.otherProgramPlays = true;
+    const auto capture = world.Open();
+    ASSERT_TRUE(capture->StartByName("game.exe", {}));
+    AudioPacket packet;
+    int64_t expected = 0;
+    int packets = 0;
+    double worstMs = 0.0;
+    for (int tick = 0; tick < 34000; ++tick) {
+        world.secondOutputPlays = tick >= 2000;
+        world.Tick();
+        while (capture->GetNextPacket(packet)) {
+            if (packet.data.empty())
+                continue;
+            const int64_t at = static_cast<int64_t>(packet.qpcPosition);
+            if (++packets > 20000) {  // the drift is known to a few samples by now
+                ASSERT_LE(std::abs(at - expected), kSecond / kRate + 30) << "packet " << packets;
+                if (packets % 10 == 0 || packet.data.size() != kFrames * sizeof(float))
+                    worstMs = std::max(worstMs, std::abs(OffsetMs(packet)));
+            }
+            expected = at + static_cast<int64_t>(packet.data.size() / 4) * kSecond / kRate;
+        }
+    }
+    ASSERT_EQ(world.captures.size(), 1u);
+    EXPECT_GT(world.captures[0]->started_, 0) << "a fresh stream has taken over";
+    EXPECT_LE(worstMs, 0.1);
 }
 
 TEST(AlignedProgramCaptureTest, WithoutAMatchingOutputEveryPacketPassesUnchanged) {

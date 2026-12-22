@@ -238,6 +238,14 @@ int64_t AlignedProgramCapture::OutputDifference(const Stream& stream) const {
     return outputDelay_ && now ? *now - *outputDelay_ : 0;
 }
 
+// How much later the output that `to` is timed against delivers than the one `from` is. Two outputs can play the same sound,
+// and each stream is timed against the one it fits best.
+int64_t AlignedProgramCapture::OutputsApart(const Stream& from, const Stream& to) const {
+    const std::optional<int64_t> before = outputs_->DelayOf(from.delay->Stats().stream);
+    const std::optional<int64_t> after = outputs_->DelayOf(to.delay->Stats().stream);
+    return before && after ? *after - *before : 0;
+}
+
 int64_t AlignedProgramCapture::Wanted(const Stream& active) const {
     return std::min(std::max(active.delay->Hns(), kEarliestHns) + OutputDifference(active), kMaxCorrectionHns);
 }
@@ -364,7 +372,9 @@ void AlignedProgramCapture::TakeOverIn(AudioPacket& packet) {
     }
     // The same sound is in the fresh stream that much earlier or later than in the late one. The correction moves along,
     // so what is still to be made up for by then goes on being made up for slowly.
-    const int64_t delay = correction_.Hns() + standby->delay->Hns() - Active()->delay->Hns();
+    const std::shared_ptr<Stream> behind = Active();
+    const int64_t delay =
+        correction_.Hns() + standby->delay->Hns() - behind->delay->Hns() + OutputsApart(*behind, *standby);
     const int64_t wantedAt = static_cast<int64_t>(packet.qpcPosition) + delay;  // in the fresh stream's own time
     while (!standbyPackets_.empty() &&
            static_cast<int64_t>(standbyPackets_.front().qpcPosition) +

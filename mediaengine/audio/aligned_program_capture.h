@@ -80,6 +80,7 @@ private:
     void Align(Stream& active, AudioPacket& packet);
     void ReportAnswer(const Stream& active, bool beforeRecording) const;
     int64_t OutputDifference(const Stream& stream) const;
+    int64_t OutputsApart(const Stream& from, const Stream& to) const;
     int64_t Wanted(const Stream& active) const;
     void AskForOutput(const Stream& active);
     void RenewIfLate(const Stream& active, const AudioPacket& packet);
