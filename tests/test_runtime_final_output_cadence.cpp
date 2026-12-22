@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
@@ -295,6 +296,43 @@ TEST(RuntimeFinalOutputCadenceTest, LargeBurstHeadOrNonStallHitchDoesNotBlockSlo
             << "steady 120 fps after a 100 ms hitch must close a fresh window before 250 ms";
         EXPECT_NEAR(static_cast<double>(timeline.estimatedIntervalQpc.load()),
                     static_cast<double>(k120FpsGapQpc), 2'000.0);
+    }
+}
+
+// 240 fps from 4x frame generation: half an output interval is 2.08 ms, so a 2.1 ms gap between two outputs of one burst
+// is as long as the gap in front of a burst. It must not count as one: the pause before the next real burst then belongs
+// to a single output, looks like a drop to 74 fps, and the measured rate is thrown away.
+TEST(RuntimeFinalOutputCadenceTest, AGapInsideABurstIsNotTakenForASlowdown) {
+    constexpr int64_t kBurstPeriodQpc = 166'667;
+    constexpr double kOutputIntervalQpc = 41'667.0;
+    const std::array<std::array<int64_t, 4>, 4> jitteredBursts = {{
+        {0, 5'000, 10'000, 31'500},   // the last output late
+        {0, 5'000, 26'500, 31'500},   // one in the middle
+        {0, 21'500, 26'500, 31'500},  // the first after the head
+        {0, 5'000, 10'000, 63'000},   // far more than half an interval
+    }};
+    for (size_t shape = 0; shape < jitteredBursts.size(); ++shape) {
+        policy::FinalOutputTimelineState timeline;
+        int64_t burstStart = 100'000'000;
+        for (int burst = 0; burst < 8; ++burst, burstStart += kBurstPeriodQpc) {
+            for (const int64_t offset : {0, 5'000, 10'000, 15'000})
+                policy::NextFinalOutputTimestampQpc(timeline, burstStart + offset, kQpcFreq, 240.0f);
+        }
+        ASSERT_NEAR(static_cast<double>(timeline.measuredArrivalIntervalQpc.load()), kOutputIntervalQpc, 500.0);
+
+        for (int burst = 0; burst < 12; ++burst, burstStart += kBurstPeriodQpc) {
+            for (const int64_t offset : jitteredBursts[shape]) {
+                policy::NextFinalOutputTimestampQpc(timeline, burstStart + offset, kQpcFreq, 240.0f);
+                EXPECT_NEAR(static_cast<double>(timeline.measuredArrivalIntervalQpc.load()), kOutputIntervalQpc, 4'000.0)
+                    << "shape=" << shape << " burst=" << burst << " offset=" << offset;
+            }
+        }
+
+        // A real drop to 60 fps without frame generation still ends the measured rate within two frames.
+        for (int frame = 0; frame < 3; ++frame, burstStart += kBurstPeriodQpc)
+            policy::NextFinalOutputTimestampQpc(timeline, burstStart, kQpcFreq, 60.0f);
+        const int64_t afterDrop = timeline.measuredArrivalIntervalQpc.load();
+        EXPECT_TRUE(afterDrop == 0 || afterDrop > 120'000) << "shape=" << shape << " afterDrop=" << afterDrop;
     }
 }
 

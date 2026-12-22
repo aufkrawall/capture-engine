@@ -275,11 +275,17 @@ inline void ObserveFinalOutputCallbackArrival(FinalOutputTimelineState& state, i
     const int64_t burstTrackThresholdQpc =
         cachedArrivalQpc > 0 ? std::max(baseGapThresholdQpc, cachedArrivalQpc / 2) : burstGapThresholdQpc;
     if (gapQpc >= burstTrackThresholdQpc) {
-        const int64_t previousBurstHeadQpc = state.arrivalBurstHeadQpc.exchange(callbackQpc, std::memory_order_acq_rel);
-        state.arrivalBurstCallbacks.store(0, std::memory_order_release);
-        if (cachedArrivalQpc > 0 && previousBurstHeadQpc > 0 && callbackQpc > previousBurstHeadQpc) {
-            const int64_t burstSpanQpc = callbackQpc - previousBurstHeadQpc;
-            if ((burstSpanQpc / static_cast<int64_t>(burstCallbacks)) * 2 > cachedArrivalQpc * 3) {
+        const int64_t burstHeadQpc = state.arrivalBurstHeadQpc.load(std::memory_order_acquire);
+        const int64_t burstSpanQpc = burstHeadQpc > 0 ? callbackQpc - burstHeadQpc : 0;
+        const int64_t dueSpanQpc = cachedArrivalQpc * static_cast<int64_t>(burstCallbacks);
+        // Outputs that came well before they were due have not finished their burst: this gap is jitter
+        // inside it. Starting a burst here would leave the pause that follows to a single output and
+        // read as a slowdown (240 fps 4x, last gap 2.1 ms: 13.6 ms for one output instead of 16.7 for four).
+        const bool insideBurst = burstSpanQpc > 0 && burstSpanQpc * 4 < dueSpanQpc * 3;
+        if (!insideBurst) {
+            state.arrivalBurstHeadQpc.store(callbackQpc, std::memory_order_release);
+            state.arrivalBurstCallbacks.store(0, std::memory_order_release);
+            if (cachedArrivalQpc > 0 && burstSpanQpc * 2 > dueSpanQpc * 3) {
                 // The just-completed burst is already materially slower than the cached faster
                 // authority (e.g. 240 -> 60 fps or bursted 4x -> 1x drop): clear the stale
                 // authority and rebase the window so prior faster callbacks cannot blend in.
