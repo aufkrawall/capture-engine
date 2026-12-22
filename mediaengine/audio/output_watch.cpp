@@ -176,7 +176,10 @@ void OutputWatch::Find(const std::string& processName, uint32_t processId) {
         recording = recording_;
     }
     aside_.Add([this, name = processName, processId, recording] {
-        for (const std::string& output : backend_.OutputsOfProgram(name, processId)) {
+        const std::vector<std::string> outputs = backend_.OutputsOfProgram(name, processId);
+        DLL_Log("[ProgramAudio] %s: the volume mixer has it playing on %zu output(s)",
+                name.empty() ? ("process " + std::to_string(processId)).c_str() : name.c_str(), outputs.size());
+        for (const std::string& output : outputs) {
             ListenTo(output, backend_.EndpointKey(output, true), recording);
         }
     });

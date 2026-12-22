@@ -5,9 +5,13 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <map>
+#include <string_view>
 
+#include "common/config/process_selector.h"
 #include "common/platform/process_parent.h"
 #include "common/platform/raii_helpers.h"
+#include "common/platform/utf8.h"
 
 namespace ce::platform {
 namespace {
@@ -30,16 +34,10 @@ std::string EndpointId(IMMDevice* device) {
     return text;
 }
 
-std::string ProgramName(uint32_t processId) {
-    const HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, processId);
-    if (!process)
-        return {};
-    std::string name = Utf8(ce::process_parent::ImageBaseName(process));
-    CloseHandle(process);
-    return name;
-}
+// One process has a session on every output it ever played on, and is looked at once.
+using ProgramLines = std::map<uint32_t, std::vector<ProgramImage>>;
 
-void ReadSessionsOf(IMMDevice* device, bool isDefault, std::vector<ProgramSession>& sessions) {
+void ReadSessionsOf(IMMDevice* device, bool isDefault, ProgramLines& lines, std::vector<ProgramSession>& sessions) {
     ce::ComGuard<IAudioSessionManager2> manager;
     ce::ComGuard<IAudioSessionEnumerator> list;
     int count = 0;
@@ -58,14 +56,46 @@ void ReadSessionsOf(IMMDevice* device, bool isDefault, std::vector<ProgramSessio
             !details || FAILED(details->GetProcessId(&processId)) || processId == 0 ||
             FAILED(session->GetState(&state)) || state == AudioSessionStateExpired)
             continue;
-        sessions.push_back({ProgramName(processId), processId, id, isDefault, state == AudioSessionStateActive});
+        const auto [line, first] = lines.try_emplace(processId);
+        if (first)
+            line->second = ReadProgramLine(processId);
+        ProgramSession entry{{}, processId, id, isDefault, state == AudioSessionStateActive};
+        if (!line->second.empty()) {
+            entry.program = line->second.front().name;
+            entry.path = line->second.front().path;
+            entry.startedBy.assign(line->second.begin() + 1, line->second.end());
+        }
+        sessions.push_back(std::move(entry));
     }
 }
 
 }  // namespace
 
+std::vector<ProgramImage> ReadProgramLine(uint32_t processId) {
+    constexpr size_t kLongest = 16;
+    std::vector<ProgramImage> line;
+    uint64_t childCreated = 0;
+    while (processId != 0 && line.size() < kLongest) {
+        const HandleGuard process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, processId));
+        if (!process)
+            break;
+        const uint64_t created = ce::process_parent::CreationTime(process.get());
+        // The parent may have ended, and its PID then belongs to a program that has nothing to do with this one.
+        if (!line.empty() && !ce::process_parent::ParentPredatesChild(created, childCreated))
+            break;
+        childCreated = created;
+        const std::string path = Utf8(ce::process_parent::ImagePath(process.get()));
+        const size_t separator = path.find_last_of("\\/");
+        line.push_back({processId, separator == std::string::npos ? path : path.substr(separator + 1), path});
+        DWORD parent = 0;
+        processId = ce::process_parent::QueryParentProcessId(process.get(), &parent) ? parent : 0;
+    }
+    return line;
+}
+
 std::vector<ProgramSession> ReadProgramSessions() {
     std::vector<ProgramSession> sessions;
+    ProgramLines lines;
     const HRESULT apartment = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     {
         ce::ComGuard<IMMDeviceEnumerator> enumerator;
@@ -82,7 +112,7 @@ std::vector<ProgramSession> ReadProgramSessions() {
             for (UINT index = 0; index < count; ++index) {
                 ce::ComGuard<IMMDevice> device;
                 if (SUCCEEDED(outputs->Item(index, device.put())) && device)
-                    ReadSessionsOf(device.get(), EndpointId(device.get()) == defaultId, sessions);
+                    ReadSessionsOf(device.get(), EndpointId(device.get()) == defaultId, lines, sessions);
             }
         }
     }
@@ -91,10 +121,18 @@ std::vector<ProgramSession> ReadProgramSessions() {
     return sessions;
 }
 
-bool IsSessionOf(const ProgramSession& session, const std::string& processName, uint32_t processId) {
-    if (processName.empty())
-        return processId != 0 && session.processId == processId;
-    return _stricmp(session.program.c_str(), processName.c_str()) == 0;
+bool IsSessionOf(const ProgramSession& session, const std::string& selector, uint32_t processId) {
+    const std::wstring wanted = ce::utf8::ToWide(selector);
+    const auto is = [&](uint32_t id, const std::string& name, const std::string& path) {
+        if (selector.empty())
+            return processId != 0 && id == processId;
+        return !name.empty() &&
+               ce::config::ProcessSelectorMatches(std::wstring_view(wanted), std::wstring_view(ce::utf8::ToWide(name)),
+                                                  std::wstring_view(ce::utf8::ToWide(path)));
+    };
+    return is(session.processId, session.program, session.path) ||
+           std::any_of(session.startedBy.begin(), session.startedBy.end(),
+                       [&](const ProgramImage& image) { return is(image.processId, image.name, image.path); });
 }
 
 }  // namespace ce::platform

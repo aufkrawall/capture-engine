@@ -81,6 +81,11 @@ rebase and the `[AppLatency]`/`[AppDrain]` logs; a remaining mention in an evide
 - An output this session has not measured plays the marker of `audio_latency_probe.h` during the recording: five bursts of
   40 ms above 20 kHz within about a second. On a 48 kHz output (22 kHz marker, -36 dB) they end up in a lossless track, above
   hearing; at 96 kHz and more the resampler removes them.
+- Whose session it is follows the rules of `process=` (name, path or the end of one, `process_selector.h`) and includes the
+  processes the program started, because its capture hears those too (2026-12-22; before, only the exe name was compared, so
+  a game added by path was never found on its output and `onlyWhereOutputIsNot` judged it by the default output).
+- Two outputs can play the same sound. Each stream of a program is timed against the one that fits it best, so a renewal adds
+  the difference between the two outputs' delays (`OutputsApart`).
 - A program heard on no output for 1 s is looked up in the volume mixer (`common/platform/program_audio_sessions.h`), then
   less and less often. Its new output is listened to and matched after about 3 s; the correction then slews at 250 ppm, so
   8 ms take half a minute. In a pause of the sound it is done at once.
