@@ -672,7 +672,7 @@ if (allowOverlayRender && !suspendOverlayRender && !dx12_hook_g_State.overlayIni
 
                 // Propagate HDR state to media engine via shared memory
                 if (SharedMemoryLayout* sharedMemory = GetHookSharedMemory()) {
-                    sharedMemory->SetIsHDR(isActualHDR);
+                    sharedMemory->SetPresentsHDR(GetCurrentProcessId(), isActualHDR);
                 }
 
                 if (dx12_hook_s_startupOverlayActivationStage ==

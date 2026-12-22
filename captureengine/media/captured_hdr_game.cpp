@@ -99,7 +99,7 @@ void WatchCapturedHdrGame(bool atOnce) {
     CapturedHdrGame::Observation now;
     if (media.pSharedMem) {
         now.pid = media.pSharedMem->GetSourcePid();
-        now.hdr = now.pid != 0 && media.pSharedMem->GetIsHDR();
+        now.hdr = media.pSharedMem->SourcePresentsHDR();
     }
     // Without an HDR game there is nothing to look for among the windows.
     now.fillsCapture = (now.hdr || media.capturedHdrGame.Active()) && FillsTheCapture(now.pid);

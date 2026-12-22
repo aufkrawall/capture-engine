@@ -394,7 +394,7 @@ void InjectCaptureThreadFunc(const AppConfig& config) {
                     qf.format = MediaState().pSharedMem->GetFormat();
                     qf.luidLow = MediaState().pSharedMem->GetLuidLowPart();
                     qf.luidHigh = MediaState().pSharedMem->GetLuidHighPart();
-                    qf.isHDR = MediaState().pSharedMem->GetIsHDR();
+                    qf.isHDR = MediaState().pSharedMem->PresentsHDR(qf.sourcePid);
                     if (qf.isShmem) {
                         const auto geometry = MediaState().pShmem
                             ? MediaState().pShmem->ReadGeometry(

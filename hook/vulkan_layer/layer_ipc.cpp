@@ -568,6 +568,37 @@ void LayerIPC_SetLUID(int32_t low, int32_t high) {
     }
 }
 
+static std::atomic<bool> g_PresentsHDR{false};
+
+void LayerIPC_SetPresentsHDR(bool hdr) {
+    g_PresentsHDR.store(hdr, std::memory_order_release);
+    LayerIPC_RepeatPresentsHDR();
+}
+
+void LayerIPC_RepeatPresentsHDR() {
+    if (auto* mem = g_IPCClient.GetSharedMem())
+        mem->SetPresentsHDR(GetCurrentProcessId(), g_PresentsHDR.load(std::memory_order_acquire));
+}
+
+void LayerIPC_KeepPresentsHDR() {
+    if (!g_PresentsHDR.load(std::memory_order_acquire))
+        return;
+    auto* mem = g_IPCClient.GetSharedMem();
+    const uint32_t holder = mem ? mem->GetHdrSourcePid() : 0;
+    // Nobody's: a DXGI hook in this process, which translates to Vulkan, has reported SDR and knows better.
+    if (holder == 0 || holder == GetCurrentProcessId())
+        return;
+    LayerIPC_RepeatPresentsHDR();
+    if (!mem->PresentsHDR(GetCurrentProcessId()))
+        return;  // it presents for the session's source and keeps its place
+    static std::atomic<uint32_t> s_repeats{0};
+    const uint32_t repeats = s_repeats.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (repeats <= 8 || repeats % 10'000 == 0) {
+        LayerLog("Layer IPC: HDR reported again in place of process %u (profileSourcePid=%u repeats=%u)", holder,
+                 mem->GetSourcePid(), repeats);
+    }
+}
+
 uint32_t LayerIPC_GetWriteIndex() {
     auto* mem = g_IPCClient.GetSharedMem();
     if (!mem)

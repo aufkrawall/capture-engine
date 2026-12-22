@@ -165,21 +165,23 @@ static constexpr uint32_t SHARED_MEMORY_MAGIC = 0xCECAB001;
 // Version 81: OverlayPosition gained edge-center anchors (TopCenter, BottomCenter, LeftCenter, RightCenter).
 // Version 82: OverlayLayout gained StripVertical (narrow band - vertical).
 // Version 83: OverlayConfig replaced fontSize with scalePercent (50..300%, default 100%).
-static constexpr uint32_t SHARED_MEMORY_VERSION = 83;
+// Version 84: the HDR flag names the process that presents HDR instead of being 0 or 1. The layout is
+//             unchanged, but an older hook would write a 1, which is no such process.
+static constexpr uint32_t SHARED_MEMORY_VERSION = 84;
 
 // IPC Constants - base names, actual names are generated with process ID for
 // uniqueness. The embedded number must be bumped together with
 // SHARED_MEMORY_VERSION above: it is what stops a hook or Vulkan layer built
 // against an older layout from ever opening this mapping (ABI 34). Forgetting it
 // is caught by SharedDefsTest.NameGeneratorsIncludeExpectedPidFormatting.
-static constexpr const wchar_t* SHARED_MEM_BASE_NAME = CE_SESSION_NAMESPACE L"SM_83_";
+static constexpr const wchar_t* SHARED_MEM_BASE_NAME = CE_SESSION_NAMESPACE L"SM_84_";
 // Discovery shared memory - fixed name, contains inject process PID for fast
 // lookup. The product literal stays the first spelling in this header: the
 // Vulkan layer probe (testapp/run_vulkan_layer_participation.py) reads it there.
 #if !defined(CE_UNIT_TESTS) && !defined(CE_FLOW_TEST)
-static constexpr const wchar_t* SHARED_MEM_DISCOVERY = L"Local\\CE_Disc_83";
+static constexpr const wchar_t* SHARED_MEM_DISCOVERY = L"Local\\CE_Disc_84";
 #else
-static constexpr const wchar_t* SHARED_MEM_DISCOVERY = CE_SESSION_NAMESPACE L"Disc_83";
+static constexpr const wchar_t* SHARED_MEM_DISCOVERY = CE_SESSION_NAMESPACE L"Disc_84";
 #endif
 static constexpr uint32_t IPC_BUFFER_SIZE = 4096;
 

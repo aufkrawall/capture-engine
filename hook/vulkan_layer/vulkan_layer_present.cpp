@@ -97,6 +97,7 @@ VKAPI_ATTR VkResult VKAPI_CALL Capture_vkQueuePresentKHR(VkQueue queue, const Vk
             if (republish != HostRepublish::Retry)
                 sd->captureHostGeneration.store(hostGeneration, std::memory_order_release);
         }
+        LayerIPC_KeepPresentsHDR();
     }
 
     bool asyncPresentDetected = ce::vulkan_present_boundary::ResolvePresentLimiterBoundary(sd, queueDevice);

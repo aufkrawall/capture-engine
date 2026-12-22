@@ -307,7 +307,7 @@ if (SUCCEEDED(pSwapChain->GetDesc(&swapChainDesc))) {
     presentationEncoding =
         DXGIShared::ResolveSwapChainPresentationEncoding(pSwapChain, swapChainDesc.BufferDesc.Format);
 }
-shm->SetIsHDR(ce::presentation_color::IsHDR(presentationEncoding));
+shm->SetPresentsHDR(GetCurrentProcessId(), ce::presentation_color::IsHDR(presentationEncoding));
 
 std::unique_lock<std::recursive_mutex> capLock(dx12_hook_g_DX12CaptureMutex, std::try_to_lock);
 if (!capLock.owns_lock()) {

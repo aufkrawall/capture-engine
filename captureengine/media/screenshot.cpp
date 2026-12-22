@@ -465,7 +465,7 @@ ActiveInjectSource QueryActiveInjectSource() {
     const uint32_t sourcePid = sharedMemory->GetSourcePid();
     if (sourcePid == 0 || !IsSourceProcessAlive(sourcePid))
         return {};
-    return {sourcePid, sharedMemory->GetIsHDR()};
+    return {sourcePid, sharedMemory->SourcePresentsHDR()};
 }
 
 bool IsWindowOwnedByPid(HWND hwnd, uint32_t pid) {

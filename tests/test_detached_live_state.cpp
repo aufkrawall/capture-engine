@@ -84,7 +84,7 @@ TEST(DetachedLiveStateTest, TheCopyCarriesWhatTheFinishingSessionStillReads) {
     live->SetWidth(3840);
     live->SetHeight(2160);
     live->SetFormat(28);  // DXGI_FORMAT_R8G8B8A8_UNORM
-    live->SetIsHDR(true);
+    live->SetPresentsHDR(12345, true);
     live->runtimeState.capturePhase.store(Phase(CapturePipelinePhase::kDrain));
     live->runtimeState.liveFramesEncoded.store(77);
     live->runtimeState.encoderOverloadFlags.store(0x5);
@@ -113,7 +113,7 @@ TEST(DetachedLiveStateTest, TheCopyCarriesWhatTheFinishingSessionStillReads) {
     EXPECT_EQ(detached->GetWidth(), 3840u);
     EXPECT_EQ(detached->GetHeight(), 2160u);
     EXPECT_EQ(detached->GetFormat(), 28u);
-    EXPECT_TRUE(detached->GetIsHDR());
+    EXPECT_TRUE(detached->SourcePresentsHDR());
     EXPECT_EQ(PhaseOf(*detached), Phase(CapturePipelinePhase::kDrain));
     EXPECT_EQ(detached->runtimeState.liveFramesEncoded.load(), 77u);
     EXPECT_EQ(detached->runtimeState.encoderOverloadFlags.load(), 0x5u);

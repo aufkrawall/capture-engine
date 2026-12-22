@@ -201,7 +201,7 @@ ProcessFrameFlow FrameProcessSession::PrepareFrame() {
             UpdateLastKnownSwapchainHDRStateCache(frameDesc.BufferDesc.Format, isHdr, recordedColorSpace, true);
             g_OverlayAdapter.SetHDR(isHdr, static_cast<int>(frameDesc.BufferDesc.Format));
             if (SharedMemoryLayout* sharedMemory = GetHookSharedMemory())
-                sharedMemory->SetIsHDR(isHdr);
+                sharedMemory->SetPresentsHDR(GetCurrentProcessId(), isHdr);
             if (stateChanged) {
                 HookLogImportant("DX12: Presentation color state changed format=%d tracked=%d colorSpace=%d "
                                  "encoding=%s hdr=%d",

@@ -25,6 +25,8 @@ Changes since [v0.1.7168](https://github.com/aufkrawall/capture-engine/releases/
 
 ### Fixed
 
+- **An SDR game could be taken for HDR when an HDR game had run before it:** Direct3D 8/9, DirectDraw and OpenGL games started after an HDR game, without restarting Capture Engine in between, could be recorded with wrong colours or photographed too dark. Which game shows HDR is now kept for each game, also when two run at once.
+- **An HDR Vulkan game was taken for SDR when Capture Engine was restarted while it ran:** the game now tells the restarted Capture Engine that it shows HDR.
 - **The last log lines before a crash of Capture Engine itself could be missing:** only its helper programs waited for the log to be written before saving a crash dump. The main program now does too, for every log it has open, for half a second at most.
 - **A game added by its full path was missing or heard twice when it played on another output:** Capture Engine looked for it in the volume mixer by its file name only, so with "Match full path" or a path in `process=` it never found the output the game plays on. The game's sound could then be out of sync, and in a live stream missing or doubled. Games whose sound comes from a second program they start are found now as well.
 - **A game's own audio track could jump by a few milliseconds during a long recording:** when two outputs play the same sound, for example through "Listen to this device", and one of them is slower, the regular renewal of the game's audio stream could take the time of the wrong one.

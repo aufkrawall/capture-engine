@@ -36,7 +36,7 @@ inline void CopyForDetachedSession(const SharedMemoryLayout& live, SharedMemoryL
     detached.SetWidth(live.GetWidth());
     detached.SetHeight(live.GetHeight());
     detached.SetFormat(live.GetFormat());
-    detached.SetIsHDR(live.GetIsHDR());
+    detached.SetPresentsHDR(live.GetHdrSourcePid(), true);
     detached.SetLuidLowPart(live.GetLuidLowPart());
     detached.SetLuidHighPart(live.GetLuidHighPart());
     detached.SetLuidSourcePid(live.GetLuidSourcePid());
@@ -62,6 +62,7 @@ inline void CopyForDetachedSession(const SharedMemoryLayout& live, SharedMemoryL
 
     const CaptureState& state = live.runtimeState;
     CaptureState& own = detached.runtimeState;
+    Copy(state.vulkanLayerClaim, own.vulkanLayerClaim);
     Copy(state.capturePhase, own.capturePhase);
     Copy(state.liveFramesEncoded, own.liveFramesEncoded);
     Copy(state.drainFramesEncoded, own.drainFramesEncoded);

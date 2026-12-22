@@ -196,7 +196,7 @@ void ProcessDX11FrameWithOverlayOrdering(IDXGISwapChain* pSwapChain) {
             presentationEncoding =
                 DXGIShared::ResolveSwapChainPresentationEncoding(pSwapChain, swapChainDesc.BufferDesc.Format);
         }
-        shm->SetIsHDR(ce::presentation_color::IsHDR(presentationEncoding));
+        shm->SetPresentsHDR(GetCurrentProcessId(), ce::presentation_color::IsHDR(presentationEncoding));
     }
     OverlayConfig overlayCfg = GetActiveDX11OverlayConfig(shm);
     const bool shouldDrawOverlay = shm && overlayCfg.showOverlay;

@@ -279,7 +279,7 @@ private:
     std::atomic<uint32_t> width_{0};
     std::atomic<uint32_t> height_{0};
     std::atomic<uint32_t> format_{0};  // DXGI_FORMAT
-    std::atomic<uint32_t> isHDR_{0};
+    std::atomic<uint32_t> hdrSourcePid_{0};
     std::atomic<int32_t> luidLowPart_{0};
     std::atomic<int32_t> luidHighPart_{0};
     std::atomic<uint32_t> luidSourcePid_{0};
@@ -367,11 +367,25 @@ public:
         format_.store(val, std::memory_order_release);
     }
 
-    bool GetIsHDR() const {
-        return isHDR_.load(std::memory_order_acquire) != 0;
+    // The process that presents HDR right now; 0: none does. It names the process because this layout outlives games, and
+    // two of them can run at once: a game never inherits the answer of another one, also when nothing in it reports a
+    // colour space (Direct3D 9, OpenGL, DirectDraw).
+    uint32_t GetHdrSourcePid() const {
+        return hdrSourcePid_.load(std::memory_order_acquire);
     }
-    void SetIsHDR(bool val) {
-        isHDR_.store(val ? 1u : 0u, std::memory_order_release);
+    // What `pid` presents, reported by itself. SDR only takes back its own report, and HDR does not displace that of the
+    // session's source: a game in the background goes on presenting.
+    void SetPresentsHDR(uint32_t pid, bool hdr) {
+        uint32_t holder = GetHdrSourcePid();
+        if (hdr ? holder != pid && !SpeaksForSource(holder) : holder == pid)
+            hdrSourcePid_.compare_exchange_strong(holder, hdr ? pid : 0u, std::memory_order_acq_rel);
+    }
+    bool PresentsHDR(uint32_t pid) const {
+        return pid != 0 && GetHdrSourcePid() == pid;
+    }
+    // Whether the game of this session does, by itself or through its split renderer.
+    bool SourcePresentsHDR() const {
+        return SpeaksForSource(GetHdrSourcePid());
     }
 
     int32_t GetLuidLowPart() const {
@@ -400,6 +414,16 @@ public:
     }
     void SetSourcePid(uint32_t val) {
         sourcePid_.store(val, std::memory_order_release);
+    }
+    // Whether `pid` is the session's source, or the renderer that presents for it (Portal RTX: NvRemixBridge.exe).
+    bool SpeaksForSource(uint32_t pid) const {
+        const uint32_t source = GetSourcePid();
+        if (pid == 0 || source == 0)
+            return false;
+        if (pid == source)
+            return true;
+        const uint64_t claim = runtimeState.vulkanLayerClaim.load(std::memory_order_acquire);
+        return ce::vulkan_layer_claim::ClientPid(claim) == source && ce::vulkan_layer_claim::RendererPid(claim) == pid;
     }
 
     CaptureState runtimeState;

@@ -67,6 +67,8 @@ static void ClearStaleHookSourceState(SharedMemoryLayout* sharedMemory) {
     if (!sharedMemory)
         return;
     ClearPublicationTarget();
+    // Windows hands PIDs out again, so the next game could be taken for this one.
+    sharedMemory->SetPresentsHDR(sharedMemory->GetSourcePid(), false);
     sharedMemory->SetSourcePid(0);
     sharedMemory->SetLuidSourcePid(0);
     sharedMemory->runtimeState.screenshotRequestId.store(0, std::memory_order_release);

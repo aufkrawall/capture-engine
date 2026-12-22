@@ -240,5 +240,15 @@ another monitor changes nothing. It is looked at ten times a second and stamped 
 frames of a mode switch are bridged for 2 s; a minimized game is the desktop at once. Log: `[Media] The captured picture is
 ...` and `[HDR->SDR] ... content=absolute-HDR|desktop-1:1`, both on change.
 
+Whether a game presents HDR is one field of the shared layout, `hdrSourcePid_`: the process that does, not yes or no
+(ABI 84, 2026-12-22). The layout outlives games, only the D3D11, D3D12 and Vulkan hooks report, and nobody cleared the old
+flag, so a D3D8/9, DirectDraw or OpenGL game was HDR when the game before it had been: inject recordings got the HDR
+labels, screen grabs and WGC screenshots the HDR calibration. Rules (`SetPresentsHDR`, `test_shared_hdr_source.cpp`): SDR
+only takes back the process's own report, and HDR does not displace that of the session's source or its split renderer.
+Readers ask for the source (`SourcePresentsHDR`) or for the process a frame came from (`PresentsHDR(slot.sourcePid)`).
+The DXGI hooks report with every Present. The Vulkan layer learns it once per swapchain, so it repeats the report to a new
+host (`RepublishCaptureTransportForHost`; a restarted CE took a running HDR Vulkan game for SDR) and when another process
+has taken the field (`LayerIPC_KeepPresentsHDR`, log `HDR reported again`).
+
 Limits: an HDR game CE is not hooked into counts as the desktop, so its highlights above the slider's white are cut off. The
 slider is read when the captured monitor changes, not while a recording runs. No hardware run yet (2026-12-22).
