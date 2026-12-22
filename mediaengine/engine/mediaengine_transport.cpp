@@ -4,6 +4,10 @@
 
 #include <algorithm>
 
+std::function<void(AVPacket*)> MediaEngine::VideoPacketSink() {
+    return [encoder = videoEnc.get()](AVPacket* pkt) { encoder->WriteFrame(pkt); };
+}
+
 void MediaEngine::WritePacket(AVPacket* pkt) {
 
 

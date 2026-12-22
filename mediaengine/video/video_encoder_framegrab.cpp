@@ -501,11 +501,8 @@ bool VideoEncoder::RepeatLastFrame(int64_t timestamp, bool useExplicitCfrTimelin
     const bool repeatChangesOverlayPixels =
         ce::media::RepeatSlotChangesOverlayPixels(recomposeOverlaysForRepeat, FaceCameraCompositionActive(),
                                                   lastSubmittedRepeatOverlayState, CurrentRepeatOverlayState());
-    if (av1Repeats.TryRepeat(codecCtx, showExistingPts, repeatChangesOverlayPixels, [this](AVPacket* out) {
-            out->stream_index = stream->index;
-            if (onPacket)
-                onPacket(out);
-        })) {
+    if (av1Repeats.TryRepeat(showExistingPts, repeatChangesOverlayPixels,
+                             [this](AVPacket* out) { EmitVideoPacket(out); })) {
         lastEncodeTimeUs = static_cast<int64_t>(PerfTimer::elapsed_ms(frameStart, PerfTimer::now()) * 1000.0);
         lastFenceWaitUs = 0;
         diagnostics.frameAnalysis.lastFramePts = timestamp;

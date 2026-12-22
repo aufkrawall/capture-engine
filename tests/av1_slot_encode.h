@@ -106,16 +106,18 @@ inline std::string EncodeSlots(const std::vector<int>& content, bool showExistin
     std::string error;
     for (size_t slot = 0; slot < content.size() && error.empty(); ++slot) {
         const bool repeat = slot > 0 && content[slot] == content[slot - 1];
-        if (repeat && showExisting && session.TryRepeat(ctx, static_cast<int64_t>(slot), false, sink))
+        if (repeat && showExisting && session.TryRepeat(static_cast<int64_t>(slot), false, sink))
             continue;
         av_frame_make_writable(frame);
         FillFrame(frame, content[slot]);
         frame->pts = static_cast<int64_t>(slot);
         frame->pict_type = AV_PICTURE_TYPE_NONE;
         if (showExisting)
-            session.PrepareSubmit(ctx, frame);
+            session.BeforeSend(ctx, session.PrepareSubmit(frame));
         if (avcodec_send_frame(ctx, frame) < 0)
             error = "send_frame failed at slot " + std::to_string(slot);
+        if (showExisting)
+            session.AfterSend(ctx);
         ++out->encoderFrames;
         if (showExisting)
             session.NoteRepeatCacheHoldsLastSubmit();

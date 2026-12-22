@@ -21,8 +21,6 @@
 namespace {
 
 using ce::media::EncoderDeviceBridge;
-using ce::media::NextSubmitGateAction;
-using ce::media::SubmitGateAction;
 
 TEST(EncoderDeviceBridgeTest, NvencAndMediaFoundationGetTheirOwnDevice) {
     EXPECT_TRUE(ce::media::EncoderUsesSeparateDevice("av1_nvenc"));
@@ -48,21 +46,6 @@ TEST(EncoderDeviceBridgeTest, GateDepthCoversTheBudgetAtEveryRate) {
     EXPECT_EQ(ce::media::DeferredSubmitDepth(1000), ce::media::kDeferredSubmitMaxDepth);
     EXPECT_EQ(ce::media::DeferredSubmitDepth(0), 1u);
     EXPECT_EQ(ce::media::DeferredSubmitDepth(-5), 1u);
-}
-
-TEST(EncoderDeviceBridgeTest, GateHoldsUnfinishedConversionsUntilItIsFull) {
-    // Nothing pending: nothing to do.
-    EXPECT_EQ(NextSubmitGateAction(0, 4, false, false), SubmitGateAction::Hold);
-    EXPECT_EQ(NextSubmitGateAction(0, 4, false, true), SubmitGateAction::Hold);
-    // A finished conversion is sent at once, whatever the depth.
-    EXPECT_EQ(NextSubmitGateAction(1, 4, true, false), SubmitGateAction::Send);
-    EXPECT_EQ(NextSubmitGateAction(9, 4, true, false), SubmitGateAction::Send);
-    // A running conversion is held while the gate has room ...
-    EXPECT_EQ(NextSubmitGateAction(1, 4, false, false), SubmitGateAction::Hold);
-    EXPECT_EQ(NextSubmitGateAction(4, 4, false, false), SubmitGateAction::Hold);
-    // ... and waited for once it is over depth, or when the recording drains.
-    EXPECT_EQ(NextSubmitGateAction(5, 4, false, false), SubmitGateAction::WaitThenSend);
-    EXPECT_EQ(NextSubmitGateAction(1, 4, false, true), SubmitGateAction::WaitThenSend);
 }
 
 bool CreateWorkDevice(ce::ComGuard<ID3D11Device>& device, ce::ComGuard<ID3D11DeviceContext>& context) {
@@ -158,7 +141,7 @@ std::string ReadVideoSource(const char* name) {
     return ce::test_source::ReadLogicalSource(std::filesystem::current_path() / "mediaengine" / "video" / name);
 }
 
-TEST(EncoderDeviceBridgeTest, EncoderSubmitsGoThroughTheGateUnderTheBridge) {
+TEST(EncoderDeviceBridgeTest, EncoderSubmitsGoToTheEncoderThreadUnderTheBridge) {
     const std::string send = ReadVideoSource("video_encoder_send.cpp");
     const std::string gate = ReadVideoSource("video_encoder_submit_gate.cpp");
     ASSERT_FALSE(send.empty());
@@ -167,40 +150,39 @@ TEST(EncoderDeviceBridgeTest, EncoderSubmitsGoThroughTheGateUnderTheBridge) {
     ASSERT_NE(entry, std::string::npos);
     EXPECT_NE(send.find("encoderBridgeInUse", entry), std::string::npos);
     EXPECT_NE(send.find("HandOffFrameToEncoder(", entry), std::string::npos);
-    // The hand-over signals CE's fence and keeps a frame reference; the send
-    // happens only after the fence was observed complete (or waited for).
+    // The hand-over keeps a frame reference and signals CE's fence before the
+    // encoder thread gets the frame; what that thread does with it is
+    // EncoderSubmitQueueTest.
     const size_t handOff = gate.find("bool VideoEncoder::HandOffFrameToEncoder(");
     ASSERT_NE(handOff, std::string::npos);
     const size_t clone = gate.find("av_frame_clone(frame)", handOff);
     const size_t signal = gate.find("SignalWorkDone(d3d11Context)", handOff);
+    const size_t push = gate.find("submitQueue.Push(", handOff);
     ASSERT_NE(clone, std::string::npos);
     ASSERT_NE(signal, std::string::npos);
-    const size_t service = gate.find("bool VideoEncoder::ServicePendingEncoderSubmits(");
-    ASSERT_NE(service, std::string::npos);
-    const size_t isComplete = gate.find("IsComplete(entry.fenceValue)", service);
-    const size_t wait = gate.find("encoderBridge.Wait(entry.fenceValue", service);
-    const size_t sendNow = gate.find("SendFrameNow(entry.frame", service);
-    ASSERT_NE(isComplete, std::string::npos);
-    ASSERT_NE(wait, std::string::npos);
-    ASSERT_NE(sendNow, std::string::npos);
-    EXPECT_LT(isComplete, sendNow);
-    EXPECT_LT(wait, sendNow);
+    ASSERT_NE(push, std::string::npos);
+    EXPECT_LT(clone, push);
+    EXPECT_LT(signal, push);
     // Pool frames come from the encoder device with shared NT handles.
     EXPECT_NE(gate.find("kEncoderBridgePoolMiscFlags"), std::string::npos);
     EXPECT_NE(gate.find("AV_PIX_FMT_QSV"), std::string::npos);
 }
 
-TEST(EncoderDeviceBridgeTest, StopSendsGatedFramesBeforeTheWriterFlushesTheEncoder) {
+TEST(EncoderDeviceBridgeTest, StopEndsTheEncoderThreadBeforeTheWriterFlushesTheEncoder) {
     const std::string lifecycle = ReadVideoSource("video_encoder_lifecycle.cpp");
     ASSERT_FALSE(lifecycle.empty());
     const size_t stop = lifecycle.find("void VideoEncoder::Stop()");
     ASSERT_NE(stop, std::string::npos);
-    const size_t flushGate = lifecycle.find("FlushPendingEncoderSubmits(\"stop\")", stop);
+    const size_t flushQueue = lifecycle.find("FlushPendingEncoderSubmits(\"stop\")", stop);
     const size_t stopping = lifecycle.find("isStopping = true", stop);
-    ASSERT_NE(flushGate, std::string::npos);
+    ASSERT_NE(flushQueue, std::string::npos);
     ASSERT_NE(stopping, std::string::npos);
-    EXPECT_LT(flushGate, stopping);
+    EXPECT_LT(flushQueue, stopping);
     EXPECT_NE(lifecycle.find("ReleaseEncoderFramesContexts()"), std::string::npos);
+    // No path frees the codec under the running encoder thread.
+    for (const char* name : {"video_encoder_lifecycle.cpp", "video_encoder_auto.cpp", "video_encoder_configure.cpp",
+                             "video_encoder_encode.cpp", "video_encoder_start.cpp", "video_encoder_codec.cpp"})
+        EXPECT_EQ(ReadVideoSource(name).find("avcodec_free_context(&codecCtx)"), std::string::npos) << name;
 }
 
 TEST(EncoderDeviceBridgeTest, CeTouchesPoolTexturesOnlyThroughTheirWorkDeviceAlias) {

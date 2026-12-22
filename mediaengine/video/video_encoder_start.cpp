@@ -227,7 +227,7 @@ void VideoEncoder::BeginDeferredRecording() {
     encodedDurationUs.store(0, std::memory_order_relaxed);
     lastAssignedVideoPts = -1;
     lastFrameDeferred.store(false, std::memory_order_relaxed);
-    ResetEncoderSubmitAccounting();
+    submitTelemetry.Reset();
     if (repeatFrameTexture) {
         repeatFrameTexture->Release();
         repeatFrameTexture = nullptr;
@@ -336,7 +336,7 @@ bool VideoEncoder::Start() {
         if (!ResolveVideoFormat(savedConfig, ShouldEncodeHdrOutput(), ShouldUse10BitOutput(), codec, &resolvedFormat,
                                 &resolvedError, &resolvedWarning)) {
             DLL_Log("%s", resolvedError.c_str());
-            avcodec_free_context(&codecCtx);
+            FreeVideoCodecContext();
             return false;
         }
         if (!resolvedWarning.empty()) {

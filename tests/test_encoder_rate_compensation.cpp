@@ -48,7 +48,6 @@ Budget RunSlots(SubmittedRateCompensation& rc, const std::vector<bool>& submitte
     for (bool slot : submitted) {
         // As VideoEncoder does it: observe the slot, then send with Current().
         rc.ObserveSlot(slot);
-        rc.TakeChange();
         budget.Slot(slot ? static_cast<double>(rc.Current().bitRate) / kFps : 0.0);
     }
     return budget;
@@ -68,7 +67,7 @@ TEST(SubmittedRateCompensationTest, ConstantQpHasNothingToScale) {
     EXPECT_FALSE(rc.Active());
     for (bool slot : Pattern(600, 3))
         rc.ObserveSlot(slot);
-    EXPECT_FALSE(rc.TakeChange());
+    EXPECT_EQ(rc.Changes(), 0u);
     EXPECT_EQ(rc.Current().factor, 1.0);
 }
 
@@ -77,7 +76,6 @@ TEST(SubmittedRateCompensationTest, FullRateNeverReconfigures) {
     rc.Reset(kFps, kBitRate, kMaxRate, false);
     for (bool slot : Pattern(1200, 1))
         rc.ObserveSlot(slot);
-    EXPECT_FALSE(rc.TakeChange());
     EXPECT_EQ(rc.Changes(), 0u);
 }
 
@@ -161,8 +159,9 @@ TEST(SubmittedRateCompensationTest, EncoderRateLimitAndRejectionsCapTheFactor) {
     rejected.Reset(kFps, kBitRate, kMaxRate, false);
     RunSlots(rejected, Pattern(kFps * 4, 8));
     const double refused = rejected.Current().factor;
+    const uint64_t changes = rejected.Changes();
     rejected.OnRejected();
-    EXPECT_TRUE(rejected.TakeChange());
+    EXPECT_EQ(rejected.Changes(), changes + 1);
     EXPECT_LT(rejected.Current().factor, refused);
     RunSlots(rejected, Pattern(kFps * 4, 10));
     EXPECT_LT(rejected.Current().factor, refused);

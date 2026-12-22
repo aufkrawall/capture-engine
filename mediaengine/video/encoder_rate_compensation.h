@@ -47,8 +47,6 @@ public:
     // One output slot; `submitted` when it reaches the encoder. Call before
     // the frame is sent: Current() then holds the rate for that frame.
     void ObserveSlot(bool submitted);
-    // True when the encoder should switch to Current() before the next frame.
-    bool TakeChange();
     Rates Current() const {
         return current_;
     }
@@ -114,7 +112,6 @@ private:
     Rates current_;
     double maxAppliedFactor_ = 1.0;
     size_t slotsSinceChange_ = 0;
-    bool pending_ = false;
     uint64_t changes_ = 0;
     uint64_t peakCapped_ = 0;
     uint64_t rejections_ = 0;

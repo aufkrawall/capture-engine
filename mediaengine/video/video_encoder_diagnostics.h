@@ -39,6 +39,8 @@ struct VideoEncoderDiagnostics {
     ce::log_meter::ChangeGate retainedKeyedMutexLog{5000};
     ce::log_meter::ChangeGate receiveFailureLog{1000};
     ce::log_meter::ChangeGate aliasFailureLog{5000};
+    ce::log_meter::ChangeGate sendFailureLog{1000};
     ce::log_meter::ChangeGate gateFailureLog{1000};
+    ce::log_meter::ChangeGate queueMemoryLog{60000};
     ce::log_meter::ChangeGate overflowLog{5000};
 };

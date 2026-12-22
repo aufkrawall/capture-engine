@@ -41,6 +41,10 @@ bool VideoEncoder::NormalizePacketColorMetadataIfNeeded(AVPacket* packet) {
 }
 
 void VideoEncoder::WriteFrame(AVPacket* pkt) {
+    // Audio threads and the encoder thread write here at the same time. The
+    // encoder thread never holds the engine's muxMutex: the capture thread may
+    // hold it while it waits for room in the encoder queue.
+    std::lock_guard<std::mutex> writeLock(packetWriteMutex);
     if (!fileOpened || !fmtCtx)
         return;
     if (liveOutput && liveOutputFailed.load(std::memory_order_acquire))
@@ -518,7 +522,10 @@ void VideoEncoder::PublishRuntimeState() {
     }
 
     const double encodeMs = static_cast<double>(std::max<int64_t>(lastEncodeTimeUs, 0)) / 1000.0;
-    UpdateAdaptiveGpuThreadPriority(nowMs, encodeMs, (flags & ce::capture_policy::kEncoderOverloadFlagEncoder) != 0);
+    // The encoder queue hides a slow encoder from the hand-over time until it is full.
+    UpdateAdaptiveGpuThreadPriority(
+        nowMs, encodeMs,
+        (flags & ce::capture_policy::kEncoderOverloadFlagEncoder) != 0 || submitQueue.Backlogged());
     const double sustainFps = ce::capture_policy::GetEncoderSustainableOutputFps(encodeMs);
     const uint32_t sustainFpsX100 =
         sustainFps > 0.0 ? static_cast<uint32_t>(std::clamp(sustainFps * 100.0, 0.0, 4294967295.0)) : 0u;

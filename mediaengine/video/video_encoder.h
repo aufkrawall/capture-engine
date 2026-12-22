@@ -8,6 +8,8 @@
 #include "encoder_gpu_stage_probe.h"
 #include "encoder_input_retention.h"
 #include "encoder_packet_stats.h"
+#include "encoder_submit_queue.h"
+#include "encoder_submit_telemetry.h"
 #include "encoder_texture_export.h"
 #include "frame_scaler.h"
 #include "gpu_memory_breakdown.h"
@@ -33,7 +35,6 @@
 #include <queue>
 #include <string>
 #include <thread>
-#include <unordered_map>
 #include <vector>
 #include "common/config/config.h"
 #include "common/capture/capture_policy/cfr_overload_recovery.h"
@@ -281,23 +282,27 @@ private:
     bool SendFrameToEncoder(AVFrame* frame, ce::media::gpu_stage::Path path, const char* label, AVPacket* pkt,
                             int* packetCount, bool logPacketDebug = false);
     int DrainEncoderPackets(AVPacket* pkt, const char* label, bool logPacketDebug);
-    // With the encoder device bridge (encoder_device_bridge.h) a frame is handed
-    // over at its fence and sent once the fence completes; SendFrameNow is the
-    // actual submit, with the GPU-stage send bracket only when `probeSend`.
-    bool SendFrameNow(AVFrame* frame, ce::media::gpu_stage::Path path, const char* label, AVPacket* pkt,
-                      int* packetCount, bool logPacketDebug, bool probeSend);
-    bool HandOffFrameToEncoder(AVFrame* frame, ce::media::gpu_stage::Path path, const char* label, AVPacket* pkt,
-                               int* packetCount, bool logPacketDebug);
-    bool ServicePendingEncoderSubmits(bool drainAll, AVPacket* pkt, int* packetCount);
+    void EmitVideoPacket(AVPacket* packet);
+    // The actual submit. With the encoder device bridge (encoder_device_bridge.h)
+    // the encoder thread runs it (encoder_submit_queue.h): it owns codecCtx's
+    // send/receive between a recording's first frame and Stop().
+    bool SendFrameNow(AVFrame* frame, const ce::media::Av1SubmitRates& rates,
+                      const ce::media::gpu_stage::Path* probePath, const char* label, AVPacket* pkt, int* packetCount,
+                      bool logPacketDebug);
+    bool HandOffFrameToEncoder(AVFrame* frame, const ce::media::Av1SubmitRates& rates, ce::media::gpu_stage::Path path,
+                               const char* label, bool logPacketDebug);
+    void StartEncoderThread();
+    bool EncoderPoolMayGrow();
+    // Both end the encoder thread; the first sends what waits for it.
     void FlushPendingEncoderSubmits(const char* reason);
     void DropPendingEncoderSubmits(const char* reason);
+    void FreeVideoCodecContext();
     void RetainEncoderInputFrame(const AVFrame* frame);  // encoder_input_retention.h
     bool CreateEncoderFramesContext(const ResolvedVideoFormat& format, int framesWidth, int framesHeight);
     // Releases hwFramesCtx/hwDeviceCtx/d3d11FramesCtx with the bridge they use.
     void ReleaseEncoderFramesContexts();
     // CE's view of an encoder pool frame: its work-device alias under the bridge.
     ID3D11Texture2D* EncoderFrameTexture(const AVFrame* frame);
-    void ResetEncoderSubmitAccounting();
     void LogEncoderPipelineDepth(int requestedSurfaces);
     void LogEncoderTimingWindow();
     void LogGpuStageTiming(ce::media::gpu_stage::Path path, bool flush = false);
@@ -305,7 +310,7 @@ private:
     void FlushGpuStageTiming();
     void LogFramePerformance(const FrameStats& stats, double expectedFrameMs, int fpsLogIntervalFrames);
 
-    std::function<void(AVPacket*)> onPacket;  // Callback member
+    std::function<void(AVPacket*)> onPacket;  // also called on the encoder thread
     AVFormatContext* fmtCtx;
     AVCodecContext* codecCtx;
     AVStream* stream;
@@ -318,10 +323,8 @@ private:
     bool encoderBridgeInUse = false;
     ce::gpu_memory::EncoderGpuMemoryState gpuMemory;  // video_encoder_gpu_memory.cpp
     void LogGpuMemory(const char* stage, bool force);
-    std::deque<ce::media::PendingEncoderSubmit> pendingEncoderSubmits;
-    size_t deferredSubmitDepth = 1;
-    ce::media::SubmitGateStats submitGateStats;
-    std::atomic<uint64_t> pendingEncoderSubmitCount{0};
+    uint64_t EncoderPoolTextureBytes();
+    ce::media::EncoderSubmitTelemetry submitTelemetry;
     ce::media::EncoderInputRetention encoderInputRetention;  // Media Foundation inputs until their packet
     ce::media::Av1ShowExistingSession av1Repeats;  // AV1 repeats without an encode (av1_show_existing_session.h)
     ce::media::AutoEncoderBinding autoEncoder;  // encoder=auto (video_encoder_auto.cpp)
@@ -490,20 +493,7 @@ private:
     // Instance-owned so capture threads read them without the codec lock.
     std::atomic<int64_t>& lastEncodeTimeUs;  // Duration of last frame encoding (pure encode time)
     std::atomic<int64_t>& lastFenceWaitUs;   // Duration of last fence wait
-    std::unordered_map<int64_t, int64_t> encoderSubmitQpcByPts;
-    uint64_t encoderSendAccumUs = 0;
-    uint64_t encoderSendCalls = 0;
-    uint64_t encoderReceiveAccumUs = 0;
-    uint64_t encoderReceiveCalls = 0;
-    uint64_t encoderPacketLatencyAccumUs = 0;
-    uint64_t encoderPacketLatencySamples = 0;
-    uint32_t encoderPacketLatencyMaxUs = 0;
-    uint32_t encoderEagainDrainCount = 0;
-    uint64_t encoderTimingLastLogTick = 0;
-    uint64_t encoderInFlightPeak = 0;    // per timing window
     int64_t encoderPipelineInFlight = 0;  // effective in-flight depth after open (0: unknown)
-    std::atomic<uint64_t> encoderFramesSubmitted{0};
-    std::atomic<uint64_t> encoderPacketsReceived{0};
     // When the GPU ran the copy/convert each encoder submit consumes; see encoder_gpu_stage_probe.h.
     ce::media::gpu_stage::Monitor gpuStageMonitor;
     std::atomic<bool> lastFrameDeferred{false};
@@ -758,6 +748,7 @@ private:
     // against winpthreads hand back a pthread_t, which is not a thread handle
     // and cannot be waited on with WaitForSingleObject.
     std::future<void> writerFinished;
+    std::mutex packetWriteMutex;  // WriteFrame's own state; taken before queueMutex
     std::queue<AVPacket*> packetQueue;
     std::mutex queueMutex;
     std::condition_variable queueCV;
@@ -782,4 +773,7 @@ private:
                              size_t queuedBytes, uint32_t queuedPackets, size_t limitBytes);
     void ObserveMuxWrite(size_t packetBytes, uint64_t fileBytes, uint64_t writeUs);
     void LogSlowMuxWrites(const ce::mux::SlowMuxWriteReport& report) const;
+
+    // Last, so that its thread ends before anything it uses is destroyed.
+    ce::media::EncoderSubmitQueue submitQueue;
 };

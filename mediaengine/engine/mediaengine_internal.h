@@ -271,7 +271,7 @@ public:
 
     AppConfig config;
     std::unique_ptr<AppConfig> deferredConfig;  // guarded by muxMutex
-    std::recursive_mutex muxMutex;  // Must be recursive - WritePacket callback from EncodeFrame
+    std::recursive_mutex muxMutex;  // recursive: engine calls nest
     // Leaf lock for the two cross-thread audio timeline cursors (encodedSamplesPerSource /
     // trackTimelineSamples): the pull thread advances them while the audio worker reads them
     // for write-cursor pinning and gap suppression. Deliberately NOT muxMutex: the audio
@@ -474,6 +474,9 @@ public:
 void PullAndEncodeAudio(int64_t videoTimelineUs, bool forceDrain = false);
 
 void WritePacket(AVPacket* pkt);
+// The video encoder's own packets. They come from its encoder thread and must
+// not take muxMutex: a frame submission holds it while it waits for that thread.
+std::function<void(AVPacket*)> VideoPacketSink();
 void ReloadConfig(const AppConfig* newConfig);
 // Applies a ReloadConfig that arrived while a recording was live. Caller holds muxMutex.
 void ApplyConfigDeferredDuringRecording();

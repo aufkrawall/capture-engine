@@ -95,7 +95,6 @@ void SubmittedRateCompensation::Apply(double factor) {
         return;
     current_ = RatesFor(factor);
     maxAppliedFactor_ = std::max(maxAppliedFactor_, factor);
-    pending_ = true;
     ++changes_;
 }
 
@@ -126,13 +125,6 @@ void SubmittedRateCompensation::ObserveSlot(bool submitted) {
         factor = current_.factor;
     Apply(factor);
     spend_.Push(current_.factor);
-}
-
-bool SubmittedRateCompensation::TakeChange() {
-    if (!pending_)
-        return false;
-    pending_ = false;
-    return true;
 }
 
 void SubmittedRateCompensation::OnRejected() {

@@ -4,12 +4,11 @@
 
 // The encoder device bridge (encoder_device_bridge.h) on the VideoEncoder side:
 // pool frames on the encoder's own device, CE's work-device aliases of them,
-// and the gate that hands a frame over at its fence and submits it once the
-// CPU observes that fence complete.
+// and the hand-over at a frame's fence to the encoder thread
+// (encoder_submit_queue.h), which submits it once the CPU observes that fence
+// complete.
 
 namespace {
-
-constexpr DWORD kSubmitGateTimeoutMs = 2000;
 
 uint64_t ElapsedUs(PerfTimer::TimePoint start) {
     return static_cast<uint64_t>(std::max(0.0, PerfTimer::elapsed_ms(start, PerfTimer::now()) * 1000.0));
@@ -148,13 +147,10 @@ bool VideoEncoder::CreateEncoderFramesContext(const ResolvedVideoFormat& format,
     if (wantsBridge) {
         std::string reason;
         if (createBridged(&reason)) {
-            deferredSubmitDepth = ce::media::DeferredSubmitDepth(savedConfig.fps);
-            submitGateStats.Reset(0);
             ApplyGpuThreadPriority(currentGpuThreadPriority, "initial");
-            DLL_Log("[EncoderBridge] %s runs on its own D3D11 device: pool=%s %dx%d shared-nt, gate depth=%zu "
-                    "(%dms at %dfps); CE's device carries no encoder submit",
-                    savedConfig.encoder.c_str(), GetPixFmtNameSafe(swFormat), framesWidth, framesHeight,
-                    deferredSubmitDepth, ce::media::kDeferredSubmitBudgetMs, savedConfig.fps);
+            DLL_Log("[EncoderBridge] %s runs on its own D3D11 device: pool=%s %dx%d shared-nt; CE's device carries "
+                    "no encoder submit",
+                    savedConfig.encoder.c_str(), GetPixFmtNameSafe(swFormat), framesWidth, framesHeight);
             return true;
         }
         DLL_Log("[EncoderBridge] Separate %s device unavailable (%s); the encoder shares CE's D3D11 device",
@@ -175,11 +171,11 @@ bool VideoEncoder::CreateEncoderFramesContext(const ResolvedVideoFormat& format,
     return true;
 }
 
-bool VideoEncoder::HandOffFrameToEncoder(AVFrame* frame, ce::media::gpu_stage::Path path, const char* label,
-                                         AVPacket* pkt, int* packetCount, bool logPacketDebug) {
+bool VideoEncoder::HandOffFrameToEncoder(AVFrame* frame, const ce::media::Av1SubmitRates& rates,
+                                         ce::media::gpu_stage::Path path, const char* label, bool logPacketDebug) {
     AVFrame* held = av_frame_clone(frame);
     if (!held) {
-        DLL_Log("[EncoderBridge] %s: could not reference the frame for the submit gate", label);
+        DLL_Log("[EncoderBridge] %s: could not reference the frame for the encoder thread", label);
         return false;
     }
     uint64_t fenceValue = 0;
@@ -195,60 +191,69 @@ bool VideoEncoder::HandOffFrameToEncoder(AVFrame* frame, ce::media::gpu_stage::P
         DLL_Log("[EncoderBridge] %s: fence signal on CE's device failed", label);
         return false;
     }
-    pendingEncoderSubmits.push_back({held, fenceValue, path, label, logPacketDebug});
-    pendingEncoderSubmitCount.store(pendingEncoderSubmits.size(), std::memory_order_release);
-    submitGateStats.pendingPeak = std::max(submitGateStats.pendingPeak, pendingEncoderSubmits.size());
-    // The frame is accepted once handed over; a later send failure of an older
-    // frame is logged by the gate and leaves its hole to the CFR coverage check.
-    ServicePendingEncoderSubmits(false, pkt, packetCount);
+    if (!submitQueue.Running())
+        StartEncoderThread();
+    // The frame is accepted once handed over; if the encoder thread cannot send
+    // it, that is logged there and leaves its hole to the CFR coverage check.
+    submitTelemetry.OnAccepted();
+    submitQueue.Push({held, fenceValue, rates, label, logPacketDebug}, [this] { return EncoderPoolMayGrow(); });
     return true;
 }
 
-bool VideoEncoder::ServicePendingEncoderSubmits(bool drainAll, AVPacket* pkt, int* packetCount) {
-    bool success = true;
-    while (!pendingEncoderSubmits.empty()) {
-        ce::media::PendingEncoderSubmit entry = pendingEncoderSubmits.front();
-        const auto action = ce::media::NextSubmitGateAction(pendingEncoderSubmits.size(), deferredSubmitDepth,
-                                                            encoderBridge.IsComplete(entry.fenceValue), drainAll);
-        if (action == ce::media::SubmitGateAction::Hold)
-            break;
-        pendingEncoderSubmits.pop_front();
-        pendingEncoderSubmitCount.store(pendingEncoderSubmits.size(), std::memory_order_release);
-        bool ready = true;
-        if (action == ce::media::SubmitGateAction::WaitThenSend) {
-            const auto start = PerfTimer::now();
-            const auto result = encoderBridge.Wait(entry.fenceValue, kSubmitGateTimeoutMs);
-            const uint64_t waitUs = ElapsedUs(start);
-            ++submitGateStats.waits;
-            submitGateStats.waitAccumUs += waitUs;
-            submitGateStats.waitMaxUs = std::max(submitGateStats.waitMaxUs, waitUs);
-            ready = result == ce::media::EncoderDeviceBridge::WaitResult::Complete;
-            if (!ready) {
-                const auto log = diagnostics.gateFailureLog.Observe(ce::log_meter::FieldKey(static_cast<int>(result)),
-                                                        GetTickCount64());
-                if (log) {
-                    DLL_Log("[EncoderBridge] %s: conversion fence %llu not reached (%s after %lluus, pending=%zu); "
-                            "frame pts=%lld dropped%s",
-                            entry.label, static_cast<unsigned long long>(entry.fenceValue), WaitResultName(result),
-                            static_cast<unsigned long long>(waitUs), pendingEncoderSubmits.size(),
-                            static_cast<long long>(entry.frame->pts),
-                            ce::log_meter::SuppressedNote(log.suppressed).c_str());
-                }
-            }
+void VideoEncoder::StartEncoderThread() {
+    ce::media::EncoderSubmitQueue::Callbacks callbacks;
+    callbacks.wait = [this](uint64_t fenceValue, DWORD timeoutMs) { return encoderBridge.Wait(fenceValue, timeoutMs); };
+    const std::shared_ptr<AVPacket> packet(av_packet_alloc(), [](AVPacket* owned) { av_packet_free(&owned); });
+    callbacks.send = [this, packet](ce::media::QueuedEncoderFrame& entry) {
+        return packet && SendFrameNow(entry.frame, entry.rates, nullptr, entry.label, packet.get(), nullptr,
+                                      entry.logPacketDebug);
+    };
+    callbacks.dropped = [this](const ce::media::QueuedEncoderFrame& entry,
+                               ce::media::EncoderDeviceBridge::WaitResult wait, uint64_t waitedUs) {
+        submitTelemetry.OnDropped();
+        av1Repeats.OnSubmitDropped(entry.frame->pts);
+        if (wait == ce::media::EncoderDeviceBridge::WaitResult::Complete)
+            return;  // refused by the encoder (logged there) or discarded at a stop
+        const auto log =
+            diagnostics.gateFailureLog.Observe(ce::log_meter::FieldKey(static_cast<int>(wait)), GetTickCount64());
+        if (log) {
+            DLL_Log("[EncoderBridge] %s: conversion fence %llu not reached (%s after %lluus); frame pts=%lld "
+                    "dropped%s",
+                    entry.label, static_cast<unsigned long long>(entry.fenceValue), WaitResultName(wait),
+                    static_cast<unsigned long long>(waitedUs), static_cast<long long>(entry.frame->pts),
+                    ce::log_meter::SuppressedNote(log.suppressed).c_str());
         }
-        if (ready && !SendFrameNow(entry.frame, entry.path, entry.label, pkt, packetCount, entry.logPacketDebug,
-                                   false))
-            ready = false;
-        if (!ready)
-            av1Repeats.OnSubmitDropped(entry.frame->pts);
-        success = success && ready;
-        av_frame_free(&entry.frame);
+    };
+    submitQueue.Start(ce::media::ResolveSubmitQueueLimits(savedConfig.fps, encoderPipelineInFlight),
+                      std::move(callbacks));
+}
+
+// Whether the next frame may take the queue past its usual depth: a pool
+// texture is free, or another one still fits this process's video memory. The
+// process counter includes a shared texture once per device (gpu_memory_breakdown.h).
+bool VideoEncoder::EncoderPoolMayGrow() {
+    if (encoderBridge.CachedTextureCount() > submitTelemetry.InFlight() + 1)
+        return true;
+    uint64_t usage = 0;
+    uint64_t nonLocal = 0;
+    uint64_t budget = 0;
+    const uint64_t growth = 2 * EncoderPoolTextureBytes();
+    const bool fits = ce::gpu_memory::QueryProcessVideoMemory(d3d11Device, &usage, &nonLocal, &budget) &&
+                      ce::media::VideoMemoryAllowsGrowth(usage, budget, growth);
+    if (!fits) {
+        const auto log = diagnostics.queueMemoryLog.Observe(ce::log_meter::FieldKey(0), GetTickCount64());
+        if (log) {
+            DLL_Log("[EncoderQueue] No video memory for a longer queue: usage=%lluMB budget=%lluMB frames=%zu; the "
+                    "capture waits for the encoder instead%s",
+                    static_cast<unsigned long long>(usage >> 20), static_cast<unsigned long long>(budget >> 20),
+                    encoderBridge.CachedTextureCount(), ce::log_meter::SuppressedNote(log.suppressed).c_str());
+        }
     }
-    return success;
+    return fits;
 }
 
 void VideoEncoder::RetainEncoderInputFrame(const AVFrame* frame) {
-    const bool first = encoderInputRetention.Size() == 0 && encoderFramesSubmitted.load() <= 1;
+    const bool first = encoderInputRetention.Size() == 0 && submitTelemetry.Submitted() <= 1;
     const size_t forced = encoderInputRetention.Retain(frame);
     if (first) {
         DLL_Log("[VideoEncoder] %s releases its input on submit; CE keeps each input frame until its packet returns",
@@ -266,26 +271,23 @@ void VideoEncoder::RetainEncoderInputFrame(const AVFrame* frame) {
 }
 
 void VideoEncoder::FlushPendingEncoderSubmits(const char* reason) {
-    if (pendingEncoderSubmits.empty())
+    if (!submitQueue.Running())
         return;
-    const size_t pending = pendingEncoderSubmits.size();
-    AVPacket* pkt = av_packet_alloc();
-    const bool success = pkt && codecCtx && ServicePendingEncoderSubmits(true, pkt, nullptr);
-    av_packet_free(&pkt);
-    if (!pendingEncoderSubmits.empty())
-        DropPendingEncoderSubmits(reason);
-    DLL_Log("[EncoderBridge] Flushed %zu gated submit(s) at %s: %s", pending, reason, success ? "sent" : "failed");
+    const size_t pending = submitQueue.Pending();
+    const auto start = PerfTimer::now();
+    const size_t dropped = submitQueue.DrainAndStop();
+    DLL_Log("[EncoderQueue] Encoder thread ended at %s: %zu waiting frame(s) sent in %llums, %zu dropped", reason,
+            pending - std::min(pending, dropped), static_cast<unsigned long long>(ElapsedUs(start) / 1000), dropped);
 }
 
 void VideoEncoder::DropPendingEncoderSubmits(const char* reason) {
-    if (pendingEncoderSubmits.empty())
+    if (!submitQueue.Running())
         return;
-    const size_t dropped = pendingEncoderSubmits.size();
-    for (auto& entry : pendingEncoderSubmits) {
-        av1Repeats.OnSubmitDropped(entry.frame->pts);
-        av_frame_free(&entry.frame);
-    }
-    pendingEncoderSubmits.clear();
-    pendingEncoderSubmitCount.store(0, std::memory_order_release);
-    DLL_Log("[EncoderBridge] Dropped %zu gated submit(s) at %s", dropped, reason);
+    const size_t dropped = submitQueue.DropAndStop();
+    DLL_Log("[EncoderQueue] Encoder thread ended at %s: %zu waiting frame(s) dropped", reason, dropped);
+}
+
+void VideoEncoder::FreeVideoCodecContext() {
+    DropPendingEncoderSubmits("codec-release");
+    avcodec_free_context(&codecCtx);
 }

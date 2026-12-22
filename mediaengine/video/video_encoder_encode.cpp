@@ -249,7 +249,7 @@ bool VideoEncoder::HandleResolutionChange(int newWidth, int newHeight) {
                 // before the file header is written.
                 DLL_Log("[VideoEncoder] Reinitializing encoder at correct resolution (pre-file-open)");
                 CleanupVideoProcessor();
-                avcodec_free_context(&codecCtx);
+                FreeVideoCodecContext();
                 ReleaseEncoderFramesContexts();
                 stream = nullptr;
                 if (fmtCtx) {

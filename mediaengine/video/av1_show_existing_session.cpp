@@ -138,7 +138,11 @@ void Av1ShowExistingSession::Start(AVCodecContext* context, uint32_t pipelineDep
         ledger_.ObserveExtradata(context->extradata, static_cast<size_t>(context->extradata_size));
     rates_.Reset(ledger_.Enabled() ? fps_ : 0, context->bit_rate, context->rc_max_rate, live_);
     reconfigureFailuresSeen_ = ReadNvencInt(context, "bitrate_reconfig_failures", 0);
-    awaitingReconfigure_ = false;
+    ratesChanged_ = false;
+    acceptedRates_ = {context->bit_rate, context->rc_max_rate};
+    rejectedRates_ = {};
+    rejections_.store(0, std::memory_order_release);
+    rejectionsHandled_ = 0;
     if (!unitPacket_)
         unitPacket_ = av_packet_alloc();
     started_ = true;
@@ -172,35 +176,53 @@ void Av1ShowExistingSession::Publish() {
     pendingPublished_.store(ledger_.PendingShowExisting(), std::memory_order_release);
 }
 
-void Av1ShowExistingSession::ApplyRates(AVCodecContext* context) {
-    if (!rates_.TakeChange())
+// FFmpeg reconfigures NVENC inside the send when the context's rates differ
+// from the session's. It would retry refused rates with every frame, so the
+// context goes back to the last ones NVENC took.
+void Av1ShowExistingSession::BeforeSend(AVCodecContext* context, const Av1SubmitRates& rates) {
+    if (!started_ || rates == Av1SubmitRates{} || rates == rejectedRates_)
         return;
-    const auto rates = rates_.Current();
-    if (rates.bitRate > 0)
-        context->bit_rate = rates.bitRate;
-    if (rates.maxRate > 0)
-        context->rc_max_rate = rates.maxRate;
-    awaitingReconfigure_ = true;
+    const Av1SubmitRates next{rates.bitRate > 0 ? rates.bitRate : context->bit_rate,
+                              rates.maxRate > 0 ? rates.maxRate : context->rc_max_rate};
+    if (next == Av1SubmitRates{context->bit_rate, context->rc_max_rate})
+        return;
+    context->bit_rate = next.bitRate;
+    context->rc_max_rate = next.maxRate;
+    ratesChanged_ = true;
 }
 
-void Av1ShowExistingSession::CheckReconfigureOutcome(AVCodecContext* context) {
-    if (!awaitingReconfigure_)
+void Av1ShowExistingSession::AfterSend(AVCodecContext* context) {
+    if (!ratesChanged_)
         return;
+    ratesChanged_ = false;
+    const Av1SubmitRates applied{context->bit_rate, context->rc_max_rate};
     const int64_t failures = ReadNvencInt(context, "bitrate_reconfig_failures", reconfigureFailuresSeen_);
-    if (failures <= reconfigureFailuresSeen_)
+    if (failures <= reconfigureFailuresSeen_) {
+        acceptedRates_ = applied;
         return;
+    }
     reconfigureFailuresSeen_ = failures;
+    rejectedRates_ = applied;
+    context->bit_rate = acceptedRates_.bitRate;
+    context->rc_max_rate = acceptedRates_.maxRate;
+    rejections_.fetch_add(1, std::memory_order_acq_rel);
+}
+
+void Av1ShowExistingSession::CheckRejectedRates() {
+    const uint64_t rejections = rejections_.load(std::memory_order_acquire);
+    if (rejections == rejectionsHandled_)
+        return;
+    rejectionsHandled_ = rejections;
     const double refused = rates_.Current().factor;
     rates_.OnRejected();
     DLL_Log("[AV1 ShowExisting] NVENC rejected bitrate x%.2f; capped at x%.2f for this session", refused,
             rates_.Current().factor);
-    ApplyRates(context);
 }
 
-void Av1ShowExistingSession::PrepareSubmit(AVCodecContext* context, AVFrame* frame) {
+Av1SubmitRates Av1ShowExistingSession::PrepareSubmit(AVFrame* frame) {
     if (!started_ || !frame)
-        return;
-    CheckReconfigureOutcome(context);
+        return {};
+    CheckRejectedRates();
     // NVENC keys the first frame and every gop-th encoded frame after a key,
     // forced keys included (measured: forced key at 100, own key at 340).
     bool key = !anySubmit_ || encodedAfterKey_ + 1 >= gop_;
@@ -213,17 +235,22 @@ void Av1ShowExistingSession::PrepareSubmit(AVCodecContext* context, AVFrame* fra
     anySubmit_ = true;
     encodedAfterKey_ = key ? 0 : encodedAfterKey_ + 1;
     slotsAfterKey_ = key ? 0 : slotsAfterKey_ + 1;
-    ledger_.OnFrameSubmitted(frame->pts, key);
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        ledger_.OnFrameSubmitted(frame->pts, key);
+        Publish();
+    }
     cacheHoldsLastSubmit_ = false;
     rates_.ObserveSlot(true);
-    ApplyRates(context);
-    Publish();
     LogWindow(GetTickCount64(), false);
+    // Every frame carries them, so a change survives a frame that is dropped.
+    return rates_.Active() ? Av1SubmitRates{rates_.Current().bitRate, rates_.Current().maxRate} : Av1SubmitRates{};
 }
 
 void Av1ShowExistingSession::OnSubmitDropped(int64_t pts) {
     if (!started_)
         return;
+    std::lock_guard<std::mutex> lock(mutex_);
     ledger_.OnFrameDropped(pts);
     // NVENC never counted it, so the keyframe prediction is off from here on.
     if (ledger_.Enabled()) {
@@ -238,10 +265,10 @@ void Av1ShowExistingSession::OnSubmitDropped(int64_t pts) {
     Publish();
 }
 
-bool Av1ShowExistingSession::TryRepeat(AVCodecContext* context, int64_t pts, bool pixelsDiffer,
-                                       const PacketSink& sink) {
+bool Av1ShowExistingSession::TryRepeat(int64_t pts, bool pixelsDiffer, const PacketSink& sink) {
     if (!started_)
         return false;
+    std::unique_lock<std::mutex> lock(mutex_);
     Av1PacketPlan plan;
     Av1RepeatReencodeReason reason{};
     const bool keyframeDue = slotsAfterKey_ + 1 >= capSlots_;
@@ -250,11 +277,12 @@ bool Av1ShowExistingSession::TryRepeat(AVCodecContext* context, int64_t pts, boo
             DLL_Log("[AV1 ShowExisting] disarmed: reason=%s; repeats re-encode from now on", plan.violation);
         return false;
     }
-    ++slotsAfterKey_;
-    rates_.ObserveSlot(false);
-    ApplyRates(context);
     EmitUnits(plan, sink);
     Publish();
+    lock.unlock();
+    ++slotsAfterKey_;
+    // A change it causes travels with the next frame.
+    rates_.ObserveSlot(false);
     LogWindow(GetTickCount64(), false);
     return true;
 }
@@ -281,6 +309,7 @@ void Av1ShowExistingSession::WritePacket(AVPacket* packet, const PacketSink& sin
         sink(packet);
         return;
     }
+    std::lock_guard<std::mutex> lock(mutex_);
     const Av1PacketPlan plan = ledger_.OnEncoderPacket(packet->pts, packet->data, static_cast<size_t>(packet->size));
     if (plan.violation) {
         DLL_Log("[AV1 ShowExisting] disarmed at pts=%lld: reason=%s holdSlots=%lld; repeats re-encode from now on",
@@ -304,9 +333,10 @@ void Av1ShowExistingSession::WritePacket(AVPacket* packet, const PacketSink& sin
 }
 
 void Av1ShowExistingSession::LogWindow(uint64_t nowMs, bool force) {
-    if (!ledger_.Enabled() && !force)
-        return;
     if (!force && nowMs - lastWindowLogMs_ < kWindowLogIntervalMs)
+        return;
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!ledger_.Enabled() && !force)
         return;
     const auto& stats = ledger_.Stats();
     DLL_Log(

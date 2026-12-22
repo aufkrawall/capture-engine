@@ -184,11 +184,11 @@ TEST(EncoderGpuStageProbeTest, EncoderBracketsEveryPathAroundItsGpuWorkAndTheSha
 
     // The one submit brackets avcodec_send_frame for whichever path calls it,
     // then collects that path's sample.
-    const size_t before = send.find("gpuStageMonitor.BeforeSend(path, d3d11Context)");
+    const size_t before = send.find("gpuStageMonitor.BeforeSend(*path, d3d11Context)");
     const size_t submit = send.find("avcodec_send_frame(codecCtx, frame)");
-    const size_t after = send.find("gpuStageMonitor.AfterSend(path, d3d11Context, sendUs)");
+    const size_t after = send.find("gpuStageMonitor.AfterSend(*path, d3d11Context, sendUs)");
     const size_t entry = send.find("bool VideoEncoder::SendFrameToEncoder(");
-    const size_t dispatch = send.find("SendFrameNow(frame, path", entry);
+    const size_t dispatch = send.find("SendFrameNow(frame, rates, &path", entry);
     const size_t collect = send.find("LogGpuStageTiming(path)", entry);
     ASSERT_NE(before, std::string::npos);
     ASSERT_NE(dispatch, std::string::npos);
@@ -226,23 +226,6 @@ TEST(EncoderGpuStageProbeTest, EncoderBracketsEveryPathAroundItsGpuWorkAndTheSha
     EXPECT_LT(repeatBegin, repeatCopy);
     EXPECT_LT(repeatCopy, repeatEnd);
     EXPECT_LT(repeatEnd, repeatSend);
-}
-
-TEST(EncoderGpuStageProbeTest, SharedSubmitAccountsEveryPacketAndInFlightFrame) {
-    const auto root = std::filesystem::current_path() / "mediaengine" / "video";
-    const std::string send = ce::test_source::ReadFile(root / "video_encoder_send.cpp");
-    ASSERT_FALSE(send.empty());
-    // Every drained packet resolves its submit time (repeat packets used to stay
-    // pending forever) and leaves the in-flight count.
-    const size_t receive = send.find("avcodec_receive_packet(codecCtx, pkt)");
-    const size_t received = send.find("encoderPacketsReceived.fetch_add(1", receive);
-    const size_t matched = send.find("encoderSubmitQpcByPts.erase(submitIt)", receive);
-    EXPECT_NE(received, std::string::npos);
-    EXPECT_NE(matched, std::string::npos);
-    // Only an accepted frame enters it.
-    const size_t submitted = send.find("encoderFramesSubmitted.fetch_add(1");
-    ASSERT_NE(submitted, std::string::npos);
-    EXPECT_LT(send.rfind("if (success && frame)", submitted), submitted);
 }
 
 TEST(EncoderGpuStageProbeTest, PartialWindowsAreLoggedBeforeEveryMonitorReset) {

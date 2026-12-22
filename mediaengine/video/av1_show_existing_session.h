@@ -2,14 +2,19 @@
 
 // VideoEncoder's AV1 show-existing repeats: eligibility at codec open,
 // CE-owned keyframes, the submit ledger, bitrate compensation and the packets
-// written behind each NVENC packet. Everything runs on the encoder thread,
-// except the finalize flush on the writer thread after that thread stopped.
+// written behind each NVENC packet. Two threads use it: the capture thread
+// decides per output slot (PrepareSubmit, TryRepeat, windows), the thread that
+// drives the encoder applies rates, reports drops and writes packets. The
+// ledger and the order of written units are shared, so one lock covers both,
+// held while a packet sink runs. The finalize flush runs on the writer thread
+// after both stopped.
 // Design, measurements and rules: llm-wiki/nvenc-encoding.md "AV1
 // show-existing repeats".
 
 #include <atomic>
 #include <cstdint>
 #include <functional>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -35,6 +40,14 @@ struct Av1ShowExistingInputs {
     std::vector<std::string> customOptionKeys;
 };
 
+// The encoder's rates from one frame on; 0 leaves a rate as it is. Decided when
+// the frame is handed over, applied right before the encoder gets it.
+struct Av1SubmitRates {
+    int64_t bitRate = 0;
+    int64_t maxRate = 0;
+    bool operator==(const Av1SubmitRates&) const = default;
+};
+
 // nullptr when the session may use show-existing repeats, else a stable reason.
 const char* Av1ShowExistingIneligibleReason(const Av1ShowExistingInputs& inputs, const AVCodec* codec);
 
@@ -55,8 +68,11 @@ public:
     void Stop();
 
     // Every frame handed to the encoder, before the hand-off: predicts or
-    // forces its keyframe and applies a pending bitrate change.
-    void PrepareSubmit(AVCodecContext* context, AVFrame* frame);
+    // forces its keyframe and returns the rates it is to be encoded with.
+    Av1SubmitRates PrepareSubmit(AVFrame* frame);
+    // On the encoder's thread, around the send of a prepared frame.
+    void BeforeSend(AVCodecContext* context, const Av1SubmitRates& rates);
+    void AfterSend(AVCodecContext* context);
     void OnSubmitDropped(int64_t pts);
     // The repeat cache now holds exactly the frame sent to the encoder last.
     void NoteRepeatCacheHoldsLastSubmit() {
@@ -65,7 +81,7 @@ public:
     // A repeat slot: true when it was committed as a show-existing unit and
     // must not be encoded. `pixelsDiffer` when the repeat would not show the
     // frame sent to the encoder last.
-    bool TryRepeat(AVCodecContext* context, int64_t pts, bool pixelsDiffer, const PacketSink& sink);
+    bool TryRepeat(int64_t pts, bool pixelsDiffer, const PacketSink& sink);
     // Writes an encoder packet and the show-existing units committed behind it.
     void WritePacket(AVPacket* packet, const PacketSink& sink);
     // While the sink writes an encoder packet: the committed slots it holds
@@ -87,8 +103,7 @@ public:
     void LogSummary();
 
 private:
-    void ApplyRates(AVCodecContext* context);
-    void CheckReconfigureOutcome(AVCodecContext* context);
+    void CheckRejectedRates();
     void EmitUnits(const Av1PacketPlan& plan, const PacketSink& sink);
     void Publish();
 
@@ -106,8 +121,15 @@ private:
     Av1ShowExistingRepeats ledger_;
     SubmittedRateCompensation rates_;
     bool cacheHoldsLastSubmit_ = false;
-    bool awaitingReconfigure_ = false;
+    // Encoder's thread: what the context held before the last change, and the
+    // rates NVENC refused, which frames handed over earlier may still carry.
+    bool ratesChanged_ = false;
+    Av1SubmitRates acceptedRates_;
+    Av1SubmitRates rejectedRates_;
     int64_t reconfigureFailuresSeen_ = 0;
+    std::atomic<uint64_t> rejections_{0};
+    uint64_t rejectionsHandled_ = 0;  // capture thread
+    std::mutex mutex_;                // ledger_, unit order, unitPacket_, heldSlotsInSink_
     AVPacket* unitPacket_ = nullptr;
     int64_t heldSlotsInSink_ = 0;
     std::atomic<uint32_t> pendingPublished_{0};

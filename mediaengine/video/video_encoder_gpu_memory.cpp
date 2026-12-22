@@ -32,6 +32,13 @@ DXGI_FORMAT FramesContextFormat(const AVBufferRef* framesRef, uint32_t* width, u
 
 }  // namespace
 
+uint64_t VideoEncoder::EncoderPoolTextureBytes() {
+    uint32_t frameWidth = 0;
+    uint32_t frameHeight = 0;
+    const DXGI_FORMAT format = FramesContextFormat(d3d11FramesCtx, &frameWidth, &frameHeight);
+    return ce::gpu_memory::EstimateTextureBytes(frameWidth, frameHeight, format);
+}
+
 void VideoEncoder::LogGpuMemory(const char* stage, bool force) {
     if (!d3d11Device)
         return;
@@ -41,12 +48,9 @@ void VideoEncoder::LogGpuMemory(const char* stage, bool force) {
     gpuMemory.peakLocal = std::max(gpuMemory.peakLocal, b.processLocal);
     ce::gpu_memory::LoadCaptureReport(instance.captureGauges, &b);
 
-    uint32_t frameWidth = 0;
-    uint32_t frameHeight = 0;
-    const DXGI_FORMAT frameFormat = FramesContextFormat(d3d11FramesCtx, &frameWidth, &frameHeight);
     b.encoderFrameCount = static_cast<uint32_t>(encoderBridgeInUse ? encoderBridge.CachedTextureCount()
                                                                    : gpuMemory.poolTextures.size());
-    b.encoderFrames = b.encoderFrameCount * ce::gpu_memory::EstimateTextureBytes(frameWidth, frameHeight, frameFormat);
+    b.encoderFrames = b.encoderFrameCount * EncoderPoolTextureBytes();
 
     using ce::gpu_memory::TextureBytes;
     b.repeat = TextureBytes(repeatFrameTexture) + TextureBytes(stagedRepeatFrameTexture) +

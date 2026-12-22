@@ -71,7 +71,7 @@ bool VideoEncoder::ResolveAutoEncoder(const char* site, bool retireCurrent) {
         return true;  // Start() or a later EnsureDevice allocates it by name
     // Pools and the Quick Sync derivation belong to the previous encoder's
     // route (bridge device or CE's); EnsureDevice rebuilds them for this one.
-    avcodec_free_context(&codecCtx);
+    FreeVideoCodecContext();
     ReleaseEncoderFramesContexts();
     codecCtx = avcodec_alloc_context3(codec);
     if (!codecCtx) {

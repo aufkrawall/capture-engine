@@ -46,14 +46,6 @@ size_t DeferredSubmitDepth(int fps) {
     return std::clamp<size_t>(static_cast<size_t>(frames), 1, kDeferredSubmitMaxDepth);
 }
 
-SubmitGateAction NextSubmitGateAction(size_t pending, size_t depth, bool frontComplete, bool drainAll) {
-    if (pending == 0)
-        return SubmitGateAction::Hold;
-    if (frontComplete)
-        return SubmitGateAction::Send;
-    return (drainAll || pending > depth) ? SubmitGateAction::WaitThenSend : SubmitGateAction::Hold;
-}
-
 EncoderDeviceBridge::~EncoderDeviceBridge() {
     Reset();
 }

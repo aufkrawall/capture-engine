@@ -219,7 +219,7 @@ TEST(InjectSourceReadTokenTest, OnlyTheEncoderThreadTouchesTheImmediateContext) 
     EXPECT_EQ(token.find("ID3D11"), std::string::npos);
     // The encoder polls right after its own submit (sent now or gated).
     const size_t entry = send.find("bool VideoEncoder::SendFrameToEncoder(");
-    const size_t dispatch = send.find("SendFrameNow(frame, path", entry);
+    const size_t dispatch = send.find("SendFrameNow(frame, rates, &path", entry);
     const size_t poll = send.find("PollSourceReadCompletion();", dispatch);
     ASSERT_NE(entry, std::string::npos);
     ASSERT_NE(dispatch, std::string::npos);

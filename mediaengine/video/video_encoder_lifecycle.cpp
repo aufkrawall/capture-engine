@@ -2,6 +2,8 @@
 #include "mediaengine/mux/post_mux_probe.h"
 
 void VideoEncoder::CleanupResources() {
+    // The encoder thread uses everything below; Stop() ended it for a recording.
+    DropPendingEncoderSubmits("cleanup");
     // Replay buffering owns no recording file: wait for its save worker and free the ring here, the one place
     // every stop path runs through. It runs for every session that ever touched replay state - not only while
     // the mode is still enabled - so a ring or a stale buffered window can never outlive its recording.
@@ -31,12 +33,9 @@ void VideoEncoder::CleanupResources() {
         avformat_free_context(fmtCtx);
         fmtCtx = nullptr;
     }
-    if (codecCtx) {
-        avcodec_free_context(&codecCtx);
-        codecCtx = nullptr;
-    }
+    FreeVideoCodecContext();
 
-    // Frames contexts, the encoder device bridge and any gated submit.
+    // Frames contexts and the encoder device bridge.
     ReleaseEncoderFramesContexts();
 
     exportedTextureViews.Reset();
@@ -122,7 +121,7 @@ void VideoEncoder::CleanupResources() {
     nonMonotonicPtsCount.store(0, std::memory_order_relaxed);
     lastQueuedVideoPts = AV_NOPTS_VALUE;
     lastAssignedVideoPts = -1;
-    ResetEncoderSubmitAccounting();
+    submitTelemetry.Reset();
     qsvSurfaceMappingLogged = false;
     qsvSurfaceMappingFailures = 0;
     asyncWriteErrorCount = 0;
@@ -134,8 +133,8 @@ void VideoEncoder::CleanupResources() {
 
 void VideoEncoder::Stop() {
     bool wasRecording = recordingRequested;
-    // Frames still gated at their conversion fence belong to the recording;
-    // the writer flushes the encoder after this.
+    // Frames still waiting for the encoder thread belong to the recording; it
+    // sends them and ends, then the writer flushes the encoder.
     if (wasRecording) {
         FlushPendingEncoderSubmits("stop");
         LogGpuMemory("stop", true);

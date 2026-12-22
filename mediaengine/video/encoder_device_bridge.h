@@ -27,14 +27,10 @@
 #include <d3d11_4.h>
 #include <windows.h>
 
-#include "encoder_gpu_stage_probe.h"
-
 #include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
-
-struct AVFrame;
 
 namespace ce::media {
 
@@ -48,41 +44,12 @@ inline constexpr UINT kEncoderBridgePoolMiscFlags = D3D11_RESOURCE_MISC_SHARED |
 // its device from the work device; AMF keeps the shared device until measured.
 bool EncoderUsesSeparateDevice(const char* encoderName);
 
-// Frames whose conversion may still run on the GPU while newer frames arrive.
-// A submit waits on the CPU only when this many newer frames are pending, so
-// the budget covers conversion latency under 3D contention without blocking.
+// Frames whose conversion may still run on the GPU while newer frames arrive:
+// the usual conversion latency under 3D contention. The encoder queue
+// (encoder_submit_queue.h) always has room for them.
 inline constexpr int kDeferredSubmitBudgetMs = 33;
 inline constexpr size_t kDeferredSubmitMaxDepth = 8;
 size_t DeferredSubmitDepth(int fps);
-
-enum class SubmitGateAction : uint8_t {
-    Hold,          // the oldest frame's conversion is still running; send later
-    Send,          // the oldest frame is ready
-    WaitThenSend,  // over depth (or draining): wait for the oldest, then send
-};
-SubmitGateAction NextSubmitGateAction(size_t pending, size_t depth, bool frontComplete, bool drainAll);
-
-// A frame handed to the encoder at its work-device fence value, waiting until
-// the CPU observes the conversion complete. `frame` is an owned reference.
-struct PendingEncoderSubmit {
-    AVFrame* frame = nullptr;
-    uint64_t fenceValue = 0;
-    gpu_stage::Path path = gpu_stage::Path::Fresh;
-    const char* label = "";
-    bool logPacketDebug = false;
-};
-
-// Per-second gate statistics for [VideoEncoder Timing].
-struct SubmitGateStats {
-    uint64_t waits = 0;
-    uint64_t waitAccumUs = 0;
-    uint64_t waitMaxUs = 0;
-    size_t pendingPeak = 0;
-    void Reset(size_t pendingNow) {
-        *this = {};
-        pendingPeak = pendingNow;
-    }
-};
 
 class EncoderDeviceBridge {
 public:

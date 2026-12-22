@@ -191,7 +191,7 @@ void MediaEngine::ReloadConfig(const AppConfig* newConfig) {
             videoEnc->SetReplayBufferMode(true);
 
         bool vRes =
-            videoEnc->Init(config.video, 0, 0, config.video.fps, [this](AVPacket* pkt) { this->WritePacket(pkt); });
+            videoEnc->Init(config.video, 0, 0, config.video.fps, VideoPacketSink());
 
 
         if (!vRes) {

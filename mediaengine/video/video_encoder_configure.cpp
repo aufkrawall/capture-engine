@@ -130,7 +130,7 @@ bool VideoEncoder::Init(const VideoConfig& config, int frameWidth, int frameHeig
         avformat_free_context(fmtCtx);
         fmtCtx = nullptr;
     }
-    avcodec_free_context(&codecCtx);
+    FreeVideoCodecContext();
 
     DLL_Log("[VideoEncoder] Step 4: Calling avformat_alloc_output_context2");
     if (AllocateOutputContextForContainer(&fmtCtx, config) < 0) {
