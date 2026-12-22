@@ -1,5 +1,10 @@
 # llm-wiki Log
 
+### 2026-12-22 - Second part of that review (the commits not read before): five fixes
+
+- Audio (`multi-audio-capture.md`): a program given by path, or heard through a child process, was never found on its output; a renewed stream timed against another output moved the track. The runtime did not flush its logs before a crash dump (`regression-testing-and-logging.md`). `slSetTag` cadence stayed with a viewport that was gone. The help said that system audio always replaces a game's own source in a stream; it only does while the game plays on a recorded output.
+- Found by reading, no session log. The regression tests of the renewal and of the viewport fail on the old code. **Pending on hardware:** a game added with "Match full path" that plays on an output other than the default, recorded and streamed; `[ProgramAudio] ...: the volume mixer has it playing on N output(s)` has to say 1 or more.
+
 ### 2026-12-22 - Review of the commits of 2026-12-17..22: four fixes
 
 - Forced-SDR video of scRGB sources had missed the screenshot fixes of `48139c0d`/`37d95bb2` (`recording-output-paths.md`); SDR recordings depended on a colour-header rewrite (`hardware-encoding.md`); jitter inside a burst cleared the measured arrival rate (`cfr-capture-sync.md`); a screenshot asked for the foreground window after the capture (`screenshots.md`). Found by reading, no session log; no hardware run yet.
