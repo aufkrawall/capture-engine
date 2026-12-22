@@ -71,12 +71,11 @@ bool FillsTheCapture(uint32_t pid) {
 
 bool CapturedHdrGame::Observe(const Observation& now, uint64_t nowMs) {
     const uint32_t before = pid_;
-    if (now.pid == 0 || !now.fillsCapture) {
-        pid_ = 0;
-    } else if (now.hdr) {
+    const bool shown = now.pid != 0 && now.fillsCapture;
+    if (shown && now.hdr) {
         pid_ = now.pid;
         lastHdrMs_ = nowMs;
-    } else if (pid_ != now.pid || nowMs - lastHdrMs_ >= kLeftHdrAfterMs) {
+    } else if (!shown || pid_ != now.pid || nowMs - lastHdrMs_ >= kLeftHdrAfterMs) {
         pid_ = 0;
     }
     return (before != 0) != (pid_ != 0);
