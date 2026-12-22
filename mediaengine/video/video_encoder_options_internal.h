@@ -168,7 +168,7 @@ bool ParseCustomOptions(const std::string& input, std::vector<EncoderOption>* op
 }
 
 namespace ce::video {
-EncoderOptionPlan BuildEncoderOptionPlan(const VideoConfig& config, bool use10Bit, const std::string& resolvedChroma, bool outputIsHDR);
+EncoderOptionPlan BuildEncoderOptionPlan(const VideoConfig& config, bool use10Bit, const std::string& resolvedChroma, bool outputIsHDR, bool ownSpatialAq);
 }
 
 extern "C" {

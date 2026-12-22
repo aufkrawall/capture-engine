@@ -557,6 +557,35 @@ TEST(VideoEncoderOptionsTest, NvencSpatialAndTemporalAqCanBeControlledIndependen
     EXPECT_TRUE(HasMessageContaining(plan.warnings, "aq_strength is ignored"));
 }
 
+TEST(VideoEncoderOptionsTest, OwnSpatialAqReplacesNvencsAndLeavesTemporalAqAlone) {
+    VideoConfig config = MakeBaseVideoConfig("av1_nvenc");
+    EXPECT_FALSE(ce::video::WantsOwnSpatialAq(config)) << "off is off";
+    config.spatialAq = true;
+    config.temporalAq = true;
+    config.aqStrength = 11;
+    EXPECT_TRUE(ce::video::WantsOwnSpatialAq(config));
+    const EncoderOptionPlan plan = BuildEncoderOptionPlan(config, true, "420", false, true);
+    EXPECT_TRUE(plan.errors.empty());
+    EXPECT_EQ(FindOptionValue(plan.generatedOptions, "qp_delta_map").value_or(""), "1");
+    EXPECT_EQ(FindOptionValue(plan.generatedOptions, "spatial-aq").value_or(""), "0");
+    EXPECT_EQ(FindOptionValue(plan.generatedOptions, "temporal-aq").value_or(""), "1");
+    EXPECT_FALSE(FindOptionValue(plan.generatedOptions, "aq-strength").has_value());
+    EXPECT_FALSE(HasMessageContaining(plan.warnings, "aq_strength"));
+    // Where CE cannot measure the frames, NVENC does it as before.
+    const EncoderOptionPlan fallback = BuildEncoderOptionPlan(config, true, "420", false, false);
+    EXPECT_FALSE(FindOptionValue(fallback.generatedOptions, "qp_delta_map").has_value());
+    EXPECT_EQ(FindOptionValue(fallback.generatedOptions, "spatial-aq").value_or(""), "1");
+    // custom_options keep the last word, and other encoders have no map.
+    config.customOptions = "spatial-aq=1";
+    EXPECT_FALSE(ce::video::WantsOwnSpatialAq(config));
+    config.customOptions = "Spatial_AQ=0";
+    EXPECT_FALSE(ce::video::WantsOwnSpatialAq(config));
+    config.customOptions = "zerolatency=1";
+    EXPECT_TRUE(ce::video::WantsOwnSpatialAq(config));
+    config.encoder = "av1_amf";
+    EXPECT_FALSE(ce::video::WantsOwnSpatialAq(config));
+}
+
 TEST(VideoEncoderOptionsTest, InvalidNvencPolicyValuesAreRejected) {
     VideoConfig config = MakeBaseVideoConfig("h264_nvenc");
     config.lookahead = "many";

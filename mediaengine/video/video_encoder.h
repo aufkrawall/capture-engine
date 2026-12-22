@@ -4,6 +4,7 @@
 #include "av1_show_existing_session.h"
 #include "frame_fence_policy.h"
 #include "encoder_auto_probe.h"
+#include "encoder_block_activity.h"
 #include "encoder_device_bridge.h"
 #include "encoder_gpu_stage_probe.h"
 #include "encoder_input_retention.h"
@@ -293,6 +294,8 @@ private:
                                const char* label, bool logPacketDebug);
     void StartEncoderThread();
     bool EncoderPoolMayGrow();
+    void StartOwnSpatialAq(ID3D11Texture2D* frameTexture, int framesWidth, int framesHeight);
+    void AttachQpMap(ce::media::QueuedEncoderFrame& entry);  // encoder thread
     // Both end the encoder thread; the first sends what waits for it.
     void FlushPendingEncoderSubmits(const char* reason);
     void DropPendingEncoderSubmits(const char* reason);
@@ -321,6 +324,7 @@ private:
     AVBufferRef* encoderDeviceCtx = nullptr;  // the bridge's encoder device; frames ctx parent when in use
     ce::media::EncoderDeviceBridge encoderBridge;
     bool encoderBridgeInUse = false;
+    ce::media::EncoderBlockActivity blockActivity;  // spatial_aq computed by CE
     ce::gpu_memory::EncoderGpuMemoryState gpuMemory;  // video_encoder_gpu_memory.cpp
     void LogGpuMemory(const char* stage, bool force);
     uint64_t EncoderPoolTextureBytes();

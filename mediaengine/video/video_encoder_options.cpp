@@ -419,8 +419,22 @@ int ResolveAmfAsyncDepth(int fps) {
 }
 
 namespace ce::video {
+bool WantsOwnSpatialAq(const VideoConfig& config) {
+    if (!config.spatialAq || ClassifyEncoder(config.encoder).backend != EncoderBackend::kNVENC)
+        return false;
+    std::vector<EncoderOption> customOptions;
+    std::string ignored;
+    ParseCustomOptions(config.customOptions, &customOptions, &ignored);
+    return std::none_of(customOptions.begin(), customOptions.end(), [](const EncoderOption& option) {
+        const std::string key = ToLowerAscii(option.key);
+        return key == "spatial-aq" || key == "spatial_aq";
+    });
+}
+}
+
+namespace ce::video {
 EncoderOptionPlan BuildEncoderOptionPlan(const VideoConfig& config, bool use10Bit, const std::string& resolvedChroma,
-                                         bool outputIsHDR) {
+                                         bool outputIsHDR, bool ownSpatialAq) {
     EncoderOptionPlan plan;
     const EncoderKind kind = ClassifyEncoder(config.encoder);
 
@@ -541,10 +555,14 @@ EncoderOptionPlan BuildEncoderOptionPlan(const VideoConfig& config, bool use10Bi
             AddGeneratedOption(&plan, "surfaces", std::to_string(plan.nvencSurfaces));
         }
 
-        AddGeneratedOption(&plan, "spatial-aq", config.spatialAq ? "1" : "0");
+        AddGeneratedOption(&plan, "spatial-aq", config.spatialAq && !ownSpatialAq ? "1" : "0");
+        if (ownSpatialAq)
+            AddGeneratedOption(&plan, "qp_delta_map", "1");
         AddGeneratedOption(&plan, "temporal-aq", config.temporalAq ? "1" : "0");
         if (config.aqStrength < 0 || config.aqStrength > 15) {
             AddError(&plan, "NVENC aq_strength must be between 0 and 15");
+        } else if (config.aqStrength > 0 && ownSpatialAq) {
+            // Already in the deltas of the map.
         } else if (config.aqStrength > 0 && config.spatialAq) {
             AddGeneratedOption(&plan, "aq-strength", std::to_string(config.aqStrength));
         } else if (config.aqStrength > 0) {

@@ -41,6 +41,7 @@ struct QueuedEncoderFrame {
     Av1SubmitRates rates;  // the encoder's rates from this frame on
     const char* label = "";
     bool logPacketDebug = false;
+    int blockActivity = -1;  // EncoderBlockActivity's measurement of this frame
 };
 
 struct EncoderSubmitQueueLimits {

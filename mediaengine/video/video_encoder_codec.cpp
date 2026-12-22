@@ -168,7 +168,8 @@ bool VideoEncoder::ConfigureAndOpenCodec() {
         GetPixFmtNameSafe(resolvedFormat.d3d11SwFormat), resolvedFormat.usesVideoProcessor ? "vp-yuv" : "direct-rgb",
         currentIsHDR ? 1 : 0, outputIsHDR ? 1 : 0);
 
-    const ce::video::EncoderOptionPlan optionPlan = ce::video::BuildEncoderOptionPlan(savedConfig, use10bit, chroma, outputIsHDR);
+    const ce::video::EncoderOptionPlan optionPlan = ce::video::BuildEncoderOptionPlan(
+        savedConfig, use10bit, chroma, outputIsHDR, blockActivity.Active());
     for (const auto& warning : optionPlan.warnings) {
         DLL_Log("[VideoEncoder] %s", warning.c_str());
     }

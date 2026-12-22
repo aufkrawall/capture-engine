@@ -71,7 +71,12 @@ bool ParseBitrateString(const std::string& input, int64_t* bitsPerSecond, std::s
 
 bool ParseCustomOptions(const std::string& input, std::vector<EncoderOption>* options, std::string* error);
 
+// Whether spatial_aq is to be computed by CE (encoder_block_activity.h). A
+// spatial-aq in custom_options asks for NVENC's own explicitly.
+bool WantsOwnSpatialAq(const VideoConfig& config);
+
+// `ownSpatialAq`: CE attaches a QP map to every frame, so NVENC's spatial AQ stays off.
 EncoderOptionPlan BuildEncoderOptionPlan(const VideoConfig& config, bool use10Bit, const std::string& resolvedChroma,
-                                         bool outputIsHDR);
+                                         bool outputIsHDR, bool ownSpatialAq = false);
 
 }  // namespace ce::video

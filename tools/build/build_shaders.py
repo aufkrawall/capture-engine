@@ -22,6 +22,7 @@ SHADER_SOURCES = {
     "cursor": ("mediaengine/video/cursor_renderer.cpp", "CURSOR_SHADER_SOURCE"),
     "face_camera": ("mediaengine/video/face_camera_shader.h", "kShaderSource"),
     "scaler": ("mediaengine/video/frame_scaler_shader.h", "kFrameScalerShaderSource"),
+    "block_activity": ("mediaengine/video/encoder_block_activity_shader.h", "kEncoderBlockActivityShaderSource"),
 }
 
 # Every PrepareShaderBytecode request of the media engine: (owner, concatenated sources, entries, flags).
@@ -56,6 +57,13 @@ SHADER_REQUESTS = [
         0,
     ),
     ("Scaler", ["scaler"], [("VS_Main", "vs_4_0"), ("PS_ScaleH", "ps_4_0"), ("PS_ScaleV", "ps_4_0")], 0),
+    (
+        "BlockActivity",
+        ["block_activity"],
+        [("VS_Activity", "vs_4_0"), ("PS_Activity64", "ps_4_0"), ("PS_Activity32", "ps_4_0"),
+         ("PS_Activity16", "ps_4_0")],
+        0,
+    ),
     ("CursorRenderer", ["cursor"], [("VS_Main", "vs_4_0"), ("PS_Main", "ps_4_0")], 0),
     (
         "FaceCamera",

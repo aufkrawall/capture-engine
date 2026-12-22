@@ -182,7 +182,7 @@ TEST_P(NvencRecordingTest, HoldsEveryOutputSlotExactlyOnce) {
     MediaEngineInstance instance;
     VideoEncoder encoder(instance);
     ASSERT_TRUE(encoder.Init(config, 0, 0, kFps, [&](AVPacket* packet) { encoder.WriteFrame(packet); }));
-    ASSERT_TRUE(encoder.Start());
+    ASSERT_TRUE(encoder.Start()) << log.Text();
     ASSERT_TRUE(encoder.PrepareFrameD3D11(source.pictures[0].get(), source.width, source.height, false)) << log.Text();
     // As fast as the encoder takes them: the queue fills and blocks on the way.
     constexpr int64_t kSlots = 360;
@@ -197,6 +197,12 @@ TEST_P(NvencRecordingTest, HoldsEveryOutputSlotExactlyOnce) {
     encoder.Stop();
     EXPECT_EQ(encoder.GetEncoderInFlightFrames(), 0u);
     ASSERT_TRUE(encoder.WasLastOutputPublished()) << log.Text();
+    if (std::string(GetParam().nvenc).find("spatial_aq=true") != std::string::npos) {
+        // Every frame, not most of them: a readback right after the fence must not be refused.
+        EXPECT_TRUE(log.Contains("[BlockActivity] CE computes the spatial adaptive quantization")) << log.Text();
+        EXPECT_TRUE(log.Contains("[BlockActivity] 360 of 360 frames carried")) << log.Text();
+        EXPECT_FALSE(log.Contains("WARNING: Unused encoder option"));
+    }
     EXPECT_FALSE(encoder.WasLastOutputDegraded());
     // Its lines go where the recording's log goes.
     EXPECT_TRUE(log.Contains("[EncoderQueue] Encoder thread started"));
@@ -212,6 +218,9 @@ INSTANTIATE_TEST_SUITE_P(
                     Case{"Av1Repeats", "av1_nvenc", "", "", true},
                     Case{"Av1TenBitLookaheadBFrames", "av1_nvenc", "bit_depth=10\nb_frames=2\n", "lookahead=20\n",
                          true},
+                    Case{"Av1OwnAq", "av1_nvenc", "bit_depth=10\n", "spatial_aq=true\nlookahead=20\n", false},
+                    Case{"HevcOwnAq", "hevc_nvenc", "", "spatial_aq=true\naq_strength=15\n", false},
+                    Case{"H264OwnAq", "h264_nvenc", "", "spatial_aq=true\n", false},
                     Case{"HevcRepeats", "hevc_nvenc", "", "", true},
                     Case{"H264Repeats", "h264_nvenc", "", "", true}),
     [](const auto& info) { return std::string(info.param.name); });
@@ -245,7 +254,7 @@ TEST(NvencRecordingBenchmark, DISABLED_KeepsUpWithTheClockUnderLoad) {
     MediaEngineInstance instance;
     VideoEncoder encoder(instance);
     ASSERT_TRUE(encoder.Init(config, 0, 0, kFps, [&](AVPacket* packet) { encoder.WriteFrame(packet); }));
-    ASSERT_TRUE(encoder.Start());
+    ASSERT_TRUE(encoder.Start()) << log.Text();
     ASSERT_TRUE(encoder.PrepareFrameD3D11(source.pictures[0].get(), source.width, source.height, false));
 
     LARGE_INTEGER frequency = {};
