@@ -35,6 +35,7 @@ class FfmpegCustomPatchTest(unittest.TestCase):
             PATCH_DIR / "0006-amfenc-av1-hdr-mastering-units.patch",
             PATCH_DIR / "0007-aac-nmr-bounded-frame-legality.patch",
             PATCH_DIR / "0009-nvenc-chroma-sample-location.patch",
+            PATCH_DIR / "0010-nvenc-qp-delta-map.patch",
         ]
         targets = [
             Path("libavcodec/amfenc.c"),
@@ -99,6 +100,7 @@ class FfmpegCustomPatchTest(unittest.TestCase):
             self.assertIn("vui->chromaSampleLocationFlag = 1;", nvenc)
             self.assertIn("av1->chromaSamplePosition = 1;", nvenc)
             self.assertIn("av1->chromaSamplePosition = 2;", nvenc)
+            self.assertIn("rcParams.qpMapMode = NV_ENC_QP_MAP_DELTA;", nvenc)
             self.assertIn("timestamp_precision", matroska)
             self.assertIn('"?tcp_nodelay=%d", rt->tcp_nodelay', rtmp)
 
@@ -181,6 +183,18 @@ class FfmpegCustomPatchTest(unittest.TestCase):
         self.assertIn("av1->chromaFormatIDC == 1", added)
         self.assertIn("av1->chromaSamplePosition = 1;", added)
         self.assertIn("av1->chromaSamplePosition = 2;", added)
+        self.assertEqual(removed, [])
+
+    def test_nvenc_qp_map_patch_is_opt_in_and_rejects_foreign_buffers(self) -> None:
+        patch_text = (PATCH_DIR / "0010-nvenc-qp-delta-map.patch").read_text(encoding="utf-8")
+        added = added_patch_lines(patch_text)
+        removed = [line for line in patch_text.splitlines() if line.startswith("-") and not line.startswith("---")]
+        # Without the option NVENC keeps ignoring maps, and opaque_ref belongs to
+        # the caller: only a buffer with exactly one byte per block is a map.
+        self.assertEqual(added.count("OFFSET(qp_delta_map), AV_OPT_TYPE_BOOL,  { .i64 = 0 }, 0, 1, VE }"), 3)
+        self.assertEqual(added.count("OFFSET(qp_delta_map_frames), AV_OPT_TYPE_INT"), 3)
+        self.assertIn("if (ctx->qp_delta_map)", added)
+        self.assertIn("!ctx->qp_delta_map || !frame->opaque_ref || frame->opaque_ref->size != blocks", added)
         self.assertEqual(removed, [])
 
     def test_rtmps_patch_forwards_low_latency_socket_policy(self) -> None:

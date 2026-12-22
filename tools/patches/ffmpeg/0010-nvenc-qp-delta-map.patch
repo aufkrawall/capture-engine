@@ -1,0 +1,106 @@
+diff --git a/libavcodec/nvenc.c b/libavcodec/nvenc.c
+index e19d390..8b1c9a0 100644
+--- a/libavcodec/nvenc.c
++++ b/libavcodec/nvenc.c
+@@ -1105,6 +1105,9 @@ static av_cold int nvenc_setup_rate_control(AVCodecContext *avctx)
+             av_log(avctx, AV_LOG_VERBOSE, "Temporal AQ enabled.\n");
+     }
+ 
++    if (ctx->qp_delta_map)
++        ctx->encode_config.rcParams.qpMapMode = NV_ENC_QP_MAP_DELTA;
++
+     if (ctx->rc_lookahead == 0) {
+         ctx->encode_config.rcParams.enableLookahead = 0;
+         ctx->encode_config.rcParams.lookaheadDepth = 0;
+@@ -3076,6 +3079,25 @@ static int nvenc_set_mastering_display_data(AVCodecContext *avctx, const AVFrame
+ }
+ #endif
+ 
++/* Caller-made QP map (option qp_delta_map): AVFrame.opaque_ref holds one int8
++ * QP delta per coding block of the frame in raster order, H.264 16x16, HEVC
++ * 32x32, AV1 64x64. The surface keeps a frame reference until its packet is
++ * out, so the buffer outlives every read. Any other size is not a map. */
++static void nvenc_set_qp_delta_map(AVCodecContext *avctx, const AVFrame *frame, NV_ENC_PIC_PARAMS *pic_params)
++{
++    NvencContext *ctx = avctx->priv_data;
++    int shift = avctx->codec->id == AV_CODEC_ID_AV1  ? 6 :
++                avctx->codec->id == AV_CODEC_ID_HEVC ? 5 : 4;
++    size_t blocks = (size_t)AV_CEIL_RSHIFT(avctx->width, shift) * AV_CEIL_RSHIFT(avctx->height, shift);
++
++    if (!ctx->qp_delta_map || !frame->opaque_ref || frame->opaque_ref->size != blocks)
++        return;
++
++    pic_params->qpDeltaMap     = (int8_t *)frame->opaque_ref->data;
++    pic_params->qpDeltaMapSize = blocks;
++    ctx->qp_delta_map_frames++;
++}
++
+ static int nvenc_send_frame(AVCodecContext *avctx, const AVFrame *frame)
+ {
+     NVENCSTATUS nv_status;
+@@ -3146,6 +3168,7 @@ static int nvenc_send_frame(AVCodecContext *avctx, const AVFrame *frame)
+ 
+         pic_params.frameIdx = ctx->frame_idx_counter++;
+         pic_params.inputTimeStamp = frame->pts;
++        nvenc_set_qp_delta_map(avctx, frame, &pic_params);
+ 
+         if (ctx->extra_sei) {
+             res = prepare_sei_data_array(avctx, frame);
+diff --git a/libavcodec/nvenc.h b/libavcodec/nvenc.h
+index ece22fc..1b7300e 100644
+--- a/libavcodec/nvenc.h
++++ b/libavcodec/nvenc.h
+@@ -249,6 +249,8 @@ typedef struct NvencContext
+     int dyn_bitrate_supported;
+     int bitrate_reconfigs;
+     int bitrate_reconfig_failures;
++    int qp_delta_map;
++    int qp_delta_map_frames;
+     int init_qp_p;
+     int init_qp_b;
+     int init_qp_i;
+diff --git a/libavcodec/nvenc_av1.c b/libavcodec/nvenc_av1.c
+index 05cd13b..eae0342 100644
+--- a/libavcodec/nvenc_av1.c
++++ b/libavcodec/nvenc_av1.c
+@@ -148,6 +148,10 @@ static const AVOption options[] = {
+                                                             OFFSET(bitrate_reconfigs), AV_OPT_TYPE_INT, { .i64 = 0 }, 0, INT_MAX, VE | AV_OPT_FLAG_READONLY },
+     { "bitrate_reconfig_failures", "Bitrate reconfigurations NVENC rejected",
+                                                             OFFSET(bitrate_reconfig_failures), AV_OPT_TYPE_INT, { .i64 = 0 }, 0, INT_MAX, VE | AV_OPT_FLAG_READONLY },
++    { "qp_delta_map", "Apply the per-block QP deltas in AVFrame.opaque_ref (int8, raster order, one per coding block)",
++                                                            OFFSET(qp_delta_map), AV_OPT_TYPE_BOOL,  { .i64 = 0 }, 0, 1, VE },
++    { "qp_delta_map_frames", "Frames submitted with a QP delta map",
++                                                            OFFSET(qp_delta_map_frames), AV_OPT_TYPE_INT, { .i64 = 0 }, 0, INT_MAX, VE | AV_OPT_FLAG_READONLY },
+     { "weighted_pred","Enable weighted prediction",         OFFSET(weighted_pred),AV_OPT_TYPE_BOOL,  { .i64 = 0 }, 0, 1, VE },
+ #ifdef NVENC_HAVE_AV1_HGOP_SUPPORT
+     { "b_ref_mode",   "Use B frames as references",         OFFSET(b_ref_mode),   AV_OPT_TYPE_INT,   { .i64 = -1 }, -1, NV_ENC_BFRAME_REF_MODE_HIERARCHICAL, VE, .unit = "b_ref_mode" },
+diff --git a/libavcodec/nvenc_h264.c b/libavcodec/nvenc_h264.c
+index 2142491..763d193 100644
+--- a/libavcodec/nvenc_h264.c
++++ b/libavcodec/nvenc_h264.c
+@@ -132,6 +132,10 @@ static const AVOption options[] = {
+                                                             OFFSET(qmin),         AV_OPT_TYPE_INT,   { .i64 = -1 }, -1, 51, VE },
+     { "qmax",         "Specifies the maximum QP used for rate control",
+                                                             OFFSET(qmax),         AV_OPT_TYPE_INT,   { .i64 = -1 }, -1, 51, VE },
++    { "qp_delta_map", "Apply the per-block QP deltas in AVFrame.opaque_ref (int8, raster order, one per coding block)",
++                                                            OFFSET(qp_delta_map), AV_OPT_TYPE_BOOL,  { .i64 = 0 }, 0, 1, VE },
++    { "qp_delta_map_frames", "Frames submitted with a QP delta map",
++                                                            OFFSET(qp_delta_map_frames), AV_OPT_TYPE_INT, { .i64 = 0 }, 0, INT_MAX, VE | AV_OPT_FLAG_READONLY },
+     { "weighted_pred","Set 1 to enable weighted prediction",
+                                                             OFFSET(weighted_pred),AV_OPT_TYPE_INT,   { .i64 = 0 }, 0, 1, VE },
+     { "coder",        "Coder type",                         OFFSET(coder),        AV_OPT_TYPE_INT,   { .i64 = -1                                         },-1, 2, VE, .unit = "coder" },
+diff --git a/libavcodec/nvenc_hevc.c b/libavcodec/nvenc_hevc.c
+index 32e3fbd..25358a1 100644
+--- a/libavcodec/nvenc_hevc.c
++++ b/libavcodec/nvenc_hevc.c
+@@ -127,6 +127,10 @@ static const AVOption options[] = {
+                                                             OFFSET(qmin),         AV_OPT_TYPE_INT,   { .i64 = -1 }, -1, 51, VE },
+     { "qmax",         "Specifies the maximum QP used for rate control",
+                                                             OFFSET(qmax),         AV_OPT_TYPE_INT,   { .i64 = -1 }, -1, 51, VE },
++    { "qp_delta_map", "Apply the per-block QP deltas in AVFrame.opaque_ref (int8, raster order, one per coding block)",
++                                                            OFFSET(qp_delta_map), AV_OPT_TYPE_BOOL,  { .i64 = 0 }, 0, 1, VE },
++    { "qp_delta_map_frames", "Frames submitted with a QP delta map",
++                                                            OFFSET(qp_delta_map_frames), AV_OPT_TYPE_INT, { .i64 = 0 }, 0, INT_MAX, VE | AV_OPT_FLAG_READONLY },
+     { "weighted_pred","Set 1 to enable weighted prediction",
+                                                             OFFSET(weighted_pred),AV_OPT_TYPE_INT,   { .i64 = 0 }, 0, 1, VE },
+     { "b_ref_mode",   "Use B frames as references",         OFFSET(b_ref_mode),   AV_OPT_TYPE_INT,   { .i64 = -1 }, -1, NV_ENC_BFRAME_REF_MODE_MIDDLE, VE, .unit = "b_ref_mode" },

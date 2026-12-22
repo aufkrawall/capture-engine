@@ -211,6 +211,22 @@ though CaptureEngine's SDR shaders produce `left`-sited (`mpeg2/4/h264`) chroma.
 Wiring the native NVENC fields fixes both global headers and every repeated
 in-band keyframe header at zero CPU cost.
 
+### 0010-nvenc-qp-delta-map.patch
+
+Adds the opt-in option `qp_delta_map` to `h264_nvenc`, `hevc_nvenc` and
+`av1_nvenc`: NVENC then applies per-block QP deltas the caller computed. The map
+is `AVFrame.opaque_ref`, one int8 per coding block in raster order (16x16, 32x32
+and 64x64 blocks). A buffer of any other size is not taken for a map. The input
+surface keeps its frame reference until the packet is out, so the map outlives
+every read by the driver. Read-only `qp_delta_map_frames` counts the frames that
+carried one.
+
+**Problem:** NVENC's own adaptive quantization runs on the 3D/compute engine for
+every frame. While a game keeps that engine busy, the encoder waits for its turn
+and falls behind (measured on an RTX 5070 at 4K 120 fps). CaptureEngine computes
+the same kind of map with one small pass behind its colour conversion, whose
+result the encoder never has to wait for (`encoder_block_activity.h`).
+
 ## Applying Patches
 
 Patches are automatically applied by `build.py` during the FFmpeg build step.
