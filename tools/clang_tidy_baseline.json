@@ -49,7 +49,7 @@
   "total": 154,
   "clang_tidy_version": "22.1.8",
   "scope": {
-    "entries": 1876,
+    "entries": 1878,
     "translation_units": [
       "captureengine/app/gpu_load_sampler.cpp",
       "captureengine/app/host_metrics.cpp",
@@ -99,6 +99,7 @@
       "captureengine/injection/process_start_etw.cpp",
       "captureengine/injection/process_start_poll.cpp",
       "captureengine/media/background_close.cpp",
+      "captureengine/media/captured_hdr_game.cpp",
       "captureengine/media/dxgi_dup_capture.cpp",
       "captureengine/media/frame_submission_d3d11.cpp",
       "captureengine/media/frame_submission_inject.cpp",
@@ -1202,6 +1203,7 @@
       "tests/test_capture_retarget_policy.cpp",
       "tests/test_capture_session_summary.cpp",
       "tests/test_capture_swapchain_binding.cpp",
+      "tests/test_captured_hdr_game.cpp",
       "tests/test_cengine_abi.cpp",
       "tests/test_cengine_abi_c.c",
       "tests/test_cengine_api_desc.cpp",
