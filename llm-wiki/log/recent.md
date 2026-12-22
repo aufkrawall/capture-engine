@@ -1,5 +1,12 @@
 # llm-wiki Log
 
+### 2026-12-22 - Review of that day's 15 commits: the HDR flag and four small points
+
+- **The shared HDR flag outlived its game (ABI 84, `recording-output-paths.md`):** nobody cleared it, and D3D8/9, DirectDraw and OpenGL never write it, so such a game was HDR after an HDR one. It now holds the process that presents HDR. The Vulkan layer wrote it only with a new swapchain; a CE restarted beside a running HDR Vulkan game took it for SDR. The new calibration of screen grabs and WGC screenshots relies on this flag, so the old fault had become visible in more places.
+- `capture_method=auto` knew the HDR game only on the explicit WGC path; the WGC fallback after a failed hook request does now too (`screenshots.md`). The `[SDR Metadata]` line says `header=kept-from-encoder` when the header could not be rewritten.
+- Found by reading, no session log. **Pending on hardware:** record and photograph a D3D9 or OpenGL game after an HDR game without restarting CE; restart CE beside a running HDR Vulkan game, then record its monitor in SDR (`content=absolute-HDR`).
+- **Known, left alone:** a program source whose delay is set by hand still slides by the difference of two outputs (8 ms in the test world) when its renewed stream is timed against the other one. It takes both outputs playing the same sound and a stream 30 ms late, and "a delay from the settings stays whatever the output" (`multi-audio-capture.md`) is the documented rule.
+
 ### 2026-12-22 - Second part of that review (the commits not read before): five fixes
 
 - Audio (`multi-audio-capture.md`): a program given by path, or heard through a child process, was never found on its output; a renewed stream timed against another output moved the track. The runtime did not flush its logs before a crash dump (`regression-testing-and-logging.md`). `slSetTag` cadence stayed with a viewport that was gone. The help said that system audio always replaces a game's own source in a stream; it only does while the game plays on a recorded output.
