@@ -11,6 +11,7 @@
 #include "common/platform/secure_dll_loading.h"
 #include "common/ipc/session_ipc_security.h"
 #include "common/ipc/shared_defs.h"
+#include "captured_hdr_game.h"
 #include "screenshot_encoding.h"
 #include "wgc_capture.h"
 
@@ -475,23 +476,6 @@ bool IsWindowOwnedByPid(HWND hwnd, uint32_t pid) {
     return windowPid == pid;
 }
 
-bool IsWindowCoveringMonitor(HWND hwnd, HMONITOR monitor) {
-    if (!hwnd || !monitor || MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) != monitor)
-        return false;
-    RECT windowRect{};
-    RECT covered{};
-    MONITORINFO monitorInfo{};
-    monitorInfo.cbSize = sizeof(monitorInfo);
-    if (!GetWindowRect(hwnd, &windowRect) || !GetMonitorInfoW(monitor, &monitorInfo) ||
-        !IntersectRect(&covered, &windowRect, &monitorInfo.rcMonitor)) {
-        return false;
-    }
-    const LONG monW = monitorInfo.rcMonitor.right - monitorInfo.rcMonitor.left;
-    const LONG monH = monitorInfo.rcMonitor.bottom - monitorInfo.rcMonitor.top;
-    return monW > 0 && monH > 0 && (covered.right - covered.left) * 10 >= monW * 9 &&
-           (covered.bottom - covered.top) * 10 >= monH * 9;
-}
-
 HWND ResolveWgcTargetWindow(uint32_t hookedPid) {
     HWND foreground = GetForegroundWindow();
     if (hookedPid != 0) {
@@ -681,6 +665,8 @@ ScreenshotResult TakeScreenshot(const std::string& screenshotDirectory, const st
         const ActiveInjectSource activeSource = QueryActiveInjectSource();
         const HWND targetWindow = ResolveWgcTargetWindow(activeSource.pid);
         const HMONITOR targetMonitor = ResolveWgcTargetMonitor(targetWindow);
+        // Asked before the capture, which takes a moment: the image shows what was on the screen when it began.
+        const bool hdrGameFillsMonitor = activeSource.isHdr && ProcessFillsMonitor(activeSource.pid, targetMonitor);
         HMONITOR wgcMonitor = nullptr;
         bool captured = false;
         bool capturedWindow = false;
@@ -699,12 +685,9 @@ ScreenshotResult TakeScreenshot(const std::string& screenshotDirectory, const st
             captured = TryWgcScreenshot(screenshot, wgcMonitor, targetMonitor, nullptr);
         if (captured) {
             const HMONITOR effectiveMonitor = wgcMonitor ? wgcMonitor : targetMonitor;
-            const HWND foreground = capturedWindow ? nullptr : GetForegroundWindow();
             const bool knownHdrTarget =
-                activeSource.isHdr &&
-                (capturedWindow ? IsWindowOwnedByPid(targetWindow, activeSource.pid)
-                                : (IsWindowOwnedByPid(foreground, activeSource.pid) &&
-                                   IsWindowCoveringMonitor(foreground, effectiveMonitor)));
+                capturedWindow ? activeSource.isHdr && IsWindowOwnedByPid(targetWindow, activeSource.pid)
+                               : hdrGameFillsMonitor;
             const auto hdrCalibration = knownHdrTarget ? ce::screenshot::ScreenshotHdrCalibration::AbsoluteHdr
                                                        : ce::screenshot::ScreenshotHdrCalibration::DwmComposedAuto;
             const float sdrWhiteNits =

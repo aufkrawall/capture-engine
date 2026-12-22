@@ -1,5 +1,10 @@
 # llm-wiki Log
 
+### 2026-12-22 - Review of the commits of 2026-12-17..22: four fixes
+
+- Forced-SDR video of scRGB sources had missed the screenshot fixes of `48139c0d`/`37d95bb2` (`recording-output-paths.md`); SDR recordings depended on a colour-header rewrite (`hardware-encoding.md`); jitter inside a burst cleared the measured arrival rate (`cfr-capture-sync.md`); a screenshot asked for the foreground window after the capture (`screenshots.md`). Found by reading, no session log; no hardware run yet.
+- **Known, left alone:** a game thread that dies between reserving and committing a log-ring slot blocks the ring until it is full (at most 128 lines, then the hook writes files itself). The window is about a microsecond, and naming the slot's owner needs a shared-memory ABI change.
+
 ### 2026-12-22 - Session `20261222_091900` (Witcher 3 DX12 HDR10 `0.1.7798`): fixed WGC HDR-to-SDR screenshot darkening vs inject capture
 
 - **WGC screenshots darker than inject (`s1` hook vs `s4` `wgc_monitor` vs `s7` `wgc_window`):** hook HDR10 logged `white=203.0-nit peak=1000.0-nit (frameMax=10000.0 p999=582.3)`, whereas `wgc_monitor` and `wgc_window` of the same scene logged `Windows SDR white level: raw=5000 nits=400.0` and `white=400.0-nit peak=1600.0-nit (p999=639.7 / 629.7)`. DWM only scales SDR windows by the Windows SDR brightness slider and passes HDR swapchains through in absolute nits (1.0 scRGB = 80 nits), so keeping `white=400` and inflating `peak=400*4=1600` underexposed WGC HDR screenshots by ~26–32 sRGB levels across midtones and highlights (and would overexpose at an 80-nit slider).
