@@ -1,5 +1,13 @@
 # llm-wiki Log
 
+### 2026-12-22 - NVENC beside a game that fills the GPU: encoder thread, own spatial AQ, single-pass `auto`
+
+- Question: why do AQ, multi-pass, lookahead and B-frames starve NVENC? Because some need a GPU turn per frame, and a full GPU grants as little as one per game frame. Table, locks and design: `nvenc-encoding.md` ("A game that fills the GPU").
+- Built: the encoder thread with an elastic queue, spatial AQ computed by CE and handed over as a QP map (FFmpeg patch 0010), `multipass=auto` as a single pass, Web UI notes with the measured facts.
+- **Planned and rejected by measurement:** B-frames switching lookahead on (no effect; the number of B-frames decides), and a GPU warm-up before the first frame (CE has no such hang).
+- **Pending on hardware:** a real recording with `spatial_aq=true`, `lookahead=20`, `preset=p6` in a GPU-bound game: `[BlockActivity] N of N frames carried`, `blocked=0`, no new repeats. All numbers so far are from a synthetic load.
+- **Open:** what puts the PC into the "one turn per game frame" state; temporal AQ and multi-pass still need a turn per frame.
+
 ### 2026-12-22 - Review of that day's 15 commits: the HDR flag and four small points
 
 - **The shared HDR flag outlived its game (ABI 84, `recording-output-paths.md`):** nobody cleared it, and D3D8/9, DirectDraw and OpenGL never write it, so such a game was HDR after an HDR one. It now holds the process that presents HDR. The Vulkan layer wrote it only with a new swapchain; a CE restarted beside a running HDR Vulkan game took it for SDR. The new calibration of screen grabs and WGC screenshots relies on this flag, so the old fault had become visible in more places.

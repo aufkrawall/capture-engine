@@ -1,6 +1,6 @@
 # NVENC Encoding Policy and FFmpeg Patches
 
-Last cross-checked: 2026-10-17 (AV1 show-existing design; FFmpeg flags in `tools/build/build_ffmpeg.py`, `nvenc.c` output_ready/forced_idr)
+Last cross-checked: 2026-12-22 (encoder thread, own adaptive quantization, multi-pass); 2026-10-17 (AV1 show-existing design; FFmpeg flags in `tools/build/build_ffmpeg.py`, `nvenc.c` output_ready/forced_idr)
 
 Primary sources:
 - `common/config/config.{h,cpp}`
@@ -13,6 +13,9 @@ Primary sources:
 - `tools/patches/ffmpeg/0002-nvenc-bframe-cfr-improvements.patch`
 - `tools/patches/ffmpeg/0005-nvenc-idr-free-dynamic-bitrate.patch`
 - `tools/patches/ffmpeg/0009-nvenc-chroma-sample-location.patch`
+- `tools/patches/ffmpeg/0010-nvenc-qp-delta-map.patch`
+- `mediaengine/video/{encoder_submit_queue,encoder_block_activity,encoder_device_bridge}.{h,cpp}`, `video_encoder_submit_gate.cpp`
+- `tests/test_{encoder_submit_queue,encoder_block_activity,nvenc_qp_delta_map,video_encoder_nvenc_recording}.cpp`
 - `mediaengine/video/{av1_obu,av1_show_existing,av1_show_existing_session,encoder_rate_compensation}.{h,cpp}`
 - `ffmpeg_build/working/ffmpeg/libavcodec/{nvenc.c,nvenc_av1.c,utils.c}`
 - `tests/test_{config,video_encoder_options,video_encoder_source}.cpp`
@@ -88,9 +91,8 @@ drivers, or another system condition caused it.
 - `lookahead=off|auto|1..31`: the application always emits an explicit NVENC
   depth. `off` emits zero; `auto` selects 20; explicit depths are clamped to
   `31 - b_frames`. Legacy `true`/`false` strings remain accepted.
-- `multipass=auto|disabled|qres|fullres`: `auto` selects `qres` for CBR or any
-  B-frame encode and `disabled` for VBR/CQ without B-frames. Explicit choices
-  are always emitted, including `disabled`.
+- `multipass=auto|disabled|qres|fullres`: `auto` is `disabled` since 2026-12-22
+  ("Multi-pass" below). Explicit choices are always emitted.
 - `split_encode=0..4`: HEVC and AV1 use NVENC's native split-frame mode. It
   remains one encoder session and one normal bitstream; NVENC divides each frame
   into horizontal strips across the GPU's physical encoder engines. `0` maps to
@@ -103,9 +105,11 @@ drivers, or another system condition caused it.
   preset/tuning/resolution policy. Splitting can raise throughput enough to make
   slower presets real-time, at a small compression-efficiency cost from
   independently encoded strip boundaries.
-- `spatial_aq` and `temporal_aq` are independent explicit booleans.
-  `aq_strength=0` leaves strength selection to NVENC; values 1-15 are emitted
-  only with spatial AQ. Legacy `aq` supplies the default for either new key
+- `spatial_aq` and `temporal_aq` are independent explicit booleans. CE computes
+  the spatial one itself ("Own adaptive quantization" below); `aq_strength` 1-15
+  scales it like NVENC's, 0 means 8. NVENC's own runs only without the encoder
+  device bridge or with `custom_options=spatial-aq=1`, and then 0 leaves the
+  strength to it. Legacy `aq` supplies the default for either new key
   only when that key is absent.
 - `b_ref_mode=auto|disabled|each|middle`: `auto` leaves FFmpeg's sentinel
   untouched. The patched wrapper resolves it against the selected GPU after
@@ -124,9 +128,8 @@ drivers, or another system condition caused it.
   metadata hazard. It does not disable `extra_sei`, A53 closed captions, or HDR
   metadata and does not affect pixels, rate control, timestamps, or latency.
 
-The shipped conservative defaults are split encoding off, lookahead off, and
-both AQ modes off. New configurations use automatic multipass and B-reference
-selection; existing split-encode text values remain compatible.
+The shipped conservative defaults are split encoding, lookahead, multi-pass and
+both AQ modes off; existing split-encode text values remain compatible.
 
 HDR does not use NVENC-private `mastering-display`, `cll`, or
 `content_light_level` dictionary keys: those are not options exposed by the
@@ -189,6 +192,14 @@ sequence header at zero CPU cost; previously full-range SDR AV1 `.mp4` files
 players like `mpv` to fall back to `mpeg1/jpeg` (`center`) on `left`-sited
 pixels. Verified on RTX 5070 in `VideoMetadataNvencTest` across AV1, HEVC, and
 H.264 (SDR full/limited and HDR).
+
+Patch 0010 (`0010-nvenc-qp-delta-map.patch`, 2026-12-22) adds the opt-in option
+`qp_delta_map`: `AVFrame.opaque_ref` carries one int8 per block in raster order
+(AV1 64x64 in 0..255 quantizer steps, HEVC 32x32 and H.264 16x16 in QP), which
+goes to NVENC as `qpDeltaMap` with `NV_ENC_QP_MAP_DELTA`. A frame without a map,
+or with one of the wrong size, is encoded without. Read-only
+`qp_delta_map_frames` counts the maps used. `NvencQpDeltaMapTest` proves on the
+hardware that each half of the picture follows its own deltas.
 
 `tools/tests/test_ffmpeg_patch_utils.py` strictly applies the source-controlled patches, in order, to
 copies of their exact pinned FFmpeg target files. Semantic assertions guard the
@@ -282,17 +293,12 @@ again, matching dxgi_dup.
   the pool and `StageRepeatFrameTexture` all use it.
 - `SendFrameToEncoder` under the bridge: `HandOffFrameToEncoder` clones the frame,
   signals the work-device fence (+ Flush; harmless there, the work device has no
-  NVENC submit) inside the GPU-stage send bracket, and queues it.
-  `ServicePendingEncoderSubmits` sends every leading frame whose fence completed
-  (`GetCompletedValue`), and waits on the CPU (`SetEventOnCompletion`, 2 s
-  timeout -> drop + log) only when more than `DeferredSubmitDepth(fps)` (33 ms of
-  frames, 1..8) are pending. Steady state: each frame is sent one call later, with
-  no wait. `Stop()` flushes the gate before the writer flushes the encoder;
-  `ReleaseEncoderFramesContexts` drops it with the frames contexts.
-- Accounting: `GetEncoderInFlightFrames` includes gated frames; `[VideoEncoder
-  Timing]` appends `gate=cur/peak/depth gateWaits=N gateWait=avg/maxus`.
-- Expected evidence: timeline `submit` GPU ~0 (it was 7-11 ms), `gateWaits=0`
-  without contention, and under contention NVENC busy close to 100% at p6.
+  NVENC submit) inside the GPU-stage send bracket, and queues it for the encoder
+  thread (next section), which waits for the fence on the CPU and sends it.
+- Until 2026-12-22 the capture thread did both (a "gate" of 33 ms of frames;
+  `gate=` and `gateWaits=` in older logs).
+- Expected evidence: timeline `submit` GPU ~0 (it was 7-11 ms), and under
+  contention NVENC busy close to 100% at p6.
   Verified so far: `EncoderDeviceBridgeTest` (NV12/P010/BGRA shared across
   devices, fence gating) and `EncoderDeviceBridgeNvencTest` (12 frames through
   h264_nvenc on the encoder device, written on the work device) on the RTX 5070.
@@ -314,9 +320,75 @@ again, matching dxgi_dup.
   `EncoderPoolFrameTest` replays it on FFmpeg's D3D11 frames context.
 - Future D3D12/Vulkan encoders (`*_d3d12va`, `*_vulkan`): the same boundary
   applies; they would import the shared pool texture and the fence (D3D12 shared
-  fence / Vulkan timeline semaphore) instead of the CPU gate, and conversion stays
+  fence / Vulkan timeline semaphore) instead of the CPU wait, and conversion stays
   on CE's D3D11 work device. Nothing in the conversion depends on D3D11 video APIs
   except the VP fallback below. Plan and decisions: `gpu-api-plan.md` (2026-10-24).
+
+## A game that fills the GPU: what NVENC still needs (measured 2026-12-22)
+
+RTX 5070, driver 621.47, HAGS on, 4K120 10-bit AV1 P5 VBR unless noted, beside a synthetic D3D12 load; CE's real
+`VideoEncoder` through `NvencRecordingTest.DISABLED_KeepsUpWithTheClockUnderLoad` (`CE_BENCH_*`). "Lost" is output slots
+without a frame. **Not yet measured in a real game.**
+
+The PC has two scheduling states, machine-wide. *Good*: other processes get GPU turns inside a game frame. *Bad*: one
+turn per game frame; process class (even REALTIME), GPU thread priority and CUDA sessions do not change it. What
+switches it is unknown. All numbers here are from the bad state. So the question for every feature is how many GPU turns
+it needs, not how much GPU time:
+
+| Setting | Turn needed | Lost at 60 game fps | at 30 | at 22 |
+|---|---|---|---|---|
+| plain | batches | 0/600 | 0/480 | 0/480 |
+| lookahead 20 (level 0) | batches | 0/480 | 0/480 | 54/480 |
+| own spatial AQ, also with P6 + lookahead 20 | in the conversion's turn | 0/600 | 0/600 | - |
+| NVENC spatial AQ (old path) | every frame | 332/600 | 469/600 | - |
+| temporal AQ | every frame | 208/480 | 334/480 | - |
+| qres, CBR | every frame | 238/600 | - | - |
+| 1 / 2 / 3 / 4 B-frames | every B-frame group | 3 B: 0/600 | 192 / 78 / 0 / 0 of 480 | 3 B: 83/480 |
+| P6 + 3 B + lookahead 20 + own spatial AQ | every B-frame group | 0/960 | 9/960 (old build with NVENC AQ: 708) | - |
+
+- **B-frames:** throughput is about `game fps x (b_frames + 1)`, so more B-frames cope better. Lookahead does not change
+  it (177 / 85 / 0 / 0 of 480 at 30 fps). The planned "B-frames switch lookahead on" was therefore rejected.
+- CE never lowers any of these settings by itself; the Web UI notes say what they cost.
+- **First frame:** a separate benchmark program hung for about 2 s in its first conversion under load. CE does not: the
+  longest conversion wait, first second included, was 45 ms, and no recording lost a frame at its start. No warm-up exists.
+
+### Encoder thread
+
+`EncoderSubmitQueue` (`encoder_submit_queue.h`) owns the worker, the queue and its limits. The capture thread hands a
+frame over at its conversion fence; the worker waits for the fence, sends the frame and collects packets.
+
+- Elastic: 33 ms of frames always, up to 300 ms while `VideoMemoryAllowsGrowth` leaves the process a tenth of its video
+  memory budget; queue plus encoder pipeline stay within FFmpeg's 64 registered frames. When full, `Push()` blocks, so a
+  lasting overload still reaches the CFR pacer as wall time.
+- **Locks:** the capture thread holds the engine's `muxMutex` and may block in `Push()`, so the worker never takes
+  `muxMutex` (it uses `packetWriteMutex`), and no caller of `SendFrameToEncoder` may hold `d3d11Mutex`, which the worker
+  needs to read the QP map.
+- The show-existing session splits into `PrepareSubmit` (capture thread) and `BeforeSend`/`AfterSend` (worker); rates
+  travel with the frame.
+- Longest hand-over, before and after: P6 + 3 B + lookahead at 30 game fps 57 -> 0.9 ms; plain at 22 fps 23 -> 0.5 ms.
+- `[VideoEncoder Timing]`: `queue=cur/peak/base..max blocked=n(avg/max) convWait=avg/max`. `blocked` above 0 means the
+  encoder really is too slow; a high `convWait` alone is the game's hold on the GPU.
+
+### Own adaptive quantization
+
+NVENC's AQ runs on the 3D/compute engine and the encode waits for it. `EncoderBlockActivity` (`encoder_block_activity.h`)
+does the same job in one small draw behind the conversion, in the same GPU turn: mean log2 variance of 4x4 luma samples
+per 8x8 area for each NVENC block, read back at the frame's fence. The delta is `(activity - frame mean) x step`, so the
+rate control keeps the average.
+
+- Step at strength 8: AV1 4.0 (quantizer steps), HEVC 0.5, H.264 0.25 QP. PSNR / PSNR of flat areas at 60 Mbps:
+  HEVC off 42.64 / 45.14, NVENC 42.18 / 45.22, own 42.28 / 45.27; H.264 off 39.74 / 42.83, NVENC 38.91 / 42.59, own
+  39.61 / 42.51. Like NVENC's, it trades PSNR for flat areas; on this synthetic scene H.264 gains nothing from either.
+- NV12 and P010 only, which is all CE encodes. Costs about one game fps.
+- The readback is a plain `Map`: `D3D11_MAP_FLAG_DO_NOT_WAIT` refused one in twenty although the fence was complete.
+  Longest wait under load 182 us.
+- Log: `[BlockActivity] CE computes the spatial adaptive quantization: ..`, at the end `N of M frames carried CE's
+  adaptive quantization (longest readback ..)`; `unavailable (reason)` means NVENC does it.
+
+### Multi-pass
+
+`qres` and `fullres` never improved the picture: CBR at 25 and 60 Mbps, with a scene cut every 45 frames and without, was
+0.01-0.06 dB worse, the worst 5% of frames between 0.04 dB better and 0.38 dB worse. VBR gave the same answer.
 
 ## AV1 show-existing repeats (2026-10-17, implemented, hardware run pending)
 
@@ -379,7 +451,7 @@ Rules (all enforced by the ledger, violations disarm the session):
   newer submits, so units wait behind it. Files allow 1 s of slots (a pipeline-sized
   bound kept ~60% of repeats encoded at one unique frame in ten); live streams keep the
   pipeline depth. `GetEncoderInFlightFrames` includes pending units.
-- A submit that never reaches NVENC (gate drop, send failure) disarms: NVENC's GOP
+- A submit that never reaches NVENC (queue drop, send failure) disarms: NVENC's GOP
   counter and CE's prediction diverge.
 - Emergency (unshowable frame behind committed units, order mismatch): the slots are
   held as duration on that packet (or left as a gap), error log, disarm.
@@ -458,7 +530,7 @@ contention from the game. Items 1 and 3 are implemented (run pending).
    (fence Signal, Flush boundary, VP Blt, post-submit cache copy). A GPU-side
    `Wait` on the encoder device was rejected: either NVENC orders behind that
    device's 3D queue (same idle gap, now on the encoder device's 3D turn) or it
-   does not honour it (torn input). The CPU gate leaves no 3D command between
+   does not honour it (torn input). The CPU wait leaves no 3D command between
    two encodes. Verify: timeline `submit` GPU ~0, then a contention run
    (dx12_test with a higher `gpu_load` so 3D reaches ~99%) at p5/p6, inject and
    dxgi_dup.
