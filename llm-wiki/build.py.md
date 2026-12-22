@@ -283,6 +283,8 @@ clang-format findings are advisory: the stage reports style differences without 
 
 Run folders are bounded (`tools/verification_retention.py`, run by every invocation): the newest 100, up to 30 older failed or unfinished ones, the current run and the one `latest_run_dir.txt` names. Only `<date>_<time>_build_<n>` folders are removed; copy evidence out of a run folder if it must outlive that. Regression: `tools/tests/test_verification_retention.py`.
 
+Beside `tests/unit_tests.exe` only its PE import closure and the FFmpeg runtime are kept (`tools/test_runtime_dlls.py`); every other `*.dll` directly in `tests/` is removed. A test that loads a further toolchain DLL at run time must import it or load it by full path. Regression: `tools/tests/test_runtime_dll_sync.py`.
+
 Console output is concise by default. `build.log` is the durable stage-summary/warning log; complete commands and successful/failed subprocess output go to `build/verification/<run>/build.details.log`, with bounded failure tails kept visible. `--verbose-commands` mirrors detail to the console for diagnosis. `--concise` remains accepted and is presentation-only: adding it, `--jobs`, or log-path overrides to an otherwise no-argument invocation cannot disable default-quality work.
 
 Default quality mode currently:

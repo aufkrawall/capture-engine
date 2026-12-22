@@ -26,6 +26,7 @@ Changes since [v0.1.7168](https://github.com/aufkrawall/capture-engine/releases/
 ### Fixed
 
 - **Building from source no longer piles up old build records:** every `build.py` run left a folder in `build/verification`, thousands of them over time. Now the newest 100 and up to 30 older failed runs are kept.
+- **The unit tests no longer copy the whole toolchain next to them:** `tests/` collected every DLL of every toolchain version ever used (about 850 MB). It now holds only what `unit_tests.exe` needs, and older copies are removed.
 - **An SDR game could be taken for HDR when an HDR game had run before it:** Direct3D 8/9, DirectDraw and OpenGL games started after an HDR game, without restarting Capture Engine in between, could be recorded with wrong colours or photographed too dark. Which game shows HDR is now kept for each game, also when two run at once.
 - **An HDR Vulkan game was taken for SDR when Capture Engine was restarted while it ran:** the game now tells the restarted Capture Engine that it shows HDR.
 - **The last log lines before a crash of Capture Engine itself could be missing:** only its helper programs waited for the log to be written before saving a crash dump. The main program now does too, for every log it has open, for half a second at most.

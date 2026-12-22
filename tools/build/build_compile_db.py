@@ -661,28 +661,19 @@ def compile_tests(env, clang_exe, cflags, pkg_config, obj_dir):
 
 
 def copy_test_runtime_dlls(tests_dir):
-    """Copy libgtest.dll and FFmpeg DLLs next to unit_tests.exe so it can be run directly."""
-    import shutil
-
-    msys_bin = os.path.join(get_host_msys2_dir(), "clang64", "bin")
-    ffmpeg_bin = os.path.join(BIN_DIR, "ffmpeg")
-    source_built_names = {name.lower() for name in WINDOWS_FFMPEG_RUNTIME_DEPS + WINDOWS_FFMPEG_OPTIONAL_RUNTIME_DEPS}
-    copied = []
-    for dll_dir in [msys_bin, ffmpeg_bin]:
-        if not os.path.isdir(dll_dir):
-            continue
-        for dll in os.listdir(dll_dir):
-            if not dll.lower().endswith(".dll"):
-                continue
-            if dll_dir == msys_bin and dll.lower() in source_built_names:
-                continue
-            src = os.path.join(dll_dir, dll)
-            dst = os.path.join(tests_dir, dll)
-            if not os.path.exists(dst) or os.path.getmtime(src) > os.path.getmtime(dst):
-                shutil.copy2(src, dst)
-                copied.append(dll)
-    if copied:
-        log(f"Copied {len(copied)} runtime DLLs to tests/ for direct execution")
+    """Keep exactly the DLLs unit_tests.exe needs beside it, so that it can be run directly."""
+    result = sync_test_runtime_dlls(
+        os.path.join(tests_dir, "unit_tests.exe"),
+        os.path.join(BIN_DIR, "ffmpeg"),
+        os.path.join(get_host_msys2_dir(), "clang64", "bin"),
+        WINDOWS_FFMPEG_RUNTIME_DEPS + WINDOWS_FFMPEG_OPTIONAL_RUNTIME_DEPS,
+        llvm_readobj_import_reader(get_llvm_readobj_exe()),
+    )
+    if result.copied or result.removed or result.blocked:
+        log(
+            f"Test runtime DLLs: copied {len(result.copied)}, removed {len(result.removed)} stale"
+            + (f", could not replace {', '.join(result.blocked[:3])} ({len(result.blocked)})" if result.blocked else "")
+        )
 
 
 def record_unit_test_failure_output(cmd, result):
