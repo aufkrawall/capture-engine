@@ -110,7 +110,7 @@ TEST_F(ConfigTest, LoadDefaultsWhenFileMissing) {
     EXPECT_EQ(generatedText.find("copy_queue_priority"), std::string::npos);
     EXPECT_NE(generatedText.find("profile=auto"), std::string::npos);
     EXPECT_NE(generatedText.find("multipass=disabled"), std::string::npos);
-    EXPECT_NE(generatedText.find("auto - selects qres for CBR or when b_frames>0"), std::string::npos);
+    EXPECT_NE(generatedText.find("auto - a single pass, like disabled"), std::string::npos);
     EXPECT_NE(generatedText.find("disabled - guarantees single-pass"), std::string::npos);
     EXPECT_NE(generatedText.find("split_encode=0"), std::string::npos);
     EXPECT_NE(generatedText.find("1 requests splitting when multiple engines exist"), std::string::npos);

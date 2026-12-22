@@ -144,6 +144,7 @@ const schema = {
     'Video.max_bitrate': { type: 'string', default: '150Mbps' },
     'NVENC.lookahead': { type: 'string', default: 'off' },
     'NVENC.multipass': { type: 'string', default: 'disabled' },
+    'NVENC.temporal_aq': { type: 'bool', default: 'false' },
     'NVENC.spatial_aq': { type: 'bool', default: 'false' }
 };
 const ce = load({}, ['store_documents.js', 'value_formats.js']);
@@ -189,9 +190,10 @@ answer({
     frames: noted('Video.b_frames', ['0', '', ' 0 ', '2']),
     lookahead: noted('NVENC.lookahead', ['off', 'Off', '', 'auto', '20']),
     multipass: noted('NVENC.multipass', ['disabled', 'auto', 'qres']),
-    spatial: noted('NVENC.spatial_aq', ['false', 'no', '', 'true', 'on']),
-    primitives: [notedWithDefault('Video.b_frames', '2', 0), notedWithDefault('NVENC.spatial_aq', 'true', false)],
-    unknown: noted('NVENC.temporal_aq', ['']),
+    temporal: noted('NVENC.temporal_aq', ['false', 'no', '', 'true', 'on']),
+    spatial: noted('NVENC.spatial_aq', ['false', 'true']),
+    primitives: [notedWithDefault('Video.b_frames', '2', 0), notedWithDefault('NVENC.temporal_aq', 'true', false)],
+    unknown: noted('AMF.temporal_aq', ['']),
     plain: noted('Video.max_bitrate', ['200Mbps']),
     maximum: ['VBR', '', 'CQ', 'QVBR', 'cbr', 'CQP', 'constqp'].map(maximum)
 });
@@ -293,8 +295,9 @@ class PageRulesTest(unittest.TestCase):
         seen = self.run_rules(LOAD_NOTES)
         self.assertEqual(seen["frames"], [False, False, False, True])
         self.assertEqual(seen["lookahead"], [False, False, False, True, True])
-        self.assertEqual(seen["multipass"], [False, True, True])
-        self.assertEqual(seen["spatial"], [False, False, False, True, True])
+        self.assertEqual(seen["multipass"], [False, False, True], "automatic is a single pass")
+        self.assertEqual(seen["temporal"], [False, False, False, True, True])
+        self.assertEqual(seen["spatial"], [False, False], "CE computes it; it costs no frames")
         self.assertEqual(seen["primitives"], [False, False], "0 and false must not fall back to a non-off default")
         self.assertEqual(seen["plain"], [False])
         self.assertEqual(seen["unknown"], [False], "a value nobody knows is no reason to warn")

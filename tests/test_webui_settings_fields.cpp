@@ -210,7 +210,7 @@ TEST_F(SettingsFieldsTest, OptionsThatLoadTheGpuSaySoWhileTheyAreOn) {
     });
     std::sort(noted.begin(), noted.end());
     EXPECT_EQ((std::vector<std::string>{"AMF.lookahead", "AMF.temporal_aq", "NVENC.lookahead", "NVENC.multipass",
-                                        "NVENC.spatial_aq", "NVENC.temporal_aq", "QuickSync.lookahead",
+                                        "NVENC.temporal_aq", "QuickSync.lookahead",
                                         "Streaming.b_frames", "Video.b_frames"}),
               noted);
 }

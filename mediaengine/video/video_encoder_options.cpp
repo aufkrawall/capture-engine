@@ -573,13 +573,9 @@ EncoderOptionPlan BuildEncoderOptionPlan(const VideoConfig& config, bool use10Bi
         if (!multipass.has_value()) {
             AddError(&plan, "Unsupported NVENC multipass value: " + config.multipass);
         } else {
-            std::string effectiveMultipass = *multipass;
-            if (effectiveMultipass == "auto") {
-                const std::string rateControl =
-                    CanonicalizeEnumValue(config.rateControl.empty() ? "vbr" : config.rateControl);
-                effectiveMultipass = (plan.maxBFrames > 0 || rateControl == "cbr") ? "qres" : "disabled";
-            }
-            AddGeneratedOption(&plan, "multipass", effectiveMultipass);
+            // auto is a single pass: a second one waits for the GPU on every frame, and with neither CBR nor VBR did it
+            // improve the picture (llm-wiki/nvenc-encoding.md, "Multi-pass").
+            AddGeneratedOption(&plan, "multipass", *multipass == "auto" ? "disabled" : *multipass);
         }
 
         const auto splitEncode = CanonicalizeNvencSplitEncode(config.splitEncode);

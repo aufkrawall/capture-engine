@@ -289,7 +289,7 @@
                     "off": [
                       "0"
                     ],
-                    "text": "B-frames give the encoder more work and need more video memory. When the GPU is at its limit, the encoder can fall behind and the recording stutters."
+                    "text": "B-frames need more video memory. When a game fills the GPU, 1 or 2 of them can make an NVIDIA encoder lose frames; 3 or 4 cope much better."
                   }
                 },
                 {
@@ -412,7 +412,7 @@
                   "tier": "basic",
                   "widget": "select",
                   "label": "Multi-pass",
-                  "help": "Automatic picks a quarter-resolution pass for constant bitrate or with B-frames, and a single pass otherwise.",
+                  "help": "Looks at each frame twice before encoding it. Automatic uses a single pass.",
                   "value_labels": {
                     "auto": "Automatic",
                     "disabled": "Single pass",
@@ -421,9 +421,10 @@
                   },
                   "load_note": {
                     "off": [
-                      "disabled"
+                      "disabled",
+                      "auto"
                     ],
-                    "text": "A second pass also uses the GPU's compute units, which the game needs too. When the GPU is at its limit, the encoder can fall behind and the recording stutters."
+                    "text": "Makes the encoder wait for the GPU on every frame: many are lost when a game fills the GPU. In measurements, a second pass never improved the picture."
                   }
                 },
                 {
@@ -466,7 +467,7 @@
                     "off": [
                       "off"
                     ],
-                    "text": "Uses the GPU's compute units, which the game needs too. When the GPU is at its limit, the encoder can fall behind and the recording stutters."
+                    "text": "Needs some GPU time and more video memory. It keeps up beside a game that fills the GPU, but can lose frames when that game runs at a very low frame rate."
                   }
                 },
                 {
@@ -474,13 +475,7 @@
                   "tier": "basic",
                   "widget": "toggle",
                   "label": "Spatial adaptive quantization",
-                  "help": "Spends more bits on detailed parts of each frame.",
-                  "load_note": {
-                    "off": [
-                      "false"
-                    ],
-                    "text": "Uses the GPU's compute units, which the game needs too. When the GPU is at its limit, the encoder can fall behind and the recording stutters."
-                  }
+                  "help": "Spends more bits on flat areas such as sky or walls, where flaws are easiest to see."
                 },
                 {
                   "key": "NVENC.temporal_aq",
@@ -492,7 +487,7 @@
                     "off": [
                       "false"
                     ],
-                    "text": "Uses the GPU's compute units, which the game needs too. When the GPU is at its limit, the encoder can fall behind and the recording stutters."
+                    "text": "Makes the encoder wait for the GPU on every frame: many are lost when a game fills the GPU. Spatial adaptive quantization does not have this problem."
                   }
                 },
                 {
@@ -500,7 +495,7 @@
                   "tier": "expert",
                   "widget": "number",
                   "label": "Adaptive quantization strength",
-                  "help": "0 lets the encoder choose; 1 is weak and 15 aggressive. It does nothing while spatial adaptive quantization is off."
+                  "help": "0 is automatic; 1 is weak and 15 aggressive. It does nothing while spatial adaptive quantization is off."
                 },
                 {
                   "key": "NVENC.b_ref_mode",

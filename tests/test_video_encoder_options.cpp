@@ -129,7 +129,7 @@ TEST(VideoEncoderOptionsTest, NvencCQUsesTrueCQAndWiresMissingSettings) {
     EXPECT_TRUE(plan.isHardwareEncoder);
     EXPECT_TRUE(HasMessageContaining(plan.warnings, "bitrate is ignored"));
     ASSERT_TRUE(multipass.has_value());
-    EXPECT_EQ(multipass.value_or(""), "qres");
+    EXPECT_EQ(multipass.value_or(""), "disabled");
     const std::optional<std::string> maxQpB = FindOptionValue(plan.generatedOptions, "max_qp_b");
     ASSERT_TRUE(maxQpB.has_value());
     EXPECT_EQ(maxQpB.value_or(""), "200");
@@ -250,7 +250,7 @@ TEST(VideoEncoderOptionsTest, NvencWeightedPredNotAutoEnabledForH264BFrames) {
 
 TEST(VideoEncoderOptionsTest, NvencWeightedPredSkippedForAV1) {
     // NVENC AV1 does not support weighted_pred (returns ENOSYS), but
-    // B-frames themselves are allowed. Auto multipass should select qres.
+    // B-frames themselves are allowed.
     VideoConfig config = MakeBaseVideoConfig("av1_nvenc");
     config.bFrames = 4;
     config.bRefMode.clear();
@@ -264,7 +264,7 @@ TEST(VideoEncoderOptionsTest, NvencWeightedPredSkippedForAV1) {
     EXPECT_FALSE(weightedPred.has_value());
     EXPECT_EQ(plan.maxBFrames, 4);
     ASSERT_TRUE(multipass.has_value());
-    EXPECT_EQ(multipass.value_or(""), "qres");
+    EXPECT_EQ(multipass.value_or(""), "disabled");
 }
 
 TEST(VideoEncoderOptionsTest, NvencWeightedPredNotSetWhenBFramesZero) {
@@ -321,8 +321,7 @@ TEST(VideoEncoderOptionsTest, NvencAutoBRefModeIsResolvedByPatchedFfmpeg) {
     EXPECT_FALSE(FindOptionValue(plan.generatedOptions, "b_ref_mode").has_value());
 }
 
-TEST(VideoEncoderOptionsTest, NvencMultipassAutoUpgradeWithBFrames) {
-    // Auto uses qres when B-frames need better bit allocation.
+TEST(VideoEncoderOptionsTest, NvencBFramesWithLookaheadKeepTheirOptions) {
     VideoConfig config = MakeBaseVideoConfig("av1_nvenc");
     config.bFrames = 4;
     config.multipass = "auto";
@@ -335,7 +334,7 @@ TEST(VideoEncoderOptionsTest, NvencMultipassAutoUpgradeWithBFrames) {
     EXPECT_TRUE(plan.errors.empty());
     EXPECT_EQ(plan.maxBFrames, 4);
     ASSERT_TRUE(multipass.has_value());
-    EXPECT_EQ(multipass.value_or(""), "qres");
+    EXPECT_EQ(multipass.value_or(""), "disabled");
     // weighted_pred not set (OBS approach)
     EXPECT_FALSE(FindOptionValue(plan.generatedOptions, "weighted_pred").has_value());
     // b_ref_mode still applied
@@ -346,7 +345,7 @@ TEST(VideoEncoderOptionsTest, NvencMultipassAutoUpgradeWithBFrames) {
 }
 
 TEST(VideoEncoderOptionsTest, NvencMultipassDisabledRespected) {
-    // When user explicitly sets multipass=disabled, DON'T auto-upgrade.
+    // When user explicitly sets multipass=disabled, it stays disabled.
     // Respect the user's config.ini choice.
     VideoConfig config = MakeBaseVideoConfig("av1_nvenc");
     config.bFrames = 4;
@@ -374,33 +373,21 @@ TEST(VideoEncoderOptionsTest, NvencMultipassNotUpgradedWhenExplicitlySet) {
     EXPECT_EQ(multipass.value_or(""), "fullres");
 }
 
-TEST(VideoEncoderOptionsTest, NvencMultipassNotUpgradedWithoutBFrames) {
-    // VBR without B-frames does not benefit enough to enable multipass by default.
-    VideoConfig config = MakeBaseVideoConfig("av1_nvenc");
-    config.bFrames = 0;
-    config.multipass = "auto";
-
-    const EncoderOptionPlan plan = BuildEncoderOptionPlan(config, false, "420", false);
-    const std::optional<std::string> multipass = FindOptionValue(plan.generatedOptions, "multipass");
-
-    EXPECT_TRUE(plan.errors.empty());
-    EXPECT_EQ(plan.maxBFrames, 0);
-    ASSERT_TRUE(multipass.has_value());
-    EXPECT_EQ(multipass.value_or(""), "disabled");
-}
-
-TEST(VideoEncoderOptionsTest, NvencMultipassAutoUsesQresForCbrWithoutBFrames) {
-    VideoConfig config = MakeBaseVideoConfig("h264_nvenc");
-    config.rateControl = "CBR";
-    config.bFrames = 0;
-    config.multipass = "auto";
-
-    const EncoderOptionPlan plan = BuildEncoderOptionPlan(config, false, "420", false);
-    const std::optional<std::string> multipass = FindOptionValue(plan.generatedOptions, "multipass");
-
-    EXPECT_TRUE(plan.errors.empty());
-    ASSERT_TRUE(multipass.has_value());
-    EXPECT_EQ(multipass.value_or(""), "qres");
+TEST(VideoEncoderOptionsTest, NvencMultipassAutoIsASinglePassForEveryRateControlAndBFrameCount) {
+    for (const char* encoder : {"av1_nvenc", "hevc_nvenc", "h264_nvenc"}) {
+        for (const char* rateControl : {"VBR", "CBR", "CQ"}) {
+            for (const int bFrames : {0, 3}) {
+                VideoConfig config = MakeBaseVideoConfig(encoder);
+                config.rateControl = rateControl;
+                config.bFrames = bFrames;
+                config.multipass = "auto";
+                const EncoderOptionPlan plan = BuildEncoderOptionPlan(config, false, "420", false);
+                EXPECT_TRUE(plan.errors.empty());
+                EXPECT_EQ(FindOptionValue(plan.generatedOptions, "multipass").value_or(""), "disabled")
+                    << encoder << " " << rateControl << " b_frames=" << bFrames;
+            }
+        }
+    }
 }
 
 TEST(VideoEncoderOptionsTest, NvencSplitEncodeMapsSupportedModesForHevcAndAv1) {
@@ -621,8 +608,7 @@ TEST(VideoEncoderOptionsTest, IsHardwareEncoderFlagSetCorrectly) {
     EXPECT_FALSE(swPlan.isHardwareEncoder);
 }
 
-TEST(VideoEncoderOptionsTest, NvencHEVCBFramesMultipassAutoUpgrade) {
-    // HEVC NVENC with B-frames selects qres in auto mode.
+TEST(VideoEncoderOptionsTest, NvencHEVCBFramesKeepTheirOptions) {
     VideoConfig config = MakeBaseVideoConfig("hevc_nvenc");
     config.bFrames = 4;
     config.bRefMode = "middle";
@@ -638,7 +624,7 @@ TEST(VideoEncoderOptionsTest, NvencHEVCBFramesMultipassAutoUpgrade) {
     EXPECT_TRUE(FindOptionValue(plan.generatedOptions, "b_ref_mode").has_value());
     const std::optional<std::string> multipass = FindOptionValue(plan.generatedOptions, "multipass");
     ASSERT_TRUE(multipass.has_value());
-    EXPECT_EQ(multipass.value_or(""), "qres");
+    EXPECT_EQ(multipass.value_or(""), "disabled");
     // HEVC should NOT get qmin/qmax (only AV1 has the 0-255 starvation issue)
     EXPECT_FALSE(FindOptionValue(plan.generatedOptions, "qmin").has_value());
     EXPECT_FALSE(FindOptionValue(plan.generatedOptions, "qmax").has_value());

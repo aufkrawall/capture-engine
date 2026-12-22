@@ -184,13 +184,7 @@ bool IsConfiguredNvencLookaheadActive(const std::string& value) {
 }
 
 bool IsConfiguredNvencMultipassActive(const VideoConfig& config) {
-    if (_stricmp(config.multipass.c_str(), "qres") == 0 || _stricmp(config.multipass.c_str(), "fullres") == 0) {
-        return true;
-    }
-    if (!config.multipass.empty() && _stricmp(config.multipass.c_str(), "auto") != 0) {
-        return false;
-    }
-    return config.bFrames > 0 || _stricmp(config.rateControl.c_str(), "cbr") == 0;
+    return _stricmp(config.multipass.c_str(), "qres") == 0 || _stricmp(config.multipass.c_str(), "fullres") == 0;
 }
 
 void LogFinalDurationSummary(AVFormatContext* fmtCtx, int64_t finalDurationUs, uint32_t muxBackpressureEvents,
