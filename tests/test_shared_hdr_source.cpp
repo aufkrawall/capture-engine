@@ -6,8 +6,8 @@
 #include "common/ipc/shared_defs.h"
 #include "source_fragment_reader.h"
 
-// Which game presents HDR (SharedMemoryLayout::SetPresentsHDR). The layout lives as long as CaptureEngine, so it sees one
-// game after the other and sometimes two at once.
+// Which game presents HDR (SharedMemoryLayout::SetPresentsHDR). The layout lives as long as CaptureEngine, so it sees
+// one game after the other and sometimes two at once.
 
 namespace {
 
@@ -97,8 +97,8 @@ TEST_F(SharedHdrSourceTest, WithoutASourceNobodyPresentsForIt) {
     EXPECT_FALSE(layout_->SourcePresentsHDR());
 }
 
-// The Vulkan layer learns once per swapchain whether it is HDR. A CaptureEngine restarted beside a running game gets a new
-// layout, which took that game for SDR when its transport was handed over as it was.
+// The Vulkan layer learns once per swapchain whether it is HDR. A CaptureEngine restarted beside a running game gets a
+// new layout, which took that game for SDR when its transport was handed over as it was.
 TEST(SharedHdrSourceVulkanTest, TheLayerReportsBeforeCaptureCanFailAndAgainToANewHost) {
     const std::string source = ce::test_source::ReadFile("hook/vulkan_layer/layer_capture_frame.cpp");
     const size_t initialize = source.find("void InitializeCapture(");

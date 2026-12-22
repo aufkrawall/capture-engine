@@ -86,10 +86,6 @@ inline ToneMapParams SelectScreenshotToneMapParams(double windowsSdrWhiteNits, d
     return {hdrWhite, hdrPeak};
 }
 
-inline double SelectScreenshotToneMapPeakNits(double sdrWhiteNits, double frameP999Nits, bool isScRgb) {
-    return SelectScreenshotToneMapParams(sdrWhiteNits, frameP999Nits, isScRgb).peakNits;
-}
-
 // The same choice for a recording made as SDR. It never looks at a frame's own brightness, which would make the picture
 // pulse, but goes by what is being captured:
 // - an HDR game's picture (inject capture, HDR10 of any origin, or a screen grab the game fills) is in absolute nits and

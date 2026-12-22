@@ -75,8 +75,8 @@ uint32_t LayerIPC_GetWriteIndex();
 void LayerIPC_IncrementWriteIndex(uint64_t timestamp);
 void LayerIPC_Log(const char* fmt, ...);
 void LayerIPC_SetLUID(int32_t low, int32_t high);
-// Tells the host whether this process presents HDR. The layer learns it once per swapchain, unlike the DXGI hooks, which
-// report it with every Present.
+// Tells the host whether this process presents HDR. The layer learns it once per swapchain, unlike the DXGI hooks,
+// which report it with every Present.
 void LayerIPC_SetPresentsHDR(bool hdr);
 // The same answer again, for a host that has just connected.
 void LayerIPC_RepeatPresentsHDR();

@@ -378,6 +378,7 @@ bool VideoEncoder::ConfigureAndOpenCodec() {
     const bool hasOpenTimeGlobalHeader = stream->codecpar->extradata && stream->codecpar->extradata_size > 0;
     const bool normalizeColorHeaders =
         ce::video_metadata::SupportsCodecColorHeaderNormalization(stream->codecpar->codec_id);
+    const char* headerState = hasOpenTimeGlobalHeader ? "normalized-at-open" : "normalize-new-extradata-packets";
     if (normalizeColorHeaders) {
         ret = ce::video_metadata::NormalizeCodecColorExtradata(stream->codecpar, codecCtx->time_base);
         if (ret < 0) {
@@ -389,6 +390,7 @@ bool VideoEncoder::ConfigureAndOpenCodec() {
                 codecOpenFailed = true;
                 return false;
             }
+            headerState = "kept-from-encoder";
         }
     }
     if (outputIsHDR) {
@@ -404,12 +406,11 @@ bool VideoEncoder::ConfigureAndOpenCodec() {
             "[HDR Metadata] encoder/container/header contract: BT2020-NCL PQ chroma=top-left header=%s "
             "mastering=P3-D65 min=0 max=%d-nit MaxCLL=%d MaxFALL=%d "
             "values=nominal-not-content-measured",
-            hasOpenTimeGlobalHeader ? "normalized-at-open" : "normalize-new-extradata-packets", peak, peak, peak);
+            headerState, peak, peak, peak);
     } else if (normalizeColorHeaders) {
         const char* chromaName = av_chroma_location_name(stream->codecpar->chroma_location);
         DLL_Log("[SDR Metadata] encoder/container/header contract: space=%s range=%s chroma=%s header=%s", cs.c_str(),
-                DescribeOutputRange(outputRange), chromaName ? chromaName : "unspecified",
-                hasOpenTimeGlobalHeader ? "normalized-at-open" : "normalize-new-extradata-packets");
+                DescribeOutputRange(outputRange), chromaName ? chromaName : "unspecified", headerState);
     }
     stream->time_base = codecCtx->time_base;
     stream->avg_frame_rate = codecCtx->framerate;

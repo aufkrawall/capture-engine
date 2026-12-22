@@ -29,6 +29,9 @@ TEST(VideoEncoderOutputTruthTest, HdrMetadataFailureDropsOnlyThePacket) {
     const size_t refuse = source.find("codecOpenFailed = true", open);
     ASSERT_NE(open, std::string::npos);
     EXPECT_LT(source.find("if (outputIsHDR) {", open), refuse) << "only HDR refuses to record over its headers";
+    const size_t unchanged = source.find("headerState = \"kept-from-encoder\"", open);
+    EXPECT_LT(unchanged, source.find("[SDR Metadata] encoder/container/header contract:", open))
+        << "the log must not call a header normalized that is not";
 }
 
 TEST(VideoEncoderOutputTruthTest, RecordingPacketsAreNeverDroppedSilently) {

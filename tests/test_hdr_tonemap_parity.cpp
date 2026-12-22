@@ -303,26 +303,29 @@ TEST(HdrTonemapParityTest, ForcedSdrHlslMatchesScreenshotCpuForHdr10AndScRgb) {
 }
 
 TEST(HdrTonemapPolicyTest, ScreenshotPeakSelectionHandlesSdrDesktopNormalHdrHighPeakAndOutliers) {
+    const auto peakNits = [](double sdrWhite, double frameP999, bool dwmComposed) {
+        return ce::hdr_tonemap::SelectScreenshotToneMapParams(sdrWhite, frameP999, dwmComposed).peakNits;
+    };
     // Pure-SDR scRGB desktop (p99.9 <= 1.05 * white) maps 1:1 (#FFFFFF stays #FFFFFF).
-    EXPECT_DOUBLE_EQ(ce::hdr_tonemap::SelectScreenshotToneMapPeakNits(240.0, 240.0, true), 240.0);
-    EXPECT_DOUBLE_EQ(ce::hdr_tonemap::SelectScreenshotToneMapPeakNits(203.0, 203.0 * 1.05, true), 203.0);
+    EXPECT_DOUBLE_EQ(peakNits(240.0, 240.0, true), 240.0);
+    EXPECT_DOUBLE_EQ(peakNits(203.0, 203.0 * 1.05, true), 203.0);
     // Slightly above 1.05 * white ramps continuously instead of jumping straight to 1000 nits.
-    const double justAboveSdr = ce::hdr_tonemap::SelectScreenshotToneMapPeakNits(203.0, 215.0, true);
-    const double midRamp = ce::hdr_tonemap::SelectScreenshotToneMapPeakNits(203.0, 260.0, true);
+    const double justAboveSdr = peakNits(203.0, 215.0, true);
+    const double midRamp = peakNits(203.0, 260.0, true);
     EXPECT_GT(justAboveSdr, 203.0);
     EXPECT_LT(justAboveSdr, 250.0);
     EXPECT_GT(midRamp, justAboveSdr);
     EXPECT_LT(midRamp, 1000.0);
     // Real scRGB HDR (>= 1.50 * white, e.g. 400-500 nit daylight) keeps the full 1000-nit floor.
-    EXPECT_DOUBLE_EQ(ce::hdr_tonemap::SelectScreenshotToneMapPeakNits(203.0, 203.0 * 1.50, true), 1000.0);
-    EXPECT_DOUBLE_EQ(ce::hdr_tonemap::SelectScreenshotToneMapPeakNits(203.0, 480.0, true), 1000.0);
+    EXPECT_DOUBLE_EQ(peakNits(203.0, 203.0 * 1.50, true), 1000.0);
+    EXPECT_DOUBLE_EQ(peakNits(203.0, 480.0, true), 1000.0);
     // Dark HDR10 cave stays at 1000-nit floor (never artificially brightened).
-    EXPECT_DOUBLE_EQ(ce::hdr_tonemap::SelectScreenshotToneMapPeakNits(203.0, 140.0, false), 1000.0);
+    EXPECT_DOUBLE_EQ(peakNits(203.0, 140.0, false), 1000.0);
     // Normal 1000-nit HDR scene stays at 1000 nits even with bright outliers (p99.9 = 480).
-    EXPECT_DOUBLE_EQ(ce::hdr_tonemap::SelectScreenshotToneMapPeakNits(203.0, 480.0, false), 1000.0);
+    EXPECT_DOUBLE_EQ(peakNits(203.0, 480.0, false), 1000.0);
     // Genuine high-peak HDR scene extends upward to p99.9.
-    EXPECT_DOUBLE_EQ(ce::hdr_tonemap::SelectScreenshotToneMapPeakNits(203.0, 3000.0, false), 3000.0);
-    EXPECT_DOUBLE_EQ(ce::hdr_tonemap::SelectScreenshotToneMapPeakNits(203.0, 12000.0, true), 10000.0);
+    EXPECT_DOUBLE_EQ(peakNits(203.0, 3000.0, false), 3000.0);
+    EXPECT_DOUBLE_EQ(peakNits(203.0, 12000.0, true), 10000.0);
 
     // Session 20261222_091900: WGC scRGB capture of an HDR game on a 400-nit Windows SDR
     // slider (or an 80-nit / 480-nit slider) must switch BOTH white and peak to BT.2408

@@ -367,14 +367,14 @@ public:
         format_.store(val, std::memory_order_release);
     }
 
-    // The process that presents HDR right now; 0: none does. It names the process because this layout outlives games, and
-    // two of them can run at once: a game never inherits the answer of another one, also when nothing in it reports a
-    // colour space (Direct3D 9, OpenGL, DirectDraw).
+    // The process that presents HDR right now; 0: none does. It names the process because this layout outlives games,
+    // and two of them can run at once: a game never inherits the answer of another one, also when nothing in it
+    // reports a colour space (Direct3D 9, OpenGL, DirectDraw).
     uint32_t GetHdrSourcePid() const {
         return hdrSourcePid_.load(std::memory_order_acquire);
     }
-    // What `pid` presents, reported by itself. SDR only takes back its own report, and HDR does not displace that of the
-    // session's source: a game in the background goes on presenting.
+    // What `pid` presents, reported by itself. SDR only takes back its own report, and HDR does not displace that of
+    // the session's source: a game in the background goes on presenting.
     void SetPresentsHDR(uint32_t pid, bool hdr) {
         uint32_t holder = GetHdrSourcePid();
         if (hdr ? holder != pid && !SpeaksForSource(holder) : holder == pid)
