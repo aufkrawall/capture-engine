@@ -4,7 +4,7 @@
 
 - Fortnite over dxgi_dup stalled while it loaded: the virtual-desktop question of `black_when_no_fullscreen_focus` was asked per frame. `VirtualDesktopWatch` asks on its own thread now (`wgc-capture.md`, "Fullscreen-focus privacy blackout").
 - The encoder was not the cause: its queue filled from the bursts after each stall (`nvenc-encoding.md`).
-- **Pending on hardware:** Fortnite with P3 and everything on, recorded from its start on; expected are no `Slow loop iteration` warnings and a `slowDesktopAnswers` above 0.
+- First Fortnite run with it (`20261223_180303`): no stall while recording, one answer of 336 ms absorbed. **Pending on hardware:** the same with the CPU full (this run averaged 30-52%, the stalls came at 80-99.5%).
 
 ### 2026-12-23 - GPU hotspot and VRAM temperature as opt-in overlay sensors (ABI 85)
 
