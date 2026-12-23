@@ -1,5 +1,10 @@
 # llm-wiki Log
 
+### 2026-12-23 - The tray menu's setup items in the Web UI; B-frames without "Advanced"
+
+- Autostart, administrator privileges, the elevation service and PawnIO are on Settings -> Hotkeys and startup and in the first-run wizard, which used to send people to the tray (`elevation-and-startup.md`, "The Web UI's setup rows"). `Video.b_frames` and the NVENC/AMF `b_ref_mode` rows are basic now; `Streaming.b_frames` stays advanced.
+- Verified over a scripted runtime in a browser (`test_8o2`, `test_8b`) and by route tests. **Pending on hardware:** each row once in an installed build, above all where the permission window appears while the browser is in front.
+
 ### 2026-12-23 - The Library's caching: pictures at the tile's size, a grid that keeps its tiles, every file listed
 
 - Question: does a new capture make the gallery index or picture old files again? It never did (`webui-library.md`, "The listing"), but the page rebuilt every tile, and the picture cache held what the shell answered instead of what was asked for (`webui-agent.md`, thumbnail section, with the measured sizes).

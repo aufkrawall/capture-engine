@@ -245,6 +245,30 @@ struct HotkeyCaptureResult {
     std::string message;      // the runtime's own sentence where it has one (Busy, Unsupported, Unavailable)
 };
 
+// ---- Platform setup (webui_setup_api.h) --------------------------------------------------
+enum class ElevationServiceState { Unknown, Absent, Installed, Running };
+
+// How this instance is set up in Windows (ce_setup_get_status), and whether it runs as administrator right now.
+struct SetupSnapshot {
+    bool autostart = false;
+    bool launch_elevated = false;   // the preference; it applies to the next start
+    bool process_elevated = false;  // this process
+    ElevationServiceState elevation_service = ElevationServiceState::Unknown;
+    bool elevation_service_preferred = false;
+    bool sensor_driver_installed = false;
+};
+
+enum class SetupAction {
+    AutostartOn,
+    AutostartOff,
+    LaunchElevatedOn,
+    LaunchElevatedOff,
+    ElevationServiceInstall,
+    ElevationServiceRemove,
+    SensorDriverInstall,
+    SensorDriverUninstall,
+};
+
 class RuntimeFacade {
 public:
     virtual ~RuntimeFacade() = default;
@@ -289,6 +313,17 @@ public:
     // Opens the settings file in the user's editor, the tray's "Open config" (the pages whose editor is not built yet
     // offer it). A fixed path the app already owns, opened as the desktop user, never a path the page names.
     virtual CommandResult OpenSettingsFile() = 0;
+    // The platform setup, read from Windows for this call; false when the runtime cannot say.
+    virtual bool ReadPlatformSetup(SetupSnapshot& out) {
+        (void)out;
+        return false;
+    }
+    // Starts one setup action (ce_setup_request). `request` completes when the action finished, which can wait for a
+    // permission window; the runtime runs one action at a time and completes a second one as busy.
+    virtual CommandResult RequestPlatformSetup(SetupAction action) {
+        (void)action;
+        return {};
+    }
 
     // The schema the runtime publishes (ce_settings_describe) with the revision it belongs to. The schema needs no
     // settings store, so this answers even for a runtime without one (revision 0).

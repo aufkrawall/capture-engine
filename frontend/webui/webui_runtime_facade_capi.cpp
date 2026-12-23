@@ -11,6 +11,7 @@
 #include "frontend/webui/webui_launch.h"
 #include "frontend/webui/webui_runtime_facade_internal.h"
 
+#include <atomic>
 #include <chrono>
 #include <deque>
 #include <filesystem>
@@ -58,6 +59,41 @@ RecordingMode MapRecordingMode(int32_t mode) {
             return RecordingMode::Stream;
         default:
             return RecordingMode::None;
+    }
+}
+
+int32_t ToApiSetupAction(SetupAction action) {
+    switch (action) {
+        case SetupAction::AutostartOn:
+            return CE_SETUP_CLIENT_AUTOSTART_ON;
+        case SetupAction::AutostartOff:
+            return CE_SETUP_CLIENT_AUTOSTART_OFF;
+        case SetupAction::LaunchElevatedOn:
+            return CE_SETUP_LAUNCH_ELEVATED_ON;
+        case SetupAction::LaunchElevatedOff:
+            return CE_SETUP_LAUNCH_ELEVATED_OFF;
+        case SetupAction::ElevationServiceInstall:
+            return CE_SETUP_ELEVATION_SERVICE_INSTALL;
+        case SetupAction::ElevationServiceRemove:
+            return CE_SETUP_ELEVATION_SERVICE_REMOVE;
+        case SetupAction::SensorDriverInstall:
+            return CE_SETUP_SENSOR_DRIVER_INSTALL;
+        case SetupAction::SensorDriverUninstall:
+            return CE_SETUP_SENSOR_DRIVER_UNINSTALL;
+    }
+    return 0;  // no action code: the runtime refuses it
+}
+
+ElevationServiceState MapElevationServiceState(int32_t state) {
+    switch (state) {
+        case 0:
+            return ElevationServiceState::Absent;
+        case 1:
+            return ElevationServiceState::Installed;
+        case 2:
+            return ElevationServiceState::Running;
+        default:
+            return ElevationServiceState::Unknown;
     }
 }
 
@@ -272,6 +308,35 @@ public:
         return result;
     }
 
+    bool ReadPlatformSetup(SetupSnapshot& out) override {
+        ce_setup_status_t setup{};
+        setup.struct_size = sizeof(setup);
+        if (!runtime_ || ce_setup_get_status(runtime_, &setup) != CE_OK)
+            return false;
+        out.autostart = setup.client_autostart != 0;
+        out.launch_elevated = setup.launch_elevated != 0;
+        out.process_elevated = ::ce::frontend::IsProcessElevated();
+        out.elevation_service = MapElevationServiceState(setup.elevation_service_state);
+        out.elevation_service_preferred = setup.elevation_service_preferred != 0;
+        out.sensor_driver_installed = setup.sensor_driver_installed != 0;
+        // A page reads this after an action finished: Home's setup list must not keep its older answer beside it.
+        setup_stale_.store(true, std::memory_order_relaxed);
+        return true;
+    }
+
+    CommandResult RequestPlatformSetup(SetupAction action) override {
+        const int32_t code = ToApiSetupAction(action);
+        ce_request_t request = 0;
+        const ce_status_t status = ce_setup_request(runtime_, code, &request);
+        if (runtime_) {
+            const std::string line = "[WebUi] Setup action " + std::to_string(code) +
+                                     (status == CE_OK ? " requested (request=" + std::to_string(request) + ")"
+                                                      : std::string(" not admitted: ") + ce_status_string(status));
+            ce_runtime_log(runtime_, status == CE_OK ? CE_LOG_INFO : CE_LOG_WARN, line.c_str());
+        }
+        return FromAdmission(status, request);
+    }
+
     SettingsDocument DescribeSettings() override { return detail::DescribeSettingsCapi(runtime_); }
     SettingsDocument SnapshotSettings() override { return detail::SnapshotSettingsCapi(runtime_); }
     SettingsDocument ParseSettingsImport(std::string_view ini) override {
@@ -377,7 +442,8 @@ private:
         const int64_t now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                                    std::chrono::steady_clock::now().time_since_epoch())
                                    .count();
-        if (setup_read_ms_ < 0 || now_ms - setup_read_ms_ >= kSetupRefreshMs) {
+        const bool stale = setup_stale_.exchange(false, std::memory_order_relaxed);
+        if (stale || setup_read_ms_ < 0 || now_ms - setup_read_ms_ >= kSetupRefreshMs) {
             setup_read_ms_ = now_ms;
             ce_setup_status_t setup{};
             setup.struct_size = sizeof(setup);
@@ -432,6 +498,7 @@ private:
     ce_setup_status_t setup_{};
     bool setup_known_ = false;
     int64_t setup_read_ms_ = -1;
+    std::atomic<bool> setup_stale_{false};  // a worker thread's setup read asks the loop thread to read again
     // The app's loop writes, the server's loop thread reads: one lock, nothing else shared.
     std::mutex event_mutex_;
     std::deque<RuntimeEvent> events_;
@@ -513,6 +580,7 @@ bool FromRuntimeEvent(const ce_event_t& event, RuntimeEvent& out) {
             // after the apply route answered, so this is where a refused write reaches the page.
             translated.kind = RuntimeEventKind::CommandCompleted;
             translated.ok = event.status == CE_OK;
+            translated.canceled = event.status == CE_E_CANCELED;
             translated.request = event.request;
             translated.message = Text(event.message);
             break;

@@ -194,6 +194,15 @@ public:
         return open_settings_result;
     }
 
+    bool ReadPlatformSetup(SetupSnapshot& out) override {
+        out = setup;
+        return setup_known;
+    }
+    CommandResult RequestPlatformSetup(SetupAction action) override {
+        setup_actions.push_back(action);
+        return setup_result;
+    }
+
     // The settings routes read these answers; a test sets the document it wants the runtime to have written (the
     // shapes belong to webui_settings_api.h) and the facade's translation is not part of what a route test covers.
     SettingsDocument DescribeSettings() override { return describe_settings; }
@@ -322,6 +331,10 @@ public:
     CommandResult benchmark_result = Accepted(16);
     CommandResult launch_result = Accepted(17);
     CommandResult open_settings_result = Accepted(0);
+    SetupSnapshot setup;
+    bool setup_known = true;
+    CommandResult setup_result = Accepted(18);
+    std::vector<SetupAction> setup_actions;
     std::string last_launch;
     int settings_file_opens = 0;
     SettingsDocument describe_settings;

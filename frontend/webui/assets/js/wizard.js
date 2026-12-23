@@ -5,11 +5,10 @@
 // over the shell, the first time the editor opens.
 //
 // Four steps in the plan's order - where recordings go, which encoder records them, the keys the settings already
-// carry, and the two platform extras CaptureEngine can already report - then Done. Nothing here invents a capability:
+// carry, and the two platform extras - then Done. Nothing here invents a capability:
 // the folder is typed (a folder window belongs to the desktop-user agent), the folder and the encoder are the same
 // rows the Recording page shows, the hotkeys are read-only (capturing a combination is a separate unit), and the two
-// platform extras are shown with the state the runtime reports and pointed at the tray menu, which is where they are
-// actually set up.
+// platform extras are the Settings page's own rows (js/platform_setup.js).
 //
 // Whether it shows is one fact, and it lives in the settings: [UI] first_run_done. Done and Skip both write it through
 // the editor's own draft and apply (ce.store.set + ce.store.apply: no new write surface), and both close the wizard
@@ -49,24 +48,8 @@
         'Hotkeys.toggle_replay',
         'Hotkeys.stream'
     ];
-    // What the platform step offers: the id webui_health.cpp answers for each one, what it is for, and what to call it.
-    const SETUP_OFFERS = [
-        {
-            id: 'elevation_service',
-            title: 'Elevation service',
-            what: 'Reads CPU sensors and display timing without running Capture Engine as administrator.'
-        },
-        {
-            id: 'sensor_driver',
-            title: 'PawnIO sensor driver',
-            what: 'A Microsoft-signed driver that lets Capture Engine read your processor\'s temperature and ' +
-                'package power.'
-        }
-    ];
-    const NOT_INSTALLED = 'Not installed';
-    const NOT_REPORTED = 'Not reported';
-    const SETUP_UNREADABLE = 'Capture Engine did not answer with its setup state, so only the settings file can ' +
-        'tell whether either one is installed.';
+    // The two setup rows the last step offers (js/platform_setup.js); the Settings page has all of them.
+    const SETUP_OFFERS = ['elevation_service', 'sensor_driver'];
 
     let dialog = null;
     let binding = null;
@@ -184,28 +167,10 @@
         return body;
     }
 
-    // Step four: the two platform extras. Neither can be set up from this page, so the step says where the setup
-    // lives and offers the one action the page already has - the settings file, which is where the rest of the setup
-    // and every other setting is.
+    // Step four: the two platform extras, as the live rows the Settings page shows. A press acts at once and may wait for
+    // Windows' permission window; nothing of it is part of what Done saves.
     function buildSetupStep() {
-        const list = dom.el('ul', { class: 'wizard__setup' });
-        const views = new Map();
-        const status = dom.el('p', { class: 'wizard__status', attrs: { role: 'status' }, hidden: true });
-        state.setup = views;
-        state.setupStatus = status;
-        SETUP_OFFERS.forEach(function (offer) {
-            const mark = dom.el('span', { class: 'wizard__setup-mark', attrs: { 'aria-hidden': 'true' } });
-            const stateLine = dom.el('p', { class: 'wizard__setup-state', text: 'Checking' });
-            views.set(offer.id, { mark: mark, status: stateLine });
-            list.appendChild(dom.el('li', { class: 'wizard__setup-item' }, [
-                dom.el('div', { class: 'wizard__setup-head' }, [
-                    mark,
-                    dom.el('span', { class: 'wizard__setup-title', text: offer.title })
-                ]),
-                dom.el('p', { class: 'wizard__setup-what', text: offer.what }),
-                stateLine
-            ]));
-        });
+        state.setup = ce.platformSetup.build(SETUP_OFFERS);
         const open = dom.el('button', {
             class: 'button',
             attrs: { type: 'button' },
@@ -220,10 +185,9 @@
         });
         return [
             stepHead('Two optional extras',
-                'Neither is needed to record, and neither can be set up from this page: both are handled from the ' +
-                'Capture Engine tray menu.', 'shield'),
-            list,
-            status,
+                'Neither is needed to record. Windows may ask for your permission before one is installed, and ' +
+                'both can be changed later in Settings > Hotkeys and startup.', 'shield'),
+            state.setup.node,
             dom.el('p', {
                 class: 'wizard__note',
                 text: 'You can adjust all other settings on the Recording, Audio, Overlay, Enhancements, and ' +
@@ -265,52 +229,6 @@
         state.next.hidden = next === STEPS.length - 1;
         state.done.hidden = next !== STEPS.length - 1;
         if (focus) state.bodies[next].focus();
-    }
-
-    function loadSetup() {
-        if (!state) return;
-        ce.api.status().then(function (result) {
-            if (!state) return;
-            paintSetup(result.ok && result.data && Array.isArray(result.data.health) ? result.data.health : null);
-        }, function () {
-            if (state) paintSetup(null);
-        });
-    }
-
-    // One row per offer: the runtime's own sentence when it reports the item, "Not installed" when it does not (a row
-    // exists only for something installed, running, or asked for and missing - webui_health.cpp), and a green check or
-    // an amber dot beside it, never a colour alone.
-    function paintSetup(entries) {
-        if (!state || !state.setup) return;
-        SETUP_OFFERS.forEach(function (offer) {
-            const view = state.setup.get(offer.id);
-            if (!view) return;
-            dom.clear(view.mark);
-            if (entries === null) {
-                view.status.textContent = NOT_REPORTED;
-                return;
-            }
-            let found = null;
-            entries.forEach(function (entry) {
-                if (entry && entry.id === offer.id) found = entry;
-            });
-            if (!found) {
-                view.status.textContent = NOT_INSTALLED;
-                return;
-            }
-            if (found.ok === true) {
-                const check = ce.icons.create('check');
-                check.classList.add('health__check');
-                view.mark.appendChild(check);
-            } else {
-                view.mark.appendChild(dom.el('span', { class: 'dot dot--amber' }));
-            }
-            view.status.textContent = typeof found.label === 'string' && found.label !== '' ? found.label : NOT_REPORTED;
-        });
-        if (state.setupStatus) {
-            state.setupStatus.textContent = entries === null ? SETUP_UNREADABLE : '';
-            state.setupStatus.hidden = entries !== null;
-        }
     }
 
     // The marker ----------------------------------------------------------------------------------------------
@@ -452,7 +370,6 @@
             bodies: [],
             step: 0,
             setup: null,
-            setupStatus: null,
             skip: skip,
             back: back,
             next: next,
@@ -492,7 +409,6 @@
         });
         node.addEventListener('close', destroy);
         showStep(0, false);
-        loadSetup();
         if (typeof node.showModal === 'function') node.showModal();
         else node.setAttribute('open', '');
         state.next.focus();
@@ -502,6 +418,7 @@
         const node = dialog;
         if (!node) return;
         dialog = null;
+        if (state && state.setup) state.setup.destroy();
         state = null;
         node.removeEventListener('close', destroy);
         if (binding) {

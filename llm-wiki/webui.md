@@ -72,6 +72,7 @@ which is not a user-path action in the sense of invariant 4.
 | `assets/icon/*`, `frontend/tray/tray_icon_state.h` | the icon source, the standard-library generator that writes the four multi-size ICO files, and the state selection the tray and its test share |
 | `frontend/webui/webui_asset_bundle.cpp`, `webui_assets_rcdata.cpp` | bundle format and the RCDATA reader |
 | `frontend/webui/webui_prefs.cpp`, `webui_prefs_file.cpp` | the four view preferences (theme, sidebar, last page, `settingsDetail` basic/advanced) and their atomic file write |
+| `frontend/webui/webui_setup_{api.h,routes.*}`, `assets/js/platform_setup.js` | `GET`/`POST /api/v1/setup`: the tray menu's setup items on Settings -> Hotkeys and startup, see `elevation-and-startup.md` ("The Web UI's setup rows") |
 | `frontend/webui/webui_health.cpp` | the Home page's "Setup health" rows from the helpers and `ce_setup_get_status` |
 | `tests/test_webui_fixture_server.cpp`, `tools/tests/test_webui_e2e.py` | the browser fixture (`unit_tests.exe --webui-fixture-server`) and the CDP browser test |
 | `frontend/webui/webui_controller.cpp` | the frontend's entry point: start on demand, open the page, offer a runtime event to it, stop |
@@ -181,7 +182,7 @@ The nine events (plan 5.6's eight plus `command`), and the payload of each, are 
 | `replay` | `{"ok":bool,"recordingId":N,"file":"clip.mp4","message":".."}` - a saved or failed replay clip |
 | `screenshot` | `{"ok":bool,"file":"shot.png","count":N,"message":".."}` - a taken or failed screenshot, `count` being the files one capture wrote |
 | `hotkey` | `{"combo":"CTRL+SHIFT+F10"}` - the runtime's config text for the captured chord, `""` when the capture was canceled or timed out. `js/boot.js` hands it to `ce.hotkeyCapture.event()`, which writes it into the armed row's draft and sentence (`js/hotkey_capture.js`); `""` keeps the stored combination and says "No key pressed; hotkey unchanged." While a capture runs, `ce.hotkeyCapture.active()` is what the shell's Ctrl+K (`boot.js`), the settings tab strip (`settings_view.js`) and the apply bar (`apply_bar.js`) ask before treating a key that still reaches the page as their own |
-| `command` | `{"request":N,"ok":bool,"message":".."}` - `CE_EVENT_COMMAND_COMPLETED` for an asynchronous command, `request` being the id the apply route answered with; `js/command_wait.js` resolves the settings apply that waits for it (15 s, then "not confirmed"), so a save the engine thread could not write is reported instead of claimed |
+| `command` | `{"request":N,"ok":bool,"canceled":bool,"message":".."}` (`canceled`: a declined permission window) - `CE_EVENT_COMMAND_COMPLETED` for an asynchronous command, `request` being the id the apply route answered with; `js/command_wait.js` resolves the settings apply that waits for it (15 s, then "not confirmed"), so a save the engine thread could not write is reported instead of claimed |
 | `toast` | `{"text":"..","kind":"info\|error"}` - a sentence for the page. **Nothing in the product publishes one today**: the controller's own `PublishToast` had no caller and was removed, and the tray's saved/failed replay and repaired recording travel as `replay` and `recording`, which the page words itself, so one fact is one notification. The name stays in `webui_events.h` and in the page's list because the browser fixture (`toast <text>` in `tests/test_webui_fixture_server.cpp`) and `tests/test_webui_server.cpp` publish through `WebUiServer::PublishEvent`, which is what keeps the channel covered |
 | `agent` | reserved, and no publisher: `AgentHost` exposes `running()` and the error of a refused `Start`, not a state a page could show. Three routes now ask the seam (the launch route and the Games page's scan and folder picker) and every one of them answers in the document it asked for, so a state a page has to keep in step is still not what this channel is for. The name is in `webui_events.h` and in the page's list so the two cannot drift; nothing sends it |
 
@@ -615,10 +616,9 @@ four steps are the plan's, in the plan's order:
   system (`RegisterHotKey(NULL, ...)`) and the low-level keyboard hook exists precisely so a foreground game that
   suppresses application hotkeys cannot swallow them (`hotkey_input_hook.h`). A first-run user must not read that a
   running game has to be in front.
-- **the elevation service and the PawnIO sensor driver**, each with what it does and the state `GET api/v1/status`
-  reports for it (`elevation_service` and `sensor_driver` in the health list, so an item the list does not carry is "Not
-  installed"). Neither can be set up from the page, and there is no setup route: the step says both are handled from the
-  tray menu (`frontend/tray/tray.cpp`) and offers the existing `config/open` command for the rest.
+- **the elevation service and the PawnIO sensor driver**, as the live rows of the Settings page
+  (`ce.platformSetup.build(['elevation_service','sensor_driver'])`): a press acts at once and is no part of what Done
+  saves. The step also offers the existing `config/open` command for the rest.
 
 Done and Skip are one write: `ce.store.set('UI.first_run_done', 'true')` on the global scope followed by
 `ce.store.apply` - the editor's own draft and apply, no new route and no second write surface. Both close the dialog even

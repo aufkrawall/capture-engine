@@ -84,6 +84,8 @@ bool DescribeRuntimeEvent(const RuntimeEvent& event, SseEvent& out) {
             writer.Unsigned(event.request);
             writer.Key("ok");
             writer.Bool(event.ok);
+            writer.Key("canceled");
+            writer.Bool(event.canceled);
             writer.Key("message");
             writer.String(event.message);
             break;

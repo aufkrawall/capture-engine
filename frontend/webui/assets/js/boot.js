@@ -596,6 +596,7 @@
         ce.palette.register('profiles', paletteProfiles);
         ce.palette.register('actions', paletteActions);
         ce.palette.register('settings', paletteAllSettings);
+        ce.palette.register('setup', ce.platformSetup.paletteItems);
     }
 
     // Preferences -------------------------------------------------------------------------------------------

@@ -205,6 +205,7 @@ FRONTEND_TEST_SOURCES = (
     # the events the app's loop hands over, and the settings revision the status sample announces.
     "frontend/webui/webui_server_events.cpp",
     "frontend/webui/webui_settings_routes.cpp",
+    "frontend/webui/webui_setup_routes.cpp",
     "frontend/webui/webui_sse.cpp",
     # The Library tile's one route (plan slice 2 item 4): one cached picture per request, served from the agent's own
     # cache folder, over a fake facade and a scripted AgentLink, with the cache root injected so no test writes into the

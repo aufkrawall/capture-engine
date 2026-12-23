@@ -20,7 +20,11 @@
 
     function finish(payload) {
         if (!payload || typeof payload.request !== 'number' || payload.request <= 0) return;
-        const answer = { ok: payload.ok === true, message: typeof payload.message === 'string' ? payload.message : '' };
+        const answer = {
+            ok: payload.ok === true,
+            canceled: payload.canceled === true,
+            message: typeof payload.message === 'string' ? payload.message : ''
+        };
         const resolve = waiting.get(payload.request);
         if (resolve) {
             waiting.delete(payload.request);
@@ -31,9 +35,9 @@
         if (finished.size > KEEP) finished.delete(finished.keys().next().value);
     }
 
-    // Resolves { ok, message } once the request finished, or null after `limitMs` without an answer.
+    // Resolves { ok, canceled, message } once the request finished, or null after `limitMs` without an answer.
     function wait(request, limitMs) {
-        if (typeof request !== 'number' || request <= 0) return Promise.resolve({ ok: true, message: '' });
+        if (typeof request !== 'number' || request <= 0) return Promise.resolve({ ok: true, canceled: false, message: '' });
         if (finished.has(request)) {
             const answer = finished.get(request);
             finished.delete(request);

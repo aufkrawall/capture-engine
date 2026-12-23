@@ -280,59 +280,6 @@
     white-space: nowrap;
 }
 
-/* The two platform extras: a mark, a title, what it is for and the state the runtime reports. The mark is a green
-   check or an amber dot, and it never stands alone - the state line beside it says the same thing in words. */
-
-.wizard__setup {
-    display: grid;
-    gap: var(--space-3);
-    margin: 0;
-    padding: 0;
-    list-style: none;
-}
-
-.wizard__setup-item {
-    display: grid;
-    gap: var(--space-1);
-    padding: var(--space-4);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-    background: var(--elevated);
-}
-
-.wizard__setup-head {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    min-width: 0;
-}
-
-.wizard__setup-mark {
-    display: inline-flex;
-    width: 16px;
-    height: 16px;
-    align-items: center;
-    justify-content: center;
-}
-
-.wizard__setup-title {
-    font-weight: var(--weight-semibold);
-}
-
-.wizard__setup-what {
-    color: var(--text-muted);
-}
-
-.wizard__setup-state {
-    color: var(--text-muted);
-    font-size: var(--text-meta);
-}
-
-.wizard__status {
-    color: var(--status-amber);
-    font-size: var(--text-meta);
-}
-
 .wizard__note {
     color: var(--text-muted);
     font-size: var(--text-meta);

@@ -28,7 +28,9 @@
 //      `count` is how many files one capture wrote; a page that shows one name shows the first.
 //  `hotkey` - a capture ended: {"combo":"CTRL+SHIFT+F10"}. The empty string is a capture that was canceled or timed
 //      out: the combo the runtime sends is its config text, never a browser key name.
-//  `command` - a command the runtime admitted has finished: {"request":N,"ok":true|false,"message":"<why not>"}.
+//  `command` - a command the runtime admitted has finished:
+//      {"request":N,"ok":true|false,"canceled":true|false,"message":"<why not>"}. `canceled` is a person who said no
+//      to a permission window, which is an answer and no failure.
 //      `request` is the id the admitting route answered (a settings apply answers {"revision":..,"request":N}), so a
 //      page waits for the one it started: a settings commit is written on the engine thread after the route has
 //      already answered, and only this event says whether config.ini took it.
@@ -86,6 +88,7 @@ struct RuntimeEvent {
     std::string message;      // the runtime's diagnostic, empty when it had none
     std::string combo;        // HotkeyCaptured: the config text of the captured chord, "" = canceled
     uint64_t request = 0;     // CommandCompleted: the request id the admitting call answered
+    bool canceled = false;    // CommandCompleted: not ok because the person declined
 };
 
 // The event `event` publishes, as the document webui_events.h documents above. False for a kind this build does not

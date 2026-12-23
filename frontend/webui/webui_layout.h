@@ -37,7 +37,9 @@
 // the settings name no key at all, "overlay_preview" is the Overlay page's sticky preview pane and "camera_preview"
 // the Face camera tab's frame, neither of them naming a key either. "audio_apps", "audio_tracks" and "audio_devices"
 // are the Audio page's games, its overview of the finished tracks and its further devices: profiles and numbered
-// families, which no layout can name; "audio_levels" lists what is connected, with live levels. "dlss_matrix" and "third_party_list" are presentations of the rows the card does
+// families, which no layout can name; "audio_levels" lists what is connected, with live levels.
+// "platform_setup" is autostart, administrator rights, the elevation service and the PawnIO driver, which Windows keeps
+// and no settings key names. "dlss_matrix" and "third_party_list" are presentations of the rows the card does
 // name - a grid of presets and an ordered load list. Those two are the only view sources: the Unreal Engine 5 ladder is
 // a widget ("ladder"), one row of the card it sits in, so it needs no source of its own. A view source therefore
 // carries rows and a shell source may not.

@@ -482,18 +482,14 @@ class WebUiInTheBrowser(GamesPageSteps, LibraryPageSteps, SettingsPageSteps, She
 
         self.wizard_click("Next")
         self.page.wait_for(
-            "document.querySelector('.wizard__setup-state')?.textContent === 'Elevation service running'",
+            "document.querySelector('.wizard [data-setup] .platform-setup__state')?.textContent === 'Running'",
             "the elevation service state")
-        offers = self.page.evaluate("""(() => [...document.querySelectorAll('.wizard__setup-item')].map(
-            item => item.querySelector('.wizard__setup-title').textContent + '|'
-                 + item.querySelector('.wizard__setup-state').textContent))()""")
-        self.assertIn("Elevation service|Elevation service running", offers,
-                      "a present extra is shown in the runtime's own words")
-        self.assertIn("PawnIO sensor driver|Not installed", offers, "an absent extra is still on the list")
-        self.assertEqual(self.page.evaluate(
-            "[...document.querySelectorAll('.wizard__setup-item')].filter("
-            "i => i.querySelector('.health__check')).length"), 1,
-            "the present extra carries the one check the setup list uses")
+        offers = self.page.evaluate("""(() => [...document.querySelectorAll('.wizard [data-setup]')].map(
+            item => item.querySelector('.setting__label').textContent + '|'
+                 + item.querySelector('.platform-setup__state').textContent))()""")
+        self.assertEqual(offers, ["Use the elevation service|Running", "PawnIO sensor driver|Not installed"],
+                         "both extras can be set up right here")
+        self.assertFalse(self.page.evaluate("document.querySelector('.wizard [data-setup=\"sensor_driver\"] .button').disabled"))
         self.page.screenshot("8b_wizard_setup")
 
         # The one action the wizard has for the rest of the setup is the settings file the pages already offer.

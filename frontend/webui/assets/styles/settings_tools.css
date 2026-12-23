@@ -568,3 +568,18 @@
     align-items: center;
     gap: var(--space-2);
 }
+
+/* Autostart, administrator rights, the elevation service and the PawnIO driver (js/platform_setup.js): ordinary setting
+   rows inside a wrapper of their own, so the first and the last lose the space and the line a card's rows lose. */
+.platform-setup > .setting:first-of-type {
+    padding-top: 0;
+}
+
+.platform-setup > .setting:last-child {
+    border-bottom: 0;
+    padding-bottom: 0;
+}
+
+.platform-setup__state {
+    color: var(--text);
+}

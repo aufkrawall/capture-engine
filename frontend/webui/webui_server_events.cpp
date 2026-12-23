@@ -26,7 +26,8 @@ bool WebUiServer::IsBlockingRoute(std::string_view relative_path) {
            HasRoutePrefix(relative_path, "/api/v1/diagnostics") ||
            relative_path == "/api/v1/overlay/preview" || relative_path == "/api/v1/camera/preview" ||
            relative_path == "/api/v1/commands/target/launch" || relative_path == "/api/v1/settings/pick_folder" ||
-           relative_path == "/api/v1/devices" || HasRoutePrefix(relative_path, "/api/v1/audio");
+           relative_path == "/api/v1/devices" || relative_path == "/api/v1/setup" ||
+           HasRoutePrefix(relative_path, "/api/v1/audio");
 }
 
 void WebUiServer::FinalizeGatedResponse(const HttpRequest& relative, RouteOutcome outcome, bool head_only,

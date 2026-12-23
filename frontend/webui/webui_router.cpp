@@ -60,7 +60,7 @@ void WebUiRouter::WriteError(HttpResponse& out, int status, std::string_view cod
 WebUiRouter::WebUiRouter(RuntimeFacade& runtime, const AssetBundle& assets, PreferencesStore& preferences,
                          const WebUiGamesRoutes::LogSink& log, std::wstring segment_cache_root)
     : runtime_(runtime), assets_(assets), preferences_(preferences), settings_(runtime, log, &preferences_),
-      overlay_(runtime), camera_(runtime), audio_(runtime), hotkey_(runtime), games_(runtime, log, &preferences_),
+      overlay_(runtime), camera_(runtime), audio_(runtime), hotkey_(runtime), setup_(runtime), games_(runtime, log, &preferences_),
       media_(runtime, std::move(segment_cache_root), log),
       benchmarks_(runtime), diagnostics_(runtime), thumbnail_(runtime, std::wstring(), log), library_(runtime, log) {}
 
@@ -387,6 +387,8 @@ RouteOutcome WebUiRouter::HandleApi(const HttpRequest& request, std::string_view
     if (audio_.Handle(request, path, out))
         return RouteOutcome::Handled;
     if (hotkey_.Handle(request, path, out))
+        return RouteOutcome::Handled;
+    if (setup_.Handle(request, path, out))
         return RouteOutcome::Handled;
     if (games_.Handle(request, path, out))
         return RouteOutcome::Handled;

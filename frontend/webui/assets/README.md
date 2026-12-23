@@ -46,6 +46,9 @@ and `src` here is relative.
 - `js/quick_launch.js` - the Games page's last card: starts a program once, without a profile.
 - `js/store.js` - the editor's state: the layout document, the schema, the snapshot, the draft of each scope, the
   deferred live preview, the diagnostics of a refusal and the apply. `ce.store`.
+- `js/platform_setup.js` - autostart, administrator privileges, the elevation service and the PawnIO driver: rows that act
+  at once and read Windows again afterwards, shown by the `platform_setup` card and the first-run wizard.
+  `ce.platformSetup`.
 - `js/store_import.js` - importing a settings document into that store: the preview, its confirmation, the way back.
 - `js/pending_changes.js` - the unsaved edits of every scope as the one thing the apply bar shows, saves and discards.
 - `js/audio_routing_model.js`, `js/audio_cards.js` - the Audio page's rules (no DOM) and its cards: each game's own

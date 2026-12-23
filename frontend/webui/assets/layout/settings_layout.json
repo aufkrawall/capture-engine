@@ -3463,6 +3463,12 @@
                   "help": "A silent start from Windows never opens it."
                 }
               ]
+            },
+            {
+              "id": "platform-setup",
+              "title": "Windows startup, permissions and sensor driver",
+              "source": "platform_setup",
+              "rows": []
             }
           ]
         },

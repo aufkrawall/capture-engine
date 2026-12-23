@@ -251,7 +251,7 @@ TEST(WebUiEvents, ACompletedCommandNamesItsRequestAndOutcome) {
     ASSERT_TRUE(DescribeRuntimeEvent(event, frame));
     EXPECT_EQ(frame.name, "command");
     EXPECT_EQ(frame.data,
-              "{\"request\":42,\"ok\":false,\"message\":\"config.ini could not be written (Windows error 5)\"}");
+              "{\"request\":42,\"ok\":false,\"canceled\":false,\"message\":\"config.ini could not be written (Windows error 5)\"}");
 }
 
 // A message with a quote and a newline goes through the writer's escaping: a payload is one JSON document, and the
@@ -468,11 +468,17 @@ TEST(WebUiEvents, TheAdapterReadsACommandsRequestAndStatus) {
     EXPECT_EQ(event.request, 7u);
     EXPECT_FALSE(event.ok);
     EXPECT_EQ(event.message, "config.ini could not be written (Windows error 5)");
+    EXPECT_FALSE(event.canceled);
     raw.status = CE_OK;
     raw.message = nullptr;
     ASSERT_TRUE(FromRuntimeEvent(raw, event));
     EXPECT_TRUE(event.ok);
     EXPECT_EQ(event.message, "");
+    // A declined permission window is told apart from a failure.
+    raw.status = CE_E_CANCELED;
+    ASSERT_TRUE(FromRuntimeEvent(raw, event));
+    EXPECT_FALSE(event.ok);
+    EXPECT_TRUE(event.canceled);
 }
 
 // The false answer of webui_events.h: an event no page acts on is refused and `out` is left as the caller handed it

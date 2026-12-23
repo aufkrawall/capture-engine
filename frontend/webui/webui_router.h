@@ -28,6 +28,7 @@
 #include "frontend/webui/webui_prefs.h"
 #include "frontend/webui/webui_runtime_facade.h"
 #include "frontend/webui/webui_settings_routes.h"
+#include "frontend/webui/webui_setup_routes.h"
 #include "frontend/webui/webui_thumbnail_routes.h"
 
 namespace ce::frontend::webui {
@@ -86,6 +87,8 @@ private:
     WebUiAudioRoutes audio_;
     // The two /api/v1/hotkey/capture routes (webui_hotkey_api.h): the runtime's own capture behind a hotkey row.
     WebUiHotkeyRoutes hotkey_;
+    // /api/v1/setup (webui_setup_api.h): the tray menu's setup items.
+    WebUiSetupRoutes setup_;
     // The four /api/v1/games routes (webui_games_api.h): the installed-game scan, the rescan, the folder choice and the
     // profile an add writes through the settings editor's own path.
     WebUiGamesRoutes games_;

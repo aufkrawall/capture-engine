@@ -450,6 +450,61 @@ class SettingsPageSteps:
             self.page.evaluate("ce.store.resetAll()")
             self.page.evaluate("location.hash = '#home'")
 
+    def test_8o2_the_tray_menus_setup_is_on_the_settings_page(self) -> None:
+        def row(item: str) -> str:
+            return f"document.querySelector('.card [data-setup=\"{item}\"]')"
+
+        def ended(item: str, text: str) -> None:
+            self.page.wait_for(f"{row(item)}.querySelector('.platform-setup__end').textContent.includes({json.dumps(text)})",
+                               f"{item}: {text}")
+            self.page.wait_for(f"!{row(item)}.querySelector('input, button').disabled", f"{item} unlocks")
+
+        def shows(item: str, text: str) -> None:
+            self.page.wait_for(f"{row(item)}.querySelector('.platform-setup__state').textContent === {json.dumps(text)}",
+                               f"{item}: {text}")
+
+        try:
+            # The search finds a row that no settings key stands for, and lands on it.
+            self.page.evaluate("ce.platformSetup.paletteItems()[0].run()")
+            self.page.wait_for(f"Boolean({row('autostart')})", "the setup card")
+            self.page.wait_for(f"document.activeElement === {row('autostart')}.querySelector('input')", "the focus")
+            self.assertEqual(self.page.evaluate(
+                "[...document.querySelectorAll('.card [data-setup]')].map(n => n.dataset.setup)"),
+                ["autostart", "elevation_service", "launch_elevated", "sensor_driver"])
+            shows("elevation_service", "Running")
+
+            # A press acts at once: nothing waits for Apply, and the switch shows what was read back.
+            self.page.evaluate(f"{row('autostart')}.querySelector('input').click()")
+            self.page.wait_for(f"{row('autostart')}.querySelector('.switch__word').textContent === 'On' && "
+                               f"!{row('autostart')}.querySelector('input').disabled", "autostart is on")
+            self.assertFalse(self.page.evaluate("ce.store.anyDirty()"), "it is no unsaved setting")
+
+            # Declining is an answer, a Windows error a failure, and neither leaves the switch where the press put it.
+            self.page.evaluate(f"{row('elevation_service')}.querySelector('input').click()")
+            ended("elevation_service", "Permission was not given")
+            self.assertTrue(self.page.evaluate(f"{row('elevation_service')}.querySelector('input').checked"))
+            self.page.evaluate(f"{row('launch_elevated')}.querySelector('input').click()")
+            ended("launch_elevated", "(Windows error 5)")
+            self.assertFalse(self.page.evaluate(f"{row('launch_elevated')}.querySelector('input').checked"))
+            self.page.screenshot("8o2_platform_setup")
+
+            # The driver installs with one press; removing it asks once more, and "Keep it" is the way out.
+            self._press("Install")
+            shows("sensor_driver", "Installed")
+            self.page.wait_for(f"!{row('sensor_driver')}.querySelector('button').disabled", "the driver row unlocks")
+            self._press("Uninstall")
+            self.assertIn("FanControl", self.page.evaluate(f"{row('sensor_driver')}.querySelector('.setting__load').textContent"))
+            self.page.screenshot("8o2_driver_warning")
+            self._press("Keep it")
+            self.assertTrue(self.page.evaluate(f"{row('sensor_driver')}.querySelector('.setting__load').hidden"))
+            shows("sensor_driver", "Installed")
+            self._press("Uninstall")
+            self._press("Uninstall anyway")
+            shows("sensor_driver", "Not installed")
+            self.assertEqual(self.page.evaluate("window.__ceErrors"), [], "no script error in the setup card")
+        finally:
+            self.page.evaluate("location.hash = '#home'")
+
     def test_8p_a_field_takes_both_spellings_and_apply_waits_for_a_correction(self) -> None:
         bitrate = '[data-key="Video.bitrate"]'
         depth = '[data-key="Audio.bit_depth"]'

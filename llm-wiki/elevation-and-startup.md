@@ -1,6 +1,6 @@
 # Elevation service and Windows startup
 
-Last source verification: 2026-12-09. Runtime verification remains in progress.
+Last source verification: 2026-12-23. Runtime verification remains in progress.
 
 ## Summary and source anchors
 
@@ -73,6 +73,23 @@ The service, the application's autostart and the launch-elevated preference are 
   `TakeDriverSetupResult`/`WaitDriverSetupResult`. ERROR_CANCELLED is a declined UAC prompt. captureengine shows no dialog:
   the tray-era install/uninstall dialogs and their entry points were removed (the frontend's driver prompts own the texts).
   Not yet hardware-verified; uninstall needs the sensor process stopped first, which the caller enforces.
+
+## The Web UI's setup rows
+
+`GET /api/v1/setup` and `POST /api/v1/setup {"action":..}` (`frontend/webui/webui_setup_api.h`, `webui_setup_routes.cpp`)
+offer the tray menu's setup items on Settings -> Hotkeys and startup and in the first-run wizard
+(`assets/js/platform_setup.js`). Both callers use `ce_setup_request`, so the runtime's one-action-at-a-time rule covers
+tray and page together; a second request completes as `CE_E_BUSY`.
+
+- The actions are a closed list without arguments, behind the session cookie and the CSRF token. An elevated tray runs
+  them without a permission window, exactly as its own menu does.
+- Nothing is a settings draft: the page locks the rows, waits for the `command` event (`canceled` = declined prompt) and
+  reads the state again. It never assumes an outcome.
+- The frontend's native dialogs (`driver_prompts.cpp`) belong to the tray's own requests. The page asks once more before
+  it removes the driver, and says when an installed driver still needs the service or administrator rights to be read.
+- The browser is the foreground program, so Windows may show the permission window only as a flashing taskbar icon; the
+  page says so while it waits. Not yet seen on hardware.
+- Not on the page: the tray's Close, and "don't ask again" for the driver offer (a successful install clears it).
 
 ## Invariants
 

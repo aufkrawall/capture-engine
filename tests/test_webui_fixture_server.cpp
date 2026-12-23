@@ -43,6 +43,7 @@
 #include "tests/webui_benchmarks_fixture.h"
 #include "tests/webui_games_browser_fixture.h"
 #include "tests/webui_library_browser_fixture.h"
+#include "tests/webui_setup_fixture.h"
 #include "tests/webui_fakes.h"
 
 #include <gtest/gtest.h>
@@ -78,7 +79,6 @@ using ce::frontend::webui::RecordingMode;
 using ce::frontend::webui::RecordingState;
 using ce::frontend::webui::RuntimeEvent;
 using ce::frontend::webui::RuntimeEventKind;
-using ce::frontend::webui::RuntimeFacade;
 using ce::frontend::webui::SettingEdit;
 using ce::frontend::webui::SettingsApplyOutcome;
 using ce::frontend::webui::SettingsApplyResult;
@@ -94,7 +94,7 @@ using ce::frontend::webui::WebUiServer;
 
 // The runtime the page talks to: the loop thread reads it, the stdin thread scripts it, so every member is behind
 // one lock. A start or stop command changes the state the way the runtime would once the command completed.
-class ScriptedRuntime final : public RuntimeFacade {
+class ScriptedRuntime final : public ce::test_webui_setup::ScriptedSetup {
 public:
     ScriptedRuntime() {
         ce::test_webui_games::ScriptGamesAgent(agent_);
