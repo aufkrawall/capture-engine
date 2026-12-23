@@ -13,7 +13,7 @@ Primary sources:
 - `tools/patches/ffmpeg/0002-nvenc-bframe-cfr-improvements.patch`
 - `tools/patches/ffmpeg/0005-nvenc-idr-free-dynamic-bitrate.patch`
 - `tools/patches/ffmpeg/0009-nvenc-chroma-sample-location.patch`
-- `tools/patches/ffmpeg/{0010-nvenc-qp-delta-map,0011-nvenc-wrapper-picture-order,0012-nvenc-output-on-request}.patch`
+- `tools/patches/ffmpeg/{0010-nvenc-qp-delta-map,0011-nvenc-wrapper-picture-order,0012-nvenc-output-on-request,0013-nvenc-block-costs}.patch`
 - `mediaengine/video/{encoder_submit_queue,encoder_block_activity,encoder_first_pass,encoder_device_bridge}.{h,cpp}`, `video_encoder_submit_gate.cpp`
 - `tests/test_{encoder_submit_queue,encoder_block_activity,encoder_first_pass,nvenc_qp_delta_map,nvenc_picture_order,video_encoder_nvenc_recording}.cpp`
 - `mediaengine/video/{av1_obu,av1_show_existing,av1_show_existing_session,encoder_rate_compensation}.{h,cpp}`
@@ -203,7 +203,8 @@ or with one of the wrong size, is encoded without. Read-only
 hardware that each half of the picture follows its own deltas.
 
 Patches 0011 (`picture_order`, B-frames in the wrapper's order) and 0012
-(`output_on_request`, a submit never waits for a packet), 2026-12-23: see "Own
+(`output_on_request`, a submit never waits for a packet), 2026-12-23, and 0013
+(`block_costs`, NVENC's SATD cost per block in `AVPacket.opaque_ref`): see "Own
 B-frame order" and "Multi-pass and the own first pass".
 
 `tools/tests/test_ffmpeg_patch_utils.py` strictly applies the source-controlled patches, in order, to
@@ -336,8 +337,11 @@ RTX 5070, driver 621.47, HAGS on, 4K120 10-bit AV1 P5 VBR unless noted, beside a
 without a frame. Real games so far only in the good state, see below.
 
 The PC has two scheduling states, machine-wide. *Good*: other processes get GPU turns inside a game frame. *Bad*: one
-turn per game frame; process class (even REALTIME), GPU thread priority and CUDA sessions do not change it. What
-switches it is unknown; it was bad from about 21:55 to midnight on 2026-12-22 and good after a restart the next morning. The
+turn per game frame; process class (even REALTIME), GPU thread priority and CUDA sessions do not change it. It was bad
+from about 21:55 on 2026-12-22 until the restart the next morning, and again from 22:05 on 2026-12-23. **Suspected switch:** both times it
+came right after a program was killed while the GPU was busy with its work (the test load), as a game that crashes or is ended by force would
+be; not proven, because only a restart brings the good state back. Killing more programs, a CUDA session or an idle GPU do not. NVIDIA's
+forum has a similar report for Blackwell (compute instead of games, only a restart or driver reinstall helps, not Win+Ctrl+Shift+B). The
 table is from the bad state. So the question for every feature is how many GPU turns
 it needs, not how much GPU time:
 
@@ -352,7 +356,7 @@ it needs, not how much GPU time:
 | 1 / 2 / 3 / 4 B-frames | every B-frame group | 3 B: 0/600 | 192 / 78 / 0 / 0 of 480 | 3 B: 83/480 |
 | 3 B + lookahead 20 + own spatial AQ | every B-frame group | 0/960 | 9/960 (old build with NVENC AQ: 708) | - |
 
-- **Since 2026-12-23 CE takes no turn for B-frames, temporal AQ or qres either**, only one batched one with lookahead ("Own .." below).
+- **Since 2026-12-23 CE takes no turn for B-frames, temporal AQ, qres or (RTX 40 and newer) lookahead either** ("Own .." below).
   Encoder capacity in fps for 4K 10-bit AV1 P3 beside one 33 ms draw per game frame, which stands in for the bad state (FFmpeg level):
 
   | | NVENC's own | CE's | without the load |
@@ -364,7 +368,19 @@ it needs, not how much GPU time:
   | 1 B + qres / 4 B + qres | 90 / 120 | 182 / 181 | - / 150, 183 |
 
   CE's real encoder beside the same load at P5: qres lost 75 of 600 slots with NVENC's pass, none with CE's; P3 + 4 B + lookahead + both AQ + qres,
-  HEVC P5 + 2 B with the same, and every single feature lost none. **The bad state itself has not come back to test in.**
+  HEVC P5 + 2 B with the same, and every single feature lost none.
+- **In the bad state itself** (it came back on 2026-12-23 at 22:05), CE's real encoder at 4K120 AV1 10-bit P3, slots lost beside a load that
+  fills the GPU at the given game fps. "All" is 4 B with middle, both AQ and qres:
+
+  | | 30 | 22 | 15 |
+  |---|---|---|---|
+  | all, NVENC's own | 398/600 | - | - |
+  | 1 B + both AQ + qres, NVENC's own / CE's | 385 / 2 of 600 | - | - |
+  | all, CE's | 0/600 | 0/480 | 0/480 |
+  | all + NVENC's lookahead 20 | 0/600 | 0/480 | 140/480 |
+  | all + CE's lookahead | 0/600 | 0/480 | 0/480 |
+
+  The last three rows are with the warm-up of the first pass ("Multi-pass and the own first pass"); without it 21/480 and 75/480 at 22 and 15 fps.
 - **B-frames in NVENC's order:** throughput is about `game fps x (b_frames + 1)`, so more B-frames cope better. Lookahead does not change
   it (177 / 85 / 0 / 0 of 480 at 30 fps). The planned "B-frames switch lookahead on" was therefore rejected.
 - **In the good state nothing starves, with the old code either:** P5 + 4 B (middle as reference) + lookahead 20 + spatial AQ +
@@ -386,11 +402,9 @@ it needs, not how much GPU time:
 - Until 2026-12-23 the benchmark ignored a preset, bitrate or encoder given to it (the config reader keeps a key's first value),
   so results labelled P6 or HEVC, also in the message of `3c7e2526`, were AV1 P5 at 125 Mbps. It now prints the settings it used.
 - CE never lowers any of these settings by itself; the Web UI notes say what they cost.
-- **First frame:** a separate benchmark program hung for about 2 s in its first conversion under load. CE does not: the
-  longest conversion wait, first second included, was 45 ms, and no recording lost a frame at its start. No warm-up exists.
-  **Open (2026-12-23, 21:11-21:18):** 5 of about 27 benchmark runs waited 0.2-0.5 s (twice) or 1.7 s (three times) for a conversion in their first
-  second (`convWait`), with different settings; the next 27 starts, a third each with NVENC's features, CE's and none, lost no slot.
-  Cause unknown, another program may have used the GPU then.
+- **Two-second pauses** (first seen as "a benchmark program's first conversion hangs", 2026-12-22): the GPU scheduler leaves the
+  conversion device's work alone for 2.0 s, mostly at a start. Fixed with an absolute GPU priority for that device; measurements and what did
+  not help: `performance-priority.md` "Two-second pauses".
 
 ### Best quality at 4K120 without overload (2026-12-23)
 
@@ -460,8 +474,27 @@ frame's fence. It needs no statistics from NVENC, so it is the same on every GeF
 - NV12 and P010 only, which is all CE encodes. Costs about one game fps.
 - The readback is a plain `Map`: `D3D11_MAP_FLAG_DO_NOT_WAIT` refused one in twenty although the fence was complete.
   Longest wait under load 182 us.
-- Log: `[OwnRateWork] CE computes the adaptive quantization: ..`, at the end `N of M frames carried CE's QP map`;
+- Log: `[OwnRateWork] CE computes the block QPs: ..`, at the end `N of M frames carried CE's QP map`;
   `unavailable (reason)` means NVENC does it.
+
+### Own lookahead (2026-12-23)
+
+NVENC's lookahead (`rc-lookahead`, level 0) evaluates every frame on the 3D engine, batched, so it survives 22 game fps but not 15, holds its depth in
+4K input frames (about 25 MB each at 10 bit) and takes encoder speed. Beside CE's own AQ it improved nothing: -0.09 to +0.02 dB in
+four scenes with 0 and 4 B-frames, HEVC the same.
+
+- **CE's** uses the small first pass, which then runs with every rate control. NVENC reports what each 16x16 block of the small frame cost
+  after prediction (patch 0013), and that prediction follows motion. A following frame uses as much of a block as its prediction saved:
+  `kept *= 1 - cost / (0.5 x deviation + 1.25)`, uses = 1 + the sum of `kept` over the next 4 frames, and the block gets finer steps by
+  12 AV1 steps, 2 (HEVC) or 1 QP (H.264) per doubling against the frame's mean (`FollowingCosts`, `LogUses`). A repeat uses all that is left.
+- +0.10 to +0.17 dB on AV1 (moving, still, cuts every 40 frames, 0 and 4 B), +0.13 HEVC, +0.07 H.264 at 60 Mbps, worst 5% the same or better, flat
+  areas 0.1-0.2 dB worse. 20 frames ahead equal 4, 1 frame gives half.
+- **Rejected:** the plain frame difference in place of the costs (no gain in motion), an offset for the whole frame from it (none).
+- The queue sends a frame once the next 4 are prepared (`EncoderSubmitQueueLimits::ahead`), so 4 more frames wait there; NVENC's kept 20 and more.
+  Delay from hand-over to packet in the bad state at P4: about 90 ms, with NVENC's 170-340 ms and a queue that ran full in 2 of 4 runs.
+- `lookahead=N` below 4 is honoured. Without block costs (before RTX 40) or with `rc-lookahead` in `custom_options` NVENC's runs, at the full depth.
+- AV1 show-existing repeats are no longer ruled out by lookahead then: CE's inserts no key frames.
+- Log: `CE computes the block QPs: .. lookahead=4`, at the end `lookahead: 2.97 uses per block` (1.00 means it found nothing to keep).
 
 ### Multi-pass and the own first pass
 
@@ -484,8 +517,15 @@ pass. What a second pass can do is keep the bitrate steadier at scene cuts.
   returned EAGAIN for one frame in three.
 - **A D3D11 device of its own:** on the main encoder's device each result comes about 3 ms later and both encodes are 2% slower (222 against
   226 fps, with 4 B-frames 176 against 181).
+- **A texture's first encode takes a turn on the 3D engine** (found 2026-12-23 in the bad state). The pass waits for each frame, so each new small
+  texture cost one game frame: 34 of 37 waited 59 ms beside 15 game fps, the queue grew meanwhile and needed new ones in turn, 113 of 480
+  slots lost in the first seconds. `WarmUp()` submits all of them at once when the pass starts, which shares one turn, and waits for them, so that
+  the pool gets them back before the first frame. It opens them
+  on CE's device first: opened by the first `Draw()` instead, while NVENC worked, each held up the capture thread for up to 98 ms (2-4 slots
+  lost at every start, now 0 in 6 runs, longest call 1-2 ms; the log's `N textures opened late` should be 0). The main
+  encoder has several frames in flight, so its new textures share turns by themselves.
 - With `rate_control=cq` `qres` is left out with a warning in the log: same size, -0.03 dB, one GPU turn per frame. With `cqp` NVENC ignores it.
-- `multipass`, `rc`, `cq`, `qp`, `spatial-aq` or `temporal-aq` in `custom_options` ask for NVENC's own.
+- `multipass`, `rc`, `cq`, `qp`, `rc-lookahead`, `spatial-aq` or `temporal-aq` in `custom_options` ask for NVENC's own.
 - Log: `[OwnRateWork] First pass: N frames, F failed, .. QP offsets a..b, waited ..`.
 
 ## AV1 show-existing repeats (2026-10-17, implemented, hardware run pending)

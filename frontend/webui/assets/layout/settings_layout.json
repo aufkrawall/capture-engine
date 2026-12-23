@@ -2684,7 +2684,7 @@
                   "tier": "expert",
                   "widget": "number",
                   "label": "Graphics thread priority",
-                  "help": "-7 to 7; 0 lets Windows decide."
+                  "help": "-7 to 7; 0 lets Windows decide. 7 is the best choice: below it, a game that fills the GPU can stop a recording for up to two seconds."
                 },
                 {
                   "key": "Performance.gpu_scheduling_priority",

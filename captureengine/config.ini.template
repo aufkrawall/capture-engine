@@ -1192,6 +1192,7 @@ isolated_helpers=auto
 ; responsive.
 process_priority=high
 ; GPU thread priority for CaptureEngine's D3D11 devices, from -7 to 7. 0 is adaptive.
+; 7 also keeps Windows from leaving a recording without the GPU for up to two seconds.
 gpu_priority=7
 ; auto, off, idle, below_normal, normal, above_normal, high, or realtime.
 ; high and realtime may require administrator rights.

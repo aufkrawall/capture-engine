@@ -1,4 +1,5 @@
 #include "video_encoder_internal.h"
+#include "common/platform/gpu_thread_priority.h"
 #include "common/platform/thread_label.h"
 #include "mediaengine/engine/mediaengine_handles.h"
 #include "mediaengine/mux/track_title.h"
@@ -15,27 +16,16 @@ void VideoEncoder::ApplyGpuThreadPriority(int priority, const char* reason) {
 
     IDXGIDevice* dxgiDevice = nullptr;
     if (SUCCEEDED(d3d11Device->QueryInterface(__uuidof(IDXGIDevice), (void**)&dxgiDevice)) && dxgiDevice) {
-        HRESULT phr = dxgiDevice->SetGPUThreadPriority(priority);
-        if (SUCCEEDED(phr)) {
-            INT actual = 0;
-            const HRESULT readbackHr = dxgiDevice->GetGPUThreadPriority(&actual);
-            if (SUCCEEDED(readbackHr) && actual == priority) {
-                currentGpuThreadPriority = priority;
-                DLL_Log("[VideoEncoder] GPU Thread Priority requested=%d actual=%d verified=1 (%s)", priority, actual,
-                        reason ? reason : "update");
-            } else {
-                DLL_Log(
-                    "[VideoEncoder] GPU Thread Priority readback mismatch requested=%d actual=%d setHr=%x "
-                    "readbackHr=%x verified=0 (%s)",
-                    priority, actual, phr, readbackHr, reason ? reason : "update");
-            }
-        } else {
-            DLL_Log("[VideoEncoder] Failed to set GPU Thread Priority %d (%s): HR=%x", priority,
-                    reason ? reason : "update", phr);
-        }
+        const ce::platform::GpuThreadPriorityResult result = ce::platform::SetGpuThreadPriority(*dxgiDevice, priority);
+        const bool applied = result.Applied(priority);
+        if (applied)
+            currentGpuThreadPriority = priority;
+        DLL_Log("[VideoEncoder] GPU Thread Priority requested=%d absolute=%d actual=%d verified=%d HR=%x (%s)", priority,
+                result.absolute ? 1 : 0, result.actual, applied ? 1 : 0, result.hr, reason ? reason : "update");
         dxgiDevice->Release();
     }
-    // NVENC's own devices (encoder_device_bridge.h, encoder_first_pass.h) follow CE's device.
+    // NVENC's own devices (encoder_device_bridge.h, encoder_first_pass.h) follow CE's device, but never past the relative
+    // priorities: level with the conversions, NVENC's warm-up took two of a game's GPU turns instead of one.
     for (ID3D11Device* encoderDevice : {encoderBridge.EncoderDevice(), firstPass.EncoderDevice()}) {
         if (!encoderDevice)
             continue;

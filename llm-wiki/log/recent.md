@@ -1,5 +1,13 @@
 # llm-wiki Log
 
+### 2026-12-23 - Two-second pauses, the first pass's start, and a lookahead of CE's own
+
+- **Two-second pauses:** next to a full GPU the scheduler can leave CE's conversions alone for 2.0 s. An absolute GPU priority of 15 for the capture and conversion devices prevents it (0 of 41 starts against 42 of 86); a new D3D11 device with one submit ends one that has begun (`performance-priority.md`).
+- **The first pass lost up to a quarter of the frames in the first seconds beside a very slow game:** NVENC takes a turn on the 3D engine for a texture's first encode. Opening such a texture on CE's device meanwhile held up the capture thread for up to 98 ms. All small textures are opened and encoded once at the start now (`nvenc-encoding.md`, "Multi-pass and the own first pass").
+- **Own lookahead** from the first pass's block costs (FFmpeg patch 0013, RTX 40 and newer): 4 frames instead of 20 in video memory, +0.1 dB where NVENC's gained nothing, no frames lost at 15 game fps (`nvenc-encoding.md`, "Own lookahead").
+- The bad scheduling state came back and everything was measured in it: B-frames, both AQ and qres lose 398 of 600 frames with NVENC's own work and none with CE's beside a 30 fps load.
+- **Pending on hardware:** a game recording with these settings; after a PC restart, whether killing a program that keeps the GPU busy switches the state; an NVIDIA card before RTX 40.
+
 ### 2026-12-23 - B-frames, temporal AQ and qres multi-pass without a GPU turn for NVENC
 
 - Question: can what still made NVENC wait for the 3D engine on every frame be fixed, whatever it gains in quality? All three can (`nvenc-encoding.md`: "Own B-frame order", "Own adaptive quantization", "Multi-pass and the own first pass").
@@ -7,7 +15,6 @@
 - **Rejected by measurement:** NVENC's block statistics as the source of temporal AQ (RTX 40 and newer only, no better than the shader), a frame's complexity from the shader alone (bitrate peaks x1.26 instead of x1.13), a first pass for repeats (-0.7 dB) and qres with CQ (no effect).
 - Fixed on the way: every HEVC and H.264 recording with B-frames was reported as degraded (`PresentationGapMeter`).
 - **Pending on hardware:** a game recording with these settings, above all in the bad scheduling state; an older NVIDIA card.
-- **Open:** lookahead still needs one batched turn per frame; the rare pause in the first second of a recording beside a full GPU.
 
 ### 2026-12-23 - The privacy check no longer waits for the shell on the capture thread
 

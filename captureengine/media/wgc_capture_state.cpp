@@ -1,5 +1,6 @@
 #include "wgc_capture_internal.h"
 
+#include "common/platform/gpu_thread_priority.h"
 
 #if HAS_WGC
 
@@ -252,18 +253,15 @@ void WGCCapture::Impl::ApplyConfiguredGpuPriority(const char* role) {
                     static_cast<unsigned long>(setHr));
             return;
         }
-        setHr = dxgiDevice->SetGPUThreadPriority(requested);
-        INT actual = 0;
-        const HRESULT readbackHr = SUCCEEDED(setHr) ? dxgiDevice->GetGPUThreadPriority(&actual) : setHr;
-        if (SUCCEEDED(setHr) && SUCCEEDED(readbackHr) && actual == requested) {
-            LogInfo("[WGC] GPU thread priority applied: role=%s requested=%d actual=%d verified=1 dedicated=%d", role,
-                    requested, actual, usingDedicatedCaptureDevice_ ? 1 : 0);
+        const ce::platform::GpuThreadPriorityResult result = ce::platform::SetGpuThreadPriority(*dxgiDevice, requested);
+        if (result.Applied(requested)) {
+            LogInfo("[WGC] GPU thread priority applied: role=%s requested=%d absolute=%d actual=%d verified=1 dedicated=%d",
+                    role, requested, result.absolute ? 1 : 0, result.actual, usingDedicatedCaptureDevice_ ? 1 : 0);
         } else {
-            LogWarn(
-                "[WGC] GPU thread priority apply/readback failed: role=%s requested=%d actual=%d setHr=0x%08lX "
-                "readbackHr=0x%08lX verified=0 dedicated=%d",
-                role, requested, actual, static_cast<unsigned long>(setHr), static_cast<unsigned long>(readbackHr),
-                usingDedicatedCaptureDevice_ ? 1 : 0);
+            LogWarn("[WGC] GPU thread priority apply/readback failed: role=%s requested=%d actual=%d hr=0x%08lX "
+                    "verified=0 dedicated=%d",
+                    role, requested, result.actual, static_cast<unsigned long>(result.hr),
+                    usingDedicatedCaptureDevice_ ? 1 : 0);
         }
         dxgiDevice->Release();
 

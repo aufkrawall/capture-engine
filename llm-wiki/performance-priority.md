@@ -1,6 +1,6 @@
 # Performance Priority Settings
 
-Last cross-checked: 2026-07-18 (overlay queue option relocation, adapter-aware HAGS auto policy, priority readback/persistence, and capture-thread QoS)
+Last cross-checked: 2026-12-23 (absolute priority against two-second pauses); 2026-07-18 (overlay queue option relocation, adapter-aware HAGS auto policy, priority readback/persistence, and capture-thread QoS)
 
 ## Overview
 
@@ -39,6 +39,30 @@ The `[Performance]` section controls three independent priority mechanisms. The 
 **Scope:** CE D3D11 devices, not the whole Windows process. It affects the encoder D3D11 device and WGC capture D3D11 device. With `wgc_same_device_capture=true`, WGC uses the encoder/media D3D11 device. With dedicated WGC capture, `WGCCapture::SetGpuPriority()` applies it to the dedicated capture device.
 
 **Mechanism:** `IDXGIDevice::SetGPUThreadPriority(priority)` on the relevant D3D11/DXGI device. This is the second half of OBS's GPU-priority workaround, and CE already had it before the D3DKMT process scheduling class was added.
+
+**7 is an absolute priority** since 2026-12-23: `ce::platform::SetGpuThreadPriority()` (`common/platform/gpu_thread_priority.h`) passes `0x40000000 | 15` and falls back to the relative 7 when Windows refuses. It reads back as 0, so the log says `absolute=1` instead of comparing. Only for the devices CE captures and converts on: with NVENC's two devices at 15 as well, the first pass's warm-up took two of the game's GPU turns instead of one (11 instead of 0-3 of 480 slots lost beside 15 game fps, all at the start).
+
+### Two-second pauses
+
+With HAGS on and a load that fills the GPU, Windows' or the driver's GPU scheduler sometimes leaves one D3D11 device's work alone for 2.0 s (1.97-2.00 s, now and then less) while the load runs on undisturbed. It hits mostly the first work of a new process, in CE's encoder also a conversion 1.5-1.9 s into a recording. `ID3D11Fence` really is not reached; no event is logged. Seen in both scheduling states of `nvenc-encoding.md` ("A game that fills the GPU").
+
+| Priority of the conversion device (process class HIGH) | Paused starts, 15 and 140 game fps |
+|---|---|
+| relative 7 (CE until 2026-12-23) | 42 of 86 |
+| relative 0 | 7 of 14 |
+| absolute 15 (encoder device relative 0 or 7: 30 starts, 15 as well: 11) | 0 of 41 |
+| absolute 16 (accepted, works like none) | 7 of 21 |
+| absolute 30 (OBS's value) | refused without administrator rights |
+| process class REALTIME | 0 of 47 |
+
+- **What ends a pause that has begun:** a new D3D11 device with one submit. 4 of 4 pauses ended at the next game frame, about 60 ms after it;
+  6 of 6 with more submits on the paused device and 4 of 4 with `Trim()` ran to the end, as did pauses with no submits, a changed thread
+  priority or process class (even REALTIME). Not built in: the priority keeps the pause from happening.
+- CE's own encoder beside 15 game fps: 0 pauses in 60 recordings with absolute 15, about 1 in 10-30 before.
+- It needs no NVENC work: the same with conversions only.
+- REALTIME would do as well, but it needs rights on other PCs and ranks CE above the desktop; absolute 15 stays below the real-time range.
+- Reproduced with a benchmark program outside the repository (two devices, 62 shared 4K textures, one conversion per 8.3 ms, beside a D3D12 load). RTX 5070, driver 621.47, Windows 11 26300.
+- A recording's log shows it as `convWait` near 2 s in `[VideoEncoder Timing]`, or `blocked` when the queue filled meanwhile.
 
 **Limits:** This can prioritize CE's D3D11 work after WGC frames arrive, but it cannot force DWM/WGC to deliver frames on time. In `installed/captureengine/logs/sbwgc`, warmed WGC copy/convert was about 15 us while callback/source gaps reached tens to 100 ms, so the observed roughness was mostly upstream WGC delivery, not CE copy/encode priority.
 
