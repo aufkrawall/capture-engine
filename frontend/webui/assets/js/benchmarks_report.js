@@ -28,7 +28,7 @@
     const STAT_KEYS = Object.freeze(['avg', 'avgMs', 'onePct', 'zeroOnePct', 'max', 'min']);
     const SERIES_KEYS = Object.freeze(['times', 'presFps', 'dispFps', 'presMs', 'dispMs', 'cpu', 'cpuMax', 'gpu', 'ram',
         'vram', 'cpuTemp', 'gpuTemp', 'cpuPower', 'gpuPower', 'gpuFan', 'cpuClock', 'gpuClock', 'gpuMemClock',
-        'gpuVoltage']);
+        'gpuVoltage', 'gpuHotspot', 'gpuMemTemp']);
     const MODES = Object.freeze(['pres', 'disp']);
     const MODE_LABELS = Object.freeze({ pres: 'Presentation', disp: 'Display cadence' });
     // The names a report's file is built from: <profile>_YYYY-MM-DD_HH-MM-SS.html.
@@ -163,6 +163,8 @@
         { key: 'gpuClock', label: 'Graphics core clock', unit: 'MHz', digits: 0 },
         { key: 'gpuMemClock', label: 'Graphics memory clock', unit: 'MHz', digits: 0 },
         { key: 'gpuTemp', label: 'Graphics card temperature', unit: '\u00b0C', digits: 0 },
+        { key: 'gpuHotspot', label: 'Graphics card hotspot', unit: '\u00b0C', digits: 0 },
+        { key: 'gpuMemTemp', label: 'Video memory temperature', unit: '\u00b0C', digits: 0 },
         { key: 'gpuPower', label: 'Graphics card power', unit: 'W', digits: 0 },
         { key: 'gpuVoltage', label: 'Graphics core voltage', unit: 'V', digits: 3 },
         { key: 'gpuFan', label: 'Graphics card fan', unit: 'rpm', digits: 0 },

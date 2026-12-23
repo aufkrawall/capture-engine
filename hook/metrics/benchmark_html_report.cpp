@@ -172,6 +172,7 @@ std::string SaveBenchmarkHtmlReport(const BenchmarkResults& results, const std::
     std::ostringstream jsonCpu, jsonCpuMax, jsonGpu, jsonRam, jsonVram;
     std::ostringstream jsonCpuTemp, jsonGpuTemp, jsonCpuPower, jsonGpuPower;
     std::ostringstream jsonGpuFan, jsonCpuClock, jsonGpuClock, jsonGpuMemClock, jsonGpuVoltage;
+    std::ostringstream jsonGpuHotspot, jsonGpuMemTemp;
 
     for (size_t i = 0; i < results.records.size(); ++i) {
         const auto& r = results.records[i];
@@ -198,6 +199,8 @@ std::string SaveBenchmarkHtmlReport(const BenchmarkResults& results, const std::
         jsonGpuClock << sep << std::fixed << std::setprecision(0) << JsonNumber{r.gpuClockMhz};
         jsonGpuMemClock << sep << std::fixed << std::setprecision(0) << JsonNumber{r.gpuMemClockMhz};
         jsonGpuVoltage << sep << std::fixed << std::setprecision(3) << JsonNumber{r.gpuVoltageV};
+        jsonGpuHotspot << sep << std::fixed << std::setprecision(1) << JsonNumber{r.gpuHotspotC};
+        jsonGpuMemTemp << sep << std::fixed << std::setprecision(1) << JsonNumber{r.gpuMemTempC};
     }
 
     out << R"HTML(<!DOCTYPE html>
@@ -377,6 +380,8 @@ tr:hover { background: rgba(255,255,255,0.02); }
     printRow("CPU Core Clock", results.cpuClock, "MHz", 0);
     printRow("GPU Usage", results.gpuUsage, "%", 1);
     printRow("GPU Temperature", results.gpuTemp, "C", 1);
+    printRow("GPU Hotspot Temperature", results.gpuHotspot, "C", 1);
+    printRow("GPU Memory Temperature", results.gpuMemTemp, "C", 1);
     printRow("GPU Package Power", results.gpuPower, "W", 1);
     printRow("GPU Fan Speed", results.gpuFan, "RPM", 0);
     printRow("GPU Core Clock", results.gpuClock, "MHz", 0);
@@ -445,6 +450,8 @@ const DATA = {
   gpuClock: [)HTML" << jsonGpuClock.str() << R"HTML(],
   gpuMemClock: [)HTML" << jsonGpuMemClock.str() << R"HTML(],
   gpuVoltage: [)HTML" << jsonGpuVoltage.str() << R"HTML(],
+  gpuHotspot: [)HTML" << jsonGpuHotspot.str() << R"HTML(],
+  gpuMemTemp: [)HTML" << jsonGpuMemTemp.str() << R"HTML(],
   stats: {
     pres: {
       avg: )HTML" << JsonNumber{results.presentationStats.avgFps} << R"HTML(,
@@ -637,6 +644,8 @@ canvas.addEventListener('mousemove', (e) => {
   if (DATA.cpuClock[idx] > 0) rows += `<div class="hud-row"><span class="hud-k">CPU Clock:</span><span class="hud-v">${fmt(DATA.cpuClock[idx], 0)} MHz</span></div>`;
   rows += `<div class="hud-row"><span class="hud-k">GPU Usage:</span><span class="hud-v">${fmt(DATA.gpu[idx], 1)}%</span></div>`;
   if (DATA.gpuTemp[idx] > 0) rows += `<div class="hud-row"><span class="hud-k">GPU Temp / Power:</span><span class="hud-v">${fmt(DATA.gpuTemp[idx], 0)}°C / ${fmt(DATA.gpuPower[idx], 0)}W</span></div>`;
+  if (DATA.gpuHotspot[idx] > 0) rows += `<div class="hud-row"><span class="hud-k">GPU Hotspot:</span><span class="hud-v">${fmt(DATA.gpuHotspot[idx], 0)}°C</span></div>`;
+  if (DATA.gpuMemTemp[idx] > 0) rows += `<div class="hud-row"><span class="hud-k">VRAM Temp:</span><span class="hud-v">${fmt(DATA.gpuMemTemp[idx], 0)}°C</span></div>`;
   if (DATA.gpuClock[idx] > 0) rows += `<div class="hud-row"><span class="hud-k">GPU Clock / Voltage:</span><span class="hud-v">${fmt(DATA.gpuClock[idx], 0)} MHz / ${fmt(DATA.gpuVoltage[idx], 2)}V</span></div>`;
   if (DATA.gpuFan[idx] > 0) rows += `<div class="hud-row"><span class="hud-k">GPU Fan:</span><span class="hud-v">${fmt(DATA.gpuFan[idx], 0)} RPM</span></div>`;
   rows += `<div class="hud-row"><span class="hud-k">VRAM / RAM:</span><span class="hud-v">${fmt(DATA.vram[idx], 1)} GB / ${fmt(DATA.ram[idx], 1)} GB</span></div>`;

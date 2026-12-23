@@ -179,6 +179,8 @@ void BenchmarkManager::StopRecordingAndPublish() {
     ComputeSensorSummary(m_records, m_results.gpuClock, kBenchSensorGpuClock, &BenchmarkFrameRecord::gpuClockMhz);
     ComputeSensorSummary(m_records, m_results.gpuMemClock, kBenchSensorGpuMemClock, &BenchmarkFrameRecord::gpuMemClockMhz);
     ComputeSensorSummary(m_records, m_results.gpuVoltage, kBenchSensorGpuVoltage, &BenchmarkFrameRecord::gpuVoltageV);
+    ComputeSensorSummary(m_records, m_results.gpuHotspot, kBenchSensorGpuHotspot, &BenchmarkFrameRecord::gpuHotspotC);
+    ComputeSensorSummary(m_records, m_results.gpuMemTemp, kBenchSensorGpuMemTemp, &BenchmarkFrameRecord::gpuMemTempC);
 
     if (!m_records.empty()) {
         m_results.ramTotalGb = m_records.back().ramTotalGb;
@@ -402,6 +404,14 @@ void BenchmarkManager::OnFrame(int64_t currentQpcUs, float presentationFrameTime
     if (sysMetrics.gpuCoreVoltageValid && sysMetrics.gpuCoreVoltageV > 0.0f) {
         record.gpuVoltageV = sysMetrics.gpuCoreVoltageV;
         record.validMask |= kBenchSensorGpuVoltage;
+    }
+    if (sysMetrics.gpuHotspotTemperatureValid && sysMetrics.gpuHotspotTemperatureC > 0.0f) {
+        record.gpuHotspotC = sysMetrics.gpuHotspotTemperatureC;
+        record.validMask |= kBenchSensorGpuHotspot;
+    }
+    if (sysMetrics.gpuMemoryTemperatureValid && sysMetrics.gpuMemoryTemperatureC > 0.0f) {
+        record.gpuMemTempC = sysMetrics.gpuMemoryTemperatureC;
+        record.validMask |= kBenchSensorGpuMemTemp;
     }
 
     m_records.push_back(record);

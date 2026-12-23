@@ -31,6 +31,8 @@ enum BenchmarkSensorFlags : uint32_t {
     kBenchSensorGpuClock      = 1u << 11,
     kBenchSensorGpuMemClock   = 1u << 12,
     kBenchSensorGpuVoltage    = 1u << 13,
+    kBenchSensorGpuHotspot    = 1u << 14,
+    kBenchSensorGpuMemTemp    = 1u << 15,
 };
 
 struct BenchmarkFrameRecord {
@@ -55,6 +57,8 @@ struct BenchmarkFrameRecord {
     float gpuClockMhz = 0.0f;
     float gpuMemClockMhz = 0.0f;
     float gpuVoltageV = 0.0f;
+    float gpuHotspotC = 0.0f;
+    float gpuMemTempC = 0.0f;
     uint32_t validMask = 0;
 };
 
@@ -114,6 +118,8 @@ struct BenchmarkResults {
     BenchmarkSensorSummary gpuClock;
     BenchmarkSensorSummary gpuMemClock;
     BenchmarkSensorSummary gpuVoltage;
+    BenchmarkSensorSummary gpuHotspot;
+    BenchmarkSensorSummary gpuMemTemp;
 
     std::vector<BenchmarkFrameRecord> records;
 };

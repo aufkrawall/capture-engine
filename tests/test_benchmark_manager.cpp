@@ -255,6 +255,21 @@ size_t CountOccurrences(const std::string& haystack, std::string_view needle) {
 
 }  // namespace
 
+TEST(BenchmarkHtmlReportTest, TheExtraGpuTemperaturesHaveTheirOwnColumnsAndRows) {
+    BenchmarkResults results;
+    results.profileName = "TestGame";
+    BenchmarkFrameRecord record;
+    record.gpuHotspotC = 81.5f;
+    record.gpuMemTempC = 88.0f;
+    results.records.push_back(record);
+    results.gpuHotspot = {81.5f, 82.0f, 80.0f, true};
+    const std::string content = RenderBenchmarkReport(results);
+    EXPECT_NE(content.find("gpuHotspot: [81.5]"), std::string::npos);
+    EXPECT_NE(content.find("gpuMemTemp: [88.0]"), std::string::npos);
+    EXPECT_NE(content.find("<td>GPU Hotspot Temperature</td>"), std::string::npos);
+    EXPECT_EQ(content.find("<td>GPU Memory Temperature</td>"), std::string::npos) << "a sensor never read has no row";
+}
+
 TEST(BenchmarkHtmlReportTest, MetaHeaderCarriesTheRunIdentityAsJson) {
     BenchmarkResults results;
     results.profileName = "TestGame";

@@ -11,7 +11,7 @@ Changes since [v0.1.7168](https://github.com/aufkrawall/capture-engine/releases/
 - **Start with Windows and the other tray settings are in the Web UI:** autostart, administrator privileges, the elevation service and installing or removing the PawnIO sensor driver are under Settings > Hotkeys and startup, and the search finds them. The first-time setup offers the elevation service and PawnIO directly instead of sending you to the tray menu.
 - **Record the device Windows uses for calls:** the Web UI's device lists offer "Default communications device" for outputs and microphones, so voice chat on a headset can be recorded without naming the headset.
 
-- **GPU hotspot and VRAM temperature in the overlay:** two new options under Settings > Sensors in the Web UI (`gpu_hotspot_temperature` and `gpu_memory_temperature` in `config.ini`), off by default. They work on Radeon and GeForce cards without the PawnIO driver or administrator rights. A temperature the card does not report is not shown: NVIDIA no longer reports the hotspot on RTX 50 cards.
+- **GPU hotspot and VRAM temperature in the overlay:** two new options under Settings > Sensors in the Web UI (`gpu_hotspot_temperature` and `gpu_memory_temperature` in `config.ini`), off by default. They work on Radeon and GeForce cards without the PawnIO driver or administrator rights, and benchmark reports include them. A temperature the card does not report is not shown: NVIDIA no longer reports the hotspot on RTX 50 cards.
 
 ### Improved
 
