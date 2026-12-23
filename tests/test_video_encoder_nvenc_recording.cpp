@@ -238,9 +238,10 @@ std::string Environment(const char* name, const char* fallback) {
 // then: CE_BENCH_NVENC="spatial_aq=true;lookahead=20" CE_BENCH_VIDEO="b_frames=0" CE_BENCH_SECONDS=10
 // unit_tests.exe --gtest_also_run_disabled_tests --gtest_filter=*KeepsUpWithTheClockUnderLoad*
 TEST(NvencRecordingBenchmark, DISABLED_KeepsUpWithTheClockUnderLoad) {
-    const auto lines = [](std::string text) {
-        std::replace(text.begin(), text.end(), ';', '\n');
-        return text + "\n";
+    // The config reader takes a key's first value, so what the environment sets has to stand before the defaults.
+    const auto section = [](const char* name, std::string wanted, const char* defaults) {
+        std::replace(wanted.begin(), wanted.end(), ';', '\n');
+        return "[" + std::string(name) + "]\n" + wanted + "\n" + defaults;
     };
     const int seconds = std::max(1, std::atoi(Environment("CE_BENCH_SECONDS", "10").c_str()));
     Source source;
@@ -248,9 +249,10 @@ TEST(NvencRecordingBenchmark, DISABLED_KeepsUpWithTheClockUnderLoad) {
     EngineLog log;
     ce::test_support::ScopedTestDirectory directory("nvenc_benchmark");
     const VideoConfig config = ConfigFor(
-        directory.path(), "[Video]\nfps=120\nencoder=av1_nvenc\nbit_depth=10\nbitrate=125Mbps\nmax_bitrate=200Mbps\n" +
-                              lines(Environment("CE_BENCH_VIDEO", "")) + "[NVENC]\npreset=p5\n" +
-                              lines(Environment("CE_BENCH_NVENC", "")) + "[Output]\ncontainer=mkv\n");
+        directory.path(), section("Video", Environment("CE_BENCH_VIDEO", ""),
+                                  "fps=120\nencoder=av1_nvenc\nbit_depth=10\nbitrate=125Mbps\nmax_bitrate=200Mbps\n") +
+                              section("NVENC", Environment("CE_BENCH_NVENC", ""), "preset=p5\n") +
+                              "[Output]\ncontainer=mkv\n");
     MediaEngineInstance instance;
     VideoEncoder encoder(instance);
     ASSERT_TRUE(encoder.Init(config, 0, 0, kFps, [&](AVPacket* packet) { encoder.WriteFrame(packet); }));
@@ -307,7 +309,10 @@ TEST(NvencRecordingBenchmark, DISABLED_KeepsUpWithTheClockUnderLoad) {
     const VideoTrack video = ReadVideo(encoder.PublishedOutputPath(), kFps);
     if (Environment("CE_BENCH_LOG", "0") == "1")
         std::cout << log.Text();
-    std::cout << "{\"lost\":" << lost << ",\"of\":" << slots << ",\"lostrun\":" << lostRunMax << ",\"packets\":"
+    // With the settings that were really used: a run must not be read as one it was not.
+    std::cout << "{\"used\":\"" << config.encoder << ' ' << config.preset << ' ' << config.bitrate << " b"
+              << config.bFrames << " la=" << config.lookahead << " saq=" << config.spatialAq << " taq=" << config.temporalAq
+              << " mp=" << config.multipass << "\",\"lost\":" << lost << ",\"of\":" << slots << ",\"lostrun\":" << lostRunMax << ",\"packets\":"
               << video.slots.size() << ",\"firstcall\":" << firstCall << ",\"callmax\":" << callMax
               << ",\"inflightpeak\":" << inFlightPeak << ",\"mbps\":"
               << static_cast<double>(video.bytes) * 8.0 / seconds / 1e6 << "}" << std::endl;

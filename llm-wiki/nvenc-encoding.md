@@ -340,24 +340,45 @@ it needs, not how much GPU time:
 |---|---|---|---|---|
 | plain | batches | 0/600 | 0/480 | 0/480 |
 | lookahead 20 (level 0) | batches | 0/480 | 0/480 | 54/480 |
-| own spatial AQ, also with P6 + lookahead 20 | in the conversion's turn | 0/600 | 0/600 | - |
+| own spatial AQ, also with lookahead 20 | in the conversion's turn | 0/600 | 0/600 | - |
 | NVENC spatial AQ (old path) | every frame | 332/600 | 469/600 | - |
 | temporal AQ | every frame | 208/480 | 334/480 | - |
 | qres, CBR | every frame | 238/600 | - | - |
 | 1 / 2 / 3 / 4 B-frames | every B-frame group | 3 B: 0/600 | 192 / 78 / 0 / 0 of 480 | 3 B: 83/480 |
-| P6 + 3 B + lookahead 20 + own spatial AQ | every B-frame group | 0/960 | 9/960 (old build with NVENC AQ: 708) | - |
+| 3 B + lookahead 20 + own spatial AQ | every B-frame group | 0/960 | 9/960 (old build with NVENC AQ: 708) | - |
 
 - **B-frames:** throughput is about `game fps x (b_frames + 1)`, so more B-frames cope better. Lookahead does not change
   it (177 / 85 / 0 / 0 of 480 at 30 fps). The planned "B-frames switch lookahead on" was therefore rejected.
-- **In the good state nothing starves, with the old code either:** P1 + 4 B (middle as reference) + lookahead 20 + own spatial AQ +
-  temporal AQ + qres beside a 45 fps load lost 0/600 with both builds (probe: qres 135-137 fps). Strange Brigade DX12, 4K120
+- **In the good state nothing starves, with the old code either:** P5 + 4 B (middle as reference) + lookahead 20 + spatial AQ +
+  temporal AQ + qres beside a 45 fps load lost 0/600 with both builds (probe: qres 135-137 fps), and the new one 0/600 with P1
+  beside 27 fps, and with P5, P6, 3 B-frames and HEVC at 200 Mbps beside 28 fps. Strange Brigade DX12, 4K120
   10-bit full range, 0.1.7807, same settings: 13,920 of 13,920 frames at 96-140 game fps (session `20261223_102033`) and 25,606
   of 25,606 at 49-85 fps with the GPU at 100% (`20261223_102944`); `blocked=0` throughout, `queue` peak 3 of 34, `sendAvg`
   about 2.7 ms, `convWait` average 0.6 ms, once 11 ms. Every repeat was `DupSrc` (the game was slower than 120 fps).
 - **Telling the state from a log:** good is `convWait` far below one game frame; bad is a maximum near a whole game frame.
+- Until 2026-12-23 the benchmark ignored a preset, bitrate or encoder given to it (the config reader keeps a key's first value),
+  so results labelled P6 or HEVC, also in the message of `3c7e2526`, were AV1 P5 at 125 Mbps. It now prints the settings it used.
 - CE never lowers any of these settings by itself; the Web UI notes say what they cost.
 - **First frame:** a separate benchmark program hung for about 2 s in its first conversion under load. CE does not: the
   longest conversion wait, first second included, was 45 ms, and no recording lost a frame at its start. No warm-up exists.
+
+### Best quality at 4K120 without overload (2026-12-23)
+
+AV1 10-bit, own spatial AQ and lookahead unless noted, PSNR in dB on a synthetic game-like scene, fast / slow motion:
+
+| Setting | 200 Mbps | Encoder capacity |
+|---|---|---|
+| P5 | 48.15 / 50.04 | 165 fps |
+| P5 at 125 Mbps; at 300 | 46.06 / 48.29; 49.87 / - | 163-166 fps |
+| P4 | 47.81 / - | 160 fps |
+| P6 | 48.18 / 50.11 | 130-139 fps |
+| P5 + 3 B-frames | 47.75 / 49.94 (worst 5%: -1.4 / -0.7) | 122-138 fps |
+| P5 without lookahead | 48.18 / - | 169 fps |
+| P5 without spatial AQ | 48.58 / 50.49, flat areas 0.2 lower | 169 fps |
+
+So the bitrate decides (about 2.9 dB per doubling) and costs the encoder no speed; everything else moves less than 0.5 dB.
+Recommended: P5, spatial AQ, no B-frames, lookahead, temporal AQ or multi-pass, and the highest bitrate the storage takes. That
+set also lost 0/600 in the bad state at 60 and 30 game fps (measured at 125 Mbps). Real footage was not compared.
 
 ### Encoder thread
 
@@ -372,7 +393,7 @@ frame over at its conversion fence; the worker waits for the fence, sends the fr
   needs to read the QP map.
 - The show-existing session splits into `PrepareSubmit` (capture thread) and `BeforeSend`/`AfterSend` (worker); rates
   travel with the frame.
-- Longest hand-over, before and after: P6 + 3 B + lookahead at 30 game fps 57 -> 0.9 ms; plain at 22 fps 23 -> 0.5 ms.
+- Longest hand-over, before and after: 3 B + lookahead at 30 game fps 57 -> 0.9 ms; plain at 22 fps 23 -> 0.5 ms.
 - `[VideoEncoder Timing]`: `queue=cur/peak/base..max blocked=n(avg/max) convWait=avg/max`. `blocked` above 0 means the
   encoder really is too slow; a high `convWait` alone is the game's hold on the GPU.
 
