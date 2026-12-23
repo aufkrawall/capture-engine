@@ -260,6 +260,16 @@ frame when no new one was sent. CaptureEngine's first pass
 (`encoder_first_pass.h`) needs that: its small encode has to run while the real
 encode of the frame before it is submitted.
 
+### 0013-nvenc-block-costs.patch
+
+Adds the opt-in option `block_costs` to the three NVENC encoders. NVENC then reports
+per coding block what prediction left over (SATD), and the packet's `opaque_ref` holds
+one `uint32_t` per block in raster order: 16x16 for H.264, 32x32 for HEVC, 64x64 for
+AV1. The option reads 0 after opening when the encoder has no block statistics
+(`NV_ENC_CAPS_OUTPUT_BLOCK_STATS`), so a caller can choose another way.
+CaptureEngine's lookahead takes the costs of its small first pass: they say, with
+motion followed, how much of a block the next frames still use.
+
 ## Applying Patches
 
 Patches are automatically applied by `build.py` during the FFmpeg build step.
